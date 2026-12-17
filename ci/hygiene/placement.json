@@ -1,0 +1,32 @@
+{
+  "rust": [
+    "apps",
+    "core",
+    "crates",
+    "ui"
+  ],
+  "python": [
+    "acceptance",
+    "broker",
+    "capabilities",
+    "cli",
+    "compat",
+    "distribution",
+    "local-install",
+    "migration",
+    "packaging",
+    "provider-broker",
+    "release",
+    "scripts/sre",
+    "tests",
+    "tools"
+  ],
+  "web": [
+    "acceptance/browser",
+    "apps/ui/tests",
+    "capabilities/desk/browser-desk",
+    "ci",
+    "tests",
+    "transports/whatsapp-web"
+  ]
+}
