@@ -167,7 +167,7 @@ pub struct Store {
     /// Commit revision for the browser live channel (hooks on every pooled
     /// connection; shared by every handle of the same pool).
     changes: ChangeFeed,
-    capability_registry: CapabilityRegistryControls,
+    capability_registry: std::sync::Arc<CapabilityRegistryControls>,
 }
 fn db(error: impl std::any::Any) -> StoreError {
     crate::store_diagnostics::unavailable(&error, concat!(module_path!(), "::db"));

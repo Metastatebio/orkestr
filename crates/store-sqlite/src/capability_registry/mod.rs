@@ -222,7 +222,7 @@ async fn event(
 
 impl Store {
     pub fn with_capability_lock_operations(mut self, enabled: bool) -> Self {
-        self.capability_registry.lock_operations = enabled;
+        std::sync::Arc::make_mut(&mut self.capability_registry).lock_operations = enabled;
         self
     }
 
