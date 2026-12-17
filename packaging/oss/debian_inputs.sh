@@ -4,9 +4,14 @@ set -euo pipefail
 
 architecture=$1
 work=$2
-rustup toolchain install 1.99.1 --profile minimal
+if [[ ${3:-} == --offline ]]; then
+  cargo_args=(--offline)
+else
+  rustup toolchain install 1.99.1 --profile minimal
+  cargo_args=()
+fi
 cargo +1.99.1 build --locked -p orkestr-v2-contracts --example capability_contract \
-  --target-dir "$work/capability-target"
+  --target-dir "$work/capability-target" "${cargo_args[@]}"
 
 case "$architecture" in
   amd64) asset=x64; checksum=551f6fc83ea457d62a0d98237cbad105af8d557003051f41f3e7ca7b3f2470eb ;;

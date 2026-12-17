@@ -94,7 +94,7 @@ class CapabilityIntakeTest(unittest.TestCase):
         tree = build_debs.source_tree(self.checkout, self.source) | {fixture}
         eligible, proposed = build_debs.capability_selection(self.checkout, self.source, tree, self.fixture_validator())
         self.assertEqual(eligible, {self.manifest})
-        self.assertEqual(proposed, [])
+        self.assertEqual(proposed, {})
         self.assertEqual(build_debs.capability_plan(set(), self.source, None), [])
         with self.assertRaisesRegex(deb.Rejected, 'require a reviewed packaging plan'):
             build_debs.capability_plan(eligible, self.source, None)
@@ -136,6 +136,16 @@ class CapabilityIntakeTest(unittest.TestCase):
         reviewed_digest = deb.sha(self.manifest.encode())
         with self.assertRaisesRegex(deb.Rejected, rf'^CAPABILITY_MISSING_RECEIPT .*sha256:{reviewed_digest}'):
             build_debs.make_plan(self.checkout, source, validator)
+        runtime_source = Path(__file__).resolve().parents[2] / 'oss/runtime_source.py'
+
+        def image_source(checkout, commit):
+            return subprocess.run([sys.executable, '-I', '-S', '-B', runtime_source, checkout, commit,
+                                   validator, self.scanner], capture_output=True, text=True)
+
+        refused = image_source(self.checkout, source)
+        self.assertNotEqual(refused.returncode, 0)
+        self.assertIn('CAPABILITY_MISSING_RECEIPT', refused.stderr)
+        self.assertTrue(proposed_path.exists())
 
         (self.checkout / 'Cargo.toml').write_text('[workspace.package]\nversion = "1.0.0"\n')
         (self.checkout / 'LICENSE').write_text('Fixture license\n')
@@ -143,6 +153,7 @@ class CapabilityIntakeTest(unittest.TestCase):
             path = self.checkout / filename
             path.parent.mkdir(parents=True)
             path.write_text('# Fixture\n')
+        (self.directory / 'unreviewed.py').write_text('# Outside the receipt\n')
         source = self.commit_review()
         value = build_debs.make_plan(self.checkout, source, validator)
         self.assertEqual([row['manifest'] for row in value['capabilities']], [self.manifest])
@@ -170,6 +181,24 @@ class CapabilityIntakeTest(unittest.TestCase):
         packages = [row for row in catalog['packages'] if row['package'].startswith('orkestr-cap-')]
         self.assertEqual([row['package'] for row in packages], ['orkestr-cap-example.health+probe'])
         deb.verify(output / packages[0]['filename'], packages[0])
+
+        runtime = self.root / 'image-source'
+        self.git('clone', '--quiet', self.checkout, runtime)
+        with patch.dict(os.environ, {'ORKESTR_CAPABILITY_PROPOSAL_SHA256S': binding}):
+            selected = image_source(runtime, source)
+        self.assertEqual(selected.returncode, 0, selected.stderr)
+        self.assertIn('OCI runtime excluded example.proposed', selected.stdout)
+        self.assertFalse((runtime / proposed_path.parent.relative_to(self.checkout)).exists())
+        reviewed_runtime = runtime / self.directory.relative_to(self.checkout)
+        self.assertEqual({path.name for path in reviewed_runtime.iterdir()}, {'orkestr.yaml', 'SKILL.md'})
+        self.assertEqual((reviewed_runtime / 'orkestr.yaml').read_bytes(), raw)
+        self.assertEqual(subprocess.check_output(['git', '-C', runtime, 'show',
+                                                  f'{source}:provider-broker/server.py']), b'# Fixture\n')
+        excluded = (proposed_path.relative_to(self.checkout), self.directory.relative_to(self.checkout) / 'unreviewed.py')
+        for path in excluded:
+            oid = self.git('rev-parse', f'{source}:{path}').decode().strip()
+            absent = subprocess.run(['git', '-C', runtime, 'cat-file', '-e', oid], capture_output=True)
+            self.assertNotEqual(absent.returncode, 0)
 
     def test_refuses_stale_plan_and_reviewed_bytes(self):
         row, = self.make_plan(self.source)['capabilities']

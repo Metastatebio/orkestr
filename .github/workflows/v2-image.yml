@@ -112,6 +112,10 @@ jobs:
             SOURCE_COMMIT=${{ github.event.pull_request.head.sha || github.sha }}
             SOURCE_REPOSITORY=${{ env.SOURCE_REPOSITORY }}
             BUILD_JOBS=4
+            GITHUB_EVENT_NAME=${{ github.event_name }}
+            ORKESTR_CAPABILITY_COORDINATOR_IDS=${{ vars.ORKESTR_CAPABILITY_COORDINATOR_IDS }}
+            ORKESTR_CAPABILITY_REVIEWER_IDS=${{ vars.ORKESTR_CAPABILITY_REVIEWER_IDS }}
+            ORKESTR_CAPABILITY_PROPOSAL_SHA256S=${{ vars.ORKESTR_CAPABILITY_PROPOSAL_SHA256S }}
           push: false
           target: runtime
           load: true
@@ -373,6 +377,10 @@ jobs:
             SOURCE_COMMIT=${{ github.event.pull_request.head.sha || github.sha }}
             SOURCE_REPOSITORY=${{ env.SOURCE_REPOSITORY }}
             BUILD_JOBS=4
+            GITHUB_EVENT_NAME=${{ github.event_name }}
+            ORKESTR_CAPABILITY_COORDINATOR_IDS=${{ vars.ORKESTR_CAPABILITY_COORDINATOR_IDS }}
+            ORKESTR_CAPABILITY_REVIEWER_IDS=${{ vars.ORKESTR_CAPABILITY_REVIEWER_IDS }}
+            ORKESTR_CAPABILITY_PROPOSAL_SHA256S=${{ vars.ORKESTR_CAPABILITY_PROPOSAL_SHA256S }}
           push: false
           target: runtime
           load: true

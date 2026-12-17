@@ -140,9 +140,9 @@ def normalized_manifest(validator: Path, manifest_file: Path) -> dict:
 
 
 def capability_selection(checkout: Path, source: str, tree: set[str],
-                         validator: Path | None) -> tuple[set[str], list[dict[str, str]]]:
+                         validator: Path | None) -> tuple[set[str], dict[str, dict[str, str]]]:
     eligible = set()
-    proposed = []
+    proposed = {}
     manifests = runtime_manifests(tree)
     if not manifests:
         return eligible, proposed
@@ -154,7 +154,7 @@ def capability_selection(checkout: Path, source: str, tree: set[str],
                 manifest_file.write_bytes(from_tree(checkout, source, [manifest])[manifest][0])
                 validated = normalized_manifest(validator, manifest_file)
                 if validated['lifecycle'] == 'proposed':
-                    proposed.append({'id': validated['id'], 'status': PROPOSED_STATUS})
+                    proposed[manifest] = {'id': validated['id'], 'status': PROPOSED_STATUS}
                 else:
                     eligible.add(manifest)
             except (deb.Rejected, OSError, ValueError, KeyError, TypeError, subprocess.SubprocessError, tarfile.TarError):
@@ -188,12 +188,17 @@ def review_row(checkout: Path, source: str, manifest: str) -> tuple[dict, dict, 
     return row, files, review['review']
 
 
-def make_plan(checkout: Path, source: str, validator: Path | None = None) -> dict:
+def plan_capabilities(checkout: Path, source: str, validator: Path | None) -> tuple[dict, dict[str, dict[str, str]]]:
     require_source(checkout, source)
-    eligible, _ = capability_selection(checkout, source, source_tree(checkout, source), validator)
-    return {'format': 'orkestr-capability-debs-v1', 'source_commit': source,
-            'capabilities': [review_row(checkout, source, manifest)[0]
-                             for manifest in sorted(eligible)]}
+    eligible, proposed = capability_selection(checkout, source, source_tree(checkout, source), validator)
+    plan = {'format': 'orkestr-capability-debs-v1', 'source_commit': source,
+            'capabilities': [review_row(checkout, source, manifest)[0] for manifest in sorted(eligible)]}
+    return plan, proposed
+
+
+def make_plan(checkout: Path, source: str, validator: Path | None = None) -> dict:
+    plan, _ = plan_capabilities(checkout, source, validator)
+    return plan
 
 
 def capability_plan(eligible: set[str], source: str, plan_file: Path | None) -> list[dict]:
@@ -346,7 +351,7 @@ def build(checkout: Path, source: str, bundle: Path, output: Path, plan_file: Pa
         packages = work / 'packages'
         packages.mkdir()
         paired = {**provenance, 'paired_artifacts_sha256': deb.file_sha(work / 'pair/paired-artifacts.json')}
-        catalog: dict = {'format': deb.CATALOG, 'packages': [], 'proposed_capabilities': proposed}
+        catalog: dict = {'format': deb.CATALOG, 'packages': [], 'proposed_capabilities': list(proposed.values())}
 
         def emit(suffix: str, debian_version: str, architecture: str, component: str, payload: deb.Payload,
                  compatibility: dict[str, str], evidence: dict[str, object], depends: str = '') -> None:
@@ -387,7 +392,7 @@ def build(checkout: Path, source: str, bundle: Path, output: Path, plan_file: Pa
         deb.check_lock(catalog['packages'])
         (packages / 'packages.json').write_bytes(deb.json_bytes(catalog))
         packages.rename(output)
-    for capability in proposed:
+    for capability in proposed.values():
         print(f"{capability['id']} {capability['status']}")
     return catalog
 
