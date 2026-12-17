@@ -255,7 +255,7 @@ async fn whatsapp_goals_accepts_adapter_shape_with_verified_source_and_done_cond
     assert_error(
         post(&case, &session, &flat.to_string()).await,
         409,
-        "ledger_source_not_owner",
+        "ledger_source_unknown",
     );
     flat["source_message_id"] = source.clone();
     assert_error(

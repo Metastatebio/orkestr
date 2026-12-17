@@ -228,18 +228,26 @@ async fn whatsapp_goals_routes_require_adapter_and_same_conversation_owner_intak
         "[Note from thread Sample] /goal note",
     )
     .await;
-    for denied in [
-        command("web", &web, goal.clone()),
-        command("other", &other_source, goal.clone()),
-        command("relay", &relayed, goal.clone()),
-        command("note", &note, goal.clone()),
-        attempted,
-    ] {
-        assert_error(
-            post(&case, &session, &denied).await,
-            409,
+    for (denied, expected) in [
+        (
+            command("web", &web, goal.clone()),
             "ledger_source_not_owner",
-        );
+        ),
+        (
+            command("other", &other_source, goal.clone()),
+            "ledger_source_unknown",
+        ),
+        (
+            command("relay", &relayed, goal.clone()),
+            "ledger_source_not_owner",
+        ),
+        (
+            command("note", &note, goal.clone()),
+            "ledger_source_not_owner",
+        ),
+        (attempted, "ledger_source_unknown"),
+    ] {
+        assert_error(post(&case, &session, &denied).await, 409, expected);
     }
     let own_message = input(
         &case,

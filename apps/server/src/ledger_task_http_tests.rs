@@ -233,7 +233,7 @@ async fn whatsapp_task_registration_routes_require_service_browser_and_bound_own
     .to_string();
     let (status, error) = owner_post(&adapter, &commands, &unregistered).await;
     assert_eq!(status, 409, "{error}");
-    assert_eq!(error["code"], "ledger_source_not_owner");
+    assert_eq!(error["code"], "ledger_source_unknown");
     let command = json!({"command_id": command_id, "source_message_id": source["message_id"],
         "kind": "done", "task_n": 1})
     .to_string();
