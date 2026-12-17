@@ -362,17 +362,17 @@ async fn rollback(
     {
         return Err(EVIDENCE);
     }
-    match (health_probe(manifest), evidence.healthy_at_ms) {
-        (None, None) => (),
+    let health_valid_until = match (health_probe(manifest), evidence.healthy_at_ms) {
+        (None, None) => None,
         (Some(probe), Some(at))
             if at <= now
                 && at >= replaced.installed_at_ms.ok_or(EVIDENCE)?
                 && now - at < millis(probe.stale_after.as_str()) =>
         {
-            ()
+            Some(at + millis(probe.stale_after.as_str()))
         }
         _ => return Err(ResourceError::Conflict("capability_health_gate")),
-    }
+    };
     drained(tx, replaced.seq).await?;
     drained(tx, prior.seq).await?;
     // The rollback's reviewed grant policy is default deny. Explicit grants
@@ -397,7 +397,7 @@ async fn rollback(
     )
     .bind(evidence.healthy_at_ms.unwrap_or(now))
     .bind(evidence.healthy_at_ms)
-    .bind(evidence.healthy_at_ms.zip(health_probe(manifest)).map(|(at, probe)| at + millis(probe.stale_after.as_str())))
+    .bind(health_valid_until)
     .bind(evidence.healthy_at_ms.map(|_| true))
     .bind(prior.seq)
     .execute(&mut **tx).await.map_err(unavailable)?;
