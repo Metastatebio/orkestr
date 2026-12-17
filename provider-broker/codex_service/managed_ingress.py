@@ -141,11 +141,14 @@ class Ingress:
         self.natives=NativeRegistry(self)
         from .managed_runs import Runs
         self.runs=Runs(self)
-        self.http=None
+        self.http=None;self.gateway=None
         if (getattr(manager.package,'runtime',{}).get('managed_operations') and
                 type(getattr(manager.package,'beta',{}).get('managed_host')) is dict):
             from .managed_http import Listener
             self.http=Listener(self);manager.package.managed_mcp_url=self.http.url
+            # Optional grant-gated host tools; absent from the runtime, nothing is advertised.
+            from .capability_gateway import configured
+            self.gateway=configured(manager.package)
 
     def _record(self,peer,value):
         self.runs.attach(peer)

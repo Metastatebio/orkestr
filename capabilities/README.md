@@ -44,6 +44,33 @@ ORKESTR_CAPABILITY_OUTPUT_ROOT="$PWD" cargo test --locked -p orkestr-v2-contract
 Set the output root to a separate directory to generate copies. With no
 output root, the test checks the committed files against the generator.
 
+## Host tool runner ABI
+
+Agents call host tools through `orkestr_capability.{list,describe,call}` on
+the broker's managed MCP surface. The
+[broker gateway](../provider-broker/README.md#grant-gated-capability-gateway-ork-921-w1-04)
+checks the chat grant and the arguments before the runner starts. Runner ABI
+v1 sets these rules for each operation:
+
+- Ship an executable `bin/<operation>` for each declared operation. The
+  gateway checks its SHA-256 against the installed inventory before each run.
+- Read the canonical JSON arguments from stdin. They have already been validated
+  against the operation's `input_schema`. Schemas may use `type`, `properties`,
+  `required`, `additionalProperties`, `items`, `minItems`, `maxItems`,
+  `minLength`, `maxLength`, `pattern`, `enum`, `const`, `minimum`, `maximum`
+  and the annotations `$schema`, `$id`, `title` and `description`. The gateway
+  refuses any other keyword.
+- Write one JSON object of at most 6,000 bytes to stdout and exit 0 on
+  success. Anything else counts as a failure. Stderr is discarded.
+- `ORKESTR_CAPABILITY_ID`, `_VERSION`, `_OPERATION`, `_INVOCATION`,
+  `_CONVERSATION` and `_DEADLINE_MS` identify the call. The conversation is
+  the Core-attested caller, so do not take a chat from the arguments.
+- Read secrets from `$CREDENTIALS_DIRECTORY/<secret-name>`. Only the declared
+  `secrets` of an operation with `credential:read:granted` are loaded.
+- Host configuration maps `fs:read:<area>`, `fs:write:<area>` and
+  `net:egress:<name>`. Other permission classes, including `core:*`, wait for
+  the Core read API and are refused for now.
+
 ## Desk and attachment capabilities (ORK-921 W1-07)
 
 Ten packages carry the generic payload of eight Host source rows. The row to
