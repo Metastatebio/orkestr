@@ -33,6 +33,7 @@ mod beta_discovery_http;
 mod browser;
 mod browser_devices;
 pub mod build_identity;
+mod capability_registry_http;
 pub mod claude_execution;
 pub mod control_dispatch;
 pub mod control_registry;
@@ -873,6 +874,7 @@ pub fn router_with_google_catalog(
         .merge(local_files_http::router())
         .merge(local_files_waiting_http::router())
         .merge(agent_timers_http::router())
+        .merge(capability_registry_http::router())
         .merge(ledger_http::router())
         .merge(task_center_http::router())
         .merge(task_center_enrollment_http::router())

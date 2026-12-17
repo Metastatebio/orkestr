@@ -1,0 +1,140 @@
+use super::*;
+use orkestr_v2_application::IntakeStore;
+use orkestr_v2_contracts::MessageInput;
+use serde::Deserialize;
+use sha2::{Digest, Sha384};
+use sqlx::SqliteConnection;
+
+const FORWARD: &[u8] = include_bytes!("../../migrations/0136_capability_registry.sql");
+const INVERSE: &str = include_str!("../../migrations-down/0136_capability_registry.down.sql");
+const PIN: &str = include_str!("../../migrations-down/0136_capability_registry.sha384");
+const GUARDS: &str = include_str!("../../migrations-down/0136_capability_registry.guards.json");
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Guards {
+    must_be_empty: Vec<String>,
+}
+
+/// Mirrors the release reader's empty-table and checksum guards in the
+/// historical SQLx fixtures. Call only inside their isolated transaction.
+async fn down_if_unused(conn: &mut SqliteConnection) -> bool {
+    let (version, checksum): (i64, Vec<u8>) = sqlx::query_as(
+        "SELECT version,checksum FROM _sqlx_migrations WHERE success=1 ORDER BY version DESC LIMIT 1",
+    )
+    .fetch_one(&mut *conn).await.unwrap();
+    let expected = Sha384::digest(FORWARD);
+    assert_eq!(version, 136);
+    assert_eq!(format!("{expected:x}\n"), PIN);
+    assert_eq!(checksum.as_slice(), expected.as_slice());
+    let guards: Guards = serde_json::from_str(GUARDS).unwrap();
+    assert_eq!(
+        guards.must_be_empty,
+        [
+            "capability_audit",
+            "capability_chat_grants",
+            "capability_versions"
+        ]
+    );
+    for table in guards.must_be_empty {
+        let used: bool = sqlx::query_scalar(&format!("SELECT EXISTS(SELECT 1 FROM {table})"))
+            .fetch_one(&mut *conn)
+            .await
+            .unwrap();
+        if used {
+            return false;
+        }
+    }
+    sqlx::raw_sql(INVERSE).execute(&mut *conn).await.unwrap();
+    sqlx::query("DELETE FROM _sqlx_migrations WHERE version=136")
+        .execute(conn)
+        .await
+        .unwrap();
+    true
+}
+
+pub(crate) async fn downgrade_unused(conn: &mut SqliteConnection) {
+    assert!(
+        down_if_unused(conn).await,
+        "registry history must be preserved"
+    );
+}
+
+#[tokio::test]
+async fn capability_registry_checkpoint_upgrade_and_guarded_inverse_preserve_seeded_core() {
+    let dir = tests::Scratch::new();
+    let path = dir.db();
+    let fresh = Store::open(&path).await.unwrap();
+    let chat = fresh
+        .setup("synthetic-owner", "synthetic-hash")
+        .await
+        .unwrap();
+    let (owner, _) = fresh.credentials("synthetic-owner").await.unwrap().unwrap();
+    fresh.save_session(tests::BROWSER, &owner).await.unwrap();
+    fresh
+        .admit(
+            &owner,
+            &chat,
+            &MessageInput {
+                client_message_id: "seed-checkpoint".into(),
+                text: "Synthetic checkpoint payload".into(),
+            },
+        )
+        .await
+        .unwrap();
+
+    let mut tx = fresh.pool.begin_with("BEGIN IMMEDIATE").await.unwrap();
+    downgrade_unused(&mut tx).await;
+    tx.commit().await.unwrap();
+    type Seed = (String, String, i64, String, String, String);
+    async fn seed(store: &Store) -> Seed {
+        sqlx::query_as(
+            "SELECT c.id,c.owner_id,m.sequence,m.text,o.state,i.state FROM conversations c
+             JOIN messages m ON m.conversation_id=c.id JOIN events e ON e.message_id=m.id
+             JOIN outbox o ON o.event_id=e.id JOIN reasoning_inbox i ON i.event_id=e.id",
+        )
+        .fetch_one(&store.pool)
+        .await
+        .unwrap()
+    }
+    let baseline = seed(&fresh).await;
+    fresh.close().await;
+
+    let upgraded = Store::open(&path).await.unwrap();
+    assert_eq!(seed(&upgraded).await, baseline);
+    assert!(upgraded
+        .capability_registry(tests::BROWSER, 0)
+        .await
+        .unwrap()
+        .entries
+        .is_empty());
+    let mut tx = upgraded.pool.begin_with("BEGIN IMMEDIATE").await.unwrap();
+    downgrade_unused(&mut tx).await;
+    tx.commit().await.unwrap();
+    assert_eq!(seed(&upgraded).await, baseline);
+    let version: i64 = sqlx::query_scalar("SELECT max(version) FROM _sqlx_migrations")
+        .fetch_one(&upgraded.pool)
+        .await
+        .unwrap();
+    assert_eq!(version, 135);
+    upgraded.close().await;
+
+    let used = Store::open(&path).await.unwrap();
+    let proposal = tests::sample("skill", "1.0.0", &chat);
+    used.propose_capability(tests::BROWSER, &proposal)
+        .await
+        .unwrap();
+    let mut tx = used.pool.begin_with("BEGIN IMMEDIATE").await.unwrap();
+    assert!(!down_if_unused(&mut tx).await);
+    tx.commit().await.unwrap();
+    assert_eq!(
+        used.capability_registry(tests::BROWSER, 0)
+            .await
+            .unwrap()
+            .entries
+            .len(),
+        1
+    );
+    assert_eq!(seed(&used).await, baseline);
+    used.close().await;
+}

@@ -1,0 +1,433 @@
+use super::*;
+use serde_json::{json, Value};
+use std::path::PathBuf;
+use uuid::Uuid;
+
+pub(crate) const BROWSER: &str = "browser:synthetic-registry-owner";
+
+pub(crate) struct Scratch(PathBuf);
+impl Scratch {
+    pub(crate) fn new() -> Self {
+        let path = std::env::temp_dir().join(format!("capability-registry-{}", Uuid::new_v4()));
+        std::fs::create_dir(&path).unwrap();
+        Self(path)
+    }
+
+    pub(crate) fn db(&self) -> PathBuf {
+        self.0.join("core.sqlite3")
+    }
+}
+impl Drop for Scratch {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.0);
+    }
+}
+
+pub(crate) fn sample(kind: &str, version: &str, chat: &ConversationId) -> CapabilityProposal {
+    let mut body = json!({
+        "schema_version": 1,
+        "id": format!("example.{kind}"),
+        "version": version,
+        "kind": kind,
+        "owner": {"thread": "thread:sample-maintainer"},
+        "grants": {"default":"deny", "chats":[chat_ref(chat)]},
+        "permissions": [],
+        "alert_route": {"default":"info", "to":"owner_thread", "escalate":"owner_digest"}
+    });
+    if kind != "skill" {
+        body["permissions"] = json!(["core:read:fixture"]);
+        body["health"] = json!({"probe":"fixture/probe","interval":"10s","stale_after":"1m"});
+    }
+    match kind {
+        "watcher" => {
+            body["trigger"] = json!({"schedule":"*:0/15","deadline":"1m","overlap":"skip"})
+        }
+        "hook" => body["subscribes"] = json!(["fixture.received"]),
+        "host_tool" => {
+            body["operations"] = json!([{"name":"lookup","permissions":["core:read:fixture"],"input_schema":"lookup.json"}]);
+            body["state"] = json!({"path":"/var/lib/orkestr/cap/example.host_tool","backup":true});
+        }
+        _ => (),
+    }
+    CapabilityProposal {
+        proposing_chat: Some(chat.clone()),
+        manifest: serde_json::from_value(body).unwrap(),
+    }
+}
+
+pub(crate) fn proof(label: &str) -> EvidenceDigest {
+    crate::digest(label).try_into().unwrap()
+}
+
+fn review_evidence(proposed: &RegisteredCapability) -> ReviewEvidence {
+    ReviewEvidence {
+        manifest_sha256: proposed.manifest_sha256.clone(),
+        source_commit: "a".repeat(40).try_into().unwrap(),
+        ci_sha256: proof("ci"),
+        independent_review_sha256: proof("independent-review"),
+        coordinator_review_sha256: Some(proof("coordinator-review")),
+        owner_approval_sha256: Some(proof("owner-approval")),
+    }
+}
+
+pub(crate) async fn change(
+    store: &Store,
+    proposal: &CapabilityProposal,
+    action: LifecycleAction,
+) -> Result<RegisteredCapability> {
+    let manifest = proposal.manifest.v1();
+    store
+        .change_capability_lifecycle(BROWSER, &manifest.id, &manifest.version, &action)
+        .await
+}
+
+pub(crate) async fn install(store: &Store, proposal: &CapabilityProposal) -> PackageEvidence {
+    let proposed = store.propose_capability(BROWSER, proposal).await.unwrap();
+    let review = review_evidence(&proposed);
+    let package = PackageEvidence {
+        version: proposal.manifest.v1().version.clone(),
+        manifest_sha256: proposed.manifest_sha256,
+        source_commit: review.source_commit.clone(),
+        package_sha256: proof("package"),
+        release_lock_sha256: proof("signed-release-lock"),
+    };
+    change(
+        store,
+        proposal,
+        LifecycleAction::Review { evidence: review },
+    )
+    .await
+    .unwrap();
+    change(
+        store,
+        proposal,
+        LifecycleAction::Install {
+            evidence: package.clone(),
+        },
+    )
+    .await
+    .unwrap();
+    package
+}
+
+pub(crate) async fn health(
+    store: &Store,
+    proposal: &CapabilityProposal,
+    package: &PackageEvidence,
+    probe: ProbeResult,
+) -> Result<RegisteredCapability> {
+    // The production handler requires each observation to have a fresh and
+    // strictly increasing timestamp. Drive the fixture clock in real ms.
+    tokio::time::sleep(std::time::Duration::from_millis(2)).await;
+    change(
+        store,
+        proposal,
+        LifecycleAction::ReportHealth {
+            package: package.clone(),
+            probe,
+            observed_at_ms: now_ms(),
+        },
+    )
+    .await
+}
+
+pub(crate) async fn grant(
+    store: &Store,
+    proposal: &CapabilityProposal,
+    chat: &ConversationId,
+    enabled: bool,
+) -> Result<CapabilityGrantStatus> {
+    let manifest = proposal.manifest.v1();
+    store
+        .change_capability_grant(
+            BROWSER,
+            &manifest.id,
+            &manifest.version,
+            chat,
+            CapabilityGrantChange { enabled },
+        )
+        .await
+}
+
+async fn fixture() -> (Scratch, Store, ConversationId, OwnerId) {
+    let scratch = Scratch::new();
+    let store = Store::open(&scratch.db()).await.unwrap();
+    let chat = store
+        .setup("synthetic-owner", "synthetic-hash")
+        .await
+        .unwrap();
+    let (owner, _) = store.credentials("synthetic-owner").await.unwrap().unwrap();
+    store.save_session(BROWSER, &owner).await.unwrap();
+    (scratch, store, chat, owner)
+}
+
+#[tokio::test]
+async fn four_kinds_have_version_owner_and_health_after_reopen() {
+    let (scratch, store, chat, _owner) = fixture().await;
+    for kind in ["skill", "watcher", "hook", "host_tool"] {
+        let proposal = sample(kind, "1.0.0", &chat);
+        let package = install(&store, &proposal).await;
+        if kind != "skill" {
+            assert!(matches!(
+                change(&store, &proposal, LifecycleAction::Activate).await,
+                Err(ResourceError::Conflict("capability_health_gate"))
+            ));
+            health(&store, &proposal, &package, ProbeResult::Healthy)
+                .await
+                .unwrap();
+        }
+        change(&store, &proposal, LifecycleAction::Activate)
+            .await
+            .unwrap();
+        grant(&store, &proposal, &chat, true).await.unwrap();
+    }
+    store.close().await;
+    let store = Store::open(&scratch.db()).await.unwrap();
+    let page = store
+        .chat_capabilities(RegistryViewer::OwnerBrowser(BROWSER), &chat, 0)
+        .await
+        .unwrap();
+    assert_eq!(page.capabilities.len(), 4);
+    for status in page.capabilities {
+        assert_eq!(status.owner.as_str(), "thread:sample-maintainer");
+        assert_eq!(status.version.as_str(), "1.0.0");
+        assert_eq!(status.lifecycle, CapabilityLifecycle::Active);
+        assert!(lifecycle::healthy(status.health));
+    }
+    let page = store.capability_registry(BROWSER, 0).await.unwrap();
+    assert_eq!(
+        page.entries
+            .iter()
+            .filter(|row| row.capability.package.is_some())
+            .count(),
+        4
+    );
+    assert!(matches!(
+        store.capability_registry("browser:expired", 0).await,
+        Err(ResourceError::Unauthorized)
+    ));
+    store.close().await;
+}
+
+#[tokio::test]
+async fn version_review_is_exact_and_permission_increases_need_review() {
+    let (_scratch, store, chat, _owner) = fixture().await;
+    let first = sample("skill", "1.0.0", &chat);
+    let first_package = install(&store, &first).await;
+    change(&store, &first, LifecycleAction::Activate)
+        .await
+        .unwrap();
+    grant(&store, &first, &chat, true).await.unwrap();
+
+    let mut body = serde_json::to_value(&first.manifest).unwrap();
+    body["version"] = json!("2.0.0");
+    body["permissions"] = json!(["root:write:fixture"]);
+    let second = CapabilityProposal {
+        proposing_chat: Some(chat.clone()),
+        manifest: serde_json::from_value(body).unwrap(),
+    };
+    let proposed = store.propose_capability(BROWSER, &second).await.unwrap();
+    assert_eq!(proposed.required_tier, ReviewTier::T2);
+    assert!(matches!(
+        change(
+            &store,
+            &second,
+            LifecycleAction::Install {
+                evidence: first_package.clone()
+            }
+        )
+        .await,
+        Err(TRANSITION)
+    ));
+    let mut review = review_evidence(&proposed);
+    review.owner_approval_sha256 = None;
+    assert!(matches!(
+        change(
+            &store,
+            &second,
+            LifecycleAction::Review { evidence: review }
+        )
+        .await,
+        Err(EVIDENCE)
+    ));
+    let mut review = review_evidence(&proposed);
+    review.manifest_sha256 = first_package.manifest_sha256.clone();
+    assert!(matches!(
+        change(
+            &store,
+            &second,
+            LifecycleAction::Review { evidence: review }
+        )
+        .await,
+        Err(EVIDENCE)
+    ));
+    let review = review_evidence(&proposed);
+    change(
+        &store,
+        &second,
+        LifecycleAction::Review { evidence: review },
+    )
+    .await
+    .unwrap();
+    let package = PackageEvidence {
+        version: second.manifest.v1().version.clone(),
+        manifest_sha256: proposed.manifest_sha256,
+        ..first_package.clone()
+    };
+    let wrong = PackageEvidence {
+        source_commit: "b".repeat(40).try_into().unwrap(),
+        ..package.clone()
+    };
+    assert!(matches!(
+        change(
+            &store,
+            &second,
+            LifecycleAction::Install { evidence: wrong }
+        )
+        .await,
+        Err(EVIDENCE)
+    ));
+    assert!(matches!(
+        change(
+            &store,
+            &second,
+            LifecycleAction::Install {
+                evidence: package.clone()
+            }
+        )
+        .await,
+        Err(TRANSITION)
+    ));
+    change(&store, &first, LifecycleAction::Disable)
+        .await
+        .unwrap();
+    change(
+        &store,
+        &second,
+        LifecycleAction::Install { evidence: package },
+    )
+    .await
+    .unwrap();
+    let view = store
+        .chat_capabilities(RegistryViewer::OwnerBrowser(BROWSER), &chat, 0)
+        .await
+        .unwrap();
+    assert!(
+        view.capabilities.is_empty(),
+        "old grants cannot authorize a new version"
+    );
+
+    let downgrade = sample("skill", "0.9.0", &chat);
+    let proposed = store.propose_capability(BROWSER, &downgrade).await.unwrap();
+    let review = review_evidence(&proposed);
+    change(
+        &store,
+        &downgrade,
+        LifecycleAction::Review { evidence: review },
+    )
+    .await
+    .unwrap();
+    let package = PackageEvidence {
+        version: downgrade.manifest.v1().version.clone(),
+        manifest_sha256: proposed.manifest_sha256,
+        ..first_package
+    };
+    assert!(matches!(
+        change(
+            &store,
+            &downgrade,
+            LifecycleAction::Install { evidence: package }
+        )
+        .await,
+        Err(ResourceError::Conflict("capability_version_downgrade"))
+    ));
+    store.close().await;
+}
+
+pub(crate) fn retirement(package: PackageEvidence) -> RetirementEvidence {
+    RetirementEvidence {
+        package,
+        registration_release_sha256: proof("registrations-released"),
+        owner_approval_sha256: None,
+        archive: Some(StateArchiveEvidence {
+            archive_sha256: proof("off-host-archive"),
+            verified_restore_sha256: proof("isolated-restore-receipt"),
+        }),
+    }
+}
+
+#[tokio::test]
+async fn repeated_health_failure_disables_and_stateful_retirement_needs_restore() {
+    let (scratch, store, chat, _owner) = fixture().await;
+    let proposal = sample("host_tool", "1.0.0", &chat);
+    let package = install(&store, &proposal).await;
+    health(&store, &proposal, &package, ProbeResult::Healthy)
+        .await
+        .unwrap();
+    change(&store, &proposal, LifecycleAction::Activate)
+        .await
+        .unwrap();
+    grant(&store, &proposal, &chat, true).await.unwrap();
+
+    let status = health(&store, &proposal, &package, ProbeResult::Failed)
+        .await
+        .unwrap();
+    assert_eq!(status.status.health, CapabilityHealth::Failed);
+    assert_eq!(status.status.lifecycle, CapabilityLifecycle::Active);
+    health(&store, &proposal, &package, ProbeResult::Failed)
+        .await
+        .unwrap();
+    let disabled = health(&store, &proposal, &package, ProbeResult::Failed)
+        .await
+        .unwrap();
+    assert_eq!(disabled.status.lifecycle, CapabilityLifecycle::Disabled);
+    assert_eq!(
+        disabled.retirement_candidate,
+        Some(RetirementReason::PersistentFailure)
+    );
+
+    // The disabled/candidate state is durable across a restart.
+    store.close().await;
+    let store = Store::open(&scratch.db()).await.unwrap();
+    let mut evidence = retirement(package.clone());
+    evidence.archive = None;
+    assert!(matches!(
+        change(&store, &proposal, LifecycleAction::Retire { evidence }).await,
+        Err(EVIDENCE)
+    ));
+    let retired = change(
+        &store,
+        &proposal,
+        LifecycleAction::Retire {
+            evidence: retirement(package),
+        },
+    )
+    .await
+    .unwrap();
+    assert_eq!(retired.status.lifecycle, CapabilityLifecycle::Retired);
+    assert!(matches!(
+        change(&store, &proposal, LifecycleAction::Activate).await,
+        Err(TRANSITION)
+    ));
+    assert!(matches!(
+        grant(&store, &proposal, &chat, true).await,
+        Err(ResourceError::Conflict("capability_grant_scope"))
+    ));
+    let page = store
+        .chat_capabilities(RegistryViewer::OwnerBrowser(BROWSER), &chat, 0)
+        .await
+        .unwrap();
+    assert!(page.capabilities.is_empty());
+    let saved: Value = parse_json(
+        &sqlx::query_scalar::<_, String>("SELECT finalizer FROM capability_versions")
+            .fetch_one(&store.pool)
+            .await
+            .unwrap(),
+    )
+    .unwrap();
+    assert_eq!(
+        saved["archive"]["verified_restore_sha256"],
+        json!(proof("isolated-restore-receipt"))
+    );
+    store.close().await;
+}

@@ -4198,6 +4198,7 @@ dependencies = [
  "orkestr-v2-contracts",
  "orkestr-v2-domain",
  "rustix",
+ "semver",
  "serde",
  "serde_json",
  "sha2 0.10.9",

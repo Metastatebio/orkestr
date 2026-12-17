@@ -175,6 +175,9 @@ async fn populated_payload_prefix_upgrade_preserves_all_rows_and_foreign_links()
         "ledger_work_attention",
         "timer_input_supersessions",
         "thread_ask_handoffs",
+        "capability_versions",
+        "capability_chat_grants",
+        "capability_audit",
     ] {
         expected.insert(table.into(), Vec::new());
     }

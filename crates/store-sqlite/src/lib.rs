@@ -466,6 +466,7 @@ pub use production_runtime::{
 };
 
 pub mod attachment_integrity;
+pub mod capability_registry;
 
 pub mod attachment_store;
 

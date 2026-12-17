@@ -159,6 +159,7 @@ pub(crate) mod ledger_fixture;
 mod ledger_system;
 mod local_files;
 mod thread_asks;
+pub(crate) use thread_asks::unavailable_conversation;
 mod timer_issuer;
 mod timer_schedule;
 mod timer_supervisor;
@@ -172,6 +173,9 @@ pub use worker_tool::*;
 mod workspace_exec;
 #[cfg(all(target_os = "linux", target_pointer_width = "64"))]
 pub use workspace_exec::*;
+#[cfg(test)]
+#[path = "capability_registry/invocation_tests.rs"]
+mod capability_registry_invocation_tests;
 #[cfg(test)]
 mod native_attach_stop_tests;
 #[cfg(test)]

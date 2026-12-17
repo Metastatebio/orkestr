@@ -1,6 +1,7 @@
 //! Versioned public capability manifests. Core is authoritative for effective grants.
 #[cfg(test)]
 mod generator;
+pub mod registry;
 #[cfg(test)]
 mod tests;
 mod values;

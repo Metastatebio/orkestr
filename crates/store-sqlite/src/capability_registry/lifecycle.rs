@@ -1,0 +1,391 @@
+use super::*;
+use orkestr_v2_contracts::capability::HealthProbe;
+
+const REPEATED_FAILURES: i64 = 3;
+
+impl Store {
+    pub async fn propose_capability(
+        &self,
+        credential: &str,
+        proposal: &CapabilityProposal,
+    ) -> Result<RegisteredCapability> {
+        let manifest = proposal.manifest.v1();
+        let body = json(&proposal.manifest)?;
+        if body.len() > REGISTRY_BODY_MAX {
+            return Err(ResourceError::Invalid);
+        }
+        semver::Version::parse(manifest.version.as_str()).map_err(|_| ResourceError::Invalid)?;
+        let (mut tx, owner) = self.registry_owner(credential, true).await?;
+        if let Some(chat) = &proposal.proposing_chat {
+            crate::conversation_resources::owned(&mut tx, &owner, chat).await?;
+        }
+        let proposing_chat = proposal.proposing_chat.as_ref().map(ToString::to_string);
+        let previous = current(&mut tx, &owner, &manifest.id).await?;
+        let tier = tier(manifest, proposing_chat.as_deref(), previous.as_ref())?;
+        let seq: i64 = sqlx::query_scalar(
+            "INSERT INTO capability_versions(owner_id,capability_id,version,manifest,manifest_sha256,proposing_conversation_id,required_tier,lifecycle)
+             VALUES(?,?,?,?,?,?,?,'proposed') ON CONFLICT(owner_id,capability_id,version) DO NOTHING RETURNING seq",
+        )
+        .bind(owner.to_string())
+        .bind(manifest.id.as_str())
+        .bind(manifest.version.as_str())
+        .bind(&body)
+        .bind(crate::digest(&body))
+        .bind(proposing_chat)
+        .bind(tier as i64)
+        .fetch_optional(&mut *tx)
+        .await
+        .map_err(unavailable)?
+        .ok_or(ResourceError::Conflict("capability_version_exists"))?;
+        event(&mut tx, seq, None, "proposed").await?;
+        let row = version(&mut tx, &owner, &manifest.id, &manifest.version).await?;
+        let status = row.registered(now_ms())?;
+        tx.commit().await.map_err(unavailable)?;
+        Ok(status)
+    }
+
+    pub async fn change_capability_lifecycle(
+        &self,
+        credential: &str,
+        id: &CapabilityId,
+        revision: &PackageVersion,
+        action: &LifecycleAction,
+    ) -> Result<RegisteredCapability> {
+        let (mut tx, owner) = self.registry_owner(credential, true).await?;
+        let row = version(&mut tx, &owner, id, revision).await?;
+        let manifest = row.manifest()?;
+        let manifest = manifest.v1();
+        let lifecycle = row.lifecycle()?;
+        let now = now_ms();
+        let event_name = match action {
+            LifecycleAction::Review { evidence }
+                if matches!(
+                    lifecycle,
+                    CapabilityLifecycle::Proposed | CapabilityLifecycle::Reviewed
+                ) =>
+            {
+                let previous = current(&mut tx, &owner, id).await?;
+                let tier = tier(
+                    manifest,
+                    row.proposing_conversation_id.as_deref(),
+                    previous.as_ref(),
+                )?;
+                review(&mut tx, &row, evidence, tier).await?;
+                "reviewed"
+            }
+            LifecycleAction::Install { evidence } if lifecycle == CapabilityLifecycle::Reviewed => {
+                let previous = current(&mut tx, &owner, id).await?;
+                install(&mut tx, &row, manifest, evidence, previous.as_ref(), now).await?;
+                "installed"
+            }
+            LifecycleAction::ReportHealth {
+                package,
+                probe,
+                observed_at_ms,
+            } if row.current_install && lifecycle != CapabilityLifecycle::Retired => {
+                report_health(
+                    &mut tx,
+                    &row,
+                    manifest,
+                    package,
+                    *probe,
+                    *observed_at_ms,
+                    now,
+                )
+                .await?
+            }
+            LifecycleAction::Activate
+                if row.current_install
+                    && matches!(
+                        lifecycle,
+                        CapabilityLifecycle::Installed | CapabilityLifecycle::Disabled
+                    ) =>
+            {
+                if !healthy(row.status(manifest, now)?.health) {
+                    return Err(ResourceError::Conflict("capability_health_gate"));
+                }
+                set_lifecycle(&mut tx, row.seq, "active").await?;
+                "activated"
+            }
+            LifecycleAction::Disable
+                if row.current_install
+                    && matches!(
+                        lifecycle,
+                        CapabilityLifecycle::Installed | CapabilityLifecycle::Active
+                    ) =>
+            {
+                set_lifecycle(&mut tx, row.seq, "disabled").await?;
+                "disabled"
+            }
+            LifecycleAction::NominateRetirement
+                if row.current_install && lifecycle != CapabilityLifecycle::Retired =>
+            {
+                sqlx::query("UPDATE capability_versions SET retirement_reason='owner_nominated' WHERE seq=?")
+                    .bind(row.seq)
+                    .execute(&mut *tx).await.map_err(unavailable)?;
+                "retirement_nominated"
+            }
+            LifecycleAction::Retire { evidence }
+                if row.current_install && lifecycle == CapabilityLifecycle::Disabled =>
+            {
+                retire(&mut tx, &row, manifest, evidence, now).await?;
+                "retired"
+            }
+            _ => return Err(TRANSITION),
+        };
+        event(&mut tx, row.seq, None, event_name).await?;
+        let updated = version(&mut tx, &owner, id, revision)
+            .await?
+            .registered(now)?;
+        tx.commit().await.map_err(unavailable)?;
+        Ok(updated)
+    }
+}
+
+fn tier(
+    manifest: &ManifestV1,
+    proposing_chat: Option<&str>,
+    previous: Option<&VersionRow>,
+) -> Result<ReviewTier> {
+    let previous = previous.map(VersionRow::manifest).transpose()?;
+    let new_secret = manifest.secrets.iter().any(|name| {
+        previous
+            .as_ref()
+            .is_none_or(|installed| !installed.v1().secrets.contains(name))
+    });
+    let declared_tier = manifest
+        .permissions
+        .iter()
+        .map(|permission| match permission.as_str() {
+            p if p.starts_with("core:read:") => ReviewTier::T0,
+            p if p.starts_with("net:egress:") || p.starts_with("credential:read:") => {
+                ReviewTier::T1
+            }
+            // Unknown privileges cannot be assumed harmless.
+            _ => ReviewTier::T2,
+        })
+        .max()
+        .unwrap_or(ReviewTier::T0);
+    if new_secret || declared_tier == ReviewTier::T2 {
+        return Ok(ReviewTier::T2);
+    }
+    let proposing_scope = proposing_chat.map(|chat| format!("chat:{chat}"));
+    let proposer_only = manifest.grants.chats.len() == 1
+        && proposing_scope.as_deref() == Some(manifest.grants.chats[0].as_str());
+    let watcher_for_proposer =
+        matches!(manifest.kind, CapabilityKind::Watcher { .. }) && proposer_only;
+    let local_skill = matches!(manifest.kind, CapabilityKind::Skill { .. })
+        && (manifest.grants.chats.is_empty() || proposer_only);
+    let owner_alerts = !matches!(
+        manifest.alert_route.default,
+        orkestr_v2_contracts::operator_alerts::Severity::Info
+    );
+    if (local_skill || watcher_for_proposer) && !owner_alerts {
+        Ok(declared_tier)
+    } else {
+        Ok(ReviewTier::T1)
+    }
+}
+
+fn matches_review(evidence: &ReviewEvidence, row: &VersionRow, tier: ReviewTier) -> bool {
+    evidence.manifest_sha256.as_str() == row.manifest_sha256
+        && (tier == ReviewTier::T0 || evidence.coordinator_review_sha256.is_some())
+        && (tier != ReviewTier::T2 || evidence.owner_approval_sha256.is_some())
+}
+
+async fn review(
+    tx: &mut Transaction<'_, Sqlite>,
+    row: &VersionRow,
+    evidence: &ReviewEvidence,
+    tier: ReviewTier,
+) -> Result<()> {
+    if !matches_review(evidence, row, tier) {
+        return Err(EVIDENCE);
+    }
+    sqlx::query("UPDATE capability_versions SET review=?, required_tier=?, lifecycle='reviewed' WHERE seq=?")
+        .bind(json(evidence)?)
+        .bind(tier as i64)
+        .bind(row.seq)
+        .execute(&mut **tx).await.map_err(unavailable)?;
+    Ok(())
+}
+
+async fn install(
+    tx: &mut Transaction<'_, Sqlite>,
+    row: &VersionRow,
+    manifest: &ManifestV1,
+    evidence: &PackageEvidence,
+    previous: Option<&VersionRow>,
+    now: i64,
+) -> Result<()> {
+    let review: ReviewEvidence = parse_json(row.review.as_deref().ok_or(EVIDENCE)?)?;
+    let tier = tier(manifest, row.proposing_conversation_id.as_deref(), previous)?;
+    if row.required_tier < tier as i64
+        || !matches_review(&review, row, tier)
+        || evidence.version != manifest.version
+        || evidence.source_commit != review.source_commit
+        || evidence.manifest_sha256 != review.manifest_sha256
+    {
+        return Err(EVIDENCE);
+    }
+    if let Some(previous) = previous {
+        let old_manifest = previous.manifest()?;
+        let old =
+            semver::Version::parse(old_manifest.v1().version.as_str()).map_err(unavailable)?;
+        let new = semver::Version::parse(manifest.version.as_str()).map_err(unavailable)?;
+        if !new.cmp_precedence(&old).is_gt() {
+            return Err(ResourceError::Conflict("capability_version_downgrade"));
+        }
+        let old_lifecycle = previous.lifecycle()?;
+        if !matches!(
+            old_lifecycle,
+            CapabilityLifecycle::Disabled | CapabilityLifecycle::Retired
+        ) {
+            return Err(TRANSITION);
+        }
+        if old_lifecycle == CapabilityLifecycle::Disabled
+            && old_manifest.v1().state.as_ref().map(|s| &s.path)
+                != manifest.state.as_ref().map(|s| &s.path)
+        {
+            return Err(ResourceError::Conflict("capability_state_custody"));
+        }
+        drained(tx, previous.seq).await?;
+        sqlx::query("UPDATE capability_versions SET current_install=0 WHERE seq=?")
+            .bind(previous.seq)
+            .execute(&mut **tx)
+            .await
+            .map_err(unavailable)?;
+        event(tx, previous.seq, None, "superseded").await?;
+    }
+    sqlx::query("UPDATE capability_versions SET package=?, current_install=1, installed_at_ms=?, lifecycle='installed' WHERE seq=?")
+        .bind(json(evidence)?)
+        .bind(now)
+        .bind(row.seq)
+        .execute(&mut **tx).await.map_err(unavailable)?;
+    Ok(())
+}
+
+fn health_probe(manifest: &ManifestV1) -> Option<&HealthProbe> {
+    match &manifest.kind {
+        CapabilityKind::Skill { .. } => None,
+        CapabilityKind::Watcher { health, .. }
+        | CapabilityKind::Hook { health, .. }
+        | CapabilityKind::HostTool { health, .. } => Some(health),
+    }
+}
+
+pub(super) fn healthy(health: CapabilityHealth) -> bool {
+    matches!(
+        health,
+        CapabilityHealth::Healthy | CapabilityHealth::NotRequired
+    )
+}
+
+async fn report_health(
+    tx: &mut Transaction<'_, Sqlite>,
+    row: &VersionRow,
+    manifest: &ManifestV1,
+    package: &PackageEvidence,
+    probe: ProbeResult,
+    observed: i64,
+    now: i64,
+) -> Result<&'static str> {
+    let health = health_probe(manifest).ok_or(TRANSITION)?;
+    if row.package()?.as_ref() != Some(package) {
+        return Err(EVIDENCE);
+    }
+    if observed > now
+        || observed < row.installed_at_ms.ok_or(TRANSITION)?
+        || now - observed >= millis(health.stale_after.as_str())
+        || row
+            .health_observed_at_ms
+            .is_some_and(|last| observed <= last)
+    {
+        return Err(ResourceError::Conflict("capability_health_observation"));
+    }
+    let ok = probe == ProbeResult::Healthy;
+    let failures = if ok {
+        0
+    } else {
+        (row.health_failures + 1).min(REPEATED_FAILURES)
+    };
+    let persistent = failures >= REPEATED_FAILURES;
+    let disable = persistent && row.lifecycle()? == CapabilityLifecycle::Active;
+    sqlx::query(
+        "UPDATE capability_versions SET health_observed_at_ms=?, health_ok=?, health_failures=?,
+           lifecycle=CASE WHEN ? THEN 'disabled' ELSE lifecycle END,
+           retirement_reason=CASE WHEN retirement_reason='owner_nominated' THEN retirement_reason
+             WHEN ? THEN 'persistent_failure' WHEN ? THEN NULL ELSE retirement_reason END
+         WHERE seq=?",
+    )
+    .bind(observed)
+    .bind(ok)
+    .bind(failures)
+    .bind(disable)
+    .bind(persistent)
+    .bind(ok)
+    .bind(row.seq)
+    .execute(&mut **tx)
+    .await
+    .map_err(unavailable)?;
+    Ok(match (ok, disable) {
+        (true, _) => "health_passed",
+        (false, true) => "disabled_after_failed_health",
+        (false, false) => "health_failed",
+    })
+}
+
+async fn set_lifecycle(
+    tx: &mut Transaction<'_, Sqlite>,
+    seq: i64,
+    state: &'static str,
+) -> Result<()> {
+    sqlx::query("UPDATE capability_versions SET lifecycle=? WHERE seq=?")
+        .bind(state)
+        .bind(seq)
+        .execute(&mut **tx)
+        .await
+        .map_err(unavailable)?;
+    Ok(())
+}
+
+async fn drained(tx: &mut Transaction<'_, Sqlite>, seq: i64) -> Result<()> {
+    let running: bool = sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM capability_audit WHERE capability_seq=? AND outcome='running')")
+        .bind(seq).fetch_one(&mut **tx).await.map_err(unavailable)?;
+    if running {
+        return Err(ResourceError::Conflict("capability_invocations_pending"));
+    }
+    Ok(())
+}
+
+async fn retire(
+    tx: &mut Transaction<'_, Sqlite>,
+    row: &VersionRow,
+    manifest: &ManifestV1,
+    evidence: &RetirementEvidence,
+    now: i64,
+) -> Result<()> {
+    let version = row.registered(now)?;
+    if version.retirement_candidate.is_none() {
+        return Err(TRANSITION);
+    }
+    if version.package.as_ref() != Some(&evidence.package)
+        || (version.required_tier == ReviewTier::T2 && evidence.owner_approval_sha256.is_none())
+        || manifest.state.is_some() != evidence.archive.is_some()
+    {
+        return Err(EVIDENCE);
+    }
+    drained(tx, row.seq).await?;
+    sqlx::query("UPDATE capability_chat_grants SET enabled=0 WHERE capability_seq=?")
+        .bind(row.seq)
+        .execute(&mut **tx)
+        .await
+        .map_err(unavailable)?;
+    sqlx::query("UPDATE capability_versions SET lifecycle='retired', finalizer=? WHERE seq=?")
+        .bind(json(evidence)?)
+        .bind(row.seq)
+        .execute(&mut **tx)
+        .await
+        .map_err(unavailable)?;
+    Ok(())
+}
