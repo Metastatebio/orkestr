@@ -1,0 +1,16 @@
+schema_version: 1
+id: fixture.debian-rehearsal
+kind: skill
+version: 1.0.0
+owner:
+  thread: thread:example-owner
+grants:
+  default: deny
+  chats: []
+permissions: []
+trigger: null
+subscribes: []
+alert_route:
+  default: info
+  to: owner_thread
+  escalate: owner_digest

@@ -1,0 +1,22 @@
+{
+  "files": {
+    "SKILL.md": {
+      "bytes": 159,
+      "mode": 420,
+      "sha256": "4d5b6d7a6900836426a160e24457e53e3160dd81e95d3fa6cb65bbec5460846c"
+    },
+    "orkestr.yaml": {
+      "bytes": 266,
+      "mode": 420,
+      "sha256": "f3c1bd112b109ebfec01ce5ba7089143127ed4ebb196aebe2d887d794aa7d0ed"
+    }
+  },
+  "format": "orkestr-capability-review-v1",
+  "id": "fixture.debian-rehearsal",
+  "manifest": "capabilities/fixtures/debian/prior/orkestr.yaml",
+  "review": {
+    "reference": "ORK-921 W2-05 P1-4 isolated rehearsal fixture",
+    "tier": "T0"
+  },
+  "version": "1.0.0"
+}

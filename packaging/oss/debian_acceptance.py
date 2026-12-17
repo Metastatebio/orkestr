@@ -7,6 +7,7 @@ import os
 from pathlib import Path
 import pwd
 import shutil
+import stat
 import subprocess
 import sys
 from tempfile import TemporaryDirectory
@@ -18,6 +19,8 @@ import deb
 import deb_repository
 
 EPOCH = 1735689600
+PRODUCT_PACKAGES = {'orkestr-core', 'orkestr-ui', 'orkestr-broker', 'orkestr-service-tools', 'orkestr-wa-adapter'}
+REHEARSAL_CAPABILITY = 'orkestr-cap-fixture.debian-rehearsal'
 
 
 def run(*command: str | Path, cwd: Path | None = None, env: dict | None = None,
@@ -42,7 +45,7 @@ def fixture_signer(home: Path, label: str) -> tuple[str, Path]:
 
 def fixture_catalog(directory: Path, origin: str, package: str) -> Path:
     directory.mkdir()
-    stage = 'capabilities/' + package
+    stage = ('private-packages/' if origin == 'Orkestr-Private' else 'capabilities/') + package
     entries = []
     for version in ('1.0.0', '1.1.0'):
         payload = {'orkestr.yaml': (f'id: fixture.health\nversion: {version}\n'.encode(), 0o644),
@@ -96,20 +99,59 @@ def checked_download(entry: dict, directory: Path, env: dict) -> Path:
     return path
 
 
-def install_roundtrip(path: Path, archives: list[Path], image: str | None) -> None:
+def installed_inventory(root: Path, entries: list[dict]) -> None:
+    state = root / 'var/lib/dpkg'
+    status = {}
+    for stanza in (state / 'status').read_text().split('\n\n'):
+        fields = dict(line.split(': ', 1) for line in stanza.splitlines() if ': ' in line and not line.startswith(' '))
+        if fields.get('Package', '').startswith('orkestr-'):
+            status[fields['Package']] = (fields['Version'], fields['Status'])
+    deb.require(status == {entry['package']: (entry['version'], 'install ok installed') for entry in entries},
+                'installed package identities differ from the selected Debian lock')
+    expected = {}
+    for entry in entries:
+        name = entry['package']
+        lists = list((state / 'info').glob(f'{name}.list')) + list((state / 'info').glob(f'{name}:*.list'))
+        deb.require(len(lists) == 1, 'expected one installed dpkg inventory for each package')
+        files = {path for path in lists[0].read_text().splitlines() if (root / path.lstrip('/')).is_file()}
+        deb.require(files == entry['files'].keys(), 'installed dpkg ownership differs from the package catalog')
+        expected.update(entry['files'])
+    actual = {}
+    for path in (root / deb.STAGE).rglob('*'):
+        info = path.lstat()
+        if stat.S_ISDIR(info.st_mode):
+            continue
+        deb.require(stat.S_ISREG(info.st_mode), 'unexpected installed Debian file type')
+        actual['/' + path.relative_to(root).as_posix()] = {
+            'sha256': deb.file_sha(path), 'bytes': info.st_size, 'mode': stat.S_IMODE(info.st_mode)}
+    deb.require(expected == actual, 'installed Debian payload differs from the package catalog')
+
+
+def install_roundtrip(path: Path, prior: list[tuple[Path, dict]],
+                      current: list[tuple[Path, dict]], image: str | None) -> list[dict]:
+    required = PRODUCT_PACKAGES | {REHEARSAL_CAPABILITY}
+    versions = [{entry['package']: entry['version'] for _, entry in release} for release in (prior, current)]
+    deb.require(all(set(lock) == required for lock in versions), 'rehearsal requires all five product packages and a capability')
+    for release in (prior, current):
+        deb.verify_install_set(release)
+    for name in sorted(required):
+        run('dpkg', '--compare-versions', versions[0][name], 'lt', versions[1][name])
+
     path.mkdir()
-    state = path / 'root/var/lib/dpkg'
+    root = path / 'root'
+    state = root / 'var/lib/dpkg'
     state.mkdir(parents=True)
-    (state / 'status').touch()
-    (path / 'root/etc').mkdir()
-    (path / 'root/etc/schema-version').write_text('135\n')
-    (path / 'root/opt').mkdir()
-    selector = path / 'root/opt/current'
+    (root / 'etc').mkdir()
+    schema = root / 'etc/schema-version'
+    schema.write_text('135\n')
+    (root / 'opt').mkdir()
+    selector = root / 'opt/current'
     selector.symlink_to('accepted-release')
     if image:
-        runner = ['docker', 'run', '--rm', '--network', 'none', '--read-only', '--tmpfs', '/run',
-                  '--user', f'{os.getuid()}:{os.getgid()}', '--volume', f'{path}:/fixture:rw',
-                  '--entrypoint', '/usr/bin/dpkg', image]
+        sandbox = ['docker', 'run', '--rm', '--network', 'none', '--read-only', '--tmpfs', '/run',
+                   '--user', f'{os.getuid()}:{os.getgid()}', '--volume', f'{path}:/fixture:rw']
+        runner = [*sandbox, '--entrypoint', '/usr/bin/dpkg', image]
+        os_status = run(*sandbox, '--entrypoint', '/bin/cat', image, '/var/lib/dpkg/status')
         mount = Path('/fixture')
     else:
         empty_config = path / 'empty-dpkg.cfg'
@@ -118,36 +160,47 @@ def install_roundtrip(path: Path, archives: list[Path], image: str | None) -> No
                   '--die-with-parent', '--ro-bind', '/', '/', '--tmpfs', '/run',
                   '--ro-bind', empty_config, '/etc/dpkg/dpkg.cfg',
                   '--tmpfs', '/etc/dpkg/dpkg.cfg.d', '--bind', path, path, '/usr/bin/dpkg']
+        os_status = Path('/var/lib/dpkg/status').read_bytes()
         mount = path
-    expected_versions = ('1.0.0', '1.1.0', '1.0.0')
-    for archive, version in zip(archives, expected_versions, strict=True):
+
+    # Seed OS dependency metadata from the matching base system. dpkg still
+    # resolves and checks Depends normally against the disposable status file.
+    os_packages = [stanza for stanza in os_status.split(b'\n\n')
+                   if stanza and not stanza.startswith(b'Package: orkestr-')]
+    (state / 'status').write_bytes(b'\n\n'.join(os_packages) + b'\n\n')
+    for archive, _ in [*prior, *current]:
         shutil.copyfile(archive, path / archive.name)
+    phases = []
+    for phase, release in (('install', prior), ('upgrade', current), ('downgrade', prior)):
         run(*runner, '--force-not-root', f'--root={mount}/root', f'--log={mount}/dpkg.log',
-            '--install', mount / archive.name)
-        status = (state / 'status').read_text()
-        installed = path / 'root' / deb.STAGE / 'capabilities/orkestr-cap-fixture.health/orkestr.yaml'
-        deb.require(f'\nVersion: {version}\n' in status and '\nStatus: install ok installed\n' in status
-                    and f'version: {version}\n' in installed.read_text(), 'installed version mismatch')
-        deb.require(selector.readlink() == Path('accepted-release') and
-                    (path / 'root/etc/schema-version').read_text() == '135\n', 'selector or schema was changed')
+            '--install', *(mount / archive.name for archive, _ in release))
+        entries = [entry for _, entry in release]
+        installed_inventory(root, entries)
+        deb.require(selector.readlink() == Path('accepted-release') and schema.read_bytes() == b'135\n',
+                    'selector or schema was changed')
+        phases.append({'phase': phase, 'versions': {entry['package']: entry['version'] for entry in entries}})
+    return phases
 
 
-def acceptance(catalog: Path, architecture: str, image: str | None) -> dict:
+def catalog_entries(path: Path) -> list[dict]:
+    value = json.loads(path.read_bytes())
+    deb.require(value['format'] == deb.CATALOG and value['packages'], 'expected Debian package catalog')
+    return value['packages']
+
+
+def acceptance(catalog: Path, prior_catalog: Path, capabilities: Path, architecture: str, image: str | None) -> dict:
     with TemporaryDirectory(prefix='orkestr-deb-acceptance-') as temp:
         root = Path(temp)
         keys = root / 'keys'
         keys.mkdir(mode=0o700)
         public_repo, private_repo = root / 'public', root / 'private'
-        public_catalog = fixture_catalog(root / 'public-fixture', 'Orkestr-Public', 'orkestr-cap-fixture.health')
         private_catalog = fixture_catalog(root / 'private-fixture', 'Orkestr-Private', 'orkestr-private-fixture')
-        duplicate_build = fixture_catalog(root / 'repeat-fixture', 'Orkestr-Public', 'orkestr-cap-fixture.health')
-        deb.require(public_catalog.read_bytes() == duplicate_build.read_bytes(), 'fixture rebuild digest drift')
         with patch.dict(os.environ, {'GNUPGHOME': str(keys)}):
             try:
                 public_signer, public_key = fixture_signer(keys, 'Fixture Public Archive')
                 private_signer, private_key = fixture_signer(keys, 'Fixture Private Archive')
                 deb_repository.assemble(public_repo, 'Orkestr-Public', [architecture],
-                                        [catalog, public_catalog], public_signer)
+                                        [catalog, prior_catalog, capabilities], public_signer)
                 deb_repository.assemble(private_repo, 'Orkestr-Private', [architecture],
                                         [private_catalog], private_signer)
             finally:
@@ -156,13 +209,24 @@ def acceptance(catalog: Path, architecture: str, image: str | None) -> dict:
         run('apt-get', 'update', env=env)
         downloads = root / 'downloads'
         downloads.mkdir()
-        product = json.loads(catalog.read_bytes())['packages']
-        public = json.loads(public_catalog.read_bytes())['packages']
-        private = json.loads(private_catalog.read_bytes())['packages']
-        for entry in [*product, *private]:
-            checked_download(entry, downloads, env)
-        older, newer = [checked_download(entry, downloads, env) for entry in public]
-        install_roundtrip(root / 'install', [older, newer, older], image)
+        product, prior, capability, private = map(catalog_entries, (catalog, prior_catalog, capabilities, private_catalog))
+        deb.require(len(capability) == 2 and all(row['package'] == REHEARSAL_CAPABILITY
+                                                and row['provenance'].get('review_sha256') for row in capability),
+                    'expected two versions of the reviewed rehearsal capability')
+
+        def download(entries: list[dict]) -> list[tuple[Path, dict]]:
+            return [(checked_download(entry, downloads, env), entry) for entry in entries]
+
+        current_archives = download(product)
+        prior_archives = download(prior)
+        capability_archives = download(capability)
+        private_archives = download(private)
+        # A lock has one version of each package, including every runtime
+        # capability and any co-installed private package.
+        deb.verify_install_set([*current_archives, capability_archives[1], private_archives[1]])
+        phases = install_roundtrip(root / 'install', [*prior_archives, capability_archives[0]],
+                                  [item for item in current_archives if item[1]['package'] in PRODUCT_PACKAGES]
+                                  + [capability_archives[1]], image)
 
         wrong_key = client(root / 'wrong-key', [(public_repo, private_key)], architecture)
         deb.require(b'NO_PUBKEY' in run('apt-get', 'update', env=wrong_key, success=False),
@@ -179,21 +243,23 @@ def acceptance(catalog: Path, architecture: str, image: str | None) -> dict:
         unsigned = client(root / 'unsigned', [(public_repo, public_key)], architecture)
         deb.require(b'is not signed' in run('apt-get', 'update', env=unsigned, success=False),
                     'apt did not reject unsigned repository metadata')
-    return {'verified_product_packages': len(product), 'verified_fixture_packages': len(public) + len(private),
-            'signed_origins': list(deb.ORIGINS), 'negative_cases': ['wrong key', 'modified signature', 'unsigned'],
-            'dpkg_versions': ['1.0.0', '1.1.0', '1.0.0'], 'repeat_fixture_digest_match': True}
+    return {'verified_product_packages': len(product), 'verified_prior_product_packages': len(prior),
+            'verified_fixture_packages': len(capability) + len(private), 'dpkg_phases': phases,
+            'signed_origins': list(deb.ORIGINS), 'negative_cases': ['wrong key', 'modified signature', 'unsigned']}
 
 
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--catalog', required=True, type=Path)
     parser.add_argument('--repeat', required=True, type=Path)
+    parser.add_argument('--prior', required=True, type=Path)
+    parser.add_argument('--rehearsal-capabilities', required=True, type=Path)
     parser.add_argument('--architecture', required=True, choices=deb.ARCHITECTURES)
     parser.add_argument('--dpkg-image', help='Existing local image to use for isolated installation')
     parser.add_argument('--report', required=True, type=Path)
     args = parser.parse_args()
     deb.require(args.catalog.read_bytes() == args.repeat.read_bytes(), 'repeat product build digest drift')
-    report = acceptance(args.catalog, args.architecture, args.dpkg_image)
+    report = acceptance(args.catalog, args.prior, args.rehearsal_capabilities, args.architecture, args.dpkg_image)
     report['repeat_product_digest_match'] = True
     with args.report.open('xb') as stream:
         stream.write(deb.json_bytes(report))

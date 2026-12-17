@@ -36,8 +36,7 @@ def assemble(output: Path, origin: str, architectures: list[str], catalogs: list
             filename = deb.package_filename(name, entry['version'], arch)
             deb.require(entry['provenance']['apt_origin'] == origin
                         and arch in (*architectures, 'all'), 'archive origin or architecture mismatch')
-            deb.require(name.startswith('orkestr-private-') == (origin == 'Orkestr-Private'),
-                        'package namespace does not match the apt origin')
+            deb.check_origin_paths(entry)
             package = catalog_path.parent / filename
             deb.verify(package, entry)
             for path in entry['files']:

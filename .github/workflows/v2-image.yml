@@ -14,6 +14,8 @@ on:
   workflow_dispatch:
 permissions:
   contents: read
+env:
+  DEBIAN_PRIOR_SOURCE: 201b8c09762549f88941941752e851a991e4e41d
 # A newer run replaces an older one for the same PR, and a newer push to
 # integration replaces the older integration run. Manual runs and the
 # ci/image-cache/** branches keep a unique group and are never cancelled.
@@ -60,7 +62,9 @@ jobs:
         run: |
           test "$(docker info --format '{{.Architecture}}')" = x86_64
       - name: Failure-oriented bootstrap checks
-        run: python3 -I -S -B -m unittest discover -s packaging/oss/tests -v
+        run: |
+          python3 -I -S -B -m unittest discover -s packaging/oss/tests -v
+          python3 -I -S -B -m unittest discover -s packaging/service/tests -p test_deb.py -v
       - name: Reserve this architecture's share of measured free cache space
         id: cache-allowance
         if: ${{ github.event_name == 'push' || github.event_name == 'workflow_dispatch' }}
@@ -129,19 +133,29 @@ jobs:
         run: python3 -B -I -S tools/binary_size_budget.py "$RUNNER_TEMP/bundle"
         env:
           PYTHONDONTWRITEBYTECODE: '1'
+      - name: Export a pinned prior candidate bundle for Debian rollback
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
+        with:
+          context: .
+          file: packaging/oss/Dockerfile
+          builder: ${{ steps.builder.outputs.name }}
+          build-args: |
+            SOURCE_COMMIT=${{ env.DEBIAN_PRIOR_SOURCE }}
+            SOURCE_REPOSITORY=${{ env.SOURCE_REPOSITORY }}
+            BUILD_JOBS=4
+          push: false
+          target: bundle
+          outputs: type=local,dest=${{ runner.temp }}/prior-bundle
+          cache-from: type=gha,version=2,scope=v2-image-v1-amd64-${{ hashFiles('packaging/oss/Dockerfile', 'rust-toolchain.toml', 'Cargo.lock', 'ci/browser-dependencies/package-lock.json') }},timeout=2m
       - name: Verify Debian packages in signed throwaway apt origins
         env:
           SOURCE: ${{ github.event.pull_request.head.sha || github.sha }}
           PYTHONDONTWRITEBYTECODE: '1'
         run: |
-          for output in debian debian-repeat; do
-            python3 -I -S -B packaging/service/build_debs.py \
-              --checkout . --source "$SOURCE" --bundle "$RUNNER_TEMP/bundle" \
-              --output "$RUNNER_TEMP/$output"
-          done
-          python3 -I -S -B packaging/oss/debian_acceptance.py \
-            --catalog "$RUNNER_TEMP/debian/packages.json" --repeat "$RUNNER_TEMP/debian-repeat/packages.json" \
-            --architecture amd64 --dpkg-image orkestr-v2:fresh --report "$RUNNER_TEMP/debian/apt-acceptance.json"
+          bash packaging/oss/debian_inputs.sh amd64 "$RUNNER_TEMP" "$DEBIAN_PRIOR_SOURCE"
+          python3 -I -S -B packaging/oss/debian_ci.py \
+            --source "$SOURCE" --prior-source "$DEBIAN_PRIOR_SOURCE" --work "$RUNNER_TEMP" \
+            --architecture amd64 --dpkg-image orkestr-v2:fresh
       - name: Retain verified Debian build artifacts
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
@@ -308,7 +322,9 @@ jobs:
         run: |
           test "$(docker info --format '{{.Architecture}}')" = aarch64
       - name: Failure-oriented bootstrap checks
-        run: python3 -I -S -B -m unittest discover -s packaging/oss/tests -v
+        run: |
+          python3 -I -S -B -m unittest discover -s packaging/oss/tests -v
+          python3 -I -S -B -m unittest discover -s packaging/service/tests -p test_deb.py -v
       - name: Reserve this architecture's share of measured free cache space
         id: cache-allowance
         if: ${{ github.event_name == 'push' || github.event_name == 'workflow_dispatch' }}
@@ -377,19 +393,29 @@ jobs:
         run: python3 -B -I -S tools/binary_size_budget.py "$RUNNER_TEMP/bundle"
         env:
           PYTHONDONTWRITEBYTECODE: '1'
+      - name: Export a pinned prior candidate bundle for Debian rollback
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
+        with:
+          context: .
+          file: packaging/oss/Dockerfile
+          builder: ${{ steps.builder.outputs.name }}
+          build-args: |
+            SOURCE_COMMIT=${{ env.DEBIAN_PRIOR_SOURCE }}
+            SOURCE_REPOSITORY=${{ env.SOURCE_REPOSITORY }}
+            BUILD_JOBS=4
+          push: false
+          target: bundle
+          outputs: type=local,dest=${{ runner.temp }}/prior-bundle
+          cache-from: type=gha,version=2,scope=v2-image-v1-arm64-${{ hashFiles('packaging/oss/Dockerfile', 'rust-toolchain.toml', 'Cargo.lock', 'ci/browser-dependencies/package-lock.json') }},timeout=2m
       - name: Verify Debian packages in signed throwaway apt origins
         env:
           SOURCE: ${{ github.event.pull_request.head.sha || github.sha }}
           PYTHONDONTWRITEBYTECODE: '1'
         run: |
-          for output in debian debian-repeat; do
-            python3 -I -S -B packaging/service/build_debs.py \
-              --checkout . --source "$SOURCE" --bundle "$RUNNER_TEMP/bundle" \
-              --output "$RUNNER_TEMP/$output"
-          done
-          python3 -I -S -B packaging/oss/debian_acceptance.py \
-            --catalog "$RUNNER_TEMP/debian/packages.json" --repeat "$RUNNER_TEMP/debian-repeat/packages.json" \
-            --architecture arm64 --dpkg-image orkestr-v2:fresh --report "$RUNNER_TEMP/debian/apt-acceptance.json"
+          bash packaging/oss/debian_inputs.sh arm64 "$RUNNER_TEMP" "$DEBIAN_PRIOR_SOURCE"
+          python3 -I -S -B packaging/oss/debian_ci.py \
+            --source "$SOURCE" --prior-source "$DEBIAN_PRIOR_SOURCE" --work "$RUNNER_TEMP" \
+            --architecture arm64 --dpkg-image orkestr-v2:fresh
       - name: Retain verified Debian build artifacts
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:

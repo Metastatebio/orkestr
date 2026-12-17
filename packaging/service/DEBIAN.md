@@ -19,44 +19,52 @@ release directory because an upgrade replaces files in the Debian staging tree.
 
 ## Local build and verification
 
-Run against a clean checkout and its exact image CI `bundle` directory.
-The output directories must be new.
+Run against a clean checkout with its exact image CI bundle in `$work/bundle`
+and a sealed bundle for `$prior` in `$work/prior-bundle`. Use the prior public
+commit pinned in the image workflow and a fresh work directory.
 
 ```sh
 export PYTHONDONTWRITEBYTECODE=1
 source=$(git rev-parse HEAD)
-for output in /tmp/orkestr-debs /tmp/orkestr-debs-repeat; do
-  python3 -I -S -B packaging/service/build_debs.py \
-    --checkout . --source "$source" --bundle "$bundle" --output "$output"
-done
-python3 -I -S -B packaging/oss/debian_acceptance.py \
-  --catalog /tmp/orkestr-debs/packages.json --repeat /tmp/orkestr-debs-repeat/packages.json \
-  --architecture amd64 --report /tmp/orkestr-deb-acceptance.json
+bash packaging/oss/debian_inputs.sh amd64 "$work" "$prior"
+python3 -I -S -B packaging/oss/debian_ci.py \
+  --source "$source" --prior-source "$prior" --work "$work" --architecture amd64
 ```
 
-The fixture uses GnuPG and apt with disposable keys and client state. Its dpkg
-root uses bubblewrap locally or the existing runtime image in image CI. It
-compares exact-version downloads against both the catalog SHA-256 and the
-`dpkg-deb --contents` file list, and exercises install, upgrade and downgrade.
+The acceptance client downloads exact versions from two signed fixture origins
+and checks their SHA-256 and `dpkg-deb --contents` inventories. The five real
+product packages and two independently reviewable versions of the inert
+capability fixture exercise install, upgrade and downgrade. The disposable
+root runs dpkg with OS dependency metadata from the matching base system.
+It checks each selected version, ownership, file hashes and modes, and the
+selector and schema marker after each step. Local runs use bubblewrap and
+image CI uses the runtime image. The acceptance capability stays in the CI
+fixture catalog.
 
 ## Capability inputs
 
-A trusted intake job supplies `--capabilities-plan`, `--capability-validator`
-(the W1-01 `capability_contract MANIFEST` executable) and `--gitleaks` (the approved
-scanner). The plan is JSON with `format` set to `orkestr-capability-debs-v1`,
-`source_commit` set to the exact product SHA, and a `capabilities` array. Every
-entry names `manifest` (the tracked `capabilities/.../orkestr.yaml`),
-`manifest_sha256`, the validator-confirmed `id` and `version`, `review_sha256`
-(the exact-source ADR 0003 review receipt digest) and `files` (closed list of
-tracked package-relative paths, including `orkestr.yaml` and `SKILL.md`). The
-intake job verifies the review receipt and confirms that the plan describes
-that manifest, source and payload before invoking the packager. The packager
-revalidates the manifest, verifies its digest and scans the selected payload.
-It refuses to skip a runtime manifest. W1 contract and test fixtures belong
-under test or fixture directories. Capability package names retain the ID
-with underscores encoded as `+`, and the catalog retains the original ID.
-Bump the manifest version for every capability payload change. The repository
-builder refuses different `.deb` bytes at identical Debian coordinates.
+Each native image job checks out the pinned W1 contract, builds its normalized
+JSON validator and obtains the digest-pinned Gitleaks scanner. Intake generates
+an `orkestr-capability-debs-v1` plan bound to the exact Git commit served by the
+paired bundle. It accounts for every tracked runtime manifest in
+`capabilities/`. The standalone `build_debs.py` CLI also accepts this plan,
+validator and scanner as explicit arguments.
+
+A runtime manifest's directory contains a `debian-review.json` receipt using
+`orkestr-capability-review-v1`. Its review tier and reference identify the
+approval reviewed under ADR 0003. The receipt and payload are both part of
+the source reviewed for the release. The receipt binds the manifest path,
+capability ID and version, and a closed map of package-relative filenames
+to their SHA-256, byte count and Git mode. Include `orkestr.yaml`, `SKILL.md`
+and all declared schemas and health probes. The packager reads the receipt
+and payload from Git, compares the plan and verifies the exact file bytes.
+It then validates the manifest and scans the files with redacted Gitleaks.
+It derives capability naming, version and digests from the verified inputs.
+
+Test manifests belong under test or fixture directories. Capability package
+names encode underscores as `+`. The catalog retains the original ID. Bump
+the manifest version for every payload change. The repository builder refuses
+different `.deb` bytes at identical Debian coordinates.
 
 ## Signed snapshots and downstream custody
 
@@ -65,7 +73,12 @@ builder refuses different `.deb` bytes at identical Debian coordinates.
 environment. Pass `--origin Orkestr-Public` or `--origin Orkestr-Private`, a
 `--catalog` for each included build, and `--architecture` for each included
 native architecture. Keep private-archive packages in the `orkestr-private-*`
-namespace and sign the two origins with separate approved keys. Fixture keys
+namespace, with payloads rooted at `deb-stage/private-packages/<package>`.
+Sign the two origins with separate approved keys. Both signers enforce the
+stage partition. Before invoking dpkg for a lock, pass all selected public
+and private archives together to `deb.verify_install_set` to validate the
+whole inventory and refuse any shared file or file/directory collision.
+Fixture keys
 are for the throwaway client. The signer needs only reviewed, exact-build
 catalogs and access to the authorized archive-signing agent.
 

@@ -11,6 +11,7 @@ from tempfile import TemporaryDirectory
 from typing import BinaryIO
 
 STAGE = PurePosixPath('usr/lib/orkestr/deb-stage')
+PRIVATE_STAGE = STAGE / 'private-packages'
 CATALOG = 'orkestr-debian-packages-v1'
 ORIGINS = ('Orkestr-Public', 'Orkestr-Private')
 ARCHITECTURES = ('amd64', 'arm64')
@@ -73,6 +74,42 @@ def check_ownership(owners: dict[str, str], path: str, package: str) -> None:
                    for other in owners)
     require(not conflict, 'Debian package file ownership conflict')
     owners[path] = package
+
+
+def check_lock(entries: list[dict]) -> None:
+    """Check all packages selected by one lock, regardless of archive or architecture."""
+    owners: dict[str, str] = {}
+    names: set[str] = set()
+    for entry in entries:
+        name = entry['package']
+        require(name not in names, 'duplicate package in Debian lock')
+        names.add(name)
+        for path in entry['files']:
+            check_ownership(owners, path, name)
+
+
+def check_origin_paths(entry: dict) -> None:
+    """Keep the archives disjoint even when their signers never see the other catalog."""
+    name = entry['package']
+    origin = entry['provenance']['apt_origin']
+    require(origin in ORIGINS and name.startswith('orkestr-private-') == (origin == 'Orkestr-Private'),
+            'package namespace does not match the apt origin')
+    private_root = PurePosixPath('/') / PRIVATE_STAGE
+    for filename in entry['files']:
+        path = PurePosixPath(filename)
+        if origin == 'Orkestr-Private':
+            require(private_root / name in path.parents, 'private package is outside its assigned stage root')
+        else:
+            require(private_root != path and private_root not in path.parents and path not in private_root.parents,
+                    'public package overlaps the private stage root')
+
+
+def verify_install_set(archives: list[tuple[Path, dict]]) -> None:
+    """Refuse the complete lock before the installer writes to dpkg state."""
+    check_lock([entry for _, entry in archives])
+    for archive, entry in archives:
+        check_origin_paths(entry)
+        verify(archive, entry)
 
 
 def build(output: Path, name: str, version: str, arch: str, component: str, payload: Payload,
