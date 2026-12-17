@@ -13,7 +13,7 @@
   },
   "format": "orkestr-capability-review-v1",
   "id": "fixture.debian-rehearsal",
-  "manifest": "capabilities/fixtures/debian/current/orkestr.yaml",
+  "manifest": "capabilities/fixtures/debian/updated/orkestr.yaml",
   "review": {
     "reference": "ORK-921 W2-05 P1-4 isolated rehearsal fixture",
     "tier": "T0"

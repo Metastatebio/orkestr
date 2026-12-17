@@ -20,7 +20,7 @@ def build_rehearsal_capability(checkout: Path, source: str, output: Path, valida
     output.mkdir()
     license_file = build_debs.from_tree(checkout, source, ['LICENSE'])['LICENSE']
     packages = []
-    for version in ('prior', 'current'):
+    for version in ('prior', 'updated'):
         manifest = (FIXTURE / version / 'orkestr.yaml').as_posix()
         row, _ = build_debs.review_row(checkout, source, manifest)
         payload, evidence = build_debs.reviewed_payload(checkout, source, row, validator, scanner)
