@@ -1,7 +1,7 @@
 //! Versioned Core registry API. Evidence fields identify records held by
 //! the review and release systems. They carry neither credentials nor paths.
 use super::{CapabilityId, CapabilityManifest, OperationName, PackageVersion, ThreadRef};
-use crate::ConversationId;
+use crate::{ConversationId, OwnerId};
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
@@ -45,6 +45,12 @@ impl From<EvidenceDigest> for String {
 #[serde(try_from = "String", into = "String")]
 pub struct SourceCommit(String);
 
+impl SourceCommit {
+    pub fn as_str(&self) -> &str {
+        &self.0
+    }
+}
+
 impl TryFrom<String> for SourceCommit {
     type Error = &'static str;
 
@@ -87,11 +93,12 @@ pub struct ReviewEvidence {
     /// SHA-256 of Core's normalized JSON representation of the manifest.
     pub manifest_sha256: EvidenceDigest,
     pub source_commit: SourceCommit,
-    pub ci_sha256: EvidenceDigest,
-    pub independent_review_sha256: EvidenceDigest,
-    pub coordinator_review_sha256: Option<EvidenceDigest>,
-    /// Required for T2. Recorded only by a password-authenticated owner.
-    pub owner_approval_sha256: Option<EvidenceDigest>,
+    pub repository: String,
+    pub merged_pull_request: u64,
+    pub successful_ci_run: u64,
+    pub independent_review: u64,
+    pub coordinator_review: Option<u64>,
+    pub owner_approval: Option<Uuid>,
 }
 
 #[derive(Clone, Debug, Eq, PartialEq, Deserialize, Serialize)]
@@ -116,7 +123,7 @@ pub struct StateArchiveEvidence {
 pub struct RetirementEvidence {
     pub package: PackageEvidence,
     pub registration_release_sha256: EvidenceDigest,
-    pub owner_approval_sha256: Option<EvidenceDigest>,
+    pub owner_approval: Option<Uuid>,
     pub archive: Option<StateArchiveEvidence>,
 }
 
@@ -138,9 +145,45 @@ pub enum LifecycleAction {
     Activate,
     Disable,
     NominateRetirement,
+    Rollback {
+        evidence: PackageRollbackEvidence,
+    },
     Retire {
         evidence: RetirementEvidence,
     },
+}
+
+/// The exact bytes of `payload` are signed by each required issuer. The
+/// payload parses as CapabilityTrainAction and includes the target and expiry.
+#[derive(Clone, Debug, Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct SignedCapabilityAction {
+    pub payload: String,
+    pub train_signature: String,
+    pub independent_signature: Option<String>,
+    pub coordinator_signature: Option<String>,
+    pub owner_signature: Option<String>,
+}
+
+#[derive(Clone, Debug, Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct CapabilityTrainAction {
+    pub audience: String,
+    pub owner: OwnerId,
+    pub id: CapabilityId,
+    pub version: PackageVersion,
+    pub expected_audit_sequence: i64,
+    pub expires_at_ms: i64,
+    pub action: LifecycleAction,
+}
+
+#[derive(Clone, Debug, Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct PackageRollbackEvidence {
+    pub replacing_lock_sha256: EvidenceDigest,
+    pub restored_package: PackageEvidence,
+    pub restored_state: Option<StateArchiveEvidence>,
+    pub healthy_at_ms: Option<i64>,
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
@@ -204,6 +247,8 @@ pub struct CapabilityStatus {
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct RegisteredCapability {
     pub status: CapabilityStatus,
+    /// Revision required by a signed train action for this version.
+    pub audit_sequence: i64,
     pub manifest_sha256: EvidenceDigest,
     pub required_tier: ReviewTier,
     /// Latest recorded install for this ID, including its retirement tombstone.

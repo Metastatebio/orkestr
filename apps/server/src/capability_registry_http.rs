@@ -1,10 +1,15 @@
 use super::*;
+
+mod github;
 use axum::{
     extract::{rejection::JsonRejection, Path, Query},
     routing::put,
 };
 use orkestr_v2_contracts::capability::{registry::*, CapabilityId, PackageVersion};
-use orkestr_v2_store_sqlite::{capability_registry::RegistryViewer, ResourceError};
+use orkestr_v2_store_sqlite::{
+    capability_registry::{CapabilityIssuers, RegistryViewer},
+    ResourceError,
+};
 use serde::Deserialize;
 
 #[derive(Default, Deserialize)]
@@ -27,6 +32,10 @@ pub(crate) fn router() -> Router<AppState> {
             put(grant),
         )
         .route(CHAT_REGISTRY_PATH, get(chat_status))
+        .route(
+            "/api/v2/capabilities/train/lifecycle",
+            post(train_lifecycle),
+        )
         .layer(DefaultBodyLimit::max(REGISTRY_BODY_MAX))
 }
 
@@ -117,6 +126,39 @@ async fn lifecycle(
         state
             .store
             .change_capability_lifecycle(&owner, &id, &revision, &action)
+            .await
+            .map_err(failure)?,
+    ))
+}
+
+impl AppState {
+    /// Public verification keys supplied by trusted server startup.
+    pub fn with_capability_issuers(mut self, config: &str) -> Result<Self, &'static str> {
+        self.capability_issuers = Some(Arc::new(CapabilityIssuers::from_config(config)?));
+        Ok(self)
+    }
+
+    pub async fn reconcile_capability_invocations(&self) {
+        match self.store.reconcile_expired_capability_calls().await {
+            Ok(_) | Err(ResourceError::Conflict("capability_maintenance")) => (),
+            Err(_) => eprintln!("capability registry: invocation reconciliation failed"),
+        }
+    }
+}
+
+async fn train_lifecycle(
+    State(state): State<AppState>,
+    input: Result<Json<SignedCapabilityAction>, JsonRejection>,
+) -> Result<Response, Error> {
+    let issuers = state
+        .capability_issuers
+        .as_deref()
+        .ok_or_else(unauthorized)?;
+    let signed = body(input)?;
+    Ok(reply(
+        state
+            .store
+            .apply_capability_train_action(issuers, &signed, github::verify_review_source)
             .await
             .map_err(failure)?,
     ))

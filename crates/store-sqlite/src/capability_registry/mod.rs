@@ -1,15 +1,15 @@
-//! Core owns capability versions, scoped grants and audit. The release system
-//! keeps signed locks, package and review receipts, and verified state archives
-//! in its own custody. The registry records their digests after attestation by
-//! a password-authenticated owner. It never opens a package or a state path.
+//! Core owns capability versions, scoped grants and audit. Trusted issuers
+//! sign lifecycle actions and keep the referenced records in their custody.
 mod access;
+mod governance;
 mod lifecycle;
 #[cfg(test)]
 pub(crate) mod rollback_fixture;
 #[cfg(test)]
 pub(crate) mod tests;
 
-pub use access::{AuthorizedInvocation, CapabilityCall, RegistryViewer};
+pub use access::{AuthorizedInvocation, CapabilityCall, InvocationAuthorization, RegistryViewer};
+pub use governance::CapabilityIssuers;
 
 use crate::{
     conversation_resources::{now_ms, unavailable, Result},
@@ -31,6 +31,8 @@ const INACTIVE_MS: i64 = 30 * 24 * 60 * 60 * 1_000;
 #[derive(FromRow)]
 struct VersionRow {
     seq: i64,
+    #[sqlx(default)]
+    audit_sequence: i64,
     manifest: String,
     manifest_sha256: String,
     proposing_conversation_id: Option<String>,
@@ -39,6 +41,7 @@ struct VersionRow {
     review: Option<String>,
     package: Option<String>,
     current_install: bool,
+    previous_install_seq: Option<i64>,
     installed_at_ms: Option<i64>,
     health_observed_at_ms: Option<i64>,
     health_ok: Option<bool>,
@@ -111,6 +114,7 @@ impl VersionRow {
             };
         Ok(RegisteredCapability {
             status,
+            audit_sequence: self.audit_sequence,
             manifest_sha256: self
                 .manifest_sha256
                 .clone()
@@ -171,7 +175,8 @@ async fn version(
     version: &PackageVersion,
 ) -> Result<VersionRow> {
     sqlx::query_as(
-        "SELECT * FROM capability_versions WHERE owner_id=? AND capability_id=? AND version=?",
+        "SELECT v.*, (SELECT coalesce(max(seq),0) FROM capability_audit WHERE capability_seq=v.seq) AS audit_sequence
+         FROM capability_versions v WHERE owner_id=? AND capability_id=? AND version=?",
     )
     .bind(owner.to_string())
     .bind(id.as_str())
@@ -213,16 +218,47 @@ async fn event(
 }
 
 impl Store {
+    pub fn with_capability_write_fence(
+        self,
+        held: impl Fn() -> bool + Send + Sync + 'static,
+    ) -> Self {
+        self.capability_writes_held.get_or_init(|| Box::new(held));
+        self
+    }
+
+    fn check_registry_writes(&self) -> Result<()> {
+        if self.capability_writes_held.get().is_some_and(|held| held()) {
+            return Err(ResourceError::Conflict("capability_maintenance"));
+        }
+        Ok(())
+    }
+
+    async fn registry_write(&self) -> Result<Transaction<'_, Sqlite>> {
+        self.check_registry_writes()?;
+        let tx = self
+            .pool
+            .begin_with("BEGIN IMMEDIATE")
+            .await
+            .map_err(unavailable)?;
+        self.check_registry_writes()?;
+        Ok(tx)
+    }
+
+    async fn commit_registry_write(&self, tx: Transaction<'_, Sqlite>) -> Result<()> {
+        self.check_registry_writes()?;
+        tx.commit().await.map_err(unavailable)
+    }
+
     async fn registry_owner(
         &self,
         credential: &str,
         write: bool,
     ) -> Result<(Transaction<'_, Sqlite>, OwnerId)> {
-        let mut tx = self
-            .pool
-            .begin_with(if write { "BEGIN IMMEDIATE" } else { "BEGIN" })
-            .await
-            .map_err(unavailable)?;
+        let mut tx = if write {
+            self.registry_write().await?
+        } else {
+            self.pool.begin().await.map_err(unavailable)?
+        };
         let owner = crate::vault::browser_owner(&mut tx, credential)
             .await
             .map_err(|error| match error {
@@ -238,7 +274,8 @@ impl Store {
         }
         let (mut tx, owner) = self.registry_owner(credential, false).await?;
         let mut rows: Vec<VersionRow> = sqlx::query_as(
-            "SELECT * FROM capability_versions WHERE owner_id=? AND seq>? ORDER BY seq LIMIT ?",
+            "SELECT v.*, (SELECT coalesce(max(seq),0) FROM capability_audit WHERE capability_seq=v.seq) AS audit_sequence
+             FROM capability_versions v WHERE owner_id=? AND seq>? ORDER BY seq LIMIT ?",
         )
         .bind(owner.to_string())
         .bind(after)

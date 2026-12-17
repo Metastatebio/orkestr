@@ -108,6 +108,32 @@ async fn capability_registry_checkpoint_upgrade_and_guarded_inverse_preserve_see
         .unwrap()
         .entries
         .is_empty());
+    use std::sync::{
+        atomic::{AtomicBool, Ordering},
+        Arc,
+    };
+    let held = Arc::new(AtomicBool::new(false));
+    let reached_fence = Arc::new(tokio::sync::Notify::new());
+    let candidate = upgraded.clone().with_capability_write_fence({
+        let held = held.clone();
+        let reached_fence = reached_fence.clone();
+        move || {
+            reached_fence.notify_one();
+            held.load(Ordering::Acquire)
+        }
+    });
+    let writer = upgraded.pool.begin_with("BEGIN IMMEDIATE").await.unwrap();
+    let pending = tests::sample("skill", "1.0.0", &chat);
+    let request =
+        tokio::spawn(async move { candidate.propose_capability(tests::BROWSER, &pending).await });
+    reached_fence.notified().await;
+    held.store(true, Ordering::Release);
+    writer.commit().await.unwrap();
+    assert!(matches!(
+        request.await.unwrap(),
+        Err(ResourceError::Conflict("capability_maintenance"))
+    ));
+
     let mut tx = upgraded.pool.begin_with("BEGIN IMMEDIATE").await.unwrap();
     downgrade_unused(&mut tx).await;
     tx.commit().await.unwrap();

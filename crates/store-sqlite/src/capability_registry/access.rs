@@ -7,6 +7,7 @@ use orkestr_v2_contracts::capability::{Operation, OperationName};
 use sha2::{Digest, Sha256};
 use uuid::Uuid;
 
+const MAX_INVOCATION_TIMEOUT_MS: i64 = 5 * 60 * 1000;
 const DENIED: ResourceError = ResourceError::NotFound;
 const TURN_REFUSALS: (&str, &str) = ("capability_chat_unavailable", "capability_no_running_turn");
 
@@ -18,6 +19,10 @@ pub enum RegistryViewer<'a> {
 /// Input from the trusted gateway after schema validation and package
 /// verification. The HTTP registry does not expose a dispatch endpoint.
 pub struct CapabilityCall<'a> {
+    /// Stable caller-generated ID, retained before asking Core to dispatch.
+    pub request_id: Uuid,
+    /// The trusted runner must fence the work and all its effects by this budget.
+    pub timeout_ms: i64,
     pub id: &'a CapabilityId,
     pub version: &'a PackageVersion,
     pub operation: &'a OperationName,
@@ -27,8 +32,27 @@ pub struct CapabilityCall<'a> {
 
 pub struct AuthorizedInvocation {
     pub id: Uuid,
+    pub deadline_at_ms: i64,
     pub operation: Operation,
     pub package: PackageEvidence,
+}
+
+pub enum InvocationAuthorization {
+    Start(AuthorizedInvocation),
+    /// Core already recorded this request. A replay has no dispatch authority.
+    Recorded(InvocationReceipt),
+}
+
+#[derive(FromRow)]
+pub struct InvocationReceipt {
+    capability_seq: i64,
+    conversation_id: String,
+    operation: String,
+    argument_sha256: String,
+    invocation_package_sha256: String,
+    at_ms: i64,
+    pub deadline_at_ms: i64,
+    pub outcome: String,
 }
 
 impl Store {
@@ -81,7 +105,7 @@ impl Store {
             )
             .await?;
         }
-        tx.commit().await.map_err(unavailable)?;
+        self.commit_registry_write(tx).await?;
         Ok(CapabilityGrantStatus {
             conversation: conversation.clone(),
             enabled: change.enabled,
@@ -113,16 +137,22 @@ impl Store {
                 (tx, owner)
             }
         };
+        let now = now_ms();
+        let for_agent = matches!(viewer, RegistryViewer::RunningAgent(_));
         let mut rows: Vec<VersionRow> = sqlx::query_as(
             "SELECT v.* FROM capability_chat_grants g JOIN capability_versions v ON v.seq=g.capability_seq
              WHERE g.conversation_id=? AND g.enabled=1 AND v.owner_id=? AND v.current_install=1
-               AND v.lifecycle<>'retired' AND v.seq>? ORDER BY v.seq LIMIT ?",
+               AND v.lifecycle<>'retired' AND v.seq>?
+               AND (NOT ? OR (v.lifecycle='active' AND
+                 (json_extract(v.manifest,'$.kind')='skill'
+                  OR (v.health_ok=1 AND v.health_observed_at_ms<=? AND v.health_valid_until_ms>?))))
+             ORDER BY v.seq LIMIT ?",
         )
-        .bind(conversation.to_string()).bind(owner.to_string()).bind(after).bind(REGISTRY_PAGE_SIZE as i64 + 1)
+        .bind(conversation.to_string()).bind(owner.to_string()).bind(after)
+        .bind(for_agent).bind(now).bind(now).bind(REGISTRY_PAGE_SIZE as i64 + 1)
         .fetch_all(&mut *tx).await.map_err(unavailable)?;
         tx.commit().await.map_err(unavailable)?;
         let next_after = page_cursor(&mut rows);
-        let now = now_ms();
         let capabilities = rows
             .iter()
             .map(|row| row.status(row.manifest()?.v1(), now))
@@ -141,17 +171,40 @@ impl Store {
         grant: &str,
         conversation: &ConversationId,
         call: CapabilityCall<'_>,
-    ) -> Result<AuthorizedInvocation> {
-        if call.arguments.len() > REGISTRY_BODY_MAX {
+    ) -> Result<InvocationAuthorization> {
+        if call.arguments.len() > REGISTRY_BODY_MAX
+            || call.request_id.is_nil()
+            || !(1..=MAX_INVOCATION_TIMEOUT_MS).contains(&call.timeout_ms)
+        {
             return Err(ResourceError::Invalid);
         }
-        let mut tx = self
-            .pool
-            .begin_with("BEGIN IMMEDIATE")
-            .await
-            .map_err(unavailable)?;
+        let mut tx = self.registry_write().await?;
         let (owner, _, _) = agent_grant_turn(&mut tx, grant, conversation, TURN_REFUSALS).await?;
         let row = version(&mut tx, &owner, call.id, call.version).await?;
+        let hash = format!("{:x}", Sha256::digest(call.arguments));
+        let package_hash = crate::digest(&json(call.installed_package)?);
+        let receipt: Option<InvocationReceipt> = sqlx::query_as(
+            "SELECT capability_seq,conversation_id,operation,argument_sha256,invocation_package_sha256,
+                    at_ms,deadline_at_ms,outcome FROM capability_audit WHERE invocation_id=?",
+        )
+        .bind(call.request_id.to_string())
+        .fetch_optional(&mut *tx).await.map_err(unavailable)?;
+        if let Some(receipt) = receipt {
+            if receipt.capability_seq != row.seq
+                || receipt.conversation_id != conversation.to_string()
+                || receipt.operation != call.operation.as_str()
+                || receipt.argument_sha256 != hash
+                || receipt.invocation_package_sha256 != package_hash
+                || receipt.deadline_at_ms - receipt.at_ms != call.timeout_ms
+            {
+                return Err(ResourceError::Conflict("capability_request_id_conflict"));
+            }
+            return if receipt.outcome == "denied" {
+                Err(DENIED)
+            } else {
+                Ok(InvocationAuthorization::Recorded(receipt))
+            };
+        }
         let granted: bool = sqlx::query_scalar(
             "SELECT EXISTS(SELECT 1 FROM capability_chat_grants WHERE capability_seq=? AND conversation_id=? AND enabled=1)",
         )
@@ -171,24 +224,43 @@ impl Store {
             && lifecycle::healthy(status.health)
             && row.package()?.as_ref() == Some(call.installed_package);
         let allowed = operation.filter(|_| eligible);
-        let invocation = allowed.map(|_| Uuid::new_v4());
-        let hash = format!("{:x}", Sha256::digest(call.arguments));
+        let deadline = now + call.timeout_ms;
         sqlx::query(
-            "INSERT INTO capability_audit(capability_seq,conversation_id,event,operation,argument_sha256,outcome,at_ms,invocation_id,duration_ms)
-             VALUES(?,?,'invocation',?,?,?,?,?,?)",
+            "INSERT INTO capability_audit(capability_seq,conversation_id,event,operation,argument_sha256,outcome,
+             at_ms,invocation_id,duration_ms,deadline_at_ms,invocation_package_sha256)
+             VALUES(?,?,'invocation',?,?,?,?,?,?,?,?)",
         )
-        .bind(row.seq).bind(conversation.to_string()).bind(operation.map(|op| op.name.as_str()))
-        .bind(hash).bind(if invocation.is_some() { "running" } else { "denied" })
-        .bind(now).bind(invocation.map(|id| id.to_string()))
-        .bind(invocation.is_none().then_some(0_i64))
+        .bind(row.seq).bind(conversation.to_string()).bind(call.operation.as_str())
+        .bind(hash).bind(if allowed.is_some() { "running" } else { "denied" })
+        .bind(now).bind(call.request_id.to_string())
+        .bind(allowed.is_none().then_some(0_i64))
+        .bind(deadline).bind(package_hash)
         .execute(&mut *tx).await.map_err(unavailable)?;
-        tx.commit().await.map_err(unavailable)?;
-        let (id, operation) = invocation.zip(allowed).ok_or(DENIED)?;
-        Ok(AuthorizedInvocation {
-            id,
+        self.commit_registry_write(tx).await?;
+        let operation = allowed.ok_or(DENIED)?;
+        Ok(InvocationAuthorization::Start(AuthorizedInvocation {
+            id: call.request_id,
+            deadline_at_ms: deadline,
             operation: operation.clone(),
             package: call.installed_package.clone(),
-        })
+        }))
+    }
+
+    /// The runner's hard deadline is a fence on execution and side effects.
+    /// Expiring a receipt never retries work, even if its start reply was lost.
+    pub async fn reconcile_expired_capability_calls(&self) -> Result<u64> {
+        let mut tx = self.registry_write().await?;
+        let expired = sqlx::query(
+            "UPDATE capability_audit SET outcome='timed_out',duration_ms=deadline_at_ms-at_ms
+             WHERE outcome='running' AND deadline_at_ms<=?",
+        )
+        .bind(now_ms())
+        .execute(&mut *tx)
+        .await
+        .map_err(unavailable)?
+        .rows_affected();
+        self.commit_registry_write(tx).await?;
+        Ok(expired)
     }
 
     /// Complete a Core-issued receipt. Trusted callers settle cancelled work
@@ -200,20 +272,17 @@ impl Store {
             InvocationOutcome::TimedOut => "timed_out",
             InvocationOutcome::Cancelled => "cancelled",
         };
-        let mut tx = self
-            .pool
-            .begin_with("BEGIN IMMEDIATE")
-            .await
-            .map_err(unavailable)?;
+        let mut tx = self.registry_write().await?;
         let now = now_ms();
         let id = id.to_string();
         let updated: Option<i64> = sqlx::query_scalar(
             "UPDATE capability_audit SET outcome=?,duration_ms=max(0,?-at_ms)
-             WHERE invocation_id=? AND outcome='running' RETURNING capability_seq",
+             WHERE invocation_id=? AND outcome='running' AND deadline_at_ms>? RETURNING capability_seq",
         )
         .bind(result)
         .bind(now)
         .bind(&id)
+        .bind(now)
         .fetch_optional(&mut *tx)
         .await
         .map_err(unavailable)?;
@@ -233,7 +302,7 @@ impl Store {
                 None => return Err(ResourceError::NotFound),
             }
         }
-        tx.commit().await.map_err(unavailable)?;
+        self.commit_registry_write(tx).await?;
         Ok(())
     }
 

@@ -1,4 +1,5 @@
 use super::*;
+use ring::signature::{Ed25519KeyPair, KeyPair};
 use serde_json::{json, Value};
 use std::path::PathBuf;
 use uuid::Uuid;
@@ -63,11 +64,71 @@ fn review_evidence(proposed: &RegisteredCapability) -> ReviewEvidence {
     ReviewEvidence {
         manifest_sha256: proposed.manifest_sha256.clone(),
         source_commit: "a".repeat(40).try_into().unwrap(),
-        ci_sha256: proof("ci"),
-        independent_review_sha256: proof("independent-review"),
-        coordinator_review_sha256: Some(proof("coordinator-review")),
-        owner_approval_sha256: Some(proof("owner-approval")),
+        repository: "fixture/product".into(),
+        merged_pull_request: 28,
+        successful_ci_run: 29,
+        independent_review: 30,
+        coordinator_review: Some(31),
+        owner_approval: Some(Uuid::from_u128(42)),
     }
+}
+
+fn hex(bytes: &[u8]) -> String {
+    use std::fmt::Write as _;
+    let mut encoded = String::new();
+    for byte in bytes {
+        write!(encoded, "{byte:02x}").unwrap();
+    }
+    encoded
+}
+
+async fn signed_action(
+    store: &Store,
+    proposal: &CapabilityProposal,
+    action: LifecycleAction,
+) -> (CapabilityIssuers, SignedCapabilityAction) {
+    let manifest = proposal.manifest.v1();
+    let (owner, expected_audit_sequence): (String, i64) = sqlx::query_as(
+        "SELECT v.owner_id, max(a.seq) FROM capability_versions v JOIN capability_audit a ON a.capability_seq=v.seq
+         WHERE v.capability_id=? AND v.version=? GROUP BY v.seq",
+    )
+    .bind(manifest.id.as_str()).bind(manifest.version.as_str())
+    .fetch_one(&store.pool).await.unwrap();
+    let payload = json!({
+        "audience": "fixture",
+        "owner": owner,
+        "id": manifest.id,
+        "version": manifest.version,
+        "expected_audit_sequence": expected_audit_sequence,
+        "expires_at_ms": now_ms() + 60_000,
+        "action": action,
+    })
+    .to_string();
+    let keys = [1, 2, 3, 4].map(|seed| Ed25519KeyPair::from_seed_unchecked(&[seed; 32]).unwrap());
+    let sign = |index: usize, role: &str| {
+        hex(keys[index]
+            .sign(format!("orkestr-capability-action-v1/{role}\n{payload}").as_bytes())
+            .as_ref())
+    };
+    let config = json!({
+        "audience": "fixture",
+        "repository": "fixture/product",
+        "train": hex(keys[0].public_key().as_ref()),
+        "independent": hex(keys[1].public_key().as_ref()),
+        "coordinator": hex(keys[2].public_key().as_ref()),
+        "owner": hex(keys[3].public_key().as_ref()),
+    });
+    let signed = SignedCapabilityAction {
+        train_signature: sign(0, "train"),
+        independent_signature: Some(sign(1, "independent")),
+        coordinator_signature: Some(sign(2, "coordinator")),
+        owner_signature: Some(sign(3, "owner")),
+        payload,
+    };
+    (
+        CapabilityIssuers::from_config(&config.to_string()).unwrap(),
+        signed,
+    )
 }
 
 pub(crate) async fn change(
@@ -76,8 +137,17 @@ pub(crate) async fn change(
     action: LifecycleAction,
 ) -> Result<RegisteredCapability> {
     let manifest = proposal.manifest.v1();
+    if matches!(
+        action,
+        LifecycleAction::Disable | LifecycleAction::NominateRetirement
+    ) {
+        return store
+            .change_capability_lifecycle(BROWSER, &manifest.id, &manifest.version, &action)
+            .await;
+    }
+    let (issuers, signed) = signed_action(store, proposal, action).await;
     store
-        .change_capability_lifecycle(BROWSER, &manifest.id, &manifest.version, &action)
+        .apply_capability_train_action(&issuers, &signed, async |_| Ok(()))
         .await
 }
 
@@ -89,7 +159,7 @@ pub(crate) async fn install(store: &Store, proposal: &CapabilityProposal) -> Pac
         manifest_sha256: proposed.manifest_sha256,
         source_commit: review.source_commit.clone(),
         package_sha256: proof("package"),
-        release_lock_sha256: proof("signed-release-lock"),
+        release_lock_sha256: proof(proposal.manifest.v1().version.as_str()),
     };
     change(
         store,
@@ -240,7 +310,7 @@ async fn version_review_is_exact_and_permission_increases_need_review() {
         Err(TRANSITION)
     ));
     let mut review = review_evidence(&proposed);
-    review.owner_approval_sha256 = None;
+    review.owner_approval = None;
     assert!(matches!(
         change(
             &store,
@@ -348,7 +418,7 @@ pub(crate) fn retirement(package: PackageEvidence) -> RetirementEvidence {
     RetirementEvidence {
         package,
         registration_release_sha256: proof("registrations-released"),
-        owner_approval_sha256: None,
+        owner_approval: None,
         archive: Some(StateArchiveEvidence {
             archive_sha256: proof("off-host-archive"),
             verified_restore_sha256: proof("isolated-restore-receipt"),
@@ -430,4 +500,159 @@ async fn repeated_health_failure_disables_and_stateful_retirement_needs_restore(
         json!(proof("isolated-restore-receipt"))
     );
     store.close().await;
+}
+
+#[tokio::test]
+async fn governance_rejects_browser_claims_forged_records_and_replays() {
+    let (_scratch, store, chat, _) = fixture().await;
+    let proposal = sample("skill", "1.0.0", &chat);
+    let proposed = store.propose_capability(BROWSER, &proposal).await.unwrap();
+    let manifest = proposal.manifest.v1();
+    let evidence = review_evidence(&proposed);
+    let valid_review = LifecycleAction::Review {
+        evidence: evidence.clone(),
+    };
+    assert!(matches!(
+        store
+            .change_capability_lifecycle(BROWSER, &manifest.id, &manifest.version, &valid_review)
+            .await,
+        Err(ResourceError::Unauthorized)
+    ));
+    let (issuers, valid) = signed_action(&store, &proposal, valid_review).await;
+    let mut forged = valid.clone();
+    forged.independent_signature = Some(forged.train_signature.clone());
+    assert!(matches!(
+        store
+            .apply_capability_train_action(&issuers, &forged, async |_| Ok(()))
+            .await,
+        Err(EVIDENCE)
+    ));
+    forged = valid.clone();
+    forged.payload = forged
+        .payload
+        .replace("fixture/product", "different/product");
+    assert!(matches!(
+        store
+            .apply_capability_train_action(&issuers, &forged, async |_| Ok(()))
+            .await,
+        Err(ResourceError::Unauthorized)
+    ));
+    let unmerged = LifecycleAction::Review {
+        evidence: ReviewEvidence {
+            merged_pull_request: 0,
+            ..evidence
+        },
+    };
+    let (_, signed_unmerged) = signed_action(&store, &proposal, unmerged).await;
+    assert!(matches!(
+        store
+            .apply_capability_train_action(&issuers, &signed_unmerged, async |_| Ok(()))
+            .await,
+        Err(EVIDENCE)
+    ));
+    assert!(matches!(
+        store
+            .apply_capability_train_action(&issuers, &valid, async |_| Err(EVIDENCE))
+            .await,
+        Err(EVIDENCE)
+    ));
+    let reviewed = store
+        .apply_capability_train_action(&issuers, &valid, async |_| Ok(()))
+        .await
+        .unwrap();
+    assert_eq!(reviewed.status.lifecycle, CapabilityLifecycle::Reviewed);
+    assert!(matches!(
+        store
+            .apply_capability_train_action(&issuers, &valid, async |_| Ok(()))
+            .await,
+        Err(EVIDENCE)
+    ));
+}
+
+#[tokio::test]
+async fn train_rollback_restores_predecessor_and_requires_state_and_fresh_health() {
+    let (_scratch, store, chat, _) = fixture().await;
+    let prior = sample("host_tool", "1.0.0", &chat);
+    let prior_package = install(&store, &prior).await;
+    health(&store, &prior, &prior_package, ProbeResult::Healthy)
+        .await
+        .unwrap();
+    change(&store, &prior, LifecycleAction::Activate)
+        .await
+        .unwrap();
+    grant(&store, &prior, &chat, true).await.unwrap();
+    change(&store, &prior, LifecycleAction::Disable)
+        .await
+        .unwrap();
+    let newer = sample("host_tool", "2.0.0", &chat);
+    let newer_package = install(&store, &newer).await;
+    grant(&store, &newer, &chat, true).await.unwrap();
+    change(&store, &newer, LifecycleAction::Disable)
+        .await
+        .unwrap();
+
+    let mut evidence = PackageRollbackEvidence {
+        replacing_lock_sha256: newer_package.release_lock_sha256,
+        restored_package: prior_package.clone(),
+        restored_state: None,
+        healthy_at_ms: Some(now_ms()),
+    };
+    let denied = LifecycleAction::Rollback {
+        evidence: evidence.clone(),
+    };
+    let manifest = prior.manifest.v1();
+    assert!(matches!(
+        store
+            .change_capability_lifecycle(BROWSER, &manifest.id, &manifest.version, &denied)
+            .await,
+        Err(ResourceError::Unauthorized)
+    ));
+    assert!(matches!(
+        change(&store, &prior, denied).await,
+        Err(EVIDENCE)
+    ));
+    evidence.restored_state = retirement(prior_package.clone()).archive;
+    let mut wrong_lock = evidence.clone();
+    wrong_lock.restored_package.release_lock_sha256 = proof("unrelated lock");
+    assert!(matches!(
+        change(
+            &store,
+            &prior,
+            LifecycleAction::Rollback {
+                evidence: wrong_lock
+            }
+        )
+        .await,
+        Err(EVIDENCE)
+    ));
+    let mut stale = evidence.clone();
+    stale.healthy_at_ms = Some(now_ms() - 120_000);
+    assert!(matches!(
+        change(
+            &store,
+            &prior,
+            LifecycleAction::Rollback { evidence: stale }
+        )
+        .await,
+        Err(ResourceError::Conflict("capability_health_gate"))
+    ));
+    let restored = change(&store, &prior, LifecycleAction::Rollback { evidence })
+        .await
+        .unwrap();
+    assert_eq!(restored.status.lifecycle, CapabilityLifecycle::Active);
+    assert_eq!(restored.status.health, CapabilityHealth::Healthy);
+    assert_eq!(restored.package, Some(prior_package));
+    let directory = store.capability_registry(BROWSER, 0).await.unwrap();
+    assert!(directory.entries[0].capability.current_install);
+    assert!(!directory.entries[1].capability.current_install);
+    for entry in directory.entries {
+        let grants: i64 = sqlx::query_scalar(
+            "SELECT count(*) FROM capability_chat_grants WHERE capability_seq=? AND enabled=1",
+        )
+        .bind(entry.cursor)
+        .fetch_one(&store.pool)
+        .await
+        .unwrap();
+        assert_eq!(grants, 0);
+    }
 }

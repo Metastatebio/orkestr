@@ -67,11 +67,16 @@ async fn capability_registry_routes_enforce_browser_and_chat_scope() {
         .0,
         403
     );
+    lab.state.deploy_drain().set(true);
+    let (code, response) = send(&lab.state, "POST", REGISTRY_PATH, &browser, &proposal).await;
+    assert_eq!(code, 409);
+    assert_eq!(response["code"], "capability_maintenance");
+    lab.state.deploy_drain().set(false);
     let (code, response) = send(&lab.state, "POST", REGISTRY_PATH, &browser, &proposal).await;
     assert_eq!(code, 201);
     assert_eq!(response["status"]["lifecycle"], "proposed");
     let path = "/api/v2/capabilities/example.guide/1.0.0/lifecycle";
-    let (code, response) = send(
+    let (code, _) = send(
         &lab.state,
         "POST",
         path,
@@ -79,8 +84,7 @@ async fn capability_registry_routes_enforce_browser_and_chat_scope() {
         r#"{"action":"activate"}"#,
     )
     .await;
-    assert_eq!(code, 409);
-    assert_eq!(response["code"], "capability_invalid_transition");
+    assert_eq!(code, 401);
     let (code, response) = send(&lab.state, "GET", REGISTRY_PATH, &[&cookie], "").await;
     assert_eq!(code, 200);
     assert_eq!(response["entries"].as_array().unwrap().len(), 1);

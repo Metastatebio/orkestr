@@ -84,3 +84,33 @@ wrappers until generated grants and skills cover existing callers.
 - During cutover, measure business host-tool calls through the gateway.
   Target at least 95% for seven days with no increase in failed or refused
   calls. Compare old and shadow alert sets over the same period.
+
+## Registry lifecycle authority
+
+The browser can propose versions, manage chat grants, disable a version and
+nominate it for retirement. The release train submits reviewed lifecycle
+actions to `POST /api/v2/capabilities/train/lifecycle`. Trusted Core startup
+configures `ORKESTR_CAPABILITY_ISSUERS` with the deployment `audience`,
+GitHub `repository`, and four distinct hex-encoded Ed25519 public keys named
+`train`, `independent`, `coordinator` and `owner`. The corresponding
+private keys stay with those issuers.
+
+Each issuer signs the UTF-8 bytes of
+`orkestr-capability-action-v1/<role>\n<payload>` and supplies its hex
+signature. The JSON string `payload` binds the owner, capability ID, version,
+latest `audit_sequence`, action and expiration. Core accepts up to five
+minutes of remaining validity. The train signs every request. Core resolves
+the merged pull request and successful CI run against GitHub and verifies the
+independent reviewer record for each review. T1 also requires the coordinator
+record, and T2 requires the owner's signed approval. The signed package, probe
+and state restore receipts bind the operation to the exact version. Core
+retains the accepted signed action in its audit.
+
+During package rollback, the train disables the current version and drains its
+invocations. After restoring and verifying the prior package lock and any
+managed state, it submits a signed rollback action for the prior version once
+maintenance admission opens. Core verifies the recorded predecessor and both
+locks, requires a fresh probe for executable capabilities, and reactivates the
+prior version with its chat grants closed. The owner can then reissue reviewed
+grants. A runner records a stable request UUID before dispatch, enforces the
+absolute deadline returned by Core, and treats a replay as a receipt lookup.

@@ -65,6 +65,7 @@ async fn populated_schema44_copy_first_upgrade_preserves_every_old_row_and_has_n
         goal_completion_pilot: None,
         coordinator_config: None,
         changes: Default::default(),
+        capability_writes_held: Default::default(),
     };
     let conversation = store
         .setup("synthetic-owner", "synthetic-hash")

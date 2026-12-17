@@ -12,7 +12,9 @@ CREATE TABLE capability_versions (
     package TEXT,
     current_install INTEGER NOT NULL DEFAULT 0 CHECK(current_install IN (0,1)),
     installed_at_ms INTEGER,
+    previous_install_seq INTEGER REFERENCES capability_versions(seq),
     health_observed_at_ms INTEGER,
+    health_valid_until_ms INTEGER,
     health_ok INTEGER CHECK(health_ok IN (0,1)),
     health_failures INTEGER NOT NULL DEFAULT 0,
     retirement_reason TEXT CHECK(retirement_reason IN ('owner_nominated','persistent_failure')),
@@ -43,8 +45,13 @@ CREATE TABLE capability_audit (
     outcome TEXT NOT NULL,
     at_ms INTEGER NOT NULL,
     duration_ms INTEGER,
-    invocation_id TEXT UNIQUE
+    invocation_id TEXT UNIQUE,
+    deadline_at_ms INTEGER,
+    invocation_package_sha256 TEXT,
+    train_receipt TEXT
 );
 CREATE INDEX capability_audit_by_version ON capability_audit(capability_seq,seq);
 CREATE INDEX capability_running_invocations
+    ON capability_audit(deadline_at_ms,capability_seq) WHERE outcome='running';
+CREATE INDEX capability_pending_by_version
     ON capability_audit(capability_seq) WHERE outcome='running';

@@ -184,6 +184,8 @@ pub struct AppState {
     restricted: Option<Arc<restricted_http::RestrictedRuntime>>,
     /// Operator deploy drain shared by window admission and timer fires.
     deploy_drain: Arc<deploy_drain::DeployDrain>,
+    capability_issuers:
+        Option<Arc<orkestr_v2_store_sqlite::capability_registry::CapabilityIssuers>>,
     /// Root-recorded release interruptions (ORK-792); unconfigured by default.
     release_interruptions: Option<Arc<release_interruption::ReleaseInterruptions>>,
     /// Release cuts whose holds this process releases (ORK-902).
@@ -484,6 +486,9 @@ impl AppState {
         if authority.contains('@') {
             return Err("origin cannot contain user information");
         }
+        let deploy_drain = Arc::<deploy_drain::DeployDrain>::default();
+        let write_fence = Arc::clone(&deploy_drain);
+        let store = store.with_capability_write_fence(move || write_fence.registry_writes_held());
         Ok(Self {
             timers: timer_http::DurableOwnerController::new(store.clone()),
             tracker_mail: Arc::new(tracker_mail_runtime::TrackerMailRuntime::new()?),
@@ -519,7 +524,8 @@ impl AppState {
             v1_timers: Default::default(),
             claude_turns: false,
             restricted: None,
-            deploy_drain: Arc::default(),
+            deploy_drain,
+            capability_issuers: None,
             release_interruptions: None,
             cut_releases: Arc::default(),
             native_attach: None,

@@ -40,7 +40,7 @@ impl Store {
         event(&mut tx, seq, None, "proposed").await?;
         let row = version(&mut tx, &owner, &manifest.id, &manifest.version).await?;
         let status = row.registered(now_ms())?;
-        tx.commit().await.map_err(unavailable)?;
+        self.commit_registry_write(tx).await?;
         Ok(status)
     }
 
@@ -51,8 +51,58 @@ impl Store {
         revision: &PackageVersion,
         action: &LifecycleAction,
     ) -> Result<RegisteredCapability> {
-        let (mut tx, owner) = self.registry_owner(credential, true).await?;
-        let row = version(&mut tx, &owner, id, revision).await?;
+        if !matches!(
+            action,
+            LifecycleAction::Disable | LifecycleAction::NominateRetirement
+        ) {
+            return Err(ResourceError::Unauthorized);
+        }
+        let (tx, owner) = self.registry_owner(credential, true).await?;
+        self.transition(tx, &owner, id, revision, action, None)
+            .await
+    }
+
+    pub async fn apply_capability_train_action(
+        &self,
+        issuers: &CapabilityIssuers,
+        signed: &SignedCapabilityAction,
+        verify_source: impl AsyncFnOnce(&ReviewEvidence) -> Result<()>,
+    ) -> Result<RegisteredCapability> {
+        self.check_registry_writes()?;
+        let request = issuers.authenticate(signed)?;
+        if let LifecycleAction::Review { evidence } = &request.action {
+            issuers.review_source(signed, evidence)?;
+            // Resolve external objects before holding the SQLite writer lock.
+            verify_source(evidence).await?;
+        }
+        let mut tx = self.registry_write().await?;
+        let row = version(&mut tx, &request.owner, &request.id, &request.version).await?;
+        if row.audit_sequence != request.expected_audit_sequence
+            || request.expires_at_ms <= now_ms()
+        {
+            return Err(EVIDENCE);
+        }
+        self.transition(
+            tx,
+            &request.owner,
+            &request.id,
+            &request.version,
+            &request.action,
+            Some((issuers, signed)),
+        )
+        .await
+    }
+
+    async fn transition(
+        &self,
+        mut tx: Transaction<'_, Sqlite>,
+        owner: &OwnerId,
+        id: &CapabilityId,
+        revision: &PackageVersion,
+        action: &LifecycleAction,
+        authority: Option<(&CapabilityIssuers, &SignedCapabilityAction)>,
+    ) -> Result<RegisteredCapability> {
+        let row = version(&mut tx, owner, id, revision).await?;
         let manifest = row.manifest()?;
         let manifest = manifest.v1();
         let lifecycle = row.lifecycle()?;
@@ -64,17 +114,19 @@ impl Store {
                     CapabilityLifecycle::Proposed | CapabilityLifecycle::Reviewed
                 ) =>
             {
-                let previous = current(&mut tx, &owner, id).await?;
+                let previous = current(&mut tx, owner, id).await?;
                 let tier = tier(
                     manifest,
                     row.proposing_conversation_id.as_deref(),
                     previous.as_ref(),
                 )?;
+                let (issuers, signed) = authority.ok_or(ResourceError::Unauthorized)?;
+                issuers.review(signed, evidence, tier)?;
                 review(&mut tx, &row, evidence, tier).await?;
                 "reviewed"
             }
             LifecycleAction::Install { evidence } if lifecycle == CapabilityLifecycle::Reviewed => {
-                let previous = current(&mut tx, &owner, id).await?;
+                let previous = current(&mut tx, owner, id).await?;
                 install(&mut tx, &row, manifest, evidence, previous.as_ref(), now).await?;
                 "installed"
             }
@@ -128,16 +180,41 @@ impl Store {
             LifecycleAction::Retire { evidence }
                 if row.current_install && lifecycle == CapabilityLifecycle::Disabled =>
             {
+                let (issuers, signed) = authority.ok_or(ResourceError::Unauthorized)?;
+                if row.required_tier == ReviewTier::T2 as i64 || evidence.owner_approval.is_some() {
+                    issuers.owner_approval(signed, evidence.owner_approval)?;
+                }
                 retire(&mut tx, &row, manifest, evidence, now).await?;
                 "retired"
             }
+            LifecycleAction::Rollback { evidence }
+                if !row.current_install && lifecycle == CapabilityLifecycle::Disabled =>
+            {
+                let current = current(&mut tx, owner, id).await?.ok_or(TRANSITION)?;
+                rollback(&mut tx, &row, manifest, &current, evidence, now).await?;
+                "rollback_activated"
+            }
             _ => return Err(TRANSITION),
         };
-        event(&mut tx, row.seq, None, event_name).await?;
-        let updated = version(&mut tx, &owner, id, revision)
+        if let Some((_, signed)) = authority {
+            sqlx::query(
+                "INSERT INTO capability_audit(capability_seq,event,outcome,at_ms,train_receipt)
+                         VALUES(?,?,'accepted',?,?)",
+            )
+            .bind(row.seq)
+            .bind(event_name)
+            .bind(now)
+            .bind(json(signed)?)
+            .execute(&mut *tx)
+            .await
+            .map_err(unavailable)?;
+        } else {
+            event(&mut tx, row.seq, None, event_name).await?;
+        }
+        let updated = version(&mut tx, owner, id, revision)
             .await?
             .registered(now)?;
-        tx.commit().await.map_err(unavailable)?;
+        self.commit_registry_write(tx).await?;
         Ok(updated)
     }
 }
@@ -189,8 +266,8 @@ fn tier(
 
 fn matches_review(evidence: &ReviewEvidence, row: &VersionRow, tier: ReviewTier) -> bool {
     evidence.manifest_sha256.as_str() == row.manifest_sha256
-        && (tier == ReviewTier::T0 || evidence.coordinator_review_sha256.is_some())
-        && (tier != ReviewTier::T2 || evidence.owner_approval_sha256.is_some())
+        && (tier == ReviewTier::T0 || evidence.coordinator_review.is_some())
+        && (tier != ReviewTier::T2 || evidence.owner_approval.is_some())
 }
 
 async fn review(
@@ -228,6 +305,7 @@ async fn install(
     {
         return Err(EVIDENCE);
     }
+    let previous_install_seq = previous.map(|row| row.seq);
     if let Some(previous) = previous {
         let old_manifest = previous.manifest()?;
         let old =
@@ -257,11 +335,73 @@ async fn install(
             .map_err(unavailable)?;
         event(tx, previous.seq, None, "superseded").await?;
     }
-    sqlx::query("UPDATE capability_versions SET package=?, current_install=1, installed_at_ms=?, lifecycle='installed' WHERE seq=?")
+    sqlx::query("UPDATE capability_versions SET package=?, current_install=1, installed_at_ms=?, previous_install_seq=?, lifecycle='installed' WHERE seq=?")
         .bind(json(evidence)?)
         .bind(now)
+        .bind(previous_install_seq)
         .bind(row.seq)
         .execute(&mut **tx).await.map_err(unavailable)?;
+    Ok(())
+}
+
+async fn rollback(
+    tx: &mut Transaction<'_, Sqlite>,
+    prior: &VersionRow,
+    manifest: &ManifestV1,
+    replaced: &VersionRow,
+    evidence: &PackageRollbackEvidence,
+    now: i64,
+) -> Result<()> {
+    let package = replaced.package()?.ok_or(EVIDENCE)?;
+    if replaced.previous_install_seq != Some(prior.seq)
+        || replaced.lifecycle()? != CapabilityLifecycle::Disabled
+        || package.release_lock_sha256 != evidence.replacing_lock_sha256
+        || evidence.restored_package.release_lock_sha256 == evidence.replacing_lock_sha256
+        || prior.package()?.as_ref() != Some(&evidence.restored_package)
+        || manifest.state.is_some() != evidence.restored_state.is_some()
+    {
+        return Err(EVIDENCE);
+    }
+    match (health_probe(manifest), evidence.healthy_at_ms) {
+        (None, None) => (),
+        (Some(probe), Some(at))
+            if at <= now
+                && at >= replaced.installed_at_ms.ok_or(EVIDENCE)?
+                && now - at < millis(probe.stale_after.as_str()) =>
+        {
+            ()
+        }
+        _ => return Err(ResourceError::Conflict("capability_health_gate")),
+    }
+    drained(tx, replaced.seq).await?;
+    drained(tx, prior.seq).await?;
+    // The rollback's reviewed grant policy is default deny. Explicit grants
+    // are issued again against the restored version and its reviewed scope.
+    sqlx::query(
+        "UPDATE capability_chat_grants SET enabled=0 WHERE capability_seq IN (?,?) AND enabled=1",
+    )
+    .bind(prior.seq)
+    .bind(replaced.seq)
+    .execute(&mut **tx)
+    .await
+    .map_err(unavailable)?;
+    sqlx::query("UPDATE capability_versions SET current_install=0 WHERE seq=?")
+        .bind(replaced.seq)
+        .execute(&mut **tx)
+        .await
+        .map_err(unavailable)?;
+    sqlx::query(
+        "UPDATE capability_versions SET current_install=1, lifecycle='active',
+          installed_at_ms=?, health_observed_at_ms=?, health_valid_until_ms=?, health_ok=?, health_failures=0,
+          retirement_reason=NULL WHERE seq=?",
+    )
+    .bind(evidence.healthy_at_ms.unwrap_or(now))
+    .bind(evidence.healthy_at_ms)
+    .bind(evidence.healthy_at_ms.zip(health_probe(manifest)).map(|(at, probe)| at + millis(probe.stale_after.as_str())))
+    .bind(evidence.healthy_at_ms.map(|_| true))
+    .bind(prior.seq)
+    .execute(&mut **tx).await.map_err(unavailable)?;
+    event(tx, replaced.seq, None, "rollback_replaced").await?;
     Ok(())
 }
 
@@ -312,13 +452,14 @@ async fn report_health(
     let persistent = failures >= REPEATED_FAILURES;
     let disable = persistent && row.lifecycle()? == CapabilityLifecycle::Active;
     sqlx::query(
-        "UPDATE capability_versions SET health_observed_at_ms=?, health_ok=?, health_failures=?,
+        "UPDATE capability_versions SET health_observed_at_ms=?, health_valid_until_ms=?, health_ok=?, health_failures=?,
            lifecycle=CASE WHEN ? THEN 'disabled' ELSE lifecycle END,
            retirement_reason=CASE WHEN retirement_reason='owner_nominated' THEN retirement_reason
              WHEN ? THEN 'persistent_failure' WHEN ? THEN NULL ELSE retirement_reason END
          WHERE seq=?",
     )
     .bind(observed)
+    .bind(observed + millis(health.stale_after.as_str()))
     .bind(ok)
     .bind(failures)
     .bind(disable)
@@ -370,7 +511,7 @@ async fn retire(
         return Err(TRANSITION);
     }
     if version.package.as_ref() != Some(&evidence.package)
-        || (version.required_tier == ReviewTier::T2 && evidence.owner_approval_sha256.is_none())
+        || (version.required_tier == ReviewTier::T2 && evidence.owner_approval.is_none())
         || manifest.state.is_some() != evidence.archive.is_some()
     {
         return Err(EVIDENCE);
