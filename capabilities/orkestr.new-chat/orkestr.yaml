@@ -7,13 +7,13 @@ owner:
 grants:
   default: deny
   chats: []
-permissions: [core:write:conversations, credential:read:granted, fs:write:chat-rules]
-secrets: [owner-api-login]
+permissions: [core:write:conversations, credential:read:granted, fs:write:bindings, fs:write:chat-rules, fs:write:coordinator, net:egress:wa-bridge, service:reload:wa-adapter]
+secrets: [owner-api-login, wa-bridge-token, wa-adapter-token]
 trigger: null
 subscribes: []
 operations:
   - name: finish
-    permissions: [core:write:conversations, fs:write:chat-rules, credential:read:granted]
+    permissions: [core:write:conversations, fs:write:chat-rules, fs:write:bindings, fs:write:coordinator, credential:read:granted, service:reload:wa-adapter, net:egress:wa-bridge]
     input_schema: schemas/finish.json
 alert_route:
   default: warn

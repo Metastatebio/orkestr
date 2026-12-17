@@ -80,7 +80,7 @@
   "review_tier": "T1",
   "row": "ops/git-tool",
   "schema": "orkestr-capability-provenance-v1",
-  "source_commit": "1027b46321a9ce85b84e7695134f0dfd9ae1cdb8",
+  "source_commit": "8a1c9e3004b66a4a98d22da66d9078108b0d557c",
   "source_repo": "Metastatebio/orkestr-personal",
   "source_tree": "653af5c763f92d72fb90e12ee8d4f176c55f41a7",
   "summary": "Scoped git and pull request helper with per-chat repository allowlist and secret scan.",

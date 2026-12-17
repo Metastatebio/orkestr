@@ -107,6 +107,14 @@ class MovedRows(unittest.TestCase):
                     distinct = len(set(uuid.replace('-', '')))
                     self.assertTrue(distinct <= 6 or uuid in UUID_ALLOWED, '%s: %s' % (path, uuid[:8]))
 
+    def test_manifest_permissions_match_reviewed_provenance(self):
+        for name, prov in rows():
+            with open(os.path.join(ROOT, name, 'orkestr.yaml'), encoding='utf-8') as handle:
+                line = next(l for l in handle if l.startswith('permissions:'))
+            declared = [p.strip() for p in line.split('[', 1)[1].rstrip('\n').rstrip(']').split(',')]
+            self.assertEqual(sorted(declared), sorted(prov['permission_diff']['declared']), name)
+            self.assertIn('chats: []', open(os.path.join(ROOT, name, 'orkestr.yaml'), encoding='utf-8').read())
+
     def test_host_kept_entries_are_counted_not_named(self):
         for name, prov in rows():
             for kept in prov['host_kept']:

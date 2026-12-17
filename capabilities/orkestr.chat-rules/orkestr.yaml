@@ -7,12 +7,12 @@ owner:
 grants:
   default: deny
   chats: []
-permissions: [core:read:bindings, fs:write:chat-rules]
+permissions: [core:read:bindings, fs:write:backup-archive, fs:write:chat-rules]
 trigger: null
 subscribes: []
 operations:
   - name: render_rules
-    permissions: [fs:write:chat-rules, core:read:bindings]
+    permissions: [fs:write:chat-rules, fs:write:backup-archive, core:read:bindings]
     input_schema: schemas/render-rules.json
 alert_route:
   default: warn

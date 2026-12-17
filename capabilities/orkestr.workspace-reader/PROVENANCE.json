@@ -90,7 +90,7 @@
   "review_tier": "T1",
   "row": "ops/workspace-reader",
   "schema": "orkestr-capability-provenance-v1",
-  "source_commit": "1027b46321a9ce85b84e7695134f0dfd9ae1cdb8",
+  "source_commit": "8a1c9e3004b66a4a98d22da66d9078108b0d557c",
   "source_repo": "Metastatebio/orkestr-personal",
   "source_tree": "8d257a97a2bf3aec975d7291cfed4cad5c995e7f",
   "summary": "Read-only workspace file reader socket and per-chat bind generation.",

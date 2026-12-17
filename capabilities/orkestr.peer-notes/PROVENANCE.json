@@ -72,17 +72,21 @@
   "permission_diff": {
     "declared": [
       "core:read:bindings",
-      "core:write:peer-notes"
+      "core:write:peer-notes",
+      "credential:read:granted",
+      "fs:write:peer-notes-state"
     ],
     "grants": "default deny, no chat eligible until Core grants",
     "previous": "none (no registry; ambient root or agent-user access on the host)",
     "review": "declared from the tool's code paths; T1 review needed before any grant",
-    "secrets": []
+    "secrets": [
+      "owner-api-login"
+    ]
   },
   "review_tier": "T1",
   "row": "ops/peer-notes",
   "schema": "orkestr-capability-provenance-v1",
-  "source_commit": "1027b46321a9ce85b84e7695134f0dfd9ae1cdb8",
+  "source_commit": "8a1c9e3004b66a4a98d22da66d9078108b0d557c",
   "source_repo": "Metastatebio/orkestr-personal",
   "source_tree": "4d86735890527099f7b2bb343164a5be0723e674",
   "summary": "Rate-limited notes between chats with pending queue, drain and digest.",

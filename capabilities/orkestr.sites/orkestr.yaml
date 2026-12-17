@@ -7,12 +7,13 @@ owner:
 grants:
   default: deny
   chats: []
-permissions: [core:read:bindings, fs:write:sites, net:egress:identity-provider]
+permissions: [core:read:bindings, credential:read:granted, fs:write:sites, net:egress:identity-provider, service:reload:web-gateway]
+secrets: [identity-provider-admin]
 trigger: null
 subscribes: []
 operations:
   - name: publish
-    permissions: [fs:write:sites, core:read:bindings]
+    permissions: [fs:write:sites, core:read:bindings, service:reload:web-gateway, credential:read:granted, net:egress:identity-provider]
     input_schema: schemas/publish.json
   - name: status
     permissions: [fs:write:sites]
