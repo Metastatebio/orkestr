@@ -74,7 +74,7 @@ mod request_source;
 mod request_source_rollback;
 mod respond;
 mod retire;
-mod rollback;
+pub(crate) mod rollback;
 mod rows;
 mod satisfy;
 mod source;

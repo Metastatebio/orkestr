@@ -167,11 +167,11 @@ async fn populated_plan_migration_round_trips_with_the_sqlx_checksum() {
     .fetch_one(&reopened.pool)
     .await
     .unwrap();
-    assert_eq!(restored_tip.0, 135);
+    assert_eq!(restored_tip.0, 136);
     assert_eq!(
         restored_tip.1,
         Sha384::digest(include_bytes!(
-            "../../migrations/0135_model_unavailable.sql"
+            "../../migrations/0136_desktop_owner_controls.sql"
         ))
         .to_vec()
     );
