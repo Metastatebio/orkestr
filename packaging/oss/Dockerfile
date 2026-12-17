@@ -87,6 +87,22 @@ RUN cp -a /dependencies/ci/browser-dependencies/node_modules /src/node_modules \
 FROM scratch AS bundle
 COPY --from=build /artifacts/distribution/ /
 
+FROM build AS runtime-source
+ARG SOURCE_COMMIT
+ARG SOURCE_REPOSITORY=Metastatebio/orkestr
+ARG GITHUB_EVENT_NAME
+ARG ORKESTR_CAPABILITY_COORDINATOR_IDS
+ARG ORKESTR_CAPABILITY_REVIEWER_IDS
+ARG ORKESTR_CAPABILITY_PROPOSAL_SHA256S
+RUN cd /src \
+    && case "$(uname -m)" in x86_64) arch=amd64 ;; aarch64) arch=arm64 ;; *) exit 2 ;; esac \
+    && work=$(mktemp -d) \
+    && bash packaging/oss/debian_inputs.sh "$arch" "$work" --offline \
+    && GITHUB_REPOSITORY="$SOURCE_REPOSITORY" GITHUB_SHA="$SOURCE_COMMIT" \
+       python3 -I -S -B packaging/oss/runtime_source.py /src "$SOURCE_COMMIT" \
+         "$work/capability-target/debug/examples/capability_contract" "$work/gitleaks" \
+    && rm -rf "$work"
+
 FROM python:3.12-slim@sha256:cb33f7f771ecec2ef1225cf39b159591a040391bd73e4c01f00fdfc4c47611d2 AS runtime
 ENV PYTHONDONTWRITEBYTECODE=1
 COPY --from=source-check /source-validated /tmp/source-validated
@@ -95,7 +111,7 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
     && rm -rf /var/lib/apt/lists/* \
     && groupadd --gid 10001 orkestr && useradd --uid 10001 --gid 10001 --no-create-home orkestr \
     && mkdir /state /credentials && chmod 0755 /state /credentials
-COPY --from=build /src /opt/orkestr/source
+COPY --from=runtime-source /src /opt/orkestr/source
 COPY --from=build /artifacts/server /opt/orkestr/server
 COPY --from=build /artifacts/ui /opt/orkestr/ui
 COPY --from=build /artifacts/paired-artifacts.json /opt/orkestr/paired-artifacts.json

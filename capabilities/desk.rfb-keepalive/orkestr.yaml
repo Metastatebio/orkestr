@@ -2,6 +2,7 @@ schema_version: 1
 id: desk.rfb-keepalive
 kind: hook
 version: 1.0.0
+lifecycle: proposed
 owner:
   thread: thread:orkestr-platform
 grants:

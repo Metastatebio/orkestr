@@ -2,6 +2,7 @@ schema_version: 1
 id: release.native-assets
 kind: host_tool
 version: 1.0.0
+lifecycle: proposed
 owner:
   thread: thread:orkestr-platform
 grants:

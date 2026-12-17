@@ -2,6 +2,7 @@ schema_version: 1
 id: orkestr.new-chat
 kind: host_tool
 version: 0.1.0
+lifecycle: proposed
 owner:
   thread: thread:orkestr-platform
 grants:

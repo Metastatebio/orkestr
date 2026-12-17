@@ -53,6 +53,46 @@ fn accepts_all_four_kinds_and_round_trips() {
 }
 
 #[test]
+fn lifecycle_defaults_to_reviewed_and_rejects_unknown_stages() {
+    let fixture = yaml("example.guide");
+    for stage in [
+        "proposed",
+        "reviewed",
+        "installed",
+        "active",
+        "disabled",
+        "retired",
+    ] {
+        let input = format!("{fixture}\nlifecycle: {stage}\n");
+        let manifest = yaml_fixture::parse_yaml(&input).expect("valid lifecycle stage");
+        assert_eq!(serde_json::to_value(manifest).unwrap()["lifecycle"], stage);
+    }
+    assert_eq!(document("example.guide")["lifecycle"], "reviewed");
+    for invalid in ["unknown", "null", "true"] {
+        let input = format!("{fixture}\nlifecycle: {invalid}\n");
+        assert!(yaml_fixture::parse_yaml(&input).is_none());
+    }
+}
+
+#[test]
+fn new_manifests_require_an_explicit_top_level_lifecycle() {
+    let fixture = yaml("example.guide");
+    for field in [
+        "",
+        "# lifecycle: proposed",
+        "lifecycle: null",
+        "lifecycle: unknown",
+    ] {
+        let input = format!("{fixture}\n{field}\n");
+        assert!(yaml_fixture::parse_yaml_with_lifecycle(&input, true).is_none());
+    }
+    for field in ["lifecycle: proposed", "'lifecycle': reviewed"] {
+        let input = format!("{fixture}\n{field}\n");
+        assert!(yaml_fixture::parse_yaml_with_lifecycle(&input, true).is_some());
+    }
+}
+
+#[test]
 fn rejects_missing_or_invalid_identity_and_grants() {
     for version in [json!(0), json!(2), json!("1"), json!(null)] {
         let mut wire = document("example.guide");
