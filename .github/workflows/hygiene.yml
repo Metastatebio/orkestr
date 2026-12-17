@@ -1,0 +1,52 @@
+name: Repository hygiene
+
+on:
+  pull_request:
+    branches: [integration]
+    types: [opened, synchronize, reopened, ready_for_review]
+  merge_group:
+    types: [checks_requested]
+    branches: [integration]
+  push:
+    branches: [integration]
+
+permissions:
+  contents: read
+
+jobs:
+  hygiene:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    env:
+      DIFF_BASE: ${{ github.event.pull_request.base.sha || github.event.merge_group.base_sha || github.event.before }}
+      CANDIDATE: ${{ github.sha }}
+      PYTHONDONTWRITEBYTECODE: '1'
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Check changed paths and baseline files
+        run: |
+          git merge-base --is-ancestor "$DIFF_BASE" "$CANDIDATE"
+          scanner=tools/ci_hygiene.py
+          if git cat-file -e "$DIFF_BASE:$scanner" 2>/dev/null; then
+            git show "$DIFF_BASE:$scanner" > "$RUNNER_TEMP/ci_hygiene.py"
+          else
+            # Bootstrap the scanner on its first PR and integration push.
+            git show "$CANDIDATE:$scanner" > "$RUNNER_TEMP/ci_hygiene.py"
+          fi
+          python3 -I -S -B "$RUNNER_TEMP/ci_hygiene.py" "$DIFF_BASE" "$CANDIDATE"
+      - name: Install pinned Rust
+        run: |
+          echo "CARGO_TARGET_DIR=$RUNNER_TEMP/hygiene-target" >> "$GITHUB_ENV"
+          rustup toolchain install 1.99.1 --profile minimal --component rustfmt --component clippy
+      - name: Restore Rust dependency cache
+        uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          workspaces: . -> ${{ runner.temp }}/hygiene-target
+          save-if: ${{ github.ref == 'refs/heads/integration' }}
+      - name: Rust format and Clippy (zero findings)
+        run: |
+          cargo +1.99.1 fmt --all -- --check
+          cargo +1.99.1 clippy --locked --workspace --all-targets -- -D warnings
