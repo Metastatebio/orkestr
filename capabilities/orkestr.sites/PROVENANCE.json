@@ -88,7 +88,7 @@
   "review_tier": "T1",
   "row": "ops/orkestr-sites",
   "schema": "orkestr-capability-provenance-v1",
-  "source_commit": "8a1c9e3004b66a4a98d22da66d9078108b0d557c",
+  "source_commit": "4423afdc4f3b7c7425a72239144d8f82fb2d346d",
   "source_repo": "Metastatebio/orkestr-personal",
   "source_tree": "e381083ec479c26921e954b5c62b1e2162aadacd",
   "summary": "Publish, roll back and register internal chat microsites.",

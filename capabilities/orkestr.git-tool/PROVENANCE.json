@@ -13,17 +13,6 @@
   "epic": "ORK-921",
   "files": [
     {
-      "class": "templated",
-      "git_mode": "100644",
-      "path": "src/gitleaks.toml",
-      "payload_sha256": "c867517e09db943f7c95ec8367c09ba701d5ea3af75dddc51b2819835dfcb908",
-      "placeholders": [
-        "HOST_GITLEAKS_STOPWORD"
-      ],
-      "source_path": "ops/git-tool/gitleaks.toml",
-      "source_sha256": "374b5ee24235bfb1298e470bf56b93088b9e54f3cedb501907bec7ba579dc5ad"
-    },
-    {
       "class": "byte_identical",
       "git_mode": "100644",
       "path": "src/install.sh",
@@ -61,6 +50,12 @@
       "listing_sha256": "b335630551682c19a781afebcf4d07bf978fb1f8ac04c6bf87428ed5106870f5",
       "reason": "example grant names real chat ids and repositories",
       "rule": "README.md"
+    },
+    {
+      "files": 1,
+      "listing_sha256": "a975c5a6e91e77518ade598abbaccf528cdd976b59ccf2c99d2e57cad52da1a4",
+      "reason": "rule file embeds key-shaped test strings that the OSS boundary secret scan rejects; the host supplies it at install",
+      "rule": "gitleaks.toml"
     }
   ],
   "parity": "payload with host overlay applied equals source bytes (see Host ops/capability-overlays)",
@@ -80,7 +75,7 @@
   "review_tier": "T1",
   "row": "ops/git-tool",
   "schema": "orkestr-capability-provenance-v1",
-  "source_commit": "8a1c9e3004b66a4a98d22da66d9078108b0d557c",
+  "source_commit": "4423afdc4f3b7c7425a72239144d8f82fb2d346d",
   "source_repo": "Metastatebio/orkestr-personal",
   "source_tree": "653af5c763f92d72fb90e12ee8d4f176c55f41a7",
   "summary": "Scoped git and pull request helper with per-chat repository allowlist and secret scan.",
