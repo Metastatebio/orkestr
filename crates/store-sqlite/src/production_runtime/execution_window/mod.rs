@@ -32,6 +32,7 @@ mod cut_retry;
 mod queue;
 pub(super) use cut_retry::replace_cut_timer_dispatch;
 mod queue_snapshot;
+mod queue_withdrawal;
 pub use conversation_status::{ConversationStatusSnapshot, WindowQueueSnapshot};
 pub(super) use queue::enqueue_timer_intent;
 pub(crate) use queue::enqueue_trusted_intent;
