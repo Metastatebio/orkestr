@@ -1,0 +1,25 @@
+schema_version: 1
+id: orkestr.new-chat
+kind: host_tool
+version: 0.1.0
+owner:
+  thread: thread:orkestr-platform
+grants:
+  default: deny
+  chats: []
+permissions: [core:write:conversations, credential:read:granted, fs:write:bindings, fs:write:chat-rules, fs:write:coordinator, net:egress:wa-bridge, service:reload:wa-adapter]
+secrets: [owner-api-login, wa-bridge-token, wa-adapter-token]
+trigger: null
+subscribes: []
+operations:
+  - name: finish
+    permissions: [core:write:conversations, fs:write:chat-rules, fs:write:bindings, fs:write:coordinator, credential:read:granted, service:reload:wa-adapter, net:egress:wa-bridge]
+    input_schema: schemas/finish.json
+alert_route:
+  default: warn
+  to: owner_thread
+  escalate: owner_digest
+health:
+  probe: bin/health
+  interval: 10m
+  stale_after: 30m
