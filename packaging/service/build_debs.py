@@ -134,13 +134,34 @@ def intake_error(code: str, manifest: PurePosixPath, detail: str, capability_id:
     return deb.Rejected(f'{code} {label}: {detail}')
 
 
-def review_row(checkout: Path, source: str, manifest: str) -> tuple[dict, dict, dict]:
+def normalized_manifest(validator: Path, manifest_file: Path) -> dict:
+    raw = subprocess.check_output([validator.resolve(), manifest_file], stderr=subprocess.DEVNULL, timeout=30)
+    return json.loads(raw)
+
+
+def manifest_identifier(checkout: Path, source: str, manifest: str, validator: Path | None) -> str | None:
+    if validator is None:
+        return None
+    try:
+        raw, _ = from_tree(checkout, source, [manifest])[manifest]
+        with TemporaryDirectory(prefix='orkestr-capability-id-') as temp:
+            path = Path(temp) / 'orkestr.yaml'
+            path.write_bytes(raw)
+            return normalized_manifest(validator, path)['id']
+    except (OSError, ValueError, KeyError, TypeError, subprocess.SubprocessError, tarfile.TarError):
+        return None
+
+
+def review_row(checkout: Path, source: str, manifest: str,
+               validator: Path | None = None) -> tuple[dict, dict, dict]:
     path = deb.relative_path(manifest)
     receipt_path = (path.parent / 'debian-review.json').as_posix()
     try:
         raw, _ = from_tree(checkout, source, [receipt_path])[receipt_path]
     except (deb.Rejected, subprocess.CalledProcessError):
-        raise intake_error('CAPABILITY_MISSING_RECEIPT', path, 'expected a tracked review receipt') from None
+        capability_id = manifest_identifier(checkout, source, manifest, validator)
+        raise intake_error('CAPABILITY_MISSING_RECEIPT', path, 'expected a tracked review receipt',
+                           capability_id) from None
     capability_id = None
     try:
         review = json.loads(raw)
@@ -161,11 +182,12 @@ def review_row(checkout: Path, source: str, manifest: str) -> tuple[dict, dict, 
     return row, files, review['review']
 
 
-def make_plan(checkout: Path, source: str) -> dict:
+def make_plan(checkout: Path, source: str, validator: Path | None = None) -> dict:
     require_source(checkout, source)
     manifests = runtime_manifests(source_tree(checkout, source))
     return {'format': 'orkestr-capability-debs-v1', 'source_commit': source,
-            'capabilities': [review_row(checkout, source, manifest)[0] for manifest in sorted(manifests)]}
+            'capabilities': [review_row(checkout, source, manifest, validator)[0]
+                             for manifest in sorted(manifests)]}
 
 
 def capability_plan(tree: set[str], source: str, plan_file: Path | None) -> list[dict]:
@@ -186,7 +208,7 @@ def capability_plan(tree: set[str], source: str, plan_file: Path | None) -> list
 def reviewed_payload(checkout: Path, source: str, row: dict, validator: Path,
                      gitleaks: Path) -> tuple[deb.Payload, dict]:
     manifest = deb.relative_path(row['manifest'])
-    expected_row, expected_files, approval = review_row(checkout, source, manifest.as_posix())
+    expected_row, expected_files, approval = review_row(checkout, source, manifest.as_posix(), validator)
     deb.require(row == expected_row, 'capability plan differs from the exact-source review receipt')
     selected = []
     for name in expected_files:
@@ -208,9 +230,7 @@ def reviewed_payload(checkout: Path, source: str, row: dict, validator: Path,
             path.write_bytes(content)
             path.chmod(mode)
         try:
-            normalized = subprocess.check_output([validator.resolve(), root / 'orkestr.yaml'],
-                                                 stderr=subprocess.DEVNULL, timeout=30)
-            validated = json.loads(normalized)
+            validated = normalized_manifest(validator, root / 'orkestr.yaml')
             capability_id, version = validated['id'], validated['version']
             deb.require(len(capability_id) <= 96 and CAPABILITY.fullmatch(capability_id)
                         and SEMVER.fullmatch(version) and (capability_id, version) == (row['id'], row['version']),

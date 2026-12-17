@@ -22,7 +22,7 @@ def build_rehearsal_capability(checkout: Path, source: str, output: Path, valida
     packages = []
     for version in ('prior', 'updated'):
         manifest = (FIXTURE / version / 'orkestr.yaml').as_posix()
-        row, _, _ = build_debs.review_row(checkout, source, manifest)
+        row, _, _ = build_debs.review_row(checkout, source, manifest, validator)
         payload, evidence = build_debs.reviewed_payload(checkout, source, row, validator, scanner)
         packages.append(build_debs.emit_capability(output, payload, {
             **evidence, 'repository': build_debs.REPOSITORY, 'source_commit': source,
@@ -52,7 +52,7 @@ def main() -> None:
                         and entry['provenance']['repository'] == build_debs.REPOSITORY
                         for entry in debian_acceptance.catalog_entries(prior)),
                     'retained Debian catalog does not match the pinned prior source')
-        plan.write_bytes(deb.json_bytes(build_debs.make_plan(args.checkout, args.source)))
+        plan.write_bytes(deb.json_bytes(build_debs.make_plan(args.checkout, args.source, validator)))
         for directory in ('debian', 'debian-repeat'):
             build_debs.build(args.checkout, args.source, work / 'bundle', work / directory, plan, validator, scanner)
         fixture = build_rehearsal_capability(args.checkout, args.source, work / 'debian-rehearsal-capability',

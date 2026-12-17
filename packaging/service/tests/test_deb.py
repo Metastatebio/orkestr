@@ -198,6 +198,7 @@ class CapabilityIntakeTest(unittest.TestCase):
         self.scanner.write_text('#!/bin/sh\necho simulated-private-output >&2\nexit 1\n')
         with self.assertRaisesRegex(deb.Rejected, r'^CAPABILITY_SCANNER_ERROR example.health_probe .*scan failed$'):
             self.validate(self.source)
+        valid_output = self.validator.read_bytes()
         self.validator.write_text('#!/bin/sh\necho simulated-private-output >&2\nexit 1\n')
         row, = build_debs.make_plan(self.checkout, self.source)['capabilities']
         with self.assertRaisesRegex(deb.Rejected, r'^CAPABILITY_INVALID_MANIFEST example.health_probe .*validation failed$'):
@@ -207,7 +208,10 @@ class CapabilityIntakeTest(unittest.TestCase):
         self.git('commit', '-qm', 'Remove fixture receipt')
         source = self.git('rev-parse', 'HEAD').decode().strip()
         with self.assertRaisesRegex(deb.Rejected, r'^CAPABILITY_MISSING_RECEIPT capabilities/example.health/orkestr.yaml:'):
-            build_debs.make_plan(self.checkout, source)
+            build_debs.make_plan(self.checkout, source, self.validator)
+        self.validator.write_bytes(valid_output)
+        with self.assertRaisesRegex(deb.Rejected, r'^CAPABILITY_MISSING_RECEIPT example.health_probe \(capabilities/'):
+            build_debs.make_plan(self.checkout, source, self.validator)
 
 
 class DebianPackageTest(unittest.TestCase):
