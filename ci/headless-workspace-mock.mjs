@@ -132,6 +132,15 @@ async function api(state, req, res, url) {
       state.ledgerLoseNext = false;
       return json(res, 503, { message: 'Synthetic interruption' });
     }
+    if (sent.command.kind === 'request.cancel') {
+      const current = state.ledgerItems.find(item => item.request.id === sent.command.request_id);
+      if (sent.command.expected_request_revision !== current?.request.revision) {
+        return json(res, 409, { message: 'The request changed' });
+      }
+      state.ledgerItems = state.ledgerItems.filter(item => item !== current);
+      return json(res, 201, { command_id: sent.command_id, kind: 'request.cancel',
+        applied: true, duplicate: false, event_sequence: 1 });
+    }
     if (sent.command.kind === 'goal.continuous_policy') {
       const command = sent.command;
       const thread = state.taskCenter?.threads?.find(thread => thread.goals?.some(goal => goal.id === command.goal_id));
