@@ -1,3 +1,0 @@
-#!/usr/bin/python3
-import runpy
-runpy.run_path('/usr/local/libexec/orkestr-v2-window-queue-watch.d/9614f629e54b1229ddecf885d654adf2a8717e8e5a43cdb8a348f62ccc249efd/window_queue_watch.py',run_name="__main__")

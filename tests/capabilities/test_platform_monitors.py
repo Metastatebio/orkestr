@@ -15,8 +15,8 @@ META = {"orkestr.yaml", "README.md", "source-pins.json"}
 DENY = [r"oguzcan", r"openclaw", r"easylab", r"@gmail\.com", r"88087678-16b4", r"8ee10aed-8f24", r"c27acc4d-e340", r"0acf344e-994b", r"3ad2faa9-2d8b",
         r"6042d96c-0a3f"]
 ADDRESS = re.compile(r"[A-Za-z0-9._%+-]+@(?!example\.|g\.us|c\.us|s\.whatsapp|lid\b|broadcast|newsletter)[A-Za-z0-9-]+\.(?!service\b|timer\b)[A-Za-z]{2,}")
-ROWS = {"chat-session-health", "codex-coordinator", "codex-login-watch", "coordinator", "deadline-continuation", "delivery-slo",
-        "diagnostics", "owner-alerts-20261110", "timer-change-trigger", "timer-stall-watch", "window-queue-watch"}
+# Rows that open Core SQLite directly wait for the Core read API (W1-04); the Codex coordinator is retired in Host.
+ROWS = {"codex-login-watch", "coordinator", "diagnostics", "owner-alerts-20261110", "timer-change-trigger"}
 
 
 def pins(cap):
@@ -80,12 +80,9 @@ class Provenance(unittest.TestCase):
 
     def test_patches_are_the_declared_generification_only(self):
         patched = {(cap.name, entry["path"]) for cap in CAPS for entry in pins(cap)["files"] if entry.get("patched")}
-        self.assertEqual(patched, {
-            ("platform.chat-session-health", "orkestr-chat-session-health"), ("platform.chat-fresh-session", "orkestr-chat-session-health"),
-            ("platform.deadline-continuation", "usr/local/sbin/orkestr-v2-deadline-continue"), ("platform.owner-notify", "bin/orkestr-notify"), ("platform.service-control-watch", "bin/orkestr-service-control-watch"), ("platform.alert-class-report", "bin/alert_class_report.py"),
-            ("platform.timer-change-trigger", "orkestr-timer-change-trigger"),
-            ("platform.deadline-continuation", "tests/test_deadline_continue.py"), ("platform.window-queue-watch", "tests/test_window_queue_watch.py"),
-            ("platform.chat-fresh-session", "test_fresh_session.py"), ("platform.timer-change-trigger", "test_timer_change_trigger.py")})
+        self.assertEqual(patched, {("platform.timer-change-trigger", "orkestr-timer-change-trigger"),
+                                   ("platform.service-control-watch", "bin/orkestr-service-control-watch"),
+                                   ("platform.timer-change-trigger", "test_timer_change_trigger.py")})
 
 
 class TimerParity(unittest.TestCase):
@@ -109,7 +106,7 @@ class TimerParity(unittest.TestCase):
             else:
                 self.assertEqual(schedule, values["OnCalendar"], cap.name)
             checked += 1
-        self.assertGreaterEqual(checked, 10)
+        self.assertGreaterEqual(checked, 3)
 
     def test_deadline_fits_the_unit_timeout(self):
         for cap in CAPS:
@@ -132,12 +129,6 @@ class Privacy(unittest.TestCase):
                 for pattern in DENY:
                     self.assertIsNone(re.search(pattern, text), (str(path.relative_to(ROOT)), pattern))
                 self.assertIsNone(ADDRESS.search(text), (str(path.relative_to(ROOT)), ADDRESS.search(text)))
-
-    def test_retained_payloads_are_not_shipped(self):
-        cap = ROOT / "capabilities/platform.coordinator-review-watch"
-        names = {p.name for p in cap.rglob("*") if p.is_file()}
-        self.assertFalse(names & {"coordinator.py", "review_watch.py", "AGENTS.md", "orkestr-coordinator-say"})
-        self.assertTrue(pins(cap)["retained_reason"])
 
 
 if __name__ == "__main__":

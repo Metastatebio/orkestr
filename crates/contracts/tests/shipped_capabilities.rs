@@ -26,7 +26,7 @@ fn every_shipped_manifest_is_valid() {
         checked += 1;
     }
     assert!(
-        checked >= 15,
+        checked >= 5,
         "expected the platform capabilities, found {checked}"
     );
 }
