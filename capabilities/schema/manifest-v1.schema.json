@@ -1,0 +1,501 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "CapabilityManifestV1",
+  "type": "object",
+  "properties": {
+    "alert_route": {
+      "$ref": "#/$defs/AlertRoute"
+    },
+    "config_schema": {
+      "anyOf": [
+        {
+          "$ref": "#/$defs/SchemaPath"
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
+    "grants": {
+      "$ref": "#/$defs/ChatScope"
+    },
+    "id": {
+      "$ref": "#/$defs/CapabilityId"
+    },
+    "owner": {
+      "$ref": "#/$defs/CapabilityOwner"
+    },
+    "permissions": {
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/Permission"
+      }
+    },
+    "schema_version": {
+      "$ref": "#/$defs/SchemaVersion"
+    },
+    "secrets": {
+      "type": "array",
+      "default": [],
+      "items": {
+        "$ref": "#/$defs/SecretName"
+      }
+    },
+    "state": {
+      "anyOf": [
+        {
+          "$ref": "#/$defs/CapabilityState"
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
+    "version": {
+      "$ref": "#/$defs/PackageVersion"
+    }
+  },
+  "if": {
+    "properties": {
+      "kind": {
+        "not": {
+          "const": "skill"
+        }
+      }
+    }
+  },
+  "oneOf": [
+    {
+      "type": "object",
+      "properties": {
+        "kind": {
+          "type": "string",
+          "const": "skill"
+        },
+        "subscribes": {
+          "type": "array",
+          "default": [],
+          "maxItems": 0
+        },
+        "trigger": {
+          "type": "null",
+          "default": null
+        }
+      },
+      "required": [
+        "kind"
+      ]
+    },
+    {
+      "type": "object",
+      "properties": {
+        "health": {
+          "$ref": "#/$defs/HealthProbe"
+        },
+        "kind": {
+          "type": "string",
+          "const": "watcher"
+        },
+        "subscribes": {
+          "type": "array",
+          "default": [],
+          "maxItems": 0
+        },
+        "trigger": {
+          "$ref": "#/$defs/WatcherTrigger"
+        }
+      },
+      "required": [
+        "kind",
+        "trigger",
+        "health"
+      ]
+    },
+    {
+      "type": "object",
+      "properties": {
+        "health": {
+          "$ref": "#/$defs/HealthProbe"
+        },
+        "kind": {
+          "type": "string",
+          "const": "hook"
+        },
+        "subscribes": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/EventName"
+          },
+          "minItems": 1,
+          "uniqueItems": true
+        },
+        "trigger": {
+          "type": "null",
+          "default": null
+        }
+      },
+      "required": [
+        "kind",
+        "subscribes",
+        "health"
+      ]
+    },
+    {
+      "type": "object",
+      "properties": {
+        "health": {
+          "$ref": "#/$defs/HealthProbe"
+        },
+        "kind": {
+          "type": "string",
+          "const": "host_tool"
+        },
+        "operations": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/Operation"
+          },
+          "minItems": 1
+        },
+        "subscribes": {
+          "type": "array",
+          "default": [],
+          "maxItems": 0
+        },
+        "trigger": {
+          "type": "null",
+          "default": null
+        }
+      },
+      "required": [
+        "kind",
+        "operations",
+        "health"
+      ]
+    }
+  ],
+  "required": [
+    "schema_version",
+    "id",
+    "version",
+    "owner",
+    "grants",
+    "permissions",
+    "alert_route"
+  ],
+  "then": {
+    "properties": {
+      "permissions": {
+        "minItems": 1
+      }
+    }
+  },
+  "unevaluatedProperties": false,
+  "$defs": {
+    "AlertEscalation": {
+      "type": "string",
+      "enum": [
+        "owner_digest"
+      ]
+    },
+    "AlertRecipient": {
+      "type": "string",
+      "enum": [
+        "owner_thread"
+      ]
+    },
+    "AlertRoute": {
+      "type": "object",
+      "properties": {
+        "default": {
+          "$ref": "#/$defs/Severity"
+        },
+        "escalate": {
+          "$ref": "#/$defs/AlertEscalation"
+        },
+        "to": {
+          "$ref": "#/$defs/AlertRecipient"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "default",
+        "to",
+        "escalate"
+      ]
+    },
+    "CalendarSchedule": {
+      "type": "string",
+      "maxLength": 128,
+      "not": {
+        "pattern": "(^|[:/+])((sk|rk)-[a-zA-Z0-9_-]{16,}|(gh[pousr]_|github_pat_)[a-zA-Z0-9_]+|xox[baprs]-[a-zA-Z0-9-]+|hv[sb]\\.[a-zA-Z0-9_-]+|ya29\\.[a-zA-Z0-9_-]+)"
+      },
+      "pattern": "^[a-zA-Z0-9*][a-zA-Z0-9*.,~:/+ -]*$"
+    },
+    "CapabilityId": {
+      "type": "string",
+      "maxLength": 96,
+      "not": {
+        "pattern": "(^|[:/+])((sk|rk)-[a-zA-Z0-9_-]{16,}|(gh[pousr]_|github_pat_)[a-zA-Z0-9_]+|xox[baprs]-[a-zA-Z0-9-]+|hv[sb]\\.[a-zA-Z0-9_-]+|ya29\\.[a-zA-Z0-9_-]+)"
+      },
+      "pattern": "^[a-z][a-z0-9_-]*(\\.[a-z][a-z0-9_-]*)*$"
+    },
+    "CapabilityOwner": {
+      "type": "object",
+      "properties": {
+        "thread": {
+          "$ref": "#/$defs/ThreadRef"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "thread"
+      ]
+    },
+    "CapabilityState": {
+      "type": "object",
+      "properties": {
+        "backup": {
+          "type": "boolean"
+        },
+        "path": {
+          "$ref": "#/$defs/StatePath"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "path",
+        "backup"
+      ]
+    },
+    "ChatRef": {
+      "type": "string",
+      "maxLength": 128,
+      "not": {
+        "pattern": "(^|[:/+])((sk|rk)-[a-zA-Z0-9_-]{16,}|(gh[pousr]_|github_pat_)[a-zA-Z0-9_]+|xox[baprs]-[a-zA-Z0-9-]+|hv[sb]\\.[a-zA-Z0-9_-]+|ya29\\.[a-zA-Z0-9_-]+)"
+      },
+      "pattern": "^chat:[a-zA-Z0-9][a-zA-Z0-9._-]*$"
+    },
+    "ChatScope": {
+      "description": "This is the eligible scope. Core must separately resolve the effective grant.",
+      "type": "object",
+      "properties": {
+        "chats": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/ChatRef"
+          }
+        },
+        "default": {
+          "$ref": "#/$defs/GrantDefault"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "default",
+        "chats"
+      ]
+    },
+    "Duration": {
+      "type": "string",
+      "maxLength": 11,
+      "not": {
+        "pattern": "(^|[:/+])((sk|rk)-[a-zA-Z0-9_-]{16,}|(gh[pousr]_|github_pat_)[a-zA-Z0-9_]+|xox[baprs]-[a-zA-Z0-9-]+|hv[sb]\\.[a-zA-Z0-9_-]+|ya29\\.[a-zA-Z0-9_-]+)"
+      },
+      "pattern": "^[1-9][0-9]{0,8}(ms|s|m|h|d)$"
+    },
+    "EventName": {
+      "type": "string",
+      "maxLength": 96,
+      "not": {
+        "pattern": "(^|[:/+])((sk|rk)-[a-zA-Z0-9_-]{16,}|(gh[pousr]_|github_pat_)[a-zA-Z0-9_]+|xox[baprs]-[a-zA-Z0-9-]+|hv[sb]\\.[a-zA-Z0-9_-]+|ya29\\.[a-zA-Z0-9_-]+)"
+      },
+      "pattern": "^[a-z][a-z0-9_]*(\\.[a-z][a-z0-9_]*)+$"
+    },
+    "GrantDefault": {
+      "type": "string",
+      "enum": [
+        "deny"
+      ]
+    },
+    "HealthProbe": {
+      "type": "object",
+      "properties": {
+        "interval": {
+          "$ref": "#/$defs/Duration"
+        },
+        "probe": {
+          "$ref": "#/$defs/PackagePath"
+        },
+        "stale_after": {
+          "$ref": "#/$defs/Duration"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "probe",
+        "interval",
+        "stale_after"
+      ]
+    },
+    "Operation": {
+      "type": "object",
+      "properties": {
+        "input_schema": {
+          "$ref": "#/$defs/SchemaPath"
+        },
+        "name": {
+          "$ref": "#/$defs/OperationName"
+        },
+        "permissions": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/Permission"
+          },
+          "minItems": 1
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "name",
+        "permissions",
+        "input_schema"
+      ]
+    },
+    "OperationName": {
+      "type": "string",
+      "maxLength": 64,
+      "not": {
+        "pattern": "(^|[:/+])((sk|rk)-[a-zA-Z0-9_-]{16,}|(gh[pousr]_|github_pat_)[a-zA-Z0-9_]+|xox[baprs]-[a-zA-Z0-9-]+|hv[sb]\\.[a-zA-Z0-9_-]+|ya29\\.[a-zA-Z0-9_-]+)"
+      },
+      "pattern": "^[a-z][a-z0-9_-]*$"
+    },
+    "PackagePath": {
+      "type": "string",
+      "maxLength": 200,
+      "not": {
+        "pattern": "(^|[:/+])((sk|rk)-[a-zA-Z0-9_-]{16,}|(gh[pousr]_|github_pat_)[a-zA-Z0-9_]+|xox[baprs]-[a-zA-Z0-9-]+|hv[sb]\\.[a-zA-Z0-9_-]+|ya29\\.[a-zA-Z0-9_-]+)"
+      },
+      "pattern": "^([a-zA-Z0-9_-][a-zA-Z0-9._-]*/)*[a-zA-Z0-9_-][a-zA-Z0-9._-]*$"
+    },
+    "PackageVersion": {
+      "type": "string",
+      "maxLength": 128,
+      "not": {
+        "pattern": "(^|[:/+])((sk|rk)-[a-zA-Z0-9_-]{16,}|(gh[pousr]_|github_pat_)[a-zA-Z0-9_]+|xox[baprs]-[a-zA-Z0-9-]+|hv[sb]\\.[a-zA-Z0-9_-]+|ya29\\.[a-zA-Z0-9_-]+)"
+      },
+      "pattern": "^(0|[1-9]\\d*)\\.(0|[1-9]\\d*)\\.(0|[1-9]\\d*)(?:-((?:0|[1-9]\\d*|\\d*[a-zA-Z-][0-9a-zA-Z-]*)(?:\\.(?:0|[1-9]\\d*|\\d*[a-zA-Z-][0-9a-zA-Z-]*))*))?(?:\\+([0-9a-zA-Z-]+(?:\\.[0-9a-zA-Z-]+)*))?$"
+    },
+    "Permission": {
+      "type": "string",
+      "maxLength": 128,
+      "not": {
+        "pattern": "(^|[:/+])((sk|rk)-[a-zA-Z0-9_-]{16,}|(gh[pousr]_|github_pat_)[a-zA-Z0-9_]+|xox[baprs]-[a-zA-Z0-9-]+|hv[sb]\\.[a-zA-Z0-9_-]+|ya29\\.[a-zA-Z0-9_-]+)"
+      },
+      "pattern": "^[a-z][a-z0-9_-]*:[a-z][a-z0-9_-]*:[a-z][a-z0-9._-]*$"
+    },
+    "SchemaPath": {
+      "type": "string",
+      "maxLength": 200,
+      "not": {
+        "pattern": "(^|[:/+])((sk|rk)-[a-zA-Z0-9_-]{16,}|(gh[pousr]_|github_pat_)[a-zA-Z0-9_]+|xox[baprs]-[a-zA-Z0-9-]+|hv[sb]\\.[a-zA-Z0-9_-]+|ya29\\.[a-zA-Z0-9_-]+)"
+      },
+      "pattern": "^([a-zA-Z0-9_-][a-zA-Z0-9._-]*/)*[a-zA-Z0-9_-][a-zA-Z0-9._-]*\\.json$"
+    },
+    "SchemaVersion": {
+      "type": "integer",
+      "format": "uint64",
+      "const": 1,
+      "minimum": 0
+    },
+    "SecretName": {
+      "type": "string",
+      "maxLength": 96,
+      "not": {
+        "pattern": "(^|[:/+])((sk|rk)-[a-zA-Z0-9_-]{16,}|(gh[pousr]_|github_pat_)[a-zA-Z0-9_]+|xox[baprs]-[a-zA-Z0-9-]+|hv[sb]\\.[a-zA-Z0-9_-]+|ya29\\.[a-zA-Z0-9_-]+)"
+      },
+      "pattern": "^[a-z][a-z0-9]*(-[a-z0-9]+)*$"
+    },
+    "Severity": {
+      "type": "string",
+      "enum": [
+        "info",
+        "warn",
+        "crit",
+        "ok"
+      ]
+    },
+    "StatePath": {
+      "type": "string",
+      "maxLength": 117,
+      "not": {
+        "pattern": "(^|[:/+])((sk|rk)-[a-zA-Z0-9_-]{16,}|(gh[pousr]_|github_pat_)[a-zA-Z0-9_]+|xox[baprs]-[a-zA-Z0-9-]+|hv[sb]\\.[a-zA-Z0-9_-]+|ya29\\.[a-zA-Z0-9_-]+)"
+      },
+      "pattern": "^/var/lib/orkestr/cap/[a-z][a-z0-9_-]*(\\.[a-z][a-z0-9_-]*)*$"
+    },
+    "ThreadRef": {
+      "type": "string",
+      "maxLength": 128,
+      "not": {
+        "pattern": "(^|[:/+])((sk|rk)-[a-zA-Z0-9_-]{16,}|(gh[pousr]_|github_pat_)[a-zA-Z0-9_]+|xox[baprs]-[a-zA-Z0-9-]+|hv[sb]\\.[a-zA-Z0-9_-]+|ya29\\.[a-zA-Z0-9_-]+)"
+      },
+      "pattern": "^thread:[a-zA-Z0-9][a-zA-Z0-9._-]*$"
+    },
+    "WatcherOverlap": {
+      "type": "string",
+      "enum": [
+        "skip",
+        "queue"
+      ]
+    },
+    "WatcherRetry": {
+      "type": "object",
+      "properties": {
+        "backoff": {
+          "$ref": "#/$defs/Duration"
+        },
+        "max_attempts": {
+          "type": "integer",
+          "format": "uint16",
+          "maximum": 65535,
+          "minimum": 1
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "max_attempts",
+        "backoff"
+      ]
+    },
+    "WatcherTrigger": {
+      "type": "object",
+      "properties": {
+        "deadline": {
+          "$ref": "#/$defs/Duration"
+        },
+        "overlap": {
+          "$ref": "#/$defs/WatcherOverlap"
+        },
+        "retry": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/WatcherRetry"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "schedule": {
+          "$ref": "#/$defs/CalendarSchedule"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "schedule",
+        "overlap",
+        "deadline"
+      ]
+    }
+  }
+}

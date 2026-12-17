@@ -6,6 +6,7 @@ pub const BATCH_MAX: usize = 50;
 pub const LIST_MAX: usize = 300;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize, Serialize)]
+#[cfg_attr(test, derive(schemars::JsonSchema))]
 #[serde(rename_all = "snake_case")]
 pub enum Severity {
     Info,

@@ -1,0 +1,260 @@
+//! Versioned public capability manifests. Core is authoritative for effective grants.
+#[cfg(test)]
+mod generator;
+#[cfg(test)]
+mod tests;
+mod values;
+
+use crate::operator_alerts::Severity;
+#[cfg(test)]
+use schemars::JsonSchema;
+use serde::{de, Deserialize, Deserializer, Serialize};
+use std::{collections::BTreeSet, num::NonZeroU16};
+pub use values::*;
+
+#[derive(Clone, Debug, Serialize)]
+#[cfg_attr(test, derive(JsonSchema))]
+#[serde(transparent)]
+#[cfg_attr(test, schemars(with = "ManifestV1", title = "CapabilityManifestV1"))]
+pub struct CapabilityManifest(ManifestV1);
+
+impl CapabilityManifest {
+    pub fn v1(&self) -> &ManifestV1 {
+        &self.0
+    }
+}
+
+impl<'de> Deserialize<'de> for CapabilityManifest {
+    fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        let manifest = ManifestV1::deserialize(deserializer)?;
+        manifest.validate().map_err(de::Error::custom)?;
+        Ok(Self(manifest))
+    }
+}
+
+#[derive(Clone, Debug, Deserialize, Serialize)]
+#[cfg_attr(test, derive(JsonSchema))]
+#[cfg_attr(test, schemars(extend(
+    "unevaluatedProperties" = false,
+    "if" = {"properties": {"kind": {"not": {"const": "skill"}}}},
+    "then" = {"properties": {"permissions": {"minItems": 1}}}
+)))]
+pub struct ManifestV1 {
+    pub schema_version: SchemaVersion,
+    pub id: CapabilityId,
+    pub version: PackageVersion,
+    pub owner: CapabilityOwner,
+    pub grants: ChatScope,
+    pub permissions: Vec<Permission>,
+    #[serde(default)]
+    pub secrets: Vec<SecretName>,
+    pub alert_route: AlertRoute,
+    pub config_schema: Option<SchemaPath>,
+    pub state: Option<CapabilityState>,
+    #[serde(flatten)]
+    pub kind: CapabilityKind,
+}
+
+impl ManifestV1 {
+    fn validate(&self) -> Result<(), &'static str> {
+        if !matches!(self.kind, CapabilityKind::Skill { .. }) && self.permissions.is_empty() {
+            return Err("executable capability requires an explicit permission");
+        }
+
+        if !self.secrets.is_empty()
+            && !self
+                .permissions
+                .iter()
+                .any(|permission| permission.as_str().starts_with("credential:read:"))
+        {
+            return Err("credential references require credential read permission");
+        }
+
+        if let CapabilityKind::HostTool { operations, .. } = &self.kind {
+            let mut names = BTreeSet::new();
+            for operation in operations {
+                if !names.insert(operation.name.as_str()) {
+                    return Err("duplicate capability operation");
+                }
+                if operation
+                    .permissions
+                    .iter()
+                    .any(|permission| !self.permissions.contains(permission))
+                {
+                    return Err("operation permission is missing from capability permissions");
+                }
+            }
+        }
+
+        if let CapabilityKind::Hook { subscribes, .. } = &self.kind {
+            let events: BTreeSet<_> = subscribes.iter().map(EventName::as_str).collect();
+            if events.len() != subscribes.len() {
+                return Err("duplicate hook subscription");
+            }
+        }
+
+        if let Some(state) = &self.state {
+            if state.path.as_str().strip_prefix("/var/lib/orkestr/cap/") != Some(self.id.as_str()) {
+                return Err("state path must match the capability id");
+            }
+        }
+        Ok(())
+    }
+}
+
+#[derive(Clone, Debug, Deserialize, Serialize)]
+#[cfg_attr(test, derive(JsonSchema))]
+#[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
+// The root schema closes the object after evaluating the common and kind fields.
+#[cfg_attr(test, schemars(!deny_unknown_fields))]
+pub enum CapabilityKind {
+    Skill {
+        #[serde(default, deserialize_with = "null_trigger")]
+        trigger: (),
+        #[serde(default)]
+        subscribes: [(); 0],
+    },
+    Watcher {
+        trigger: WatcherTrigger,
+        #[serde(default)]
+        subscribes: [(); 0],
+        health: HealthProbe,
+    },
+    Hook {
+        #[serde(default, deserialize_with = "null_trigger")]
+        trigger: (),
+        #[serde(deserialize_with = "nonempty")]
+        #[cfg_attr(test, schemars(length(min = 1), extend("uniqueItems" = true)))]
+        subscribes: Vec<EventName>,
+        health: HealthProbe,
+    },
+    HostTool {
+        #[serde(default, deserialize_with = "null_trigger")]
+        trigger: (),
+        #[serde(default)]
+        subscribes: [(); 0],
+        #[serde(deserialize_with = "nonempty")]
+        #[cfg_attr(test, schemars(length(min = 1)))]
+        operations: Vec<Operation>,
+        health: HealthProbe,
+    },
+}
+
+fn null_trigger<'de, D: Deserializer<'de>>(deserializer: D) -> Result<(), D::Error> {
+    if Option::<de::IgnoredAny>::deserialize(deserializer)?.is_some() {
+        return Err(de::Error::custom(
+            "trigger must be null for this capability kind",
+        ));
+    }
+    Ok(())
+}
+
+fn nonempty<'de, D: Deserializer<'de>, T: Deserialize<'de>>(
+    deserializer: D,
+) -> Result<Vec<T>, D::Error> {
+    let list = Vec::<T>::deserialize(deserializer)?;
+    if list.is_empty() {
+        return Err(de::Error::custom("capability list must be nonempty"));
+    }
+    Ok(list)
+}
+
+#[derive(Clone, Debug, Deserialize, Serialize)]
+#[cfg_attr(test, derive(JsonSchema))]
+#[serde(deny_unknown_fields)]
+pub struct CapabilityOwner {
+    pub thread: ThreadRef,
+}
+
+/// This is the eligible scope. Core must separately resolve the effective grant.
+#[derive(Clone, Debug, Deserialize, Serialize)]
+#[cfg_attr(test, derive(JsonSchema))]
+#[serde(deny_unknown_fields)]
+pub struct ChatScope {
+    pub default: GrantDefault,
+    pub chats: Vec<ChatRef>,
+}
+
+#[derive(Clone, Copy, Debug, Deserialize, Serialize)]
+#[cfg_attr(test, derive(JsonSchema))]
+#[serde(rename_all = "snake_case")]
+pub enum GrantDefault {
+    Deny,
+}
+
+#[derive(Clone, Debug, Deserialize, Serialize)]
+#[cfg_attr(test, derive(JsonSchema))]
+#[serde(deny_unknown_fields)]
+pub struct Operation {
+    pub name: OperationName,
+    #[serde(deserialize_with = "nonempty")]
+    #[cfg_attr(test, schemars(length(min = 1)))]
+    pub permissions: Vec<Permission>,
+    pub input_schema: SchemaPath,
+}
+
+#[derive(Clone, Debug, Deserialize, Serialize)]
+#[cfg_attr(test, derive(JsonSchema))]
+#[serde(deny_unknown_fields)]
+pub struct WatcherTrigger {
+    pub schedule: CalendarSchedule,
+    pub overlap: WatcherOverlap,
+    pub deadline: Duration,
+    pub retry: Option<WatcherRetry>,
+}
+
+#[derive(Clone, Debug, Deserialize, Serialize)]
+#[cfg_attr(test, derive(JsonSchema))]
+#[serde(deny_unknown_fields)]
+pub struct WatcherRetry {
+    pub max_attempts: NonZeroU16,
+    pub backoff: Duration,
+}
+
+#[derive(Clone, Copy, Debug, Deserialize, Serialize)]
+#[cfg_attr(test, derive(JsonSchema))]
+#[serde(rename_all = "snake_case")]
+pub enum WatcherOverlap {
+    Skip,
+    Queue,
+}
+
+#[derive(Clone, Debug, Deserialize, Serialize)]
+#[cfg_attr(test, derive(JsonSchema))]
+#[serde(deny_unknown_fields)]
+pub struct AlertRoute {
+    pub default: Severity,
+    pub to: AlertRecipient,
+    pub escalate: AlertEscalation,
+}
+
+#[derive(Clone, Copy, Debug, Deserialize, Serialize)]
+#[cfg_attr(test, derive(JsonSchema))]
+#[serde(rename_all = "snake_case")]
+pub enum AlertRecipient {
+    OwnerThread,
+}
+
+#[derive(Clone, Copy, Debug, Deserialize, Serialize)]
+#[cfg_attr(test, derive(JsonSchema))]
+#[serde(rename_all = "snake_case")]
+pub enum AlertEscalation {
+    OwnerDigest,
+}
+
+#[derive(Clone, Debug, Deserialize, Serialize)]
+#[cfg_attr(test, derive(JsonSchema))]
+#[serde(deny_unknown_fields)]
+pub struct HealthProbe {
+    pub probe: PackagePath,
+    pub interval: Duration,
+    pub stale_after: Duration,
+}
+
+#[derive(Clone, Debug, Deserialize, Serialize)]
+#[cfg_attr(test, derive(JsonSchema))]
+#[serde(deny_unknown_fields)]
+pub struct CapabilityState {
+    pub path: StatePath,
+    pub backup: bool,
+}

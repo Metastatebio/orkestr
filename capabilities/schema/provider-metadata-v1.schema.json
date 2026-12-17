@@ -1,0 +1,127 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "ProviderMetadata",
+  "type": "object",
+  "properties": {
+    "claude": {
+      "$ref": "#/$defs/ProviderSession"
+    },
+    "codex": {
+      "$ref": "#/$defs/ProviderSession"
+    },
+    "schema_version": {
+      "$ref": "#/$defs/SchemaVersion"
+    }
+  },
+  "additionalProperties": false,
+  "required": [
+    "schema_version",
+    "codex",
+    "claude"
+  ],
+  "$defs": {
+    "Gateway": {
+      "type": "object",
+      "properties": {
+        "call": {
+          "type": "string"
+        },
+        "describe": {
+          "type": "string"
+        },
+        "list": {
+          "type": "string"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "list",
+        "describe",
+        "call"
+      ]
+    },
+    "HostTool": {
+      "type": "object",
+      "properties": {
+        "gateway": {
+          "$ref": "#/$defs/Gateway"
+        },
+        "id": {
+          "type": "string"
+        },
+        "operations": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "version": {
+          "$ref": "#/$defs/PackageVersion"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "id",
+        "gateway",
+        "operations",
+        "version"
+      ]
+    },
+    "PackageVersion": {
+      "type": "string",
+      "maxLength": 128,
+      "not": {
+        "pattern": "(^|[:/+])((sk|rk)-[a-zA-Z0-9_-]{16,}|(gh[pousr]_|github_pat_)[a-zA-Z0-9_]+|xox[baprs]-[a-zA-Z0-9-]+|hv[sb]\\.[a-zA-Z0-9_-]+|ya29\\.[a-zA-Z0-9_-]+)"
+      },
+      "pattern": "^(0|[1-9]\\d*)\\.(0|[1-9]\\d*)\\.(0|[1-9]\\d*)(?:-((?:0|[1-9]\\d*|\\d*[a-zA-Z-][0-9a-zA-Z-]*)(?:\\.(?:0|[1-9]\\d*|\\d*[a-zA-Z-][0-9a-zA-Z-]*))*))?(?:\\+([0-9a-zA-Z-]+(?:\\.[0-9a-zA-Z-]+)*))?$"
+    },
+    "ProviderSession": {
+      "type": "object",
+      "properties": {
+        "host_tools": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/HostTool"
+          }
+        },
+        "skills": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/Skill"
+          }
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "skills",
+        "host_tools"
+      ]
+    },
+    "SchemaVersion": {
+      "type": "integer",
+      "format": "uint64",
+      "const": 1,
+      "minimum": 0
+    },
+    "Skill": {
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string"
+        },
+        "path": {
+          "type": "string"
+        },
+        "version": {
+          "$ref": "#/$defs/PackageVersion"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "id",
+        "path",
+        "version"
+      ]
+    }
+  }
+}

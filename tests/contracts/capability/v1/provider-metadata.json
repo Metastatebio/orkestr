@@ -1,0 +1,49 @@
+{
+  "schema_version": 1,
+  "codex": {
+    "skills": [
+      {
+        "id": "example.guide",
+        "path": ".codex/skills/example.guide/SKILL.md",
+        "version": "1.0.0"
+      }
+    ],
+    "host_tools": [
+      {
+        "id": "example.lookup",
+        "gateway": {
+          "list": "orkestr_capability.list",
+          "describe": "orkestr_capability.describe",
+          "call": "orkestr_capability.call"
+        },
+        "operations": [
+          "lookup"
+        ],
+        "version": "1.2.3-beta.1+fixture"
+      }
+    ]
+  },
+  "claude": {
+    "skills": [
+      {
+        "id": "example.guide",
+        "path": ".claude/skills/example.guide/SKILL.md",
+        "version": "1.0.0"
+      }
+    ],
+    "host_tools": [
+      {
+        "id": "example.lookup",
+        "gateway": {
+          "list": "orkestr_capability.list",
+          "describe": "orkestr_capability.describe",
+          "call": "orkestr_capability.call"
+        },
+        "operations": [
+          "lookup"
+        ],
+        "version": "1.2.3-beta.1+fixture"
+      }
+    ]
+  }
+}
