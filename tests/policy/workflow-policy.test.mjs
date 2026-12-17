@@ -185,6 +185,22 @@ test("the image gate depends on the native candidates and publishing remains tag
   assert.equal(publish.jobs.provenance.permissions.attestations, "write");
 });
 
+test("both native image jobs preview the same dependency layers they publish", async () => {
+  const image = parse(await fs.readFile(new URL("../../.github/workflows/v2-image.yml", import.meta.url), "utf8"));
+  for (const name of ["linux-image-amd64", "linux-image-arm64"]) {
+    const steps = image.jobs[name].steps;
+    const preview = steps.find(step => step.with?.["cache-to"]?.startsWith("type=local,"));
+    const publish = steps.find(step => step.with?.["cache-to"]?.startsWith("type=gha,"));
+    assert.equal(preview.with.target, "dependency-build");
+    assert.equal(publish.with.target, preview.with.target);
+    assert.equal(publish.with["build-args"], preview.with["build-args"]);
+    assert.equal(publish.with["cache-from"], preview.with["cache-from"]);
+    assert.match(preview.with["cache-to"], /,mode=min(?:,|$)/);
+    assert.match(publish.with["cache-to"], /,mode=min(?:,|$)/);
+    assert.match(publish.if, /steps\.cache-budget\.outputs\.allowed == 'true'/);
+  }
+});
+
 test("all repository workflows satisfy policy and retain readable version annotations", async () => {
   const directory = new URL("../../.github/workflows/", import.meta.url);
   assert.equal((await checkWorkflows(fileURLToPath(directory))).ok, true);
