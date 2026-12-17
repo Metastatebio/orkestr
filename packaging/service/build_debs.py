@@ -152,7 +152,7 @@ def reviewed_payload(checkout: Path, source: str, row: dict, validator: Path, gi
             path = root / deb.relative_path(name)
             path.parent.mkdir(parents=True, exist_ok=True)
             path.write_bytes(content)
-        for command in ([validator.resolve(), 'validate', root / 'orkestr.yaml'],
+        for command in ([validator.resolve(), root / 'orkestr.yaml'],
                         [gitleaks.resolve(), 'dir', '--no-banner', '--redact', root]):
             subprocess.run(command, check=True, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
     return payload

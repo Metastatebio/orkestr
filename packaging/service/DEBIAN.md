@@ -42,7 +42,7 @@ compares exact-version downloads against both the catalog SHA-256 and the
 ## Capability inputs
 
 A trusted intake job supplies `--capabilities-plan`, `--capability-validator`
-(the W1-01 `capability_contract` executable) and `--gitleaks` (the approved
+(the W1-01 `capability_contract MANIFEST` executable) and `--gitleaks` (the approved
 scanner). The plan is JSON with `format` set to `orkestr-capability-debs-v1`,
 `source_commit` set to the exact product SHA, and a `capabilities` array. Every
 entry names `manifest` (the tracked `capabilities/.../orkestr.yaml`),
