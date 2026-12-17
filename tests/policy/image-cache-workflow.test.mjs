@@ -26,7 +26,15 @@ test("native image cache jobs keep PR imports read only and exact-source checks"
       // Remote ancestor metadata is scoped to a BuildKit solve/session; a
       // cached runtime COPY must not cause the later bundle to compile again.
       assert.ok(step.with["cache-from"], "every independent solve imports its compatible metadata");
-      assert.match(step.with["build-args"], /SOURCE_COMMIT=\$\{\{ github.event.pull_request.head.sha \|\| github.sha \}\}/);
+      if (step.with.outputs === "type=local,dest=${{ runner.temp }}/prior-bundle") {
+        assert.match(workflow.env.DEBIAN_PRIOR_SOURCE, /^[a-f0-9]{40}$/);
+        assert.equal(step.with.target, "bundle");
+        assert.match(step.with["build-args"], /SOURCE_COMMIT=\$\{\{ env.DEBIAN_PRIOR_SOURCE \}\}/);
+        assert.equal(step.with["cache-to"], undefined);
+        assert.equal(step.with.load, undefined);
+      } else {
+        assert.match(step.with["build-args"], /SOURCE_COMMIT=\$\{\{ github.event.pull_request.head.sha \|\| github.sha \}\}/);
+      }
       assert.match(step.with["build-args"], /BUILD_JOBS=4/);
       if (step.with["cache-from"]) {
         assert.match(step.with["cache-from"], /type=gha,version=2,scope=v2-image-v1-/);
@@ -48,6 +56,21 @@ test("native image cache jobs keep PR imports read only and exact-source checks"
   }
   assert.equal(scopes.size, 2);
 });
+
+test("both architectures build and verify Debian packages with the pinned intake", () => {
+  for (const arch of ["amd64", "arm64"]) {
+    const { steps } = workflow.jobs[`linux-image-${arch}`];
+    const priors = steps.filter(step => step.with?.outputs === "type=local,dest=${{ runner.temp }}/prior-bundle");
+    assert.equal(priors.length, 1);
+    const verification = steps.find(step => step.run?.includes("debian_ci.py"));
+    assert.ok(verification);
+    assert.ok(steps.indexOf(priors[0]) < steps.indexOf(verification));
+    assert.equal(verification.env.SOURCE, "${{ github.event.pull_request.head.sha || github.sha }}");
+    assert.ok(verification.run.includes(`debian_inputs.sh ${arch} "$RUNNER_TEMP" "$DEBIAN_PRIOR_SOURCE"`));
+    assert.ok(verification.run.includes(`--architecture ${arch} --dpkg-image orkestr-v2:fresh`));
+  }
+});
+
 
 test("cache usage read permission cannot escape the image workflow or become write", () => {
   assert.throws(() => validateWorkflow(source, "ci.yml"), /workflow_permissions/);
