@@ -1,0 +1,1297 @@
+#!/usr/bin/node
+// page-qa: headless page QA of a frozen local fixture, for Orkestr chats (2026-11-21). Root-owned; chats run it as
+// host.exec, and the broker names the calling chat in ORKESTR_HOST_EXEC_SOURCE_CONVERSATION (there is no
+// --conversation argument):
+//
+//   page-qa run <manifest.json> [--out <dir>]   run the manifest's cases; write screenshots, request log, receipt
+//   page-qa check <manifest.json>               validate the manifest and verify every pinned input; no browser
+//   page-qa self-test                           operator: the built-in fixture in a scratch workspace
+//   page-qa version
+//
+// Why (2026-11-21, customer xxxxxxxx via a lane xxxxxxxx): release QA of an SEO microsite needs exact viewports
+// (DE/EN at 1440x1000 and 390x844, DPR 1), a frozen draft served under its real hostname with every request
+// intercepted, mocked analytics events with their payloads, DOM assertions and full-page screenshots, and proof that
+// no request reached the network. desk-form drives real, signed-in owner desks and has none of this, and must not:
+// a QA run never touches a desk, an owner profile or a lease.
+//
+// Isolation. The root parent resolves the chat's workspace (the second line of its rules file: "`<workspace>` is
+// <dir>", from the enabled binding's instructions_path in /etc/orkestr-v2-wa-adapter/bindings, or a
+// /etc/orkestr/page-qa.json override), checks the pinned Playwright tree and starts the child as
+//   systemd-run --scope (CPUWeight 20, MemoryMax 3G, TasksMax 512)
+//     unshare --mount --net --pid --fork ...      network namespace with only a down loopback; own pid namespace and /proc
+//       page-qa as pid 1 (root)                    mount namespace: the blocked ancestor of the workspace (/home/openclaw)
+//                                                  becomes an empty tmpfs with only this chat's workspace bound back in
+//       setpriv --reuid orkestr-executor ...       the chats' own user: it reads and writes only what the chat can
+// The child launches /usr/bin/google-chrome headless (its own sandbox on) with a fresh profile in a root-made run
+// folder that is deleted afterwards, over --remote-debugging-pipe (no port). Nothing can reach the network: there is
+// no interface. On top of that every request of every case passes Playwright's context route and is answered from
+// memory: a fixture file (the bytes whose sha256 was verified), a declared mock, a 404 for a same-origin path that
+// is not in the fixture, or an abort ("blocked"). No request is ever continued; WebSockets are closed; service
+// workers are blocked. The request log lists every request with its decision; real_requests counts requests that
+// were continued or escaped the route (always 0, else the run fails).
+//
+// Manifest (JSON, at most 256 KB, in the chat's workspace; paths are relative to the workspace, no symlinks):
+//   format "orkestr-page-qa-v1", name, output_dir, fixture {root, origin, index, files {path: sha256}},
+//   inputs {path: sha256} (hashed and verified, never served or run), mocks [...], defaults {...},
+//   templates {name: [steps]}, cases [{name, viewport {width, height}, device_scale_factor, is_mobile, has_touch,
+//   locale, timezone, color_scheme, reduced_motion, url, steps | template + vars, screenshot, allow_*}].
+//   Steps: goto, wait_for, click (nth, prevent_default, times), fill, select, check, uncheck, press, hover, wait_ms,
+//   capture, screenshot, assert_count, assert_text, assert_attribute, assert_visible, assert_url, assert_mock,
+//   assert_requests, assert_no_horizontal_overflow, assert_style, assert_storage_empty.
+//   Full reference: ops/page-qa/README.md in Metastatebio/orkestr-personal.
+//
+// Every pinned input and fixture file is read (O_NOFOLLOW, no hard links, realpath under the workspace) and must
+// match its sha256 before the browser starts, and again after the last case. A case passes only when every step
+// passed, the actual viewport and DPR equal the requested ones, navigator.language equals the locale, and there
+// were no page errors, no blocked or missing requests (unless the case allows them) and no real requests.
+//
+// Output: a new folder <output_dir>/<UTC stamp>-<run id>/ in the workspace with <case>.png (full page),
+// requests.jsonl and receipt.json (sha256 of the tool, the vendored library, every input, screenshot and log; actual
+// viewport, locale, pass and error per case; mocked events with their payloads). The printed JSON line (under
+// 20,000 bytes) carries the receipt's sha256, and so does the root-only audit log /var/log/orkestr-page-qa/audit.jsonl,
+// so a receipt can be checked later. Exit 0: every case passed; 1: a case failed or an error; 2: refused.
+// Limits: 105 s per run (default 95; host.exec allows 120), 30 s per step, 16 cases, 300 steps per case, 300 inputs / 256 MB,
+// 500 fixture files / 64 MB, screenshots up to 16384 px high and 25 MB, 200 MB of output.
+import { spawn, spawnSync, execFileSync } from "node:child_process";
+import { createHash, randomBytes } from "node:crypto";
+import {
+  readFileSync, lstatSync, statSync, mkdirSync, rmSync, chownSync, chmodSync, appendFileSync, realpathSync,
+  openSync, fstatSync, fchmodSync, readSync, writeSync, closeSync, readdirSync, writeFileSync, existsSync, constants as FSC,
+} from "node:fs";
+import { join, dirname, basename, posix } from "node:path";
+import { fileURLToPath, pathToFileURL } from "node:url";
+import { networkInterfaces } from "node:os";
+
+export const VERSION = "1 (2026-11-21)";
+const SELF = fileURLToPath(import.meta.url);
+export const INSTALL_DIR = "/usr/local/libexec/orkestr-page-qa";
+// Pinned library (ops/page-qa/vendor.json): playwright-core 1.59.1 targets Chromium 147, the host's Chrome.
+export const VENDOR = {
+  name: "playwright-core", version: "1.59.1",
+  dir: INSTALL_DIR + "/vendor/playwright-core-1.59.1",
+  tree_sha256: "b7195ef48f7c5fd966810f8f7a9e8e27d6bddfb6391c30c5e614e2e351fa7e2c",
+  files: 465,
+};
+const CHROME = "/usr/bin/google-chrome";
+const NODE = "/usr/bin/node";
+const SYSTEMD_RUN = "/usr/bin/systemd-run";
+const UNSHARE = "/usr/bin/unshare";
+const SETPRIV = "/usr/bin/setpriv";
+const MOUNT = "/usr/bin/mount";
+const TEST = "/usr/bin/test";
+const CONFIG = "/etc/orkestr/page-qa.json";
+const BINDINGS = "/etc/orkestr-v2-wa-adapter/bindings";
+const STATE = "/var/lib/orkestr-page-qa";
+const RUNS = STATE + "/runs";
+const AUDIT_DIR = "/var/log/orkestr-page-qa";
+const AUDIT = AUDIT_DIR + "/audit.jsonl";
+const RUN_USER = "orkestr-executor";
+const CONVERSATION_ENV = "ORKESTR_HOST_EXEC_SOURCE_CONVERSATION";
+const OPERATION_ENV = "ORKESTR_HOST_EXEC_OPERATION_ID";
+const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
+const OPERATION_RE = /^[A-Za-z0-9._:-]{1,128}$/;
+// The chat-rules pointer (ops/chat-rules/orkestr-chat-rules VALUES_RE).
+const VALUES_RE = /^In the shared rules \(Timers of this chat \(agent timer tool\), Files for the owner, Desks and the rest\), `<conversation>` is (\S+) and `<workspace>` is (.+)\.$/m;
+const PROTECTED_WORKSPACES = ["/", "/etc", "/root", "/usr", "/var", "/var/lib", "/home", "/opt", "/srv", "/proc", "/sys", "/dev", "/boot", "/run", "/tmp"];
+const MAX_OUTPUT = 20000;
+const MEM_MIN_BYTES = 1536 * 1024 * 1024;
+
+export const LIMITS = {
+  deadline_ms: 95000, deadline_max_ms: 105000, step_timeout_ms: 10000, step_timeout_max_ms: 30000,
+  navigation_timeout_ms: 15000, wait_ms_max: 10000,
+  manifest_bytes: 256 * 1024, inputs: 300, input_bytes: 64 * 1024 * 1024, inputs_total: 256 * 1024 * 1024,
+  fixture_files: 500, fixture_bytes: 16 * 1024 * 1024, fixture_total: 64 * 1024 * 1024,
+  cases: 16, steps: 300, mocks: 32, mock_body: 64 * 1024, recorded_body: 64 * 1024, recorded_per_case: 500,
+  requests: 20000, shot_height: 16384, shot_bytes: 25 * 1024 * 1024, output_total: 200 * 1024 * 1024,
+  text: 4000, capture: 2000,
+};
+const SCOPE = { cpu_weight: 20, memory_max: "3G", tasks_max: 512 };
+// --remote-debugging-pipe and the rest come from Playwright; these add no DNS and no background pings.
+const CHROME_ARGS = ["--host-resolver-rules=MAP * ~NOTFOUND", "--no-pings", "--disable-domain-reliability", "--deny-permission-prompts"];
+const CONTENT_TYPES = {
+  html: "text/html; charset=utf-8", htm: "text/html; charset=utf-8", js: "text/javascript; charset=utf-8",
+  mjs: "text/javascript; charset=utf-8", css: "text/css; charset=utf-8", json: "application/json",
+  map: "application/json", webmanifest: "application/manifest+json", txt: "text/plain; charset=utf-8",
+  xml: "application/xml", svg: "image/svg+xml", png: "image/png", jpg: "image/jpeg", jpeg: "image/jpeg",
+  gif: "image/gif", webp: "image/webp", avif: "image/avif", ico: "image/x-icon", woff: "font/woff",
+  woff2: "font/woff2", ttf: "font/ttf", otf: "font/otf", pdf: "application/pdf", mp4: "video/mp4", webm: "video/webm",
+};
+
+// ------------------------------------------------------------------------------------------------ small helpers
+export class Refused extends Error {
+  constructor(code, detail = "", extra = {}) { super(code); this.code = code; this.detail = detail; this.extra = extra; this.exit = 2; }
+}
+class Failed extends Refused { constructor(code, detail = "", extra = {}) { super(code, detail, extra); this.exit = 1; } }
+const sha256 = (buf) => createHash("sha256").update(buf).digest("hex");
+const now = () => Date.now();
+const iso = (t = now()) => new Date(t).toISOString();
+const clip = (s, n = 300) => { const t = String(s ?? ""); return t.length > n ? t.slice(0, n) + "…" : t; };
+const isObj = (v) => v !== null && typeof v === "object" && !Array.isArray(v);
+const SHA_RE = /^[0-9a-f]{64}$/;
+const NAME_RE = /^[a-z0-9][a-z0-9_-]{0,62}$/;
+
+function boundOutput(obj) {
+  let s = JSON.stringify(obj);
+  if (Buffer.byteLength(s) <= MAX_OUTPUT) return s;
+  const o = { ...obj };
+  for (const k of ["failures", "screenshots", "cases", "detail_list"]) {
+    if (Array.isArray(o[k])) { o[k] = o[k].slice(0, 5); o.output_truncated = true; s = JSON.stringify(o); if (Buffer.byteLength(s) <= MAX_OUTPUT) return s; }
+  }
+  for (const k of Object.keys(o)) if (typeof o[k] === "object" && !["ok", "error"].includes(k)) delete o[k];
+  o.output_truncated = true;
+  return JSON.stringify(o).slice(0, MAX_OUTPUT);
+}
+
+// A relative path inside a root: POSIX, no "..", ".", empty segments, NUL or backslash.
+export function relPath(p, what = "path") {
+  if (typeof p !== "string" || !p.length || p.length > 512 || p.includes("\0") || p.includes("\\") || p.startsWith("/")) throw new Refused("path_invalid", `${what}: ${clip(p, 120)}`);
+  const parts = p.split("/");
+  if (parts.some((s) => !s || s === "." || s === "..")) throw new Refused("path_invalid", `${what}: ${clip(p, 120)}`);
+  return parts.join("/");
+}
+
+// An absolute path inside the workspace, or a path relative to the workspace root (never to the process's cwd: host.exec
+// runs with cwd "/"), to a lexical absolute path inside the workspace.
+export function inWorkspace(ws, p, what = "path") {
+  if (typeof p !== "string" || !p.length || p.length > 1024 || p.includes("\0")) throw new Refused("path_invalid", what);
+  let rel;
+  if (p.startsWith("/")) {
+    const n = posix.normalize(p).replace(/\/+$/, "");
+    if (n === ws) return ws;
+    if (!n.startsWith(ws + "/")) throw new Refused("path_outside_workspace", `${what}: ${clip(n, 300)} is not inside the workspace ${ws}`, { path: n, workspace: ws });
+    rel = n.slice(ws.length + 1);
+  } else rel = p.replace(/\/+$/, "");
+  return join(ws, relPath(rel, what));
+}
+
+// Read a file whose lexical path lies under `ws`: no symlink anywhere below ws, regular, one link, size cap.
+// Every refusal names the resolved absolute path (`path`) and, for a failed system call, its errno.
+export function readUnder(ws, abs, maxBytes, what = "file") {
+  const at = (code, why, extra = {}) => new Refused(code, `${what} ${clip(abs, 300)}${why ? ": " + why : ""}`, { path: abs, ...extra });
+  if (!(abs === ws || abs.startsWith(ws + "/"))) throw at("path_outside_workspace", `not inside the workspace ${ws}`, { workspace: ws });
+  let real;
+  try { real = realpathSync(abs); } catch (e) {
+    // ENOENT / ENOTDIR: it is not there (yet: a file being replaced by its writer is briefly missing); anything else,
+    // usually EACCES, means the chats' user cannot reach it.
+    if (e.code === "ENOENT" || e.code === "ENOTDIR") throw at("file_not_found", "no such file (relative paths are resolved against the workspace root)", { errno: e.code });
+    throw at("file_not_readable", `${e.code || "error"} for the chats' user`, { errno: e.code || null });
+  }
+  if (real !== abs) throw at("symlink_refused", `resolves to ${clip(real, 300)}`);
+  let fd;
+  try { fd = openSync(abs, FSC.O_RDONLY | FSC.O_NOFOLLOW | FSC.O_NONBLOCK); } catch (e) { throw at(e.code === "ENOENT" ? "file_not_found" : "file_not_readable", e.code || "", { errno: e.code || null }); }
+  try {
+    const st = fstatSync(fd);
+    if (!st.isFile()) throw at("file_not_regular", "");
+    if (st.nlink > 1) throw at("file_hardlinked", `${st.nlink} links`);
+    if (st.size > maxBytes) throw at("file_too_large", `${st.size} > ${maxBytes} bytes`);
+    let fdPath = "";
+    try { fdPath = realpathSync(`/proc/self/fd/${fd}`); } catch {}
+    if (fdPath && fdPath !== abs) throw at("file_changed_during_check", "");
+    const buf = Buffer.alloc(st.size);
+    let n = 0;
+    while (n < st.size) { const k = readSync(fd, buf, n, st.size - n, n); if (!k) break; n += k; }
+    if (n !== st.size || readSync(fd, Buffer.alloc(1), 0, 1, n) !== 0) throw at("file_changed_during_read", "the file changed while it was read; write it to a temporary name and rename it into place");
+    return { buf, sha256: sha256(buf), bytes: n, mtime: iso(st.mtimeMs) };
+  } finally { closeSync(fd); }
+}
+
+// mkdir -p below ws, refusing any symlink or non-directory on the way; returns the folder.
+export function mkdirUnder(ws, abs) {
+  if (!(abs === ws || abs.startsWith(ws + "/"))) throw new Refused("path_outside_workspace", "output_dir");
+  let cur = ws;
+  for (const part of abs.slice(ws.length + 1).split("/").filter(Boolean)) {
+    cur = join(cur, part);
+    let st = null;
+    try { st = lstatSync(cur); } catch {}
+    if (!st) {
+      try { mkdirSync(cur, { mode: 0o775 }); chmodSync(cur, 0o775); } catch (e) { if (e.code !== "EEXIST") throw new Refused("output_dir_unwritable", `${clip(cur, 300)}: ${clip(e.code, 40)}`, { path: cur, errno: e.code || null }); }
+      st = lstatSync(cur);
+    }
+    if (st.isSymbolicLink() || !st.isDirectory()) throw new Refused("output_dir_unsafe", clip(cur.slice(ws.length + 1), 200));
+  }
+  if (realpathSync(abs) !== abs) throw new Refused("output_dir_unsafe", "symlink");
+  return abs;
+}
+
+// Modes are set explicitly: the broker's unit runs with UMask=0077 (2026-11-21), which would make outputs owner-only.
+export function writeExclusive(dir, name, buf) {
+  const p = join(dir, name);
+  const fd = openSync(p, FSC.O_WRONLY | FSC.O_CREAT | FSC.O_EXCL | FSC.O_NOFOLLOW, 0o664);
+  try { fchmodSync(fd, 0o664); let n = 0; while (n < buf.length) n += writeSync(fd, buf, n, buf.length - n); } finally { closeSync(fd); }
+  return { path: p, sha256: sha256(buf), bytes: buf.length };
+}
+
+const pngSize = (buf) => (buf.length > 24 && buf.readUInt32BE(12) === 0x49484452 ? { width: buf.readUInt32BE(16), height: buf.readUInt32BE(20) } : null);
+
+// sha256 over "relpath\0sha256(file)\n", sorted by relpath bytes; refuses links and writable-by-others files.
+export function treeDigest(root, { requireRoot = true } = {}) {
+  const lines = [];
+  const walk = (dir, rel) => {
+    for (const name of readdirSync(dir)) {
+      const p = join(dir, name), r = rel ? rel + "/" + name : name, st = lstatSync(p);
+      if (st.isSymbolicLink()) throw new Failed("vendor_unsafe", `symlink ${r}`);
+      if (requireRoot && (st.uid !== 0 || (st.mode & 0o022))) throw new Failed("vendor_unsafe", `owner/mode ${r}`);
+      if (st.isDirectory()) walk(p, r);
+      else if (st.isFile()) lines.push([r, sha256(readFileSync(p))]);
+      else throw new Failed("vendor_unsafe", `special file ${r}`);
+    }
+  };
+  walk(root, "");
+  lines.sort((a, b) => Buffer.compare(Buffer.from(a[0]), Buffer.from(b[0])));
+  const h = createHash("sha256");
+  for (const [r, s] of lines) h.update(r + "\0" + s + "\n");
+  return { sha256: h.digest("hex"), files: lines.length };
+}
+
+// ------------------------------------------------------------------------------------------------ the manifest
+const STEP_KEYS = {
+  goto: ["url", "wait_until", "timeout_ms", "expect_status"],
+  wait_for: ["selector", "state", "timeout_ms"],
+  click: ["selector", "nth", "prevent_default", "times", "timeout_ms"],
+  fill: ["selector", "value", "nth", "timeout_ms"],
+  select: ["selector", "value", "text", "nth", "timeout_ms"],
+  check: ["selector", "nth", "timeout_ms"],
+  uncheck: ["selector", "nth", "timeout_ms"],
+  press: ["selector", "key", "nth", "timeout_ms"],
+  hover: ["selector", "nth", "timeout_ms"],
+  wait_ms: null,
+  capture: ["name", "selector", "nth", "all", "text", "inner_text", "attribute", "property", "json_field"],
+  screenshot: ["name", "full_page"],
+  assert_count: ["selector", "equals", "min", "max"],
+  assert_text: ["selector", "nth", "all", "inner_text", "normalize", "equals", "contains", "not_contains", "matches", "flags"],
+  assert_attribute: ["selector", "nth", "all", "attribute", "property", "equals", "contains", "not_contains", "matches", "flags", "absent"],
+  assert_visible: ["selector", "nth", "visible", "timeout_ms"],
+  assert_url: ["equals", "contains", "matches", "flags"],
+  assert_mock: ["mock", "count", "min", "max", "sequence", "each", "keys"],
+  assert_requests: ["blocked", "missing", "mock", "fixture_min", "websocket"],
+  assert_no_horizontal_overflow: ["tolerance_px"],
+  assert_style: ["selector", "nth", "property", "equals", "min_px", "max_px"],
+  assert_storage_empty: ["cookies", "local_storage", "session_storage", "indexed_db"],
+};
+// A plain string is shorthand for {selector: s} (or {url: s} for goto).
+const SHORTHAND = { goto: "url", wait_for: "selector", click: "selector", check: "selector", uncheck: "selector", hover: "selector" };
+const TRUE_SHORTHAND = new Set(["assert_no_horizontal_overflow", "assert_storage_empty"]);
+const CASE_KEYS = ["name", "description", "url", "viewport", "device_scale_factor", "is_mobile", "has_touch", "locale", "timezone",
+  "color_scheme", "reduced_motion", "user_agent", "steps", "template", "vars", "screenshot", "allow_blocked", "allow_missing",
+  "allow_page_errors", "allow_console_errors", "viewport_check", "stop_on_failure"];
+const DEFAULT_KEYS = ["step_timeout_ms", "navigation_timeout_ms", "wait_until", "allow_blocked", "allow_missing", "allow_page_errors",
+  "allow_console_errors", "full_page", "stop_on_failure"];
+const MOCK_KEYS = ["name", "method", "url", "path", "match", "status", "content_type", "body", "record"];
+const TOP_KEYS = ["format", "name", "description", "output_dir", "fixture", "inputs", "mocks", "defaults", "templates", "cases", "limits"];
+
+function onlyKeys(o, keys, what) {
+  if (!isObj(o)) throw new Refused("manifest_invalid", `${what}: an object is needed`);
+  const bad = Object.keys(o).filter((k) => !keys.includes(k));
+  if (bad.length) throw new Refused("manifest_invalid", `${what}: unknown key ${clip(bad[0], 60)}`, { allowed: keys });
+}
+const need = (cond, detail) => { if (!cond) throw new Refused("manifest_invalid", detail); };
+const isInt = (v, lo, hi) => Number.isInteger(v) && v >= lo && v <= hi;
+const isStr = (v, max = LIMITS.text) => typeof v === "string" && v.length <= max;
+function checkRegex(src, flags, what) {
+  need(isStr(src, 1000) && (flags === undefined || /^[imsu]{0,4}$/.test(flags)), `${what}: matches/flags`);
+  try { new RegExp(src, flags || ""); } catch { throw new Refused("manifest_invalid", `${what}: invalid regular expression`); }
+}
+
+function substitute(v, vars, what) {
+  if (typeof v === "string") {
+    const whole = v.match(/^\{\{([a-z_][a-z0-9_]{0,40})\}\}$/);
+    if (whole) { need(Object.hasOwn(vars, whole[1]), `${what}: unknown var ${whole[1]}`); return vars[whole[1]]; }
+    return v.replace(/\{\{([a-z_][a-z0-9_]{0,40})\}\}/g, (_, k) => { need(Object.hasOwn(vars, k), `${what}: unknown var ${k}`); return String(vars[k]); });
+  }
+  if (Array.isArray(v)) return v.map((x) => substitute(x, vars, what));
+  if (isObj(v)) return Object.fromEntries(Object.entries(v).map(([k, x]) => [k, substitute(x, vars, what)]));
+  return v;
+}
+
+// Origin-relative "/path?query" or an absolute URL on the fixture origin.
+function fixtureUrl(u, origin, what) {
+  need(isStr(u, 2000) && u.length, `${what}: url`);
+  let url;
+  try { url = new URL(u, origin + "/"); } catch { throw new Refused("manifest_invalid", `${what}: url`); }
+  if (url.origin !== origin) throw new Refused("navigation_outside_fixture", `${what}: ${clip(u, 160)}`, { origin });
+  return url.href;
+}
+
+function checkStep(step, origin, mocks, what) {
+  need(isObj(step), `${what}: a step is an object with one operation`);
+  const ops = Object.keys(step).filter((k) => k !== "label");
+  need(ops.length === 1 && Object.hasOwn(STEP_KEYS, ops[0]), `${what}: one of ${Object.keys(STEP_KEYS).join(", ")}`);
+  need(step.label === undefined || isStr(step.label, 120), `${what}: label`);
+  const op = ops[0];
+  let a = step[op];
+  if (op === "wait_ms") { need(isInt(a, 0, LIMITS.wait_ms_max), `${what}: wait_ms 0..${LIMITS.wait_ms_max}`); return { op, step_label: step.label, ms: a }; }
+  if (typeof a === "string" && SHORTHAND[op]) a = { [SHORTHAND[op]]: a };
+  if (a === true && TRUE_SHORTHAND.has(op)) a = {};
+  onlyKeys(a, STEP_KEYS[op], `${what} ${op}`);
+  const s = { op, ...a, step_label: step.label };
+  if (STEP_KEYS[op].includes("selector")) need(isStr(s.selector, 1000) && s.selector.length > 0, `${what} ${op}: selector`);
+  if (s.nth !== undefined) need(isInt(s.nth, 0, 10000), `${what} ${op}: nth`);
+  if (s.timeout_ms !== undefined) need(isInt(s.timeout_ms, 1, LIMITS.step_timeout_max_ms), `${what} ${op}: timeout_ms 1..${LIMITS.step_timeout_max_ms}`);
+  for (const k of ["all", "prevent_default", "inner_text", "normalize", "absent", "visible", "full_page", "cookies", "local_storage", "session_storage", "indexed_db"])
+    if (s[k] !== undefined) need(typeof s[k] === "boolean", `${what} ${op}: ${k} is true or false`);
+  if (s.all && s.nth !== undefined) throw new Refused("manifest_invalid", `${what} ${op}: all or nth, not both`);
+  for (const k of ["equals", "contains", "not_contains"]) if (s[k] !== undefined && !["assert_count", "assert_style"].includes(op)) need(isStr(s[k]), `${what} ${op}: ${k} is a string`);
+  if (s.matches !== undefined) checkRegex(s.matches, s.flags, `${what} ${op}`);
+  switch (op) {
+    case "goto":
+      s.url = fixtureUrl(s.url, origin, `${what} goto`);
+      if (s.wait_until !== undefined) need(["load", "domcontentloaded", "networkidle", "commit"].includes(s.wait_until), `${what} goto: wait_until`);
+      if (s.expect_status !== undefined) need(isInt(s.expect_status, 100, 599), `${what} goto: expect_status`);
+      break;
+    case "wait_for": if (s.state !== undefined) need(["attached", "detached", "visible", "hidden"].includes(s.state), `${what} wait_for: state`); break;
+    case "click": if (s.times !== undefined) need(isInt(s.times, 1, 20), `${what} click: times 1..20`); break;
+    case "fill": need(isStr(s.value), `${what} fill: value`); break;
+    case "select": need((s.value === undefined) !== (s.text === undefined) && isStr(s.value ?? s.text, 1000), `${what} select: value or text (the option's label)`); break;
+    case "press": need(isStr(s.key, 40) && /^[A-Za-z0-9+]+$/.test(s.key), `${what} press: key`); break;
+    case "capture": {
+      need(NAME_RE.test(s.name || ""), `${what} capture: name`);
+      const kinds = ["text", "inner_text", "attribute", "property"].filter((k) => s[k] !== undefined && s[k] !== false);
+      need(kinds.length <= 1, `${what} capture: one of text, inner_text, attribute, property`);
+      if (s.attribute !== undefined) need(isStr(s.attribute, 100) && /^[A-Za-z_:][-A-Za-z0-9_:.]*$/.test(s.attribute), `${what} capture: attribute`);
+      if (s.property !== undefined) need(isStr(s.property, 60) && /^[A-Za-z][A-Za-z0-9]*$/.test(s.property), `${what} capture: property`);
+      if (s.text !== undefined) need(typeof s.text === "boolean", `${what} capture: text`);
+      if (s.json_field !== undefined) need(isStr(s.json_field, 200) && /^[A-Za-z0-9_.]+$/.test(s.json_field), `${what} capture: json_field`);
+      break;
+    }
+    case "screenshot": need(NAME_RE.test(s.name || ""), `${what} screenshot: name`); break;
+    case "assert_count": {
+      const ks = ["equals", "min", "max"].filter((k) => s[k] !== undefined);
+      need(ks.length >= 1 && ks.every((k) => isInt(s[k], 0, 100000)), `${what} assert_count: equals, min or max`);
+      break;
+    }
+    case "assert_text": need(["equals", "contains", "not_contains", "matches"].some((k) => s[k] !== undefined), `${what} assert_text: equals, contains, not_contains or matches`); break;
+    case "assert_attribute":
+      need((s.attribute === undefined) !== (s.property === undefined), `${what} assert_attribute: attribute or property`);
+      if (s.attribute !== undefined) need(isStr(s.attribute, 100) && /^[A-Za-z_:][-A-Za-z0-9_:.]*$/.test(s.attribute), `${what} assert_attribute: attribute`);
+      if (s.property !== undefined) need(isStr(s.property, 60) && /^[A-Za-z][A-Za-z0-9]*$/.test(s.property), `${what} assert_attribute: property`);
+      need(s.absent === true || ["equals", "contains", "not_contains", "matches"].some((k) => s[k] !== undefined), `${what} assert_attribute: equals, contains, not_contains, matches or absent`);
+      break;
+    case "assert_visible": need(typeof s.visible === "boolean", `${what} assert_visible: visible`); break;
+    case "assert_url": need(["equals", "contains", "matches"].some((k) => s[k] !== undefined), `${what} assert_url: equals, contains or matches`); break;
+    case "assert_mock": {
+      need(mocks.has(s.mock), `${what} assert_mock: mock ${clip(s.mock, 40)} is not declared`);
+      for (const k of ["count", "min", "max"]) if (s[k] !== undefined) need(isInt(s[k], 0, 100000), `${what} assert_mock: ${k}`);
+      if (s.sequence !== undefined) { onlyKeys(s.sequence, ["field", "values"], `${what} assert_mock sequence`); need(isStr(s.sequence.field, 100) && Array.isArray(s.sequence.values) && s.sequence.values.length <= 500, `${what} assert_mock: sequence {field, values}`); }
+      if (s.each !== undefined) need(isObj(s.each) && Object.keys(s.each).length <= 50, `${what} assert_mock: each`);
+      if (s.keys !== undefined) need(Array.isArray(s.keys) && s.keys.length <= 100 && s.keys.every((k) => isStr(k, 100)), `${what} assert_mock: keys`);
+      need(["count", "min", "max", "sequence", "each", "keys"].some((k) => s[k] !== undefined), `${what} assert_mock: count, min, max, sequence, each or keys`);
+      break;
+    }
+    case "assert_requests":
+      need(Object.keys(a).length >= 1 && Object.values(a).every((v) => isInt(v, 0, 100000)), `${what} assert_requests: counts`);
+      break;
+    case "assert_no_horizontal_overflow": if (s.tolerance_px !== undefined) need(isInt(s.tolerance_px, 0, 50), `${what}: tolerance_px`); break;
+    case "assert_style":
+      need(isStr(s.property, 80) && /^-?[a-z][a-z0-9-]*$/.test(s.property), `${what} assert_style: property`);
+      need(s.equals !== undefined || s.min_px !== undefined || s.max_px !== undefined, `${what} assert_style: equals, min_px or max_px`);
+      if (s.equals !== undefined) need(isStr(s.equals, 400), `${what} assert_style: equals`);
+      for (const k of ["min_px", "max_px"]) if (s[k] !== undefined) need(typeof s[k] === "number" && Number.isFinite(s[k]), `${what} assert_style: ${k}`);
+      break;
+  }
+  return s;
+}
+
+// Validate and normalise a parsed manifest. `ws` is the workspace (lexical paths only here; files are read later).
+export function validateManifest(m, ws) {
+  onlyKeys(m, TOP_KEYS, "manifest");
+  need(m.format === "orkestr-page-qa-v1", 'format: "orkestr-page-qa-v1"');
+  need(typeof m.name === "string" && /^[a-z0-9][a-z0-9_.-]{0,80}$/.test(m.name), "name: a-z, 0-9, . _ - (at most 81)");
+  need(m.description === undefined || isStr(m.description, 2000), "description");
+  need(m.output_dir === undefined || isStr(m.output_dir, 1024), "output_dir");
+  const limits = { deadline_ms: LIMITS.deadline_ms };
+  if (m.limits !== undefined) {
+    onlyKeys(m.limits, ["deadline_s"], "limits");
+    need(isInt(m.limits.deadline_s, 5, LIMITS.deadline_max_ms / 1000), `limits.deadline_s 5..${LIMITS.deadline_max_ms / 1000}`);
+    limits.deadline_ms = m.limits.deadline_s * 1000;
+  }
+  onlyKeys(m.fixture, ["root", "origin", "index", "files"], "fixture");
+  const fixtureRoot = inWorkspace(ws, m.fixture.root, "fixture.root");
+  let origin;
+  try { origin = new URL(m.fixture.origin).origin; } catch { throw new Refused("manifest_invalid", "fixture.origin"); }
+  need(/^https?:\/\/[a-z0-9.-]+(:\d+)?$/.test(origin) && origin === m.fixture.origin.replace(/\/$/, ""), "fixture.origin: scheme://host[:port], lower case, no path");
+  const index = m.fixture.index === undefined ? "index.html" : m.fixture.index;
+  need(typeof index === "string" && /^[A-Za-z0-9._-]{1,100}$/.test(index), "fixture.index");
+  need(isObj(m.fixture.files) && Object.keys(m.fixture.files).length >= 1, "fixture.files: {path: sha256}");
+  const files = Object.entries(m.fixture.files);
+  need(files.length <= LIMITS.fixture_files, `fixture.files: at most ${LIMITS.fixture_files}`);
+  const fixture = { root: fixtureRoot, origin, index, files: [] };
+  for (const [p, h] of files) {
+    const rel = relPath(p, "fixture.files");
+    need(typeof h === "string" && SHA_RE.test(h), `fixture.files ${clip(p, 80)}: sha256 (64 lower-case hex)`);
+    fixture.files.push({ rel, abs: join(fixtureRoot, rel), sha256: h });
+  }
+  const inputs = [];
+  if (m.inputs !== undefined) {
+    need(isObj(m.inputs), "inputs: {path: sha256}");
+    const ents = Object.entries(m.inputs);
+    need(ents.length <= LIMITS.inputs, `inputs: at most ${LIMITS.inputs}`);
+    for (const [p, h] of ents) {
+      need(typeof h === "string" && SHA_RE.test(h), `inputs ${clip(p, 80)}: sha256 (64 lower-case hex)`);
+      inputs.push({ rel: relPath(p, "inputs"), abs: join(ws, relPath(p, "inputs")), sha256: h });
+    }
+  }
+  const mocks = new Map();
+  if (m.mocks !== undefined) {
+    need(Array.isArray(m.mocks) && m.mocks.length <= LIMITS.mocks, `mocks: at most ${LIMITS.mocks}`);
+    for (const [i, x] of m.mocks.entries()) {
+      onlyKeys(x, MOCK_KEYS, `mocks[${i}]`);
+      need(NAME_RE.test(x.name || "") && !mocks.has(x.name), `mocks[${i}]: unique name`);
+      need((x.url === undefined) !== (x.path === undefined), `mocks[${i}]: url or path`);
+      let target;
+      try { target = new URL(x.url !== undefined ? x.url : x.path, origin + "/"); } catch { throw new Refused("manifest_invalid", `mocks[${i}]: url`); }
+      need(/^https?:$/.test(target.protocol) && (x.path === undefined || (typeof x.path === "string" && x.path.startsWith("/"))), `mocks[${i}]: http(s) url or /path`);
+      const method = x.method === undefined ? "*" : x.method;
+      need(typeof method === "string" && /^(\*|GET|HEAD|POST|PUT|PATCH|DELETE|OPTIONS)$/.test(method), `mocks[${i}]: method`);
+      const match = x.match === undefined ? "exact" : x.match;
+      need(["exact", "prefix"].includes(match), `mocks[${i}]: match exact or prefix`);
+      const status = x.status === undefined ? 200 : x.status;
+      need(isInt(status, 100, 599), `mocks[${i}]: status`);
+      need(x.content_type === undefined || (isStr(x.content_type, 200) && /^[\x20-\x7e]+$/.test(x.content_type)), `mocks[${i}]: content_type`);
+      need(x.body === undefined || (typeof x.body === "string" && Buffer.byteLength(x.body) <= LIMITS.mock_body), `mocks[${i}]: body (string, at most 64 KB)`);
+      const record = x.record === undefined ? "json" : x.record;
+      need(["json", "text", "none"].includes(record), `mocks[${i}]: record json, text or none`);
+      mocks.set(x.name, { name: x.name, method, base: target.origin + target.pathname, match, status, content_type: x.content_type || "application/json", body: x.body ?? "", record });
+    }
+  }
+  const defaults = { step_timeout_ms: LIMITS.step_timeout_ms, navigation_timeout_ms: LIMITS.navigation_timeout_ms, wait_until: "load",
+    allow_blocked: false, allow_missing: false, allow_page_errors: false, allow_console_errors: true, full_page: true, stop_on_failure: true };
+  if (m.defaults !== undefined) {
+    onlyKeys(m.defaults, DEFAULT_KEYS, "defaults");
+    for (const [k, v] of Object.entries(m.defaults)) {
+      if (k.endsWith("_ms")) need(isInt(v, 1, LIMITS.step_timeout_max_ms), `defaults.${k} 1..${LIMITS.step_timeout_max_ms}`);
+      else if (k === "wait_until") need(["load", "domcontentloaded", "networkidle", "commit"].includes(v), "defaults.wait_until");
+      else need(typeof v === "boolean", `defaults.${k} is true or false`);
+      defaults[k] = v;
+    }
+  }
+  const templates = {};
+  if (m.templates !== undefined) {
+    need(isObj(m.templates) && Object.keys(m.templates).length <= 16, "templates");
+    for (const [k, v] of Object.entries(m.templates)) { need(NAME_RE.test(k) && Array.isArray(v), `templates.${clip(k, 40)}: a list of steps`); templates[k] = v; }
+  }
+  need(Array.isArray(m.cases) && m.cases.length >= 1 && m.cases.length <= LIMITS.cases, `cases: 1..${LIMITS.cases}`);
+  const names = new Set();
+  const cases = m.cases.map((c, i) => {
+    const what = `cases[${i}]`;
+    onlyKeys(c, CASE_KEYS, what);
+    need(NAME_RE.test(c.name || "") && !names.has(c.name), `${what}: unique name (a-z, 0-9, _ -)`);
+    names.add(c.name);
+    onlyKeys(c.viewport, ["width", "height"], `${what} viewport`);
+    need(isInt(c.viewport.width, 200, 3840) && isInt(c.viewport.height, 200, 4000), `${what}: viewport 200..3840 x 200..4000`);
+    const dsf = c.device_scale_factor === undefined ? 1 : c.device_scale_factor;
+    need(typeof dsf === "number" && dsf >= 1 && dsf <= 4, `${what}: device_scale_factor 1..4`);
+    need(typeof c.locale === "string" && /^[a-z]{2,3}(-[A-Za-z0-9]{2,8})*$/.test(c.locale), `${what}: locale (e.g. de-DE)`);
+    for (const k of ["is_mobile", "has_touch", "allow_blocked", "allow_missing", "allow_page_errors", "allow_console_errors", "viewport_check", "stop_on_failure"])
+      need(c[k] === undefined || typeof c[k] === "boolean", `${what}: ${k} is true or false`);
+    need(c.timezone === undefined || (isStr(c.timezone, 60) && /^[A-Za-z_]+(\/[A-Za-z0-9_+-]+)*$/.test(c.timezone)), `${what}: timezone`);
+    need(c.color_scheme === undefined || ["light", "dark", "no-preference"].includes(c.color_scheme), `${what}: color_scheme`);
+    need(c.reduced_motion === undefined || ["reduce", "no-preference"].includes(c.reduced_motion), `${what}: reduced_motion`);
+    need(c.user_agent === undefined || (isStr(c.user_agent, 400) && /^[\x20-\x7e]+$/.test(c.user_agent)), `${what}: user_agent`);
+    need(c.description === undefined || isStr(c.description, 1000), `${what}: description`);
+    need((c.steps === undefined) !== (c.template === undefined) || (c.steps === undefined && c.template === undefined && c.url !== undefined), `${what}: steps or template`);
+    let vars = {};
+    if (c.vars !== undefined) {
+      need(isObj(c.vars) && Object.keys(c.vars).length <= 50, `${what}: vars`);
+      for (const [k, v] of Object.entries(c.vars)) need(/^[a-z_][a-z0-9_]{0,40}$/.test(k) && (isStr(v, 2000) || typeof v === "number" || typeof v === "boolean"), `${what}: vars.${clip(k, 40)}`);
+      vars = c.vars;
+    }
+    if (c.template !== undefined) need(Object.hasOwn(templates, c.template), `${what}: template ${clip(c.template, 40)} is not defined`);
+    const raw = substitute(c.template !== undefined ? templates[c.template] : (c.steps || []), vars, what);
+    need(Array.isArray(raw) && raw.length <= LIMITS.steps, `${what}: at most ${LIMITS.steps} steps`);
+    const steps = [];
+    if (c.url !== undefined) steps.push(checkStep({ goto: substitute(c.url, vars, what) }, origin, mocks, `${what} url`));
+    raw.forEach((st, j) => steps.push(checkStep(st, origin, mocks, `${what} step ${j + 1}`)));
+    need(steps.length >= 1 && steps[0].op === "goto", `${what}: the first step (or url) opens a fixture page`);
+    let shot = { full_page: defaults.full_page };
+    if (c.screenshot === false) shot = null;
+    else if (isObj(c.screenshot)) { onlyKeys(c.screenshot, ["full_page"], `${what} screenshot`); need(typeof c.screenshot.full_page === "boolean", `${what} screenshot.full_page`); shot = { full_page: c.screenshot.full_page }; }
+    else need(c.screenshot === undefined || c.screenshot === true, `${what}: screenshot true, false or {full_page}`);
+    const pick = (k) => (c[k] === undefined ? defaults[k] : c[k]);
+    return {
+      name: c.name, description: c.description, viewport: { width: c.viewport.width, height: c.viewport.height }, device_scale_factor: dsf,
+      is_mobile: c.is_mobile === true, has_touch: c.has_touch === true, locale: c.locale, timezone: c.timezone || "Europe/Berlin",
+      color_scheme: c.color_scheme || "light", reduced_motion: c.reduced_motion || "no-preference", user_agent: c.user_agent,
+      steps, screenshot: shot, allow_blocked: pick("allow_blocked"), allow_missing: pick("allow_missing"),
+      allow_page_errors: pick("allow_page_errors"), allow_console_errors: pick("allow_console_errors"), viewport_check: c.viewport_check !== false,
+      stop_on_failure: pick("stop_on_failure"),
+    };
+  });
+  return { name: m.name, description: m.description, output_dir: m.output_dir, limits, fixture, inputs, mocks, defaults, cases };
+}
+
+// URL path on the fixture origin -> fixture-relative file, or null.
+export function fixturePath(pathname, index) {
+  let p;
+  try { p = decodeURIComponent(pathname); } catch { return null; }
+  if (!p.startsWith("/") || p.includes("\0") || p.includes("\\")) return null;
+  if (p.endsWith("/")) p += index;
+  const parts = p.slice(1).split("/");
+  if (parts.some((s) => !s || s === "." || s === "..")) return null;
+  return parts.join("/");
+}
+
+// ------------------------------------------------------------------------------------------------ inputs
+// Read and verify every fixture file and input; returns {served: Map rel -> {buf, type}, inputs: [...]}.
+export function verifyInputs(spec, ws) {
+  const out = [], served = new Map(), seen = new Map();
+  let fixtureTotal = 0, inputTotal = 0;
+  const one = (abs, want, role, cap) => {
+    const rel = abs.slice(ws.length + 1);
+    const f = readUnder(ws, abs, cap, role === "fixture" ? "fixture file" : "input");
+    const prev = seen.get(abs);
+    if (prev && prev !== want) throw new Refused("input_pinned_twice", rel);
+    seen.set(abs, want);
+    return { rel, f, ok: f.sha256 === want };
+  };
+  const mismatches = [];
+  for (const x of spec.fixture.files) {
+    const { rel, f, ok } = one(x.abs, x.sha256, "fixture", LIMITS.fixture_bytes);
+    fixtureTotal += f.bytes;
+    if (fixtureTotal > LIMITS.fixture_total) throw new Refused("fixture_too_large", `more than ${LIMITS.fixture_total} bytes`);
+    if (!ok) mismatches.push({ path: rel, expected: x.sha256, actual: f.sha256 });
+    const ext = (basename(x.rel).match(/\.([A-Za-z0-9]+)$/)?.[1] || "").toLowerCase();
+    served.set(x.rel, { buf: f.buf, type: CONTENT_TYPES[ext] || "application/octet-stream", sha256: f.sha256 });
+    out.push({ path: rel, role: "fixture", sha256: f.sha256, bytes: f.bytes, mtime: f.mtime, match: ok });
+  }
+  for (const x of spec.inputs) {
+    const { rel, f, ok } = one(x.abs, x.sha256, "input", LIMITS.input_bytes);
+    inputTotal += f.bytes;
+    if (inputTotal > LIMITS.inputs_total) throw new Refused("inputs_too_large", `more than ${LIMITS.inputs_total} bytes`);
+    if (!ok) mismatches.push({ path: rel, expected: x.sha256, actual: f.sha256 });
+    if (!out.some((o) => o.path === rel)) out.push({ path: rel, role: "input", sha256: f.sha256, bytes: f.bytes, mtime: f.mtime, match: ok });
+  }
+  if (mismatches.length) throw new Refused("input_hash_mismatch", `${mismatches.length} pinned file(s) differ`, { mismatches: mismatches.slice(0, 20) });
+  return { served, inputs: out };
+}
+
+// ------------------------------------------------------------------------------------------------ one QA run (child)
+function matchValue(actual, s, what) {
+  const a = String(actual ?? "");
+  if (s.equals !== undefined && a !== s.equals) return `${what}: expected ${JSON.stringify(clip(s.equals, 200))}, got ${JSON.stringify(clip(a, 200))}`;
+  if (s.contains !== undefined && !a.includes(s.contains)) return `${what}: ${JSON.stringify(clip(a, 200))} does not contain ${JSON.stringify(clip(s.contains, 200))}`;
+  if (s.not_contains !== undefined && a.includes(s.not_contains)) return `${what}: ${JSON.stringify(clip(a, 200))} contains ${JSON.stringify(clip(s.not_contains, 200))}`;
+  if (s.matches !== undefined && !new RegExp(s.matches, s.flags || "").test(a)) return `${what}: ${JSON.stringify(clip(a, 200))} does not match /${clip(s.matches, 200)}/`;
+  return "";
+}
+const norm = (t) => String(t ?? "").replace(/\s+/g, " ").trim();
+const deepEq = (a, b) => JSON.stringify(a) === JSON.stringify(b);
+const getField = (o, path) => path.split(".").reduce((x, k) => (x !== null && typeof x === "object" ? x[k] : undefined), o);
+
+class StepFail extends Error {}
+
+async function runCase(browser, c, spec, served, deadlineAt, log, writeShot) {
+  const t0 = now();
+  const res = {
+    name: c.name, pass: false, error: "", requested: { viewport: c.viewport, device_scale_factor: c.device_scale_factor, locale: c.locale,
+      is_mobile: c.is_mobile, has_touch: c.has_touch, timezone: c.timezone, color_scheme: c.color_scheme },
+    actual: null, steps: [], captures: {}, mock_events: {}, requests: { total: 0, fixture: 0, mock: 0, missing: 0, blocked: 0, websocket: 0, unrouted: 0, continued: 0 },
+    blocked: [], missing: [], page_errors: [], console_errors: [], dialogs: [], popups: [], screenshots: [], ms: 0,
+  };
+  for (const name of spec.mocks.keys()) res.mock_events[name] = [];
+  const remaining = () => deadlineAt - now();
+  const tmo = (ms) => { const r = remaining(); if (r <= 250) throw new StepFail("deadline"); return Math.max(1, Math.min(ms, r - 200)); };
+  const seen = new Map(); // Request -> log entry
+  const entry = (req) => {
+    let e = seen.get(req);
+    if (!e) {
+      if (log.length >= LIMITS.requests) throw new Error("request_log_full");
+      e = { seq: log.length + 1, case: c.name, t_ms: now() - t0, method: req.method(), url: clip(req.url(), 2000), type: req.resourceType(),
+        nav: req.isNavigationRequest(), action: null };
+      seen.set(req, e); log.push(e); res.requests.total++;
+    }
+    return e;
+  };
+  const ctx = await browser.newContext({
+    viewport: c.viewport, screen: c.viewport, deviceScaleFactor: c.device_scale_factor, isMobile: c.is_mobile, hasTouch: c.has_touch,
+    locale: c.locale, timezoneId: c.timezone, colorScheme: c.color_scheme, reducedMotion: c.reduced_motion, serviceWorkers: "block",
+    acceptDownloads: false, ignoreHTTPSErrors: false, javaScriptEnabled: true, permissions: [], ...(c.user_agent ? { userAgent: c.user_agent } : {}),
+  });
+  let page = null;
+  try {
+    ctx.on("request", (req) => { try { entry(req); } catch {} });
+    ctx.on("requestfailed", (req) => { const e = seen.get(req); if (e) e.failure = clip(req.failure()?.errorText, 80); });
+    await ctx.routeWebSocket(/.*/, (ws) => {
+      if (log.length < LIMITS.requests) log.push({ seq: log.length + 1, case: c.name, t_ms: now() - t0, method: "GET", url: clip(ws.url(), 2000), type: "websocket", nav: false, action: "websocket_blocked" });
+      res.requests.websocket++; res.requests.total++;
+      ws.close({ code: 1008, reason: "page-qa: no network" }).catch(() => {});
+    });
+    await ctx.route("**/*", async (route) => {
+      const req = route.request();
+      let e;
+      try { e = entry(req); } catch { return route.abort("blockedbyclient").catch(() => {}); }
+      let u;
+      try { u = new URL(req.url()); } catch { u = null; }
+      const method = req.method();
+      const base = u ? u.origin + u.pathname : "";
+      const mock = u && [...spec.mocks.values()].find((mk) => (mk.method === "*" || mk.method === method) && (mk.match === "exact" ? base === mk.base : base.startsWith(mk.base)));
+      try {
+        if (mock) {
+          const body = req.postDataBuffer() || Buffer.alloc(0);
+          e.action = "mock"; e.mock = mock.name; e.status = mock.status; e.body_sha256 = sha256(body); e.body_bytes = body.length;
+          res.requests.mock++;
+          const list = res.mock_events[mock.name];
+          if (mock.record !== "none" && list.length < LIMITS.recorded_per_case) {
+            const text = body.subarray(0, LIMITS.recorded_body).toString("utf8");
+            const rec = { seq: e.seq, t_ms: e.t_ms, method, url: e.url, body_sha256: e.body_sha256, bytes: body.length };
+            if (mock.record === "json") { try { rec.json = JSON.parse(text); } catch { rec.text = text; rec.parse_error = true; } }
+            else rec.text = text;
+            if (body.length > LIMITS.recorded_body) rec.truncated = true;
+            list.push(rec);
+          } else if (mock.record !== "none") list.push({ seq: e.seq, dropped: true });
+          return await route.fulfill({ status: mock.status, headers: { "content-type": mock.content_type, "cache-control": "no-store" }, body: mock.body });
+        }
+        if (u && u.origin === spec.fixture.origin && (method === "GET" || method === "HEAD")) {
+          const rel = fixturePath(u.pathname, spec.fixture.index);
+          const f = rel !== null ? served.get(rel) : undefined;
+          if (f) {
+            e.action = "fixture"; e.file = rel; e.status = 200; e.bytes = f.buf.length; e.sha256 = f.sha256; res.requests.fixture++;
+            return await route.fulfill({ status: 200, headers: { "content-type": f.type, "cache-control": "no-store" }, body: method === "HEAD" ? "" : f.buf });
+          }
+          e.action = "missing"; e.status = 404; res.requests.missing++; if (res.missing.length < 50) res.missing.push(e.url);
+          return await route.fulfill({ status: 404, headers: { "content-type": "text/plain; charset=utf-8", "cache-control": "no-store" }, body: "page-qa: not in the fixture\n" });
+        }
+        e.action = "blocked"; res.requests.blocked++; if (res.blocked.length < 50) res.blocked.push(`${method} ${e.url}`);
+        return await route.abort("blockedbyclient");
+      } catch (err) { if (!e.action) e.action = "blocked"; e.error = clip(err?.message, 160); return route.abort("blockedbyclient").catch(() => {}); }
+    });
+    const watch = (p, main) => {
+      p.on("pageerror", (err) => { if (res.page_errors.length < 50) res.page_errors.push(clip(String(err?.stack || err), 500)); });
+      p.on("console", (m) => { if (m.type() === "error" && res.console_errors.length < 50) res.console_errors.push(clip(m.text(), 300)); });
+      p.on("dialog", (d) => { if (res.dialogs.length < 20) res.dialogs.push({ type: d.type(), message: clip(d.message(), 200) }); d.dismiss().catch(() => {}); });
+      p.on("crash", () => { if (res.page_errors.length < 50) res.page_errors.push("page crashed"); });
+      if (!main) { if (res.popups.length < 20) res.popups.push(clip(p.url(), 300)); }
+    };
+    page = await ctx.newPage();
+    watch(page, true);
+    // A popup or new tab: recorded and closed (its requests went through the same route).
+    ctx.on("page", (p) => { if (p !== page) { watch(p, false); p.close().catch(() => {}); } });
+    const loc = (s) => (s.nth !== undefined ? page.locator(s.selector).nth(s.nth) : page.locator(s.selector));
+    const stepT = (s) => tmo(s.timeout_ms || spec.defaults.step_timeout_ms);
+    // Elements a read-only assertion looks at: nth -> that one, all -> every match (at least one), else exactly one.
+    const elements = async (s, what) => {
+      const all = page.locator(s.selector);
+      const n = await all.count();
+      if (s.nth !== undefined) { if (n <= s.nth) throw new StepFail(`${what}: ${n} match(es), no nth ${s.nth}`); return [all.nth(s.nth)]; }
+      if (s.all) { if (!n) throw new StepFail(`${what}: no element matches ${clip(s.selector, 120)}`); return Array.from({ length: n }, (_, i) => all.nth(i)); }
+      if (n !== 1) throw new StepFail(`${what}: ${n} elements match ${clip(s.selector, 120)} (use nth or all)`);
+      return [all];
+    };
+    const readEl = (l, s) => l.evaluate((el, a) => {
+      if (a.attribute) return el.hasAttribute(a.attribute) ? el.getAttribute(a.attribute) : null;
+      if (a.property) { const v = el[a.property]; return v === null || v === undefined || typeof v === "object" || typeof v === "function" ? null : String(v); }
+      return a.inner_text ? el.innerText : el.textContent;
+    }, { attribute: s.attribute, property: s.property, inner_text: !!s.inner_text });
+    let measured = false;
+    const stepErrors = [];
+    const measure = async () => page.evaluate(() => ({
+      inner_width: innerWidth, inner_height: innerHeight, device_pixel_ratio: devicePixelRatio, navigator_language: navigator.language,
+      document_lang: document.documentElement.lang || "", url: location.href, title: document.title.slice(0, 300),
+      timezone: Intl.DateTimeFormat().resolvedOptions().timeZone, scroll_width: document.documentElement.scrollWidth,
+      scroll_height: document.documentElement.scrollHeight,
+    }));
+    const shoot = async (name, fullPage, isCase) => {
+      const dims = await page.evaluate(() => ({ h: Math.max(document.documentElement.scrollHeight, document.body ? document.body.scrollHeight : 0), w: innerWidth }));
+      const tall = fullPage && dims.h > LIMITS.shot_height;
+      const buf = await page.screenshot({ fullPage, type: "png", animations: "disabled", caret: "hide", timeout: tmo(20000),
+        ...(tall ? { clip: { x: 0, y: 0, width: dims.w, height: LIMITS.shot_height } } : {}) });
+      if (buf.length > LIMITS.shot_bytes) throw new StepFail(`screenshot ${name}: ${buf.length} bytes, over ${LIMITS.shot_bytes}`);
+      const w = writeShot(isCase ? `${c.name}.png` : `${c.name}--${name}.png`, buf);
+      const shot = { name, case_shot: !!isCase, path: w.path, sha256: w.sha256, bytes: w.bytes, full_page: fullPage, ...(pngSize(buf) || {}), ...(tall ? { clipped_at_px: LIMITS.shot_height } : {}) };
+      res.screenshots.push(shot);
+      return shot;
+    };
+    for (const [i, s] of c.steps.entries()) {
+      const st = { i: i + 1, op: s.op, ...(s.step_label ? { label: s.step_label } : {}), ok: false };
+      const t = now();
+      res.steps.push(st);
+      try {
+        switch (s.op) {
+          case "goto": {
+            const r = await page.goto(s.url, { waitUntil: s.wait_until || spec.defaults.wait_until, timeout: tmo(s.timeout_ms || spec.defaults.navigation_timeout_ms) });
+            st.url = s.url; st.status = r ? r.status() : null;
+            const want = s.expect_status || 200;
+            if (st.status !== want) throw new StepFail(`goto ${clip(s.url, 160)}: status ${st.status}, expected ${want}`);
+            if (!measured) { res.actual = await measure(); measured = true; }
+            break;
+          }
+          case "wait_for": await page.locator(s.selector).first().waitFor({ state: s.state || "attached", timeout: stepT(s) }); break;
+          case "click": {
+            const l = loc(s);
+            for (let k = 0; k < (s.times || 1); k++) {
+              if (s.prevent_default) await l.evaluate((el) => el.addEventListener("click", (ev) => ev.preventDefault(), { once: true }), null, { timeout: stepT(s) });
+              await l.click({ timeout: stepT(s) });
+            }
+            break;
+          }
+          case "fill": await loc(s).fill(s.value, { timeout: stepT(s) }); break;
+          case "select": {
+            const got = await loc(s).selectOption(s.value !== undefined ? { value: s.value } : { label: s.text }, { timeout: stepT(s) });
+            st.selected = got;
+            if (!got.length) throw new StepFail(`select ${clip(s.selector, 120)}: nothing selected`);
+            break;
+          }
+          case "check": await loc(s).check({ timeout: stepT(s) }); break;
+          case "uncheck": await loc(s).uncheck({ timeout: stepT(s) }); break;
+          case "press": await loc(s).press(s.key, { timeout: stepT(s) }); break;
+          case "hover": await loc(s).hover({ timeout: stepT(s) }); break;
+          case "wait_ms": if (remaining() < s.ms + 500) throw new StepFail("deadline"); await page.waitForTimeout(s.ms); break;
+          case "capture": {
+            const els = await elements(s, "capture");
+            const vals = [];
+            for (const l of els) {
+              let v = await readEl(l, s);
+              if (s.json_field !== undefined) { try { v = getField(JSON.parse(v), s.json_field); } catch { throw new StepFail(`capture ${s.name}: not JSON`); } v = v === undefined ? null : v; }
+              vals.push(typeof v === "string" ? clip(norm(v), LIMITS.capture) : v);
+            }
+            res.captures[s.name] = s.all ? vals : vals[0];
+            st.value = clip(JSON.stringify(res.captures[s.name]), 300);
+            break;
+          }
+          case "screenshot": { const sh = await shoot(s.name, s.full_page !== false, false); st.screenshot = sh.path; break; }
+          case "assert_count": {
+            const n = await page.locator(s.selector).count();
+            st.actual = n;
+            if (s.equals !== undefined && n !== s.equals) throw new StepFail(`${clip(s.selector, 120)}: ${n} elements, expected ${s.equals}`);
+            if (s.min !== undefined && n < s.min) throw new StepFail(`${clip(s.selector, 120)}: ${n} elements, expected at least ${s.min}`);
+            if (s.max !== undefined && n > s.max) throw new StepFail(`${clip(s.selector, 120)}: ${n} elements, expected at most ${s.max}`);
+            break;
+          }
+          case "assert_text": case "assert_attribute": {
+            const els = await elements(s, s.op);
+            const vals = [];
+            for (const l of els) vals.push(await readEl(l, s));
+            st.actual = vals.slice(0, 10).map((v) => (v === null ? null : clip(s.op === "assert_text" && s.normalize !== false ? norm(v) : v, 200)));
+            for (const v of vals) {
+              if (s.absent) { if (v !== null) throw new StepFail(`${clip(s.selector, 120)}: ${s.attribute || s.property} is present`); continue; }
+              if (v === null) throw new StepFail(`${clip(s.selector, 120)}: no ${s.attribute || s.property || "text"}`);
+              const bad = matchValue(s.op === "assert_text" && s.normalize !== false ? norm(v) : v, s, clip(s.selector, 120));
+              if (bad) throw new StepFail(bad);
+            }
+            break;
+          }
+          case "assert_visible": {
+            const l = loc(s);
+            if (s.visible) await l.waitFor({ state: "visible", timeout: stepT(s) }).catch(() => { throw new StepFail(`${clip(s.selector, 120)}: not visible`); });
+            else if (await l.isVisible()) throw new StepFail(`${clip(s.selector, 120)}: visible`);
+            break;
+          }
+          case "assert_url": { const bad = matchValue(page.url(), s, "url"); st.actual = clip(page.url(), 300); if (bad) throw new StepFail(bad); break; }
+          case "assert_mock": {
+            const list = res.mock_events[s.mock];
+            const n = list.length;
+            st.actual = n;
+            if (s.count !== undefined && n !== s.count) throw new StepFail(`mock ${s.mock}: ${n} event(s), expected ${s.count}`);
+            if (s.min !== undefined && n < s.min) throw new StepFail(`mock ${s.mock}: ${n} event(s), expected at least ${s.min}`);
+            if (s.max !== undefined && n > s.max) throw new StepFail(`mock ${s.mock}: ${n} event(s), expected at most ${s.max}`);
+            const payloads = list.map((x) => x.json);
+            if ((s.sequence || s.each || s.keys) && list.some((x) => x.parse_error || x.dropped)) throw new StepFail(`mock ${s.mock}: a payload is not JSON or was not recorded`);
+            if (s.sequence) {
+              const got = payloads.map((p) => getField(p, s.sequence.field));
+              if (!deepEq(got, s.sequence.values)) throw new StepFail(`mock ${s.mock}: ${s.sequence.field} sequence ${clip(JSON.stringify(got), 200)}, expected ${clip(JSON.stringify(s.sequence.values), 200)}`);
+            }
+            if (s.each) for (const [k, v] of Object.entries(s.each)) {
+              const bad = payloads.findIndex((p) => !deepEq(getField(p, k), v));
+              if (bad >= 0) throw new StepFail(`mock ${s.mock}: event ${bad + 1} has ${k}=${clip(JSON.stringify(getField(payloads[bad], k)), 100)}, expected ${clip(JSON.stringify(v), 100)}`);
+            }
+            if (s.keys) {
+              const want = [...s.keys].sort().join(",");
+              const bad = payloads.findIndex((p) => !isObj(p) || Object.keys(p).sort().join(",") !== want);
+              if (bad >= 0) throw new StepFail(`mock ${s.mock}: event ${bad + 1} keys ${clip(isObj(payloads[bad]) ? Object.keys(payloads[bad]).sort().join(",") : typeof payloads[bad], 200)}, expected ${want}`);
+            }
+            break;
+          }
+          case "assert_requests": {
+            const have = { blocked: res.requests.blocked, missing: res.requests.missing, mock: res.requests.mock, websocket: res.requests.websocket };
+            st.actual = { ...have, fixture: res.requests.fixture };
+            for (const k of ["blocked", "missing", "mock", "websocket"]) if (s[k] !== undefined && have[k] !== s[k]) throw new StepFail(`requests: ${k} ${have[k]}, expected ${s[k]}`);
+            if (s.fixture_min !== undefined && res.requests.fixture < s.fixture_min) throw new StepFail(`requests: fixture ${res.requests.fixture}, expected at least ${s.fixture_min}`);
+            break;
+          }
+          case "assert_no_horizontal_overflow": {
+            const d = await page.evaluate(() => ({ scroll_width: document.documentElement.scrollWidth, inner_width: innerWidth }));
+            st.actual = d;
+            if (d.scroll_width > d.inner_width + (s.tolerance_px ?? 1)) throw new StepFail(`horizontal overflow: scrollWidth ${d.scroll_width} > innerWidth ${d.inner_width}`);
+            break;
+          }
+          case "assert_style": {
+            const els = await elements(s, "assert_style");
+            for (const l of els) {
+              const v = await l.evaluate((el, p) => getComputedStyle(el).getPropertyValue(p), s.property);
+              st.actual = clip(v, 200);
+              if (s.equals !== undefined && v.trim() !== s.equals) throw new StepFail(`${clip(s.selector, 120)} ${s.property}: ${clip(v, 100)}, expected ${s.equals}`);
+              if (s.min_px !== undefined || s.max_px !== undefined) {
+                const px = parseFloat(v);
+                if (!/px$/.test(v.trim()) || !Number.isFinite(px)) throw new StepFail(`${clip(s.selector, 120)} ${s.property}: ${clip(v, 100)} is not in px`);
+                if (s.min_px !== undefined && px < s.min_px) throw new StepFail(`${clip(s.selector, 120)} ${s.property}: ${px}px < ${s.min_px}px`);
+                if (s.max_px !== undefined && px > s.max_px) throw new StepFail(`${clip(s.selector, 120)} ${s.property}: ${px}px > ${s.max_px}px`);
+              }
+            }
+            break;
+          }
+          case "assert_storage_empty": {
+            const d = await page.evaluate(async () => {
+              let idb = 0;
+              try { idb = (await indexedDB.databases()).length; } catch { idb = -1; }
+              let ls = -1, ss = -1;
+              try { ls = localStorage.length; } catch {}
+              try { ss = sessionStorage.length; } catch {}
+              return { document_cookie: document.cookie.length, local_storage: ls, session_storage: ss, indexed_db: idb };
+            });
+            d.context_cookies = (await ctx.cookies()).length;
+            st.actual = d;
+            if (s.cookies !== false && (d.document_cookie || d.context_cookies)) throw new StepFail(`storage: ${d.context_cookies} cookie(s)`);
+            if (s.local_storage !== false && d.local_storage !== 0) throw new StepFail(`storage: localStorage has ${d.local_storage} item(s)`);
+            if (s.session_storage !== false && d.session_storage !== 0) throw new StepFail(`storage: sessionStorage has ${d.session_storage} item(s)`);
+            if (s.indexed_db !== false && d.indexed_db > 0) throw new StepFail(`storage: ${d.indexed_db} IndexedDB database(s)`);
+            break;
+          }
+        }
+        st.ok = true;
+      } catch (e) {
+        st.error = e instanceof StepFail ? e.message : clip(String(e?.message || e).split("\n")[0], 300);
+        stepErrors.push(`step ${i + 1} (${s.op}${s.step_label ? " " + s.step_label : ""}): ${st.error}`);
+      } finally { st.ms = now() - t; }
+      // A failed action (or any failure with stop_on_failure, the default) ends the case; with stop_on_failure
+      // false a failed assertion or capture is recorded and the next steps still run, so one run lists every defect.
+      if (!st.ok && (c.stop_on_failure || !(s.op.startsWith("assert_") || s.op === "capture") || st.error === "deadline")) break;
+    }
+    if (stepErrors.length) res.error = stepErrors.join("; ");
+    res.failed_steps = stepErrors.length;
+    // Final state, and the case screenshot (also after a failed step, as evidence).
+    try {
+      if (measured) res.final = await measure();
+      if (c.screenshot && remaining() > 3000) await shoot(c.name, c.screenshot.full_page, true);
+    } catch (e) { if (!res.error) res.error = `screenshot: ${clip(e?.message || e, 200)}`; }
+  } finally {
+    // Let requests already issued reach the route before the context closes (at most 1 s).
+    const open = () => [...seen.values()].some((e) => e.action === null && /^(https?|wss?):/.test(e.url));
+    for (let k = 0; k < 20 && page && open(); k++) await page.waitForTimeout(50).catch(() => {});
+    await ctx.close().catch(() => {});
+  }
+  for (const e of seen.values()) {
+    if (e.action === null && /^(https?|wss?):/.test(e.url)) { e.action = "unrouted"; res.requests.unrouted++; }
+  }
+  // Case-level checks.
+  const fails = [];
+  if (res.error) fails.push(res.error);
+  if (!res.actual) fails.push("no page was measured");
+  else {
+    if (c.viewport_check && (res.actual.inner_width !== c.viewport.width || res.actual.inner_height !== c.viewport.height || res.actual.device_pixel_ratio !== c.device_scale_factor))
+      fails.push(`viewport ${res.actual.inner_width}x${res.actual.inner_height}@${res.actual.device_pixel_ratio}, requested ${c.viewport.width}x${c.viewport.height}@${c.device_scale_factor}`);
+    if (res.actual.navigator_language !== c.locale) fails.push(`navigator.language ${res.actual.navigator_language}, requested ${c.locale}`);
+  }
+  if (res.requests.unrouted || res.requests.continued) fails.push(`${res.requests.unrouted + res.requests.continued} request(s) were not answered by page-qa`);
+  if (!c.allow_blocked && res.requests.blocked) fails.push(`${res.requests.blocked} blocked request(s): ${clip(res.blocked[0], 200)}`);
+  if (!c.allow_missing && res.requests.missing) fails.push(`${res.requests.missing} request(s) for paths not in the fixture: ${clip(res.missing[0], 200)}`);
+  if (!c.allow_page_errors && res.page_errors.length) fails.push(`${res.page_errors.length} page error(s): ${clip(res.page_errors[0], 200)}`);
+  if (!c.allow_console_errors && res.console_errors.length) fails.push(`${res.console_errors.length} console error(s): ${clip(res.console_errors[0], 200)}`);
+  if (c.screenshot && !res.screenshots.some((x) => x.case_shot)) fails.push("no case screenshot");
+  res.pass = fails.length === 0;
+  res.error = fails.join("; ");
+  res.ms = now() - t0;
+  return res;
+}
+
+function netEvidence(netns) {
+  let dev = [];
+  try { dev = readFileSync("/proc/net/dev", "utf8").split("\n").slice(2).map((l) => l.split(":")[0].trim()).filter(Boolean); } catch {}
+  const up = Object.entries(networkInterfaces()).map(([n, a]) => ({ name: n, addresses: (a || []).length }));
+  return { isolation: netns ? "netns" : "none", interfaces: dev.slice(0, 20), interface_count: dev.length, interfaces_up: up.slice(0, 20), interfaces_up_count: up.length };
+}
+
+// The child: runs as the chats' user (or the test user), never as root.
+export async function runJob(job, { requireUnprivileged = true } = {}) {
+  if (requireUnprivileged && process.getuid() === 0) throw new Failed("child_runs_as_root");
+  const t0 = now();
+  const deadlineAt = job.deadline_at;
+  const ws = job.workspace;
+  const manifestAbs = inWorkspace(ws, job.manifest, "manifest");
+  const mf = readUnder(ws, manifestAbs, LIMITS.manifest_bytes, "manifest");
+  let parsed;
+  try { parsed = JSON.parse(mf.buf.toString("utf8")); } catch (e) { throw new Refused("manifest_not_json", clip(e.message, 160)); }
+  const spec = validateManifest(parsed, ws);
+  const deadline = Math.min(deadlineAt, job.started_at + spec.limits.deadline_ms);
+  const { served, inputs } = verifyInputs(spec, ws);
+  const base = {
+    ok: true, mode: job.mode, manifest: { path: manifestAbs, sha256: mf.sha256, bytes: mf.bytes, name: spec.name },
+    inputs_verified: inputs.length, fixture_files: spec.fixture.files.length, cases: spec.cases.length,
+  };
+  if (job.mode === "check") return { summary: { ...base, case_names: spec.cases.map((c) => c.name) }, exit: 0 };
+  const net = netEvidence(job.netns);
+  if (job.netns && (net.interface_count > 1 || net.interfaces.some((n) => n !== "lo"))) throw new Failed("network_not_isolated", net.interfaces.join(","));
+  if (job.netns && net.interfaces_up.some((x) => x.name !== "lo")) throw new Failed("network_not_isolated", "an interface is up");
+  const outArg = job.out || spec.output_dir;
+  if (!outArg) throw new Refused("output_dir_missing", "set output_dir in the manifest or pass --out");
+  const outBase = mkdirUnder(ws, inWorkspace(ws, outArg, "output_dir"));
+  const runDir = join(outBase, `${iso(job.started_at).replace(/[-:]/g, "").replace(/\.\d+Z$/, "Z")}-${job.run_id}`);
+  try { mkdirSync(runDir, { mode: 0o775 }); chmodSync(runDir, 0o775); } catch (e) { throw new Refused("output_dir_unwritable", `${clip(runDir, 300)}: ${clip(e.code, 40)}`, { path: runDir, errno: e.code || null }); }
+  if (realpathSync(runDir) !== runDir) throw new Refused("output_dir_unsafe", "symlink");
+  let written = 0;
+  const outputs = [];
+  const writeOut = (name, buf) => {
+    written += buf.length;
+    if (written > LIMITS.output_total) throw new StepFail(`output over ${LIMITS.output_total} bytes`);
+    const w = writeExclusive(runDir, name, buf);
+    outputs.push({ path: w.path, sha256: w.sha256, bytes: w.bytes });
+    return w;
+  };
+  const pw = await import(pathToFileURL(join(job.vendor_dir, "index.mjs")).href);
+  const browser = await pw.chromium.launch({
+    executablePath: job.chrome, headless: true, chromiumSandbox: job.sandbox !== false, args: CHROME_ARGS,
+    timeout: Math.max(1000, Math.min(30000, deadline - now() - 1000)), handleSIGINT: false, handleSIGTERM: false, handleSIGHUP: false,
+    env: Object.fromEntries(Object.entries({ HOME: process.env.HOME || "/nonexistent", TMPDIR: process.env.TMPDIR || "/tmp", PATH: "/usr/bin:/bin", LANG: "C.UTF-8",
+      XDG_CONFIG_HOME: process.env.XDG_CONFIG_HOME, XDG_CACHE_HOME: process.env.XDG_CACHE_HOME }).filter(([, v]) => v)),
+  });
+  const log = [];
+  const results = [];
+  let browserVersion = "";
+  try {
+    browserVersion = browser.version();
+    for (const c of spec.cases) {
+      if (deadline - now() < 4000) { results.push({ name: c.name, pass: false, error: "not run: run deadline reached", steps: [], screenshots: [] }); continue; }
+      try { results.push(await runCase(browser, c, spec, served, deadline, log, writeOut)); }
+      catch (e) { results.push({ name: c.name, pass: false, error: `case aborted: ${clip(e?.message || e, 300)}`, steps: [], screenshots: [] }); }
+    }
+  } finally { await browser.close().catch(() => {}); }
+  // The inputs must not have changed while the browser ran.
+  let after = "unchanged";
+  try { verifyInputs(spec, ws); } catch (e) { after = `${e.code || "error"}: ${clip(e.detail || e.message, 200)}`; }
+  const reqLog = Buffer.from(log.map((x) => JSON.stringify(x)).join("\n") + (log.length ? "\n" : ""));
+  const reqOut = writeOut("requests.jsonl", reqLog);
+  const tally = (k) => results.reduce((n, r) => n + (r.requests?.[k] || 0), 0);
+  const mockEvents = results.reduce((n, r) => n + Object.values(r.mock_events || {}).reduce((m, l) => m + l.length, 0), 0);
+  const totals = {
+    cases: results.length, passed: results.filter((r) => r.pass).length, failed: results.filter((r) => !r.pass).length,
+    steps: results.reduce((n, r) => n + (r.steps?.length || 0), 0),
+    assertions: results.reduce((n, r) => n + (r.steps || []).filter((s) => s.op.startsWith("assert_")).length, 0),
+    assertions_passed: results.reduce((n, r) => n + (r.steps || []).filter((s) => s.op.startsWith("assert_") && s.ok).length, 0),
+    mock_events: mockEvents, requests: tally("total"), fixture_requests: tally("fixture"), mock_requests: tally("mock"),
+    missing_requests: tally("missing"), blocked_requests: tally("blocked"), websocket_blocked: tally("websocket"),
+    real_requests: tally("unrouted") + tally("continued"), page_errors: results.reduce((n, r) => n + (r.page_errors?.length || 0), 0),
+    screenshots: results.reduce((n, r) => n + (r.screenshots?.length || 0), 0),
+  };
+  const pass = totals.failed === 0 && totals.real_requests === 0 && after === "unchanged";
+  const receipt = {
+    format: "orkestr-page-qa-receipt-v1", pass, run_id: job.run_id, started_at: iso(job.started_at), finished_at: iso(),
+    ms: now() - job.started_at, conversation: job.conversation, operation_id: job.operation_id || null,
+    tool: { path: job.tool_path, sha256: job.tool_sha256, version: VERSION },
+    library: { name: VENDOR.name, version: job.vendor_version, tree_sha256: job.vendor_tree_sha256 },
+    browser: { path: job.chrome, version: browserVersion, headless: true, sandbox: job.sandbox !== false, profile: "fresh, deleted after the run", desk: null, lease: null },
+    isolation: { network: net, pid_namespace: !!job.netns, mount_namespace: !!job.netns, workspace_cover: job.cover || null, run_user: job.run_user, cpu_weight: job.scope ? SCOPE.cpu_weight : null, memory_max: job.scope ? SCOPE.memory_max : null },
+    workspace: ws, manifest: base.manifest,
+    fixture: { root: spec.fixture.root, origin: spec.fixture.origin, index: spec.fixture.index, files: spec.fixture.files.length },
+    inputs, inputs_after_run: after,
+    mocks: [...spec.mocks.values()].map((m) => ({ name: m.name, method: m.method, url: m.base, match: m.match, status: m.status, record: m.record })),
+    totals, request_log: { path: reqOut.path, sha256: reqOut.sha256, bytes: reqOut.bytes, entries: log.length },
+    cases: results, outputs,
+  };
+  const rbuf = Buffer.from(JSON.stringify(receipt, null, 1) + "\n");
+  const rOut = writeExclusive(runDir, "receipt.json", rbuf);
+  const failures = results.filter((r) => !r.pass).map((r) => ({ case: r.name, error: clip(r.error, 900) }));
+  if (after !== "unchanged") failures.push({ case: "*", error: `inputs changed during the run: ${after}` });
+  const summary = {
+    ...base, ok: pass, ...(pass ? {} : { error: "qa_failed" }), run_id: job.run_id, output_dir: runDir, receipt: rOut.path, receipt_sha256: rOut.sha256,
+    request_log: reqOut.path, request_log_sha256: reqOut.sha256, totals,
+    screenshots: results.flatMap((r) => (r.screenshots || []).map((s) => ({ case: r.name, name: s.name, path: s.path, sha256: s.sha256, width: s.width, height: s.height }))),
+    viewports: results.map((r) => ({ case: r.name, pass: r.pass, actual: r.actual ? `${r.actual.inner_width}x${r.actual.inner_height}@${r.actual.device_pixel_ratio} ${r.actual.navigator_language}` : null })),
+    failures, browser: browserVersion, ms: now() - t0,
+  };
+  return { summary, exit: pass ? 0 : 1 };
+}
+
+// ------------------------------------------------------------------------------------------------ root parent
+function rootOwned(p, { noGroupWrite = true } = {}) {
+  const st = lstatSync(p);
+  if (!st.isFile() || st.uid !== 0 || (st.mode & (noGroupWrite ? 0o022 : 0o002))) throw new Failed("config_unsafe", p);
+}
+
+function readConfig(path = CONFIG) {
+  if (!existsSync(path)) return { enabled: true, workspaces: {} };
+  rootOwned(path);
+  let c;
+  try { c = JSON.parse(readFileSync(path, "utf8")); } catch { throw new Failed("config_invalid", path); }
+  if (!isObj(c) || c.format !== "orkestr-page-qa-config-v1") throw new Failed("config_invalid", path);
+  return { enabled: c.enabled !== false, workspaces: isObj(c.workspaces) ? c.workspaces : {}, disabled: Array.isArray(c.disabled_conversations) ? c.disabled_conversations : [] };
+}
+
+// The chat's workspace: a config override, else the "<workspace>" of its enabled binding's rules file.
+// Rules files belong to root or a service user (root, orkestr, orkestr-core); one the chats' own user owns, or anyone may
+// write, does not count.
+export function resolveWorkspace(conv, { bindings = BINDINGS, config = { workspaces: {} }, requireRoot = true, runUid = -1 } = {}) {
+  let ws = typeof config.workspaces?.[conv] === "string" ? config.workspaces[conv] : "";
+  let source = ws ? "config" : "";
+  if (!ws) {
+    let names = [];
+    try { names = readdirSync(bindings).filter((n) => n.endsWith(".json")).sort(); } catch { throw new Failed("bindings_unavailable"); }
+    for (const n of names) {
+      let b;
+      try {
+        const p = join(bindings, n);
+        if (requireRoot) rootOwned(p, { noGroupWrite: false });
+        b = JSON.parse(readFileSync(p, "utf8"));
+      } catch { continue; }
+      if (!isObj(b) || b.conversation_id !== conv || b.enabled !== true || b.revoked) continue;
+      const ip = b.instructions_path;
+      if (typeof ip !== "string" || !ip.startsWith("/")) continue;
+      let text;
+      try {
+        const st = lstatSync(ip);
+        if (!st.isFile() || st.uid === runUid || (requireRoot && (st.mode & 0o002))) continue;
+        text = readFileSync(ip, "utf8");
+      } catch { continue; }
+      const m = text.match(VALUES_RE);
+      if (m && m[1] === conv) { ws = m[2]; source = ip; break; }
+    }
+  }
+  if (!ws) throw new Refused("workspace_unknown", "this chat has no enabled binding whose rules name its <workspace>");
+  if (!ws.startsWith("/") || ws.includes("\0")) throw new Refused("workspace_unknown", `the rules name ${clip(ws, 100)}, not an absolute folder`);
+  let real;
+  try { real = realpathSync(ws); } catch { throw new Refused("workspace_unavailable", clip(ws, 200)); }
+  if (!statSync(real).isDirectory() || PROTECTED_WORKSPACES.includes(real.replace(/\/+$/, "") || "/")) throw new Refused("workspace_unavailable", clip(ws, 200));
+  return { workspace: real, source };
+}
+
+function userIds(name) {
+  const line = readFileSync("/etc/passwd", "utf8").split("\n").find((l) => l.startsWith(name + ":"));
+  const [, , uid, gid] = (line || "").split(":");
+  if (!line || !Number(uid)) throw new Failed("run_user_missing", name);
+  return { uid: Number(uid), gid: Number(gid) };
+}
+
+function memAvailable() {
+  try { const m = readFileSync("/proc/meminfo", "utf8").match(/^MemAvailable:\s+(\d+) kB$/m); return m ? Number(m[1]) * 1024 : Infinity; } catch { return Infinity; }
+}
+
+function audit(entry) {
+  try {
+    mkdirSync(AUDIT_DIR, { recursive: true, mode: 0o700 });
+    appendFileSync(AUDIT, JSON.stringify({ at: iso(), ...entry }) + "\n", { mode: 0o600 });
+  } catch {}
+}
+
+// Start the child as the chats' user inside fresh network and pid namespaces, under a CPU/memory-capped scope.
+// The first ancestor of the workspace the run user cannot search (the V2 runtime hides /home/openclaw from it and
+// bind-mounts each chat's workspace into its own mount namespace), or "" when the whole path is reachable.
+export function blockedAncestor(ws, canSearch) {
+  const parts = ws.split("/").filter(Boolean);
+  for (let i = 1; i < parts.length; i++) {
+    const a = "/" + parts.slice(0, i).join("/");
+    if (!canSearch(a)) return a;
+  }
+  return "";
+}
+// A tmpfs over `cover` must not hide what the child itself needs.
+export function coverAllowed(cover, needed) {
+  return !!cover && cover !== "/" && !needed.some((n) => n === cover || n.startsWith(cover + "/"));
+}
+const NEEDED_PATHS = () => [RUNS, INSTALL_DIR, "/opt/google/chrome", NODE, "/usr", "/etc", "/tmp", "/var/tmp", "/proc", "/dev", "/run"];
+
+function startChild(job, runDir, ids, deadlineAt) {
+  const home = join(runDir, "home"), tmp = join(runDir, "tmp");
+  for (const d of [runDir, home, tmp]) { mkdirSync(d, { mode: 0o700 }); chownSync(d, ids.uid, ids.gid); chmodSync(d, 0o700); }
+  const env = { PATH: "/usr/bin:/bin", HOME: home, TMPDIR: tmp, XDG_CONFIG_HOME: join(home, ".config"), XDG_CACHE_HOME: join(home, ".cache"),
+    LANG: "C.UTF-8", NODE_NO_WARNINGS: "1", PAGE_QA_NS: "1", PAGE_QA_JOB: JSON.stringify(job) };
+  const scope = job.scope ? [SYSTEMD_RUN, "--scope", "--quiet", "--collect", `--unit=orkestr-page-qa-${job.run_id}`, "-p", `CPUWeight=${SCOPE.cpu_weight}`,
+    "-p", `MemoryMax=${SCOPE.memory_max}`, "-p", `TasksMax=${SCOPE.tasks_max}`, "--"] : [];
+  // New mount, network and pid namespaces (own /proc); page-qa runs once more as their root (pid 1) to set up the
+  // workspace mount, then starts the child as the run user (nsMain).
+  const argv = [...scope, UNSHARE, "--mount", "--net", "--pid", "--fork", "--kill-child", "--mount-proc", "--propagation", "private", "--", NODE, SELF];
+  return new Promise((resolve) => {
+    const p = spawn(argv[0], argv.slice(1), { cwd: "/", env, stdio: ["ignore", "pipe", "pipe"] });
+    let out = Buffer.alloc(0), err = Buffer.alloc(0), killed = false;
+    p.stdout.on("data", (d) => { if (out.length < 4 * 1024 * 1024) out = Buffer.concat([out, d]); });
+    p.stderr.on("data", (d) => { err = Buffer.concat([err, d]).subarray(-8192); });
+    const timer = setTimeout(() => { killed = true; try { p.kill("SIGKILL"); } catch {} }, Math.max(1000, deadlineAt - now() + 5000));
+    p.on("close", (code, signal) => { clearTimeout(timer); resolve({ code, signal, killed, stdout: out.toString("utf8"), stderr: err.toString("utf8") }); });
+    p.on("error", (e) => { clearTimeout(timer); resolve({ code: 1, signal: null, killed, stdout: "", stderr: String(e) }); });
+  });
+}
+
+const SELFTEST_PAGE = `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<link rel="canonical" href="https://page-qa.selftest.invalid/"><link rel="stylesheet" href="/s.css"><title>page-qa self-test</title></head>
+<body><main><h1>Self-test</h1><p id="out">idle</p><button id="allow">Allow</button><button id="go">Go</button>
+<img alt="" src="https://tracker.selftest.invalid/pixel.gif"></main>
+<script>let ok=false;document.getElementById("allow").onclick=()=>{ok=true};document.getElementById("go").onclick=()=>{document.getElementById("out").textContent="went";
+if(ok)fetch("/_collect",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({event:"go",test:true})});};document.documentElement.dataset.ready="true";</script></body></html>`;
+const SELFTEST_CSS = "body{font:16px/1.4 sans-serif;margin:0;padding:16px}button{font-size:16px}";
+function selfTestManifest(page, css) {
+  const steps = [{ wait_for: 'html[data-ready="true"]' }, { click: "#go" }, { assert_mock: { mock: "collect", count: 0 } },
+    { click: "#allow" }, { click: "#go" }, { wait_ms: 100 }, { assert_mock: { mock: "collect", count: 1, each: { event: "go", test: true }, keys: ["event", "test"] } },
+    { assert_text: { selector: "#out", equals: "went" } }, { assert_attribute: { selector: "link[rel=canonical]", attribute: "href", equals: "https://page-qa.selftest.invalid/" } },
+    { assert_requests: { blocked: 1, missing: 0 } }, { assert_style: { selector: "body", property: "font-size", min_px: 16 } },
+    { assert_no_horizontal_overflow: true }, { assert_storage_empty: true }];
+  return {
+    format: "orkestr-page-qa-v1", name: "self-test", output_dir: "out",
+    fixture: { root: "fixture", origin: "https://page-qa.selftest.invalid", files: { "index.html": sha256(Buffer.from(page)), "s.css": sha256(Buffer.from(css)) } },
+    mocks: [{ name: "collect", method: "POST", path: "/_collect", body: '{"ok":true}' }],
+    cases: [
+      { name: "desktop", url: "/", viewport: { width: 1280, height: 800 }, locale: "en-US", steps, allow_blocked: true },
+      { name: "mobile", url: "/", viewport: { width: 390, height: 844 }, is_mobile: true, has_touch: true, locale: "de-DE", steps, allow_blocked: true },
+    ],
+  };
+}
+
+function parseArgs(argv) {
+  const o = { cmd: argv[0] || "", manifest: "", out: "" };
+  if (argv.includes("--conversation")) throw new Refused("conversation_from_broker_only", "do not pass a conversation: the broker names this chat");
+  const rest = argv.slice(1);
+  if (o.cmd === "run" || o.cmd === "check") {
+    for (let i = 0; i < rest.length; i++) {
+      const a = rest[i];
+      if (a === "--out" && o.cmd === "run") { o.out = rest[++i] ?? ""; if (!o.out) throw new Refused("usage", USAGE); }
+      else if (!o.manifest && !a.startsWith("--")) o.manifest = a;
+      else throw new Refused("usage", USAGE);
+    }
+    if (!o.manifest) throw new Refused("usage", USAGE);
+  } else if (!["self-test", "version", "--help", "help"].includes(o.cmd) || rest.length) throw new Refused("usage", USAGE);
+  return o;
+}
+const USAGE = "page-qa run <manifest.json> [--out <dir>] | page-qa check <manifest.json> | page-qa self-test | page-qa version";
+
+async function parent(argv, env) {
+  const t0 = now();
+  const o = parseArgs(argv);
+  if (o.cmd === "version") return { out: { ok: true, version: VERSION, library: `${VENDOR.name}@${VENDOR.version}`, chrome: CHROME }, exit: 0 };
+  if (o.cmd === "--help" || o.cmd === "help") return { out: { ok: true, usage: USAGE, docs: "ops/page-qa/README.md in Metastatebio/orkestr-personal" }, exit: 0 };
+  if (process.getuid() !== 0) throw new Refused("must_run_as_root", "run it as host.exec");
+  const conv = env[CONVERSATION_ENV] || "";
+  const op = env[OPERATION_ENV] || "";
+  const selfTest = o.cmd === "self-test";
+  if (!selfTest) {
+    if (!UUID_RE.test(conv)) throw new Refused("chat_only", "run through host.exec: the broker names the calling chat");
+    if (op && !OPERATION_RE.test(op)) throw new Refused("chat_only", "operation id");
+  }
+  const cfg = readConfig();
+  if (!cfg.enabled || (cfg.disabled || []).includes(conv)) throw new Refused("page_qa_disabled", "the owner switched page-qa off");
+  const toolBuf = readFileSync(SELF);
+  const tree = treeDigest(VENDOR.dir);
+  if (tree.sha256 !== VENDOR.tree_sha256 || tree.files !== VENDOR.files) throw new Failed("vendor_hash_mismatch", `${VENDOR.dir}: ${tree.sha256.slice(0, 12)}…`);
+  if (memAvailable() < MEM_MIN_BYTES) throw new Failed("host_memory_low", "less than 1.5 GiB available; try again in a few minutes");
+  const ids = userIds(RUN_USER);
+  const runId = randomBytes(4).toString("hex");
+  for (const d of [STATE, RUNS]) { mkdirSync(d, { recursive: true, mode: 0o711 }); const st = lstatSync(d); if (!st.isDirectory() || st.uid !== 0) throw new Failed("state_dir_unsafe", d); chmodSync(d, 0o711); }
+  const runDir = join(RUNS, runId);
+  let workspace, wsSource, manifest = o.manifest;
+  let selfTestMount = "";
+  if (selfTest) {
+    // Like a V1-era chat: the workspace lies below a folder the run user cannot search (so the child's namespace must
+    // cover it), and its fixture folder is a mount nested inside the workspace (so the cover must bind recursively).
+    const blocker = runDir + "-st", src = runDir + "-src";
+    workspace = join(blocker, "ws");
+    mkdirSync(blocker, { mode: 0o700 }); chmodSync(blocker, 0o700);
+    for (const d of [workspace, join(workspace, "fixture"), src]) { mkdirSync(d, { mode: 0o755 }); chmodSync(d, 0o755); chownSync(d, ids.uid, ids.gid); }
+    for (const [n, body] of [["index.html", SELFTEST_PAGE], ["s.css", SELFTEST_CSS]]) { writeFileSync(join(src, n), body, { mode: 0o644 }); chmodSync(join(src, n), 0o644); chownSync(join(src, n), ids.uid, ids.gid); }
+    writeFileSync(join(workspace, "manifest.json"), JSON.stringify(selfTestManifest(SELFTEST_PAGE, SELFTEST_CSS), null, 1), { mode: 0o644 });
+    chownSync(join(workspace, "manifest.json"), ids.uid, ids.gid);
+    execFileSync(MOUNT, ["--bind", src, join(workspace, "fixture")], { stdio: "ignore" });
+    selfTestMount = join(workspace, "fixture");
+    manifest = "manifest.json"; wsSource = "self-test";
+  } else ({ workspace, source: wsSource } = resolveWorkspace(conv, { config: cfg, runUid: ids.uid }));
+  try { return await runParent({ o, t0, conv, op, selfTest, workspace, wsSource, manifest, ids, runId, runDir, tree, toolBuf }); }
+  finally {
+    if (selfTest) {
+      // Unmount the nested fixture mount before anything is removed (rm through a live bind would delete its source).
+      if (selfTestMount) { try { execFileSync("/usr/bin/umount", [selfTestMount], { stdio: "ignore" }); } catch { try { execFileSync("/usr/bin/umount", ["-l", selfTestMount], { stdio: "ignore" }); } catch {} } }
+      const stillMounted = selfTestMount && readFileSync("/proc/self/mountinfo", "utf8").split("\n").some((l) => l.split(" ")[4] === selfTestMount);
+      if (!stillMounted) { rmSync(dirname(workspace), { recursive: true, force: true }); rmSync(runDir + "-src", { recursive: true, force: true }); }
+    }
+  }
+}
+
+async function runParent({ o, t0, conv, op, selfTest, workspace, wsSource, manifest, ids, runId, runDir, tree, toolBuf }) {
+  // What the run user cannot reach of the workspace path is covered in the child's mount namespace.
+  const canSearch = (d) => spawnSync(SETPRIV, [`--reuid=${ids.uid}`, `--regid=${ids.gid}`, "--init-groups", "--", TEST, "-x", d], { stdio: "ignore", timeout: 10000 }).status === 0;
+  const cover = blockedAncestor(workspace, canSearch);
+  if (cover && !coverAllowed(cover, NEEDED_PATHS())) throw new Refused("workspace_unreachable", `${RUN_USER} cannot reach ${clip(cover, 200)}`);
+  const deadlineAt = t0 + LIMITS.deadline_max_ms;
+  const job = {
+    mode: o.cmd === "check" ? "check" : "run", conversation: selfTest ? null : conv, operation_id: op || null, workspace, manifest, out: o.out,
+    run_id: runId, started_at: t0, deadline_at: t0 + LIMITS.deadline_max_ms, vendor_dir: VENDOR.dir, vendor_version: VENDOR.version,
+    vendor_tree_sha256: tree.sha256, chrome: CHROME, sandbox: true, netns: true, scope: existsSync(SYSTEMD_RUN) && existsSync("/run/systemd/system"),
+    run_user: RUN_USER, run_uid: ids.uid, run_gid: ids.gid, tool_path: SELF, tool_sha256: sha256(toolBuf),
+    cover: cover || null, hold: join(runDir, "ws"),
+  };
+  let r;
+  try { r = await startChild(job, runDir, ids, deadlineAt); }
+  finally { rmSync(runDir, { recursive: true, force: true }); }
+  let res = null;
+  const line = r.stdout.trim().split("\n").filter(Boolean).pop() || "";
+  try { res = JSON.parse(line); } catch {}
+  let result;
+  if (!res || typeof res !== "object") result = { out: { ok: false, error: r.killed ? "deadline" : "child_failed", detail: clip(r.stderr.split("\n").filter(Boolean).slice(-3).join(" | "), 600), exit_code: r.code, signal: r.signal }, exit: 1 };
+  else result = { out: res, exit: res.ok ? 0 : (Number.isInteger(res.exit) ? res.exit : 1) };
+  delete result.out.exit;
+  result.out.conversation = job.conversation;
+  result.out.workspace = workspace;
+  result.out.workspace_from = wsSource;
+  if (selfTest) result.out.self_test = { cover: cover || null, nested_mount: true };
+  audit({ event: "page_qa", cmd: o.cmd, conversation: job.conversation, operation: job.operation_id, run_id: runId, workspace,
+    manifest: res?.manifest || null, ok: !!result.out.ok, error: result.out.error || null, detail: result.out.detail ? clip(result.out.detail, 500) : null,
+    path: typeof result.out.path === "string" ? clip(result.out.path, 500) : null, errno: result.out.errno || null, totals: res?.totals || null,
+    receipt: res?.receipt || null, receipt_sha256: res?.receipt_sha256 || null, tool_sha256: job.tool_sha256, ms: now() - t0 });
+  return result;
+}
+
+// The mount steps of pid 1 (root) in the child's namespaces when an ancestor of the workspace must be covered: hold the
+// workspace with a RECURSIVE bind (a plain bind would drop mounts nested inside the workspace), cover the blocked
+// ancestor with an empty tmpfs, rebuild the path to the workspace in it (0755, set explicitly: the broker's UMask=0077
+// once made these 0700 and the workspace unreachable, customer 2026-11-21 09:22Z), move the held tree back, and remount
+// the workspace nosuid,nodev. Below the cover the child sees only this chat's workspace.
+export function nsMountPlan(job) {
+  if (!job.cover) return [];
+  const plan = [{ mkdir: job.hold, mode: 0o700 }, { mount: ["--rbind", job.workspace, job.hold] },
+    { mount: ["-t", "tmpfs", "-o", "mode=0755,size=64k,nosuid,nodev,noexec", "page-qa-cover", job.cover] }];
+  let cur = job.cover;
+  for (const part of job.workspace.slice(job.cover.length + 1).split("/")) { cur = join(cur, part); plan.push({ mkdir: cur, mode: 0o755 }); }
+  plan.push({ mount: ["--move", job.hold, job.workspace] }, { mount: ["-o", "remount,bind,nosuid,nodev", job.workspace] });
+  return plan;
+}
+
+// pid 1 of the new namespaces, still root: show the run user its workspace, then run the child as that user.
+async function nsMain() {
+  process.umask(0o022);
+  let job;
+  try { job = JSON.parse(process.env.PAGE_QA_JOB || ""); } catch { process.stdout.write(JSON.stringify({ ok: false, error: "job_invalid" }) + "\n"); process.exit(1); }
+  const fail = (detail) => { process.stdout.write(JSON.stringify({ ok: false, error: "namespace_setup_failed", detail: clip(detail, 300), exit: 1 }) + "\n"); process.exit(1); };
+  try {
+    for (const step of nsMountPlan(job)) {
+      if (step.mkdir) { mkdirSync(step.mkdir, { mode: step.mode }); chmodSync(step.mkdir, step.mode); }
+      else execFileSync(MOUNT, step.mount, { stdio: "ignore" });
+    }
+  } catch (e) { fail(e?.message || e); }
+  const env = { ...process.env, PAGE_QA_CHILD: "1" };
+  delete env.PAGE_QA_NS;
+  const p = spawn(SETPRIV, [`--reuid=${job.run_uid}`, `--regid=${job.run_gid}`, "--init-groups", "--", NODE, SELF], { cwd: "/", env, stdio: ["ignore", "inherit", "inherit"] });
+  p.on("close", (code, signal) => process.exit(code ?? (signal ? 1 : 0)));
+  p.on("error", (e) => fail(e?.message || e));
+}
+
+async function childMain() {
+  process.umask(0o002);
+  let job;
+  try { job = JSON.parse(process.env.PAGE_QA_JOB || ""); } catch { process.stdout.write(JSON.stringify({ ok: false, error: "job_invalid" }) + "\n"); process.exit(1); }
+  delete process.env.PAGE_QA_JOB;
+  let out;
+  try {
+    const r = await runJob(job);
+    out = { ...r.summary, exit: r.exit };
+  } catch (e) {
+    out = e instanceof Refused ? { ok: false, error: e.code, detail: e.detail, ...e.extra, exit: e.exit } : { ok: false, error: "internal_error", detail: clip(e?.message || e, 400), exit: 1 };
+  }
+  process.stdout.write(boundOutput(out) + "\n", () => process.exit(out.exit ?? 1));
+}
+
+async function main() {
+  process.umask(0o022); // whatever the caller's (the broker's unit has UMask=0077)
+  let r;
+  try { r = await parent(process.argv.slice(2), process.env); }
+  catch (e) { r = e instanceof Refused ? { out: { ok: false, error: e.code, detail: e.detail, ...e.extra }, exit: e.exit } : { out: { ok: false, error: "internal_error", detail: clip(e?.message || e, 400) }, exit: 1 }; }
+  process.stdout.write(boundOutput(r.out) + "\n", () => process.exit(r.exit));
+}
+
+// Tests import this file as <file URL>?page-qa-test to reach the exported functions without running it.
+if (new URL(import.meta.url).search !== "?page-qa-test") {
+  if (process.env.PAGE_QA_CHILD === "1" && process.getuid() !== 0) await childMain();
+  else if (process.env.PAGE_QA_NS === "1" && process.getuid() === 0 && process.pid === 1) await nsMain();
+  else await main();
+}

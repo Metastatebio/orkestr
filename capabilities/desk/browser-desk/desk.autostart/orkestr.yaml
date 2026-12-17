@@ -1,0 +1,24 @@
+schema_version: 1
+id: desk.autostart
+kind: host_tool
+version: 1.0.0
+owner:
+  thread: thread:orkestr-platform
+grants:
+  default: deny
+  chats: []
+permissions: [proc:exec:desk-start, fs:read:desk-leases, fs:write:desk-log]
+trigger: null
+subscribes: []
+operations:
+  - name: ensure
+    permissions: [proc:exec:desk-start, fs:read:desk-leases, fs:write:desk-log]
+    input_schema: schemas/ensure.json
+alert_route:
+  default: warn
+  to: owner_thread
+  escalate: owner_digest
+health:
+  probe: bin/health
+  interval: 10m
+  stale_after: 30m

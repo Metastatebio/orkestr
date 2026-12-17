@@ -1,0 +1,23 @@
+schema_version: 1
+id: desk.attest
+kind: watcher
+version: 1.0.0
+owner:
+  thread: thread:orkestr-platform
+grants:
+  default: deny
+  chats: []
+permissions: [fs:read:desk-attest, fs:write:desk-attest, proc:exec:desk-status, net:egress:desk-loopback]
+trigger:
+  schedule: "*-*-* 08:15:00 Europe/Berlin"
+  overlap: skip
+  deadline: 4m
+subscribes: []
+alert_route:
+  default: warn
+  to: owner_thread
+  escalate: owner_digest
+health:
+  probe: bin/health
+  interval: 10m
+  stale_after: 30m

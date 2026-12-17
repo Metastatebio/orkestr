@@ -1,0 +1,1641 @@
+#!/usr/bin/python3 -I -S -B
+"""ocf: Orkestr connector files CLI (lane I contract, 2026-12-06). Python 3 standard library only.
+
+Moves files between Orkestr chats and the owner's connected ChatGPT assistant through a root-only store on the encrypted
+vault volume. Every command prints exactly one JSON object on stdout: exit 0 {"ok":true,...}, exit 2 policy refusal
+{"ok":false,"error":code,"detail":text}, exit 1 internal error (same shape). File content is printed only in the
+`text` field of `read`. Matched secret or PII values are never printed, logged or stored.
+
+  ocf ingest --thread V1 --url https://... --name NAME [--mime M]
+  ocf list --thread V1
+  ocf read --thread V1 --id ID [--offset N] [--limit N] [--confirm-pii]
+  ocf link --thread V1 --id ID [--confirm-pii]
+  ocf publish PATH [--expires 7d] [--note TEXT]      (conversation from env ORKESTR_HOST_EXEC_SOURCE_CONVERSATION)
+  ocf unpublish ID                                   (same)
+  ocf gc
+
+Configuration: /etc/orkestr/connector-files/config.json (see DEFAULTS); the env var OCF_CONFIG names another config
+file (tests only; the host.exec broker passes no environment from chats).
+"""
+import argparse
+import base64
+import datetime
+import fcntl
+import fnmatch
+import errno
+import hashlib
+import html
+import http.client
+import ipaddress
+import json
+import os
+import pwd
+import re
+import secrets
+import select
+import shutil
+import signal
+import struct
+import socket
+import ssl
+import stat
+import subprocess
+import sys
+import tempfile
+import time
+import urllib.parse
+import zipfile
+
+MIB = 1024 * 1024
+UUID_RE = re.compile(r'^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$')
+ID_RE = re.compile(r'^[0-9a-f]{16}$')
+
+DEFAULTS = {
+    'store_root': '/srv/orkestr-vault/connector-files',
+    'links_root': '/run/orkestr-connector-files/links',
+    'link_user': 'orkestr-connector-dl',
+    'audit_log': '/var/log/orkestr-connector-files/audit.jsonl',
+    'route_file': '/var/lib/orkestr-coordinator/route.json',
+    'beta_json': '/opt/orkestr-v2-pilot/current/package/beta.json',
+    'default_workspaces': ['/var/lib/orkestr-executor-state/workspace', '/var/lib/orkestr-executor-state/claude-workspace'],
+    # UNVERIFIED until the canary: the hosts ChatGPT puts in a file parameter's download_url. Entries starting with
+    # "." match subdomains only; others match exactly.
+    'ingest_hosts': ['files.openai.com', '.oaiusercontent.com'],
+    'link_base': 'files.sites.orkestr.de',
+    'bins': {'file': '/usr/bin/file', 'clamscan': '/usr/bin/clamscan', 'gitleaks': '/usr/local/bin/gitleaks',
+             'pdftotext': '/usr/bin/pdftotext', 'v2_post': '/usr/local/bin/orkestr-v2-post'},
+    'max_file_bytes': 16 * MIB,
+    'zip_max_members': 1000,
+    'zip_max_uncompressed': 64 * MIB,
+    'zip_max_ratio': 100,
+    'zip_ratio_floor': 64 * 1024,
+    'executor_user': 'orkestr-executor',
+    'chat_uid': None,
+    'chat_gid': None,
+    'vault_mount': '/srv/orkestr-vault',
+    'clam_db_dir': '/var/lib/clamav',
+    'av_max_db_age_s': 3 * 86400,
+    'pdftotext_cap': 4 * MIB,
+    'publish_per_hour': 30,
+    'default_expires_s': 7 * 86400,
+    'in_retention_s': 7 * 86400,
+    'link_ttl_s': 600,
+    'links_total_cap': 128 * MIB,
+    'ingest_per_hour': 20,
+    'bytes_per_day': 200 * MIB,
+    'fetch_timeout_s': 30,
+    'tool_timeout_s': 30,
+    # whole-command budgets (seconds): MCP callers wait 135 s for ingest and 105 s for the rest
+    'budgets': {'ingest': 115, 'read': 85, 'link': 85, 'list': 85, 'publish': 100},
+}
+
+EXEC_MIMES = {'application/x-executable', 'application/x-sharedlib', 'application/x-pie-executable', 'application/x-dosexec',
+              'application/x-mach-binary', 'application/x-msdownload', 'application/vnd.microsoft.portable-executable',
+              'application/x-elf', 'application/x-object', 'application/x-coredump'}
+ARCHIVE_MIMES = {'application/gzip', 'application/x-gzip', 'application/x-tar', 'application/x-7z-compressed',
+                 'application/vnd.rar', 'application/x-rar', 'application/x-bzip2', 'application/x-xz', 'application/zstd',
+                 'application/x-lzma', 'application/java-archive', 'application/x-cpio', 'application/x-lzip',
+                 'application/x-compress', 'application/x-iso9660-image', 'application/x-archive', 'application/x-rpm',
+                 'application/vnd.debian.binary-package', 'application/x-lz4', 'application/x-zstd'}
+MACRO_MIME = re.compile(r'macroenabled|\.macro', re.I)
+TEXT_MEMBER_EXT = {'.txt', '.md', '.csv', '.json', '.xml', '.html', '.htm', '.log', '.yml', '.yaml', '.tsv', '.rtf'}
+CHAR_CAP = 4_000_000
+
+
+class Refuse(Exception):
+    def __init__(self, code, detail='', **extra):
+        super().__init__(code)
+        self.code, self.detail, self.extra = code, detail, extra
+
+
+# ---------------------------------------------------------------- config / small helpers
+def load_config():
+    cfg = json.loads(json.dumps(DEFAULTS))
+    path = os.environ.get('OCF_CONFIG') or '/etc/orkestr/connector-files/config.json'
+    try:
+        with open(path, 'rb') as fh:
+            user = json.loads(fh.read())
+    except FileNotFoundError:
+        user = {}
+    if not isinstance(user, dict):
+        raise Refuse('config_invalid', 'config.json must be an object')
+    for key, value in user.items():
+        if key == 'bins' and isinstance(value, dict):
+            cfg['bins'].update(value)
+        else:
+            cfg[key] = value
+    return cfg
+
+
+def now():
+    return time.time()
+
+
+def iso(ts):
+    return datetime.datetime.fromtimestamp(ts, datetime.timezone.utc).strftime('%Y-%m-%dT%H:%M:%SZ')
+
+
+def human(n):
+    for unit in ('B', 'KiB', 'MiB'):
+        if n < 1024 or unit == 'MiB':
+            return '%d B' % n if unit == 'B' else '%.1f %s' % (n, unit)
+        n /= 1024.0
+
+
+def mkdir_private(path):
+    os.makedirs(path, mode=0o700, exist_ok=True)
+    os.chmod(path, 0o700)
+
+
+def write_atomic(path, data, mode=0o600):
+    tmp = '%s.tmp-%s' % (path, secrets.token_hex(4))
+    fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, mode)
+    try:
+        with os.fdopen(fd, 'wb') as fh:
+            fh.write(data)
+            fh.flush()
+            os.fsync(fh.fileno())
+        os.chmod(tmp, mode)
+        os.rename(tmp, path)
+    except BaseException:
+        try:
+            os.unlink(tmp)
+        except OSError:
+            pass
+        raise
+
+
+def sanitize_name(name):
+    base = os.path.basename(str(name).replace('\\', '/'))
+    base = re.sub(r'[^A-Za-z0-9._ -]', '_', base).strip().lstrip('.')
+    if len(base) > 120:
+        stem, dot, ext = base.rpartition('.')
+        ext = ext[:12] if dot else ''
+        base = (stem[:120 - len(ext) - 1] + '.' + ext) if dot else base[:120]
+    return base or 'file'
+
+
+def sanitize_note(note):
+    note = re.sub(r'[\x00-\x1f\x7f]', ' ', note or '').strip()
+    if len(note) > 200:
+        raise Refuse('note_too_long', 'the note may hold at most 200 characters')
+    return note
+
+
+def parse_expires(text, cfg):
+    if text is None:
+        return cfg['default_expires_s']
+    m = re.fullmatch(r'(\d{1,4})([hd])', text.strip())
+    if not m:
+        raise Refuse('bad_expires', '--expires looks like 12h or 7d (1h to 30d)')
+    secs = int(m[1]) * (3600 if m[2] == 'h' else 86400)
+    if secs < 3600 or secs > 30 * 86400:
+        raise Refuse('bad_expires', '--expires must be between 1h and 30d')
+    return secs
+
+
+def clean_env(home):
+    return {'PATH': '/usr/bin:/bin', 'LC_ALL': 'C.UTF-8', 'HOME': home, 'TMPDIR': home}
+
+
+def run(cfg, argv, tmp, stdin=None, timeout=None):
+    return subprocess.run(argv, input=stdin, stdout=subprocess.PIPE, stderr=subprocess.PIPE, shell=False,
+                          timeout=timeout or cfg['tool_timeout_s'], env=clean_env(tmp), cwd=tmp,
+                          stdin=None if stdin is not None else subprocess.DEVNULL)
+
+
+def run_capped(cfg, argv, tmp, cap, timeout):
+    """Run argv, keep at most cap bytes of stdout (then stop the child). Returns (bytes, returncode or None)."""
+    p = subprocess.Popen(argv, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, stdin=subprocess.DEVNULL, shell=False,
+                         env=clean_env(tmp), cwd=tmp)
+    buf = bytearray()
+    deadline = time.time() + timeout
+    try:
+        while len(buf) < cap:
+            left = deadline - time.time()
+            if left <= 0:
+                raise subprocess.TimeoutExpired(argv, timeout)
+            ready, _, _ = select.select([p.stdout], [], [], left)
+            if not ready:
+                continue
+            chunk = os.read(p.stdout.fileno(), 1 << 16)
+            if not chunk:
+                break
+            buf += chunk
+        truncated = len(buf) >= cap
+        if truncated:
+            p.kill()
+        p.wait(timeout=10)
+        return bytes(buf[:cap]), (0 if truncated else p.returncode)
+    except BaseException:
+        p.kill()
+        p.wait()
+        raise
+    finally:
+        p.stdout.close()
+
+
+# ---------------------------------------------------------------- identity
+def conv_from_env():
+    conv = os.environ.get('ORKESTR_HOST_EXEC_SOURCE_CONVERSATION', '')
+    if not UUID_RE.match(conv.lower()):
+        raise Refuse('conversation_unknown', 'ORKESTR_HOST_EXEC_SOURCE_CONVERSATION is missing or not a conversation id')
+    return conv.lower()
+
+
+def conv_for_thread(cfg, thread):
+    try:
+        with open(cfg['route_file'], 'rb') as fh:
+            route = (json.loads(fh.read()).get('threads', {}).get(thread)) or {}
+    except (OSError, ValueError, AttributeError):
+        route = {}
+    conv = str(route.get('conversation') or '').lower()
+    if not UUID_RE.match(conv):
+        raise Refuse('unknown_thread', 'no V2 conversation is routed for this thread')
+    return conv
+
+
+def workspace_root(cfg, conv):
+    """(realpath of the workspace, pinned?) for the conversation's chat-readable inbox."""
+    try:
+        with open(cfg['beta_json'], 'rb') as fh:
+            entry = json.loads(fh.read()).get('conversation_workspaces', {}).get(conv)
+    except (OSError, ValueError, AttributeError):
+        entry = None
+    path = entry.get('path') if isinstance(entry, dict) else entry
+    if isinstance(path, str) and path:
+        return os.path.realpath(path), True
+    return os.path.realpath(cfg['default_workspaces'][0]), False
+
+
+def workspaces_for(cfg, conv):
+    try:
+        with open(cfg['beta_json'], 'rb') as fh:
+            entry = json.loads(fh.read()).get('conversation_workspaces', {}).get(conv)
+    except (OSError, ValueError, AttributeError):
+        entry = None
+    if isinstance(entry, dict) and entry.get('path'):
+        return [os.path.realpath(entry['path'])]
+    if isinstance(entry, str) and entry:
+        return [os.path.realpath(entry)]
+    return [os.path.realpath(p) for p in cfg['default_workspaces']]
+
+
+# ---------------------------------------------------------------- audit and rate limits
+def audit(cfg, action, actor, conv=None, thread=None, entry=None, verdicts=None, **extra):
+    rec = {'ts': iso(now()), 'action': action, 'conv': conv, 'thread': thread, 'actor': actor}
+    if entry:
+        rec.update({'file': entry.get('id'), 'name': entry.get('name'), 'size': entry.get('size'),
+                    'sha256': entry.get('sha256'), 'mime': entry.get('mime')})
+    rec['verdicts'] = verdicts or {}
+    rec.update(extra)
+    path = cfg['audit_log']
+    try:
+        os.makedirs(os.path.dirname(path), mode=0o700, exist_ok=True)
+        fd = os.open(path, os.O_WRONLY | os.O_APPEND | os.O_CREAT | os.O_NOFOLLOW, 0o600)
+        try:
+            fcntl.flock(fd, fcntl.LOCK_EX)
+            os.write(fd, (json.dumps(rec, sort_keys=True) + '\n').encode())
+        finally:
+            os.close(fd)
+    except OSError:
+        raise Refuse('audit_unavailable', 'the audit log cannot be written')
+
+
+class Counters:
+    """A small JSON counter file under the store, flock-protected."""
+
+    def __init__(self, cfg):
+        self.path = os.path.join(cfg['store_root'], 'ratelimit.json')
+        self.lock = self.path + '.lock'
+
+    def update(self, fn):
+        fd = os.open(self.lock, os.O_RDWR | os.O_CREAT, 0o600)
+        try:
+            fcntl.flock(fd, fcntl.LOCK_EX)
+            try:
+                with open(self.path, 'rb') as fh:
+                    data = json.loads(fh.read())
+            except (OSError, ValueError):
+                data = {}
+            result = fn(data)
+            write_atomic(self.path, json.dumps(data).encode())
+            return result
+        finally:
+            os.close(fd)
+
+
+def rate_hour(cfg, kind, conv, limit):
+    def fn(data):
+        t = now()
+        stamps = [x for x in data.setdefault(kind, {}).get(conv, []) if x > t - 3600]
+        ok = len(stamps) < limit
+        if ok:
+            stamps.append(t)
+        data[kind][conv] = stamps
+        return ok
+    if not Counters(cfg).update(fn):
+        raise Refuse('rate_limited', 'at most %d %s per hour per conversation' % (limit, kind))
+
+
+def day_key():
+    return datetime.datetime.fromtimestamp(now(), datetime.timezone.utc).strftime('%Y-%m-%d')
+
+
+def reserve_bytes(cfg, n, extra=None):
+    """Check and count the daily byte budget (and an optional extra check) under one lock."""
+    def fn(data):
+        b = data.get('bytes') or {}
+        if b.get('day') != day_key():
+            b = {'day': day_key(), 'n': 0}
+        if b['n'] + n > cfg['bytes_per_day']:
+            raise Refuse('rate_limited', 'the daily limit for read and link (%d MB) is used up' % (cfg['bytes_per_day'] // 1_000_000))
+        if extra:
+            extra()
+        b['n'] += n
+        data['bytes'] = b
+    Counters(cfg).update(fn)
+
+
+def refund_bytes(cfg, n):
+    def fn(data):
+        b = data.get('bytes') or {}
+        if b.get('day') == day_key():
+            b['n'] = max(0, b['n'] - n)
+            data['bytes'] = b
+    try:
+        Counters(cfg).update(fn)
+    except OSError:
+        pass
+
+
+# ---------------------------------------------------------------- type, zip, antivirus
+def mime_class(mime):
+    if mime in ('application/json',):
+        return 'json'
+    if mime.startswith('text/') and mime not in ('text/rtf',):
+        return 'text'
+    if mime in ('text/rtf', 'application/rtf'):
+        return 'rtf'
+    if mime == 'application/pdf':
+        return 'pdf'
+    if mime.startswith('application/vnd.openxmlformats-officedocument.'):
+        return 'ooxml'
+    if mime.startswith('application/vnd.oasis.opendocument.'):
+        return 'odf'
+    if mime in ('application/msword', 'application/vnd.ms-excel', 'application/vnd.ms-powerpoint'):
+        return 'legacy'
+    if mime in ('image/png', 'image/jpeg', 'image/gif', 'image/webp'):
+        return 'image'
+    if mime == 'application/zip':
+        return 'zip'
+    return None
+
+
+def detect_mime(cfg, path, tmp):
+    r = run(cfg, [cfg['bins']['file'], '--mime-type', '-b', '--', path], tmp, timeout=10)
+    if r.returncode != 0:
+        raise Refuse('type_check_failed', 'the file type could not be determined')
+    return r.stdout.decode('utf-8', 'replace').strip().lower().split(',')[0].split(';')[0].strip()
+
+
+def classify(mime, member=False):
+    what = 'a file inside the zip' if member else 'this file'
+    if mime in EXEC_MIMES:
+        raise Refuse('executable_refused', 'executables are never accepted (%s)' % what)
+    if mime in ARCHIVE_MIMES or (member and mime == 'application/zip'):
+        raise Refuse('nested_archive' if member else 'archive_refused', 'archives other than a flat zip are not accepted (%s)' % what)
+    if MACRO_MIME.search(mime):
+        raise Refuse('macros_refused', 'macro-enabled Office files are not accepted')
+    cls = mime_class(mime)
+    if cls is None:
+        raise Refuse('member_type_not_allowed' if member else 'type_not_allowed', 'the file type %s is not on the allowlist' % mime)
+    return cls
+
+
+def zip_name_bad(name):
+    n = name.replace('\\', '/')
+    return n.startswith('/') or re.match(r'^[A-Za-z]:', n) is not None or '..' in n.split('/') or '\x00' in n
+
+
+def inspect_zip(cfg, path):
+    """Header-level safety checks for any zip container; returns the ZipInfo list of files."""
+    try:
+        zf = zipfile.ZipFile(path)
+    except (zipfile.BadZipFile, OSError):
+        raise Refuse('bad_zip', 'the zip file is damaged')
+    with zf:
+        infos = zf.infolist()
+        if len(infos) > cfg['zip_max_members']:
+            raise Refuse('zip_too_many_members', 'a zip may hold at most %d members' % cfg['zip_max_members'])
+        total = 0
+        files = []
+        for zi in infos:
+            if zip_name_bad(zi.filename):
+                raise Refuse('zip_unsafe_path', 'the zip holds an absolute or ".." path')
+            if zi.flag_bits & 0x1:
+                raise Refuse('zip_encrypted', 'the zip holds encrypted members')
+            if stat.S_ISLNK((zi.external_attr >> 16) & 0xFFFF):
+                raise Refuse('zip_symlink', 'the zip holds a symbolic link')
+            if zi.is_dir():
+                continue
+            total += zi.file_size
+            if total > cfg['zip_max_uncompressed']:
+                raise Refuse('zip_bomb', 'the zip unpacks to more than %d MiB' % (cfg['zip_max_uncompressed'] // MIB))
+            if zi.file_size > cfg['zip_ratio_floor'] and zi.file_size / max(zi.compress_size, 1) > cfg['zip_max_ratio']:
+                raise Refuse('zip_bomb', 'a zip member has a compression ratio above %d' % cfg['zip_max_ratio'])
+            files.append(zi)
+        return files
+
+
+def extract_members(cfg, path, tmp, files):
+    """Unpack a plain zip into tmp/members with real byte counting; every member must pass the allowlist."""
+    mdir = os.path.join(tmp, 'members')
+    mkdir_private(mdir)
+    out = []
+    total = 0
+    with zipfile.ZipFile(path) as zf:
+        for i, zi in enumerate(files):
+            ext = os.path.splitext(sanitize_name(zi.filename))[1].lower()
+            ext = ext if re.fullmatch(r'\.[a-z0-9]{1,8}', ext) else ''
+            dest = os.path.join(mdir, 'm%04d%s' % (i, ext))
+            got = 0
+            with zf.open(zi) as src, open(dest, 'wb') as dst:
+                while True:
+                    chunk = src.read(1 << 16)
+                    if not chunk:
+                        break
+                    got += len(chunk)
+                    total += len(chunk)
+                    if got > zi.file_size or total > cfg['zip_max_uncompressed']:
+                        raise Refuse('zip_bomb', 'a zip member is larger than its header says')
+                    dst.write(chunk)
+            os.chmod(dest, 0o600)
+            mime = detect_mime(cfg, dest, tmp)
+            if got == 0:
+                out.append({'name': zi.filename, 'path': dest, 'mime': 'application/x-empty', 'cls': 'text', 'size': 0})
+                continue
+            cls = classify(mime, member=True)
+            if cls in ('ooxml', 'odf'):
+                check_office(cfg, dest)
+            elif cls == 'legacy':
+                check_legacy_macros(dest)
+            out.append({'name': zi.filename, 'path': dest, 'mime': mime, 'cls': cls, 'size': got})
+    return out
+
+
+def check_office(cfg, path):
+    files = inspect_zip(cfg, path)
+    if any(os.path.basename(zi.filename).lower() == 'vbaproject.bin' for zi in files):
+        raise Refuse('macros_refused', 'macro-enabled Office files are not accepted')
+
+
+def check_legacy_macros(path):
+    with open(path, 'rb') as fh:
+        data = fh.read(16 * MIB + 1)
+    if b'_VBA_PROJECT' in data or '_VBA_PROJECT'.encode('utf-16-le') in data:
+        raise Refuse('macros_refused', 'Office files with macros are not accepted')
+
+
+def inspect(cfg, blob, tmp):
+    """Type allowlist plus zip checks. Returns {mime, cls, members:[...], zip_members}."""
+    mime = detect_mime(cfg, blob, tmp)
+    cls = classify(mime)
+    info = {'mime': mime, 'cls': cls, 'members': [], 'zip_members': None}
+    if cls == 'zip':
+        files = inspect_zip(cfg, blob)
+        info['zip_members'] = len(files)
+        info['members'] = extract_members(cfg, blob, tmp, files)
+    elif cls in ('ooxml', 'odf'):
+        check_office(cfg, blob)
+    elif cls == 'legacy':
+        check_legacy_macros(blob)
+    return info
+
+
+def check_av_db(cfg):
+    d = cfg.get('clam_db_dir')
+    if not d:
+        return
+    newest = 0
+    for n in ('daily.cvd', 'daily.cld'):
+        try:
+            newest = max(newest, os.stat(os.path.join(d, n)).st_mtime)
+        except OSError:
+            pass
+    if newest < now() - cfg['av_max_db_age_s']:
+        raise Refuse('av_stale', 'the virus signatures are out of date; nothing was accepted')
+
+
+def av_scan(cfg, info, blob, tmp):
+    check_av_db(cfg)
+    argv = [cfg['bins']['clamscan'], '--no-summary', '--alert-exceeds-max=yes', '--alert-encrypted=yes', '-r', blob]
+    if info['members']:
+        argv.append(os.path.join(tmp, 'members'))
+    lock = os.open(os.path.join(cfg['store_root'], 'tmp', '.av.lock'), os.O_RDWR | os.O_CREAT, 0o600)
+    try:
+        fcntl.flock(lock, fcntl.LOCK_EX)  # one scan at a time: clamscan needs about 1 GB
+        r = run(cfg, argv, tmp, timeout=60)
+    except (subprocess.TimeoutExpired, OSError):
+        raise Refuse('av_error', 'the antivirus scan failed')
+    finally:
+        os.close(lock)
+    if r.returncode == 1:
+        raise Refuse('av_detection', 'the antivirus scanner flagged the file')
+    if r.returncode != 0:
+        raise Refuse('av_error', 'the antivirus scan failed')
+
+
+# ---------------------------------------------------------------- text extraction
+def strip_xml(data):
+    text = re.sub(rb'<[^>]*>', b' ', data).decode('utf-8', 'replace')
+    return re.sub(r'\s+', ' ', html.unescape(text)).strip()
+
+
+def extract_text(cfg, path, cls, tmp, cap=CHAR_CAP):
+    """Returns (text or None, status). status in ok, empty, unavailable, none. Never returns more than cap chars."""
+    if cls in ('text', 'json', 'rtf'):
+        with open(path, 'rb') as fh:
+            return fh.read(cap * 2).decode('utf-8', 'replace')[:cap], 'ok'
+    if cls == 'pdf':
+        exe = cfg['bins'].get('pdftotext')
+        if not exe or not os.path.exists(exe):
+            return None, 'unavailable'
+        try:
+            out, rc = run_capped(cfg, [exe, '-q', '-enc', 'UTF-8', path, '-'], tmp, min(cap, cfg['pdftotext_cap']), 15)
+        except (subprocess.TimeoutExpired, OSError):
+            return None, 'unavailable'
+        if rc != 0:
+            return None, 'unavailable'
+        text = out.decode('utf-8', 'replace')[:cap]
+        return (text, 'ok') if text.strip() else (None, 'empty')
+    if cls in ('ooxml', 'odf'):
+        parts, total, raw = [], 0, 0
+        try:
+            with zipfile.ZipFile(path) as zf:
+                for zi in zf.infolist():
+                    n = zi.filename
+                    if cls == 'odf':
+                        want = n in ('content.xml', 'meta.xml')
+                    else:
+                        want = n.endswith('.xml') and (n.startswith(('word/', 'xl/', 'ppt/')) and
+                                                       not n.startswith(('word/theme', 'xl/theme', 'ppt/theme', 'word/styles')))
+                    if not want or zi.file_size > 32 * MIB:
+                        continue
+                    raw += zi.file_size
+                    if total >= cap or raw > cfg['zip_max_uncompressed']:
+                        break
+                    with zf.open(zi) as fh:
+                        t = strip_xml(fh.read(min(cap * 2, 8 * MIB)))
+                    parts.append(t)
+                    total += len(t)
+        except (zipfile.BadZipFile, OSError):
+            return None, 'unavailable'
+        text = '\n'.join(p for p in parts if p)[:cap]
+        return (text, 'ok') if text else (None, 'empty')
+    return None, 'none'
+
+
+def gather_texts(cfg, blob, info, tmp):
+    """[(label, text)] for the file and, for a zip, its members; plus the pdf status. Total text is capped."""
+    texts, pdf, left = [], None, CHAR_CAP
+    text, st = extract_text(cfg, blob, info['cls'], tmp, left)
+    if info['cls'] == 'pdf':
+        pdf = st
+    if text:
+        texts.append((None, text))
+        left -= len(text)
+    for m in info['members']:
+        if left <= 0:
+            break
+        t, st = extract_text(cfg, m['path'], m['cls'], tmp, left)
+        if m['cls'] == 'pdf' and st == 'unavailable':
+            pdf = 'unavailable'
+        if t:
+            texts.append((m['name'], t))
+            left -= len(t)
+    return texts, pdf
+
+
+# ---------------------------------------------------------------- secrets and PII
+def scan_secrets(cfg, blob, info, texts, tmp):
+    sdir = os.path.join(tmp, 'scan')
+    mkdir_private(sdir)
+    allow = (b'gitleaks:allow', b'gitleaks-allow')
+    sources = [blob] + [m['path'] for m in info['members']]
+    for i, src in enumerate(sources):
+        with open(src, 'rb') as fh:
+            data = fh.read(cfg['max_file_bytes'] + 1)
+        with open(os.path.join(sdir, 's%04d.bin' % i), 'wb') as out:
+            out.write(data.replace(*allow))
+    for i, (_, text) in enumerate(texts):
+        with open(os.path.join(sdir, 't%04d.txt' % i), 'wb') as out:
+            out.write(text.encode('utf-8', 'replace').replace(*allow))
+    report = os.path.join(tmp, 'gitleaks-report.json')
+    argv = [cfg['bins']['gitleaks'], 'dir', '--no-banner', '--redact', '--log-level', 'error', '--exit-code', '7',
+            '--report-format', 'json', '--report-path', report, sdir]
+    try:
+        r = run(cfg, argv, tmp, timeout=30)
+    except (subprocess.TimeoutExpired, OSError):
+        raise Refuse('scan_error', 'the secrets scan failed')
+    if r.returncode == 0:
+        return {}
+    if r.returncode != 7:
+        raise Refuse('scan_error', 'the secrets scan failed')
+    counts = {}
+    try:
+        with open(report, 'rb') as fh:
+            for f in json.loads(fh.read() or b'[]'):
+                rid = re.sub(r'[^A-Za-z0-9._-]', '', str(f.get('RuleID', 'unknown')))[:80] or 'unknown'
+                counts[rid] = counts.get(rid, 0) + 1
+    except (OSError, ValueError):
+        counts = {'unknown': 1}
+    return counts or {'unknown': 1}
+
+
+def luhn(digits):
+    s, alt = 0, False
+    for ch in reversed(digits):
+        d = int(ch)
+        if alt:
+            d = d * 2 - 9 if d * 2 > 9 else d * 2
+        s += d
+        alt = not alt
+    return s % 10 == 0
+
+
+def iban_ok(raw):
+    s = re.sub(r'\s', '', raw).upper()
+    if not 15 <= len(s) <= 34 or not re.fullmatch(r'[A-Z]{2}\d{2}[A-Z0-9]+', s):
+        return False
+    moved = s[4:] + s[:4]
+    return int(''.join(str(int(c, 36)) for c in moved)) % 97 == 1
+
+
+def steuer_id_ok(digits):
+    if len(digits) != 11 or digits[0] == '0' or not digits.isdigit():
+        return False
+    first = digits[:10]
+    counts = {}
+    for c in first:
+        counts[c] = counts.get(c, 0) + 1
+    repeated = [c for c, n in counts.items() if n > 1]
+    if len(repeated) != 1 or counts[repeated[0]] > 3:
+        return False
+    if any(first[i] == first[i + 1] == first[i + 2] for i in range(8)):
+        return False
+    product = 10
+    for c in first:
+        s = (int(c) + product) % 10
+        s = 10 if s == 0 else s
+        product = (2 * s) % 11
+    check = 11 - product
+    check = 0 if check == 10 else check
+    return check == int(digits[10])
+
+
+EMAIL_RE = re.compile(r'[A-Za-z0-9._%+-]+@[A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)*\.[A-Za-z]{2,}')
+PHONE_RE = re.compile(r'(?<![\w.+])(?:\+|00|0)[\d][\d ()/.\-]{6,}\d')
+IBAN_RE = re.compile(r'\b[A-Z]{2}\d{2}(?: ?[A-Za-z0-9]{4}){2,7}(?: ?[A-Za-z0-9]{1,3})?\b')
+CARD_RE = re.compile(r'(?<!\d)(?:\d[ -]?){12,18}\d(?!\d)')
+STEUER_RE = re.compile(r'(?<!\d)\d{2}[ ]?\d{3}[ ]?\d{3}[ ]?\d{3}(?!\d)')
+
+
+def pii_kinds(texts):
+    kinds = set()
+    for _, text in texts:
+        if EMAIL_RE.search(text):
+            kinds.add('email')
+        for m in IBAN_RE.finditer(text):
+            if iban_ok(m.group(0)):
+                kinds.add('iban')
+        card_hits = set()
+        for m in CARD_RE.finditer(text):
+            d = re.sub(r'\D', '', m.group(0))
+            if 13 <= len(d) <= 19 and luhn(d):
+                kinds.add('card')
+                card_hits.add(d)
+        steuer = set()
+        for m in STEUER_RE.finditer(text):
+            d = re.sub(r'\D', '', m.group(0))
+            if steuer_id_ok(d):
+                kinds.add('steuer_id')
+                steuer.add(d)
+        for m in PHONE_RE.finditer(text):
+            d = re.sub(r'\D', '', m.group(0))
+            if 9 <= len(d) <= 15 and d not in card_hits and d not in steuer and not iban_ok(re.sub(r'[ \-]', '', m.group(0))):
+                kinds.add('phone')
+    return sorted(kinds)
+
+
+# ---------------------------------------------------------------- store
+def side_dir(cfg, side, conv):
+    return os.path.join(cfg['store_root'], side, conv)
+
+
+def entry_dir(cfg, side, conv, fid):
+    if not ID_RE.match(fid or ''):
+        raise Refuse('bad_id', 'the file id is not valid')
+    return os.path.join(side_dir(cfg, side, conv), fid)
+
+
+def load_manifest(edir):
+    with open(os.path.join(edir, 'manifest.json'), 'rb') as fh:
+        return json.loads(fh.read())
+
+
+def new_tmp(cfg):
+    base = os.path.join(cfg['store_root'], 'tmp')
+    mkdir_private(base)
+    return tempfile.mkdtemp(prefix='w-', dir=base)
+
+
+def require_store(cfg):
+    if cfg.get('vault_mount') and not os.path.ismount(cfg['vault_mount']):
+        raise Refuse('store_unavailable', 'the encrypted store is not mounted')
+    if not os.path.isdir(cfg['store_root']):
+        raise Refuse('store_unavailable', 'the store folder does not exist')
+
+
+def commit_entry(cfg, side, conv, fid, blob_src_path, manifest, before=None):
+    """Stage the entry, run `before` (the audit write), then rename it into place."""
+    base = side_dir(cfg, side, conv)
+    for d in (os.path.dirname(base), base):
+        mkdir_private(d)
+    stage = os.path.join(cfg['store_root'], 'tmp', 'e-' + secrets.token_hex(6))
+    mkdir_private(stage)
+    try:
+        shutil.copyfile(blob_src_path, os.path.join(stage, 'blob'))
+        os.chmod(os.path.join(stage, 'blob'), 0o600)
+        write_atomic(os.path.join(stage, 'manifest.json'), json.dumps(manifest, sort_keys=True).encode())
+        if before:
+            before()
+        os.rename(stage, os.path.join(base, fid))
+    except BaseException:
+        shutil.rmtree(stage, ignore_errors=True)
+        raise
+
+
+def is_inline(info, texts):
+    if info['cls'] in ('text', 'json', 'rtf', 'zip'):
+        return True
+    return info['cls'] in ('pdf', 'ooxml', 'odf') and bool(texts)
+
+
+def analyze_full(cfg, blob, tmp, outbound):
+    info = inspect(cfg, blob, tmp)
+    av_scan(cfg, info, blob, tmp)
+    texts, pdf = gather_texts(cfg, blob, info, tmp)
+    verdicts = {'av': 'clean'}
+    if pdf:
+        verdicts['pdf_text'] = pdf
+    pii = []
+    if outbound:
+        found = scan_secrets(cfg, blob, info, texts, tmp)
+        if found:
+            raise Refuse('secrets_found', 'the file contains secrets; it was not published', findings=found)
+        verdicts['secrets'] = 'none'
+        pii = pii_kinds(texts)
+    return info, texts, pii, verdicts
+
+
+def new_id():
+    return secrets.token_hex(8)
+
+
+def entry_view(m):
+    return {k: m.get(k) for k in ('id', 'name', 'mime', 'size', 'sha256', 'published_at', 'expires_at', 'note', 'pii', 'inline')}
+
+
+# ---------------------------------------------------------------- publish / unpublish / list
+DENIED_PARTS = ('.ssh', '.gnupg', 'secrets', '.git', '.aws', '.kube', '.docker')
+DENIED_GLOBS = ('.env*', '*.pem', '*.key', 'id_*', '*credentials*', 'auth.json', '.netrc', '.npmrc', '.pypirc', '.pgpass',
+                '*.p12', '*.pfx', '*.kdbx')
+DENIED_PREFIXES = ('/etc', '/root', '/var/lib/openbao', '/srv/orkestr-vault/connector-files')
+
+
+def check_publish_path(cfg, conv, path):
+    """Policy check on the requested path. Returns (absolute path, workspace root). The bytes are NOT read here."""
+    if not os.path.isabs(path):
+        raise Refuse('path_not_absolute', 'give the absolute path of the file')
+    ap = os.path.normpath(path)
+    if os.path.realpath(ap) != ap:
+        raise Refuse('symlink_refused', 'symbolic links are not published')
+    for pre in DENIED_PREFIXES + (os.path.realpath(cfg['store_root']),):
+        if ap == pre or ap.startswith(pre.rstrip('/') + '/'):
+            raise Refuse('path_denied', 'this location is never published')
+    roots = workspaces_for(cfg, conv)
+    root = next((r for r in roots if ap.startswith(r.rstrip('/') + '/')), None)
+    if root is None:
+        raise Refuse('outside_workspace', 'only files inside this conversation\'s workspace can be published')
+    for part in ap[len(root):].strip('/').split('/'):
+        low = part.lower()
+        if low in DENIED_PARTS or any(fnmatch.fnmatchcase(low, g) for g in DENIED_GLOBS):
+            raise Refuse('path_denied', 'this file name or folder is never published')
+    return ap, root
+
+
+CHILD_ERRORS = {b'N': ('not_readable', 'the file cannot be opened by the chat user'),
+                b'F': ('not_a_file', 'only regular files are published'),
+                b'L': ('too_large', 'the file is too large'),
+                b'E': ('empty_file', 'the file is empty'),
+                b'S': ('symlink_refused', 'the path changed or contains a symbolic link'),
+                b'H': ('hardlink_refused', 'files with several hard links are not published'),
+                b'D': ('not_readable', 'the chat user could not be set up')}
+
+
+def drop_to_chat_user(cfg):
+    if os.geteuid() != 0:
+        return
+    if cfg.get('chat_uid') is not None and cfg.get('chat_gid') is not None:
+        uid, gid, groups = cfg['chat_uid'], cfg['chat_gid'], []
+    else:
+        pw = pwd.getpwnam(cfg['executor_user'])
+        uid, gid, groups = pw.pw_uid, pw.pw_gid, os.getgrouplist(pw.pw_name, pw.pw_gid)
+    os.setgroups(groups)
+    os.setgid(gid)
+    os.setuid(uid)
+    if os.geteuid() == 0 or os.getegid() == 0:
+        raise OSError('still root')
+
+
+def _child_read(cfg, rootfd, parts, cap, w):
+    drop_to_chat_user(cfg)
+    fd = rootfd
+    try:
+        for part in parts[:-1]:
+            nfd = os.open(part, DIR_FLAGS, dir_fd=fd)
+            if fd != rootfd:
+                os.close(fd)
+            fd = nfd
+        leaf = os.open(parts[-1], os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK, dir_fd=fd)
+    except OSError as exc:
+        os.write(w, b'S' if exc.errno in (errno.ELOOP, errno.ENOTDIR) else b'N')
+        return
+    st = os.fstat(leaf)
+    if not stat.S_ISREG(st.st_mode):
+        os.write(w, b'F')
+    elif st.st_nlink > 1:
+        os.write(w, b'H')
+    elif st.st_size > cap:
+        os.write(w, b'L')
+    elif st.st_size == 0:
+        os.write(w, b'E')
+    else:
+        os.write(w, b'K' + struct.pack('>Q', st.st_size))
+        sent = 0
+        while sent <= cap:
+            chunk = os.read(leaf, 1 << 16)
+            if not chunk:
+                break
+            sent += len(chunk)
+            os.write(w, chunk)
+
+
+def open_root(root):
+    """Open the workspace root as root, before any privilege drop, the way the V2 runtime hands it over."""
+    try:
+        before = os.lstat(root)
+        fd = os.open(root, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
+    except OSError:
+        raise Refuse('not_readable', 'the workspace cannot be opened')
+    after = os.fstat(fd)
+    if not stat.S_ISDIR(before.st_mode) or (before.st_dev, before.st_ino) != (after.st_dev, after.st_ino):
+        os.close(fd)
+        raise Refuse('symlink_refused', 'the workspace root is not a plain folder')
+    return fd
+
+
+def read_as_chat(cfg, root, parts, cap):
+    """Read a workspace file with the chat user's privileges. The workspace root is opened as root first; a forked child
+    drops root, walks from that descriptor one component at a time without following symlinks and streams the bytes
+    back through a pipe, preceded by the file size so a cut-off read is never taken for the whole file."""
+    rootfd = open_root(root)
+    r, w = os.pipe()
+    try:
+        pid = os.fork()
+    except BaseException:
+        os.close(rootfd)
+        os.close(r)
+        os.close(w)
+        raise
+    if pid == 0:
+        code = 0
+        try:
+            os.close(r)
+            try:
+                _child_read(cfg, rootfd, parts, cap, w)
+            except BaseException:
+                code = 1
+                try:
+                    os.write(w, b'D')
+                except OSError:
+                    pass
+        finally:
+            os._exit(code)
+    os.close(w)
+    os.close(rootfd)
+    buf = bytearray()
+    deadline = time.time() + 60
+    try:
+        while len(buf) <= cap + 16:
+            left = deadline - time.time()
+            if left <= 0:
+                break
+            ready, _, _ = select.select([r], [], [], left)
+            if not ready:
+                continue
+            chunk = os.read(r, 1 << 16)
+            if not chunk:
+                break
+            buf += chunk
+    finally:
+        os.close(r)
+        try:
+            os.kill(pid, 9)
+        except OSError:
+            pass
+        os.waitpid(pid, 0)
+    if not buf:
+        raise Refuse('not_readable', 'the file could not be read')
+    head = bytes(buf[:1])
+    if head != b'K':
+        code, detail = CHILD_ERRORS.get(head, ('not_readable', 'the file could not be read'))
+        raise Refuse(code, detail)
+    if len(buf) < 9:
+        raise Refuse('read_incomplete', 'the file could not be read completely')
+    size = struct.unpack('>Q', bytes(buf[1:9]))[0]
+    data = bytes(buf[9:])
+    if len(data) != size:
+        raise Refuse('read_incomplete', 'the file could not be read completely')
+    return data
+
+
+def cmd_publish(cfg, a):
+    conv = conv_from_env()
+    ap, root = check_publish_path(cfg, conv, a.path)
+    secs = parse_expires(a.expires, cfg)
+    note = sanitize_note(a.note)
+    rate_hour(cfg, 'publish', conv, cfg['publish_per_hour'])
+    data = read_as_chat(cfg, root, ap[len(root):].strip('/').split('/'), cfg['max_file_bytes'])
+    tmp = new_tmp(cfg)
+    try:
+        blob = os.path.join(tmp, 'blob')
+        write_atomic(blob, data)
+        info, texts, pii, verdicts = analyze_full(cfg, blob, tmp, outbound=True)
+        t = now()
+        fid = new_id()
+        m = {'id': fid, 'name': sanitize_name(os.path.basename(ap)), 'mime': info['mime'], 'size': len(data),
+             'sha256': hashlib.sha256(data).hexdigest(), 'published_at': iso(t), 'expires_at': iso(t + secs),
+             'expires_ts': t + secs, 'published_ts': t, 'note': note, 'pii': pii, 'inline': is_inline(info, texts),
+             'zip_members': info['zip_members'], 'source': 'publish', 'verdicts': verdicts}
+        commit_entry(cfg, 'out', conv, fid, blob, m,
+                     before=lambda: audit(cfg, 'publish', 'chat:' + conv, conv=conv, entry=m, verdicts=dict(verdicts, pii=pii)))
+        return dict(entry_view(m), ok=True)
+    finally:
+        shutil.rmtree(tmp, ignore_errors=True)
+
+
+def cmd_unpublish(cfg, a):
+    conv = conv_from_env()
+    edir = entry_dir(cfg, 'out', conv, a.id)
+    try:
+        m = load_manifest(edir)
+    except (OSError, ValueError):
+        raise Refuse('not_found', 'no such published file in this conversation')
+    shutil.rmtree(edir)
+    audit(cfg, 'unpublish', 'chat:' + conv, conv=conv, entry=m)
+    return {'ok': True, 'id': a.id}
+
+
+def live_entries(cfg, side, conv):
+    base = side_dir(cfg, side, conv)
+    out = []
+    try:
+        names = sorted(os.listdir(base))
+    except OSError:
+        return out
+    for n in names:
+        if not ID_RE.match(n):
+            continue
+        try:
+            m = load_manifest(os.path.join(base, n))
+        except (OSError, ValueError):
+            continue
+        if side == 'out' and m.get('expires_ts', 0) <= now():
+            continue
+        out.append(m)
+    return out
+
+
+def cmd_list(cfg, a):
+    conv = conv_for_thread(cfg, a.thread)
+    return {'ok': True, 'conv': conv, 'files': [entry_view(m) for m in live_entries(cfg, 'out', conv)]}
+
+
+def find_out(cfg, conv, fid):
+    edir = entry_dir(cfg, 'out', conv, fid)
+    try:
+        m = load_manifest(edir)
+    except (OSError, ValueError):
+        raise Refuse('not_found', 'no such file')
+    if m.get('expires_ts', 0) <= now():
+        raise Refuse('not_found', 'the file has expired')
+    blob = os.path.join(edir, 'blob')
+    with open(blob, 'rb') as fh:
+        data = fh.read(cfg['max_file_bytes'] + 1)
+    if hashlib.sha256(data).hexdigest() != m['sha256']:
+        raise Refuse('integrity_error', 'the stored file does not match its record')
+    return m, blob
+
+
+def gate_outbound(cfg, conv, a, tmp):
+    """Shared by read and link: manifest, secrets re-scan, PII confirmation."""
+    m, blob = find_out(cfg, conv, a.id)
+    info = inspect(cfg, blob, tmp)
+    texts, _ = gather_texts(cfg, blob, info, tmp)
+    found = scan_secrets(cfg, blob, info, texts, tmp)
+    if found:
+        raise Refuse('secrets_found', 'the file contains secrets', findings=found)
+    kinds = pii_kinds(texts)
+    if kinds and not a.confirm_pii:
+        raise Refuse('pii_confirmation_required', 'the file contains personal data (%s); repeat with confirm_pii to proceed' % ', '.join(kinds),
+                     kinds=kinds)
+    return m, blob, info, texts, kinds
+
+
+def notice(cfg, thread, text, key_prefix, tmp, sha):
+    """Post a visible, immediate notice. A refusal, a digest-queued or a collapsed post counts as a failure."""
+    key = '%s-%s' % (key_prefix, secrets.token_hex(4))
+    argv = [cfg['bins']['v2_post'], '--thread', thread, '--author', 'operator', '--label', 'connector-files',
+            '--answer', '--route', 'immediate', '--evidence', 'sha256:' + sha, '--request-key', key]
+    fail = Refuse('notice_failed', 'the visible notice could not be posted, so nothing was released')
+    try:
+        r = run(cfg, argv, tmp, stdin=text.encode(), timeout=20)
+    except (subprocess.TimeoutExpired, OSError):
+        raise fail
+    out = (r.stdout + r.stderr).decode('utf-8', 'replace').lower()
+    if r.returncode != 0 or 'collapsed' in out or 'digest' in out or 'dry-run' in out:
+        raise fail
+
+
+def full_text(info, texts):
+    parts = []
+    if info['cls'] == 'zip':
+        parts.append('zip with %d files:\n%s' % (info['zip_members'], '\n'.join(
+            '- ' + re.sub(r'[\x00-\x1f\x7f]', '?', m['name']) for m in info['members'])))
+        for label, text in texts:
+            parts.append('--- %s ---\n%s' % (re.sub(r'[\x00-\x1f\x7f]', '?', label), text))
+    else:
+        parts.append(texts[0][1] if texts else '')
+    return '\n\n'.join(parts)[:CHAR_CAP]
+
+
+def cmd_read(cfg, a):
+    conv = conv_for_thread(cfg, a.thread)
+    if a.offset < 0 or not 1 <= a.limit <= 60000:
+        raise Refuse('bad_arguments', 'offset must be >= 0 and limit between 1 and 60000')
+    tmp = new_tmp(cfg)
+    try:
+        m, blob, info, texts, kinds = gate_outbound(cfg, conv, a, tmp)
+        if not is_inline(info, texts):
+            raise Refuse('not_inline', 'this file has no readable text; ask for a download link instead')
+        text = full_text(info, texts)
+        chunk = text[a.offset:a.offset + a.limit]
+        nxt = a.offset + a.limit if a.offset + a.limit < len(text) else None
+        n = len(chunk.encode())
+        reserve_bytes(cfg, n)
+        try:
+            notice(cfg, a.thread, 'Connected assistant read %s (%s).' % (m['name'], human(m['size'])),
+                   'ocf-read-%s-%d' % (a.id, a.offset), tmp, m['sha256'])
+        except Refuse:
+            refund_bytes(cfg, n)
+            raise
+        audit(cfg, 'read', actor_of(a), conv=conv, thread=a.thread, entry=m,
+              verdicts={'pii': kinds, 'offset': a.offset, 'chars': len(chunk)})
+        return {'ok': True, 'name': m['name'], 'mime': m['mime'], 'text': chunk, 'offset': a.offset,
+                'next_offset': nxt, 'total_chars': len(text)}
+    finally:
+        shutil.rmtree(tmp, ignore_errors=True)
+
+
+def links_total(cfg):
+    total = 0
+    try:
+        for d in os.listdir(cfg['links_root']):
+            try:
+                total += os.path.getsize(os.path.join(cfg['links_root'], d, 'blob'))
+            except OSError:
+                pass
+    except OSError:
+        pass
+    return total
+
+
+def link_ids(cfg):
+    if os.geteuid() != 0:
+        return None
+    try:
+        pw = pwd.getpwnam(cfg['link_user'])
+    except KeyError:
+        raise Refuse('links_unavailable', 'the download user does not exist')
+    return pw.pw_uid, pw.pw_gid
+
+
+def rm_in(dir_fd, name):
+    """Remove folder `name` (files only inside) relative to dir_fd without following symlinks."""
+    try:
+        fd = os.open(name, DIR_FLAGS, dir_fd=dir_fd)
+    except OSError:
+        return
+    try:
+        for n in os.listdir(fd):
+            try:
+                os.unlink(n, dir_fd=fd)
+            except OSError:
+                pass
+    finally:
+        os.close(fd)
+    try:
+        os.rmdir(name, dir_fd=dir_fd)
+    except OSError:
+        pass
+
+
+def put_file(dir_fd, name, src_fd_or_bytes, ids, mode=0o400):
+    fd = os.open(name, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, mode, dir_fd=dir_fd)
+    try:
+        if isinstance(src_fd_or_bytes, bytes):
+            os.write(fd, src_fd_or_bytes)
+        else:
+            while True:
+                chunk = os.read(src_fd_or_bytes, 1 << 16)
+                if not chunk:
+                    break
+                os.write(fd, chunk)
+        if ids:
+            os.fchown(fd, *ids)
+        os.fchmod(fd, mode)
+    finally:
+        os.close(fd)
+
+
+def cmd_link(cfg, a):
+    conv = conv_for_thread(cfg, a.thread)
+    if not os.path.isdir(cfg['links_root']):
+        raise Refuse('links_unavailable', 'the download service is not running')
+    tmp = new_tmp(cfg)
+    reserved = 0
+    try:
+        m, blob, info, texts, kinds = gate_outbound(cfg, conv, a, tmp)
+
+        def cap_check():
+            if links_total(cfg) + m['size'] > cfg['links_total_cap']:
+                raise Refuse('links_full', 'too many pending download links; try again in a few minutes')
+        reserve_bytes(cfg, m['size'], cap_check)
+        reserved = m['size']
+        token = base64.urlsafe_b64encode(secrets.token_bytes(32)).decode().rstrip('=')
+        h = hashlib.sha256(token.encode()).hexdigest()
+        t = now()
+        ids = link_ids(cfg)
+        try:
+            root_fd = os.open(cfg['links_root'], DIR_FLAGS)
+        except OSError:
+            raise Refuse('links_unavailable', 'the download service is not running')
+        stage = '.stage-' + secrets.token_hex(6)
+        try:
+            os.mkdir(stage, 0o700, dir_fd=root_fd)
+            sfd = os.open(stage, DIR_FLAGS, dir_fd=root_fd)
+            try:
+                src = os.open(blob, os.O_RDONLY | os.O_NOFOLLOW)
+                try:
+                    put_file(sfd, 'blob', src, ids)
+                finally:
+                    os.close(src)
+                meta = {'name': m['name'], 'mime': m['mime'], 'size': m['size'], 'expires_ts': t + cfg['link_ttl_s']}
+                put_file(sfd, 'meta.json', json.dumps(meta).encode(), ids)
+                if ids:
+                    os.fchown(sfd, *ids)
+            finally:
+                os.close(sfd)
+            os.rename(stage, h, src_dir_fd=root_fd, dst_dir_fd=root_fd)
+        except BaseException:
+            rm_in(root_fd, stage)
+            os.close(root_fd)
+            raise
+        try:
+            notice(cfg, a.thread, 'Connected assistant created a download link for %s (%s).' % (m['name'], human(m['size'])),
+                   'ocf-link-%s-%s' % (a.id, h[:12]), tmp, m['sha256'])
+        except Refuse:
+            rm_in(root_fd, h)
+            raise
+        finally:
+            os.close(root_fd)
+        audit(cfg, 'link', actor_of(a), conv=conv, thread=a.thread, entry=m, verdicts={'pii': kinds})
+        reserved = 0
+        return {'ok': True, 'url': 'https://%s/d/%s' % (cfg['link_base'], token), 'expires_at': iso(t + cfg['link_ttl_s'])}
+    finally:
+        if reserved:
+            refund_bytes(cfg, reserved)
+        shutil.rmtree(tmp, ignore_errors=True)
+
+
+# ---------------------------------------------------------------- ingest
+def actor_of(a):
+    actor = getattr(a, 'actor', None) or 'assistant:thread-grant'
+    if not re.fullmatch(r'assistant:[A-Za-z0-9._-]{1,64}', actor):
+        raise Refuse('bad_arguments', '--actor must look like assistant:<grant id>')
+    return actor
+
+
+def read_url_stdin():
+    raw = sys.stdin.buffer.readline(8193)
+    if len(raw) > 8192 or not raw.strip():
+        raise Refuse('bad_url', 'the download URL on stdin is missing or longer than 8 KiB')
+    url = raw[:-1] if raw.endswith(b'\n') else raw
+    try:
+        text = url.decode('ascii')
+    except UnicodeDecodeError:
+        raise Refuse('bad_url', 'the download URL is not valid')
+    if re.search(r'[\s\x00-\x1f\x7f]', text):
+        raise Refuse('bad_url', 'the download URL is not valid')
+    return text
+
+
+def host_allowed(host, allow):
+    host = host.lower().rstrip('.')
+    for entry in allow:
+        entry = entry.lower()
+        if entry.startswith('.'):
+            if host.endswith(entry) and len(host) > len(entry):
+                return True
+        elif host == entry:
+            return True
+    return False
+
+
+def validate_url(url, allow):
+    try:
+        u = urllib.parse.urlsplit(url)
+        port = u.port
+    except ValueError:
+        raise Refuse('bad_url', 'the download URL is not valid')
+    if u.scheme != 'https' or not u.hostname or u.username or u.password or port not in (None, 443):
+        raise Refuse('url_refused', 'only plain https URLs are fetched')
+    if not host_allowed(u.hostname, allow):
+        raise Refuse('host_not_allowed', 'this download host is not on the allowlist')
+    return u
+
+
+def connect_https(host, timeout):
+    for fam, _, _, _, sa in socket.getaddrinfo(host, 443, type=socket.SOCK_STREAM):
+        ip = ipaddress.ip_address(sa[0])
+        if ip.is_private or ip.is_loopback or ip.is_link_local or ip.is_reserved or ip.is_multicast or ip.is_unspecified:
+            raise Refuse('host_not_allowed', 'the download host resolves to a non-public address')
+    return http.client.HTTPSConnection(host, 443, timeout=timeout, context=ssl.create_default_context())
+
+
+def fetch_url(url, cap, timeout, allow):
+    deadline = time.time() + timeout
+    for _ in range(4):
+        u = validate_url(url, allow)
+        conn = connect_https(u.hostname, max(1, deadline - time.time()))
+        try:
+            path = (u.path or '/') + ('?' + u.query if u.query else '')
+            conn.request('GET', path, headers={'Host': u.hostname, 'User-Agent': 'orkestr-connector-files', 'Accept': '*/*'})
+            resp = conn.getresponse()
+            if resp.status in (301, 302, 303, 307, 308):
+                loc = resp.getheader('Location') or ''
+                url = urllib.parse.urljoin(url, loc)
+                try:
+                    validate_url(url, allow)
+                except Refuse:
+                    raise Refuse('redirect_refused', 'the download redirects outside the allowlist')
+                continue
+            if resp.status != 200:
+                raise Refuse('fetch_failed', 'the download host answered with status %d' % resp.status)
+            cl = resp.getheader('Content-Length')
+            if cl and cl.isdigit() and int(cl) > cap:
+                raise Refuse('too_large', 'files are limited to %d MiB' % (cap // MIB))
+            buf = bytearray()
+            while True:
+                if time.time() > deadline:
+                    raise Refuse('fetch_failed', 'the download took too long')
+                sock = getattr(conn, 'sock', None)
+                if sock is not None:
+                    sock.settimeout(max(0.5, deadline - time.time()))
+                chunk = resp.read(1 << 16)
+                if not chunk:
+                    break
+                buf += chunk
+                if len(buf) > cap:
+                    raise Refuse('too_large', 'files are limited to %d MiB' % (cap // MIB))
+            return bytes(buf)
+        except (OSError, http.client.HTTPException):
+            raise Refuse('fetch_failed', 'the download failed')
+        finally:
+            conn.close()
+    raise Refuse('redirect_refused', 'too many redirects')
+
+
+def cmd_ingest(cfg, a):
+    conv = conv_for_thread(cfg, a.thread)
+    url = read_url_stdin()
+    validate_url(url, cfg['ingest_hosts'])
+    rate_hour(cfg, 'ingest', conv, cfg['ingest_per_hour'])
+    name = sanitize_name(a.name)
+    data = fetch_url(url, cfg['max_file_bytes'], cfg['fetch_timeout_s'], cfg['ingest_hosts'])
+    if not data:
+        raise Refuse('empty_file', 'the file is empty')
+    tmp = new_tmp(cfg)
+    try:
+        blob = os.path.join(tmp, 'blob')
+        write_atomic(blob, data)
+        info, texts, _, verdicts = analyze_full(cfg, blob, tmp, outbound=False)
+        t = now()
+        fid = new_id()
+        inbox, chat_path = plan_inbox(cfg, conv, fid, name)
+        m = {'id': fid, 'name': name, 'mime': info['mime'], 'size': len(data), 'sha256': hashlib.sha256(data).hexdigest(),
+             'inbox': inbox, 'published_at': iso(t), 'published_ts': t, 'expires_at': iso(t + cfg['in_retention_s']),
+             'expires_ts': t + cfg['in_retention_s'], 'note': '', 'pii': [], 'inline': False,
+             'zip_members': info['zip_members'], 'source': 'ingest', 'claimed_mime': (a.mime or '')[:100],
+             'verdicts': verdicts}
+        # the in/ record (with the inbox location) exists before the copy does, so gc can always find the copy
+        commit_entry(cfg, 'in', conv, fid, blob, m,
+                     before=lambda: audit(cfg, 'ingest', actor_of(a), conv=conv, thread=a.thread, entry=m, verdicts=verdicts))
+        try:
+            write_inbox(inbox, data, cfg)
+        except BaseException:
+            remove_inbox(inbox)
+            shutil.rmtree(entry_dir(cfg, 'in', conv, fid), ignore_errors=True)
+            raise
+        return {'ok': True, 'id': fid, 'conv': conv, 'path': os.path.join(side_dir(cfg, 'in', conv), fid, 'blob'),
+                'chat_path': chat_path, 'name': name, 'mime': info['mime'], 'size': len(data), 'sha256': m['sha256'],
+                'zip_members': info['zip_members'], 'av': 'clean'}
+    finally:
+        shutil.rmtree(tmp, ignore_errors=True)
+
+
+# ---------------------------------------------------------------- chat-readable inbox copy
+DIR_FLAGS = os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW
+
+
+def _executor_ids(cfg):
+    if os.geteuid() != 0:
+        return None
+    if cfg.get('chat_uid') is not None and cfg.get('chat_gid') is not None:
+        return cfg['chat_uid'], cfg['chat_gid']
+    try:
+        pw = pwd.getpwnam(cfg['executor_user'])
+    except KeyError:
+        raise Refuse('inbox_unavailable', 'the chat user does not exist')
+    return pw.pw_uid, pw.pw_gid
+
+
+def plan_inbox(cfg, conv, fid, name):
+    root, pinned = workspace_root(cfg, conv)
+    parts = ['inbox', 'connector'] + ([] if pinned else [conv]) + [fid]
+    return ({'root': root, 'parts': parts, 'name': name, 'pinned': pinned}, os.path.join(root, *parts, name))
+
+
+def write_inbox(rec, data, cfg):
+    """Copy an uploaded file into <workspace>/inbox/connector/... without ever following a symlink."""
+    ids = _executor_ids(cfg)
+    pinned = rec['pinned']
+    fd = None
+    try:
+        fd = os.open(rec['root'], DIR_FLAGS)
+        gid = os.fstat(fd).st_gid if pinned else (ids[1] if ids else None)
+        dmode, fmode = (0o2770, 0o640) if pinned else (0o700, 0o600)
+        for p in rec['parts']:
+            try:
+                os.mkdir(p, 0o700, dir_fd=fd)
+                fresh = True
+            except FileExistsError:
+                fresh = False
+            nfd = os.open(p, DIR_FLAGS, dir_fd=fd)
+            os.close(fd)
+            fd = nfd
+            if fresh:
+                if ids:
+                    os.fchown(fd, ids[0], gid)
+                os.fchmod(fd, dmode)
+        leaf = os.open(rec['name'], os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o600, dir_fd=fd)
+        try:
+            os.write(leaf, data)
+            if ids:
+                os.fchown(leaf, ids[0], gid)
+            os.fchmod(leaf, fmode)
+        finally:
+            os.close(leaf)
+    except OSError:
+        raise Refuse('inbox_unsafe', 'the chat inbox could not be written safely')
+    finally:
+        if fd is not None:
+            os.close(fd)
+
+
+def rm_tree(dir_fd, name, depth=0, budget=None):
+    """Remove folder `name` below dir_fd by dir-fd walk (unlinkat, AT_REMOVEDIR), never following symlinks.
+    Raises OSError when a limit (depth 8, 10000 entries) is exceeded or something cannot be removed."""
+    budget = budget if budget is not None else [10000]
+    if depth > 8:
+        raise OSError(errno.ELOOP, 'too deep')
+    fd = os.open(name, DIR_FLAGS, dir_fd=dir_fd)
+    try:
+        for n in os.listdir(fd):
+            budget[0] -= 1
+            if budget[0] < 0:
+                raise OSError(errno.EFBIG, 'too many entries')
+            st = os.stat(n, dir_fd=fd, follow_symlinks=False)
+            if stat.S_ISDIR(st.st_mode):
+                rm_tree(fd, n, depth + 1, budget)
+            else:
+                os.unlink(n, dir_fd=fd)
+    finally:
+        os.close(fd)
+    os.rmdir(name, dir_fd=dir_fd)
+
+
+def remove_inbox(rec):
+    """Delete the inbox copy folder. True when it is gone."""
+    try:
+        fd = os.open(rec['root'], DIR_FLAGS)
+    except FileNotFoundError:
+        return True
+    except (OSError, KeyError, TypeError):
+        return False
+    try:
+        for p in rec['parts'][:-1]:
+            try:
+                nfd = os.open(p, DIR_FLAGS, dir_fd=fd)
+            except FileNotFoundError:
+                return True
+            os.close(fd)
+            fd = nfd
+        rm_tree(fd, rec['parts'][-1])
+        return True
+    except FileNotFoundError:
+        return True
+    except (OSError, KeyError, TypeError):
+        return False
+    finally:
+        os.close(fd)
+
+
+# ---------------------------------------------------------------- gc
+def cmd_gc(cfg, a):
+    t = now()
+    removed = {'out': 0, 'in': 0, 'links': 0, 'tmp': 0}
+    for side in ('out', 'in'):
+        base = os.path.join(cfg['store_root'], side)
+        try:
+            convs = os.listdir(base)
+        except OSError:
+            continue
+        for c in convs:
+            cdir = os.path.join(base, c)
+            try:
+                names = os.listdir(cdir)
+            except OSError:
+                continue
+            for n in names:
+                edir = os.path.join(cdir, n)
+                m = {}
+                try:
+                    m = load_manifest(edir)
+                    dead = m.get('expires_ts', 0) <= t
+                except (OSError, ValueError):
+                    dead = True
+                if dead and m.get('inbox') and not remove_inbox(m['inbox']):
+                    m['gc_failures'] = m.get('gc_failures', 0) + 1
+                    removed['inbox_failed'] = removed.get('inbox_failed', 0) + 1
+                    if m['gc_failures'] < 3:
+                        try:
+                            write_atomic(os.path.join(edir, 'manifest.json'), json.dumps(m, sort_keys=True).encode())
+                        except OSError:
+                            pass
+                        continue
+                    audit(cfg, 'gc_inbox_abandoned', 'timer', conv=c, entry=m, verdicts={'failures': m['gc_failures']})
+                    removed['inbox_abandoned'] = removed.get('inbox_abandoned', 0) + 1
+                if dead:
+                    shutil.rmtree(edir, ignore_errors=True)
+                    removed[side] += 1
+            try:
+                os.rmdir(cdir)
+            except OSError:
+                pass
+    try:
+        links = os.listdir(cfg['links_root'])
+    except OSError:
+        links = []
+    for h in links:
+        d = os.path.join(cfg['links_root'], h)
+        try:
+            with open(os.path.join(d, 'meta.json'), 'rb') as fh:
+                dead = json.loads(fh.read()).get('expires_ts', 0) <= t
+        except (OSError, ValueError):
+            try:
+                dead = os.stat(d).st_mtime < t - 2 * cfg['link_ttl_s']
+            except OSError:
+                continue
+        if dead:
+            shutil.rmtree(d, ignore_errors=True)
+            removed['links'] += 1
+    tdir = os.path.join(cfg['store_root'], 'tmp')
+    try:
+        for n in os.listdir(tdir):
+            p = os.path.join(tdir, n)
+            if os.lstat(p).st_mtime < t - 3600:
+                shutil.rmtree(p, ignore_errors=True)
+                removed['tmp'] += 1
+    except OSError:
+        pass
+    audit(cfg, 'gc', 'timer', verdicts=removed)
+    return dict(removed, ok=True)
+
+
+# ---------------------------------------------------------------- main
+class Parser(argparse.ArgumentParser):
+    def error(self, message):
+        raise Refuse('bad_arguments', message)
+
+
+def build_parser():
+    p = Parser(prog='ocf')
+    sub = p.add_subparsers(dest='cmd', required=True, parser_class=Parser)
+    s = sub.add_parser('ingest')
+    s.add_argument('--thread', required=True)
+    s.add_argument('--url-stdin', action='store_true', required=True)
+    s.add_argument('--actor')
+    s.add_argument('--name', required=True)
+    s.add_argument('--mime')
+    s = sub.add_parser('list')
+    s.add_argument('--thread', required=True)
+    s.add_argument('--actor')
+    for name in ('read', 'link'):
+        s = sub.add_parser(name)
+        s.add_argument('--thread', required=True)
+        s.add_argument('--id', required=True)
+        s.add_argument('--confirm-pii', action='store_true')
+        s.add_argument('--actor')
+        if name == 'read':
+            s.add_argument('--offset', type=int, default=0)
+            s.add_argument('--limit', type=int, default=20000)
+    s = sub.add_parser('publish')
+    s.add_argument('path')
+    s.add_argument('--expires')
+    s.add_argument('--note', default='')
+    s = sub.add_parser('unpublish')
+    s.add_argument('id')
+    sub.add_parser('gc')
+    return p
+
+
+COMMANDS = {'ingest': cmd_ingest, 'list': cmd_list, 'read': cmd_read, 'link': cmd_link, 'publish': cmd_publish,
+            'unpublish': cmd_unpublish, 'gc': cmd_gc}
+
+
+CHAT_COMMANDS = ('publish', 'unpublish')
+
+
+def main(argv=None):
+    os.umask(0o077)
+    try:
+        a = build_parser().parse_args(argv)
+        if 'ORKESTR_HOST_EXEC_SOURCE_CONVERSATION' in os.environ and a.cmd not in CHAT_COMMANDS:
+            raise Refuse('chat_caller_not_allowed', 'chats may only publish and unpublish their own files')
+        cfg = load_config()
+        require_store(cfg)
+        if hasattr(a, 'actor'):
+            actor_of(a)
+        budget = cfg['budgets'].get(a.cmd)
+        if budget:
+            def on_alarm(signum, frame):
+                raise Refuse('timeout', 'the command ran out of its time budget; nothing was released')
+            signal.signal(signal.SIGALRM, on_alarm)
+            signal.setitimer(signal.ITIMER_REAL, budget)
+        try:
+            result = COMMANDS[a.cmd](cfg, a)
+        finally:
+            signal.setitimer(signal.ITIMER_REAL, 0)
+        code = 0
+    except Refuse as r:
+        result = dict(r.extra, ok=False, error=r.code, detail=r.detail)
+        code = 2
+    except SystemExit:
+        raise
+    except Exception as exc:  # never print messages: they may carry paths
+        result = {'ok': False, 'error': 'internal_error', 'detail': exc.__class__.__name__}
+        code = 1
+    sys.stdout.write(json.dumps(result, sort_keys=True) + '\n')
+    sys.stdout.flush()
+    return code
+
+
+if __name__ == '__main__':
+    try:
+        os.setsid()  # own process group, so a caller can kill the whole tree on timeout
+    except PermissionError:
+        pass  # already the group leader
+    sys.exit(main())

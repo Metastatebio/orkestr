@@ -1,0 +1,260 @@
+{
+ "format": "orkestr-capability-source-map-v1",
+ "rows": {
+  "connector-files": {
+   "capabilities": {
+    "connector.files": {
+     "dir": "capabilities/connector.files",
+     "files": {
+      "download_app.py": {
+       "host": "ops/connector-files/download_app.py",
+       "host_sha256": "8f038c530fac6eff712456cdc481516bb289b7796d9804c5f647a78e2ff36461",
+       "product_sha256": "8f038c530fac6eff712456cdc481516bb289b7796d9804c5f647a78e2ff36461",
+       "transform": "identity"
+      },
+      "ocf": {
+       "host": "ops/connector-files/ocf",
+       "host_sha256": "9055d66765f29e233b29d5047bfa0a7d75eb8881b8a4cd24e6129f0a9a07fe39",
+       "product_sha256": "250f887eafb8678ff57012bc897c751d11018db83d0309f8b8e698f8d6329aa1",
+       "transform": "label-scrub"
+      },
+      "tests/test_connector_files.py": {
+       "host": "ops/connector-files/tests/test_connector_files.py",
+       "host_sha256": "d557d7c1456326e234790fdaf65d40d4f85aa0d647acbe2068be28480d9347c8",
+       "product_sha256": "6a4b74d32feb303ea246ede538f2c7ba397ff22dc8de4411adfe05149cbdf02a",
+       "transform": "label-scrub"
+      }
+     },
+     "kind": "host_tool"
+    },
+    "connector.files-gc": {
+     "dir": "capabilities/connector.files-gc",
+     "files": {},
+     "kind": "watcher"
+    }
+   },
+   "host_root": "ops/connector-files"
+  },
+  "desk-attest": {
+   "capabilities": {
+    "desk.attest": {
+     "dir": "capabilities/desk/browser-desk/desk.attest",
+     "files": {
+      "orkestr-desk-attest": {
+       "host": "ops/desk-attest/orkestr-desk-attest",
+       "host_sha256": "fccbe6df7d289e898c68b4a8a23ec0ea215976297964b3b5c6abccd3414c99ce",
+       "product_sha256": "fccbe6df7d289e898c68b4a8a23ec0ea215976297964b3b5c6abccd3414c99ce",
+       "transform": "identity"
+      },
+      "tests/desk-attest.test.mjs": {
+       "host": "ops/desk-attest/tests/desk-attest.test.mjs",
+       "host_sha256": "de4376b66e3e6e3611d465ef951112f395c3c2b916e71b0db409e344330ba473",
+       "product_sha256": "de4376b66e3e6e3611d465ef951112f395c3c2b916e71b0db409e344330ba473",
+       "transform": "identity"
+      },
+      "tests/package.json": {
+       "host": "ops/desk-attest/tests/package.json",
+       "host_sha256": "21deeccf66c9cc304b65440867dbac04469cc47a0d225dcb99bed9f91c37400c",
+       "product_sha256": "21deeccf66c9cc304b65440867dbac04469cc47a0d225dcb99bed9f91c37400c",
+       "transform": "identity"
+      }
+     },
+     "kind": "watcher"
+    }
+   },
+   "host_root": "ops/desk-attest"
+  },
+  "desk-autostart": {
+   "capabilities": {
+    "desk.autostart": {
+     "dir": "capabilities/desk/browser-desk/desk.autostart",
+     "files": {
+      "desk-ensure.mjs": {
+       "host": "ops/desk-autostart/desk-ensure.mjs",
+       "host_sha256": "1240b7b738cda0c6d928a2de3f57bac3a3be15bc7872e8a07cd2866fc2c1803a",
+       "product_sha256": "0f3527cd99010fb9f89e44415be12f5c47a2629d796e6f388f462a64d28e1cdb",
+       "transform": "label-scrub"
+      },
+      "tests/desk-ensure.test.mjs": {
+       "host": "ops/desk-autostart/tests/desk-ensure.test.mjs",
+       "host_sha256": "210f57b26afacb61242ae3f1274c2027062aa87dde00e7320a62b77f9cc047b6",
+       "product_sha256": "f7cf61342ce8c78516e0fa60c160788f02e471392a50d449a422c37834ba5d4f",
+       "transform": "label-scrub"
+      }
+     },
+     "kind": "host_tool"
+    }
+   },
+   "host_root": "ops/desk-autostart"
+  },
+  "desk-idle-stop": {
+   "capabilities": {
+    "desk.idle-stop": {
+     "dir": "capabilities/desk/browser-desk/desk.idle-stop",
+     "files": {
+      "desk-idle-stop.env.example": {
+       "host": "ops/desk-idle-stop/desk-idle-stop.env.example",
+       "host_sha256": "04d6bfaee2b094988637626472792ced75c906212ffe2c52cc63a29a1120fda7",
+       "product_sha256": "9823e2e5fc5e4a437f0b74a599b88165a42b4c6cc54f8ae4c9477f630b7a2f63",
+       "transform": "label-scrub"
+      },
+      "desk-idle-stop.mjs": {
+       "host": "ops/desk-idle-stop/desk-idle-stop.mjs",
+       "host_sha256": "a31bbf264efe4961a30dc508b9579d66e2bcc1eaabbd7e79aacbcd62f0ae9f63",
+       "product_sha256": "56a3afc8c5c0f77d528b12139b6195c462060b4298c666e9018c3c077336c6cb",
+       "transform": "label-scrub"
+      },
+      "tests/desk-idle-stop.test.mjs": {
+       "host": "ops/desk-idle-stop/tests/desk-idle-stop.test.mjs",
+       "host_sha256": "e2736e35096a9409736707f55ef02d48e8ed98eb1762df32e5f6c1283c97ae25",
+       "product_sha256": "282f0b6e90e2c948da9939bc9ea69ebe4318e2fff820326457fdceee2a8c6083",
+       "transform": "label-scrub"
+      }
+     },
+     "kind": "watcher"
+    }
+   },
+   "host_root": "ops/desk-idle-stop"
+  },
+  "desk-reserve": {
+   "capabilities": {
+    "desk.reserve": {
+     "dir": "capabilities/desk/browser-desk/desk.reserve",
+     "files": {
+      "desk-reserve.mjs": {
+       "host": "ops/desk-reserve/desk-reserve.mjs",
+       "host_sha256": "078be55aa47efea365cc1c37fbce892501b38311b79ef736cde4915dbad91a83",
+       "product_sha256": "dc5777c18674ca38e4ae303897d337749fb47bfc879e90dd711355f662a8f00b",
+       "transform": "label-scrub"
+      },
+      "tests/desk-reserve.test.mjs": {
+       "host": "ops/desk-reserve/tests/desk-reserve.test.mjs",
+       "host_sha256": "bfa8fc1151e0a3345f9a56a167037bed323a11dad8e065e5b3dbf4fa8f5f9a08",
+       "product_sha256": "4528308049609d7e1b6fecb855cf84b1dc2462e5319d908d436b6cfa48ef7167",
+       "transform": "label-scrub"
+      }
+     },
+     "kind": "host_tool"
+    }
+   },
+   "host_root": "ops/desk-reserve"
+  },
+  "desktop-control": {
+   "capabilities": {
+    "desk.rfb-keepalive": {
+     "dir": "capabilities/desk.rfb-keepalive",
+     "files": {
+      "rfb_keepalive.py": {
+       "host": "deployments/desktop-control/rfb_keepalive.py",
+       "host_sha256": "1f3fc7928490b1d315fa24225c03a10f611f23b4748d3ccc65aaccbc632b7428",
+       "product_sha256": "1f3fc7928490b1d315fa24225c03a10f611f23b4748d3ccc65aaccbc632b7428",
+       "transform": "identity"
+      },
+      "tests/test_rfb_keepalive.py": {
+       "host": "deployments/desktop-control/tests/test_rfb_keepalive.py",
+       "host_sha256": "cb6818c834511db1fa6cb87c4e08d78e46dbc986ac47324c397fd05469409ab5",
+       "product_sha256": "cb6818c834511db1fa6cb87c4e08d78e46dbc986ac47324c397fd05469409ab5",
+       "transform": "identity"
+      }
+     },
+     "kind": "hook"
+    }
+   },
+   "host_root": "deployments/desktop-control"
+  },
+  "linkedin-connect-claim": {
+   "capabilities": {
+    "linkedin.connect-claim": {
+     "dir": "capabilities/linkedin.connect-claim",
+     "files": {
+      "claim.sql": {
+       "host": "ops/linkedin-connect-claim/claim.sql",
+       "host_sha256": "fe9ff36ebf4749e6e5252cc881864daf321d184a364fc24155ba0e1f046318ec",
+       "product_sha256": "fe9ff36ebf4749e6e5252cc881864daf321d184a364fc24155ba0e1f046318ec",
+       "transform": "identity"
+      },
+      "etc/orkestr/linkedin-connect-claim.json": {
+       "host": null,
+       "host_sha256": null,
+       "product_sha256": "51bc37cdfaeb9d94da5e54bd2d2960395a325df4eb9f6784b8eca0fffd13d363",
+       "transform": "synthetic-fixture"
+      },
+      "orkestr-linkedin-connect-claim": {
+       "host": "ops/linkedin-connect-claim/orkestr-linkedin-connect-claim",
+       "host_sha256": "4075e954210beb95e0250d0dbdd9e23639aa76f8e8f84c504d7f85e6a8ca1972",
+       "product_sha256": "4075e954210beb95e0250d0dbdd9e23639aa76f8e8f84c504d7f85e6a8ca1972",
+       "transform": "identity"
+      },
+      "tests/test_orkestr_linkedin_connect_claim.py": {
+       "host": "ops/linkedin-connect-claim/tests/test_orkestr_linkedin_connect_claim.py",
+       "host_sha256": "df0145741584e51ca0663afb1db8921b3102137297ff24e3bab9d2b64100ad73",
+       "product_sha256": "571743419efb563f21916751851fc8118df8bc009d450f5e827cb590b4fb666c",
+       "transform": "label-scrub"
+      }
+     },
+     "kind": "host_tool"
+    }
+   },
+   "host_root": "ops/linkedin-connect-claim"
+  },
+  "native-assets": {
+   "capabilities": {
+    "release.native-assets": {
+     "dir": "capabilities/release.native-assets",
+     "files": {
+      "orkestr-v2-native-assets": {
+       "host": "ops/native-assets/usr/local/sbin/orkestr-v2-native-assets",
+       "host_sha256": "dc6b639fce66b26cc972fb1ece3acde073329efe2616fad63da51f8ee7f4a154",
+       "product_sha256": "dc6b639fce66b26cc972fb1ece3acde073329efe2616fad63da51f8ee7f4a154",
+       "transform": "identity"
+      }
+     },
+     "kind": "host_tool"
+    }
+   },
+   "host_root": "ops/native-assets"
+  },
+  "page-qa": {
+   "capabilities": {
+    "page.qa": {
+     "dir": "capabilities/desk/browser-desk/page.qa",
+     "files": {
+      "install_host.py": {
+       "host": "ops/page-qa/install_host.py",
+       "host_sha256": "288517d04a7870b45de8c100e24d8632b8b105d4db45ad628258bf20d20e38a7",
+       "product_sha256": "288517d04a7870b45de8c100e24d8632b8b105d4db45ad628258bf20d20e38a7",
+       "transform": "identity"
+      },
+      "page-qa": {
+       "host": "ops/page-qa/page-qa",
+       "host_sha256": "14a7dab18ea7b3a295801b756415daade3f48af385562ef8005be1cf61270f2e",
+       "product_sha256": "d055d8831fe138d3a1392153956fcdac3f43d0f5b7a3a52e6671ddb149f7f0b4",
+       "transform": "label-scrub"
+      },
+      "test_install_host.py": {
+       "host": "ops/page-qa/test_install_host.py",
+       "host_sha256": "6ecde44995b66771323240b4d59162cb833d3bdacffcb577d8d908b41b5889ff",
+       "product_sha256": "6ecde44995b66771323240b4d59162cb833d3bdacffcb577d8d908b41b5889ff",
+       "transform": "identity"
+      },
+      "tests/page-qa.test.mjs": {
+       "host": "ops/page-qa/tests/page-qa.test.mjs",
+       "host_sha256": "de9822a348c64ff5aa8911b4e4c9d391350fdb1e2bf93faff00f356c8bbef471",
+       "product_sha256": "53bfbf86baf8087167ce072ba58bb75b42131448081cddf84008e0f3dd5e4cac",
+       "transform": "label-scrub"
+      },
+      "vendor.json": {
+       "host": "ops/page-qa/vendor.json",
+       "host_sha256": "d15d9ff3e988c1769c19b181cfe77747db6f3cf5734a3032a0f7bb35d948d238",
+       "product_sha256": "d15d9ff3e988c1769c19b181cfe77747db6f3cf5734a3032a0f7bb35d948d238",
+       "transform": "identity"
+      }
+     },
+     "kind": "host_tool"
+    }
+   },
+   "host_root": "ops/page-qa"
+  }
+ },
+ "task": "ORK-921 W1-07"
+}

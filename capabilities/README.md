@@ -44,6 +44,18 @@ ORKESTR_CAPABILITY_OUTPUT_ROOT="$PWD" cargo test --locked -p orkestr-v2-contract
 Set the output root to a separate directory to generate copies. With no
 output root, the test checks the committed files against the generator.
 
+## Desk and attachment capabilities (ORK-921 W1-07)
+
+Ten packages carry the generic payload of eight Host source rows. The row to
+package map, with source and product SHA-256 per file, is
+[source-maps/w1-07.json](source-maps/w1-07.json). A file with transform
+`identity` is byte-identical to its Host source. `label-scrub` means only
+customer and chat labels, owner names and chat identifiers were replaced.
+`synthetic-fixture` is a fixture written for this tree. Node tools live under `desk/browser-desk/`, the one JavaScript leaf that [ADR 0002](../docs/architecture/0002-language-policy.md) allows here. Host keeps its
+wrappers, unit wiring, grants, descriptors and customer overlays. Check with
+`python3 -I -S -B tests/capabilities/test_w1_07_rows.py` and add `--payload`
+to run each package's own suite.
+
 ## Platform capabilities
 
 The `platform.*` directories hold the monitoring, alerting and coordinator
