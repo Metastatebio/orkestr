@@ -7,12 +7,12 @@ owner:
 grants:
   default: deny
   chats: []
-permissions: [fs:read:claim-config, proc:exec:claim-sql]
+permissions: [fs:read:claim-config, fs:write:claim-audit, proc:exec:claim-sql]
 trigger: null
 subscribes: []
 operations:
   - name: claim
-    permissions: [fs:read:claim-config, proc:exec:claim-sql]
+    permissions: [fs:read:claim-config, fs:write:claim-audit, proc:exec:claim-sql]
     input_schema: schemas/claim.json
 alert_route:
   default: warn

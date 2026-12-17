@@ -7,7 +7,7 @@ owner:
 grants:
   default: deny
   chats: []
-permissions: [fs:read:desk-attest, proc:exec:desk-status]
+permissions: [fs:read:desk-attest, fs:write:desk-attest, proc:exec:desk-status, net:egress:desk-loopback]
 trigger:
   schedule: "*-*-* 08:15:00 Europe/Berlin"
   overlap: skip

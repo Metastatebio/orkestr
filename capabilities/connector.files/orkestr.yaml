@@ -12,22 +12,22 @@ trigger: null
 subscribes: []
 operations:
   - name: ingest
-    permissions: [fs:read:connector-store, fs:write:connector-store, net:egress:download-origin]
+    permissions: [fs:write:connector-store, net:egress:download-origin]
     input_schema: schemas/ingest.json
   - name: list
-    permissions: [fs:read:connector-store, fs:write:connector-store, net:egress:download-origin]
+    permissions: [fs:read:connector-store]
     input_schema: schemas/list.json
   - name: read
-    permissions: [fs:read:connector-store, fs:write:connector-store, net:egress:download-origin]
+    permissions: [fs:read:connector-store]
     input_schema: schemas/read.json
   - name: link
-    permissions: [fs:read:connector-store, fs:write:connector-store, net:egress:download-origin]
+    permissions: [fs:read:connector-store]
     input_schema: schemas/link.json
   - name: publish
-    permissions: [fs:read:connector-store, fs:write:connector-store, net:egress:download-origin]
+    permissions: [fs:read:connector-store, fs:write:connector-store]
     input_schema: schemas/publish.json
   - name: unpublish
-    permissions: [fs:read:connector-store, fs:write:connector-store, net:egress:download-origin]
+    permissions: [fs:write:connector-store]
     input_schema: schemas/unpublish.json
 alert_route:
   default: warn

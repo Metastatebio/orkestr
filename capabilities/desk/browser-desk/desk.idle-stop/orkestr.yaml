@@ -7,7 +7,7 @@ owner:
 grants:
   default: deny
   chats: []
-permissions: [proc:exec:desk-stop, fs:read:desk-leases, net:egress:core-local]
+permissions: [proc:exec:desk-stop, fs:read:desk-leases, fs:write:desk-state, net:egress:core-local]
 trigger:
   schedule: "*:0/5"
   overlap: skip

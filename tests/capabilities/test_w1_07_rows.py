@@ -18,7 +18,7 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
 CAPS = ROOT / "capabilities"
-MAP = json.loads((DIRS["source-maps"] / "w1-07.json").read_text())
+MAP = json.loads((CAPS / "source-maps" / "w1-07.json").read_text())
 ENV = {"PATH": os.environ.get("PATH", "/usr/bin:/bin"), "PYTHONDONTWRITEBYTECODE": "1", "HOME": tempfile.gettempdir()}
 PAYLOAD_SUITES = {
     "desk.attest": ["node", "--test", "tests/desk-attest.test.mjs"],

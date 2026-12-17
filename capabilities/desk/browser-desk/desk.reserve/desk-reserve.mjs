@@ -3,7 +3,7 @@
 // by desk-form, its customer copies, desk-login-auto and desk-idle-stop; installed root-owned as
 // /usr/local/libexec/orkestr-desk-reserve/desk-reserve.mjs and pinned by sha256 in the desk tools.
 //
-// Why: the V2 desktop lease lasts one tool step. On 2026-11-26 chat-b handed pa-4 to the owner for a a registrar
+// Why: the V2 desktop lease lasts one tool step. On 2026-11-26 chat-b handed pa-4 to the owner for a registrar
 // sign-in, and Chat A worked on pa-4 (fill, select, click, solve-captcha) while the owner was connected to it. The
 // first version of this module (PR #255) kept the reservations in /var/lib/orkestr-desk-reserve and only the tools that
 // read it honoured them; desk-captcha, desktop-control, the operator desk-login, the Google password sync and every

@@ -8,7 +8,7 @@
 //   page-qa self-test                           operator: the built-in fixture in a scratch workspace
 //   page-qa version
 //
-// Why (2026-11-21, customer 4de559b3 via a lane 34bffc7c): release QA of an SEO microsite needs exact viewports
+// Why (2026-11-21, customer xxxxxxxx via a lane xxxxxxxx): release QA of an SEO microsite needs exact viewports
 // (DE/EN at 1440x1000 and 390x844, DPR 1), a frozen draft served under its real hostname with every request
 // intercepted, mocked analytics events with their payloads, DOM assertions and full-page screenshots, and proof that
 // no request reached the network. desk-form drives real, signed-in owner desks and has none of this, and must not:

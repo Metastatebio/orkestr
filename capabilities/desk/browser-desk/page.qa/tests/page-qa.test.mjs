@@ -189,7 +189,7 @@ test("manifest path: relative to the workspace root (not the cwd); refusals name
 
 // ------------------------------------------------------------------------------------------------ workspace
 test("workspace: from the enabled binding's rules pointer; overrides; unknown", () => {
-  const conv = "00000001-1111-4111-8111-111111111111";
+  const conv = "xxxxxxxx-2965-47f2-8e62-ece2f475a41d";
   const ws = makeWorkspace("wsres");
   const b = join(work, "bindings"), rules = join(work, "rules.md"), off = join(work, "rules-off.md");
   mkdirSync(b, { recursive: true });
@@ -264,9 +264,9 @@ const cli = (args, env = {}) => {
 test("CLI: version; --conversation refused; root only", { skip: process.getuid() === 0 ? "runs as root" : false }, () => {
   const v = cli(["version"]);
   assert.equal(v.code, 0); assert.equal(v.out.library, "playwright-core@1.59.1");
-  const c = cli(["run", "m.json", "--conversation", "00000001-1111-4111-8111-111111111111"]);
+  const c = cli(["run", "m.json", "--conversation", "xxxxxxxx-2965-47f2-8e62-ece2f475a41d"]);
   assert.equal(c.code, 2); assert.equal(c.out.error, "conversation_from_broker_only");
-  const r = cli(["run", "m.json"], { ORKESTR_HOST_EXEC_SOURCE_CONVERSATION: "00000001-1111-4111-8111-111111111111" });
+  const r = cli(["run", "m.json"], { ORKESTR_HOST_EXEC_SOURCE_CONVERSATION: "xxxxxxxx-2965-47f2-8e62-ece2f475a41d" });
   assert.equal(r.code, 2); assert.equal(r.out.error, "must_run_as_root");
   const u = cli(["frobnicate"]);
   assert.equal(u.code, 2); assert.equal(u.out.error, "usage");

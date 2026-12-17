@@ -124,7 +124,7 @@
       "desk-reserve.mjs": {
        "host": "ops/desk-reserve/desk-reserve.mjs",
        "host_sha256": "078be55aa47efea365cc1c37fbce892501b38311b79ef736cde4915dbad91a83",
-       "product_sha256": "93847997dd9c30013e0c7dec8d40b9bae9216040c39dd2b6e17d0af36114b15f",
+       "product_sha256": "dc5777c18674ca38e4ae303897d337749fb47bfc879e90dd711355f662a8f00b",
        "transform": "label-scrub"
       },
       "tests/desk-reserve.test.mjs": {
@@ -228,7 +228,7 @@
       "page-qa": {
        "host": "ops/page-qa/page-qa",
        "host_sha256": "14a7dab18ea7b3a295801b756415daade3f48af385562ef8005be1cf61270f2e",
-       "product_sha256": "be296cf3a0825ef8c011ea8a4a768d840aadce03a504176bae1310391943ce6f",
+       "product_sha256": "d055d8831fe138d3a1392153956fcdac3f43d0f5b7a3a52e6671ddb149f7f0b4",
        "transform": "label-scrub"
       },
       "test_install_host.py": {
@@ -240,7 +240,7 @@
       "tests/page-qa.test.mjs": {
        "host": "ops/page-qa/tests/page-qa.test.mjs",
        "host_sha256": "de9822a348c64ff5aa8911b4e4c9d391350fdb1e2bf93faff00f356c8bbef471",
-       "product_sha256": "4346b318caf63507dba0016b227727b5337a39582fa60b4451aa209c3116dcb9",
+       "product_sha256": "53bfbf86baf8087167ce072ba58bb75b42131448081cddf84008e0f3dd5e4cac",
        "transform": "label-scrub"
       },
       "vendor.json": {
