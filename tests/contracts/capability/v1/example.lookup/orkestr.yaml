@@ -1,0 +1,24 @@
+schema_version: 1
+id: example.lookup
+kind: host_tool
+version: 1.2.3-beta.1+fixture
+owner:
+  thread: thread:example-owner
+grants:
+  default: deny
+  chats: [chat:example]
+permissions: [core:read:fixture]
+trigger: null
+subscribes: []
+operations:
+  - name: lookup
+    permissions: [core:read:fixture]
+    input_schema: schemas/lookup.json
+alert_route:
+  default: warn
+  to: owner_thread
+  escalate: owner_digest
+health:
+  probe: bin/health
+  interval: 10m
+  stale_after: 30m

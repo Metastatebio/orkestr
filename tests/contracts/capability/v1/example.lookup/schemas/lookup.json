@@ -1,0 +1,9 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "type": "object",
+  "properties": {
+    "sample_id": { "type": "string", "pattern": "^fixture-[0-9]+$" }
+  },
+  "required": ["sample_id"],
+  "additionalProperties": false
+}

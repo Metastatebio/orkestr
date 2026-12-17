@@ -1,0 +1,45 @@
+# Capabilities
+
+The [v1 manifest contract](../crates/contracts/src/capability/) implements
+[ADR 0003](../docs/architecture/0003-capability-model.md). Put `orkestr.yaml`
+in the capability directory. The [four synthetic fixtures](../tests/contracts/capability/v1/)
+show the manifest for each kind and the corresponding Codex and Claude metadata.
+The samples describe a simulated granted session. Core owns effective grants.
+
+- Set `schema_version: 1` for the manifest format and use an independent
+  SemVer package `version`. Breaking operation changes require a package
+  major version bump. Breaking manifest changes require a schema version bump.
+- Supply a thread owner and `grants.default: deny`. The chat list bounds which
+  chats are eligible for a Core grant. An empty list leaves no chat eligible.
+- Watchers supply a timer trigger. Hooks supply typed event names. Host tools
+  supply a nonempty operation list with package-relative input schema paths.
+  Each operation lists the permissions it uses from the capability's declared
+  permissions. Executable capabilities declare a health probe. Use a null
+  trigger and an empty subscription list where those fields do not apply.
+- Use package-relative paths for schemas and probes. A stateful capability
+  declares its directory under `/var/lib/orkestr/cap/<id>` and backup policy.
+  Keep configuration values outside the package. The only credential data in
+  the manifest is a list of symbolic credential broker names. Declare the corresponding
+  credential read permission.
+- Use the Rust validator for package intake. JSON Schema checks the wire shape.
+  The Rust validator additionally checks operation permissions against the
+  capability's declared permissions, unique operation names, credential read
+  permission for references, and state path
+  ownership. Retain the package secret scan for credentials that have no
+  recognizable format.
+
+Run these commands from the repository root.
+
+```sh
+cargo run --locked -p orkestr-v2-contracts --example capability_contract -- PATH/orkestr.yaml
+cargo test --locked -p orkestr-v2-contracts
+```
+
+Refresh the JSON Schemas and provider sample with the generation test.
+
+```sh
+ORKESTR_CAPABILITY_OUTPUT_ROOT="$PWD" cargo test --locked -p orkestr-v2-contracts --lib generates_stable_schemas_and_scoped_samples
+```
+
+Set the output root to a separate directory to generate copies. With no
+output root, the test checks the committed files against the generator.
