@@ -1,0 +1,264 @@
+#!/usr/bin/env python3
+"""Build Debian stage packages from the public product tree and its paired CI bundle."""
+
+import argparse
+import io
+import json
+from pathlib import Path, PurePosixPath
+import re
+import subprocess
+import sys
+import tarfile
+from tempfile import TemporaryDirectory
+import tomllib
+
+sys.path[:0] = [str(Path(__file__).resolve().parent),
+               str(Path(__file__).resolve().parents[1] / 'candidate')]
+import deb
+import receipt
+
+REPOSITORY = 'Metastatebio/orkestr'
+ORIGIN = 'Orkestr-Public'
+TARGETS = {
+    'linux-x86_64': ('amd64', 'x86_64-unknown-linux-gnu', b'\x3e\x00'),
+    'linux-aarch64': ('arm64', 'aarch64-unknown-linux-gnu', b'\xb7\x00'),
+}
+SEMVER = re.compile(r'(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)'
+                    r'(?:-[A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)*)?(?:\+[A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)*)?')
+CAPABILITY = re.compile(r'[a-z][a-z0-9_-]*(?:\.[a-z][a-z0-9_-]*)*')
+HEX_256 = re.compile(r'[0-9a-f]{64}')
+SOURCE_AREAS = ('provider-broker', 'packaging/service', 'compat/v1_runtime')
+
+
+def git(checkout: Path, *args: str) -> bytes:
+    return subprocess.check_output(['git', '--no-replace-objects', '-C', checkout, *args])
+
+
+def read_regular(path: Path) -> bytes:
+    deb.require(path.is_file() and not path.is_symlink() and path.stat().st_nlink == 1,
+                'expected a regular build artifact')
+    return path.read_bytes()
+
+
+def deb_version(version: str) -> str:
+    deb.require(SEMVER.fullmatch(version), 'expected a semantic version')
+    return version.replace('-', '~', 1) if '-' in version.split('+', 1)[0] else version
+
+
+def from_tree(checkout: Path, source: str, selected: list[str]) -> deb.Payload:
+    raw = git(checkout, 'archive', '--format=tar', source, '--', *selected)
+    files = {}
+    with tarfile.open(fileobj=io.BytesIO(raw)) as archive:
+        for member in archive:
+            if member.isdir():
+                continue
+            deb.require(member.isfile() and member.name in selected and member.name not in files,
+                        'unexpected Git source member')
+            archive_file = archive.extractfile(member)
+            assert archive_file is not None
+            files[member.name] = (archive_file.read(), 0o755 if member.mode & 0o111 else 0o644)
+    deb.require(files.keys() == set(selected), 'Git source inventory mismatch')
+    return files
+
+
+def verify_pair(checkout: Path, bundle: Path, target: Path, source: str, version: str) -> tuple[dict, str]:
+    """Use exactly the server and UI bytes sealed by the existing image job."""
+    pair_bytes = read_regular(bundle / 'paired-artifacts.json')
+    pair = json.loads(pair_bytes)
+    deb.require(pair['source_commit'] == source and pair['version'] == version,
+                'paired artifact source/version mismatch')
+    arch, rust_target, machine = TARGETS[pair['target']]
+    stem = f'orkestr-v2-{version}-{rust_target}'
+    tarball = bundle / (stem + '.tar.gz')
+    checksums = read_regular(bundle / 'SHA256SUMS').decode().splitlines()
+    deb.require(tarball.is_file() and not tarball.is_symlink() and tarball.stat().st_nlink == 1
+                and checksums == [f'{deb.file_sha(tarball)}  {tarball.name}'], 'bundle digest mismatch')
+    expected = {'LICENSE', 'manifest.json', 'bin/orkestr-v2-server'} | {
+        f'ui/{deb.relative_path(name)}' for name in pair['web']['files']}
+    files = set()
+    with tarfile.open(tarball, 'r:gz') as archive:
+        for member in archive:
+            if member.isdir():
+                continue
+            name = member.name.removeprefix(stem + '/')
+            deb.require(member.isfile() and member.name == f'{stem}/{name}'
+                        and name in expected and name not in files, 'unexpected paired archive member')
+            files.add(name)
+            path = target / name
+            path.parent.mkdir(parents=True, exist_ok=True)
+            archive_file = archive.extractfile(member)
+            assert archive_file is not None
+            path.write_bytes(archive_file.read())
+    deb.require(files == expected, 'paired archive file inventory mismatch')
+    binary = target / 'bin/orkestr-v2-server'
+    expected_pair = receipt.seal(checkout, binary, target / 'ui', source, version, 'release', [],
+                                 pair['build_contract']['required_glibc'], execution_controls=True)
+    deb.require(pair_bytes == (json.dumps(expected_pair, indent=2) + '\n').encode(),
+                'paired receipt differs from sealed source and artifact metadata')
+    wasm = list((target / 'ui').rglob('*.wasm'))
+    deb.require(len(wasm) == 1, 'one web WASM required')
+    prefix = b'ORKESTR_V2_BUILD_IDENTITY_V1|'
+    for component, path in (('server', binary), ('web', wasm[0])):
+        data = path.read_bytes()
+        identity = prefix + f'{component}|{version}|{source}|END'.encode()
+        deb.require(0 < data.count(prefix) == data.count(identity), 'embedded build identity mismatch')
+    with binary.open('rb') as stream:
+        header = stream.read(20)
+    deb.require(header[:6] == b'\x7fELF\x02\x01' and header[18:20] == machine,
+                'paired server architecture mismatch')
+    (target / 'paired-artifacts.json').write_bytes(pair_bytes)
+    return pair, arch
+
+
+def capability_plan(tree: set[str], source: str, plan_file: Path | None) -> list[dict]:
+    manifests = {name for name in tree if name.startswith('capabilities/') and name.endswith('/orkestr.yaml')
+                 and not {'fixtures', 'tests'}.intersection(PurePosixPath(name).parts[1:-1])}
+    if plan_file is None:
+        deb.require(not manifests, 'capability manifests require a reviewed packaging plan')
+        return []
+    plan = json.loads(read_regular(plan_file))
+    deb.require(set(plan) == {'format', 'source_commit', 'capabilities'}
+                and plan['format'] == 'orkestr-capability-debs-v1' and plan['source_commit'] == source,
+                'capability packaging plan source or format mismatch')
+    reviewed = plan['capabilities']
+    deb.require(len(reviewed) == len(manifests) and {row['manifest'] for row in reviewed} == manifests,
+                'capability packaging plan must account for every runtime manifest')
+    for row in reviewed:
+        deb.require(set(row) == {'manifest', 'manifest_sha256', 'review_sha256', 'id', 'version', 'files'}
+                    and len(row['id']) <= 96 and CAPABILITY.fullmatch(row['id']) and SEMVER.fullmatch(row['version'])
+                    and HEX_256.fullmatch(row['manifest_sha256']) and HEX_256.fullmatch(row['review_sha256']),
+                    'invalid reviewed capability packaging entry')
+        names = row['files']
+        deb.require(isinstance(names, list) and len(names) == len(set(names))
+                    and {'orkestr.yaml', 'SKILL.md'} <= set(names), 'capability payload list incomplete')
+        directory = PurePosixPath(row['manifest']).parent
+        deb.require(all((directory / deb.relative_path(name)).as_posix() in tree
+                        and not {'fixtures', 'tests'}.intersection(PurePosixPath(name).parts)
+                        and (name == 'orkestr.yaml' or PurePosixPath(name).name != 'orkestr.yaml')
+                        for name in names), 'capability payload must be reviewed tracked runtime files')
+    deb.require(len({row['id'] for row in reviewed}) == len(reviewed), 'duplicate capability package ID')
+    return sorted(reviewed, key=lambda row: row['id'])
+
+
+def reviewed_payload(checkout: Path, source: str, row: dict, validator: Path, gitleaks: Path) -> deb.Payload:
+    manifest = PurePosixPath(row['manifest'])
+    files = from_tree(checkout, source, [(manifest.parent / name).as_posix() for name in row['files']])
+    payload = {PurePosixPath(name).relative_to(manifest.parent).as_posix(): data for name, data in files.items()}
+    deb.require(deb.sha(payload['orkestr.yaml'][0]) == row['manifest_sha256'],
+                'reviewed capability manifest digest mismatch')
+    with TemporaryDirectory(prefix='orkestr-capability-review-') as temp:
+        root = Path(temp)
+        for name, (content, _) in payload.items():
+            path = root / deb.relative_path(name)
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_bytes(content)
+        for command in ([validator.resolve(), 'validate', root / 'orkestr.yaml'],
+                        [gitleaks.resolve(), 'dir', '--no-banner', '--redact', root]):
+            subprocess.run(command, check=True, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    return payload
+
+
+def build(checkout: Path, source: str, bundle: Path, output: Path, plan_file: Path | None = None,
+          validator: Path | None = None, gitleaks: Path | None = None) -> dict:
+    deb.require(re.fullmatch(r'[0-9a-f]{40}', source) and git(checkout, 'rev-parse', 'HEAD').decode().strip() == source,
+                'exact checked-out product source required')
+    metadata = tomllib.loads(git(checkout, 'show', f'{source}:Cargo.toml').decode())
+    version = metadata['workspace']['package']['version']
+    epoch = int(git(checkout, 'show', '-s', '--format=%ct', source))
+    package_version = f'{deb_version(version)}+git.{epoch}.{source}-1'
+    entries = git(checkout, 'ls-tree', '-r', '-z', '--name-only', source).decode().split('\0')
+    tree = set(entries) - {''}
+    reviewed = capability_plan(tree, source, plan_file)
+    sources = [name for name in sorted(tree) if name.startswith(tuple(area + '/' for area in SOURCE_AREAS))
+               and name.endswith('.py') and not {'tests', 'fixtures'}.intersection(PurePosixPath(name).parts)
+               and not PurePosixPath(name).name.startswith('test_')
+               and not name.endswith('_fixture.py') and not name.endswith(('/deb.py', '/build_debs.py'))]
+    deb.require(all(any(name.startswith(area + '/') for name in sources) for area in SOURCE_AREAS),
+                'product Python source inventory is incomplete')
+    license_name = 'copyright'
+    source_files = from_tree(checkout, source, ['LICENSE', *sources])
+    provenance = {'repository': REPOSITORY, 'source_commit': source, 'source_date_epoch': epoch,
+                  'source_version': version, 'apt_origin': ORIGIN}
+    deb.require(not output.exists() and not output.is_symlink(), 'fresh Debian output directory required')
+    with TemporaryDirectory(prefix='.deb-build-', dir=output.parent) as temp:
+        work = Path(temp)
+        pair, arch = verify_pair(checkout, bundle, work / 'pair', source, version)
+        packages = work / 'packages'
+        packages.mkdir()
+        paired = {**provenance, 'paired_artifacts_sha256': deb.file_sha(work / 'pair/paired-artifacts.json')}
+        catalog: dict = {'format': deb.CATALOG, 'packages': []}
+        owners: dict[str, str] = {}
+
+        def emit(suffix: str, debian_version: str, architecture: str, component: str, payload: deb.Payload,
+                 compatibility: dict[str, str], evidence: dict[str, object], depends: str = '',
+                 *, archive_epoch: int = epoch) -> None:
+            name = 'orkestr-' + suffix
+            deb.require(license_name not in payload, 'Debian package file ownership conflict')
+            payload = {**payload, license_name: source_files['LICENSE']}
+            for path in payload:
+                deb.check_ownership(owners, str(deb.STAGE / component / path), name)
+            package = deb.build(packages, name, debian_version, architecture, component, payload,
+                                compatibility, evidence, archive_epoch, depends=depends)
+            catalog['packages'].append(package)
+
+        emit('core', package_version, arch, 'core', {
+            'server': ((work / 'pair/bin/orkestr-v2-server').read_bytes(), 0o755),
+            'paired-artifacts.json': ((work / 'pair/paired-artifacts.json').read_bytes(), 0o644),
+        }, {'service_server': 'server', 'paired_receipt': 'paired-artifacts.json'}, paired,
+             f"libc6 (>= {pair['build_contract']['required_glibc']})")
+        emit('ui', package_version, arch, 'web', {
+            name: ((work / 'pair/ui' / name).read_bytes(), 0o644) for name in pair['web']['files']
+        }, {'web_index': 'index.html'}, paired)
+        emit('broker', package_version, 'all', 'broker', {
+            name: data for name, data in source_files.items() if name.startswith('provider-broker/')
+        }, {'broker_entry': 'provider-broker/server.py'}, provenance,
+             'python3 (>= 3.12), bubblewrap, util-linux, ca-certificates')
+        emit('service-tools', package_version, 'all', 'tools', {
+            name: data for name, data in source_files.items() if name.startswith('packaging/service/')
+        }, {'service_preparer': 'packaging/service/selected.py'}, provenance, 'python3 (>= 3.12)')
+        emit('wa-adapter', package_version, 'all', 'adapter', {
+            **{'v2/' + name: data for name, data in source_files.items() if name.startswith('compat/v1_runtime/')},
+            'REVISION': ((source + '\n').encode(), 0o644),
+        }, {'python_namespace': 'v2/compat/v1_runtime/__init__.py', 'adapter_revision': 'REVISION'},
+             provenance, 'python3 (>= 3.12)')
+        for row in reviewed:
+            deb.require(validator is not None and gitleaks is not None,
+                        'approved capability validator and redacted secret scanner required')
+            assert validator is not None and gitleaks is not None
+            # Debian names forbid underscores. Capability IDs forbid plus signs.
+            package_id = row['id'].replace('_', '+')
+            payload = reviewed_payload(checkout, source, row, validator, gitleaks)
+            capability_evidence = {
+                **provenance, 'capability_version': row['version'], 'capability_id': row['id'],
+                'capability_manifest_sha256': row['manifest_sha256'], 'review_sha256': row['review_sha256'],
+            }
+            emit('cap-' + package_id, deb_version(row['version']) + '-1', 'all', 'capabilities/' + row['id'],
+                 payload, {'capability_manifest': 'orkestr.yaml'}, capability_evidence, archive_epoch=0)
+        (packages / 'packages.json').write_bytes(deb.json_bytes(catalog))
+        packages.rename(output)
+    return catalog
+
+
+def main() -> None:
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument('--checkout', type=Path, required=True)
+    parser.add_argument('--source', required=True)
+    parser.add_argument('--bundle', type=Path, required=True)
+    parser.add_argument('--output', type=Path, required=True)
+    parser.add_argument('--capabilities-plan', type=Path)
+    parser.add_argument('--capability-validator', type=Path)
+    parser.add_argument('--gitleaks', type=Path)
+    args = parser.parse_args()
+    try:
+        catalog = build(args.checkout, args.source, args.bundle, args.output, args.capabilities_plan,
+                        args.capability_validator, args.gitleaks)
+    except deb.Rejected as error:
+        raise SystemExit(f'Debian build blocked: {error}') from None
+    except (OSError, ValueError, RuntimeError, KeyError, subprocess.CalledProcessError, tarfile.TarError):
+        # Inputs can contain private text. Keep detailed diagnostic values out of the CLI log.
+        raise SystemExit('Debian build rejected its source, paired bundle or packaging plan') from None
+    print(f"Built {len(catalog['packages'])} Debian staging packages")
+
+
+if __name__ == '__main__':
+    main()
