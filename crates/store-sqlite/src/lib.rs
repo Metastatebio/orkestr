@@ -135,6 +135,15 @@ pub use production_runtime::{
     WorkspaceLaunchReservation, WorkspaceLaunchReservationResult, WorkspaceOperatorAllowlist,
     WorkspacePreflight,
 };
+type CapabilityWriteFence =
+    std::sync::Arc<std::sync::OnceLock<Box<dyn Fn() -> bool + Send + Sync>>>;
+
+#[derive(Clone, Default)]
+struct CapabilityRegistryControls {
+    writes_held: CapabilityWriteFence,
+    lock_operations: bool,
+}
+
 #[derive(Clone)]
 pub struct Store {
     pool: SqlitePool,
@@ -158,6 +167,7 @@ pub struct Store {
     /// Commit revision for the browser live channel (hooks on every pooled
     /// connection; shared by every handle of the same pool).
     changes: ChangeFeed,
+    capability_registry: std::sync::Arc<CapabilityRegistryControls>,
 }
 fn db(error: impl std::any::Any) -> StoreError {
     crate::store_diagnostics::unavailable(&error, concat!(module_path!(), "::db"));
@@ -287,6 +297,7 @@ impl Store {
             agent_timer_daily: Default::default(),
             goal_completion_pilot: None,
             changes,
+            capability_registry: Default::default(),
         })
     }
 
@@ -466,6 +477,7 @@ pub use production_runtime::{
 };
 
 pub mod attachment_integrity;
+pub mod capability_registry;
 
 pub mod attachment_store;
 

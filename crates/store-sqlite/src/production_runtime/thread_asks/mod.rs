@@ -192,7 +192,7 @@ pub(super) async fn running_deep(
     Ok(row.map(|r| (r.get("id"), r.get("message_id"))))
 }
 
-pub(super) async fn unavailable_conversation(
+pub(crate) async fn unavailable_conversation(
     tx: &mut SqliteConnection,
     owner: &OwnerId,
     conversation: &str,

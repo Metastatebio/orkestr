@@ -38,6 +38,7 @@ async fn populated_31_upgrade_preserves_legacy_output_without_inventing_native_c
         goal_completion_pilot: None,
         coordinator_config: None,
         changes: Default::default(),
+        capability_registry: Default::default(),
     };
     let historical_guard =
         crate::production_runtime::historical_guard_fixture::HistoricalGuardFixture::install(

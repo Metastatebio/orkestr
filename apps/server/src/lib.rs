@@ -33,6 +33,7 @@ mod beta_discovery_http;
 mod browser;
 mod browser_devices;
 pub mod build_identity;
+mod capability_registry_http;
 pub mod claude_execution;
 pub mod control_dispatch;
 pub mod control_registry;
@@ -299,6 +300,9 @@ impl AppState {
         // Root maintenance is installed before any dispatcher, timer or listener.
         self.deploy_drain
             .bind_maintenance(config.deploy_maintenance_marker.as_deref(), home)?;
+        self.store = self
+            .store
+            .with_capability_lock_operations(config.capability_registry.lock_operations);
         self.release_interruptions = config
             .release_interruption_dir
             .as_deref()
@@ -483,6 +487,9 @@ impl AppState {
         if authority.contains('@') {
             return Err("origin cannot contain user information");
         }
+        let deploy_drain = Arc::<deploy_drain::DeployDrain>::default();
+        let write_fence = Arc::clone(&deploy_drain);
+        let store = store.with_capability_write_fence(move || write_fence.registry_writes_held());
         Ok(Self {
             timers: timer_http::DurableOwnerController::new(store.clone()),
             tracker_mail: Arc::new(tracker_mail_runtime::TrackerMailRuntime::new()?),
@@ -518,7 +525,7 @@ impl AppState {
             v1_timers: Default::default(),
             claude_turns: false,
             restricted: None,
-            deploy_drain: Arc::default(),
+            deploy_drain,
             release_interruptions: None,
             cut_releases: Arc::default(),
             native_attach: None,
@@ -873,6 +880,7 @@ pub fn router_with_google_catalog(
         .merge(local_files_http::router())
         .merge(local_files_waiting_http::router())
         .merge(agent_timers_http::router())
+        .merge(capability_registry_http::router())
         .merge(ledger_http::router())
         .merge(task_center_http::router())
         .merge(task_center_enrollment_http::router())

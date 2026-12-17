@@ -159,6 +159,7 @@ pub(crate) mod ledger_fixture;
 mod ledger_system;
 mod local_files;
 mod thread_asks;
+pub(crate) use thread_asks::unavailable_conversation;
 mod timer_issuer;
 mod timer_schedule;
 mod timer_supervisor;
@@ -172,6 +173,9 @@ pub use worker_tool::*;
 mod workspace_exec;
 #[cfg(all(target_os = "linux", target_pointer_width = "64"))]
 pub use workspace_exec::*;
+#[cfg(test)]
+#[path = "capability_registry/invocation_tests.rs"]
+mod capability_registry_invocation_tests;
 #[cfg(test)]
 mod native_attach_stop_tests;
 #[cfg(test)]
@@ -296,6 +300,7 @@ impl Store {
             goal_completion_pilot: self.goal_completion_pilot.clone(),
             coordinator_config: None,
             changes: self.changes.clone(),
+            capability_registry: self.capability_registry.clone(),
             pool: self.pool.clone(),
             #[cfg(all(target_os = "linux", target_pointer_width = "64"))]
             workspace_handles: self.workspace_handles.clone(),
@@ -326,6 +331,7 @@ impl Store {
             goal_completion_pilot: store.goal_completion_pilot.clone(),
             coordinator_config: None,
             changes: store.changes.clone(),
+            capability_registry: store.capability_registry.clone(),
             pool: store.pool.clone(),
             #[cfg(all(target_os = "linux", target_pointer_width = "64"))]
             workspace_handles: store.workspace_handles.clone(),

@@ -192,6 +192,7 @@ async fn serve() -> Result<(), Box<dyn std::error::Error>> {
         }
         state = state.with_beta_config_file(&PathBuf::from(path), &home)?;
     }
+    let store = state.store.clone();
     if let Some(path) =
         std::env::var_os(orkestr_v2_server::owned_execution::PARALLEL_DEEP_QUOTA_FILE_ENV)
     {
@@ -265,6 +266,14 @@ async fn serve() -> Result<(), Box<dyn std::error::Error>> {
     // Optional: the Files panel's folder view reads through the workspace
     // reader socket; without one the panel says this host cannot show it.
     state = state.with_workspace_reader_from_env();
+    state.reconcile_capability_invocations().await;
+    let registry_state = state.clone();
+    let registry_sweep = tokio::spawn(async move {
+        loop {
+            tokio::time::sleep(std::time::Duration::from_secs(30)).await;
+            registry_state.reconcile_capability_invocations().await;
+        }
+    });
     let listener = tokio::net::TcpListener::bind(bind).await?;
     let catalog = match std::env::var_os("ORKESTR_V2_GOOGLE_CATALOG") {
         Some(path) => {
@@ -380,6 +389,7 @@ async fn serve() -> Result<(), Box<dyn std::error::Error>> {
     // An open SSE connection must not delay the owned execution fence/cleanup.
     // Stop accepting HTTP and stop the supervisor before waiting for HTTP drain.
     let _ = shutdown.send(true);
+    registry_sweep.abort();
     if let Some(timers) = &timers {
         timers.request_shutdown();
     }

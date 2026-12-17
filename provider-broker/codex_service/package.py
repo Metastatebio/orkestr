@@ -1,5 +1,6 @@
 """Closed immutable always-on package. Never inspect account credential bytes."""
 from pathlib import Path
+import json
 import os
 import re
 import stat
