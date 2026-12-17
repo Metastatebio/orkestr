@@ -22,7 +22,7 @@ def build_rehearsal_capability(checkout: Path, source: str, output: Path, valida
     packages = []
     for version in ('prior', 'updated'):
         manifest = (FIXTURE / version / 'orkestr.yaml').as_posix()
-        row, _ = build_debs.review_row(checkout, source, manifest)
+        row, _, _ = build_debs.review_row(checkout, source, manifest)
         payload, evidence = build_debs.reviewed_payload(checkout, source, row, validator, scanner)
         packages.append(build_debs.emit_capability(output, payload, {
             **evidence, 'repository': build_debs.REPOSITORY, 'source_commit': source,
@@ -47,10 +47,14 @@ def main() -> None:
     scanner = work / 'gitleaks'
     plan = work / 'capability-plan.json'
     try:
+        prior = work / 'debian-prior/packages.json'
+        deb.require(all(entry['provenance']['source_commit'] == args.prior_source
+                        and entry['provenance']['repository'] == build_debs.REPOSITORY
+                        for entry in debian_acceptance.catalog_entries(prior)),
+                    'retained Debian catalog does not match the pinned prior source')
         plan.write_bytes(deb.json_bytes(build_debs.make_plan(args.checkout, args.source)))
         for directory in ('debian', 'debian-repeat'):
             build_debs.build(args.checkout, args.source, work / 'bundle', work / directory, plan, validator, scanner)
-        build_debs.build(work / 'prior-source', args.prior_source, work / 'prior-bundle', work / 'debian-prior')
         fixture = build_rehearsal_capability(args.checkout, args.source, work / 'debian-rehearsal-capability',
                                             validator, scanner)
     except deb.Rejected as error:
@@ -60,8 +64,9 @@ def main() -> None:
     catalog = work / 'debian/packages.json'
     deb.require(catalog.read_bytes() == (work / 'debian-repeat/packages.json').read_bytes(),
                 'repeat product build digest drift')
-    report = debian_acceptance.acceptance(catalog, work / 'debian-prior/packages.json', fixture,
+    report = debian_acceptance.acceptance(catalog, prior, fixture,
                                           args.architecture, args.dpkg_image)
+    report['prior_source_commit'] = args.prior_source
     report['repeat_product_digest_match'] = True
     (work / 'debian/apt-acceptance.json').write_bytes(deb.json_bytes(report))
 

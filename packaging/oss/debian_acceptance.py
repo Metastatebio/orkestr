@@ -130,12 +130,17 @@ def installed_inventory(root: Path, entries: list[dict]) -> None:
 def install_roundtrip(path: Path, prior: list[tuple[Path, dict]],
                       current: list[tuple[Path, dict]], image: str | None) -> list[dict]:
     required = PRODUCT_PACKAGES | {REHEARSAL_CAPABILITY}
-    versions = [{entry['package']: entry['version'] for _, entry in release} for release in (prior, current)]
-    deb.require(all(set(lock) == required for lock in versions), 'rehearsal requires all five product packages and a capability')
+    locks = [{entry['package']: entry for _, entry in release} for release in (prior, current)]
+    deb.require(all(required <= lock.keys() for lock in locks),
+                'rehearsal requires all five product packages and a capability')
     for release in (prior, current):
         deb.verify_install_set(release)
-    for name in sorted(required):
-        run('dpkg', '--compare-versions', versions[0][name], 'lt', versions[1][name])
+    for name in sorted(locks[0].keys() & locks[1].keys()):
+        before, after = (lock[name] for lock in locks)
+        if name not in required and before['version'] == after['version']:
+            deb.require(before['sha256'] == after['sha256'], 'unchanged Debian coordinate has different bytes')
+        else:
+            run('dpkg', '--compare-versions', before['version'], 'lt', after['version'])
 
     path.mkdir()
     root = path / 'root'
@@ -171,9 +176,15 @@ def install_roundtrip(path: Path, prior: list[tuple[Path, dict]],
     for archive, _ in [*prior, *current]:
         shutil.copyfile(archive, path / archive.name)
     phases = []
+    installed: set[str] = set()
+    dpkg = [*runner, '--force-not-root', f'--root={mount}/root', f'--log={mount}/dpkg.log']
     for phase, release in (('install', prior), ('upgrade', current), ('downgrade', prior)):
-        run(*runner, '--force-not-root', f'--root={mount}/root', f'--log={mount}/dpkg.log',
-            '--install', *(mount / archive.name for archive, _ in release))
+        selected = {entry['package'] for _, entry in release}
+        removed = installed - selected
+        if removed:
+            run(*dpkg, '--purge', *sorted(removed))
+        run(*dpkg, '--install', *(mount / archive.name for archive, _ in release))
+        installed = selected
         entries = [entry for _, entry in release]
         installed_inventory(root, entries)
         deb.require(selector.readlink() == Path('accepted-release') and schema.read_bytes() == b'135\n',
@@ -221,12 +232,9 @@ def acceptance(catalog: Path, prior_catalog: Path, capabilities: Path, architect
         prior_archives = download(prior)
         capability_archives = download(capability)
         private_archives = download(private)
-        # A lock has one version of each package, including every runtime
-        # capability and any co-installed private package.
-        deb.verify_install_set([*current_archives, capability_archives[1], private_archives[1]])
-        phases = install_roundtrip(root / 'install', [*prior_archives, capability_archives[0]],
-                                  [item for item in current_archives if item[1]['package'] in PRODUCT_PACKAGES]
-                                  + [capability_archives[1]], image)
+        phases = install_roundtrip(root / 'install',
+                                   [*prior_archives, capability_archives[0], private_archives[0]],
+                                   [*current_archives, capability_archives[1], private_archives[1]], image)
 
         wrong_key = client(root / 'wrong-key', [(public_repo, private_key)], architecture)
         deb.require(b'NO_PUBKEY' in run('apt-get', 'update', env=wrong_key, success=False),

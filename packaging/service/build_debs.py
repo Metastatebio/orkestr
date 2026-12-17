@@ -14,10 +14,11 @@ import tomllib
 
 sys.path[:0] = [str(Path(__file__).resolve().parent),
                str(Path(__file__).resolve().parents[1] / 'candidate')]
+import capability_review
 import deb
 import receipt
 
-REPOSITORY = 'Metastatebio/orkestr'
+REPOSITORY = capability_review.REPOSITORY
 ORIGIN = 'Orkestr-Public'
 TARGETS = {
     'linux-x86_64': ('amd64', 'x86_64-unknown-linux-gnu', b'\x3e\x00'),
@@ -124,26 +125,40 @@ def source_tree(checkout: Path, source: str) -> set[str]:
     return set(git(checkout, 'ls-tree', '-r', '-z', '--name-only', source).decode().split('\0')) - {''}
 
 
-def review_row(checkout: Path, source: str, manifest: str) -> tuple[dict, dict]:
-    directory = deb.relative_path(manifest).parent
-    receipt_path = (directory / 'debian-review.json').as_posix()
-    raw, _ = from_tree(checkout, source, [receipt_path])[receipt_path]
-    review = json.loads(raw)
-    deb.require(set(review) == {'format', 'manifest', 'review', 'id', 'version', 'files'}
-                and review['format'] == 'orkestr-capability-review-v1' and review['manifest'] == manifest,
-                'capability review receipt format or manifest mismatch')
-    approval = review['review']
-    deb.require(set(approval) == {'tier', 'reference'} and approval['tier'] in ('T0', 'T1', 'T2')
-                and isinstance(approval['reference'], str) and approval['reference'].strip(),
-                'capability review receipt is missing approval evidence')
-    files = review['files']
-    deb.require(isinstance(files, dict) and {'orkestr.yaml', 'SKILL.md'} <= files.keys(),
-                'capability payload list incomplete')
-    return {
-        'manifest': manifest, 'manifest_sha256': files['orkestr.yaml']['sha256'],
-        'review_sha256': deb.sha(raw), 'id': review['id'], 'version': review['version'],
-        'files': sorted(files),
-    }, files
+def intake_error(code: str, manifest: PurePosixPath, detail: str, capability_id: object = None) -> deb.Rejected:
+    # Parse failures may have no trustworthy ID. The validated manifest path
+    # still identifies which capability failed.
+    label = manifest.as_posix()
+    if isinstance(capability_id, str) and len(capability_id) <= 96 and CAPABILITY.fullmatch(capability_id):
+        label = f'{capability_id} ({label})'
+    return deb.Rejected(f'{code} {label}: {detail}')
+
+
+def review_row(checkout: Path, source: str, manifest: str) -> tuple[dict, dict, dict]:
+    path = deb.relative_path(manifest)
+    receipt_path = (path.parent / 'debian-review.json').as_posix()
+    try:
+        raw, _ = from_tree(checkout, source, [receipt_path])[receipt_path]
+    except (deb.Rejected, subprocess.CalledProcessError):
+        raise intake_error('CAPABILITY_MISSING_RECEIPT', path, 'expected a tracked review receipt') from None
+    capability_id = None
+    try:
+        review = json.loads(raw)
+        capability_id = review['id']
+        deb.require(set(review) == {'format', 'manifest', 'review', 'id', 'version', 'files'}
+                    and review['format'] == 'orkestr-capability-review-v1' and review['manifest'] == manifest,
+                    'capability review receipt format or manifest mismatch')
+        files = review['files']
+        deb.require(isinstance(files, dict) and {'orkestr.yaml', 'SKILL.md'} <= files.keys(),
+                    'capability payload list incomplete')
+        row = {
+            'manifest': manifest, 'manifest_sha256': files['orkestr.yaml']['sha256'],
+            'review_sha256': deb.sha(raw), 'id': capability_id, 'version': review['version'],
+            'files': sorted(files),
+        }
+    except (ValueError, KeyError, TypeError):
+        raise intake_error('CAPABILITY_INVALID_RECEIPT', path, 'invalid review receipt', capability_id) from None
+    return row, files, review['review']
 
 
 def make_plan(checkout: Path, source: str) -> dict:
@@ -171,7 +186,7 @@ def capability_plan(tree: set[str], source: str, plan_file: Path | None) -> list
 def reviewed_payload(checkout: Path, source: str, row: dict, validator: Path,
                      gitleaks: Path) -> tuple[deb.Payload, dict]:
     manifest = deb.relative_path(row['manifest'])
-    expected_row, expected_files = review_row(checkout, source, manifest.as_posix())
+    expected_row, expected_files, approval = review_row(checkout, source, manifest.as_posix())
     deb.require(row == expected_row, 'capability plan differs from the exact-source review receipt')
     selected = []
     for name in expected_files:
@@ -192,28 +207,76 @@ def reviewed_payload(checkout: Path, source: str, row: dict, validator: Path,
             path.parent.mkdir(parents=True, exist_ok=True)
             path.write_bytes(content)
             path.chmod(mode)
-        normalized = subprocess.check_output([validator.resolve(), root / 'orkestr.yaml'],
-                                             stderr=subprocess.DEVNULL)
-        validated = json.loads(normalized)
-        capability_id, version = validated['id'], validated['version']
-        deb.require(len(capability_id) <= 96 and CAPABILITY.fullmatch(capability_id)
-                    and SEMVER.fullmatch(version) and (capability_id, version) == (row['id'], row['version']),
-                    'validated capability identity differs from the review receipt')
-        required = {operation['input_schema'] for operation in validated.get('operations', [])}
-        for path in (validated.get('config_schema'), (validated.get('health') or {}).get('probe')):
-            if path is not None:
-                required.add(path)
-        deb.require(required <= payload.keys(), 'validated capability references a missing payload file')
-        if validated.get('health'):
-            deb.require(payload[validated['health']['probe']][1] == 0o755, 'capability health probe is not executable')
-        subprocess.run([gitleaks.resolve(), 'dir', '--no-banner', '--redact', root],
-                       check=True, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        try:
+            normalized = subprocess.check_output([validator.resolve(), root / 'orkestr.yaml'],
+                                                 stderr=subprocess.DEVNULL, timeout=30)
+            validated = json.loads(normalized)
+            capability_id, version = validated['id'], validated['version']
+            deb.require(len(capability_id) <= 96 and CAPABILITY.fullmatch(capability_id)
+                        and SEMVER.fullmatch(version) and (capability_id, version) == (row['id'], row['version']),
+                        'validated capability identity differs from the review receipt')
+            required = {operation['input_schema'] for operation in validated.get('operations', [])}
+            for path in (validated.get('config_schema'), (validated.get('health') or {}).get('probe')):
+                if path is not None:
+                    required.add(path)
+            deb.require(required <= payload.keys(), 'validated capability references a missing payload file')
+            if validated.get('health'):
+                deb.require(payload[validated['health']['probe']][1] == 0o755,
+                            'capability health probe is not executable')
+            tier = capability_review.required_tier(validated)
+            if tier == 0 and validated['kind'] == 'skill' and payload.keys() != {'orkestr.yaml', 'SKILL.md'}:
+                tier = 1
+        except deb.Rejected as error:
+            raise intake_error('CAPABILITY_INVALID_MANIFEST', manifest, str(error), expected_row['id']) from None
+        except (OSError, ValueError, KeyError, TypeError, AttributeError, subprocess.SubprocessError):
+            raise intake_error('CAPABILITY_INVALID_MANIFEST', manifest, 'manifest validation failed',
+                               expected_row['id']) from None
+        try:
+            verify_approval(checkout, source, manifest, selected, files, tier, approval)
+        except deb.Rejected as error:
+            raise intake_error('CAPABILITY_TIER_REFUSED', manifest, str(error), capability_id) from None
+        except (OSError, ValueError, KeyError, TypeError, AttributeError, subprocess.SubprocessError, tarfile.TarError):
+            raise intake_error('CAPABILITY_TIER_REFUSED', manifest, 'could not verify review evidence',
+                               capability_id) from None
+        try:
+            subprocess.run([gitleaks.resolve(), 'dir', '--no-banner', '--redact', root], check=True,
+                           stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=120)
+        except (OSError, subprocess.SubprocessError):
+            raise intake_error('CAPABILITY_SCANNER_ERROR', manifest, 'redacted secret scan failed',
+                               capability_id) from None
+
     return payload, {
         'capability_id': capability_id, 'capability_version': version,
         'capability_manifest_sha256': inventory['orkestr.yaml']['sha256'],
         'capability_payload_sha256': deb.sha(deb.json_bytes(inventory)),
         'review_sha256': expected_row['review_sha256'],
     }
+
+
+def verify_approval(checkout: Path, source: str, manifest: PurePosixPath, selected: list[str],
+                    payload: deb.Payload, tier: int, approval: dict) -> None:
+    tiers = capability_review.TIERS
+    deb.require(isinstance(approval, dict) and set(approval) == {'tier', 'reference'}
+                and approval['tier'] in tiers and isinstance(approval['reference'], str)
+                and approval['reference'].strip(), 'missing or malformed approval evidence')
+    claimed = tiers.index(approval['tier'])
+    deb.require(claimed >= tier, f'{tiers[tier]} required by the manifest')
+    deb.require(max(tier, claimed) < 2, 'T2 owner approval records are unsupported')
+    if claimed == 0:
+        return
+    reviewed = capability_review.approval_commit(approval['reference'], source)
+    try:
+        git(checkout, 'cat-file', '-e', f'{reviewed}^{{commit}}')
+    except subprocess.CalledProcessError:
+        subprocess.run(['git', '--no-replace-objects', '-C', checkout, '-c', 'credential.helper=',
+                        'fetch', '--no-tags', '--no-write-fetch-head', '--depth=1',
+                        f'https://github.com/{REPOSITORY}.git', reviewed], check=True,
+                       stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=60)
+    receipt_path = (manifest.parent / 'debian-review.json').as_posix()
+    paths = [*selected, receipt_path]
+    deb.require(from_tree(checkout, reviewed, paths) == {
+        **payload, **from_tree(checkout, source, [receipt_path]),
+    }, 'GitHub-approved receipt or payload differs from the candidate')
 
 
 def emit_capability(output: Path, payload: deb.Payload, evidence: dict, license_file: tuple[bytes, int]) -> dict:
@@ -238,7 +301,7 @@ def build(checkout: Path, source: str, bundle: Path, output: Path, plan_file: Pa
     sources = [name for name in sorted(tree) if name.startswith(tuple(area + '/' for area in SOURCE_AREAS))
                and name.endswith('.py') and not {'tests', 'fixtures'}.intersection(PurePosixPath(name).parts)
                and not PurePosixPath(name).name.startswith('test_')
-               and not name.endswith('_fixture.py') and not name.endswith(('/deb.py', '/build_debs.py'))]
+               and not name.endswith('_fixture.py') and not name.endswith(('/deb.py', '/build_debs.py', '/capability_review.py'))]
     deb.require(all(any(name.startswith(area + '/') for name in sources) for area in SOURCE_AREAS),
                 'product Python source inventory is incomplete')
     license_name = 'copyright'

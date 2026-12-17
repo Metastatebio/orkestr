@@ -1,15 +1,18 @@
 """Package boundaries shared by CI and the release lock importer."""
 
 import json
+import os
 from pathlib import Path
 import subprocess
 import sys
 from tempfile import TemporaryDirectory
 import unittest
+from unittest.mock import patch
 
 sys.path[:0] = [str(Path(__file__).resolve().parents[1]),
                str(Path(__file__).resolve().parents[2] / 'oss')]
 import build_debs
+import capability_review
 import deb
 import debian_acceptance
 import deb_repository
@@ -31,9 +34,11 @@ class CapabilityIntakeTest(unittest.TestCase):
         self.review_path = self.directory / 'debian-review.json'
         self.plan = self.root / 'plan.json'
         self.normalized = {'id': 'example.health_probe', 'version': '2.0.0-beta.1',
-                           'config_schema': 'schemas/config.json',
+                           'config_schema': 'schemas/config.json', 'kind': 'watcher',
                            'operations': [{'input_schema': 'schemas/input.json'}],
-                           'health': {'probe': 'bin/probe'}}
+                           'health': {'probe': 'bin/probe'}, 'permissions': ['chat:read:current'],
+                           'secrets': [], 'grants': {'chats': ['chat:fixture']},
+                           'alert_route': {'default': 'info'}}
         self.validator = self.root / 'validator'
         self.scanner = self.root / 'gitleaks'
         self.scanner.write_text('#!/bin/sh\n[ "$1 $2 $3" = "dir --no-banner --redact" ]\n')
@@ -41,7 +46,7 @@ class CapabilityIntakeTest(unittest.TestCase):
         files = {'orkestr.yaml': b'fixture manifest YAML\n', 'SKILL.md': b'# Fixture\n',
                  'schemas/config.json': b'{}\n', 'schemas/input.json': b'{}\n', 'bin/probe': b'#!/bin/sh\n'}
         self.receipt = {'format': 'orkestr-capability-review-v1', 'manifest': self.manifest,
-                        'review': {'tier': 'T1', 'reference': 'test fixture'}, 'id': self.normalized['id'],
+                        'review': {'tier': 'T0', 'reference': 'test fixture'}, 'id': self.normalized['id'],
                         'version': self.normalized['version'], 'files': {}}
         for name, data in files.items():
             path = self.directory / name
@@ -114,10 +119,95 @@ class CapabilityIntakeTest(unittest.TestCase):
                 self.validate(self.commit_review())
             inventory[filename] = removed
 
-    def test_refuses_scanner_failure_without_publishing(self):
-        self.scanner.write_text('#!/bin/sh\nexit 1\n')
-        with self.assertRaises(subprocess.CalledProcessError):
+    def test_credential_write_cannot_self_approve_at_any_tier(self):
+        manifest = (Path(__file__).resolve().parents[3]
+                    / 'capabilities/fixtures/debian/prior/orkestr.yaml').read_text()
+        manifest = manifest.replace('permissions: []', 'permissions: [credential:write:fixture]')
+        manifest = manifest.replace('id: fixture.debian-rehearsal', f"id: {self.normalized['id']}")
+        manifest = manifest.replace('version: 1.0.0', f"version: {self.normalized['version']}")
+        raw = manifest.encode()
+        (self.directory / 'orkestr.yaml').write_bytes(raw)
+        self.receipt['files']['orkestr.yaml'].update(sha256=deb.sha(raw), bytes=len(raw))
+        self.normalized.update(permissions=['credential:write:fixture'], kind='skill', operations=[],
+                               config_schema=None, health=None)
+        for tier, reason in [('T0', 'T2 required'), ('T2', 'owner approval records are unsupported')]:
+            with self.subTest(tier=tier):
+                self.receipt['review']['tier'] = tier
+                source = self.commit_review()
+                with self.assertRaisesRegex(deb.Rejected, f'CAPABILITY_TIER_REFUSED example.health_probe.*{reason}'):
+                    self.validate(source)
+                if validator := os.environ.get('CAPABILITY_TEST_VALIDATOR'):
+                    row, = build_debs.make_plan(self.checkout, source)['capabilities']
+                    with self.assertRaisesRegex(deb.Rejected, f'CAPABILITY_TIER_REFUSED example.health_probe.*{reason}'):
+                        build_debs.reviewed_payload(self.checkout, source, row, Path(validator), self.scanner)
+
+    def test_manifest_sets_highest_applicable_tier(self):
+        for changes, expected in [
+            ({}, 0),
+            ({'permissions': ['core:read:fixture'], 'kind': 'host_tool'}, 1),
+            ({'permissions': ['net:egress:fixture']}, 1),
+            ({'permissions': ['credential:read:granted']}, 1),
+            ({'grants': {'chats': ['chat:fixture', 'chat:other']}}, 1),
+            ({'alert_route': {'default': 'warn'}}, 1),
+            ({'permissions': ['credential:read:granted'], 'secrets': ['fixture-name']}, 2),
+            ({'permissions': ['net:egress:fixture', 'host:execute:root']}, 2),
+            ({'permissions': ['billing:spend:fixture']}, 2),
+            ({'permissions': ['chat:send:owner']}, 2),
+            ({'permissions': ['train:change:fixture']}, 2),
+            ({'permissions': ['broker:change:fixture']}, 2),
+            ({'permissions': ['bio:read:fixture']}, 2),
+        ]:
+            with self.subTest(changes=changes):
+                self.assertEqual(capability_review.required_tier({**self.normalized, **changes}), expected)
+
+    @patch.dict(os.environ, {'ORKESTR_CAPABILITY_COORDINATOR_IDS': '1', 'ORKESTR_CAPABILITY_REVIEWER_IDS': '2'})
+    def test_t1_requires_trusted_approvals_on_reviewed_commit_and_exact_payload(self):
+        self.normalized['permissions'] = ['net:egress:fixture']
+        with self.assertRaisesRegex(deb.Rejected, 'CAPABILITY_TIER_REFUSED.*T1 required'):
             self.validate(self.source)
+        self.receipt['review'].update(tier='T1', reference='unverified')
+        with self.assertRaisesRegex(deb.Rejected, 'CAPABILITY_TIER_REFUSED.*GitHub pull request review reference'):
+            self.validate(self.commit_review())
+
+        self.receipt['review']['reference'] = 'github-pr:42'
+        approved_source = self.commit_review()
+        pull = {'base': {'repo': {'full_name': build_debs.REPOSITORY}, 'ref': 'integration'},
+                'head': {'sha': approved_source}, 'user': {'id': 3}, 'state': 'open', 'merged': False}
+        coordinator = {'user': {'id': 1}, 'state': 'APPROVED', 'commit_id': approved_source}
+        reviewer = {'user': {'id': 2}, 'state': 'APPROVED', 'commit_id': approved_source}
+        for invalid in (
+            [{**coordinator, 'user': {'id': 3}}, reviewer],
+            [{**coordinator, 'commit_id': self.source}, reviewer],
+            [coordinator, reviewer, {**coordinator, 'state': 'DISMISSED'}],
+            [coordinator],
+        ):
+            with self.subTest(invalid=invalid), patch.object(capability_review, 'pull_request_reviews',
+                                                             return_value=(pull, invalid)):
+                with self.assertRaisesRegex(deb.Rejected, 'CAPABILITY_TIER_REFUSED.*exact pull request head'):
+                    self.validate(approved_source)
+        with patch.object(capability_review, 'pull_request_reviews', return_value=(pull, [coordinator, reviewer])):
+            self.validate(approved_source)
+            pull.update(state='closed', merged=True)
+            data = b'# Materially changed after review\n'
+            (self.directory / 'SKILL.md').write_bytes(data)
+            self.receipt['files']['SKILL.md'].update(sha256=deb.sha(data), bytes=len(data))
+            with self.assertRaisesRegex(deb.Rejected, 'CAPABILITY_TIER_REFUSED.*receipt or payload differs'):
+                self.validate(self.commit_review())
+
+    def test_intake_failures_have_safe_diagnostics(self):
+        self.scanner.write_text('#!/bin/sh\necho simulated-private-output >&2\nexit 1\n')
+        with self.assertRaisesRegex(deb.Rejected, r'^CAPABILITY_SCANNER_ERROR example.health_probe .*scan failed$'):
+            self.validate(self.source)
+        self.validator.write_text('#!/bin/sh\necho simulated-private-output >&2\nexit 1\n')
+        row, = build_debs.make_plan(self.checkout, self.source)['capabilities']
+        with self.assertRaisesRegex(deb.Rejected, r'^CAPABILITY_INVALID_MANIFEST example.health_probe .*validation failed$'):
+            build_debs.reviewed_payload(self.checkout, self.source, row, self.validator, self.scanner)
+        self.review_path.unlink()
+        self.git('add', '-u')
+        self.git('commit', '-qm', 'Remove fixture receipt')
+        source = self.git('rev-parse', 'HEAD').decode().strip()
+        with self.assertRaisesRegex(deb.Rejected, r'^CAPABILITY_MISSING_RECEIPT capabilities/example.health/orkestr.yaml:'):
+            build_debs.make_plan(self.checkout, source)
 
 
 class DebianPackageTest(unittest.TestCase):
@@ -156,6 +246,58 @@ class DebianPackageTest(unittest.TestCase):
             with self.assertRaisesRegex(deb.Rejected, 'ownership conflict'):
                 debian_acceptance.install_roundtrip(root / 'install', archives[::2], current, None)
             self.assertFalse((root / 'install').exists())
+
+    def test_signed_rehearsal_installs_complete_runtime_catalogs(self):
+        with TemporaryDirectory() as work:
+            root = Path(work)
+
+            def catalog(directory, version, runtime, *, legacy=False):
+                directory.mkdir()
+                entries = []
+                product = [(name, version) for name in sorted(debian_acceptance.PRODUCT_PACKAGES)]
+                for name, package_version in product + runtime:
+                    relative = 'payload'
+                    if name == 'orkestr-service-tools':
+                        prefix = 'v2/' if legacy else ''
+                        relative = prefix + 'packaging/service/selected.py'
+                    entries.append(deb.build(directory, name, package_version, 'all', name,
+                                             {relative: (b'fixture', 0o644)}, {}, {'apt_origin': 'Orkestr-Public'}, 0))
+                path = directory / 'packages.json'
+                path.write_bytes(deb.json_bytes({'format': deb.CATALOG, 'packages': entries}))
+                return path, {entry['package']: entry['version'] for entry in entries}
+
+            added = 'orkestr-cap-example.added'
+            retired = 'orkestr-cap-example.retired'
+            kept = 'orkestr-cap-example.unchanged'
+            updated = 'orkestr-cap-example.updated'
+            prior, old_versions = catalog(root / 'retained', '1.0.0', [(retired, '1.0.0'), (kept, '1.0.0'),
+                                                                     (updated, '1.0.0')], legacy=True)
+            current, new_versions = catalog(root / 'current', '1.1.0', [(added, '1.0.0'), (kept, '1.0.0'),
+                                                                        (updated, '1.1.0')])
+            capability = debian_acceptance.REHEARSAL_CAPABILITY
+            fixture = debian_acceptance.fixture_catalog(root / 'fixture', 'Orkestr-Public', capability)
+            value = json.loads(fixture.read_bytes())
+            for entry in value['packages']:
+                entry['provenance']['review_sha256'] = 'a' * 64
+            fixture.write_bytes(deb.json_bytes(value))
+            old_versions.update({capability: '1.0.0', 'orkestr-private-fixture': '1.0.0'})
+            new_versions.update({capability: '1.1.0', 'orkestr-private-fixture': '1.1.0'})
+
+            architecture = subprocess.check_output(['dpkg', '--print-architecture']).decode().strip()
+            image = os.environ.get('DEBIAN_TEST_DPKG_IMAGE')
+            if image:
+                report = debian_acceptance.acceptance(current, prior, fixture, architecture, image)
+                self.assertEqual(report['dpkg_phases'], [
+                    {'phase': 'install', 'versions': old_versions},
+                    {'phase': 'upgrade', 'versions': new_versions},
+                    {'phase': 'downgrade', 'versions': old_versions},
+                ])
+            else:
+                with patch.object(debian_acceptance, 'install_roundtrip', return_value=[]) as install:
+                    debian_acceptance.acceptance(current, prior, fixture, architecture, None)
+                _, old_lock, new_lock, _ = install.call_args.args
+                self.assertEqual({entry['package']: entry['version'] for _, entry in old_lock}, old_versions)
+                self.assertEqual({entry['package']: entry['version'] for _, entry in new_lock}, new_versions)
 
     def test_signed_private_archive_refuses_payload_in_public_stage(self):
         with TemporaryDirectory() as work:

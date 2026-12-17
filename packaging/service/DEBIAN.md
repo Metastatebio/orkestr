@@ -19,27 +19,37 @@ release directory because an upgrade replaces files in the Debian staging tree.
 
 ## Local build and verification
 
-Run against a clean checkout with its exact image CI bundle in `$work/bundle`
-and a sealed bundle for `$prior` in `$work/prior-bundle`. Use the prior public
-commit pinned in the image workflow and a fresh work directory.
+Run against a clean checkout with its exact image CI bundle in `$work/bundle`.
+Put the retained previous native catalog and all its archives in
+`$work/debian-prior`. Pass its full source SHA as `$prior`.
 
 ```sh
 export PYTHONDONTWRITEBYTECODE=1
 source=$(git rev-parse HEAD)
-bash packaging/oss/debian_inputs.sh amd64 "$work" "$prior"
+bash packaging/oss/debian_inputs.sh amd64 "$work"
 python3 -I -S -B packaging/oss/debian_ci.py \
   --source "$source" --prior-source "$prior" --work "$work" --architecture amd64
 ```
 
+Image CI downloads the previous native Debian artifacts by exact GitHub run
+and attempt. Before the pinned run's artifacts expire, set the repository
+variables `ORKESTR_DEBIAN_PRIOR_SOURCE`, `ORKESTR_DEBIAN_PRIOR_RUN` and
+`ORKESTR_DEBIAN_PRIOR_ATTEMPT` together to a verified prior run with both native
+catalogs. The bootstrap run 50120012029 expires on 2026-12-24. New native runs
+retain Debian artifacts for 90 days. The packager reads the pinned catalog and
+archives directly, which also allows rollback to packages built from the older
+`v2/` source layout.
+
 The acceptance client downloads exact versions from two signed fixture origins
-and checks their SHA-256 and `dpkg-deb --contents` inventories. The five real
-product packages and two independently reviewable versions of the inert
-capability fixture exercise install, upgrade and downgrade. The disposable
-root runs dpkg with OS dependency metadata from the matching base system.
-It checks each selected version, ownership, file hashes and modes, and the
-selector and schema marker after each step. Local runs use bubblewrap and
-image CI uses the runtime image. The acceptance capability stays in the CI
-fixture catalog.
+and checks their SHA-256 and `dpkg-deb --contents` inventories. It installs the
+entire prior catalog, upgrades to the entire current catalog and restores the
+prior catalog. Each phase includes every runtime capability, the matching inert
+public rehearsal capability and a private fixture package. Packages absent
+from the target catalog are purged, and the same-version case requires
+identical archives. dpkg uses OS dependency metadata from the matching base
+system in a disposable root. CI checks selected versions, ownership, file
+hashes, modes, the selector and the schema marker after each step. Local runs
+use bubblewrap and image CI uses the runtime image.
 
 ## Capability inputs
 
@@ -51,15 +61,36 @@ paired bundle. It accounts for every tracked runtime manifest in
 validator and scanner as explicit arguments.
 
 A runtime manifest's directory contains a `debian-review.json` receipt using
-`orkestr-capability-review-v1`. Its review tier and reference identify the
-approval reviewed under ADR 0003. The receipt and payload are both part of
-the source reviewed for the release. The receipt binds the manifest path,
-capability ID and version, and a closed map of package-relative filenames
-to their SHA-256, byte count and Git mode. Include `orkestr.yaml`, `SKILL.md`
-and all declared schemas and health probes. The packager reads the receipt
-and payload from Git, compares the plan and verifies the exact file bytes.
-It then validates the manifest and scans the files with redacted Gitleaks.
-It derives capability naming, version and digests from the verified inputs.
+`orkestr-capability-review-v1`. The receipt binds the manifest path, ID and
+version to a closed map of filenames, SHA-256 hashes, byte counts and Git modes.
+Include `orkestr.yaml`, `SKILL.md` and all declared schemas and health probes.
+Intake verifies the plan and exact Git bytes, validates the normalized manifest,
+derives its required ADR 0003 tier and scans the files with redacted Gitleaks.
+
+- T0 covers text-only skills and read-only watchers within the current chat.
+  The manifest can declare at most one chat and the current-chat read permission
+  is `chat:read:current`. T0 keeps the tracked receipt and automated review gate.
+- T1 covers host-tool operations, hooks, known egress, credential reads,
+  cross-chat reads and owner alerts. The receipt uses `github-pr:<number>` for
+  its review reference. A repository administrator supplies distinct
+  whitespace-separated numeric GitHub actor IDs in
+  `ORKESTR_CAPABILITY_COORDINATOR_IDS` and `ORKESTR_CAPABILITY_REVIEWER_IDS`.
+  CI checks that both roles approved the exact head of a product PR targeting
+  `integration` and compares its reviewed receipt and payload with the
+  candidate bytes. A new T1 PR can rerun image CI after approvals are submitted
+  on its current head. Merge groups and later builds must preserve the reviewed
+  files byte for byte.
+- T2 covers direct owner approval for root, spending, sends as the owner,
+  credential writes, new secrets, train or broker changes and bio-domain work.
+  Unclassified permissions require T2. Intake treats declared secret names as
+  new in the absence of a trusted inventory of pre-existing grants. CI refuses
+  T2 packages until an owner-approval record format is available.
+
+A lower receipt tier always blocks packaging. CI reports
+`CAPABILITY_MISSING_RECEIPT`, `CAPABILITY_INVALID_MANIFEST`,
+`CAPABILITY_SCANNER_ERROR` or `CAPABILITY_TIER_REFUSED` with the capability ID
+when available and the validated manifest path. Validator and scanner output
+stay out of CI logs.
 
 Test manifests belong under test or fixture directories. Capability package
 names encode underscores as `+`. The catalog retains the original ID. Bump

@@ -4,7 +4,6 @@ set -euo pipefail
 
 architecture=$1
 work=$2
-prior_source=$3
 validator_source=d912819c30daa6910f5240ff1e86f0b13ddbb410
 repo=https://github.com/Metastatebio/orkestr.git
 
@@ -16,7 +15,6 @@ checkout_source() {
   test "$(git -C "$directory" rev-parse HEAD)" = "$source"
 }
 
-checkout_source "$work/prior-source" "$prior_source"
 checkout_source "$work/capability-contract" "$validator_source"
 # Use W1's parser and contract, with a CLI that returns the normalized manifest.
 cp crates/contracts/examples/capability_contract/debian_json.rs \

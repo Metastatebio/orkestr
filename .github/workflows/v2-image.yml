@@ -15,7 +15,9 @@ on:
 permissions:
   contents: read
 env:
-  DEBIAN_PRIOR_SOURCE: 201b8c09762549f88941941752e851a991e4e41d
+  DEBIAN_PRIOR_SOURCE: ${{ vars.ORKESTR_DEBIAN_PRIOR_SOURCE || '67e66aaa2edaf0a381066456f4f979dcda4d65f9' }}
+  DEBIAN_PRIOR_RUN: ${{ vars.ORKESTR_DEBIAN_PRIOR_RUN || '50120012029' }}
+  DEBIAN_PRIOR_ATTEMPT: ${{ vars.ORKESTR_DEBIAN_PRIOR_ATTEMPT || '1' }}
 # A newer run replaces an older one for the same PR, and a newer push to
 # integration replaces the older integration run. Manual runs and the
 # ci/image-cache/** branches keep a unique group and are never cancelled.
@@ -133,26 +135,25 @@ jobs:
         run: python3 -B -I -S tools/binary_size_budget.py "$RUNNER_TEMP/bundle"
         env:
           PYTHONDONTWRITEBYTECODE: '1'
-      - name: Export a pinned prior candidate bundle for Debian rollback
-        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
+      - name: Download retained prior Debian packages for rollback
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
         with:
-          context: .
-          file: packaging/oss/Dockerfile
-          builder: ${{ steps.builder.outputs.name }}
-          build-args: |
-            SOURCE_COMMIT=${{ env.DEBIAN_PRIOR_SOURCE }}
-            SOURCE_REPOSITORY=${{ env.SOURCE_REPOSITORY }}
-            BUILD_JOBS=4
-          push: false
-          target: bundle
-          outputs: type=local,dest=${{ runner.temp }}/prior-bundle
-          cache-from: type=gha,version=2,scope=v2-image-v1-amd64-${{ hashFiles('packaging/oss/Dockerfile', 'rust-toolchain.toml', 'Cargo.lock', 'ci/browser-dependencies/package-lock.json') }},timeout=2m
+          github-token: ${{ github.token }}
+          repository: Metastatebio/orkestr
+          run-id: ${{ env.DEBIAN_PRIOR_RUN }}
+          name: v2-linux-amd64-debian-${{ env.DEBIAN_PRIOR_RUN }}-${{ env.DEBIAN_PRIOR_ATTEMPT }}
+          path: ${{ runner.temp }}/debian-prior
       - name: Verify Debian packages in signed throwaway apt origins
         env:
+          ORKESTR_CAPABILITY_COORDINATOR_IDS: ${{ vars.ORKESTR_CAPABILITY_COORDINATOR_IDS }}
+          ORKESTR_CAPABILITY_REVIEWER_IDS: ${{ vars.ORKESTR_CAPABILITY_REVIEWER_IDS }}
           SOURCE: ${{ github.event.pull_request.head.sha || github.sha }}
           PYTHONDONTWRITEBYTECODE: '1'
         run: |
-          bash packaging/oss/debian_inputs.sh amd64 "$RUNNER_TEMP" "$DEBIAN_PRIOR_SOURCE"
+          bash packaging/oss/debian_inputs.sh amd64 "$RUNNER_TEMP"
+          CAPABILITY_TEST_VALIDATOR="$RUNNER_TEMP/capability-target/debug/examples/capability_contract" \
+            DEBIAN_TEST_DPKG_IMAGE=orkestr-v2:fresh python3 -I -S -B -m unittest discover \
+            -s packaging/service/tests -p test_deb.py -k credential_write -k signed_rehearsal -v
           python3 -I -S -B packaging/oss/debian_ci.py \
             --source "$SOURCE" --prior-source "$DEBIAN_PRIOR_SOURCE" --work "$RUNNER_TEMP" \
             --architecture amd64 --dpkg-image orkestr-v2:fresh
@@ -166,7 +167,7 @@ jobs:
             ${{ runner.temp }}/debian/apt-acceptance.json
           if-no-files-found: error
           compression-level: 0
-          retention-days: 7
+          retention-days: 90
       - name: Everyday Compose commands need no exported commit
         env:
           SOURCE: ${{ github.event.pull_request.head.sha || github.sha }}
@@ -393,26 +394,25 @@ jobs:
         run: python3 -B -I -S tools/binary_size_budget.py "$RUNNER_TEMP/bundle"
         env:
           PYTHONDONTWRITEBYTECODE: '1'
-      - name: Export a pinned prior candidate bundle for Debian rollback
-        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
+      - name: Download retained prior Debian packages for rollback
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
         with:
-          context: .
-          file: packaging/oss/Dockerfile
-          builder: ${{ steps.builder.outputs.name }}
-          build-args: |
-            SOURCE_COMMIT=${{ env.DEBIAN_PRIOR_SOURCE }}
-            SOURCE_REPOSITORY=${{ env.SOURCE_REPOSITORY }}
-            BUILD_JOBS=4
-          push: false
-          target: bundle
-          outputs: type=local,dest=${{ runner.temp }}/prior-bundle
-          cache-from: type=gha,version=2,scope=v2-image-v1-arm64-${{ hashFiles('packaging/oss/Dockerfile', 'rust-toolchain.toml', 'Cargo.lock', 'ci/browser-dependencies/package-lock.json') }},timeout=2m
+          github-token: ${{ github.token }}
+          repository: Metastatebio/orkestr
+          run-id: ${{ env.DEBIAN_PRIOR_RUN }}
+          name: v2-linux-arm64-debian-${{ env.DEBIAN_PRIOR_RUN }}-${{ env.DEBIAN_PRIOR_ATTEMPT }}
+          path: ${{ runner.temp }}/debian-prior
       - name: Verify Debian packages in signed throwaway apt origins
         env:
+          ORKESTR_CAPABILITY_COORDINATOR_IDS: ${{ vars.ORKESTR_CAPABILITY_COORDINATOR_IDS }}
+          ORKESTR_CAPABILITY_REVIEWER_IDS: ${{ vars.ORKESTR_CAPABILITY_REVIEWER_IDS }}
           SOURCE: ${{ github.event.pull_request.head.sha || github.sha }}
           PYTHONDONTWRITEBYTECODE: '1'
         run: |
-          bash packaging/oss/debian_inputs.sh arm64 "$RUNNER_TEMP" "$DEBIAN_PRIOR_SOURCE"
+          bash packaging/oss/debian_inputs.sh arm64 "$RUNNER_TEMP"
+          CAPABILITY_TEST_VALIDATOR="$RUNNER_TEMP/capability-target/debug/examples/capability_contract" \
+            DEBIAN_TEST_DPKG_IMAGE=orkestr-v2:fresh python3 -I -S -B -m unittest discover \
+            -s packaging/service/tests -p test_deb.py -k credential_write -k signed_rehearsal -v
           python3 -I -S -B packaging/oss/debian_ci.py \
             --source "$SOURCE" --prior-source "$DEBIAN_PRIOR_SOURCE" --work "$RUNNER_TEMP" \
             --architecture arm64 --dpkg-image orkestr-v2:fresh
@@ -426,7 +426,7 @@ jobs:
             ${{ runner.temp }}/debian/apt-acceptance.json
           if-no-files-found: error
           compression-level: 0
-          retention-days: 7
+          retention-days: 90
       - name: Everyday Compose commands need no exported commit
         env:
           SOURCE: ${{ github.event.pull_request.head.sha || github.sha }}
