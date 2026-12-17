@@ -88,7 +88,7 @@
   "review_tier": "T1",
   "row": "ops/chat-rules",
   "schema": "orkestr-capability-provenance-v1",
-  "source_commit": "fa843c7cf0c7e51a4453e67e18868305857391d5",
+  "source_commit": "1027b46321a9ce85b84e7695134f0dfd9ae1cdb8",
   "source_repo": "Metastatebio/orkestr-personal",
   "source_tree": "e583025dc24d01357b2cf428db6cce294d9570d7",
   "summary": "Generate and install per-chat rules files from the shared rules and section registry.",

@@ -46,15 +46,6 @@
     },
     {
       "class": "byte_identical",
-      "git_mode": "100755",
-      "path": "src/install.sh",
-      "payload_sha256": "dbd9650296ec86ce9272b4d9295d6e8f41fc4b2da3c192b0e46f3cbff3c990e3",
-      "placeholders": [],
-      "source_path": "ops/workspace-reader/install.sh",
-      "source_sha256": "dbd9650296ec86ce9272b4d9295d6e8f41fc4b2da3c192b0e46f3cbff3c990e3"
-    },
-    {
-      "class": "byte_identical",
       "git_mode": "100644",
       "path": "src/test_workspace_binds.py",
       "payload_sha256": "a7604b53efe3f7e7d03c053e06bbc0d7d022dba1868c15962c4773100ffd5ab9",
@@ -78,6 +69,12 @@
       "listing_sha256": "b335630551682c19a781afebcf4d07bf978fb1f8ac04c6bf87428ed5106870f5",
       "reason": "host notes naming host users and PR history",
       "rule": "README.md"
+    },
+    {
+      "files": 1,
+      "listing_sha256": "043df5bdbf6639d7a77e1d44c5226fd7371e5259a1e4df3a0dd5d64c30dca44f",
+      "reason": "blocked by the integration hygiene guard (shell-length); rewrite on the Core API first",
+      "rule": "install.sh"
     }
   ],
   "parity": "payload with host overlay applied equals source bytes (see Host ops/capability-overlays)",
@@ -93,7 +90,7 @@
   "review_tier": "T1",
   "row": "ops/workspace-reader",
   "schema": "orkestr-capability-provenance-v1",
-  "source_commit": "fa843c7cf0c7e51a4453e67e18868305857391d5",
+  "source_commit": "1027b46321a9ce85b84e7695134f0dfd9ae1cdb8",
   "source_repo": "Metastatebio/orkestr-personal",
   "source_tree": "8d257a97a2bf3aec975d7291cfed4cad5c995e7f",
   "summary": "Read-only workspace file reader socket and per-chat bind generation.",

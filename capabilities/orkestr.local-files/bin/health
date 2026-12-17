@@ -1,6 +1,0 @@
-#!/bin/sh
-# Health probe: every shipped entry point is present (no host access, no effects).
-set -eu
-here=$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd)
-[ -f "$here/src/local_files_grant.py" ] || { echo "missing local_files_grant.py" >&2; exit 1; }
-echo ok

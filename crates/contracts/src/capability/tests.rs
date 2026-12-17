@@ -255,7 +255,7 @@ fn moved_capabilities() -> Vec<(String, Value)> {
 #[test]
 fn moved_host_tool_manifests_are_valid_default_deny_and_complete() {
     let rows = moved_capabilities();
-    assert_eq!(rows.len(), 12, "the W1-06 source rows");
+    assert_eq!(rows.len(), 6, "the W1-06 rows that pass the hygiene guard");
     for (id, doc) in &rows {
         assert_eq!(doc["kind"], "host_tool", "{id}");
         assert_eq!(doc["grants"]["default"], "deny", "{id}");
@@ -299,12 +299,12 @@ fn moved_host_tools_appear_for_a_granted_chat_and_vanish_after_revocation() {
     let all: BTreeSet<String> = rows.iter().map(|(id, _)| id.clone()).collect();
     for provider in ["codex", "claude"] {
         let granted = super::provider_session(provider, &manifests, "chat:example", &all);
-        assert_eq!(granted.host_tools.len(), 12, "{provider}");
+        assert_eq!(granted.host_tools.len(), 6, "{provider}");
         assert!(granted.skills.is_empty());
         let mut revoked_set = all.clone();
         revoked_set.remove("orkestr.git-tool");
         let revoked = super::provider_session(provider, &manifests, "chat:example", &revoked_set);
-        assert_eq!(revoked.host_tools.len(), 11, "{provider}");
+        assert_eq!(revoked.host_tools.len(), 5, "{provider}");
         assert!(revoked
             .host_tools
             .iter()

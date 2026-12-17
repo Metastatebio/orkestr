@@ -82,7 +82,7 @@
   "review_tier": "T1",
   "row": "ops/peer-notes",
   "schema": "orkestr-capability-provenance-v1",
-  "source_commit": "fa843c7cf0c7e51a4453e67e18868305857391d5",
+  "source_commit": "1027b46321a9ce85b84e7695134f0dfd9ae1cdb8",
   "source_repo": "Metastatebio/orkestr-personal",
   "source_tree": "4d86735890527099f7b2bb343164a5be0723e674",
   "summary": "Rate-limited notes between chats with pending queue, drain and digest.",

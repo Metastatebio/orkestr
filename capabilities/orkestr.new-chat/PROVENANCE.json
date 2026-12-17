@@ -38,7 +38,7 @@
   "review_tier": "T2",
   "row": "ops/new-chat",
   "schema": "orkestr-capability-provenance-v1",
-  "source_commit": "fa843c7cf0c7e51a4453e67e18868305857391d5",
+  "source_commit": "1027b46321a9ce85b84e7695134f0dfd9ae1cdb8",
   "source_repo": "Metastatebio/orkestr-personal",
   "source_tree": "ad1f05f06ec407813e6623587cfcf8665888dcd5",
   "summary": "Finish a new chat: rebind, generate rules, register desks and coordination log.",

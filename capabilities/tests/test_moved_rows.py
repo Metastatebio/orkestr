@@ -50,10 +50,10 @@ def walk(base):
 
 
 class MovedRows(unittest.TestCase):
-    def test_all_twelve_rows_present_with_source_identity(self):
+    def test_moved_rows_present_with_source_identity(self):
         found = rows()
-        self.assertEqual(len(found), 12)
-        self.assertEqual(len({prov['row'] for _, prov in found}), 12)
+        self.assertEqual(len(found), 6)
+        self.assertEqual(len({prov['row'] for _, prov in found}), 6)
         for name, prov in found:
             self.assertEqual(prov['capability'], name)
             self.assertRegex(prov['source_commit'], r'^[0-9a-f]{40}$')
