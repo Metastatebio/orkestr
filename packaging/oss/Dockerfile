@@ -52,7 +52,32 @@ COPY --from=dependency-inputs /dependency-inputs /dependencies
 RUN cd /dependencies && cargo fetch --locked \
     && npm --prefix /dependencies/ci/browser-dependencies ci --ignore-scripts --no-audit --no-fund
 
+# Compile every locked registry and vendored dependency once, from stub workspace
+# sources, with the exact cargo invocations build.py and bundle.sh use later. The
+# layer depends only on manifests, Cargo.lock, the toolchain and the vendored
+# patch crate, so ordinary source commits reuse it from the trusted-branch cache.
+# The stub-built workspace crates are cleaned afterwards (the real sources carry
+# older file times than the stub artifacts and would otherwise look fresh).
+# Only /build/target crosses into the build stage; the stub tree never does, so
+# no stub file can reach the shipped source tree.
+FROM dependencies AS dependency-build
+ENV RUSTUP_TOOLCHAIN=1.99.1
+COPY --from=dependency-inputs /dependency-inputs /src
+COPY --from=source /src/vendor /src/vendor
+RUN find /src -path /src/vendor -prune -o -type f \( -name main.rs -o -name build.rs \) -empty \
+      -exec sh -c 'echo "fn main() { }" > "$1"' _ {} \; \
+    && cd /src \
+    && cargo build --release --offline --locked -p orkestr-v2-server \
+    && cargo build --profile wasm-release --offline --locked -p orkestr-v2-ui \
+         --no-default-features --features web,execution-controls --target wasm32-unknown-unknown \
+    && packages=$(cargo metadata --no-deps --format-version 1 --offline --locked \
+         | python3 -I -S -B -c "import json,sys;print(' '.join('-p ' + p['name'] for p in json.load(sys.stdin)['packages']))") \
+    && cargo clean --release --offline $packages \
+    && cargo clean --profile wasm-release --target wasm32-unknown-unknown --offline $packages \
+    && cargo clean --profile wasm-release --offline $packages
+
 FROM dependencies AS build
+COPY --from=dependency-build /build/target /build/target
 COPY --from=source /src /src
 RUN cp -a /dependencies/ci/browser-dependencies/node_modules /src/node_modules \
     && python3 -I -S -B /src/packaging/oss/build.py \
