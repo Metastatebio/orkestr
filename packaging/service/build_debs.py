@@ -4,6 +4,7 @@
 import argparse
 import io
 import json
+import os
 from pathlib import Path, PurePosixPath
 import re
 import subprocess
@@ -125,13 +126,10 @@ def source_tree(checkout: Path, source: str) -> set[str]:
     return set(git(checkout, 'ls-tree', '-r', '-z', '--name-only', source).decode().split('\0')) - {''}
 
 
-def intake_error(code: str, manifest: PurePosixPath, detail: str, capability_id: object = None) -> deb.Rejected:
-    # Parse failures may have no trustworthy ID. The validated manifest path
-    # still identifies which capability failed.
-    label = manifest.as_posix()
-    if isinstance(capability_id, str) and len(capability_id) <= 96 and CAPABILITY.fullmatch(capability_id):
-        label = f'{capability_id} ({label})'
-    return deb.Rejected(f'{code} {label}: {detail}')
+def intake_error(code: str, manifest: PurePosixPath, detail: str, capability_id: str | None = None) -> deb.Rejected:
+    # Even a well-formed path can contain private text.
+    path_digest = deb.sha(manifest.as_posix().encode())
+    return deb.Rejected(f'{code} {capability_id or "<unvalidated-capability>"} (path sha256:{path_digest}): {detail}')
 
 
 def normalized_manifest(validator: Path, manifest_file: Path) -> dict:
@@ -139,33 +137,15 @@ def normalized_manifest(validator: Path, manifest_file: Path) -> dict:
     return json.loads(raw)
 
 
-def manifest_identifier(checkout: Path, source: str, manifest: str, validator: Path | None) -> str | None:
-    if validator is None:
-        return None
-    try:
-        raw, _ = from_tree(checkout, source, [manifest])[manifest]
-        with TemporaryDirectory(prefix='orkestr-capability-id-') as temp:
-            path = Path(temp) / 'orkestr.yaml'
-            path.write_bytes(raw)
-            return normalized_manifest(validator, path)['id']
-    except (OSError, ValueError, KeyError, TypeError, subprocess.SubprocessError, tarfile.TarError):
-        return None
-
-
-def review_row(checkout: Path, source: str, manifest: str,
-               validator: Path | None = None) -> tuple[dict, dict, dict]:
+def review_row(checkout: Path, source: str, manifest: str) -> tuple[dict, dict, dict]:
     path = deb.relative_path(manifest)
     receipt_path = (path.parent / 'debian-review.json').as_posix()
     try:
         raw, _ = from_tree(checkout, source, [receipt_path])[receipt_path]
     except (deb.Rejected, subprocess.CalledProcessError):
-        capability_id = manifest_identifier(checkout, source, manifest, validator)
-        raise intake_error('CAPABILITY_MISSING_RECEIPT', path, 'expected a tracked review receipt',
-                           capability_id) from None
-    capability_id = None
+        raise intake_error('CAPABILITY_MISSING_RECEIPT', path, 'expected a tracked review receipt') from None
     try:
         review = json.loads(raw)
-        capability_id = review['id']
         deb.require(set(review) == {'format', 'manifest', 'review', 'id', 'version', 'files'}
                     and review['format'] == 'orkestr-capability-review-v1' and review['manifest'] == manifest,
                     'capability review receipt format or manifest mismatch')
@@ -174,19 +154,19 @@ def review_row(checkout: Path, source: str, manifest: str,
                     'capability payload list incomplete')
         row = {
             'manifest': manifest, 'manifest_sha256': files['orkestr.yaml']['sha256'],
-            'review_sha256': deb.sha(raw), 'id': capability_id, 'version': review['version'],
+            'review_sha256': deb.sha(raw), 'id': review['id'], 'version': review['version'],
             'files': sorted(files),
         }
     except (ValueError, KeyError, TypeError):
-        raise intake_error('CAPABILITY_INVALID_RECEIPT', path, 'invalid review receipt', capability_id) from None
+        raise intake_error('CAPABILITY_INVALID_RECEIPT', path, 'invalid review receipt') from None
     return row, files, review['review']
 
 
-def make_plan(checkout: Path, source: str, validator: Path | None = None) -> dict:
+def make_plan(checkout: Path, source: str) -> dict:
     require_source(checkout, source)
     manifests = runtime_manifests(source_tree(checkout, source))
     return {'format': 'orkestr-capability-debs-v1', 'source_commit': source,
-            'capabilities': [review_row(checkout, source, manifest, validator)[0]
+            'capabilities': [review_row(checkout, source, manifest)[0]
                              for manifest in sorted(manifests)]}
 
 
@@ -206,9 +186,9 @@ def capability_plan(tree: set[str], source: str, plan_file: Path | None) -> list
 
 
 def reviewed_payload(checkout: Path, source: str, row: dict, validator: Path,
-                     gitleaks: Path) -> tuple[deb.Payload, dict]:
+                     gitleaks: Path, *, trusted_proposals: set[str] | None = None) -> tuple[deb.Payload, dict]:
     manifest = deb.relative_path(row['manifest'])
-    expected_row, expected_files, approval = review_row(checkout, source, manifest.as_posix(), validator)
+    expected_row, expected_files, approval = review_row(checkout, source, manifest.as_posix())
     deb.require(row == expected_row, 'capability plan differs from the exact-source review receipt')
     selected = []
     for name in expected_files:
@@ -222,6 +202,8 @@ def reviewed_payload(checkout: Path, source: str, row: dict, validator: Path,
     inventory = {name: {'sha256': deb.sha(data), 'mode': mode, 'bytes': len(data)}
                  for name, (data, mode) in payload.items()}
     deb.require(inventory == expected_files, 'capability files differ from the exact-source review receipt')
+    if trusted_proposals is None:
+        trusted_proposals = set(os.environ.get('ORKESTR_CAPABILITY_PROPOSAL_SHA256S', '').split())
     with TemporaryDirectory(prefix='orkestr-capability-review-') as temp:
         root = Path(temp)
         for name, (content, mode) in payload.items():
@@ -229,12 +211,14 @@ def reviewed_payload(checkout: Path, source: str, row: dict, validator: Path,
             path.parent.mkdir(parents=True, exist_ok=True)
             path.write_bytes(content)
             path.chmod(mode)
+        capability_id = None
         try:
             validated = normalized_manifest(validator, root / 'orkestr.yaml')
-            capability_id, version = validated['id'], validated['version']
-            deb.require(len(capability_id) <= 96 and CAPABILITY.fullmatch(capability_id)
-                        and SEMVER.fullmatch(version) and (capability_id, version) == (row['id'], row['version']),
+            validated_id, version = validated['id'], validated['version']
+            deb.require(len(validated_id) <= 96 and CAPABILITY.fullmatch(validated_id)
+                        and SEMVER.fullmatch(version) and (validated_id, version) == (row['id'], row['version']),
                         'validated capability identity differs from the review receipt')
+            capability_id = validated_id
             required = {operation['input_schema'] for operation in validated.get('operations', [])}
             for path in (validated.get('config_schema'), (validated.get('health') or {}).get('probe')):
                 if path is not None:
@@ -243,14 +227,14 @@ def reviewed_payload(checkout: Path, source: str, row: dict, validator: Path,
             if validated.get('health'):
                 deb.require(payload[validated['health']['probe']][1] == 0o755,
                             'capability health probe is not executable')
-            tier = capability_review.required_tier(validated)
+            tier = capability_review.required_tier(validated, expected_row['review_sha256'], trusted_proposals)
             if tier == 0 and validated['kind'] == 'skill' and payload.keys() != {'orkestr.yaml', 'SKILL.md'}:
                 tier = 1
         except deb.Rejected as error:
-            raise intake_error('CAPABILITY_INVALID_MANIFEST', manifest, str(error), expected_row['id']) from None
+            raise intake_error('CAPABILITY_INVALID_MANIFEST', manifest, str(error), capability_id) from None
         except (OSError, ValueError, KeyError, TypeError, AttributeError, subprocess.SubprocessError):
             raise intake_error('CAPABILITY_INVALID_MANIFEST', manifest, 'manifest validation failed',
-                               expected_row['id']) from None
+                               capability_id) from None
         try:
             verify_approval(checkout, source, manifest, selected, files, tier, approval)
         except deb.Rejected as error:

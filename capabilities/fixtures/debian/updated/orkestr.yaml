@@ -6,7 +6,7 @@ owner:
   thread: thread:example-owner
 grants:
   default: deny
-  chats: []
+  chats: [chat:fixture-debian-rehearsal]
 permissions: []
 trigger: null
 subscribes: []

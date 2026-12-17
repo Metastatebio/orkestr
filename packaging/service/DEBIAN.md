@@ -67,9 +67,15 @@ Include `orkestr.yaml`, `SKILL.md` and all declared schemas and health probes.
 Intake verifies the plan and exact Git bytes, validates the normalized manifest,
 derives its required ADR 0003 tier and scans the files with redacted Gitleaks.
 
-- T0 covers text-only skills and read-only watchers within the current chat.
-  The manifest can declare at most one chat and the current-chat read permission
-  is `chat:read:current`. T0 keeps the tracked receipt and automated review gate.
+- T0 covers text-only skills and read-only watchers whose sole eligible chat is
+  the proposing chat. The current-chat read permission is `chat:read:current`.
+  After verifying the proposing chat for the exact reviewed receipt, a
+  repository administrator adds its binding to the whitespace-separated
+  `ORKESTR_CAPABILITY_PROPOSAL_SHA256S` variable. The binding is the SHA-256 of
+  the lowercase hex receipt SHA-256, one newline and the proposing chat ID
+  in UTF-8, with no trailing newline. The receipt binds the path and payload
+  bytes, so it remains valid through the merge queue if those bytes match.
+  Intake requires at least T1 when the binding is missing or the scope differs.
 - T1 covers host-tool operations, hooks, known egress, credential reads,
   cross-chat reads and owner alerts. The receipt uses `github-pr:<number>` for
   its review reference. A repository administrator supplies distinct
@@ -87,10 +93,12 @@ derives its required ADR 0003 tier and scans the files with redacted Gitleaks.
   T2 packages until an owner-approval record format is available.
 
 A lower receipt tier always blocks packaging. CI reports
-`CAPABILITY_MISSING_RECEIPT`, `CAPABILITY_INVALID_MANIFEST`,
+`CAPABILITY_MISSING_RECEIPT`, `CAPABILITY_INVALID_RECEIPT`, `CAPABILITY_INVALID_MANIFEST`,
 `CAPABILITY_SCANNER_ERROR` or `CAPABILITY_TIER_REFUSED` with the capability ID
-when available and the validated manifest path. Validator and scanner output
-stay out of CI logs.
+after manifest validation and receipt identity matching. Earlier failures use
+`<unvalidated-capability>`. The SHA-256 of the UTF-8 repository-relative
+manifest path identifies its location. Validator and scanner output stay out
+of CI logs.
 
 Test manifests belong under test or fixture directories. Capability package
 names encode underscores as `+`. The catalog retains the original ID. Bump

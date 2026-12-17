@@ -6,9 +6,9 @@
       "sha256": "313011bf71d2049d5c386cd82f49bf423258f3a431057e54c1f3a7a7b8ed83bc"
     },
     "orkestr.yaml": {
-      "bytes": 266,
+      "bytes": 295,
       "mode": 420,
-      "sha256": "411275c4dfa4909bcfa31d48329fe7b8561afbe5165be0c67b321fa437508f8b"
+      "sha256": "3a0da5cba97e64cf68d7b3eb6a5a98d6db0950c48ffd28d3e4f37b84f87f55ea"
     }
   },
   "format": "orkestr-capability-review-v1",

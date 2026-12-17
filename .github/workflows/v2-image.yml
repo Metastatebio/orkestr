@@ -147,13 +147,15 @@ jobs:
         env:
           ORKESTR_CAPABILITY_COORDINATOR_IDS: ${{ vars.ORKESTR_CAPABILITY_COORDINATOR_IDS }}
           ORKESTR_CAPABILITY_REVIEWER_IDS: ${{ vars.ORKESTR_CAPABILITY_REVIEWER_IDS }}
+          ORKESTR_CAPABILITY_PROPOSAL_SHA256S: ${{ vars.ORKESTR_CAPABILITY_PROPOSAL_SHA256S }}
           SOURCE: ${{ github.event.pull_request.head.sha || github.sha }}
           PYTHONDONTWRITEBYTECODE: '1'
         run: |
           bash packaging/oss/debian_inputs.sh amd64 "$RUNNER_TEMP"
           CAPABILITY_TEST_VALIDATOR="$RUNNER_TEMP/capability-target/debug/examples/capability_contract" \
             DEBIAN_TEST_DPKG_IMAGE=orkestr-v2:fresh python3 -I -S -B -m unittest discover \
-            -s packaging/service/tests -p test_deb.py -k credential_write -k signed_rehearsal -v
+            -s packaging/service/tests -p test_deb.py \
+            -k credential_write -k signed_rehearsal -k read_only_watcher -k diagnostics_omit -v
           python3 -I -S -B packaging/oss/debian_ci.py \
             --source "$SOURCE" --prior-source "$DEBIAN_PRIOR_SOURCE" --work "$RUNNER_TEMP" \
             --architecture amd64 --dpkg-image orkestr-v2:fresh
@@ -406,13 +408,15 @@ jobs:
         env:
           ORKESTR_CAPABILITY_COORDINATOR_IDS: ${{ vars.ORKESTR_CAPABILITY_COORDINATOR_IDS }}
           ORKESTR_CAPABILITY_REVIEWER_IDS: ${{ vars.ORKESTR_CAPABILITY_REVIEWER_IDS }}
+          ORKESTR_CAPABILITY_PROPOSAL_SHA256S: ${{ vars.ORKESTR_CAPABILITY_PROPOSAL_SHA256S }}
           SOURCE: ${{ github.event.pull_request.head.sha || github.sha }}
           PYTHONDONTWRITEBYTECODE: '1'
         run: |
           bash packaging/oss/debian_inputs.sh arm64 "$RUNNER_TEMP"
           CAPABILITY_TEST_VALIDATOR="$RUNNER_TEMP/capability-target/debug/examples/capability_contract" \
             DEBIAN_TEST_DPKG_IMAGE=orkestr-v2:fresh python3 -I -S -B -m unittest discover \
-            -s packaging/service/tests -p test_deb.py -k credential_write -k signed_rehearsal -v
+            -s packaging/service/tests -p test_deb.py \
+            -k credential_write -k signed_rehearsal -k read_only_watcher -k diagnostics_omit -v
           python3 -I -S -B packaging/oss/debian_ci.py \
             --source "$SOURCE" --prior-source "$DEBIAN_PRIOR_SOURCE" --work "$RUNNER_TEMP" \
             --architecture arm64 --dpkg-image orkestr-v2:fresh

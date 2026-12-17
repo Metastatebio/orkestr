@@ -62,10 +62,12 @@ test("both architectures build and verify Debian packages with the pinned intake
     assert.ok(verification);
     assert.ok(steps.indexOf(priors[0]) < steps.indexOf(verification));
     assert.equal(verification.env.SOURCE, "${{ github.event.pull_request.head.sha || github.sha }}");
+    assert.equal(verification.env.ORKESTR_CAPABILITY_PROPOSAL_SHA256S, "${{ vars.ORKESTR_CAPABILITY_PROPOSAL_SHA256S }}");
     assert.match(workflow.env.DEBIAN_PRIOR_SOURCE, /'[a-f0-9]{40}'/);
     assert.ok(verification.run.includes(`debian_inputs.sh ${arch} "$RUNNER_TEMP"`));
     assert.ok(verification.run.includes('--prior-source "$DEBIAN_PRIOR_SOURCE"'));
     assert.ok(verification.run.includes("-k credential_write -k signed_rehearsal"));
+    assert.ok(verification.run.includes("-k read_only_watcher -k diagnostics_omit"));
     assert.ok(verification.run.includes(`--architecture ${arch} --dpkg-image orkestr-v2:fresh`));
   }
 });

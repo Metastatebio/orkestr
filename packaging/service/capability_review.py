@@ -17,15 +17,21 @@ T1_PERMISSIONS = {
 CURRENT_CHAT_READ = 'chat:read:current'
 
 
-def required_tier(manifest: dict) -> int:
+def proposal_binding(receipt_sha256: str, proposing_chat: str) -> str:
+    return deb.sha(f'{receipt_sha256}\n{proposing_chat}'.encode())
+
+
+def required_tier(manifest: dict, receipt_sha256: str, trusted_proposals: set[str]) -> int:
     permissions = set(manifest['permissions'])
     # The release gate has no inventory of pre-existing secret grants. Unknown
     # permission classes and secret declarations require direct owner approval.
     if manifest['secrets'] or any(tuple(permission.split(':')[:2]) not in T1_PERMISSIONS
                                   for permission in permissions):
         return 2
+    chats = manifest['grants']['chats']
     chat_local = (permissions <= {CURRENT_CHAT_READ}
-                  and len(set(manifest['grants']['chats'])) <= 1
+                  and len(chats) == 1
+                  and proposal_binding(receipt_sha256, chats[0]) in trusted_proposals
                   and manifest['alert_route']['default'] == 'info')
     if manifest['kind'] in {'skill', 'watcher'} and chat_local:
         return 0
