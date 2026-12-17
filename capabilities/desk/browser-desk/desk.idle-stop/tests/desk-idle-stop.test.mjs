@@ -26,7 +26,7 @@ function reserveCopy(root) {
 
 const m = await import(pathToFileURL(SCRIPT).href);
 const policy = await m.loadPolicy(POLICY_MODULE);
-const config = m.idleStopConfig({});
+const config = m.idleStopConfig({ ORKESTR_DESK_IDLE_STOP_EXCLUDE: "whatsapp-bridge,example-private-desk" });
 const NOW = Date.parse("2026-11-12T10:00:00.000Z");
 const ago = (minutes) => new Date(NOW - minutes * 60_000).toISOString();
 
@@ -63,7 +63,7 @@ test("importing the script for tests does not start it", () => {
 test("WhatsApp service browsers, VMs and non-browser desks are never eligible", () => {
   const sessions = [
     { slug: "whatsapp-bridge", type: "service", status: "active", service_units: ["codex-whatsapp-bridge.service"], control: { restart: true } },
-    { slug: "whatsapp-can-de-person", type: "service", status: "active", service_units: ["whatsapp-can-de-person.service"], control: { restart: true } },
+    { slug: "example-private-desk", type: "service", status: "active", service_units: ["example-private-desk.service"], control: { restart: true } },
     desk("android-emulator", { service_units: ["android-emulator-xvfb.service", "android-emulator-desk.service"] }),
     desk("wa-windows", { service_units: ["wa-windows-vm.service", "wa-windows-novnc.service"] }),
     desk("oss-acceptance", { service_units: ["oss-acceptance-vm.service", "oss-acceptance-novnc.service"] }),
@@ -80,12 +80,16 @@ test("WhatsApp service browsers, VMs and non-browser desks are never eligible", 
   assert.equal(decisionOf(result, "some-service").reason, "service_browser");
 });
 
-test("the WhatsApp desks stay excluded even if the env list drops them", () => {
-  const cfg = m.idleStopConfig({ ORKESTR_DESK_IDLE_STOP_EXCLUDE: "ppt" });
-  assert.equal(cfg.exclude.has("whatsapp-bridge"), true);
-  assert.equal(cfg.exclude.has("whatsapp-can-de-person"), true);
-  const result = plan({ sessions: [desk("ppt")], prior: { ppt: seen(120) }, cfg });
-  assert.equal(decisionOf(result, "ppt").reason, "excluded");
+test("the deny-list comes from host configuration; the packaged default is empty", () => {
+  assert.equal(m.DEFAULT_EXCLUDE.length, 0);
+  assert.equal(m.idleStopConfig({}).exclude.size, 0);
+  const cfg = m.idleStopConfig({ ORKESTR_DESK_IDLE_STOP_EXCLUDE: "example-private-desk,whatsapp-bridge" });
+  assert.equal(cfg.exclude.has("example-private-desk"), true);
+  const dir = mkdtempSync(path.join(tmpdir(), "deny-"));
+  writeFileSync(path.join(dir, "deny.txt"), "example-file-desk\n");
+  assert.equal(m.idleStopConfig({ ORKESTR_DESK_IDLE_STOP_EXCLUDE_FILE: path.join(dir, "deny.txt") }).exclude.has("example-file-desk"), true);
+  const result = plan({ sessions: [desk("example-private-desk")], prior: { "example-private-desk": seen(120) }, cfg });
+  assert.equal(decisionOf(result, "example-private-desk").reason, "excluded");
 });
 
 test("an idle running desk is stopped after 30 minutes and not before", () => {
@@ -345,6 +349,7 @@ function harness({ leases, ssLines = [] }) {
     ORKESTR_DESK_IDLE_STOP_ENFORCE: "1",
     ORKESTR_DESK_IDLE_STOP_STATE_DIR: stateDir,
     ORKESTR_DESK_IDLE_STOP_LEASES_FILE: path.join(root, "leases.json"),
+    ORKESTR_DESK_IDLE_STOP_EXCLUDE: "whatsapp-bridge",
     ORKESTR_DESK_IDLE_STOP_POLICY_MODULE: POLICY_MODULE,
     ORKESTR_DESK_IDLE_STOP_BROWSERCTL: path.join(root, "stub_browserctl.py"),
     ORKESTR_DESK_IDLE_STOP_SS: path.join(root, "ss"),

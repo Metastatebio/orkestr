@@ -40,11 +40,15 @@ import { readFileSync, appendFileSync } from "node:fs";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { resolve } from "node:path";
 
-export const EXCLUDED = new Set(["whatsapp-bridge", "whatsapp-can-de-person"]);
+// Desk slugs that are never started. The list comes from host configuration
+// (ORKESTR_DESK_AUTOSTART_EXCLUDE, comma separated, or a file named by ORKESTR_DESK_AUTOSTART_EXCLUDE_FILE,
+// one slug per line); the packaged default is empty.
+export const EXCLUDED = new Set();
 export const DEFAULTS = {
   python: "/usr/bin/python3",
   browserctl: "/usr/local/bin/browserctl",
   leasesFile: "/var/lib/orkestr/desktop-leases.json",
+  exclude: EXCLUDED,
   markerDir: "/run/orkestr-desk-idle-stop",
   log: "/var/log/orkestr-desk-autostart.log",
   budgetMs: 90_000,
@@ -61,9 +65,9 @@ const unit = (u) => clean(u);
 
 // A plain browser desk has a display and a browser unit and no VM unit (same rule as desk-idle-stop,
 // which only ever stops these).
-export function startable(session = {}) {
+export function startable(session = {}, exclude = EXCLUDED) {
   const slug = clean(session.slug);
-  if (!SLUG.test(slug) || EXCLUDED.has(slug)) return { ok: false, reason: "excluded" };
+  if (!SLUG.test(slug) || exclude.has(slug)) return { ok: false, reason: "excluded" };
   if (session.managed === false || clean(session.type).toLowerCase() !== "desktop") return { ok: false, reason: "not_a_browser_desk" };
   const units = (Array.isArray(session.service_units) ? session.service_units : []).map(unit);
   const plain = units.some((u) => /-xvfb\.service$/.test(u))
@@ -150,7 +154,7 @@ export async function ensureDesk({ slug, thread, version }, deps, cfg = DEFAULTS
   if (cdpReady(first.session, slug)) return res({ ok: true, started: false, cdp_url: first.session.cdp_url, ...(waitedForStop ? { waited_for_idle_stop: true } : {}) });
   if (!first.session || first.session.slug !== slug) return res({ ok: false, error: "desk_cdp_unavailable", reason: first.timedOut ? "inventory_timeout" : "desk_unknown_or_inventory_failed" });
   // 3. Only a plain browser desk, only under the caller's own lease.
-  const can = startable(first.session);
+  const can = startable(first.session, cfg.exclude || EXCLUDED);
   if (!can.ok) return res({ ok: false, error: "desk_start_refused", reason: can.reason });
   let lease;
   try { lease = heldLease(deps.readLeases(), { slug, thread, version, nowMs: deps.now() }); }
@@ -191,7 +195,20 @@ export function parseArgs(argv) {
   return o;
 }
 
-export async function main(argv = process.argv.slice(2), env = process.env, deps = null, cfg = DEFAULTS) {
+function slugSet(text) {
+  return new Set(String(text ?? "").split(/[,\n]/).map((x) => clean(x).toLowerCase()).filter(Boolean));
+}
+
+// The host's settings: deny-list and lease file. Same lease variable as desk.idle-stop.
+export function autostartConfig(env = process.env, base = DEFAULTS) {
+  const exclude = slugSet(env.ORKESTR_DESK_AUTOSTART_EXCLUDE);
+  const file = clean(env.ORKESTR_DESK_AUTOSTART_EXCLUDE_FILE);
+  if (file) for (const slug of slugSet(readFileSync(file, "utf8"))) exclude.add(slug);
+  return { ...base, exclude, leasesFile: clean(env.ORKESTR_DESK_IDLE_STOP_LEASES_FILE) || base.leasesFile };
+}
+
+export async function main(argv = process.argv.slice(2), env = process.env, deps = null, cfg = null) {
+  cfg = cfg || autostartConfig(env);
   const out = (o, code) => { process.stdout.write(JSON.stringify(o) + "\n"); return code; };
   const o = parseArgs(argv);
   if (!o) return out({ ok: false, error: "usage: desk-ensure.mjs [--slug <slug>] [--print-cdp | --target-json] [--budget-ms 5000..180000]" }, 64);
