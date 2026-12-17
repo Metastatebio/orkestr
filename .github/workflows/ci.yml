@@ -22,15 +22,14 @@ concurrency:
   cancel-in-progress: ${{ github.event_name == 'pull_request' || (github.event_name == 'push' && github.ref == 'refs/heads/integration') }}
 
 jobs:
-  dependency-advisories:
+  dependency-policy:
+    # Keep the required check on the scanner's runner so tests need one less
+    # runner assignment before they can install the reviewed dependencies.
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     env:
       # PR/merge-queue content cannot supply its own scanner or exception policy.
       POLICY_REF: ${{ github.event.pull_request.base.sha || github.event.merge_group.base_sha || github.sha }}
-    outputs:
-      evidence-id: ${{ steps.evidence.outputs.artifact-id }}
-      evidence-digest: ${{ steps.evidence.outputs.artifact-digest }}
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
         with:
@@ -96,19 +95,11 @@ jobs:
           if-no-files-found: error
           retention-days: 14
 
-  dependency-policy:
-    # Stable required-check name for the ORK-478 ruleset; skipped is not success.
-    if: ${{ always() && !cancelled() }}
-    needs: dependency-advisories
-    runs-on: ubuntu-24.04
-    steps:
       - name: Require complete scan and published evidence
         env:
-          RESULT: ${{ needs.dependency-advisories.result }}
-          EVIDENCE_ID: ${{ needs.dependency-advisories.outputs.evidence-id }}
-          EVIDENCE_DIGEST: ${{ needs.dependency-advisories.outputs.evidence-digest }}
+          EVIDENCE_ID: ${{ steps.evidence.outputs.artifact-id }}
+          EVIDENCE_DIGEST: ${{ steps.evidence.outputs.artifact-digest }}
         run: |
-          test "$RESULT" = success
           test -n "$EVIDENCE_ID"
           test -n "$EVIDENCE_DIGEST"
 
