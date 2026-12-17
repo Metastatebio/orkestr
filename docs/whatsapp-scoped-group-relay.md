@@ -296,7 +296,7 @@ With `forwardProgressUpdates`, commentary honours the thread's
 ## Delegated (remote runtime) threads
 
 A relay thread can be delegated to a remote runtime, for example the Rust
-transition adapter (`v2/compat/v1_runtime`). Set the binding's `remoteBackend`,
+transition adapter (`compat/v1_runtime`). Set the binding's `remoteBackend`,
 `remoteThreadId`, `remoteRuntimeEnabled` and `remoteMirrorEnabled`, and keep
 `mirrorToWhatsApp: false`. The relay remains the only WhatsApp sender.
 

@@ -1,6 +1,6 @@
 ---
 name: Install problem
-about: Report a problem with the Orkestr install, quickstart, or demo path
+about: Report a problem with the Orkestr installation or local setup
 labels: bug, install
 ---
 
@@ -19,18 +19,14 @@ What did you expect to happen?
 ## Environment
 
 - OS:
-- Node version:
-- npm version:
 - Docker version, if using Docker:
 - Orkestr version/commit:
-- Install path: Docker, Helm, source, or host-native installer
+- Install path: Docker Compose, an image, or a native package
 
 ## Checks already tried
 
-- [ ] `npm run demo:coding-agent`
-- [ ] `npm run smoke:k3s:oss-demo`
-- [ ] `orkestr doctor`
-- [ ] README quickstart
+- [ ] Followed the README quickstart
+- [ ] Validated the Compose configuration, if applicable
 
 ## Logs
 

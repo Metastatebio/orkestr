@@ -18,8 +18,8 @@ Engine on Linux. The terminal needs Bash and curl. Then run from the repository
 root:
 
 ```bash
-bash v2/packaging/oss/install-local.sh --dry-run
-bash v2/packaging/oss/install-local.sh
+bash packaging/oss/install-local.sh --dry-run
+bash packaging/oss/install-local.sh
 ```
 
 The dry run queries Docker and prints the planned command. It does not pull an

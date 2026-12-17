@@ -12,8 +12,8 @@ not run Cargo, install dependencies, invoke providers, or use existing sessions.
 
 ## Actual candidate capabilities
 
-Source of truth: `v2/apps/server/src/{main,lib,auth,routes}.rs`,
-`v2/crates/contracts/src/lib.rs`, and `v2/tests/intake_process.py`.
+Source of truth: `apps/server/src/{main,lib,auth,routes}.rs`,
+`crates/contracts/src/lib.rs`, and `tests/intake_process.py`.
 
 | Capability | Implemented behavior | Helper coverage |
 | --- | --- | --- |
@@ -42,7 +42,7 @@ compatible native executable with execute permission. It uses neither curl nor
 third-party Python packages. Missing Python fails at the shell entry point;
 Python version, executable, path and port errors fail in preflight.
 
-The candidate's `v2/README.md` lists Rust **1.99.1** and a C compiler for bundled
+The candidate's `README.md` lists Rust **1.99.1** and a C compiler for bundled
 SQLite. Producing the binary is a separate admitted build step. On the owner's
 Mac, after installing those prerequisites and verifying the checkout/toolchain:
 
@@ -66,7 +66,7 @@ random home name without creating it:
 ```sh
 binary="$PWD/v2/target/debug/orkestr-v2-server"
 trial_home="$(python3 -c 'import pathlib,secrets,tempfile; print(pathlib.Path(tempfile.gettempdir()).resolve() / ("orkestr-v2-local-" + secrets.token_hex(12)))')"
-sh v2/local-install/preflight.sh --binary "$binary" --home "$trial_home" --port 48122
+sh local-install/preflight.sh --binary "$binary" --home "$trial_home" --port 48122
 ```
 
 Preflight does not execute the binary, create directories, open a database,
@@ -86,7 +86,7 @@ a filesystem sandbox against untrusted concurrent directory manipulation.
 
 ```sh
 # UNEXECUTED here: creates only the fresh home; runs a real foreground server.
-sh v2/local-install/launch.sh --binary "$binary" --home "$trial_home" --port 48122
+sh local-install/launch.sh --binary "$binary" --home "$trial_home" --port 48122
 # Ctrl-C stops the helper's child; data remains for inspection.
 ```
 
@@ -107,7 +107,7 @@ For smoke, select another fresh home (the launch home is intentionally refused):
 ```sh
 trial_home="$(python3 -c 'import pathlib,secrets,tempfile; print(pathlib.Path(tempfile.gettempdir()).resolve() / ("orkestr-v2-local-" + secrets.token_hex(12)))')"
 # UNEXECUTED here: real native acceptance, including one graceful restart.
-sh v2/local-install/smoke.sh --binary "$binary" --home "$trial_home" --port 48122
+sh local-install/smoke.sh --binary "$binary" --home "$trial_home" --port 48122
 ```
 
 Smoke checks unauthorized access, invalid bootstrap, setup/login, message
@@ -139,8 +139,8 @@ passwords, bootstrap values, bearer tokens or message bodies.
 Offline verification, admitted and executed in this worker:
 
 ```sh
-python3 -m unittest discover -s v2/local-install/tests -v
-for script in v2/local-install/*.sh; do sh -n "$script"; done
+python3 -m unittest discover -s local-install/tests -v
+for script in local-install/*.sh; do sh -n "$script"; done
 ```
 
 These tests use temporary fixtures and mocks for sockets, subprocesses and HTTP;
@@ -158,7 +158,7 @@ Docker Desktop installation alone makes v2 ready. Real run/cancel, result and UI
 gates require their owning lanes to implement and document those surfaces first.
 
 Filesystem isolation now requires the included reviewed Linux
-`v2/local-install/path_identity.py` guard. Preflight refuses missing guard code,
+`local-install/path_identity.py` guard. Preflight refuses missing guard code,
 unsupported platforms (including macOS pending implementation), and ambiguous
 filesystem identity. Consumer wiring tests mock that API; they do not establish
 mount-alias correctness. No host mounts are modified by these tests.

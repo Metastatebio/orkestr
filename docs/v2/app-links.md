@@ -121,7 +121,7 @@ absent in between.
   logged refusal, and `app_links_v1`.
 - **UI:** `apps/ui/tests/app_links.rs`, `tests/route.rs`,
   `tests/request.test.mjs` and `tests/selected_conversation.test.mjs`.
-- **Browser:** `v2/ci/headless-apps.mjs` with `headless-apps-mock.mjs`. It is
+- **Browser:** `ci/headless-apps.mjs` with `headless-apps-mock.mjs`. It is
   run by `headless-workspace.mjs` at desktop and phone widths and saves the
   screenshots `*-apps.png` and `*-apps-empty.png`.
   `headless-shell-navigation.mjs` checks that the header stays on one row at

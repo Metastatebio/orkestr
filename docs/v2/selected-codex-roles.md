@@ -92,7 +92,7 @@ file references, never JSON token values or arguments.
 ```sh
 # Preparation only; this does not start either provider.
 sudo env -i PATH=/usr/bin:/bin LANG=C.UTF-8 \
-  /usr/bin/python3 -I -B v2/packaging/selected_codex_roles.py --plan "$root_plan"
+  /usr/bin/python3 -I -B packaging/selected_codex_roles.py --plan "$root_plan"
 # Review the returned immutable inventory and scope before a separate activation.
 # The controller entrypoint and manifest argument are the existing public ones.
 ```
@@ -103,12 +103,12 @@ The protected-package suite tests role/profile substitutions, aliasing,
 missing/private descriptors, read-only auth mounts and one shared budget:
 
 ```sh
-cd v2/provider-broker
+cd provider-broker
 sudo env -i PATH=/usr/bin:/bin LANG=C.UTF-8 /usr/bin/python3 -B -m unittest \
   test_selected_codex_roles -v
 ```
 
-`v2/tests/selected_codex_roles_http.py` uses a protected ordinary server built
+`tests/selected_codex_roles_http.py` uses a protected ordinary server built
 from the exact same committed source, the public packager/controller/broker,
 real authenticated HTTP and the real selected isolation command. Its native is
 a freshly compiled fixed synthetic ELF; its only account is a fresh dummy.
@@ -121,7 +121,7 @@ for review. It makes no HTTPS requests or actual-provider readiness claim.
 
 ```sh
 sudo env -i PATH=/usr/bin:/bin LANG=C.UTF-8 /usr/bin/python3 -B \
-  v2/tests/selected_codex_roles_http.py "$protected_server" \
+  tests/selected_codex_roles_http.py "$protected_server" \
   --source "$exact_commit" --report "$fresh_report"
 ```
 

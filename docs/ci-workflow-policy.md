@@ -8,7 +8,7 @@ official checkout v6.1.0, setup-node v6.5.0, upload-artifact v4.6.2 and
 download-artifact v4.3.0. Tag refs were resolved through the official GitHub
 `actions/*` repository API, not a third-party mirror.
 
-`npm run security:workflows` parses every workflow with pinned YAML 2.9.1 and
+`node scripts/security/workflow-policy.mjs` parses every workflow with pinned YAML 2.9.1 and
 rejects duplicate keys, aliases/anchors/tags, mutable or unreviewed actions,
 credential persistence, elevated permissions, privileged triggers, self-hosted
 or dynamic runners (except the two exact AWS runner selections described
@@ -34,7 +34,7 @@ labels here, in `scripts/security/workflow-policy.mjs` and in the AWS image.
 
 GitHub-hosted runners are shared, and most of a run's time is spent waiting
 for one. Runs whose result nobody will use are therefore cancelled or skipped.
-`test/ci-run-scheduling.test.js` evaluates the rules below from the workflow
+`tests/policy/ci-run-scheduling.test.mjs` evaluates the rules below from the workflow
 files for every event type.
 
 Each pull request has one concurrency group per workflow (`ci.yml`,
@@ -57,48 +57,29 @@ shared group with `cancel-in-progress: false` would still evict older pending
 runs, so these events use `github.run_id` instead. `v2-publish.yml` keeps its
 own per-tag group that never cancels.
 
-CI accepts branch pushes only on `integration`, plus `v*` tag pushes. Feature
-branches run through `pull_request`, avoiding a duplicate push build for each
-PR update. Use `workflow_dispatch` when a branch needs an explicit independent
+General CI accepts branch pushes only on `integration`. The image publisher
+has a separate beta-tag trigger. Feature branches run through `pull_request`,
+avoiding a duplicate push build for each PR update. Use `workflow_dispatch` when a branch needs an explicit independent
 run. These rules change scheduling only; job names, checkout refs,
 permissions, and immutable scanner policy remain intact. See GitHub's
 [workflow concurrency documentation](https://docs.github.com/en/actions/reference/workflows-and-actions/workflow-syntax#concurrency).
 
-The dependency, secret, and test aggregate jobs, and the `rust-v2` summary,
-run after failures but stop on workflow cancellation (`always() &&
-!cancelled()`). An obsolete aggregate must not hold the concurrency group
-while waiting for a runner. Their commands still reject failed, skipped, or
-missing upstream results. Step-level evidence uploads and registry logout keep
-their cancellation cleanup behavior.
+The dependency and secret gates require completed scans and published evidence.
+The Rust and image summary jobs require their applicable upstream jobs to
+succeed. These jobs stop on workflow cancellation.
 
-## Draft and docs-only pull requests
+## Draft and documentation pull requests
 
-Open a pull request as a draft, and mark it ready for review once its local
-checks (and the remote builder, if you use one) pass. While a PR is a draft,
-only the cheap checks run:
-`syntax`, `secret-scan`, `secret-policy`, `dependency-advisories`,
-`dependency-policy`, `cargo-advisories` and `cargo-policy`. The jobs that
-build or test (`build`, `test`, `smoke`, `image` and the `tests` summary in
-`ci.yml`; `lint`, `service`, `http`, `unit` and `rust-v2`; headless
-rendering; both V2 image builds) report skipped. The workflow policy check
-runs inside `build`, so it also waits until the PR is ready. Marking the PR
-ready (`ready_for_review`) starts the full run on the same commit.
+General CI runs the syntax, policy and scanner checks on drafts. The Cargo
+advisory checks also run. Drafts skip the Rust build and test matrix, headless
+rendering and native image jobs. Marking a PR ready starts the applicable
+checks on the same commit, and manual dispatch can validate an exact draft
+branch on GitHub Actions.
 
-In `ci.yml`, a pull request that changes only files under `docs/` and Markdown
-files (`*.md`) also skips the jobs that build or test. The small `changes` job
-compares the PR's merge base with its head using plain Git and reports
-`docs-only=true` only when every changed path matches. If it cannot list the
-changes, it reports `false` and the full suite runs. The skipped jobs still
-report as skipped, so a docs-only PR can merge. The cheap checks above, and the
-`v2-*` workflows when their path filters match, still run.
-
-Pushes to `integration` always run the full `ci.yml` suite, even for a docs-only
-merge. The release train's required checks
-(`scripts/release-provenance/release-policy.json`) and the provenance
-attestation need `build`, `smoke` and every `test` shard to have succeeded on
-the exact commit, and a skipped job does not count as success. Some Node tests read documentation
-(for example `test/launch-docs.test.js`), so a docs-only PR that breaks one is
-reported by that integration run rather than by the PR.
+Rust and browser workflows filter pushes and pull requests by source paths.
+Image CI filters pushes and reports the required `image` check on every pull
+request. Merge groups run on the combined candidate SHA. Image publication
+uses the dedicated beta-tag workflow.
 
 ## Ephemeral AWS runners for the heavy V2 jobs (ORK-774)
 
@@ -120,7 +101,7 @@ GitHub-hosted runner named at the end of the selection:
 
 - the repository variable `ORKESTR_AWS_RUNNERS` is `on` (set it to anything
   else to send every job back to GitHub-hosted runners at once);
-- the run belongs to `otcan/orkestr`, so forks of the repository never wait
+- the run belongs to `Metastatebio/orkestr`, so forks of the repository never wait
   for runners they do not have;
 - the event is a push to `integration` or a tag, a schedule, a manual run, or
   a pull request whose head branch is in this repository. Pull requests from
@@ -140,7 +121,7 @@ size, lifetime and monthly spend.
 The runner image mirrors the hosted Ubuntu 24.04 paths (user `runner`,
 `/home/runner/work`, `/home/runner/.cargo`), so the Rust dependency caches
 are shared with GitHub-hosted runs. It ships the per-executable Bubblewrap
-user-namespace profile that `v2/tests/ci_lifetime_namespace.py` loads on
+user-namespace profile that `tests/ci_lifetime_namespace.py` loads on
 hosted runners. On a self-hosted runner that script only verifies the
 prerequisite and never changes the host.
 
@@ -151,7 +132,7 @@ prerequisite and never changes the host.
    an annotated tag object if present). Review the commit/diff and permissions.
 2. Update the inventory and every corresponding workflow SHA and version comment
    together. Do not substitute a moving tag, local action or permission exception.
-3. Run `npm run security:workflows` and the workflow/secret/dependency security
+3. Run `node scripts/security/workflow-policy.mjs` and the workflow/secret/dependency security
    tests. Run the exact candidate's CI before requesting integration.
 4. Revert through a reviewed commit restoring the previous known-good pin and
    inventory together. Do not bypass failures by granting write credentials.
@@ -188,17 +169,3 @@ approved inventory of remote refs before claiming complete private-repository
 history coverage. A clean synthetic or range scan does not qualify all refs or
 justify closing security alerts. Retain only aggregate schema-v2 evidence; never
 attach raw/redacted finding payloads to Jira or CI artifacts.
-
-## V2 unsigned iOS runner exception
-
-Only `.github/workflows/v2-ios.yml` may use the exact GitHub-hosted image
-`macos-15`. Other workflows retain the Ubuntu-only runner allowlist (plus the exact AWS
-runner selections in the V2 build and test workflows). Floating, larger,
-other self-hosted and dynamic runner selections remain rejected. This file
-must use only pull-request/push triggers with branch filters that are exactly
-`integration` (the branch V2 pull requests target) or explicit `v2/` branches,
-read-only contents permissions and the existing reviewed immutable action pins;
-checkout must disable credential persistence. No secrets, signing, provisioning
-profiles, certificates, TestFlight or App Store operations are authorized.
-The exception permits unsigned simulator build verification; policy tests are
-not evidence of simulator execution or native acceptance.

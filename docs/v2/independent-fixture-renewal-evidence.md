@@ -8,7 +8,7 @@ resolution were made in that candidate workspace.
 
 Install the existing transaction root plus negative/observation modules as
 specified in independent-fixture-transaction-evidence.md; additionally install
-`v2/acceptance/fixture_renewal.rs` at
+`acceptance/fixture_renewal.rs` at
 `tests/independent_transactions/renewal.rs`. The root now offers a configurable
 claim duration; previous cases retain their original 60-second default. New cases
 use public 10-second claims so store-clock renewal can extend them without

@@ -4,10 +4,7 @@ Describe the user-visible change and the reason for it.
 
 ## Verification
 
-- [ ] `npm run check`
-- [ ] `npm run smoke`
-- [ ] `npm run demo:coding-agent`
-- [ ] `npm run launch:check` for release-facing changes
+List the checks you ran and their results. See [Contributing](../CONTRIBUTING.md) for workspace and workflow checks.
 
 ## Public Safety
 

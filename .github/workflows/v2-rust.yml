@@ -3,14 +3,12 @@ name: Orkestr 2.0 intake checks
 on:
   push:
     branches: [integration]
-    paths: ['v2/**', '.github/workflows/v2-rust.yml', 'scripts/security/cargo-*', 'scripts/security/dependency-*']
+    paths: ['apps/**', 'crates/**', 'provider-broker/**', 'compat/**', 'ci/**', 'packaging/**', 'local-install/**', 'tools/**', 'tests/**', 'vendor/**', 'Cargo.*', 'rust-toolchain.toml', '.github/workflows/v2-rust.yml', 'scripts/security/cargo-*', 'scripts/security/dependency-*']
   pull_request:
     branches: [integration, 'v2/**']
-    paths: ['v2/**', '.github/workflows/v2-rust.yml', 'scripts/security/cargo-*', 'scripts/security/dependency-*']
+    paths: ['apps/**', 'crates/**', 'provider-broker/**', 'compat/**', 'ci/**', 'packaging/**', 'local-install/**', 'tools/**', 'tests/**', 'vendor/**', 'Cargo.*', 'rust-toolchain.toml', '.github/workflows/v2-rust.yml', 'scripts/security/cargo-*', 'scripts/security/dependency-*']
     # Draft PRs run only the advisory scan; ready_for_review starts the full run.
     types: [opened, synchronize, reopened, ready_for_review]
-  # A merge queue tests the exact commit that lands. merge_group takes no path
-  # filter, so every queued change runs the whole suite on the combined head.
   merge_group:
     types: [checks_requested]
     branches: [integration]
@@ -20,8 +18,7 @@ permissions:
   contents: read
 
 # A newer run replaces an older one for the same PR, and a newer push to
-# integration replaces the older integration run. Merge groups and manual runs
-# stay independent.
+# integration replaces the older integration run. Manual runs stay independent.
 concurrency:
   group: ${{ github.workflow }}-${{ (github.event_name == 'pull_request' && format('pr-{0}', github.event.pull_request.number)) || (github.event_name == 'push' && github.ref == 'refs/heads/integration' && format('push-{0}', github.ref)) || github.run_id }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' || (github.event_name == 'push' && github.ref == 'refs/heads/integration') }}
@@ -47,9 +44,6 @@ jobs:
     # GitHub-hosted: keeps two of a round's AWS runners for the longer jobs (ORK-791).
     runs-on: ubuntu-24.04
     timeout-minutes: 20
-    defaults:
-      run:
-        working-directory: v2
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
         with:
@@ -64,7 +58,7 @@ jobs:
       - name: Restore Rust dependency cache
         uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
-          workspaces: v2 -> ../../orkestr-v2-target
+          workspaces: . -> ../orkestr-v2-target
           # Only the integration branch saves; PRs restore its dependency build.
           save-if: ${{ github.ref == 'refs/heads/integration' }}
       - name: Rust format
@@ -77,9 +71,6 @@ jobs:
     # GitHub-hosted: keeps two of a round's AWS runners for the longer jobs (ORK-791).
     runs-on: ubuntu-24.04
     timeout-minutes: 30
-    defaults:
-      run:
-        working-directory: v2
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
         with:
@@ -110,7 +101,7 @@ jobs:
       - name: Restore Rust dependency cache
         uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
-          workspaces: v2 -> ../../orkestr-v2-target
+          workspaces: . -> ../orkestr-v2-target
           # Only the integration branch saves; PRs restore its dependency build.
           save-if: ${{ github.ref == 'refs/heads/integration' }}
       - name: Architecture boundaries
@@ -183,16 +174,16 @@ jobs:
       - name: Kernel-bound service credentials and cache
         working-directory: ${{ github.workspace }}
         run: |
-          sudo env PYTHONDONTWRITEBYTECODE=1 /usr/bin/python3 -I -S -B -m unittest discover -s "$PWD/v2/compat/tests" -p test_service_peer.py -v
-          sudo env PYTHONDONTWRITEBYTECODE=1 /usr/bin/python3 -I -S -B -m unittest discover -s "$PWD/v2/compat/tests" -p test_service_peer_handoff.py -v
-          sudo env PYTHONDONTWRITEBYTECODE=1 /usr/bin/python3 -I -S -B -m unittest discover -s "$PWD/v2/compat/tests" -p test_service_client.py -v
-          sudo env PYTHONDONTWRITEBYTECODE=1 /usr/bin/python3 -B -m unittest discover -s v2/compat/v1_runtime/tests -p test_service_session_cache.py -v
-          sudo env PYTHONDONTWRITEBYTECODE=1 /usr/bin/python3 -B -m unittest discover -s v2/compat/v1_runtime/tests -p test_provision_service_credential.py -v
+          sudo env PYTHONDONTWRITEBYTECODE=1 /usr/bin/python3 -I -S -B -m unittest discover -s "$PWD/compat/tests" -p test_service_peer.py -v
+          sudo env PYTHONDONTWRITEBYTECODE=1 /usr/bin/python3 -I -S -B -m unittest discover -s "$PWD/compat/tests" -p test_service_peer_handoff.py -v
+          sudo env PYTHONDONTWRITEBYTECODE=1 /usr/bin/python3 -I -S -B -m unittest discover -s "$PWD/compat/tests" -p test_service_client.py -v
+          sudo env PYTHONDONTWRITEBYTECODE=1 /usr/bin/python3 -I -S -B tests/run_adapter_tests.py -p test_service_session_cache.py -v
+          sudo env PYTHONDONTWRITEBYTECODE=1 /usr/bin/python3 -I -S -B tests/run_adapter_tests.py -p test_provision_service_credential.py -v
       - name: Scoped V1 runtime compatibility regressions
         working-directory: ${{ github.workspace }}
         run: |
-          python3 -B -m unittest discover -s v2/compat/v1_runtime/tests -v
-          python3 -I -S -B -m unittest discover -s v2/compat/tests -v
+          python3 -I -S -B tests/run_adapter_tests.py -v
+          python3 -I -S -B -m unittest discover -s compat/tests -v
       - name: Mocked provider metadata probe safety
         env:
           PYTHONDONTWRITEBYTECODE: '1'
@@ -212,9 +203,9 @@ jobs:
         env:
           PYTHONDONTWRITEBYTECODE: '1'
         run: |
-          python3 -m unittest discover -s migration/tests -v
-          sudo env PYTHONDONTWRITEBYTECODE=1 /usr/bin/python3 -I -S -B -m unittest discover -s "$PWD/migration/tests" -p test_service_client.py -v
-          python3 acceptance/migration_quarantine_replay.py --checkout .. --revision "$(git rev-parse HEAD)"
+          python3 -I -S -B tests/run_adapter_tests.py migration/tests -v
+          sudo env PYTHONDONTWRITEBYTECODE=1 /usr/bin/python3 -I -S -B tests/run_adapter_tests.py migration/tests -p test_service_client.py -v
+          python3 -I -S -B acceptance/migration_quarantine_replay.py --checkout . --revision "$(git rev-parse HEAD)"
       - name: Protected beta configuration custody regressions
         run: |
           cargo +1.99.1 test --locked -p orkestr-v2-server --lib --no-run --message-format=json > "$RUNNER_TEMP/beta-custody-artifacts.jsonl"
@@ -230,8 +221,6 @@ jobs:
           subprocess.run([binary, 'beta_config::loading::tests::', '--include-ignored'], check=True, timeout=300)
           subprocess.run([binary, 'deploy_maintenance::tests::', '--include-ignored'], check=True, timeout=60)
           PY
-      - name: Offline domain demo smoke check
-        run: cargo +1.99.1 run --locked -p orkestr-v2-demo
 
   http:
     if: ${{ github.event.pull_request.draft != true }}
@@ -243,9 +232,6 @@ jobs:
       (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository)) &&
       fromJSON('["self-hosted","orkestr-aws-x64"]') || 'ubuntu-24.04' }}
     timeout-minutes: 30
-    defaults:
-      run:
-        working-directory: v2
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
         with:
@@ -275,7 +261,7 @@ jobs:
       - name: Restore Rust dependency cache
         uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
-          workspaces: v2 -> ../../orkestr-v2-target
+          workspaces: . -> ../orkestr-v2-target
           # Only the integration branch saves; PRs restore its dependency build.
           save-if: ${{ github.ref == 'refs/heads/integration' }}
       - name: Locked build
@@ -375,9 +361,6 @@ jobs:
         # each: together in one process they took twelve minutes, apart four.
         # The rest is balanced over the others by tests/ci_test_weights.json.
         shard: [1, 2, 3, 4, 5, 6, 7, 8]
-    defaults:
-      run:
-        working-directory: v2
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
         with:
@@ -410,7 +393,7 @@ jobs:
       - name: Restore Rust dependency cache
         uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
-          workspaces: v2 -> ../../orkestr-v2-target
+          workspaces: . -> ../orkestr-v2-target
           shared-key: rust-v2
           # Only the integration branch saves, from one shard; every shard builds the same set.
           save-if: ${{ github.ref == 'refs/heads/integration' && matrix.shard == 3 }}
@@ -480,13 +463,13 @@ jobs:
             [ "$result" = success ] || exit 1
           done
       - name: Prove the workspace tests were split without gaps or repeats
-        run: python3 v2/tests/ci_test_shards.py verify "$RUNNER_TEMP"/v2-evidence/shards/plan-*.json
+        run: python3 tests/ci_test_shards.py verify "$RUNNER_TEMP"/v2-evidence/shards/plan-*.json
 
   cargo-advisories:
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     env:
-      # PR and merge-queue content cannot supply its own scanner or exception policy.
+      # PR content cannot supply its own scanner or exception policy.
       POLICY_REF: ${{ github.event.pull_request.base.sha || github.event.merge_group.base_sha || github.sha }}
       TARGET_COMMIT: ${{ github.event.pull_request.head.sha || github.sha }}
     outputs:
@@ -515,6 +498,17 @@ jobs:
             echo "::notice::The base commit has no Cargo advisory scanner yet; using the candidate's copy."
             scanner="$GITHUB_WORKSPACE/candidate"
             policy_commit="$TARGET_COMMIT"
+          fi
+          # The pre-hoist trusted scanner reads v2/Cargo.lock. Project the
+          # verified root lock into that location for this transition only.
+          if [ -f "$scanner/v2/Cargo.lock" ]; then
+            cd "$GITHUB_WORKSPACE/candidate"
+            test -f Cargo.lock && test ! -L Cargo.lock
+            git diff --no-ext-diff --no-textconv --exit-code "$TARGET_COMMIT" -- Cargo.lock
+            test "$(git cat-file -t "$TARGET_COMMIT:Cargo.lock")" = blob
+            test ! -e v2 && test ! -L v2
+            mkdir v2
+            cp Cargo.lock v2/Cargo.lock
           fi
           node "$scanner/scripts/security/cargo-advisories.mjs" \
             --root "$GITHUB_WORKSPACE/candidate" --commit "$TARGET_COMMIT" \

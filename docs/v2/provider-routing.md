@@ -74,7 +74,7 @@ already executing inside an earlier turn. Lexical classification is bounded
 and depends on the operator vocabulary and scoped conversations; it is not a
 claim of universal semantic classification. Local CLI hooks are supplementary.
 
-`v2/tests/identity_split_provider_policy_http.py` is an opt-in root-only
+`tests/identity_split_provider_policy_http.py` is an opt-in root-only
 acceptance harness using actual Root/Core/HTTP paths and fixed synthetic Claude
 and Codex executables. It has no provider API, live account or deployment side
 effects. Its receipt must name the exact server source and binary; merely

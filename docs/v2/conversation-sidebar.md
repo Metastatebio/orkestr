@@ -149,7 +149,7 @@ source_parent_thread_id}`.
   with `v2-lineage`. Run it as a dry run first, then with `--apply`:
 
 ```sh
-python3 -I -B v2/migration/thread_history.py v2-lineage --v1-home "$V1_HOME" \
+python3 -I -B migration/thread_history.py v2-lineage --v1-home "$V1_HOME" \
   --source-instance orkestr-v1-production --v2-url … --credentials-file CREDS
 ```
 

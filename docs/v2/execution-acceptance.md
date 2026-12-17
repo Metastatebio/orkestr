@@ -24,7 +24,7 @@ No provider sequence, native reference, lease, fence or dispatch locator is
 published in this owner event. The completion EventId is explicit typed linkage;
 no message causation is manufactured.
 
-`v2/fixtures/execution-accepted.json` illustrates the replay event.
+`fixtures/execution-accepted.json` illustrates the replay event.
 Receipt schema 1 carries both completion and acceptance EventIds, original
 requested revision and committed revision, with outcome `succeeded`. Consumers
 must validate variant/schema and identity, preserve atomic replay cursors and

@@ -87,7 +87,7 @@ change is proposed, and cancellation is not partially activated by renewal.
 The selected additive DTO is `FixtureCancellationRequestedEnvelope`, exposed
 through `ConversationEvent::FixtureCancellationRequested`, with schema version
 3 and SSE name `fixture_cancellation_requested`. The JSON fixture is
-`v2/fixtures/fixture-cancellation-requested.json`. Legacy schema-1 message and
+`fixtures/fixture-cancellation-requested.json`. Legacy schema-1 message and
 schema-2 provider observation bytes are unchanged. The envelope retains explicit
 source message/event linkage and canonical conversation sequence. Its payload
 contains only typed run/session IDs and `outcome`: `not_dispatched` for a
@@ -106,7 +106,7 @@ issued control-purpose/new-fence rule; no binding reuse is granted.
 ## Stopped acknowledgement compatibility checkpoint
 
 `FixtureProviderStoppedEnvelope` is a distinct schema-4 replay variant, SSE name
-`fixture_provider_stopped`, with fixture `v2/fixtures/fixture-provider-stopped.json`.
+`fixture_provider_stopped`, with fixture `fixtures/fixture-provider-stopped.json`.
 Its metadata payload contains typed run/session IDs, positive contiguous provider
 run sequence and singleton `receipt_state: cancelled`. It carries the same public
 canonical scope/event/time and explicit source linkage as the other fixture

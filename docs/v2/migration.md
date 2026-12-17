@@ -3,7 +3,7 @@
 Status: target runbook, 2026-10-18. The implementation tasks must make this executable and attach evidence. At this revision there is no verified v2 server binary, Cargo demo or installer. Do not run documentation-only commands as though those targets exist.
 
 For schema changes to the V2 SQLite store, see the
-[reviewed down-step workflow](../../v2/crates/store-sqlite/migrations-down/README.md).
+[reviewed down-step workflow](../../crates/store-sqlite/migrations-down/README.md).
 
 ## 1. Separate installation contract
 

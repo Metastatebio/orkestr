@@ -24,6 +24,6 @@ The bytes of `0121_ledger_task_links.sql` match the pre-fix branch. The SHA-384 
 | `cargo test --offline --locked -p orkestr-v2-contracts --features uuid/v4` | 107 passed, including both legacy JSON fixtures |
 | `cargo test --offline --locked -p orkestr-runtime --lib execution::house_rules` | 11 passed |
 | Clippy with `--all-targets --features uuid/v4 -- -D warnings` for the four changed Rust crates | Passed |
-| `python3 -B -m unittest discover -s v2/tools/tests` | 166 passed, including the 33 ledger tool tests |
+| `python3 -B -m unittest discover -s tools/tests` | 166 passed, including the 33 ledger tool tests |
 
 Rust commands used the shared target, disabled incremental compilation, and ran at the requested CPU and I/O priorities. The supplied shim expects the Cargo executable as its first argument. Checks used the installed Cargo proxy with the requested PATH, including a final format check through the shim. Store and server tests used fresh fixture homes. The standalone contracts suite needed `uuid/v4` for existing tests that generate UUIDs.

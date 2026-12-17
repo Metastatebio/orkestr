@@ -289,13 +289,13 @@ These are proposed module locations, not claims that the files already exist.
 
 | Location | Responsibility |
 | --- | --- |
-| `v2/crates/contracts/src/ledger/` | Shared task, request, response, event, command and receipt types |
-| `v2/crates/application/` | Ledger application/storage ports and command invariants |
-| `v2/crates/store-sqlite/src/ledger/` | Transactions, queries, reconciliation, deduplication and migration logic |
-| `v2/crates/store-sqlite/migrations/` | Additive schema changes and indexes |
-| `v2/apps/server/src/ledger_http/` | Authenticated API, agent tools and ledger queries |
-| `v2/apps/server/src/window_runtime/` | Continuation admission, queue linkage and run observations |
-| `v2/apps/ui/src/ledger/` | Global ledger, thread task view and request forms |
+| `crates/contracts/src/ledger/` | Shared task, request, response, event, command and receipt types |
+| `crates/application/` | Ledger application/storage ports and command invariants |
+| `crates/store-sqlite/src/ledger/` | Transactions, queries, reconciliation, deduplication and migration logic |
+| `crates/store-sqlite/migrations/` | Additive schema changes and indexes |
+| `apps/server/src/ledger_http/` | Authenticated API, agent tools and ledger queries |
+| `apps/server/src/window_runtime/` | Continuation admission, queue linkage and run observations |
+| `apps/ui/src/ledger/` | Global ledger, thread task view and request forms |
 | Existing `packages/connectors/` WhatsApp path | Correlation, command intake and delivery integration |
 | Existing connected-assistant MCP facade | Scoped ledger reads and writes with preserved actor identity |
 
@@ -684,7 +684,7 @@ Migration 0109 adds `ledger_enrollments`, `ledger_tasks`, `ledger_requests`, `le
   An open notice of either kind covers the continuation. Either notice covers its input permanently, and a newly admitted input can get its own notice if stranded.
   Resume or a newer answer closes the notice, as does a successful rebind or cut release.
   The notice leaves the input untouched. Without a task, the owner is asked only to answer again.
-- **Interfaces.** The global header opens "Needs you" at `#ledger`, where unresolved requests are grouped by conversation. The header, chat list and chat strip share an owner-scoped snapshot from `GET /api/v2/ledger/needs-you`. The snapshot contains up to 200 oldest unresolved cards and exact counts by conversation. The ledger reports how many cards it omitted. The browser refreshes on live watch changes, with a fallback of at least one minute while visible. The agent tool is `v2/tools/ledger.py`, opted in through `agent_timers.ledger_tool`. That setting alone reaches no conversation. Only a Deep turn of a conversation that Core finds enrolled at dispatch gets the ledger note, with or without chat rules. A new chat's generated rules never carry it, and unenrolling removes it from the next turn.
+- **Interfaces.** The global header opens "Needs you" at `#ledger`, where unresolved requests are grouped by conversation. The header, chat list and chat strip share an owner-scoped snapshot from `GET /api/v2/ledger/needs-you`. The snapshot contains up to 200 oldest unresolved cards and exact counts by conversation. The ledger reports how many cards it omitted. The browser refreshes on live watch changes, with a fallback of at least one minute while visible. The agent tool is `tools/ledger.py`, opted in through `agent_timers.ledger_tool`. That setting alone reaches no conversation. Only a Deep turn of a conversation that Core finds enrolled at dispatch gets the ledger note, with or without chat rules. A new chat's generated rules never carry it, and unenrolling removes it from the next turn.
 - **Known limits.**
   - `task.control` relays treat the served owner message as the instruction; the agent interprets it.
   - Provider-id message links and request-card delivery state are L4b.
@@ -1000,20 +1000,20 @@ decision record before it can permit this deletion.
 
 Repository sources are pinned to the inspected integration commit. External documentation was checked on 8 December 2026. Product examples, proposed APIs, module names, backlog items and service targets are design proposals.
 
-- **S1:** [Rust V2 workspace](https://github.com/otcan/orkestr/blob/f16ad10291760f86b052e337755181d347bc5cbb/v2/Cargo.toml).
-- **S2:** [Dioxus UI manifest](https://github.com/otcan/orkestr/blob/f16ad10291760f86b052e337755181d347bc5cbb/v2/apps/ui/Cargo.toml).
-- **S3:** [Authoritative SQLite adapter](https://github.com/otcan/orkestr/blob/f16ad10291760f86b052e337755181d347bc5cbb/v2/crates/store-sqlite/src/lib.rs).
-- **S4:** [Application storage port](https://github.com/otcan/orkestr/blob/f16ad10291760f86b052e337755181d347bc5cbb/v2/crates/application/src/lib.rs).
-- **S5:** [Durable execution-window queue schema](https://github.com/otcan/orkestr/blob/f16ad10291760f86b052e337755181d347bc5cbb/v2/crates/store-sqlite/migrations/0047_execution_window_queue.sql).
-- **S6:** [Atomic source continuation and dispatch validation](https://github.com/otcan/orkestr/blob/f16ad10291760f86b052e337755181d347bc5cbb/v2/crates/store-sqlite/src/source_continuation.rs).
-- **S7:** [Cross-thread asks schema and author provenance](https://github.com/otcan/orkestr/blob/f16ad10291760f86b052e337755181d347bc5cbb/v2/crates/store-sqlite/migrations/0078_thread_asks.sql).
-- **S8:** [Thread-ask API and admission rules](https://github.com/otcan/orkestr/blob/f16ad10291760f86b052e337755181d347bc5cbb/v2/apps/server/src/thread_asks_http.rs).
+- **S1:** [Rust V2 workspace](https://github.com/otcan/orkestr/blob/f16ad10291760f86b052e337755181d347bc5cbb/Cargo.toml).
+- **S2:** [Dioxus UI manifest](https://github.com/otcan/orkestr/blob/f16ad10291760f86b052e337755181d347bc5cbb/apps/ui/Cargo.toml).
+- **S3:** [Authoritative SQLite adapter](https://github.com/otcan/orkestr/blob/f16ad10291760f86b052e337755181d347bc5cbb/crates/store-sqlite/src/lib.rs).
+- **S4:** [Application storage port](https://github.com/otcan/orkestr/blob/f16ad10291760f86b052e337755181d347bc5cbb/crates/application/src/lib.rs).
+- **S5:** [Durable execution-window queue schema](https://github.com/otcan/orkestr/blob/f16ad10291760f86b052e337755181d347bc5cbb/crates/store-sqlite/migrations/0047_execution_window_queue.sql).
+- **S6:** [Atomic source continuation and dispatch validation](https://github.com/otcan/orkestr/blob/f16ad10291760f86b052e337755181d347bc5cbb/crates/store-sqlite/src/source_continuation.rs).
+- **S7:** [Cross-thread asks schema and author provenance](https://github.com/otcan/orkestr/blob/f16ad10291760f86b052e337755181d347bc5cbb/crates/store-sqlite/migrations/0078_thread_asks.sql).
+- **S8:** [Thread-ask API and admission rules](https://github.com/otcan/orkestr/blob/f16ad10291760f86b052e337755181d347bc5cbb/apps/server/src/thread_asks_http.rs).
 - **S9:** [Current WhatsApp chat provisioning and relay design](https://github.com/otcan/orkestr/blob/f16ad10291760f86b052e337755181d347bc5cbb/docs/v2/new-whatsapp-chat.md).
 - **S10:** [Connector MCP gateway and durable delivery ownership](https://github.com/otcan/orkestr/blob/f16ad10291760f86b052e337755181d347bc5cbb/docs/connectors-mcp.md).
-- **S11:** [Execution-scoped worker tasks](https://github.com/otcan/orkestr/blob/f16ad10291760f86b052e337755181d347bc5cbb/v2/crates/store-sqlite/migrations/0026_worker_tasks.sql).
-- **S12:** [Job-application conversation tracker](https://github.com/otcan/orkestr/blob/f16ad10291760f86b052e337755181d347bc5cbb/v2/crates/store-sqlite/migrations/0074_conversation_trackers.sql).
-- **S13:** [Execution-window dispatcher and credential handling](https://github.com/otcan/orkestr/blob/f16ad10291760f86b052e337755181d347bc5cbb/v2/apps/server/src/window_runtime/dispatch.rs).
-- **S14:** [Durable timer controller and supervisor authorization](https://github.com/otcan/orkestr/blob/f16ad10291760f86b052e337755181d347bc5cbb/v2/apps/server/src/timer_http/durable.rs).
+- **S11:** [Execution-scoped worker tasks](https://github.com/otcan/orkestr/blob/f16ad10291760f86b052e337755181d347bc5cbb/crates/store-sqlite/migrations/0026_worker_tasks.sql).
+- **S12:** [Job-application conversation tracker](https://github.com/otcan/orkestr/blob/f16ad10291760f86b052e337755181d347bc5cbb/crates/store-sqlite/migrations/0074_conversation_trackers.sql).
+- **S13:** [Execution-window dispatcher and credential handling](https://github.com/otcan/orkestr/blob/f16ad10291760f86b052e337755181d347bc5cbb/apps/server/src/window_runtime/dispatch.rs).
+- **S14:** [Durable timer controller and supervisor authorization](https://github.com/otcan/orkestr/blob/f16ad10291760f86b052e337755181d347bc5cbb/apps/server/src/timer_http/durable.rs).
 - **S15:** [Meta service-message types, customer-service windows and delivery semantics](https://developers.facebook.com/documentation/business-messaging/whatsapp/messages/send-messages/).
 - **S16:** [Meta Groups API capabilities and restrictions](https://developers.facebook.com/documentation/business-messaging/whatsapp/groups/).
 - **S17:** [SQLite WAL documentation](https://www.sqlite.org/wal.html).

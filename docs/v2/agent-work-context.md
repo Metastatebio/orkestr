@@ -29,7 +29,7 @@ use existing scoped commands. They add no permission, continuation admission,
 natural-answer binding or new work facade.
 
 The web UI is read-only for creating, editing, reordering and undoing goals and
-tasks. Use the [agent ledger helper](../../v2/tools/ledger.py) for scoped changes
+tasks. Use the [agent ledger helper](../../tools/ledger.py) for scoped changes
 through `POST /api/v2/conversations/{id}/ledger/commands`. Authorized integrations
 can use `POST /api/v2/ledger/commands` for supported owner commands and
 `GET /api/v2/ledger/tasks` to read tasks. To relay an owner’s “Not a task” undo,

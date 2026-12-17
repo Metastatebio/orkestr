@@ -16,7 +16,7 @@ implementation model turns at once. Existing 1.x workers keep their assignments.
 
 | Lane / branch | First bounded deliverable | Boundary |
 |---|---|---|
-| Core: `v2/s0-core` | SQLx journal/projection and kill/reopen/idempotency tests | `v2/crates/orkestr-store-sqlite`; schema authority |
+| Core: `v2/s0-core` | SQLx journal/projection and kill/reopen/idempotency tests | `crates/orkestr-store-sqlite`; schema authority |
 | UI: `v2/s0-ui` | Dioxus composer/streaming/reconnect prototype and measured gate report | Isolated manifest/target until reviewed; no DB imports; iOS build blocked on verified macOS/Xcode availability |
 | Runtime: `v2/s0-runtime` | Offline adapter protocol/fake busy-session harness | Synthetic events only; no Codex/Claude calls or credential probing |
 | Verification: `v2/s0-verification` | Source-backed parity inventory, independent failure review, then copy-only importer | Synthetic snapshot first; no live stores or effects |

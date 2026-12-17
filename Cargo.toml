@@ -1,0 +1,31 @@
+[workspace]
+resolver = "2"
+members = ["crates/orkestr-domain", "crates/contracts", "crates/application", "crates/store-sqlite", "apps/server", "crates/orkestr-runtime", "apps/ui", "crates/restricted", "crates/mail-reader"]
+
+[workspace.package]
+edition = "2021"
+license = "MIT"
+version = "2.0.0-beta.6"
+
+[workspace.dependencies]
+serde = { version = "=1.0.228", features = ["derive"] }
+serde_json = "=1.0.157"
+uuid = { version = "=1.18.1", features = ["serde"] }
+tokio = { version = "=1.51.6", features = ["macros", "rt-multi-thread", "net", "signal", "time", "sync"] }
+sqlx = { version = "=0.8.6", default-features = false, features = ["runtime-tokio", "sqlite", "migrate", "macros"] }
+sha2 = "=0.10.9"
+
+thiserror = "=2.0.17"
+tempfile = "=3.23.0"
+
+# Browser bundle only (selected by apps/ui/scripts/bundle.sh): smallest code
+# for the WebAssembly download; the server keeps the plain release profile.
+[profile.wasm-release]
+inherits = "release"
+opt-level = "s"
+lto = true
+codegen-units = 1
+
+# Temporary upstream SQLite security compatibility patch; see vendor provenance.
+[patch.crates-io]
+sqlx-sqlite = { path = "vendor/sqlx-sqlite-0.8.6" }

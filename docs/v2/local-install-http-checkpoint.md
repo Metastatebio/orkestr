@@ -9,19 +9,19 @@ The assigned binary SHA-256 was verified before copying. Server source was
 reported as `c8358b7fdd6fadbd3853a9067157f4c3876d394e`; UI source was reported as
 `e9ea830e61614b792e77c8df01d968818530f567`. These are supplied build provenance,
 not independently reproduced builds. Exact hashes/check results are in
-[`real-package-checkpoint.json`](../../v2/local-install/tests/real-package-checkpoint.json).
+[`real-package-checkpoint.json`](../../local-install/tests/real-package-checkpoint.json).
 The UI inventory digest hashes compact sorted JSON of relative-path/SHA-256
 pairs. All ten files, including the 1,447,668-byte WASM, matched HTTP bytes.
 
 Executed command shape (operational paths intentionally omitted):
 
 ```sh
-python3 -B v2/local-install/tests/real_package.py \
+python3 -B local-install/tests/real_package.py \
   --binary "$assigned_binary" --expected-binary-sha256 "$assigned_sha256" \
   --ui-dist "$assigned_ui_dist" --source-commit "$server_commit" \
   --ui-source-commit "$ui_commit" --parent "$fresh_private_parent" \
   --port "$assigned_unused_loopback_port"
-python3 -B -m unittest discover -s v2/local-install/tests -v
+python3 -B -m unittest discover -s local-install/tests -v
 ```
 
 The opt-in probe copies artifacts, installs a fresh private home, checks version,

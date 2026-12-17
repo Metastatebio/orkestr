@@ -43,7 +43,7 @@ real Rust bridge decoder is also exercised for malformed-variant resync.
 The local commands are wrapper `test --offline --locked -p orkestr-v2-ui --tests`,
 `build --offline --locked -p orkestr-v2-ui --no-default-features --features web
 --target wasm32-unknown-unknown`, and `clippy --offline --locked -p orkestr-v2-ui
---all-targets -- -D warnings`, plus `node --test v2/apps/ui/tests/*.test.mjs`.
+--all-targets -- -D warnings`, plus `node --test apps/ui/tests/*.test.mjs`.
 These remain unit/build/bridge evidence; live mixed rendering is a separate CI
 gate. No browser was launched and no auth/native/readiness acceptance is added.
 

@@ -37,7 +37,7 @@ the chat's own, and lists it only after **Show files of all chats**.
 
 Core is the web-facing process and never opens project folders; on a
 split-identity host it has no access to them at all. A small reader,
-`v2/tools/workspace_reader.py`, runs as the folders' owner (the executor
+`tools/workspace_reader.py`, runs as the folders' owner (the executor
 account) and answers Core over a Unix socket that only Core can use. All
 confinement is enforced in the reader:
 

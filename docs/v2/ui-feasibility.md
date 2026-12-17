@@ -39,7 +39,7 @@ slice; a macOS simulator build remains blocked, rather than passed or waived.
 
 ## Component and transport boundaries
 
-Source is implemented in `v2/apps/ui`. Separate shell/navigation, conversation,
+Source is implemented in `apps/ui`. Separate shell/navigation, conversation,
 composer, run/status presentation and transport/projection modules. Use
 Assistant, Projects, Attention, History and Settings navigation. A project
 opens its canonical conversation; fast/deep/worker details appear under Work
@@ -54,8 +54,8 @@ JSON HTTP commands and authenticated SSE against the actual server.
 
 Core's published intake contract is pinned to
 `e2de7312093fdffcd7a8b6111efa546af89bf929` (PR #78): DTOs in
-`v2/crates/contracts/src/lib.rs`, routes/auth in `docs/v2/api-v0-intake.md`, and
-synthetic JSON examples in `v2/fixtures/*.json`. API `contract_version: 0`,
+`crates/contracts/src/lib.rs`, routes/auth in `docs/v2/api-v0-intake.md`, and
+synthetic JSON examples in `fixtures/*.json`. API `contract_version: 0`,
 event `schema_version: 1`, and SQLite migration `0001_intake.sql` are separate
 version axes. The intake contract provides:
 
@@ -81,7 +81,7 @@ version axes. The intake contract provides:
 Implement against that exact published contract commit. A published response
 shape alone does not prove server or client acceptance.
 
-Read-only inspection of Core's published `v2/fixtures/*.json` and
+Read-only inspection of Core's published `fixtures/*.json` and
 `docs/v2/api-v0-intake.md` confirms seven synthetic JSON examples and these
 additional integration constraints:
 
@@ -184,7 +184,7 @@ backwards watermarks, mismatched conversations and nonadvancing cursors.
 
 These are source changes, not compiled UI acceptance. At source checkpoint
 `bfa9e21dc51fc69449fea7732b05ec2ccaafb7b5`, the UI author ran
-`node --test v2/apps/ui/tests/*.test.mjs`: 13 passed (seven HTTP bridge and six
+`node --test apps/ui/tests/*.test.mjs`: 13 passed (seven HTTP bridge and six
 SSE bridge cases). The last two SSE cases cover coalesced backlog and oversized
 complete frames. Independent source review applies to the earlier
 `8d4049dcf67922d583eb0c21231105922ce52b26` with eleven authored Node cases;

@@ -10,11 +10,11 @@ performed by CI or by default commands; every writing command needs `--apply`.
 
 | Piece | Location | Role |
 | --- | --- | --- |
-| Contract | `v2/crates/contracts/src/archived_history.rs` | `ArchivedImportRequest/Receipt`, status, page DTOs and bounds |
-| Store | `v2/crates/store-sqlite/src/archived_history/`, migration `0046_archived_history.sql` | Append-only archive tables linked to an owned conversation; no references to messages, events, inbox, outbox or runs |
+| Contract | `crates/contracts/src/archived_history.rs` | `ArchivedImportRequest/Receipt`, status, page DTOs and bounds |
+| Store | `crates/store-sqlite/src/archived_history/`, migration `0046_archived_history.sql` | Append-only archive tables linked to an owned conversation; no references to messages, events, inbox, outbox or runs |
 | HTTP | `apps/server/src/archived_history_http.rs` | `POST/GET /api/v2/conversations/{id}/archived-history`, `GET …/archived-history/status` (owner Bearer or browser cookie+CSRF; 8 MiB body limit) |
-| CLI | `v2/migration/thread_history.py` | `v1-export`, `v2-import`, `v2-status`, `v2-export`, `v1-append` |
-| E2E | `v2/acceptance/thread_history_e2e.py` | Real server, synthetic V1 home; run in CI after the locked build |
+| CLI | `migration/thread_history.py` | `v1-export`, `v2-import`, `v2-status`, `v2-export`, `v1-append` |
+| E2E | `acceptance/thread_history_e2e.py` | Real server, synthetic V1 home; run in CI after the locked build |
 
 ## Semantics
 
@@ -89,7 +89,7 @@ V2 origin defaults to the URL; pass `--origin` if the server has an explicit
 `ORKESTR_V2_ORIGIN`. All reports are JSON counts/IDs/checksums only.
 
 ```sh
-M=v2/migration/thread_history.py
+M=migration/thread_history.py
 V1_HOME=/path/to/v1/home          # read-only use
 OUT=/var/tmp/orkestr-history/$(date -u +%Y%m%dT%H%M%SZ)
 mkdir -p -m 700 "$OUT"

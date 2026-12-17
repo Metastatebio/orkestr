@@ -1,6 +1,6 @@
 # Isolated backend performance checkpoint
 
-`v2/acceptance/intake_performance.py` measures the ordinary Rust server through
+`acceptance/intake_performance.py` measures the ordinary Rust server through
 loopback HTTP with synthetic credentials and data. It never connects to an
 existing server, runs a provider, or reads a deployment home. Only its own child
 is signalled. Linux is required for this process probe.
@@ -49,8 +49,8 @@ Failed/incomplete runs preserve their attempted samples and cannot pass. A run
 must not be repeated just to obtain a better percentile.
 
 ```sh
-PYTHONDONTWRITEBYTECODE=1 python3 -m unittest discover -s v2/acceptance -p test_intake_performance.py
-python3 v2/acceptance/intake_performance.py \
+PYTHONDONTWRITEBYTECODE=1 python3 -m unittest discover -s acceptance -p test_intake_performance.py
+python3 acceptance/intake_performance.py \
   --binary /private/artifacts/server --binary-sha256 FULL_SHA256 \
   --source-checkout /workspace/orkestr --source-revision FULL_COMMIT \
   --evidence-dir /private/evidence/intake

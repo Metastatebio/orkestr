@@ -18,22 +18,11 @@ JavaScript syntax checks and workflow policy checks do not establish a browser
 pass. Managed-desktop, interactive authentication, physical-device and native
 iOS acceptance remain separate pending gates.
 
-Worker branch pushes do not independently launch these checks. The Rust and
-browser workflows filter `pull_request.branches` by **base branch** (`v2/**`),
-not the candidate head branch. They therefore check exact heads targeting V2
-branches; they do not currently cover a future promotion PR targeting `main`.
-Push checks remain on `v2/rust-rewrite`.
-
-`workflow_dispatch` is configured, but manual dispatch is not currently available:
-GitHub requires the workflow file on the default branch, where these V2 files are
-absent. Its configuration must not be reported as an available manual validation
-path. Do not merge unfinished V2 work into `main` to enable it.
-
-Before any future promotion PR targeting `main`, a separately reviewed workflow
-change must explicitly cover that base branch with both locked Rust checks and
-CI headless rendering. Verify that both jobs actually run and pass on the exact
-promotion candidate, without a skip-as-success substitute. This is a promotion
-prerequisite, not authorization to promote, release or deploy V2.
+Pull requests targeting `integration` run the workflow when browser,
+workspace or build inputs change. Draft pull requests skip the browser job.
+Marking a pull request ready for review starts the applicable checks. Integration
+pushes use the same path filters. Merge groups test the combined candidate SHA.
+The workflow also supports manual dispatch on a selected branch.
 
 Per-workflow/per-PR concurrency cancels only superseded PR runs. Configured manual
 and integration push runs use unique run IDs and are never cancelled by that

@@ -39,7 +39,7 @@ the link and code shown in your browser. Codex requires that sign-in; an API
 key does not replace it in this release. Claude is optional. Choose **Activate
 models**, then create a thread and send a simple message. A working setup page
 or local health check alone does not establish a provider login or a real
-model answer. See the [full V2 instructions](../v2/README.md#quick-start-one-docker-run).
+model answer. See the [full V2 instructions](../README.md#quick-start-one-docker-run).
 
 ## Return to an existing installation
 
@@ -64,7 +64,7 @@ upgrade, rollback and stopped-state restore remain unqualified in beta.6.
 
 ## Source development and legacy V1
 
-For current source, follow the [V2 Compose instructions](../v2/README.md#build-from-source-with-docker-compose)
+For current source, follow the [V2 Compose instructions](../README.md#build-from-source-with-docker-compose)
 and [contributing guide](../CONTRIBUTING.md). The old Node startup and Agent Job
 commands are documented separately in the [legacy V1 guide](../README.v1.md)
 and [Agent Job runner reference](spec/agent-job-runner.md).

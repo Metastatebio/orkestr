@@ -27,6 +27,6 @@ Validation uses synthetic channel frames for all six states before native init
 and after a terminal, plus negative authority, scope, identity, and bound cases:
 
 ```sh
-cd v2/provider-broker
+cd provider-broker
 python3 -B -m unittest discover -p 'test_claude*.py'
 ```

@@ -26,7 +26,7 @@ are **unexecuted** and require locally chosen paths, full source commit, and an
 assigned unused port. No shared-host port/home is authorized by this document.
 
 ```sh
-python3 v2/packaging/package.py \
+python3 packaging/package.py \
   --binary "$native_binary" --output "$fresh_package_directory" \
   --version 0.1.0-local --source-commit "$full_source_commit"
 # Add --ui-dist "$built_web_dist" only when a real built UI bundle is available.
@@ -172,7 +172,7 @@ claim that restore or migration is complete.
 ## Executed checks and pending acceptance
 
 ```sh
-python3 -B -m unittest discover -s v2/local-install/tests -v
+python3 -B -m unittest discover -s local-install/tests -v
 ```
 
 Tests exercise actual synthetic filesystem/package installs, upgrades and SQLite

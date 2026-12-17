@@ -7,8 +7,8 @@ that the reported value equals the SHA256 of the tracked lifetime module.
 The trusted scanner configuration now permits only that exact fingerprint on a
 whole `reaping.py` inventory-entry line in either of these exact paths:
 
-- `v2/provider-broker/codex-package.json`
-- `v2/provider-broker/claude-package.json`
+- `provider-broker/codex-package.json`
+- `provider-broker/claude-package.json`
 
 The path and line conditions are combined with AND and apply only to the
 `generic-api-key` rule. A changed fingerprint needs a fresh review. Other fields,

@@ -1,7 +1,7 @@
 # API v0: durable intake slice
 
 This is a reviewable first increment, not M1 completion. Shared types are in
-`v2/crates/contracts`; synthetic examples are in `v2/fixtures`. Scope uses a
+`crates/contracts`; synthetic examples are in `fixtures`. Scope uses a
 serde-tagged object: `{"kind":"global"}` or
 `{"kind":"project","project_id":"<uuid>"}`. IDs are distinct UUID newtypes.
 

@@ -59,7 +59,7 @@ ACK-only and exit-only negatives, buffered progress, actual zero-byte and partia
 native writes followed by revocation, original host process disappearance before
 Cancelled, and persistence replay after a real SQLite writer lock.
 
-`v2/tests/owned_claude_stop_http.py` exercises the mounted ordinary server through
+`tests/owned_claude_stop_http.py` exercises the mounted ordinary server through
 cookie/Origin/CSRF authentication with a synthetic executable. It covers a single
 Stop intent after progress advances, durable held input, inert receipt replay,
 fresh post-Stop input, and ACK-only, foreign-terminal, and revoked-session

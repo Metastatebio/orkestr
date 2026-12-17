@@ -2,7 +2,7 @@
 
 The desktop lease client discovers and reserves desks. A CDP inspector reads
 web-page state. Chrome's own menus and saved-login suggestions require native
-desktop input. `v2/tools/desktop_control.py` supplies that input through the
+desktop input. `tools/desktop_control.py` supplies that input through the
 existing authenticated host-command integration; it also writes private PNGs
 which the conversation's agent can open with its image viewer.
 

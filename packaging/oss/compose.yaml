@@ -1,0 +1,44 @@
+name: orkestr-v2-beta
+services:
+  orkestr:
+    image: orkestr-v2-beta:local
+    # No fixed platform: Docker builds natively for the host (linux/amd64 on
+    # x86_64 Linux, linux/arm64 on Apple Silicon Docker Desktop or ARM Linux).
+    build:
+      context: ../..
+      dockerfile: packaging/oss/Dockerfile
+      # Only builds need the exact public commit. The quickstart writes it to
+      # packaging/oss/.env, so everyday exec/logs/restart/down commands work
+      # in any terminal; a build without it is refused by the Dockerfile.
+      args:
+        SOURCE_COMMIT: ${ORKESTR_SOURCE_COMMIT:-}
+        SOURCE_REPOSITORY:
+        BUILD_JOBS: ${ORKESTR_BUILD_JOBS:-2}
+    ports:
+      - "127.0.0.1:19822:19823"
+    # This compose service is published on loopback only. Remote/exposed
+    # deployments must leave local account setup disabled and use the token.
+    environment:
+      ORKESTR_OSS_LOCAL_SETUP: "1"
+    volumes:
+      - state:/state
+      - credentials:/credentials
+    tmpfs:
+      - /tmp:rw,nosuid,nodev,size=256m
+    security_opt:
+      - no-new-privileges:true
+    # Root manager verifies the exact dropped server via /proc/<pid>/exe.
+    # Provider UID 10001 has no effective capabilities; no host PID namespace.
+    cap_add:
+      - SYS_PTRACE
+    pids_limit: 256
+    stop_grace_period: 45s
+    restart: "no"
+    healthcheck:
+      test: [CMD, /usr/bin/python3, -I, -S, -B, /opt/orkestr/source/packaging/oss/runtime.py, health]
+      interval: 5s
+      timeout: 3s
+      retries: 30
+volumes:
+  state:
+  credentials:

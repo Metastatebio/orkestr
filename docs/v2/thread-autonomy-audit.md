@@ -1,7 +1,7 @@
 # Thread-autonomy preservation audit
 
 This is an offline, read-only evidence tool for the thread-based work contract
-and lighter Task Center. It extends `v2/migration/migrate.py`; it does not add a
+and lighter Task Center. It extends `migration/migrate.py`; it does not add a
 scheduler, dispatcher, migration writer, or management interface.
 
 ## What it proves
@@ -58,13 +58,13 @@ unrelated writers quiescent if the intended assertion is zero mutation. If work
 continues between copies, legitimate changes will appear and require review.
 
 ```sh
-python3 -B v2/migration/migrate.py autonomy-snapshot \
+python3 -B migration/migrate.py autonomy-snapshot \
   /private/audit/before.sqlite /private/audit/before.json \
   --source-revision 1111111111111111111111111111111111111111
-python3 -B v2/migration/migrate.py autonomy-snapshot \
+python3 -B migration/migrate.py autonomy-snapshot \
   /private/audit/after.sqlite /private/audit/after.json \
   --source-revision 2222222222222222222222222222222222222222
-python3 -B v2/migration/migrate.py autonomy-compare \
+python3 -B migration/migrate.py autonomy-compare \
   /private/audit/before.json /private/audit/after.json \
   /private/audit/shadow-report.json
 ```
@@ -92,10 +92,10 @@ Snapshot the independently prepared older-schema copy, then compare it against
 the current-schema snapshot:
 
 ```sh
-python3 -B v2/migration/migrate.py autonomy-snapshot \
+python3 -B migration/migrate.py autonomy-snapshot \
   /private/audit/rollback-copy.sqlite /private/audit/rollback.json \
   --source-revision 1111111111111111111111111111111111111111
-python3 -B v2/migration/migrate.py autonomy-compare \
+python3 -B migration/migrate.py autonomy-compare \
   /private/audit/after.json /private/audit/rollback.json \
   /private/audit/rollback-report.json --mode rollback --rollback-target 129
 ```
@@ -115,7 +115,7 @@ the release workflow's recovery decision when the target cannot retain it.
 ## Executable fixture evidence and remaining live gate
 
 ```sh
-python3 -B -m unittest discover -s v2/migration/tests -p test_autonomy_audit.py -v
+python3 -B -m unittest discover -s migration/tests -p test_autonomy_audit.py -v
 ```
 
 Tests use real repository migrations and synthetic SQLite records: an open exact
