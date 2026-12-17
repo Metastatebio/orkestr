@@ -22,6 +22,10 @@
     "id": {
       "$ref": "#/$defs/CapabilityId"
     },
+    "lifecycle": {
+      "$ref": "#/$defs/CapabilityLifecycle",
+      "default": "reviewed"
+    },
     "owner": {
       "$ref": "#/$defs/CapabilityOwner"
     },
@@ -239,6 +243,17 @@
         "pattern": "(^|[:/+])((sk|rk)-[a-zA-Z0-9_-]{16,}|(gh[pousr]_|github_pat_)[a-zA-Z0-9_]+|xox[baprs]-[a-zA-Z0-9-]+|hv[sb]\\.[a-zA-Z0-9_-]+|ya29\\.[a-zA-Z0-9_-]+)"
       },
       "pattern": "^[a-z][a-z0-9_-]*(\\.[a-z][a-z0-9_-]*)*$"
+    },
+    "CapabilityLifecycle": {
+      "type": "string",
+      "enum": [
+        "proposed",
+        "reviewed",
+        "installed",
+        "active",
+        "disabled",
+        "retired"
+      ]
     },
     "CapabilityOwner": {
       "type": "object",

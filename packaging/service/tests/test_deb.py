@@ -1,5 +1,7 @@
 """Package boundaries shared by CI and the release lock importer."""
 
+from contextlib import redirect_stdout
+from io import StringIO
 import json
 import os
 from pathlib import Path
@@ -33,7 +35,7 @@ class CapabilityIntakeTest(unittest.TestCase):
         self.directory.mkdir(parents=True)
         self.review_path = self.directory / 'debian-review.json'
         self.plan = self.root / 'plan.json'
-        self.normalized = {'id': 'example.health_probe', 'version': '2.0.0-beta.1',
+        self.normalized = {'id': 'example.health_probe', 'version': '2.0.0-beta.1', 'lifecycle': 'reviewed',
                            'config_schema': 'schemas/config.json', 'kind': 'watcher',
                            'operations': [{'input_schema': 'schemas/input.json'}],
                            'health': {'probe': 'bin/probe'}, 'permissions': ['chat:read:current'],
@@ -66,30 +68,41 @@ class CapabilityIntakeTest(unittest.TestCase):
 
     def commit_review(self):
         self.review_path.write_bytes(deb.json_bytes(self.receipt))
+        return self.commit_source()
+
+    def commit_source(self):
         self.git('add', '.')
         self.git('commit', '-qm', 'Fixture source')
         return self.git('rev-parse', 'HEAD').decode().strip()
 
+    def fixture_validator(self):
+        self.validator.write_text('#!/bin/sh\ncat <<\'EOF\'\n' + json.dumps(self.normalized) + '\nEOF\n')
+        self.validator.chmod(0o755)
+        return self.validator
+
+    def make_plan(self, source):
+        return build_debs.make_plan(self.checkout, source, self.fixture_validator())
+
     def validate(self, source, row=None, *, validator=None):
-        if validator is None:
-            validator = self.validator
-            validator.write_text('#!/bin/sh\ncat <<\'EOF\'\n' + json.dumps(self.normalized) + '\nEOF\n')
-            validator.chmod(0o755)
+        validator = validator or self.fixture_validator()
         if row is None:
-            row = build_debs.make_plan(self.checkout, source)['capabilities'][0]
+            row = build_debs.make_plan(self.checkout, source, validator)['capabilities'][0]
         return build_debs.reviewed_payload(self.checkout, source, row, validator, self.scanner)
 
     def test_exact_source_plan_packages_every_runtime_manifest(self):
         fixture = 'capabilities/fixtures/example/orkestr.yaml'
         tree = build_debs.source_tree(self.checkout, self.source) | {fixture}
-        self.assertEqual(build_debs.capability_plan({fixture}, self.source, None), [])
+        eligible, proposed = build_debs.capability_selection(self.checkout, self.source, tree, self.fixture_validator())
+        self.assertEqual(eligible, {self.manifest})
+        self.assertEqual(proposed, [])
+        self.assertEqual(build_debs.capability_plan(set(), self.source, None), [])
         with self.assertRaisesRegex(deb.Rejected, 'require a reviewed packaging plan'):
-            build_debs.capability_plan(tree, self.source, None)
-        value = build_debs.make_plan(self.checkout, self.source)
+            build_debs.capability_plan(eligible, self.source, None)
+        value = self.make_plan(self.source)
         self.plan.write_bytes(deb.json_bytes(value))
-        row, = build_debs.capability_plan(tree, self.source, self.plan)
+        row, = build_debs.capability_plan(eligible, self.source, self.plan)
         with self.assertRaisesRegex(deb.Rejected, 'plan source'):
-            build_debs.capability_plan(tree, '1' * 40, self.plan)
+            build_debs.capability_plan(eligible, '1' * 40, self.plan)
         # A local edit cannot alter the tracked source passed to the validator or scanner.
         (self.directory / 'orkestr.yaml').write_text('uncommitted edit')
         payload, evidence = self.validate(self.source, row)
@@ -101,8 +114,65 @@ class CapabilityIntakeTest(unittest.TestCase):
                                              (b'Fixture license\n', 0o644))
         self.assertEqual((package['package'], package['version']), ('orkestr-cap-example.health+probe', '2.0.0~beta.1-1'))
 
+    def test_lifecycle_controls_runtime_package_selection(self):
+        validator = os.environ.get('CAPABILITY_TEST_VALIDATOR')
+        if not validator:
+            self.skipTest('requires the Rust capability validator used by image CI')
+        validator = Path(validator)
+        fixture = (Path(__file__).resolve().parents[3] / 'capabilities/fixtures/debian/prior/orkestr.yaml').read_text()
+        reviewed = fixture.replace('fixture.debian-rehearsal', self.receipt['id'])
+        reviewed = reviewed.replace('version: 1.0.0', f"version: {self.receipt['version']}")
+        reviewed = reviewed.replace('chat:fixture-debian-rehearsal', 'chat:fixture') + '\nlifecycle: reviewed\n'
+        raw = reviewed.encode()
+        (self.directory / 'orkestr.yaml').write_bytes(raw)
+        self.receipt['files'] = {name: self.receipt['files'][name] for name in ('orkestr.yaml', 'SKILL.md')}
+        self.receipt['files']['orkestr.yaml'].update(sha256=deb.sha(raw), bytes=len(raw))
+        proposed_path = self.checkout / 'capabilities/example.proposed/orkestr.yaml'
+        proposed_path.parent.mkdir()
+        proposed_path.write_text(reviewed.replace(self.receipt['id'], 'example.proposed')
+                                 .replace('lifecycle: reviewed', 'lifecycle: proposed'))
+        self.review_path.unlink()
+        source = self.commit_source()
+        reviewed_digest = deb.sha(self.manifest.encode())
+        with self.assertRaisesRegex(deb.Rejected, rf'^CAPABILITY_MISSING_RECEIPT .*sha256:{reviewed_digest}'):
+            build_debs.make_plan(self.checkout, source, validator)
+
+        (self.checkout / 'Cargo.toml').write_text('[workspace.package]\nversion = "1.0.0"\n')
+        (self.checkout / 'LICENSE').write_text('Fixture license\n')
+        for filename in ('provider-broker/server.py', 'packaging/service/selected.py', 'compat/v1_runtime/__init__.py'):
+            path = self.checkout / filename
+            path.parent.mkdir(parents=True)
+            path.write_text('# Fixture\n')
+        source = self.commit_review()
+        value = build_debs.make_plan(self.checkout, source, validator)
+        self.assertEqual([row['manifest'] for row in value['capabilities']], [self.manifest])
+        self.plan.write_bytes(deb.json_bytes(value))
+        binding = capability_review.proposal_binding(deb.file_sha(self.review_path), 'chat:fixture')
+
+        def verify_pair(_checkout, _bundle, target, _source, _version):
+            (target / 'bin').mkdir(parents=True)
+            (target / 'bin/orkestr-v2-server').write_bytes(b'Fixture server')
+            (target / 'paired-artifacts.json').write_bytes(b'{}')
+            (target / 'ui').mkdir()
+            (target / 'ui/index.html').write_bytes(b'Fixture UI')
+            return {'build_contract': {'required_glibc': '2.36'}, 'web': {'files': ['index.html']}}, 'amd64'
+
+        output = self.root / 'debian'
+        stdout = StringIO()
+        with patch.object(build_debs, 'verify_pair', side_effect=verify_pair), redirect_stdout(stdout), \
+                patch.dict(os.environ, {'ORKESTR_CAPABILITY_PROPOSAL_SHA256S': binding}):
+            catalog = build_debs.build(self.checkout, source, self.root / 'bundle', output, self.plan,
+                                       validator, self.scanner)
+        self.assertEqual(stdout.getvalue(), 'example.proposed proposed (not packaged)\n')
+        self.assertEqual(catalog['proposed_capabilities'],
+                         [{'id': 'example.proposed', 'status': 'proposed (not packaged)'}])
+        self.assertEqual(json.loads((output / 'packages.json').read_bytes()), catalog)
+        packages = [row for row in catalog['packages'] if row['package'].startswith('orkestr-cap-')]
+        self.assertEqual([row['package'] for row in packages], ['orkestr-cap-example.health+probe'])
+        deb.verify(output / packages[0]['filename'], packages[0])
+
     def test_refuses_stale_plan_and_reviewed_bytes(self):
-        row, = build_debs.make_plan(self.checkout, self.source)['capabilities']
+        row, = self.make_plan(self.source)['capabilities']
         for field in ('id', 'version', 'manifest_sha256', 'review_sha256'):
             with self.subTest(field=field), self.assertRaisesRegex(deb.Rejected, 'differs from the exact-source review'):
                 self.validate(self.source, {**row, field: 'a' * 64})
@@ -145,7 +215,7 @@ class CapabilityIntakeTest(unittest.TestCase):
                 with self.assertRaisesRegex(deb.Rejected, f'CAPABILITY_TIER_REFUSED example.health_probe.*{reason}'):
                     self.validate(source)
                 if validator := os.environ.get('CAPABILITY_TEST_VALIDATOR'):
-                    row, = build_debs.make_plan(self.checkout, source)['capabilities']
+                    row, = build_debs.make_plan(self.checkout, source, Path(validator))['capabilities']
                     with self.assertRaisesRegex(deb.Rejected, f'CAPABILITY_TIER_REFUSED example.health_probe.*{reason}'):
                         build_debs.reviewed_payload(self.checkout, source, row, Path(validator), self.scanner)
 
@@ -177,7 +247,7 @@ health:
         (self.directory / 'orkestr.yaml').write_bytes(raw)
         self.receipt['files']['orkestr.yaml'].update(sha256=deb.sha(raw), bytes=len(raw))
         source = self.commit_review()
-        row, = build_debs.make_plan(self.checkout, source)['capabilities']
+        row, = self.make_plan(source)['capabilities']
         self.normalized['grants']['chats'] = ['chat:fixture-other']
         validator = os.environ.get('CAPABILITY_TEST_VALIDATOR')
         validator = Path(validator) if validator else None
@@ -259,8 +329,8 @@ health:
         self.scanner.write_text('#!/bin/sh\necho simulated-private-output >&2\nexit 1\n')
         with self.assertRaisesRegex(deb.Rejected, r'^CAPABILITY_SCANNER_ERROR example.health_probe .*scan failed$'):
             self.validate(self.source)
+        row, = self.make_plan(self.source)['capabilities']
         self.validator.write_text('#!/bin/sh\necho simulated-private-output >&2\nexit 1\n')
-        row, = build_debs.make_plan(self.checkout, self.source)['capabilities']
         with self.assertRaisesRegex(
             deb.Rejected, r'^CAPABILITY_INVALID_MANIFEST <unvalidated-capability> .*validation failed$'
         ):
@@ -273,7 +343,7 @@ health:
         with self.assertRaisesRegex(
             deb.Rejected, rf'^CAPABILITY_MISSING_RECEIPT <unvalidated-capability> \(path sha256:{path_digest}\):'
         ):
-            build_debs.make_plan(self.checkout, source)
+            self.make_plan(source)
 
     def test_diagnostics_omit_unvalidated_receipt_id_and_manifest_path(self):
         synthetic_id = 'gh' + 'p_' + 'a' * 36
@@ -292,7 +362,7 @@ health:
         self.receipt['format'] = 'invalid'
         source = self.commit_review()
         with self.assertRaises(deb.Rejected) as rejected:
-            build_debs.make_plan(self.checkout, source)
+            self.make_plan(source)
         diagnostic = str(rejected.exception)
         self.assertFalse(synthetic_id in diagnostic, 'diagnostic echoed the unvalidated ID or manifest path')
         self.assertRegex(diagnostic, r'^CAPABILITY_INVALID_RECEIPT <unvalidated-capability> .*invalid review receipt')

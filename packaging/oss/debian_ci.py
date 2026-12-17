@@ -56,7 +56,7 @@ def main() -> None:
                         and entry['provenance']['repository'] == build_debs.REPOSITORY
                         for entry in debian_acceptance.catalog_entries(prior)),
                     'retained Debian catalog does not match the pinned prior source')
-        plan.write_bytes(deb.json_bytes(build_debs.make_plan(args.checkout, args.source)))
+        plan.write_bytes(deb.json_bytes(build_debs.make_plan(args.checkout, args.source, validator)))
         for directory in ('debian', 'debian-repeat'):
             build_debs.build(args.checkout, args.source, work / 'bundle', work / directory, plan, validator, scanner)
         fixture = build_rehearsal_capability(args.checkout, args.source, work / 'debian-rehearsal-capability',

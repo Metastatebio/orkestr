@@ -28,6 +28,7 @@ TARGETS = {
 SEMVER = re.compile(r'(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)'
                     r'(?:-[A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)*)?(?:\+[A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)*)?')
 CAPABILITY = re.compile(r'[a-z][a-z0-9_-]*(?:\.[a-z][a-z0-9_-]*)*')
+PROPOSED_STATUS = 'proposed (not packaged)'
 SOURCE_AREAS = ('provider-broker', 'packaging/service', 'compat/v1_runtime')
 
 
@@ -133,8 +134,33 @@ def intake_error(code: str, manifest: PurePosixPath, detail: str, capability_id:
 
 
 def normalized_manifest(validator: Path, manifest_file: Path) -> dict:
-    raw = subprocess.check_output([validator.resolve(), manifest_file], stderr=subprocess.DEVNULL, timeout=30)
+    raw = subprocess.check_output([validator.resolve(), '--json', manifest_file],
+                                  stderr=subprocess.DEVNULL, timeout=30)
     return json.loads(raw)
+
+
+def capability_selection(checkout: Path, source: str, tree: set[str],
+                         validator: Path | None) -> tuple[set[str], list[dict[str, str]]]:
+    eligible = set()
+    proposed = []
+    manifests = runtime_manifests(tree)
+    if not manifests:
+        return eligible, proposed
+    deb.require(validator is not None, 'capability validator required for runtime manifests')
+    with TemporaryDirectory(prefix='orkestr-capability-manifest-') as temp:
+        manifest_file = Path(temp) / 'orkestr.yaml'
+        for manifest in sorted(manifests):
+            try:
+                manifest_file.write_bytes(from_tree(checkout, source, [manifest])[manifest][0])
+                validated = normalized_manifest(validator, manifest_file)
+                if validated['lifecycle'] == 'proposed':
+                    proposed.append({'id': validated['id'], 'status': PROPOSED_STATUS})
+                else:
+                    eligible.add(manifest)
+            except (deb.Rejected, OSError, ValueError, KeyError, TypeError, subprocess.SubprocessError, tarfile.TarError):
+                raise intake_error('CAPABILITY_INVALID_MANIFEST', PurePosixPath(manifest),
+                                   'manifest validation failed') from None
+    return eligible, proposed
 
 
 def review_row(checkout: Path, source: str, manifest: str) -> tuple[dict, dict, dict]:
@@ -162,26 +188,25 @@ def review_row(checkout: Path, source: str, manifest: str) -> tuple[dict, dict, 
     return row, files, review['review']
 
 
-def make_plan(checkout: Path, source: str) -> dict:
+def make_plan(checkout: Path, source: str, validator: Path | None = None) -> dict:
     require_source(checkout, source)
-    manifests = runtime_manifests(source_tree(checkout, source))
+    eligible, _ = capability_selection(checkout, source, source_tree(checkout, source), validator)
     return {'format': 'orkestr-capability-debs-v1', 'source_commit': source,
             'capabilities': [review_row(checkout, source, manifest)[0]
-                             for manifest in sorted(manifests)]}
+                             for manifest in sorted(eligible)]}
 
 
-def capability_plan(tree: set[str], source: str, plan_file: Path | None) -> list[dict]:
-    manifests = runtime_manifests(tree)
+def capability_plan(eligible: set[str], source: str, plan_file: Path | None) -> list[dict]:
     if plan_file is None:
-        deb.require(not manifests, 'capability manifests require a reviewed packaging plan')
+        deb.require(not eligible, 'eligible capability manifests require a reviewed packaging plan')
         return []
     plan = json.loads(read_regular(plan_file))
     deb.require(set(plan) == {'format', 'source_commit', 'capabilities'}
                 and plan['format'] == 'orkestr-capability-debs-v1' and plan['source_commit'] == source,
                 'capability packaging plan source or format mismatch')
     reviewed = plan['capabilities']
-    deb.require(len(reviewed) == len(manifests) and {row['manifest'] for row in reviewed} == manifests,
-                'capability packaging plan must account for every runtime manifest')
+    deb.require(len(reviewed) == len(eligible) and {row['manifest'] for row in reviewed} == eligible,
+                'capability packaging plan must account for every eligible runtime manifest')
     return reviewed
 
 
@@ -214,6 +239,7 @@ def reviewed_payload(checkout: Path, source: str, row: dict, validator: Path,
         capability_id = None
         try:
             validated = normalized_manifest(validator, root / 'orkestr.yaml')
+            deb.require(validated['lifecycle'] != 'proposed', 'proposed capability is ineligible for packaging')
             validated_id, version = validated['id'], validated['version']
             deb.require(len(validated_id) <= 96 and CAPABILITY.fullmatch(validated_id)
                         and SEMVER.fullmatch(version) and (validated_id, version) == (row['id'], row['version']),
@@ -301,7 +327,8 @@ def build(checkout: Path, source: str, bundle: Path, output: Path, plan_file: Pa
     epoch = int(git(checkout, 'show', '-s', '--format=%ct', source))
     package_version = f'{deb_version(version)}+git.{epoch}.{source}-1'
     tree = source_tree(checkout, source)
-    reviewed = capability_plan(tree, source, plan_file)
+    eligible, proposed = capability_selection(checkout, source, tree, validator)
+    reviewed = capability_plan(eligible, source, plan_file)
     sources = [name for name in sorted(tree) if name.startswith(tuple(area + '/' for area in SOURCE_AREAS))
                and name.endswith('.py') and not {'tests', 'fixtures'}.intersection(PurePosixPath(name).parts)
                and not PurePosixPath(name).name.startswith('test_')
@@ -319,7 +346,7 @@ def build(checkout: Path, source: str, bundle: Path, output: Path, plan_file: Pa
         packages = work / 'packages'
         packages.mkdir()
         paired = {**provenance, 'paired_artifacts_sha256': deb.file_sha(work / 'pair/paired-artifacts.json')}
-        catalog: dict = {'format': deb.CATALOG, 'packages': []}
+        catalog: dict = {'format': deb.CATALOG, 'packages': [], 'proposed_capabilities': proposed}
 
         def emit(suffix: str, debian_version: str, architecture: str, component: str, payload: deb.Payload,
                  compatibility: dict[str, str], evidence: dict[str, object], depends: str = '') -> None:
@@ -360,6 +387,8 @@ def build(checkout: Path, source: str, bundle: Path, output: Path, plan_file: Pa
         deb.check_lock(catalog['packages'])
         (packages / 'packages.json').write_bytes(deb.json_bytes(catalog))
         packages.rename(output)
+    for capability in proposed:
+        print(f"{capability['id']} {capability['status']}")
     return catalog
 
 

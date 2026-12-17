@@ -1,30 +1,12 @@
 #!/usr/bin/env bash
-# Obtain the pinned public inputs for the Debian acceptance build.
+# Build the source contract validator and obtain the pinned Debian scanner.
 set -euo pipefail
 
 architecture=$1
 work=$2
-validator_source=d912819c30daa6910f5240ff1e86f0b13ddbb410
-repo=https://github.com/Metastatebio/orkestr.git
-
-checkout_source() {
-  local directory=$1 source=$2
-  git init --quiet "$directory"
-  git -C "$directory" -c credential.helper= fetch --quiet --depth=1 "$repo" "$source"
-  git -C "$directory" checkout --quiet --detach FETCH_HEAD
-  test "$(git -C "$directory" rev-parse HEAD)" = "$source"
-}
-
-checkout_source "$work/capability-contract" "$validator_source"
-# Use W1's parser and contract, with a CLI that returns the normalized manifest.
-cp crates/contracts/examples/capability_contract/debian_json.rs \
-  "$work/capability-contract/crates/contracts/examples/capability_contract/main.rs"
-(
-  cd "$work/capability-contract"
-  rustup toolchain install 1.99.1 --profile minimal
-  cargo +1.99.1 build --locked -p orkestr-v2-contracts --example capability_contract \
-    --target-dir "$work/capability-target"
-)
+rustup toolchain install 1.99.1 --profile minimal
+cargo +1.99.1 build --locked -p orkestr-v2-contracts --example capability_contract \
+  --target-dir "$work/capability-target"
 
 case "$architecture" in
   amd64) asset=x64; checksum=551f6fc83ea457d62a0d98237cbad105af8d557003051f41f3e7ca7b3f2470eb ;;

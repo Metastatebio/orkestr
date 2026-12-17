@@ -155,7 +155,7 @@ jobs:
           CAPABILITY_TEST_VALIDATOR="$RUNNER_TEMP/capability-target/debug/examples/capability_contract" \
             DEBIAN_TEST_DPKG_IMAGE=orkestr-v2:fresh python3 -I -S -B -m unittest discover \
             -s packaging/service/tests -p test_deb.py \
-            -k credential_write -k signed_rehearsal -k read_only_watcher -k diagnostics_omit -v
+            -k credential_write -k signed_rehearsal -k read_only_watcher -k diagnostics_omit -k lifecycle -v
           python3 -I -S -B packaging/oss/debian_ci.py \
             --source "$SOURCE" --prior-source "$DEBIAN_PRIOR_SOURCE" --work "$RUNNER_TEMP" \
             --architecture amd64 --dpkg-image orkestr-v2:fresh
@@ -416,7 +416,7 @@ jobs:
           CAPABILITY_TEST_VALIDATOR="$RUNNER_TEMP/capability-target/debug/examples/capability_contract" \
             DEBIAN_TEST_DPKG_IMAGE=orkestr-v2:fresh python3 -I -S -B -m unittest discover \
             -s packaging/service/tests -p test_deb.py \
-            -k credential_write -k signed_rehearsal -k read_only_watcher -k diagnostics_omit -v
+            -k credential_write -k signed_rehearsal -k read_only_watcher -k diagnostics_omit -k lifecycle -v
           python3 -I -S -B packaging/oss/debian_ci.py \
             --source "$SOURCE" --prior-source "$DEBIAN_PRIOR_SOURCE" --work "$RUNNER_TEMP" \
             --architecture arm64 --dpkg-image orkestr-v2:fresh

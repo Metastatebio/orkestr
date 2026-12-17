@@ -43,7 +43,7 @@ archives directly, which also allows rollback to packages built from the older
 The acceptance client downloads exact versions from two signed fixture origins
 and checks their SHA-256 and `dpkg-deb --contents` inventories. It installs the
 entire prior catalog, upgrades to the entire current catalog and restores the
-prior catalog. Each phase includes every runtime capability, the matching inert
+prior catalog. Each phase includes every packaged capability, the matching inert
 public rehearsal capability and a private fixture package. Packages absent
 from the target catalog are purged, and the same-version case requires
 identical archives. dpkg uses OS dependency metadata from the matching base
@@ -53,14 +53,18 @@ use bubblewrap and image CI uses the runtime image.
 
 ## Capability inputs
 
-Each native image job checks out the pinned W1 contract, builds its normalized
-JSON validator and obtains the digest-pinned Gitleaks scanner. Intake generates
-an `orkestr-capability-debs-v1` plan bound to the exact Git commit served by the
-paired bundle. It accounts for every tracked runtime manifest in
-`capabilities/`. The standalone `build_debs.py` CLI also accepts this plan,
-validator and scanner as explicit arguments.
+Each native image job builds the capability validator from the candidate
+checkout and obtains the digest-pinned Gitleaks scanner. Intake reads every
+tracked runtime manifest in `capabilities/` from the exact Git commit served
+by the paired bundle. Manifests with `lifecycle: proposed` are listed as
+`proposed (not packaged)` in build output and in the catalog's
+`proposed_capabilities` list. All other ADR 0003 stages require a receipt and
+an entry in the exact-source `orkestr-capability-debs-v1` plan. A legacy
+manifest without `lifecycle` defaults to `reviewed`. The standalone
+`build_debs.py` CLI also accepts the plan, validator and scanner as explicit
+arguments.
 
-A runtime manifest's directory contains a `debian-review.json` receipt using
+A packaging-eligible manifest's directory contains a `debian-review.json` receipt using
 `orkestr-capability-review-v1`. The receipt binds the manifest path, ID and
 version to a closed map of filenames, SHA-256 hashes, byte counts and Git modes.
 Include `orkestr.yaml`, `SKILL.md` and all declared schemas and health probes.

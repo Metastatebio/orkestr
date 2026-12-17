@@ -2,6 +2,7 @@ schema_version: 1
 id: platform.manager-stall-sampler
 kind: watcher
 version: 1.0.0
+lifecycle: proposed
 owner:
   thread: thread:orkestr-rust
 grants:
