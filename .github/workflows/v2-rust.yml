@@ -232,6 +232,10 @@ jobs:
       (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository)) &&
       fromJSON('["self-hosted","orkestr-aws-x64"]') || 'ubuntu-24.04' }}
     timeout-minutes: 30
+    env:
+      # Root's peer verifier caps executables at 512 MiB. Keep line tables
+      # for HTTP failure traces without carrying full debug information.
+      CARGO_PROFILE_DEV_DEBUG: line-tables-only
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
         with:
