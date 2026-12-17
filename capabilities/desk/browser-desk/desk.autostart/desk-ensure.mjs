@@ -44,7 +44,7 @@ export const EXCLUDED = new Set(["whatsapp-bridge", "whatsapp-can-de-person"]);
 export const DEFAULTS = {
   python: "/usr/bin/python3",
   browserctl: "/usr/local/bin/browserctl",
-  leasesFile: "/home/openclaw/.orkestr-production/desktop-leases.json",
+  leasesFile: "/var/lib/orkestr/desktop-leases.json",
   markerDir: "/run/orkestr-desk-idle-stop",
   log: "/var/log/orkestr-desk-autostart.log",
   budgetMs: 90_000,

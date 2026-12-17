@@ -97,7 +97,7 @@ export function idleStopConfig(env = process.env) {
     idle: clean(env.ORKESTR_DESK_IDLE_STOP_IDLE) || "30m",
     exclude,
     vmSlugs: csvSet(env.ORKESTR_DESK_IDLE_STOP_VMS, DEFAULT_VMS),
-    leasesFile: clean(env.ORKESTR_DESK_IDLE_STOP_LEASES_FILE) || "/home/openclaw/.orkestr-production/desktop-leases.json",
+    leasesFile: clean(env.ORKESTR_DESK_IDLE_STOP_LEASES_FILE) || "/var/lib/orkestr/desktop-leases.json",
     stateDir: clean(env.ORKESTR_DESK_IDLE_STOP_STATE_DIR) || "/var/lib/orkestr-desk-idle-stop",
     policyModule: clean(env.ORKESTR_DESK_IDLE_STOP_POLICY_MODULE) || "/usr/local/lib/orkestr/resource-lifecycle-watchdog.mjs",
     python: clean(env.ORKESTR_DESK_IDLE_STOP_PYTHON) || "/usr/bin/python3",
