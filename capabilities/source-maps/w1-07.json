@@ -38,7 +38,7 @@
   "desk-attest": {
    "capabilities": {
     "desk.attest": {
-     "dir": "capabilities/desk.attest",
+     "dir": "capabilities/desk/browser-desk/desk.attest",
      "files": {
       "orkestr-desk-attest": {
        "host": "ops/desk-attest/orkestr-desk-attest",
@@ -67,7 +67,7 @@
   "desk-autostart": {
    "capabilities": {
     "desk.autostart": {
-     "dir": "capabilities/desk.autostart",
+     "dir": "capabilities/desk/browser-desk/desk.autostart",
      "files": {
       "desk-ensure.mjs": {
        "host": "ops/desk-autostart/desk-ensure.mjs",
@@ -90,7 +90,7 @@
   "desk-idle-stop": {
    "capabilities": {
     "desk.idle-stop": {
-     "dir": "capabilities/desk.idle-stop",
+     "dir": "capabilities/desk/browser-desk/desk.idle-stop",
      "files": {
       "desk-idle-stop.env.example": {
        "host": "ops/desk-idle-stop/desk-idle-stop.env.example",
@@ -119,7 +119,7 @@
   "desk-reserve": {
    "capabilities": {
     "desk.reserve": {
-     "dir": "capabilities/desk.reserve",
+     "dir": "capabilities/desk/browser-desk/desk.reserve",
      "files": {
       "desk-reserve.mjs": {
        "host": "ops/desk-reserve/desk-reserve.mjs",
@@ -217,7 +217,7 @@
   "page-qa": {
    "capabilities": {
     "page.qa": {
-     "dir": "capabilities/page.qa",
+     "dir": "capabilities/desk/browser-desk/page.qa",
      "files": {
       "install_host.py": {
        "host": "ops/page-qa/install_host.py",
