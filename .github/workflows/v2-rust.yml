@@ -3,7 +3,7 @@ name: Orkestr 2.0 intake checks
 on:
   push:
     branches: [integration]
-    paths: ['apps/**', 'crates/**', 'provider-broker/**', 'compat/**', 'ci/**', 'packaging/**', 'local-install/**', 'tools/**', 'tests/**', 'vendor/**', 'Cargo.*', 'rust-toolchain.toml', '.github/workflows/v2-rust.yml', 'scripts/security/cargo-*', 'scripts/security/dependency-*']
+    paths: ['apps/**', 'crates/**', 'capabilities/**', 'provider-broker/**', 'compat/**', 'ci/**', 'packaging/**', 'local-install/**', 'tools/**', 'tests/**', 'vendor/**', 'Cargo.*', 'rust-toolchain.toml', '.github/workflows/v2-rust.yml', 'scripts/security/cargo-*', 'scripts/security/dependency-*']
   pull_request:
     branches: [integration, 'v2/**']
     paths: ['apps/**', 'crates/**', 'provider-broker/**', 'compat/**', 'ci/**', 'packaging/**', 'local-install/**', 'tools/**', 'tests/**', 'vendor/**', 'Cargo.*', 'rust-toolchain.toml', '.github/workflows/v2-rust.yml', 'scripts/security/cargo-*', 'scripts/security/dependency-*']
