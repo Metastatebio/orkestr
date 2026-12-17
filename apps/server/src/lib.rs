@@ -184,8 +184,6 @@ pub struct AppState {
     restricted: Option<Arc<restricted_http::RestrictedRuntime>>,
     /// Operator deploy drain shared by window admission and timer fires.
     deploy_drain: Arc<deploy_drain::DeployDrain>,
-    capability_issuers:
-        Option<Arc<orkestr_v2_store_sqlite::capability_registry::CapabilityIssuers>>,
     /// Root-recorded release interruptions (ORK-792); unconfigured by default.
     release_interruptions: Option<Arc<release_interruption::ReleaseInterruptions>>,
     /// Release cuts whose holds this process releases (ORK-902).
@@ -525,7 +523,6 @@ impl AppState {
             claude_turns: false,
             restricted: None,
             deploy_drain,
-            capability_issuers: None,
             release_interruptions: None,
             cut_releases: Arc::default(),
             native_attach: None,

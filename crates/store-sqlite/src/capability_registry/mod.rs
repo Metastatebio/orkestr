@@ -41,6 +41,7 @@ struct VersionRow {
     review: Option<String>,
     package: Option<String>,
     current_install: bool,
+    rolled_back: bool,
     previous_install_seq: Option<i64>,
     installed_at_ms: Option<i64>,
     health_observed_at_ms: Option<i64>,

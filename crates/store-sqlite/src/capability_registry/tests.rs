@@ -82,6 +82,33 @@ fn hex(bytes: &[u8]) -> String {
     encoded
 }
 
+fn issuer_policy(
+    train: &Ed25519KeyPair,
+    revision: u64,
+    revoked_key_ids: &[String],
+) -> CapabilityIssuers {
+    let key = |seed| {
+        hex(Ed25519KeyPair::from_seed_unchecked(&[seed; 32])
+            .unwrap()
+            .public_key()
+            .as_ref())
+    };
+    CapabilityIssuers::from_config(
+        &json!({
+            "audience": "fixture",
+            "repository": "fixture/product",
+            "revision": revision,
+            "revoked_key_ids": revoked_key_ids,
+            "train": hex(train.public_key().as_ref()),
+            "independent": key(2),
+            "coordinator": key(3),
+            "owner": key(4),
+        })
+        .to_string(),
+    )
+    .unwrap()
+}
+
 async fn signed_action(
     store: &Store,
     proposal: &CapabilityProposal,
@@ -96,6 +123,7 @@ async fn signed_action(
     .fetch_one(&store.pool).await.unwrap();
     let payload = json!({
         "audience": "fixture",
+        "issuer_policy_revision": 1,
         "owner": owner,
         "id": manifest.id,
         "version": manifest.version,
@@ -110,14 +138,6 @@ async fn signed_action(
             .sign(format!("orkestr-capability-action-v1/{role}\n{payload}").as_bytes())
             .as_ref())
     };
-    let config = json!({
-        "audience": "fixture",
-        "repository": "fixture/product",
-        "train": hex(keys[0].public_key().as_ref()),
-        "independent": hex(keys[1].public_key().as_ref()),
-        "coordinator": hex(keys[2].public_key().as_ref()),
-        "owner": hex(keys[3].public_key().as_ref()),
-    });
     let signed = SignedCapabilityAction {
         train_signature: sign(0, "train"),
         independent_signature: Some(sign(1, "independent")),
@@ -125,10 +145,7 @@ async fn signed_action(
         owner_signature: Some(sign(3, "owner")),
         payload,
     };
-    (
-        CapabilityIssuers::from_config(&config.to_string()).unwrap(),
-        signed,
-    )
+    (issuer_policy(&keys[0], 1, &[]), signed)
 }
 
 pub(crate) async fn change(
@@ -147,7 +164,7 @@ pub(crate) async fn change(
     }
     let (issuers, signed) = signed_action(store, proposal, action).await;
     store
-        .apply_capability_train_action(&issuers, &signed, async |_| Ok(()))
+        .apply_capability_train_action(&issuers, &signed, async |_| Ok(()), |_, _| Ok(()))
         .await
 }
 
@@ -523,7 +540,7 @@ async fn governance_rejects_browser_claims_forged_records_and_replays() {
     forged.independent_signature = Some(forged.train_signature.clone());
     assert!(matches!(
         store
-            .apply_capability_train_action(&issuers, &forged, async |_| Ok(()))
+            .apply_capability_train_action(&issuers, &forged, async |_| Ok(()), |_, _| Ok(()))
             .await,
         Err(EVIDENCE)
     ));
@@ -533,7 +550,7 @@ async fn governance_rejects_browser_claims_forged_records_and_replays() {
         .replace("fixture/product", "different/product");
     assert!(matches!(
         store
-            .apply_capability_train_action(&issuers, &forged, async |_| Ok(()))
+            .apply_capability_train_action(&issuers, &forged, async |_| Ok(()), |_, _| Ok(()))
             .await,
         Err(ResourceError::Unauthorized)
     ));
@@ -546,24 +563,29 @@ async fn governance_rejects_browser_claims_forged_records_and_replays() {
     let (_, signed_unmerged) = signed_action(&store, &proposal, unmerged).await;
     assert!(matches!(
         store
-            .apply_capability_train_action(&issuers, &signed_unmerged, async |_| Ok(()))
+            .apply_capability_train_action(
+                &issuers,
+                &signed_unmerged,
+                async |_| Ok(()),
+                |_, _| Ok(())
+            )
             .await,
         Err(EVIDENCE)
     ));
     assert!(matches!(
         store
-            .apply_capability_train_action(&issuers, &valid, async |_| Err(EVIDENCE))
+            .apply_capability_train_action(&issuers, &valid, async |_| Err(EVIDENCE), |_, _| Ok(()))
             .await,
         Err(EVIDENCE)
     ));
     let reviewed = store
-        .apply_capability_train_action(&issuers, &valid, async |_| Ok(()))
+        .apply_capability_train_action(&issuers, &valid, async |_| Ok(()), |_, _| Ok(()))
         .await
         .unwrap();
     assert_eq!(reviewed.status.lifecycle, CapabilityLifecycle::Reviewed);
     assert!(matches!(
         store
-            .apply_capability_train_action(&issuers, &valid, async |_| Ok(()))
+            .apply_capability_train_action(&issuers, &valid, async |_| Ok(()), |_, _| Ok(()))
             .await,
         Err(EVIDENCE)
     ));
@@ -592,7 +614,7 @@ async fn train_rollback_restores_predecessor_and_requires_state_and_fresh_health
         .unwrap();
 
     let mut evidence = PackageRollbackEvidence {
-        replacing_lock_sha256: newer_package.release_lock_sha256,
+        replacing_lock_sha256: newer_package.release_lock_sha256.clone(),
         restored_package: prior_package.clone(),
         restored_state: None,
         healthy_at_ms: Some(now_ms()),
@@ -612,14 +634,16 @@ async fn train_rollback_restores_predecessor_and_requires_state_and_fresh_health
         Err(EVIDENCE)
     ));
     evidence.restored_state = retirement(prior_package.clone()).archive;
-    let mut wrong_lock = evidence.clone();
-    wrong_lock.restored_package.release_lock_sha256 = proof("unrelated lock");
+    // Lock B retained V1 unchanged, between its original install under A and V2 under C.
+    evidence.restored_package.release_lock_sha256 = proof("accepted lock B");
+    let mut wrong_package = evidence.clone();
+    wrong_package.restored_package.package_sha256 = proof("substituted package");
     assert!(matches!(
         change(
             &store,
             &prior,
             LifecycleAction::Rollback {
-                evidence: wrong_lock
+                evidence: wrong_package
             }
         )
         .await,
@@ -636,12 +660,13 @@ async fn train_rollback_restores_predecessor_and_requires_state_and_fresh_health
         .await,
         Err(ResourceError::Conflict("capability_health_gate"))
     ));
+    let expected_package = evidence.restored_package.clone();
     let restored = change(&store, &prior, LifecycleAction::Rollback { evidence })
         .await
         .unwrap();
     assert_eq!(restored.status.lifecycle, CapabilityLifecycle::Active);
     assert_eq!(restored.status.health, CapabilityHealth::Healthy);
-    assert_eq!(restored.package, Some(prior_package));
+    assert_eq!(restored.package, Some(expected_package));
     let directory = store.capability_registry(BROWSER, 0).await.unwrap();
     assert!(directory.entries[0].capability.current_install);
     assert!(!directory.entries[1].capability.current_install);
@@ -655,4 +680,112 @@ async fn train_rollback_restores_predecessor_and_requires_state_and_fresh_health
         .unwrap();
         assert_eq!(grants, 0);
     }
+    change(&store, &prior, LifecycleAction::Disable)
+        .await
+        .unwrap();
+    let mut wrong = newer_package.clone();
+    wrong.package_sha256 = proof("rebuilt at same version");
+    assert!(matches!(
+        change(&store, &newer, LifecycleAction::Install { evidence: wrong }).await,
+        Err(EVIDENCE)
+    ));
+    let reapplied = change(
+        &store,
+        &newer,
+        LifecycleAction::Install {
+            evidence: newer_package,
+        },
+    )
+    .await
+    .unwrap();
+    assert_eq!(reapplied.status.lifecycle, CapabilityLifecycle::Installed);
+    assert_eq!(reapplied.status.health, CapabilityHealth::Unknown);
+}
+
+#[tokio::test]
+async fn audit_stores_vetted_evidence_and_only_verified_signatures() {
+    let (_scratch, store, chat, _) = fixture().await;
+    let proposal = sample("skill", "1.0.0", &chat);
+    let proposed = store.propose_capability(BROWSER, &proposal).await.unwrap();
+    let review = review_evidence(&proposed);
+    let package = PackageEvidence {
+        version: proposal.manifest.v1().version.clone(),
+        manifest_sha256: proposed.manifest_sha256,
+        source_commit: review.source_commit.clone(),
+        package_sha256: proof("package"),
+        release_lock_sha256: proof("accepted lock"),
+    };
+    change(
+        &store,
+        &proposal,
+        LifecycleAction::Review { evidence: review },
+    )
+    .await
+    .unwrap();
+    let (issuers, mut signed) = signed_action(
+        &store,
+        &proposal,
+        LifecycleAction::Install { evidence: package },
+    )
+    .await;
+    let sentinel = "unused-unchecked-owner-text";
+    signed.owner_signature = Some(sentinel.into());
+    store
+        .apply_capability_train_action(&issuers, &signed, async |_| Ok(()), |_, _| Ok(()))
+        .await
+        .unwrap();
+    let raw: String =
+        sqlx::query_scalar("SELECT train_receipt FROM capability_audit WHERE event='installed'")
+            .fetch_one(&store.pool)
+            .await
+            .unwrap();
+    assert!(!raw.contains(sentinel));
+    let receipt: Value = parse_json(&raw).unwrap();
+    assert_eq!(receipt["payload_sha256"], crate::digest(&signed.payload));
+    assert_eq!(receipt["action"]["action"]["action"], "install");
+    assert_eq!(
+        receipt["signatures"]["train"]["signature"],
+        signed.train_signature
+    );
+    assert_eq!(receipt["signatures"].as_object().unwrap().len(), 1);
+}
+
+#[tokio::test]
+async fn revoked_train_key_cannot_regain_authority_under_an_old_key_selection() {
+    let (scratch, store, chat, _) = fixture().await;
+    let proposal = sample("skill", "1.0.0", &chat);
+    install(&store, &proposal).await;
+    let (original, mut signed) = signed_action(&store, &proposal, LifecycleAction::Activate).await;
+    let old_key = Ed25519KeyPair::from_seed_unchecked(&[1; 32]).unwrap();
+    let new_key = Ed25519KeyPair::from_seed_unchecked(&[5; 32]).unwrap();
+    assert!(original.authenticate(&signed).is_ok());
+    let revoked = [crate::digest(&hex(old_key.public_key().as_ref()))];
+    let rotated = issuer_policy(&new_key, 2, &revoked);
+    assert!(rotated.authenticate(&signed).is_err());
+    store.close().await;
+    let store = Store::open(&scratch.db()).await.unwrap();
+    let mut payload: Value = parse_json(&signed.payload).unwrap();
+    payload["issuer_policy_revision"] = json!(2);
+    signed.payload = payload.to_string();
+    let message = format!("orkestr-capability-action-v1/train\n{}", signed.payload);
+    signed.train_signature = hex(old_key.sign(message.as_bytes()).as_ref());
+    let stale_selection_with_host_revocations = issuer_policy(&old_key, 2, &revoked);
+    assert!(matches!(
+        store
+            .apply_capability_train_action(
+                &stale_selection_with_host_revocations,
+                &signed,
+                async |_| Ok(()),
+                |_, _| Ok(())
+            )
+            .await,
+        Err(ResourceError::Unauthorized)
+    ));
+    signed.train_signature = hex(new_key.sign(message.as_bytes()).as_ref());
+    let accepted = store
+        .apply_capability_train_action(&rotated, &signed, async |_| Ok(()), |_, _| Ok(()))
+        .await
+        .unwrap();
+    assert_eq!(accepted.status.lifecycle, CapabilityLifecycle::Active);
+    store.close().await;
 }

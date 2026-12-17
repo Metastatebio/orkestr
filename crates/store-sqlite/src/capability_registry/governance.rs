@@ -1,21 +1,38 @@
 use super::*;
 use ring::signature::{UnparsedPublicKey, ED25519};
+use serde::Serialize;
+use std::collections::{BTreeMap, BTreeSet};
 
 const MAX_VALIDITY_MS: i64 = 5 * 60 * 1000;
 
-#[derive(Clone, serde::Deserialize)]
+#[derive(Clone, Eq, PartialEq, serde::Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct CapabilityIssuers {
+    revision: u64,
     audience: String,
     repository: String,
     train: String,
     independent: String,
     coordinator: String,
     owner: String,
+    revoked_key_ids: Vec<EvidenceDigest>,
+}
+
+#[derive(Serialize)]
+pub(super) struct VerifiedReceipt<'a> {
+    pub(super) action: &'a CapabilityTrainAction,
+    pub(super) payload_sha256: String,
+    pub(super) signatures: BTreeMap<&'static str, VerifiedSignature<'a>>,
+}
+
+#[derive(Serialize)]
+pub(super) struct VerifiedSignature<'a> {
+    key_id: String,
+    signature: &'a str,
 }
 
 fn hex<const N: usize>(text: &str) -> Option<[u8; N]> {
-    if text.len() != 2 * N || !text.is_ascii() {
+    if text.len() != 2 * N || !text.bytes().all(|byte| byte.is_ascii_hexdigit()) {
         return None;
     }
     let mut bytes = [0; N];
@@ -34,9 +51,9 @@ impl CapabilityIssuers {
             &config.coordinator,
             &config.owner,
         ];
-        let keys: Option<std::collections::BTreeSet<_>> =
-            keys.iter().map(|key| hex::<32>(key)).collect();
-        if config.audience.is_empty()
+        let keys: Option<BTreeSet<_>> = keys.iter().map(|key| hex::<32>(key)).collect();
+        if config.revision == 0
+            || config.audience.is_empty()
             || config.repository.is_empty()
             || keys.is_none_or(|keys| keys.len() != 4 || keys.contains(&[0; 32]))
         {
@@ -45,44 +62,57 @@ impl CapabilityIssuers {
         Ok(config)
     }
 
-    fn verify(key: &str, role: &str, payload: &str, signature: &str) -> Result<()> {
+    fn verify<'a>(
+        &self,
+        key: &str,
+        role: &'static str,
+        payload: &str,
+        signature: &'a str,
+    ) -> Result<VerifiedSignature<'a>> {
+        let key_id = crate::digest(&key.to_ascii_lowercase());
+        if self.revoked_key_ids.iter().any(|id| id.as_str() == key_id) {
+            return Err(EVIDENCE);
+        }
         let key = hex::<32>(key).ok_or(EVIDENCE)?;
-        let signature = hex::<64>(signature).ok_or(EVIDENCE)?;
+        let bytes = hex::<64>(signature).ok_or(EVIDENCE)?;
         let message = format!("orkestr-capability-action-v1/{role}\n{payload}");
         UnparsedPublicKey::new(&ED25519, key)
-            .verify(message.as_bytes(), &signature)
-            .map_err(|_| EVIDENCE)
+            .verify(message.as_bytes(), &bytes)
+            .map_err(|_| EVIDENCE)?;
+        Ok(VerifiedSignature { key_id, signature })
     }
 
-    pub(super) fn authenticate(
+    pub(super) fn authenticate<'a>(
         &self,
-        signed: &SignedCapabilityAction,
-    ) -> Result<CapabilityTrainAction> {
-        Self::verify(
-            &self.train,
-            "train",
-            &signed.payload,
-            &signed.train_signature,
-        )
-        .map_err(|_| ResourceError::Unauthorized)?;
+        signed: &'a SignedCapabilityAction,
+    ) -> Result<(CapabilityTrainAction, VerifiedSignature<'a>)> {
+        let train = self
+            .verify(
+                &self.train,
+                "train",
+                &signed.payload,
+                &signed.train_signature,
+            )
+            .map_err(|_| ResourceError::Unauthorized)?;
         let request: CapabilityTrainAction =
             parse_json(&signed.payload).map_err(|_| ResourceError::Invalid)?;
         let now = now_ms();
         if request.audience != self.audience
+            || request.issuer_policy_revision != self.revision
             || request.expected_audit_sequence <= 0
             || request.expires_at_ms <= now
             || request.expires_at_ms > now + MAX_VALIDITY_MS
         {
             return Err(EVIDENCE);
         }
-        Ok(request)
+        Ok((request, train))
     }
 
-    pub(super) fn review_source(
+    pub(super) fn review_source<'a>(
         &self,
-        signed: &SignedCapabilityAction,
+        signed: &'a SignedCapabilityAction,
         evidence: &ReviewEvidence,
-    ) -> Result<()> {
+    ) -> Result<VerifiedSignature<'a>> {
         if evidence.repository != self.repository
             || evidence.merged_pull_request == 0
             || evidence.successful_ci_run == 0
@@ -90,7 +120,7 @@ impl CapabilityIssuers {
         {
             return Err(EVIDENCE);
         }
-        Self::verify(
+        self.verify(
             &self.independent,
             "independent",
             &signed.payload,
@@ -98,11 +128,12 @@ impl CapabilityIssuers {
         )
     }
 
-    pub(super) fn review(
+    pub(super) fn review<'a>(
         &self,
-        signed: &SignedCapabilityAction,
+        signed: &'a SignedCapabilityAction,
         evidence: &ReviewEvidence,
         tier: ReviewTier,
+        receipt: &mut VerifiedReceipt<'a>,
     ) -> Result<()> {
         if tier >= ReviewTier::T1 || evidence.coordinator_review.is_some() {
             if evidence
@@ -111,28 +142,30 @@ impl CapabilityIssuers {
             {
                 return Err(EVIDENCE);
             }
-            Self::verify(
+            let signature = self.verify(
                 &self.coordinator,
                 "coordinator",
                 &signed.payload,
                 signed.coordinator_signature.as_deref().ok_or(EVIDENCE)?,
             )?;
+            receipt.signatures.insert("coordinator", signature);
         }
         if tier == ReviewTier::T2 || evidence.owner_approval.is_some() {
-            self.owner_approval(signed, evidence.owner_approval)?;
+            let signature = self.owner_approval(signed, evidence.owner_approval)?;
+            receipt.signatures.insert("owner", signature);
         }
         Ok(())
     }
 
-    pub(super) fn owner_approval(
+    pub(super) fn owner_approval<'a>(
         &self,
-        signed: &SignedCapabilityAction,
+        signed: &'a SignedCapabilityAction,
         approval: Option<uuid::Uuid>,
-    ) -> Result<()> {
+    ) -> Result<VerifiedSignature<'a>> {
         if approval.is_none_or(|id| id.is_nil()) {
             return Err(EVIDENCE);
         }
-        Self::verify(
+        self.verify(
             &self.owner,
             "owner",
             &signed.payload,

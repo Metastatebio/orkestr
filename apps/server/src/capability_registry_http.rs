@@ -1,15 +1,13 @@
 use super::*;
 
 mod github;
+mod records;
 use axum::{
     extract::{rejection::JsonRejection, Path, Query},
     routing::put,
 };
 use orkestr_v2_contracts::capability::{registry::*, CapabilityId, PackageVersion};
-use orkestr_v2_store_sqlite::{
-    capability_registry::{CapabilityIssuers, RegistryViewer},
-    ResourceError,
-};
+use orkestr_v2_store_sqlite::{capability_registry::RegistryViewer, ResourceError};
 use serde::Deserialize;
 
 #[derive(Default, Deserialize)]
@@ -132,12 +130,6 @@ async fn lifecycle(
 }
 
 impl AppState {
-    /// Public verification keys supplied by trusted server startup.
-    pub fn with_capability_issuers(mut self, config: &str) -> Result<Self, &'static str> {
-        self.capability_issuers = Some(Arc::new(CapabilityIssuers::from_config(config)?));
-        Ok(self)
-    }
-
     pub async fn reconcile_capability_invocations(&self) {
         match self.store.reconcile_expired_capability_calls().await {
             Ok(_) | Err(ResourceError::Conflict("capability_maintenance")) => (),
@@ -150,15 +142,18 @@ async fn train_lifecycle(
     State(state): State<AppState>,
     input: Result<Json<SignedCapabilityAction>, JsonRejection>,
 ) -> Result<Response, Error> {
-    let issuers = state
-        .capability_issuers
-        .as_deref()
-        .ok_or_else(unauthorized)?;
+    let records = records::host_records().map_err(failure)?;
+    let issuers = records.issuers().map_err(failure)?;
     let signed = body(input)?;
     Ok(reply(
         state
             .store
-            .apply_capability_train_action(issuers, &signed, github::verify_review_source)
+            .apply_capability_train_action(
+                &issuers,
+                &signed,
+                github::verify_review_source,
+                |action, replacing| records.verify(&issuers, action, replacing),
+            )
             .await
             .map_err(failure)?,
     ))

@@ -111,7 +111,7 @@ pub struct PackageEvidence {
     pub release_lock_sha256: EvidenceDigest,
 }
 
-#[derive(Clone, Debug, Deserialize, Serialize)]
+#[derive(Clone, Debug, Eq, PartialEq, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 pub struct StateArchiveEvidence {
     pub archive_sha256: EvidenceDigest,
@@ -169,6 +169,7 @@ pub struct SignedCapabilityAction {
 #[serde(deny_unknown_fields)]
 pub struct CapabilityTrainAction {
     pub audience: String,
+    pub issuer_policy_revision: u64,
     pub owner: OwnerId,
     pub id: CapabilityId,
     pub version: PackageVersion,

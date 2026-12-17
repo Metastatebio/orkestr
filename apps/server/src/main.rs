@@ -265,10 +265,6 @@ async fn serve() -> Result<(), Box<dyn std::error::Error>> {
     // Optional: the Files panel's folder view reads through the workspace
     // reader socket; without one the panel says this host cannot show it.
     state = state.with_workspace_reader_from_env();
-    if let Some(keys) = std::env::var_os("ORKESTR_CAPABILITY_ISSUERS") {
-        state =
-            state.with_capability_issuers(keys.to_str().ok_or("invalid capability issuers")?)?;
-    }
     state.reconcile_capability_invocations().await;
     let registry_state = state.clone();
     let registry_sweep = tokio::spawn(async move {

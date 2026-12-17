@@ -88,30 +88,44 @@ wrappers until generated grants and skills cover existing callers.
 ## Registry lifecycle authority
 
 The browser can propose versions, manage chat grants, disable a version and
-nominate it for retirement. The release train submits reviewed lifecycle
-actions to `POST /api/v2/capabilities/train/lifecycle`. The selected service
-plan seals `capability_issuers` into the package and passes it to Core as
-`ORKESTR_CAPABILITY_ISSUERS`. The configuration sets the deployment `audience`,
-GitHub `repository`, and four distinct hex-encoded Ed25519 public keys named
-`train`, `independent`, `coordinator` and `owner`. The corresponding
-private keys stay with those issuers.
+nominate it for retirement. The release train submits governed lifecycle
+actions to `POST /api/v2/capabilities/train/lifecycle`.
+
+Core reads issuer trust from the root-owned host record
+`/etc/orkestr/capability-governance/issuers.json`. The train policy publisher
+requires increasing revisions and retains revoked key IDs across package
+selection and rollback. Key IDs are SHA-256 digests of the lowercase
+hexadecimal Ed25519 public keys. The policy sets the deployment audience,
+GitHub repository and public keys for the train, independent reviewer,
+coordinator and owner. Each issuer retains its private key.
 
 Each issuer signs the UTF-8 bytes of
 `orkestr-capability-action-v1/<role>\n<payload>` and supplies its hex
-signature. The JSON string `payload` binds the owner, capability ID, version,
-latest `audit_sequence`, action and expiration. Core accepts up to five
-minutes of remaining validity. The train signs every request. Core resolves
-the merged pull request and successful CI run against GitHub and verifies the
-independent reviewer record for each review. T1 also requires the coordinator
-record, and T2 requires the owner's signed approval. The signed package, probe
-and state restore receipts bind the operation to the exact version. Core
-retains the accepted signed action in its audit.
+signature. The JSON string `payload` binds the issuer policy revision, owner,
+capability ID, version, latest audit sequence, action and expiration. Core
+accepts up to five minutes of remaining validity. The train signs every
+request. For reviews, Core resolves the merged PR against the repository's
+`integration` branch and verifies all currently required ruleset checks on
+the exact merge SHA, including the required GitHub App where configured.
+The independent reviewer signs each review. T1 also requires the coordinator
+record, and T2 requires the owner's signed approval. Core retains the validated
+action fields, the original payload's SHA-256 and only the signatures it verified.
 
-During package rollback, the train disables the current version and drains its
-invocations. After restoring and verifying the prior package lock and any
-managed state, it submits a signed rollback action for the prior version once
-maintenance admission opens. Core verifies the recorded predecessor and both
-locks, requires a fresh probe for executable capabilities, and reactivates the
-prior version with its chat grants closed. The owner can then reissue reviewed
-grants. A runner records a stable request UUID before dispatch, enforces the
-absolute deadline returned by Core, and treats a replay as a receipt lookup.
+The protected train publishes verified package membership for the current and
+previous accepted locks from its durable acceptance state. Core checks that
+membership on install and rollback. During rollback, the train disables and
+drains the current version. After restoring the previous accepted lock and any
+managed state, the train submits the signed action once maintenance admission
+opens. Core requires the restored package to match the recorded predecessor
+and to occur in the previous accepted lock. It requires a fresh probe for
+executable capabilities and reactivates the predecessor with chat grants
+closed. Reapplying the displaced version requires the same reviewed package
+bytes under the accepted lock and fresh health evidence before activation.
+
+For retirement, the train publishes the exact capability version's verified
+teardown and state custody record. Core compares the signed retirement against
+the published archive, restore and registration-release digests before
+retiring the version. The custody record binds the current audit sequence.
+
+A runner records a stable request UUID before dispatch, enforces the absolute
+deadline returned by Core and treats a replay as a receipt lookup.

@@ -12,6 +12,7 @@ CREATE TABLE capability_versions (
     package TEXT,
     current_install INTEGER NOT NULL DEFAULT 0 CHECK(current_install IN (0,1)),
     installed_at_ms INTEGER,
+    rolled_back INTEGER NOT NULL DEFAULT 0 CHECK(rolled_back IN (0,1)),
     previous_install_seq INTEGER REFERENCES capability_versions(seq),
     health_observed_at_ms INTEGER,
     health_valid_until_ms INTEGER,

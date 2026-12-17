@@ -1,4 +1,4 @@
-use super::*;
+use super::{governance::VerifiedReceipt, *};
 use orkestr_v2_contracts::capability::HealthProbe;
 
 const REPEATED_FAILURES: i64 = 3;
@@ -67,11 +67,19 @@ impl Store {
         issuers: &CapabilityIssuers,
         signed: &SignedCapabilityAction,
         verify_source: impl AsyncFnOnce(&ReviewEvidence) -> Result<()>,
+        verify_records: impl FnOnce(&CapabilityTrainAction, Option<&PackageEvidence>) -> Result<()>,
     ) -> Result<RegisteredCapability> {
         self.check_registry_writes()?;
-        let request = issuers.authenticate(signed)?;
+        let (request, train) = issuers.authenticate(signed)?;
+        let mut receipt = VerifiedReceipt {
+            action: &request,
+            payload_sha256: crate::digest(&signed.payload),
+            signatures: [("train", train)].into(),
+        };
         if let LifecycleAction::Review { evidence } = &request.action {
-            issuers.review_source(signed, evidence)?;
+            receipt
+                .signatures
+                .insert("independent", issuers.review_source(signed, evidence)?);
             // Resolve external objects before holding the SQLite writer lock.
             verify_source(evidence).await?;
         }
@@ -82,25 +90,41 @@ impl Store {
         {
             return Err(EVIDENCE);
         }
+        let replacing = if matches!(request.action, LifecycleAction::Rollback { .. }) {
+            Some(
+                current(&mut tx, &request.owner, &request.id)
+                    .await?
+                    .ok_or(TRANSITION)?
+                    .package()?
+                    .ok_or(EVIDENCE)?,
+            )
+        } else {
+            None
+        };
+        verify_records(&request, replacing.as_ref())?;
         self.transition(
             tx,
             &request.owner,
             &request.id,
             &request.version,
             &request.action,
-            Some((issuers, signed)),
+            Some((issuers, signed, receipt)),
         )
         .await
     }
 
-    async fn transition(
+    async fn transition<'a>(
         &self,
         mut tx: Transaction<'_, Sqlite>,
         owner: &OwnerId,
         id: &CapabilityId,
         revision: &PackageVersion,
         action: &LifecycleAction,
-        authority: Option<(&CapabilityIssuers, &SignedCapabilityAction)>,
+        mut authority: Option<(
+            &CapabilityIssuers,
+            &'a SignedCapabilityAction,
+            VerifiedReceipt<'a>,
+        )>,
     ) -> Result<RegisteredCapability> {
         let row = version(&mut tx, owner, id, revision).await?;
         let manifest = row.manifest()?;
@@ -120,12 +144,18 @@ impl Store {
                     row.proposing_conversation_id.as_deref(),
                     previous.as_ref(),
                 )?;
-                let (issuers, signed) = authority.ok_or(ResourceError::Unauthorized)?;
-                issuers.review(signed, evidence, tier)?;
+                let (issuers, signed, receipt) =
+                    authority.as_mut().ok_or(ResourceError::Unauthorized)?;
+                issuers.review(signed, evidence, tier, receipt)?;
                 review(&mut tx, &row, evidence, tier).await?;
                 "reviewed"
             }
-            LifecycleAction::Install { evidence } if lifecycle == CapabilityLifecycle::Reviewed => {
+            LifecycleAction::Install { evidence }
+                if lifecycle == CapabilityLifecycle::Reviewed
+                    || (lifecycle == CapabilityLifecycle::Disabled
+                        && !row.current_install
+                        && row.rolled_back) =>
+            {
                 let previous = current(&mut tx, owner, id).await?;
                 install(&mut tx, &row, manifest, evidence, previous.as_ref(), now).await?;
                 "installed"
@@ -180,9 +210,11 @@ impl Store {
             LifecycleAction::Retire { evidence }
                 if row.current_install && lifecycle == CapabilityLifecycle::Disabled =>
             {
-                let (issuers, signed) = authority.ok_or(ResourceError::Unauthorized)?;
+                let (issuers, signed, receipt) =
+                    authority.as_mut().ok_or(ResourceError::Unauthorized)?;
                 if row.required_tier == ReviewTier::T2 as i64 || evidence.owner_approval.is_some() {
-                    issuers.owner_approval(signed, evidence.owner_approval)?;
+                    let signature = issuers.owner_approval(signed, evidence.owner_approval)?;
+                    receipt.signatures.insert("owner", signature);
                 }
                 retire(&mut tx, &row, manifest, evidence, now).await?;
                 "retired"
@@ -196,7 +228,7 @@ impl Store {
             }
             _ => return Err(TRANSITION),
         };
-        if let Some((_, signed)) = authority {
+        if let Some((_, _, receipt)) = authority {
             sqlx::query(
                 "INSERT INTO capability_audit(capability_seq,event,outcome,at_ms,train_receipt)
                          VALUES(?,?,'accepted',?,?)",
@@ -204,7 +236,7 @@ impl Store {
             .bind(row.seq)
             .bind(event_name)
             .bind(now)
-            .bind(json(signed)?)
+            .bind(json(&receipt)?)
             .execute(&mut *tx)
             .await
             .map_err(unavailable)?;
@@ -305,6 +337,11 @@ async fn install(
     {
         return Err(EVIDENCE);
     }
+    if let Some(installed) = row.package()? {
+        if !same_package(&installed, evidence) {
+            return Err(EVIDENCE);
+        }
+    }
     let previous_install_seq = previous.map(|row| row.seq);
     if let Some(previous) = previous {
         let old_manifest = previous.manifest()?;
@@ -335,13 +372,22 @@ async fn install(
             .map_err(unavailable)?;
         event(tx, previous.seq, None, "superseded").await?;
     }
-    sqlx::query("UPDATE capability_versions SET package=?, current_install=1, installed_at_ms=?, previous_install_seq=?, lifecycle='installed' WHERE seq=?")
+    sqlx::query("UPDATE capability_versions SET package=?, current_install=1, installed_at_ms=?, previous_install_seq=?, lifecycle='installed', rolled_back=0, health_observed_at_ms=NULL,
+        health_valid_until_ms=NULL, health_ok=NULL, health_failures=0, retirement_reason=NULL,
+        last_run_at_ms=NULL WHERE seq=?")
         .bind(json(evidence)?)
         .bind(now)
         .bind(previous_install_seq)
         .bind(row.seq)
         .execute(&mut **tx).await.map_err(unavailable)?;
     Ok(())
+}
+
+fn same_package(stored: &PackageEvidence, claimed: &PackageEvidence) -> bool {
+    stored.version == claimed.version
+        && stored.manifest_sha256 == claimed.manifest_sha256
+        && stored.source_commit == claimed.source_commit
+        && stored.package_sha256 == claimed.package_sha256
 }
 
 async fn rollback(
@@ -352,12 +398,11 @@ async fn rollback(
     evidence: &PackageRollbackEvidence,
     now: i64,
 ) -> Result<()> {
-    let package = replaced.package()?.ok_or(EVIDENCE)?;
+    let stored = prior.package()?.ok_or(EVIDENCE)?;
     if replaced.previous_install_seq != Some(prior.seq)
         || replaced.lifecycle()? != CapabilityLifecycle::Disabled
-        || package.release_lock_sha256 != evidence.replacing_lock_sha256
         || evidence.restored_package.release_lock_sha256 == evidence.replacing_lock_sha256
-        || prior.package()?.as_ref() != Some(&evidence.restored_package)
+        || !same_package(&stored, &evidence.restored_package)
         || manifest.state.is_some() != evidence.restored_state.is_some()
     {
         return Err(EVIDENCE);
@@ -385,16 +430,17 @@ async fn rollback(
     .execute(&mut **tx)
     .await
     .map_err(unavailable)?;
-    sqlx::query("UPDATE capability_versions SET current_install=0 WHERE seq=?")
+    sqlx::query("UPDATE capability_versions SET current_install=0, rolled_back=1 WHERE seq=?")
         .bind(replaced.seq)
         .execute(&mut **tx)
         .await
         .map_err(unavailable)?;
     sqlx::query(
-        "UPDATE capability_versions SET current_install=1, lifecycle='active',
+        "UPDATE capability_versions SET package=?, current_install=1, lifecycle='active', rolled_back=0,
           installed_at_ms=?, health_observed_at_ms=?, health_valid_until_ms=?, health_ok=?, health_failures=0,
           retirement_reason=NULL WHERE seq=?",
     )
+    .bind(json(&evidence.restored_package)?)
     .bind(evidence.healthy_at_ms.unwrap_or(now))
     .bind(evidence.healthy_at_ms)
     .bind(health_valid_until)
