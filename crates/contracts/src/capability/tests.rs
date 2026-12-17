@@ -227,35 +227,34 @@ fn package_versions_follow_semver() {
     }
 }
 
-fn moved_capabilities() -> Vec<(String, Value)> {
+fn moved_host_tools() -> Vec<(String, Value)> {
     let root = repo().join("capabilities");
-    let mut rows = Vec::new();
-    for entry in std::fs::read_dir(&root).unwrap() {
-        let path = entry.unwrap().path().join("orkestr.yaml");
-        if !path.is_file() {
-            continue;
-        }
-        let yaml = std::fs::read_to_string(&path).unwrap();
+    [
+        "orkestr.chat-rules",
+        "orkestr.git-tool",
+        "orkestr.new-chat",
+        "orkestr.peer-notes",
+        "orkestr.sites",
+        "orkestr.workspace-reader",
+    ]
+    .into_iter()
+    .map(|id| {
+        let path = root.join(id).join("orkestr.yaml");
+        let yaml = std::fs::read_to_string(path).unwrap();
         let parsed = yaml_fixture::parse_yaml(&yaml).expect("capability manifest must be valid");
-        let id = parsed.v1().id.as_str().to_string();
-        let dir = path
-            .parent()
-            .unwrap()
-            .file_name()
-            .unwrap()
-            .to_str()
-            .unwrap();
-        assert_eq!(dir, id, "directory name must equal the capability id");
-        rows.push((id, serde_json::to_value(&parsed).unwrap()));
-    }
-    rows.sort_by(|a, b| a.0.cmp(&b.0));
-    rows
+        assert_eq!(
+            parsed.v1().id.as_str(),
+            id,
+            "directory name must equal the capability id"
+        );
+        (id.to_string(), serde_json::to_value(&parsed).unwrap())
+    })
+    .collect()
 }
 
 #[test]
 fn moved_host_tool_manifests_are_valid_default_deny_and_complete() {
-    let rows = moved_capabilities();
-    assert_eq!(rows.len(), 6, "the W1-06 rows that pass the hygiene guard");
+    let rows = moved_host_tools();
     for (id, doc) in &rows {
         assert_eq!(doc["kind"], "host_tool", "{id}");
         assert_eq!(doc["grants"]["default"], "deny", "{id}");
@@ -287,7 +286,7 @@ fn moved_host_tool_manifests_are_valid_default_deny_and_complete() {
 #[test]
 fn moved_host_tools_appear_for_a_granted_chat_and_vanish_after_revocation() {
     use std::collections::BTreeSet;
-    let rows = moved_capabilities();
+    let rows = moved_host_tools();
     let manifests: Vec<CapabilityManifest> = rows
         .iter()
         .map(|(_, doc)| {
