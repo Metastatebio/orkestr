@@ -1,0 +1,23 @@
+schema_version: 1
+id: desk.idle-stop
+kind: watcher
+version: 1.0.0
+owner:
+  thread: thread:orkestr-platform
+grants:
+  default: deny
+  chats: []
+permissions: [proc:exec:desk-stop, fs:read:desk-leases, net:egress:core-local]
+trigger:
+  schedule: "*:0/5"
+  overlap: skip
+  deadline: 4m
+subscribes: []
+alert_route:
+  default: warn
+  to: owner_thread
+  escalate: owner_digest
+health:
+  probe: bin/health
+  interval: 10m
+  stale_after: 30m

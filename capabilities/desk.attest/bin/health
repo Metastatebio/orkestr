@@ -1,0 +1,3 @@
+#!/bin/sh
+# Health: the packaged entry point is present. No effect, no network, no credentials.
+test -s "$(dirname "$0")/../orkestr-desk-attest"

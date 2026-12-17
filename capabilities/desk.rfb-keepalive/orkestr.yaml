@@ -1,0 +1,20 @@
+schema_version: 1
+id: desk.rfb-keepalive
+kind: hook
+version: 1.0.0
+owner:
+  thread: thread:orkestr-platform
+grants:
+  default: deny
+  chats: []
+permissions: [net:egress:desk-framebuffer]
+trigger: null
+subscribes: [desk.started]
+alert_route:
+  default: warn
+  to: owner_thread
+  escalate: owner_digest
+health:
+  probe: bin/health
+  interval: 10m
+  stale_after: 30m

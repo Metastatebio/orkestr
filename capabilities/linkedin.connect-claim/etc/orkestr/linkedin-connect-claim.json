@@ -1,0 +1,10 @@
+{
+  "00000001-1111-4111-8111-111111111111": {
+    "container": "example-container",
+    "dailyCap": 20,
+    "instance": "example-instance",
+    "linkedinAccountAlias": "example-alias",
+    "outreachWorkspaceId": "example-workspace",
+    "weeklyCap": 100
+  }
+}

@@ -1,0 +1,1107 @@
+#!/usr/bin/node
+import { execFile, execFileSync } from 'node:child_process';
+import { createHash, randomUUID } from 'node:crypto';
+import * as fs from 'node:fs/promises';
+import path from 'node:path';
+import { pathToFileURL } from 'node:url';
+import { promisify } from 'node:util';
+
+const BINDINGS = 'ORKESTR_DESKTOP_ENFORCED_BINDINGS_JSON';
+const ATTESTATIONS = 'ORKESTR_DESKTOP_ACCOUNT_ATTESTATIONS_JSON';
+const MAX_AGE = 'ORKESTR_DESKTOP_ATTESTATION_MAX_AGE_MS';
+const ENV_FILE = '/etc/orkestr/ork-413-desktop-boundary.env';
+const STATE_DIR = '/var/lib/orkestr-desk-attest';
+const BOOT_ID = '/proc/sys/kernel/random/boot_id';
+const DAY = 86_400_000;
+const PREFIX = 'local:admin:';
+const SLUG = /^[a-zA-Z0-9][a-zA-Z0-9_-]*$/;
+const SERVICE = /^[a-zA-Z0-9][a-zA-Z0-9_.@-]*\.service$/;
+const BROWSERCTL_ARGS = [
+  '-u', 'openclaw', '--', '/usr/bin/env', '-i', 'PATH=/usr/bin:/bin', 'HOME=/home/openclaw',
+  'PYTHONDONTWRITEBYTECODE=1', '/usr/local/bin/browserctl', 'list', '--json',
+];
+const UI_DOWN = 'orkestr-ui-not-running';
+const RESTART_WHEN_IDLE = 'Run sudo systemctl restart orkestr-ui when no V1 run or MCP call is in flight.';
+const RESTART = 'Run systemctl restart orkestr-ui when no V1 run or MCP call is in flight. Orkestr-desk-attest leaves the restart to the operator.';
+const USAGE = 'Usage: orkestr-desk-attest status [--alert] [--days 7] | check <slug> | renew <slug> [--days 30] [--reinstate]. All commands accept --json and --env-file F.';
+
+class Refusal extends Error {}
+class OperationalError extends Error {}
+
+function isObject(value) {
+  return value !== null && typeof value === 'object' && !Array.isArray(value);
+}
+
+function sha256(value) {
+  return createHash('sha256').update(value, 'utf8').digest('hex');
+}
+
+export function canonicalJSON(value) {
+  if (Array.isArray(value)) return `[${value.map(canonicalJSON).join(',')}]`;
+  if (!isObject(value)) return JSON.stringify(value);
+  return `{${Object.keys(value).sort().map(key => `${JSON.stringify(key)}:${canonicalJSON(value[key])}`).join(',')}}`;
+}
+
+// JSON.parse validates the grammar. Find the original value spans so a renewal
+// keeps every byte outside the selected entry, including JSON whitespace.
+function memberSpans(json) {
+  const tokens = /"(?:[^"\\]|\\.)*"|[{}\[\]:,]|[^\s{}\[\]:,"]+/gs;
+  const spans = new Map();
+  let depth = 0;
+  let key;
+  let start;
+  let end;
+  let nextIsValue = false;
+  for (const token of json.matchAll(tokens)) {
+    const value = token[0];
+    if (depth === 1) {
+      if (value === ',' || value === '}') {
+        if (key !== undefined) spans.set(key, { start, end });
+        key = undefined;
+      } else if (key === undefined) {
+        key = JSON.parse(value);
+        if (spans.has(key)) throw new Error('env_invalid');
+      } else if (value === ':') {
+        nextIsValue = true;
+      } else if (nextIsValue) {
+        start = token.index;
+        nextIsValue = false;
+      }
+    }
+    if (value === '{' || value === '[') depth++;
+    if (value === '}' || value === ']') depth--;
+    end = token.index + value.length;
+  }
+  return spans;
+}
+
+export function parseEnv(text) {
+  const lines = text.split(/(?<=\n)/);
+  const values = new Map();
+  for (const [index, line] of lines.entries()) {
+    const key = /^\s*(?:export\s+)?(\w+)\s*=/.exec(line)?.[1];
+    if (key !== BINDINGS && key !== ATTESTATIONS) continue;
+    if (values.has(key) || !line.startsWith(`${key}=`)) throw new Error('env_key_duplicate');
+    values.set(key, { index });
+  }
+  try {
+    for (const line of values.values()) {
+      const quoted = /^\w+='([^'\r\n]*)'(\r?\n)?$/.exec(lines[line.index]);
+      if (!quoted) throw new Error();
+      Object.assign(line, { json: quoted[1], newline: quoted[2] ?? '', value: JSON.parse(quoted[1]) });
+    }
+    const bindings = values.get(BINDINGS)?.value;
+    const attestationLine = values.get(ATTESTATIONS);
+    if (!Array.isArray(bindings) || !isObject(attestationLine?.value)) {
+      throw new Error();
+    }
+    return {
+      lines, bindings, attestations: attestationLine.value, attestationLine,
+      spans: memberSpans(attestationLine.json),
+    };
+  } catch {
+    throw new Error('env_invalid');
+  }
+}
+
+export function serializeEnv(env, resourceId, entry) {
+  if (resourceId === undefined) return env.lines.join('');
+  const span = env.spans.get(resourceId);
+  if (!span) throw new Refusal('attestation_missing');
+  const { index, json, newline } = env.attestationLine;
+  const updated = json.slice(0, span.start) + JSON.stringify(entry) + json.slice(span.end);
+  if (updated.includes("'")) throw new Refusal('attestations_contain_apostrophe');
+  const lines = [...env.lines];
+  lines[index] = `${ATTESTATIONS}='${updated}'${newline}`;
+  return lines.join('');
+}
+
+export function accountIdentity({ host, path: feedPath, navNames, cardPaths } = {}) {
+  const vanities = new Set((Array.isArray(cardPaths) ? cardPaths : []).flatMap(cardPath => {
+    const vanity = typeof cardPath === 'string' && /^\/in\/([A-Za-z0-9_%\-]{3,100})\/?$/.exec(cardPath)?.[1];
+    return vanity ? [vanity.toLowerCase()] : [];
+  }));
+  if (host !== 'www.linkedin.com' || typeof feedPath !== 'string' || !feedPath.startsWith('/feed')
+      || !Array.isArray(navNames) || !navNames.some(name => typeof name === 'string' && name.trim())
+      || vanities.size !== 1) return null;
+  const [vanity] = vanities;
+  const url = `https://www.linkedin.com/in/${vanity}/`;
+  return { vanity, url, accountRefHash: sha256(url) };
+}
+
+// Send this fixed expression once. All selection and identity extraction are DOM reads.
+const ACCOUNT_EXPRESSION = `(${function readIdentity() {
+  const { host, pathname: path } = location;
+  const navNames = [];
+  const cardPaths = [];
+  if (host !== 'www.linkedin.com' || !path.startsWith('/feed')) return { host, path, navNames, cardPaths };
+  // LinkedIn dropped #global-nav in late 2026; the Me control now sits in the page <header>.
+  const nav = document.querySelector('#global-nav') || document.querySelector('header');
+  for (const node of nav ? nav.querySelectorAll('[aria-label]') : []) {
+    const name = node.getAttribute('aria-label').match(/^(.{2,120}?),\s*(ben|me)$/i)?.[1];
+    if (name) navNames.push(name);
+  }
+  const cards = document.querySelectorAll(".feed-identity-module, [class*='identity-module'], [data-view-name*='identity'], aside");
+  for (const card of Array.from(cards).slice(0, 3)) {
+    for (const link of card.querySelectorAll("a[href*='/in/']")) {
+      // First visible line: textContent also carries visually hidden helper text.
+      const text = String(link.innerText || link.textContent || '').split('\n')
+        .map(line => line.replace(/\s+/g, ' ').trim()).filter(Boolean)[0] || '';
+      const labels = [link, ...link.querySelectorAll('[aria-label]')];
+      const repeated = labels.some(node => {
+        const label = node.getAttribute('aria-label')?.trim().replace(/\s+/g, ' ');
+        return label && text && label.length > text.length && label.includes(text);
+      });
+      if (repeated) {
+        const vanityPath = /^\/in\/[^/]+/.exec(new URL(link.href).pathname)?.[0];
+        if (vanityPath) cardPaths.push(vanityPath);
+      }
+    }
+  }
+  return { host, path, navNames, cardPaths };
+}})()`;
+
+const execFileAsync = promisify(execFile);
+const defaultDeps = {
+  exec: async (file, args) => (await execFileAsync(file, args, { timeout: 15_000, maxBuffer: 8 * 1024 * 1024 })).stdout,
+  readFile: fs.readFile,
+  lstat: fs.lstat,
+  stat: fs.stat,
+  readlink: fs.readlink,
+  realpath: fs.realpath,
+  readdir: fs.readdir,
+  mkdir: fs.mkdir,
+  open: fs.open,
+  link: fs.link,
+  rename: fs.rename,
+  unlink: fs.unlink,
+  lockDirectory(fd) {
+    try {
+      execFileSync('/usr/bin/flock', ['-n', '3'], { stdio: ['ignore', 'ignore', 'ignore', fd] });
+    } catch (error) {
+      if (error.status === 1) throw new Refusal('desk_attest_locked');
+      throw error;
+    }
+  },
+  pidAlive(pid) {
+    try {
+      process.kill(pid, 0);
+      return true;
+    } catch (error) {
+      if (error.code === 'ESRCH') return false;
+      if (error.code === 'EPERM') return true;
+      throw error;
+    }
+  },
+  now: Date.now,
+  cdp: {
+    async list(port) {
+      const response = await fetch(`http://127.0.0.1:${port}/json/list`, {
+        redirect: 'error', signal: AbortSignal.timeout(10_000),
+      });
+      if (!response.ok) throw new Error();
+      return response.json();
+    },
+    evaluate(url, expression) {
+      return new Promise((resolve, reject) => {
+        const socket = new WebSocket(url);
+        const timer = setTimeout(() => finish(reject), 10_000);
+        function finish(settle, value) {
+          clearTimeout(timer);
+          if (socket.readyState < WebSocket.CLOSING) socket.close();
+          settle(value);
+        }
+        socket.addEventListener('open', () => {
+          socket.send(JSON.stringify({
+            id: 1, method: 'Runtime.evaluate', params: { expression, returnByValue: true },
+          }));
+        }, { once: true });
+        socket.addEventListener('message', event => {
+          try {
+            const reply = JSON.parse(event.data);
+            if (reply.id !== 1) return;
+            if (reply.error || reply.result?.exceptionDetails) return finish(reject);
+            finish(resolve, reply.result?.result?.value);
+          } catch {
+            finish(reject);
+          }
+        });
+        socket.addEventListener('error', () => finish(reject), { once: true });
+        socket.addEventListener('close', () => finish(reject), { once: true });
+      });
+    },
+  },
+};
+
+async function systemd(deps, unit, property) {
+  return deps.exec('/usr/bin/systemctl', ['show', '-p', property, '--value', unit]);
+}
+
+function cdpPort(url) {
+  const port = typeof url === 'string' && Number(/^http:\/\/127\.0\.0\.1:(\d+)$/.exec(url)?.[1]);
+  return Number.isInteger(port) && port > 0 && port <= 65535 ? port : undefined;
+}
+
+function configuredPort(url) {
+  if (typeof url !== 'string' || !url) return undefined;
+  try {
+    const parsed = new URL(url);
+    if (parsed.port) return Number(parsed.port);
+    if (parsed.protocol === 'http:') return 80;
+    if (parsed.protocol === 'https:') return 443;
+  } catch {
+    return undefined;
+  }
+}
+
+function xvfbUnits(session) {
+  return session.service_units.filter(unit => unit.endsWith('-xvfb.service'));
+}
+
+function isRegistrySession(session) {
+  return isObject(session) && typeof session.slug === 'string' && SLUG.test(session.slug)
+    && typeof session.type === 'string' && Array.isArray(session.service_units)
+    && session.service_units.every(unit => typeof unit === 'string')
+    && ['cdp_url', 'profile_path', 'owner_service'].every(key => session[key] === null || typeof session[key] === 'string');
+}
+
+function displayOf(output) {
+  const argv = /\bargv\[\]=([^;]*)/.exec(output)?.[1];
+  const displays = argv?.match(/(?<=\s):\d+(?=\s|$)/g);
+  return displays?.length === 1 ? displays[0] : undefined;
+}
+
+function environmentDisplay(output) {
+  const assignments = output.match(/(?:[^\s"'\\]|\\.|"(?:[^"\\]|\\.)*"|'[^']*')+/g) ?? [];
+  const display = assignments.map(value => value.replace(/^"(.*)"$|^'(.*)'$/, '$1$2'))
+    .find(value => value.startsWith('DISPLAY='));
+  return display?.slice('DISPLAY='.length);
+}
+
+function argValues(args, flag) {
+  return args.flatMap((arg, index) => {
+    if (arg === flag) return [args[index + 1]];
+    if (arg.startsWith(`${flag}=`)) return [arg.slice(flag.length + 1)];
+    return [];
+  });
+}
+
+function inCgroup(cgroup, unit) {
+  return cgroup.split('\n').includes(`0::/system.slice/${unit}`);
+}
+
+function vanished(error) {
+  return error?.code === 'ENOENT' || error?.code === 'ESRCH';
+}
+
+async function readProcess(deps, pid, file) {
+  try {
+    return await deps.readFile(`/proc/${pid}/${file}`, 'utf8');
+  } catch (error) {
+    if (!vanished(error)) throw error;
+    return '';
+  }
+}
+
+async function configuredRealpath(deps, configuredPath) {
+  try {
+    return await deps.realpath(configuredPath);
+  } catch (error) {
+    const parent = path.dirname(configuredPath);
+    if (error?.code !== 'ENOENT' || parent === configuredPath) throw error;
+    return path.join(await configuredRealpath(deps, parent), path.basename(configuredPath));
+  }
+}
+
+async function usesProfile(deps, pid, values, facts, failures) {
+  const { userDataDirReal, profileDir } = facts;
+  let exact = false;
+  let overlaps = false;
+  for (const value of values) {
+    try {
+      if (!value) throw new Error();
+      const candidate = path.isAbsolute(value) ? value : `${await deps.readlink(`/proc/${pid}/cwd`)}/${value}`;
+      const real = await deps.realpath(candidate);
+      const stat = await deps.stat(real, { bigint: true });
+      if (real === userDataDirReal || (stat.dev.toString() === profileDir?.dev && stat.ino.toString() === profileDir?.ino)) {
+        exact = true;
+      } else if (containsPath(userDataDirReal, real) || containsPath(real, userDataDirReal)) {
+        overlaps = true;
+      }
+    } catch (error) {
+      // A profile path that does not exist names no directory, so it cannot be ours. It is only
+      // suspicious when its existing ancestors resolve to inside or around our profile. Example: a
+      // WhatsApp bridge Chrome whose /run session dir was removed (seen on the host 2026-12-07).
+      if (error?.code === 'ENOENT' && value) {
+        try {
+          const cwd = path.isAbsolute(value) ? '' : await deps.readlink(`/proc/${pid}/cwd`);
+          const resolved = await configuredRealpath(deps, path.isAbsolute(value) ? value : `${cwd}/${value}`);
+          if (containsPath(userDataDirReal, resolved) || containsPath(resolved, userDataDirReal)) overlaps = true;
+          continue;
+        } catch (inner) {
+          if (vanished(inner)) continue;
+        }
+      }
+      failures.push('profile_process_unverifiable');
+    }
+  }
+  return { exact, overlaps: exact || overlaps };
+}
+
+function containsPath(parent, child) {
+  const relative = path.relative(parent, child);
+  return relative !== '..' && !relative.startsWith(`..${path.sep}`) && !path.isAbsolute(relative);
+}
+
+async function checkExclusivity(deps, sessions, session, facts, getDisplay, failures) {
+  const conflicts = { profile: [], port: [], display: [] };
+  for (const other of sessions) {
+    if (other === session) continue;
+    if (facts.userDataDir && typeof other.profile_path === 'string' && path.isAbsolute(other.profile_path)) {
+      try {
+        const profile = await configuredRealpath(deps, other.profile_path);
+        const mine = facts.userDataDirReal || facts.userDataDir;
+        if (containsPath(profile, mine) || containsPath(mine, profile)) {
+          conflicts.profile.push(other.slug);
+        }
+      } catch {
+        failures.push('other_profile_unverifiable');
+      }
+    }
+    if (facts.cdpPort && configuredPort(other.cdp_url) === facts.cdpPort) conflicts.port.push(other.slug);
+    if (facts.display) {
+      for (const unit of xvfbUnits(other)) {
+        const display = await getDisplay(unit);
+        if (!display) failures.push('other_display_unverifiable');
+        if (display === facts.display) conflicts.display.push(other.slug);
+      }
+    }
+  }
+  for (const [kind, slugs] of Object.entries(conflicts)) {
+    conflicts[kind] = [...new Set(slugs)].sort();
+    if (slugs.length) failures.push(`exclusive_${kind}_conflict`);
+  }
+  facts.conflicts = conflicts;
+}
+
+async function checkProcesses(deps, facts, ownerUnit, xvfbUnit, failures) {
+  const { cdpPort: port, userDataDirReal, display } = facts;
+  const cgroups = new Map();
+  function cgroup(pid) {
+    if (!cgroups.has(pid)) cgroups.set(pid, readProcess(deps, pid, 'cgroup'));
+    return cgroups.get(pid);
+  }
+
+  if (port && ownerUnit) {
+    try {
+      const listeners = (await deps.exec('/usr/bin/ss', ['-Hltnp', `sport = :${port}`])).trim();
+      const pids = new Set();
+      if (!listeners) failures.push('cdp_listener_missing');
+      for (const line of listeners.split('\n').filter(Boolean)) {
+        const local = line.trim().split(/\s+/)[3];
+        if (local !== `127.0.0.1:${port}`) failures.push('cdp_listener_not_loopback');
+        const owners = [...line.matchAll(/\bpid=(\d+)\b/g)];
+        if (!owners.length) failures.push('cdp_listener_pid_missing');
+        for (const owner of owners) pids.add(owner[1]);
+      }
+      facts.listenerPids = [...pids].map(Number);
+      for (const pid of pids) {
+        if (!inCgroup(await cgroup(pid), ownerUnit)) failures.push('cdp_listener_wrong_cgroup');
+      }
+    } catch {
+      failures.push('cdp_listener_unverifiable');
+    }
+  }
+
+  if ((!ownerUnit || (!userDataDirReal && !port)) && (!display || !xvfbUnit)) return;
+  let profileProcess = false;
+  let profilePort = false;
+  try {
+    for (const pid of await deps.readdir('/proc')) {
+      if (!/^\d+$/.test(pid)) continue;
+      const args = (await readProcess(deps, pid, 'cmdline')).split('\0');
+      if (ownerUnit) {
+        const usesPort = port && argValues(args, '--remote-debugging-port')
+          .some(value => /^\d+$/.test(value ?? '') && Number(value) === port);
+        const profile = userDataDirReal && await usesProfile(deps, pid, argValues(args, '--user-data-dir'), facts, failures);
+        const outsideOwner = (usesPort || profile?.overlaps) && !inCgroup(await cgroup(pid), ownerUnit);
+        if (usesPort && outsideOwner) failures.push('cdp_process_wrong_cgroup');
+        if (profile?.overlaps && outsideOwner) failures.push('profile_process_wrong_cgroup');
+        if (profile?.exact) {
+          profileProcess = true;
+          if (usesPort) profilePort = true;
+        }
+      }
+      if (display && xvfbUnit && /^(Xvfb|Xvnc)$/.test(path.basename(args[0])) && args.includes(display)) {
+        if (!inCgroup(await cgroup(pid), xvfbUnit)) failures.push('display_process_wrong_cgroup');
+      }
+    }
+    if (userDataDirReal && ownerUnit && !profileProcess) failures.push('profile_process_missing');
+    if (userDataDirReal && ownerUnit && profileProcess && port && !profilePort) failures.push('profile_process_wrong_port');
+  } catch {
+    failures.push('process_scan_unverifiable');
+  }
+}
+
+async function checkAccount(deps, facts, entry, failures) {
+  const port = facts.cdpPort;
+  try {
+    const targets = await deps.cdp.list(port);
+    const parsed = targets.map(target => {
+      try {
+        return { target, url: new URL(target.url) };
+      } catch {
+        return null;
+      }
+    }).filter(Boolean);
+    // Page targets only, path cut at the first ';' and 80 chars: ad iframes put identifiers in the path.
+    facts.targets = parsed.filter(({ target }) => target.type === 'page')
+      .map(({ url }) => ({ host: url.hostname, path: url.hostname ? url.pathname.split(';')[0].slice(0, 80) : '' }));
+    const feed = parsed.find(({ target, url }) =>
+      target.type === 'page' && url.host === 'www.linkedin.com' && url.pathname.startsWith('/feed'));
+    if (!feed) {
+      failures.push('account_unverifiable_no_feed_tab');
+      return;
+    }
+    const ws = feed.target.webSocketDebuggerUrl;
+    if (typeof ws !== 'string' || !new RegExp(`^ws://127\\.0\\.0\\.1:${port}/devtools/page/[A-Za-z0-9_-]+$`).test(ws)) {
+      failures.push('account_ws_url_invalid');
+      return;
+    }
+    const account = accountIdentity(await deps.cdp.evaluate(ws, ACCOUNT_EXPRESSION));
+    if (!account) {
+      failures.push('account_unverifiable_identity');
+      return;
+    }
+    facts.accountRefHash = account.accountRefHash;
+    if (account.accountRefHash !== entry.canonicalAccountRefHash) failures.push('account_mismatch');
+  } catch {
+    failures.push('account_cdp_unverifiable');
+  }
+}
+
+export function isolationEvidence(facts) {
+  const { resourceId, slug, display, unixUser, userDataDir, userDataDirReal, cdpPort, profileDir, accountRefHash } = facts;
+  const evidence = {
+    version: 'isolation-v2', resourceId, slug, display, unixUser, userDataDir, userDataDirReal, cdpPort,
+    profileDir, exclusive: true, accountRefHash,
+  };
+  return sha256(canonicalJSON(evidence));
+}
+
+async function checkDesk(deps, slug, env) {
+  const resourceId = PREFIX + slug;
+  const facts = { slug, resourceId };
+  const failures = [];
+  let isolation;
+  const result = () => ({ ok: !failures.length, failures: [...new Set(failures)], facts, ...(isolation && { isolation }) });
+
+  const bindings = env.bindings.filter(binding => binding?.resourceId === resourceId);
+  if (bindings.length !== 1) failures.push(bindings.length ? 'enforced_binding_duplicate' : 'enforced_binding_missing');
+  else if (typeof bindings[0].threadId !== 'string' || !bindings[0].threadId.trim()) failures.push('binding_thread_id_missing');
+  else facts.threadId = bindings[0].threadId;
+  const entry = env.attestations[resourceId];
+  if (!isObject(entry)) failures.push('attestation_missing');
+  else if (entry.resourceId !== resourceId || entry.ownerUserId !== 'admin' || entry.boundaryId !== 'local') {
+    failures.push('attestation_identity_mismatch');
+  }
+
+  let sessions;
+  try {
+    const payload = JSON.parse(await deps.exec('/usr/sbin/runuser', BROWSERCTL_ARGS));
+    if (payload?.ok !== true || !Array.isArray(payload.sessions)
+        || !payload.sessions.every(isRegistrySession)) throw new Error();
+    sessions = payload.sessions;
+  } catch {
+    failures.push('browserctl_unverifiable');
+    return result();
+  }
+  const selected = sessions.filter(session => session.slug === slug);
+  if (selected.length !== 1) {
+    failures.push(selected.length ? 'desk_duplicate' : 'desk_missing');
+    return result();
+  }
+  const [session] = selected;
+  if (session.type !== 'desktop') failures.push('desk_not_desktop');
+  facts.cdpPort = cdpPort(session.cdp_url);
+  if (!facts.cdpPort) failures.push('cdp_url_invalid');
+
+  const displays = new Map();
+  function getDisplay(unit) {
+    if (!SERVICE.test(unit)) return undefined;
+    if (!displays.has(unit)) {
+      displays.set(unit, systemd(deps, unit, 'ExecStart').then(displayOf).catch(() => undefined));
+    }
+    return displays.get(unit);
+  }
+  const units = xvfbUnits(session);
+  const xvfbUnit = units.length === 1 ? units[0] : undefined;
+  if (!xvfbUnit) failures.push('xvfb_unit_count_invalid');
+  else {
+    facts.display = await getDisplay(xvfbUnit);
+    if (!facts.display) failures.push('xvfb_display_unverifiable');
+  }
+
+  let uid;
+  const ownerUnit = typeof session.owner_service === 'string' ? `${session.owner_service}.service` : '';
+  if (!SERVICE.test(ownerUnit)) failures.push('owner_service_invalid');
+  else {
+    try {
+      const user = (await systemd(deps, ownerUnit, 'User')).trim();
+      const passwd = await deps.readFile('/etc/passwd', 'utf8');
+      const fields = passwd.split('\n').map(line => line.split(':')).find(fields => fields[0] === user);
+      if (!user || !/^\d+$/.test(fields?.[2]) || !Number.isSafeInteger(Number(fields[2])) || Number(fields[2]) === 0) {
+        failures.push('owner_user_invalid');
+      } else {
+        facts.unixUser = user;
+        uid = BigInt(fields[2]);
+      }
+    } catch {
+      failures.push('owner_user_unverifiable');
+    }
+    try {
+      const display = environmentDisplay(await systemd(deps, ownerUnit, 'Environment'));
+      if (display !== undefined && display !== facts.display) failures.push('owner_display_mismatch');
+    } catch {
+      failures.push('owner_display_unverifiable');
+    }
+  }
+
+  const profile = session.profile_path;
+  if (typeof profile !== 'string' || !path.isAbsolute(profile)) failures.push('profile_path_not_absolute');
+  else {
+    facts.userDataDir = profile;
+    try {
+      const stat = await deps.lstat(profile, { bigint: true });
+      // The last component must be the directory itself. Ancestors may be symlinks (on this host
+      // ~/.openclaw/browser -> ~/.codex-ops/browser); the resolved path is bound into the evidence.
+      if (stat.isSymbolicLink()) failures.push('profile_path_is_symlink');
+      else facts.userDataDirReal = await deps.realpath(profile);
+      if (!stat.isDirectory()) failures.push('profile_not_directory');
+      if (uid !== undefined && uid !== stat.uid) failures.push('profile_owner_mismatch');
+      if (stat.isDirectory()) {
+        facts.profileDir = {
+          uid: Number(stat.uid), gid: Number(stat.gid), mode: (stat.mode & 0o7777n).toString(8).padStart(4, '0'),
+          dev: stat.dev.toString(), ino: stat.ino.toString(),
+        };
+      }
+    } catch {
+      failures.push('profile_unverifiable');
+    }
+  }
+
+  await checkProcesses(deps, facts, SERVICE.test(ownerUnit) ? ownerUnit : undefined, xvfbUnit, failures);
+  await checkExclusivity(deps, sessions, session, facts, getDisplay, failures);
+  // Only contact CDP after the endpoint, its owner and the desk boundary have been verified.
+  if (failures.length) return result();
+  await checkAccount(deps, facts, entry, failures);
+  if (failures.length) return result();
+  facts.exclusive = true;
+  facts.isolationEvidenceHash = isolationEvidence(facts);
+  if (facts.isolationEvidenceHash === entry.isolationEvidenceHash) isolation = 'match';
+  else if (entry.isolationScheme !== 'isolation-v2') isolation = 'legacy_rederived';
+  else {
+    isolation = 'changed';
+    failures.push('isolation_changed');
+  }
+  return result();
+}
+
+function auditFields(entry) {
+  const { attestationId = null, verifiedAt = null, expiresAt = null,
+    canonicalAccountRefHash = null, isolationEvidenceHash = null } = entry;
+  return { attestationId, verifiedAt, expiresAt, canonicalAccountRefHash, isolationEvidenceHash };
+}
+
+function isoSeconds(ms) {
+  return new Date(Math.floor(ms / 1000) * 1000).toISOString().replace('.000Z', 'Z');
+}
+
+function stampAt(ms) {
+  return isoSeconds(ms).replace(/[-:]/g, '');
+}
+
+function newAttestation(old, facts, now, days) {
+  const { resourceId, ownerUserId, boundaryId, brokerVersion, requiresVisibleNoVnc } = old;
+  if (brokerVersion !== 'desktop-broker.v1' || typeof requiresVisibleNoVnc !== 'boolean') {
+    throw new Refusal('attestation_broker_fields_invalid');
+  }
+  const fields = {
+    resourceId, ownerUserId, boundaryId, brokerVersion, requiresVisibleNoVnc,
+    status: 'verified', isolationAttested: true,
+    attestationId: `ork-875-${facts.slug}-${stampAt(now)}`,
+    verifier: 'orkestr-desk-attest/isolation-v2',
+    verifiedAt: isoSeconds(now), expiresAt: isoSeconds(now + days * DAY),
+    canonicalAccountRefHash: facts.accountRefHash, isolationEvidenceHash: facts.isolationEvidenceHash,
+    isolationScheme: 'isolation-v2', accountScheme: 'account-v1',
+  };
+  const keys = new Set([...Object.keys(old).filter(key => Object.hasOwn(fields, key)), ...Object.keys(fields)]);
+  return Object.fromEntries([...keys].map(key => [key, fields[key]]));
+}
+
+async function syncDir(deps, directory) {
+  const handle = await deps.open(directory, 'r');
+  try {
+    await handle.sync();
+  } finally {
+    await handle.close();
+  }
+}
+
+async function writeNewFile(deps, file, content, owner) {
+  const handle = await deps.open(file, 'wx', 0o600);
+  try {
+    try {
+      if (owner) await handle.chown(Number(owner.uid), Number(owner.gid));
+      await handle.chmod(0o600);
+      await handle.writeFile(content);
+      await handle.sync();
+    } finally {
+      await handle.close();
+    }
+  } catch (error) {
+    await deps.unlink(file);
+    throw error;
+  }
+}
+
+async function atomicReplace(deps, file, content, owner) {
+  const dir = path.dirname(file);
+  const temp = path.join(dir, `.${path.basename(file)}-${randomUUID()}.tmp`);
+  await writeNewFile(deps, temp, content, owner);
+  try {
+    await deps.rename(temp, file);
+  } catch (error) {
+    await deps.unlink(temp);
+    throw error;
+  }
+  await syncDir(deps, dir);
+}
+
+async function publishLock(deps, lock, content) {
+  const temp = `${lock}-${randomUUID()}.tmp`;
+  await writeNewFile(deps, temp, content);
+  try {
+    // Link exclusively after writing the record so a crash cannot leave a partial .lock.
+    await deps.link(temp, lock);
+  } finally {
+    await deps.unlink(temp);
+  }
+}
+
+async function withLock(deps, stateDir, run) {
+  await deps.mkdir(stateDir, { mode: 0o700, recursive: true });
+  const lock = path.join(stateDir, '.lock');
+  const dir = await deps.open(stateDir, 'r');
+  try {
+    // Keep an advisory lock on the directory FD while inspecting, replacing and holding .lock.
+    // Otherwise two contenders could both unlink the same stale lock and one could remove a fresh one.
+    deps.lockDirectory(dir.fd);
+    const bootId = (await deps.readFile(BOOT_ID, 'utf8')).trim();
+    const current = JSON.stringify({ pid: process.pid, boot_id: bootId }) + '\n';
+    try {
+      await publishLock(deps, lock, current);
+    } catch (error) {
+      if (error.code !== 'EEXIST') throw error;
+      const saved = await deps.readFile(lock, 'utf8');
+      let previous;
+      try {
+        const parsed = JSON.parse(saved);
+        // Earlier versions stored only the PID.
+        previous = typeof parsed === 'number' ? { pid: parsed, boot_id: bootId } : parsed;
+      } catch {
+        throw new Refusal('desk_attest_locked');
+      }
+      if (!Number.isInteger(previous?.pid) || previous.pid < 1 || previous.pid > 2 ** 31 - 1
+          || typeof previous.boot_id !== 'string'
+          || (previous.boot_id === bootId && deps.pidAlive(previous.pid))) {
+        throw new Refusal('desk_attest_locked');
+      }
+      await deps.unlink(lock);
+      await publishLock(deps, lock, current);
+    }
+    try {
+      return await run();
+    } finally {
+      await deps.unlink(lock);
+    }
+  } finally {
+    await dir.close();
+  }
+}
+
+async function loadEnv(deps, file) {
+  try {
+    const bytes = await deps.readFile(file);
+    const text = new TextDecoder('utf-8', { fatal: true, ignoreBOM: true }).decode(bytes);
+    return { text, env: parseEnv(text) };
+  } catch (error) {
+    if (error.message === 'env_key_duplicate') throw new Refusal('env_key_duplicate');
+    if (error.message === 'env_invalid' || error.code === 'ERR_ENCODING_INVALID_ENCODED_DATA') {
+      throw new Refusal('env_invalid');
+    }
+    throw new Refusal('env_unreadable');
+  }
+}
+
+async function renew(deps, options) {
+  const { slug, envFile, stateDir, days, reinstate = false } = options;
+  return withLock(deps, stateDir, async () => {
+    let before;
+    try {
+      before = await deps.lstat(envFile, { bigint: true });
+    } catch {
+      throw new Refusal('env_unreadable');
+    }
+    if (!before.isFile()) throw new Refusal('env_not_regular_file');
+    const { text, env } = await loadEnv(deps, envFile);
+    const resourceId = PREFIX + slug;
+    const old = env.attestations[resourceId];
+    if (!reinstate && (!verifiedStatus(old) || old.isolationAttested !== true)) {
+      throw new Refusal('attestation_not_verified');
+    }
+    const check = await checkDesk(deps, slug, env);
+    if (!check.ok) return { code: 2, output: check };
+    const now = deps.now();
+    const entry = newAttestation(old, check.facts, now, days);
+    const updated = serializeEnv(env, resourceId, entry);
+    const current = await deps.lstat(envFile, { bigint: true });
+    if (before.dev !== current.dev || before.ino !== current.ino || before.ctimeNs !== current.ctimeNs
+        || text !== (await loadEnv(deps, envFile)).text) throw new Refusal('env_changed_during_check');
+
+    const backup = `${envFile}.bak-pre-desk-attest-${slug}-${stampAt(now)}`;
+    try {
+      await writeNewFile(deps, backup, text);
+      await syncDir(deps, path.dirname(envFile));
+    } catch (error) {
+      if (error.code === 'EEXIST') throw new Refusal('backup_already_exists');
+      return { code: 1, output: { ...check, ok: false, failures: ['backup_write_failed'] } };
+    }
+
+    try {
+      await atomicReplace(deps, envFile, updated, before);
+      const written = await loadEnv(deps, envFile);
+      if (written.text !== updated || canonicalJSON(written.env.attestations[resourceId]) !== canonicalJSON(entry)) {
+        throw new Error();
+      }
+    } catch {
+      return { code: 1, output: { ...check, ok: false, failures: ['env_replace_unverified'], backup } };
+    }
+
+    try {
+      const log = await deps.open(path.join(stateDir, 'log.jsonl'), 'a', 0o600);
+      try {
+        await log.appendFile(JSON.stringify({
+          ts: isoSeconds(now), slug, backup, ...(reinstate && { reinstate }), old: auditFields(old), new: auditFields(entry),
+        }) + '\n');
+        await log.sync();
+      } finally {
+        await log.close();
+      }
+      await syncDir(deps, stateDir);
+    } catch {
+      return { code: 1, output: { ...check, ok: false, failures: ['renewal_log_failed'], backup, restart: RESTART } };
+    }
+    return { code: 0, output: { ...check, attestation: entry, backup, restart: RESTART } };
+  });
+}
+
+function slugFromResource(resourceId) {
+  if (typeof resourceId !== 'string' || !resourceId.startsWith(PREFIX)) return undefined;
+  const slug = resourceId.slice(PREFIX.length);
+  return SLUG.test(slug) ? slug : undefined;
+}
+
+function v1String(value) {
+  try {
+    return String(value || '').trim();
+  } catch {
+    return '';
+  }
+}
+
+function verifiedStatus(record) {
+  return isObject(record) && v1String(record.status).toLowerCase() === 'verified';
+}
+
+function v1FieldsValid(record, resource) {
+  const hashPattern = /^[a-f0-9]{32,128}$/i;
+  return verifiedStatus(record)
+    && v1String(record.resourceId) === resource.id
+    && v1String(record.ownerUserId) === resource.ownerUserId
+    && v1String(record.boundaryId) === resource.boundaryId
+    && Boolean(v1String(record.attestationId) && v1String(record.verifier))
+    && hashPattern.test(v1String(record.canonicalAccountRefHash))
+    && hashPattern.test(v1String(record.isolationEvidenceHash))
+    && record.isolationAttested === true;
+}
+
+export function v1Valid(record, resource, maxAgeMs, now) {
+  if (!v1FieldsValid(record, resource)) return false;
+  const verifiedAt = Date.parse(v1String(record.verifiedAt));
+  const expiresAt = Date.parse(v1String(record.expiresAt));
+  return Number.isFinite(verifiedAt) && Number.isFinite(expiresAt)
+    && expiresAt > now && verifiedAt <= now && now - verifiedAt <= maxAgeMs;
+}
+
+function describeRecord(records, resource, maxAge, now, days, validResource) {
+  if (!records || !Object.hasOwn(records, resource.id)) {
+    return { attestationId: null, state: records ? 'missing' : 'invalid' };
+  }
+  const record = records[resource.id];
+  if (!isObject(record)) return { attestationId: null, state: 'invalid' };
+  const attestationId = v1String(record.attestationId) || null;
+  const verifiedAt = v1String(record.verifiedAt) || null;
+  const expiresAt = v1String(record.expiresAt) || null;
+  const verified = Date.parse(verifiedAt);
+  const effective = Math.min(Date.parse(expiresAt), verified + maxAge);
+  const validExpiry = Number.isFinite(effective);
+  const daysLeft = validExpiry ? (effective - now) / DAY : null;
+  let state = 'invalid';
+  if (validResource) {
+    if (v1Valid(record, resource, maxAge, now)) state = daysLeft <= days ? 'expiring' : 'ok';
+    else if (v1FieldsValid(record, resource) && validExpiry && verified <= now) state = 'expired';
+  }
+  return {
+    attestationId, verifiedAt, expiresAt, state, daysLeft,
+    effectiveExpiresAt: validExpiry ? new Date(effective).toISOString() : null,
+  };
+}
+
+const STATE_RANK = { ok: 0, expiring: 1, not_loaded: 2, expired: 3, invalid: 3, missing: 3 };
+
+function invalidRow(kind, value) {
+  const slug = `invalid-${kind}:${sha256(canonicalJSON(value)).slice(0, 16)}`;
+  return { slug, state: 'invalid', issue: `invalid_${kind}` };
+}
+
+export function statusRows(env, running, maxAge, now, days, uiRunning = true) {
+  const resources = new Set(Object.keys(env.attestations));
+  const invalidBindings = new Set();
+  const invalidRows = new Map();
+  for (const binding of env.bindings) {
+    const resourceId = binding?.resourceId;
+    if (!slugFromResource(resourceId)) {
+      const row = invalidRow('binding', binding);
+      invalidRows.set(row.slug, row);
+    } else {
+      resources.add(resourceId);
+      if (typeof binding.threadId !== 'string' || !binding.threadId.trim()) invalidBindings.add(resourceId);
+    }
+  }
+  for (const id of Object.keys(running ?? {})) resources.add(id);
+
+  const rows = [...resources].map(id => {
+    const slug = slugFromResource(id);
+    const resource = { id, ownerUserId: 'admin', boundaryId: 'local' };
+    const file = describeRecord(env.attestations, resource, maxAge, now, days, Boolean(slug));
+    const live = uiRunning ? describeRecord(running, resource, maxAge, now, days, Boolean(slug)) : null;
+    const loaded = Boolean(uiRunning && running && Object.hasOwn(running, id)
+      && Object.hasOwn(env.attestations, id) && canonicalJSON(env.attestations[id]) === canonicalJSON(running[id]));
+    const loadState = uiRunning && !loaded && (file.state !== 'missing' || live.state !== 'missing')
+      ? 'not_loaded' : undefined;
+    const worst = [live?.state, loadState].reduce((state, candidate) =>
+      candidate && STATE_RANK[candidate] > STATE_RANK[state] ? candidate : state, file.state);
+    if (!slug) return { ...invalidRow('resource', id), file, running: live };
+    const issue = invalidBindings.has(id) ? 'invalid_binding' : undefined;
+    return {
+      slug, ...file, state: issue ? 'invalid' : worst, file, running: live, loaded,
+      ...(loadState && { loadState }), ...(issue && { issue }),
+    };
+  });
+  return [...rows, ...invalidRows.values()];
+}
+
+async function runningEnv(deps) {
+  let variables;
+  try {
+    const pid = (await systemd(deps, 'orkestr-ui.service', 'MainPID')).trim();
+    if (!/^[1-9]\d*$/.test(pid)) return { uiRunning: false, attestations: null, maxAge: 30 * DAY };
+    variables = (await deps.readFile(`/proc/${pid}/environ`, 'utf8')).split('\0');
+  } catch {
+    return { uiRunning: false, attestations: null, maxAge: 30 * DAY };
+  }
+  const variable = key => variables.find(item => item.startsWith(`${key}=`))?.slice(key.length + 1);
+  const n = Number(variable(MAX_AGE));
+  const maxAge = Number.isFinite(n) && n >= 1_000 ? n : 30 * DAY;
+  let attestations;
+  try {
+    const raw = v1String(variable(ATTESTATIONS));
+    attestations = raw ? JSON.parse(raw) : {};
+  } catch {
+    attestations = null;
+  }
+  return {
+    uiRunning: true,
+    attestations: isObject(attestations) ? attestations : null,
+    maxAge,
+  };
+}
+
+function notifyArgs(row) {
+  const { slug, state, file, running, issue } = row;
+  if (state === UI_DOWN) return [
+    '--key', `desk-attest:${UI_DOWN}`, '--severity', 'warn',
+    '--title', 'orkestr-ui process unavailable',
+    '--summary', 'The running desk attestations could not be read.',
+    '--impact', 'Loaded attestations cannot be verified.',
+    '--action', 'Check orkestr-ui.service and its MainPID.',
+  ];
+  let action = RESTART_WHEN_IDLE;
+  if (issue) action = `Correct the malformed ${issue === 'invalid_binding' ? 'binding' : 'resource ID'} in the attestation configuration. ${action}`;
+  else if (file?.state === 'invalid' || file?.state === 'missing') {
+    action = `Review and correct the configured attestation for ${slug}. ${action}`;
+  } else if (file?.state === 'expired' || state === 'expiring') {
+    action = `Run sudo orkestr-desk-attest check ${slug}, then sudo orkestr-desk-attest renew ${slug}. ${action}`;
+  }
+  const runningRefuses = running && STATE_RANK[running.state] === STATE_RANK.expired;
+  return [
+    '--key', `desk-attest:${slug}`,
+    '--severity', STATE_RANK[state] === STATE_RANK.expired ? 'crit' : 'warn',
+    '--title', `Desk attestation ${state} for ${slug}`,
+    '--summary', issue ? `The desk attestation configuration has an ${issue.replace('_', ' ')}.`
+      : `Configured attestation: ${file.state}. Running attestation: ${running?.state ?? 'unavailable'}.`,
+    '--impact', runningRefuses ? `V1 refuses brokered desk actions on ${slug}.`
+      : `Brokered desk actions on ${slug} require a valid attestation in orkestr-ui.`,
+    '--action', action,
+  ];
+}
+
+async function sendAlerts(deps, stateDir, rows, now, uiRunning) {
+  const file = path.join(stateDir, 'state.json');
+  let sent;
+  try {
+    sent = JSON.parse(await deps.readFile(file, 'utf8'));
+    if (!isObject(sent)) throw new Error();
+  } catch (error) {
+    if (error.code !== 'ENOENT') throw new OperationalError('alert_state_unreadable');
+    sent = {};
+  }
+
+  const alertFailures = [];
+  const downKey = `desk-attest:${UI_DOWN}`;
+  if (uiRunning && Object.hasOwn(sent, downKey)) {
+    delete sent[downKey];
+    await atomicReplace(deps, file, JSON.stringify(sent) + '\n');
+  }
+  for (const row of rows) {
+    const { slug, state } = row;
+    if (state === 'ok') continue;
+    const key = state === UI_DOWN ? downKey
+      : JSON.stringify([slug, row.file?.attestationId ?? null, row.running?.attestationId ?? null, state]);
+    const repeat = state === 'expired' || state === 'not_loaded';
+    if (Object.hasOwn(sent, key) && !(repeat && now - sent[key] >= 3 * DAY)) continue;
+    try {
+      await deps.notify(notifyArgs(row));
+    } catch {
+      alertFailures.push({ slug, state });
+      continue;
+    }
+    sent[key] = now;
+    await atomicReplace(deps, file, JSON.stringify(sent) + '\n');
+  }
+  return alertFailures;
+}
+
+async function status(deps, { envFile, stateDir, alert, days }) {
+  const { env } = await loadEnv(deps, envFile);
+  const { uiRunning, attestations, maxAge } = await runningEnv(deps);
+  const now = deps.now();
+  const loaded = uiRunning && canonicalJSON(env.attestations) === canonicalJSON(attestations);
+  const items = statusRows(env, attestations, maxAge, now, days, uiRunning);
+  const rows = uiRunning ? items : [{ slug: 'orkestr-ui', state: UI_DOWN }, ...items];
+  const alertFailures = alert ? await sendAlerts(deps, stateDir, rows, now, uiRunning) : [];
+  return {
+    code: alertFailures.length ? 1 : 0,
+    output: {
+      ok: !alertFailures.length, uiRunning, loaded, ...(!loaded && { loadState: uiRunning ? 'not_loaded' : 'unavailable' }),
+      maxAgeMs: maxAge, items, ...(alertFailures.length && { alertFailures }),
+    },
+  };
+}
+
+function parseArgs(argv) {
+  const [command, ...args] = argv;
+  if (!['status', 'check', 'renew'].includes(command)) return null;
+  const options = { command, envFile: ENV_FILE, days: command === 'status' ? 7 : 30 };
+  if (command !== 'status') {
+    options.slug = args.shift();
+    if (!SLUG.test(options.slug ?? '')) return null;
+  }
+  const seen = new Set();
+  while (args.length) {
+    const flag = args.shift();
+    if (seen.has(flag)) return null;
+    seen.add(flag);
+    if (flag === '--json') options.json = true;
+    else if (flag === '--alert' && command === 'status') options.alert = true;
+    else if (flag === '--reinstate' && command === 'renew') options.reinstate = true;
+    else if (flag === '--env-file') {
+      options.envFile = args.shift();
+      if (!options.envFile || options.envFile.startsWith('--')) return null;
+    } else if (flag === '--days' && command !== 'check') {
+      const value = args.shift();
+      if (!/^\d+$/.test(value ?? '') || !Number.isSafeInteger(Number(value))) return null;
+      options.days = Number(value);
+    } else return null;
+  }
+  return options;
+}
+
+export async function run(argv, overrides = {}, stateDir = STATE_DIR) {
+  const options = parseArgs(argv);
+  if (!options) return { code: 64, output: { ok: false, failures: ['usage'], usage: USAGE } };
+  const deps = { ...defaultDeps, ...overrides };
+  deps.notify ??= args => deps.exec('/usr/local/bin/orkestr-notify', args);
+  options.stateDir = stateDir;
+  try {
+    if (options.command === 'renew') {
+      if (options.days < 1 || options.days > 30) throw new Refusal('renew_days_out_of_range');
+      return await renew(deps, options);
+    }
+    if (options.command === 'status') {
+      return options.alert ? await withLock(deps, stateDir, () => status(deps, options)) : await status(deps, options);
+    }
+    const { env } = await loadEnv(deps, options.envFile);
+    const check = await checkDesk(deps, options.slug, env);
+    return { code: check.ok ? 0 : 2, output: check };
+  } catch (error) {
+    // Host command errors can include the command output. Print stable reasons only.
+    if (error instanceof Refusal) return { code: 2, output: { ok: false, failures: [error.message] } };
+    if (error instanceof OperationalError) return { code: 1, output: { ok: false, failures: [error.message] } };
+    return { code: 1, output: { ok: false, failures: ['unexpected_error'] } };
+  }
+}
+
+function human(output) {
+  if (output.usage) return output.usage;
+  if (output.items) {
+    const describe = record => record
+      ? `${record.state}${record.attestationId ? ` · ${record.attestationId}` : ''}${
+        record.verifiedAt ? ` · verified ${record.verifiedAt}` : ''}${record.expiresAt ? ` · expires ${record.expiresAt}` : ''}${
+        record.effectiveExpiresAt ? ` · ${record.daysLeft.toFixed(1)} days left · effective expiry ${record.effectiveExpiresAt}` : ''}`
+      : 'unavailable';
+    const lines = output.items.map(row => `${row.slug}: ${row.state}${
+      row.file ? ` (file: ${describe(row.file)} | running: ${describe(row.running)})` : ''}`);
+    const alerts = (output.alertFailures ?? []).map(({ slug, state }) => `Alert failed for ${slug} (${state}).`);
+    return [`orkestr-ui: ${output.loaded ? 'attestations loaded' : output.loadState}`, ...lines, ...alerts].join('\n');
+  }
+  const lines = [output.ok ? (output.attestation ? 'Attestation renewed.' : 'Desk check passed.')
+    : `Desk attest: ${output.failures.join(', ')}`];
+  if (output.isolation) lines.push(`Isolation: ${output.isolation}`);
+  if (output.facts) lines.push(JSON.stringify(output.facts));
+  if (output.backup) lines.push(`Backup: ${output.backup}`);
+  if (output.restart) lines.push(output.restart);
+  return lines.join('\n');
+}
+
+async function main() {
+  const argv = process.argv.slice(2);
+  const { code, output } = await run(argv);
+  console.log(argv.includes('--json') ? JSON.stringify(output) : human(output));
+  process.exitCode = code;
+}
+
+if (import.meta.main ?? (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href)) {
+  await main();
+}

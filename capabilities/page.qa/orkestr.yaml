@@ -1,0 +1,27 @@
+schema_version: 1
+id: page.qa
+kind: host_tool
+version: 1.0.0
+owner:
+  thread: thread:orkestr-platform
+grants:
+  default: deny
+  chats: []
+permissions: [proc:exec:browser-sandbox, fs:read:chat-workspace, fs:write:qa-output]
+trigger: null
+subscribes: []
+operations:
+  - name: run
+    permissions: [proc:exec:browser-sandbox, fs:read:chat-workspace, fs:write:qa-output]
+    input_schema: schemas/run.json
+  - name: check
+    permissions: [proc:exec:browser-sandbox, fs:read:chat-workspace, fs:write:qa-output]
+    input_schema: schemas/check.json
+alert_route:
+  default: warn
+  to: owner_thread
+  escalate: owner_digest
+health:
+  probe: bin/health
+  interval: 10m
+  stale_after: 30m
