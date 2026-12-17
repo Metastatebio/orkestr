@@ -188,7 +188,10 @@ class ServiceRolesCase:
         rows = []
         for role, account in self.accounts.items():
             path = account / "sessions/synthetic-role.jsonl"
-            values = [json.loads(line) for line in path.read_text().splitlines()] if path.exists() else []
+            raw = path.read_bytes() if path.exists() else b""
+            # The fixture writer can still be appending the last JSONL record.
+            complete = raw.rpartition(b"\n")[0]
+            values = [json.loads(line) for line in complete.splitlines()]
             rows.extend(self.probes[role].observe(self.server_pid, values))
         return rows
 
