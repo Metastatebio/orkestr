@@ -203,7 +203,7 @@ fn retirement_record_name(request: &CapabilityTrainAction) -> String {
 mod tests {
     use super::*;
     use serde_json::json;
-    use std::{fs, path::PathBuf};
+    use std::{fs, os::unix::fs::PermissionsExt, path::PathBuf};
 
     struct Fixture(PathBuf, Records);
 
@@ -221,7 +221,10 @@ mod tests {
                     custodian,
                 },
             );
-            File::create(fixture.0.join(".issuer-update.lock")).unwrap();
+            File::create(fixture.0.join(".issuer-update.lock"))
+                .unwrap()
+                .set_permissions(fs::Permissions::from_mode(0o644))
+                .unwrap();
             fixture.write(
                 "issuers.json",
                 json!({
@@ -239,7 +242,6 @@ mod tests {
         }
 
         fn write(&self, name: &str, data: serde_json::Value) {
-            use std::os::unix::fs::PermissionsExt;
             let file = self.0.join(name);
             fs::write(&file, data.to_string()).unwrap();
             fs::set_permissions(file, fs::Permissions::from_mode(0o600)).unwrap();
