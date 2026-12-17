@@ -51,26 +51,32 @@ impl Store {
         revision: &PackageVersion,
         action: &LifecycleAction,
     ) -> Result<RegisteredCapability> {
+        self.check_capability_action(action)?;
         if !matches!(
             action,
             LifecycleAction::Disable | LifecycleAction::NominateRetirement
         ) {
             return Err(ResourceError::Unauthorized);
         }
-        let (tx, owner) = self.registry_owner(credential, true).await?;
-        self.transition(tx, &owner, id, revision, action, None)
-            .await
+        let (mut tx, owner) = self.registry_owner(credential, true).await?;
+        let updated = self
+            .transition(&mut tx, &owner, id, revision, action, None)
+            .await?;
+        self.commit_registry_write(tx).await?;
+        Ok(updated)
     }
 
-    pub async fn apply_capability_train_action(
+    pub async fn apply_capability_train_action<G: Send + 'static>(
         &self,
         issuers: &CapabilityIssuers,
         signed: &SignedCapabilityAction,
         verify_source: impl AsyncFnOnce(&ReviewEvidence) -> Result<()>,
         verify_records: impl FnOnce(&CapabilityTrainAction, Option<&PackageEvidence>) -> Result<()>,
+        guard_issuer_epoch: impl FnOnce() -> Result<G>,
     ) -> Result<RegisteredCapability> {
         self.check_registry_writes()?;
         let (request, train) = issuers.authenticate(signed)?;
+        self.check_capability_action(&request.action)?;
         let mut receipt = VerifiedReceipt {
             action: &request,
             payload_sha256: crate::digest(&signed.payload),
@@ -102,20 +108,32 @@ impl Store {
             None
         };
         verify_records(&request, replacing.as_ref())?;
-        self.transition(
-            tx,
-            &request.owner,
-            &request.id,
-            &request.version,
-            &request.action,
-            Some((issuers, signed, receipt)),
-        )
+        let updated = self
+            .transition(
+                &mut tx,
+                &request.owner,
+                &request.id,
+                &request.version,
+                &request.action,
+                Some((issuers, signed, receipt)),
+            )
+            .await?;
+        let guard = guard_issuer_epoch()?;
+        let store = self.clone();
+        // A dropped request must not release the issuer guard while the SQLite
+        // worker can still commit. The commit task owns both until completion.
+        tokio::spawn(async move {
+            let _guard = guard;
+            store.commit_registry_write(tx).await
+        })
         .await
+        .map_err(unavailable)??;
+        Ok(updated)
     }
 
     async fn transition<'a>(
         &self,
-        mut tx: Transaction<'_, Sqlite>,
+        tx: &mut Transaction<'_, Sqlite>,
         owner: &OwnerId,
         id: &CapabilityId,
         revision: &PackageVersion,
@@ -126,7 +144,7 @@ impl Store {
             VerifiedReceipt<'a>,
         )>,
     ) -> Result<RegisteredCapability> {
-        let row = version(&mut tx, owner, id, revision).await?;
+        let row = version(tx, owner, id, revision).await?;
         let manifest = row.manifest()?;
         let manifest = manifest.v1();
         let lifecycle = row.lifecycle()?;
@@ -138,7 +156,7 @@ impl Store {
                     CapabilityLifecycle::Proposed | CapabilityLifecycle::Reviewed
                 ) =>
             {
-                let previous = current(&mut tx, owner, id).await?;
+                let previous = current(tx, owner, id).await?;
                 let tier = tier(
                     manifest,
                     row.proposing_conversation_id.as_deref(),
@@ -147,7 +165,7 @@ impl Store {
                 let (issuers, signed, receipt) =
                     authority.as_mut().ok_or(ResourceError::Unauthorized)?;
                 issuers.review(signed, evidence, tier, receipt)?;
-                review(&mut tx, &row, evidence, tier).await?;
+                review(tx, &row, evidence, tier).await?;
                 "reviewed"
             }
             LifecycleAction::Install { evidence }
@@ -156,8 +174,8 @@ impl Store {
                         && !row.current_install
                         && row.rolled_back) =>
             {
-                let previous = current(&mut tx, owner, id).await?;
-                install(&mut tx, &row, manifest, evidence, previous.as_ref(), now).await?;
+                let previous = current(tx, owner, id).await?;
+                install(tx, &row, manifest, evidence, previous.as_ref(), now).await?;
                 "installed"
             }
             LifecycleAction::ReportHealth {
@@ -165,16 +183,7 @@ impl Store {
                 probe,
                 observed_at_ms,
             } if row.current_install && lifecycle != CapabilityLifecycle::Retired => {
-                report_health(
-                    &mut tx,
-                    &row,
-                    manifest,
-                    package,
-                    *probe,
-                    *observed_at_ms,
-                    now,
-                )
-                .await?
+                report_health(tx, &row, manifest, package, *probe, *observed_at_ms, now).await?
             }
             LifecycleAction::Activate
                 if row.current_install
@@ -186,7 +195,7 @@ impl Store {
                 if !healthy(row.status(manifest, now)?.health) {
                     return Err(ResourceError::Conflict("capability_health_gate"));
                 }
-                set_lifecycle(&mut tx, row.seq, "active").await?;
+                set_lifecycle(tx, row.seq, "active").await?;
                 "activated"
             }
             LifecycleAction::Disable
@@ -196,7 +205,7 @@ impl Store {
                         CapabilityLifecycle::Installed | CapabilityLifecycle::Active
                     ) =>
             {
-                set_lifecycle(&mut tx, row.seq, "disabled").await?;
+                set_lifecycle(tx, row.seq, "disabled").await?;
                 "disabled"
             }
             LifecycleAction::NominateRetirement
@@ -204,7 +213,7 @@ impl Store {
             {
                 sqlx::query("UPDATE capability_versions SET retirement_reason='owner_nominated' WHERE seq=?")
                     .bind(row.seq)
-                    .execute(&mut *tx).await.map_err(unavailable)?;
+                    .execute(&mut **tx).await.map_err(unavailable)?;
                 "retirement_nominated"
             }
             LifecycleAction::Retire { evidence }
@@ -216,14 +225,14 @@ impl Store {
                     let signature = issuers.owner_approval(signed, evidence.owner_approval)?;
                     receipt.signatures.insert("owner", signature);
                 }
-                retire(&mut tx, &row, manifest, evidence, now).await?;
+                retire(tx, &row, manifest, evidence, now).await?;
                 "retired"
             }
             LifecycleAction::Rollback { evidence }
                 if !row.current_install && lifecycle == CapabilityLifecycle::Disabled =>
             {
-                let current = current(&mut tx, owner, id).await?.ok_or(TRANSITION)?;
-                rollback(&mut tx, &row, manifest, &current, evidence, now).await?;
+                let current = current(tx, owner, id).await?.ok_or(TRANSITION)?;
+                rollback(tx, &row, manifest, &current, evidence, now).await?;
                 "rollback_activated"
             }
             _ => return Err(TRANSITION),
@@ -237,17 +246,13 @@ impl Store {
             .bind(event_name)
             .bind(now)
             .bind(json(&receipt)?)
-            .execute(&mut *tx)
+            .execute(&mut **tx)
             .await
             .map_err(unavailable)?;
         } else {
-            event(&mut tx, row.seq, None, event_name).await?;
+            event(tx, row.seq, None, event_name).await?;
         }
-        let updated = version(&mut tx, owner, id, revision)
-            .await?
-            .registered(now)?;
-        self.commit_registry_write(tx).await?;
-        Ok(updated)
+        version(tx, owner, id, revision).await?.registered(now)
     }
 }
 

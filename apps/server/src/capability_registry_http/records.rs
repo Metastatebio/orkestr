@@ -2,7 +2,7 @@
 //! lifecycle signatures and of the currently selected package.
 use orkestr_v2_contracts::capability::registry::*;
 use orkestr_v2_store_sqlite::{capability_registry::CapabilityIssuers, ResourceError};
-use rustix::fs::{open, openat, Mode, OFlags as F};
+use rustix::fs::{flock, open, openat, FlockOperation, Mode, OFlags as F};
 use serde::Deserialize;
 use sha2::{Digest, Sha256};
 use std::{
@@ -100,13 +100,18 @@ struct RetirementRecord {
 }
 
 impl Records {
-    fn read(&self, name: &str) -> Result<String, ResourceError> {
+    fn open(&self, name: &str) -> Result<File, ResourceError> {
         let flags = F::RDONLY | F::CLOEXEC | F::NOFOLLOW | F::NONBLOCK;
         let file =
             File::from(openat(&self.directory, name, flags, Mode::empty()).map_err(|_| MISMATCH)?);
         trusted(&file, self.custodian, false)?;
+        Ok(file)
+    }
+
+    fn read(&self, name: &str) -> Result<String, ResourceError> {
         let mut data = String::new();
-        file.take(LIMIT + 1)
+        self.open(name)?
+            .take(LIMIT + 1)
             .read_to_string(&mut data)
             .map_err(|_| MISMATCH)?;
         if data.len() as u64 > LIMIT {
@@ -124,20 +129,30 @@ impl Records {
         .map_err(|_| ResourceError::Unauthorized)
     }
 
+    pub(super) fn guard_issuer_epoch(
+        &self,
+        issuers: &CapabilityIssuers,
+    ) -> Result<File, ResourceError> {
+        // The protected publisher takes LOCK_EX on this same inode before
+        // replacing issuers.json. Never wait for it with a SQLite writer open.
+        let guard = self.open(".issuer-update.lock")?;
+        flock(&guard, FlockOperation::NonBlockingLockShared)
+            .map_err(|_| ResourceError::Unavailable)?;
+        if &self.issuers()? != issuers {
+            return Err(ResourceError::Unauthorized);
+        }
+        Ok(guard)
+    }
+
     fn accepted_releases(&self) -> Result<AcceptedReleases, ResourceError> {
         serde_json::from_str(&self.read("accepted-releases.json")?).map_err(|_| MISMATCH)
     }
 
     pub(super) fn verify(
         &self,
-        issuers: &CapabilityIssuers,
         request: &CapabilityTrainAction,
         replacing: Option<&PackageEvidence>,
     ) -> Result<(), ResourceError> {
-        // A revocation during remote checks invalidates the authorized snapshot.
-        if &self.issuers()? != issuers {
-            return Err(ResourceError::Unauthorized);
-        }
         match &request.action {
             LifecycleAction::Install { evidence } => {
                 if !self.accepted_releases()?.current.verifies(evidence) {
@@ -206,6 +221,7 @@ mod tests {
                     custodian,
                 },
             );
+            File::create(fixture.0.join(".issuer-update.lock")).unwrap();
             fixture.write(
                 "issuers.json",
                 json!({
@@ -266,9 +282,45 @@ mod tests {
     }
 
     #[test]
-    fn rollback_binds_to_previous_acceptance_and_checks_both_package_memberships() {
+    fn issuer_epoch_and_publication_use_the_same_lock() {
         let fixture = Fixture::new();
         let issuers = fixture.1.issuers().unwrap();
+        let publisher_guard = fixture.1.open(".issuer-update.lock").unwrap();
+        let core_guard = fixture.1.guard_issuer_epoch(&issuers).unwrap();
+        assert_eq!(
+            flock(&publisher_guard, FlockOperation::NonBlockingLockExclusive),
+            Err(rustix::io::Errno::WOULDBLOCK)
+        );
+        drop(core_guard);
+        flock(&publisher_guard, FlockOperation::NonBlockingLockExclusive).unwrap();
+        assert!(matches!(
+            fixture.1.guard_issuer_epoch(&issuers),
+            Err(ResourceError::Unavailable)
+        ));
+        let mut rotated: serde_json::Value =
+            serde_json::from_str(&fixture.1.read("issuers.json").unwrap()).unwrap();
+        rotated["revision"] = json!(2);
+        rotated["revoked_key_ids"] = json!([digest('c')]);
+        fixture.write("new-issuers.json", rotated);
+        fs::rename(
+            fixture.0.join("new-issuers.json"),
+            fixture.0.join("issuers.json"),
+        )
+        .unwrap();
+        drop(publisher_guard);
+        assert!(matches!(
+            fixture.1.guard_issuer_epoch(&issuers),
+            Err(ResourceError::Unauthorized)
+        ));
+        assert!(fixture
+            .1
+            .guard_issuer_epoch(&fixture.1.issuers().unwrap())
+            .is_ok());
+    }
+
+    #[test]
+    fn rollback_binds_to_previous_acceptance_and_checks_both_package_memberships() {
+        let fixture = Fixture::new();
         let prior = package("1.0.0", 'b', '1');
         let replacing = package("2.0.0", 'c', '2');
         fixture.write(
@@ -291,33 +343,29 @@ mod tests {
         let request_for = |evidence| request("1.0.0", LifecycleAction::Rollback { evidence });
         assert!(fixture
             .1
-            .verify(&issuers, &request_for(evidence.clone()), Some(&replacing))
+            .verify(&request_for(evidence.clone()), Some(&replacing))
             .is_ok());
         let mut wrong = evidence.clone();
         wrong.restored_package.release_lock_sha256 = digest('a');
         assert!(fixture
             .1
-            .verify(&issuers, &request_for(wrong), Some(&replacing))
+            .verify(&request_for(wrong), Some(&replacing))
             .is_err());
         let mut wrong = evidence.clone();
         wrong.restored_package.package_sha256 = digest('3');
         assert!(fixture
             .1
-            .verify(&issuers, &request_for(wrong), Some(&replacing))
+            .verify(&request_for(wrong), Some(&replacing))
             .is_err());
         let mut wrong = evidence.clone();
         wrong.replacing_lock_sha256 = digest('d');
         assert!(fixture
             .1
-            .verify(&issuers, &request_for(wrong), Some(&replacing))
+            .verify(&request_for(wrong), Some(&replacing))
             .is_err());
         assert!(fixture
             .1
-            .verify(
-                &issuers,
-                &request_for(evidence),
-                Some(&package("2.0.0", 'c', '3'))
-            )
+            .verify(&request_for(evidence), Some(&package("2.0.0", 'c', '3')))
             .is_err());
         let install = request(
             "2.0.0",
@@ -325,13 +373,12 @@ mod tests {
                 evidence: replacing,
             },
         );
-        assert!(fixture.1.verify(&issuers, &install, None).is_ok());
+        assert!(fixture.1.verify(&install, None).is_ok());
     }
 
     #[test]
     fn retirement_requires_exact_custody_archive_restore_and_registration_digests() {
         let fixture = Fixture::new();
-        let issuers = fixture.1.issuers().unwrap();
         let evidence = RetirementEvidence {
             package: package("1.0.0", 'b', '1'),
             archive: Some(StateArchiveEvidence {
@@ -344,7 +391,7 @@ mod tests {
         let request_for = |evidence| request("1.0.0", LifecycleAction::Retire { evidence });
         let retirement = request_for(evidence.clone());
         let name = retirement_record_name(&retirement);
-        assert!(fixture.1.verify(&issuers, &retirement, None).is_err());
+        assert!(fixture.1.verify(&retirement, None).is_err());
         fixture.write(
             &name,
             json!({
@@ -356,27 +403,18 @@ mod tests {
                 "registration_release_sha256": evidence.registration_release_sha256
             }),
         );
-        assert!(fixture.1.verify(&issuers, &retirement, None).is_ok());
+        assert!(fixture.1.verify(&retirement, None).is_ok());
         let mut wrong = evidence.clone();
         wrong.archive.as_mut().unwrap().archive_sha256 = digest('b');
-        assert!(fixture
-            .1
-            .verify(&issuers, &request_for(wrong), None)
-            .is_err());
+        assert!(fixture.1.verify(&request_for(wrong), None).is_err());
         let mut wrong = evidence.clone();
         wrong.archive.as_mut().unwrap().verified_restore_sha256 = digest('b');
-        assert!(fixture
-            .1
-            .verify(&issuers, &request_for(wrong), None)
-            .is_err());
+        assert!(fixture.1.verify(&request_for(wrong), None).is_err());
         let mut wrong = evidence;
         wrong.registration_release_sha256 = digest('b');
-        assert!(fixture
-            .1
-            .verify(&issuers, &request_for(wrong), None)
-            .is_err());
+        assert!(fixture.1.verify(&request_for(wrong), None).is_err());
         let mut stale = retirement;
         stale.expected_audit_sequence += 1;
-        assert!(fixture.1.verify(&issuers, &stale, None).is_err());
+        assert!(fixture.1.verify(&stale, None).is_err());
     }
 }

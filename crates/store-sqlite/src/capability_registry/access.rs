@@ -172,6 +172,7 @@ impl Store {
         conversation: &ConversationId,
         call: CapabilityCall<'_>,
     ) -> Result<InvocationAuthorization> {
+        self.check_capability_lock_operations()?;
         if call.arguments.len() > REGISTRY_BODY_MAX
             || call.request_id.is_nil()
             || !(1..=MAX_INVOCATION_TIMEOUT_MS).contains(&call.timeout_ms)

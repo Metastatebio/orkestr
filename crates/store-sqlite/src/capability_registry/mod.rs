@@ -26,6 +26,8 @@ use sqlx::{FromRow, Sqlite, Transaction};
 
 const TRANSITION: ResourceError = ResourceError::Conflict("capability_invalid_transition");
 const EVIDENCE: ResourceError = ResourceError::Conflict("capability_evidence_mismatch");
+const LOCK_OPERATIONS_DISABLED: ResourceError =
+    ResourceError::Conflict("capability_lock_operations_disabled");
 const INACTIVE_MS: i64 = 30 * 24 * 60 * 60 * 1_000;
 
 #[derive(FromRow)]
@@ -219,22 +221,54 @@ async fn event(
 }
 
 impl Store {
+    pub fn with_capability_lock_operations(mut self, enabled: bool) -> Self {
+        self.capability_registry.lock_operations = enabled;
+        self
+    }
+
+    fn check_capability_lock_operations(&self) -> Result<()> {
+        if !self.capability_registry.lock_operations {
+            return Err(LOCK_OPERATIONS_DISABLED);
+        }
+        Ok(())
+    }
+
+    pub fn check_capability_action(&self, action: &LifecycleAction) -> Result<()> {
+        match action {
+            LifecycleAction::Install { .. }
+            | LifecycleAction::Activate
+            | LifecycleAction::Rollback { .. }
+            | LifecycleAction::Retire { .. } => self.check_capability_lock_operations(),
+            LifecycleAction::Review { .. }
+            | LifecycleAction::ReportHealth { .. }
+            | LifecycleAction::Disable
+            | LifecycleAction::NominateRetirement => Ok(()),
+        }
+    }
+
     pub fn with_capability_write_fence(
         self,
         held: impl Fn() -> bool + Send + Sync + 'static,
     ) -> Self {
-        self.capability_writes_held.get_or_init(|| Box::new(held));
+        self.capability_registry
+            .writes_held
+            .get_or_init(|| Box::new(held));
         self
     }
 
     fn check_registry_writes(&self) -> Result<()> {
-        if self.capability_writes_held.get().is_some_and(|held| held()) {
+        if self
+            .capability_registry
+            .writes_held
+            .get()
+            .is_some_and(|held| held())
+        {
             return Err(ResourceError::Conflict("capability_maintenance"));
         }
         Ok(())
     }
 
-    async fn registry_write(&self) -> Result<Transaction<'_, Sqlite>> {
+    async fn registry_write(&self) -> Result<Transaction<'static, Sqlite>> {
         self.check_registry_writes()?;
         let tx = self
             .pool

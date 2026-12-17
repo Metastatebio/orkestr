@@ -61,10 +61,12 @@ struct CheckRuns {
 
 #[derive(Deserialize)]
 struct CheckRun {
+    id: u64,
     name: String,
     head_sha: String,
     status: String,
     conclusion: Option<String>,
+    completed_at: Option<String>,
     app: Option<CheckApp>,
 }
 
@@ -109,22 +111,22 @@ fn verify_objects(
         return Err(MISMATCH);
     }
     for requirement in required {
-        let mut matching = checks
+        let app_id = requirement.integration_id.ok_or(MISMATCH)?;
+        let latest = checks
             .check_runs
             .iter()
             .filter(|check| {
                 check.name == requirement.context
                     && check.head_sha == source
-                    && requirement
-                        .integration_id
-                        .is_none_or(|id| check.app.as_ref().is_some_and(|app| app.id == id))
+                    && check.status == "completed"
+                    // A canceled duplicate has no verdict. It cannot replace
+                    // a completed result or satisfy a missing required check.
+                    && check.conclusion.as_deref() != Some("cancelled")
+                    && check.app.as_ref().is_some_and(|app| app.id == app_id)
             })
-            .peekable();
-        if matching.peek().is_none()
-            || !matching.all(|check| {
-                check.status == "completed" && check.conclusion.as_deref() == Some("success")
-            })
-        {
+            .max_by_key(|check| (check.completed_at.as_deref(), check.id))
+            .ok_or(MISMATCH)?;
+        if latest.completed_at.is_none() || latest.conclusion.as_deref() != Some("success") {
             return Err(MISMATCH);
         }
     }
@@ -163,21 +165,51 @@ pub(super) async fn verify_review_source(evidence: &ReviewEvidence) -> Result<()
             &client,
             format!("{base}/rules/branches/{TARGET}?per_page=100")
         ),
-        get(
-            &client,
-            format!(
-                "{base}/commits/{}/check-runs?filter=latest&per_page=100",
-                evidence.source_commit.as_str()
-            )
-        ),
+        completed_checks(&client, &base, evidence.source_commit.as_str()),
     )?;
     verify_objects(evidence, &pull, &run, &rules, &checks)
+}
+
+async fn completed_checks(
+    client: &reqwest::Client,
+    base: &str,
+    source: &str,
+) -> Result<CheckRuns, ResourceError> {
+    let url = |page| {
+        format!("{base}/commits/{source}/check-runs?filter=all&status=completed&per_page=100&page={page}")
+    };
+    let (mut checks, mut next): (CheckRuns, _) = get_page(client, url(1)).await?;
+    let mut page = 1;
+    while next {
+        if checks.check_runs.len() >= checks.total_count {
+            return Err(MISMATCH);
+        }
+        page += 1;
+        let (more, has_next): (CheckRuns, _) = get_page(client, url(page)).await?;
+        if more.check_runs.is_empty() || more.total_count != checks.total_count {
+            return Err(MISMATCH);
+        }
+        checks.check_runs.extend(more.check_runs);
+        next = has_next;
+    }
+    Ok(checks)
 }
 
 async fn get<T: DeserializeOwned>(
     client: &reqwest::Client,
     url: String,
 ) -> Result<T, ResourceError> {
+    let (data, next) = get_page(client, url).await?;
+    if next {
+        return Err(MISMATCH);
+    }
+    Ok(data)
+}
+
+async fn get_page<T: DeserializeOwned>(
+    client: &reqwest::Client,
+    url: String,
+) -> Result<(T, bool), ResourceError> {
     let response = client
         .get(url)
         .header("Accept", "application/vnd.github+json")
@@ -188,21 +220,19 @@ async fn get<T: DeserializeOwned>(
     match response.status() {
         reqwest::StatusCode::NOT_FOUND => Err(MISMATCH),
         reqwest::StatusCode::OK => {
-            if response
+            let next = response
                 .headers()
                 .get_all(reqwest::header::LINK)
                 .iter()
                 .any(|link| {
                     link.to_str()
                         .map_or(true, |value| value.contains("rel=\"next\""))
-                })
-            {
-                return Err(MISMATCH);
-            }
-            response
+                });
+            let data = response
                 .json()
                 .await
-                .map_err(|_| ResourceError::Unavailable)
+                .map_err(|_| ResourceError::Unavailable)?;
+            Ok((data, next))
         }
         _ => Err(ResourceError::Unavailable),
     }
@@ -245,8 +275,10 @@ mod tests {
         .unwrap();
         let check = |name| {
             from_value::<CheckRun>(json!({
-            "name": name, "head_sha": sha, "status": "completed", "conclusion": "success", "app":{"id":15368}
-        })).unwrap()
+                "id": 1, "name": name, "head_sha": sha, "status": "completed",
+                "conclusion": "success", "completed_at": "2026-12-17T10:00:00Z", "app":{"id":15368}
+            }))
+            .unwrap()
         };
         let mut checks = CheckRuns {
             total_count: 1,
@@ -266,6 +298,20 @@ mod tests {
         checks.check_runs[1].app.as_mut().unwrap().id = 123;
         assert!(verify_objects(&evidence, &pull, &run, &rules, &checks).is_err());
         checks.check_runs[1].app.as_mut().unwrap().id = 15368;
+        let mut duplicate = check("tests");
+        duplicate.id = 2;
+        duplicate.completed_at = Some("2026-12-17T10:05:00Z".into());
+        duplicate.conclusion = Some("cancelled".into());
+        checks.check_runs.insert(0, duplicate);
+        checks.total_count += 1;
+        assert!(verify_objects(&evidence, &pull, &run, &rules, &checks).is_ok());
+        checks.check_runs[2].status = "in_progress".into();
+        assert!(verify_objects(&evidence, &pull, &run, &rules, &checks).is_err());
+        checks.check_runs[2].status = "completed".into();
+        checks.check_runs[0].conclusion = Some("failure".into());
+        assert!(verify_objects(&evidence, &pull, &run, &rules, &checks).is_err());
+        checks.check_runs[0].completed_at = Some("2026-12-17T09:55:00Z".into());
+        assert!(verify_objects(&evidence, &pull, &run, &rules, &checks).is_ok());
         pull.base.branch = "unprotected".into();
         assert!(verify_objects(&evidence, &pull, &run, &rules, &checks).is_err());
         pull.base.branch = TARGET.into();

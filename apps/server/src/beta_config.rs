@@ -17,6 +17,8 @@ use std::path::PathBuf;
 #[serde(deny_unknown_fields)]
 pub(crate) struct BetaConfig {
     pub schema_version: u32,
+    #[serde(default)]
+    pub capability_registry: CapabilityRegistryConfig,
     /// Root-controlled external admission hold, retained across process restarts.
     #[serde(default)]
     pub deploy_maintenance_marker: Option<PathBuf>,
@@ -92,6 +94,14 @@ pub(crate) struct BetaConfig {
     #[serde(default)]
     pub conversation_workspaces:
         std::collections::HashMap<ConversationId, conversation_workspaces::ConversationWorkspace>,
+}
+
+#[derive(Clone, Default, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct CapabilityRegistryConfig {
+    /// Wave 2 enables this after qualifying the release-lock integration.
+    #[serde(default)]
+    pub lock_operations: bool,
 }
 
 /// Operator-pinned Claude service launcher. Account and full-access
@@ -377,6 +387,18 @@ mod tests {
             "namespace":"beta-deep", "supervisor_key":"beta-supervisor"
         })
     }
+    #[test]
+    fn capability_registry_defaults_to_shadow() {
+        let config: BetaConfig = serde_json::from_value(input()).unwrap();
+        assert!(!config.capability_registry.lock_operations);
+        for enabled in [false, true] {
+            let mut value = input();
+            value["capability_registry"] = serde_json::json!({"lock_operations": enabled});
+            let config: BetaConfig = serde_json::from_value(value).unwrap();
+            assert_eq!(config.capability_registry.lock_operations, enabled);
+        }
+    }
+
     #[test]
     fn codex_default_model_is_optional_and_only_a_valid_codex_model() {
         let config: BetaConfig = serde_json::from_value(input()).unwrap();

@@ -55,6 +55,11 @@ fn failure(error: ResourceError) -> Error {
             "capability_invalid",
             "Invalid capability request",
         ),
+        ResourceError::Conflict("capability_lock_operations_disabled") => Error(
+            StatusCode::CONFLICT,
+            "capability_lock_operations_disabled",
+            "Capability lock operations not enabled (wave 2)",
+        ),
         ResourceError::Conflict(code) => Error(
             StatusCode::CONFLICT,
             code,
@@ -142,9 +147,15 @@ async fn train_lifecycle(
     State(state): State<AppState>,
     input: Result<Json<SignedCapabilityAction>, JsonRejection>,
 ) -> Result<Response, Error> {
+    let signed = body(input)?;
+    let request: CapabilityTrainAction =
+        serde_json::from_str(&signed.payload).map_err(|_| failure(ResourceError::Invalid))?;
+    state
+        .store
+        .check_capability_action(&request.action)
+        .map_err(failure)?;
     let records = records::host_records().map_err(failure)?;
     let issuers = records.issuers().map_err(failure)?;
-    let signed = body(input)?;
     Ok(reply(
         state
             .store
@@ -152,7 +163,8 @@ async fn train_lifecycle(
                 &issuers,
                 &signed,
                 github::verify_review_source,
-                |action, replacing| records.verify(&issuers, action, replacing),
+                |action, replacing| records.verify(action, replacing),
+                || records.guard_issuer_epoch(&issuers),
             )
             .await
             .map_err(failure)?,

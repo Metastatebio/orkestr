@@ -76,7 +76,7 @@ async fn capability_registry_routes_enforce_browser_and_chat_scope() {
     assert_eq!(code, 201);
     assert_eq!(response["status"]["lifecycle"], "proposed");
     let path = "/api/v2/capabilities/example.guide/1.0.0/lifecycle";
-    let (code, _) = send(
+    let (code, response) = send(
         &lab.state,
         "POST",
         path,
@@ -84,7 +84,34 @@ async fn capability_registry_routes_enforce_browser_and_chat_scope() {
         r#"{"action":"activate"}"#,
     )
     .await;
-    assert_eq!(code, 401);
+    assert_eq!(code, 409);
+    assert_eq!(response["code"], "capability_lock_operations_disabled");
+    let (code, response) = send(
+        &lab.state,
+        "POST",
+        "/api/v2/capabilities/train/lifecycle",
+        &[],
+        &json!({
+            "payload": json!({
+                "audience": "fixture",
+                "issuer_policy_revision": 1,
+                "owner": owner,
+                "id": "example.guide",
+                "version": "1.0.0",
+                "expected_audit_sequence": 1,
+                "expires_at_ms": 1,
+                "action": {"action":"activate"}
+            }).to_string(),
+            "train_signature": ""
+        })
+        .to_string(),
+    )
+    .await;
+    assert_eq!(code, 409);
+    assert_eq!(
+        response["message"],
+        "Capability lock operations not enabled (wave 2)"
+    );
     let (code, response) = send(&lab.state, "GET", REGISTRY_PATH, &[&cookie], "").await;
     assert_eq!(code, 200);
     assert_eq!(response["entries"].as_array().unwrap().len(), 1);

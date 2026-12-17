@@ -14,7 +14,8 @@ use uuid::Uuid;
 
 #[tokio::test]
 async fn capability_registry_rechecks_grant_and_recovers_digest_receipt() {
-    let lab = setup().await;
+    let mut lab = setup().await;
+    lab.store = lab.store.with_capability_lock_operations(true);
     let chat = lab.conversation.clone();
     let other = conversation(&lab, "other-registry-chat").await;
     lab.store.save_session(BROWSER, &lab.owner).await.unwrap();
@@ -72,9 +73,20 @@ async fn capability_registry_rechecks_grant_and_recovers_digest_receipt() {
             .await,
         Err(ResourceError::NotFound)
     ));
-    grant(&lab.store, &proposal, &chat, true).await.unwrap();
-    let view = lab
-        .store
+    let shadow = lab.store.clone().with_capability_lock_operations(false);
+    grant(&shadow, &proposal, &chat, true).await.unwrap();
+    health(&shadow, &proposal, &package, ProbeResult::Healthy)
+        .await
+        .unwrap();
+    assert!(matches!(
+        shadow
+            .authorize_capability_call(&issue.grant, &chat, call(Uuid::new_v4(), &package))
+            .await,
+        Err(ResourceError::Conflict(
+            "capability_lock_operations_disabled"
+        ))
+    ));
+    let view = shadow
         .chat_capabilities(RegistryViewer::RunningAgent(&issue.grant), &chat, 0)
         .await
         .unwrap();
@@ -189,7 +201,10 @@ async fn capability_registry_rechecks_grant_and_recovers_digest_receipt() {
     ));
 
     lab.store.close().await;
-    let reopened = Store::open(&lab.root.join("core.sqlite3")).await.unwrap();
+    let reopened = Store::open(&lab.root.join("core.sqlite3"))
+        .await
+        .unwrap()
+        .with_capability_lock_operations(true);
     assert!(matches!(
         change(&reopened, &proposal, finalizer.clone()).await,
         Err(ResourceError::Conflict("capability_invocations_pending"))
@@ -235,7 +250,8 @@ async fn capability_registry_rechecks_grant_and_recovers_digest_receipt() {
 
 #[tokio::test]
 async fn lost_start_response_reconciles_once_after_restart_and_deadline() {
-    let lab = setup().await;
+    let mut lab = setup().await;
+    lab.store = lab.store.with_capability_lock_operations(true);
     let chat = lab.conversation.clone();
     lab.store.save_session(BROWSER, &lab.owner).await.unwrap();
     let proposal = sample("host_tool", "1.0.0", &chat);
@@ -280,7 +296,10 @@ async fn lost_start_response_reconciles_once_after_restart_and_deadline() {
         .unwrap();
     lab.store.close().await;
 
-    let reopened = Store::open(&lab.root.join("core.sqlite3")).await.unwrap();
+    let reopened = Store::open(&lab.root.join("core.sqlite3"))
+        .await
+        .unwrap()
+        .with_capability_lock_operations(true);
     tokio::time::sleep(std::time::Duration::from_millis(2)).await;
     assert_eq!(
         reopened.reconcile_expired_capability_calls().await.unwrap(),
