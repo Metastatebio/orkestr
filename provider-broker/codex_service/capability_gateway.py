@@ -400,12 +400,17 @@ class Installed:
     def __init__(self, path, custody=_root_custody):
         self.path, self.custody = Path(path), custody
 
-    def get(self, capability, version):
+    def read(self):
+        """One fresh read per request; never kept across requests."""
         raw, _ = _read_protected(self.path, MAX_INVENTORY, self.custody)
         value = _json(raw, 'capability_inventory')
         require(type(value) is dict and set(value) == {'format', 'capabilities'}
                 and value['format'] == INVENTORY_FORMAT and type(value['capabilities']) is dict,
                 'capability_inventory')
+        return value
+
+    def get(self, capability, version, value=None):
+        value = self.read() if value is None else value
         entry = value['capabilities'].get(capability)
         require(entry is not None, 'capability_not_installed')
         package = Package(capability, entry, self.custody)
@@ -803,10 +808,16 @@ class Gateway:
         conversation = conversation_of(scope)
         listed = []
         rows = self.granted(conversation)
+        inventory, unreadable = None, 'capability_inventory'
+        try:
+            inventory = self.installed.read() if rows else None
+        except Refused as error:
+            unreadable = reason_of(error)
         for row in rows[:MAX_LISTED]:
             item = {key: row[key] for key in ('id', 'version', 'owner', 'health', 'last_run_at_ms')}
             try:
-                package = self.installed.get(row['id'], row['version'])
+                require(inventory is not None, unreadable)
+                package = self.installed.get(row['id'], row['version'], inventory)
                 item.update(operations=sorted(package.operations), callable=True)
             except Refused as error:
                 item.update(operations=[], callable=False, reason=reason_of(error))
@@ -853,8 +864,7 @@ class Gateway:
             if authorization.get('state') == 'recorded':
                 outcome = authorization.get('outcome')
                 require(outcome in (*OUTCOMES, 'running'), 'capability_authorization_reply')
-                self.audit.record(**record, invocation=invocation, outcome='replayed', reason=None,
-                                  duration_ms=elapsed())
+                self._audit(record, invocation, 'replayed', None, elapsed())
                 return {'kind': 'capability_receipt', 'invocation': invocation, 'outcome': outcome,
                         'replayed': True}
             require(authorization.get('state') == 'start' and authorization.get('id') == invocation
@@ -871,19 +881,19 @@ class Gateway:
             try:
                 outcome, result = self.runner.run(plan, invocation, conversation, raw,
                                                   authorization['deadline_at_ms'], job)
-            except Refused:
+            except Exception as error:
                 if job.dispatched:
                     raise Refused('capability_runner_unknown') from None
-                raise
-            except Exception:
-                raise Refused('capability_runner_unknown') from None
+                if isinstance(error, Refused):
+                    raise
+                raise Refused('capability_runner_unavailable') from None
             settled = True
             try:
                 self.core.finish(invocation, outcome)
             except Refused:
                 settled = False
-            self.audit.record(**record, invocation=invocation, outcome=outcome,
-                              reason=None if settled else 'capability_settlement_unknown', duration_ms=elapsed())
+            # The dispatch record already exists; a lost final record must not lose the result.
+            self._audit(record, invocation, outcome, None if settled else 'capability_settlement_unknown', elapsed())
             return {'kind': 'capability_result', 'invocation': invocation, 'outcome': outcome,
                     'settled': settled, 'result': result}
         except Refused as error:
@@ -900,6 +910,10 @@ class Gateway:
             self.slots.release()
 
     def _audit_refusal(self, record, invocation, reason, duration, outcome='refused'):
+        self._audit(record, invocation, outcome, reason, duration)
+
+    def _audit(self, record, invocation, outcome, reason, duration):
+        """Best effort for records that follow a decision already taken."""
         try:
             self.audit.record(**record, invocation=invocation, outcome=outcome, reason=reason,
                               duration_ms=duration)
