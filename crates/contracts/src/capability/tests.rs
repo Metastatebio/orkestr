@@ -75,6 +75,24 @@ fn lifecycle_defaults_to_reviewed_and_rejects_unknown_stages() {
 }
 
 #[test]
+fn new_manifests_require_an_explicit_top_level_lifecycle() {
+    let fixture = yaml("example.guide");
+    for field in [
+        "",
+        "# lifecycle: proposed",
+        "lifecycle: null",
+        "lifecycle: unknown",
+    ] {
+        let input = format!("{fixture}\n{field}\n");
+        assert!(yaml_fixture::parse_yaml_with_lifecycle(&input, true).is_none());
+    }
+    for field in ["lifecycle: proposed", "'lifecycle': reviewed"] {
+        let input = format!("{fixture}\n{field}\n");
+        assert!(yaml_fixture::parse_yaml_with_lifecycle(&input, true).is_some());
+    }
+}
+
+#[test]
 fn rejects_missing_or_invalid_identity_and_grants() {
     for version in [json!(0), json!(2), json!("1"), json!(null)] {
         let mut wire = document("example.guide");
