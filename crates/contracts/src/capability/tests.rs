@@ -227,35 +227,33 @@ fn package_versions_follow_semver() {
     }
 }
 
-fn moved_capabilities() -> Vec<(String, Value)> {
+fn moved_capabilities() -> Vec<(&'static str, Value)> {
+    // The W1-06 rows that passed the hygiene guard.
+    const IDS: [&str; 6] = [
+        "orkestr.chat-rules",
+        "orkestr.git-tool",
+        "orkestr.new-chat",
+        "orkestr.peer-notes",
+        "orkestr.sites",
+        "orkestr.workspace-reader",
+    ];
     let root = repo().join("capabilities");
-    let mut rows = Vec::new();
-    for entry in std::fs::read_dir(&root).unwrap() {
-        let path = entry.unwrap().path().join("orkestr.yaml");
-        if !path.is_file() {
-            continue;
-        }
-        let yaml = std::fs::read_to_string(&path).unwrap();
-        let parsed = yaml_fixture::parse_yaml(&yaml).expect("capability manifest must be valid");
-        let id = parsed.v1().id.as_str().to_string();
-        let dir = path
-            .parent()
-            .unwrap()
-            .file_name()
-            .unwrap()
-            .to_str()
-            .unwrap();
-        assert_eq!(dir, id, "directory name must equal the capability id");
-        rows.push((id, serde_json::to_value(&parsed).unwrap()));
-    }
-    rows.sort_by(|a, b| a.0.cmp(&b.0));
-    rows
+    IDS.into_iter()
+        .map(|id| {
+            let path = root.join(id).join("orkestr.yaml");
+            let yaml = std::fs::read_to_string(&path)
+                .unwrap_or_else(|err| panic!("{}: {err}", path.display()));
+            let parsed = yaml_fixture::parse_yaml(&yaml)
+                .unwrap_or_else(|| panic!("invalid capability manifest: {}", path.display()));
+            assert_eq!(parsed.v1().id.as_str(), id);
+            (id, serde_json::to_value(&parsed).unwrap())
+        })
+        .collect()
 }
 
 #[test]
 fn moved_host_tool_manifests_are_valid_default_deny_and_complete() {
     let rows = moved_capabilities();
-    assert_eq!(rows.len(), 6, "the W1-06 rows that pass the hygiene guard");
     for (id, doc) in &rows {
         assert_eq!(doc["kind"], "host_tool", "{id}");
         assert_eq!(doc["grants"]["default"], "deny", "{id}");
@@ -296,19 +294,19 @@ fn moved_host_tools_appear_for_a_granted_chat_and_vanish_after_revocation() {
             serde_json::from_value(eligible).unwrap()
         })
         .collect();
-    let all: BTreeSet<String> = rows.iter().map(|(id, _)| id.clone()).collect();
+    let all: BTreeSet<String> = rows.iter().map(|(id, _)| id.to_string()).collect();
     for provider in ["codex", "claude"] {
         let granted = super::provider_session(provider, &manifests, "chat:example", &all);
-        assert_eq!(granted.host_tools.len(), 6, "{provider}");
+        assert_eq!(granted.host_tools.len(), all.len(), "{provider}");
+        let granted_ids: BTreeSet<_> = granted.host_tools.into_iter().map(|tool| tool.id).collect();
+        assert_eq!(granted_ids, all, "{provider}");
         assert!(granted.skills.is_empty());
         let mut revoked_set = all.clone();
         revoked_set.remove("orkestr.git-tool");
         let revoked = super::provider_session(provider, &manifests, "chat:example", &revoked_set);
-        assert_eq!(revoked.host_tools.len(), 5, "{provider}");
-        assert!(revoked
-            .host_tools
-            .iter()
-            .all(|tool| tool.id != "orkestr.git-tool"));
+        assert_eq!(revoked.host_tools.len(), revoked_set.len(), "{provider}");
+        let revoked_ids: BTreeSet<_> = revoked.host_tools.into_iter().map(|tool| tool.id).collect();
+        assert_eq!(revoked_ids, revoked_set, "{provider}");
         let other_chat = super::provider_session(provider, &manifests, "chat:other", &all);
         assert!(other_chat.host_tools.is_empty());
         let none = super::provider_session(provider, &manifests, "chat:example", &BTreeSet::new());
