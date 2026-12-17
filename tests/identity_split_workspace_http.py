@@ -53,7 +53,7 @@ class WorkspaceRehearsal(Rehearsal):
         subprocess.run(['/usr/bin/cc','-std=c11','-O2','-Wall','-Wextra','-Werror',
             '-DORKESTR_TEST_WORKSPACE_TOOLS=1',
             '-DORKESTR_TEST_AUTHORITY_CORE='+json.dumps(str(self.package.data/'core.sqlite3')),
-            str(ROOT/'v2/tests/service_roles_native.c'),'-o',str(self.package.root/'native')],
+            str(ROOT/'tests/service_roles_native.c'),'-o',str(self.package.root/'native')],
             check=True,capture_output=True,env={'PATH':'/usr/bin:/bin'})
         os.chown(self.package.root/'native',0,GID);(self.package.root/'native').chmod(0o550)
         self.refresh_manifest()
@@ -139,7 +139,7 @@ def main():
         report['scope_memory_peak_bytes']=int((base/'memory.peak').read_text())
         report['elapsed_seconds']=round(time.monotonic()-started,3)
         report['harness_sha256']=hashlib.sha256(Path(__file__).read_bytes()).hexdigest()
-        report['native_fixture_sha256']={name:hashlib.sha256((ROOT/'v2/tests'/name).read_bytes()).hexdigest()
+        report['native_fixture_sha256']={name:hashlib.sha256((ROOT/'tests'/name).read_bytes()).hexdigest()
             for name in ('service_roles_native.c','service_workspace_tools.c')}
         Path(args.report).write_text(json.dumps(report,indent=2)+'\n');Path(args.report).chmod(0o600)
     assert report['passed'],report

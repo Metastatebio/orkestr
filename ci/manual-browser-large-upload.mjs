@@ -28,7 +28,7 @@ try{
   const candidate=join(dir,'bin/server');root('/usr/bin/cp',[binary,candidate]);root('/usr/bin/chmod',['555',candidate]);
   report.binary_sha256=await shaFile(binary);
   report.candidate_identity=JSON.parse(execFileSync(candidate,['--version','--json'],{encoding:'utf8'}));assert.equal(report.candidate_identity.source_commit,expectedCommit);
-  const bundled=await build({stdin:{contents:'export {nativeDescribe} from "./v2/apps/ui/src/attachments/encrypted_composer.mjs"; export {ageEnsureEnrollment} from "./v2/apps/ui/src/attachments/age.mjs";',resolveDir:process.cwd(),sourcefile:'manual-upload-entry.mjs'},bundle:true,format:'esm',platform:'browser',target:'es2022',write:false,minify:true});
+  const bundled=await build({stdin:{contents:'export {nativeDescribe} from "./apps/ui/src/attachments/encrypted_composer.mjs"; export {ageEnsureEnrollment} from "./apps/ui/src/attachments/age.mjs";',resolveDir:process.cwd(),sourcefile:'manual-upload-entry.mjs'},bundle:true,format:'esm',platform:'browser',target:'es2022',write:false,minify:true});
   proxy=await uploadProxy(bundled.outputFiles[0].contents);
   report.production_js_bundle_sha256=createHash('sha256').update(bundled.outputFiles[0].contents).digest('hex');
   const portProbe=createServer();await new Promise(resolve=>portProbe.listen(0,'127.0.0.1',resolve));const backendPort=portProbe.address().port;await new Promise(resolve=>portProbe.close(resolve));proxy.setBackend(backendPort);

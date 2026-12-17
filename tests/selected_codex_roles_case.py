@@ -15,12 +15,12 @@ from owned_fast_case import FastCase
 from owned_execution_http import binary, wait_for
 from owned_native_probe import OwnedNativeProbe, descendants, process_start
 
-ROOT = Path(__file__).resolve().parents[2]
-sys.path.insert(0, str(ROOT / 'v2/provider-broker'))
+ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT / 'provider-broker'))
 from codex_bounded.controller import Runtime
 from codex_bounded.trust import exists, process
 
-SPEC = importlib.util.spec_from_file_location('selected_roles_packager', ROOT / 'v2/packaging/selected_codex_roles.py')
+SPEC = importlib.util.spec_from_file_location('selected_roles_packager', ROOT / 'packaging/selected_codex_roles.py')
 packager = importlib.util.module_from_spec(SPEC)
 SPEC.loader.exec_module(packager)
 UID = GID = 65534
@@ -161,7 +161,7 @@ class SelectedRolesCase(FastCase):
         assert self.receipt is None, 'one fixed package per case'
         native = self.root / 'synthetic-native'
         subprocess.run(['cc','-std=c11','-O2','-Wall','-Wextra','-Werror',
-                        str(ROOT / 'v2/tests/selected_codex_roles_native.c'),'-o',str(native)],
+                        str(ROOT / 'tests/selected_codex_roles_native.c'),'-o',str(native)],
                        env={'PATH':'/usr/bin:/bin'}, check=True, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
         native.chmod(0o555)
         self.private(self.state / 'machine.token', self.machine.encode())

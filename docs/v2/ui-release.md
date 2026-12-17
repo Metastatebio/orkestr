@@ -47,11 +47,11 @@ Run from the repository root with an already built UI bundle. All example
 identities are fake. The manifest output must be outside the bundle.
 
 ```sh
-node v2/apps/ui/scripts/ui_release.mjs manifest \
+node apps/ui/scripts/ui_release.mjs manifest \
   --bundle /tmp/example-ui-bundle \
   --source aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa \
   --backend-sources bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb \
-  --requirements v2/apps/ui/release_requirements.json \
+  --requirements apps/ui/release_requirements.json \
   --output /tmp/example-ui-manifest.json
 ```
 
@@ -83,7 +83,7 @@ names are a sorted unique list. The observed tuple must come from the live
 qualified package, not from the UI branch's separately built server artifact.
 
 ```sh
-node v2/apps/ui/scripts/ui_release.mjs snapshot \
+node apps/ui/scripts/ui_release.mjs snapshot \
   --bundle /tmp/example-ui-bundle \
   --manifest /tmp/example-ui-manifest.json \
   --approved-backend /tmp/example-approved-backend.json \

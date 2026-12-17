@@ -21,7 +21,7 @@ This leaf adds the dependency-closed Codex isolation files from reviewed
 
 | Surface | Public entry and responsibility |
 | --- | --- |
-| Packaging | `v2/packaging/selected_codex.py` copies exact committed module blobs and already-built protected ELF files into a fresh protected package. |
+| Packaging | `packaging/selected_codex.py` copies exact committed module blobs and already-built protected ELF files into a fresh protected package. |
 | Broker | `codex_bounded/broker.py` selects the fixed profile, keeps ordinary protocol/FD3/FD4 semantics, and delegates pump cleanup to the existing product broker. |
 | Profile | `codex_bounded/profile.py` explicitly selects `codex-bounded`; the old `SelectedCodexProfile` entry remains unchanged. |
 | Controller | `codex_bounded/controller.py` owns one dropped-UID ordinary server at a time and a shared outer egress budget across controlled server replacements. |
@@ -131,7 +131,7 @@ root-owned and not writable by other users.
 ```sh
 # Preparation only; run the packager from the exact source commit.
 sudo env -i PATH=/usr/bin:/bin LANG=C.UTF-8 \
-  /usr/bin/python3 -I -B v2/packaging/selected_codex.py --plan "$root_plan"
+  /usr/bin/python3 -I -B packaging/selected_codex.py --plan "$root_plan"
 # Inspect the returned manifest, all pins and private references before activation.
 # Only after a separate operator review/authorization:
 sudo env -i PATH=/usr/bin:/bin LANG=C.UTF-8 \
@@ -162,7 +162,7 @@ tests. Run ordinary nonprivileged tests normally; the protected filesystem and
 namespace cases require an explicit disposable root test invocation:
 
 ```sh
-cd v2/provider-broker
+cd provider-broker
 python3 -B -m unittest test_bounded_role test_bounded_proxy test_bounded_dns
 sudo env -i PATH=/usr/bin:/bin LANG=C.UTF-8 /usr/bin/python3 -B -m unittest \
   test_selected_codex test_selected_codex_peers -v

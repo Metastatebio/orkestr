@@ -13,7 +13,7 @@ import subprocess
 import time
 
 HERE = Path(__file__).resolve().parent
-ROOT = HERE.parents[2]
+ROOT = HERE.parents[1]
 
 
 def build(source, target, log, jobs='2'):

@@ -10,7 +10,7 @@ ORKESTR_PUBLIC_URL set to the address people open:
 - https://<host>[:<port>] behind a TLS-terminating reverse proxy or tunnel.
 
 The rule below is an identical copy of canonical_origin() in
-v2/packaging/service/prepare.py, which the configured service plan enforces,
+packaging/service/prepare.py, which the configured service plan enforces,
 so an address accepted at first start is also accepted after setup
 (tests/test_public_origin.py checks that the two copies match). Plain http is
 accepted only on 127.0.0.1, so a cleartext address on another host is refused.
@@ -22,7 +22,7 @@ NAME = 'ORKESTR_PUBLIC_URL'
 REFUSAL = (NAME + ' must be http://127.0.0.1:<port> or https://<host>[:<port>], '
            'without a path, user name, query or fragment')
 
-# --- identical to v2/packaging/service/prepare.py ---
+# --- identical to packaging/service/prepare.py ---
 _LOOPBACK = re.compile(r'http://127\.0\.0\.1:([1-9][0-9]{0,4})')
 _LABEL = r'[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?'
 _HTTPS = re.compile(r'https://(' + _LABEL + r'(?:\.' + _LABEL + r')*)(?::([1-9][0-9]{0,4}))?')

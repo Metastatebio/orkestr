@@ -49,7 +49,7 @@ def git(root, *args):
 
 
 def schema(root, source):
-    prefix = 'v2/crates/store-sqlite/migrations/'
+    prefix = 'crates/store-sqlite/migrations/'
     names = git(root, 'ls-tree', '-r', '--name-only', source, prefix).splitlines()
     require(names, 'source migration inventory required')
     result = {}
@@ -84,9 +84,9 @@ def seal(checkout, binary, ui, source, version, profile, features, required_glib
                     'target': 'wasm32-unknown-unknown', 'features': ['web'], 'default_features': False},
             'schema': {'migrations': schema(checkout, source), 'automatic_start_migrations': True},
             'build_contract': {'wrapper': 'V2_CARGO', 'server_flags': ['--offline', '--locked'],
-                               'web_command': 'v2/apps/ui/scripts/bundle.sh', 'wasm_bindgen': '0.2.129',
+                               'web_command': 'apps/ui/scripts/bundle.sh', 'wasm_bindgen': '0.2.129',
                                'rust_toolchain_sha256': hashlib.sha256(subprocess.run(
-                                   ['git','-C',str(checkout),'show',source+':v2/rust-toolchain.toml'],
+                                   ['git','-C',str(checkout),'show',source+':rust-toolchain.toml'],
                                    check=True,capture_output=True).stdout).hexdigest(),
                                'required_glibc': required_glibc},
             'provenance': 'producer declares both artifacts built from this clean revision; hashes are integrity, not signed build attestation'}

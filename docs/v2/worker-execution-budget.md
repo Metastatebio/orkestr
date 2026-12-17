@@ -45,7 +45,7 @@ deadlines are unchanged. Python still has its separate five-second execution
 limit. Stop aborts the owned tool job, retains its resources through physical
 reaping, and uses the same typed cancellation path as an ordinary short Worker.
 
-The process harness `v2/tests/worker_budget_http.py` uses actual elapsed time,
+The process harness `tests/worker_budget_http.py` uses actual elapsed time,
 ordinary authenticated HTTP, a synthetic native executable, and the fixed Python
 sandbox. Its five scenarios check execution beyond 30 seconds with a subsequent
 tool result, Stop and physical cleanup after renewal, revocation, preservation of

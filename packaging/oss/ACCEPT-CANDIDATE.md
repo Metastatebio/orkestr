@@ -39,7 +39,7 @@ There is no emulation.
 ## Steps
 
 ```sh
-cd v2/packaging/oss
+cd packaging/oss
 ARGS="--source <sha> --image-archive <file.tar> --archive-sha256 <hex> --image-id sha256:<hex> \
       --platform linux/amd64 --approved-disposable-host $(hostname)"
 

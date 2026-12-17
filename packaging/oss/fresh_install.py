@@ -240,7 +240,7 @@ print('root_observation_requires_added_capability')
         peer_probe = '''
 from pathlib import Path
 import subprocess,sys
-sys.path.insert(0,'/opt/orkestr/source/v2/packaging/oss')
+sys.path.insert(0,'/opt/orkestr/source/packaging/oss')
 from capabilities import drop_child_capabilities,masks
 drop_child_capabilities()
 assert masks()['CapBnd']==masks()['CapInh']==masks()['CapAmb']==0
@@ -284,7 +284,7 @@ print('root_peer_proof_passed')
         assert 'root_peer_proof_passed' in docker('exec', name, '/usr/bin/python3', '-I', '-S', '-B', '-c', peer_probe)
         passed('root peer proof works while actual Core and exec child have all five capability sets empty')
         refused = subprocess.run(['docker', 'exec', name, '/usr/bin/python3', '-I', '-S', '-B',
-                    '/opt/orkestr/source/v2/packaging/oss/runtime.py', 'configure'],
+                    '/opt/orkestr/source/packaging/oss/runtime.py', 'configure'],
                     capture_output=True, text=True, timeout=65)
         assert refused.returncode != 0
         passed('provider configuration refuses missing CLI login')
@@ -293,7 +293,7 @@ print('root_peer_proof_passed')
         composition = '''
 import importlib.util,json,os,sys
 from pathlib import Path
-spec=importlib.util.spec_from_file_location('oss_runtime','/opt/orkestr/source/v2/packaging/oss/runtime.py')
+spec=importlib.util.spec_from_file_location('oss_runtime','/opt/orkestr/source/packaging/oss/runtime.py')
 r=importlib.util.module_from_spec(spec);spec.loader.exec_module(r)
 auth=Path('/credentials/codex/auth.json')
 assert not auth.exists()

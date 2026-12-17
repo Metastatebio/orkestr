@@ -56,7 +56,7 @@ change to `reserved` at completion.
 Changed inputs, scope, provider, binding, window or incarnation remain unknown.
 The result proves no external delivery or business effect and grants no authority.
 
-The disposable `v2/tests/identity_split_fast_sampler_http.py` harness uses the
+The disposable `tests/identity_split_fast_sampler_http.py` harness uses the
 existing three-input managed-host Deep/Fast fixture and the actual HTTP lookup.
 It emits no real provider request or additional canary message. Its snapshots are
 verified inside the fixture before cleanup; the private report retains the

@@ -143,7 +143,7 @@ helper does not change a stored human-password file or automatically restart a
 service. An unknown recovery outcome requires checking the new password before
 any retry. Implementation alone does not migrate consumers or qualify live
 recovery; disposable end-to-end acceptance remains required before deployment.
-`v2/tests/operator_password_recovery_http.py` exercises the actual authority
+`tests/operator_password_recovery_http.py` exercises the actual authority
 process, Root socket, inherited manager lock and durable transaction. Its unit
 and cgroup metadata are synthetic; it never stops a live service. It checks
 unprivileged-parent, owner and lock refusals, browser revocation, new login and

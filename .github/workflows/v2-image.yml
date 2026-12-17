@@ -2,15 +2,12 @@ name: V2 public-source Linux image
 on:
   pull_request:
     branches: [integration, 'v2/**']
-    paths: ['v2/**', '.github/workflows/v2-image.yml']
+    # The required image status must appear on every pull request.
     # Draft PRs skip both image builds; ready_for_review starts the full run.
     types: [opened, synchronize, reopened, ready_for_review]
   push:
     branches: [integration, 'ci/image-cache/**']
-    paths: ['v2/**', '.github/workflows/v2-image.yml']
-  # A merge queue builds the exact commit that lands (no path filter on
-  # merge_group). Queue runs never write the shared cache: every cache step
-  # below runs for push and workflow_dispatch only.
+    paths: ['apps/**', 'crates/**', 'provider-broker/**', 'compat/**', 'ci/**', 'packaging/**', 'local-install/**', 'tools/**', 'tests/**', 'vendor/**', 'Cargo.*', 'rust-toolchain.toml', '.github/workflows/v2-image.yml']
   merge_group:
     types: [checks_requested]
     branches: [integration]
@@ -18,8 +15,8 @@ on:
 permissions:
   contents: read
 # A newer run replaces an older one for the same PR, and a newer push to
-# integration replaces the older integration run. Merge groups, manual runs and
-# the ci/image-cache/** branches keep a unique group and are never cancelled.
+# integration replaces the older integration run. Manual runs and the
+# ci/image-cache/** branches keep a unique group and are never cancelled.
 concurrency:
   group: v2-image-${{ (github.event_name == 'pull_request' && github.event.pull_request.number) || (github.event_name == 'push' && github.ref == 'refs/heads/integration' && format('push-{0}', github.ref)) || github.run_id }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' || (github.event_name == 'push' && github.ref == 'refs/heads/integration') }}
@@ -63,25 +60,25 @@ jobs:
         run: |
           test "$(docker info --format '{{.Architecture}}')" = x86_64
       - name: Failure-oriented bootstrap checks
-        run: python3 -I -S -B -m unittest discover -s v2/packaging/oss/tests -v
+        run: python3 -I -S -B -m unittest discover -s packaging/oss/tests -v
       - name: Reserve this architecture's share of measured free cache space
         id: cache-allowance
         if: ${{ github.event_name == 'push' || github.event_name == 'workflow_dispatch' }}
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          python3 -I -S -B v2/packaging/oss/cache_budget.py \
+          python3 -I -S -B packaging/oss/cache_budget.py \
             --prepare --report "$RUNNER_TEMP/cache-allowance.json"
       - name: Sample build CPU and memory counters
         run: |
-          python3 -I -S -B v2/packaging/oss/image_metrics.py \
+          python3 -I -S -B packaging/oss/image_metrics.py \
             --output "$RUNNER_TEMP/image-metrics.jsonl" --stop "$RUNNER_TEMP/image-metrics.stop" \
             > "$RUNNER_TEMP/image-metrics.log" 2>&1 < /dev/null &
       - name: Import shared tooling for mandatory cache probes (PRs read only)
         uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
         with:
           context: .
-          file: v2/packaging/oss/Dockerfile
+          file: packaging/oss/Dockerfile
           builder: ${{ steps.builder.outputs.name }}
           build-args: |
             SOURCE_COMMIT=${{ github.event.pull_request.head.sha || github.sha }}
@@ -89,13 +86,13 @@ jobs:
             BUILD_JOBS=4
           push: false
           target: tooling
-          cache-from: type=gha,version=2,scope=v2-image-v1-amd64-${{ hashFiles('v2/packaging/oss/Dockerfile', 'v2/rust-toolchain.toml', 'v2/Cargo.lock', 'package-lock.json') }},timeout=2m
+          cache-from: type=gha,version=2,scope=v2-image-v1-amd64-${{ hashFiles('packaging/oss/Dockerfile', 'rust-toolchain.toml', 'Cargo.lock', 'ci/browser-dependencies/package-lock.json') }},timeout=2m
       - name: Verify fail-fast gates and cross-source tooling reuse
         env:
           SOURCE: ${{ github.event.pull_request.head.sha || github.sha }}
         run: |
           OTHER_SOURCE=$(git cat-file -p "$SOURCE" | awk '$1 == "parent" { print $2; exit }')
-          python3 -I -S -B v2/packaging/oss/cache_boundaries.py \
+          python3 -I -S -B packaging/oss/cache_boundaries.py \
             --source "$SOURCE" --other-source "$OTHER_SOURCE" --jobs 4 \
             --report "$RUNNER_TEMP/cache-boundaries.json"
       - name: Build only from anonymous public source (no push)
@@ -103,7 +100,7 @@ jobs:
         uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
         with:
           context: .
-          file: v2/packaging/oss/Dockerfile
+          file: packaging/oss/Dockerfile
           builder: ${{ steps.builder.outputs.name }}
           build-args: |
             SOURCE_COMMIT=${{ github.event.pull_request.head.sha || github.sha }}
@@ -113,12 +110,12 @@ jobs:
           target: runtime
           load: true
           tags: orkestr-v2:fresh
-          cache-from: type=gha,version=2,scope=v2-image-v1-amd64-${{ hashFiles('v2/packaging/oss/Dockerfile', 'v2/rust-toolchain.toml', 'v2/Cargo.lock', 'package-lock.json') }},timeout=2m
+          cache-from: type=gha,version=2,scope=v2-image-v1-amd64-${{ hashFiles('packaging/oss/Dockerfile', 'rust-toolchain.toml', 'Cargo.lock', 'ci/browser-dependencies/package-lock.json') }},timeout=2m
       - name: Export the paired candidate bundle
         uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
         with:
           context: .
-          file: v2/packaging/oss/Dockerfile
+          file: packaging/oss/Dockerfile
           builder: ${{ steps.builder.outputs.name }}
           build-args: |
             SOURCE_COMMIT=${{ github.event.pull_request.head.sha || github.sha }}
@@ -127,9 +124,9 @@ jobs:
           push: false
           target: bundle
           outputs: type=local,dest=${{ runner.temp }}/bundle
-          cache-from: type=gha,version=2,scope=v2-image-v1-amd64-${{ hashFiles('v2/packaging/oss/Dockerfile', 'v2/rust-toolchain.toml', 'v2/Cargo.lock', 'package-lock.json') }},timeout=2m
+          cache-from: type=gha,version=2,scope=v2-image-v1-amd64-${{ hashFiles('packaging/oss/Dockerfile', 'rust-toolchain.toml', 'Cargo.lock', 'ci/browser-dependencies/package-lock.json') }},timeout=2m
       - name: Server binary stays within the importer's per-member bound (ORK-918)
-        run: python3 -B -I -S v2/tools/binary_size_budget.py "$RUNNER_TEMP/bundle"
+        run: python3 -B -I -S tools/binary_size_budget.py "$RUNNER_TEMP/bundle"
         env:
           PYTHONDONTWRITEBYTECODE: '1'
       - name: Everyday Compose commands need no exported commit
@@ -137,11 +134,11 @@ jobs:
           SOURCE: ${{ github.event.pull_request.head.sha || github.sha }}
         run: |
           set -euo pipefail
-          compose="docker compose -f v2/packaging/oss/compose.yaml"
+          compose="docker compose -f packaging/oss/compose.yaml"
           env -u ORKESTR_SOURCE_COMMIT $compose config --quiet
-          printf 'ORKESTR_SOURCE_COMMIT=%s\n' "$SOURCE" > v2/packaging/oss/.env
+          printf 'ORKESTR_SOURCE_COMMIT=%s\n' "$SOURCE" > packaging/oss/.env
           env -u ORKESTR_SOURCE_COMMIT $compose config | grep -q "SOURCE_COMMIT: $SOURCE"
-          rm v2/packaging/oss/.env
+          rm packaging/oss/.env
           if env -u ORKESTR_SOURCE_COMMIT $compose build > "$RUNNER_TEMP/no-commit.log" 2>&1; then
             echo 'a build without the exact commit was accepted' >&2; exit 1
           fi
@@ -150,13 +147,13 @@ jobs:
         env:
           SOURCE: ${{ github.event.pull_request.head.sha || github.sha }}
         run: |
-          python3 -I -S -B v2/packaging/oss/fresh_install.py \
+          python3 -I -S -B packaging/oss/fresh_install.py \
             --image orkestr-v2:fresh --source "$SOURCE" --report "$RUNNER_TEMP/fresh-install.json"
       - name: Local first-run account needs only a username and password
         env:
           SOURCE: ${{ github.event.pull_request.head.sha || github.sha }}
         run: |
-          python3 -I -S -B v2/packaging/oss/fresh_install.py --local-setup \
+          python3 -I -S -B packaging/oss/fresh_install.py --local-setup \
             --image orkestr-v2:fresh --source "$SOURCE" --report "$RUNNER_TEMP/local-fresh-install.json"
       - name: Export the tested Docker image for local owner acceptance
         env:
@@ -182,7 +179,7 @@ jobs:
         uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
         with:
           context: .
-          file: v2/packaging/oss/Dockerfile
+          file: packaging/oss/Dockerfile
           builder: ${{ steps.builder.outputs.name }}
           build-args: |
             SOURCE_COMMIT=${{ github.event.pull_request.head.sha || github.sha }}
@@ -190,7 +187,7 @@ jobs:
             BUILD_JOBS=4
           push: false
           target: runtime
-          cache-from: type=gha,version=2,scope=v2-image-v1-amd64-${{ hashFiles('v2/packaging/oss/Dockerfile', 'v2/rust-toolchain.toml', 'v2/Cargo.lock', 'package-lock.json') }},timeout=2m
+          cache-from: type=gha,version=2,scope=v2-image-v1-amd64-${{ hashFiles('packaging/oss/Dockerfile', 'rust-toolchain.toml', 'Cargo.lock', 'ci/browser-dependencies/package-lock.json') }},timeout=2m
           cache-to: type=local,dest=${{ runner.temp }}/cache-preview,mode=max
       - name: Admit cache export within the measured free allowance
         id: cache-budget
@@ -199,14 +196,14 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           CACHE_ALLOWANCE: ${{ steps.cache-allowance.outputs.bytes }}
         run: |
-          python3 -I -S -B v2/packaging/oss/cache_budget.py \
+          python3 -I -S -B packaging/oss/cache_budget.py \
             --allocation "${CACHE_ALLOWANCE:-0}" --preview "$RUNNER_TEMP/cache-preview" --report "$RUNNER_TEMP/cache-budget.json"
       - name: Publish trusted-branch cache only (never PR results)
         if: ${{ (github.event_name == 'push' || github.event_name == 'workflow_dispatch') && steps.cache-budget.outputs.allowed == 'true' }}
         uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
         with:
           context: .
-          file: v2/packaging/oss/Dockerfile
+          file: packaging/oss/Dockerfile
           builder: ${{ steps.builder.outputs.name }}
           build-args: |
             SOURCE_COMMIT=${{ github.event.pull_request.head.sha || github.sha }}
@@ -214,8 +211,8 @@ jobs:
             BUILD_JOBS=4
           push: false
           target: runtime
-          cache-from: type=gha,version=2,scope=v2-image-v1-amd64-${{ hashFiles('v2/packaging/oss/Dockerfile', 'v2/rust-toolchain.toml', 'v2/Cargo.lock', 'package-lock.json') }},timeout=2m
-          cache-to: type=gha,version=2,scope=v2-image-v1-amd64-${{ hashFiles('v2/packaging/oss/Dockerfile', 'v2/rust-toolchain.toml', 'v2/Cargo.lock', 'package-lock.json') }},mode=max,timeout=5m,ignore-error=true
+          cache-from: type=gha,version=2,scope=v2-image-v1-amd64-${{ hashFiles('packaging/oss/Dockerfile', 'rust-toolchain.toml', 'Cargo.lock', 'ci/browser-dependencies/package-lock.json') }},timeout=2m
+          cache-to: type=gha,version=2,scope=v2-image-v1-amd64-${{ hashFiles('packaging/oss/Dockerfile', 'rust-toolchain.toml', 'Cargo.lock', 'ci/browser-dependencies/package-lock.json') }},mode=max,timeout=5m,ignore-error=true
       - name: Finish resource sampling
         if: always()
         run: |
@@ -249,8 +246,8 @@ jobs:
   linux-image-arm64:
     # Native builds only (no QEMU). The runner selection is one of the exact
     # expressions the workflow policy allows (scripts/security/workflow-policy.mjs).
-    # Pull requests build amd64 only; integration pushes, merge groups,
-    # cache-warming pushes and manual runs build both architectures (ORK-791).
+    # Pull requests build amd64 only; integration pushes, cache-warming pushes
+    # and manual runs build both architectures (ORK-791).
     if: ${{ github.event_name != 'pull_request' }}
     # Ephemeral AWS runner for trusted events, GitHub-hosted otherwise (ORK-774).
     runs-on: >-
@@ -287,25 +284,25 @@ jobs:
         run: |
           test "$(docker info --format '{{.Architecture}}')" = aarch64
       - name: Failure-oriented bootstrap checks
-        run: python3 -I -S -B -m unittest discover -s v2/packaging/oss/tests -v
+        run: python3 -I -S -B -m unittest discover -s packaging/oss/tests -v
       - name: Reserve this architecture's share of measured free cache space
         id: cache-allowance
         if: ${{ github.event_name == 'push' || github.event_name == 'workflow_dispatch' }}
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          python3 -I -S -B v2/packaging/oss/cache_budget.py \
+          python3 -I -S -B packaging/oss/cache_budget.py \
             --prepare --report "$RUNNER_TEMP/cache-allowance.json"
       - name: Sample build CPU and memory counters
         run: |
-          python3 -I -S -B v2/packaging/oss/image_metrics.py \
+          python3 -I -S -B packaging/oss/image_metrics.py \
             --output "$RUNNER_TEMP/image-metrics.jsonl" --stop "$RUNNER_TEMP/image-metrics.stop" \
             > "$RUNNER_TEMP/image-metrics.log" 2>&1 < /dev/null &
       - name: Import shared tooling for mandatory cache probes (PRs read only)
         uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
         with:
           context: .
-          file: v2/packaging/oss/Dockerfile
+          file: packaging/oss/Dockerfile
           builder: ${{ steps.builder.outputs.name }}
           build-args: |
             SOURCE_COMMIT=${{ github.event.pull_request.head.sha || github.sha }}
@@ -313,13 +310,13 @@ jobs:
             BUILD_JOBS=4
           push: false
           target: tooling
-          cache-from: type=gha,version=2,scope=v2-image-v1-arm64-${{ hashFiles('v2/packaging/oss/Dockerfile', 'v2/rust-toolchain.toml', 'v2/Cargo.lock', 'package-lock.json') }},timeout=2m
+          cache-from: type=gha,version=2,scope=v2-image-v1-arm64-${{ hashFiles('packaging/oss/Dockerfile', 'rust-toolchain.toml', 'Cargo.lock', 'ci/browser-dependencies/package-lock.json') }},timeout=2m
       - name: Verify fail-fast gates and cross-source tooling reuse
         env:
           SOURCE: ${{ github.event.pull_request.head.sha || github.sha }}
         run: |
           OTHER_SOURCE=$(git cat-file -p "$SOURCE" | awk '$1 == "parent" { print $2; exit }')
-          python3 -I -S -B v2/packaging/oss/cache_boundaries.py \
+          python3 -I -S -B packaging/oss/cache_boundaries.py \
             --source "$SOURCE" --other-source "$OTHER_SOURCE" --jobs 4 \
             --report "$RUNNER_TEMP/cache-boundaries.json"
       - name: Build only from anonymous public source (no push)
@@ -327,7 +324,7 @@ jobs:
         uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
         with:
           context: .
-          file: v2/packaging/oss/Dockerfile
+          file: packaging/oss/Dockerfile
           builder: ${{ steps.builder.outputs.name }}
           build-args: |
             SOURCE_COMMIT=${{ github.event.pull_request.head.sha || github.sha }}
@@ -337,12 +334,12 @@ jobs:
           target: runtime
           load: true
           tags: orkestr-v2:fresh
-          cache-from: type=gha,version=2,scope=v2-image-v1-arm64-${{ hashFiles('v2/packaging/oss/Dockerfile', 'v2/rust-toolchain.toml', 'v2/Cargo.lock', 'package-lock.json') }},timeout=2m
+          cache-from: type=gha,version=2,scope=v2-image-v1-arm64-${{ hashFiles('packaging/oss/Dockerfile', 'rust-toolchain.toml', 'Cargo.lock', 'ci/browser-dependencies/package-lock.json') }},timeout=2m
       - name: Export the paired candidate bundle
         uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
         with:
           context: .
-          file: v2/packaging/oss/Dockerfile
+          file: packaging/oss/Dockerfile
           builder: ${{ steps.builder.outputs.name }}
           build-args: |
             SOURCE_COMMIT=${{ github.event.pull_request.head.sha || github.sha }}
@@ -351,9 +348,9 @@ jobs:
           push: false
           target: bundle
           outputs: type=local,dest=${{ runner.temp }}/bundle
-          cache-from: type=gha,version=2,scope=v2-image-v1-arm64-${{ hashFiles('v2/packaging/oss/Dockerfile', 'v2/rust-toolchain.toml', 'v2/Cargo.lock', 'package-lock.json') }},timeout=2m
+          cache-from: type=gha,version=2,scope=v2-image-v1-arm64-${{ hashFiles('packaging/oss/Dockerfile', 'rust-toolchain.toml', 'Cargo.lock', 'ci/browser-dependencies/package-lock.json') }},timeout=2m
       - name: Server binary stays within the importer's per-member bound (ORK-918)
-        run: python3 -B -I -S v2/tools/binary_size_budget.py "$RUNNER_TEMP/bundle"
+        run: python3 -B -I -S tools/binary_size_budget.py "$RUNNER_TEMP/bundle"
         env:
           PYTHONDONTWRITEBYTECODE: '1'
       - name: Everyday Compose commands need no exported commit
@@ -361,11 +358,11 @@ jobs:
           SOURCE: ${{ github.event.pull_request.head.sha || github.sha }}
         run: |
           set -euo pipefail
-          compose="docker compose -f v2/packaging/oss/compose.yaml"
+          compose="docker compose -f packaging/oss/compose.yaml"
           env -u ORKESTR_SOURCE_COMMIT $compose config --quiet
-          printf 'ORKESTR_SOURCE_COMMIT=%s\n' "$SOURCE" > v2/packaging/oss/.env
+          printf 'ORKESTR_SOURCE_COMMIT=%s\n' "$SOURCE" > packaging/oss/.env
           env -u ORKESTR_SOURCE_COMMIT $compose config | grep -q "SOURCE_COMMIT: $SOURCE"
-          rm v2/packaging/oss/.env
+          rm packaging/oss/.env
           if env -u ORKESTR_SOURCE_COMMIT $compose build > "$RUNNER_TEMP/no-commit.log" 2>&1; then
             echo 'a build without the exact commit was accepted' >&2; exit 1
           fi
@@ -374,13 +371,13 @@ jobs:
         env:
           SOURCE: ${{ github.event.pull_request.head.sha || github.sha }}
         run: |
-          python3 -I -S -B v2/packaging/oss/fresh_install.py \
+          python3 -I -S -B packaging/oss/fresh_install.py \
             --image orkestr-v2:fresh --source "$SOURCE" --report "$RUNNER_TEMP/fresh-install.json"
       - name: Local first-run account needs only a username and password
         env:
           SOURCE: ${{ github.event.pull_request.head.sha || github.sha }}
         run: |
-          python3 -I -S -B v2/packaging/oss/fresh_install.py --local-setup \
+          python3 -I -S -B packaging/oss/fresh_install.py --local-setup \
             --image orkestr-v2:fresh --source "$SOURCE" --report "$RUNNER_TEMP/local-fresh-install.json"
       - name: Export the tested Docker image for local owner acceptance
         env:
@@ -406,7 +403,7 @@ jobs:
         uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
         with:
           context: .
-          file: v2/packaging/oss/Dockerfile
+          file: packaging/oss/Dockerfile
           builder: ${{ steps.builder.outputs.name }}
           build-args: |
             SOURCE_COMMIT=${{ github.event.pull_request.head.sha || github.sha }}
@@ -414,7 +411,7 @@ jobs:
             BUILD_JOBS=4
           push: false
           target: runtime
-          cache-from: type=gha,version=2,scope=v2-image-v1-arm64-${{ hashFiles('v2/packaging/oss/Dockerfile', 'v2/rust-toolchain.toml', 'v2/Cargo.lock', 'package-lock.json') }},timeout=2m
+          cache-from: type=gha,version=2,scope=v2-image-v1-arm64-${{ hashFiles('packaging/oss/Dockerfile', 'rust-toolchain.toml', 'Cargo.lock', 'ci/browser-dependencies/package-lock.json') }},timeout=2m
           cache-to: type=local,dest=${{ runner.temp }}/cache-preview,mode=max
       - name: Admit cache export within the measured free allowance
         id: cache-budget
@@ -423,14 +420,14 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           CACHE_ALLOWANCE: ${{ steps.cache-allowance.outputs.bytes }}
         run: |
-          python3 -I -S -B v2/packaging/oss/cache_budget.py \
+          python3 -I -S -B packaging/oss/cache_budget.py \
             --allocation "${CACHE_ALLOWANCE:-0}" --preview "$RUNNER_TEMP/cache-preview" --report "$RUNNER_TEMP/cache-budget.json"
       - name: Publish trusted-branch cache only (never PR results)
         if: ${{ (github.event_name == 'push' || github.event_name == 'workflow_dispatch') && steps.cache-budget.outputs.allowed == 'true' }}
         uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
         with:
           context: .
-          file: v2/packaging/oss/Dockerfile
+          file: packaging/oss/Dockerfile
           builder: ${{ steps.builder.outputs.name }}
           build-args: |
             SOURCE_COMMIT=${{ github.event.pull_request.head.sha || github.sha }}
@@ -438,8 +435,8 @@ jobs:
             BUILD_JOBS=4
           push: false
           target: runtime
-          cache-from: type=gha,version=2,scope=v2-image-v1-arm64-${{ hashFiles('v2/packaging/oss/Dockerfile', 'v2/rust-toolchain.toml', 'v2/Cargo.lock', 'package-lock.json') }},timeout=2m
-          cache-to: type=gha,version=2,scope=v2-image-v1-arm64-${{ hashFiles('v2/packaging/oss/Dockerfile', 'v2/rust-toolchain.toml', 'v2/Cargo.lock', 'package-lock.json') }},mode=max,timeout=5m,ignore-error=true
+          cache-from: type=gha,version=2,scope=v2-image-v1-arm64-${{ hashFiles('packaging/oss/Dockerfile', 'rust-toolchain.toml', 'Cargo.lock', 'ci/browser-dependencies/package-lock.json') }},timeout=2m
+          cache-to: type=gha,version=2,scope=v2-image-v1-arm64-${{ hashFiles('packaging/oss/Dockerfile', 'rust-toolchain.toml', 'Cargo.lock', 'ci/browser-dependencies/package-lock.json') }},mode=max,timeout=5m,ignore-error=true
       - name: Finish resource sampling
         if: always()
         run: |
@@ -470,3 +467,22 @@ jobs:
             ${{ runner.temp }}/image-metrics*
           if-no-files-found: ignore
           retention-days: 7
+
+  image:
+    # Preserve the existing required status across the image workflow move.
+    if: ${{ always() && !cancelled() && github.event.pull_request.draft != true }}
+    needs: [linux-image-amd64, linux-image-arm64]
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Require each applicable image build
+        env:
+          AMD64: ${{ needs.linux-image-amd64.result }}
+          ARM64: ${{ needs.linux-image-arm64.result }}
+          EVENT: ${{ github.event_name }}
+        run: |
+          test "$AMD64" = success
+          if [ "$EVENT" = pull_request ]; then
+            test "$ARM64" = skipped
+          else
+            test "$ARM64" = success
+          fi

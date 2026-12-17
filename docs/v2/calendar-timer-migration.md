@@ -4,19 +4,19 @@ Status: tool only; nothing here runs by itself. The calendar timer model is in
 [calendar-timers.md](calendar-timers.md) (server migration `0063` and the
 `POST /api/v2/timers/calendar` route must be deployed before `calendar-apply`).
 
-`v2/migration/thread_timers.py calendar-*` turns a group of handed-off or V1
+`migration/thread_timers.py calendar-*` turns a group of handed-off or V1
 timers into ONE calendar timer and keeps the old ones off for rollback. A recipe
-(`v2/migration/recipes/*.json`) names the timers it replaces, the controllers it
+(`migration/recipes/*.json`) names the timers it replaces, the controllers it
 retires, the rule (derived from the timers when they sit on a regular hourly
 ladder, or explicit), the silent mode and the digest.
 
 ```sh
-M=v2/migration/thread_timers.py
+M=migration/thread_timers.py
 # 1. Private bundle of the thread's V1 timers (read-only), as for handoff.
 python3 -I -B $M v1-export --thread 157ea1bfc66836fd --source-instance orkestr-v1-production \
   --default-timezone Europe/Berlin --out "$OUT/timers.json"
 # 2. Read-only plan: the rule in words, what is replaced, the plan digest.
-python3 -I -B $M calendar-plan --bundle "$OUT/timers.json" --recipe v2/migration/recipes/jobs-triage.json \
+python3 -I -B $M calendar-plan --bundle "$OUT/timers.json" --recipe migration/recipes/jobs-triage.json \
   --conversation CONVERSATION --v2-url URL --credentials-file CREDS
 # 3. Apply with the digest from the plan (it binds the rule, policy, instruction and timers).
 python3 -I -B $M calendar-apply ... --confirm DIGEST

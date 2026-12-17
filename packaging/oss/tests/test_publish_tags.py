@@ -5,7 +5,7 @@ import re
 import unittest
 
 HERE = Path(__file__).resolve().parents[1]
-WORKFLOW = HERE.parents[2] / '.github/workflows/v2-publish.yml'
+WORKFLOW = HERE.parents[1] / '.github/workflows/v2-publish.yml'
 spec = importlib.util.spec_from_file_location('oss_publish_tags', HERE / 'publish_tags.py')
 publish = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(publish)

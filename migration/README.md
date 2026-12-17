@@ -5,8 +5,8 @@ See `docs/v2/migration-audit/implementation.md` for the proposed adapter edge,
 source mappings, executed evidence and exact Core dependencies.
 
 ```sh
-PYTHONDONTWRITEBYTECODE=1 python3 -m unittest discover -s v2/migration/tests -v
-PYTHONDONTWRITEBYTECODE=1 python3 v2/migration/migrate.py validate v2/fixtures/migration-audit/snapshot-v1
+PYTHONDONTWRITEBYTECODE=1 python3 -m unittest discover -s migration/tests -v
+PYTHONDONTWRITEBYTECODE=1 python3 migration/migrate.py validate fixtures/migration-audit/snapshot-v1
 ```
 
 Commands require explicit paths:
@@ -39,7 +39,7 @@ cutover, or grants rollback permission. Known schema versions are 0129 through
 0134; migration checksums must match the reviewed source. Reports are private
 0600 files; stdout contains counts only. Exit 3 means differences need review.
 
-See [the operator runbook](../../docs/v2/thread-autonomy-audit.md) for the snapshot
+See [the operator runbook](../docs/v2/thread-autonomy-audit.md) for the snapshot
 boundary, read-only shadow procedure, preservation criteria and limitations.
 
 ## Per-thread history moves
@@ -51,8 +51,8 @@ required to write. See `docs/v2/thread-history-import.md` for semantics and
 operator commands. Tests use synthetic homes only:
 
 ```sh
-PYTHONDONTWRITEBYTECODE=1 python3 -m unittest discover -s v2/migration/tests -v
-python3 -B v2/acceptance/thread_history_e2e.py PATH/TO/orkestr-v2-server
+PYTHONDONTWRITEBYTECODE=1 python3 -m unittest discover -s migration/tests -v
+python3 -B acceptance/thread_history_e2e.py PATH/TO/orkestr-v2-server
 ```
 
 ## Worker sub-threads
@@ -78,4 +78,4 @@ session/build before mutations, sends CSRF headers
 for writes, and logs out on close. It never falls back to human credentials on a
 service failure or retries an uncertain write. Legacy `{username,password}`
 files remain accepted. Provisioning and live migration are separate steps; see
-[credential lifecycle](../../docs/v2/owner-credential-lifecycle.md).
+[credential lifecycle](../docs/v2/owner-credential-lifecycle.md).

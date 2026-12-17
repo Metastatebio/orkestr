@@ -103,7 +103,7 @@ turn of the asking thread, and an input does that through the ordinary path.
 
 ## Provisioning
 
-`v2/tools/thread_ask_provision.py` is the operator script. It logs in once
+`tools/thread_ask_provision.py` is the operator script. It logs in once
 with the owner credential file and reads `GET /api/v2/thread-ask-grants`. Both
 the selection and the allowlist are explicit. `--only <ids or names>` or
 `--all-owner-conversations` picks the asking conversations. `--targets
@@ -137,7 +137,7 @@ instructions:
 
 ## Agent tool
 
-`v2/tools/thread_ask.py` (same pattern as `desktop_lease.py`). It takes the
+`tools/thread_ask.py` (same pattern as `desktop_lease.py`). It takes the
 grant from `ORKESTR_V2_THREAD_ASK_GRANT` or a private `--grant-file`:
 
 ```sh

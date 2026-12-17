@@ -290,7 +290,7 @@ def execute(args):
                                      args.source_revision + "^{commit}"], text=True).strip()
     require(commit == args.source_revision, reason="exact_source_commit_required")
     lockfile = subprocess.check_output(["git", "-C", str(args.source_checkout), "show",
-                                       commit + ":v2/Cargo.lock"])
+                                       commit + ":Cargo.lock"])
     run_dir = Path(tempfile.mkdtemp(prefix="run-", dir=args.evidence_dir))
     binary = run_dir / "server"
     with args.binary.open("rb") as source, binary.open("xb") as target:

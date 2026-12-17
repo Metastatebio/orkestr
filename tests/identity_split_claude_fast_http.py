@@ -15,7 +15,7 @@ from identity_split_service_http import ROOT, Rehearsal, wait
 class ClaudeFastRehearsal(HostRehearsal):
     def __init__(self, binary):
         super().__init__(binary, 'claude')
-        source=(ROOT/'v2/tests/managed_mcp_claude_native.c').read_text()
+        source=(ROOT/'tests/managed_mcp_claude_native.c').read_text()
         source=source.replace('(void)mcp_configuration;', '(void)mcp_configuration; (void)mcp_request;')
         source=source.replace('if ((read_only && *mcp_url) || (!read_only && !*mcp_url)) return 23;', 'if (*mcp_url) return 23;')
         source='\n'.join(line for line in source.splitlines() if not line.strip().startswith('mcp_request('))+'\n'
@@ -26,7 +26,7 @@ class ClaudeFastRehearsal(HostRehearsal):
         self.synthetic_sha256=hashlib.sha256(source.encode()).hexdigest()
         executable=self.fixture.root/'synthetic-claude'
         subprocess.run(['/usr/bin/cc','-std=c11','-O2','-Wall','-Wextra','-Werror',
-            '-I'+str(ROOT/'v2/tests'),
+            '-I'+str(ROOT/'tests'),
             '-DORKESTR_TEST_AUTHORITY_CORE='+json.dumps(str(self.package.data/'core.sqlite3')),
             '-DORKESTR_TEST_WORKSPACE='+json.dumps(str(self.mapped)),
             str(generated),'-o',str(executable)],check=True,capture_output=True,

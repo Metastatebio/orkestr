@@ -11,7 +11,7 @@ needed.
 Run tests from the repository root:
 
 ```sh
-PYTHONDONTWRITEBYTECODE=1 python3 -B -m unittest discover -s v2/compat/v1_runtime/tests -v
+PYTHONDONTWRITEBYTECODE=1 python3 -B -m unittest discover -s compat/v1_runtime/tests -v
 ```
 
 Run the loopback-only service from a pinned checkout:
@@ -610,9 +610,9 @@ chat and rejected model per hour in its binding ledger and health output.
 ### Shipping model-unavailable recovery
 
 Ship the Codex, Claude and Worker broker packages together. Each package
-pins `v2/provider-broker/protocol.py` in its `codex-package.json`,
+pins `provider-broker/protocol.py` in its `codex-package.json`,
 `claude-package.json` or `worker-package.json`. Deploy those packages, Core
-and its Rust Runtime, UI, and the `v2/compat/v1_runtime` adapter in the same
+and its Rust Runtime, UI, and the `compat/v1_runtime` adapter in the same
 V2 release train. Apply migration `0135_model_unavailable.sql` after the
 earlier train migrations and before Core starts writing the new failure class.
 The adapter needs Core to expose that class and the broker to supply correlated
@@ -1240,5 +1240,5 @@ proof that a reply reached its recipient.
 
 ### WhatsApp group read receipts
 
-See [WhatsApp bridge read receipts](../../../docs/whatsapp-read-receipts.md) for
+See [WhatsApp bridge read receipts](../../docs/whatsapp-read-receipts.md) for
 the binding field, consumption rules, and attached-watcher client.

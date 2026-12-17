@@ -21,8 +21,8 @@ both aa8 receipts and their unchanged assertions.
 
 Use two fresh isolated server namespaces: `terminal` and `ack-only`. Configure the
 ordinary server with the reviewed owned HTTP factory and fixed synthetic
-`v2/tests/owned_execution_peer.py` at the matching server source. Reuse reviewed
-factory/bootstrap from `v2/tests/owned_execution_http.py`; synthetic credentials
+`tests/owned_execution_peer.py` at the matching server source. Reuse reviewed
+factory/bootstrap from `tests/owned_execution_http.py`; synthetic credentials
 are local to the new namespace. Never use a real provider home or credential.
 `stopFixture({workspace})` requires a canonical temporary path under
 `orkestr-v2-browser-*` and `browser-stop.marker` containing exactly

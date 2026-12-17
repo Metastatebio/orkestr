@@ -40,7 +40,7 @@ Claude execution path), selecting Claude is refused with
 `{"outcome":"deliver","text":...}` or `{"outcome":"suppressed","reason":"no_reply"|"empty"}`
 plus `settings_revision`, so any delivering adapter applies the same canonical
 rules (`ConversationSettings::render_reply`). The multi-chat WhatsApp adapter
-(`v2/compat/v1_runtime`) renders every exported final reply, including timer
+(`compat/v1_runtime`) renders every exported final reply, including timer
 replies, through it: suppressed answers are exported as V1's silent
 `NO_REPLY`; prefix and footer are applied once. Intermediate progress keeps
 only the `NO_REPLY` rule. Against a server without the route (404) the adapter
@@ -74,7 +74,7 @@ noVNC/CDP endpoints.
    `ORKESTR_V2_DESKTOP_GRANT` (operator/credential additions), never in a repo.
    The grant authorizes only this conversation's lease routes; it is not owner
    authority and is refused together with a cookie, Authorization or Origin.
-4. Worker: `python3 v2/tools/desktop_lease.py --v2-url … --conversation … hold
+4. Worker: `python3 tools/desktop_lease.py --v2-url … --conversation … hold
    SLUG --ttl-ms 1800000 -- COMMAND`. It acquires, exports
    `ORKESTR_DESKTOP_SLUG`, `ORKESTR_DESKTOP_THREAD_ID`,
    `ORKESTR_DESKTOP_FENCING_TOKEN` and `ORKESTR_DESKTOP_FENCING_VERSION` to the
@@ -251,12 +251,12 @@ API: `GET/POST /api/v2/conversations/{id}/legacy-workers` (register a V1
 snapshot; per-worker `inserted|updated|unchanged|conflict`; identity changes
 are conflicts) and `POST …/legacy-workers/transition`.
 
-Operator workflow (`v2/migration/thread_workers.py`, dry-run by default):
+Operator workflow (`migration/thread_workers.py`, dry-run by default):
 
 ```sh
-python3 -B v2/migration/thread_workers.py plan --v1-home V1_HOME --parent PARENT
-python3 -B v2/migration/thread_history.py v1-export --v1-home V1_HOME --thread W1 --thread W2 … --out BUNDLE
-python3 -B v2/migration/thread_workers.py apply --v1-home V1_HOME --parent PARENT \
+python3 -B migration/thread_workers.py plan --v1-home V1_HOME --parent PARENT
+python3 -B migration/thread_history.py v1-export --v1-home V1_HOME --thread W1 --thread W2 … --out BUNDLE
+python3 -B migration/thread_workers.py apply --v1-home V1_HOME --parent PARENT \
   --conversation PARENT_CONVERSATION --bundle BUNDLE [--recreate W] \
   [--transfer-worktree W] --v2-url … --credentials-file … --apply
 ```

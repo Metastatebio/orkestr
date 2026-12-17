@@ -8,9 +8,9 @@ only the independently authored integration test and snapshot helper.
 
 Installation in that candidate workspace:
 
-- `v2/acceptance/fixture_observation_process.rs` becomes store
+- `acceptance/fixture_observation_process.rs` becomes store
   `tests/independent_observation_process.rs`.
-- `v2/acceptance/fixture_observation_snapshot.rs` becomes store
+- `acceptance/fixture_observation_snapshot.rs` becomes store
   `tests/independent_observation_process/snapshot.rs`.
 
 Run through the required shared-host wrapper, with the assigned verification

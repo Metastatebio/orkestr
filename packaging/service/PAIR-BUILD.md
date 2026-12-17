@@ -36,7 +36,7 @@ BINDGEN_BIN=<installed-pinned-bindgen-directory>
 BUILD_PATH="$BINDGEN_BIN:$CARGO_HOME/bin:/usr/bin:/bin"
 ```
 
-Native command, cwd `$CHECKOUT/v2`:
+Native command, cwd `$CHECKOUT`:
 
 ```
 env -i PATH="$BUILD_PATH" HOME="$BUILD_HOME" \
@@ -56,7 +56,7 @@ env -i PATH="$BUILD_PATH" HOME="$BUILD_HOME" \
   CARGO_NET_OFFLINE=true V2_CARGO="$V2_CARGO" \
   UI_BUNDLE_DIR="$PAIR_OUT/ui" UI_EXECUTION_CONTROLS=1 UI_SERVER_CANDIDATE="$SOURCE" \
   ORKESTR_V2_BUILD_IDENTITY="ORKESTR_V2_BUILD_IDENTITY_V1|web|2.0.0-beta.2|$SOURCE|END" \
-  /bin/bash "$CHECKOUT/v2/apps/ui/scripts/bundle.sh"
+  /bin/bash "$CHECKOUT/apps/ui/scripts/bundle.sh"
 ```
 
 Before handing artifacts to the root operator:

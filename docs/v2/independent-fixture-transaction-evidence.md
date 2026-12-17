@@ -14,7 +14,7 @@ Unavailable lifecycle operations and blocked production starts remain limitation
 
 ## Independently authored and executed checks
 
-`v2/acceptance/fixture_transactions.rs` was installed as
+`acceptance/fixture_transactions.rs` was installed as
 `crates/orkestr-runtime/tests/independent_transactions.rs` in an owned archive of
 the exact candidate. No candidate implementation, manifest or lock was changed.
 Synthetic per-test databases used the verification lane's isolated home. No HTTP
@@ -110,7 +110,7 @@ this fixture evidence. Coordinator review of the authored test delta is required
 
 ### Independently authored process-kill checkpoint
 
-`v2/acceptance/fixture_crash.rs` was separately authored and installed as
+`acceptance/fixture_crash.rs` was separately authored and installed as
 `crates/store-sqlite/tests/independent_crash.rs` against the same exact 44ecdb30
 archive. The child bootstraps its own synthetic fixture with public APIs and arms
 a typed checkpoint. The parent retains its Child handle, bounds marker wait to
@@ -279,7 +279,7 @@ verification target/home):
 - `v2-cargo clippy --locked --offline -p orkestr-v2-store-sqlite --features fixture-test-controls --test independent_transactions -- -D warnings`: passed.
 - Wrapper package formatting and `git diff --check`: passed.
 
-New authored source: `v2/acceptance/fixture_observations.rs`, SHA-256
+New authored source: `acceptance/fixture_observations.rs`, SHA-256
 `273110b6cbc7045bcebee9a79fabea36794f34427677b3def4f97aece9567b1f`.
 Executed independent-test binary SHA-256:
 `4516582987cbff4c0690d45cf1b740527576ccf8c2200c97f03536479d5422b7`.

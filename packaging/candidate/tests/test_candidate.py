@@ -174,7 +174,7 @@ class CandidateTests(unittest.TestCase):
             build_pair.build(checkout,out,'a'*40,'2.0.0-rc.1',wrapper,cargo,rustup,'2.34')
         self.assertEqual(run.call_count,2)
         self.assertEqual(run.call_args_list[0].args[0][1:],['build','--release','--offline','--locked','-p','orkestr-v2-server'])
-        self.assertTrue(run.call_args_list[1].args[0][1].endswith('v2/apps/ui/scripts/bundle.sh'))
+        self.assertTrue(run.call_args_list[1].args[0][1].endswith('apps/ui/scripts/bundle.sh'))
 
     def test_controls_receipt_is_explicit_and_bound_to_server_source(self):
         args=(self.root,self.binary,self.ui,'a'*40,'2.0.0-rc.1','release',[],'2.34')

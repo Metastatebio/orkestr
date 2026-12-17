@@ -301,7 +301,7 @@ def prepare(owner):
     plan_file = STATE / ('plan-' + pair['source_commit'] + '.json')
     write_private(plan_file, json.dumps(plan), 0)
     subprocess.run(['/usr/bin/python3', '-I', '-S', '-B',
-                    str(SOURCE / 'v2/packaging/service/selected.py'), '--plan', str(plan_file)],
+                    str(SOURCE / 'packaging/service/selected.py'), '--plan', str(plan_file)],
                    check=True, env={'PATH': '/usr/bin:/bin', 'HOME': '/root', 'PYTHONDONTWRITEBYTECODE': '1'})
     return output
 
@@ -334,11 +334,11 @@ def serve_configured(owner_file):
     children = []
     try:
         children.append(subprocess.Popen(['/usr/bin/python3', '-I', '-S', '-B',
-                        str(SOURCE / 'v2/packaging/oss/capabilities.py'), str(release)], cwd='/'))
+                        str(SOURCE / 'packaging/oss/capabilities.py'), str(release)], cwd='/'))
         # The dedicated root manager got its own copy before PID1 drops Bnd.
         drop_child_capabilities()
         # Configured mode: the setup page and /api/v2/oss-setup are not routed.
-        children.append(subprocess.Popen(['/usr/sbin/nginx', '-c', str(SOURCE / 'v2/packaging/oss/nginx.conf')],
+        children.append(subprocess.Popen(['/usr/sbin/nginx', '-c', str(SOURCE / 'packaging/oss/nginx.conf')],
                                          user=UID, group=GID, extra_groups=[]))
         while not ending:
             require(all(child.poll() is None for child in children), 'owned service exited; inspect container logs')
@@ -382,10 +382,10 @@ def serve_unconfigured(owner_file):
             'ORKESTR_V2_UI_DIST': str(ROOT / 'ui'),
             'ORKESTR_V2_BOOTSTRAP_TOKEN': (STATE / 'bootstrap.token').read_text()}))
         children.append(subprocess.Popen(SETPRIV + ['/usr/bin/python3', '-I', '-S', '-B',
-                        str(SOURCE / 'v2/packaging/oss/setup_service.py')], cwd='/credentials/home',
+                        str(SOURCE / 'packaging/oss/setup_service.py')], cwd='/credentials/home',
                         env=setup_environment()))
         children.append(subprocess.Popen(SETPRIV + ['/usr/sbin/nginx', '-c',
-                        str(SOURCE / 'v2/packaging/oss/nginx-setup.conf')], cwd='/', env={'PATH': '/usr/bin:/bin'}))
+                        str(SOURCE / 'packaging/oss/nginx-setup.conf')], cwd='/', env={'PATH': '/usr/bin:/bin'}))
         while not ending:
             require(all(child.poll() is None for child in children), 'owned service exited; inspect container logs')
             browser_configuration()
@@ -406,7 +406,7 @@ def serve():
         # Same PID 1, fresh interpreter, full original capabilities: the
         # ordinary configured start (prepare + root manager), no restart.
         os.execv('/usr/bin/python3', ['/usr/bin/python3', '-I', '-S', '-B',
-                 str(SOURCE / 'v2/packaging/oss/runtime.py'), 'serve'])
+                 str(SOURCE / 'packaging/oss/runtime.py'), 'serve'])
 
 
 def main():

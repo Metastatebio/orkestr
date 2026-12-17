@@ -11,8 +11,8 @@ import tempfile
 from codex_bounded.configuration import BROKER, ISOLATION, MODULES, ROLE_MODULES
 from codex_bounded.trust import digest
 
-ROOT = Path(__file__).resolve().parents[2]
-SPEC = importlib.util.spec_from_file_location("selected_codex_packager", ROOT / "v2/packaging/selected_codex.py")
+ROOT = Path(__file__).resolve().parents[1]
+SPEC = importlib.util.spec_from_file_location("selected_codex_packager", ROOT / "packaging/selected_codex.py")
 packager = importlib.util.module_from_spec(SPEC)
 SPEC.loader.exec_module(packager)
 # Synthetic service identity. A real-provider fixture may select the actual
@@ -27,20 +27,20 @@ class Fixture:
         self.root.chmod(0o755)
         self.repository = self.root / "repository"
         self.repository.mkdir()
-        source = ROOT / "v2/provider-broker"
+        source = ROOT / "provider-broker"
         for directory, names in (("", BROKER), ("isolation", ISOLATION),
                                  ("codex_bounded", ROLE_MODULES if roles else MODULES)):
             for name in names:
-                relative = Path("v2/provider-broker") / directory / name
+                relative = Path("provider-broker") / directory / name
                 target = self.repository / relative
                 target.parent.mkdir(parents=True, exist_ok=True)
                 target.write_bytes((source / directory / name).read_bytes())
-        packaging = self.repository / "v2/packaging/selected_codex.py"
+        packaging = self.repository / "packaging/selected_codex.py"
         packaging.parent.mkdir(parents=True)
-        packaging.write_bytes((ROOT / "v2/packaging/selected_codex.py").read_bytes())
+        packaging.write_bytes((ROOT / "packaging/selected_codex.py").read_bytes())
         if roles:
             packaging.with_name("selected_codex_roles.py").write_bytes(
-                (ROOT / "v2/packaging/selected_codex_roles.py").read_bytes())
+                (ROOT / "packaging/selected_codex_roles.py").read_bytes())
         environment = {"PATH": "/usr/bin:/bin", "HOME": str(self.root), "GIT_CONFIG_NOSYSTEM": "1",
                        "GIT_CONFIG_GLOBAL": "/dev/null"}
         for arguments in (("init", "-q"), ("add", "."),
@@ -109,7 +109,7 @@ class Fixture:
     def prepare(self):
         if self.roles:
             spec = importlib.util.spec_from_file_location("selected_codex_roles_packager",
-                ROOT / "v2/packaging/selected_codex_roles.py")
+                ROOT / "packaging/selected_codex_roles.py")
             module = importlib.util.module_from_spec(spec)
             spec.loader.exec_module(module)
             self.receipt = module.prepare(self.plan)

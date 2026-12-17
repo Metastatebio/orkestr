@@ -106,10 +106,10 @@ pub(crate) struct AgentTimers {
     pub ledger_tool: Option<String>,
 }
 
-/// Where `v2/tools/reply_attach.py` is installed unless configured.
+/// Where `tools/reply_attach.py` is installed unless configured.
 pub(crate) const DEFAULT_REPLY_ATTACH_TOOL: &str =
     "/usr/local/libexec/orkestr-reply-attach/reply_attach.py";
-/// Where `v2/tools/local_files.py` is installed unless configured.
+/// Where `tools/local_files.py` is installed unless configured.
 pub(crate) const DEFAULT_LOCAL_FILES_TOOL: &str =
     "/usr/local/libexec/orkestr-local-files/local_files.py";
 

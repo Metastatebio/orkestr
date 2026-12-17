@@ -10,11 +10,10 @@
     ".github/workflows/**",
     ".github/CODEOWNERS",
     ".github/dependency-required-checks.json",
-    "package.json",
-    "package-lock.json",
-    ".npmrc",
-    "scripts/security/**",
-    "scripts/release-provenance/**"
+    "ci/browser-dependencies/package.json",
+    "ci/browser-dependencies/package-lock.json",
+    "Cargo.lock",
+    "scripts/security/**"
   ],
   "activationPrerequisites": [
     "Owner approves ORK-478 ruleset including no silent bypass and trusted policy review.",

@@ -17,7 +17,7 @@ def main():
     mode = sys.argv[4]
     assert mode in ("tasks", "stop", "ack-only", "held", "logout")
     sys.argv = [sys.argv[0], str(binary)]
-    sys.path.insert(0, str(source / "v2/tests"))
+    sys.path.insert(0, str(source / "tests"))
     from worker_tasks_http import TaskCase, ordinary
     from owned_native_probe import process_start
 

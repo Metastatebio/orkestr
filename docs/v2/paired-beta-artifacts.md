@@ -22,5 +22,5 @@ Offline checks use a disposable local Git repository and synthetic, never-run
 server/WASM files:
 
 ```sh
-python3 -B -m unittest discover -s v2/packaging/candidate/tests -v
+python3 -B -m unittest discover -s packaging/candidate/tests -v
 ```

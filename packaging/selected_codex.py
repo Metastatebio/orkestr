@@ -89,12 +89,12 @@ def prepare(plan):
     native_bytes = native.read_bytes()
     require(native_bytes[:4] == b"\x7fELF", "native_elf_required")
     repository = Path(plan["source_repository"]).resolve(strict=True)
-    require(source_blob(repository, plan["source_commit"], "v2/packaging/selected_codex.py") ==
+    require(source_blob(repository, plan["source_commit"], "packaging/selected_codex.py") ==
             Path(__file__).read_bytes(), "same_commit_packager_required")
     source = {}
     for directory, names in (("broker", BROKER), ("isolation", ISOLATION), ("codex_bounded", MODULES)):
         for name in names:
-            relative = "v2/provider-broker/" + ("" if directory == "broker" else directory + "/") + name
+            relative = "provider-broker/" + ("" if directory == "broker" else directory + "/") + name
             source[directory + "/" + name] = source_blob(repository, plan["source_commit"], relative)
             current = SOURCE / ("" if directory == "broker" else directory) / name
             require(source[directory + "/" + name] == current.read_bytes(), "same_commit_modules_required")

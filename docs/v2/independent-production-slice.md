@@ -1,7 +1,7 @@
 # Independent ordinary production-slice gate
 
 This gate is separate from the release-readiness validator and from all fixture
-acceptance. `v2/acceptance/production_slice.py` invokes an actual server binary
+acceptance. `acceptance/production_slice.py` invokes an actual server binary
 with fresh synthetic homes, an environment allowlist and owned child handles.
 No fixture supervisor, private authority constructor or existing provider session
 is used. The current explicit three-case suite covers ordinary HTTP machine auth
@@ -58,7 +58,7 @@ of `v2/` in an owned verification source directory. From that directory:
 
 ```sh
 v2-cargo build --offline --locked -p orkestr-v2-server
-python3 v2/acceptance/production_slice.py --binary <absolute-built-server> \
+python3 acceptance/production_slice.py --binary <absolute-built-server> \
   --home <owned-fresh-case-parent> --source-head c8358b7fdd6fadbd3853a9067157f4c3876d394e \
   --port 47140
 ```

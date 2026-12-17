@@ -26,7 +26,7 @@ import tempfile
 import unittest
 
 
-SOURCE_PATHS = ("v2/migration/snapshot.py", "v2/migration/planner.py")
+SOURCE_PATHS = ("migration/snapshot.py", "migration/planner.py")
 PLANNER = None
 SNAPSHOT = None
 

@@ -11,19 +11,19 @@ installation checkpoints do not satisfy this gate.
 The coordinator/build owner owns the admitted build slot and workflow registration.
 Do not start a duplicate build. All commands below are explicit owner/CI invocations,
 not work performed by package verification. The workflow insertion fragment is
-`v2/packaging/candidate/ci-steps.example.yml`; it is not an installed workflow.
+`packaging/candidate/ci-steps.example.yml`; it is not an installed workflow.
 
 ## Build-owner contract
 
 Use a clean checkout at the exact integration commit, an authorized `V2_CARGO`
 wrapper, preinstalled toolchain/offline caches, and a fresh output outside the
 checkout. The script sequentially builds the default-feature release server and
-calls the canonical `v2/apps/ui/scripts/bundle.sh`. That script pins
+calls the canonical `apps/ui/scripts/bundle.sh`. That script pins
 wasm-bindgen 0.2.129 and release/offline/locked wasm32 web features. This helper
 installs nothing and makes no build-capacity/admission decision.
 
 ```sh
-python3 -B v2/packaging/candidate/build_pair.py \
+python3 -B packaging/candidate/build_pair.py \
   --checkout "$CLEAN_CHECKOUT" --source "$EXACT_COMMIT" \
   --version 2.0.0-rc.1 --output "$FRESH_PAIR_DIR" \
   --wrapper "$AUTHORIZED_CARGO_WRAPPER" \
@@ -68,12 +68,12 @@ reproducibility is unverified.
 ## Assemble and verify without launching
 
 ```sh
-python3 -B v2/packaging/candidate/package_candidate.py assemble \
+python3 -B packaging/candidate/package_candidate.py assemble \
   --binary "$PAIR_DIR/server" --ui "$PAIR_DIR/ui" \
   --paired "$PAIR_DIR/paired-artifacts.json" --output "$FRESH_CANDIDATE_DIR" \
   --base "$INSPECTED_BASE_REPO_DIGEST" --port "$ASSIGNED_PORT"
-sh v2/packaging/candidate/ci-verify.sh "$FRESH_CANDIDATE_DIR"
-python3 -B v2/packaging/candidate/archive.py \
+sh packaging/candidate/ci-verify.sh "$FRESH_CANDIDATE_DIR"
+python3 -B packaging/candidate/archive.py \
   --candidate "$FRESH_CANDIDATE_DIR" --output "$NEW_ARCHIVE_PATH"
 ```
 
@@ -100,14 +100,14 @@ SQLite backup, exact initialized migration inventory, dormant apply/start-refusa
 rollback, restart/history and five health samples. It creates only new homes.
 
 ```sh
-python3 -B v2/packaging/candidate/accept_native.py \
+python3 -B packaging/candidate/accept_native.py \
   --candidate "$CANDIDATE_DIR" --parent "$PRIVATE_PARENT" \
   --port "$ASSIGNED_PORT" --output "$NEW_NATIVE_EVIDENCE"
 ```
 
 Native success removes its synthetic state; failures stop the owned launcher and
 retain private diagnostics. For a genuine cross-version upgrade, separately run
-`v2/local-install/tests/cross_revision.py` with pinned supported old/new executables.
+`local-install/tests/cross_revision.py` with pinned supported old/new executables.
 That probe preserves a pre-upgrade SQLite backup and untouched full-home rollback
 copy. Never run an old executable on a migrated working database; compatibility
 refusal uses a separate disposable copy. See `local-install-helper.md` for the
@@ -120,7 +120,7 @@ building. The build owner builds only that context with the admitted local base:
 sudo -n docker build --pull=false --network=none \
   --build-arg "BASE_IMAGE=$INSPECTED_BASE_REPO_DIGEST" \
   --tag "$OWNED_CANDIDATE_TAG" "$CANDIDATE_DIR/docker"
-python3 -B v2/packaging/candidate/accept_docker.py --sudo \
+python3 -B packaging/candidate/accept_docker.py --sudo \
   --candidate "$CANDIDATE_DIR" --reviewed-image-id "$REVIEWED_IMAGE_ID" \
   --reviewed-compose-sha256 "$REVIEWED_COMPOSE_SHA256" \
   --output "$NEW_DOCKER_EVIDENCE"
@@ -138,7 +138,7 @@ control plane has allowed bridge egress; untrusted executor containment is separ
 ## Bounded health recording
 
 ```sh
-python3 -B v2/packaging/candidate/soak.py \
+python3 -B packaging/candidate/soak.py \
   --origin "$EXPLICIT_LOOPBACK_ORIGIN" --samples 60 --interval 1 \
   --timeout 2 --max-latency-ms 1000 --output "$NEW_SOAK_EVIDENCE"
 ```

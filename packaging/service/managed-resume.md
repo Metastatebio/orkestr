@@ -24,7 +24,7 @@ An unassigned kernel-adopted authority proxy receives only physical cleanup
 custody, just like an executor orphan. Root retains original pidfds, quarantines
 the manager and never reconstructs a role, completion or replay permission.
 
-The opt-in `v2/tests/identity_split_resume_http.py` runs disposable actual
+The opt-in `tests/identity_split_resume_http.py` runs disposable actual
 Core/Root HTTP rehearsals with fixed synthetic Codex or Claude natives. Three
 ordinary inputs cross a supported idle drain, preserve exact native identity,
 exercise further continuation in the successor window and clean up the original

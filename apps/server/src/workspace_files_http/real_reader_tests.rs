@@ -1,4 +1,4 @@
-//! End to end with the real workspace reader (`v2/tools/workspace_reader.py`):
+//! End to end with the real workspace reader (`tools/workspace_reader.py`):
 //! the traversal, symlink escape, deny list and size caps are enforced by
 //! the reader and must reach the browser as fixed refusals.
 use super::super::reader::SocketReader;

@@ -112,13 +112,13 @@ Run these explicit Root-only fixtures against a source-built server; they
 bypass the production startup gate only inside their disposable harness:
 
 ```sh
-PYTHONDONTWRITEBYTECODE=1 python3 -I -S -B v2/tests/identity_split_managed_mcp_http.py \
+PYTHONDONTWRITEBYTECODE=1 python3 -I -S -B tests/identity_split_managed_mcp_http.py \
   /path/to/server --provider codex --report /private/codex-wait.json
-PYTHONDONTWRITEBYTECODE=1 python3 -I -S -B v2/tests/identity_split_managed_mcp_http.py \
+PYTHONDONTWRITEBYTECODE=1 python3 -I -S -B tests/identity_split_managed_mcp_http.py \
   /path/to/server --provider claude --report /private/claude-wait.json
-PYTHONDONTWRITEBYTECODE=1 python3 -I -S -B v2/tests/identity_split_managed_stop_http.py \
+PYTHONDONTWRITEBYTECODE=1 python3 -I -S -B tests/identity_split_managed_stop_http.py \
   /path/to/server --provider codex --report /private/codex-stop.json
-PYTHONDONTWRITEBYTECODE=1 python3 -I -S -B v2/tests/identity_split_managed_stop_http.py \
+PYTHONDONTWRITEBYTECODE=1 python3 -I -S -B tests/identity_split_managed_stop_http.py \
   /path/to/server --provider claude --report /private/claude-stop.json
 ```
 

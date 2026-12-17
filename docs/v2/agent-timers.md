@@ -128,7 +128,7 @@ generation, operation, timer, request key, outcome, time). The audit and the
 
 ## Agent tool
 
-`v2/tools/agent_timer.py` (same pattern as `thread_ask.py`). The grant comes
+`tools/agent_timer.py` (same pattern as `thread_ask.py`). The grant comes
 from `ORKESTR_V2_AGENT_TIMER_GRANT`, a private `--grant-file`, or
 `ORKESTR_V2_AGENT_TIMER_GRANT_DIR/<conversation>.grant`:
 
@@ -171,7 +171,7 @@ request; provisioning gaps are the operator's to detect.
 
 ## Provisioning
 
-`v2/tools/agent_timer_provision.py --v2-url URL --credentials FILE --grant-dir
+`tools/agent_timer_provision.py --v2-url URL --credentials FILE --grant-dir
 DIR --only <conversation> [--rotate] [--revoke] [--create-cap
 owner_only|off|default|N] [--chown USER] [--dry-run]` issues and installs grants as `DIR/<conversation>.grant`. The default and
 recommended scope is one conversation (`--only`). `--all-owner-conversations`
@@ -222,7 +222,7 @@ release with this change is live.
 ### Every conversation (ORK-794)
 
 The same grant authenticates the reply attachment tool
-(`v2/tools/reply_attach.py`), so with `agent_timers` configured the server
+(`tools/reply_attach.py`), so with `agent_timers` configured the server
 makes sure of a grant for every conversation, not only new WhatsApp chats
 (`apps/server/src/conversation_grants.rs`):
 

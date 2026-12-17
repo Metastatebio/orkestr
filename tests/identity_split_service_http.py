@@ -22,8 +22,8 @@ import threading
 import urllib.error
 import urllib.request
 
-ROOT=Path(__file__).resolve().parents[2]
-sys.path.insert(0,str(ROOT/'v2/provider-broker'))
+ROOT=Path(__file__).resolve().parents[1]
+sys.path.insert(0,str(ROOT/'provider-broker'))
 from codex_service_fixture import ServiceFixture,UID,GID
 from test_codex_service_identity import SplitPackageTests
 from codex_bounded.trust import digest,process,exists
@@ -101,8 +101,8 @@ class Rehearsal:
                         '-DORKESTR_TEST_AUTHORITY_CORE='+json.dumps(str(self.package.data/'core.sqlite3')),
                         *(['-DORKESTR_TEST_ATTACHMENT=1','-DORKESTR_TEST_OTHER_ATTACHMENT='+
                            json.dumps(str(self.other_export/'fixture.txt'))] if attachment_export else []),
-                        str(ROOT/('v2/tests/service_roles_native.c' if provider=='workers' else
-                                  'v2/tests/selected_codex_roles_native.c')),'-o',str(self.package.root/'native')],
+                        str(ROOT/('tests/service_roles_native.c' if provider=='workers' else
+                                  'tests/selected_codex_roles_native.c')),'-o',str(self.package.root/'native')],
                        check=True,capture_output=True,env={'PATH':'/usr/bin:/bin'})
         os.chown(self.package.root/'native',0,GID);(self.package.root/'native').chmod(0o550)
         if provider=='claude':self.configure_claude()
@@ -194,7 +194,7 @@ while not (Path('fault-child').exists() and Path('fault-grandchild').exists()):t
 Path('fault-ready').write_text(str(os.getpid()))
 while True:time.sleep(1)
 '''
-        native=(ROOT/'v2/tests/service_claude_native.py').read_text()
+        native=(ROOT/'tests/service_claude_native.py').read_text()
         executable.write_text(native.replace('import json',proof+'\nimport json',1));executable.chmod(0o555)
         package=self.package.root
         interpreter=str(Path('/usr/bin/python3').resolve())
@@ -214,7 +214,7 @@ while True:time.sleep(1)
         for name in CLAUDE_BROKER:
             destination=package/'broker'/name
             if not destination.exists():
-                shutil.copyfile(ROOT/'v2/provider-broker'/name,destination);destination.chmod(0o440);os.chown(destination,0,GID)
+                shutil.copyfile(ROOT/'provider-broker'/name,destination);destination.chmod(0o440);os.chown(destination,0,GID)
             manifest['files']['broker/'+name]=digest(destination)
         for name in ('launcher-claude.py','claude-private.json'):manifest['files'][name]=digest(package/name)
         manifest_path.write_text(json.dumps(manifest))

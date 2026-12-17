@@ -8,9 +8,9 @@ import { digest } from './support.mjs';
 const exec = promisify(execFile);
 const modules = ['owned_execution_http.py', 'owned_native_probe.py', 'worker_execution_http.py',
   'worker_control_http.py', 'worker_tasks_http.py', 'worker_execution_peer.py', 'worker_task_peer.py',
-  'owned_execution_peer.py'].map(name => `v2/tests/${name}`);
+  'owned_execution_peer.py'].map(name => `tests/${name}`);
 const broker = ['server.py', 'configuration.py', 'protocol.py', 'plan_projection.py', 'transport.py', 'codex_bootstrap.py',
-  'reaping.py', 'codex-package.json'].map(name => `v2/provider-broker/${name}`);
+  'reaping.py', 'codex-package.json'].map(name => `provider-broker/${name}`);
 
 export async function fixtureSource(artifact) {
   const fixture = artifact.fixture;
@@ -32,9 +32,9 @@ export async function fixtureSource(artifact) {
     assert.equal(digest(actual), digest(tracked.stdout), 'fixture_tracked_source_mismatch');
     hashes[name] = digest(actual);
   }
-  const inventory = JSON.parse(await fs.readFile(path.join(fixture.path, 'v2/provider-broker/codex-package.json')));
+  const inventory = JSON.parse(await fs.readFile(path.join(fixture.path, 'provider-broker/codex-package.json')));
   for (const [name, sha] of Object.entries(inventory.files)) {
-    assert.equal(hashes[`v2/provider-broker/${name}`], sha, 'broker_inventory_mismatch');
+    assert.equal(hashes[`provider-broker/${name}`], sha, 'broker_inventory_mismatch');
   }
   return { path: fixture.path, source_sha: fixture.source_sha, hashes };
 }

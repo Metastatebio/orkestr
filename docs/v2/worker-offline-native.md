@@ -65,7 +65,7 @@ remain separate gates.
 suite on the supported Linux x86-64 sandbox target. The existing single-session,
 multi-conversation, restart and Worker task suites remain regression requirements.
 
-`v2/acceptance/broker_pending_tool_stop.py` runs the actual Channel from an exact
+`acceptance/broker_pending_tool_stop.py` runs the actual Channel from an exact
 Git commit and preserves pending-call cancellation guards. The independent
 `runtime_tool_source_guard.rs` and its adjacent fixture load as a private test
 submodule of Runtime's `execution/offline_result.rs`; a test-only broker adapter

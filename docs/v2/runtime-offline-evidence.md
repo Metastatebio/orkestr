@@ -12,11 +12,11 @@ From the repository root, use the assigned host cargo wrapper and lane-specific
 `CARGO_TARGET_DIR` and `ORKESTR_V2_HOME`:
 
 ```sh
-$V2_CARGO test --manifest-path v2/Cargo.toml -p orkestr-runtime
-$V2_CARGO clippy --manifest-path v2/Cargo.toml -p orkestr-runtime --all-targets -- -D warnings
-$V2_CARGO fmt --manifest-path v2/Cargo.toml -p orkestr-runtime -- --check
-PYTHONDONTWRITEBYTECODE=1 python3 -m unittest discover -s v2/tools/tests -v
-python3 v2/tools/probe_codex.py --scratch-parent "$ORKESTR_V2_HOME/probes"
+$V2_CARGO test --manifest-path Cargo.toml -p orkestr-runtime
+$V2_CARGO clippy --manifest-path Cargo.toml -p orkestr-runtime --all-targets -- -D warnings
+$V2_CARGO fmt --manifest-path Cargo.toml -p orkestr-runtime -- --check
+PYTHONDONTWRITEBYTECODE=1 python3 -m unittest discover -s tools/tests -v
+python3 tools/probe_codex.py --scratch-parent "$ORKESTR_V2_HOME/probes"
 ```
 
 Local run on 2026-10-18: 12 tests passed, zero ignored; crate clippy passed.

@@ -6,11 +6,11 @@ unchanged. Message/event/reasoning-inbox/outbox admission is untouched.
 
 ## Exact locations and dependencies
 
-- Shared types: `v2/crates/contracts/src/runtime.rs`, Rust
+- Shared types: `crates/contracts/src/runtime.rs`, Rust
   `orkestr_v2_contracts::runtime`, `RUNTIME_PORT_VERSION = 1`.
 - Typed UUIDs: `orkestr_v2_contracts::{OwnerId, ConversationId, SessionId, RunId,
   MessageId, EventId}`; provider-native strings never replace these IDs.
-- Async port: `v2/crates/application/src/runtime.rs`, Rust
+- Async port: `crates/application/src/runtime.rs`, Rust
   `orkestr_v2_application::runtime::{RuntimeStore, SessionStore}`. Both names
   refer to the same `async_trait`, Send + Sync trait, not competing stores.
 - Application adds only `async-trait = "=0.1.89"`. Runtime protocol parsing may
@@ -102,8 +102,8 @@ short and provider-free within its database transaction:
 ## Fixtures and explicit blockers
 
 Synthetic serialization examples:
-`v2/fixtures/provider-observation-started.json` and
-`v2/fixtures/provider-observation-completed-proposal.json`. These are internal
+`fixtures/provider-observation-started.json` and
+`fixtures/provider-observation-completed-proposal.json`. These are internal
 protocol examples, not new HTTP endpoints. Existing seven intake fixtures remain
 unchanged. No native references or secret material appear in fixtures.
 

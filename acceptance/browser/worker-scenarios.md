@@ -19,8 +19,8 @@ disabled. The existing provenance verifier pins every UI asset and server byte;
 each temporary server must serve those same bytes. No build occurs in the runner.
 
 ```sh
-node v2/acceptance/browser/worker-runner.mjs --provenance /absolute/pair.json --verify-only
-node v2/acceptance/browser/worker-runner.mjs \
+node acceptance/browser/worker-runner.mjs --provenance /absolute/pair.json --verify-only
+node acceptance/browser/worker-runner.mjs \
   --provenance /absolute/pair.json \
   --lease-receipt /absolute/current-lease-metadata.json \
   --puppeteer-module /absolute/installed/puppeteer-entry.js \

@@ -1,6 +1,6 @@
 //! Every conversation's agent grants (ORK-794, ORK-804).
 //!
-//! The reply attachment tool (`v2/tools/reply_attach.py`) and the agent timer
+//! The reply attachment tool (`tools/reply_attach.py`) and the agent timer
 //! tool authenticate with the conversation's agent grant, installed as
 //! `<grant_dir>/<conversation>.grant` (0600, the service user's; the broker
 //! projects the directory read-only to the agent). Only "New WhatsApp chat"
@@ -10,7 +10,7 @@
 //! it admits, so an existing conversation without one gets it with its next
 //! message and a lost grant file is replaced.
 //!
-//! ORK-804: the local folder tool (`v2/tools/local_files.py`) has its own
+//! ORK-804: the local folder tool (`tools/local_files.py`) has its own
 //! grant, installed beside it as `<conversation>.local-files.grant` the same
 //! way, so no operator step is needed (an operator install into a directory
 //! the agent could not see left the owner's folder unreachable). A grant alone

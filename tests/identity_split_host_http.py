@@ -57,7 +57,7 @@ class HostRehearsal(resume.ResumeRehearsal):
     def configure_host_native(self):
         # Derive only this disposable oracle's host protocol variant. This is
         # deliberately distinct from qualification of a real Codex account.
-        source = (ROOT / 'v2/tests/selected_codex_roles_native.c').read_text()
+        source = (ROOT / 'tests/selected_codex_roles_native.c').read_text()
         begin = source.index('    if (argc != 6')
         end = source.index('#ifdef ORKESTR_TEST_AUTHORITY_CORE', begin)
         source = source[:begin] + '''    if (argc != 4 || strcmp(argv[1],"app-server") ||

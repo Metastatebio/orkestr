@@ -23,7 +23,7 @@ class DeskRehearsal(Rehearsal):
         super().__init__(binary)
         subprocess.run(['/usr/bin/cc','-std=c11','-O2','-Wall','-Wextra','-Werror','-DORKESTR_TEST_DESK=1',
             '-DORKESTR_TEST_AUTHORITY_CORE='+json.dumps(str(self.package.data/'core.sqlite3')),
-            str(ROOT/'v2/tests/selected_codex_roles_native.c'),'-o',str(self.package.root/'native')],check=True,capture_output=True,env={'PATH':'/usr/bin:/bin'})
+            str(ROOT/'tests/selected_codex_roles_native.c'),'-o',str(self.package.root/'native')],check=True,capture_output=True,env={'PATH':'/usr/bin:/bin'})
         os.chown(self.package.root/'native',0,GID);(self.package.root/'native').chmod(0o550)
         self.refresh_manifest()
 

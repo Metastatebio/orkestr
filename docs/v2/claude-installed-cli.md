@@ -122,7 +122,7 @@ cause, for example `Failed: provider usage limit reached`.
 
 ## Reproducing
 
-`v2/acceptance/claude_provider_qualification.py` drives these scenarios
+`acceptance/claude_provider_qualification.py` drives these scenarios
 (`deep auth quota yolo followup`) against a freshly built server, with the
 installed executable and account directory passed by reference. Each scenario
 gets its own private home, workspace and loopback port; delete the `--root`

@@ -14,7 +14,7 @@ status, wrapper/toolchain/lock digests, complete explicit allowlisted build env,
 exact argv and isolated target paths. Do not relabel previous artifacts.
 
 Use the admitted `V2_CARGO` wrapper, offline/locked default-feature **release**
-server, then the canonical UI `v2/apps/ui/scripts/bundle.sh` with
+server, then the canonical UI `apps/ui/scripts/bundle.sh` with
 `UI_EXECUTION_CONTROLS=1`, `UI_SERVER_CANDIDATE=<same-full-commit>` and fresh
 `UI_BUNDLE_DIR`. Set `ORKESTR_V2_BUILD_IDENTITY` separately to the exact server
 and web component records for that commit/version. Record native profile
@@ -34,7 +34,7 @@ matching service GID, loopback port, exact HTTPS origin and private beta config.
 No host values belong in this repository. Example command (placeholders only):
 
 ```sh
-/usr/bin/python3 -I -S -B v2/packaging/service/prepare.py \
+/usr/bin/python3 -I -S -B packaging/service/prepare.py \
   --pair /private/pair.json --pair-sha256 SHA256 \
   --binary /private/artifacts/server --ui /private/artifacts/web \
   --output /private/packages/beta1 --home /private/state/beta1 \
@@ -206,7 +206,7 @@ Run `test_release.py` explicitly as root; run `test_service.py` unprivileged.
 manager package. Run with an explicit private operator plan:
 
 ```
-sudo /usr/bin/python3 -I -S -B v2/packaging/service/selected.py --plan /operator/private/plan.json
+sudo /usr/bin/python3 -I -S -B packaging/service/selected.py --plan /operator/private/plan.json
 ```
 
 The closed plan has format `orkestr-v2-selected-service-plan-v1` and fields:
@@ -377,7 +377,7 @@ quarantines the window, and release waits for actual broker and owned-tree reap
 proof. Lost delivery remains unknown. No caller-supplied executable, environment
 or path crosses the launch protocol.
 
-The root-only `v2/tests/identity_split_service_http.py <ordinary-server-binary>
+The root-only `tests/identity_split_service_http.py <ordinary-server-binary>
 --report <private-report-path>` rehearsal exercises actual ordinary HTTP setup,
 Core/window admission, four-FD transfer, namespace/native startup, one synthetic
 completion accepted into Core and successful manager shutdown. All accounts,

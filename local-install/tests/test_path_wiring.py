@@ -41,7 +41,7 @@ class PathWiringTests(unittest.TestCase):
         self.assertEqual(result, self.target)
         self.guard.assert_called_once()
         self.assertIn(self.protected, self.guard.call_args.args[1])
-        self.assertIn(LOCAL.parents[1], self.guard.call_args.args[1])
+        self.assertIn(LOCAL.parent, self.guard.call_args.args[1])
         self.assertFalse(self.target.exists())
 
     def test_alias_and_ambiguous_mount_fail_before_destination_creation(self):

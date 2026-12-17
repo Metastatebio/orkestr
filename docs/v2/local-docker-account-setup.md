@@ -42,8 +42,8 @@ Compose service enables local account setup automatically. Build and start
 that exact public commit:
 
 ```sh
-printf 'ORKESTR_SOURCE_COMMIT=%s\n' "$(git rev-parse HEAD)" > v2/packaging/oss/.env
-docker compose -f v2/packaging/oss/compose.yaml up -d --build
+printf 'ORKESTR_SOURCE_COMMIT=%s\n' "$(git rev-parse HEAD)" > packaging/oss/.env
+docker compose -f packaging/oss/compose.yaml up -d --build
 ```
 
 Open **http://127.0.0.1:19822**. The first screen is **Create your account**:

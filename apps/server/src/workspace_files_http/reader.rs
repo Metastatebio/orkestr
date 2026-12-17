@@ -1,4 +1,4 @@
-//! Core's side of the workspace reader (`v2/tools/workspace_reader.py`): one
+//! Core's side of the workspace reader (`tools/workspace_reader.py`): one
 //! JSON request line over a Unix socket, one JSON reply line, then exactly
 //! `length` raw bytes for a read. Core names a conversation, its provider and
 //! a relative path, never a folder; the reader resolves and confines it.

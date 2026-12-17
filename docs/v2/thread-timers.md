@@ -72,7 +72,7 @@ file says enabled), and `run`, update, pause/resume and delete are refused with
 ## WhatsApp delivery
 
 For a conversation bound to the multi-chat adapter
-(`v2/compat/v1_runtime`), the adapter discovers timer occurrences through
+(`compat/v1_runtime`), the adapter discovers timer occurrences through
 `GET /api/v2/conversations/{id}/timer-inputs`, adopts each into its ledger and
 drives it like an intake: it waits for the server-queued window (or opens one
 itself if the queue row was withdrawn), accepts Fast and Deep, and exports the
@@ -93,7 +93,7 @@ Private output directories (`umask 077`), a private credentials file
 on `PATH` (or `--v1-cli`). Reports contain identifiers and states only.
 
 ```sh
-M=v2/migration/thread_timers.py
+M=migration/thread_timers.py
 OUT=/var/tmp/orkestr-timers/$(date -u +%Y%m%dT%H%M%SZ); mkdir -p -m 700 "$OUT"
 V2="--v2-url http://127.0.0.1:19822 --credentials-file CREDS"
 

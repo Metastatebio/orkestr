@@ -16,7 +16,7 @@ from beta_config import MAX_BETA_CONFIG_BYTES, validate as validate_beta_config
 
 
 # The browser origin the server trusts (ORKESTR_V2_ORIGIN). The same rule is
-# copied in v2/packaging/oss/public_origin.py (ORKESTR_PUBLIC_URL); a parity
+# copied in packaging/oss/public_origin.py (ORKESTR_PUBLIC_URL); a parity
 # test keeps the two identical. It lives here because prepare.py ships alone
 # in <package>/tools with start.py, closure.py and beta_config.py.
 # Accepted, in the exact form browsers send as Origin: http on 127.0.0.1 with

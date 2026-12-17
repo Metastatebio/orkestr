@@ -162,7 +162,7 @@ matching UI behavior must be declared before the mounted run.
 Run the focused source tests with:
 
 ```sh
-node --test v2/acceptance/browser/beta/*.test.mjs
+node --test acceptance/browser/beta/*.test.mjs
 ```
 
 The full Memory race matrix is outside this beta milestone.

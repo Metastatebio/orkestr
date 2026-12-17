@@ -14,7 +14,7 @@ import selected
 from manager_source import authority, MANAGER_BASE
 from prepare import inventory
 
-REPO=Path(__file__).resolve().parents[4]
+REPO=Path(__file__).resolve().parents[3]
 sha=lambda p:hashlib.sha256(p.read_bytes()).hexdigest()
 HEADER=b'\x7fELF\x02\x01'+b'\0'*12+selected.host_machine()
 FOREIGN=b'\x7fELF\x02\x01'+b'\0'*12+(b'\xb7\0' if selected.host_machine()==b'\x3e\0' else b'\x3e\0')

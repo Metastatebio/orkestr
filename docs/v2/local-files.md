@@ -173,7 +173,7 @@ owner's 4 GiB encrypted upload reservation and stay until they are deleted
 
 ## Agent tool
 
-`v2/tools/local_files.py` (same pattern as `agent_timer.py`). The grant comes
+`tools/local_files.py` (same pattern as `agent_timer.py`). The grant comes
 from `ORKESTR_V2_LOCAL_FILES_GRANT`, a private `--grant-file`, or
 `ORKESTR_V2_LOCAL_FILES_GRANT_DIR/<conversation>.local-files.grant` (the
 directory the agent grant `<conversation>.grant` shares); `ORKESTR_V2_URL`
@@ -299,9 +299,9 @@ private overlay has a one-off update for them.
   session, 1 MiB write route limit, unprepared uploads refused),
   `local_files_waiting_http::tests` and
   `note_sha256_reads_the_materialized_receipt_format`.
-- Browser worker: `v2/apps/ui/src/local_files/*.test.mjs` with the synthetic
-  directory handle `v2/ci/local-files-fake-directory.mjs`.
-- Headless: `v2/ci/headless-local-files.mjs` runs the real UI bundle against
+- Browser worker: `apps/ui/src/local_files/*.test.mjs` with the synthetic
+  directory handle `ci/local-files-fake-directory.mjs`.
+- Headless: `ci/headless-local-files.mjs` runs the real UI bundle against
   the synthetic API (`headless-local-files-mock.mjs`). Chromium in CI cannot
   show a picker, so the test replaces `window.showDirectoryPicker` before the
   page loads; the UI bundle contains no test hook, which the test checks.
@@ -309,4 +309,4 @@ private overlay has a one-off update for them.
   of ten, and one while the tab is hidden) apply with no card, prompt or
   title mark, in queue order, and that written, rejected and expired writes
   are listed in Folder activity.
-- Agent tool: `v2/tools/tests/test_local_files.py`.
+- Agent tool: `tools/tests/test_local_files.py`.

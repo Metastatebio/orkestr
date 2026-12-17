@@ -27,7 +27,7 @@ class ServiceFixture(Fixture):
 
     def prepare(self):
         root = self.package
-        source = ROOT / "v2/provider-broker"
+        source = ROOT / "provider-broker"
         for directory, names in (("broker", BROKER), ("isolation", ISOLATION),
                                   ("codex_bounded", MODULES), ("codex_service", MODULES_SERVICE),
                                   ("broker", SERVICE_BROKER)):

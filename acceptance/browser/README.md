@@ -15,7 +15,7 @@ lease. Preparing artifacts does not require holding a browser lease.
 ## Inputs
 
 Build the ordinary server with default features and the UI using its reviewed
-`v2/apps/ui/scripts/bundle.sh`. Follow the host's build wrapper and target-directory
+`apps/ui/scripts/bundle.sh`. Follow the host's build wrapper and target-directory
 policy. The server must expose authenticated browser sessions, static assets,
 `GET /api/v2/resources`, and the conversation execution GET returning 204 when no
 observation exists. Stubbed HTTP routes cannot qualify the native-route checks.
@@ -69,8 +69,8 @@ its absolute JavaScript entrypoint. The package is already a repository developm
 dependency. A new output directory is required for each run.
 
 ```sh
-node v2/acceptance/browser/runner.mjs --provenance /absolute/provenance.json --verify-only
-node v2/acceptance/browser/runner.mjs \
+node acceptance/browser/runner.mjs --provenance /absolute/provenance.json --verify-only
+node acceptance/browser/runner.mjs \
   --provenance /absolute/provenance.json \
   --lease-receipt /absolute/lease-metadata.json \
   --puppeteer-module /absolute/installed/puppeteer/entry.js \

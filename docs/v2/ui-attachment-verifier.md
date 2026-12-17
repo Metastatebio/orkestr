@@ -31,7 +31,7 @@ hung reader itself. Its generation must change on owner/session/selection change
 Metadata presentation must use text nodes, never HTML. Integrity against a
 manifest does not independently establish provenance.
 
-Validation: `node --test v2/apps/ui/src/attachments/*.test.mjs` passes 15 tests,
+Validation: `node --test apps/ui/src/attachments/*.test.mjs` passes 15 tests,
 including empty/binary content, corruption/truncation/oversize, aggregate/count
 limits, the full 16 MiB boundary, tombstones, foreign scope/reference, and delayed
 read/hash scope changes, zero-byte and one-byte chunk flood refusal, and

@@ -1,4 +1,4 @@
-"""Run from a clean checkout: python3 -B v2/tests/test_first_turn_timer_discovery.py.
+"""Run from a clean checkout: python3 -B tests/test_first_turn_timer_discovery.py.
 
 Needs rustc, a Linux shell and Python's standard library. The fixture runs
 the real prompt renderer and timer CLI against a disposable loopback endpoint.

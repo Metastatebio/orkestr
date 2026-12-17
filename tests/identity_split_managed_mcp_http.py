@@ -34,7 +34,7 @@ class ManagedRehearsal(HostRehearsal):
             subprocess.run(['/usr/bin/cc','-std=c11','-O2','-Wall','-Wextra','-Werror',
                 '-DORKESTR_TEST_AUTHORITY_CORE='+json.dumps(str(self.package.data/'core.sqlite3')),
                 '-DORKESTR_TEST_WORKSPACE='+json.dumps(str(self.mapped)),
-                str(ROOT/'v2/tests/managed_mcp_claude_native.c'),'-o',str(executable)],
+                str(ROOT/'tests/managed_mcp_claude_native.c'),'-o',str(executable)],
                 check=True,capture_output=True,env={'PATH':'/usr/bin:/bin'})
             os.chown(executable,0,GID);executable.chmod(0o550);self.refresh_manifest()
 
@@ -45,7 +45,7 @@ class ManagedRehearsal(HostRehearsal):
         end=source.index('#ifdef ORKESTR_TEST_AUTHORITY_CORE',begin)
         source=source[:begin]+'    mcp_configuration(argc,argv);\n'+source[end:]
         source=source.replace('int main(int argc, char **argv) {',
-            '#include '+json.dumps(str(ROOT/'v2/tests/managed_mcp_native.h'))+'\nint main(int argc, char **argv) {')
+            '#include '+json.dumps(str(ROOT/'tests/managed_mcp_native.h'))+'\nint main(int argc, char **argv) {')
         source=source.replace('alarm(90);','alarm(330);')
         source=source.replace('            char mode[32];',
             '''            mcp_request("orkestr_root_request_submit", "{\\"action\\":\\"synthetic-task\\",\\"resource\\":\\"example.invalid\\",\\"summary\\":\\"agent requested synthetic review\\"}", input);

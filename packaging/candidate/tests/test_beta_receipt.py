@@ -20,7 +20,7 @@ class BetaReceiptTests(unittest.TestCase):
         self.root = Path(temporary.name)
         self.checkout = self.root / 'source'
         self.checkout.mkdir()
-        migrations = self.checkout / 'v2/crates/store-sqlite/migrations'
+        migrations = self.checkout / 'crates/store-sqlite/migrations'
         migrations.mkdir(parents=True)
         self.migration_hashes = {}
         for version in (1, 129, 131, 132, 133, 134, 135):
@@ -28,7 +28,7 @@ class BetaReceiptTests(unittest.TestCase):
             sql = f'CREATE TABLE fixture_{version} (id INTEGER);\n'.encode()
             (migrations / name).write_bytes(sql)
             self.migration_hashes[name] = hashlib.sha256(sql).hexdigest()
-        (self.checkout / 'v2/rust-toolchain.toml').write_text('[toolchain]\nchannel = "stable"\n')
+        (self.checkout / 'rust-toolchain.toml').write_text('[toolchain]\nchannel = "stable"\n')
         environment = {'PATH': os.defpath, 'HOME': str(self.root),
                        'GIT_CONFIG_NOSYSTEM': '1', 'GIT_CONFIG_GLOBAL': '/dev/null'}
 
@@ -38,7 +38,7 @@ class BetaReceiptTests(unittest.TestCase):
                                   check=True, timeout=5).stdout.strip()
 
         git('init', '--quiet', '--template=')
-        git('add', 'v2')
+        git('add', '.')
         git('-c', 'user.name=Synthetic Fixture', '-c', 'user.email=fixture@example.invalid',
             '-c', 'commit.gpgsign=false', 'commit', '--quiet', '-m', 'Synthetic source')
         self.source = git('rev-parse', 'HEAD')
@@ -122,7 +122,7 @@ class BetaReceiptTests(unittest.TestCase):
         with self.assertRaisesRegex(RuntimeError, 'exact source'):
             receipt.seal(self.checkout, self.binary, self.ui, 'f' * 40,
                          '2.0.0-beta.1', 'release', [], '2.34')
-        (self.checkout / 'v2/rust-toolchain.toml').write_text('changed source')
+        (self.checkout / 'rust-toolchain.toml').write_text('changed source')
         with self.assertRaisesRegex(RuntimeError, 'clean tracked'):
             self.seal()
 

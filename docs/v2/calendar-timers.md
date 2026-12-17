@@ -117,7 +117,7 @@ from the owner's input.
 
 - Server: migration `0063`; no new configuration. Restart with the existing
   `ORKESTR_V2_TIMER_CONFIG` supervisor.
-- Adapter (`v2/compat/v1_runtime`): redeploy from the same commit to get silent
+- Adapter (`compat/v1_runtime`): redeploy from the same commit to get silent
   runs, digests and message triggers. An adapter without the new routes keeps
   the old behaviour; a server without them is tolerated by the new adapter.
 - Rollback: the new tables are additive. An older binary must not open a schema

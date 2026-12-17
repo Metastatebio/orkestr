@@ -8,7 +8,7 @@ import tomllib
 
 def create(root, output):
     root, output = Path(root).resolve(), Path(output)
-    workspace = root / 'v2'
+    workspace = root
     metadata = json.loads(subprocess.check_output(
         ['cargo', 'metadata', '--no-deps', '--format-version', '1', '--offline', '--locked'],
         cwd=workspace, text=True))
@@ -56,14 +56,12 @@ def create(root, output):
                 targets.add(relative(directory / build))
     # Cargo discovers configuration relative to its working directory. Include
     # it in the key rather than silently using a different registry or flags.
-    for parent in (root, workspace):
+    for parent in (root,):
         for name in ('.cargo/config', '.cargo/config.toml', 'rust-toolchain.toml'):
             path = parent / name
             if path.exists() or path.is_symlink():
                 manifests.add(relative(path))
-    manifests.update(relative(root / name) for name in ('package.json', 'package-lock.json'))
-    if (root / '.npmrc').exists() or (root / '.npmrc').is_symlink():
-        manifests.add(relative(root / '.npmrc'))
+    manifests.update(relative(root / 'ci/browser-dependencies' / name) for name in ('package.json', 'package-lock.json'))
     if manifests & targets:
         raise ValueError('Cargo target overlaps a dependency manifest')
 

@@ -16,7 +16,7 @@ from codex_service.qualification import code_subject
 
 
 def native_source(auth,account):
-    source=(ROOT/'v2/tests/service_roles_native.c').read_text()
+    source=(ROOT/'tests/service_roles_native.c').read_text()
     begin=source.index('    if (argc != 6');end=source.index('    char auth[128];',begin)
     source=source[:begin]+'''    if (argc == 6) mcp_configuration(argc,argv);
     else if (argc != 4 || strcmp(argv[1],"app-server") || strcmp(argv[2],"--listen") || strcmp(argv[3],"stdio://")) return failure(20);
@@ -28,7 +28,7 @@ def native_source(auth,account):
     source=source.replace('/account/auth.json',str(auth)).replace('/account',str(account))
     source=source.replace('readOnly','dangerFullAccess')
     source=source.replace('int main(int argc, char **argv) {',
-        '#include '+json.dumps(str(ROOT/'v2/tests/native_worker_mcp.h'))+'\nint main(int argc, char **argv) {')
+        '#include '+json.dumps(str(ROOT/'tests/native_worker_mcp.h'))+'\nint main(int argc, char **argv) {')
     source=source.replace('            char mode[32];',
         '            if (!strcmp(role,"deep")) native_worker_turn(input);\n            char mode[32];')
     return source

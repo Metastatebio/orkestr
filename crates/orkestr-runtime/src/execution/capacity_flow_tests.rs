@@ -361,13 +361,16 @@ async fn native_compaction_refusal_after_capacity_continuation_settles_once() {
     assert!(!serialized.contains("Synthetic compaction failure"));
     assert!(!serialized.contains("Synthetic provider details"));
     let adapter = std::process::Command::new("python3")
-        .current_dir(std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../.."))
+        .current_dir(std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../.."))
         .env("PYTHONDONTWRITEBYTECODE", "1")
         .args([
             "-B",
             "-c",
             concat!(
-                "import json, sys\n",
+                "import json, sys, types\n",
+                "namespace = types.ModuleType('v2')\n",
+                "namespace.__path__ = ['.']\n",
+                "sys.modules['v2'] = namespace\n",
                 "from v2.compat.v1_runtime.tests.test_policy_refusal import check_continuation_notice\n",
                 "check_continuation_notice(json.loads(sys.argv[1]))",
             ),

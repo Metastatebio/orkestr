@@ -1,7 +1,7 @@
 # Unsigned iOS CI proposal
 
 Status: prepared, not enabled or executed. See
-`v2/ci/ios-simulator.yml.proposed`. Linux is a current build-host blocker, not
+`ci/ios-simulator.yml.proposed`. Linux is a current build-host blocker, not
 a decision to defer iOS indefinitely. Simulator and physical-device acceptance
 remain separate gates.
 

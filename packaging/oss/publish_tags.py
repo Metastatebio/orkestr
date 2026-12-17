@@ -29,7 +29,7 @@ def tags(ref_name, cargo_version, repository):
     require(release or candidate, 'only v2.0.0-beta.N or v2.0.0-beta.N-rc.M tags publish a V2 image')
     if release:
         # A release tag must name exactly the version the image reports.
-        require(ref_name == 'v' + cargo_version, 'release tag must equal v + v2/Cargo.toml version')
+        require(ref_name == 'v' + cargo_version, 'release tag must equal v + Cargo.toml version')
     else:
         require(re.fullmatch(r'2\.0\.0-beta\.[0-9]+', cargo_version), 'beta workspace version required')
     arch_tags = {arch: f'{ref_name}-{arch}' for arch in ARCHES}

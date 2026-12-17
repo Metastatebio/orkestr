@@ -1,6 +1,6 @@
 # V2 web release evidence gate
 
-`v2/acceptance/release_readiness.py` checks an offline evidence packet against the
+`acceptance/release_readiness.py` checks an offline evidence packet against the
 approved web-first replacement plan. It is a qualification gate, not a test
 runner, deployment command or assertion that V2 is ready. Native iOS is a later
 milestone. The existing [release train](../release-train.md) still controls merges,
@@ -21,12 +21,12 @@ of this public repository. Use a redacted effective configuration manifest whose
 digest changes whenever runtime configuration changes; do not include secrets.
 
 ```bash
-python3 v2/acceptance/release_readiness.py /private/release/evidence.json \
+python3 acceptance/release_readiness.py /private/release/evidence.json \
   --scope /private/release/reviewed-scope.json \
   --artifact-root /private/release/artifacts \
   --revision "$(git rev-parse HEAD)" --require full_release
 
-python3 -m unittest discover -s v2/acceptance -p 'test_release_readiness.py' -v
+python3 -m unittest discover -s acceptance -p 'test_release_readiness.py' -v
 ```
 
 Resolve `--revision` independently in the actual candidate checkout. The tool
@@ -83,7 +83,7 @@ The **evidence packet** contains:
 - `candidate`: `revision`, actual artifact `version`, `built_at`, executable or
   distribution `artifact` reference, and redacted `configuration` reference.
 - `gates`: map keyed by the fixed gate names in
-  `v2/acceptance/release_evidence_policy.py`. That file is the versioned, exhaustive
+  `acceptance/release_evidence_policy.py`. That file is the versioned, exhaustive
   case list; implementers must not invent a shortened checklist.
 
 Every **gate record** has `status`, `revision`, `execution`, `started_at`,

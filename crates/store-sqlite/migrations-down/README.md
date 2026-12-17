@@ -13,8 +13,8 @@ The `first-source-version` file sets this cutoff for both lint and the release t
 Run these commands from the repository root after writing the inverse.
 
 ```sh
-python3 -B -I -S v2/tools/migration_pins.py generate NNNN_name.sql
-python3 -B -I -S v2/tools/migration_pins.py check
+python3 -B -I -S tools/migration_pins.py generate NNNN_name.sql
+python3 -B -I -S tools/migration_pins.py check
 ```
 
 The generator writes one pin per migration and prints the generated pin table

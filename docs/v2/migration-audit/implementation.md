@@ -2,7 +2,7 @@
 
 The original field audit remains pinned to
 `76f9c6cd91e094329ae5c29c7e95f301366ed02a`. New migration tooling lives only in
-`v2/migration/`; it does not change Core, schemas, root manifests or runtime wiring.
+`migration/`; it does not change Core, schemas, root manifests or runtime wiring.
 This is the first implementation increment, not importer/apply acceptance.
 
 ## What executes now
@@ -37,7 +37,7 @@ directories and 0600 for files. Caller-created output parents must be private.
 ## Proposed interchange adapter edge (not a canonical Core contract)
 
 The concrete public example is
-`v2/fixtures/migration-audit/snapshot-v1/snapshot.json`.
+`fixtures/migration-audit/snapshot-v1/snapshot.json`.
 All document/record/manifest object fields are strict, with these required keys:
 
 | Object | Fields |
@@ -105,7 +105,7 @@ routing remain outside these tools and are preserved by absence of live actions.
 ## Explicit runtime mapping refresh
 
 Read-only comparison at integration candidate `829a53dd`:
-`v2/crates/contracts/src/runtime.rs` has `RUNTIME_PORT_VERSION=5` and RunState
+`crates/contracts/src/runtime.rs` has `RUNTIME_PORT_VERSION=5` and RunState
 `starting`, `running`, `cancel_requested`, `cancelled`, `blocked`, `failed`,
 `awaiting_acceptance`, `succeeded`. Unlike the original pinned audit it has no
 `queued` variant and adds `awaiting_acceptance`. No conversion is inferred:
@@ -118,9 +118,9 @@ another explicit reviewed mapping refresh.
 ## Executed evidence and limits
 
 ```sh
-PYTHONDONTWRITEBYTECODE=1 python3 -m unittest discover -s v2/migration/tests -v
-PYTHONDONTWRITEBYTECODE=1 python3 v2/migration/migrate.py validate v2/fixtures/migration-audit/snapshot-v1
-python3 v2/fixtures/migration-audit/validate.py
+PYTHONDONTWRITEBYTECODE=1 python3 -m unittest discover -s migration/tests -v
+PYTHONDONTWRITEBYTECODE=1 python3 migration/migrate.py validate fixtures/migration-audit/snapshot-v1
+python3 fixtures/migration-audit/validate.py
 git diff --check
 ```
 

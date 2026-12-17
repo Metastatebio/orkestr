@@ -52,7 +52,7 @@ def protected_roots(extra=()):
     roots = list(extra)
     # Packaged tools do not assume a repository layout.
     if Path(__file__).resolve().parent.name == "local-install":
-        roots.append(Path(__file__).resolve().parents[2])
+        roots.append(Path(__file__).resolve().parents[1])
     legacy = os.environ.get("ORKESTR_HOME")
     if legacy:
         legacy = Path(legacy)

@@ -17,17 +17,17 @@ class DependencyInputsTests(unittest.TestCase):
         self.scratch = tempfile.TemporaryDirectory()
         self.addCleanup(self.scratch.cleanup)
         self.root = Path(self.scratch.name).resolve()
-        self.manifest = self.root / 'v2/crates/example/Cargo.toml'
+        self.manifest = self.root / 'crates/example/Cargo.toml'
         self.target = self.manifest.parent / 'src/lib.rs'
-        for path, data in ((self.root / 'v2/Cargo.toml', '[workspace]'),
-                           (self.root / 'v2/Cargo.lock', 'version = 4'),
+        for path, data in ((self.root / 'Cargo.toml', '[workspace]'),
+                           (self.root / 'Cargo.lock', 'version = 4'),
                            (self.manifest, '[package]\nname="example"'),
                            (self.target, 'pub fn original() {}'),
-                           (self.root / 'package.json', '{"name":"example"}'),
-                           (self.root / 'package-lock.json', '{"lockfileVersion":3}')):
+                           (self.root / 'ci/browser-dependencies/package.json', '{"name":"example"}'),
+                           (self.root / 'ci/browser-dependencies/package-lock.json', '{"lockfileVersion":3}')):
             path.parent.mkdir(parents=True, exist_ok=True)
             path.write_text(data)
-        self.metadata = {'workspace_root': str(self.root / 'v2'), 'packages': [
+        self.metadata = {'workspace_root': str(self.root), 'packages': [
             {'manifest_path': str(self.manifest), 'targets': [{'src_path': str(self.target)}]}]}
 
     def snapshot(self, name):
@@ -45,13 +45,13 @@ class DependencyInputsTests(unittest.TestCase):
         self.target.write_text('pub fn completely_different() { panic!("new source"); }')
         after = self.snapshot('after')
         self.assertEqual(before, after)
-        self.assertEqual(after['v2/crates/example/src/lib.rs'], b'')
+        self.assertEqual(after['crates/example/src/lib.rs'], b'')
 
     def test_each_manifest_and_lockfile_change_invalidates_inputs(self):
         before = self.snapshot('before')
-        for index, name in enumerate(('v2/Cargo.toml', 'v2/Cargo.lock',
-                                      'v2/crates/example/Cargo.toml',
-                                      'package.json', 'package-lock.json')):
+        for index, name in enumerate(('Cargo.toml', 'Cargo.lock',
+                                      'crates/example/Cargo.toml',
+                                      'ci/browser-dependencies/package.json', 'ci/browser-dependencies/package-lock.json')):
             path = self.root / name
             path.write_text(path.read_text() + '\n')
             after = self.snapshot('changed-' + str(index))
@@ -84,18 +84,18 @@ class DependencyInputsTests(unittest.TestCase):
                 self.snapshot('outside')
 
     def test_local_path_patch_is_available_without_copying_real_source(self):
-        vendor = self.root / 'v2/vendor/patched'
+        vendor = self.root / 'vendor/patched'
         source = vendor / 'src/lib.rs'
         source.parent.mkdir(parents=True)
         source.write_text('pub fn original() {}')
         manifest = vendor / 'Cargo.toml'
         manifest.write_text('[package]\nname="patched"\nversion="0.1.0"\n')
-        (self.root / 'v2/Cargo.toml').write_text(
+        (self.root / 'Cargo.toml').write_text(
             '[workspace]\n[patch.crates-io]\npatched={path="vendor/patched"}\n')
         # The real --no-deps metadata has no patched package entry.
         before = self.snapshot('patched-before')
-        self.assertEqual(before['v2/vendor/patched/Cargo.toml'], manifest.read_bytes())
-        self.assertEqual(before['v2/vendor/patched/src/lib.rs'], b'')
+        self.assertEqual(before['vendor/patched/Cargo.toml'], manifest.read_bytes())
+        self.assertEqual(before['vendor/patched/src/lib.rs'], b'')
         source.write_text('pub fn changed() { panic!("source is not a download input"); }')
         self.assertEqual(before, self.snapshot('patched-source-changed'))
         manifest.write_text(manifest.read_text() + '[dependencies]\nserde="1"\n')

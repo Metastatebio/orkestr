@@ -6,7 +6,7 @@ ARG SOURCE_COMMIT
 ARG BUILD_JOBS=2
 RUN { test ${#SOURCE_COMMIT} -eq 40 \
       && test -z "$(printf %s "$SOURCE_COMMIT" | tr -d '0-9a-f')"; } \
-    || { echo 'SOURCE_COMMIT must be the exact 40-character public commit; see v2/README.md (ORKESTR_SOURCE_COMMIT in v2/packaging/oss/.env).' >&2; exit 1; } \
+    || { echo 'SOURCE_COMMIT must be the exact 40-character public commit; see README.md (ORKESTR_SOURCE_COMMIT in packaging/oss/.env).' >&2; exit 1; } \
     && case "$BUILD_JOBS" in \
          [1-9]|[1-5][0-9]|6[0-4]) touch /source-validated ;; \
          *) echo 'BUILD_JOBS must be a whole number from 1 to 64.' >&2; exit 1 ;; \
@@ -44,18 +44,18 @@ FROM tooling AS dependency-inputs
 # checkout's developer-only components during metadata or dependency fetch.
 ENV RUSTUP_TOOLCHAIN=1.99.1
 COPY --from=source /src /src
-RUN python3 -I -S -B /src/v2/packaging/oss/dependency_inputs.py /src /dependency-inputs
+RUN python3 -I -S -B /src/packaging/oss/dependency_inputs.py /src /dependency-inputs
 
 FROM tooling AS dependencies
 ENV RUSTUP_TOOLCHAIN=1.99.1
 COPY --from=dependency-inputs /dependency-inputs /dependencies
-RUN cd /dependencies/v2 && cargo fetch --locked \
-    && npm --prefix /dependencies ci --ignore-scripts --no-audit --no-fund
+RUN cd /dependencies && cargo fetch --locked \
+    && npm --prefix /dependencies/ci/browser-dependencies ci --ignore-scripts --no-audit --no-fund
 
 FROM dependencies AS build
 COPY --from=source /src /src
-RUN cp -a /dependencies/node_modules /src/node_modules \
-    && python3 -I -S -B /src/v2/packaging/oss/build.py \
+RUN cp -a /dependencies/ci/browser-dependencies/node_modules /src/node_modules \
+    && python3 -I -S -B /src/packaging/oss/build.py \
     && rm -rf /src/node_modules /build/target
 
 # Export the unchanged #265 tarball, paired receipt and checksums without publishing.
@@ -77,10 +77,10 @@ COPY --from=build /artifacts/paired-artifacts.json /opt/orkestr/paired-artifacts
 COPY --from=build /artifacts/providers /opt/orkestr/providers
 RUN ln -s /opt/orkestr/providers/codex /usr/local/bin/codex \
     && ln -s /opt/orkestr/providers/claude /usr/local/bin/claude \
-    && install -m 0555 /opt/orkestr/source/v2/packaging/oss/orkestr-beta /usr/local/bin/orkestr-beta
+    && install -m 0555 /opt/orkestr/source/packaging/oss/orkestr-beta /usr/local/bin/orkestr-beta
 EXPOSE 19823
 # Same probe as compose.yaml, so a plain `docker run` reports health too.
 HEALTHCHECK --interval=5s --timeout=3s --retries=30 \
-    CMD ["/usr/bin/python3", "-I", "-S", "-B", "/opt/orkestr/source/v2/packaging/oss/runtime.py", "health"]
+    CMD ["/usr/bin/python3", "-I", "-S", "-B", "/opt/orkestr/source/packaging/oss/runtime.py", "health"]
 STOPSIGNAL SIGTERM
-ENTRYPOINT ["/usr/bin/python3", "-I", "-S", "-B", "/opt/orkestr/source/v2/packaging/oss/runtime.py"]
+ENTRYPOINT ["/usr/bin/python3", "-I", "-S", "-B", "/opt/orkestr/source/packaging/oss/runtime.py"]

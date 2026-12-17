@@ -1,6 +1,6 @@
 //! Files a running Deep turn attaches to its own reply (ORK-779; the agent's
-//! tool is `v2/tools/reply_attach.py`, the WhatsApp side
-//! `v2/compat/v1_runtime/reply_files.py`).
+//! tool is `tools/reply_attach.py`, the WhatsApp side
+//! `compat/v1_runtime/reply_files.py`).
 //!
 //! Grant holder (header `x-orkestr-agent-timer-grant`, the conversation's
 //! agent grant; machine requests only, never with a cookie, bearer or

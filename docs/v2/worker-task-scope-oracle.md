@@ -1,6 +1,6 @@
 # Two-parent Worker task scope
 
-`v2/tests/worker_task_group_http.py SERVER [--report PRIVATE_REPORT]` exercises
+`tests/worker_task_group_http.py SERVER [--report PRIVATE_REPORT]` exercises
 two configured conversations under one browser owner, each with an independent
 Deep parent and an owner-created Worker. It reuses the ordinary group fixture,
 task protocol peer, actual HTTP routes, broker and external host-identity probe.

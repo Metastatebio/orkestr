@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Regenerate the synthetic job-mail fixtures (fictional companies and people only).
 
-    python3 -I -B v2/crates/mail-reader/tests/fixtures/generate.py
+    python3 -I -B crates/mail-reader/tests/fixtures/generate.py
 
 Writes one .eml per case into tests/fixtures/mail/ and the expected labels
 into tests/fixtures/expected.json. Never put real mail here.

@@ -6,7 +6,7 @@
 //! learned how to hand the owner a file and answered with links to host paths
 //! that nobody can open. A Deep turn without that line now starts with this
 //! note: no links to host paths, and this conversation's reply attachment
-//! command (`v2/tools/reply_attach.py`). The note also names the scoped timer
+//! command (`tools/reply_attach.py`). The note also names the scoped timer
 //! tool so web conversations can discover supported schedules and check access.
 //! A turn that carries chat rules is
 //! unchanged (its rules file has its own section), and so are Fast and Worker
@@ -15,7 +15,7 @@
 //! for it is sent without it.
 //!
 //! ORK-804: the note (and a new chat's generated files section) also names
-//! this conversation's local folder command (`v2/tools/local_files.py`): run
+//! this conversation's local folder command (`tools/local_files.py`): run
 //! it in the agent's own shell, never through Root. Since ORK-810 a write
 //! applies on its own while the folder is connected (no "Allow write", no
 //! ten-minute wait, no asking before many files). A Deep
@@ -34,7 +34,7 @@ use std::sync::OnceLock;
 
 /// Largest turn input both provider brokers accept (bytes).
 pub const PROVIDER_INPUT_MAX: usize = 32_768;
-/// The adapter's chat rules line (`v2/compat/v1_runtime/instructions.py`).
+/// The adapter's chat rules line (`compat/v1_runtime/instructions.py`).
 const CHAT_RULES: &str = "[Chat rules v";
 /// A read-only parallel Deep slot (`parallel_deep_turns::SLOT_NOTE`): it
 /// defers every action to the main turn, so it gets no attach command.
@@ -54,7 +54,7 @@ pub struct DeepHouseRules {
     /// `<grant_dir>/<conversation>.local-files.grant`, sits beside the agent
     /// grant. `None` leaves the local folder bullets out.
     pub local_files_tool: Option<String>,
-    /// The installed task ledger tool (`v2/tools/ledger.py`, ORK-887). It
+    /// The installed task ledger tool (`tools/ledger.py`, ORK-887). It
     /// uses the agent grant. It reaches only Deep turns of conversations
     /// enrolled in the ledger at dispatch ([`deep_text`]), with or without
     /// chat rules, and never the file rules of a new chat. `None` (the
@@ -115,7 +115,7 @@ fn ledger_note(rules: &DeepHouseRules, conversation: &str) -> Option<String> {
 }
 
 /// The local folder bullets (ORK-804, ORK-810), appended to the file rules.
-/// The same text is the section `v2/tools/local_files_rules_update.py`
+/// The same text is the section `tools/local_files_rules_update.py`
 /// writes into existing chat rules files.
 fn local_files_rules(tool: &str, v2_url: &str, grant_dir: &str, conversation: &str) -> String {
     format!(

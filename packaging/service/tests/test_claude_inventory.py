@@ -4,8 +4,8 @@ import sys
 from types import SimpleNamespace
 import unittest
 
-ROOT = Path(__file__).resolve().parents[4]
-sys.path.insert(0, str(ROOT / 'v2/packaging/service'))
+ROOT = Path(__file__).resolve().parents[3]
+sys.path.insert(0, str(ROOT / 'packaging/service'))
 import selected
 from manager_source import authority
 import subprocess

@@ -97,11 +97,11 @@ not an acceptable replacement. No owner approval/review path is changed here.
 Run the source-stamped server with the root-only disposable harness:
 
 ```sh
-PYTHONDONTWRITEBYTECODE=1 python3 -I -S -B v2/tests/identity_split_desk_http.py \
+PYTHONDONTWRITEBYTECODE=1 python3 -I -S -B tests/identity_split_desk_http.py \
   /path/to/source-built/server --report /private/fresh-desk.json
-PYTHONDONTWRITEBYTECODE=1 python3 -I -S -B v2/tests/identity_split_desk_http.py \
+PYTHONDONTWRITEBYTECODE=1 python3 -I -S -B tests/identity_split_desk_http.py \
   /path/to/source-built/server --fault-anchor --report /private/anchor-fault.json
-PYTHONDONTWRITEBYTECODE=1 python3 -I -S -B v2/tests/identity_split_desk_http.py \
+PYTHONDONTWRITEBYTECODE=1 python3 -I -S -B tests/identity_split_desk_http.py \
   /path/to/source-built/server --stop-helper --report /private/helper-stop.json
 ```
 
