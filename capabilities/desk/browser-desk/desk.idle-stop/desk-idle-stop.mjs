@@ -57,7 +57,7 @@
 // Usage: desk-idle-stop.mjs run | --dry-run
 
 import fs from "node:fs/promises";
-import { lstatSync } from "node:fs";
+import { lstatSync, readFileSync } from "node:fs";
 import path from "node:path";
 import { execFile } from "node:child_process";
 import { promisify } from "node:util";
@@ -65,7 +65,9 @@ import { pathToFileURL } from "node:url";
 
 const execFileAsync = promisify(execFile);
 
-export const DEFAULT_EXCLUDE = ["whatsapp-bridge", "whatsapp-can-de-person"];
+// Never-stopped desk slugs come from host configuration (ORKESTR_DESK_IDLE_STOP_EXCLUDE, or a file named by
+// ORKESTR_DESK_IDLE_STOP_EXCLUDE_FILE, one slug per line); the packaged default is empty.
+export const DEFAULT_EXCLUDE = [];
 export const DEFAULT_VMS = ["android-emulator", "wa-windows", "oss-acceptance"];
 const MAX_STOPS_PER_RUN = 1;
 
@@ -90,8 +92,8 @@ function iso(ms) {
 
 export function idleStopConfig(env = process.env) {
   const exclude = csvSet(env.ORKESTR_DESK_IDLE_STOP_EXCLUDE, DEFAULT_EXCLUDE);
-  // WhatsApp itself runs in these two; they can never become eligible.
-  for (const slug of DEFAULT_EXCLUDE) exclude.add(slug);
+  const excludeFile = clean(env.ORKESTR_DESK_IDLE_STOP_EXCLUDE_FILE);
+  if (excludeFile) for (const slug of csvSet(readFileSync(excludeFile, "utf8").replace(/\n/g, ","), [])) exclude.add(slug);
   return {
     enforce: ["1", "true", "yes", "on"].includes(clean(env.ORKESTR_DESK_IDLE_STOP_ENFORCE).toLowerCase()),
     idle: clean(env.ORKESTR_DESK_IDLE_STOP_IDLE) || "30m",

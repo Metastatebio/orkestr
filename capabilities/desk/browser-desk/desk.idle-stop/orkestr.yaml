@@ -8,6 +8,7 @@ grants:
   default: deny
   chats: []
 permissions: [proc:exec:desk-stop, fs:read:desk-leases, fs:write:desk-state, net:egress:core-local]
+config_schema: schemas/config.json
 trigger:
   schedule: "*:0/5"
   overlap: skip

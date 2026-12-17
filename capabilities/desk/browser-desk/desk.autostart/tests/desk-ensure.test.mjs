@@ -5,6 +5,9 @@
 // Everything runs unprivileged against a fake browserctl, lease file and clock: no desk is touched.
 import { test } from "node:test";
 import assert from "node:assert/strict";
+import { mkdtempSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { pathToFileURL, fileURLToPath } from "node:url";
 
 const SCRIPT = fileURLToPath(new URL("../desk-ensure.mjs", import.meta.url));
@@ -13,7 +16,7 @@ const m = await import(pathToFileURL(SCRIPT).href);
 const CDP = "http://127.0.0.1:19354";
 const THREAD = "00000001-1111-4111-8111-111111111111";
 const T0 = Date.parse("2026-11-12T09:00:00.000Z");
-const CFG = { ...m.DEFAULTS, budgetMs: 90_000, markerWaitMs: 45_000, pollMs: 1_000, visualPollMs: 2_000 };
+const CFG = { ...m.DEFAULTS, exclude: new Set(["whatsapp-bridge", "example-private-desk"]), budgetMs: 90_000, markerWaitMs: 45_000, pollMs: 1_000, visualPollMs: 2_000 };
 
 function session(slug, extra = {}) {
   return {
@@ -136,7 +139,7 @@ test("CDP that never answers and a visual check that never passes stop at the bu
 test("the WhatsApp desks, VMs and service browsers are never started", async () => {
   const cases = [
     ["whatsapp-bridge", { type: "service", service_units: ["codex-whatsapp-bridge.service"] }],
-    ["whatsapp-can-de-person", { type: "service", service_units: ["whatsapp-can-de-person.service"] }],
+    ["example-private-desk", { type: "service", service_units: ["example-private-desk.service"] }],
     ["android-emulator", { service_units: ["android-emulator-xvfb.service", "android-emulator-desk.service"] }],
     ["wa-windows", { service_units: ["wa-windows-vm.service", "wa-windows-novnc.service"] }],
     ["oss-acceptance", { service_units: ["oss-acceptance-vm.service", "oss-acceptance-x11vnc.service"] }],
@@ -251,4 +254,19 @@ test("main --target-json: the browserctl target shape the held-CDP templates rea
   assert.equal(bad.ok, false);
   assert.equal(bad.session, null);
   assert.equal(bad.error, "desk_start_failed");
+});
+
+test("the deny-list and lease file come from host configuration; the packaged default is empty", () => {
+  assert.equal(m.EXCLUDED.size, 0);
+  assert.equal(m.autostartConfig({}).exclude.size, 0);
+  const cfg = m.autostartConfig({ ORKESTR_DESK_AUTOSTART_EXCLUDE: "Example-A, example-b", ORKESTR_DESK_IDLE_STOP_LEASES_FILE: "/tmp/x/leases.json" });
+  assert.deepEqual([...cfg.exclude].sort(), ["example-a", "example-b"]);
+  assert.equal(cfg.leasesFile, "/tmp/x/leases.json");
+  assert.equal(m.autostartConfig({}).leasesFile, m.DEFAULTS.leasesFile);
+  const dir = mkdtempSync(join(tmpdir(), "deny-"));
+  writeFileSync(join(dir, "deny.txt"), "example-c\nexample-d\n");
+  const fromFile = m.autostartConfig({ ORKESTR_DESK_AUTOSTART_EXCLUDE: "example-a", ORKESTR_DESK_AUTOSTART_EXCLUDE_FILE: join(dir, "deny.txt") });
+  assert.deepEqual([...fromFile.exclude].sort(), ["example-a", "example-c", "example-d"]);
+  assert.equal(m.startable(session("example-c"), fromFile.exclude).reason, "excluded");
+  assert.equal(m.startable(session("example-x"), fromFile.exclude).reason === "excluded", false);
 });
