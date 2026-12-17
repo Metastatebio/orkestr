@@ -20,17 +20,20 @@ pub fn DesktopOpen(
     let mut busy = use_signal(|| false);
     let mut status = use_signal(String::new);
     let mut link = use_signal(|| None::<String>);
+    let mut existing = use_signal(|| false);
+    let control_csrf = csrf.clone();
     let path = format!("/api/v2/conversations/{conversation}/desktops/{slug}/open");
     rsx! {
         li {
             if !compact { strong { "{slug}" } }
-            if let Some(url) = link() {
-                a { href: url, target: "_blank", rel: "noopener noreferrer", "Open desktop" }
-                span { class: "field-help", "The desktop may ask you to approve a viewing challenge." }
-            } else {
+            if link().is_some() || existing() {
+                crate::desktop_watch_view::DeskControl { key:"{conversation}-{slug}", slug:slug.clone(), expected_chat:conversation.clone(),link_url:link().unwrap_or_default(), csrf:control_csrf.clone(), session_scope,onexpired,onchanged:move |_|{} }
+                if !existing() { span { class: "field-help", "The desktop may ask you to approve a viewing challenge." } }
+            }
+            if link().is_none() {
                 button { r#type: "button", disabled: busy(), onclick: move |_| {
                     if busy() { return; }
-                    busy.set(true); status.set(String::new());
+                    busy.set(true); existing.set(false); status.set(String::new());
                     let (path, csrf) = (path.clone(), csrf.clone());
                     spawn(async move {
                         let result = crate::transport::request::<Value>("POST", &path, json!({}), &csrf, "").await;
@@ -42,7 +45,7 @@ pub fn DesktopOpen(
                                 if viewer_not_recorded(&value) { status.set(VIEW_NOT_RECORDED.into()); }
                             } else { status.set("Desktop viewing did not return a link.".into()); },
                             Err(error) if error.status == 401 => onexpired.call(()),
-                            Err(error) => status.set(error.message),
+                            Err(error) => { existing.set(error.status == 409); status.set(error.message); },
                         }
                     });
                 }, if busy() { "Preparing desktop…" } else if compact { "Get viewing link" } else { "Open desktop" } }

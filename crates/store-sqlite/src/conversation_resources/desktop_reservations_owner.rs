@@ -17,7 +17,7 @@ pub(crate) fn share_id_valid(id: &str) -> bool {
 
 impl Store {
     /// The owner's own session (browser or Bearer), for owner-wide desk rows.
-    async fn owner_desk_scope(
+    pub(super) async fn owner_desk_scope(
         &self,
         credential: &str,
         owner: &OwnerId,
@@ -126,7 +126,16 @@ impl Store {
             .execute(&mut *tx)
             .await
             .map_err(unavailable)?;
-        if let Some(conversation) = watching {
+        // Opening Virtual Desks independently keeps the current holder,
+        // never infers a new one from a connected socket or a past lease.
+        let holder: Option<String> = sqlx::query_scalar(
+            "SELECT conversation_id FROM desktop_reservations WHERE owner_id=? AND desktop_slug=? AND kind='task' AND until_ms>?",
+        ).bind(owner.to_string()).bind(slug).bind(now).fetch_optional(&mut *tx).await.map_err(unavailable)?;
+        let holder = holder
+            .map(|id| id.parse().map(ConversationId))
+            .transpose()
+            .map_err(unavailable)?;
+        if let Some(conversation) = holder.as_ref().or(watching) {
             owned(&mut tx, owner, conversation).await?;
             let found = desk_reservations(&mut tx, owner, slug, conversation, now).await?;
             // The window's end counts as an explicit reserve of the chat's
@@ -180,6 +189,7 @@ impl Store {
         let mut tx = self.owner_desk_scope(credential, owner, true).await?;
         let now = now_ms();
         sweep(&mut tx, owner, now).await?;
+        super::desktop_watch::unlocked(&mut tx, owner, slug).await?;
         let ended = sqlx::query(
             "DELETE FROM desktop_reservations WHERE owner_id=? AND desktop_slug=? AND kind IN ('task','owner_handoff')",
         )

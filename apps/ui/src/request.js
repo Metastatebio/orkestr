@@ -25,6 +25,7 @@ const deskRequest = (input.method === 'GET' && ['/api/v2/desktops', '/api/v2/des
     (['GET', 'PUT'].includes(input.method) && input.path === '/api/v2/desktop-sharing') ||
     (input.method === 'POST' && /^\/api\/v2\/conversations\/[0-9a-fA-F]{8}(?:-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12}\/desktops\/[a-z0-9][a-z0-9_-]{0,63}\/(?:acquire|release|reset)$/.test(input.path)) ||
     (input.method === 'POST' && /^\/api\/v2\/desktops\/[a-z0-9][a-z0-9_-]{0,63}\/(?:start|stop|link)$/.test(input.path)) ||
+    (['GET', 'POST'].includes(input.method) && /^\/api\/v2\/desktops\/[a-z0-9][a-z0-9_-]{0,63}\/control$/.test(input.path)) ||
     // The owner frees a desk (a chat's reservation) or ends viewing it (and revokes the link).
     (input.method === 'DELETE' && /^\/api\/v2\/desktops\/[a-z0-9][a-z0-9_-]{0,63}\/(?:reservation|viewing)$/.test(input.path));
 // The Task Ledger: the owner overview, request list, open tasks (optionally

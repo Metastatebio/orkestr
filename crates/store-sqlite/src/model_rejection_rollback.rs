@@ -18,6 +18,7 @@ DELETE FROM _sqlx_migrations WHERE version=135;";
 #[cfg(test)]
 pub(crate) async fn downgrade(c: &mut sqlx::SqliteConnection) {
     use sha2::{Digest, Sha384};
+    crate::ledger::rollback::downgrade_desk_controls(c).await;
 
     let (version, checksum): (i64, Vec<u8>) = sqlx::query_as(
         "SELECT version,checksum FROM _sqlx_migrations WHERE success=1 ORDER BY version DESC LIMIT 1",

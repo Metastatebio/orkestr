@@ -29,7 +29,7 @@ pub(crate) struct DeskReservations {
     pub viewer: Option<DesktopReservationView>,
 }
 impl DeskReservations {
-    fn state(self, desk: &str) -> DesktopReservationState {
+    pub(super) fn state(self, desk: &str) -> DesktopReservationState {
         let (verdict, holder) = desk_verdict(self.claim.as_ref(), self.viewer.as_ref());
         DesktopReservationState {
             schema_version: 1,
@@ -303,6 +303,7 @@ impl Store {
         let now = now_ms();
         sweep(&mut tx, &owner, now).await?;
         let found = desk_reservations(&mut tx, &owner, slug, conversation, now).await?;
+        super::desktop_watch::unlocked(&mut tx, &owner, slug).await?;
         match reservation_change(request, found.claim.as_ref(), found.viewer.as_ref(), now)
             .map_err(ResourceError::Conflict)?
         {
