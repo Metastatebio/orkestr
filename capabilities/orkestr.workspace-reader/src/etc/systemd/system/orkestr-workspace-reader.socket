@@ -1,0 +1,17 @@
+[Unit]
+Description=Orkestr workspace reader socket (Files panel; only Core connects)
+Documentation=https://github.com/otcan/orkestr/blob/integration/docs/v2/workspace-files.md
+
+[Socket]
+# Core (orkestr-core) looks here by default. The socket file is Core's, mode
+# 0600: no other account can connect. The reader also checks SO_PEERCRED.
+ListenStream=/run/orkestr-workspace-reader/reader.sock
+SocketUser=orkestr-core
+SocketGroup=root
+SocketMode=0600
+DirectoryMode=0755
+RemoveOnStop=yes
+Accept=no
+
+[Install]
+WantedBy=sockets.target

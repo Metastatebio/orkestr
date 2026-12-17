@@ -1,0 +1,108 @@
+{
+  "schema": 1,
+  "id": "platform.timer-change-trigger",
+  "version": "1.0.0",
+  "task": "W1-08",
+  "epic": "ORK-921",
+  "host_row": "ops/timer-change-trigger",
+  "source_repo": "Metastatebio/orkestr-personal",
+  "source_commit": "fa843c7cf0c7e51a4453e67e18868305857391d5",
+  "disposition": "moved",
+  "host_config_required": [
+    "ORKESTR_V2_ORIGIN",
+    "/etc/orkestr/timer-change-triggers.json stays in Host (private check commands and chat ids)"
+  ],
+  "files": [
+    {
+      "path": "orkestr-timer-change-trigger",
+      "kind": "code",
+      "source_path": "ops/timer-change-trigger/orkestr-timer-change-trigger",
+      "source_commit": "fa843c7cf0c7e51a4453e67e18868305857391d5",
+      "source_sha256": "eecfead40a193edef879dca2796db65231b4217652228dd9c4edfd90ea416100",
+      "payload_sha256": "b2796fc40ab3ec2448875b198169496bafb0eb6e890769126ff9edbdecd75d0a",
+      "patched": true,
+      "installed_path": "/usr/local/sbin/orkestr-timer-change-trigger",
+      "installed_sha256": "eecfead40a193edef879dca2796db65231b4217652228dd9c4edfd90ea416100",
+      "installed_matches_source": true
+    },
+    {
+      "path": "test_timer_change_trigger.py",
+      "kind": "test",
+      "source_path": "ops/timer-change-trigger/test_timer_change_trigger.py",
+      "source_commit": "fa843c7cf0c7e51a4453e67e18868305857391d5",
+      "source_sha256": "962f90b67c611aff5b2b8f392b6efd468943d29ebdc14130fb5588369b9b0b7c",
+      "payload_sha256": "401aef0a1539366010adc7de70d4142480eb8788e99ea5ce462ee11096522df9",
+      "patched": true,
+      "installed_path": null,
+      "installed_sha256": null,
+      "installed_matches_source": null
+    },
+    {
+      "path": "README.host.md",
+      "kind": "doc",
+      "source_path": "ops/timer-change-trigger/README.md",
+      "source_commit": "fa843c7cf0c7e51a4453e67e18868305857391d5",
+      "source_sha256": "5164826a0d546855e59ad9ab257b3bfd2a2ab30d3ad7ccc82b5c8a5d123a929a",
+      "payload_sha256": "5164826a0d546855e59ad9ab257b3bfd2a2ab30d3ad7ccc82b5c8a5d123a929a",
+      "patched": false,
+      "installed_path": null,
+      "installed_sha256": null,
+      "installed_matches_source": null
+    },
+    {
+      "path": "units/orkestr-timer-change-trigger.service",
+      "kind": "unit",
+      "source_path": "ops/timer-change-trigger/systemd/orkestr-timer-change-trigger.service",
+      "source_commit": "fa843c7cf0c7e51a4453e67e18868305857391d5",
+      "source_sha256": "a89c977ed09559930cde8ac55f7cf422e6b22c88ae54fe11ca729cc98fecd3f7",
+      "payload_sha256": "a89c977ed09559930cde8ac55f7cf422e6b22c88ae54fe11ca729cc98fecd3f7",
+      "patched": false,
+      "installed_path": "/etc/systemd/system/orkestr-timer-change-trigger.service",
+      "installed_sha256": "a89c977ed09559930cde8ac55f7cf422e6b22c88ae54fe11ca729cc98fecd3f7",
+      "installed_matches_source": true
+    },
+    {
+      "path": "units/orkestr-timer-change-trigger.timer",
+      "kind": "unit",
+      "source_path": "ops/timer-change-trigger/systemd/orkestr-timer-change-trigger.timer",
+      "source_commit": "fa843c7cf0c7e51a4453e67e18868305857391d5",
+      "source_sha256": "eb8322cb45ecbb800adfa5833ef2c134323bab4e32708fbe819bb4db14c8a9e3",
+      "payload_sha256": "eb8322cb45ecbb800adfa5833ef2c134323bab4e32708fbe819bb4db14c8a9e3",
+      "patched": false,
+      "installed_path": "/etc/systemd/system/orkestr-timer-change-trigger.timer",
+      "installed_sha256": "eb8322cb45ecbb800adfa5833ef2c134323bab4e32708fbe819bb4db14c8a9e3",
+      "installed_matches_source": true
+    },
+    {
+      "path": "timer-change-triggers.sample.json",
+      "kind": "config",
+      "source_path": null,
+      "source_commit": null,
+      "source_sha256": null,
+      "payload_sha256": "15c44bbba2e3d04c15f3f376df1310818d4cf72eb3af680dc772410d69d5f0b5",
+      "patched": false,
+      "installed_path": null,
+      "installed_sha256": null,
+      "installed_matches_source": null,
+      "note": "synthetic sample or sanitized derivative; the private original stays in Host"
+    },
+    {
+      "path": "bin/health",
+      "kind": "code",
+      "source_path": null,
+      "source_commit": null,
+      "source_sha256": null,
+      "payload_sha256": "25805717feef6ce04ea9d6fb684aae462f7727bb0dbf9353753a17ea7447b965",
+      "patched": false,
+      "installed_path": null,
+      "installed_sha256": null,
+      "installed_matches_source": null,
+      "note": "new in the product: effect-free integrity and compile probe"
+    }
+  ],
+  "timer_parity": {
+    "manifest_schedule": "*:0/2",
+    "source_timer": "orkestr-timer-change-trigger.timer",
+    "daemon_without_unit": false
+  }
+}

@@ -1,0 +1,17 @@
+[Unit]
+Description=Orkestr workspace reader: bind exactly the pinned chat folders (from the runtime plan)
+Documentation=https://github.com/otcan/orkestr/blob/integration/docs/v2/workspace-files.md
+
+[Service]
+Type=oneshot
+Environment=PYTHONDONTWRITEBYTECODE=1
+ExecStart=/usr/bin/python3 -I -S -B /usr/local/libexec/orkestr-workspace-reader-binds.py --plan /opt/orkestr-v2-pilot/current/package/beta.json --drop-in /etc/systemd/system/orkestr-workspace-reader.service.d/50-workspace-binds.conf --apply
+# Root, but it only writes its own drop-in and asks systemd to reload.
+NoNewPrivileges=yes
+ProtectSystem=strict
+ReadWritePaths=/etc/systemd/system/orkestr-workspace-reader.service.d
+ProtectHome=yes
+PrivateTmp=yes
+PrivateNetwork=yes
+RestrictAddressFamilies=AF_UNIX
+CPUWeight=20

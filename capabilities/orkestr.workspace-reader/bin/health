@@ -1,0 +1,11 @@
+#!/bin/sh
+# Health probe: every shipped entry point is present (no host access, no effects).
+set -eu
+here=$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd)
+[ -f "$here/src/workspace_binds.py" ] || { echo "missing workspace_binds.py" >&2; exit 1; }
+[ -f "$here/src/test_workspace_binds.py" ] || { echo "missing test_workspace_binds.py" >&2; exit 1; }
+[ -f "$here/src/etc/systemd/system/orkestr-workspace-reader.service" ] || { echo "missing etc/systemd/system/orkestr-workspace-reader.service" >&2; exit 1; }
+[ -f "$here/src/etc/systemd/system/orkestr-workspace-reader-binds.service" ] || { echo "missing etc/systemd/system/orkestr-workspace-reader-binds.service" >&2; exit 1; }
+[ -f "$here/src/etc/systemd/system/orkestr-workspace-reader.socket" ] || { echo "missing etc/systemd/system/orkestr-workspace-reader.socket" >&2; exit 1; }
+[ -f "$here/src/etc/systemd/system/orkestr-workspace-reader-binds.path" ] || { echo "missing etc/systemd/system/orkestr-workspace-reader-binds.path" >&2; exit 1; }
+echo ok

@@ -1,0 +1,10 @@
+[Unit]
+Description=Detect unattributed Orkestr service-control actions
+
+[Service]
+Type=oneshot
+EnvironmentFile=-/etc/orkestr/service-control-watch.env
+ExecStart=/usr/local/sbin/orkestr-service-control-watch check
+Nice=10
+IOSchedulingClass=best-effort
+IOSchedulingPriority=7

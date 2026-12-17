@@ -1,0 +1,94 @@
+{
+  "capability": "orkestr.peer-notes",
+  "entry_points": [
+    {
+      "op": "send",
+      "source": "orkestr-peer-note send"
+    },
+    {
+      "op": "list",
+      "source": "orkestr-peer-note list"
+    }
+  ],
+  "epic": "ORK-921",
+  "files": [
+    {
+      "class": "templated",
+      "git_mode": "100755",
+      "path": "src/usr/local/sbin/orkestr-peer-note",
+      "payload_sha256": "7542437f7e5fc06d4452b624e74aa77fcef331bc3570e56a2cf8cd3830058a70",
+      "placeholders": [
+        "V2_PUBLIC_HOST"
+      ],
+      "source_path": "ops/peer-notes/usr/local/sbin/orkestr-peer-note",
+      "source_sha256": "23e494e20a984a870cab432a9dfd119cf2ade791590fbfdac556de856e90ccc6"
+    }
+  ],
+  "host_kept": [
+    {
+      "files": 1,
+      "listing_sha256": "b335630551682c19a781afebcf4d07bf978fb1f8ac04c6bf87428ed5106870f5",
+      "reason": "host notes naming customer chats",
+      "rule": "README.md"
+    },
+    {
+      "files": 1,
+      "listing_sha256": "daed78e1eff4d69da7c06ca65406b33327041002bac2da3c4abc072957ddbc90",
+      "reason": "private route/limits",
+      "rule": "etc/orkestr/peer-notes.json"
+    },
+    {
+      "files": 4,
+      "listing_sha256": "e85b581a37acc77f3fbff047f331b9df60113c4db0063336396ce97df9a63def",
+      "reason": "host schedule",
+      "rule": "etc/systemd/system/"
+    },
+    {
+      "files": 1,
+      "listing_sha256": "043df5bdbf6639d7a77e1d44c5226fd7371e5259a1e4df3a0dd5d64c30dca44f",
+      "reason": "host installer",
+      "rule": "install.sh"
+    },
+    {
+      "files": 1,
+      "listing_sha256": "4b21eb39ad9bbfa7e370b88bc201d3e2dd13cc15314160c3a67bc6527320ba97",
+      "reason": "dated one-off rule rollout",
+      "rule": "rollout/"
+    },
+    {
+      "files": 1,
+      "listing_sha256": "a1a14ac590642380c7551a1cdef88d6a6ad698e20df2dadc9953a8208d8fed06",
+      "reason": "private rule text",
+      "rule": "rules/"
+    },
+    {
+      "files": 1,
+      "listing_sha256": "60711030955e89a8cbb0f34ada0e35c5f6ce0fffe6babb7eca175cfbcdbad73b",
+      "reason": "tests use real conversation ids (synthesise before moving)",
+      "rule": "tests/"
+    }
+  ],
+  "parity": "payload with host overlay applied equals source bytes (see Host ops/capability-overlays)",
+  "permission_diff": {
+    "declared": [
+      "core:read:bindings",
+      "core:write:peer-notes",
+      "credential:read:granted",
+      "fs:write:peer-notes-state"
+    ],
+    "grants": "default deny, no chat eligible until Core grants",
+    "previous": "none (no registry; ambient root or agent-user access on the host)",
+    "review": "declared from the tool's code paths; T1 review needed before any grant",
+    "secrets": [
+      "owner-api-login"
+    ]
+  },
+  "review_tier": "T1",
+  "row": "ops/peer-notes",
+  "schema": "orkestr-capability-provenance-v1",
+  "source_commit": "fa843c7cf0c7e51a4453e67e18868305857391d5",
+  "source_repo": "Metastatebio/orkestr-personal",
+  "source_tree": "4d86735890527099f7b2bb343164a5be0723e674",
+  "summary": "Rate-limited notes between chats with pending queue, drain and digest.",
+  "task": "W1-06"
+}

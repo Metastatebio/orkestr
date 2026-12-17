@@ -2,6 +2,7 @@
 #[cfg(test)]
 mod generator;
 pub mod registry;
+mod session;
 #[cfg(test)]
 mod tests;
 mod values;
@@ -10,6 +11,7 @@ use crate::operator_alerts::Severity;
 #[cfg(test)]
 use schemars::JsonSchema;
 use serde::{de, Deserialize, Deserializer, Serialize};
+pub use session::*;
 use std::{collections::BTreeSet, num::NonZeroU16};
 pub use values::*;
 

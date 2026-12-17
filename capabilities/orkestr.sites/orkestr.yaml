@@ -1,0 +1,28 @@
+schema_version: 1
+id: orkestr.sites
+kind: host_tool
+version: 0.1.0
+owner:
+  thread: thread:orkestr-platform
+grants:
+  default: deny
+  chats: []
+permissions: [core:read:bindings, credential:read:granted, fs:write:sites, net:egress:identity-provider, service:reload:web-gateway]
+secrets: [identity-provider-admin]
+trigger: null
+subscribes: []
+operations:
+  - name: publish
+    permissions: [fs:write:sites, core:read:bindings, service:reload:web-gateway, credential:read:granted, net:egress:identity-provider]
+    input_schema: schemas/publish.json
+  - name: status
+    permissions: [fs:write:sites]
+    input_schema: schemas/status.json
+alert_route:
+  default: warn
+  to: owner_thread
+  escalate: owner_digest
+health:
+  probe: bin/health
+  interval: 10m
+  stale_after: 30m
