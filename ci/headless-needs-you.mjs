@@ -225,7 +225,10 @@ export async function needsYou({ page, state, origin, phone }) {
   assert.equal(state.intakePosts.length, intakeBefore + 1, 'the decision uses the existing ledger form');
   state.liveChannel = priorLive;
   delete state.anchoredQuestion;
+  await operatorAlerts({ page, state, origin, phone });
   await go(B, 'Research notes');
+  await page.reload({ waitUntil: 'domcontentloaded' });
+  await badge(2);
   const openAnswered = '#needs-you-here [data-request="R-2"] .ledger-open-request';
   await page.waitForSelector(openAnswered, { visible: true });
   await visibleClick(page, openAnswered);
@@ -240,7 +243,6 @@ export async function needsYou({ page, state, origin, phone }) {
     reason: 'Owner already answered in chat.',
   });
   assert.equal(state.ledgerPosts.length, beforeClear + 1);
-  await operatorAlerts({ page, state, origin, phone });
 }
 
 export async function needsYouTablet({ page, state, origin }) {
