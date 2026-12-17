@@ -23,10 +23,10 @@ EXTENSIONS = {
 GENERATED = {"build", "dist", "target", "node_modules", "__pycache__", "coverage",
              ".runtime-build-tools"}
 RETIRED = (
-    "apps/ios", "apps/launcher", "charts", "crates/orkestr-demo", "examples",
-    "packages", "schemas", "test", "v2", "angular.json", ".puppeteerrc.cjs",
-    "README.v1.md", "tsconfig.server.json", "docker-entrypoint.sh",
-    "ci/ios-simulator.yml.proposed",
+    "apps/cli", "apps/ios", "apps/launcher", "apps/web", "charts",
+    "crates/orkestr-demo", "examples", "packages", "schemas", "test", "v2",
+    "angular.json", ".puppeteerrc.cjs", "README.v1.md", "tsconfig.server.json",
+    "docker-entrypoint.sh", "ci/ios-simulator.yml.proposed",
 )
 DATE_STAMP = re.compile(r"(?<![0-9])[0-9]{8}(?![0-9])")
 BACKUP = re.compile(r"\.(?:bak|orig|before(?:-[^/]*)?)$", re.IGNORECASE)
@@ -65,18 +65,22 @@ def regular_blobs(ref):
 
 def load_json(ref, name):
     path = f"{POLICY}/{name}.json"
-    oid = regular_blobs_for_path(ref, path)
-    if oid is None:
-        raise ValueError(f"{path} must be a tracked regular file")
-    return json.loads(git("cat-file", "blob", oid))
-
-
-def regular_blobs_for_path(ref, path):
-    # The three policy files must be ordinary files, including on bootstrap.
     entry = git("ls-tree", ref, "--", path).split()
-    if entry and entry[0] in {b"100644", b"100755"}:
-        return entry[2].decode()
-    return None
+    if not entry or entry[0] not in {b"100644", b"100755"}:
+        raise ValueError(f"{path} must be a tracked regular file")
+    return json.loads(git("cat-file", "blob", entry[2].decode()))
+
+
+def read_placement(ref):
+    placement = load_json(ref, "placement")
+    if (not isinstance(placement, dict) or set(placement) != {"rust", "python", "web"} or
+            any(not isinstance(roots, list) or not roots or
+                any(not isinstance(root, str) or
+                    any(part in {"", ".", ".."} for part in root.split("/"))
+                    for root in roots)
+                for roots in placement.values())):
+        raise ValueError("placement.json must list root-relative directories for each language")
+    return placement
 
 
 def dated(part):
@@ -114,7 +118,7 @@ def violations(path, oid, placement):
         yield ("dated-path", path)
     if any(BACKUP.search(part) for part in parts):
         yield ("backup", path)
-    if any(part.lower() in GENERATED for part in parts[:-1]) or suffix in {".pyc", ".pyo"}:
+    if any(part.lower() in GENERATED for part in parts) or suffix in {".pyc", ".pyo"}:
         yield ("generated", path)
     if under(path, RETIRED):
         yield ("retired-path", path)
@@ -182,7 +186,7 @@ def main():
     base = git("rev-parse", "--verify", f"{args.base}^{{commit}}").decode().strip()
     if args.head is None:
         blobs = regular_blobs(base)
-        entries = findings(blobs, blobs, load_json(base, "placement"))
+        entries = findings(blobs, blobs, read_placement(base))
         print("[")
         print(",\n".join("  " + json.dumps(entry) for entry in sorted(entries.elements())))
         print("]")
@@ -191,7 +195,8 @@ def main():
     head = git("rev-parse", "--verify", f"{args.head}^{{commit}}").decode().strip()
     blobs = regular_blobs(head)
     using_base_policy = object_exists(base, SCANNER)
-    placement = load_json(base if using_base_policy else head, "placement")
+    after_placement = read_placement(head)
+    placement = read_placement(base) if using_base_policy else after_placement
     after_allowlist = read_allowlist(head)
     after_lint = lint_baseline(head)
     if using_base_policy:
