@@ -28,6 +28,7 @@ class BundleTests(unittest.TestCase):
         self.assertIn("bin/orkestr-v2-server", manifest["files"])
         self.assertIn("ui/index.html", manifest["files"])
         self.assertEqual(manifest["files"]["ui/index.html"], build_bundle.digest(root / "ui" / "index.html"))
+        self.assertEqual(manifest["files"]["LICENSE"], build_bundle.digest(build_bundle.WORKSPACE / "LICENSE"))
         self.assertTrue(os.access(root / "bin" / "orkestr-v2-server", os.X_OK))
 
     def test_windows_targets_use_exe_names(self):

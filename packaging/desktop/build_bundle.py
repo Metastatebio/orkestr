@@ -112,9 +112,7 @@ def stage(server, ui, out, version, target):
     shutil.copy2(server, root / "bin" / exe("orkestr-v2-server", target))
     (root / "bin" / exe("orkestr-v2-server", target)).chmod(0o755)
     shutil.copytree(ui, root / "ui")
-    license_file = WORKSPACE.parent / "LICENSE"
-    if license_file.is_file():
-        shutil.copy2(license_file, root / "LICENSE")
+    shutil.copy2(WORKSPACE / "LICENSE", root / "LICENSE")
     manifest = {
         "schema": 1,
         "product": "orkestr-v2",
