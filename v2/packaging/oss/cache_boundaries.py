@@ -21,7 +21,8 @@ def build(source, target, log, jobs='2'):
     with log.open('w') as stream:
         result = subprocess.run(
             ['docker', 'buildx', 'build', '--progress=rawjson', '--target', target,
-             '--build-arg', 'SOURCE_COMMIT=' + source, '--build-arg', 'BUILD_JOBS=' + jobs,
+             '--build-arg', 'SOURCE_COMMIT=' + source, '--build-arg', 'SOURCE_REPOSITORY',
+             '--build-arg', 'BUILD_JOBS=' + jobs,
              '--file', str(HERE / 'Dockerfile'), str(ROOT)],
             text=True, stdout=stream, stderr=subprocess.STDOUT, timeout=1200)
     raw = log.read_text()

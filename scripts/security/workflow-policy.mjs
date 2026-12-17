@@ -97,10 +97,10 @@ const githubHostedRunners = new Set(["ubuntu-24.04", "ubuntu-24.04-arm"]);
 // is this repository, never a fork) and only while the repository variable
 // ORKESTR_AWS_RUNNERS is "on". Everything else gets the GitHub-hosted runner
 // named last.
-const awsTrustedEvent = "vars.ORKESTR_AWS_RUNNERS == 'on' && github.repository == 'otcan/orkestr' && " +
+const awsTrustedEvent = "vars.ORKESTR_AWS_RUNNERS == 'on' && github.repository == 'Metastatebio/orkestr' && " +
   "((github.event_name == 'push' && (github.ref == 'refs/heads/integration' || startsWith(github.ref, 'refs/tags/'))) || " +
   "github.event_name == 'schedule' || github.event_name == 'workflow_dispatch' || " +
-  "(github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == 'otcan/orkestr'))";
+  "(github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository))";
 export const awsRunnerSelections = Object.freeze({
   x64: `\${{ ${awsTrustedEvent} && fromJSON('["self-hosted","orkestr-aws-x64"]') || 'ubuntu-24.04' }}`,
   arm64: `\${{ ${awsTrustedEvent} && fromJSON('["self-hosted","orkestr-aws-arm64"]') || 'ubuntu-24.04-arm' }}`,

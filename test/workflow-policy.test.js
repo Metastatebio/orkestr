@@ -318,8 +318,8 @@ test("exact AWS runner selections pass only in the V2 build and test workflows",
 test("AWS runner selections keep forks, other events and the kill switch on GitHub-hosted runners", () => {
   const { x64, arm64 } = awsRunnerSelections;
   for (const selection of [x64, arm64]) {
-    assert.match(selection, /^\$\{\{ vars\.ORKESTR_AWS_RUNNERS == 'on' && github\.repository == 'otcan\/orkestr' && /);
-    assert.match(selection, /github\.event_name == 'pull_request' && github\.event\.pull_request\.head\.repo\.full_name == 'otcan\/orkestr'/);
+    assert.match(selection, /^\$\{\{ vars\.ORKESTR_AWS_RUNNERS == 'on' && github\.repository == 'Metastatebio\/orkestr' && /);
+    assert.match(selection, /github\.event_name == 'pull_request' && github\.event\.pull_request\.head\.repo\.full_name == github\.repository/);
     assert.doesNotMatch(selection, /pull_request_target|workflow_run|merge_group/);
   }
   assert.match(x64, /fromJSON\('\["self-hosted","orkestr-aws-x64"\]'\) \|\| 'ubuntu-24\.04' \}\}$/);
@@ -332,7 +332,7 @@ for (const runner of ["ubuntu-latest", "ubuntu-26.04", "ubuntu-22.04", "ubuntu-l
     assert.throws(() => validateWorkflow(fixture.replace("runs-on: ubuntu-24.04", `runs-on: ${runner}`)), /workflow_runner/);
   });
 for (const [name, before, after] of [
-  ["without the fork check", " && github.event.pull_request.head.repo.full_name == 'otcan/orkestr'", ""],
+  ["without the fork check", " && github.event.pull_request.head.repo.full_name == github.repository", ""],
   ["without the kill switch", "vars.ORKESTR_AWS_RUNNERS == 'on' && ", ""],
   ["for every branch push", "(github.event_name == 'push' && (github.ref == 'refs/heads/integration' || startsWith(github.ref, 'refs/tags/')))", "github.event_name == 'push'"],
   ["with another label", "orkestr-aws-x64", "orkestr-aws-gpu"],

@@ -9,7 +9,6 @@ import json
 import re
 import sys
 
-IMAGE = 'ghcr.io/otcan/orkestr'
 ARCHES = ('amd64', 'arm64')
 RELEASE = re.compile(r'v2\.0\.0-beta\.(0|[1-9][0-9]*)')
 CANDIDATE = re.compile(r'v2\.0\.0-beta\.(0|[1-9][0-9]*)-rc\.([1-9][0-9]*)')
@@ -20,9 +19,11 @@ def require(condition, message):
         raise ValueError(message)
 
 
-def tags(ref_name, cargo_version):
+def tags(ref_name, cargo_version, repository):
     """Return {'image', 'tag', 'arch_tags', 'candidate'} for an allowed ref."""
     require(isinstance(ref_name, str) and isinstance(cargo_version, str), 'string inputs required')
+    require(re.fullmatch(r'[A-Za-z0-9-]+/[A-Za-z0-9_.-]+', repository), 'owner/repo required')
+    image = 'ghcr.io/' + repository.lower()
     release = RELEASE.fullmatch(ref_name)
     candidate = CANDIDATE.fullmatch(ref_name)
     require(release or candidate, 'only v2.0.0-beta.N or v2.0.0-beta.N-rc.M tags publish a V2 image')
@@ -34,7 +35,7 @@ def tags(ref_name, cargo_version):
     arch_tags = {arch: f'{ref_name}-{arch}' for arch in ARCHES}
     for tag in (ref_name, *arch_tags.values()):
         assert_v2_tag(tag)
-    return {'image': IMAGE, 'tag': ref_name, 'arch_tags': arch_tags, 'candidate': bool(candidate)}
+    return {'image': image, 'tag': ref_name, 'arch_tags': arch_tags, 'candidate': bool(candidate)}
 
 
 def assert_v2_tag(tag):
@@ -51,8 +52,8 @@ def main(argv):
         assert_v2_tag(argv[1])
         require(argv[1] in json.loads(argv[2]), 'tag outside the computed publish set')
         return 0
-    require(len(argv) == 2, 'usage: publish_tags.py <git-ref-name> <cargo-version>')
-    print(json.dumps(tags(argv[0], argv[1]), sort_keys=True))
+    require(len(argv) == 3, 'usage: publish_tags.py <git-ref-name> <cargo-version> <owner/repo>')
+    print(json.dumps(tags(*argv), sort_keys=True))
     return 0
 
 

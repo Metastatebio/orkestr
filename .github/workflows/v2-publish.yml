@@ -26,7 +26,7 @@ jobs:
           set -euo pipefail
           test "$(docker info --format '{{.Architecture}}')" = x86_64
           version=$(python3 -I -S -B -c "import tomllib;print(tomllib.load(open('v2/Cargo.toml','rb'))['workspace']['package']['version'])")
-          python3 -I -S -B v2/packaging/oss/publish_tags.py "$GITHUB_REF_NAME" "$version"
+          python3 -I -S -B v2/packaging/oss/publish_tags.py "$GITHUB_REF_NAME" "$version" "$GITHUB_REPOSITORY"
           python3 -I -S -B -m unittest discover -s v2/packaging/oss/tests -v
       - name: Build from the anonymous public tag commit
         run: |
@@ -34,7 +34,8 @@ jobs:
           mkdir "$RUNNER_TEMP/empty-docker-config"
           export DOCKER_CONFIG="$RUNNER_TEMP/empty-docker-config"
           docker build --progress=plain --build-arg SOURCE_COMMIT="$GITHUB_SHA" \
-            --label org.opencontainers.image.source=https://github.com/otcan/orkestr \
+            --build-arg SOURCE_REPOSITORY="$GITHUB_REPOSITORY" \
+            --label org.opencontainers.image.source="$GITHUB_SERVER_URL/$GITHUB_REPOSITORY" \
             --label org.opencontainers.image.revision="$GITHUB_SHA" \
             --label org.opencontainers.image.version="$GITHUB_REF_NAME" \
             --tag orkestr-v2:amd64 --file v2/packaging/oss/Dockerfile .
@@ -67,7 +68,7 @@ jobs:
           set -euo pipefail
           test "$(docker info --format '{{.Architecture}}')" = aarch64
           version=$(python3 -I -S -B -c "import tomllib;print(tomllib.load(open('v2/Cargo.toml','rb'))['workspace']['package']['version'])")
-          python3 -I -S -B v2/packaging/oss/publish_tags.py "$GITHUB_REF_NAME" "$version"
+          python3 -I -S -B v2/packaging/oss/publish_tags.py "$GITHUB_REF_NAME" "$version" "$GITHUB_REPOSITORY"
           python3 -I -S -B -m unittest discover -s v2/packaging/oss/tests -v
       - name: Build from the anonymous public tag commit
         run: |
@@ -75,7 +76,8 @@ jobs:
           mkdir "$RUNNER_TEMP/empty-docker-config"
           export DOCKER_CONFIG="$RUNNER_TEMP/empty-docker-config"
           docker build --progress=plain --build-arg SOURCE_COMMIT="$GITHUB_SHA" \
-            --label org.opencontainers.image.source=https://github.com/otcan/orkestr \
+            --build-arg SOURCE_REPOSITORY="$GITHUB_REPOSITORY" \
+            --label org.opencontainers.image.source="$GITHUB_SERVER_URL/$GITHUB_REPOSITORY" \
             --label org.opencontainers.image.revision="$GITHUB_SHA" \
             --label org.opencontainers.image.version="$GITHUB_REF_NAME" \
             --tag orkestr-v2:arm64 --file v2/packaging/oss/Dockerfile .
@@ -168,11 +170,12 @@ jobs:
           set -euo pipefail
           mkdir "$RUNNER_TEMP/empty-docker-config"
           export DOCKER_CONFIG="$RUNNER_TEMP/empty-docker-config"
-          docker pull "ghcr.io/otcan/orkestr:$GITHUB_REF_NAME"
-          test "$(docker image inspect --format '{{.Architecture}}' "ghcr.io/otcan/orkestr:$GITHUB_REF_NAME")" = amd64
-          python3 -I -S -B v2/packaging/oss/fresh_install.py --image "ghcr.io/otcan/orkestr:$GITHUB_REF_NAME" \
+          image="ghcr.io/${GITHUB_REPOSITORY,,}:$GITHUB_REF_NAME"
+          docker pull "$image"
+          test "$(docker image inspect --format '{{.Architecture}}' "$image")" = amd64
+          python3 -I -S -B v2/packaging/oss/fresh_install.py --image "$image" \
             --source "$GITHUB_SHA" --report "$RUNNER_TEMP/pulled/fresh-install-amd64.json"
-          python3 -I -S -B v2/packaging/oss/fresh_install.py --local-setup --image "ghcr.io/otcan/orkestr:$GITHUB_REF_NAME" \
+          python3 -I -S -B v2/packaging/oss/fresh_install.py --local-setup --image "$image" \
             --source "$GITHUB_SHA" --report "$RUNNER_TEMP/pulled/local-fresh-install-amd64.json"
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         if: always()
@@ -194,11 +197,12 @@ jobs:
           set -euo pipefail
           mkdir "$RUNNER_TEMP/empty-docker-config"
           export DOCKER_CONFIG="$RUNNER_TEMP/empty-docker-config"
-          docker pull "ghcr.io/otcan/orkestr:$GITHUB_REF_NAME"
-          test "$(docker image inspect --format '{{.Architecture}}' "ghcr.io/otcan/orkestr:$GITHUB_REF_NAME")" = arm64
-          python3 -I -S -B v2/packaging/oss/fresh_install.py --image "ghcr.io/otcan/orkestr:$GITHUB_REF_NAME" \
+          image="ghcr.io/${GITHUB_REPOSITORY,,}:$GITHUB_REF_NAME"
+          docker pull "$image"
+          test "$(docker image inspect --format '{{.Architecture}}' "$image")" = arm64
+          python3 -I -S -B v2/packaging/oss/fresh_install.py --image "$image" \
             --source "$GITHUB_SHA" --report "$RUNNER_TEMP/pulled/fresh-install-arm64.json"
-          python3 -I -S -B v2/packaging/oss/fresh_install.py --local-setup --image "ghcr.io/otcan/orkestr:$GITHUB_REF_NAME" \
+          python3 -I -S -B v2/packaging/oss/fresh_install.py --local-setup --image "$image" \
             --source "$GITHUB_SHA" --report "$RUNNER_TEMP/pulled/local-fresh-install-arm64.json"
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         if: always()
