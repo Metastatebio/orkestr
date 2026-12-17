@@ -11,6 +11,7 @@ import { credentialsApi } from './headless-credentials-mock.mjs';
 import { devicesApi } from './headless-devices-mock.mjs';
 import { pushApi } from './headless-push-mock.mjs';
 import { sitesApi } from './headless-sites-mock.mjs';
+import { capabilitiesApi } from './headless-capabilities-mock.mjs';
 import { appLinksApi } from './headless-apps-mock.mjs';
 import {
   A, B, C, HOST_STEPS, LIMITS, names, uuid, createState, hostSummary, hostConsumers, hostDisks, hostHistory, json,
@@ -41,6 +42,7 @@ async function api(state, req, res, url) {
   if (await devicesApi(state, req, res, url, { json })) return;
   if (await pushApi(state, req, res, url, { json, body })) return;
   if (await sitesApi(state, req, res, url, { json })) return;
+  if (await capabilitiesApi(state, req, res, url, { json })) return;
   if (await appLinksApi(state, req, res, url, { json })) return;
   if (path === '/api/v2/desktops' && req.method === 'GET') return json(res,200,{
     schema_version:1, observed_at_ms:Date.now(), resources:[

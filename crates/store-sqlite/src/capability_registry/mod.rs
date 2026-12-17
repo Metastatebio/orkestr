@@ -7,6 +7,7 @@ mod lifecycle;
 pub(crate) mod rollback_fixture;
 #[cfg(test)]
 pub(crate) mod tests;
+mod view;
 
 pub use access::{AuthorizedInvocation, CapabilityCall, InvocationAuthorization, RegistryViewer};
 pub use governance::CapabilityIssuers;
