@@ -233,6 +233,7 @@ export async function needsYouTablet({ page, state, origin }) {
   const reads = () => state.requests.filter(request => request === `GET ${path}`).length;
   const sleep = ms => new Promise(resolve => setTimeout(resolve, ms));
   const badge = count => page.waitForFunction(n => document.querySelector('.global-needs-you .ledger-count')?.textContent === String(n), {}, count);
+  const watch = () => page.waitForFunction(url => globalThis.orkestrLive?.current(url), { timeout: 10000 }, path);
   const push = (step, verify) => pushChangedAndWait(state, path, `needs-you-live-and-truncated (${step})`, verify);
   state.browserGlobal = undefined;
   state.ledgerLimit = 2;
