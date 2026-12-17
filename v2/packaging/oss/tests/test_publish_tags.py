@@ -13,27 +13,27 @@ spec.loader.exec_module(publish)
 
 class PublishTagTests(unittest.TestCase):
     def test_release_tag_and_arch_tags(self):
-        value = publish.tags('v2.0.0-beta.6', '2.0.0-beta.6')
-        self.assertEqual(value['image'], 'ghcr.io/otcan/orkestr')
+        value = publish.tags('v2.0.0-beta.6', '2.0.0-beta.6', 'Metastatebio/orkestr')
+        self.assertEqual(value['image'], 'ghcr.io/metastatebio/orkestr')
         self.assertEqual(value['tag'], 'v2.0.0-beta.6')
         self.assertEqual(value['arch_tags'], {'amd64': 'v2.0.0-beta.6-amd64', 'arm64': 'v2.0.0-beta.6-arm64'})
         self.assertFalse(value['candidate'])
 
     def test_candidate_tag(self):
-        value = publish.tags('v2.0.0-beta.6-rc.1', '2.0.0-beta.5')
+        value = publish.tags('v2.0.0-beta.6-rc.1', '2.0.0-beta.5', 'Metastatebio/orkestr')
         self.assertTrue(value['candidate'])
         self.assertEqual(value['arch_tags']['arm64'], 'v2.0.0-beta.6-rc.1-arm64')
 
     def test_release_tag_must_match_the_workspace_version(self):
         with self.assertRaises(ValueError):
-            publish.tags('v2.0.0-beta.6', '2.0.0-beta.5')
+            publish.tags('v2.0.0-beta.6', '2.0.0-beta.5', 'Metastatebio/orkestr')
 
     def test_floating_v1_and_foreign_refs_refused(self):
         for ref in ('latest', 'main', 'stable', 'v2/rust-rewrite', 'v0.1.0-alpha.99', 'v0.2.0', 'v1.0.0',
                     'v2.0.0', 'v2.0.0-rc.1', 'v2.1.0-beta.1', 'v2.0.0-beta.6-latest', 'sha-abcdef123456',
                     'v2.0.0-beta.06', 'v2.0.0-beta.6 ', 'v2.0.0-beta.6\nlatest', ''):
             with self.subTest(ref=ref), self.assertRaises(ValueError):
-                publish.tags(ref, '2.0.0-beta.6')
+                publish.tags(ref, '2.0.0-beta.6', 'Metastatebio/orkestr')
         for tag in ('latest', 'main', 'v0.1.0-alpha.99', 'v0.1.0-alpha.99-amd64', 'sha-abc', 'v2.0.0-beta.6-arm'):
             with self.subTest(tag=tag), self.assertRaises(ValueError):
                 publish.assert_v2_tag(tag)
