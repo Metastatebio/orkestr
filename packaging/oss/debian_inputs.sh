@@ -19,7 +19,7 @@ checkout_source() {
 checkout_source "$work/prior-source" "$prior_source"
 checkout_source "$work/capability-contract" "$validator_source"
 # Use W1's parser and contract, with a CLI that returns the normalized manifest.
-cp packaging/service/capability_contract_json.rs \
+cp crates/contracts/examples/capability_contract/debian_json.rs \
   "$work/capability-contract/crates/contracts/examples/capability_contract/main.rs"
 (
   cd "$work/capability-contract"
