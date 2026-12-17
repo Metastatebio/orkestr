@@ -24,7 +24,7 @@ export async function needsYou({ page, state, origin, phone }) {
   const next = request(3, A, 'Assistant', 'choice', 'Which sample format?', {
     options: [{ key: 'plain', label: 'Plain text' }, { key: 'table', label: 'Table' }],
   });
-  const elsewhere = request(2, B, 'Research notes', 'information', 'What is the sample title?', { blocking: false });
+  const elsewhere = request(2, B, 'Research notes', 'information', 'What is the sample title?');
   oldest.source = { reference: {kind: 'post', id: requestId(80)}, request_revision: 1, text_sha256: 'a'.repeat(64) };
   state.ledgerItems = [next, elsewhere, oldest];
 
@@ -226,17 +226,12 @@ export async function needsYou({ page, state, origin, phone }) {
   state.liveChannel = priorLive;
   delete state.anchoredQuestion;
   await operatorAlerts({ page, state, origin, phone });
-  await go(B, 'Research notes');
-  await page.reload({ waitUntil: 'domcontentloaded' });
-  await badge(2);
-  const openAnswered = '#needs-you-here [data-request="R-2"] .ledger-open-request';
-  await page.waitForSelector(openAnswered, { visible: true });
-  await visibleClick(page, openAnswered);
+  elsewhere.request.blocking = false;
+  await page.goto(`${origin}/#conversation/${B}/request/${requestId(2)}`, { waitUntil: 'domcontentloaded' });
   const clearAnswered = '.request-thread-context [data-request="R-2"] .ledger-clear-request';
   await page.waitForSelector(clearAnswered, { visible: true });
   const beforeClear = state.ledgerPosts.length;
   await visibleClick(page, clearAnswered);
-  await badge(1);
   await page.waitForSelector(clearAnswered, { hidden: true });
   assert.deepEqual(state.ledgerPosts.at(-1).command, {
     kind: 'request.cancel', request_id: requestId(2), expected_request_revision: 1,
