@@ -1,5 +1,6 @@
 """Closed immutable always-on package. Never inspect account credential bytes."""
 from pathlib import Path
+import json
 import os
 import re
 import stat
@@ -190,7 +191,7 @@ class Package:
 
     def _bind(self):
         value = self.runtime
-        require(set(value) - IDENTITY_FIELDS - {"resource_namespace", "agent_timer_grants", "qualification_record", "operator_recovery", "desk_login", "managed_operations", "managed_limits", "managed_workers", "managed_worker_execution_budget_ms", "password_rotation_ready", "attachment_export_dir", "live_map", "desktop_broker", "provider_quota", "timer_config", "v1_chat_icons_dir", "whatsapp_chats", "claude_quota_projection", "codex_quota_projection", "metrics_port", "trusted_loopback_proxy"} == {"format", "uid", "gid", "owner_id", "conversation_id", "home",
+        require(set(value) - IDENTITY_FIELDS - {"resource_namespace", "agent_timer_grants", "qualification_record", "operator_recovery", "desk_login", "managed_operations", "managed_limits", "managed_workers", "managed_worker_execution_budget_ms", "password_rotation_ready", "capability_issuers", "attachment_export_dir", "live_map", "desktop_broker", "provider_quota", "timer_config", "v1_chat_icons_dir", "whatsapp_chats", "claude_quota_projection", "codex_quota_projection", "metrics_port", "trusted_loopback_proxy"} == {"format", "uid", "gid", "owner_id", "conversation_id", "home",
                 "bootstrap_file", "ledger_directory", "endpoint_directory", "port", "trusted_origin"}
                 and value["format"] == "orkestr-v2-codex-service-v1", "service_format")
         require("password_rotation_ready" not in value or type(value["password_rotation_ready"]) is bool,
@@ -506,6 +507,8 @@ class Package:
                    if 'managed_worker_execution_budget_ms' in self.runtime else {}),
                 **({"ORKESTR_V2_PASSWORD_ROTATION_READY": "1" if self.runtime["password_rotation_ready"] else "0"}
                    if "password_rotation_ready" in self.runtime else {}),
+                **({"ORKESTR_CAPABILITY_ISSUERS": json.dumps(self.runtime["capability_issuers"])}
+                   if "capability_issuers" in self.runtime else {}),
                 ACCESS_LOG_ENV: "quiet",
                 **({"ORKESTR_V2_ATTACHMENT_EXPORT_DIR": str(self.attachment_export_dir)}
                    if getattr(self, "attachment_export_dir", None) is not None else {}),

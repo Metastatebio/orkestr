@@ -90,7 +90,7 @@ def pair_bytes(plan):
 
 OPTIONAL = {'resource_namespace', 'agent_timer_grants', 'qualification_record', 'deploy_maintenance_marker', 'release_interruption_dir', 'native_attach_dir', 'managed_host', 'operator_recovery', 'desk_login', 'managed_operations', 'managed_limits', 'managed_workers', 'managed_worker_execution_budget_ms', 'attachment_export_dir', 'password_rotation_ready', 'authority_uid', 'authority_gid', 'executor_uid', 'executor_gid', 'provider_home', 'roles', 'preserve_state', 'workspace_exec', 'additional_workspace_exec', 'max_active_windows', 'host_full_access',
             'window_max_minutes', 'conversation_window_max_minutes', 'conversation_workspaces', 'provider_routing',
-            'codex_default_model', 'code_mode_host', 'code_mode_host_sha256', 'claude', 'claude_quota_projection', 'codex_quota_projection', 'live_map', 'desktop_broker', 'provider_quota', 'timer_config', 'whatsapp_chats', 'v1_chat_icons_dir', 'metrics_port', 'trusted_loopback_proxy'}
+            'codex_default_model', 'capability_issuers', 'code_mode_host', 'code_mode_host_sha256', 'claude', 'claude_quota_projection', 'codex_quota_projection', 'live_map', 'desktop_broker', 'provider_quota', 'timer_config', 'whatsapp_chats', 'v1_chat_icons_dir', 'metrics_port', 'trusted_loopback_proxy'}
 CLAUDE_PATHS = ('executable', 'account', 'workspace', 'home', 'temporary')
 # Account selection stays with the Claude account reference, never the env.
 CLAUDE_FORBIDDEN_ENV = {'ANTHROPIC_API_KEY', 'ANTHROPIC_AUTH_TOKEN', 'CLAUDE_CODE_OAUTH_TOKEN',
@@ -139,6 +139,15 @@ def optional(plan):
     timer_grants(plan)
     require(type(plan.get('trusted_loopback_proxy', False)) is bool,
             'loopback proxy trust must be boolean')
+    if 'capability_issuers' in plan:
+        issuer = plan['capability_issuers']
+        roles = {'train', 'independent', 'coordinator', 'owner'}
+        require(type(issuer) is dict and set(issuer) == roles | {'audience', 'repository'}
+                and all(type(issuer[key]) is str and issuer[key] for key in ('audience', 'repository'))
+                and all(type(issuer[role]) is str and re.fullmatch(r'[0-9a-fA-F]{64}', issuer[role])
+                        and issuer[role] != '0'*64 for role in roles)
+                and len({issuer[role].lower() for role in roles}) == len(roles),
+                'capability issuer public keys required')
     if 'qualification_record' in plan:
         value = plan['qualification_record']
         require(type(value) is str and value.startswith('/') and value != '/'
@@ -435,6 +444,8 @@ def prepare(plan):
                      'hosts':list(config.HOSTS)}
             if 'qualification_record' in plan:
                 runtime['qualification_record']=plan['qualification_record']
+            if 'capability_issuers' in plan:
+                runtime['capability_issuers']=plan['capability_issuers']
             if 'password_rotation_ready' in plan:
                 runtime['password_rotation_ready']=plan['password_rotation_ready']
             if plan.get('trusted_loopback_proxy'):

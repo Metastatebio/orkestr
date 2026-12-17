@@ -29,6 +29,20 @@ class ProxyPlan(unittest.TestCase):
                 selected.optional({'trusted_loopback_proxy': invalid})
 
 
+def capability_issuers():
+    return {'audience': 'fixture', 'repository': 'fixture/product', 'train': '1'*64,
+            'independent': '2'*64, 'coordinator': '3'*64, 'owner': '4'*64}
+
+
+class CapabilityIssuerPlan(unittest.TestCase):
+    def test_requires_distinct_ed25519_public_keys(self):
+        plan = {'capability_issuers': capability_issuers()}
+        selected.optional(plan)
+        plan['capability_issuers']['owner'] = plan['capability_issuers']['train']
+        with self.assertRaisesRegex(RuntimeError, 'capability issuer public keys'):
+            selected.optional(plan)
+
+
 @unittest.skipUnless(os.geteuid()==0,'explicit root synthetic custody test')
 class Selected(unittest.TestCase):
     def setUp(self):
@@ -147,6 +161,17 @@ class Selected(unittest.TestCase):
             environment = package.environment()
             self.assertEqual(environment['ORKESTR_TRUST_PROXY_HEADERS'], '1')
             self.assertEqual(environment['ORKESTR_TRUSTED_PROXY_IPS'], '127.0.0.1')
+
+    def test_capability_issuers_reach_core_through_the_sealed_service(self):
+        source = self.current_source()
+        self.plan['capability_issuers'] = capability_issuers()
+        selected.prepare(self.plan)
+        root = self.root/'release/package'
+        with authority(REPO, source) as (_, manager, _):
+            package = manager.Package(root, sha(root/'manifest.json'))
+            self.assertEqual(package.runtime['capability_issuers'], self.plan['capability_issuers'])
+            self.assertEqual(json.loads(package.environment()['ORKESTR_CAPABILITY_ISSUERS']),
+                             self.plan['capability_issuers'])
 
     def test_root_maintenance_marker_is_emitted_only_as_external_beta_configuration(self):
         self.current_source()

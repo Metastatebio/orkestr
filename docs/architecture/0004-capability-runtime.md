@@ -89,8 +89,9 @@ wrappers until generated grants and skills cover existing callers.
 
 The browser can propose versions, manage chat grants, disable a version and
 nominate it for retirement. The release train submits reviewed lifecycle
-actions to `POST /api/v2/capabilities/train/lifecycle`. Trusted Core startup
-configures `ORKESTR_CAPABILITY_ISSUERS` with the deployment `audience`,
+actions to `POST /api/v2/capabilities/train/lifecycle`. The selected service
+plan seals `capability_issuers` into the package and passes it to Core as
+`ORKESTR_CAPABILITY_ISSUERS`. The configuration sets the deployment `audience`,
 GitHub `repository`, and four distinct hex-encoded Ed25519 public keys named
 `train`, `independent`, `coordinator` and `owner`. The corresponding
 private keys stay with those issuers.
