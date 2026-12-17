@@ -179,7 +179,7 @@ function runningJobs(workflow, github, outputs = {}) {
 }
 
 const pr = (draft) => ({ ...events.pr(7), event: { pull_request: { number: 12, draft } } });
-const ciChecks = ["dependency-advisories", "dependency-policy", "secret-policy", "secret-scan", "syntax", "tests"];
+const ciChecks = ["dependency-policy", "secret-policy", "secret-scan", "syntax", "tests"];
 test("general CI runs the same policy checks on every event", () => {
   const workflow = load("ci.yml");
   for (const event of [pr(true), pr(false), events.integration(7), events.schedule(7)]) {

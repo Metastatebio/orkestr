@@ -1,0 +1,23 @@
+schema_version: 1
+id: platform.service-control-watch
+kind: watcher
+version: 1.0.0
+owner:
+  thread: thread:orkestr-rust
+grants:
+  default: deny
+  chats: []
+permissions: [journal:read:sudo, systemd:read:units, alert:post:owner-thread]
+trigger:
+  schedule: "*:0/1"
+  overlap: skip
+  deadline: 1m
+subscribes: []
+alert_route:
+  default: warn
+  to: owner_thread
+  escalate: owner_digest
+health:
+  probe: bin/health
+  interval: 10m
+  stale_after: 30m

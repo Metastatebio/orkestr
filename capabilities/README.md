@@ -55,3 +55,17 @@ customer and chat labels, owner names and chat identifiers were replaced.
 wrappers, unit wiring, grants, descriptors and customer overlays. Check with
 `python3 -I -S -B tests/capabilities/test_w1_07_rows.py` and add `--payload`
 to run each package's own suite.
+
+## Platform capabilities
+
+The `platform.*` directories hold the monitoring, alerting and coordinator
+capabilities moved from the host repository (task W1-08). Each directory keeps
+its `source-pins.json` (source commit, per-file hashes, installed path and
+whether the installed bytes matched) and `units/` copies of the timers that the
+parity test compares with the manifest. Host-private routes, ids and
+credentials stay in Host. Run the checks from the repository root.
+
+```sh
+python3 -B -I -S -m unittest discover -s tests/capabilities -p test_platform_monitors.py
+python3 -B -I -S tests/capabilities/run_capability_tests.py
+```

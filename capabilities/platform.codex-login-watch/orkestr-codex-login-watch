@@ -1,0 +1,259 @@
+#!/usr/bin/python3 -I
+"""Watch the shared V2 Codex login. Only fixed reason codes and aggregates leave the checks."""
+import argparse
+import base64
+import datetime
+import fcntl
+import json
+import math
+import os
+from pathlib import Path
+import re
+import subprocess
+import sys
+import tempfile
+import time
+
+sys.dont_write_bytecode = True
+AUTH = Path('/home/orkestr/.codex/auth.json')
+STATE = Path('/var/lib/orkestr-codex-login-watch/state.json')
+NOTIFY = '/usr/local/bin/orkestr-notify'
+UNIT = 'orkestr-codex-login-watch.service'
+KEY = 'codex-login-dead'
+TITLE = 'Codex login dead – Can must approve a device code'
+IMPACT = 'New V2 Codex windows may fail across all chats.'
+ACTION = ('1) Operator (owner session): POST /api/v2/provider-sign-in/codex/start. '
+          '2) Can: enter one-time code at https://auth.openai.com/codex/device (15 min, ~6/h). '
+          '3) Use Can’s passkey. No recovery key or desk browser. Own-device login won’t fix it. '
+          '4) Check auth.json mtime changed and models returns 200.')
+US = 1_000_000
+LOOKBACK = 600 * US
+PAIR_GAP = 5 * US
+REFRESH_LIMIT = 1800
+REVOKED = 'refresh token was revoked'
+READINESS = re.compile(r'^owned_readiness phase=account role=\S+ outcome=(\S+)')
+FAILURE = re.compile(r'^ALERT orkestr-v2-server window_open_failed conversation=(\S+) window=\S+ '
+                     r'generation=\d+ cause=setup_incomplete(?:\s|$)')
+JOURNAL = ['/usr/bin/journalctl', '--no-pager', '--no-tail', '-o', 'json',
+           '--output-fields=MESSAGE,_PID,_BOOT_ID']
+CURSOR_PREFIX = '-- cursor: '
+
+
+class WatchError(Exception):
+    """Error with a fixed, safe diagnostic code."""
+
+
+def access_status(path, now):
+    try:
+        with path.open(encoding='utf-8') as stream:
+            mtime_us = os.fstat(stream.fileno()).st_mtime_ns // 1000
+            try:
+                auth = json.load(stream)
+            except ValueError:
+                return 'token_invalid', None, mtime_us
+    except FileNotFoundError:
+        return 'token_missing', None, 0
+
+    try:
+        token = auth.get('tokens', {}).get('access_token')
+        if token is None or token == '':
+            return 'token_missing', None, mtime_us
+        header, payload, signature = token.split('.')
+        if not header or not payload or not signature:
+            raise ValueError
+        decoded = base64.b64decode(payload + '=' * (-len(payload) % 4), altchars=b'-_', validate=True)
+        expiry = json.loads(decoded)['exp']
+        if type(expiry) not in (int, float) or not math.isfinite(expiry):
+            raise ValueError
+    except (AttributeError, KeyError, TypeError, ValueError, OverflowError):
+        return 'token_invalid', None, mtime_us
+
+    remaining = expiry - now
+    if remaining <= 0:
+        return 'token_expired', remaining, mtime_us
+    if remaining < REFRESH_LIMIT:
+        try:
+            refreshed = datetime.datetime.fromisoformat(auth['last_refresh'])
+            if refreshed.tzinfo is not None and now - refreshed.timestamp() > REFRESH_LIMIT:
+                return 'warn:stale_refresh', remaining, mtime_us
+        except (KeyError, TypeError, ValueError, OverflowError):
+            pass
+    return None, remaining, mtime_us
+
+
+def since(timestamp_us):
+    seconds, micros = divmod(timestamp_us, US)
+    return f'--since=@{seconds}.{micros:06d}'
+
+
+def read_journal(args, runner):
+    try:
+        result = runner(JOURNAL + args, capture_output=True, text=True, timeout=20)
+        # With --grep, journalctl returns 1 for an empty match set and may still show the cursor.
+        if result.returncode and not (result.returncode == 1 and not result.stderr.strip()
+                                      and all(line.startswith(CURSOR_PREFIX) for line in result.stdout.splitlines())):
+            raise WatchError('journal_read_failed')
+        entries, cursor = [], None
+        for line in result.stdout.splitlines():
+            if line.startswith(CURSOR_PREFIX):
+                cursor = line.removeprefix(CURSOR_PREFIX)
+            else:
+                entry = json.loads(line)
+                entry['timestamp_us'] = int(entry['__REALTIME_TIMESTAMP'])
+                entries.append(entry)
+                cursor = entry['__CURSOR']
+        return entries, cursor
+    except (OSError, subprocess.SubprocessError, ValueError, TypeError, KeyError):
+        raise WatchError('journal_read_failed') from None
+
+
+def message(entry):
+    value = entry.get('MESSAGE')
+    if isinstance(value, list):  # journal JSON encodes messages with ANSI escapes as byte arrays
+        return bytes(value).decode('utf-8', errors='replace')
+    return value if isinstance(value, str) else ''
+
+
+def window_failures(entries, cutoff):
+    readiness = {}
+    failures, conversations = 0, set()
+    for entry in entries:
+        pid = entry.get('_PID')
+        if not pid:
+            continue
+        process = (entry.get('_BOOT_ID'), pid)
+        stamp = entry['timestamp_us']
+        msg = message(entry)
+        match = READINESS.match(msg)
+        if match:
+            readiness[process] = (stamp, match[1])
+            continue
+        failed = FAILURE.match(msg)
+        if failed and stamp >= cutoff and process in readiness:
+            started, outcome = readiness[process]
+            if 0 <= stamp - started <= PAIR_GAP and outcome not in ('ready', 'ok'):
+                failures += 1
+                conversations.add(failed[1])
+    return failures, len(conversations)
+
+
+def load_state(path):
+    try:
+        state = json.loads(path.read_text(encoding='utf-8'))
+    except FileNotFoundError:
+        return {}
+    if (not isinstance(state, dict) or type(state.get('alerted')) is not bool
+            or state.get('cursor') is not None and not isinstance(state['cursor'], str)
+            or type(state.get('revoked_at_us')) is not int):
+        raise WatchError('state_invalid')
+    return state
+
+
+def save_state(path, state):
+    with tempfile.NamedTemporaryFile(mode='w', encoding='utf-8', dir=path.parent, delete=False) as stream:
+        try:
+            json.dump(state, stream)
+            stream.close()
+            os.replace(stream.name, path)
+        finally:
+            Path(stream.name).unlink(missing_ok=True)
+
+
+def notification(dead, evidence):
+    if dead:
+        severity, title, impact, action = 'crit', TITLE, IMPACT, ACTION
+        what = title
+    else:
+        severity, title, impact, action = 'ok', 'Codex login recovered', 'None.', 'None.'
+        what = f'Resolved: {title}'
+    # A labelled summary selects the notifier's template parser, which reads the impact and action flags.
+    return ['--key', KEY, '--severity', severity, '--title', title,
+            '--impact', impact, '--action', action, '--evidence', f'journal:{UNIT} {evidence}',
+            '--summary', f'What happened: {what}']
+
+
+def send_notification(args, runner):
+    # The notifier writes its spool and provenance DB outside the watch's read-only namespace.
+    command = ['/usr/bin/systemd-run', '--quiet', '--wait', '--collect', '--pipe',
+               '--expand-environment=no', '--setenv=PYTHONDONTWRITEBYTECODE=1',
+               '--property=RuntimeMaxSec=20s', '--property=NoNewPrivileges=yes',
+               '--property=ProtectSystem=strict', '--property=PrivateTmp=yes',
+               '--property=ReadWritePaths=/var/lib/orkestr-notify /var/lib/orkestr-coordinator/provenance',
+               NOTIFY]
+    try:
+        runner(command + args, capture_output=True, check=True, timeout=25)
+    except (OSError, subprocess.SubprocessError):
+        raise WatchError('notify_failed') from None
+
+
+def check(auth, state_path, mode, now_us, runner=subprocess.run):
+    state = load_state(state_path)
+    reason, remaining, mtime_us = access_status(auth, now_us / US)
+    reasons = [reason] if reason else []
+
+    cutoff = now_us - LOOKBACK
+    cursor = state.get('cursor')
+    start = f'--after-cursor={cursor}' if cursor else since(cutoff)
+    entries, new_cursor = read_journal([start, '--show-cursor', f'--grep={REVOKED}',
+                                        'SYSLOG_IDENTIFIER=orkestr-codex-app-server'], runner)
+    # Silence alone cannot repair a revoked refresh token. Clear that evidence on an auth rewrite.
+    revoked_at = state.get('revoked_at_us', 0)
+    if mtime_us > revoked_at:
+        revoked_at = 0
+    revoked_at = max((entry['timestamp_us'] for entry in entries if REVOKED in message(entry)), default=revoked_at)
+    if revoked_at:
+        reasons.append('refresh_revoked')
+
+    # Include the preceding five seconds so a failure at the cutoff can still be paired.
+    entries, _ = read_journal([since(cutoff - PAIR_GAP), '--grep=owned_readiness phase=account|window_open_failed',
+                               '_SYSTEMD_UNIT=orkestr-v2-pilot.service', 'SYSLOG_IDENTIFIER=start-service'], runner)
+    failures, conversations = window_failures(entries, cutoff)
+    if failures > 2:
+        reasons.append(f'window_failures={failures} conversations={conversations}')
+
+    dead = bool(reasons)
+    if remaining is not None:
+        reasons.append(f'expiry_hours={remaining / 3600:+.2f}')
+    evidence = ' '.join(reasons)
+    if mode != 'status' and dead != state.get('alerted', False):
+        args = notification(dead, evidence if dead else f'all_checks_clear {evidence}'.rstrip())
+        if mode == 'dry-run':
+            print(f'would notify {args[3]} {args[1]}')
+            print(args[-1])
+            for label, value in zip(('Impact on you', 'Action/decision', 'Source'), args[7::2]):
+                print(f'{label}: {value}')
+        else:
+            send_notification(args, runner)
+    if mode == 'run':
+        save_state(state_path, {'alerted': dead, 'cursor': new_cursor or cursor, 'revoked_at_us': revoked_at})
+    print(('dead' if dead else 'ok') + (f' {evidence}' if evidence else ''))
+
+
+def main(argv=None):
+    parser = argparse.ArgumentParser(description=__doc__)
+    mode = parser.add_mutually_exclusive_group()
+    mode.add_argument('--dry-run', action='store_const', const='dry-run', dest='mode')
+    mode.add_argument('--status', action='store_const', const='status', dest='mode')
+    args = parser.parse_args(argv)
+    try:
+        if args.mode:
+            check(AUTH, STATE, args.mode, time.time_ns() // 1000)
+        else:
+            STATE.parent.mkdir(mode=0o700, exist_ok=True)
+            directory = os.open(STATE.parent, os.O_RDONLY | os.O_DIRECTORY)
+            try:
+                fcntl.flock(directory, fcntl.LOCK_EX)
+                check(AUTH, STATE, 'run', time.time_ns() // 1000)
+            finally:
+                os.close(directory)
+    except WatchError as error:
+        print(f'codex login watch: {error}', file=sys.stderr)
+        return 1
+    except (OSError, ValueError, TypeError, RecursionError):
+        print('codex login watch: check_failed', file=sys.stderr)
+        return 1
+    return 0
+
+
+if __name__ == '__main__':
+    sys.exit(main())

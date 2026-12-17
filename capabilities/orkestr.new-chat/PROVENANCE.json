@@ -1,0 +1,52 @@
+{
+  "capability": "orkestr.new-chat",
+  "entry_points": [
+    {
+      "op": "finish",
+      "source": "orkestr-finish-new-chat"
+    }
+  ],
+  "epic": "ORK-921",
+  "files": [
+    {
+      "class": "templated",
+      "git_mode": "100755",
+      "path": "src/orkestr-finish-new-chat",
+      "payload_sha256": "d4ab46a2e9104ac9d45cd14e1837c0b44f3fb24bb3560d7fd70965495ba7e878",
+      "placeholders": [
+        "HOST_DESK_NAMES"
+      ],
+      "source_path": "ops/new-chat/orkestr-finish-new-chat",
+      "source_sha256": "85a16ec4b62b7b330d0515b24124f9f89dabf20ce532a3860bca99f8dc301f3a"
+    }
+  ],
+  "host_kept": [],
+  "parity": "payload with host overlay applied equals source bytes (see Host ops/capability-overlays)",
+  "permission_diff": {
+    "declared": [
+      "core:write:conversations",
+      "credential:read:granted",
+      "fs:write:bindings",
+      "fs:write:chat-rules",
+      "fs:write:coordinator",
+      "net:egress:wa-bridge",
+      "service:reload:wa-adapter"
+    ],
+    "grants": "default deny, no chat eligible until Core grants",
+    "previous": "none (no registry; ambient root or agent-user access on the host)",
+    "review": "declared from the tool's code paths; T2 review needed before any grant",
+    "secrets": [
+      "owner-api-login",
+      "wa-bridge-token",
+      "wa-adapter-token"
+    ]
+  },
+  "review_tier": "T2",
+  "row": "ops/new-chat",
+  "schema": "orkestr-capability-provenance-v1",
+  "source_commit": "fa843c7cf0c7e51a4453e67e18868305857391d5",
+  "source_repo": "Metastatebio/orkestr-personal",
+  "source_tree": "ad1f05f06ec407813e6623587cfcf8665888dcd5",
+  "summary": "Finish a new chat: rebind, generate rules, register desks and coordination log.",
+  "task": "W1-06"
+}

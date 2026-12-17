@@ -185,6 +185,22 @@ test("the image gate depends on the native candidates and publishing remains tag
   assert.equal(publish.jobs.provenance.permissions.attestations, "write");
 });
 
+test("both native image jobs preview the same dependency layers they publish", async () => {
+  const image = parse(await fs.readFile(new URL("../../.github/workflows/v2-image.yml", import.meta.url), "utf8"));
+  for (const name of ["linux-image-amd64", "linux-image-arm64"]) {
+    const steps = image.jobs[name].steps;
+    const preview = steps.find(step => step.with?.["cache-to"]?.startsWith("type=local,"));
+    const publish = steps.find(step => step.with?.["cache-to"]?.startsWith("type=gha,"));
+    assert.equal(preview.with.target, "dependency-build");
+    assert.equal(publish.with.target, preview.with.target);
+    assert.equal(publish.with["build-args"], preview.with["build-args"]);
+    assert.equal(publish.with["cache-from"], preview.with["cache-from"]);
+    assert.match(preview.with["cache-to"], /,mode=min(?:,|$)/);
+    assert.match(publish.with["cache-to"], /,mode=min(?:,|$)/);
+    assert.match(publish.if, /steps\.cache-budget\.outputs\.allowed == 'true'/);
+  }
+});
+
 test("all repository workflows satisfy policy and retain readable version annotations", async () => {
   const directory = new URL("../../.github/workflows/", import.meta.url);
   assert.equal((await checkWorkflows(fileURLToPath(directory))).ok, true);
@@ -201,18 +217,34 @@ test("proposed landing contract preserves scans and requires durable evidence ga
     assert.ok(contract.requiredChecks.includes(check));
     assert.ok(workflow.jobs[check]);
   }
-  for (const gate of ["secret-policy", "dependency-policy"]) {
-    const job = workflow.jobs[gate];
-    assert.equal(job.if, "${{ always() && !cancelled() }}");
-    assert.ok(workflow.jobs[job.needs]);
-    const step = job.steps[0];
-    assert.match(step.env.RESULT, /\.result/);
-    assert.match(step.env.EVIDENCE_ID, /outputs\.evidence-id/);
-    assert.match(step.env.EVIDENCE_DIGEST, /outputs\.evidence-digest/);
-    assert.match(step.run, /test "\$RESULT" = success/);
+  const secretGate = workflow.jobs["secret-policy"];
+  assert.equal(secretGate.if, "${{ always() && !cancelled() }}");
+  assert.equal(secretGate.needs, "secret-scan");
+  const secretEvidence = secretGate.steps[0];
+  assert.match(secretEvidence.env.RESULT, /\.result/);
+  assert.match(secretEvidence.env.EVIDENCE_ID, /outputs\.evidence-id/);
+  assert.match(secretEvidence.env.EVIDENCE_DIGEST, /outputs\.evidence-digest/);
+  assert.match(secretEvidence.run, /test "\$RESULT" = success/);
+
+  const dependencyGate = workflow.jobs["dependency-policy"];
+  assert.equal(dependencyGate.if, undefined);
+  assert.equal(dependencyGate.needs, undefined);
+  assert.notEqual(dependencyGate["continue-on-error"], true);
+  const scan = dependencyGate.steps.find(step => step.name?.startsWith("Exact lockfile"));
+  assert.match(scan.run, /process\.exitCode = blocking \? 2 : 0/);
+  assert.notEqual(scan["continue-on-error"], true);
+  const dependencyEvidence = dependencyGate.steps.at(-1);
+  assert.equal(dependencyEvidence.if, undefined);
+  assert.equal(dependencyEvidence.env.EVIDENCE_ID, "${{ steps.evidence.outputs.artifact-id }}");
+  assert.equal(dependencyEvidence.env.EVIDENCE_DIGEST, "${{ steps.evidence.outputs.artifact-digest }}");
+  assert.ok(workflow.jobs.tests.needs.includes("dependency-policy"));
+
+  for (const step of [secretEvidence, dependencyEvidence]) {
     assert.match(step.run, /test -n "\$EVIDENCE_ID"/);
     assert.match(step.run, /test -n "\$EVIDENCE_DIGEST"/);
-    const publisher = workflow.jobs[job.needs].steps.find(value => value.id === "evidence");
+  }
+  for (const job of [workflow.jobs["secret-scan"], dependencyGate]) {
+    const publisher = job.steps.find(step => step.id === "evidence");
     assert.equal(publisher.if, "${{ always() }}");
     assert.equal(publisher.with["if-no-files-found"], "error");
   }
