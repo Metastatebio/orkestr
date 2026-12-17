@@ -1,0 +1,140 @@
+{
+  "schema": 1,
+  "id": "platform.delivery-slo",
+  "version": "1.0.0",
+  "task": "W1-08",
+  "epic": "ORK-921",
+  "host_row": "ops/delivery-slo",
+  "source_repo": "Metastatebio/orkestr-personal",
+  "source_commit": "fa843c7cf0c7e51a4453e67e18868305857391d5",
+  "disposition": "moved",
+  "host_config_required": [
+    "Host keeps the installed timer drop-in 50-lane-v-throttle.conf (300 s) and CPU-weight drop-ins"
+  ],
+  "files": [
+    {
+      "path": "delivery_slo.py",
+      "kind": "code",
+      "source_path": "ops/delivery-slo/delivery_slo.py",
+      "source_commit": "fa843c7cf0c7e51a4453e67e18868305857391d5",
+      "source_sha256": "510b0f7a88a1038635c9e5b4e5477addcaed1b0797c8010c6c2e708901a81c1f",
+      "payload_sha256": "510b0f7a88a1038635c9e5b4e5477addcaed1b0797c8010c6c2e708901a81c1f",
+      "patched": false,
+      "installed_path": "/usr/local/libexec/orkestr-delivery-slo/delivery_slo.py",
+      "installed_sha256": "510b0f7a88a1038635c9e5b4e5477addcaed1b0797c8010c6c2e708901a81c1f",
+      "installed_matches_source": true
+    },
+    {
+      "path": "delivery_evidence.py",
+      "kind": "code",
+      "source_path": "ops/delivery-slo/delivery_evidence.py",
+      "source_commit": "fa843c7cf0c7e51a4453e67e18868305857391d5",
+      "source_sha256": "76071ea64fdbce6e8ec89779e321083e0e729c598ef9a3e3e49158c0fee557e8",
+      "payload_sha256": "76071ea64fdbce6e8ec89779e321083e0e729c598ef9a3e3e49158c0fee557e8",
+      "patched": false,
+      "installed_path": "/usr/local/libexec/orkestr-delivery-slo/delivery_evidence.py",
+      "installed_sha256": "76071ea64fdbce6e8ec89779e321083e0e729c598ef9a3e3e49158c0fee557e8",
+      "installed_matches_source": true
+    },
+    {
+      "path": "lost_inputs.py",
+      "kind": "code",
+      "source_path": "ops/delivery-slo/lost_inputs.py",
+      "source_commit": "fa843c7cf0c7e51a4453e67e18868305857391d5",
+      "source_sha256": "1c38b2b2aaf467e1eb7bee49f444c8e20961b0eee8713ae64ce11b3e9a9d7e23",
+      "payload_sha256": "1c38b2b2aaf467e1eb7bee49f444c8e20961b0eee8713ae64ce11b3e9a9d7e23",
+      "patched": false,
+      "installed_path": "/usr/local/libexec/orkestr-delivery-slo/lost_inputs.py",
+      "installed_sha256": "1c38b2b2aaf467e1eb7bee49f444c8e20961b0eee8713ae64ce11b3e9a9d7e23",
+      "installed_matches_source": true
+    },
+    {
+      "path": "coordinator_receipts.py",
+      "kind": "code",
+      "source_path": "ops/delivery-slo/coordinator_receipts.py",
+      "source_commit": "fa843c7cf0c7e51a4453e67e18868305857391d5",
+      "source_sha256": "2fad1cf8a264194df3a248c2fedc60d2ed76503d09f3148ef772951e173f8aef",
+      "payload_sha256": "2fad1cf8a264194df3a248c2fedc60d2ed76503d09f3148ef772951e173f8aef",
+      "patched": false,
+      "installed_path": "/usr/local/libexec/orkestr-delivery-slo/coordinator_receipts.py",
+      "installed_sha256": "2fad1cf8a264194df3a248c2fedc60d2ed76503d09f3148ef772951e173f8aef",
+      "installed_matches_source": true
+    },
+    {
+      "path": "test_lost_inputs.py",
+      "kind": "test",
+      "source_path": "ops/delivery-slo/test_lost_inputs.py",
+      "source_commit": "fa843c7cf0c7e51a4453e67e18868305857391d5",
+      "source_sha256": "5f7973a6564a4b6c3d034156bdfc153d783ba3066623251065c256f7961d5696",
+      "payload_sha256": "5f7973a6564a4b6c3d034156bdfc153d783ba3066623251065c256f7961d5696",
+      "patched": false,
+      "installed_path": null,
+      "installed_sha256": null,
+      "installed_matches_source": null
+    },
+    {
+      "path": "test_coordinator_post_answers.py",
+      "kind": "test",
+      "source_path": "ops/delivery-slo/test_coordinator_post_answers.py",
+      "source_commit": "fa843c7cf0c7e51a4453e67e18868305857391d5",
+      "source_sha256": "79091d68c45e9f95d9e81bda0f914b1354dea40e9ab286bd994cdc103e5f6087",
+      "payload_sha256": "79091d68c45e9f95d9e81bda0f914b1354dea40e9ab286bd994cdc103e5f6087",
+      "patched": false,
+      "installed_path": null,
+      "installed_sha256": null,
+      "installed_matches_source": null
+    },
+    {
+      "path": "units/orkestr-delivery-slo.timer",
+      "kind": "unit",
+      "source_path": null,
+      "source_commit": null,
+      "source_sha256": null,
+      "payload_sha256": "42a9b625db68ff11ad0a08d4bec507fcec5ebba25674f49e7529eaf797f0ce9a",
+      "patched": false,
+      "installed_path": "/etc/systemd/system/orkestr-delivery-slo.timer",
+      "installed_sha256": "42a9b625db68ff11ad0a08d4bec507fcec5ebba25674f49e7529eaf797f0ce9a",
+      "installed_matches_source": null,
+      "note": "no Host repo source; copied from the installed unit as a read-only parity fixture"
+    },
+    {
+      "path": "units/orkestr-delivery-slo.service",
+      "kind": "unit",
+      "source_path": null,
+      "source_commit": null,
+      "source_sha256": null,
+      "payload_sha256": "1b76b0dc7f4cf0545a9ec5b546cb3442ed13d0be334004b9c95e3de456eadbe1",
+      "patched": false,
+      "installed_path": "/etc/systemd/system/orkestr-delivery-slo.service",
+      "installed_sha256": "1b76b0dc7f4cf0545a9ec5b546cb3442ed13d0be334004b9c95e3de456eadbe1",
+      "installed_matches_source": null,
+      "note": "no Host repo source; copied from the installed unit as a read-only parity fixture"
+    },
+    {
+      "path": "units/orkestr-delivery-slo.timer.d-50-lane-v-throttle.conf",
+      "kind": "unit",
+      "payload_sha256": "bb4ead756c3c1e1033ad3660161bd9772c62d83c3224d0bbe1d2bd354c9ab9fe",
+      "installed_path": "/etc/systemd/system/orkestr-delivery-slo.timer.d/50-lane-v-throttle.conf",
+      "installed_sha256": "bb4ead756c3c1e1033ad3660161bd9772c62d83c3224d0bbe1d2bd354c9ab9fe",
+      "note": "effective timer override (300 s) used by the parity test"
+    },
+    {
+      "path": "bin/health",
+      "kind": "code",
+      "source_path": null,
+      "source_commit": null,
+      "source_sha256": null,
+      "payload_sha256": "25805717feef6ce04ea9d6fb684aae462f7727bb0dbf9353753a17ea7447b965",
+      "patched": false,
+      "installed_path": null,
+      "installed_sha256": null,
+      "installed_matches_source": null,
+      "note": "new in the product: effect-free integrity and compile probe"
+    }
+  ],
+  "timer_parity": {
+    "manifest_schedule": "*:0/5",
+    "source_timer": "orkestr-delivery-slo.timer",
+    "daemon_without_unit": false
+  }
+}

@@ -1,0 +1,724 @@
+#!/usr/bin/python3
+"""orkestr-notify: post an operator alert into the owner's "Orkestr Rust" WhatsApp chat.
+
+  orkestr-notify --key K --severity info|warn|crit|ok --title T [--body B] [--link URL] [--summary S] [--email-subject S]
+
+Enqueue (this command, fast, never blocks the caller):
+  * dedupe: the same key is not repeated inside the cooldown (default 6 h) unless the severity rises;
+  * severity ok sends one "resolved" message, and only for a key that is currently alerting.
+Flush (orkestr-notify-flush.service, started by the spool path unit after a 30 s batch window):
+  * everything queued in the window goes out as ONE message;
+  * delivery: when route.json routes the chat to Rust (V2), first as an "Operator" post into the V2
+    conversation (orkestr-v2-post; the adapter delivers it through V1 with footer); otherwise or if that
+    fails, the scoped WhatsApp worker's operator-notice send class (no parent message, no proof, no recent owner
+    message needed; never counts as owner input, so it does not wake the fast layer);
+  * if that fails the alert is emailed (Azure ACS, same path as the old watchers); if that fails too it stays in
+    the retry queue and the 5-minute retry timer tries again.
+Provenance: every queued alert gets a ref (p-xxxxxxxx, printed as "queued ref p-..."); --provenance JSON / env
+ORKESTR_PROVENANCE and --parent-ref add who/why; the delivered post's ref chains to it (see orkestr-provenance).
+Owner-post policy (post_policy.py, owner GO 2026-10-30 20:00Z): each alert is rendered in the 4-line template
+(What happened / Impact on you / Action/decision / Source: who · evidence · p-ref) inside a case #C-nnnn (dedup key
+notify:<key>; --case/--case-new/--correction-of override). Severity mapping: info and ok (recoveries) -> daily digest
+(orkestr-case digest, 19:30 Berlin), warn/crit -> immediate; a title ending in "?" (a decision) is immediate too;
+--route overrides. Identical alerts in a case collapse (count + last time), cooldown repeats count on the case.
+Alert classes (ORK-754, /etc/orkestr-notify/alert-classes.json): warn alerts of a listed class (unattributed service-control,
+work window failed, app slow, ...) go to the digest with ids/numbers masked so repeats coalesce into one counted item; a class that
+recurs past its threshold sends ONE immediate escalation. crit, decisions, --route and --report never match a class.
+Alert router (ORK escalation P3, /etc/orkestr-notify/router.json, mode off|shadow|live; missing file = off = the behaviour above):
+  * episode dedupe: a warn/crit key posts ONCE per problem. Repeats while it is still alerting are not posted: they are counted in the
+    daily digest ("(xN, last HH:MM)") on the same case. A new post only on a state change: severity rises, the problem resolves (one
+    "resolved" post), the key was silent longer than the episode gap (then it is a new problem), or an always-wake alert's reminder is due;
+  * owner routing: alerts of Grant Engine / Moteks go to that thread's V2 conversation instead of Orkestr Rust; thread ids come from
+    route.json and are verified (name + conversation) at flush time; an unverifiable or failing target falls back to Orkestr Rust;
+  * always-wake (PROD down, data loss, security): matched by regex on key/title, never digested, always also delivered to Orkestr Rust,
+    reminded every reminderHours while still alerting;
+  * shadow mode changes nothing: it logs a router_shadow event with what live mode would do. `orkestr-notify --router-report` summarizes.
+Extra flags: --impact, --action, --evidence REF (repeat), --route immediate|digest, --report (scheduled report,
+format-exempt, immediate), --case, --case-new --case-owner --case-title, --correction-of.
+Config: /etc/orkestr-notify/config.json. State: /var/lib/orkestr-notify/.
+"""
+import argparse, fcntl, hashlib, json, os, re, subprocess, sys, time, uuid
+from datetime import datetime, timezone
+from pathlib import Path
+
+CONFIG = Path(os.environ.get("ORKESTR_NOTIFY_CONFIG", "/etc/orkestr-notify/config.json"))
+LIB = Path(os.environ.get("ORKESTR_NOTIFY_STATE_DIR", "/var/lib/orkestr-notify"))
+SPOOL, RETRY, STATE, LOCK, LOG = LIB / "spool", LIB / "retry", LIB / "state.json", LIB / "lock", LIB / "log.jsonl"
+RANK = {"ok": 0, "info": 0, "warn": 1, "crit": 2}
+EMOJI = {"warn": "⚠️", "crit": "\U0001f6a8", "ok": "✅", "info": "\u2139\ufe0f"}
+CLASSES = Path(os.environ.get("ORKESTR_NOTIFY_CLASSES", "/etc/orkestr-notify/alert-classes.json"))
+ROUTER = Path(os.environ.get("ORKESTR_NOTIFY_ROUTER", "/etc/orkestr-notify/router.json"))
+ROUTE_FILE = Path(os.environ.get("ORKESTR_NOTIFY_ROUTE_FILE", "/var/lib/orkestr-coordinator/route.json"))
+
+
+def prov():
+    """The provenance ledger helper, or None (provenance never blocks an alert)."""
+    try:
+        sys.dont_write_bytecode = True  # never leave a root-owned __pycache__ next to the helper
+        if "/usr/local/lib/orkestr-provenance" not in sys.path:
+            sys.path.insert(0, "/usr/local/lib/orkestr-provenance")
+        import provenance_ledger
+        return provenance_ledger
+    except Exception:
+        return None
+
+
+def policy():
+    try:
+        sys.dont_write_bytecode = True
+        if "/usr/local/lib/orkestr-provenance" not in sys.path:
+            sys.path.insert(0, "/usr/local/lib/orkestr-provenance")
+        import post_policy
+        return post_policy
+    except Exception:
+        return None
+
+
+def cfg():
+    return json.loads(CONFIG.read_text())
+
+
+def load_classes():
+    """Alert classes that never need an immediate owner post (ORK-754); missing/invalid file = none (old behaviour)."""
+    try:
+        return json.loads(CLASSES.read_text()).get("classes", [])
+    except (OSError, ValueError, AttributeError):
+        return []
+
+
+def match_class(args):
+    """The first class this alert belongs to, or None. Never crit/ok/info, decisions, explicit routes or reports."""
+    if getattr(args, "route", None) or getattr(args, "report", False) or getattr(args, "no_class", False):
+        return None
+    if args.title.strip().endswith("?"):
+        return None
+    for c in load_classes():
+        if args.severity in c.get("severities", ["warn"]) and re.search(c["title"], args.title) \
+                and re.search(c.get("key", ""), args.key):
+            return c
+    return None
+
+
+def mask_text(text, c):
+    for pattern, repl in c.get("mask", []):
+        text = re.sub(pattern, repl, text)
+    return text
+
+
+def note_class_hit(state, c, now):
+    """Count a digested alert of class c; True when it crossed the escalation threshold (then quiet for cooldown_s)."""
+    esc = c.get("escalate")
+    meta = state.setdefault("_classes", {}).setdefault(c["name"], {"hits": [], "escalated_at": 0})
+    meta["hits"] = [t for t in meta["hits"] if now - t < (esc or {}).get("window_s", 3600)] + [now]
+    if esc and len(meta["hits"]) >= esc["count"] and now - meta.get("escalated_at", 0) >= esc.get("cooldown_s", 21600):
+        meta["escalated_at"] = now
+        return True
+    return False
+
+
+def log(**event):
+    event["at"] = datetime.now(timezone.utc).isoformat(timespec="seconds")
+    try:
+        with open(LOG, "a") as handle:
+            handle.write(json.dumps(event) + "\n")
+    except OSError:
+        pass
+
+
+def load_router():
+    """The alert router config when its mode is shadow or live; None (= old behaviour) when missing, invalid or off."""
+    try:
+        r = json.loads(ROUTER.read_text())
+    except (OSError, ValueError, AttributeError):
+        return None
+    return r if isinstance(r, dict) and r.get("mode") in ("shadow", "live") else None
+
+
+def episode_step(ep, severity, now, r, wake=False):
+    """Advance one key's episode state (ep, mutated) with a warn/crit/ok sighting; returns what it means:
+    post (new problem), rise (severity went up), restart (silent too long: new problem), remind (always-wake reminder),
+    repeat (same problem, still alerting: digest count only), resolve (one 'resolved' post), none (ok with nothing alerting)."""
+    if severity == "ok":
+        was = ep.get("active")
+        ep.clear()
+        return "resolve" if was else "none"
+    rank = RANK[severity]
+    if not ep.get("active"):
+        ep.update(active=True, rank=rank, since=now, posted_at=now, seen=now, iv=0)
+        return "post"
+    gap = now - ep.get("seen", now)
+    iv = ep.get("iv") or 0
+    limit = min(max(float(r.get("gapS", 3600)), 3 * iv) if iv else float(r.get("gapFirstS", 46800)), float(r.get("gapMaxS", 129600)))
+    ep["iv"] = (iv + gap) / 2 if iv else gap
+    ep["seen"] = now
+    if gap > limit:
+        # A cadence just under the cap (a daily monitor) is learned, so its next sighting is a repeat, not another new problem.
+        ep.update(rank=rank, since=now, posted_at=now, iv=gap if gap <= float(r.get("gapMaxS", 129600)) else 0)
+        return "restart"
+    if rank > ep.get("rank", 0):
+        ep.update(rank=rank, posted_at=now)
+        return "rise"
+    if wake and now - ep.get("posted_at", now) >= float(r.get("reminderHours", 24)) * 3600:
+        ep["posted_at"] = now
+        return "remind"
+    return "repeat"
+
+
+def route_decision(r, key, severity, title):
+    """Deterministic target and wake flag for an alert. First matching route wins; no match = platform (Orkestr Rust)."""
+    wake = any(severity in w.get("severities", ["crit"]) and (not w.get("key") or re.search(w["key"], key))
+               and (not w.get("title") or re.search(w["title"], title)) for w in r.get("alwaysWake", []))
+    target = "platform"
+    for rule in r.get("routes", []):
+        if re.search(rule["key"], key) and (not rule.get("title") or re.search(rule["title"], title)):
+            target = rule["target"]
+            break
+    return target, wake
+
+
+def resolve_target(r, name, conf):
+    """V1 thread id of a router target, only when route.json still binds that id to the expected name and conversation (V2)."""
+    if name == "platform":
+        return conf["threadId"]
+    want = (r.get("targets") or {}).get(name)
+    if not want:
+        return None
+    try:
+        bound = json.loads(ROUTE_FILE.read_text())["threads"].get(want["threadId"])
+    except (OSError, ValueError, KeyError, AttributeError):
+        return None
+    if bound and bound.get("backend") == "v2" and bound.get("name") == want["name"] and bound.get("conversation") == want["conversation"]:
+        return want["threadId"]
+    return None
+
+
+class Lock:
+    def __enter__(self):
+        LIB.mkdir(mode=0o700, parents=True, exist_ok=True)
+        self.fd = os.open(LOCK, os.O_CREAT | os.O_RDWR, 0o600)
+        fcntl.flock(self.fd, fcntl.LOCK_EX)
+        return self
+
+    def __exit__(self, *exc):
+        os.close(self.fd)
+
+
+def load_state():
+    try:
+        return json.loads(STATE.read_text())
+    except (OSError, ValueError):
+        return {}
+
+
+def save_state(state):
+    tmp = STATE.with_suffix(".tmp")
+    tmp.write_text(json.dumps(state, indent=1))
+    os.replace(tmp, STATE)
+
+
+def spool_write(directory, item):
+    directory.mkdir(mode=0o700, parents=True, exist_ok=True)
+    name = "%014d-%s.json" % (time.time() * 1000, uuid.uuid4().hex[:8])
+    tmp = LIB / ("tmp-" + name)
+    tmp.write_text(json.dumps(item))
+    os.replace(tmp, directory / name)
+
+
+# ---------------------------------------------------------------- enqueue
+
+def enqueue(args, conf):
+    now = time.time()
+    cooldown = float(conf.get("cooldownHours", 6)) * 3600
+    router, target, wake = load_router(), "platform", False
+    try:  # a broken router config must never cost an alert: log it and carry on with the old path
+        if router:
+            target, wake = route_decision(router, args.key, args.severity, args.title)
+    except Exception as error:
+        log(event="router_error", key=args.key, why="%s: %s" % (type(error).__name__, str(error)[:200]))
+        router, target, wake = None, "platform", False
+    live = bool(router) and router["mode"] == "live"
+    # One-off posts are never episode-deduped: escalations, decisions, scheduled reports, explicit case handling.
+    eligible = bool(router) and not (getattr(args, "no_class", False) or getattr(args, "report", False) or args.title.strip().endswith("?")
+                                     or getattr(args, "case", None) or getattr(args, "case_new", False) or getattr(args, "correction_of", None))
+    dedupe = live and eligible
+    klass, escalation = (None if (live and wake) else match_class(args)), None
+    episode = None
+    if klass:
+        # Same wording for identical repeats (ids/numbers masked), one case per class, no per-key cooldown:
+        # repeats coalesce in the digest with a count instead of being dropped or posted.
+        args.title = mask_text(args.title, klass)
+        args.summary = mask_text(args.summary or "", klass)
+        args.body = mask_text(args.body or "", klass)
+        args.alert_class = klass["name"]
+    with Lock():
+        state = load_state()
+        entry = state.get(args.key, {})
+        was_wake, was_posted = False, False
+        if eligible and args.severity != "info" and not klass:
+            try:
+                ep = entry.get("ep")
+                if ep is None:  # first sighting under the router: continue an alert that is already active instead of re-posting it
+                    ep = {"active": True, "rank": entry.get("rank", 0), "seen": entry.get("updated_at", now), "posted_at": entry.get("sent_at", now),
+                          "iv": 0} if entry.get("active") else {}
+                elif not entry.get("active"):
+                    ep = {}  # info / class / resolution reset the alert behind the episode's back: a new sighting is a new problem
+                entry["ep"] = ep
+                was_wake = bool(ep.get("wake"))
+                was_posted = bool(ep.get("posted"))
+                if args.severity == "ok":
+                    wake = was_wake  # a resolution follows the route of the alert it resolves (always-wake included)
+                episode = episode_step(ep, args.severity, now, router, wake)
+                if args.severity != "ok":
+                    ep["wake"] = wake
+                    if episode in ("post", "rise", "restart", "remind") and getattr(args, "route", None) != "digest":
+                        ep["posted"] = True
+            except Exception as error:
+                log(event="router_error", key=args.key, why="%s: %s" % (type(error).__name__, str(error)[:200]))
+                episode, dedupe, live, router = None, False, False, None
+        if klass:
+            entry.update(active=False, sent_at=now)
+            if note_class_hit(state, klass, now):
+                esc = klass["escalate"]
+                escalation = argparse.Namespace(key="class-escalation:" + klass["name"], severity="warn", title=esc["title"],
+                    body="", summary="%d alerts of class %s in the last %d min were held for the daily digest." % (
+                        len(state["_classes"][klass["name"]]["hits"]), klass["name"], esc["window_s"] // 60),
+                    link="", email_subject="", impact=esc["impact"], action="Look at the digest (orkestr-case digest --show); no decision needed yet.",
+                    evidence=[], route=None, report=False, no_class=True, case=None, case_new=False, case_owner=None, case_title=None,
+                    correction_of=None, provenance=getattr(args, "provenance", None), parent_ref=None, auto_context=getattr(args, "auto_context", None))
+        elif args.severity == "ok":
+            if not entry.get("active"):
+                log(event="suppressed", key=args.key, why="resolved_without_active_alert")
+                return "suppressed (nothing was alerting)"
+            entry["active"] = False
+            if live and was_posted and (target != "platform" or wake):  # an owned alert's resolution is posted where the alert was
+                args.router_route = (router.get("resolveRoute") or {}).get("owned", "immediate")
+        elif args.severity == "info":
+            # One-off notice (e.g. a deploy summary): never an alert, never deduped against one.
+            entry.update(active=False, sent_at=now)
+        else:
+            rank = RANK[args.severity]
+            if dedupe and episode == "repeat":
+                args.alert_repeat = True  # same problem, still alerting: counted in the digest, never posted (whatever --route says)
+                entry["active"] = True
+            elif dedupe:
+                entry.update(active=True, rank=rank, sent_at=now)
+            elif entry.get("active") and now - entry.get("sent_at", 0) < cooldown and rank <= entry.get("rank", 0):
+                C = policy()
+                case = C.note_duplicate(dedup_key(args)) if C else None
+                log(event="suppressed", key=args.key, why="cooldown", case=case)
+                if router and episode:
+                    log(event="router_shadow", key=args.key, severity=args.severity, episode=episode, target=target, wake=wake, actual="suppressed", case=case)
+                state[args.key] = entry
+                save_state(state)  # the episode advanced even though nothing was posted
+                return "suppressed (cooldown)" + (" collapsed into %s" % case if case else "")
+            entry.update(active=True, rank=rank, sent_at=now)
+        entry.update(severity=args.severity, title=args.title, updated_at=now)
+        state[args.key] = entry
+        save_state(state)
+        ref = None
+        P = prov()
+        ctx = {}
+        if P:
+            ctx = P.decode_ctx(args.auto_context) if getattr(args, "auto_context", None) else P.gather("orkestr-notify")
+        item = {"key": args.key, "severity": args.severity, "title": args.title, "body": args.body or "", "summary": args.summary or "",
+                "link": args.link or "", "email_subject": args.email_subject or "", "at": now}
+        plan, pre_ref, C = None, None, policy()
+        if C:
+            try:
+                pre_ref = C.new_ref()
+                plan = C.prepare(policy_opts(args, P, ctx, pre_ref, item), write=True)
+            except C.Refused as error:
+                if uses_policy_flags(args):
+                    log(event="refused", key=args.key, why=str(error)[:300])
+                    raise SystemExit("orkestr-notify: refused: %s" % error)
+                log(event="policy_refused_fallback", key=args.key, why=str(error)[:300])
+                plan = None
+            except Exception as error:  # the policy never costs an alert: old rendering
+                log(event="policy_error", key=args.key, why="%s: %s" % (type(error).__name__, str(error)[:200]))
+                plan = None
+        status = "queued"
+        if plan and plan["collapsed"]:
+            status = "collapsed"
+        elif plan and plan["route"] == "digest":
+            status = "digest_queued"
+        if P:
+            ref = P.record("orkestr-notify", ctx, getattr(args, "provenance", None), parent_ref=getattr(args, "parent_ref", None),
+                           alert_key=args.key, request_key=args.key, author="operator", label="Operator", v1_thread=conf.get("threadId"),
+                           chat=conf.get("chatId"), transport="digest" if status == "digest_queued" else "queue", status=status,
+                           text=plan["text"] if plan else args.title + "\n" + (args.summary or args.body or ""),
+                           note=("severity %s: %s%s" % (args.severity, args.title, (" · " + C.summary_line(plan, pre_ref)) if plan else ""))[:300],
+                           **({"ref": pre_ref} if pre_ref else {}))
+        if plan:
+            C.commit(plan, ref or pre_ref, status)
+            item.update(rendered=plan["text"], case_id=plan["case_id"], route=plan["route"])
+        if status == "queued":
+            item["prov_ref"] = ref
+            if live and (target != "platform" or wake):
+                item["target"] = target
+                spool_write(SPOOL, item)
+                if wake and target != "platform":  # always-wake: the owner thread AND Orkestr Rust, deterministically
+                    spool_write(SPOOL, dict(item, target="platform"))
+            else:
+                spool_write(SPOOL, item)
+    if escalation:
+        try:
+            enqueue(escalation, conf)
+        except SystemExit as error:
+            log(event="escalation_refused", key=escalation.key, why=str(error)[:200])
+    tag = (" " + C.summary_line(plan, ref)) if plan else ""
+    log(event=status, key=args.key, severity=args.severity, title=args.title, ref=ref, case=plan and plan["case_id"], route=plan and plan["route"],
+        alert_class=getattr(args, "alert_class", None))
+    if router and episode:
+        log(event="router_shadow" if not live else "router", key=args.key, severity=args.severity, episode=episode, target=target, wake=wake,
+            actual=status, case=plan and plan["case_id"])
+    if status == "collapsed":
+        return "collapsed (not sent)" + (" ref %s" % ref if ref else "") + tag
+    if status == "digest_queued":
+        return "digest (queued for the 19:30 daily digest)" + (" ref %s" % ref if ref else "") + tag
+    return "queued" + (" ref %s" % ref if ref else "") + tag
+
+
+POLICY_FLAGS = ("impact", "action", "evidence", "route", "case", "case_new", "case_owner", "case_title", "correction_of", "report")
+
+
+def uses_policy_flags(args):
+    return any(getattr(args, k, None) for k in POLICY_FLAGS)
+
+
+def dedup_key(args):
+    return "notify:" + args.key
+
+
+def policy_opts(args, P, ctx, ref, item):
+    """Template fields for an alert: title (+ summary) is What happened; 'Reply …' sentences are the decision."""
+    who = None
+    if P:
+        try:
+            who = P.resolve(ctx, getattr(args, "provenance", None), "orkestr-notify", alert_key=args.key)["producer"]
+        except Exception:
+            who = None
+    who = (who or "orkestr-notify").replace(".service", "")
+    title = ("Resolved: " if args.severity == "ok" else "") + args.title
+    evidence = list(getattr(args, "evidence", None) or [])
+    if args.link and args.link.startswith(("http://", "https://")):
+        evidence.append(args.link)
+    report = bool(getattr(args, "report", False))
+    text = (args.summary or "").strip() or "\n".join((args.body or "").splitlines()[:3])
+    if report:
+        text = render_item(item)
+    unit = (ctx or {}).get("unit")
+    source_ref = "journal:%s@%s" % (unit, P.now_iso()) if unit and P else None
+    explicit_case = getattr(args, "case", None) or getattr(args, "case_new", False) or getattr(args, "correction_of", None)
+    return dict(text=text, title=title, impact=getattr(args, "impact", None), action=getattr(args, "action", None), who=who,
+                evidence=evidence, case=getattr(args, "case", None), case_new=getattr(args, "case_new", False),
+                case_owner=getattr(args, "case_owner", None) or ("lead" if getattr(args, "case_new", False) else None),
+                case_title=getattr(args, "case_title", None) or args.title,
+                dedup_key=None if explicit_case else (("notify-class:" + args.alert_class) if getattr(args, "alert_class", None) else dedup_key(args)), correction_of=getattr(args, "correction_of", None),
+                route=("digest" if getattr(args, "alert_repeat", False) else None) or getattr(args, "router_route", None) or getattr(args, "route", None) or ("digest" if getattr(args, "alert_class", None) else "immediate" if report else None), report=report,
+                auto_format=True, severity=args.severity, emoji=None if report else EMOJI[args.severity],
+                decision=args.title.strip().endswith("?"), resolve=args.severity == "ok", ref=ref, source_ref=source_ref)
+
+
+# ---------------------------------------------------------------- formatting
+
+def clip(text, n):
+    text = " ".join(text.split())
+    return text if len(text) <= n else text[: n - 1] + "…"
+
+
+def render_item(item):
+    if item.get("rendered"):
+        return item["rendered"]
+    head = EMOJI[item["severity"]] + " " + ("Resolved: " if item["severity"] == "ok" else "") + clip(item["title"], 140)
+    lines = [clip(l, 200) for l in (item.get("summary") or item["body"]).splitlines() if l.strip()][:4]
+    if item.get("link"):
+        lines.append(item["link"])
+    return "\n".join([head] + lines)
+
+
+def render_batch(items):
+    if len(items) == 1:
+        return render_item(items[0])
+    return "\U0001f514 %d alerts\n\n" % len(items) + "\n\n".join(render_item(i) for i in items)
+
+
+# ---------------------------------------------------------------- delivery
+
+def send_whatsapp(text, conf):
+    """Operator-notice send class of the scoped transport (otcan/orkestr PR #225): parentless, proof-free,
+    journaled and capped per hour. Needs operatorNotifications in the scoped group config."""
+    rid = "opnotice:" + hashlib.sha256((text + str(time.time()) + uuid.uuid4().hex).encode()).hexdigest()[:32]
+    payload = json.dumps({"kind": "operator", "to": conf["chatId"], "requestId": rid, "text": text})
+    env = dict(os.environ, ORKESTR_WA_SCOPED_GROUP_CONFIG=conf["scopedConfig"],
+               ORKESTR_WA_WORKER_SOCKET=conf["workerSocket"], ORKESTR_WA_WORKER_URL="")  # EnvironmentFile would win over unit Environment=
+    run = subprocess.run(["/usr/bin/node", conf["wrapper"], "group-send"], input=payload, capture_output=True,
+                         text=True, timeout=90, env=env)
+    try:
+        reply = json.loads(run.stdout) if run.stdout.strip() else {}
+    except ValueError:
+        reply = {}
+    if run.returncode == 0 and reply.get("ok") and reply.get("ids"):
+        return True, "sent " + ",".join(reply["ids"])[:60]
+    return False, (run.stderr.strip().splitlines() or ["no_output"])[-1][:120]
+
+
+def send_email(items, conf):
+    subject = items[0].get("email_subject") or "[orkestr] " + items[0]["title"]
+    if len(items) > 1:
+        subject = "[orkestr] %d alerts: %s" % (len(items), items[0]["title"])
+    body = "\n\n".join("%s %s\n%s%s" % (EMOJI[i["severity"]], i["title"], i["body"], ("\n" + i["link"]) if i["link"] else "")
+                       for i in items) + "\n\n(Sent by email because WhatsApp delivery to the Orkestr Rust chat failed.)"
+    if os.environ.get("ORKESTR_NOTIFY_EMAIL_DRY_RUN") == "1":
+        print("EMAIL DRY RUN:", subject)
+        return True, "email dry run"
+    mail = conf.get("emailFallback") or {}
+    if not all(mail.get(k) for k in ("user", "dir", "envFile", "to")):
+        return False, "email fallback not configured"
+    run = subprocess.run(["systemd-run", "--wait", "--collect", "--pipe", "-q", "-p", "User=" + mail["user"], "-p", "Group=" + mail["user"],
+                          "-p", "WorkingDirectory=" + mail["dir"], "-p", "EnvironmentFile=" + mail["envFile"],
+                          "/usr/bin/python3", mail["dir"] + "/outlook_send.py", "--provider", "azure", "--to",
+                          mail["to"], "--subject", subject, "--body", body],
+                         capture_output=True, text=True, timeout=120)
+    return run.returncode == 0, "email rc=%d" % run.returncode
+
+
+def send_v2(text, conf, items=()):
+    """Rust (V2) route: post into the chat's V2 conversation as an "Operator" message; the
+    V1<->V2 adapter delivers it to the group through V1 (prefix and debug footer added there).
+    Only when /var/lib/orkestr-coordinator/route.json routes conf["threadId"] to v2."""
+    refs = [i.get("prov_ref") for i in items if i.get("prov_ref")]
+    meta = {"producer": "orkestr-notify (flush)", "trigger": {"kind": "alert", "id": ",".join(i["key"] for i in items)[:200]},
+            "summary": "%d queued alert%s sent as one message" % (len(items), "" if len(items) == 1 else "s")}
+    extra = ["--via", "orkestr-notify", "--provenance", json.dumps(meta)]
+    if len(refs) == 1:
+        extra += ["--parent-ref", refs[0]]
+    elif refs:
+        meta["evidence"] = refs
+        extra[-1] = json.dumps(meta)
+    run = subprocess.run(["/usr/local/bin/orkestr-v2-post", "--thread", conf["threadId"], "--author", "operator",
+                          "--label", "Operator", "--prerendered", "--request-key", "notify-" + hashlib.sha256(text.encode()).hexdigest()[:16] + "-" + uuid.uuid4().hex[:8]]
+                         + extra, input=text, capture_output=True, text=True, timeout=90)
+    if run.returncode == 3:
+        return None, "route v1"
+    out = (run.stdout.strip() or run.stderr.strip() or "no_output").splitlines()[-1][:120]
+    return run.returncode == 0, out
+
+
+def mark_items(items, **fields):
+    P = prov()
+    for i in items:
+        if P and i.get("prov_ref"):
+            P.update(i["prov_ref"], **fields)
+
+
+def record_direct(items, conf, text, transport, ok, detail):
+    """Provenance for a direct (non-V2) send: one ref chained to the queued alert(s)."""
+    P = prov()
+    if not P:
+        return None
+    refs = [i.get("prov_ref") for i in items if i.get("prov_ref")]
+    meta = {"producer": "orkestr-notify (flush)", "trigger": {"kind": "alert", "id": ",".join(i["key"] for i in items)[:200]},
+            "evidence": refs[1:]}
+    ref = P.record("orkestr-notify (%s)" % transport, P.gather("orkestr-notify"), meta, parent_ref=refs[0] if refs else None,
+                   author="operator", label="Operator", v1_thread=conf.get("threadId"), chat=conf.get("chatId"), transport=transport,
+                   status="delivered" if ok else "failed", text=text, note=None if ok else str(detail)[:200])
+    if ok and ref and transport == "fallback":
+        for wa in str(detail).replace("sent ", "", 1).split(","):
+            if wa.strip():
+                P.add_delivery(ref, P.stanza(wa.strip()), wa.strip(), None, P.now_iso(), "delivered", "fallback_send")
+    return ref
+
+
+def deliver(items, conf, target="platform"):
+    text = render_batch(items)
+    if target != "platform":
+        router = load_router()
+        tid = resolve_target(router, target, conf) if router else None
+        if tid:
+            try:
+                ok, why = send_v2(text, dict(conf, threadId=tid), items)
+            except Exception as error:
+                ok, why = False, "v2 %s: %s" % (type(error).__name__, str(error)[:100])
+            if ok:
+                mark_items(items, v2_post_id=why.split()[2] if len(why.split()) > 2 else None, transport="v2")
+                log(event="delivered", via="v2:" + target, n=len(items), detail=why)
+                return True
+            log(event="router_target_failed", target=target, n=len(items), detail=why)
+        else:
+            log(event="router_target_unverified", target=target, n=len(items))
+        text = "(meant for the %s thread; its route could not be used, so it came here)\n" % target + text  # never lost: Orkestr Rust gets it
+    try:
+        ok, why = send_v2(text, conf, items)
+    except Exception as error:
+        ok, why = False, "v2 %s: %s" % (type(error).__name__, str(error)[:100])
+    if ok:
+        parts = why.split()
+        post = parts[2] if len(parts) > 2 and parts[:2] == ["ok", "v2"] else None
+        mark_items(items, v2_post_id=post, transport="v2" if post else "dry_run")
+        log(event="delivered", via="v2", n=len(items), detail=why)
+        return True
+    if ok is False:
+        log(event="v2_failed", n=len(items), detail=why)
+    try:
+        ok, why = send_whatsapp(text, conf)
+    except Exception as error:  # proof db / node / socket problems all end in the email fallback
+        ok, why = False, "%s: %s" % (type(error).__name__, str(error)[:100])
+    ref = record_direct(items, conf, text, "fallback", ok, why)
+    if ok:
+        mark_items(items, transport="fallback", status="delivered", note="sent directly as " + str(ref))
+        log(event="delivered", via="whatsapp", n=len(items), detail=why, ref=ref)
+        return True
+    log(event="whatsapp_failed", n=len(items), detail=why)
+    ok, why2 = send_email(items, conf)
+    ref = record_direct(items, conf, text, "email", ok, why2)
+    mark_items(items, transport="email", status="delivered" if ok else "queued", note="email " + str(ref))
+    log(event="delivered" if ok else "email_failed", via="email", n=len(items), detail=why2)
+    return ok
+
+
+def take(directory):
+    return sorted(directory.glob("*.json")) if directory.exists() else []
+
+
+def flush(conf, wait, retry_only):
+    if not retry_only and wait:
+        time.sleep(wait)  # batch window: everything queued meanwhile goes in the same message
+    INFLIGHT = LIB / "inflight"
+    with Lock():  # claim the files, then deliver without holding the lock so enqueues never block
+        INFLIGHT.mkdir(mode=0o700, exist_ok=True)
+        claimed = []
+        for f in (take(RETRY) if retry_only else take(SPOOL) + take(RETRY)):
+            dest = INFLIGHT / f.name
+            os.replace(f, dest)
+            claimed.append(dest)
+        claimed += [f for f in take(INFLIGHT) if f not in claimed]  # a crashed earlier flush
+    items = []
+    for f in claimed:
+        try:
+            items.append((f, json.loads(f.read_text())))
+        except ValueError:
+            f.rename(f.with_suffix(".bad"))
+    if not items:
+        return 0
+    latest, dropped = {}, set()
+    for f, item in sorted(items, key=lambda x: x[1]["at"]):
+        slot = item["key"] + "|" + item.get("target", "platform")
+        old = latest.get(slot)
+        if old and item["severity"] == "ok" and old["severity"] != "ok":
+            dropped.add(slot)  # raised and cleared inside one window: nothing to report
+        latest[slot] = item
+    batch = [i for k, i in sorted(latest.items(), key=lambda kv: kv[1]["at"]) if k not in dropped]
+    groups = {}
+    for i in batch:
+        groups.setdefault(i.get("target", "platform"), []).append(i)
+    ok_groups = {t: deliver(g, conf, t) for t, g in groups.items()}
+    delivered = all(ok_groups.values())
+    with Lock():
+        for f, it in items:
+            if ok_groups.get(it.get("target", "platform"), True):
+                f.unlink(missing_ok=True)
+            else:
+                RETRY.mkdir(mode=0o700, exist_ok=True)
+                os.replace(f, RETRY / f.name)
+    return 0 if delivered else 1
+
+
+def router_report(since_days=7):
+    """Shadow/live router comparison from the log: what the old path posted vs what the router posts, per key. Never prints text."""
+    cutoff = datetime.fromtimestamp(time.time() - since_days * 86400, timezone.utc).isoformat(timespec="seconds")
+    seen, old_posts = {}, {}
+    try:
+        lines = LOG.read_text().splitlines()
+    except OSError:
+        return "no log"
+    for line in lines:
+        try:
+            e = json.loads(line)
+        except ValueError:
+            continue
+        if e.get("at", "") < cutoff:
+            continue
+        if e.get("event") in ("router_shadow", "router"):
+            row = seen.setdefault(e["key"], {"target": e.get("target"), "wake": e.get("wake"), "post": 0, "repeat": 0, "resolve": 0, "actual_imm": 0})
+            kind = e["episode"]
+            row["post" if kind in ("post", "rise", "restart", "remind") else kind if kind in ("repeat", "resolve") else "post"] += 1
+            row["target"], row["wake"] = e.get("target"), e.get("wake")
+            if e.get("actual") == "queued":
+                row["actual_imm"] += 1
+    out = ["router report, last %d days (posts = what live mode sends immediately; actual = what the running mode queued immediately)" % since_days,
+           "%-52s %-13s %5s %6s %7s %6s" % ("key", "target", "posts", "digest", "resolve", "actual")]
+    tot = [0, 0, 0]
+    for k, r in sorted(seen.items(), key=lambda kv: -kv[1]["actual_imm"]):
+        out.append("%-52s %-13s %5d %6d %7d %6d%s" % (k[:52], r["target"], r["post"], r["repeat"], r["resolve"], r["actual_imm"], "  ALWAYS-WAKE" if r["wake"] else ""))
+        tot[0] += r["post"] + r["resolve"]; tot[1] += r["repeat"]; tot[2] += r["actual_imm"]
+    out.append("total: router would post %d (incl. resolutions), digest %d repeats; running mode queued %d immediate" % tuple(tot))
+    return "\n".join(out)
+
+
+def resolvers(conf):
+    """Send 'resolved' for alerting keys whose source reports healthy again (sources with no recovery hook)."""
+    for r in conf.get("resolvers", []):
+        try:
+            data = json.loads(Path(r["stateFile"]).read_text())
+        except (OSError, ValueError):
+            continue
+        if all(data.get(k) == v for k, v in r["healthyWhen"].items()):
+            args = argparse.Namespace(key=r["key"], severity="ok", title=r["title"], body=r.get("body", ""), summary="", link="", email_subject=r.get("emailSubject", ""),
+                                      evidence=["log:" + r["stateFile"]])
+            enqueue(args, conf)
+
+
+def main():
+    p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    p.add_argument("--key")
+    p.add_argument("--severity", choices=sorted(RANK))
+    p.add_argument("--title")
+    p.add_argument("--body", default="")
+    p.add_argument("--summary", default="", help="short text for WhatsApp (2-4 lines); --body is the full text used for the email fallback")
+    p.add_argument("--link", default="")
+    p.add_argument("--email-subject", default="")
+    p.add_argument("--router-report", nargs="?", const=7, type=int, metavar="DAYS", help="compare the router (shadow or live) with the running path from the log")
+    p.add_argument("--flush", action="store_true", help="(service) deliver the queue after the batch window")
+    p.add_argument("--retry", action="store_true", help="(timer) run resolvers and retry the failed queue")
+    p.add_argument("--wait", type=float, default=None)
+    p.add_argument("--provenance", default=os.environ.get("ORKESTR_PROVENANCE"),
+                   help="JSON {producer, model, trigger:{kind,id}, parent_ref, evidence:[...], summary} (env ORKESTR_PROVENANCE)")
+    p.add_argument("--parent-ref", default=os.environ.get("ORKESTR_PARENT_REF"), help="provenance ref of the previous hop")
+    p.add_argument("--auto-context", help=argparse.SUPPRESS)
+    g = p.add_argument_group("owner-post policy")
+    g.add_argument("--impact", help="Impact on you: line (default: none for info/ok, 'not stated by the sender' otherwise)")
+    g.add_argument("--action", help="Action/decision: line (default: 'Reply …' sentences of the summary, else none)")
+    g.add_argument("--evidence", action="append", default=[], help="evidence ref (repeat), see orkestr-case --help")
+    g.add_argument("--route", choices=["immediate", "digest"], help="override the severity mapping (info/ok digest, warn/crit immediate)")
+    g.add_argument("--report", action="store_true", help="scheduled report (format-exempt, immediate)")
+    g.add_argument("--case"); g.add_argument("--case-new", action="store_true"); g.add_argument("--case-owner"); g.add_argument("--case-title")
+    g.add_argument("--correction-of")
+    args = p.parse_args()
+    if os.geteuid() != 0:
+        extra = []
+        P = prov()
+        if P and not (args.flush or args.retry):
+            try:
+                extra = ["--auto-context", P.encode_ctx(P.gather("orkestr-notify"))]
+            except Exception:
+                extra = []
+        os.execvp("sudo", ["sudo", "-n", sys.executable, os.path.abspath(__file__)] + sys.argv[1:] + extra)
+    if args.router_report is not None:
+        print(router_report(args.router_report))
+        return 0
+    conf = cfg()
+    if args.flush or args.retry:
+        if args.retry:
+            resolvers(conf)
+            if take(SPOOL):
+                return 0  # the path unit's flush owns the fresh queue
+        wait = 0 if args.retry else (args.wait if args.wait is not None else float(conf.get("batchWaitSec", 30)))
+        return flush(conf, wait, args.retry)
+    if not (args.key and args.severity and args.title):
+        p.error("--key, --severity and --title are required")
+    print("orkestr-notify:", enqueue(args, conf))
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

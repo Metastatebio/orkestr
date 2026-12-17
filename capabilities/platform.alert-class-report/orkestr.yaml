@@ -1,0 +1,24 @@
+schema_version: 1
+id: platform.alert-class-report
+kind: host_tool
+version: 1.0.0
+owner:
+  thread: thread:orkestr-rust
+grants:
+  default: deny
+  chats: []
+permissions: [fs:read:notify-log]
+trigger: null
+subscribes: []
+operations:
+  - name: report
+    permissions: [fs:read:notify-log]
+    input_schema: schemas/report.json
+alert_route:
+  default: warn
+  to: owner_thread
+  escalate: owner_digest
+health:
+  probe: bin/health
+  interval: 10m
+  stale_after: 30m

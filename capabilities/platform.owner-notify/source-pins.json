@@ -1,0 +1,138 @@
+{
+  "schema": 1,
+  "id": "platform.owner-notify",
+  "version": "1.0.0",
+  "task": "W1-08",
+  "epic": "ORK-921",
+  "host_row": "ops/owner-alerts-20261110",
+  "source_repo": "Metastatebio/orkestr-personal",
+  "source_commit": "fa843c7cf0c7e51a4453e67e18868305857391d5",
+  "disposition": "moved",
+  "host_config_required": [
+    "/etc/orkestr-notify/router.json (private targets and thread ids stay in Host)",
+    "/etc/orkestr-notify/config.json gains an emailFallback block {user, dir, envFile, to}; the installed copy keeps the owner defaults until then",
+    "orkestr-de-wa, whatsapp-can-de-person and send-guard.mjs (send as the owner) stay in Host"
+  ],
+  "files": [
+    {
+      "path": "bin/orkestr-notify",
+      "kind": "code",
+      "source_path": "ops/owner-alerts-20261110/usr/local/bin/orkestr-notify",
+      "source_commit": "400caebad940cfd18564642dbdb16346915466cc",
+      "source_sha256": "6a1091885bd671945abce667ff8d87f7fd0e96eb43a8f5f22507fb2d6bbd6ecd",
+      "payload_sha256": "da74bd3e00405f316639c5fe46bd2868f7519af27667562b67f996a82605ee80",
+      "patched": true,
+      "installed_path": "/usr/local/bin/orkestr-notify",
+      "installed_sha256": "6a1091885bd671945abce667ff8d87f7fd0e96eb43a8f5f22507fb2d6bbd6ecd",
+      "installed_matches_source": true
+    },
+    {
+      "path": "lib/orkestr-provenance/post_policy.py",
+      "kind": "code",
+      "source_path": "ops/owner-alerts-20261110/usr/local/lib/orkestr-provenance/post_policy.py",
+      "source_commit": "fa843c7cf0c7e51a4453e67e18868305857391d5",
+      "source_sha256": "9f90696a7d7cb4565fc468d542a7373bc2f448c1c959ac30eb6e45a75fd8fa58",
+      "payload_sha256": "9f90696a7d7cb4565fc468d542a7373bc2f448c1c959ac30eb6e45a75fd8fa58",
+      "patched": false,
+      "installed_path": "/usr/local/lib/orkestr-provenance/post_policy.py",
+      "installed_sha256": "9f90696a7d7cb4565fc468d542a7373bc2f448c1c959ac30eb6e45a75fd8fa58",
+      "installed_matches_source": true
+    },
+    {
+      "path": "config/alert-classes.json",
+      "kind": "config",
+      "source_path": "ops/owner-alerts-20261110/etc/orkestr-notify/alert-classes.json",
+      "source_commit": "fa843c7cf0c7e51a4453e67e18868305857391d5",
+      "source_sha256": "50eaf6ebaf3c7d88e42e751104544320f31be26fe177a9b21abac6dbd808d3b1",
+      "payload_sha256": "50eaf6ebaf3c7d88e42e751104544320f31be26fe177a9b21abac6dbd808d3b1",
+      "patched": false,
+      "installed_path": "/etc/orkestr-notify/alert-classes.json",
+      "installed_sha256": "50eaf6ebaf3c7d88e42e751104544320f31be26fe177a9b21abac6dbd808d3b1",
+      "installed_matches_source": true
+    },
+    {
+      "path": "README.host-install.md",
+      "kind": "doc",
+      "source_path": "ops/owner-alerts-20261110/README.md",
+      "source_commit": "fa843c7cf0c7e51a4453e67e18868305857391d5",
+      "source_sha256": "29689a4fc1dc50818d5f823503cf918c3b508255ab93137076ff525b899c0df3",
+      "payload_sha256": "29689a4fc1dc50818d5f823503cf918c3b508255ab93137076ff525b899c0df3",
+      "patched": false,
+      "installed_path": null,
+      "installed_sha256": null,
+      "installed_matches_source": null
+    },
+    {
+      "path": "config/router.sample.json",
+      "kind": "config",
+      "source_path": null,
+      "source_commit": null,
+      "source_sha256": null,
+      "payload_sha256": "053924549cf0aa091f4baa2b15c126e637d5b381e8e11d270b14d0dc21209d96",
+      "patched": false,
+      "installed_path": null,
+      "installed_sha256": null,
+      "installed_matches_source": null,
+      "note": "synthetic sample or sanitized derivative; the private original stays in Host"
+    },
+    {
+      "path": "tests/test_alert_router.py",
+      "kind": "test",
+      "source_path": null,
+      "source_commit": null,
+      "source_sha256": null,
+      "payload_sha256": "86d41842f02d40d435396ded4791283109f9a19320f6cbe83ed8486a85942b07",
+      "patched": false,
+      "installed_path": null,
+      "installed_sha256": null,
+      "installed_matches_source": null,
+      "note": "ported from Host PR #483 tests/test_alert_router.py with synthetic fixtures"
+    },
+    {
+      "path": "tests/test_alert_classes.py",
+      "kind": "test",
+      "source_path": null,
+      "source_commit": null,
+      "source_sha256": null,
+      "payload_sha256": "ba915b5d736c161250c662880c0e715c2078d64b4169d260d94fb19113945f19",
+      "patched": false,
+      "installed_path": null,
+      "installed_sha256": null,
+      "installed_matches_source": null,
+      "note": "ported from Host PR #483 tests/test_alert_router.py with synthetic fixtures"
+    },
+    {
+      "path": "tests/test_email_fallback.py",
+      "kind": "test",
+      "source_path": null,
+      "source_commit": null,
+      "source_sha256": null,
+      "payload_sha256": "0b5de2015fea400468d022bd8ec64dbbb5d0657f2d17e0d032ea7840ef6d5776",
+      "patched": false,
+      "installed_path": null,
+      "installed_sha256": null,
+      "installed_matches_source": null,
+      "note": "ported from Host PR #483 tests/test_alert_router.py with synthetic fixtures"
+    },
+    {
+      "path": "bin/health",
+      "kind": "code",
+      "source_path": null,
+      "source_commit": null,
+      "source_sha256": null,
+      "payload_sha256": "25805717feef6ce04ea9d6fb684aae462f7727bb0dbf9353753a17ea7447b965",
+      "patched": false,
+      "installed_path": null,
+      "installed_sha256": null,
+      "installed_matches_source": null,
+      "note": "new in the product: effect-free integrity and compile probe"
+    }
+  ],
+  "source_commit_alert_router": "400caebad940cfd18564642dbdb16346915466cc",
+  "source_note": "orkestr-notify is taken from Host PR #483 head (alert router, shadow mode); that is the installed copy.",
+  "timer_parity": {
+    "manifest_schedule": null,
+    "source_timer": null,
+    "daemon_without_unit": false
+  }
+}

@@ -1,0 +1,10 @@
+[Unit]
+Description=Run the fresh-session actor every 10 minutes
+
+[Timer]
+OnBootSec=15min
+OnUnitActiveSec=10min
+AccuracySec=1min
+
+[Install]
+WantedBy=timers.target

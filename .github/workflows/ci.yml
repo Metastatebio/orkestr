@@ -199,6 +199,12 @@ jobs:
         env:
           PYTHONDONTWRITEBYTECODE: '1'
         run: python3 -B -I -S -m unittest discover -s tools/tests -p test_binary_size_budget.py -v
+      - name: Platform capability provenance, parity and unit tests
+        env:
+          PYTHONDONTWRITEBYTECODE: '1'
+        run: |
+          python3 -B -I -S -m unittest discover -s tests/capabilities -p test_platform_monitors.py -v
+          python3 -B -I -S tests/capabilities/run_capability_tests.py
       - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6.5.0
         with:
           node-version: "22"

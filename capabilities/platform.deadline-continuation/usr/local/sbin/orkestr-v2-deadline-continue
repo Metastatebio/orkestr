@@ -1,0 +1,345 @@
+#!/usr/bin/python3
+"""Continue a Deep turn that its window's work deadline stopped (ORK ticket: deadline-cut continuation).
+
+A window has a fixed work deadline. When a Deep turn is still running at that moment, Core stops it
+(cancellation `execution-window-work-deadline`); host-tool results still on their way never reach it,
+and nothing resumes the task unless a person notices (2026-12-02: a PR merge request was cut at the
+4-hour deadline while its host.exec calls were running). Release cuts already get a continuation
+(train force_resume); this does the same for deadline cuts.
+
+Every pass: read Core (read-only) for Deep runs stopped by the work deadline in the last LOOKBACK_S,
+post one continuation message per run (client_message_id `deadline-continuation-<run>`; Core admits a
+replay only once), and admit it the way the owner's composer does: join the active window, follow a
+closed one, or open the first. A first run only records the existing cuts (baseline). No Core writes
+other than through the owner API; prints no secret.
+"""
+import datetime as dt
+import http.client
+import json
+import os
+import re
+import sqlite3
+import subprocess
+import sys
+import time
+from pathlib import Path
+
+CORE = '/var/lib/orkestr-core/data/core.sqlite3'
+STATE = '/var/lib/orkestr-v2-deadline-continue/state.json'
+OWNER_CREDENTIALS = '/var/lib/orkestr-v2-pilot/owner-credentials.json'
+V2_URL = 'http://127.0.0.1:19822'
+V2_ORIGIN = os.environ.get('ORKESTR_V2_ORIGIN', 'https://core.invalid')
+RESULTS_DIR = '/var/lib/orkestr-coordinator/host-tool-results'
+NOTIFY = '/usr/local/bin/orkestr-notify'
+CUT_KEY = 'execution-window-work-deadline'
+LOOKBACK_S = 6 * 3600
+GIVE_UP_S = 3 * 3600
+STALE_REQUEST_UNCERTAIN = 3  # as in orkestr-peer-note: then check whether the frozen request is outdated
+SETTLING = ('opening', 'retiring', 'reconciliation_required')
+TIMEOUT_S = 20
+NET_ERRORS = (OSError, http.client.HTTPException)
+UUID_RE = re.compile(r'[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}')
+
+CUTS_SQL = """SELECT r.id,r.conversation_id,r.message_id,ce.occurred_at FROM production_cancellations c
+ JOIN production_runs r ON r.id=c.run_id JOIN events ce ON ce.id=c.event_id
+ WHERE c.request_key=? AND r.role='deep' AND ce.occurred_at>=? ORDER BY ce.occurred_at"""
+# Results of the cut run that it never received: not taken by any run, and arrived after the stop,
+# retired as superseded, or held by the Stop of that same run.
+UNDELIVERED_SQL = """SELECT m.request_key FROM source_admission_fences f JOIN messages m ON m.id=f.message_id
+ JOIN events e ON e.message_id=m.id AND e.kind='message_accepted'
+ WHERE f.source_run_id=? AND m.request_key LIKE 'automatic-host-result-%'
+ AND NOT EXISTS(SELECT 1 FROM production_runs t WHERE t.message_id=m.id OR t.event_id=e.id)
+ AND (e.occurred_at>=?
+  OR EXISTS(SELECT 1 FROM owner_input_retirements x WHERE x.event_id=e.id AND x.reason='source_superseded')
+  OR EXISTS(SELECT 1 FROM production_held_inputs h JOIN production_stop_boundaries b ON b.event_id=h.boundary_event_id
+            WHERE h.event_id=e.id AND b.run_id=f.source_run_id))
+ ORDER BY e.occurred_at"""
+INPUT_SQL = """SELECT m.text,e.occurred_at FROM messages m LEFT JOIN events e ON e.message_id=m.id AND e.kind='message_accepted'
+ WHERE m.id=?"""
+
+
+class Failed(Exception):
+    pass
+
+
+def iso(seconds):
+    return dt.datetime.fromtimestamp(seconds, dt.timezone.utc).strftime('%Y-%m-%dT%H:%M:%S.000Z')
+
+
+def berlin(stamp):
+    """`HH:MM Berlin` for a Core ISO timestamp (CET/CEST without tz data: last Sunday rule)."""
+    when = dt.datetime.strptime(stamp[:19], '%Y-%m-%dT%H:%M:%S').replace(tzinfo=dt.timezone.utc)
+    try:
+        from zoneinfo import ZoneInfo
+        local = when.astimezone(ZoneInfo('Europe/Berlin'))
+    except Exception:
+        local = when + dt.timedelta(hours=1)
+    return local.strftime('%H:%M') + ' Berlin'
+
+
+def gist(text):
+    text = re.sub(r'^\[Chat rules [^\]]*\]\s*', '', text or '')
+    text = re.sub(r'\s+', ' ', text).strip()
+    return text[:140] + ('…' if len(text) > 140 else '')
+
+
+def operation(request_key):
+    value = request_key[len('automatic-host-result-'):]
+    return re.sub(r'-hop\d+$', '', value)
+
+
+def compose(cut_at, input_text, input_at, results):
+    lines = ['[Orkestr notice (not typed by Can)] Your previous turn was stopped by this window\'s work deadline at '
+             f'{berlin(cut_at)}, before it finished; not by you or Can.']
+    if input_text:
+        lines.append(f'It was working on the input from {berlin(input_at) if input_at else "earlier"}: "{gist(input_text)}"')
+    if results:
+        files = ', '.join(f'{RESULTS_DIR}/{operation(key)}.json' for key in results[:12])
+        more = '' if len(results) <= 12 else f' (+{len(results) - 12} more)'
+        lines.append(f'{len(results)} host-tool result(s) never reached that turn; their files: {files}{more}.')
+    lines.append('Check what is already done, then finish only what is missing. Don\'t repeat sends, posts, merges '
+                 'or payments that already happened. Reply to the chat as usual.')
+    return '\n'.join(lines)
+
+
+def cuts(db, since):
+    """[{run, conversation, cut_at, text}] for Deep runs the work deadline stopped since `since`."""
+    found = []
+    for run, conversation, message, cut_at in db.execute(CUTS_SQL, (CUT_KEY, since)).fetchall():
+        results = [row[0] for row in db.execute(UNDELIVERED_SQL, (run, cut_at)).fetchall()]
+        row = db.execute(INPUT_SQL, (message,)).fetchone()
+        found.append(dict(run=run, conversation=conversation, cut_at=cut_at, results=results,
+                          text=compose(cut_at, row[0] if row else None, row[1] if row else None, results)))
+    return found
+
+
+def window_request(item, current):
+    attempt = item.get('attempts', 0) + 1
+    body = {'request_key': 'deadline-continuation-window-%s-%d' % (item['run'], attempt),
+            'input_message_id': item['message_id'], 'input_event_id': item['event_id'],
+            'input_request_key': item['client_message_id'],
+            'expected_generation': 0 if current is None else current['generation'],
+            'window_id': None, 'predecessor_window_id': None}
+    if current is not None and current['state'] == 'active':
+        body['window_id'] = current['window_id']
+    elif current is not None:
+        body['predecessor_window_id'] = current['window_id']
+    return body
+
+
+def outdated(body, current):
+    if body.get('window_id'):
+        return current is None or current['window_id'] != body['window_id'] or current['state'] != 'active'
+    if current is None:
+        return body.get('expected_generation') != 0
+    return current['generation'] != body.get('expected_generation')
+
+
+def window_status(v2, conv):
+    status, value = v2.call('GET', '/api/v2/conversations/%s/window' % conv)
+    if status == 204:
+        return None
+    if status != 200 or type(value) is not dict or type(value.get('generation')) is not int \
+            or not UUID_RE.fullmatch(str(value.get('window_id'))):
+        raise OSError('window status %s' % status)
+    return value
+
+
+def error_code(value):
+    if type(value) is not dict:
+        return ''
+    code = value.get('code') or value.get('error') or ''
+    return str(code.get('code') if isinstance(code, dict) else code)
+
+
+def advance(v2, item):
+    """One step for a pending continuation. Returns 'posted' | 'admitted' | 'waiting' | 'retired'."""
+    conv = item['conversation']
+    if not item.get('message_id'):
+        try:
+            status, value = v2.call('POST', '/api/v2/conversations/%s/messages' % conv,
+                                    {'client_message_id': item['client_message_id'], 'text': item['text']})
+        except NET_ERRORS:
+            return 'waiting'
+        if status in (200, 201, 202) and type(value) is dict and value.get('status') == 'accepted' \
+                and UUID_RE.fullmatch(str(value.get('message_id'))) and UUID_RE.fullmatch(str(value.get('event_id'))):
+            item.update(message_id=value['message_id'], event_id=value['event_id'])
+        else:
+            item['last'] = 'post %s %s' % (status, error_code(value))
+            return 'waiting'
+    body = item.get('window_request')
+    if body is None:
+        try:
+            current = window_status(v2, conv)
+        except NET_ERRORS:
+            return 'waiting'
+        if current is not None and current.get('state') in SETTLING:
+            item['last'] = 'window ' + current['state']
+            return 'waiting'
+        body = item['window_request'] = window_request(item, current)
+        item['attempts'] = item.get('attempts', 0) + 1
+        item['uncertain'] = 0
+    try:
+        status, value = v2.call('POST', '/api/v2/conversations/%s/window' % conv, body)
+    except NET_ERRORS:
+        return 'waiting'  # the same request again: Core admits it at most once
+    code = error_code(value)
+    if status >= 500 or status == 408:
+        item['uncertain'] = item.get('uncertain', 0) + 1
+        item['last'] = 'window %s %s' % (status, code or 'unavailable')
+        if item['uncertain'] >= STALE_REQUEST_UNCERTAIN and not item.get('server_queued'):
+            try:
+                if outdated(body, window_status(v2, conv)):
+                    item['window_request'] = None  # rebuilt next pass; Core keeps one input per event
+            except NET_ERRORS:
+                pass
+        return 'waiting'
+    if status in (200, 201):
+        return 'admitted'
+    if status == 202 and type(value) is dict and value.get('state') in ('queued', 'dispatched'):
+        return 'admitted'  # Core queued it durably and opens the window itself
+    if status == 409 and code == 'window_input_retired':
+        return 'retired'
+    if status == 409 and code in ('window_busy', 'provider_policy_handoff_blocked'):
+        item['last'] = 'window ' + code
+        if code == 'provider_policy_handoff_blocked':
+            return 'admitted'
+        return 'waiting'
+    item['window_request'] = None  # fenced or refused: the next pass asks with the current window
+    item['last'] = 'window %s %s' % (status, code or 'refused')
+    return 'waiting'
+
+
+class V2:
+    """The owner API with the stored owner login (a browser session, logged out at the end)."""
+
+    def __init__(self, url=V2_URL, credentials=OWNER_CREDENTIALS):
+        hostport = url[len('http://'):].rstrip('/')
+        self.host, _, port = hostport.partition(':')
+        self.port, self.credentials, self.cookie, self.csrf = int(port or 80), credentials, '', ''
+
+    def call(self, method, path, body=None):
+        headers = {'Origin': V2_ORIGIN, 'Host': V2_ORIGIN[len('https://'):], 'Accept': 'application/json'}
+        data = None
+        if body is not None:
+            data = json.dumps(body).encode()
+            headers['Content-Type'] = 'application/json'
+        if self.cookie:
+            headers['Cookie'] = self.cookie
+            if method != 'GET':
+                headers['x-orkestr-csrf'] = self.csrf
+        conn = http.client.HTTPConnection(self.host, self.port, timeout=TIMEOUT_S)
+        try:
+            conn.request(method, path, body=data, headers=headers)
+            response = conn.getresponse()
+            raw = response.read(1 << 20)
+            self._set_cookie = response.getheader('Set-Cookie') or ''
+        finally:
+            conn.close()
+        try:
+            value = json.loads(raw) if raw else None
+        except ValueError:
+            value = None
+        return response.status, value
+
+    def __enter__(self):
+        owner = json.loads(Path(self.credentials).read_text())
+        try:
+            status, value = self.call('POST', '/api/v2/browser/session',
+                                      {'username': owner.get('username'), 'password': owner.get('password')})
+        finally:
+            owner = None
+        if status != 200 or type(value) is not dict:
+            raise Failed('v2_login_failed %s' % status)
+        self.cookie, self.csrf = self._set_cookie.split(';')[0], str(value.get('csrf_token') or '')
+        return self
+
+    def __exit__(self, *exc):
+        if self.cookie:
+            try:
+                self.call('DELETE', '/api/v2/browser/session')
+            except NET_ERRORS:
+                pass
+
+
+def notify(args):
+    try:
+        subprocess.run([NOTIFY] + args, stdin=subprocess.DEVNULL, capture_output=True, timeout=30,
+                       env={'PATH': '/usr/bin:/bin', 'PYTHONDONTWRITEBYTECODE': '1', 'LANG': 'C.UTF-8'})
+    except (OSError, subprocess.TimeoutExpired):
+        pass
+
+
+def load_state(path):
+    try:
+        return json.loads(Path(path).read_text())
+    except FileNotFoundError:
+        return None
+
+
+def save_state(path, value):
+    path = Path(path)
+    path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
+    temporary = path.with_suffix('.tmp')
+    with open(os.open(temporary, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600), 'w') as stream:
+        json.dump(value, stream, sort_keys=True)
+        stream.flush()
+        os.fsync(stream.fileno())
+    temporary.replace(path)
+
+
+def run_once(core=CORE, state_path=STATE, client=None, clock=time.time, alert=notify):
+    now = clock()
+    db = sqlite3.connect('file:%s?mode=ro' % core, uri=True, timeout=10)
+    try:
+        found = cuts(db, iso(now - LOOKBACK_S))
+    finally:
+        db.close()
+    state = load_state(state_path)
+    if state is None:  # first run: existing cuts are history, never continued after the fact
+        save_state(state_path, {'done': {c['run']: 'baseline' for c in found}, 'pending': {}})
+        return {'ok': True, 'baseline': len(found)}
+    done, pending = state.setdefault('done', {}), state.setdefault('pending', {})
+    fresh = False
+    for cut in found:
+        if cut['run'] not in done and cut['run'] not in pending:
+            pending[cut['run']] = dict(cut, client_message_id='deadline-continuation-' + cut['run'], since=now)
+            fresh = True
+    if fresh:
+        # Freeze each continuation's text before its first post: a replay after a lost answer or a
+        # restart must send exactly the same message under the same key (review).
+        save_state(state_path, state)
+    outcome = {'ok': True, 'admitted': 0, 'waiting': 0, 'given_up': 0}
+    if pending:
+        with (client or V2()) as v2:
+            for run, item in sorted(pending.items()):
+                result = advance(v2, item)
+                save_state(state_path, state)  # checkpoint each step (message ids, frozen request)
+                if result in ('admitted', 'retired'):
+                    done[run] = result
+                    del pending[run]
+                    outcome['admitted'] += result == 'admitted'
+                elif now - item['since'] > GIVE_UP_S:
+                    done[run] = 'given_up'
+                    del pending[run]
+                    outcome['given_up'] += 1
+                    alert(['--key', 'deadline-continuation-given-up:' + run, '--severity', 'warn',
+                           '--title', 'A deadline-cut turn could not be continued',
+                           '--summary', 'Run %s in conversation %s: %s' % (run[:8], item['conversation'][:8],
+                                                                          item.get('last', 'unknown')),
+                           '--impact', 'the chat may not resume the task its deadline stopped',
+                           '--action', 'admit the posted continuation or post one by hand'])
+                else:
+                    outcome['waiting'] += 1
+    # Forget finished runs once they leave the lookback window.
+    recent = {c['run'] for c in found}
+    state['done'] = {run: value for run, value in done.items() if run in recent or run in pending}
+    save_state(state_path, state)
+    return outcome
+
+
+if __name__ == '__main__':
+    if os.geteuid() != 0:
+        raise SystemExit('root_required')
+    os.umask(0o077)
+    print(json.dumps(run_once()))

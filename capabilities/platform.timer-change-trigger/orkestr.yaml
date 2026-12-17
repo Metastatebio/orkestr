@@ -1,0 +1,23 @@
+schema_version: 1
+id: platform.timer-change-trigger
+kind: watcher
+version: 1.0.0
+owner:
+  thread: thread:orkestr-rust
+grants:
+  default: deny
+  chats: []
+permissions: [core:write:timer-trigger, fs:read:owner-session, alert:post:owner-digest]
+trigger:
+  schedule: "*:0/2"
+  overlap: skip
+  deadline: 10m
+subscribes: []
+alert_route:
+  default: warn
+  to: owner_thread
+  escalate: owner_digest
+health:
+  probe: bin/health
+  interval: 10m
+  stale_after: 30m

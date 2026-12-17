@@ -1,0 +1,166 @@
+{
+  "schema": 1,
+  "id": "platform.window-queue-watch",
+  "version": "1.0.0",
+  "task": "W1-08",
+  "epic": "ORK-921",
+  "host_row": "ops/window-queue-watch",
+  "source_repo": "Metastatebio/orkestr-personal",
+  "source_commit": "fa843c7cf0c7e51a4453e67e18868305857391d5",
+  "disposition": "moved",
+  "host_config_required": [
+    "The launcher names a content-addressed module directory; recompute it (README) after changing a module"
+  ],
+  "files": [
+    {
+      "path": "orkestr-v2-window-queue-watch",
+      "kind": "code",
+      "source_path": "ops/window-queue-watch/usr/local/libexec/orkestr-v2-window-queue-watch",
+      "source_commit": "fa843c7cf0c7e51a4453e67e18868305857391d5",
+      "source_sha256": "39cb612965f415349985f5bd7bee2588d2ab04e78b60183e8db13f86f411cf18",
+      "payload_sha256": "39cb612965f415349985f5bd7bee2588d2ab04e78b60183e8db13f86f411cf18",
+      "patched": false,
+      "installed_path": "/usr/local/libexec/orkestr-v2-window-queue-watch",
+      "installed_sha256": "39cb612965f415349985f5bd7bee2588d2ab04e78b60183e8db13f86f411cf18",
+      "installed_matches_source": true
+    },
+    {
+      "path": "lib/src/settlement_store.py",
+      "kind": "code",
+      "source_path": "ops/window-queue-watch/usr/local/libexec/orkestr-v2-window-queue-watch.d/src/settlement_store.py",
+      "source_commit": "fa843c7cf0c7e51a4453e67e18868305857391d5",
+      "source_sha256": "bdb6fbe72c1805cc569806a4087156492c9ffb9c520f5297d6f7e334c96018db",
+      "payload_sha256": "bdb6fbe72c1805cc569806a4087156492c9ffb9c520f5297d6f7e334c96018db",
+      "patched": false,
+      "installed_path": "/usr/local/libexec/orkestr-v2-window-queue-watch.d/9614f629e54b1229ddecf885d654adf2a8717e8e5a43cdb8a348f62ccc249efd/settlement_store.py",
+      "installed_sha256": "bdb6fbe72c1805cc569806a4087156492c9ffb9c520f5297d6f7e334c96018db",
+      "installed_matches_source": true
+    },
+    {
+      "path": "lib/src/handback_audit.py",
+      "kind": "code",
+      "source_path": "ops/window-queue-watch/usr/local/libexec/orkestr-v2-window-queue-watch.d/src/handback_audit.py",
+      "source_commit": "fa843c7cf0c7e51a4453e67e18868305857391d5",
+      "source_sha256": "adb6827221f18c28ca0228688dfa6a306413d649bc8c9f1f28355a74a6575621",
+      "payload_sha256": "adb6827221f18c28ca0228688dfa6a306413d649bc8c9f1f28355a74a6575621",
+      "patched": false,
+      "installed_path": "/usr/local/libexec/orkestr-v2-window-queue-watch.d/9614f629e54b1229ddecf885d654adf2a8717e8e5a43cdb8a348f62ccc249efd/handback_audit.py",
+      "installed_sha256": "adb6827221f18c28ca0228688dfa6a306413d649bc8c9f1f28355a74a6575621",
+      "installed_matches_source": true
+    },
+    {
+      "path": "lib/src/retained_core.py",
+      "kind": "code",
+      "source_path": "ops/window-queue-watch/usr/local/libexec/orkestr-v2-window-queue-watch.d/src/retained_core.py",
+      "source_commit": "fa843c7cf0c7e51a4453e67e18868305857391d5",
+      "source_sha256": "062938dea5a9cd36b07f9dd449ff162c805f533a4aef869eaf55bf6f48e89340",
+      "payload_sha256": "062938dea5a9cd36b07f9dd449ff162c805f533a4aef869eaf55bf6f48e89340",
+      "patched": false,
+      "installed_path": "/usr/local/libexec/orkestr-v2-window-queue-watch.d/9614f629e54b1229ddecf885d654adf2a8717e8e5a43cdb8a348f62ccc249efd/retained_core.py",
+      "installed_sha256": "062938dea5a9cd36b07f9dd449ff162c805f533a4aef869eaf55bf6f48e89340",
+      "installed_matches_source": true
+    },
+    {
+      "path": "lib/src/callback_evidence.py",
+      "kind": "code",
+      "source_path": "ops/window-queue-watch/usr/local/libexec/orkestr-v2-window-queue-watch.d/src/callback_evidence.py",
+      "source_commit": "fa843c7cf0c7e51a4453e67e18868305857391d5",
+      "source_sha256": "70a4acc4ebf27df86b3b22b7b2829de6ce295b1dc6cfaddf37be4280c6947412",
+      "payload_sha256": "70a4acc4ebf27df86b3b22b7b2829de6ce295b1dc6cfaddf37be4280c6947412",
+      "patched": false,
+      "installed_path": "/usr/local/libexec/orkestr-v2-window-queue-watch.d/9614f629e54b1229ddecf885d654adf2a8717e8e5a43cdb8a348f62ccc249efd/callback_evidence.py",
+      "installed_sha256": "70a4acc4ebf27df86b3b22b7b2829de6ce295b1dc6cfaddf37be4280c6947412",
+      "installed_matches_source": true
+    },
+    {
+      "path": "lib/src/window_queue_watch.py",
+      "kind": "code",
+      "source_path": "ops/window-queue-watch/usr/local/libexec/orkestr-v2-window-queue-watch.d/src/window_queue_watch.py",
+      "source_commit": "fa843c7cf0c7e51a4453e67e18868305857391d5",
+      "source_sha256": "5b38b84282c6c95c2847be7670bc0ce067483a6192bfc2b4cd3028f1854baded",
+      "payload_sha256": "5b38b84282c6c95c2847be7670bc0ce067483a6192bfc2b4cd3028f1854baded",
+      "patched": false,
+      "installed_path": "/usr/local/libexec/orkestr-v2-window-queue-watch.d/9614f629e54b1229ddecf885d654adf2a8717e8e5a43cdb8a348f62ccc249efd/window_queue_watch.py",
+      "installed_sha256": "5b38b84282c6c95c2847be7670bc0ce067483a6192bfc2b4cd3028f1854baded",
+      "installed_matches_source": true
+    },
+    {
+      "path": "lib/src/queue_observation.py",
+      "kind": "code",
+      "source_path": "ops/window-queue-watch/usr/local/libexec/orkestr-v2-window-queue-watch.d/src/queue_observation.py",
+      "source_commit": "fa843c7cf0c7e51a4453e67e18868305857391d5",
+      "source_sha256": "11014b385b7e66e08675bd30a601b9db6c710a05f69afedc100b13895a83127d",
+      "payload_sha256": "11014b385b7e66e08675bd30a601b9db6c710a05f69afedc100b13895a83127d",
+      "patched": false,
+      "installed_path": "/usr/local/libexec/orkestr-v2-window-queue-watch.d/9614f629e54b1229ddecf885d654adf2a8717e8e5a43cdb8a348f62ccc249efd/queue_observation.py",
+      "installed_sha256": "11014b385b7e66e08675bd30a601b9db6c710a05f69afedc100b13895a83127d",
+      "installed_matches_source": true
+    },
+    {
+      "path": "tests/test_window_queue_watch.py",
+      "kind": "test",
+      "source_path": "tests/test_window_queue_watch.py",
+      "source_commit": "fa843c7cf0c7e51a4453e67e18868305857391d5",
+      "source_sha256": "03e1cddde48cf78a8c8b2abf46a44545d4329e9e6f5f253f2b62f8e1f3390c37",
+      "payload_sha256": "d956750670072ea9e6b30fe5da9ae5a29b95bb8c48f37b0374fe049ec4e86d86",
+      "patched": true,
+      "installed_path": null,
+      "installed_sha256": null,
+      "installed_matches_source": null
+    },
+    {
+      "path": "README.host.md",
+      "kind": "doc",
+      "source_path": "ops/window-queue-watch/README.md",
+      "source_commit": "fa843c7cf0c7e51a4453e67e18868305857391d5",
+      "source_sha256": "72695d2dc80f449cea6625ba0bab76d9c0fae6371feddca68ae6ed8fdc553342",
+      "payload_sha256": "72695d2dc80f449cea6625ba0bab76d9c0fae6371feddca68ae6ed8fdc553342",
+      "patched": false,
+      "installed_path": null,
+      "installed_sha256": null,
+      "installed_matches_source": null
+    },
+    {
+      "path": "units/orkestr-v2-window-queue-watch.service",
+      "kind": "unit",
+      "source_path": "ops/window-queue-watch/etc/systemd/system/orkestr-v2-window-queue-watch.service",
+      "source_commit": "fa843c7cf0c7e51a4453e67e18868305857391d5",
+      "source_sha256": "69a7115e46a50d7a75ac7eeb7741cfe386ed63717dd25cb1bd25340f2abfb97a",
+      "payload_sha256": "69a7115e46a50d7a75ac7eeb7741cfe386ed63717dd25cb1bd25340f2abfb97a",
+      "patched": false,
+      "installed_path": "/etc/systemd/system/orkestr-v2-window-queue-watch.service",
+      "installed_sha256": "69a7115e46a50d7a75ac7eeb7741cfe386ed63717dd25cb1bd25340f2abfb97a",
+      "installed_matches_source": true
+    },
+    {
+      "path": "units/orkestr-v2-window-queue-watch.timer",
+      "kind": "unit",
+      "source_path": "ops/window-queue-watch/etc/systemd/system/orkestr-v2-window-queue-watch.timer",
+      "source_commit": "fa843c7cf0c7e51a4453e67e18868305857391d5",
+      "source_sha256": "9215ed656e29731ff159f4fd726051e9b437d5a3856d00343dfccf95a5d6496d",
+      "payload_sha256": "9215ed656e29731ff159f4fd726051e9b437d5a3856d00343dfccf95a5d6496d",
+      "patched": false,
+      "installed_path": "/etc/systemd/system/orkestr-v2-window-queue-watch.timer",
+      "installed_sha256": "9215ed656e29731ff159f4fd726051e9b437d5a3856d00343dfccf95a5d6496d",
+      "installed_matches_source": true
+    },
+    {
+      "path": "bin/health",
+      "kind": "code",
+      "source_path": null,
+      "source_commit": null,
+      "source_sha256": null,
+      "payload_sha256": "25805717feef6ce04ea9d6fb684aae462f7727bb0dbf9353753a17ea7447b965",
+      "patched": false,
+      "installed_path": null,
+      "installed_sha256": null,
+      "installed_matches_source": null,
+      "note": "new in the product: effect-free integrity and compile probe"
+    }
+  ],
+  "timer_parity": {
+    "manifest_schedule": "*:0/1",
+    "source_timer": "orkestr-v2-window-queue-watch.timer",
+    "daemon_without_unit": false
+  }
+}

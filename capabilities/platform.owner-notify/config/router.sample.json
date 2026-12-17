@@ -1,0 +1,66 @@
+{
+ "version": 1,
+ "mode": "shadow",
+ "note": "Sample only. Real targets, thread ids and routes live in Host /etc/orkestr-notify/router.json. mode: off | shadow (logs router_shadow, changes nothing) | live. Episode dedupe: a warn/crit key posts once per problem; repeats go to the digest with a count. gapFirstS covers a 12 h alertmanager repeat before the cadence is learned; after that the episode gap is max(gapS, 3 x observed interval), capped at gapMaxS. Targets are verified against /var/lib/orkestr-coordinator/route.json (name + conversation) at every flush; unverifiable or failing = delivered to Orkestr Rust.",
+ "gapS": 3600,
+ "gapFirstS": 46800,
+ "gapMaxS": 129600,
+ "reminderHours": 24,
+ "resolveRoute": {
+  "owned": "immediate"
+ },
+ "targets": {
+  "team-a": {
+   "name": "Example Team A",
+   "threadId": "00000000-0000-4000-8000-00000000000a",
+   "conversation": "00000000-0000-4000-8000-0000000000a1"
+  },
+  "team-b": {
+   "name": "Example Team B",
+   "threadId": "00000000-0000-4000-8000-00000000000b",
+   "conversation": "00000000-0000-4000-8000-0000000000b1"
+  }
+ },
+ "routes": [
+  {
+   "key": "^team-a-",
+   "target": "team-a"
+  },
+  {
+   "key": "^team-b:",
+   "target": "team-b"
+  }
+ ],
+ "alwaysWake": [
+  {
+   "name": "prod-down",
+   "severities": [
+    "crit"
+   ],
+   "key": "^team-b:production:(?!ExampleTailnetDown)\\w*Down$"
+  },
+  {
+   "name": "prod-down-title",
+   "severities": [
+    "crit"
+   ],
+   "title": "(?i)\\b(prod|production)\\b.*\\b(down|outage|unreachable)\\b"
+  },
+  {
+   "name": "data-loss",
+   "severities": [
+    "warn",
+    "crit"
+   ],
+   "title": "(?i)data[ -]?loss|corrupt(ed|ion)|restore failed"
+  },
+  {
+   "name": "security",
+   "severities": [
+    "warn",
+    "crit"
+   ],
+   "title": "(?i)security|breach|unauthori[sz]ed|intrusion|(secret|credential|token)s? (leak|exposed)|leaked"
+  }
+ ]
+}

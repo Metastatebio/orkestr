@@ -1,0 +1,118 @@
+{
+  "schema": 1,
+  "id": "platform.latency-report",
+  "version": "1.0.0",
+  "task": "W1-08",
+  "epic": "ORK-921",
+  "host_row": "ops/delivery-slo",
+  "source_repo": "Metastatebio/orkestr-personal",
+  "source_commit": "fa843c7cf0c7e51a4453e67e18868305857391d5",
+  "disposition": "moved",
+  "host_config_required": [],
+  "files": [
+    {
+      "path": "latency_report.py",
+      "kind": "code",
+      "source_path": "ops/delivery-slo/latency_report.py",
+      "source_commit": "fa843c7cf0c7e51a4453e67e18868305857391d5",
+      "source_sha256": "1f8de18bca1e31c194cd41bfd66175ac44aa2c8a7d9feab992fd1609e08d26be",
+      "payload_sha256": "1f8de18bca1e31c194cd41bfd66175ac44aa2c8a7d9feab992fd1609e08d26be",
+      "patched": false,
+      "installed_path": "/usr/local/libexec/orkestr-delivery-slo/latency_report.py",
+      "installed_sha256": "1f8de18bca1e31c194cd41bfd66175ac44aa2c8a7d9feab992fd1609e08d26be",
+      "installed_matches_source": true
+    },
+    {
+      "path": "delivery_evidence.py",
+      "kind": "code",
+      "source_path": "ops/delivery-slo/delivery_evidence.py",
+      "source_commit": "fa843c7cf0c7e51a4453e67e18868305857391d5",
+      "source_sha256": "76071ea64fdbce6e8ec89779e321083e0e729c598ef9a3e3e49158c0fee557e8",
+      "payload_sha256": "76071ea64fdbce6e8ec89779e321083e0e729c598ef9a3e3e49158c0fee557e8",
+      "patched": false,
+      "installed_path": "/usr/local/libexec/orkestr-delivery-slo/delivery_evidence.py",
+      "installed_sha256": "76071ea64fdbce6e8ec89779e321083e0e729c598ef9a3e3e49158c0fee557e8",
+      "installed_matches_source": true
+    },
+    {
+      "path": "lost_inputs.py",
+      "kind": "code",
+      "source_path": "ops/delivery-slo/lost_inputs.py",
+      "source_commit": "fa843c7cf0c7e51a4453e67e18868305857391d5",
+      "source_sha256": "1c38b2b2aaf467e1eb7bee49f444c8e20961b0eee8713ae64ce11b3e9a9d7e23",
+      "payload_sha256": "1c38b2b2aaf467e1eb7bee49f444c8e20961b0eee8713ae64ce11b3e9a9d7e23",
+      "patched": false,
+      "installed_path": "/usr/local/libexec/orkestr-delivery-slo/lost_inputs.py",
+      "installed_sha256": "1c38b2b2aaf467e1eb7bee49f444c8e20961b0eee8713ae64ce11b3e9a9d7e23",
+      "installed_matches_source": true
+    },
+    {
+      "path": "coordinator_receipts.py",
+      "kind": "code",
+      "source_path": "ops/delivery-slo/coordinator_receipts.py",
+      "source_commit": "fa843c7cf0c7e51a4453e67e18868305857391d5",
+      "source_sha256": "2fad1cf8a264194df3a248c2fedc60d2ed76503d09f3148ef772951e173f8aef",
+      "payload_sha256": "2fad1cf8a264194df3a248c2fedc60d2ed76503d09f3148ef772951e173f8aef",
+      "patched": false,
+      "installed_path": "/usr/local/libexec/orkestr-delivery-slo/coordinator_receipts.py",
+      "installed_sha256": "2fad1cf8a264194df3a248c2fedc60d2ed76503d09f3148ef772951e173f8aef",
+      "installed_matches_source": true
+    },
+    {
+      "path": "test_latency_report.py",
+      "kind": "test",
+      "source_path": "ops/delivery-slo/test_latency_report.py",
+      "source_commit": "fa843c7cf0c7e51a4453e67e18868305857391d5",
+      "source_sha256": "7220f006e2f8a44e2ec225c20e269e0b0e6419154c007b8c322b13923bd6e70f",
+      "payload_sha256": "7220f006e2f8a44e2ec225c20e269e0b0e6419154c007b8c322b13923bd6e70f",
+      "patched": false,
+      "installed_path": null,
+      "installed_sha256": null,
+      "installed_matches_source": null
+    },
+    {
+      "path": "units/orkestr-latency-report.timer",
+      "kind": "unit",
+      "source_path": null,
+      "source_commit": null,
+      "source_sha256": null,
+      "payload_sha256": "615abcdeba004c81347a1901ec579f2d4addc42978f06894b8bd1015d5c73cfa",
+      "patched": false,
+      "installed_path": "/etc/systemd/system/orkestr-latency-report.timer",
+      "installed_sha256": "615abcdeba004c81347a1901ec579f2d4addc42978f06894b8bd1015d5c73cfa",
+      "installed_matches_source": null,
+      "note": "no Host repo source; copied from the installed unit as a read-only parity fixture"
+    },
+    {
+      "path": "units/orkestr-latency-report.service",
+      "kind": "unit",
+      "source_path": null,
+      "source_commit": null,
+      "source_sha256": null,
+      "payload_sha256": "07fb933b0b0cab4da6bae130e664cc0455022a86f744c8c1c4e22fe34b7058c3",
+      "patched": false,
+      "installed_path": "/etc/systemd/system/orkestr-latency-report.service",
+      "installed_sha256": "07fb933b0b0cab4da6bae130e664cc0455022a86f744c8c1c4e22fe34b7058c3",
+      "installed_matches_source": null,
+      "note": "no Host repo source; copied from the installed unit as a read-only parity fixture"
+    },
+    {
+      "path": "bin/health",
+      "kind": "code",
+      "source_path": null,
+      "source_commit": null,
+      "source_sha256": null,
+      "payload_sha256": "25805717feef6ce04ea9d6fb684aae462f7727bb0dbf9353753a17ea7447b965",
+      "patched": false,
+      "installed_path": null,
+      "installed_sha256": null,
+      "installed_matches_source": null,
+      "note": "new in the product: effect-free integrity and compile probe"
+    }
+  ],
+  "timer_parity": {
+    "manifest_schedule": "*-*-* 20:00:00 Europe/Berlin",
+    "source_timer": "orkestr-latency-report.timer",
+    "daemon_without_unit": false
+  }
+}

@@ -1,0 +1,11 @@
+[Unit]
+Description=Check open Orkestr changes for missing follow-through
+
+[Timer]
+OnCalendar=*:0/10
+Persistent=true
+AccuracySec=15s
+Unit=orkestr-coordinator-review.service
+
+[Install]
+WantedBy=timers.target

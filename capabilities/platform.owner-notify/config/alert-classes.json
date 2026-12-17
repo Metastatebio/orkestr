@@ -1,0 +1,76 @@
+{
+  "version": 1,
+  "note": "Alert classes that never need an immediate owner post (owner rule 4, 2026-10-30: send immediately only for impact or a decision; routine and no-impact items go to the daily digest). Only severity warn is ever re-routed: crit, decisions (title ends with ?), --route, --report and recoveries are untouched. 'mask' removes ids and numbers so identical repeats coalesce into one digest item with a count; 'escalate' sends ONE immediate post when a class recurs count times inside window_s (then stays quiet for cooldown_s).",
+  "classes": [
+    {
+      "name": "service-control-unattributed",
+      "title": "^Unattributed service-control action",
+      "severities": ["warn"],
+      "route": "digest",
+      "mask": [["job=\\d+", "job=N"], ["invocation=[0-9a-f]+", "invocation=X"], ["\\b\\d\\d:\\d\\d(:\\d\\d)?Z\\b", "<time>"]],
+      "escalate": {"count": 15, "window_s": 3600, "cooldown_s": 21600,
+                   "title": "Unattributed service restarts keep happening",
+                   "impact": "possible: a watched service is being restarted repeatedly and nobody recorded why"}
+    },
+    {
+      "name": "work-window-failed",
+      "title": "^V2 work window failed to open",
+      "severities": ["warn"],
+      "route": "digest",
+      "mask": [["[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}", "<id>"], ["\\b\\d+\\b", "N"]],
+      "escalate": {"count": 10, "window_s": 3600, "cooldown_s": 21600,
+                   "title": "V2 work windows keep failing to open",
+                   "impact": "possible: agent runs in several conversations cannot start"}
+    },
+    {
+      "name": "window-intent",
+      "title": "^V2 window intent (deferred|withdrawn)",
+      "severities": ["warn"],
+      "route": "digest",
+      "mask": [["[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}", "<id>"]],
+      "escalate": {"count": 20, "window_s": 3600, "cooldown_s": 21600,
+                   "title": "V2 window intents keep being deferred or withdrawn",
+                   "impact": "possible: agent runs are delayed"}
+    },
+    {
+      "name": "window-internal-input",
+      "title": "^V2 internal input not processed",
+      "severities": ["warn"],
+      "route": "digest",
+      "mask": [["[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}", "<id>"]],
+      "escalate": {"count": 30, "window_s": 3600, "cooldown_s": 21600,
+                   "title": "V2 internal inputs keep failing to run",
+                   "impact": "possible: agents are missing host-tool results or timer runs in several chats"}
+    },
+    {
+      "name": "app-slow",
+      "title": "^V2 app slow:",
+      "severities": ["warn"],
+      "route": "digest",
+      "mask": [["p95 \\d+ ms", "p95 N ms"], ["> \\d+ ms", "> N ms"], ["\\(\\d+ requests\\)", "(N requests)"]],
+      "escalate": {"count": 12, "window_s": 21600, "cooldown_s": 86400,
+                   "title": "V2 app has been slow for hours",
+                   "impact": "possible: the app feels slow to you"}
+    },
+    {
+      "name": "train-failed",
+      "title": "^V2 train failed at",
+      "severities": ["warn"],
+      "route": "digest",
+      "mask": [["\\([0-9a-f]{12}\\)", "(commit)"]],
+      "escalate": {"count": 3, "window_s": 21600, "cooldown_s": 21600,
+                   "title": "V2 deploys keep failing",
+                   "impact": "possible: fixes are not reaching the app"}
+    },
+    {
+      "name": "root-request-undelivered",
+      "title": "^Root requests that reached nobody",
+      "severities": ["warn"],
+      "route": "digest",
+      "mask": [["[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}", "<op>"], ["\\(\\d+\\)", "(N)"]],
+      "escalate": {"count": 20, "window_s": 86400, "cooldown_s": 86400,
+                   "title": "Many root requests reached nobody",
+                   "impact": "none for you: the coordinator handles these requests"}
+    }
+  ]
+}

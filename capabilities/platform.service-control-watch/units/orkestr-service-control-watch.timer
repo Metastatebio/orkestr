@@ -1,0 +1,12 @@
+[Unit]
+Description=Run Orkestr service-control attribution watcher
+
+[Timer]
+OnBootSec=4min
+OnUnitActiveSec=1min
+AccuracySec=15s
+Persistent=true
+Unit=orkestr-service-control-watch.service
+
+[Install]
+WantedBy=timers.target

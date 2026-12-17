@@ -1,0 +1,94 @@
+{
+  "schema": 1,
+  "id": "platform.chat-session-health",
+  "version": "1.0.0",
+  "task": "W1-08",
+  "epic": "ORK-921",
+  "host_row": "ops/chat-session-health",
+  "source_repo": "Metastatebio/orkestr-personal",
+  "source_commit": "fa843c7cf0c7e51a4453e67e18868305857391d5",
+  "disposition": "moved",
+  "host_config_required": [
+    "ORKESTR_V2_ORIGIN (Core origin for the owner API; the shipped default is an invalid placeholder)"
+  ],
+  "files": [
+    {
+      "path": "orkestr-chat-session-health",
+      "kind": "code",
+      "source_path": "ops/chat-session-health/orkestr-chat-session-health",
+      "source_commit": "fa843c7cf0c7e51a4453e67e18868305857391d5",
+      "source_sha256": "c9d1256e3dd0f74480c647d0d934534eb7d497cc8dec88e4a20b471efc5900c7",
+      "payload_sha256": "db94343af3239e302f175113cb39e1e13e76dec7480ee90c5e25e30cb7661afc",
+      "patched": true,
+      "installed_path": "/usr/local/sbin/orkestr-chat-session-health",
+      "installed_sha256": "c9d1256e3dd0f74480c647d0d934534eb7d497cc8dec88e4a20b471efc5900c7",
+      "installed_matches_source": true
+    },
+    {
+      "path": "test_chat_session_health.py",
+      "kind": "test",
+      "source_path": "ops/chat-session-health/test_chat_session_health.py",
+      "source_commit": "fa843c7cf0c7e51a4453e67e18868305857391d5",
+      "source_sha256": "8b567eaaf53ad4bcace14dd5288ea4e3c84e5c91b34ad776ce82b308614a38b8",
+      "payload_sha256": "8b567eaaf53ad4bcace14dd5288ea4e3c84e5c91b34ad776ce82b308614a38b8",
+      "patched": false,
+      "installed_path": null,
+      "installed_sha256": null,
+      "installed_matches_source": null
+    },
+    {
+      "path": "README.host.md",
+      "kind": "doc",
+      "source_path": "ops/chat-session-health/README.md",
+      "source_commit": "fa843c7cf0c7e51a4453e67e18868305857391d5",
+      "source_sha256": "8f9c4adaf693603b016e8794f6638fa8bfaee72c3bbe9ea4ce3ab85a0d66b26d",
+      "payload_sha256": "8f9c4adaf693603b016e8794f6638fa8bfaee72c3bbe9ea4ce3ab85a0d66b26d",
+      "patched": false,
+      "installed_path": null,
+      "installed_sha256": null,
+      "installed_matches_source": null
+    },
+    {
+      "path": "units/orkestr-chat-session-health.service",
+      "kind": "unit",
+      "source_path": "ops/chat-session-health/systemd/orkestr-chat-session-health.service",
+      "source_commit": "fa843c7cf0c7e51a4453e67e18868305857391d5",
+      "source_sha256": "85c5964e73bb07e65fb0e91f1f38d8919c222a75bdab2f8a329df6fdd97e4a02",
+      "payload_sha256": "85c5964e73bb07e65fb0e91f1f38d8919c222a75bdab2f8a329df6fdd97e4a02",
+      "patched": false,
+      "installed_path": "/etc/systemd/system/orkestr-chat-session-health.service",
+      "installed_sha256": "85c5964e73bb07e65fb0e91f1f38d8919c222a75bdab2f8a329df6fdd97e4a02",
+      "installed_matches_source": true
+    },
+    {
+      "path": "units/orkestr-chat-session-health.timer",
+      "kind": "unit",
+      "source_path": "ops/chat-session-health/systemd/orkestr-chat-session-health.timer",
+      "source_commit": "fa843c7cf0c7e51a4453e67e18868305857391d5",
+      "source_sha256": "188fe50b282a0faff3befface0f3aa94c1279bf42992fa830f7cc6de298a4371",
+      "payload_sha256": "188fe50b282a0faff3befface0f3aa94c1279bf42992fa830f7cc6de298a4371",
+      "patched": false,
+      "installed_path": "/etc/systemd/system/orkestr-chat-session-health.timer",
+      "installed_sha256": "188fe50b282a0faff3befface0f3aa94c1279bf42992fa830f7cc6de298a4371",
+      "installed_matches_source": true
+    },
+    {
+      "path": "bin/health",
+      "kind": "code",
+      "source_path": null,
+      "source_commit": null,
+      "source_sha256": null,
+      "payload_sha256": "25805717feef6ce04ea9d6fb684aae462f7727bb0dbf9353753a17ea7447b965",
+      "patched": false,
+      "installed_path": null,
+      "installed_sha256": null,
+      "installed_matches_source": null,
+      "note": "new in the product: effect-free integrity and compile probe"
+    }
+  ],
+  "timer_parity": {
+    "manifest_schedule": "*:0/30",
+    "source_timer": "orkestr-chat-session-health.timer",
+    "daemon_without_unit": false
+  }
+}

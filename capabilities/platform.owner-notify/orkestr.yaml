@@ -1,0 +1,30 @@
+schema_version: 1
+id: platform.owner-notify
+kind: host_tool
+version: 1.0.0
+owner:
+  thread: thread:orkestr-rust
+grants:
+  default: deny
+  chats: []
+permissions: [alert:post:owner-thread, alert:post:owner-digest, state:write:notify-queue, mail:send:alert-fallback, fs:read:coordinator-route]
+trigger: null
+subscribes: []
+operations:
+  - name: post
+    permissions: [alert:post:owner-thread, alert:post:owner-digest, state:write:notify-queue]
+    input_schema: schemas/post.json
+  - name: flush
+    permissions: [alert:post:owner-thread, alert:post:owner-digest, state:write:notify-queue, mail:send:alert-fallback]
+    input_schema: schemas/flush.json
+  - name: router-report
+    permissions: [fs:read:coordinator-route]
+    input_schema: schemas/router-report.json
+alert_route:
+  default: warn
+  to: owner_thread
+  escalate: owner_digest
+health:
+  probe: bin/health
+  interval: 10m
+  stale_after: 30m

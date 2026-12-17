@@ -1,0 +1,11 @@
+[Unit]
+Description=Check enabled durable timers for stalls every 15 minutes
+
+[Timer]
+OnBootSec=5min
+OnUnitActiveSec=15min
+AccuracySec=30s
+Unit=orkestr-timer-stall-watch.service
+
+[Install]
+WantedBy=timers.target

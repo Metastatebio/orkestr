@@ -1,0 +1,96 @@
+{
+  "schema": 1,
+  "id": "platform.chat-fresh-session",
+  "version": "1.0.0",
+  "task": "W1-08",
+  "epic": "ORK-921",
+  "host_row": "ops/chat-session-health",
+  "source_repo": "Metastatebio/orkestr-personal",
+  "source_commit": "fa843c7cf0c7e51a4453e67e18868305857391d5",
+  "disposition": "moved",
+  "host_config_required": [
+    "ORKESTR_V2_ORIGIN",
+    "/etc/orkestr/chat-fresh-session.json keeps its private opt_out list in Host"
+  ],
+  "files": [
+    {
+      "path": "orkestr-chat-session-health",
+      "kind": "code",
+      "source_path": "ops/chat-session-health/orkestr-chat-session-health",
+      "source_commit": "fa843c7cf0c7e51a4453e67e18868305857391d5",
+      "source_sha256": "c9d1256e3dd0f74480c647d0d934534eb7d497cc8dec88e4a20b471efc5900c7",
+      "payload_sha256": "db94343af3239e302f175113cb39e1e13e76dec7480ee90c5e25e30cb7661afc",
+      "patched": true,
+      "installed_path": "/usr/local/sbin/orkestr-chat-session-health",
+      "installed_sha256": "c9d1256e3dd0f74480c647d0d934534eb7d497cc8dec88e4a20b471efc5900c7",
+      "installed_matches_source": true
+    },
+    {
+      "path": "test_fresh_session.py",
+      "kind": "test",
+      "source_path": "ops/chat-session-health/test_fresh_session.py",
+      "source_commit": "fa843c7cf0c7e51a4453e67e18868305857391d5",
+      "source_sha256": "5393557a9b1a794f3baa9c7a6593b60e33efded4f02cc1246628d531b3134f80",
+      "payload_sha256": "ac9b8268019c601ac5064517d18817ccc4dde4982466c65f8728ac404f9eb84c",
+      "patched": true,
+      "installed_path": null,
+      "installed_sha256": null,
+      "installed_matches_source": null
+    },
+    {
+      "path": "units/orkestr-chat-fresh-session.service",
+      "kind": "unit",
+      "source_path": "ops/chat-session-health/systemd/orkestr-chat-fresh-session.service",
+      "source_commit": "fa843c7cf0c7e51a4453e67e18868305857391d5",
+      "source_sha256": "66dff400a7b8224c2e3db982c39ea4ff7de40112f5068f356e721675428c143a",
+      "payload_sha256": "66dff400a7b8224c2e3db982c39ea4ff7de40112f5068f356e721675428c143a",
+      "patched": false,
+      "installed_path": "/etc/systemd/system/orkestr-chat-fresh-session.service",
+      "installed_sha256": "66dff400a7b8224c2e3db982c39ea4ff7de40112f5068f356e721675428c143a",
+      "installed_matches_source": true
+    },
+    {
+      "path": "units/orkestr-chat-fresh-session.timer",
+      "kind": "unit",
+      "source_path": "ops/chat-session-health/systemd/orkestr-chat-fresh-session.timer",
+      "source_commit": "fa843c7cf0c7e51a4453e67e18868305857391d5",
+      "source_sha256": "8bdc7fa12e8e56e95ead7b9b7dc7a1a8b475119ea01843a90a91bfc792df8a1e",
+      "payload_sha256": "8bdc7fa12e8e56e95ead7b9b7dc7a1a8b475119ea01843a90a91bfc792df8a1e",
+      "patched": false,
+      "installed_path": "/etc/systemd/system/orkestr-chat-fresh-session.timer",
+      "installed_sha256": "8bdc7fa12e8e56e95ead7b9b7dc7a1a8b475119ea01843a90a91bfc792df8a1e",
+      "installed_matches_source": true
+    },
+    {
+      "path": "chat-fresh-session.json",
+      "kind": "config",
+      "source_path": null,
+      "source_commit": null,
+      "source_sha256": null,
+      "payload_sha256": "884afc8b1dc8f812674659af68cb52a8c72e8323f5cbf7ef52cf20474f16ea04",
+      "patched": false,
+      "installed_path": null,
+      "installed_sha256": null,
+      "installed_matches_source": null,
+      "note": "synthetic sample or sanitized derivative; the private original stays in Host"
+    },
+    {
+      "path": "bin/health",
+      "kind": "code",
+      "source_path": null,
+      "source_commit": null,
+      "source_sha256": null,
+      "payload_sha256": "25805717feef6ce04ea9d6fb684aae462f7727bb0dbf9353753a17ea7447b965",
+      "patched": false,
+      "installed_path": null,
+      "installed_sha256": null,
+      "installed_matches_source": null,
+      "note": "new in the product: effect-free integrity and compile probe"
+    }
+  ],
+  "timer_parity": {
+    "manifest_schedule": "*:0/10",
+    "source_timer": "orkestr-chat-fresh-session.timer",
+    "daemon_without_unit": false
+  }
+}

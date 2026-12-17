@@ -43,3 +43,17 @@ ORKESTR_CAPABILITY_OUTPUT_ROOT="$PWD" cargo test --locked -p orkestr-v2-contract
 
 Set the output root to a separate directory to generate copies. With no
 output root, the test checks the committed files against the generator.
+
+## Platform capabilities
+
+The `platform.*` directories hold the monitoring, alerting and coordinator
+capabilities moved from the host repository (task W1-08). Each directory keeps
+its `source-pins.json` (source commit, per-file hashes, installed path and
+whether the installed bytes matched) and `units/` copies of the timers that the
+parity test compares with the manifest. Host-private routes, ids and
+credentials stay in Host. Run the checks from the repository root.
+
+```sh
+python3 -B -I -S -m unittest discover -s tests/capabilities -p test_platform_monitors.py
+python3 -B -I -S tests/capabilities/run_capability_tests.py
+```

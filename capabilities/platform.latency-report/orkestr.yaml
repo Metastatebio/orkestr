@@ -1,0 +1,23 @@
+schema_version: 1
+id: platform.latency-report
+kind: watcher
+version: 1.0.0
+owner:
+  thread: thread:orkestr-rust
+grants:
+  default: deny
+  chats: []
+permissions: [core:read:runs, fs:read:session-evidence, alert:post:owner-thread]
+trigger:
+  schedule: "*-*-* 20:00:00 Europe/Berlin"
+  overlap: skip
+  deadline: 5m
+subscribes: []
+alert_route:
+  default: warn
+  to: owner_thread
+  escalate: owner_digest
+health:
+  probe: bin/health
+  interval: 10m
+  stale_after: 30m

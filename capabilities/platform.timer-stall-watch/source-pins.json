@@ -1,0 +1,92 @@
+{
+  "schema": 1,
+  "id": "platform.timer-stall-watch",
+  "version": "1.0.0",
+  "task": "W1-08",
+  "epic": "ORK-921",
+  "host_row": "ops/timer-stall-watch",
+  "source_repo": "Metastatebio/orkestr-personal",
+  "source_commit": "fa843c7cf0c7e51a4453e67e18868305857391d5",
+  "disposition": "moved",
+  "host_config_required": [],
+  "files": [
+    {
+      "path": "orkestr-timer-stall-watch",
+      "kind": "code",
+      "source_path": "ops/timer-stall-watch/orkestr-timer-stall-watch",
+      "source_commit": "fa843c7cf0c7e51a4453e67e18868305857391d5",
+      "source_sha256": "5a295b871936f28d2bf0a42f2257585a6e87540fea41be9a28fd8cef212df77b",
+      "payload_sha256": "5a295b871936f28d2bf0a42f2257585a6e87540fea41be9a28fd8cef212df77b",
+      "patched": false,
+      "installed_path": "/usr/local/sbin/orkestr-timer-stall-watch",
+      "installed_sha256": "5a295b871936f28d2bf0a42f2257585a6e87540fea41be9a28fd8cef212df77b",
+      "installed_matches_source": true
+    },
+    {
+      "path": "test_timer_stall_watch.py",
+      "kind": "test",
+      "source_path": "ops/timer-stall-watch/test_timer_stall_watch.py",
+      "source_commit": "fa843c7cf0c7e51a4453e67e18868305857391d5",
+      "source_sha256": "6964d321bbdbdae78e55a0619136c7e39952b978b1d3817753cb8aa68f02faa9",
+      "payload_sha256": "6964d321bbdbdae78e55a0619136c7e39952b978b1d3817753cb8aa68f02faa9",
+      "patched": false,
+      "installed_path": null,
+      "installed_sha256": null,
+      "installed_matches_source": null
+    },
+    {
+      "path": "README.host.md",
+      "kind": "doc",
+      "source_path": "ops/timer-stall-watch/README.md",
+      "source_commit": "fa843c7cf0c7e51a4453e67e18868305857391d5",
+      "source_sha256": "96e701752cffaf79d11ac05dd05ee81012e37bfd1718292b52908ab39ab021b4",
+      "payload_sha256": "96e701752cffaf79d11ac05dd05ee81012e37bfd1718292b52908ab39ab021b4",
+      "patched": false,
+      "installed_path": null,
+      "installed_sha256": null,
+      "installed_matches_source": null
+    },
+    {
+      "path": "units/orkestr-timer-stall-watch.service",
+      "kind": "unit",
+      "source_path": "ops/timer-stall-watch/systemd/orkestr-timer-stall-watch.service",
+      "source_commit": "fa843c7cf0c7e51a4453e67e18868305857391d5",
+      "source_sha256": "a7ef10978e4dc502e3b8ce504103da75543d1922d3e68ce0b566d83aeea720a1",
+      "payload_sha256": "a7ef10978e4dc502e3b8ce504103da75543d1922d3e68ce0b566d83aeea720a1",
+      "patched": false,
+      "installed_path": "/etc/systemd/system/orkestr-timer-stall-watch.service",
+      "installed_sha256": "a7ef10978e4dc502e3b8ce504103da75543d1922d3e68ce0b566d83aeea720a1",
+      "installed_matches_source": true
+    },
+    {
+      "path": "units/orkestr-timer-stall-watch.timer",
+      "kind": "unit",
+      "source_path": "ops/timer-stall-watch/systemd/orkestr-timer-stall-watch.timer",
+      "source_commit": "fa843c7cf0c7e51a4453e67e18868305857391d5",
+      "source_sha256": "826197a31473d4cdac04295681bdf501632c2b41405105d73184721c760d4592",
+      "payload_sha256": "826197a31473d4cdac04295681bdf501632c2b41405105d73184721c760d4592",
+      "patched": false,
+      "installed_path": "/etc/systemd/system/orkestr-timer-stall-watch.timer",
+      "installed_sha256": "826197a31473d4cdac04295681bdf501632c2b41405105d73184721c760d4592",
+      "installed_matches_source": true
+    },
+    {
+      "path": "bin/health",
+      "kind": "code",
+      "source_path": null,
+      "source_commit": null,
+      "source_sha256": null,
+      "payload_sha256": "25805717feef6ce04ea9d6fb684aae462f7727bb0dbf9353753a17ea7447b965",
+      "patched": false,
+      "installed_path": null,
+      "installed_sha256": null,
+      "installed_matches_source": null,
+      "note": "new in the product: effect-free integrity and compile probe"
+    }
+  ],
+  "timer_parity": {
+    "manifest_schedule": "*:0/15",
+    "source_timer": "orkestr-timer-stall-watch.timer",
+    "daemon_without_unit": false
+  }
+}

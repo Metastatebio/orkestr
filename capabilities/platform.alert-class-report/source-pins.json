@@ -1,0 +1,71 @@
+{
+  "schema": 1,
+  "id": "platform.alert-class-report",
+  "version": "1.0.0",
+  "task": "W1-08",
+  "epic": "ORK-921",
+  "host_row": "ops/owner-alerts-20261110",
+  "source_repo": "Metastatebio/orkestr-personal",
+  "source_commit": "fa843c7cf0c7e51a4453e67e18868305857391d5",
+  "disposition": "moved",
+  "host_config_required": [
+    "ORKESTR_OPERATOR_CONVERSATION (the operator conversation to report on; the shipped default is empty)"
+  ],
+  "files": [
+    {
+      "path": "bin/alert_class_report.py",
+      "kind": "code",
+      "source_path": "ops/owner-alerts-20261110/tools/alert_class_report.py",
+      "source_commit": "fa843c7cf0c7e51a4453e67e18868305857391d5",
+      "source_sha256": "4af2edd3e4494f6f2c87b0783e4e83278fcf0b86469a462b90447c5c3010af50",
+      "payload_sha256": "1c24871a27d3acdf08b6635781145e462498e621beba1df334410b91f70ba74c",
+      "patched": true,
+      "installed_path": null,
+      "installed_sha256": null,
+      "installed_matches_source": null
+    },
+    {
+      "path": "config/alert-classes.json",
+      "kind": "config",
+      "source_path": "ops/owner-alerts-20261110/etc/orkestr-notify/alert-classes.json",
+      "source_commit": "fa843c7cf0c7e51a4453e67e18868305857391d5",
+      "source_sha256": "50eaf6ebaf3c7d88e42e751104544320f31be26fe177a9b21abac6dbd808d3b1",
+      "payload_sha256": "50eaf6ebaf3c7d88e42e751104544320f31be26fe177a9b21abac6dbd808d3b1",
+      "patched": false,
+      "installed_path": "/etc/orkestr-notify/alert-classes.json",
+      "installed_sha256": "50eaf6ebaf3c7d88e42e751104544320f31be26fe177a9b21abac6dbd808d3b1",
+      "installed_matches_source": true
+    },
+    {
+      "path": "tests/test_alert_class_report.py",
+      "kind": "test",
+      "source_path": null,
+      "source_commit": null,
+      "source_sha256": null,
+      "payload_sha256": "f37bd352964708e4d60c67c3d55f0477ab7d14b30c21cc95a27c89437e91e4b1",
+      "patched": false,
+      "installed_path": null,
+      "installed_sha256": null,
+      "installed_matches_source": null,
+      "note": "ported from Host PR #483 tests/test_alert_router.py with synthetic fixtures"
+    },
+    {
+      "path": "bin/health",
+      "kind": "code",
+      "source_path": null,
+      "source_commit": null,
+      "source_sha256": null,
+      "payload_sha256": "25805717feef6ce04ea9d6fb684aae462f7727bb0dbf9353753a17ea7447b965",
+      "patched": false,
+      "installed_path": null,
+      "installed_sha256": null,
+      "installed_matches_source": null,
+      "note": "new in the product: effect-free integrity and compile probe"
+    }
+  ],
+  "timer_parity": {
+    "manifest_schedule": null,
+    "source_timer": null,
+    "daemon_without_unit": false
+  }
+}

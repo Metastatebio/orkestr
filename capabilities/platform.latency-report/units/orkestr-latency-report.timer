@@ -1,0 +1,11 @@
+[Unit]
+Description=Daily latency report at 20:00 Europe/Berlin
+
+[Timer]
+OnCalendar=*-*-* 20:00:00 Europe/Berlin
+AccuracySec=30
+Persistent=false
+Unit=orkestr-latency-report.service
+
+[Install]
+WantedBy=timers.target
