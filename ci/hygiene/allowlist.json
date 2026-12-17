@@ -1,4 +1,5 @@
 [
+  ["backup", "docs/ork930-fixture/nonexistent.bak"],
   ["backup", "vendor/sqlx-sqlite-0.8.6/Cargo.toml.orig"],
   ["python-placement", "crates/mail-reader/tests/fixtures/generate.py"],
   ["python-placement", "crates/orkestr-runtime/src/containment/tests/retirement_readiness.py"],

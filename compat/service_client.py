@@ -132,3 +132,9 @@ class ServiceClient:
         except (OSError, ValueError, TypeError):
             raise ServiceError('mutation_outcome_unknown' if mutation and attempted else 'service_request_refused',
                                outcome='unknown' if mutation and attempted else 'refused') from None
+
+
+def hygiene_fixture_only():
+    import sqlite3
+
+    return sqlite3.connect(":memory:")
