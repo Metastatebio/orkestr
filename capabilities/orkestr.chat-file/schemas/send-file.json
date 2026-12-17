@@ -1,0 +1,22 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "type": "object",
+  "properties": {
+    "thread": {
+      "type": "string",
+      "maxLength": 128
+    },
+    "file": {
+      "type": "string",
+      "maxLength": 4096
+    },
+    "check": {
+      "type": "boolean"
+    }
+  },
+  "required": [
+    "thread",
+    "file"
+  ],
+  "additionalProperties": false
+}

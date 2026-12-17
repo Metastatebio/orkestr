@@ -1,0 +1,88 @@
+{
+  "capability": "orkestr.git-tool",
+  "entry_points": [
+    {
+      "op": "git",
+      "source": "orkestr-git"
+    },
+    {
+      "op": "pr",
+      "source": "orkestr-git pr"
+    }
+  ],
+  "epic": "ORK-921",
+  "files": [
+    {
+      "class": "templated",
+      "git_mode": "100644",
+      "path": "src/gitleaks.toml",
+      "payload_sha256": "c867517e09db943f7c95ec8367c09ba701d5ea3af75dddc51b2819835dfcb908",
+      "placeholders": [
+        "HOST_GITLEAKS_STOPWORD"
+      ],
+      "source_path": "ops/git-tool/gitleaks.toml",
+      "source_sha256": "374b5ee24235bfb1298e470bf56b93088b9e54f3cedb501907bec7ba579dc5ad"
+    },
+    {
+      "class": "byte_identical",
+      "git_mode": "100644",
+      "path": "src/install.sh",
+      "payload_sha256": "059be596e5f113a0f7054ea0693b6051acd354d5e5f3394dc1ad2c0f63232f81",
+      "placeholders": [],
+      "source_path": "ops/git-tool/install.sh",
+      "source_sha256": "059be596e5f113a0f7054ea0693b6051acd354d5e5f3394dc1ad2c0f63232f81"
+    },
+    {
+      "class": "byte_identical",
+      "git_mode": "100755",
+      "path": "src/orkestr-git",
+      "payload_sha256": "25b19207d35c5c87599f8c3eede846796eb7c038cafb6ea8ffad53242152900b",
+      "placeholders": [],
+      "source_path": "ops/git-tool/orkestr-git",
+      "source_sha256": "25b19207d35c5c87599f8c3eede846796eb7c038cafb6ea8ffad53242152900b"
+    },
+    {
+      "class": "templated",
+      "git_mode": "100644",
+      "path": "src/test_orkestr_git.py",
+      "payload_sha256": "9fde9fec5bdaf069f354b6150b418598e5860e61c571284506321a0051f6b4cd",
+      "placeholders": [
+        "EXAMPLE_REPO_LOWER",
+        "EXAMPLE_REPO_MIXED",
+        "EXAMPLE_REPO_UPPER"
+      ],
+      "source_path": "ops/git-tool/test_orkestr_git.py",
+      "source_sha256": "48b31c530cf38810061230769871bd473be5698f5306cf5b66e3ee3cbc235038"
+    }
+  ],
+  "host_kept": [
+    {
+      "files": 1,
+      "listing_sha256": "b335630551682c19a781afebcf4d07bf978fb1f8ac04c6bf87428ed5106870f5",
+      "reason": "example grant names real chat ids and repositories",
+      "rule": "README.md"
+    }
+  ],
+  "parity": "payload with host overlay applied equals source bytes (see Host ops/capability-overlays)",
+  "permission_diff": {
+    "declared": [
+      "credential:read:granted",
+      "fs:write:workspace",
+      "net:egress:github"
+    ],
+    "grants": "default deny, no chat eligible until Core grants",
+    "previous": "none (no registry; ambient root or agent-user access on the host)",
+    "review": "declared from the tool's code paths; T1 review needed before any grant",
+    "secrets": [
+      "github-git-credential"
+    ]
+  },
+  "review_tier": "T1",
+  "row": "ops/git-tool",
+  "schema": "orkestr-capability-provenance-v1",
+  "source_commit": "fa843c7cf0c7e51a4453e67e18868305857391d5",
+  "source_repo": "Metastatebio/orkestr-personal",
+  "source_tree": "653af5c763f92d72fb90e12ee8d4f176c55f41a7",
+  "summary": "Scoped git and pull request helper with per-chat repository allowlist and secret scan.",
+  "task": "W1-06"
+}

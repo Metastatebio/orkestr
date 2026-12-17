@@ -226,3 +226,110 @@ fn package_versions_follow_semver() {
         );
     }
 }
+
+fn moved_capabilities() -> Vec<(String, Value)> {
+    let root = repo().join("capabilities");
+    let mut rows = Vec::new();
+    for entry in std::fs::read_dir(&root).unwrap() {
+        let path = entry.unwrap().path().join("orkestr.yaml");
+        if !path.is_file() {
+            continue;
+        }
+        let yaml = std::fs::read_to_string(&path).unwrap();
+        let parsed = yaml_fixture::parse_yaml(&yaml).expect("capability manifest must be valid");
+        let id = parsed.v1().id.as_str().to_string();
+        let dir = path
+            .parent()
+            .unwrap()
+            .file_name()
+            .unwrap()
+            .to_str()
+            .unwrap();
+        assert_eq!(dir, id, "directory name must equal the capability id");
+        rows.push((id, serde_json::to_value(&parsed).unwrap()));
+    }
+    rows.sort_by(|a, b| a.0.cmp(&b.0));
+    rows
+}
+
+#[test]
+fn moved_host_tool_manifests_are_valid_default_deny_and_complete() {
+    let rows = moved_capabilities();
+    assert_eq!(rows.len(), 12, "the W1-06 source rows");
+    for (id, doc) in &rows {
+        assert_eq!(doc["kind"], "host_tool", "{id}");
+        assert_eq!(doc["grants"]["default"], "deny", "{id}");
+        assert_eq!(
+            doc["grants"]["chats"],
+            json!([]),
+            "{id} must not pre-grant a chat"
+        );
+        assert!(
+            doc["owner"]["thread"]
+                .as_str()
+                .unwrap()
+                .starts_with("thread:"),
+            "{id}"
+        );
+        let dir = repo().join("capabilities").join(id);
+        for op in doc["operations"].as_array().unwrap() {
+            let schema = dir.join(op["input_schema"].as_str().unwrap());
+            serde_json::from_str::<Value>(&std::fs::read_to_string(schema).unwrap()).unwrap();
+        }
+        assert!(
+            dir.join(doc["health"]["probe"].as_str().unwrap()).is_file(),
+            "{id}"
+        );
+        assert!(dir.join("PROVENANCE.json").is_file(), "{id}");
+    }
+}
+
+#[test]
+fn moved_host_tools_appear_for_a_granted_chat_and_vanish_after_revocation() {
+    use std::collections::BTreeSet;
+    let rows = moved_capabilities();
+    let manifests: Vec<CapabilityManifest> = rows
+        .iter()
+        .map(|(_, doc)| {
+            let mut eligible = doc.clone();
+            eligible["grants"]["chats"] = json!(["chat:example"]);
+            serde_json::from_value(eligible).unwrap()
+        })
+        .collect();
+    let all: BTreeSet<String> = rows.iter().map(|(id, _)| id.clone()).collect();
+    for provider in ["codex", "claude"] {
+        let granted = super::provider_session(provider, &manifests, "chat:example", &all);
+        assert_eq!(granted.host_tools.len(), 12, "{provider}");
+        assert!(granted.skills.is_empty());
+        let mut revoked_set = all.clone();
+        revoked_set.remove("orkestr.git-tool");
+        let revoked = super::provider_session(provider, &manifests, "chat:example", &revoked_set);
+        assert_eq!(revoked.host_tools.len(), 11, "{provider}");
+        assert!(revoked
+            .host_tools
+            .iter()
+            .all(|tool| tool.id != "orkestr.git-tool"));
+        let other_chat = super::provider_session(provider, &manifests, "chat:other", &all);
+        assert!(other_chat.host_tools.is_empty());
+        let none = super::provider_session(provider, &manifests, "chat:example", &BTreeSet::new());
+        assert!(none.host_tools.is_empty());
+    }
+}
+
+#[test]
+fn skill_session_follows_effective_grants() {
+    use std::collections::BTreeSet;
+    let skill = manifest("example.guide");
+    let manifests = [skill];
+    let granted: BTreeSet<String> = ["example.guide".to_string()].into();
+    for provider in ["codex", "claude"] {
+        let on = super::provider_session(provider, &manifests, "chat:example", &granted);
+        assert_eq!(on.skills.len(), 1);
+        assert_eq!(
+            on.skills[0].path,
+            format!(".{provider}/skills/example.guide/SKILL.md")
+        );
+        let off = super::provider_session(provider, &manifests, "chat:example", &BTreeSet::new());
+        assert!(off.skills.is_empty());
+    }
+}

@@ -1,0 +1,24 @@
+schema_version: 1
+id: orkestr.chat-file
+kind: host_tool
+version: 0.1.0
+owner:
+  thread: thread:orkestr-platform
+grants:
+  default: deny
+  chats: []
+permissions: [core:read:bindings, fs:read:workspace, net:egress:wa-transport]
+trigger: null
+subscribes: []
+operations:
+  - name: send_file
+    permissions: [fs:read:workspace, net:egress:wa-transport, core:read:bindings]
+    input_schema: schemas/send-file.json
+alert_route:
+  default: warn
+  to: owner_thread
+  escalate: owner_digest
+health:
+  probe: bin/health
+  interval: 10m
+  stale_after: 30m

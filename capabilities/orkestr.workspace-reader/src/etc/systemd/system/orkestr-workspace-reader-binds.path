@@ -1,0 +1,11 @@
+[Unit]
+Description=Re-bind the workspace reader's pinned chat folders when the runtime plan changes
+
+[Path]
+# A release switches the `current` link; a plan edit rewrites beta.json.
+PathChanged=/opt/orkestr-v2-pilot
+PathChanged=/opt/orkestr-v2-pilot/current/package/beta.json
+Unit=orkestr-workspace-reader-binds.service
+
+[Install]
+WantedBy=paths.target

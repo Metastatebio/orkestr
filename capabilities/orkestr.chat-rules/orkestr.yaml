@@ -1,0 +1,24 @@
+schema_version: 1
+id: orkestr.chat-rules
+kind: host_tool
+version: 0.1.0
+owner:
+  thread: thread:orkestr-platform
+grants:
+  default: deny
+  chats: []
+permissions: [core:read:bindings, fs:write:chat-rules]
+trigger: null
+subscribes: []
+operations:
+  - name: render_rules
+    permissions: [fs:write:chat-rules, core:read:bindings]
+    input_schema: schemas/render-rules.json
+alert_route:
+  default: warn
+  to: owner_thread
+  escalate: owner_digest
+health:
+  probe: bin/health
+  interval: 10m
+  stale_after: 30m

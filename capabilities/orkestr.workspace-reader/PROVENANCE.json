@@ -1,0 +1,101 @@
+{
+  "capability": "orkestr.workspace-reader",
+  "entry_points": [
+    {
+      "op": "read_binds",
+      "source": "workspace_binds.py"
+    }
+  ],
+  "epic": "ORK-921",
+  "files": [
+    {
+      "class": "byte_identical",
+      "git_mode": "100644",
+      "path": "src/etc/systemd/system/orkestr-workspace-reader-binds.path",
+      "payload_sha256": "e48b7143cd2b3316aeec144971884e65a9dea97e90960ce44355dc1349874da3",
+      "placeholders": [],
+      "source_path": "ops/workspace-reader/etc/systemd/system/orkestr-workspace-reader-binds.path",
+      "source_sha256": "e48b7143cd2b3316aeec144971884e65a9dea97e90960ce44355dc1349874da3"
+    },
+    {
+      "class": "byte_identical",
+      "git_mode": "100644",
+      "path": "src/etc/systemd/system/orkestr-workspace-reader-binds.service",
+      "payload_sha256": "18000e499b7dfea44f8f61e174f7dc5c4e170cd9ea125ba5c917c85407c82dc4",
+      "placeholders": [],
+      "source_path": "ops/workspace-reader/etc/systemd/system/orkestr-workspace-reader-binds.service",
+      "source_sha256": "18000e499b7dfea44f8f61e174f7dc5c4e170cd9ea125ba5c917c85407c82dc4"
+    },
+    {
+      "class": "byte_identical",
+      "git_mode": "100644",
+      "path": "src/etc/systemd/system/orkestr-workspace-reader.service",
+      "payload_sha256": "8271ce8aaf2eb08dbfde29d2fb39d0cb8ca4789f4f5e8f41c2c54a6d27ab5c2b",
+      "placeholders": [],
+      "source_path": "ops/workspace-reader/etc/systemd/system/orkestr-workspace-reader.service",
+      "source_sha256": "8271ce8aaf2eb08dbfde29d2fb39d0cb8ca4789f4f5e8f41c2c54a6d27ab5c2b"
+    },
+    {
+      "class": "byte_identical",
+      "git_mode": "100644",
+      "path": "src/etc/systemd/system/orkestr-workspace-reader.socket",
+      "payload_sha256": "ddc8f25221998267e36c3834a4d747dc3e6b563adcf0171b76c9a6c48505cd41",
+      "placeholders": [],
+      "source_path": "ops/workspace-reader/etc/systemd/system/orkestr-workspace-reader.socket",
+      "source_sha256": "ddc8f25221998267e36c3834a4d747dc3e6b563adcf0171b76c9a6c48505cd41"
+    },
+    {
+      "class": "byte_identical",
+      "git_mode": "100755",
+      "path": "src/install.sh",
+      "payload_sha256": "dbd9650296ec86ce9272b4d9295d6e8f41fc4b2da3c192b0e46f3cbff3c990e3",
+      "placeholders": [],
+      "source_path": "ops/workspace-reader/install.sh",
+      "source_sha256": "dbd9650296ec86ce9272b4d9295d6e8f41fc4b2da3c192b0e46f3cbff3c990e3"
+    },
+    {
+      "class": "byte_identical",
+      "git_mode": "100644",
+      "path": "src/test_workspace_binds.py",
+      "payload_sha256": "a7604b53efe3f7e7d03c053e06bbc0d7d022dba1868c15962c4773100ffd5ab9",
+      "placeholders": [],
+      "source_path": "ops/workspace-reader/test_workspace_binds.py",
+      "source_sha256": "a7604b53efe3f7e7d03c053e06bbc0d7d022dba1868c15962c4773100ffd5ab9"
+    },
+    {
+      "class": "byte_identical",
+      "git_mode": "100755",
+      "path": "src/workspace_binds.py",
+      "payload_sha256": "d0234992a43fe00dbe7905834ff2f7982ea68c1b33f94303baabf3583e0dc027",
+      "placeholders": [],
+      "source_path": "ops/workspace-reader/workspace_binds.py",
+      "source_sha256": "d0234992a43fe00dbe7905834ff2f7982ea68c1b33f94303baabf3583e0dc027"
+    }
+  ],
+  "host_kept": [
+    {
+      "files": 1,
+      "listing_sha256": "b335630551682c19a781afebcf4d07bf978fb1f8ac04c6bf87428ed5106870f5",
+      "reason": "host notes naming host users and PR history",
+      "rule": "README.md"
+    }
+  ],
+  "parity": "payload with host overlay applied equals source bytes (see Host ops/capability-overlays)",
+  "permission_diff": {
+    "declared": [
+      "fs:read:workspace"
+    ],
+    "grants": "default deny, no chat eligible until Core grants",
+    "previous": "none (no registry; ambient root or agent-user access on the host)",
+    "review": "declared from the tool's code paths; T1 review needed before any grant",
+    "secrets": []
+  },
+  "review_tier": "T1",
+  "row": "ops/workspace-reader",
+  "schema": "orkestr-capability-provenance-v1",
+  "source_commit": "fa843c7cf0c7e51a4453e67e18868305857391d5",
+  "source_repo": "Metastatebio/orkestr-personal",
+  "source_tree": "8d257a97a2bf3aec975d7291cfed4cad5c995e7f",
+  "summary": "Read-only workspace file reader socket and per-chat bind generation.",
+  "task": "W1-06"
+}

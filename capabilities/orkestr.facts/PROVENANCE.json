@@ -1,0 +1,79 @@
+{
+  "capability": "orkestr.facts",
+  "entry_points": [
+    {
+      "op": "get",
+      "source": "orkestr-facts get/search"
+    },
+    {
+      "op": "propose",
+      "source": "orkestr-facts set/propose/confirm/reject"
+    }
+  ],
+  "epic": "ORK-921",
+  "files": [
+    {
+      "class": "templated",
+      "git_mode": "100644",
+      "path": "src/usr/local/sbin/orkestr-facts",
+      "payload_sha256": "01da9e9142af9f0f80c7cfc0aef62a6f58ce5266eec9299a02040d91ea8c5ef3",
+      "placeholders": [
+        "HOST_ENTITY_SEED"
+      ],
+      "source_path": "ops/orkestr-facts/usr/local/sbin/orkestr-facts",
+      "source_sha256": "a7310d289ef2645eadc1d67a9111f6ff04960b826c03857bd85c6c391b9684e4"
+    }
+  ],
+  "host_kept": [
+    {
+      "files": 1,
+      "listing_sha256": "b335630551682c19a781afebcf4d07bf978fb1f8ac04c6bf87428ed5106870f5",
+      "reason": "host notes naming real chats and facts",
+      "rule": "README.md"
+    },
+    {
+      "files": 1,
+      "listing_sha256": "eb9176b23356fb56932c104ae7430a77627968acf36058db97664b93aabf2384",
+      "reason": "who may read which facts (private)",
+      "rule": "etc/orkestr/facts/acl.json"
+    },
+    {
+      "files": 1,
+      "listing_sha256": "a18291526ee809fe4b2acdfcc58f9a4e889ff4b0a2b10f06d5b4d7a0e16d77d5",
+      "reason": "mailbox account list (private)",
+      "rule": "etc/orkestr/facts/ingest.json"
+    },
+    {
+      "files": 2,
+      "listing_sha256": "a551e605a18749cd0a27aa22959d51f0155bfd289901fcd5d972dc027edf6fb9",
+      "reason": "host schedule and resource limits (timers stay on Host until W1-09)",
+      "rule": "etc/systemd/system/"
+    },
+    {
+      "files": 1,
+      "listing_sha256": "97d605e9aa22bcc8d5f2056feb1eadcd572c0750fd9158d2e4dce73bf8e859e1",
+      "reason": "mailbox ingest of the owner's accounts (private accounts, entities and token paths)",
+      "rule": "usr/local/sbin/orkestr-facts-ingest"
+    }
+  ],
+  "parity": "payload with host overlay applied equals source bytes (see Host ops/capability-overlays)",
+  "permission_diff": {
+    "declared": [
+      "core:read:bindings",
+      "fs:read:facts-store",
+      "fs:write:facts-store"
+    ],
+    "grants": "default deny, no chat eligible until Core grants",
+    "previous": "none (no registry; ambient root or agent-user access on the host)",
+    "review": "declared from the tool's code paths; T1 review needed before any grant",
+    "secrets": []
+  },
+  "review_tier": "T1",
+  "row": "ops/orkestr-facts",
+  "schema": "orkestr-capability-provenance-v1",
+  "source_commit": "fa843c7cf0c7e51a4453e67e18868305857391d5",
+  "source_repo": "Metastatebio/orkestr-personal",
+  "source_tree": "7abef3b15439d0ad00ae9df834f407cd70cbf12c",
+  "summary": "Owner facts store CLI (get/search/propose/confirm) and mailbox ingest.",
+  "task": "W1-06"
+}

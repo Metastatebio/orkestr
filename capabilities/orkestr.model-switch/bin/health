@@ -1,0 +1,7 @@
+#!/bin/sh
+# Health probe: every shipped entry point is present (no host access, no effects).
+set -eu
+here=$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd)
+[ -f "$here/src/orkestr-model-switch" ] || { echo "missing orkestr-model-switch" >&2; exit 1; }
+[ -f "$here/src/tests/test_model_switch.py" ] || { echo "missing tests/test_model_switch.py" >&2; exit 1; }
+echo ok

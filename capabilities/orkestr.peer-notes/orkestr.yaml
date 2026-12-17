@@ -1,0 +1,27 @@
+schema_version: 1
+id: orkestr.peer-notes
+kind: host_tool
+version: 0.1.0
+owner:
+  thread: thread:orkestr-platform
+grants:
+  default: deny
+  chats: []
+permissions: [core:read:bindings, core:write:peer-notes]
+trigger: null
+subscribes: []
+operations:
+  - name: send
+    permissions: [core:write:peer-notes, core:read:bindings]
+    input_schema: schemas/send.json
+  - name: list
+    permissions: [core:read:bindings]
+    input_schema: schemas/list.json
+alert_route:
+  default: warn
+  to: owner_thread
+  escalate: owner_digest
+health:
+  probe: bin/health
+  interval: 10m
+  stale_after: 30m

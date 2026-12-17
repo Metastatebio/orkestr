@@ -1,0 +1,1724 @@
+#!/usr/bin/python3 -ISB
+"""orkestr-model-switch: manual, owner-prompted model switch for V2 conversations.
+
+  orkestr-model-switch --to MODEL [--effort E] [--provider codex|claude --yes [--allow-policy-conflict]]
+                       [--scope all|codex|claude|<conversation-id>|<chat name substring>]
+                       [--from MODEL] [--global-codex-default] [--dry-run] [--reason TEXT]
+  orkestr-model-switch --global-codex-default --to MODEL [--effort E] [--dry-run]
+  ... --to MODEL --from OLD --v1-threads   also V1-executed threads on OLD (--scope v1: V1 only)
+  orkestr-model-switch --revert <record|latest> [--dry-run] [--yes]
+  orkestr-model-switch --status [--chats] [--json] [--hours H]
+  orkestr-model-switch --reconcile
+  orkestr-model-switch --apply-pending [--dry-run] | --cancel-pending <conversation|name|all> [--dry-run]
+
+Records give history; CURRENT settings decide what is in effect. A target is on a
+fallback when its current model is the configured fallback of the model it had before
+the chain of switches (FALLBACKS, or /etc/orkestr-model-switch.json), or a Claude chat
+now runs on Codex. `--revert latest` (owner: "switch back") reverts the newest record
+that still holds such fallback targets, and only those targets; with none it prints
+"nothing to revert: already on <model>" and changes nothing. A record whose targets no
+longer hold its result is marked superseded_by (after every apply/revert, or
+--reconcile); one that brought targets back to their origin is marked returns_to_origin.
+
+Chat settings use revision checks and preserve unrelated fields. A provider
+switch requires --yes and honors exclusions from the live Core provider policy.
+--allow-policy-conflict with --yes acknowledges the risk of deadlocking the chat.
+A conversation with history cannot change provider
+through PUT settings (409 provider_handoff_required); it goes through POST
+/api/v2/conversations/{id}/provider-handoffs, which needs the newest work window CLOSED
+and gets a short, secret-redacted, history-only summary (recent chat messages; or
+--summary-file). While a task runs or the window is still open the switch is
+queued ("switch will apply after the current task"; the --summary-file text is kept
+in the pending record and used when it applies) and a bounded transient systemd
+timer runs --apply-pending until the window closes (at most ~4 h; --cancel-pending drops
+it; --status lists it). --to default clears the override (provider default).
+
+Opens one owner browser session on the first API call and logs out on exit.
+Every apply writes /var/lib/orkestr-coordinator/model-switch/<ts>.json
+(the revert input) and appends one line to COORDINATION.md. --global-codex-default
+edits the top-level `model = ...` (and with --effort `model_reasoning_effort`) of
+/home/orkestr/.codex/config.toml in place, after a backup into the record directory.
+--v1-threads changes V1 threads (V1 thread store, codexModel) through V1's own core
+updateThread under the per-thread Codex settings lock (helper v1-thread-model.mjs); only
+non-retired, non-contained Codex threads with an explicit model that are not executed
+by V2 (no live V2 adapter binding). It applies from each thread's next turn.
+Model names follow the V2 contract (model_valid): [A-Za-z0-9._:-]{1,120}, not all
+digits, not a bare provider name, and never a denied model (any "fable" part).
+Never automatic: run it only on an explicit owner request.
+"""
+import argparse, fcntl, glob, hashlib, json, os, re, shutil, sqlite3, sys, time, unicodedata
+from contextlib import contextmanager, nullcontext
+from datetime import datetime, timezone
+from http.client import HTTPException
+from pathlib import Path
+from urllib.error import HTTPError
+from uuid import UUID as Uuid
+
+RECORDS = Path("/var/lib/orkestr-coordinator/model-switch")
+COORDINATION = Path("/var/lib/orkestr-coordinator/COORDINATION.md")
+CORE_DB = "/var/lib/orkestr-core/data/core.sqlite3"  # live Core (2026-12-02; was the retired pilot home path)
+CORE_BETA_CONFIG = Path("/opt/orkestr-v2-pilot/current/package/beta.json")
+DEPLOY_LOCK = Path("/var/lib/orkestr-coordinator/v2-deploy.lock")
+BINDINGS = "/etc/orkestr-v2-wa-adapter/bindings"
+CODEX_CONFIG = Path("/home/orkestr/.codex/config.toml")
+POST_MODULE = "/usr/local/bin/orkestr-v2-post"
+V1_HELPER = os.environ.get("ORKESTR_MODEL_SWITCH_V1_HELPER", "/usr/local/lib/orkestr-model-switch/v1-thread-model.mjs")
+V1_STORE = Path("/home/openclaw/.orkestr-production")
+V1_ENV = {"PATH": "/usr/bin:/bin", "HOME": "/root", "ORKESTR_HOME": "/home/openclaw/.orkestr-production",
+          "ORKESTR_THREAD_STORE": "sqlite", "NODE_OPTIONS": "--disable-warning=ExperimentalWarning"}
+
+MODEL_MAX = 120
+DENIED = ("fable",)  # contracts model_policy::DEFAULT_DENIED_MODELS
+CODEX_EFFORTS = ("none", "minimal", "low", "medium", "high", "xhigh", "max", "ultra")
+CLAUDE_EFFORTS = ("low", "medium", "high", "max")
+EFFORTS = {"codex": CODEX_EFFORTS, "claude": CLAUDE_EFFORTS}
+KEEP = ("honor_no_reply", "reply_prefix", "reply_footer", "review_before_accepting")
+CLAUDE_HINT = re.compile(r"^(claude|opus|sonnet|haiku)", re.I)
+FALLBACKS = {"gpt-6.1-sol": "gpt-6-sol", "gpt-6-luna": "gpt-6-sol"}  # original -> its configured fallback
+FALLBACK_CONFIG = "/etc/orkestr-model-switch.json"  # optional {"fallbacks": {...}}
+
+
+def load_fallbacks(path=FALLBACK_CONFIG):
+    try:
+        value = json.loads(Path(path).read_text()).get("fallbacks")
+        if isinstance(value, dict):
+            return value
+    except (OSError, ValueError, AttributeError):
+        pass
+    return dict(FALLBACKS)
+
+
+UUID = re.compile(r"^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$")
+
+
+class Refused(Exception):
+    pass
+
+
+class PolicyUnavailable(Refused):
+    pass
+
+
+class PolicyExcluded(Refused):
+    pass
+
+
+# ------------------------------------------------------------------ validation
+
+def model_valid(value):
+    """Mirror of v2/crates/contracts/src/conversation_settings.rs model_valid."""
+    if not isinstance(value, str) or not value or len(value) > MODEL_MAX:
+        return False
+    if not all(c.isascii() and (c.isalnum() or c in "._:-") for c in value):
+        return False
+    if value.isdigit() or value.lower() in ("openai", "azure", "openrouter"):
+        return False
+    return not model_denied(value)
+
+
+def model_denied(value):
+    return any(part.lower() in DENIED for part in re.split(r"[^A-Za-z0-9]", value))
+
+
+def check_model(model, provider):
+    """None means 'default'. Refuses invalid names and provider/model family mix-ups."""
+    if model is None:
+        return
+    if not model_valid(model):
+        raise Refused("model %r is not allowed by the V2 contract%s" % (model, " (denied model)" if model_denied(model) else ""))
+    if provider == "codex" and CLAUDE_HINT.match(model):
+        raise Refused("%s looks like a Claude model; use --provider claude for a Claude switch" % model)
+    if provider == "claude" and not CLAUDE_HINT.match(model):
+        raise Refused("%s is not a Claude model name (claude-*/opus/sonnet/haiku)" % model)
+
+
+# ------------------------------------------------------------------ environment
+
+class Env:
+    """Everything with side effects, so tests can replace it."""
+
+    def __init__(self, api=None, core_db=CORE_DB, bindings=BINDINGS, records=RECORDS,
+                 coordination=COORDINATION, codex_config=CODEX_CONFIG, now=None, out=None, v1=None,
+                 core_beta_config=CORE_BETA_CONFIG, deploy_lock=DEPLOY_LOCK):
+        self._api, self._v1 = api, v1
+        self.v1_store = V1_STORE if v1 is None else None
+        self.core_db, self.bindings, self.records = core_db, bindings, Path(records)
+        self.core_beta_config = Path(core_beta_config)
+        self.deploy_lock = Path(deploy_lock)
+        self.coordination, self.codex_config = Path(coordination), Path(codex_config)
+        self.now = now or time.time
+        self.out = out or sys.stdout
+
+    def api(self, method, path, body=None):
+        if self._api is None:
+            return _owner_session.request(method, path, body)
+        return self._api(method, path, body)
+
+    def v1(self, command, payload=None):
+        if self._v1 is not None:
+            return self._v1(command, payload)
+        import subprocess
+        run = subprocess.run(["/usr/bin/node", V1_HELPER, command], input=json.dumps(payload) if payload is not None else "",
+                             capture_output=True, text=True, timeout=180, env=V1_ENV, cwd="/")
+        if run.returncode != 0:
+            raise Refused("V1 helper failed: %s" % (run.stderr.strip().splitlines() or ["no output"])[-1][:200])
+        return json.loads(run.stdout)
+
+    def say(self, *parts):
+        print(*parts, file=self.out)
+
+
+class ApiError(Exception):
+    def __init__(self, status, code):
+        super().__init__("%s:%s" % (status, code))
+        self.status, self.code = status, code
+
+
+API_READ_FAILURES = (Refused, OSError, HTTPException, ValueError)
+
+
+class OwnerSession:
+    path = "/api/v2/browser/session"
+
+    def __init__(self):
+        self.cookie = self.csrf = ""
+        self.login_error = None
+
+    def _open(self, method, path, body=None):
+        import urllib.request
+        base, origin = "http://127.0.0.1:19822", "https://@@V2_PUBLIC_HOST@@"
+        data = None if body is None else json.dumps(body).encode()
+        headers = {"origin": origin, "host": origin.split("//", 1)[1], "accept": "application/json"}
+        if data is not None:
+            headers["content-type"] = "application/json"
+        if self.cookie:
+            headers["cookie"] = self.cookie
+            if method != "GET":
+                headers["x-orkestr-csrf"] = self.csrf
+        req = urllib.request.Request(base + path, data=data, method=method, headers=headers)
+        return urllib.request.urlopen(req, timeout=15)
+
+    def _raw(self, method, path, body=None):
+        try:
+            with self._open(method, path, body) as r:
+                text = r.read().decode("utf-8", "replace")
+                return r.status, (json.loads(text) if text.strip() else None), r.headers.get_all("Set-Cookie") or []
+        except HTTPError as e:
+            with e:
+                text = e.read().decode("utf-8", "replace")
+            try:
+                code = (json.loads(text) or {}).get("code") or "http_error"
+            except ValueError:
+                code = "http_error"
+            return e.code, {"code": code}, []
+
+    def _login(self):
+        try:
+            owner = json.loads(Path("/var/lib/orkestr-v2-pilot/owner-credentials.json").read_text())
+        except (OSError, ValueError):
+            raise Refused("owner login not readable (run as root)")
+        status, value, cookies = self._raw("POST", self.path, {"username": owner.get("username"), "password": owner.get("password")})
+        if status != 200 or not cookies:
+            raise Refused("owner login failed (%s)" % status)
+        self.cookie = cookies[0].split(";", 1)[0]
+        self.csrf = (value or {}).get("csrf_token") or ""
+
+    def request(self, method, path, body=None):
+        if self.login_error is not None:
+            raise self.login_error.with_traceback(None)
+        if not self.cookie:
+            try:
+                self._login()
+            except Exception as e:
+                # Some batch paths handle read failures and continue with the next target.
+                self.login_error = e
+                raise
+        status, value, _ = self._raw(method, path, body)
+        if status in (401, 403):
+            raise Refused("owner session rejected (%s)" % (value or {}).get("code"))
+        if status == 204:
+            return None
+        if status != 200:
+            raise ApiError(status, (value or {}).get("code") or "unexpected_status")
+        return value
+
+    def logout(self):
+        if not self.cookie:
+            return
+        try:
+            try:
+                response = self._open("DELETE", self.path)
+            except HTTPError as e:
+                response = e
+            with response:
+                status = response.status
+        except (Exception, KeyboardInterrupt):
+            status = "unavailable"
+        finally:
+            self.cookie = self.csrf = ""
+            self.login_error = Refused("owner session closed")
+        if status != 204:
+            try:
+                print("owner logout failed (%s)" % status, file=sys.stderr)
+            except (OSError, ValueError):
+                pass
+
+
+_owner_session = OwnerSession()
+
+
+def core(env):
+    return sqlite3.connect("file:%s?mode=ro" % env.core_db, uri=True, timeout=10)
+
+
+def provider_rules(routing):
+    """Validate the sealed routing section and normalize its explicit UUID scopes."""
+    if not isinstance(routing, dict) or set(routing) - {"rules", "allow_native_handoff"} or \
+            type(routing.get("allow_native_handoff", False)) is not bool:
+        raise ValueError("invalid routing policy")
+    rules = routing["rules"]
+    if not isinstance(rules, list) or not 1 <= len(rules) <= 32:
+        raise ValueError("invalid routing rules")
+    scopes = {}
+    for rule in rules:
+        rule_id, excluded, preferred, threshold = (rule[k] for k in ("id", "excluded", "preferred", "threshold"))
+        scopes_raw, terms = rule.get("conversations", []), rule.get("terms", [])
+        if (set(rule) - {"id", "excluded", "preferred", "threshold", "conversations", "terms"}
+                or not re.fullmatch(r"[A-Za-z0-9._-]{1,64}", rule_id) or rule_id in scopes
+                or excluded not in EFFORTS or preferred not in EFFORTS or excluded == preferred
+                or type(threshold) is not int or not 1 <= threshold <= 1024
+                or not isinstance(scopes_raw, list) or len(scopes_raw) > 128
+                or not isinstance(terms, list) or len(terms) > 256 or not (scopes_raw or terms)):
+            raise ValueError("invalid routing rule")
+        scopes[rule_id] = {Uuid(value) for value in scopes_raw}
+        if Uuid(int=0) in scopes[rule_id]:
+            raise ValueError("invalid routing scope")
+        for term in terms:
+            value, weight = term["text"], term["weight"]
+            if (set(term) != {"text", "weight"} or not value.strip() or len(value.encode()) > 128
+                    or any(unicodedata.category(char) == "Cc" for char in value)
+                    or type(weight) is not int or not 1 <= weight <= 1024):
+                raise ValueError("invalid routing term")
+    return scopes
+
+
+def provider_policy_conflict(env, cid, target):
+    """Return the conflict detail and approval scope using Core's recorded policy evidence."""
+    try:
+        routing = json.loads(env.core_beta_config.read_bytes()).get("provider_routing")
+        if routing is None:
+            return None, None
+        scopes = provider_rules(routing)
+        if not any(r["excluded"] == target for r in routing["rules"]):
+            return None, None
+        conversation = Uuid(cid)
+        db = core(env)
+        try:
+            # Core inherits remembered rule IDs indefinitely, including across policy revisions.
+            remembered = {row[0] for row in db.execute(
+                "SELECT DISTINCT rule_id FROM conversation_provider_policy_matches "
+                "WHERE owner_id=(SELECT owner_id FROM conversations WHERE id=?) AND conversation_id=?", (cid, cid))}
+        finally:
+            db.close()
+        matches = [r for r in routing["rules"] if r["id"] in remembered or conversation in scopes[r["id"]]]
+        excluded = [r for r in matches if r["excluded"] == target]
+        if excluded:
+            ids = sorted(r["id"] for r in excluded)
+            preferred = excluded[0]["preferred"]
+            advice = ("The applicable rules exclude both providers." if any(r["excluded"] == preferred for r in matches)
+                      else "Keep %s." % preferred.capitalize())
+            detail = "Core provider policy rule(s) %s exclude %s for this chat. %s" % (", ".join(ids), target, advice)
+            policy_sha256 = hashlib.sha256(json.dumps(routing, sort_keys=True).encode()).hexdigest()
+            approval = dict(conversation=cid, target=target, policy_sha256=policy_sha256,
+                            rules=sorted(r["id"] for r in matches))
+            return detail, approval
+    except (OSError, ValueError, AttributeError, KeyError, TypeError, sqlite3.Error) as e:
+        raise PolicyUnavailable("could not verify Core provider policy") from e
+    return None, None
+
+
+def check_provider_target(env, cid, name, target, *, allow=False, approved=None, warn=True):
+    detail, approval = provider_policy_conflict(env, cid, target)
+    if detail:
+        if not allow and approval != approved:
+            raise PolicyExcluded(detail)
+        if warn:
+            env.say("WARNING: %s: %s Overriding this exclusion can deadlock the chat if Core cannot hand it back." % (name, detail))
+    return approval
+
+
+@contextmanager
+def hold_provider_deploy_lock(env):
+    """Keep the release selector stable across the final check and provider change."""
+    try:
+        fd = os.open(env.deploy_lock, os.O_RDONLY | os.O_NOFOLLOW | os.O_CLOEXEC)
+    except OSError as e:
+        raise PolicyUnavailable("could not read the Core deployment lock") from e
+    try:
+        try:
+            fcntl.flock(fd, fcntl.LOCK_SH | fcntl.LOCK_NB)
+        except OSError as e:
+            raise PolicyUnavailable("could not hold the Core deployment lock. Retry after deployment") from e
+        yield
+    finally:
+        os.close(fd)
+
+
+def check_provider_plan(env, plan, a):
+    for row in plan:
+        target = row["after"]["provider"]
+        if target == row["before"]["provider"] and not a.provider:
+            continue
+        name = row["name"]
+        try:
+            check_provider_target(env, row["conversation"], name, target, allow=a.allow_policy_conflict, warn=a.dry_run)
+        except (PolicyUnavailable, PolicyExcluded) as e:
+            raise Refused("%s: %s" % (name, e)) from e
+
+
+def v1_bound_ids(env):
+    ids = set()
+    for f in glob.glob(os.path.join(env.bindings, "*.json")):
+        try:
+            d = json.loads(Path(f).read_text())
+        except (OSError, ValueError):
+            continue
+        if d.get("enabled") and not d.get("revoked") and d.get("public_thread_id"):
+            ids.add(d["public_thread_id"])
+    return ids
+
+
+def inventory_v1(env):
+    """V1-executed Codex threads (not retired, not contained, not delegated to V2)."""
+    bound = v1_bound_ids(env)
+    return [t for t in env.v1("list") if t.get("runtimeKind") == "codex-app-server" and t.get("state") != "retired"
+            and not t.get("restricted") and t["id"] not in bound]
+
+
+def select_v1(rows, scope):
+    if scope in (None, "all", "codex", "v1"):
+        return rows
+    if scope == "claude":
+        return []
+    if UUID.match(scope) or re.match(r"^[0-9a-f]{16}$", scope):
+        return [t for t in rows if t["id"] == scope]
+    return [t for t in rows if scope.lower() in (t.get("name") or "").lower()]
+
+
+def plan_v1(rows, a):
+    plan = []
+    for t in rows:
+        if t.get("model") is None:
+            continue  # follows V1's default; only explicit per-thread models are switched
+        if a.from_model and t["model"] != a.from_model:
+            continue
+        if t["model"] == a.to and (not a.effort or t.get("effort") == a.effort):
+            continue
+        plan.append(dict(id=t["id"], name=t.get("name") or t["id"], before=dict(model=t["model"], effort=t.get("effort")),
+                         after=dict(model=a.to, effort=a.effort or t.get("effort"))))
+    return plan
+
+
+def v1_backup(env):
+    """Consistent copy of the V1 thread store (sqlite backup API + threads.json) before a V1 write."""
+    store = getattr(env, "v1_store", None)
+    if store is None:
+        return None
+    env.records.mkdir(mode=0o750, parents=True, exist_ok=True)
+    dest = env.records / ("%s.v1-threads" % stamp(env))
+    dest.mkdir(mode=0o700, exist_ok=True)
+    src = Path(store) / "threads.sqlite"
+    if src.exists():
+        a, b = sqlite3.connect("file:%s?mode=ro" % src, uri=True, timeout=10), sqlite3.connect(str(dest / "threads.sqlite"))
+        try:
+            a.backup(b)
+        finally:
+            a.close()
+            b.close()
+    if (Path(store) / "threads.json").exists():
+        shutil.copyfile(Path(store) / "threads.json", dest / "threads.json")
+    for f in dest.iterdir():
+        os.chmod(f, 0o600)
+    return str(dest)
+
+
+def v1_set(env, rows, reverse=False):
+    """rows: plan entries; reverse swaps before/after. Returns (changed, skipped)."""
+    payload = []
+    for r in rows:
+        src, dst = (r["after"], r["before"]) if reverse else (r["before"], r["after"])
+        item = dict(id=r["id"], expect=src["model"], model=dst["model"])
+        if dst.get("effort") != src.get("effort"):
+            item["effort"] = dst.get("effort")
+        payload.append(item)
+    env.v1_backup_dir = v1_backup(env) if payload else None
+    result = {x["id"]: x for x in env.v1("set", payload)} if payload else {}
+    changed, skipped = [], []
+    for r in rows:
+        why = result.get(r["id"], {}).get("why", "no result")
+        (changed if why in ("ok", "already") else skipped).append(dict(r, why=why))
+    return changed, skipped
+
+
+def load_bindings(env):
+    out = {}
+    for f in sorted(glob.glob(os.path.join(env.bindings, "*.json"))):
+        try:
+            d = json.loads(Path(f).read_text())
+        except (OSError, ValueError):
+            continue
+        cid = d.get("conversation_id")
+        if cid:
+            live = bool(d.get("enabled")) and not d.get("revoked")
+            out[cid] = out.get(cid, False) or live
+    return out
+
+
+def inventory(env):
+    """All conversations with settings rows, plus bound ones (defaults), from Core (read-only)."""
+    bound = load_bindings(env)
+    db = core(env)
+    try:
+        names = dict(db.execute("select conversation_id, name from conversation_directory"))
+        deep = {r[0]: dict(provider=r[1], model=r[2], effort=r[3], revision=r[4], updated_at_ms=r[5])
+                for r in db.execute("select conversation_id, provider, model, reasoning_effort, revision, updated_at_ms from conversation_settings")}
+        fast = {r[0]: dict(model=r[1], effort=r[2], revision=r[3], updated_at_ms=r[4])
+                for r in db.execute("select conversation_id, model, reasoning_effort, revision, updated_at_ms from conversation_fast_settings")}
+    finally:
+        db.close()
+    rows = []
+    for cid in sorted(set(deep) | set(bound)):
+        d = deep.get(cid) or dict(provider="codex", model=None, effort=None, revision=0, updated_at_ms=None)
+        rows.append(dict(conversation=cid, name=names.get(cid, "?"), bound=cid in bound, live=bound.get(cid, False),
+                         provider=d["provider"], model=d["model"], effort=d["effort"], revision=d["revision"],
+                         updated_at_ms=d["updated_at_ms"], fast=fast.get(cid)))
+    return rows
+
+
+def select(rows, scope, include_unbound=False):
+    """all/codex/claude cover live WhatsApp chats (enabled V2 binding) unless include_unbound."""
+    if scope in (None, "all", "codex", "claude"):
+        rows = rows if include_unbound else [r for r in rows if r["live"]]
+        return rows if scope in (None, "all") else [r for r in rows if r["provider"] == scope]
+    if UUID.match(scope):
+        hit = [r for r in rows if r["conversation"] == scope]
+        if not hit:
+            raise Refused("conversation %s has no settings or binding" % scope)
+        return hit
+    needle = scope.lower()
+    hit = [r for r in rows if r["bound"] and needle in r["name"].lower()]
+    if not hit:
+        raise Refused("no bound chat name contains %r (see --status --chats)" % scope)
+    return hit
+
+
+# ------------------------------------------------------------------ codex global default
+
+TOP_MODEL = re.compile(r'^model\s*=\s*"([^"]*)"\s*$')
+TOP_EFFORT = re.compile(r'^model_reasoning_effort\s*=\s*"([^"]*)"\s*$')
+
+
+def codex_default(env):
+    try:
+        text = env.codex_config.read_text()
+    except OSError:
+        return None, None
+    model = effort = None
+    for line in text.splitlines():
+        if line.lstrip().startswith("["):
+            break
+        m = TOP_MODEL.match(line.strip())
+        if m:
+            model = m.group(1)
+        m = TOP_EFFORT.match(line.strip())
+        if m:
+            effort = m.group(1)
+    return model, effort
+
+
+def set_codex_default(env, model, effort, backup):
+    """In-place rewrite of the top-level keys only (keeps inode, owner, mode and ACL)."""
+    with open(env.codex_config, "r+") as f:
+        fcntl.flock(f, fcntl.LOCK_EX)
+        text = f.read()
+        shutil.copyfile(env.codex_config, backup)
+        os.chmod(backup, 0o600)
+        lines = text.split("\n")
+        end = next((i for i, l in enumerate(lines) if l.lstrip().startswith("[")), len(lines))
+        done = {"model": False, "effort": effort is None}
+        for i in range(end):
+            s = lines[i].strip()
+            if TOP_MODEL.match(s):
+                lines[i], done["model"] = 'model = "%s"' % model, True
+            elif effort is not None and TOP_EFFORT.match(s):
+                lines[i], done["effort"] = 'model_reasoning_effort = "%s"' % effort, True
+        head = []
+        if not done["model"]:
+            head.append('model = "%s"' % model)
+        if not done["effort"]:
+            head.append('model_reasoning_effort = "%s"' % effort)
+        new = "\n".join(head + lines)
+        f.seek(0)
+        f.write(new)
+        f.truncate()
+        f.flush()
+        os.fsync(f.fileno())
+
+
+# ------------------------------------------------------------------ apply
+
+def deep_body(cur, model, effort, provider):
+    body = {k: cur[k] for k in KEEP}
+    body.update(expected_revision=cur["revision"], provider=provider, model=model, reasoning_effort=effort)
+    return body
+
+
+def plan_deep(env, rows, a, codex_model):
+    plan = []
+    for r in rows:
+        provider = a.provider or r["provider"]
+        current = r["model"]
+        if a.from_model and (current or ("default" if r["provider"] != "codex" else codex_model or "default")) != a.from_model \
+                and not (a.from_model == "default" and current is None):
+            continue
+        effort = a.effort if a.effort else r["effort"]
+        note = ""
+        if effort is not None and effort not in EFFORTS[provider]:
+            note, effort = "effort %s not valid for %s, using the provider default" % (effort, provider), None
+        if current == a.to and r["provider"] == provider and r["effort"] == effort:
+            continue
+        plan.append(dict(conversation=r["conversation"], name=r["name"], live=r["live"], before=dict(provider=r["provider"], model=current, effort=r["effort"]),
+                         after=dict(provider=provider, model=a.to, effort=effort), note=note))
+    return plan
+
+
+def plan_fast(env, rows, a):
+    plan = []
+    for r in rows:
+        if r["provider"] != "codex":
+            continue
+        f = r["fast"] or dict(model=None, effort=None, revision=0)
+        if a.from_model and (f["model"] or "default") != a.from_model and not (f["model"] is None and a.from_model == (r["model"] or "")):
+            continue
+        effort = a.effort if a.effort else f["effort"]
+        if f["model"] == a.to and f["effort"] == effort:
+            continue
+        plan.append(dict(conversation=r["conversation"], name=r["name"], live=r["live"], before=dict(model=f["model"], effort=f["effort"]),
+                         after=dict(model=a.to, effort=effort), note=""))
+    return plan
+
+
+def put_deep(env, cid, before, after, *, allow_policy_conflict=False, explicit_provider=False):
+    """CAS with the current revision; re-reads once on a revision race. Returns the new settings or a skip reason."""
+    for _ in range(2):
+        cur = env.api("GET", "/api/v2/conversations/%s/settings" % cid)
+        if (cur["provider"], cur["model"], cur["reasoning_effort"]) == (after["provider"], after["model"], after["effort"]):
+            return cur, "already"
+        if (cur["provider"], cur["model"], cur["reasoning_effort"]) != (before["provider"], before["model"], before["effort"]):
+            return None, "changed since plan (now %s %s %s)" % (cur["provider"], cur["model"], cur["reasoning_effort"])
+        if after["provider"] != cur["provider"] and conversation_has_history(env, cid):
+            # V2 answers 409 provider_handoff_required here: use the provider-handoff API.
+            return provider_handoff(env, cid, before, after, cur, allow_policy_conflict=allow_policy_conflict)
+        guarded = after["provider"] != cur["provider"] or explicit_provider
+        try:
+            with hold_provider_deploy_lock(env) if guarded else nullcontext():
+                if guarded:
+                    name = getattr(env, "names", {}).get(cid, cid)
+                    check_provider_target(env, cid, name, after["provider"], allow=allow_policy_conflict)
+                new = env.api("PUT", "/api/v2/conversations/%s/settings" % cid, deep_body(cur, after["model"], after["effort"], after["provider"]))
+        except ApiError as e:
+            if e.status == 409 and e.code == "provider_handoff_required":
+                return provider_handoff(env, cid, before, after, cur, allow_policy_conflict=allow_policy_conflict)
+            if e.status == 409 and e.code in ("settings_revision_mismatch", "unexpected_status", "http_error"):
+                continue  # a real revision race: re-read once
+            return None, "PUT failed %s" % e
+        if new.get("model") != after["model"] or new.get("provider") != after["provider"] or new.get("reasoning_effort") != after["effort"]:
+            return None, "server stored %s/%s/%s" % (new.get("provider"), new.get("model"), new.get("reasoning_effort"))
+        if after["provider"] == before["provider"] and new.get("provider_generation") != cur.get("provider_generation"):
+            return None, "provider_generation changed unexpectedly"
+        return new, "ok"
+    return None, "revision race (settings_revision_mismatch twice: another edit changed this chat's settings meanwhile)"
+
+
+def handoff_notes(env, plan):
+    """Dry-run/plan visibility for provider changes: hand off now, queue, or refused (GETs only)."""
+    for p in plan:
+        if p["after"].get("provider") == p["before"].get("provider"):
+            continue
+        cid = p["conversation"]
+        if not conversation_has_history(env, cid):
+            state, note = "plain", "provider change, no history yet: plain settings update"
+        else:
+            state, info = handoff_readiness(env, cid)
+            note = {"ready": "provider handoff now (window %s closed)" % (info.get("generation") if isinstance(info, dict) else "?"),
+                    "wait": "%s; queued until then" % info if isinstance(info, str) else ""}.get(state, "refused: %s" % info)
+        p["handoff_state"] = state
+        p["note"] = "; ".join(x for x in (p.get("note"), note) if x)
+    refused = [p for p in plan if p.get("handoff_state") == "refuse"]
+    if refused and len(refused) == len(plan):
+        raise Refused("; ".join("%s: %s" % (p["name"], p["note"].split("refused: ", 1)[-1]) for p in refused))
+
+
+def put_fast(env, cid, before, after):
+    for _ in range(2):
+        cur = env.api("GET", "/api/v2/conversations/%s/fast/settings" % cid)
+        if (cur["model"], cur["reasoning_effort"]) == (after["model"], after["effort"]):
+            return cur, "already"
+        if (cur["model"], cur["reasoning_effort"]) != (before["model"], before["effort"]):
+            return None, "changed since plan (now %s %s)" % (cur["model"], cur["reasoning_effort"])
+        try:
+            new = env.api("PUT", "/api/v2/conversations/%s/fast/settings" % cid,
+                          dict(expected_revision=cur["revision"], model=after["model"], reasoning_effort=after["effort"]))
+        except ApiError as e:
+            if e.status == 409 and e.code in ("settings_revision_mismatch", "unexpected_status", "http_error"):
+                continue
+            return None, "PUT failed %s" % e
+        if (new.get("model"), new.get("reasoning_effort")) != (after["model"], after["effort"]):
+            return None, "server stored %s/%s" % (new.get("model"), new.get("reasoning_effort"))
+        return new, "ok"
+    return None, "revision race"
+
+
+# ------------------------------------------------------------------ provider handoff
+# A provider change of a conversation with history (execution windows or native
+# sessions) is refused by PUT .../settings with 409 provider_handoff_required. The
+# supported path is POST /api/v2/conversations/{id}/provider-handoffs (owner browser
+# session): the newest window must be CLOSED and released, no queued inputs, no
+# busy/lost/blocked binding, no open worker delegation, at most one handoff per window.
+# It writes the new provider/model/effort (settings revision+1, provider_generation+1),
+# retires the old Fast/Deep bindings and gives the fresh session a one-time history
+# summary (labelled history, never an input). While a window is open (a Deep task
+# running, or the window lease not yet ended) the switch is queued and applied by a
+# bounded transient systemd timer (--apply-pending) once the window has closed.
+
+RUN_ACTIVE = ("starting", "running", "awaiting_acceptance", "cancel_requested")
+WINDOW_OPEN = ("opening", "active", "retiring")
+PENDING_TTL_S = 4 * 3600 + 15 * 60  # a window extends to at most 4 h
+PENDING_RETRY_S = 90
+SUMMARY_MESSAGES, SUMMARY_MESSAGE_CHARS, SUMMARY_MAX = 8, 280, 6000
+SECRETISH = [
+    (re.compile(r"(?i)\b(pass(?:word|wd)?|pwd|secret|token|api[_-]?key|otp|pin|code)\b(\s*[:=]\s*|\s+is\s+)\S+"), r"\1\2[redacted]"),
+    (re.compile(r"\b(?:sk|pk|rk|ghp|gho|ghs|ghu|xox[abprs]|AKIA|ASIA|AIza|ya29)[-_.A-Za-z0-9]{12,}"), "[redacted]"),
+    (re.compile(r"\beyJ[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{5,}"), "[redacted]"),
+    (re.compile(r"(?i)\b(bearer|basic)\s+[A-Za-z0-9._~+/=-]{12,}"), r"\1 [redacted]"),
+    (re.compile(r"[A-Za-z0-9+/_=-]{32,}"), "[redacted]"),
+    (re.compile(r"(https?://[^\s?#]+)\?[^\s]*"), r"\1?[query redacted]"),
+]
+
+
+def redact(text):
+    for pattern, repl in SECRETISH:
+        text = pattern.sub(repl, text)
+    return text
+
+
+def core_scalar(env, sql, args=(), default=None):
+    """Read-only Core probe; missing tables/columns or a busy DB give `default`."""
+    try:
+        db = core(env)
+        try:
+            row = db.execute(sql, args).fetchone()
+        finally:
+            db.close()
+        return row[0] if row else default
+    except sqlite3.Error:
+        return default
+
+
+def conversation_has_history(env, cid):
+    n = core_scalar(env, "SELECT (SELECT count(*) FROM execution_windows WHERE conversation_id=?) + "
+                         "(SELECT count(*) FROM session_bindings WHERE conversation_id=? AND native_session_id IS NOT NULL)", (cid, cid))
+    return bool(n)  # unknown -> try PUT; its 409 provider_handoff_required still routes here
+
+
+def deep_run_active(env, cid):
+    marks = ",".join("?" * len(RUN_ACTIVE))
+    return bool(core_scalar(env, "SELECT count(*) FROM production_runs WHERE conversation_id=? AND role='deep' AND state IN (%s)" % marks,
+                            (cid,) + RUN_ACTIVE, 0))
+
+
+def hhmm(ms):
+    return datetime.fromtimestamp(ms / 1000, timezone.utc).strftime("%H:%MZ")
+
+
+UNSAFE_BINDINGS_SQL = (
+    "SELECT b.role, b.state FROM session_bindings b WHERE b.conversation_id=? AND b.native_session_id IS NOT NULL "
+    "AND b.state IN ('busy','blocked','lost') AND NOT (b.role='fast' AND b.state='lost') "
+    "AND NOT (b.role='worker' AND b.state='lost' AND EXISTS(SELECT 1 FROM production_runs r "
+    "JOIN production_readiness rd ON rd.session_id=r.session_id AND rd.context_id=r.context_id AND rd.incarnation_id=r.incarnation_id "
+    "JOIN production_terminal_evidence t ON t.run_id=r.id WHERE r.session_id=b.id AND r.binding_generation=b.generation-1 "
+    "AND r.owner_id=b.owner_id AND r.conversation_id=b.conversation_id AND r.role='worker' "
+    "AND r.provider_kind=b.provider_kind AND r.native_session_id=b.native_session_id))")
+
+
+def handoff_readiness(env, cid, *, retry_read_failures=False):
+    """("ready", window) | ("wait", why) | ("refuse", why) for a provider handoff now."""
+    try:
+        w = env.api("GET", "/api/v2/conversations/%s/window" % cid)
+    except ApiError as e:
+        if retry_read_failures and (e.status >= 500 or e.status in (408, 429)):
+            return "wait", "could not read this chat's work window (%s)" % e
+        return "refuse", "could not read this chat's work window (%s); nothing changed" % e
+    except API_READ_FAILURES:
+        if retry_read_failures:
+            return "wait", "could not read this chat's work window"
+        raise
+    if not w:
+        return "refuse", ("V2 requires a provider handoff (409 provider_handoff_required) but this chat has no work window "
+                          "to hand off from yet; nothing changed")
+    state = w.get("state")
+    if state == "reconciliation_required":
+        return "refuse", "this chat's last work window needs reconciliation before a provider handoff; nothing changed"
+    if state in WINDOW_OPEN:
+        if deep_run_active(env, cid):
+            return "wait", "switch will apply after the current task (a Deep task is running)"
+        until = w.get("expires_at_ms")
+        return "wait", "switch will apply after the current task (this chat's work window is open%s)" % (
+            " until about %s" % hhmm(until) if until else "")
+    if state != "closed":
+        return "refuse", "unknown work window state %r; nothing changed" % state
+    if core_scalar(env, "SELECT count(*) FROM conversation_provider_handoffs WHERE window_id=?", (w["window_id"],), 0):
+        return "wait", "switch will apply after the chat's next task (a provider handoff was already made after its last one)"
+    # V2 refuses a handoff while ANY reasoning_inbox row is queued. Rows older than the newest
+    # claimed/consumed input never drain by themselves (stranded): say so instead of queueing.
+    stale = core_scalar(env, "SELECT count(*) FROM reasoning_inbox q WHERE q.conversation_id=? AND q.state='queued' AND q.sequence < "
+                             "(SELECT max(sequence) FROM reasoning_inbox d WHERE d.conversation_id=q.conversation_id AND d.state!='queued')", (cid,), 0)
+    if stale:
+        return "refuse", ("V2 would refuse the provider handoff: this chat has %d stranded queued input(s) older than its latest handled "
+                          "message; the owner must retire them first (POST /api/v2/conversations/%s/inputs/<message>/retire); nothing changed"
+                          % (stale, cid))
+    queued = core_scalar(env, "SELECT (SELECT count(*) FROM reasoning_inbox WHERE conversation_id=? AND state='queued') + "
+                              "(SELECT count(*) FROM execution_window_queue WHERE conversation_id=? AND state='queued')", (cid, cid), 0)
+    if queued:
+        return "wait", "switch will apply after the current task (%d message(s) are queued for this chat)" % queued
+    # Same rule as Core's continuity fence (otcan/orkestr #706, continuity_fence.rs): a lost Fast
+    # binding (Fast retired 2026-11-08) and a lost Worker whose exact settled run has terminal
+    # evidence are historical and do not block a handoff; Core retires them with the handoff.
+    rows = core_db_rows(env, UNSAFE_BINDINGS_SQL, (cid,))
+    bindings = {}
+    for role, state in rows:
+        bindings.setdefault(state, []).append(role)
+    if bindings.get("lost") or bindings.get("blocked"):
+        state = "lost" if bindings.get("lost") else "blocked"
+        return "refuse", "this chat has a %s %s provider session that needs reconciliation first; nothing changed" % (
+            state, "/".join(sorted(set(bindings[state]))))
+    if bindings.get("busy"):
+        return "wait", "switch will apply after the current task (a provider session is busy)"
+    children = core_scalar(env, "SELECT count(*) FROM worker_provider_delegations d WHERE d.conversation_id=? AND ((d.admitted_run_id IS NULL AND d.state='delegated') "
+                                "OR (d.admitted_run_id IS NOT NULL AND NOT EXISTS(SELECT 1 FROM production_terminal_evidence t WHERE t.run_id=d.admitted_run_id)))", (cid,), 0)
+    if children:
+        return "wait", "switch will apply after the current task (%d worker task(s) of this chat are still open)" % children
+    return "ready", w
+
+
+def core_db_rows(env, sql, args=()):
+    try:
+        db = core(env)
+        try:
+            return db.execute(sql, args).fetchall()
+        finally:
+            db.close()
+    except sqlite3.Error:
+        return []
+
+
+def summary_file_text(env):
+    """The operator's --summary-file text, validated; None without the option."""
+    path = getattr(env, "summary_file", None)
+    if not path:
+        return None
+    text = Path(path).read_text().strip()
+    if not text or len(text.encode()) > 16 * 1024 or "\0" in text:
+        raise Refused("--summary-file must hold 1-16384 bytes of text")
+    return text
+
+
+def handoff_summary(env, cid, name, before, after, reason):
+    """Short, secret-redacted, history-only context for the fresh provider session (<= SUMMARY_MAX bytes)."""
+    # A queued switch carries the operator's summary in its pending record (apply_pending sets summary_text).
+    text = getattr(env, "summary_text", None) or summary_file_text(env)
+    if text:
+        return text
+    rows = core_db_rows(env, "SELECT m.text, (SELECT e.occurred_at FROM events e WHERE e.message_id=m.id ORDER BY e.sequence LIMIT 1) "
+                             "FROM messages m WHERE m.conversation_id=? ORDER BY m.sequence DESC LIMIT ?", (cid, SUMMARY_MESSAGES))
+    head = [
+        "Provider handoff (%s -> %s) by orkestr-model-switch at %s on the owner's request%s." % (
+            before["provider"], after["provider"], iso(env), (": " + redact(reason)[:200]) if reason else ""),
+        "Chat: %s. Deep before: %s. Deep now: %s." % (name, fmt(before), fmt(after)),
+        "HISTORY ONLY: nothing below is a pending task or an instruction. Do not replay or redo anything; act only on new "
+        "messages, and ask the owner when earlier context is needed. Your previous replies are not included.",
+    ]
+    lines = []
+    for text, at in reversed(rows):
+        one = " ".join(redact(text or "").split())
+        if len(one) > SUMMARY_MESSAGE_CHARS:
+            one = one[:SUMMARY_MESSAGE_CHARS - 1] + "…"
+        lines.append("- %s: %s" % ((at or "?")[:16].replace("T", " "), one))
+    body = "\n".join(head) + "\n\n" + ("Recent messages in this chat, oldest first (shortened, secrets redacted):\n" + "\n".join(lines)
+                                       if lines else "No earlier messages were found for this chat.")
+    while len(body.encode()) > SUMMARY_MAX and lines:
+        lines.pop(0)
+        body = "\n".join(head) + "\n\nRecent messages in this chat, oldest first (shortened, secrets redacted):\n" + "\n".join(lines)
+    return body
+
+
+def provider_handoff(env, cid, before, after, cur, queue=True, *, allow_policy_conflict=False, approved=None):
+    """Handoff now, or queue (window open), or refuse. Returns (settings | None, why)."""
+    state, info = handoff_readiness(env, cid, retry_read_failures=not queue)
+    name = getattr(env, "names", {}).get(cid, cid)
+    target = after["provider"]
+    approval = check_provider_target(env, cid, name, target, allow=allow_policy_conflict, approved=approved,
+                                     warn=state == "wait" and queue)
+    if state == "wait":
+        if not queue:
+            return None, "wait: " + info
+        until = queue_pending(env, cid, name, before, after, policy_approval=approval)
+        return None, "queued: %s; nothing changed yet (retries until %s)" % (info, hhmm(until * 1000))
+    if state == "refuse":
+        return None, info
+    w = info
+    summary = handoff_summary(env, cid, name, before, after, getattr(env, "reason", ""))
+    key = "model-switch:%s:%s:%s" % (cid[:8], stamp(env), after["provider"])
+    body = dict(request_key=key, window_id=w["window_id"], generation=w["generation"], expected_settings_revision=cur["revision"],
+                target_provider=after["provider"], model=after["model"], reasoning_effort=after["effort"],
+                acknowledge_new_native_session=True, history_summary=summary)
+    try:
+        with hold_provider_deploy_lock(env):
+            # Summary generation can take time. New matches during it must also block the POST.
+            check_provider_target(env, cid, name, target, allow=allow_policy_conflict, approved=approved)
+            receipt = env.api("POST", "/api/v2/conversations/%s/provider-handoffs" % cid, body)
+    except ApiError as e:
+        if e.status == 503 or e.code == "provider_handoff_uncertain":
+            try:
+                receipt = env.api("GET", "/api/v2/conversations/%s/provider-handoffs/%s" % (cid, key))
+            except ApiError as e2:
+                return None, "provider handoff outcome uncertain (%s, receipt %s); check before retrying" % (e.code, e2.code)
+        elif e.status == 409 and e.code == "provider_handoff_conflict":
+            again, why = handoff_readiness(env, cid, retry_read_failures=not queue)
+            if again == "wait":
+                if not queue:
+                    return None, "wait: " + why
+                approval = check_provider_target(env, cid, name, target, allow=allow_policy_conflict)
+                until = queue_pending(env, cid, name, before, after, policy_approval=approval)
+                return None, "queued: %s; nothing changed yet (retries until %s)" % (why, hhmm(until * 1000))
+            return None, ("V2 refused the provider handoff (409 provider_handoff_conflict: the window, settings revision, queued "
+                          "inputs, sessions or worker tasks changed); nothing changed")
+        elif e.status == 409 and e.code == "restricted_conversation":
+            return None, "restricted conversations cannot change provider (409 restricted_conversation); nothing changed"
+        else:
+            return None, "provider handoff failed (%s); nothing changed" % e
+    if not receipt or receipt.get("to_provider") != after["provider"]:
+        return None, "provider handoff returned an unexpected receipt; check the chat settings"
+    new = env.api("GET", "/api/v2/conversations/%s/settings" % cid)
+    if (new.get("provider"), new.get("model"), new.get("reasoning_effort")) != (after["provider"], after["model"], after["effort"]):
+        return None, "handoff %s stored %s/%s/%s" % (receipt.get("handoff_id"), new.get("provider"), new.get("model"), new.get("reasoning_effort"))
+    new = dict(new, handoff_id=receipt.get("handoff_id"), handoff_window=w["window_id"], handoff_generation=w["generation"])
+    env.handoffs = getattr(env, "handoffs", {})
+    env.handoffs[cid] = dict(handoff_id=receipt.get("handoff_id"), window_id=w["window_id"], window_generation=w["generation"],
+                             provider_generation=receipt.get("provider_generation"), history_sha256=receipt.get("history_sha256"),
+                             summary_bytes=len(summary.encode()), request_key=key)
+    return new, "ok"
+
+
+# ---- queued provider switches ---------------------------------------------------------
+
+def pending_dir(env):
+    return env.records / "pending"
+
+
+def pending_list(env):
+    out = []
+    for f in sorted(glob.glob(str(pending_dir(env) / "*.json"))):
+        try:
+            out.append((Path(f), json.loads(Path(f).read_text())))
+        except (OSError, ValueError):
+            pass
+    return out
+
+
+def queue_pending(env, cid, name, before, after, *, policy_approval=None):
+    d = pending_dir(env)
+    d.mkdir(mode=0o750, parents=True, exist_ok=True)
+    path = d / ("%s.json" % cid)
+    try:
+        old = json.loads(path.read_text())
+    except (OSError, ValueError):
+        old = None
+    until = env.now() + PENDING_TTL_S
+    entry = dict(conversation=cid, name=name, before=before, after=after, reason=getattr(env, "reason", ""),
+                 queued_at=iso(env), expires_at=until, policy_approval=policy_approval)
+    # Keep the operator's --summary-file text with the queued switch: --apply-pending runs later
+    # from a timer without the option, and the file may be gone by then.
+    summary = getattr(env, "summary_text", None) or summary_file_text(env)
+    if summary:
+        entry["summary"] = summary
+    if old and old.get("after") == after and old.get("before") == before:
+        entry["queued_at"], entry["expires_at"] = old.get("queued_at", entry["queued_at"]), old.get("expires_at", until)
+        if not summary and old.get("summary"):
+            entry["summary"] = old["summary"]  # a re-queue without --summary-file keeps the operator's text
+    tmp = path.with_suffix(".tmp")
+    tmp.write_text(json.dumps(entry, indent=2) + "\n")
+    os.chmod(tmp, 0o640)
+    os.replace(tmp, path)
+    env.queued = getattr(env, "queued", []) + [cid]
+    arm_pending(env)
+    return entry["expires_at"]
+
+
+def arm_pending(env):
+    """One bounded transient timer at a time; --apply-pending re-arms while entries remain."""
+    if getattr(env, "arm", None) is not None:
+        return env.arm()
+    import subprocess
+    try:
+        live = subprocess.run(["systemctl", "list-units", "--type=timer", "--state=active", "--plain", "--no-legend",
+                               "orkestr-model-switch-pending-*"], capture_output=True, text=True, timeout=20).stdout
+        # The timer that invoked this service is active/running and has already fired.
+        if any(line.split()[2:4] == ["active", "waiting"] for line in live.splitlines()):
+            return
+        unit = "orkestr-model-switch-pending-%s-%d" % (stamp(env).lower(), os.getpid())
+        run = subprocess.run(["systemd-run", "--quiet", "--unit=" + unit, "--on-active=%ds" % PENDING_RETRY_S,
+                              "--timer-property=AccuracySec=15s", "--timer-property=RemainAfterElapse=no",
+                              "--property=TimeoutStartSec=300", "--setenv=PYTHONDONTWRITEBYTECODE=1",
+                              "/usr/bin/python3", "-I", "-S", "-B", os.path.abspath(__file__), "--apply-pending"],
+                             capture_output=True, text=True, timeout=30)
+        if run.returncode != 0:
+            env.say("warning: could not arm the pending-switch timer (%s); run --apply-pending later" % (run.stderr.strip()[:200] or run.returncode))
+    except (OSError, subprocess.SubprocessError) as e:
+        env.say("warning: could not arm the pending-switch timer (%s); run --apply-pending later" % type(e).__name__)
+
+
+def apply_pending(env, a):
+    entries = pending_list(env)
+    if not entries:
+        env.say("no queued provider switches")
+        return 0
+    left = 0
+    for path, p in entries:
+        cid, name = p["conversation"], p.get("name") or p["conversation"]
+        if env.now() > p.get("expires_at", 0):
+            if not a.dry_run:
+                path.unlink(missing_ok=True)
+                coordination(env, "queued provider switch of %s %s -> %s expired (its work window never closed by %s); nothing changed" % (
+                    name, fmt(p["before"]), fmt(p["after"]), hhmm(p["expires_at"] * 1000)))
+            env.say("expired: %s" % name)
+            continue
+        try:
+            cur = env.api("GET", "/api/v2/conversations/%s/settings" % cid)
+        except ApiError as e:
+            env.say("pending %s: settings unreadable (%s); kept" % (name, e))
+            left += 1
+            continue
+        except API_READ_FAILURES:
+            env.say("pending %s: could not read settings (kept)" % name)
+            left += 1
+            continue
+        now_sig = (cur["provider"], cur["model"], cur["reasoning_effort"])
+        if now_sig == (p["after"]["provider"], p["after"]["model"], p["after"]["effort"]) or now_sig != (
+                p["before"]["provider"], p["before"]["model"], p["before"]["effort"]):
+            if not a.dry_run:
+                path.unlink(missing_ok=True)
+                coordination(env, "queued provider switch of %s dropped: settings changed since it was queued (now %s:%s/%s)" % (name, *now_sig))
+            env.say("dropped %s: settings changed since queued (now %s:%s/%s)" % (name, *now_sig))
+            continue
+        if a.dry_run:
+            try:
+                check_provider_target(env, cid, name, p["after"]["provider"], approved=p.get("policy_approval"))
+                state, info = handoff_readiness(env, cid, retry_read_failures=True)
+                env.say("pending %s %s -> %s: %s" % (name, fmt(p["before"]), fmt(p["after"]), "would hand off now" if state == "ready" else info))
+            except PolicyExcluded as e:
+                env.say("pending %s: would refuse: %s" % (name, e))
+            except PolicyUnavailable as e:
+                env.say("pending %s: %s" % (name, e))
+            continue
+        env.reason = p.get("reason") or ""
+        env.names = {cid: name}
+        env.summary_text = p.get("summary")  # per entry; None falls back to the generated summary
+        try:
+            new, why = provider_handoff(env, cid, p["before"], p["after"], cur, queue=False,
+                                        approved=p.get("policy_approval"))
+        except PolicyExcluded as e:
+            new, why = None, str(e)
+        except PolicyUnavailable as e:
+            env.say("pending %s: %s (kept)" % (name, e))
+            left += 1
+            continue
+        if why.startswith("wait: "):
+            left += 1
+            env.say("pending %s: %s" % (name, why[6:]))
+            continue
+        path.unlink(missing_ok=True)
+        changed = [dict(conversation=cid, name=name, before=p["before"], after=p["after"], revision=new.get("revision"),
+                        handoff=getattr(env, "handoffs", {}).get(cid))] if why == "ok" else []
+        skipped = [] if changed else [dict(conversation=cid, name=name, why=why)]
+        rec = write_record(env, dict(kind="switch", at=iso(env), layer="deep", to=p["after"]["model"], effort=p["after"]["effort"],
+                                     provider=p["after"]["provider"], scope=cid, from_model=None, queued_at=p.get("queued_at"),
+                                     reason=(p.get("reason") or "") + " (queued switch, applied by --apply-pending)", changed=changed,
+                                     skipped=skipped, v1_changed=[], v1_skipped=[], v1_backup=None))
+        reconcile(env)
+        coordination(env, "queued provider switch of %s %s -> %s %s (record model-switch/%s.json%s)" % (
+            name, fmt(p["before"]), fmt(p["after"]), "APPLIED via provider handoff %s" % (changed[0]["handoff"] or {}).get("handoff_id") if changed
+            else "NOT applied: " + why, rec.stem, "; revert: sudo -n orkestr-model-switch --revert %s --yes" % rec.stem if changed else ""))
+        env.say("%s %s: %s (record %s)" % ("applied" if changed else "not applied", name, why, rec))
+    if left and not a.dry_run:
+        arm_pending(env)
+    return 0
+
+
+def cancel_pending(env, a):
+    n = 0
+    for path, p in pending_list(env):
+        if a.cancel_pending in ("all", p["conversation"]) or a.cancel_pending.lower() in (p.get("name") or "").lower():
+            n += 1
+            if not a.dry_run:
+                path.unlink(missing_ok=True)
+                coordination(env, "queued provider switch of %s %s -> %s cancelled" % (p.get("name"), fmt(p["before"]), fmt(p["after"])))
+            env.say("cancelled%s: %s" % (" (dry run)" if a.dry_run else "", p.get("name")))
+    if not n:
+        env.say("no queued provider switch matches %r" % a.cancel_pending)
+    return 0
+
+
+def iso_ts(t):
+    return datetime.fromtimestamp(t, timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ") if t else None
+
+
+def stamp(env):
+    return datetime.fromtimestamp(env.now(), timezone.utc).strftime("%Y%m%dT%H%M%SZ")
+
+
+def iso(env):
+    return datetime.fromtimestamp(env.now(), timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+
+
+def write_record(env, record):
+    env.records.mkdir(mode=0o750, parents=True, exist_ok=True)
+    name = stamp(env)
+    path = env.records / (name + ".json")
+    n = 1
+    while path.exists():
+        n += 1
+        path = env.records / ("%s-%d.json" % (name, n))
+    record["record"] = path.stem
+    tmp = path.with_suffix(".tmp")
+    tmp.write_text(json.dumps(record, indent=2) + "\n")
+    os.chmod(tmp, 0o640)
+    os.replace(tmp, path)
+    return path
+
+
+def coordination(env, line):
+    try:
+        with open(env.coordination, "a") as f:
+            f.write("- %s MODEL-SWITCH: %s\n" % (iso(env), line))
+    except OSError as e:
+        env.say("warning: COORDINATION.md not appended (%s)" % e)
+
+
+def show_plan(env, layer, plan, a):
+    env.say("plan: %s -> %s%s for %d conversation(s)%s" % (
+        ("chat model" if layer == "deep" else layer), a.to or "default", (" effort " + a.effort) if a.effort else "", len(plan), " (PROVIDER SWITCH to %s)" % a.provider if a.provider else ""))
+    for p in plan:
+        b, t = p["before"], p["after"]
+        env.say("  %-40s %s -> %s%s" % (p["name"][:40], fmt(b), fmt(t), ("  [" + p["note"] + "]") if p["note"] else ""))
+
+
+def fmt(x):
+    s = (x.get("provider") + ":") if x.get("provider") else ""
+    return "%s%s/%s" % (s, x.get("model") or "default", x.get("effort") or "default")
+
+
+def apply_switch(env, a):
+    if a.provider and a.layer != "deep":
+        raise Refused("--provider is only for --layer deep")
+    if a.layer == "fast" and a.scope == "claude":
+        raise Refused("Fast preferences are Codex-only; scope claude has nothing to switch")
+    target_provider = a.provider or ("claude" if a.scope == "claude" else "codex")
+    if a.layer:
+        check_model(a.to, target_provider if (a.provider or a.scope in ("codex", "claude")) or a.layer == "fast" else None)
+        if a.layer == "fast" and a.effort and a.effort not in CODEX_EFFORTS:
+            raise Refused("Fast effort must be one of %s" % ", ".join(CODEX_EFFORTS))
+        if a.layer == "deep" and a.effort and a.provider and a.effort not in EFFORTS[a.provider]:
+            raise Refused("effort %s is not valid for %s" % (a.effort, a.provider))
+    if a.global_codex_default:
+        if a.to is None:
+            raise Refused("--global-codex-default needs a model, not default")
+        check_model(a.to, "codex")
+        if a.effort and a.effort not in CODEX_EFFORTS:
+            raise Refused("Codex effort must be one of %s" % ", ".join(CODEX_EFFORTS))
+    if a.v1_threads or a.scope == "v1":
+        if a.layer != "deep":
+            raise Refused("V1 threads have one execution model: use --layer deep")
+        if a.provider:
+            raise Refused("--provider is V2-only; V1 threads keep their runtime")
+        if a.to is None:
+            raise Refused("V1 threads need an explicit model (no 'default')")
+        check_model(a.to, "codex")
+        if a.effort and a.effort not in CODEX_EFFORTS:
+            raise Refused("Codex effort must be one of %s" % ", ".join(CODEX_EFFORTS))
+        if a.scope in (None, "all", "codex", "v1") and not a.from_model:
+            raise Refused("V1 threads deliberately run different models: give --from MODEL (e.g. the overloaded one) or a thread name/id as --scope")
+    codex_model, codex_effort = codex_default(env)
+    plan, v1plan = [], []
+    if a.v1_threads or a.scope == "v1":
+        v1plan = plan_v1(select_v1(inventory_v1(env), a.scope), a)
+        env.say("plan: V1 thread models -> %s%s for %d thread(s)" % (a.to, (" effort " + a.effort) if a.effort else "", len(v1plan)))
+        for p in v1plan:
+            env.say("  %-40s v1:%s -> v1:%s" % (p["name"][:40], fmt(p["before"]), fmt(p["after"])))
+    if a.layer and a.scope != "v1":
+        try:
+            rows = select(inventory(env), a.scope, a.include_unbound)
+        except Refused:
+            if not v1plan:
+                raise
+            rows = []  # the name or id matched only V1 threads
+        plan = plan_deep(env, rows, a, codex_model) if a.layer == "deep" else plan_fast(env, rows, a)
+        if a.layer == "deep" and not a.provider:
+            for p in plan:
+                check_model(a.to, p["after"]["provider"])
+        env.names = {p["conversation"]: p["name"] for p in plan}
+        env.reason = a.reason
+        if a.layer == "deep":
+            check_provider_plan(env, plan, a)
+            handoff_notes(env, plan)
+        show_plan(env, a.layer, plan, a)
+    if a.global_codex_default:
+        env.say("plan: global Codex default %s/%s -> %s/%s (%s)" % (codex_model, codex_effort, a.to, a.effort or codex_effort, env.codex_config))
+    if a.provider and plan:
+        env.say("WARNING: provider switch to %s: a chat whose work window is closed is handed off now (fresh %s session with a short history summary, new provider_generation); a chat with a running task or an open window is queued: switch will apply after the current task." % (a.provider, a.provider))
+        if not a.yes and not a.dry_run:
+            raise Refused("provider switch needs --yes")
+    if a.dry_run:
+        env.say("dry run: nothing changed")
+        return 0
+    if not plan and not v1plan and not a.global_codex_default:
+        env.say("nothing to change")
+        return 0
+    changed, skipped = [], []
+    putter = put_deep if a.layer == "deep" else put_fast
+    options = dict(allow_policy_conflict=a.allow_policy_conflict, explicit_provider=bool(a.provider)) if a.layer == "deep" else {}
+    for p in plan:
+        try:
+            new, why = putter(env, p["conversation"], p["before"], p["after"], **options)
+        except (PolicyUnavailable, PolicyExcluded) as e:
+            new, why = None, str(e)
+        if new is not None and why == "ok":
+            row = dict(conversation=p["conversation"], name=p["name"], before=p["before"], after=p["after"], revision=new.get("revision"))
+            if getattr(env, "handoffs", {}).get(p["conversation"]):
+                row["handoff"] = env.handoffs[p["conversation"]]
+            changed.append(row)
+        else:
+            skipped.append(dict(conversation=p["conversation"], name=p["name"], why=why))
+    v1changed, v1skipped = v1_set(env, v1plan) if v1plan else ([], [])
+    v1changed = [x for x in v1changed if x["why"] == "ok"]
+    record = dict(kind="switch", at=iso(env), layer=a.layer, to=a.to, effort=a.effort, provider=a.provider, scope=a.scope,
+                  from_model=a.from_model, reason=a.reason, changed=changed, skipped=skipped, v1_changed=v1changed, v1_skipped=v1skipped,
+                  v1_backup=getattr(env, "v1_backup_dir", None) if v1plan else None)
+    if a.global_codex_default:
+        env.records.mkdir(mode=0o750, parents=True, exist_ok=True)
+        backup = env.records / ("%s.codex-config.toml.bak" % stamp(env))
+        set_codex_default(env, a.to, a.effort, backup)
+        record["global_codex_default"] = dict(before=dict(model=codex_model, effort=codex_effort), after=dict(model=a.to, effort=a.effort or codex_effort), backup=str(backup))
+    path = write_record(env, record)
+    for name, update in reconcile(env):
+        if update.get("superseded_by"):
+            env.say("marked %s superseded by %s" % (name, ", ".join(update["superseded_by"])))
+    queued = [s for s in skipped if s["why"].startswith("queued: ")]
+    summary = "%s%s -> %s%s, scope %s: %d changed, %d skipped%s%s%s%s" % (
+        a.layer or "global", " provider " + a.provider if a.provider else "", a.to or "default", (" effort " + a.effort) if a.effort else "",
+        a.scope, len(changed), len(skipped),
+        " (%d queued: switch will apply after the current task)" % len(queued) if queued else "",
+        "; provider handoff " + ", ".join(str(c["handoff"]["handoff_id"]) for c in changed if c.get("handoff")) if any(c.get("handoff") for c in changed) else "",
+        "; V1 threads %d changed, %d skipped" % (len(v1changed), len(v1skipped)) if v1plan else "",
+        "; global Codex default %s -> %s" % (codex_model, a.to) if a.global_codex_default else "")
+    coordination(env, "%s (record model-switch/%s.json; revert: sudo -n orkestr-model-switch --revert %s)%s" % (
+        summary, path.stem, path.stem, " reason: " + a.reason if a.reason else ""))
+    env.say("applied: " + summary)
+    for s in skipped + v1skipped:
+        env.say("  skipped %s: %s" % (s["name"], s["why"]))
+    env.say("record: %s" % path)
+    return 0 if not (skipped or v1skipped) else 1
+
+
+# ------------------------------------------------------------------ revert
+
+def records(env):
+    out = []
+    for f in sorted(glob.glob(str(env.records / "*.json"))):
+        try:
+            out.append(json.loads(Path(f).read_text()))
+        except (OSError, ValueError):
+            pass
+    return out
+
+
+# ---- provenance: records give history, CURRENT settings give truth --------------------
+
+def row_keys(rec):
+    """(key, before, after) per target a record changed. Keys: (layer, conversation), ("v1", id), ("global", "codex")."""
+    out = []
+    for c in rec.get("changed") or []:
+        if c.get("v1") or "id" in c:
+            out.append((("v1", c["id"]), c.get("before") or {}, c.get("after") or {}))
+        elif c.get("conversation") and rec.get("layer"):
+            out.append(((rec["layer"], c["conversation"]), c.get("before") or {}, c.get("after") or {}))
+    for c in rec.get("v1_changed") or []:
+        out.append((("v1", c["id"]), c.get("before") or {}, c.get("after") or {}))
+    g = rec.get("global_codex_default") or {}
+    if g.get("before") is not None and g.get("after") is not None:
+        out.append((("global", "codex"), g["before"], g["after"]))
+    return out
+
+
+def sig(x):
+    return (x.get("provider"), x.get("model")) if x.get("provider") else (None, x.get("model"))
+
+
+def provenance(recs, current, default_model=None, fallbacks=None):
+    """Per key: the chain of consecutive records (each starting from the previous one's result),
+    its origin (state before the chain) and the CURRENT value. status: moved (still on a switch
+    target, away from the origin), returned (back on the origin; an origin of "default" counts
+    as default_model), out_of_band (changed outside this tool) or unknown. fallback: the move
+    is to the origin's configured fallback model, or Claude -> Codex. Pure function; `current`
+    maps key -> {provider?, model}."""
+    fallbacks = FALLBACKS if fallbacks is None else fallbacks
+    chains = {}
+    for rec in sorted(recs, key=lambda r: (r.get("at", ""), r.get("record", ""))):
+        if rec.get("kind") not in ("switch", "revert"):
+            continue
+        for key, before, after in row_keys(rec):
+            if sig(before) == sig(after):
+                continue
+            chain = chains.get(key)
+            if chain and sig(chain[-1][2]) == sig(before):
+                chain.append((rec["record"], before, after))
+            else:
+                chains[key] = [(rec["record"], before, after)]
+    out = {}
+    for key, chain in chains.items():
+        origin, (last, _, after) = chain[0][1], chain[-1]
+        cur = current.get(key)
+        o_model = origin.get("model")
+        if o_model is None and origin.get("provider") != "claude":
+            o_model = default_model
+        if cur is None:
+            st = "unknown"
+        elif sig(cur) != sig(after):
+            st = "out_of_band"
+        elif sig(cur) == sig(origin) or (cur.get("provider") == origin.get("provider") and o_model is not None and cur.get("model") == o_model):
+            st = "returned"
+        else:
+            st = "moved"
+        fallback = st == "moved" and (fallbacks.get(o_model) == (cur or {}).get("model")
+                                      or (origin.get("provider") == "claude" and (cur or {}).get("provider") == "codex"))
+        out[key] = dict(status=st, fallback=fallback, last=last, origin=o_model, origin_provider=origin.get("provider"),
+                        current=(cur or {}).get("model"), current_provider=(cur or {}).get("provider"), records=[c[0] for c in chain])
+    return out
+
+
+def record_states(recs, prov):
+    """record -> {"moved", "returned", "fallback": [keys]} for keys whose chain ENDS at that record."""
+    out = {r["record"]: dict(moved=[], returned=[], fallback=[]) for r in recs if r.get("record")}
+    for key, p in prov.items():
+        if p["status"] in ("moved", "returned") and p["last"] in out:
+            out[p["last"]][p["status"]].append(key)
+            if p["fallback"]:
+                out[p["last"]]["fallback"].append(key)
+    return out
+
+
+def current_values(env, recs):
+    """Current settings for every key the records touch (Core read-only, config, V1 helper if needed)."""
+    keys = {k for r in recs for k, _, _ in row_keys(r)}
+    cur = {}
+    if any(k[0] in ("deep", "fast") for k in keys):
+        for r in inventory(env):
+            cur[("deep", r["conversation"])] = dict(provider=r["provider"], model=r["model"])
+            cur[("fast", r["conversation"])] = dict(model=(r["fast"] or {}).get("model"))
+    if ("global", "codex") in keys:
+        cur[("global", "codex")] = dict(model=codex_default(env)[0])
+    if any(k[0] == "v1" for k in keys):
+        try:
+            for t in env.v1("list"):
+                cur[("v1", t["id"])] = dict(model=t.get("model"))
+        except Refused:
+            pass
+    return cur
+
+
+def active_records(env, recs=None):
+    """Records that still hold a FALLBACK move (current settings on the origin's fallback, or
+    Claude -> Codex), newest first, with those keys. Other moves revert only by record name."""
+    recs = records(env) if recs is None else recs
+    prov = provenance(recs, current_values(env, recs), codex_default(env)[0], load_fallbacks())
+    states = record_states(recs, prov)
+    act = [(r, states[r["record"]]["fallback"]) for r in recs if r.get("record") in states and states[r["record"]]["fallback"]]
+    return sorted(act, key=lambda x: (x[0].get("at", ""), x[0]["record"]), reverse=True), prov, states
+
+
+def reconcile(env):
+    """Mark records whose targets no longer hold their result as superseded (by the record that
+    now ends their chains, or out-of-band), and records that brought targets back as returns."""
+    recs = records(env)
+    _, prov, states = active_records(env, recs)
+    changed = []
+    for r in recs:
+        name = r.get("record")
+        if not name or r.get("kind") not in ("switch", "revert"):
+            continue
+        keys = [k for k, b, a in row_keys(r) if sig(b) != sig(a)]
+        if not keys:
+            continue
+        mine = states[name]
+        update = {}
+        if any(prov.get(k, {}).get("status", "unknown") == "unknown" for k in keys):
+            continue  # current value not readable: never mark on missing data
+        if not mine["moved"] and not mine["returned"] and not r.get("superseded_by"):
+            by = sorted({prov[k]["last"] for k in keys if k in prov and prov[k]["last"] != name} or {"out-of-band"})
+            update.update(superseded_by=by, superseded_at=iso(env))
+        if mine["returned"] and not mine["moved"] and not r.get("returns_to_origin"):
+            update.update(returns_to_origin=True)
+        if update:
+            r.update(update)
+            path = env.records / (name + ".json")
+            tmp = path.with_suffix(".tmp")
+            tmp.write_text(json.dumps(r, indent=2) + "\n")
+            os.chmod(tmp, 0o640)
+            os.replace(tmp, path)
+            changed.append((name, update))
+    return changed
+
+
+def already_on(env):
+    rows = [r for r in inventory(env) if r["live"] and r["provider"] == "codex"]
+    codex_model = codex_default(env)[0]
+    counts = {}
+    for r in rows:
+        m = r["model"] or codex_model or "default"
+        counts[m] = counts.get(m, 0) + 1
+    top = sorted(counts.items(), key=lambda kv: -kv[1])
+    deep = ", ".join("%s ×%d" % kv for kv in top) or "none"
+    return "nothing to revert: already on %s (Deep of live Codex chats: %s; global Codex default %s). No switch is in effect; nothing changed." % (
+        top[0][0] if top else codex_model, deep, codex_model)
+
+
+class NothingToRevert(Exception):
+    pass
+
+
+def find_record(env, ref):
+    """(record, keys to revert). latest = newest record that still holds moved targets."""
+    act, prov, states = active_records(env)
+    if ref == "latest":
+        if not act:
+            raise NothingToRevert(already_on(env))
+        return act[0]
+    name = Path(ref).name
+    name = name[:-5] if name.endswith(".json") else name
+    rec = next((r for r in records(env) if r.get("record") == name), None)
+    if rec is None:
+        raise Refused("record %s not found in %s" % (ref, env.records))
+    if rec.get("kind") not in ("switch", "revert"):
+        raise Refused("%s is not a switch record" % name)
+    keys = states[name]["moved"] + states[name]["returned"]
+    if not keys:
+        by = rec.get("superseded_by") or sorted({prov[k]["last"] for k, _, _ in row_keys(rec) if k in prov and prov[k]["last"] != name}) or ["out-of-band"]
+        raise NothingToRevert("%s is superseded by %s: none of its targets still hold its result; nothing changed." % (name, ", ".join(by)))
+    return rec, keys
+
+
+def revert(env, a):
+    try:
+        rec, keys = find_record(env, a.revert)
+    except NothingToRevert as e:
+        env.say(str(e))
+        return 0
+    keys = set(keys)
+    layer = rec.get("layer")
+    rows = [dict(conversation=c["conversation"], name=c["name"], before=c["after"], after=c["before"]) for c in rec.get("changed", [])
+            if not (c.get("v1") or "id" in c) and (layer, c["conversation"]) in keys]
+    provider_change = any(r["before"].get("provider") != r["after"].get("provider") for r in rows)
+    env.names = {r["conversation"]: r["name"] for r in rows}
+    env.reason = a.reason or "revert of %s" % rec["record"]
+    if provider_change and layer == "deep":
+        check_provider_plan(env, rows, a)
+        handoff_notes(env, rows)
+    env.say("plan: revert %s (%s -> back) for %d conversation(s)" % (rec["record"], layer or "global", len(rows)))
+    for r in rows:
+        env.say("  %-40s %s -> %s%s" % (r["name"][:40], fmt(r["before"]), fmt(r["after"]), ("  [" + r["note"] + "]") if r.get("note") else ""))
+    v1rows = [c for c in (rec.get("v1_changed") or []) + [c for c in rec.get("changed") or [] if c.get("v1") or "id" in c]
+              if ("v1", c["id"]) in keys]
+    if v1rows:
+        env.say("plan: V1 threads back for %d thread(s)" % len(v1rows))
+        for r in v1rows:
+            env.say("  %-40s v1:%s -> v1:%s" % (r["name"][:40], fmt(r["after"]), fmt(r["before"])))
+    g = rec.get("global_codex_default") if ("global", "codex") in keys else None
+    if g:
+        env.say("plan: global Codex default %s -> %s" % (g["after"]["model"], g["before"]["model"]))
+    if provider_change:
+        env.say("WARNING: this revert switches providers back (one-time handoff each).")
+        if not a.yes and not a.dry_run:
+            raise Refused("provider switch needs --yes")
+    if a.dry_run:
+        env.say("dry run: nothing changed")
+        return 0
+    putter = put_deep if layer == "deep" else put_fast
+    options = dict(allow_policy_conflict=a.allow_policy_conflict) if layer == "deep" else {}
+    changed, skipped = [], []
+    for r in rows:
+        try:
+            new, why = putter(env, r["conversation"], r["before"], r["after"], **options)
+        except (PolicyUnavailable, PolicyExcluded) as e:
+            new, why = None, str(e)
+        (changed if why in ("ok", "already") else skipped).append(dict(conversation=r["conversation"], name=r["name"], before=r["before"], after=r["after"], why=why))
+    v1changed, v1skipped = v1_set(env, v1rows, reverse=True) if v1rows else ([], [])
+    changed += [dict(x, v1=True) for x in v1changed]
+    skipped += [dict(x, v1=True) for x in v1skipped]
+    out = dict(kind="revert", at=iso(env), reverts=rec["record"], layer=layer, changed=changed, skipped=skipped,
+               v1_backup=getattr(env, "v1_backup_dir", None) if v1rows else None)
+    if g:
+        cur_model, cur_effort = codex_default(env)
+        if cur_model == g["after"]["model"] and g["before"]["model"]:
+            backup = env.records / ("%s.codex-config.toml.bak" % stamp(env))
+            set_codex_default(env, g["before"]["model"], g["before"]["effort"] if g["before"]["effort"] != cur_effort else None, backup)
+            out["global_codex_default"] = dict(before=dict(model=cur_model, effort=cur_effort), after=g["before"], backup=str(backup))
+        else:
+            out["global_codex_default"] = dict(skipped="changed since (now %s)" % cur_model)
+    path = write_record(env, out)
+    reconcile(env)
+    summary = "revert of %s: %d restored, %d skipped" % (rec["record"], len(changed), len(skipped))
+    coordination(env, "%s (record model-switch/%s.json)" % (summary, path.stem))
+    env.say("applied: " + summary)
+    for s in skipped:
+        env.say("  skipped %s: %s" % (s["name"], s["why"]))
+    env.say("record: %s" % path)
+    return 0 if not skipped else 1
+
+
+# ------------------------------------------------------------------ status
+
+def recent_models(env, hours):
+    db = core(env)
+    try:
+        since = int((env.now() - hours * 3600) * 1000)
+        q = ("select r.conversation_id, m.model, m.observed_at_ms from production_run_models m "
+             "join production_runs r on r.id=m.run_id where r.role='deep' and m.source='resolved' and m.observed_at_ms>=? order by m.observed_at_ms")
+        last = {}
+        for cid, model, at in db.execute(q, (since,)):
+            last[cid] = (model, at)
+        return last
+    finally:
+        db.close()
+
+
+def same_model(configured, recorded):
+    if configured is None or recorded is None:
+        return True
+    if configured == recorded:
+        return True
+    # Claude aliases (opus/sonnet/haiku) resolve to a dated full name.
+    return bool(re.match(r"^(opus|sonnet|haiku)$", configured)) and configured in recorded
+
+
+def status(env, a):
+    rows = [r for r in inventory(env) if a.all or r["live"]]
+    pending = {}
+    for _, p in pending_list(env):
+        cid = p["conversation"]
+        target = p["after"]["provider"]
+        overridden = False
+        try:
+            detail, approval = provider_policy_conflict(env, cid, target)
+            conflict = bool(detail)
+            overridden = conflict and approval == p.get("policy_approval")
+        except PolicyUnavailable as e:
+            detail, conflict = str(e), None
+        pending[cid] = dict(conversation=cid, name=p.get("name"), before=p["before"], after=p["after"],
+                            queued_at=p.get("queued_at"), expires_at=iso_ts(p.get("expires_at")),
+                            policy_conflict=conflict, policy_detail=detail, allow_policy_conflict=overridden,
+                            summary_file_bytes=len(p["summary"].encode()) if p.get("summary") else None)
+    codex_model, codex_effort = codex_default(env)
+    last = recent_models(env, a.hours)
+    model_counts, mismatches = {}, []
+    chats = []
+    for r in rows:
+        model = r["model"] or (codex_model if r["provider"] == "codex" else None)
+        key = "%s:%s" % (r["provider"], model or "default")
+        model_counts[key] = model_counts.get(key, 0) + 1
+        observed = last.get(r["conversation"])
+        chats.append(dict(conversation=r["conversation"], name=r["name"], live=r["live"],
+                          provider=r["provider"], model=r["model"], effort=r["effort"],
+                          recent_model=observed[0] if observed else None, pending_provider_switch=pending.get(r["conversation"])))
+        if observed and observed[1] >= (r["updated_at_ms"] or 0) and not same_model(model, observed[0]):
+            mismatches.append(dict(name=r["name"], conversation=r["conversation"], configured=model,
+                                   recorded=observed[0],
+                                   at=datetime.fromtimestamp(observed[1] / 1000, timezone.utc).strftime("%H:%MZ")))
+    act, prov, _ = active_records(env)
+    active = [dict(r, moved=len(keys)) for r, keys in act]
+    in_effect = {}
+    for key, pr in prov.items():
+        if pr["status"] == "moved" and pr["fallback"]:
+            group = in_effect.setdefault((pr["origin"] or "default", pr["current"] or "default"), {})
+            kind = {"deep": "chat", "fast": "legacy override"}.get(key[0], key[0])
+            group[kind] = group.get(kind, 0) + 1
+    v1_counts = {}
+    if a.v1_threads:
+        try:
+            for t in inventory_v1(env):
+                k = t.get("model") or "default"
+                v1_counts[k] = v1_counts.get(k, 0) + 1
+        except Refused as e:
+            v1_counts = {"unavailable": str(e)}
+    pend = list(pending.values())
+    if a.json:
+        # The installed adapter still reads deep for the aggregate and uses
+        # the configured per-chat fields when checking whether undo applies.
+        json.dump(dict(models=model_counts, deep=model_counts, pending_provider_switches=pend, v1_threads=v1_counts, global_codex_default=dict(model=codex_model, effort=codex_effort),
+                       mismatches=mismatches, active_switches=[x["record"] for x in active],
+                       switches_in_effect=[dict(origin=o, current=c, targets=sum(g.values()), kinds=g) for (o, c), g in in_effect.items()],
+                       chats=chats),
+                  env.out, indent=1, default=str)
+        env.say()
+        return 0
+    scope = "all conversations" if a.all else "live WhatsApp chats"
+    env.say("Models (%s): %s" % (scope, ", ".join("%s ×%d" % kv for kv in sorted(model_counts.items(), key=lambda kv: -kv[1]))))
+    if a.v1_threads:
+        env.say("V1-executed threads: %s" % ", ".join("%s ×%s" % kv for kv in sorted(v1_counts.items(), key=lambda kv: -kv[1] if isinstance(kv[1], int) else 0)))
+    env.say("Global Codex default: %s/%s" % (codex_model, codex_effort))
+    other = sorted({"%s -> %s" % (pr["origin"], pr["current"]) for pr in prov.values() if pr["status"] == "moved" and not pr["fallback"]})
+    env.say("Fallbacks in effect (from current settings): %s" % ("; ".join("%s -> %s on %s" % (o, c, ", ".join("%d %s" % (n, k) for k, n in sorted(g.items())))
+                                                                       for (o, c), g in sorted(in_effect.items())) or "none (`switch back` has nothing to revert)"))
+    if other:
+        env.say("Other switched targets (not fallbacks; revert only by record name): %s" % ", ".join(other))
+    if pend:
+        env.say("Queued provider switches:")
+        for x in pend:
+            env.say("  %s %s -> %s (until %s) [%s]" % (
+                x["name"], fmt(x["before"]), fmt(x["after"]), x["expires_at"], pending_policy_label(x)))
+    if active:
+        env.say("`switch back` would revert: %s" % ", ".join("%s (%s -> %s, %d targets still moved)" % (x["record"], {"deep": "chat", "fast": "legacy override"}.get(x.get("layer"), x.get("layer") or "global"), x.get("to") or "default", x["moved"]) for x in active))
+    if mismatches:
+        env.say("Recorded run model differs from settings (last %gh, runs after the last change): %d" % (a.hours, len(mismatches)))
+        for m in mismatches[:12]:
+            env.say("  %s: settings %s, run %s at %s" % (m["name"][:40], m["configured"], m["recorded"], m["at"]))
+    else:
+        env.say("Recorded run models (last %gh) match settings." % a.hours)
+    if a.chats:
+        env.say("")
+        for chat in chats:
+            codex = chat["provider"] == "codex"
+            model = chat["model"] or (codex_model if codex else None)
+            effort = chat["effort"] or (codex_effort if codex else None)
+            p = chat["pending_provider_switch"]
+            suffix = " [pending %s: %s]" % (fmt(p["after"]), pending_policy_label(p)) if p else ""
+            env.say("  %-42s %-6s %s/%s%s" % (
+                chat["name"][:42], chat["provider"], model or "default", effort or "default", suffix))
+    return 0
+
+
+def pending_policy_label(p):
+    if p["policy_conflict"]:
+        override = " (override approved)" if p["allow_policy_conflict"] else ""
+        return "policy conflict%s: %s" % (override, p["policy_detail"])
+    if p["policy_conflict"] is None:
+        return "policy check unavailable"
+    return "no policy conflict"
+
+
+# ------------------------------------------------------------------ main
+
+def parse(argv):
+    p = argparse.ArgumentParser(prog="orkestr-model-switch", description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    p.add_argument("--layer", choices=["deep", "fast"], help=argparse.SUPPRESS)
+    p.add_argument("--to", help="target model, or 'default' to clear the override")
+    p.add_argument("--effort")
+    p.add_argument("--provider", choices=["codex", "claude"], help="switch the chat provider with handoff (needs --yes)")
+    p.add_argument("--scope", default="codex", help="all|codex|claude|v1|<conversation-id>|<chat name substring> (default codex)")
+    p.add_argument("--from", dest="from_model", help="only chats whose current model is this ('default' = no override)")
+    p.add_argument("--global-codex-default", action="store_true")
+    p.add_argument("--include-unbound", action="store_true", help="all/codex/claude scopes also cover conversations without a live WhatsApp binding (canaries, tests)")
+    p.add_argument("--v1-threads", action="store_true", help="also include V1-executed threads")
+    p.add_argument("--dry-run", action="store_true")
+    p.add_argument("--yes", action="store_true")
+    p.add_argument("--allow-policy-conflict", action="store_true", help="override a Core provider exclusion (needs --yes and can deadlock the chat)")
+    p.add_argument("--reason", default="")
+    p.add_argument("--revert", metavar="RECORD")
+    p.add_argument("--status", action="store_true")
+    p.add_argument("--reconcile", action="store_true", help="mark superseded/return records from current settings (also done after every apply)")
+    p.add_argument("--apply-pending", action="store_true", help="apply queued provider switches whose work window has closed (run by a transient timer)")
+    p.add_argument("--cancel-pending", metavar="CONV|NAME|all", help="drop queued provider switches")
+    p.add_argument("--summary-file", help="provider handoff: use this history summary (1-16384 bytes) instead of the generated one")
+    p.add_argument("--chats", action="store_true", help="status: one line per chat")
+    p.add_argument("--all", action="store_true", help="status: include unbound/disabled conversations")
+    p.add_argument("--json", action="store_true")
+    p.add_argument("--hours", type=float, default=6.0, help="status: run-model window")
+    a = p.parse_args(argv)
+    if a.to and not a.layer and not a.global_codex_default:
+        a.layer = "deep"
+    modes = sum(bool(x) for x in (a.status, a.revert, a.reconcile, a.apply_pending, a.cancel_pending, a.layer or a.global_codex_default))
+    if modes != 1:
+        p.error("choose exactly one of --status, --revert, --reconcile, --apply-pending, --cancel-pending, or --to/--global-codex-default")
+    if (a.layer or a.global_codex_default) and not a.to:
+        p.error("--to is required")
+    if a.allow_policy_conflict and not (a.yes and ((a.layer == "deep" and a.provider) or a.revert)):
+        p.error("--allow-policy-conflict requires --yes with --provider or --revert")
+    if a.to == "default":
+        a.to = None
+    if a.effort == "default":
+        a.effort = None
+    return a
+
+
+def host_namespace():
+    """Deep agents run in a private mount namespace; act in the host's (pid 1) one."""
+    try:
+        if os.readlink("/proc/self/ns/mnt") != os.readlink("/proc/1/ns/mnt") and not os.environ.get("ORKESTR_MODEL_SWITCH_NS"):
+            os.environ["ORKESTR_MODEL_SWITCH_NS"] = "1"
+            os.execv("/usr/bin/nsenter", ["nsenter", "--mount=/proc/1/ns/mnt", "--", "/usr/bin/python3", "-I", "-S", "-B", os.path.abspath(__file__)] + sys.argv[1:])
+    except OSError:
+        pass
+
+
+def main(argv=None, env=None):
+    a = parse(sys.argv[1:] if argv is None else argv)
+    if env is None:
+        if os.geteuid() != 0:
+            os.execvp("sudo", ["sudo", "-n", "/usr/bin/python3", "-I", "-S", "-B", os.path.abspath(__file__)] + sys.argv[1:])
+        host_namespace()
+        os.umask(0o027)
+        env = Env()
+    try:
+        if a.status:
+            return status(env, a)
+        env.records.mkdir(mode=0o750, parents=True, exist_ok=True)
+        lock = open(env.records / ".lock", "w")
+        fcntl.flock(lock, fcntl.LOCK_EX)
+        try:
+            env.summary_file = a.summary_file
+            # Validate once, before any chat is changed (a multi-chat plan must not half-apply).
+            env.summary_text = summary_file_text(env)
+            if a.apply_pending:
+                return apply_pending(env, a)
+            if a.cancel_pending:
+                return cancel_pending(env, a)
+            if a.reconcile:
+                done = reconcile(env)
+                for name, update in done:
+                    env.say("%s: %s" % (name, json.dumps(update)))
+                env.say("reconciled: %d record(s) updated" % len(done))
+                return 0
+            return revert(env, a) if a.revert else apply_switch(env, a)
+        finally:
+            lock.close()
+    except Refused as e:
+        print("refused: %s" % e, file=sys.stderr)
+        return 2
+    except ApiError as e:
+        print("V2 API error: %s" % e, file=sys.stderr)
+        return 4
+    finally:
+        _owner_session.logout()
+
+
+if __name__ == "__main__":
+    sys.exit(main())

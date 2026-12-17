@@ -1,0 +1,44 @@
+{
+  "capability": "orkestr.chat-file",
+  "entry_points": [
+    {
+      "op": "send_file",
+      "source": "chat-file send-file"
+    }
+  ],
+  "epic": "ORK-921",
+  "files": [
+    {
+      "class": "templated",
+      "git_mode": "100755",
+      "path": "src/send-file",
+      "payload_sha256": "5c5fbb81c444e92d208e4e73ea7f8b376ce3dd05fbb05c6dc6c43ca9a0630c5c",
+      "placeholders": [
+        "HOST_THREAD_ROOTS"
+      ],
+      "source_path": "ops/chat-file/send-file",
+      "source_sha256": "ef3906dea34030c6b01ea95675b47885f05498bcf73b66c8f6ee3e809751a162"
+    }
+  ],
+  "host_kept": [],
+  "parity": "payload with host overlay applied equals source bytes (see Host ops/capability-overlays)",
+  "permission_diff": {
+    "declared": [
+      "core:read:bindings",
+      "fs:read:workspace",
+      "net:egress:wa-transport"
+    ],
+    "grants": "default deny, no chat eligible until Core grants",
+    "previous": "none (no registry; ambient root or agent-user access on the host)",
+    "review": "declared from the tool's code paths; T1 review needed before any grant",
+    "secrets": []
+  },
+  "review_tier": "T1",
+  "row": "ops/chat-file",
+  "schema": "orkestr-capability-provenance-v1",
+  "source_commit": "fa843c7cf0c7e51a4453e67e18868305857391d5",
+  "source_repo": "Metastatebio/orkestr-personal",
+  "source_tree": "013e67e5caa9f47e3e91b1e258e33d47180d2a7b",
+  "summary": "Send one workspace file into a thread's own WhatsApp chat (operator re-delivery path).",
+  "task": "W1-06"
+}

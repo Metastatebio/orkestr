@@ -1,0 +1,96 @@
+{
+  "capability": "orkestr.chat-rules",
+  "entry_points": [
+    {
+      "op": "render_rules",
+      "source": "orkestr-chat-rules"
+    }
+  ],
+  "epic": "ORK-921",
+  "files": [
+    {
+      "class": "byte_identical",
+      "git_mode": "100755",
+      "path": "src/install.sh",
+      "payload_sha256": "9b6d476396aeed1af236af99d5068f94caa23987e2069845b93d845ea6409c62",
+      "placeholders": [],
+      "source_path": "ops/chat-rules/install.sh",
+      "source_sha256": "9b6d476396aeed1af236af99d5068f94caa23987e2069845b93d845ea6409c62"
+    },
+    {
+      "class": "byte_identical",
+      "git_mode": "100755",
+      "path": "src/orkestr-chat-rules",
+      "payload_sha256": "85442b20ebac98b63b98d9cdfb5a8db535388c48e5a8cb38109f48effd33779b",
+      "placeholders": [],
+      "source_path": "ops/chat-rules/orkestr-chat-rules",
+      "source_sha256": "85442b20ebac98b63b98d9cdfb5a8db535388c48e5a8cb38109f48effd33779b"
+    },
+    {
+      "class": "byte_identical",
+      "git_mode": "100644",
+      "path": "src/tests/test_orkestr_chat_rules.py",
+      "payload_sha256": "ae9648257650d15a13f1530663a2e082c36175df737641ba173a1bdb72948ff2",
+      "placeholders": [],
+      "source_path": "ops/chat-rules/tests/test_orkestr_chat_rules.py",
+      "source_sha256": "ae9648257650d15a13f1530663a2e082c36175df737641ba173a1bdb72948ff2"
+    }
+  ],
+  "host_kept": [
+    {
+      "files": 1,
+      "listing_sha256": "b335630551682c19a781afebcf4d07bf978fb1f8ac04c6bf87428ed5106870f5",
+      "reason": "host operating notes naming customer chats",
+      "rule": "README.md"
+    },
+    {
+      "files": 1,
+      "listing_sha256": "74901ba7c696cb62fce9075113041cd5e721d124c0e29bc8bc868142689a23a5",
+      "reason": "private rule text",
+      "rule": "chat-rules-shared.md"
+    },
+    {
+      "files": 1,
+      "listing_sha256": "04292eefe2b6b0db7a7cb98d5798c5e9c28136262ae6766ebdba869e037cb6b0",
+      "reason": "private rule text history",
+      "rule": "history/"
+    },
+    {
+      "files": 1,
+      "listing_sha256": "72aa7cc7bb4f67118e234463eec8429ad6589b5660d03aad456b3ea7c8a4b174",
+      "reason": "private rule text and customer section names",
+      "rule": "known-sections.md"
+    },
+    {
+      "files": 2,
+      "listing_sha256": "04c64b8032ef57f0ab0b397db99826aeee708c989db0fc8299ddf36305bd68d4",
+      "reason": "dated one-off migrations with private rule text",
+      "rule": "migrations/"
+    },
+    {
+      "files": 3,
+      "listing_sha256": "cb616fc1684264c6d4b992d12d96b6c00e016eec0205b49860de591fc32be812",
+      "reason": "per-chat rule files for named chats (private rule text)",
+      "rule": "v2-chat-rules/"
+    }
+  ],
+  "parity": "payload with host overlay applied equals source bytes (see Host ops/capability-overlays)",
+  "permission_diff": {
+    "declared": [
+      "core:read:bindings",
+      "fs:write:chat-rules"
+    ],
+    "grants": "default deny, no chat eligible until Core grants",
+    "previous": "none (no registry; ambient root or agent-user access on the host)",
+    "review": "declared from the tool's code paths; T1 review needed before any grant",
+    "secrets": []
+  },
+  "review_tier": "T1",
+  "row": "ops/chat-rules",
+  "schema": "orkestr-capability-provenance-v1",
+  "source_commit": "fa843c7cf0c7e51a4453e67e18868305857391d5",
+  "source_repo": "Metastatebio/orkestr-personal",
+  "source_tree": "e583025dc24d01357b2cf428db6cce294d9570d7",
+  "summary": "Generate and install per-chat rules files from the shared rules and section registry.",
+  "task": "W1-06"
+}
