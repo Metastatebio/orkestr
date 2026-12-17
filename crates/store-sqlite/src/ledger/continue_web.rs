@@ -222,6 +222,7 @@ async fn continue_one(
         true,
         IntakeRoute::Internal,
         None,
+        None,
     )
     .await;
     let refused = match admitted {
