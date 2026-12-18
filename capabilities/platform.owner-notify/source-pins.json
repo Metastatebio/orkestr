@@ -33,6 +33,14 @@
       "source_sha256": "9f90696a7d7cb4565fc468d542a7373bc2f448c1c959ac30eb6e45a75fd8fa58",
       "payload_sha256": null,
       "retained_in_host": true
+    },
+    {
+      "path": "bin/deliver-immediate",
+      "payload_sha256": "fb5f3389ffe7257c002e86bd26a511c5b3f0717089726ca76f4c1612d27e96d2"
+    },
+    {
+      "path": "schemas/deliver-immediate.json",
+      "payload_sha256": "7c7c18810a490d8803e1a6cc453eb8bfb125698d4ab4ac7a5c59e6485d8e56e1"
     }
   ]
 }
