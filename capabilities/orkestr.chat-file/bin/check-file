@@ -62,16 +62,20 @@ def check_file(workspace, path):
 
 
 def main():
-    parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--file", required=True)
-    args = parser.parse_args()
     try:
-        # Root sets the path to the invocation's read-only workspace mount.
-        result = check_file(os.environ["ORKESTR_INVOCATION_WORKSPACE"], args.file)
+        if "ORKESTR_CAPABILITY_INVOCATION" in os.environ:
+            path = json.load(sys.stdin)["file"]
+            workspace = "/areas/workspace"
+        else:
+            parser = argparse.ArgumentParser(description=__doc__)
+            parser.add_argument("--file", required=True)
+            path = parser.parse_args().file
+            workspace = os.environ["ORKESTR_INVOCATION_WORKSPACE"]
+        result = check_file(workspace, path)
     except FileRefused as error:
         print(json.dumps({"ok": False, "error": error.args[0]}), file=sys.stderr)
         return 3
-    except (KeyError, OSError) as error:
+    except (KeyError, OSError, TypeError, ValueError) as error:
         code = {errno.ELOOP: "file_symlink_refused", errno.ENOENT: "file_missing"}.get(
             getattr(error, "errno", None), "file_unavailable")
         print(json.dumps({"ok": False, "error": code}), file=sys.stderr)

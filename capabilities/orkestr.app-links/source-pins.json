@@ -16,7 +16,7 @@
     },
     {
       "path": "bin/install",
-      "payload_sha256": "47a64b239d625e8e15c88266fc72ffe08c84f7406c0714486cfe1c06e98779d2",
+      "payload_sha256": "7548496cfed2968e36582e924d775d93c5d12d92cf8ee92abf926cf37a9fa7f5",
       "source_path": "ops/orkestr-app-links/install.sh",
       "source_commit": "be0785413c81a102cb2ff9bd7d3b9dc65479234d",
       "source_sha256": "076f3347529dc4fc6124434de5b02ef62a9c5da12e77f73f72cd04072c7644f2",

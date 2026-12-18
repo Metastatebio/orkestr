@@ -1,6 +1,7 @@
 #!/usr/bin/python3 -ISB
 """Compare a runner-projected grant file and report the Host dry-run plan."""
 import argparse
+import json
 from pathlib import Path
 import sys
 import hashlib
@@ -66,6 +67,8 @@ def observe(conversation, kind, path, rotate=False, revoke=False):
 
 
 def main():
+    if "ORKESTR_CAPABILITY_INVOCATION" in os.environ:
+        return emit(lambda: build_plan(**json.load(sys.stdin)))
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--conversation", required=True)
     parser.add_argument("--kind", choices=KINDS, default="local-files")
@@ -74,17 +77,18 @@ def main():
     change.add_argument("--rotate", action="store_true")
     change.add_argument("--revoke", action="store_true")
     args = parser.parse_args()
-    return emit(lambda: observe(args.conversation, args.kind, projected_grant(args),
-                                args.rotate, args.revoke))
+    return emit(lambda: build_plan(**vars(args)))
 
 
-def projected_grant(args):
-    # The runner supplies a directory containing only projections for the
-    # invocation chat. The caller cannot supply a path or a grant as input.
-    conversation = str(UUID(args.conversation))
-    if conversation != str(UUID(os.environ["ORKESTR_INVOCATION_CONVERSATION"])):
+def build_plan(conversation, dry_run, kind="local-files", rotate=False, revoke=False):
+    if dry_run is not True or kind not in KINDS or rotate and revoke:
+        raise ReadRefused("grant_plan_invalid")
+    broker = "ORKESTR_CAPABILITY_INVOCATION" in os.environ
+    scope = "ORKESTR_CAPABILITY_CONVERSATION" if broker else "ORKESTR_INVOCATION_CONVERSATION"
+    if UUID(conversation) != UUID(os.environ[scope]):
         raise ReadRefused("grant_chat_scope")
-    return Path(os.environ["CREDENTIALS_DIRECTORY"]) / f"{args.kind}-grant"
+    path = Path(os.environ["CREDENTIALS_DIRECTORY"]) / f"{kind}-grant"
+    return observe(conversation, kind, path, rotate, revoke)
 
 
 if __name__ == "__main__":

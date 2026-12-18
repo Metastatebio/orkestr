@@ -12,7 +12,7 @@
   "files": [
     {
       "path": "bin/check-file",
-      "payload_sha256": "daae3877d0bd91e02e3f0e91ef9ccf09d14e8f61651e4c75a73580cb767db3c5",
+      "payload_sha256": "966159e32026016abb9498b78cb4514bea95e863cb4494a519d999e75fd89adf",
       "source_path": "ops/chat-file/send-file",
       "source_commit": "be0785413c81a102cb2ff9bd7d3b9dc65479234d",
       "source_sha256": "ef3906dea34030c6b01ea95675b47885f05498bcf73b66c8f6ee3e809751a162",

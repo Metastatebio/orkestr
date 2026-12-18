@@ -12,7 +12,7 @@
   "files": [
     {
       "path": "bin/chat-label",
-      "payload_sha256": "c5fbbf5f8d4021c1250fc243841bd2da623671677cf5f0c58283a1b014aabe12",
+      "payload_sha256": "92482003946759b8dfbfe90c9458b6ead912d04dbaacafa2c30dbf17fcb4e520",
       "source_path": "ops/orkestr-facts/usr/local/sbin/orkestr-facts",
       "source_commit": "be0785413c81a102cb2ff9bd7d3b9dc65479234d",
       "source_sha256": "a7310d289ef2645eadc1d67a9111f6ff04960b826c03857bd85c6c391b9684e4",
@@ -33,7 +33,7 @@
     },
     {
       "path": "schemas/chat-label.json",
-      "payload_sha256": "02e0dcede16f5b3cb58f287b4dd77d307f99f6b1dd20f87d54d96596f08358d4"
+      "payload_sha256": "5cd78bef3583f2b522be4930a70f12cd141cbb655dcb8054847a16c1d7177c37"
     },
     {
       "path": null,

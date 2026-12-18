@@ -1,6 +1,8 @@
 #!/usr/bin/python3 -ISB
 """Read the scoped, sanitized conversation label used in facts notices."""
 import argparse
+import json
+import os
 from pathlib import Path
 import re
 import sys
@@ -92,6 +94,8 @@ def label(conversation):
 
 
 def main():
+    if "ORKESTR_CAPABILITY_INVOCATION" in os.environ:
+        return emit(lambda: {"label": label(**json.load(sys.stdin))})
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--conversation", required=True)
     args = parser.parse_args()

@@ -3,7 +3,7 @@
   "properties": {
     "conversation": {
       "type": "string",
-      "format": "uuid"
+      "pattern": "^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$"
     },
     "kind": {
       "enum": [
@@ -26,18 +26,5 @@
     "dry_run"
   ],
   "additionalProperties": false,
-  "not": {
-    "required": [
-      "rotate",
-      "revoke"
-    ],
-    "properties": {
-      "rotate": {
-        "const": true
-      },
-      "revoke": {
-        "const": true
-      }
-    }
-  }
+  "description": "Read-only plan. Rotate and revoke cannot both be true."
 }
