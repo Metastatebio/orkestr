@@ -321,11 +321,22 @@ class Rewrites(unittest.TestCase):
             tool.inspect("accepted-results", [CHAT, OTHER])
         with self.assertRaises(ValueError):
             tool.inspect("accepted-results", [CHAT], limit=51)
+        with patch.object(tool, "request", return_value={"items": []}) as call:
+            tool.inspect("accepted-results", [CHAT], resume="opaque-fixture", limit=4)
+            call.assert_called_once_with(f"conversations/{CHAT}/accepted-results",
+                                         query={"resume": "opaque-fixture", "limit": 4})
+        with self.assertRaises(ValueError):
+            tool.inspect("accepted-results", [CHAT], after=5, resume="opaque-fixture")
+        with self.assertRaises(ValueError):
+            tool.inspect("held-inputs", [CHAT], resume="opaque-fixture")
         body = load("orkestr.coordinator-tools", "read-result")
         with patch.object(body, "request", return_value={"conversation_id": CHAT, "payload_id": OTHER, "text": "fixture"}):
             self.assertEqual(body.read_result(CHAT, OTHER)["text"], "fixture")
             with self.assertRaises(body.ReadRefused):
                 body.read_result(OTHER, CHAT)
+        incomplete = {"conversation_id": CHAT, "payload_id": OTHER, "incomplete": True}
+        with patch.object(body, "request", return_value=incomplete):
+            self.assertEqual(body.read_result(CHAT, OTHER), incomplete)
 
     def test_grant_dry_run_state_and_decision_matrix(self):
         tool = load("orkestr.local-files")
