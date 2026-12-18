@@ -20,7 +20,7 @@ and the tracked files. Do not edit by hand; CI regenerates it and fails on a dif
 | &nbsp;&nbsp;[`crates/orkestr-runtime`](../../crates/orkestr-runtime/README.md) | Runtime protocols and capability-consuming process transport: Codex and Claude RPC, execution supervision, containment and the provider broker client. | 190 | Rust 184, Python 2, Markdown 1, TOML 1 |
 | &nbsp;&nbsp;[`crates/restricted`](../../crates/restricted/README.md) | Restricted threads for a self-hosted OpenAI-compatible model: the model emits structured action requests; the broker decides, audits and executes them. | 18 | Rust 16, Markdown 1, TOML 1 |
 | &nbsp;&nbsp;[`crates/store-sqlite`](../../crates/store-sqlite/README.md) | The authoritative SQLite adapter for Core state: conversations, posts, attachments, capability registry, change feed and more. | 1045 | Rust 872, SQL 159, JSON 5, Markdown 2, TOML 1 |
-| [`docs`](../../docs/README.md) | Product, architecture, operations and security documentation. | 407 | Markdown 401, JSON 2 |
+| [`docs`](../../docs/README.md) | Product, architecture, operations and security documentation. | 409 | Markdown 402, JSON 2 |
 | [`fixtures`](../../fixtures/README.md) | Synthetic JSON fixtures for contract, execution and migration tests. | 21 | JSON 19, Markdown 1 |
 | [`local-install`](../../local-install/README.md) | Unprivileged launcher and installer helpers for the directory package: explicit homes and ports, install state and recovery. | 21 | Python 15, Shell 3, JSON 1, Markdown 1 |
 | [`migration`](../../migration/README.md) | Inert tools that validate and plan migration of a V1 snapshot into Core state; they do not touch live data. | 36 | Python 33, JSON 2, Markdown 1 |
