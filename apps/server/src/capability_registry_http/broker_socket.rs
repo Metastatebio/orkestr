@@ -8,6 +8,13 @@ use std::{
 use tokio::net::UnixListener;
 
 const SOCKET_NAME: &str = "capability-registry.sock";
+const READ_SOCKET: &str = "capability-read.sock";
+
+impl Connected<IncomingStream<'_, UnixListener>> for crate::capability_read_http::RunnerPeer {
+    fn connect_info(stream: IncomingStream<'_, UnixListener>) -> Self {
+        Self(stream.io().peer_cred().is_ok_and(|peer| peer.uid() > 0))
+    }
+}
 
 impl Connected<IncomingStream<'_, UnixListener>> for BrokerPeer {
     fn connect_info(stream: IncomingStream<'_, UnixListener>) -> Self {
@@ -17,10 +24,19 @@ impl Connected<IncomingStream<'_, UnixListener>> for BrokerPeer {
 
 /// This router is served exclusively on the Core-owned private Unix socket.
 /// Root supplies the chat of the original process-attested MCP caller.
-pub fn serve_gateway_discovery(
+pub async fn serve_gateway_discovery(
     state: AppState,
     home: &FsPath,
-) -> io::Result<tokio::task::JoinHandle<()>> {
+    gateway_enabled: bool,
+) -> io::Result<Option<tokio::task::JoinHandle<()>>> {
+    let recovery = state
+        .store
+        .dispatch_migration_applied()
+        .await
+        .map_err(|_| io::Error::other("capability dispatch migration unavailable"))?;
+    if !gateway_enabled && !recovery {
+        return Ok(None);
+    }
     let uid = rustix::process::geteuid().as_raw();
     for dir in home.ancestors() {
         let meta = fs::symlink_metadata(dir)?;
@@ -35,7 +51,48 @@ pub fn serve_gateway_discovery(
             ));
         }
     }
-    let path = home.join(SOCKET_NAME);
+    let listener = bind(home, SOCKET_NAME, uid, 0o600)?;
+    let version = (gateway_enabled && recovery)
+        .then_some(orkestr_v2_store_sqlite::capability_registry::read::DISPATCH_VERSION)
+        .flatten();
+    let read = if version.is_some() {
+        Some(bind(home, READ_SOCKET, uid, 0o660)?)
+    } else {
+        None
+    };
+    let discovery_routes = if gateway_enabled {
+        chat_routes()
+    } else {
+        Router::new()
+    };
+    let app = discovery_routes
+        .merge(super::dispatch::router(recovery, version))
+        .with_state(state.clone());
+    Ok(Some(tokio::spawn(async move {
+        let discovery = axum::serve(
+            listener,
+            app.into_make_service_with_connect_info::<BrokerPeer>(),
+        );
+        if let Some(read) = read {
+            use crate::capability_read_http::{private_router, RunnerPeer};
+            let app = private_router().with_state(state);
+            let reads = axum::serve(
+                read,
+                app.into_make_service_with_connect_info::<RunnerPeer>(),
+            );
+            tokio::select! {
+                _ = discovery => (),
+                _ = reads => (),
+            }
+            eprintln!("capability registry: private listener stopped");
+        } else if discovery.await.is_err() {
+            eprintln!("capability registry: discovery socket stopped");
+        }
+    })))
+}
+
+fn bind(home: &FsPath, name: &str, uid: u32, mode: u32) -> io::Result<UnixListener> {
+    let path = home.join(name);
     if let Ok(meta) = fs::symlink_metadata(&path) {
         if !meta.file_type().is_socket() || meta.uid() != uid {
             return Err(io::Error::new(
@@ -52,19 +109,8 @@ pub fn serve_gateway_discovery(
         }
     }
     let listener = UnixListener::bind(&path)?;
-    fs::set_permissions(&path, fs::Permissions::from_mode(0o600))?;
-    let app = chat_routes().with_state(state);
-    Ok(tokio::spawn(async move {
-        if axum::serve(
-            listener,
-            app.into_make_service_with_connect_info::<BrokerPeer>(),
-        )
-        .await
-        .is_err()
-        {
-            eprintln!("capability registry: discovery socket stopped");
-        }
-    }))
+    fs::set_permissions(&path, fs::Permissions::from_mode(mode))?;
+    Ok(listener)
 }
 
 #[cfg(test)]

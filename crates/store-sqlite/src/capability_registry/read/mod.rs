@@ -43,14 +43,8 @@ impl ReadToken {
     }
 }
 
-pub(super) async fn mint(
-    tx: &mut SqliteConnection,
-    receipt: i64,
-    run: &str,
-    operation: &Operation,
-) -> Result<Option<ReadToken>> {
-    let domains: Vec<_> = operation
-        .permissions
+fn domains(permissions: &[orkestr_v2_contracts::capability::Permission]) -> Vec<&str> {
+    permissions
         .iter()
         .map(|permission| permission.as_str())
         .filter(|permission| {
@@ -69,7 +63,38 @@ pub(super) async fn mint(
                     | GRANT_STATE
             )
         })
-        .collect();
+        .collect()
+}
+
+pub(super) async fn mint_watcher(
+    tx: &mut SqliteConnection,
+    receipt: i64,
+    permissions: &[orkestr_v2_contracts::capability::Permission],
+) -> Result<Option<ReadToken>> {
+    let domains = domains(permissions);
+    if domains.is_empty() {
+        return Ok(None);
+    }
+    let raw = format!("{}{}", Uuid::new_v4().simple(), Uuid::new_v4().simple());
+    sqlx::query(
+        "INSERT INTO capability_watcher_read_tokens(receipt_seq,token_hash,domains) VALUES(?,?,?)",
+    )
+    .bind(receipt)
+    .bind(crate::digest(&raw))
+    .bind(json(&domains)?)
+    .execute(tx)
+    .await
+    .map_err(unavailable)?;
+    Ok(Some(ReadToken(raw)))
+}
+
+pub(super) async fn mint(
+    tx: &mut SqliteConnection,
+    receipt: i64,
+    run: &str,
+    operation: &Operation,
+) -> Result<Option<ReadToken>> {
+    let domains = domains(&operation.permissions);
     if domains.is_empty() {
         return Ok(None);
     }
@@ -309,6 +334,25 @@ async fn token_scope(tx: &mut SqliteConnection, token_hash: &str, now: i64) -> R
              JOIN conversations c ON c.id=a.conversation_id AND c.owner_id=v.owner_id
              LEFT JOIN capability_chat_grants cg ON cg.capability_seq=v.seq AND cg.conversation_id=a.conversation_id
              LEFT JOIN agent_timer_grants ag ON ag.owner_id=v.owner_id AND ag.conversation_id=a.conversation_id
+             WHERE t.token_hash=?1
+             UNION ALL
+             SELECT d.owner_id,a.conversation_id,t.domains,
+               (t.revoked=0 AND a.outcome='running' AND a.deadline_at_ms>?2
+                AND v.lifecycle='active' AND v.current_install=1
+                AND v.health_ok=1 AND v.health_observed_at_ms<=?2 AND v.health_valid_until_ms>?2
+                AND cg.enabled IS 1 AND ag.grant_hash=d.chat_grant_hash AND ag.generation=d.chat_grant_generation
+                AND w.run_id=d.run_id AND w.generation=d.watcher_activation
+                AND w.attempt=CAST(d.dispatch_fence AS INTEGER) AND w.deadline_at_ms>?2 AND w.shadow=0
+                AND NOT EXISTS(SELECT 1 FROM restricted_threads WHERE conversation_id=a.conversation_id AND enabled=1)
+                AND NOT EXISTS(SELECT 1 FROM whatsapp_chat_provisions
+                  WHERE owner_id=d.owner_id AND conversation_id=a.conversation_id AND archived=1)) AS eligible
+             FROM capability_watcher_read_tokens t JOIN capability_dispatch_bindings d ON d.receipt_seq=t.receipt_seq
+             JOIN capability_audit a ON a.seq=d.receipt_seq
+             JOIN capability_versions v ON v.seq=a.capability_seq AND v.owner_id=d.owner_id
+             JOIN conversations c ON c.id=a.conversation_id AND c.owner_id=d.owner_id
+             LEFT JOIN capability_watch_timers w ON w.capability_seq=a.capability_seq AND w.shadow=0
+             LEFT JOIN capability_chat_grants cg ON cg.capability_seq=v.seq AND cg.conversation_id=a.conversation_id
+             LEFT JOIN agent_timer_grants ag ON ag.owner_id=d.owner_id AND ag.conversation_id=a.conversation_id
              WHERE t.token_hash=?1",
         )
         .bind(token_hash)

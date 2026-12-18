@@ -1,6 +1,7 @@
 //! Core owns capability versions, scoped grants and audit. Trusted issuers
 //! sign lifecycle actions and keep the referenced records in their custody.
 mod access;
+pub mod dispatch;
 mod governance;
 mod lifecycle;
 pub mod read;
@@ -13,7 +14,9 @@ mod schedule;
 pub(crate) mod tests;
 mod view;
 
-pub use access::{AuthorizedInvocation, CapabilityCall, InvocationAuthorization, RegistryViewer};
+pub use access::RegistryViewer;
+#[cfg(test)]
+pub use access::{CapabilityCall, InvocationAuthorization};
 pub use governance::CapabilityIssuers;
 
 use crate::{

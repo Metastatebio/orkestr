@@ -143,9 +143,14 @@ the owner browser session, including on deployments that share a timer grant
 directory. The same routes on the private socket serve the broker scope.
 
 The train inventory format is `orkestr-installed-capabilities-v2`.
-The train's protected `accepted-releases.json` publishes `payload_sha256`
-alongside the verified capability artifact's existing `sha256` and
-`source_sha` in the current accepted lock. The train derives that payload
+The train's protected `accepted-releases.json` publishes `payload_sha256` and
+`schema_sha256` alongside the verified capability artifact's `sha256` and
+`source_sha`. The latter map is keyed by the package-relative input schema
+paths declared in the reviewed operations and hashes their exact artifact
+bytes. Core matches the Deep request's schema path and digest against the
+current accepted entry. The train takes the dispatch evidence from the
+verified Debian package and publishes it under `.dispatch-update.lock`.
+The Product packager derives the payload
 digest from the descriptor in the verified artifact. It hashes compact UTF-8
 JSON with sorted keys, containing `id`, `version`, `permissions`, `secrets`,
 `state`, `operations` and `files`. Each file maps its relative path to

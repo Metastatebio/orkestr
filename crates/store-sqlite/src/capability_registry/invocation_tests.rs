@@ -1082,3 +1082,215 @@ async fn check_current_input(
     assert_eq!(first["items"].as_array().unwrap().len(), 1);
     assert!(first["next_after"].is_null());
 }
+
+#[tokio::test]
+async fn authenticated_dispatch_fences_replay_and_settlement() {
+    use crate::{capability_registry::dispatch::*, conversation_resources::now_ms};
+    use serde_json::json;
+
+    let mut lab = setup().await;
+    lab.store = lab.store.with_capability_lock_operations(true);
+    let chat = lab.conversation.clone();
+    lab.store.save_session(BROWSER, &lab.owner).await.unwrap();
+    let mut proposal = sample("host_tool", "1.0.0", &chat);
+    let mut manifest = serde_json::to_value(&proposal.manifest).unwrap();
+    manifest["permissions"] = json!(["core:read:conversation"]);
+    manifest["operations"][0]["permissions"] = json!(["core:read:conversation"]);
+    proposal.manifest = serde_json::from_value(manifest).unwrap();
+    let package = install(&lab.store, &proposal).await;
+    health(&lab.store, &proposal, &package, ProbeResult::Healthy)
+        .await
+        .unwrap();
+    change(&lab.store, &proposal, LifecycleAction::Activate)
+        .await
+        .unwrap();
+    grant(&lab.store, &proposal, &chat, true).await.unwrap();
+    let issued = lab
+        .store
+        .issue_agent_timer_grant(&lab.token, &lab.owner, &chat)
+        .await
+        .unwrap();
+    let (_, turn) = asking_turn(&lab, &chat, "attested-dispatch").await;
+    let broker = DispatchBroker {
+        deployment: Uuid::new_v4(),
+        id: Uuid::new_v4(),
+        owner: lab.owner.clone(),
+    };
+    let bearer = "ab".repeat(32);
+    let boot = Uuid::new_v4();
+    let recovery_secret = "56".repeat(32);
+    let mut call = DispatchStart {
+        scope: DispatchScope {
+            owner: lab.owner.clone(),
+            conversation: chat.clone(),
+            run: Uuid::parse_str(&turn.run.run_id.to_string()).unwrap(),
+            fence: i64::try_from(turn.run.dispatch_fence).unwrap(),
+            watcher: None,
+        },
+        invocation: Uuid::new_v4(),
+        id: proposal.manifest.v1().id.clone(),
+        version: proposal.manifest.v1().version.clone(),
+        operation: serde_json::from_value(json!("lookup")).unwrap(),
+        schema: Some(serde_json::from_value(json!("lookup.json")).unwrap()),
+        schema_sha256: Some(proof("synthetic-schema")),
+        snapshot_sha256: proof("synthetic-payload"),
+        argument_sha256: proof("synthetic-argument"),
+        package,
+        deadline_at_ms: now_ms() + 12_000,
+        watcher_target: None,
+        replay_only: false,
+        recovery_sha256: Some(proof(&format!(
+            "orkestr-capability-dispatch-settle-v1:{recovery_secret}"
+        ))),
+    };
+    call.scope.fence += 1;
+    assert!(matches!(
+        lab.store
+            .start_capability_dispatch(&broker, &bearer, &issued.grant, &call, boot)
+            .await,
+        Err(ResourceError::Unauthorized)
+    ));
+    call.scope.fence -= 1;
+    call.schema = Some(serde_json::from_value(json!("wrong.json")).unwrap());
+    assert!(matches!(
+        lab.store
+            .start_capability_dispatch(&broker, &bearer, &issued.grant, &call, boot)
+            .await,
+        Err(ResourceError::NotFound)
+    ));
+    call.schema = Some(serde_json::from_value(json!("lookup.json")).unwrap());
+    let DispatchAuthorization::Start {
+        core_read: Some(token),
+        settle_token,
+        ..
+    } = lab
+        .store
+        .start_capability_dispatch(&broker, &bearer, &issued.grant, &call, boot)
+        .await
+        .unwrap()
+    else {
+        panic!("expected attested first admission")
+    };
+    // A replay after pruning has a fresh deadline and recovery key.
+    call.deadline_at_ms += 200;
+    call.recovery_sha256 = Some(proof("fresh-replay-key"));
+    assert!(matches!(
+        lab.store
+            .start_capability_dispatch(&broker, &bearer, &issued.grant, &call, boot)
+            .await
+            .unwrap(),
+        DispatchAuthorization::Recorded(_)
+    ));
+    let request = crate::capability_registry::read::ReadRequest {
+        route: crate::capability_registry::read::Route::Conversation,
+        query: Default::default(),
+        chat: Some(chat.clone()),
+        message_key: None,
+        grant: None,
+    };
+    assert!(lab
+        .store
+        .capability_read(token.expose_to_trusted_gateway(), &request)
+        .await
+        .is_ok());
+    sqlx::query("UPDATE production_runs SET lease_generation=lease_generation+1 WHERE id=?")
+        .bind(call.scope.run.to_string())
+        .execute(&lab.store.pool)
+        .await
+        .unwrap();
+    assert!(lab
+        .store
+        .capability_read(token.expose_to_trusted_gateway(), &request)
+        .await
+        .is_ok());
+    sqlx::query("UPDATE production_runs SET dispatch_fence=dispatch_fence+1 WHERE id=?")
+        .bind(call.scope.run.to_string())
+        .execute(&lab.store.pool)
+        .await
+        .unwrap();
+    assert!(lab
+        .store
+        .capability_read(token.expose_to_trusted_gateway(), &request)
+        .await
+        .is_err());
+    let new_grant = lab
+        .store
+        .issue_agent_timer_grant(&lab.token, &lab.owner, &chat)
+        .await
+        .unwrap();
+    grant(&lab.store, &proposal, &chat, false).await.unwrap();
+    assert!(lab
+        .store
+        .start_capability_dispatch(&broker, &bearer, &new_grant.grant, &call, boot)
+        .await
+        .is_err());
+    sqlx::query("UPDATE capability_audit SET deadline_at_ms=? WHERE invocation_id=?")
+        .bind(now_ms() - 1)
+        .bind(call.invocation.to_string())
+        .execute(&lab.store.pool)
+        .await
+        .unwrap();
+    assert_eq!(
+        lab.store
+            .reconcile_expired_capability_calls()
+            .await
+            .unwrap(),
+        0
+    );
+    let mut settle = DispatchSettle {
+        scope: call.scope,
+        invocation: call.invocation,
+        outcome: InvocationOutcome::TimedOut,
+        stop: StopEvidence {
+            unit: format!("orkestr-cap-{}.service", call.invocation),
+            boot_id: boot,
+            admission_closed: true,
+            cgroup_empty: false,
+            observed_at_ms: now_ms(),
+        },
+    };
+    assert!(matches!(
+        lab.store
+            .settle_capability_dispatch(&settle_token, &settle)
+            .await,
+        Err(ResourceError::Invalid)
+    ));
+    settle.stop.cgroup_empty = true;
+    assert!(matches!(
+        lab.store.settle_capability_dispatch(&bearer, &settle).await,
+        Err(ResourceError::NotFound)
+    ));
+    assert!(matches!(
+        lab.store
+            .settle_capability_dispatch(&"cd".repeat(32), &settle)
+            .await,
+        Err(ResourceError::NotFound)
+    ));
+    settle.scope.fence += 1;
+    assert!(matches!(
+        lab.store
+            .settle_capability_dispatch(&settle_token, &settle)
+            .await,
+        Err(ResourceError::NotFound)
+    ));
+    settle.scope.fence -= 1;
+    // Simulate a lost start response, with the broker's gate closed before
+    // Core's admission timestamp. The original recovery credential can close it.
+    settle.stop.observed_at_ms = now_ms() - 10_000;
+    assert!(matches!(
+        lab.store.settle_capability_dispatch(&recovery_secret, &settle).await.unwrap(),
+        DispatchSettlement::Receipt(receipt) if receipt.outcome == "timed_out"
+    ));
+    settle.stop.observed_at_ms = now_ms();
+    assert!(matches!(
+        lab.store.settle_capability_dispatch(&settle_token, &settle).await.unwrap(),
+        DispatchSettlement::Receipt(receipt) if receipt.outcome == "timed_out"
+    ));
+    settle.outcome = InvocationOutcome::Succeeded;
+    assert!(matches!(
+        lab.store
+            .settle_capability_dispatch(&settle_token, &settle)
+            .await,
+        Err(ResourceError::Conflict("capability_invocation_settled"))
+    ));
+}

@@ -11,7 +11,7 @@ use orkestr_v2_store_sqlite::capability_registry::read::{
     GrantCheck, Query as ReadQuery, ReadRequest, Route, DISPATCH_VERSION, TOKEN_HEADER,
 };
 
-pub(crate) fn router() -> Router<AppState> {
+fn routes() -> Router<AppState> {
     use Route::*;
     let collections = [
         ("/api/v2/capability-read/conversations", Conversations),
@@ -50,7 +50,36 @@ pub(crate) fn router() -> Router<AppState> {
             post(grant_check),
         )
         .layer(DefaultBodyLimit::max(REGISTRY_BODY_MAX))
-        .layer(middleware::from_fn(guard))
+}
+
+pub(crate) fn router() -> Router<AppState> {
+    routes().layer(middleware::from_fn(guard))
+}
+
+#[cfg(target_os = "linux")]
+#[derive(Clone, Copy)]
+pub(super) struct RunnerPeer(pub bool);
+
+#[cfg(target_os = "linux")]
+pub(super) fn private_router() -> Router<AppState> {
+    routes().layer(middleware::from_fn(private_guard))
+}
+
+#[cfg(target_os = "linux")]
+async fn private_guard(request: axum::extract::Request, next: Next) -> Response {
+    use axum::extract::ConnectInfo;
+    let mut response = if matches!(
+        request.extensions().get::<ConnectInfo<RunnerPeer>>(),
+        Some(ConnectInfo(RunnerPeer(true)))
+    ) {
+        next.run(request).await
+    } else {
+        unauthorized().into_response()
+    };
+    response
+        .headers_mut()
+        .insert(header::CACHE_CONTROL, HeaderValue::from_static("no-store"));
+    response
 }
 
 async fn guard(request: axum::extract::Request, next: Next) -> Response {

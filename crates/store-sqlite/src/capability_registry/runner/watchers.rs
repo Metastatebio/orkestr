@@ -121,6 +121,31 @@ pub(super) async fn reap(
     Ok(())
 }
 
+// Keep the read-only poll and the transactional claim on the same readiness predicate.
+const DUE: &str = "(t.next_run_at_ms<=clock.now OR t.retry_at_ms<=clock.now OR
+    (t.scheduled_at_ms IS NULL AND t.queued_at_ms IS NOT NULL) OR
+    (t.deadline_at_ms<=clock.now AND (t.shadow=1 OR NOT EXISTS(
+        SELECT 1 FROM capability_dispatch_bindings d
+        JOIN capability_audit a ON a.seq=d.receipt_seq
+        WHERE d.run_id=t.run_id AND d.watcher_activation=t.generation AND a.outcome='running'
+    ))))";
+
+pub(super) async fn dispatch_due(
+    tx: &mut Transaction<'_, Sqlite>,
+    seq: i64,
+    now: i64,
+) -> Result<bool> {
+    sqlx::query_scalar(&format!(
+        "SELECT EXISTS(SELECT 1 FROM capability_watch_timers t CROSS JOIN (SELECT ?2 AS now) clock
+         WHERE t.capability_seq=?1 AND t.shadow=0 AND {DUE})"
+    ))
+    .bind(seq)
+    .bind(now)
+    .fetch_one(&mut **tx)
+    .await
+    .map_err(unavailable)
+}
+
 pub(super) async fn claim(
     store: &Store,
     tx: &mut Transaction<'_, Sqlite>,
@@ -128,14 +153,14 @@ pub(super) async fn claim(
     now: i64,
     shadow: bool,
     qualified: &str,
+    capability_seq: Option<i64>,
 ) -> Result<Vec<WatchClaim>> {
     let timers: Vec<Timer> = sqlx::query_as(&format!(
         "SELECT t.*,v.owner_id,v.manifest,json_extract(q.value,'$.target') target
          FROM capability_watch_timers t JOIN capability_versions v ON v.seq=t.capability_seq
-         {OPTIONAL_QUALIFIED} WHERE {ACTIVE} AND v.owner_id=?2
-         AND t.shadow=?3 AND (t.shadow=1 OR q.key IS NOT NULL) AND
-           (next_run_at_ms<=?4 OR deadline_at_ms<=?4 OR retry_at_ms<=?4 OR
-             (scheduled_at_ms IS NULL AND queued_at_ms IS NOT NULL))
+         {OPTIONAL_QUALIFIED} CROSS JOIN (SELECT ?4 AS now) clock WHERE {ACTIVE} AND v.owner_id=?2
+         AND t.shadow=?3 AND (t.shadow=1 OR q.key IS NOT NULL) AND (?6 IS NULL OR t.capability_seq=?6) AND
+           {DUE}
          ORDER BY min(next_run_at_ms,coalesce(deadline_at_ms,next_run_at_ms),
            coalesce(retry_at_ms,next_run_at_ms),coalesce(queued_at_ms,next_run_at_ms)),t.capability_seq LIMIT ?5"
     ))
@@ -144,6 +169,7 @@ pub(super) async fn claim(
     .bind(shadow)
     .bind(now)
     .bind(BATCH)
+    .bind(capability_seq)
     .fetch_all(&mut **tx)
     .await
     .map_err(unavailable)?;
@@ -242,6 +268,16 @@ async fn expire(
     manifest: &ManifestV1,
     now: i64,
 ) -> Result<()> {
+    // A dispatch attempt keeps the firing fenced until Root proves the
+    // service stopped. Legacy/shadow firings do not have a broker receipt.
+    if !timer.shadow && sqlx::query_scalar::<_, bool>(
+        "SELECT EXISTS(SELECT 1 FROM capability_dispatch_bindings d
+            JOIN capability_audit a ON a.seq=d.receipt_seq
+            JOIN capability_watch_timers t ON t.run_id=d.run_id AND t.generation=d.watcher_activation
+            WHERE t.capability_seq=? AND a.outcome='running')",
+    ).bind(timer.capability_seq).fetch_one(&mut **tx).await.map_err(unavailable)? {
+        return Ok(());
+    }
     if !reconcile_receipt(store, tx, timer, manifest, now).await? {
         fail(
             store,
@@ -289,7 +325,7 @@ async fn reconcile_receipt(
     Ok(true)
 }
 
-async fn succeed(
+pub(super) async fn succeed(
     tx: &mut Transaction<'_, Sqlite>,
     timer: &Timer,
     manifest: &ManifestV1,
@@ -318,7 +354,7 @@ async fn idle(tx: &mut Transaction<'_, Sqlite>, timer: &Timer, now: i64) -> Resu
     Ok(())
 }
 
-async fn fail(
+pub(super) async fn fail(
     store: &Store,
     tx: &mut Transaction<'_, Sqlite>,
     timer: &Timer,

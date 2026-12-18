@@ -113,6 +113,21 @@ class CapabilityIntakeTest(unittest.TestCase):
         package = build_debs.emit_capability(self.root, payload, {**evidence, 'apt_origin': build_debs.ORIGIN},
                                              (b'Fixture license\n', 0o644))
         self.assertEqual((package['package'], package['version']), ('orkestr-cap-example.health+probe', '2.0.0~beta.1-1'))
+        self.assertEqual(evidence['capability_dispatch']['schema_sha256'], {})
+
+    def test_artifact_binds_host_tool_input_schema_to_reviewed_bytes(self):
+        self.normalized.update(kind='host_tool', operations=[
+            {'name': 'lookup', 'permissions': ['chat:read:current'], 'input_schema': 'schemas/input.json'},
+        ])
+        with patch.object(build_debs, 'verify_approval'):
+            payload, evidence = self.validate(self.source)
+        package = build_debs.emit_capability(self.root, payload, {**evidence, 'apt_origin': build_debs.ORIGIN},
+                                             (b'Fixture license\n', 0o644))
+        dispatch = evidence['capability_dispatch']
+        self.assertEqual(dispatch['schema_sha256'], {'schemas/input.json': deb.sha(payload['schemas/input.json'][0])})
+        path = str(deb.STAGE / 'capabilities/example.health_probe/dispatch-evidence.json')
+        self.assertEqual(package['files']['/' + path]['sha256'], deb.sha(deb.json_bytes(dispatch)))
+        self.assertNotEqual(dispatch['payload_sha256'], evidence['capability_payload_sha256'])
 
     def test_lifecycle_controls_runtime_package_selection(self):
         validator = os.environ.get('CAPABILITY_TEST_VALIDATOR')
