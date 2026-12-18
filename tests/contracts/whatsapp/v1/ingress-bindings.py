@@ -29,6 +29,7 @@ class ObserveInbound(TypedDict):
     observed_at_ms: Decimal
     provider_class: WireId
     provider_message_id: WireId
+    replay_only: NotRequired[bool]
     sender_id: NotRequired[WireId | None]
     session_epoch: Decimal
 
@@ -76,6 +77,13 @@ class InboundRoute(TypedDict):
     scope: Scope
     sequence: Decimal
 
+class InboundDeferredBackpressure(TypedDict):
+    retry_after_ms: int
+    scope: Scope
+    state: Literal["backpressure"]
+
+InboundDeferred = InboundDeferredBackpressure
+
 Sha256 = str
 
 class InboundAttachment(TypedDict):
@@ -92,4 +100,4 @@ class StageInboundAttachment(TypedDict):
     scope: Scope
     session_epoch: Decimal
 
-IngressPayloadV1 = GrantSession | SessionGrant | ObserveInbound | InboundRoute | StageInboundAttachment | IngressReceipt
+IngressPayloadV1 = GrantSession | SessionGrant | ObserveInbound | InboundRoute | InboundDeferred | StageInboundAttachment | IngressReceipt

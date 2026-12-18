@@ -6,6 +6,7 @@ use crate::{EventId, MessageId};
 #[cfg(test)]
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
+use std::num::NonZeroU16;
 use uuid::Uuid;
 
 /// Maximum UTF-8 bytes in a control frame, shared with the WhatsApp Web leaf.
@@ -41,6 +42,9 @@ pub struct ObserveInbound {
     pub change: ChangeKind,
     pub provider_class: WireId,
     pub media_kind: Option<MediaKind>,
+    /// Return an existing reservation without allocating a new sequence.
+    #[serde(default)]
+    pub replay_only: bool,
 }
 
 #[cfg_attr(test, derive(JsonSchema))]
@@ -52,6 +56,16 @@ pub struct InboundRoute {
     pub media_limits: Option<MediaLimits>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub receipt: Option<IngressReceipt>,
+}
+
+#[cfg_attr(test, derive(JsonSchema))]
+#[derive(Debug, Deserialize, Serialize)]
+#[serde(rename_all = "snake_case", tag = "state", deny_unknown_fields)]
+pub enum InboundDeferred {
+    Backpressure {
+        scope: Scope,
+        retry_after_ms: NonZeroU16,
+    },
 }
 
 #[cfg_attr(test, derive(JsonSchema))]
@@ -165,6 +179,7 @@ mod tests {
         Session(SessionGrant),
         Observe(ObserveInbound),
         Route(InboundRoute),
+        Deferred(InboundDeferred),
         Attachment(StageInboundAttachment),
         Receipt(IngressReceipt),
     }

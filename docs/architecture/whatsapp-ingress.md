@@ -27,6 +27,17 @@ attempt with the held receipt so duplicates cannot spend the budget across
 reconnects or restarts. The leaf can reobserve, stage and complete a pending
 event using its original identity.
 
+At the binding's pending limit, a fresh observation receives `ok: true`
+with `state: backpressure`, the affected scope and a positive
+`retry_after_ms`. Core assigns a sequence when a later attempt can reserve
+the input. The leaf keeps the original observation for that session and
+retries the oldest deferred input for the chat after Core's delay.
+During the wait, `replay_only: true` returns the existing route or `null`.
+This lets a provider replay complete an earlier reservation and free capacity
+while other bindings continue independently. A deferred observation lives
+in the leaf until Core grants a reservation. Replaying it after a disconnect
+requires the original provider event.
+
 ## Custody and settlement
 
 - The binding and original provider message ID identify an initial message.
@@ -84,8 +95,9 @@ policy and verify the corresponding data and transport support.
   W3-02 still needs that recovery driver. Self-originated callbacks also
   need the outbound correlation implemented with W3-04 so an echo cannot
   claim owner authority.
-- Before enrollment, the leaf must report the bounded failure above when it
-  cannot frame a completion for an existing reservation.
+- Before enrollment, pair this handler with a leaf that honors binding
+  backpressure and reports the bounded failure above when a completion
+  exceeds its frame limit.
 - Core records each event separately and uses the ordinary Core queue.
   Review the Legacy same-author three-second burst policy, hold/backlog
   capacity and expiry, participant refusal replies, coordinator attachment,

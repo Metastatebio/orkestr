@@ -9,6 +9,7 @@ pub struct Observation<'a> {
     pub expects_media: bool,
     pub kind: EventKind,
     pub observed_at_ms: u64,
+    pub replay_only: bool,
 }
 
 #[derive(Debug, PartialEq, Eq)]
@@ -40,12 +41,13 @@ impl Store {
 
     /// Authorize before allocating a sequence. Reconnecting to an account
     /// fences superseded sessions while a retry keeps its original reservation.
+    /// A full binding returns `Ok(None)` without allocating a sequence.
     pub async fn reserve_whatsapp_ingress(
         &self,
         session: &Session<'_>,
         scope: &BindingScope<'_>,
         observation: &Observation<'_>,
-    ) -> Result<Reservation> {
+    ) -> Result<Option<Reservation>> {
         if ![
             scope.binding_id,
             scope.chat_id,
@@ -90,13 +92,29 @@ impl Store {
             if old_hash != hash {
                 return Err(StoreError::Conflict);
             }
-            return Ok(Reservation {
+            return Ok(Some(Reservation {
                 sequence: counter(&sequence)?,
                 receipt_json,
-            });
+            }));
+        }
+        if observation.replay_only {
+            return Err(StoreError::NotFound);
         }
         if counter(&grant.allocated)? - counter(&grant.settled)? >= grant.pending_limit as u64 {
-            return Err(StoreError::Conflict);
+            if observation.kind == EventKind::Message
+                && sqlx::query_scalar::<_, bool>(
+                    "SELECT EXISTS(SELECT 1 FROM whatsapp_ingress_events
+                     WHERE binding_id=? AND provider_message_id=? AND kind='message')",
+                )
+                .bind(scope.binding_id)
+                .bind(observation.provider_message_id)
+                .fetch_one(&mut *tx)
+                .await
+                .map_err(db)?
+            {
+                return Err(StoreError::Conflict);
+            }
+            return Ok(None);
         }
         let sequence = next(&grant.allocated)?;
         let inserted = sqlx::query(
@@ -135,10 +153,10 @@ impl Store {
             .await
             .map_err(db)?;
         tx.commit().await.map_err(db)?;
-        Ok(Reservation {
+        Ok(Some(Reservation {
             sequence: counter(&sequence)?,
             receipt_json: None,
-        })
+        }))
     }
 }
 

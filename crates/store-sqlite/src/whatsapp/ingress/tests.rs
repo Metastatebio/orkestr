@@ -91,6 +91,7 @@ async fn whatsapp_ingress_reservation_dedupes_with_verified_author_and_survives_
         expects_media: false,
         kind: EventKind::Message,
         observed_at_ms: 9_100_000_000_000_000_000,
+        replay_only: false,
     };
     assert!(matches!(
         store
@@ -104,8 +105,8 @@ async fn whatsapp_ingress_reservation_dedupes_with_verified_author_and_survives_
         store.reserve_whatsapp_ingress(&session, &scope, &observation),
         store.reserve_whatsapp_ingress(&session, &scope, &observation),
     );
-    let first = first.unwrap();
-    assert_eq!(first, retry.unwrap());
+    let first = first.unwrap().unwrap();
+    assert_eq!(first, retry.unwrap().unwrap());
     assert_eq!(first.sequence, 1);
     let author: (String, String, String, String) = sqlx::query_as(
         "SELECT participant_id,author_role,author_label,observed_at_ms FROM whatsapp_ingress_events",
@@ -149,7 +150,7 @@ async fn whatsapp_ingress_reservation_dedupes_with_verified_author_and_survives_
             .reserve_whatsapp_ingress(&session, &group(), &observation)
             .await
             .unwrap(),
-        first
+        Some(first)
     );
     observation.sender_id = "member@c.us";
     assert!(matches!(
@@ -165,17 +166,17 @@ async fn whatsapp_ingress_reservation_dedupes_with_verified_author_and_survives_
             .reserve_whatsapp_ingress(&session, &group(), &observation)
             .await
             .unwrap()
+            .unwrap()
             .sequence,
         2
     );
     observation.event_id = "event-c";
     observation.provider_message_id = "message-c";
-    assert!(matches!(
-        store
-            .reserve_whatsapp_ingress(&session, &group(), &observation)
-            .await,
-        Err(StoreError::Conflict)
-    ));
+    assert!(store
+        .reserve_whatsapp_ingress(&session, &group(), &observation)
+        .await
+        .unwrap()
+        .is_none());
     assert!(matches!(
         store
             .reserve_whatsapp_ingress(
@@ -337,6 +338,7 @@ async fn whatsapp_ingress_fifo_preserves_members_quotes_and_owner_edits_after_re
         store
             .reserve_whatsapp_ingress(&session, &scope, input)
             .await
+            .unwrap()
             .unwrap();
     }
     let quote = Some(Quote::Resolved {
@@ -499,6 +501,7 @@ async fn whatsapp_ingress_fifo_preserves_members_quotes_and_owner_edits_after_re
         store
             .reserve_whatsapp_ingress(&session, &scope, &input)
             .await
+            .unwrap()
             .unwrap();
         let receipt = store
             .complete_whatsapp_ingress(
@@ -536,6 +539,7 @@ fn fixture_input<'a>(
         from_me: false,
         expects_media: false,
         observed_at_ms: 20,
+        replay_only: false,
     }
 }
 
@@ -610,6 +614,7 @@ mod review_regressions {
         store
             .reserve_whatsapp_ingress(session, &group(), input)
             .await
+            .unwrap()
             .unwrap()
     }
 
