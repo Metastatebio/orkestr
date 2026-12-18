@@ -1,9 +1,10 @@
 use super::{
     command::Ctx,
     source::{require_adapter_input, NOT_OWNER},
-    task_whatsapp::{adapter_service, open_task_count},
+    task_whatsapp::open_task_count,
     *,
 };
+use crate::service_credentials::adapter_service;
 use orkestr_v2_contracts::ledger::whatsapp_goals::*;
 
 impl Store {

@@ -3,12 +3,40 @@ use super::*;
 use crate::{
     conversation_resources::owned,
     production_runtime::{agent_grant_turn, unavailable_conversation},
+    service_credentials::adapter_service,
+    vault::{browser_owner, VaultError},
 };
 use orkestr_v2_contracts::capability::view::*;
 
 const TURN_REFUSALS: (&str, &str) = ("capability_chat_unavailable", "capability_no_running_turn");
 
 impl Store {
+    /// Render a chat reply for a browser or WhatsApp adapter session. Only
+    /// this reply accepts an adapter session among the capability read routes.
+    pub async fn chat_caps_for_session(
+        &self,
+        credential: &str,
+        owner: &OwnerId,
+        conversation: &ConversationId,
+    ) -> Result<CapsReply> {
+        let mut tx = self.pool.begin().await.map_err(unavailable)?;
+        match browser_owner(&mut tx, credential).await {
+            Ok(browser) if browser == *owner => {}
+            Err(VaultError::Unauthorized) => {
+                adapter_service(&mut tx, credential, owner).await?;
+            }
+            Ok(_) => return Err(ResourceError::Unauthorized),
+            Err(_) => return Err(ResourceError::Unavailable),
+        }
+        owned(&mut tx, owner, conversation).await?;
+        if unavailable_conversation(&mut tx, owner, &conversation.to_string()).await? {
+            return Err(ResourceError::NotFound);
+        }
+        Ok(Self::read_chat_view(tx, owner, conversation, 0, false)
+            .await?
+            .caps_reply())
+    }
+
     /// Entries with an effective grant for exactly this chat. An ungranted or
     /// unowned chat gets an empty page or a refusal, never a restricted row.
     /// Unlike the agent status list this keeps inactive and failing entries so
@@ -24,7 +52,7 @@ impl Store {
         }
         let browser = matches!(viewer, RegistryViewer::OwnerBrowser(_));
         let chat = conversation.to_string();
-        let (mut tx, owner) = match viewer {
+        let (tx, owner) = match viewer {
             RegistryViewer::OwnerBrowser(credential) => {
                 let (mut tx, owner) = self.registry_owner(credential, false).await?;
                 owned(&mut tx, &owner, conversation).await?;
@@ -40,6 +68,17 @@ impl Store {
                 (tx, owner)
             }
         };
+        Self::read_chat_view(tx, &owner, conversation, after, browser).await
+    }
+
+    async fn read_chat_view(
+        mut tx: Transaction<'_, Sqlite>,
+        owner: &OwnerId,
+        conversation: &ConversationId,
+        after: i64,
+        browser: bool,
+    ) -> Result<CapabilityViewPage> {
+        let chat = conversation.to_string();
         let now = now_ms();
         let mut rows: Vec<VersionRow> = sqlx::query_as(
             "SELECT v.* FROM capability_chat_grants g JOIN capability_versions v ON v.seq=g.capability_seq

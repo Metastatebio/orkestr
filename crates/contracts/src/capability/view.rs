@@ -9,7 +9,7 @@ use super::{CapabilityId, PackageVersion, ThreadRef};
 use serde::{Deserialize, Serialize};
 
 pub const CHAT_VIEW_PATH: &str = "/api/v2/conversations/{id}/capabilities/view";
-/// Chat `/caps` command: same authentication as the status endpoint.
+/// Chat `/caps` command, also available to the WhatsApp adapter session.
 pub const CHAT_CAPS_PATH: &str = "/api/v2/conversations/{id}/capabilities/caps";
 /// Alerts raised for a failing capability use this source and the capability
 /// ID as the alert name; the view links the firing alert's case.
