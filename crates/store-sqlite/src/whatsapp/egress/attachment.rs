@@ -26,7 +26,7 @@ impl Store {
              JOIN whatsapp_send_files f USING(send_id)
              JOIN attachment_objects o ON o.reference_id=f.source_reference_id
              WHERE a.attempt_id=? AND a.account_id=? AND a.sender_epoch=? AND a.state='in_flight'
-               AND o.removed=0",
+               AND s.state='in_flight' AND o.removed=0",
         )
         .bind(claim.attempt_id)
         .bind(&peer.account_id)

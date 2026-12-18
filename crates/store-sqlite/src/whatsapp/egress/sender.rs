@@ -205,7 +205,10 @@ impl Store {
             ..
         } = &pending.dispatch;
         let mut tx = self.begin_writer().await?;
-        dispatch_authority(self, &mut tx, credential, producer, peer, send_id).await?;
+        let row = dispatch_authority(self, &mut tx, credential, producer, peer, send_id).await?;
+        if row.get::<&str, _>("state") != "in_flight" {
+            return Err(RuntimeStoreError::Fenced);
+        }
         let current: bool = sqlx::query_scalar(
             "SELECT EXISTS(SELECT 1 FROM whatsapp_send_attempts
                WHERE attempt_id=? AND send_id=? AND sender_epoch=? AND state='in_flight')",
