@@ -1079,13 +1079,13 @@ async fn check_exact_queue(lab: &super::tests::Case, token: &str) {
         .await
         .unwrap();
     let status = lab
-        .store
+        .handle
         .execution_run_status_authenticated(BROWSER, &chat, &turn.run.run_id)
         .await
         .unwrap()
         .unwrap();
     let (_, cancel) = lab
-        .store
+        .handle
         .stop_execution_for_release_train_authenticated(
             BROWSER,
             &chat,

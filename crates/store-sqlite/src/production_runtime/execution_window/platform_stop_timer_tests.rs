@@ -435,7 +435,9 @@ async fn capability_read_closed_handoff_checks_retirement_and_marks_large_chat_i
     assert_eq!(status["window"]["state"], "closed");
     assert_eq!(status["incomplete"], false);
     assert_eq!(status["prior_contexts_retired"], true);
-    assert_eq!(status["continuity_ready"], true);
+    // Window::open leaves a separate owner input queued.
+    assert_eq!(status["queued_input"], true);
+    assert_eq!(status["continuity_ready"], false);
 
     sqlx::query("WITH RECURSIVE n(i) AS (VALUES(1) UNION ALL SELECT i+1 FROM n WHERE i<1024)
         INSERT INTO production_runs(
