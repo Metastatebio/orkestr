@@ -80,10 +80,14 @@ pub fn render(
                     });
                 }
             };
-            let mut text = debug_footer::strip(&text).to_owned();
             let routine = settings.goal_footer.unwrap_or(binding_goal_footer);
             let shared =
                 destination.audience == Audience::Participants || !destination.owner_only_verified;
+            let Some(mut text) =
+                ledger_footer::local_paths::rewrite(debug_footer::strip(&text), shared)
+            else {
+                return silent(SilentReason::Empty);
+            };
             let needs_you = ledger_footer::append(&mut text, ledger, goals, routine, shared);
             (text, Some((agent, Delivery::Final)), false, needs_you)
         }

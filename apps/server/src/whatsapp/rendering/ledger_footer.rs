@@ -1,4 +1,4 @@
-mod local_paths;
+pub(super) mod local_paths;
 
 use orkestr_v2_contracts::ledger::{whatsapp_goals::WhatsappGoalsFooter, WhatsappLedgerItem};
 use orkestr_v2_store_sqlite::ledger::WhatsappLedgerFooter;

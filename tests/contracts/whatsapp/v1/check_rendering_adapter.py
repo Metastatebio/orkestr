@@ -65,6 +65,18 @@ for row in fixture["group"]:
     assert reply["text"].encode() == adapter[row["input"]].encode(), row["name"]
 
 
+paths = adapter["final_body_paths"]
+for row in paths["cases"]:
+    config = {
+        "owner_only_verified": row["owner_only_verified"],
+        "participants": ["participant-fixture"] if row["audience"] == "participants" else [],
+    }
+    ledger = types.SimpleNamespace(scrub_paths=scrubs_paths(config))
+    reply = {"text": paths["body"] + "\n\n" + paths["reply_footer"]}
+    Ledger.scrub(ledger, reply)
+    assert reply["text"].encode() == row["text"].encode(), row["name"]
+
+
 registry = Registry({}, None, workers=False)
 for row in adapter["work_audience"]:
     settings = dict(fast_reply_policy="owner_only", attachments=True,

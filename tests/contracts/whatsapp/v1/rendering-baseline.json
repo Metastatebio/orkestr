@@ -158,7 +158,37 @@
     "shared_paths": "Sample saved. Grüße 👋\n\n—\n*This thread*\n🔵 Working · Review deck: My Deck.pdf (not attached)\n\n—\n*Needs you here (1)*\n1 · Use cover.txt (not attached)? Reply 1 + answer\n\nGoal 1: Review private.txt (not attached)",
     "owner_paths": "Sample saved. Grüße 👋\n\n—\n*This thread*\n🔵 Working · Review deck: My Deck.pdf (not attached)\n\n—\n*Needs you here (1)*\n1 · Use /home/synthetic/cover.txt? Reply 1 + answer\n\nGoal 1: Review /home/synthetic/private.txt",
     "unverified_owner_paths": "Sample saved. Grüße 👋\n\n—\n*This thread*\n🔵 Working · Review deck: My Deck.pdf (not attached)\n\n—\n*Needs you here (1)*\n1 · Use cover.txt (not attached)? Reply 1 + answer\n\nGoal 1: Review private.txt (not attached)",
-    "coordinator_body": "Checking the sample."
+    "coordinator_body": "Checking the sample.",
+    "final_body_paths": {
+      "body": "Saved to /home/synthetic/private.txt\nSee [this file](/home/synthetic/report.pdf).",
+      "reply_footer": "Logs: /var/log/synthetic/output.txt",
+      "cases": [
+        {
+          "name": "participant_final_body_paths",
+          "group": 1,
+          "recipient": "shared-fixture@g.us",
+          "audience": "participants",
+          "owner_only_verified": false,
+          "text": "Saved to private.txt (not attached)\nSee this file: report.pdf (not attached).\n\nLogs: output.txt (not attached)"
+        },
+        {
+          "name": "unverified_final_body_paths",
+          "group": 0,
+          "recipient": "owner-fixture@g.us",
+          "audience": "owner",
+          "owner_only_verified": false,
+          "text": "Saved to private.txt (not attached)\nSee this file: report.pdf (not attached).\n\nLogs: output.txt (not attached)"
+        },
+        {
+          "name": "verified_owner_final_body_paths",
+          "group": 0,
+          "recipient": "owner-fixture@g.us",
+          "audience": "owner",
+          "owner_only_verified": true,
+          "text": "Saved to /home/synthetic/private.txt\nSee this file: report.pdf (not attached).\n\nLogs: /var/log/synthetic/output.txt"
+        }
+      ]
+    }
   },
   "group": [
     {

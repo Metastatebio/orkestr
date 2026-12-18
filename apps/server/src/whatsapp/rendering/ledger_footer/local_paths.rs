@@ -39,9 +39,8 @@ fn pattern(source: &str) -> Regex {
     Regex::new(source).expect("valid local path pattern")
 }
 
-/// An exhausted match budget omits the affected footer instead of exporting it
-/// with its original paths.
-pub(super) fn rewrite(text: &str, shared: bool) -> Option<String> {
+/// Return no text if the match budget is exhausted.
+pub(in super::super) fn rewrite(text: &str, shared: bool) -> Option<String> {
     if !text.contains('/') {
         return Some(text.to_owned());
     }

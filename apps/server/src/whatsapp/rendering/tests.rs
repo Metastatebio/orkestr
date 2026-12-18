@@ -215,6 +215,32 @@ fn whatsapp_rendering_matches_group_and_operator_bytes_and_audience() {
 }
 
 #[test]
+fn whatsapp_rendering_rewrites_decorated_final_body_paths() {
+    let fixture = fixture();
+    let paths = &fixture["adapter"]["final_body_paths"];
+    let mut settings = settings();
+    settings.reply_footer = paths["reply_footer"].as_str().map(str::to_owned);
+    for row in paths["cases"].as_array().unwrap() {
+        let mut destination = destination(row["group"].as_u64());
+        destination.owner_only_verified = row["owner_only_verified"].as_bool().unwrap();
+        destination.debug_footer_enabled = false;
+        let outcome = render(
+            destination,
+            &settings,
+            Message::Final {
+                text: paths["body"].as_str().unwrap(),
+                agent: ObservedAgent::default(),
+                binding_goal_footer: false,
+                ledger: None,
+                goals: None,
+            },
+            &DebugFooter::default(),
+        );
+        assert_delivery(outcome, row, json!([]));
+    }
+}
+
+#[test]
 fn whatsapp_rendering_enforces_routine_and_work_visibility() {
     let fixture = fixture();
     let adapter = &fixture["adapter"];
