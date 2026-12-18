@@ -99,9 +99,10 @@ async fn whatsapp_ingress_reservation_dedupes_with_verified_author_and_survives_
         Err(StoreError::NotFound)
     ));
     observation.sender_id = "member@lid";
+    let scope = group();
     let (first, retry) = tokio::join!(
-        store.reserve_whatsapp_ingress(&session, &group(), &observation),
-        store.reserve_whatsapp_ingress(&session, &group(), &observation),
+        store.reserve_whatsapp_ingress(&session, &scope, &observation),
+        store.reserve_whatsapp_ingress(&session, &scope, &observation),
     );
     let first = first.unwrap();
     assert_eq!(first, retry.unwrap());
