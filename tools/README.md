@@ -6,7 +6,7 @@ Operator and CI helper scripts: hygiene scanner, README and code-map checks, des
 
 ## Entry points
 
-- `ci_hygiene.py`, `gen_code_map.py`, `check_readmes.py`
+- `ci_hygiene.py`, `ci_rust_module_size.py`, `gen_code_map.py`, `check_readmes.py`
 - `agent_timer.py`, `desktop_*.py`
 - `operator-alerts/` (systemd units)
 

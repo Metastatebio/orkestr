@@ -30,7 +30,7 @@ and the tracked files. Do not edit by hand; CI regenerates it and fails on a dif
 | [`scripts`](../../scripts/README.md) | Release, deploy, security and SRE scripts (Node and Python) invoked by CI and operators. | 82 | JS/TS 51, Python 20, Shell 6, JSON 3, Markdown 1, TOML 1 |
 | [`skills`](../../skills/README.md) | Agent skills shipped with the product. | 2 | Markdown 2 |
 | [`tests`](../../tests/README.md) | Cross-component Python tests (execution, identity, intake, boundaries), policy tests in Node and contract fixtures. | 131 | Python 106, JS/TS 9, JSON 4, YAML 4, Markdown 2 |
-| [`tools`](../../tools/README.md) | Operator and CI helper scripts: hygiene scanner, README and code-map checks, desktop control, timers, alerts and the ledger tools. | 60 | Python 49, JSON 1, Markdown 1, SQL 1 |
+| [`tools`](../../tools/README.md) | Operator and CI helper scripts: hygiene scanner, README and code-map checks, desktop control, timers, alerts and the ledger tools. | 62 | Python 50, JSON 2, Markdown 1, SQL 1 |
 | [`vendor`](../../vendor/README.md) | Vendored third-party source. | 58 | Rust 51, Markdown 2, JSON 1, TOML 1 |
 
 ## Architecture decisions
