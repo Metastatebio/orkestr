@@ -60,8 +60,13 @@ async fn cross_thread_owner_route_requires_coordinator_review() {
         ReviewTier::T1 as i64
     );
 
-    sqlx::query("UPDATE conversation_lineage SET conversation_id=? WHERE source_thread_id='sample-maintainer'")
-        .bind(chat.to_string()).execute(&store.pool).await.unwrap();
+    // A second source can add the same alias after activation. The alert
+    // must keep its original binding even though the alias is now ambiguous.
+    sqlx::query(
+        "INSERT INTO conversation_lineage(owner_id,conversation_id,source_instance,source_thread_id,recorded_at_ms)
+         VALUES(?,?,'another-fixture','sample-maintainer',?)",
+    )
+    .bind(owner.to_string()).bind(chat.to_string()).bind(now_ms()).execute(&store.pool).await.unwrap();
     pass(&store, &owner, now_ms()).await.unwrap();
     let delivered: String = sqlx::query_scalar("SELECT conversation_id FROM conversation_posts")
         .fetch_one(&store.pool)
