@@ -1,6 +1,7 @@
 use super::*;
 use crate::operator_alerts::record_core_alert;
 use orkestr_v2_contracts::operator_alerts::{AlertEvent, Severity};
+use sqlx::Acquire;
 
 const GRACE_MS: i64 = 60_000;
 const ALERT_BATCH: i64 = 32;
@@ -30,24 +31,28 @@ pub enum AbandonEvidence {
 }
 
 #[derive(FromRow)]
-struct StoredReceipt {
-    seq: i64,
-    capability_seq: i64,
-    owner_id: String,
+pub(super) struct StoredReceipt {
+    pub(super) seq: i64,
+    pub(super) capability_seq: i64,
+    pub(super) owner_id: String,
     deployment_id: String,
     conversation_id: String,
     run_id: String,
     dispatch_fence: String,
-    watcher_activation: Option<String>,
-    boot_id: String,
+    pub(super) watcher_activation: Option<String>,
+    pub(super) boot_id: String,
     settle_token_hash: String,
     recovery_token_hash: String,
     overdue_alerted_at_ms: Option<i64>,
     abandoned: bool,
+    pub(super) operation: String,
+    pub(super) grant_event_seq: i64,
+    alert_digest: Option<String>,
+    alert_status: Option<String>,
     at_ms: i64,
     deadline_at_ms: i64,
     outcome: String,
-    capability_id: String,
+    pub(super) capability_id: String,
 }
 
 async fn stored_receipt(
@@ -58,7 +63,10 @@ async fn stored_receipt(
         "SELECT a.seq,a.capability_seq,d.owner_id,d.deployment_id,a.conversation_id,
                 d.run_id,d.dispatch_fence,d.watcher_activation,d.boot_id,d.settle_token_hash,
                 d.recovery_token_hash,d.overdue_alerted_at_ms,a.at_ms,a.deadline_at_ms,a.outcome,
-                v.capability_id,json_type(d.stop_evidence,'$.abandon') IS NOT NULL AS abandoned
+                v.capability_id,a.operation,d.grant_event_seq,
+                json_type(d.stop_evidence,'$.abandon') IS NOT NULL AS abandoned,
+                json_extract(d.stop_evidence,'$.alert_digest') AS alert_digest,
+                json_extract(d.stop_evidence,'$.alert_status') AS alert_status
          FROM capability_audit a JOIN capability_dispatch_bindings d ON d.receipt_seq=a.seq
          JOIN capability_versions v ON v.seq=a.capability_seq WHERE a.invocation_id=?",
     )
@@ -97,7 +105,10 @@ impl Store {
         let Some(receipt) = stored_receipt(&mut tx, invocation).await? else {
             // This branch is reachable only from the Root listener. A failed
             // credential match for an existing receipt never reaches it.
-            if settlement.stop.observed_at_ms <= 0 || settlement.stop.observed_at_ms > now_ms() {
+            if !settlement.operator_alerts.is_empty()
+                || settlement.stop.observed_at_ms <= 0
+                || settlement.stop.observed_at_ms > now_ms()
+            {
                 return Err(ResourceError::Invalid);
             }
             let recorded: String = sqlx::query_scalar(
@@ -146,16 +157,74 @@ impl Store {
             }
             observed = observed.max(receipt.at_ms);
         }
-        let saved = self
+        let effect_digest = if settlement.operator_alerts.is_empty() {
+            None
+        } else {
+            if recovered || settlement.outcome != InvocationOutcome::Succeeded {
+                return Err(ResourceError::Invalid);
+            }
+            Some(alerts::digest_alerts(&settlement.operator_alerts)?)
+        };
+        if receipt.outcome != "running" {
+            if effect_digest != receipt.alert_digest {
+                return Err(ResourceError::Conflict(
+                    "capability_operator_alert_conflict",
+                ));
+            }
+            if let Some(alert_status) = receipt.alert_status {
+                return Ok(DispatchSettlement::Receipt(DispatchReceipt {
+                    deadline_at_ms: receipt.deadline_at_ms,
+                    outcome: receipt.outcome,
+                    alert_status: Some(alert_status),
+                }));
+            }
+        }
+        if effect_digest.is_some()
+            && (observed < receipt.at_ms
+                || observed > now_ms()
+                || observed > receipt.deadline_at_ms)
+        {
+            return Err(ResourceError::Invalid);
+        }
+        let mut outcome = settlement.outcome;
+        let mut evidence = serde_json::to_value(&settlement.stop).map_err(unavailable)?;
+        let alert_status = if let Some(digest) = effect_digest {
+            let mut effect = tx.begin().await.map_err(unavailable)?;
+            let status = match alerts::admit(&mut effect, &receipt, settlement, now_ms()).await {
+                Ok(()) => {
+                    effect.commit().await.map_err(unavailable)?;
+                    "committed"
+                }
+                Err(
+                    ResourceError::Invalid
+                    | ResourceError::Unauthorized
+                    | ResourceError::NotFound
+                    | ResourceError::Conflict(_),
+                ) => {
+                    effect.rollback().await.map_err(unavailable)?;
+                    outcome = InvocationOutcome::Failed;
+                    "refused"
+                }
+                Err(error) => return Err(error),
+            };
+            // Store only the replay digest and the result in dispatch evidence.
+            evidence["alert_digest"] = digest.into();
+            evidence["alert_status"] = status.into();
+            Some(status.to_owned())
+        } else {
+            None
+        };
+        let mut saved = self
             .close_dispatch(
                 &mut tx,
                 &receipt,
                 invocation,
-                settlement.outcome,
+                outcome,
                 observed,
-                json(&settlement.stop)?,
+                json(&evidence)?,
             )
             .await?;
+        saved.alert_status = alert_status;
         self.commit_registry_write(tx).await?;
         Ok(DispatchSettlement::Receipt(saved))
     }
@@ -228,6 +297,7 @@ impl Store {
                 Ok(DispatchReceipt {
                     deadline_at_ms,
                     outcome: receipt.outcome.clone(),
+                    alert_status: receipt.alert_status.clone(),
                 })
             } else {
                 Err(ResourceError::Conflict("capability_invocation_settled"))
@@ -282,6 +352,7 @@ impl Store {
         Ok(DispatchReceipt {
             deadline_at_ms,
             outcome: recorded.to_owned(),
+            alert_status: None,
         })
     }
 }

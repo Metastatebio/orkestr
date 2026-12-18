@@ -943,3 +943,107 @@ async fn watcher_dispatch_read_token_requires_current_activation_attempt_and_gra
         "operator abandonment releases the watcher attempt"
     );
 }
+
+#[tokio::test]
+async fn watcher_dispatch_settles_operator_alert_with_attempt() {
+    use crate::capability_registry::{dispatch::*, tests::grant};
+
+    let (_scratch, store, chat, owner) = fixture().await;
+    let mut proposal = sample("watcher", "1.0.0", &chat);
+    manifest_change(&mut proposal, |manifest| {
+        manifest["owner"]["thread"] = json!(format!("thread:{chat}"));
+        manifest["permissions"] = json!(["core:deliver:operator-alert"]);
+    });
+    activate(&store, &proposal).await;
+    let package = store.capability_registry(BROWSER, 0).await.unwrap().entries[0]
+        .capability
+        .package
+        .clone()
+        .unwrap();
+    grant(&store, &proposal, &chat, true).await.unwrap();
+    let owner_token = &"54".repeat(32);
+    store.save_session(owner_token, &owner).await.unwrap();
+    let issued = store
+        .issue_agent_timer_grant(owner_token, &owner, &chat)
+        .await
+        .unwrap();
+    let broker = DispatchBroker {
+        deployment: Uuid::new_v4(),
+        id: Uuid::new_v4(),
+        owner: owner.clone(),
+    };
+    let manifest = proposal.manifest.v1();
+    let binding = WatcherBinding {
+        owner,
+        conversation: chat.clone(),
+        id: manifest.id.clone(),
+        version: manifest.version.clone(),
+        target: TARGET,
+        operation: serde_json::from_value(json!("check")).unwrap(),
+    };
+    sqlx::query("UPDATE capability_watch_timers SET next_run_at_ms=0 WHERE shadow=0")
+        .execute(&store.pool)
+        .await
+        .unwrap();
+    let claim = store
+        .claim_dispatch_watcher(&broker, &issued.grant, &binding)
+        .await
+        .unwrap()
+        .unwrap();
+    let boot = Uuid::new_v4();
+    let call = DispatchStart {
+        invocation: claim.scope.run,
+        scope: claim.scope,
+        id: binding.id,
+        version: binding.version,
+        operation: binding.operation,
+        schema: None,
+        schema_sha256: None,
+        argument_sha256: proof("{}"),
+        snapshot_sha256: proof("watcher-snapshot"),
+        package,
+        deadline_at_ms: now_ms() + 10_000,
+        watcher_target: Some(TARGET),
+        replay_only: false,
+        recovery_sha256: Some(proof("watcher-recovery")),
+    };
+    let DispatchAuthorization::Start {
+        settle_token,
+        core_read: None,
+        operator_alerts: true,
+        ..
+    } = store
+        .start_capability_dispatch(&broker, &"ca".repeat(32), &issued.grant, &call, boot)
+        .await
+        .unwrap()
+    else {
+        panic!("reviewed watcher can request operator alerts")
+    };
+    let settlement = DispatchSettle {
+        scope: call.scope,
+        invocation: call.invocation,
+        outcome: InvocationOutcome::Succeeded,
+        stop: StopEvidence {
+            unit: format!("orkestr-cap-{}.service", call.invocation),
+            boot_id: boot,
+            admission_closed: true,
+            cgroup_empty: true,
+            observed_at_ms: now_ms(),
+        },
+        operator_alerts: vec![serde_json::from_value(json!({
+            "event_id": "fixture:watcher:open", "title": "Watcher notice", "severity": "warn"
+        }))
+        .unwrap()],
+    };
+    for _ in 0..2 {
+        assert!(
+            matches!(store.settle_capability_dispatch(&settle_token, &settlement).await.unwrap(),
+            DispatchSettlement::Receipt(receipt) if receipt.alert_status.as_deref() == Some("committed"))
+        );
+    }
+    let state: (i64, Option<String>) = sqlx::query_as(
+        "SELECT (SELECT count(*) FROM conversation_posts WHERE request_key LIKE 'cap-notify:%'), run_id
+         FROM capability_watch_timers WHERE shadow=0",
+    ).fetch_one(&store.pool).await.unwrap();
+    assert_eq!(state, (1, None));
+}

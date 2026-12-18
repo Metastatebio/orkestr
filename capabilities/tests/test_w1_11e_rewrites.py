@@ -106,6 +106,7 @@ class Rewrites(unittest.TestCase):
             "orkestr.local-files/plan": {"conversation": CHAT, "dry_run": True},
             "orkestr.model-switch/inspect": {"conversation": CHAT},
             "platform.alert-class-report/report": {"since_days": 1},
+            "platform.owner-notify/deliver-immediate": {"event_id": "fixture:open", "title": "Notice", "severity": "info"},
             "platform.owner-notify/preview-class": {"key": "fixture", "title": "Alert", "severity": "warn"},
         }
         for operation, arguments in examples.items():
@@ -114,6 +115,13 @@ class Rewrites(unittest.TestCase):
                 schema = json.loads((ROOT / package / "schemas" / f"{name}.json").read_bytes())
                 check_schema(schema)
                 validate_arguments(schema, arguments)
+
+    def test_owner_notify_requests_a_typed_core_effect(self):
+        tool = ROOT / "platform.owner-notify/bin/deliver-immediate"
+        notice = {"event_id": "fixture:open", "title": "Sample queue", "severity": "warn"}
+        run = subprocess.run([sys.executable, "-I", "-S", "-B", str(tool)],
+                             input=json.dumps(notice), text=True, capture_output=True, check=True)
+        self.assertEqual(json.loads(run.stdout), {"operator_alerts": [notice]})
 
     def test_broker_scripts_use_attested_stdin_and_mounts(self):
         cases = (

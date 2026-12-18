@@ -160,6 +160,8 @@ class DispatchGatewayTests(unittest.TestCase):
         self.settle_calls, self.admissions, self.claims, self.events = [], [], [], []
         self.receipts, self.misses = {}, set()
         self.watcher_scope = None
+        self.operator_alerts = False
+        self.alert_status = "committed"
         self.gateway = self.lab.gateway
         test = self
 
@@ -218,6 +220,10 @@ class DispatchGatewayTests(unittest.TestCase):
             if headers[dispatch.SETTLE_TOKEN_HEADER] != '7' * 64:
                 return 401, {}
             receipt['outcome'] = call['outcome']
+            if 'operator_alerts' in call:
+                receipt['alert_status'] = self.alert_status
+                if self.alert_status == 'refused':
+                    receipt['outcome'] = 'failed'
             return 200, receipt
         if path != dispatch.START or not headers.get(gateway.GRANT_HEADER) or not headers.get(dispatch.BROKER_HEADER):
             return 401, {}
@@ -241,7 +247,8 @@ class DispatchGatewayTests(unittest.TestCase):
         self.receipts[call['invocation']] = {'deadline_at_ms': call['deadline_at_ms'], 'outcome': 'running'}
         return 200, {**reply, 'state': 'start', 'id': call['invocation'], 'operation': call['operation'],
                      'package': call['package'], 'deadline_at_ms': call['deadline_at_ms'], 'credentials': [],
-                     'settle_token': '7' * 64, 'core_read': '9' * 64 if self.watcher_scope else None}
+                     'settle_token': '7' * 64, 'core_read': '9' * 64 if self.watcher_scope else None,
+                     'operator_alerts': self.operator_alerts}
 
     def invoke(self):
         caller = {**fixtures.scope(), 'run_id': fixtures.FOREIGN, 'dispatch_fence': 7}
@@ -321,6 +328,34 @@ class DispatchGatewayTests(unittest.TestCase):
             self.settle_status = 200
             restarted.reconcile()
             self.assertEqual(self.pending(), [])
+
+    def test_operator_alert_payload_is_retried_verbatim_without_rerunning(self):
+        self.operator_alerts = True
+        notice = {'event_id': 'fixture:open', 'severity': 'warn', 'title': 'Sample queue'}
+        runner = self.gateway.runner
+        prepare = runner.prepare
+
+        def alert_plan(*args, **kwargs):
+            plan = prepare(*args, **kwargs)
+            plan.operator_alerts = True
+            return plan
+
+        self.settle_status = 503
+        with patch.object(runner, 'prepare', side_effect=alert_plan), patch.object(
+                runner, 'run', return_value=('succeeded', {'operator_alerts': [notice]})) as run:
+            first = self.invoke()
+            self.assertFalse(first['settled'])
+            self.assertEqual(first['result'], {})
+            [pending] = self.pending()
+            self.assertEqual((pending / 'record.json').stat().st_mode & 0o777, 0o600)
+            self.settle_status = 200
+            self.journal.reconcile()
+            self.assertEqual(self.settle_calls[0], self.settle_calls[1])
+            self.assertEqual(self.settle_calls[1]['operator_alerts'], [notice])
+            self.assertEqual(self.pending(), [])
+            self.assertEqual(self.invoke()['alert_status'], 'committed')
+            run.assert_called_once()
+        self.assertNotIn('Sample queue', json.dumps(self.lab.audit()))
 
     def test_watcher_claim_starts_and_settles_same_attempt(self):
         capability = 'example.watcher'

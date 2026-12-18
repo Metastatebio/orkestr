@@ -76,6 +76,7 @@ MAX_SCHEMA = 65536
 MAX_SCHEMA_DEPTH = 16
 MAX_ARGUMENTS = 8192
 MAX_RESULT = 6000
+OPERATOR_ALERT_PERMISSION = 'core:deliver:operator-alert'
 # One 16 KiB managed HTTP frame carries the value as escaped text and, when
 # it fits, again as structured content.
 MAX_REPLY = 6000
@@ -353,12 +354,19 @@ class CoreHttp:
                 'capability_authorization_reply')
         return reply
 
-    def settle_dispatch(self, call, outcome, stop, token):
-        reply = self._request('POST', dispatch.SETTLE, settle_token=token,
-                              value={'scope': call['scope'], 'invocation': call['invocation'],
-                                     'outcome': outcome, 'stop': stop})
+    def settle_dispatch(self, call, outcome, stop, token, operator_alerts=None):
+        value = {'scope': call['scope'], 'invocation': call['invocation'], 'outcome': outcome, 'stop': stop}
+        if operator_alerts:
+            value['operator_alerts'] = operator_alerts
+        reply = self._request('POST', dispatch.SETTLE, settle_token=token, value=value)
         if reply in ({'state': 'no_receipt'}, {'state': 'abandoned'}):
             return False
+        if operator_alerts:
+            require(type(reply) is dict and set(reply) == {'outcome', 'deadline_at_ms', 'alert_status'}
+                    and reply['deadline_at_ms'] == call['deadline_at_ms']
+                    and (reply['outcome'], reply['alert_status']) in (('succeeded', 'committed'), ('failed', 'refused')),
+                    'capability_settlement_unknown')
+            return reply['alert_status']
         require(type(reply) is dict and set(reply) == {'outcome', 'deadline_at_ms'}
                 and reply['outcome'] == outcome and reply['deadline_at_ms'] == call['deadline_at_ms'],
                 'capability_settlement_unknown')
@@ -504,7 +512,8 @@ class Package:
         if watcher:
             require(not self.operations and not self.state and not self.secrets
                     and self.files.get('bin/' + name, {}).get('executable') is True
-                    and all(p.startswith('core:read:') for p in self.permissions), 'capability_operation_not_found')
+                    and all(p.startswith('core:read:') or p == OPERATOR_ALERT_PERMISSION
+                            for p in self.permissions), 'capability_operation_not_found')
             return {'name': name, 'permissions': self.permissions, 'input_schema': None}
         operation = self.operations.get(name)
         require(operation is not None, 'capability_operation_not_found')
@@ -737,6 +746,7 @@ class Plan:
         self.package, self.operation = package, operation
         self.mounts, self.endpoints = tuple(mounts), tuple(endpoints)
         self.credentials, self.identity = tuple(credentials), identity
+        self.operator_alerts = False
 
 
 class SystemdRunner:
@@ -761,7 +771,8 @@ class SystemdRunner:
 
     def prepare(self, package, name, watcher=False):
         mounts, endpoints, credentials, core_read = {}, set(), [], False
-        for permission in package.operation(name, watcher=watcher)['permissions']:
+        permissions = package.operation(name, watcher=watcher)['permissions']
+        for permission in permissions:
             kind, verb, target = permission.split(':')
             if kind == 'fs' and verb in ('read', 'write'):
                 require(target in self.areas, 'capability_permission_unsupported')
@@ -771,6 +782,9 @@ class SystemdRunner:
                 endpoints.add(self.egress[target])
             elif kind == 'core' and verb == 'read' and self.core_read_peer is not None:
                 core_read = True
+            elif permission == OPERATOR_ALERT_PERMISSION:
+                # The sandbox gets no additional mounts or credential for this effect.
+                continue
             elif permission == 'credential:read:granted':
                 require(self.credential_socket is not None, 'capability_credentials_unavailable')
                 credentials = list(package.secrets)
@@ -787,6 +801,7 @@ class SystemdRunner:
         plan = Plan(package, name, mounts.items(), sorted(endpoints, key=lambda x: (x[0].version, x[0], x[1])),
                     credentials, identity)
         plan.core_read = core_read
+        plan.operator_alerts = OPERATOR_ALERT_PERMISSION in permissions
         plan.watcher = watcher
         return plan
 
@@ -1362,6 +1377,7 @@ class Gateway:
             snapshot = package.snapshot(operation, invocation, self.audit.directory)
             if self.journal is not None:
                 return self.call_dispatch(scope, package, plan, snapshot, invocation, raw, record, job, elapsed)
+            require(not plan.operator_alerts, 'capability_dispatch_unavailable')
             authorization = self.core.authorize(conversation, {
                 'request_id': invocation, 'timeout_ms': self.timeout_ms, 'id': package.id,
                 'version': package.version, 'operation': operation,
@@ -1464,7 +1480,9 @@ class Gateway:
                     return self.recorded(invocation, authorization, audit, elapsed)
                 require(authorization.get('state') == 'start' and authorization.get('id') == invocation
                         and authorization.get('operation') == plan.operation and authorization.get('package') == package.evidence
-                        and authorization.get('deadline_at_ms') == deadline, 'capability_authorization_reply')
+                        and authorization.get('deadline_at_ms') == deadline
+                        and authorization.get('operator_alerts', False) is plan.operator_alerts,
+                        'capability_authorization_reply')
                 record['settle_token'] = _hex(authorization.get('settle_token'), 64,
                                               'capability_authorization_reply')
                 entry.save(record)
@@ -1482,22 +1500,33 @@ class Gateway:
                 if job.dispatched:
                     raise Refused('capability_runner_unknown') from None
                 raise error
+            operator_alerts = []
+            if outcome == 'succeeded' and 'operator_alerts' in result:
+                operator_alerts = result.pop('operator_alerts')
+                if not plan.operator_alerts or not dispatch.valid_operator_alerts(operator_alerts):
+                    outcome, result, operator_alerts = 'failed', {'kind': 'capability_alert_invalid'}, []
             snapshot.retained = True
-            settled = True
+            settled, alert_status = False, None
             try:
-                outcome, settled = entry.finish(record, outcome)
+                outcome, settled, alert_status = entry.finish(record, outcome, operator_alerts)
             except (OSError, Refused, subprocess.SubprocessError):
-                settled = False
+                pass
             self._audit(audit, invocation, outcome, None if settled else 'capability_settlement_unknown', elapsed())
-            return {'kind': 'capability_result', 'invocation': invocation, 'outcome': outcome,
-                    'settled': settled, 'result': result}
+            reply = {'kind': 'capability_result', 'invocation': invocation, 'outcome': outcome,
+                     'settled': settled, 'result': result}
+            if alert_status is not None:
+                reply['alert_status'] = alert_status
+            return reply
 
     def recorded(self, invocation, reply, audit, elapsed):
         receipt = reply.get('receipt')
         require(reply.get('state') == 'recorded' and type(receipt) is dict
                 and receipt.get('outcome') in (*OUTCOMES, 'running'), 'capability_authorization_reply')
         self._audit(audit, invocation, 'replayed', None, elapsed())
-        return {'kind': 'capability_receipt', 'invocation': invocation, 'outcome': receipt['outcome'], 'replayed': True}
+        result = {'kind': 'capability_receipt', 'invocation': invocation, 'outcome': receipt['outcome'], 'replayed': True}
+        if receipt.get('alert_status') in ('committed', 'refused'):
+            result['alert_status'] = receipt['alert_status']
+        return result
 
     def _audit_refusal(self, record, invocation, reason, duration, outcome='refused'):
         self._audit(record, invocation, outcome, reason, duration)
