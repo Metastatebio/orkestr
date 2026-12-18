@@ -1,7 +1,6 @@
 #!/usr/bin/python3 -ISB
 """Accept structured notices from the exact Host-enrolled watcher identities."""
 from argparse import Namespace
-import hashlib
 import json
 import os
 from pathlib import Path
@@ -10,7 +9,11 @@ import re
 import socket
 import stat
 import struct
-from types import ModuleType
+import sys
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from custody import open_router
+from receipt_transport import gateway_transport
 
 MAX_FRAME = 8192
 ACCEPTED = b'{"status":"accepted"}'
@@ -18,7 +21,9 @@ REFUSED = b'{"status":"refused"}'
 FIELDS = frozenset({'key', 'severity', 'title', 'summary', 'body', 'impact', 'action', 'email-subject'})
 KEY = re.compile(r'[a-z0-9][a-zA-Z0-9:_-]{0,239}')
 CONFIG = Path('/etc/orkestr-notify/capability-producers.json')
-LEGACY = Path('/usr/local/bin/orkestr-notify')
+SETTINGS = Path('/etc/orkestr-notify/capability-route.json')
+STATE = Path('/var/lib/orkestr/cap/platform.owner-notify')
+GATEWAY = '/run/orkestr/owner-delivery.sock'
 
 
 def protected(path):
@@ -69,7 +74,7 @@ def handle(peer, producers, enqueue):
             raise ValueError('owner_notice_bound')
         enqueue(notice(raw, producers[uid]))
         reply = ACCEPTED
-    except (OSError, ValueError, SystemExit):
+    except (OSError, KeyError, TypeError, ValueError, SystemExit):
         pass
     try:
         peer.sendall(reply)
@@ -82,12 +87,11 @@ def main():
             or os.environ.get('LISTEN_FDS') != '1'):
         return 1
     config = json.loads(protected(CONFIG), object_pairs_hook=unique)
-    raw = protected(LEGACY)
-    if hashlib.sha256(raw).hexdigest() != config['legacy_sha256']:
-        return 1
-    router = ModuleType('reviewed_host_owner_router')
-    router.__file__ = str(LEGACY)
-    exec(compile(raw, str(LEGACY), 'exec'), router.__dict__)
+    settings = json.loads(protected(SETTINGS), object_pairs_hook=unique)
+    transport = gateway_transport(GATEWAY)
+    state = STATE
+    router = open_router(state, settings['classes'], settings['owners'], {}, transport,
+                         routing=settings.get('routing'), route_bindings=settings.get('route_bindings'))
     producers = {}
     for account, producer in config['producers'].items():
         uid = pwd.getpwnam(account).pw_uid
@@ -96,16 +100,24 @@ def main():
         producers[uid] = producer
 
     def enqueue(args):
-        provenance = router.prov()
-        if provenance:
-            args.auto_context = provenance.encode_ctx({'unit': args.provenance['producer']})
-        return router.enqueue(args, router.cfg())
+        router.context = {'unit': args.provenance['producer']}
+        return router.enqueue(args, settings['route'])
 
     with socket.socket(fileno=3) as listener:
+        listener.settimeout(5)
         while True:
-            peer, _ = listener.accept()
-            with peer:
-                handle(peer, producers, enqueue)
+            try:
+                peer, _ = listener.accept()
+            except TimeoutError:
+                pass
+            else:
+                with peer:
+                    handle(peer, producers, enqueue)
+            try:
+                router.flush(settings['route'], wait=0, retry_only=False)
+            except OSError:
+                # The durable outbox will be retried on the next pass.
+                continue
 
 
 if __name__ == '__main__':

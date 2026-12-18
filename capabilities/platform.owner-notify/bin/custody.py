@@ -22,14 +22,34 @@ def utc(at=None):
 class Provenance:
     def __init__(self, path):
         self.path = path
+        self._enqueue_data = None
+        self.recover = None
+
+    def load(self):
+        try:
+            return json.loads(self.path.read_bytes())
+        except FileNotFoundError:
+            return {'cases': {}, 'refs': {}, 'deliveries': {}, 'digest': [], 'digest_runs': []}
+
+    @contextmanager
+    def enqueue_custody(self, recover):
+        with Lock(self.path.parent, 'custody.lock'):
+            recover()
+            self._enqueue_data = self.load()
+            try:
+                yield
+            finally:
+                self._enqueue_data = None
 
     @contextmanager
     def state(self, write=True):
-        with Lock(self.path.parent, 'custody.lock'):
-            if self.path.exists():
-                data = json.loads(self.path.read_bytes())
-            else:
-                data = {'cases': {}, 'refs': {}, 'deliveries': {}, 'digest': [], 'digest_runs': []}
+        if self._enqueue_data is not None:
+            yield self._enqueue_data
+            return
+        with Lock(self.path.parent), Lock(self.path.parent, 'custody.lock'):
+            if self.recover is not None:
+                self.recover()
+            data = self.load()
             yield data
             if write:
                 store_json(self.path, data)
@@ -199,7 +219,9 @@ def open_router(directory, classes, owners, context, transport, **routing):
     directory = Path(directory).resolve(strict=True)
     provenance = Provenance(directory / 'custody.json')
     policy = LocalPostPolicy(provenance, owners)
-    return Router(directory, classes, provenance, policy, context, transport, **routing)
+    router = Router(directory, classes, provenance, policy, context, transport, **routing)
+    provenance.recover = router.recover_enqueue
+    return router
 
 
 def deliver_digest(router, config):
