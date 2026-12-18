@@ -30,6 +30,9 @@ SEMVER = re.compile(r'(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)'
 CAPABILITY = re.compile(r'[a-z][a-z0-9_-]*(?:\.[a-z][a-z0-9_-]*)*')
 PROPOSED_STATUS = 'proposed (not packaged)'
 SOURCE_AREAS = ('provider-broker', 'packaging/service', 'compat/v1_runtime')
+# The accepted pre-W2-05 rollback source has legacy manifests without receipts.
+LEGACY_BASELINE = '44d4ee72c97c3a8c4479d2b931fb1c68afbfde23'
+LEGACY_MANIFEST_INVENTORY = '9a646efe5cf217cfeb3209db905c38671e9dee89c0d4e922aa6a8ca05979cef3'
 
 
 def git(checkout: Path, *args: str) -> bytes:
@@ -325,15 +328,23 @@ def emit_capability(output: Path, payload: deb.Payload, evidence: dict, license_
 
 
 def build(checkout: Path, source: str, bundle: Path, output: Path, plan_file: Path | None = None,
-          validator: Path | None = None, gitleaks: Path | None = None) -> dict:
+          validator: Path | None = None, gitleaks: Path | None = None, *,
+          legacy_baseline: bool = False) -> dict:
     require_source(checkout, source)
     metadata = tomllib.loads(git(checkout, 'show', f'{source}:Cargo.toml').decode())
     version = metadata['workspace']['package']['version']
     epoch = int(git(checkout, 'show', '-s', '--format=%ct', source))
     package_version = f'{deb_version(version)}+git.{epoch}.{source}-1'
     tree = source_tree(checkout, source)
-    eligible, proposed = capability_selection(checkout, source, tree, validator)
-    reviewed = capability_plan(eligible, source, plan_file)
+    if legacy_baseline:
+        inventory = ''.join(name + '\n' for name in sorted(runtime_manifests(tree)))
+        deb.require(source == LEGACY_BASELINE and plan_file is None
+                    and deb.sha(inventory.encode()) == LEGACY_MANIFEST_INVENTORY,
+                    'legacy bootstrap requires the reviewed rollback source and manifest inventory')
+        proposed, reviewed = {}, []
+    else:
+        eligible, proposed = capability_selection(checkout, source, tree, validator)
+        reviewed = capability_plan(eligible, source, plan_file)
     sources = [name for name in sorted(tree) if name.startswith(tuple(area + '/' for area in SOURCE_AREAS))
                and name.endswith('.py') and not {'tests', 'fixtures'}.intersection(PurePosixPath(name).parts)
                and not PurePosixPath(name).name.startswith('test_')

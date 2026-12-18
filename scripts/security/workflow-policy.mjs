@@ -26,11 +26,10 @@ const requirePolicy = (condition, code) => { if (!condition) throw new Error(cod
 function permissions(value) {
   requirePolicy(record(value) && Object.keys(value).every(key => key === "contents") && value.contents === "read", "workflow_permissions");
 }
-// Image cache admission reads aggregate repository usage. It never holds
-// actions:write and never changes storage limits or deletes other caches.
-function imageCacheReadPermissions(job, filename) {
+// Image cache admission and release provenance collection use read-only Actions metadata.
+function actionsReadPermissions(job, filename) {
   const value = job.permissions;
-  if (filename !== "v2-image.yml" || !record(value) || !("actions" in value)) return false;
+  if (!["v2-image.yml", "release-debs.yml"].includes(filename) || !record(value) || !("actions" in value)) return false;
   requirePolicy(Object.keys(value).sort().join(",") === "actions,contents" &&
     value.contents === "read" && value.actions === "read", "workflow_permissions");
   return true;
@@ -194,7 +193,7 @@ export function validateWorkflow(source, filename = "") {
     requirePolicy(record(job), "workflow_runner");
     requirePolicy(!["uses", "secrets", "container", "services", "environment"].some(key => key in job), "workflow_privileged_job");
     if ("permissions" in job && (iosSimulator || (!attestationJob(job) && !publishJob(job, filename) &&
-        !cachePruneJob(job, filename) && !imageCacheReadPermissions(job, filename)))) permissions(job.permissions);
+        !cachePruneJob(job, filename) && !actionsReadPermissions(job, filename)))) permissions(job.permissions);
     requirePolicy(githubHostedRunners.has(job["runs-on"]) || (iosSimulator && job["runs-on"] === "macos-15") ||
       awsRunnerJob(job, filename), "workflow_runner");
     requirePolicy(!job["continue-on-error"], "workflow_ignored_failure");

@@ -1,0 +1,84 @@
+name: Product release Debian producer
+
+on:
+  pull_request:
+    branches: [integration]
+    paths: ['.github/workflows/release-debs.yml', 'packaging/release/**']
+  push:
+    branches: [integration]
+    paths: ['.github/workflows/release-debs.yml', 'packaging/release/**']
+
+permissions:
+  contents: read
+
+jobs:
+  policy:
+    if: >-
+      ${{ github.repository == 'Metastatebio/orkestr' &&
+      github.event_name == 'pull_request' &&
+      github.event.pull_request.head.repo.full_name == github.repository }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          persist-credentials: false
+      - run: python3 -I -S -B packaging/release/test_artifact_custody.py -v
+
+  sources:
+    if: >-
+      ${{ github.repository == 'Metastatebio/orkestr' &&
+      github.event_name == 'push' &&
+      github.ref == 'refs/heads/integration' && github.ref_protected }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    outputs:
+      source: ${{ steps.sources.outputs.source }}
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          persist-credentials: false
+      - id: sources
+        run: |
+          set -euo pipefail
+          sources=$(jq -ce 'keys | select(length > 0 and all(.[]; test("^[0-9a-f]{40}$")))' packaging/release/image-inputs.json)
+          printf 'source=%s\n' "$sources" >> "$GITHUB_OUTPUT"
+
+  product-debs:
+    if: >-
+      ${{ github.repository == 'Metastatebio/orkestr' &&
+      github.event_name == 'push' &&
+      github.ref == 'refs/heads/integration' && github.ref_protected }}
+    needs: sources
+    strategy:
+      fail-fast: false
+      matrix:
+        source: ${{ fromJSON(needs.sources.outputs.source) }}
+    name: product-debs-${{ matrix.source }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    permissions:
+      contents: read
+      actions: read
+    env:
+      PYTHONDONTWRITEBYTECODE: '1'
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Verify the reviewed source, image job, pair and Debian archives
+        env:
+          GH_TOKEN: ${{ github.token }}
+          SOURCE: ${{ matrix.source }}
+        run: |
+          python3 -I -S -B packaging/release/produce_product_debs.py \
+            --source "$SOURCE" --output "$RUNNER_TEMP/product-debs"
+      - name: Upload exact package and image inputs
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: release-product-debs-${{ matrix.source }}-${{ github.run_id }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/product-debs/
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 90
