@@ -7,6 +7,7 @@ import sys
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from custody import open_router
+from receipt_transport import gateway_transport
 
 
 def main():
@@ -18,8 +19,9 @@ def main():
             if key in notice})
         args.body = notice.get('body', '')
         args.summary = notice.get('summary', '')
+        transport = gateway_transport('/run/orkestr/owner-delivery.sock')
         router = open_router('/state', settings['classes'], settings['owners'], {'unit': 'orkestr-notify'},
-                             None, routing=settings.get('routing'), route_bindings=settings.get('route_bindings'))
+                             transport, routing=settings.get('routing'), route_bindings=settings.get('route_bindings'))
         status = router.enqueue(args, settings['route'])
     except (OSError, KeyError, TypeError, ValueError, SystemExit):
         return 1
