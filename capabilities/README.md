@@ -97,7 +97,9 @@ v1 sets these rules for each operation:
 - Host configuration maps `fs:read:<area>` and `fs:write:<area>` to
   `/areas/<area>` in the runner. Declared state mounts at `/state`.
   Each `net:egress:<name>` maps to one literal destination IP and TCP port.
-  Other permission classes, including `core:*`, remain unavailable.
+  `core:deliver:operator-alert` permits a successful runner to return an
+  `operator_alerts` array alongside its result. The broker passes this array
+  to Core only in settlement. See [private dispatch](../docs/v2/capability-dispatch.md#operator-post-effect).
 
 ## Desk and attachment capabilities (ORK-921 W1-07)
 

@@ -25,8 +25,8 @@ Core records the canonical Deep run and exact fence attested through the
 provider's Root launch context. Watchers use the active durable timer claim,
 its activation and attempt. The policy's optional watcher bindings pin the
 owner, conversation, capability ID and version, reviewed executable name and
-durable runner target. The runner currently supports read-only watcher
-payloads. For either path Core checks the chat and agent grant generations,
+durable runner target. Watcher payloads can request Core reads and
+the operator-post effect. For either path Core checks the chat and agent grant generations,
 current healthy install and accepted package/payload evidence. Deep binds the
 reviewed schema path and the argument digest. For each host tool operation,
 the protected current entry in `accepted-releases.json` publishes
@@ -105,3 +105,33 @@ Before changing either marker, qualify the host's provider and unit
 configuration, accepted inventory publication, watcher bindings, and both
 runner paths on the same candidate. This task does not select or install that
 configuration.
+
+## Operator post effect
+
+A T1 reviewed manifest may request `core:deliver:operator-alert`. For a host
+tool, the called operation must declare the permission. Core and the broker
+must both recognize it before the unit starts. The sandbox receives no extra
+socket, credential or mount for the effect.
+
+A successful runner may return `operator_alerts` with up to eight notices
+within the existing output limit. Each notice contains an `event_id`,
+`severity` and `title`, and can include `summary`, `body` and `link`. The
+caller reuses the event ID for a retry of the same notice. Core checks that
+the original grant and run or watcher claim still match. Core derives the
+destination from the reviewed route bound to the capability version and
+renders each plain notice as an `Operator` conversation post.
+
+The broker closes admission, confirms the cgroup is empty and persists the
+settlement before submitting the notices. Core records the posts, effect
+identities and settlement in one transaction. The original owner, capability
+ID and event ID identify one post across invocations and versions. Core
+refuses conflicting content or a different destination under that identity.
+A policy refusal rolls back the batch and settles the invocation as failed.
+A lost reply replays the same settlement and returns its original status.
+The dispatch record contains the effect digest and status. The protected
+broker journal retains the request only until Core acknowledges it.
+
+`alert_status: committed` means durable admission to the Core conversation
+and the established conversation-post adapter path. Adapter custody and
+provider delivery have their own receipts. The Host router still owns class
+escalation, incident cooldowns, cases, digest and direct transport fallback.

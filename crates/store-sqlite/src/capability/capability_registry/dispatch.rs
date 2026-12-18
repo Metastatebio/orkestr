@@ -7,8 +7,12 @@ use serde::{Deserialize, Serialize};
 use sqlx::SqliteConnection;
 use uuid::Uuid;
 
+mod alerts;
 pub(super) mod recovery;
+pub use alerts::DispatchAlert;
 pub use recovery::{AbandonEvidence, DispatchAbandon, DispatchSettlement};
+
+pub(super) const OPERATOR_ALERT_PERMISSION: &str = "core:deliver:operator-alert";
 
 const MAX_DISPATCH_MS: i64 = 25_000;
 pub const BROKER_HEADER: &str = "x-orkestr-capability-broker";
@@ -82,6 +86,7 @@ pub enum DispatchAuthorization {
         credentials: Vec<String>,
         core_read: Option<read::ReadToken>,
         settle_token: String,
+        operator_alerts: bool,
     },
     Recorded(DispatchReceipt),
     Unrecorded,
@@ -94,6 +99,8 @@ pub struct DispatchSettle {
     pub invocation: Uuid,
     pub outcome: InvocationOutcome,
     pub stop: StopEvidence,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub operator_alerts: Vec<DispatchAlert>,
 }
 
 #[derive(Deserialize, Serialize)]
@@ -115,12 +122,15 @@ struct StoredAdmission {
     grant_event_seq: i64,
     deadline_at_ms: i64,
     outcome: String,
+    alert_status: Option<String>,
 }
 
-#[derive(FromRow, Serialize)]
+#[derive(Serialize)]
 pub struct DispatchReceipt {
     pub deadline_at_ms: i64,
     pub outcome: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub alert_status: Option<String>,
 }
 
 /// Constructed by Core's private listener from its Root-managed policy, never
@@ -271,7 +281,8 @@ impl Store {
         let request_hash = crate::digest(&json(&original)?);
         let receipt: Option<StoredAdmission> = sqlx::query_as(
             "SELECT d.request_sha256,d.broker_id,d.deployment_id,d.chat_grant_generation,
-                    d.grant_event_seq,a.deadline_at_ms,a.outcome
+                    d.grant_event_seq,a.deadline_at_ms,a.outcome,
+                    json_extract(d.stop_evidence,'$.alert_status') AS alert_status
              FROM capability_dispatch_bindings d JOIN capability_audit a ON a.seq=d.receipt_seq
              WHERE a.invocation_id=? AND d.owner_id=? AND a.conversation_id=?",
         )
@@ -293,6 +304,7 @@ impl Store {
             return Ok(DispatchAuthorization::Recorded(DispatchReceipt {
                 deadline_at_ms: receipt.deadline_at_ms,
                 outcome: receipt.outcome,
+                alert_status: receipt.alert_status,
             }));
         }
         if call.replay_only {
@@ -328,11 +340,10 @@ impl Store {
                     && call.schema.is_none()
                     && call.schema_sha256.is_none()
                     && call.argument_sha256.as_str() == crate::digest("{}")
-                    && manifest
-                        .v1()
-                        .permissions
-                        .iter()
-                        .all(|p| p.as_str().starts_with("core:read:")) =>
+                    && manifest.v1().permissions.iter().all(|p| {
+                        p.as_str().starts_with("core:read:")
+                            || p.as_str() == OPERATOR_ALERT_PERMISSION
+                    }) =>
             {
                 (&manifest.v1().permissions, None)
             }
@@ -408,11 +419,15 @@ impl Store {
         } else {
             read::mint_watcher(&mut tx, receipt, permissions).await?
         };
+        let operator_alerts = permissions
+            .iter()
+            .any(|permission| permission.as_str() == OPERATOR_ALERT_PERMISSION);
         self.commit_registry_write(tx).await?;
         Ok(DispatchAuthorization::Start {
             credentials,
             core_read,
             settle_token,
+            operator_alerts,
         })
     }
 }
