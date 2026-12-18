@@ -5,9 +5,12 @@ use orkestr_v2_server::{
 };
 use orkestr_v2_store_sqlite::{store_diagnostics::Operation as StoreOperation, Store};
 use std::path::PathBuf;
+#[path = "deploy/bind_config.rs"]
 mod bind_config;
 #[cfg(target_os = "linux")]
+#[path = "http/password_recovery.rs"]
 mod password_recovery;
+#[path = "deploy/shutdown_signal.rs"]
 mod shutdown_signal;
 fn main() -> Result<(), Box<dyn std::error::Error>> {
     let arguments = std::env::args().skip(1).collect::<Vec<_>>();

@@ -1,9 +1,9 @@
 //! Bounded handoff tests using ordinary Store-issued cancellation receipts.
 //! These assert queue/replay semantics, not provider interruption or HTTP wiring.
-#[path = "../src/control_dispatch.rs"]
+#[path = "../src/runtime/control_dispatch.rs"]
 #[allow(dead_code)]
 mod control_dispatch;
-#[path = "../src/stop_execution/mod.rs"]
+#[path = "../src/runtime/stop_execution/mod.rs"]
 #[allow(dead_code)]
 mod stop_execution;
 

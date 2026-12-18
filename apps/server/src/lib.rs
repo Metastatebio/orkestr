@@ -1,5 +1,87 @@
 //! Local API with separate machine Bearer and browser cookie authentication.
-mod static_ui;
+
+mod capability;
+mod conversation;
+mod deploy;
+mod desktop;
+mod http;
+mod ledger;
+mod legacy;
+mod message;
+mod native;
+mod provider;
+mod push;
+mod runtime;
+mod status;
+mod task;
+mod timer;
+mod tracker;
+mod whatsapp;
+
+pub use capability::google_registry_metadata;
+use capability::{
+    app_links_http, capability_read_http, capability_registry_http, intelligence_http,
+    local_files_http, local_files_waiting_http, memory_service, sites_http, workspace_files_http,
+};
+pub use conversation::thread_icons;
+use conversation::{
+    archived_history_http, conversation_grants, conversation_posts_http,
+    conversation_resources_http, conversation_status_http, conversations_http, sidebar_http,
+    sidebar_v1,
+};
+use deploy::{
+    beta_config, beta_discovery_http, deploy_maintenance, deployment_identity, private_file,
+    release_interruption,
+};
+pub use deploy::{build_identity, cut_release, deploy_drain};
+use desktop::{
+    browser, browser_devices, desktop_broker, desktop_http, desktop_inventory_cache,
+    desktop_inventory_http, desktop_open_http, desktop_owner_actions_http,
+    desktop_reservation_http, desktop_sharing_http,
+};
+pub use http::restricted_http;
+use http::{
+    auth, auth_limits, credentials_http, owner_password, response_shaping, routes,
+    service_credentials, static_ui, vault_http,
+};
+use ledger::ledger_http;
+pub use ledger::{ledger_binding_task, ledger_observer};
+use legacy::{v1_links, v1_manage_http, v1_workers_http};
+#[cfg(test)]
+use message::message_receipt_test_support;
+use message::{
+    agent_attachments_http, attachment_transfer, encrypted_upload_http, message_receipt_observer,
+    message_revisions_http, message_times_http,
+};
+pub use message::{attachment_keys_http, encrypted_upload_ingest, message_attachments};
+pub use native::{claude_execution, offline_python, owned_children};
+use native::{delegated_process, native_attach, native_attach_http, workspace_exec};
+pub use provider::provider_quota_http;
+use provider::{fast_role_settings_http, provider_payload, provider_policy, provider_sign_in_http};
+pub use push::{push_http, push_notify, push_send, push_vapid};
+use runtime::{
+    automatic_reply_control, execution, execution_accept, execution_registry,
+    fast_run_receipt_http, held_inputs, retired_inputs, run_updates_http, source_intake_http,
+    source_receipts_http, steering_http, steering_registry, window_http,
+};
+pub use runtime::{control_dispatch, control_registry, fast_execution, stop_execution};
+pub use status::{host_metrics, live_map, observability};
+use status::{live, resource_health};
+use task::{
+    accepted_results_http, task_center_enrollment_http, task_center_http, thread_asks_http,
+    worker_discovery,
+};
+pub use task::{worker_execution, worker_tasks};
+use timer::{agent_timers_http, timer_capabilities_http, timer_lifecycle};
+pub use timer::{timer_bootstrap, timer_http};
+pub use tracker::tracker_scan_pool;
+use tracker::{
+    tracker_actions_http, tracker_automation_http, tracker_http, tracker_mail_runtime,
+    tracker_mail_sources,
+};
+pub use whatsapp::whatsapp_chats;
+use whatsapp::whatsapp_chats_http;
+
 use axum::{
     extract::{DefaultBodyLimit, State},
     http::{header, HeaderMap, StatusCode},
@@ -8,6 +90,8 @@ use axum::{
     routing::{delete, get, post},
     Json, Router,
 };
+#[cfg(target_os = "linux")]
+pub use capability_registry_http::serve_gateway_discovery;
 use orkestr_v2_application::StoreError;
 use orkestr_v2_contracts::*;
 use orkestr_v2_store_sqlite::Store;
@@ -18,138 +102,8 @@ use std::{
 };
 use tokio::sync::Mutex;
 use uuid::Uuid;
-mod accepted_results_http;
-mod agent_attachments_http;
-mod agent_timers_http;
-mod app_links_http;
-mod archived_history_http;
-pub mod attachment_keys_http;
-mod attachment_transfer;
-mod auth;
-mod auth_limits;
-mod automatic_reply_control;
-mod beta_config;
-mod beta_discovery_http;
-mod browser;
-mod browser_devices;
-pub mod build_identity;
-mod capability_read_http;
-mod capability_registry_http;
-#[cfg(target_os = "linux")]
-pub use capability_registry_http::serve_gateway_discovery;
-pub mod claude_execution;
-pub mod control_dispatch;
-pub mod control_registry;
-mod conversation_grants;
-mod conversation_posts_http;
-mod conversation_resources_http;
-mod conversation_status_http;
-mod conversations_http;
-mod credentials_http;
-pub mod cut_release;
-mod delegated_process;
-pub mod deploy_drain;
-mod deploy_maintenance;
-mod deployment_identity;
-mod desktop_broker;
-mod desktop_http;
-mod desktop_inventory_cache;
-mod desktop_inventory_http;
-mod desktop_open_http;
-mod desktop_owner_actions_http;
-mod desktop_reservation_http;
-mod desktop_sharing_http;
-mod encrypted_upload_http;
-pub mod encrypted_upload_ingest;
-mod execution;
-mod execution_accept;
-mod execution_registry;
-pub mod fast_execution;
-mod fast_role_settings_http;
-mod fast_run_receipt_http;
-pub mod google_registry_metadata;
-mod held_inputs;
-pub mod host_metrics;
-mod intelligence_http;
-pub mod ledger_binding_task;
-mod ledger_http;
-pub mod ledger_observer;
-mod live;
-pub mod live_map;
-mod local_files_http;
-mod local_files_waiting_http;
-mod memory_service;
-pub mod message_attachments;
-mod message_receipt_observer;
-#[cfg(test)]
-mod message_receipt_test_support;
-mod message_revisions_http;
-mod message_times_http;
-mod native_attach;
-mod native_attach_http;
-pub mod observability;
-pub mod offline_python;
-pub mod owned_children;
 pub mod owned_execution;
-mod owner_password;
-mod private_file;
-#[cfg(test)]
-mod provider_handoff_http_tests;
-mod provider_payload;
-mod provider_policy;
-#[cfg(test)]
-mod provider_policy_http_tests;
-pub mod provider_quota_http;
-mod provider_sign_in_http;
-pub mod push_http;
-pub mod push_notify;
-pub mod push_send;
-pub mod push_vapid;
-mod release_interruption;
-mod resource_health;
-mod response_shaping;
-pub mod restricted_http;
-mod retired_inputs;
-mod routes;
-mod run_updates_http;
-mod service_credentials;
-mod sidebar_http;
-mod sidebar_v1;
-mod sites_http;
-mod source_intake_http;
-mod source_receipts_http;
-mod steering_http;
-mod steering_registry;
-pub mod stop_execution;
-mod task_center_enrollment_http;
-mod task_center_http;
-#[cfg(test)]
-mod task_center_http_tests;
-mod thread_asks_http;
-pub mod thread_icons;
-pub mod timer_bootstrap;
-mod timer_capabilities_http;
-pub mod timer_http;
-mod timer_lifecycle;
-mod tracker_actions_http;
-mod tracker_automation_http;
-mod tracker_http;
-mod tracker_mail_runtime;
-mod tracker_mail_sources;
-pub mod tracker_scan_pool;
-mod v1_links;
-mod v1_manage_http;
-mod v1_workers_http;
-mod vault_http;
-pub mod whatsapp_chats;
-mod whatsapp_chats_http;
-mod window_http;
 mod window_runtime;
-mod worker_discovery;
-pub mod worker_execution;
-pub mod worker_tasks;
-mod workspace_exec;
-mod workspace_files_http;
 
 #[derive(Clone)]
 pub struct AppState {

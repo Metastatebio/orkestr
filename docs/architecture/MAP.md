@@ -6,20 +6,20 @@ and the tracked files. Do not edit by hand; CI regenerates it and fails on a dif
 | Directory | Purpose | Files | Languages (files) |
 |---|---|---|---|
 | [`acceptance`](../../acceptance/README.md) | Black-box acceptance harnesses run against a built candidate: Rust fixture checks, Python release-readiness and qualification scripts, and the managed-browser suites. | 99 | JS/TS 68, Python 12, Rust 11, Markdown 7, JSON 1 |
-| [`apps`](../../apps/README.md) | Deployable Rust applications: Core (`server`) and the web app (`ui`). | 931 | Rust 784, JS/TS 121, Markdown 3, TOML 3, JSON 1, Shell 1 |
-| &nbsp;&nbsp;[`apps/server`](../../apps/server/README.md) | Core: the local HTTP API (machine Bearer and browser cookie authentication), owner login, routing and the owned persistent state. | 518 | Rust 516, Markdown 1, TOML 1 |
+| [`apps`](../../apps/README.md) | Deployable Rust applications: Core (`server`) and the web app (`ui`). | 948 | Rust 801, JS/TS 121, Markdown 3, TOML 3, JSON 1, Shell 1 |
+| &nbsp;&nbsp;[`apps/server`](../../apps/server/README.md) | Core: the local HTTP API (machine Bearer and browser cookie authentication), owner login, routing and the owned persistent state. | 535 | Rust 533, Markdown 1, TOML 1 |
 | &nbsp;&nbsp;[`apps/ui`](../../apps/ui/README.md) | The web app: a Dioxus UI compiled to WebAssembly and served by Core. | 412 | Rust 268, JS/TS 121, TOML 2, JSON 1, Markdown 1, Shell 1 |
 | [`capabilities`](../../capabilities/README.md) | Generic capability packages (skills, watchers, hooks, host tools) with their `orkestr.yaml` manifests, schemas and fixtures. | 162 | JSON 44, YAML 23, Markdown 19, Python 18, JS/TS 8, Shell 2, SQL 1 |
 | [`ci`](../../ci/README.md) | Headless browser rendering suites for the UI, the pinned browser tooling and CI hygiene policy files. | 92 | JS/TS 81, JSON 6, Markdown 5 |
 | [`compat`](../../compat/README.md) | Python transition adapters: the multi-chat WhatsApp adapter in `v1_runtime/`, the service client and operator alert client. | 179 | Python 175, Markdown 4 |
-| [`crates`](../../crates/README.md) | Shared Rust libraries of the workspace: contracts, domain, application ports, SQLite storage, runtime transport, restricted threads and mail reading. | 1452 | Rust 1217, SQL 159, Markdown 9, TOML 7, JSON 6, Python 3 |
+| [`crates`](../../crates/README.md) | Shared Rust libraries of the workspace: contracts, domain, application ports, SQLite storage, runtime transport, restricted threads and mail reading. | 1460 | Rust 1225, SQL 159, Markdown 9, TOML 7, JSON 6, Python 3 |
 | &nbsp;&nbsp;[`crates/application`](../../crates/application/README.md) | Application storage port: the traits Core uses to admit and read work. | 8 | Rust 6, Markdown 1, TOML 1 |
 | &nbsp;&nbsp;[`crates/contracts`](../../crates/contracts/README.md) | Version 0 HTTP and capability contracts shared by Core, the web app and tools: request and response types, the capability manifest (`orkestr.yaml`) validator and the generated JSON Schemas. | 125 | Rust 123, Markdown 1, TOML 1 |
 | &nbsp;&nbsp;[`crates/mail-reader`](../../crates/mail-reader/README.md) | Read-only job-mail ingestion from a desktop mail client's local store (Thunderbird Maildir/mbox). | 68 | Rust 21, JSON 1, Markdown 1, Python 1, TOML 1 |
 | &nbsp;&nbsp;[`crates/orkestr-domain`](../../crates/orkestr-domain/README.md) | In-memory event-driven domain starter: records and validation for a replay-safe state machine. | 5 | Rust 3, Markdown 1, TOML 1 |
 | &nbsp;&nbsp;[`crates/orkestr-runtime`](../../crates/orkestr-runtime/README.md) | Runtime protocols and capability-consuming process transport: Codex and Claude RPC, execution supervision, containment and the provider broker client. | 190 | Rust 184, Python 2, Markdown 1, TOML 1 |
 | &nbsp;&nbsp;[`crates/restricted`](../../crates/restricted/README.md) | Restricted threads for a self-hosted OpenAI-compatible model: the model emits structured action requests; the broker decides, audits and executes them. | 18 | Rust 16, Markdown 1, TOML 1 |
-| &nbsp;&nbsp;[`crates/store-sqlite`](../../crates/store-sqlite/README.md) | The authoritative SQLite adapter for Core state: conversations, posts, attachments, capability registry, change feed and more. | 1037 | Rust 864, SQL 159, JSON 5, Markdown 2, TOML 1 |
+| &nbsp;&nbsp;[`crates/store-sqlite`](../../crates/store-sqlite/README.md) | The authoritative SQLite adapter for Core state: conversations, posts, attachments, capability registry, change feed and more. | 1045 | Rust 872, SQL 159, JSON 5, Markdown 2, TOML 1 |
 | [`docs`](../../docs/README.md) | Product, architecture, operations and security documentation. | 406 | Markdown 400, JSON 2 |
 | [`fixtures`](../../fixtures/README.md) | Synthetic JSON fixtures for contract, execution and migration tests. | 21 | JSON 19, Markdown 1 |
 | [`local-install`](../../local-install/README.md) | Unprivileged launcher and installer helpers for the directory package: explicit homes and ports, install state and recovery. | 21 | Python 15, Shell 3, JSON 1, Markdown 1 |
@@ -30,7 +30,7 @@ and the tracked files. Do not edit by hand; CI regenerates it and fails on a dif
 | [`scripts`](../../scripts/README.md) | Release, deploy, security and SRE scripts (Node and Python) invoked by CI and operators. | 82 | JS/TS 51, Python 20, Shell 6, JSON 3, Markdown 1, TOML 1 |
 | [`skills`](../../skills/README.md) | Agent skills shipped with the product. | 2 | Markdown 2 |
 | [`tests`](../../tests/README.md) | Cross-component Python tests (execution, identity, intake, boundaries), policy tests in Node and contract fixtures. | 131 | Python 106, JS/TS 9, JSON 4, YAML 4, Markdown 2 |
-| [`tools`](../../tools/README.md) | Operator and CI helper scripts: hygiene scanner, README and code-map checks, desktop control, timers, alerts and the ledger tools. | 60 | Python 49, JSON 1, Markdown 1, SQL 1 |
+| [`tools`](../../tools/README.md) | Operator and CI helper scripts: hygiene scanner, README and code-map checks, desktop control, timers, alerts and the ledger tools. | 62 | Python 50, JSON 2, Markdown 1, SQL 1 |
 | [`vendor`](../../vendor/README.md) | Vendored third-party source. | 58 | Rust 51, Markdown 2, JSON 1, TOML 1 |
 
 ## Architecture decisions

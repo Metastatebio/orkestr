@@ -37,6 +37,15 @@ jobs:
             git show "$CANDIDATE:$scanner" > "$RUNNER_TEMP/ci_hygiene.py"
           fi
           python3 -I -S -B "$RUNNER_TEMP/ci_hygiene.py" "$DIFF_BASE" "$CANDIDATE"
+      - name: Limit Rust module directory size
+        run: |
+          scanner=tools/ci_rust_module_size.py
+          if git cat-file -e "$DIFF_BASE:$scanner" 2>/dev/null; then
+            git show "$DIFF_BASE:$scanner" > "$RUNNER_TEMP/ci_rust_module_size.py"
+          else
+            git show "$CANDIDATE:$scanner" > "$RUNNER_TEMP/ci_rust_module_size.py"
+          fi
+          python3 -I -S -B "$RUNNER_TEMP/ci_rust_module_size.py" "$DIFF_BASE" "$CANDIDATE"
       - name: Check directory READMEs and the generated code map
         run: |
           python3 -I -S -B tools/check_readmes.py

@@ -224,7 +224,7 @@ release with this change is live.
 The same grant authenticates the reply attachment tool
 (`tools/reply_attach.py`), so with `agent_timers` configured the server
 makes sure of a grant for every conversation, not only new WhatsApp chats
-(`apps/server/src/conversation_grants.rs`):
+(`apps/server/src/conversation/conversation_grants.rs`):
 
 - "New conversation" in the web app and a new project issue and install it
   at creation; a replayed creation keeps it.
