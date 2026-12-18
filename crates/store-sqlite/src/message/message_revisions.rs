@@ -29,6 +29,7 @@ pub enum MessageRevisionError {
     Conflict,
     /// Restricted threads do not run through the input queue.
     Restricted,
+    Busy,
     Unavailable,
 }
 use MessageRevisionError as E;
@@ -47,8 +48,12 @@ fn store(error: orkestr_v2_application::StoreError) -> MessageRevisionError {
         _ => E::Unavailable,
     }
 }
-fn runtime(_: orkestr_v2_application::runtime::RuntimeStoreError) -> MessageRevisionError {
-    E::Unavailable
+fn runtime(error: orkestr_v2_application::runtime::RuntimeStoreError) -> MessageRevisionError {
+    use orkestr_v2_application::runtime::RuntimeStoreError;
+    match error {
+        RuntimeStoreError::Busy => E::Busy,
+        _ => E::Unavailable,
+    }
 }
 
 /// A notice row's request key, which also marks it as not editable.

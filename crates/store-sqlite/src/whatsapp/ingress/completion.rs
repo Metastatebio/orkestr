@@ -5,6 +5,8 @@ use orkestr_v2_contracts::whatsapp_transport::ingress::{
 use orkestr_v2_contracts::whatsapp_transport::{Decimal, FailureCode, InboundChange, WireId};
 use sqlx::{Acquire, Sqlite, SqliteConnection, Transaction};
 
+const MAX_MEDIA_FAILURES: u8 = 5;
+
 pub struct Completion<'a> {
     pub event_id: &'a WireId,
     pub provider_message_id: &'a WireId,
@@ -50,6 +52,7 @@ pub(super) struct Event {
     pub sequence: String,
     pub kind: String,
     pub state: String,
+    reason: Option<String>,
     pub content_sha256: Option<String>,
     pub payload_json: Option<String>,
     pub receipt_json: Option<String>,
@@ -61,6 +64,29 @@ impl Event {
         self.grant_generation == binding.generation
             && self.alias_active
             && binding.state != "revoked"
+    }
+
+    fn payload(&self) -> Result<Option<InboundChange>> {
+        self.payload_json
+            .as_deref()
+            .map(serde_json::from_str)
+            .transpose()
+            .map_err(|_| StoreError::Unavailable)
+    }
+
+    fn has_complete_payload(&self, payload: Option<&InboundChange>) -> bool {
+        payload.is_some_and(|change| !self.expects_media || !media::attachments(change).is_empty())
+    }
+
+    // The existing held reason stores a bounded counter suffix. Wire receipts
+    // retain the plain reason, and older rows without a suffix start at zero.
+    fn media_failures(&self) -> Result<u8> {
+        self.reason
+            .as_deref()
+            .and_then(|reason| reason.split_once(':'))
+            .map_or(Ok(0), |(_, count)| {
+                count.parse().map_err(|_| StoreError::Unavailable)
+            })
     }
 
     fn receipt(&self) -> Result<Option<IngressReceipt>> {
@@ -80,7 +106,7 @@ impl Store {
     ) -> Result<IngressReceipt> {
         let mut tx = self.pool.begin_with("BEGIN IMMEDIATE").await.map_err(db)?;
         verify_session(&mut tx, session).await?;
-        let mut binding = binding(&mut tx, session.account_id, scope).await?;
+        let binding = binding(&mut tx, session.account_id, scope).await?;
         if binding.state == "revoked" {
             return Err(StoreError::NotFound);
         }
@@ -93,6 +119,9 @@ impl Store {
         {
             return Err(StoreError::Conflict);
         }
+        if event.state == "refused" && event.content_sha256.is_none() {
+            return event.receipt()?.ok_or(StoreError::Unavailable);
+        }
         // A W3-02 retry can lose its download after the original commit.
         // Return the existing receipt rather than reopening the completed input.
         if event.state == "admitted"
@@ -101,40 +130,54 @@ impl Store {
         {
             return event.receipt()?.ok_or(StoreError::Unavailable);
         }
+        let previous = event.payload()?;
         // Keep the first recorded quote, including the unavailable case.
-        if let Some(previous) = &event.payload_json {
-            let previous: InboundChange =
-                serde_json::from_str(previous).map_err(|_| StoreError::Unavailable)?;
-            if let (
-                InboundChange::Message { quote, .. },
-                InboundChange::Message { quote: saved, .. },
-            ) = (&mut input.change, previous)
-            {
-                *quote = saved;
-            }
+        if let (
+            InboundChange::Message { quote, .. },
+            Some(InboundChange::Message { quote: saved, .. }),
+        ) = (&mut input.change, &previous)
+        {
+            quote.clone_from(saved);
         }
+        let mut payload = match bounded_payload(&input.change) {
+            Ok(payload) => payload,
+            Err(StoreError::Invalid) if event.state == "refused" => {
+                return event.receipt()?.ok_or(StoreError::Unavailable);
+            }
+            Err(StoreError::Invalid)
+                if event.state != "admitted" && !event.has_complete_payload(previous.as_ref()) =>
+            {
+                let reason = if event.granted(&binding) {
+                    RefusalReason::UnsupportedInput
+                } else {
+                    RefusalReason::GrantChanged
+                };
+                refuse(&mut tx, scope.binding_id, &event, reason).await?;
+                return self
+                    .finish_ingress_event(tx, scope.binding_id, binding, &event)
+                    .await;
+            }
+            Err(error) => return Err(error),
+        };
         let mut digest = content_digest(&input.change)?;
         if let Some(previous_digest) = &event.content_sha256 {
             if previous_digest != &digest {
-                let previous = event
-                    .payload_json
-                    .as_deref()
-                    .map(serde_json::from_str::<InboundChange>)
-                    .transpose()
-                    .map_err(|_| StoreError::Unavailable)?;
-                if let Some(previous) = previous.filter(|_| event.expects_media) {
-                    let before = media::attachments(&previous);
-                    let after = media::attachments(&input.change);
-                    if words(&previous) != words(&input.change) {
-                        return Err(StoreError::Conflict);
-                    }
-                    if after.is_empty() && !before.is_empty() {
-                        input.change = previous;
-                        digest = previous_digest.clone();
-                    } else if !before.is_empty() || after.is_empty() {
-                        return Err(StoreError::Conflict);
-                    }
-                } else {
+                let Some((previous, saved)) = previous
+                    .filter(|_| event.expects_media)
+                    .zip(event.payload_json.as_ref())
+                else {
+                    return Err(StoreError::Conflict);
+                };
+                let before = media::attachments(&previous);
+                let after = media::attachments(&input.change);
+                if words(&previous) != words(&input.change) {
+                    return Err(StoreError::Conflict);
+                }
+                if after.is_empty() && !before.is_empty() {
+                    input.change = previous;
+                    payload.clone_from(saved);
+                    digest.clone_from(previous_digest);
+                } else if !before.is_empty() || after.is_empty() {
                     return Err(StoreError::Conflict);
                 }
             }
@@ -144,10 +187,6 @@ impl Store {
                 media::verify_refs(&mut tx, scope.binding_id, &event, &input.change).await?;
             }
             return event.receipt()?.ok_or(StoreError::Unavailable);
-        }
-        let payload = serde_json::to_string(&input.change).map_err(|_| StoreError::Invalid)?;
-        if payload.len() > MAX_CONTROL_BYTES {
-            return Err(StoreError::Invalid);
         }
         let ready = media::verify_refs(&mut tx, scope.binding_id, &event, &input.change).await?;
         let earlier = next(&binding.settled_through)? != event.sequence;
@@ -161,15 +200,8 @@ impl Store {
             HoldReason::QueueBusy
         };
         write_hold(&mut tx, scope.binding_id, &event, reason, &payload, &digest).await?;
-        let conversation = binding.destination()?.1;
-        drain(&mut tx, scope.binding_id, &mut binding).await?;
-        let result = event_by_id(&mut tx, scope.binding_id, input.event_id.as_str())
-            .await?
-            .receipt()?
-            .ok_or(StoreError::Unavailable)?;
-        self.commit_inbox(tx, &conversation).await.map_err(db)?;
-        self.changes.wake_acceptance();
-        Ok(result)
+        self.finish_ingress_event(tx, scope.binding_id, binding, &event)
+            .await
     }
 
     pub async fn record_whatsapp_ingress_failure(
@@ -181,7 +213,7 @@ impl Store {
     ) -> Result<Option<IngressReceipt>> {
         let mut tx = self.pool.begin_with("BEGIN IMMEDIATE").await.map_err(db)?;
         verify_session(&mut tx, session).await?;
-        let mut binding = binding(&mut tx, session.account_id, scope).await?;
+        let binding = binding(&mut tx, session.account_id, scope).await?;
         let item = event_by_id(&mut tx, scope.binding_id, event_id.as_str()).await?;
         if !item.granted(&binding) {
             return Err(StoreError::NotFound);
@@ -189,45 +221,78 @@ impl Store {
         if item.state == "admitted" || item.state == "refused" {
             return item.receipt();
         }
-        let outcome = match failure {
+        match failure {
             FailureCode::UnsupportedMessageClass => {
                 if item.payload_json.is_some() {
                     return item.receipt();
                 }
-                let found = receipt(
+                refuse(
+                    &mut tx,
+                    scope.binding_id,
                     &item,
-                    IngressDisposition::Refused {
-                        reason: RefusalReason::UnsupportedInput,
-                    },
-                )?;
-                persist_disposition(&mut tx, scope.binding_id, &item, &found).await?;
-                found
+                    RefusalReason::UnsupportedInput,
+                )
+                .await?;
             }
             FailureCode::InvalidAttachment
             | FailureCode::TransportUnavailable
             | FailureCode::TransportTimeout
                 if item.expects_media =>
             {
-                if let Some(existing) = item.receipt()? {
-                    return Ok(Some(existing));
+                if item.has_complete_payload(item.payload()?.as_ref()) {
+                    return item.receipt();
                 }
-                let reason = HoldReason::MediaPending;
-                let found = receipt(&item, IngressDisposition::Held { reason })?;
-                sqlx::query("UPDATE whatsapp_ingress_events SET state='held',reason=?,receipt_json=? WHERE binding_id=? AND event_id=?")
-                    .bind(code(&reason)?)
+                let failures = item.media_failures()?.saturating_add(1);
+                if failure == FailureCode::InvalidAttachment || failures >= MAX_MEDIA_FAILURES {
+                    refuse(
+                        &mut tx,
+                        scope.binding_id,
+                        &item,
+                        RefusalReason::UnsupportedInput,
+                    )
+                    .await?;
+                } else {
+                    let reason = match item.receipt()?.map(|found| found.disposition) {
+                        Some(IngressDisposition::Held { reason }) => reason,
+                        _ => HoldReason::MediaPending,
+                    };
+                    let found = receipt(&item, IngressDisposition::Held { reason })?;
+                    sqlx::query(
+                        "UPDATE whatsapp_ingress_events SET state='held',reason=?,receipt_json=?
+                         WHERE binding_id=? AND event_id=?",
+                    )
+                    .bind(held_reason(reason, failures)?)
                     .bind(serde_json::to_string(&found).map_err(|_| StoreError::Unavailable)?)
                     .bind(scope.binding_id)
                     .bind(event_id.as_str())
-                    .execute(&mut *tx).await.map_err(db)?;
-                found
+                    .execute(&mut *tx)
+                    .await
+                    .map_err(db)?;
+                }
             }
             _ => return Ok(None),
-        };
+        }
+        self.finish_ingress_event(tx, scope.binding_id, binding, &item)
+            .await
+            .map(Some)
+    }
+
+    async fn finish_ingress_event(
+        &self,
+        mut tx: Transaction<'_, Sqlite>,
+        binding_id: &str,
+        mut binding: Binding,
+        item: &Event,
+    ) -> Result<IngressReceipt> {
         let conversation = binding.destination()?.1;
-        drain(&mut tx, scope.binding_id, &mut binding).await?;
+        drain(&mut tx, binding_id, &mut binding).await?;
+        let result = event_by_id(&mut tx, binding_id, &item.event_id)
+            .await?
+            .receipt()?
+            .ok_or(StoreError::Unavailable)?;
         self.commit_inbox(tx, &conversation).await.map_err(db)?;
         self.changes.wake_acceptance();
-        Ok(Some(outcome))
+        Ok(result)
     }
 
     /// The Core scheduler and reviewed operator controls can retry the front
@@ -344,14 +409,23 @@ fn words(change: &InboundChange) -> &str {
     }
 }
 
+fn bounded_payload(change: &InboundChange) -> Result<String> {
+    let words = words(change);
+    if words.len() > 32 * 1024
+        || words.contains('\0')
+        || media::attachments(change).len() > media::PER_INPUT
+    {
+        return Err(StoreError::Invalid);
+    }
+    let payload = serde_json::to_string(change).map_err(|_| StoreError::Invalid)?;
+    if payload.len() > MAX_CONTROL_BYTES {
+        return Err(StoreError::Invalid);
+    }
+    Ok(payload)
+}
+
 fn content_digest(change: &InboundChange) -> Result<String> {
     let words = words(change);
-    if words.len() > 32 * 1024 || words.contains('\0') {
-        return Err(StoreError::Invalid);
-    }
-    if media::attachments(change).len() > media::PER_INPUT {
-        return Err(StoreError::Invalid);
-    }
     let ordered_refs: Vec<_> = media::attachments(change)
         .iter()
         .map(|attachment| (&attachment.attachment_id, &attachment.content_ref))
@@ -382,7 +456,7 @@ async fn write_hold(
         "UPDATE whatsapp_ingress_events SET state='held',reason=?,payload_json=?,
              content_sha256=?,receipt_json=? WHERE binding_id=? AND event_id=?",
     )
-    .bind(code(&reason)?)
+    .bind(held_reason(reason, item.media_failures()?)?)
     .bind(payload)
     .bind(digest)
     .bind(serde_json::to_string(&receipt).map_err(|_| StoreError::Unavailable)?)
@@ -392,6 +466,25 @@ async fn write_hold(
     .await
     .map_err(db)?;
     Ok(())
+}
+
+async fn refuse(
+    tx: &mut SqliteConnection,
+    binding_id: &str,
+    item: &Event,
+    reason: RefusalReason,
+) -> Result<()> {
+    let found = receipt(item, IngressDisposition::Refused { reason })?;
+    persist_disposition(tx, binding_id, item, &found).await
+}
+
+fn held_reason(reason: HoldReason, media_failures: u8) -> Result<String> {
+    let reason = code(&reason)?;
+    if media_failures == 0 {
+        Ok(reason)
+    } else {
+        Ok(format!("{reason}:{media_failures}"))
+    }
 }
 
 fn code(value: &impl Serialize) -> Result<String> {

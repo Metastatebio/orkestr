@@ -192,6 +192,9 @@ async fn apply_revision(
                 revision_id: revision.revision_id,
             })
         }
+        Err(MessageRevisionError::Busy) => Ok(IngressDisposition::Held {
+            reason: HoldReason::QueueBusy,
+        }),
         Err(MessageRevisionError::Unavailable) => Err(StoreError::Unavailable),
         Err(_) => refuse(RefusalReason::MutationTarget),
     }
