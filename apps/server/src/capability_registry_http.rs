@@ -60,6 +60,11 @@ fn failure(error: ResourceError) -> Error {
             "capability_lock_operations_disabled",
             "Capability lock operations not enabled (wave 2)",
         ),
+        ResourceError::Conflict("capability_event_producer_unregistered") => Error(
+            StatusCode::CONFLICT,
+            "capability_event_producer_unregistered",
+            "A hook subscription has no registered Core event producer",
+        ),
         ResourceError::Conflict(code) => Error(
             StatusCode::CONFLICT,
             code,

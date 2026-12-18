@@ -1,10 +1,45 @@
 use super::*;
-use crate::capability_registry::tests::{change, fixture, health, install, sample, BROWSER};
+use crate::capability_registry::tests::{
+    change, fixture as registry_fixture, health, install, proof, sample, Scratch, BROWSER,
+};
 use serde_json::{json, Value};
 use sqlx::sqlite::{SqliteConnectOptions, SqlitePoolOptions};
 use std::{path::Path, process::Command};
 
 const EVENT: &str = "fixture.received";
+
+const TARGET: Uuid = Uuid::from_u128(42);
+
+fn qualify(store: Store, target: Uuid, capabilities: &[&str]) -> Store {
+    store.with_live_capability_runners(
+        capabilities
+            .iter()
+            .map(|name| {
+                (
+                    serde_json::from_value(json!(name)).unwrap(),
+                    LiveRunner {
+                        package_sha256: proof("package"),
+                        target,
+                    },
+                )
+            })
+            .collect(),
+    )
+}
+
+async fn fixture() -> (Scratch, Store, ConversationId, OwnerId) {
+    let (scratch, store, chat, owner) = registry_fixture().await;
+    (
+        scratch,
+        qualify(
+            store,
+            TARGET,
+            &["example.hook", "example.watcher", "example.missing"],
+        ),
+        chat,
+        owner,
+    )
+}
 
 async fn activate(store: &Store, proposal: &CapabilityProposal) {
     let package = install(store, proposal).await;
@@ -30,16 +65,30 @@ async fn publish(store: &Store, owner: &OwnerId, key: &str, now: i64) -> Result<
 
 async fn hook(store: &Store, owner: &OwnerId, at: i64) -> Vec<HookDelivery> {
     let mut tx = store.capability_runner_write().await.unwrap();
-    let claims = hooks::claim(&mut tx, &owner.to_string(), at).await.unwrap();
+    let claims = hooks::claim(
+        &mut tx,
+        &owner.to_string(),
+        at,
+        false,
+        &store.live_runners_json().unwrap(),
+    )
+    .await
+    .unwrap();
     store.commit_capability_runner(tx).await.unwrap();
     claims
 }
 
 async fn watch(store: &Store, owner: &OwnerId, at: i64) -> Vec<WatchClaim> {
     let mut tx = store.capability_runner_write().await.unwrap();
-    let claims = watchers::claim(&mut tx, &owner.to_string(), at)
-        .await
-        .unwrap();
+    let claims = watchers::claim(
+        &mut tx,
+        &owner.to_string(),
+        at,
+        false,
+        &store.live_runners_json().unwrap(),
+    )
+    .await
+    .unwrap();
     store.commit_capability_runner(tx).await.unwrap();
     claims
 }
@@ -319,7 +368,7 @@ impl Target {
 
 impl EffectTarget for Target {
     fn id(&self) -> Uuid {
-        Uuid::from_u128(42)
+        TARGET
     }
 
     async fn apply_once(
@@ -362,6 +411,7 @@ async fn crash_after_target_commit() {
         .await
         .unwrap()
         .with_capability_lock_operations(true);
+    let store = qualify(store, TARGET, &["example.hook"]);
     let (owner, _) = store.credentials("synthetic-owner").await.unwrap().unwrap();
     let claim = store.claim_hook_deliveries(&owner).await.unwrap().remove(0);
     let target = Target::open_for_crash(&core.with_file_name("effect-target.sqlite3")).await;
@@ -402,10 +452,12 @@ async fn target_applies_once_across_process_crash_and_reclaimed_attempt() {
         .await
         .unwrap()
         .with_capability_lock_operations(true);
-    let deadline: i64 = sqlx::query_scalar("SELECT lease_until_ms FROM capability_hook_cursors")
-        .fetch_one(&store.pool)
-        .await
-        .unwrap();
+    let store = qualify(store, TARGET, &["example.hook"]);
+    let deadline: i64 =
+        sqlx::query_scalar("SELECT lease_until_ms FROM capability_hook_cursors WHERE shadow=0")
+            .fetch_one(&store.pool)
+            .await
+            .unwrap();
     let earlier_key: String = sqlx::query_scalar(
         "SELECT effect_key FROM capability_effects WHERE committed_at_ms IS NULL",
     )
@@ -540,8 +592,12 @@ async fn urgent_alert_reaches_named_thread_and_routine_warning_reaches_digest() 
         .await
         .unwrap();
     let mut tx = store.capability_runner_write().await.unwrap();
-    shadow_pass(&mut tx, &owner, now_ms()).await.unwrap();
-    shadow_pass(&mut tx, &owner, now_ms()).await.unwrap();
+    supervise_live_alerts(&store, &mut tx, &owner, now_ms())
+        .await
+        .unwrap();
+    supervise_live_alerts(&store, &mut tx, &owner, now_ms())
+        .await
+        .unwrap();
     store.commit_capability_runner(tx).await.unwrap();
     let posts: Vec<(String, String)> =
         sqlx::query_as("SELECT conversation_id,text FROM conversation_posts")
@@ -570,11 +626,6 @@ async fn urgent_alert_reaches_named_thread_and_routine_warning_reaches_digest() 
     health(&store, &proposal, &package, ProbeResult::Healthy)
         .await
         .unwrap();
-    let mut tx = store.capability_runner_write().await.unwrap();
-    alerts::health(&mut tx, &owner.to_string(), now_ms())
-        .await
-        .unwrap();
-    store.commit_capability_runner(tx).await.unwrap();
     let state: String =
         sqlx::query_scalar("SELECT state FROM operator_alerts WHERE name='health_failed'")
             .fetch_one(&store.pool)
@@ -628,7 +679,7 @@ async fn failure_reports_are_bounded_and_the_dead_letter_advances_the_cursor() {
         "SELECT failure_code,what FROM capability_hook_failures CROSS JOIN operator_alerts WHERE name='hook_dead_letter'",
     ).fetch_one(&store.pool).await.unwrap();
     let mut tx = store.capability_runner_write().await.unwrap();
-    alerts::dispatch(&mut tx, &owner.to_string(), now)
+    supervise_live_alerts(&store, &mut tx, &owner, now)
         .await
         .unwrap();
     store.commit_capability_runner(tx).await.unwrap();
@@ -655,3 +706,5 @@ async fn maintenance_fence_refuses_enabled_runner_writes() {
         Err(ResourceError::Conflict("capability_maintenance"))
     ));
 }
+
+mod regressions;

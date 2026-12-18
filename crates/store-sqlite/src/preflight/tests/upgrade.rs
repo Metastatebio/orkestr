@@ -184,6 +184,8 @@ async fn populated_payload_prefix_upgrade_preserves_all_rows_and_foreign_links()
         "capability_hook_failures",
         "capability_effects",
         "capability_thread_alerts",
+        "capability_shadow_alerts",
+        "capability_alert_routes",
     ] {
         expected.insert(table.into(), Vec::new());
     }

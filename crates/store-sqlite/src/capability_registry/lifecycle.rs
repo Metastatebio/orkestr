@@ -1,4 +1,4 @@
-use super::{governance::VerifiedReceipt, *};
+use super::{governance::VerifiedReceipt, runner::alerts, *};
 use orkestr_v2_contracts::capability::HealthProbe;
 
 const REPEATED_FAILURES: i64 = 3;
@@ -178,7 +178,7 @@ impl Store {
                 install(tx, &row, manifest, evidence, previous.as_ref(), now).await?;
                 if self.capability_runner_enabled() {
                     if let Some(previous) = previous {
-                        runner::release(tx, previous.seq).await?;
+                        runner::release(tx, previous.seq, now).await?;
                     }
                 }
                 "installed"
@@ -188,7 +188,45 @@ impl Store {
                 probe,
                 observed_at_ms,
             } if row.current_install && lifecycle != CapabilityLifecycle::Retired => {
-                report_health(tx, &row, manifest, package, *probe, *observed_at_ms, now).await?
+                let outcome =
+                    report_health(tx, &row, manifest, package, *probe, *observed_at_ms, now)
+                        .await?;
+                if self.capability_runner_enabled() && lifecycle == CapabilityLifecycle::Active {
+                    let owner_id = owner.to_string();
+                    let live = self.live_runner(&row, manifest)?.is_some();
+                    if *probe == ProbeResult::Healthy {
+                        if live {
+                            alerts::resolve(tx, &owner_id, manifest, "health_failed", now).await?;
+                        }
+                    } else {
+                        let disabled = outcome == "disabled_after_failed_health";
+                        let observation = format!("{}:{}", row.seq, observed_at_ms);
+                        alerts::observe(
+                            tx,
+                            &owner_id,
+                            row.seq,
+                            manifest,
+                            alerts::Incident {
+                                name: "health_failed",
+                                id: &observation,
+                                summary: if disabled {
+                                    "Disabled after repeated health failures"
+                                } else {
+                                    "Health probe is not passing"
+                                },
+                                detail: "The latest health observation failed.",
+                                urgent: disabled,
+                            },
+                            live,
+                            now,
+                        )
+                        .await?;
+                        if disabled {
+                            runner::release(tx, row.seq, now).await?;
+                        }
+                    }
+                }
+                outcome
             }
             LifecycleAction::Activate
                 if row.current_install
@@ -201,8 +239,9 @@ impl Store {
                     return Err(ResourceError::Conflict("capability_health_gate"));
                 }
                 set_lifecycle(tx, row.seq, "active").await?;
-                runner::release(tx, row.seq).await?;
-                runner::register(tx, row.seq, &owner.to_string(), manifest, now, true).await?;
+                runner::release(tx, row.seq, now).await?;
+                let live = self.live_runner(&row, manifest)?.is_some();
+                runner::register(tx, &row, &owner.to_string(), manifest, now, true, live).await?;
                 "activated"
             }
             LifecycleAction::Disable
@@ -214,7 +253,7 @@ impl Store {
             {
                 set_lifecycle(tx, row.seq, "disabled").await?;
                 if self.capability_runner_enabled() {
-                    runner::release(tx, row.seq).await?;
+                    runner::release(tx, row.seq, now).await?;
                 }
                 "disabled"
             }
@@ -243,9 +282,10 @@ impl Store {
             {
                 let current = current(tx, owner, id).await?.ok_or(TRANSITION)?;
                 rollback(tx, &row, manifest, &current, evidence, now).await?;
-                runner::release(tx, current.seq).await?;
-                runner::release(tx, row.seq).await?;
-                runner::register(tx, row.seq, &owner.to_string(), manifest, now, true).await?;
+                runner::release(tx, current.seq, now).await?;
+                runner::release(tx, row.seq, now).await?;
+                let live = self.live_runner(&row, manifest)?.is_some();
+                runner::register(tx, &row, &owner.to_string(), manifest, now, true, live).await?;
                 "rollback_activated"
             }
             _ => return Err(TRANSITION),
@@ -269,7 +309,12 @@ impl Store {
         if self.capability_runner_enabled()
             && matches!(
                 event_name,
-                "installed" | "activated" | "disabled" | "retired" | "rollback_activated"
+                "installed"
+                    | "activated"
+                    | "disabled"
+                    | "retired"
+                    | "rollback_activated"
+                    | "disabled_after_failed_health"
             )
         {
             runner::publish_state_changed(
@@ -316,8 +361,10 @@ fn tier(
     let proposing_scope = proposing_chat.map(|chat| format!("chat:{chat}"));
     let proposer_only = manifest.grants.chats.len() == 1
         && proposing_scope.as_deref() == Some(manifest.grants.chats[0].as_str());
-    let watcher_for_proposer =
-        matches!(manifest.kind, CapabilityKind::Watcher { .. }) && proposer_only;
+    let reviewed_thread = proposing_chat.map(|chat| format!("thread:{chat}"));
+    let watcher_for_proposer = matches!(manifest.kind, CapabilityKind::Watcher { .. })
+        && proposer_only
+        && reviewed_thread.as_deref() == Some(manifest.owner.thread.as_str());
     let local_skill = matches!(manifest.kind, CapabilityKind::Skill { .. })
         && (manifest.grants.chats.is_empty() || proposer_only);
     let owner_alerts = !matches!(

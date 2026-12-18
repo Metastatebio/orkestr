@@ -20,6 +20,9 @@ pub struct HookDelivery {
 pub(super) struct Cursor {
     pub(super) capability_seq: i64,
     pub(super) generation: String,
+    shadow: bool,
+    #[sqlx(default)]
+    target: Option<String>,
     owner_id: String,
     manifest: String,
     last_seq: i64,
@@ -37,31 +40,80 @@ pub(super) async fn claimed(
     id: ClaimId,
 ) -> Result<Option<Cursor>> {
     sqlx::query_as(&format!(
-        "{SELECT} WHERE {ACTIVE} AND c.capability_seq=? AND c.generation=? AND c.claim_id=?"
+        "{SELECT} WHERE {ACTIVE} AND c.capability_seq=? AND c.generation=? AND c.claim_id=? AND c.shadow=?"
     ))
     .bind(id.capability_seq)
     .bind(id.generation.to_string())
     .bind(id.attempt_id.to_string())
+    .bind(id.shadow)
     .fetch_optional(&mut **tx)
     .await
     .map_err(unavailable)
+}
+
+pub(super) async fn reap(
+    tx: &mut Transaction<'_, Sqlite>,
+    owner: &str,
+    now: i64,
+    qualified: &str,
+) -> Result<()> {
+    let cursors: Vec<Cursor> = sqlx::query_as(&format!(
+        "SELECT c.*,v.owner_id,v.manifest,json_extract(q.value,'$.target') target
+         FROM capability_hook_cursors c JOIN capability_versions v ON v.seq=c.capability_seq
+         {QUALIFIED} WHERE {ACTIVE} AND v.owner_id=?2 AND c.shadow=0 AND (c.lease_until_ms<=?3 OR (
+            c.retry_at_ms<=?4 AND EXISTS(
+              SELECT 1 FROM capability_effects e
+              WHERE e.effect_key=printf('%d:%s:%d',c.capability_seq,c.generation,c.event_seq)
+                AND e.unconfirmed_at_ms IS NULL AND e.shadow=0)))
+         ORDER BY coalesce(c.lease_until_ms,c.retry_at_ms),c.capability_seq LIMIT ?5"
+    ))
+    .bind(qualified)
+    .bind(owner)
+    .bind(now)
+    .bind(now.saturating_sub(EFFECT_REPLAY_GRACE_MS))
+    .bind(BATCH)
+    .fetch_all(&mut **tx)
+    .await
+    .map_err(unavailable)?;
+    for cursor in cursors {
+        let manifest = manifest_of(&cursor.manifest)?;
+        if cursor.lease_until_ms.is_some() {
+            expire(tx, &cursor, manifest.v1(), now).await?;
+        } else if !reconcile_receipt(tx, &cursor, manifest.v1(), now).await? {
+            exhaust(
+                tx,
+                &cursor,
+                manifest.v1(),
+                now,
+                FailureCode::EffectUnconfirmed,
+            )
+            .await?;
+        }
+    }
+    Ok(())
 }
 
 pub(super) async fn claim(
     tx: &mut Transaction<'_, Sqlite>,
     owner: &str,
     now: i64,
+    shadow: bool,
+    qualified: &str,
 ) -> Result<Vec<HookDelivery>> {
     let cursors: Vec<Cursor> = sqlx::query_as(&format!(
-        "{SELECT} WHERE {ACTIVE} AND v.owner_id=?
-         AND (c.lease_until_ms IS NULL OR c.lease_until_ms<=?)
-         AND (c.retry_at_ms IS NULL OR c.retry_at_ms<=?)
+        "SELECT c.*,v.owner_id,v.manifest,json_extract(q.value,'$.target') target
+         FROM capability_hook_cursors c JOIN capability_versions v ON v.seq=c.capability_seq
+         {OPTIONAL_QUALIFIED} WHERE {ACTIVE} AND v.owner_id=?2
+         AND c.shadow=?3 AND (c.shadow=1 OR q.key IS NOT NULL)
+         AND (c.lease_until_ms IS NULL OR c.lease_until_ms<=?4)
+         AND (c.retry_at_ms IS NULL OR c.retry_at_ms<=?4)
          AND EXISTS(SELECT 1 FROM capability_events e, json_each(v.manifest,'$.subscribes') sub
            WHERE e.owner_id=v.owner_id AND e.event_name=sub.value AND e.seq>c.last_seq)
-         ORDER BY c.last_seq,c.capability_seq LIMIT ?"
+         ORDER BY c.last_seq,c.capability_seq LIMIT ?5"
     ))
+    .bind(qualified)
     .bind(owner)
-    .bind(now)
+    .bind(shadow)
     .bind(now)
     .bind(BATCH)
     .fetch_all(&mut **tx)
@@ -72,7 +124,10 @@ pub(super) async fn claim(
         let manifest = manifest_of(&cursor.manifest)?;
         let manifest = manifest.v1();
         if cursor.claim_id.is_some() {
-            fail(tx, &cursor, manifest, now, FailureCode::DeadlineExceeded).await?;
+            expire(tx, &cursor, manifest, now).await?;
+            continue;
+        }
+        if reconcile_receipt(tx, &cursor, manifest, now).await? {
             continue;
         }
         let CapabilityKind::Hook { subscribes, .. } = &manifest.kind else {
@@ -86,13 +141,14 @@ pub(super) async fn claim(
         let attempt = cursor.attempt + 1;
         sqlx::query(
             "UPDATE capability_hook_cursors SET event_seq=?,claim_id=?,lease_until_ms=?,attempt=?,
-             retry_at_ms=NULL WHERE capability_seq=?",
+             retry_at_ms=NULL WHERE capability_seq=? AND generation=?",
         )
         .bind(seq)
         .bind(attempt_id.to_string())
         .bind(deadline)
         .bind(attempt)
         .bind(cursor.capability_seq)
+        .bind(&cursor.generation)
         .execute(&mut **tx)
         .await
         .map_err(unavailable)?;
@@ -102,6 +158,7 @@ pub(super) async fn claim(
                 generation: parsed_uuid(&cursor.generation)?,
                 attempt_id,
                 kind: ClaimKind::Hook,
+                shadow,
             },
             event_seq: seq,
             event_name: name,
@@ -149,32 +206,76 @@ pub(super) async fn complete(
     let manifest = manifest_of(&cursor.manifest)?;
     let manifest = manifest.v1();
     if cursor.lease_until_ms.is_none_or(|at| at <= now) {
-        fail(tx, &cursor, manifest, now, FailureCode::DeadlineExceeded).await?;
+        expire(tx, &cursor, manifest, now).await?;
         return Ok(Completion::Released);
     }
     match result {
         RunOutcome::Succeeded => {
             effects::require_committed(tx, id, cursor.event_seq).await?;
-            advance(tx, &cursor).await?;
-            sqlx::query("UPDATE capability_versions SET last_run_at_ms=? WHERE seq=?")
-                .bind(now)
-                .bind(cursor.capability_seq)
-                .execute(&mut **tx)
-                .await
-                .map_err(unavailable)?;
-            alerts::resolve(tx, &cursor.owner_id, manifest, "hook_dead_letter", now).await?;
+            succeed(tx, &cursor, manifest, now).await?;
             Ok(Completion::Applied)
         }
         RunOutcome::Failed(code) => fail(tx, &cursor, manifest, now, code).await,
     }
 }
 
+async fn expire(
+    tx: &mut Transaction<'_, Sqlite>,
+    cursor: &Cursor,
+    manifest: &ManifestV1,
+    now: i64,
+) -> Result<()> {
+    if !reconcile_receipt(tx, cursor, manifest, now).await? {
+        fail(tx, cursor, manifest, now, FailureCode::DeadlineExceeded).await?;
+    }
+    Ok(())
+}
+
+async fn reconcile_receipt(
+    tx: &mut Transaction<'_, Sqlite>,
+    cursor: &Cursor,
+    manifest: &ManifestV1,
+    now: i64,
+) -> Result<bool> {
+    let Some(slot) = cursor.event_seq.filter(|_| !cursor.shadow) else {
+        return Ok(false);
+    };
+    match effects::receipt(tx, cursor.capability_seq, &cursor.generation, slot).await? {
+        effects::Receipt::Committed(at) => succeed(tx, cursor, manifest, at).await?,
+        effects::Receipt::Prepared(target)
+            if cursor.target.as_ref().is_some_and(|id| id != &target) =>
+        {
+            exhaust(tx, cursor, manifest, now, FailureCode::TargetChanged).await?;
+        }
+        effects::Receipt::Unconfirmed => {
+            exhaust(tx, cursor, manifest, now, FailureCode::EffectUnconfirmed).await?;
+        }
+        _ => return Ok(false),
+    }
+    Ok(true)
+}
+
+async fn succeed(
+    tx: &mut Transaction<'_, Sqlite>,
+    cursor: &Cursor,
+    manifest: &ManifestV1,
+    now: i64,
+) -> Result<()> {
+    advance(tx, cursor).await?;
+    if !cursor.shadow {
+        record_last_run(tx, cursor.capability_seq, now).await?;
+        alerts::resolve(tx, &cursor.owner_id, manifest, "hook_dead_letter", now).await?;
+    }
+    Ok(())
+}
+
 async fn advance(tx: &mut Transaction<'_, Sqlite>, cursor: &Cursor) -> Result<()> {
     sqlx::query(
         "UPDATE capability_hook_cursors SET last_seq=event_seq,event_seq=NULL,claim_id=NULL,
-         lease_until_ms=NULL,attempt=0,retry_at_ms=NULL WHERE capability_seq=?",
+         lease_until_ms=NULL,attempt=0,retry_at_ms=NULL WHERE capability_seq=? AND generation=?",
     )
     .bind(cursor.capability_seq)
+    .bind(&cursor.generation)
     .execute(&mut **tx)
     .await
     .map_err(unavailable)?;
@@ -192,16 +293,28 @@ async fn fail(
         let retry = now.saturating_add(BACKOFF_MS << (cursor.attempt - 1));
         sqlx::query(
             "UPDATE capability_hook_cursors SET claim_id=NULL,lease_until_ms=NULL,retry_at_ms=?
-             WHERE capability_seq=?",
+             WHERE capability_seq=? AND generation=?",
         )
         .bind(retry)
         .bind(cursor.capability_seq)
+        .bind(&cursor.generation)
         .execute(&mut **tx)
         .await
         .map_err(unavailable)?;
         return Ok(Completion::RetryAt(retry));
     }
+    exhaust(tx, cursor, manifest, now, code).await
+}
+
+async fn exhaust(
+    tx: &mut Transaction<'_, Sqlite>,
+    cursor: &Cursor,
+    manifest: &ManifestV1,
+    now: i64,
+    code: FailureCode,
+) -> Result<Completion> {
     let seq = cursor.event_seq.ok_or(ResourceError::Unavailable)?;
+    effects::abandon(tx, cursor.capability_seq, &cursor.generation, seq, now).await?;
     sqlx::query(
         "INSERT INTO capability_hook_failures(capability_seq,generation,event_seq,attempts,failure_code,at_ms)
          VALUES(?,?,?,?,?,?)",
@@ -220,12 +333,16 @@ async fn fail(
     alerts::raise(
         tx,
         &cursor.owner_id,
+        cursor.capability_seq,
         manifest,
-        "hook_dead_letter",
-        &event_id,
-        "Hook delivery attempts exhausted",
-        code.as_str(),
-        true,
+        alerts::Incident {
+            name: "hook_dead_letter",
+            id: &event_id,
+            summary: "Hook delivery attempts exhausted",
+            detail: code.as_str(),
+            urgent: true,
+        },
+        cursor.shadow,
         now,
     )
     .await?;

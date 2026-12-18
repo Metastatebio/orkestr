@@ -24,6 +24,8 @@ const STEPS: [Step; 2] = [
         guards: include_str!("../../migrations-down/0137_capability_runner.guards.json"),
         tables: &[
             "capability_thread_alerts",
+            "capability_shadow_alerts",
+            "capability_alert_routes",
             "capability_effects",
             "capability_hook_failures",
             "capability_hook_cursors",

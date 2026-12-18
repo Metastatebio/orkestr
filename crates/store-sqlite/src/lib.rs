@@ -142,6 +142,7 @@ type CapabilityWriteFence =
 struct CapabilityRegistryControls {
     writes_held: CapabilityWriteFence,
     lock_operations: bool,
+    live_runners: capability_registry::runner::LiveRunners,
 }
 
 #[derive(Clone)]

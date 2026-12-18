@@ -194,8 +194,18 @@ impl Store {
     /// The ordinary Core timer supervisor is the sole shadow consumer. The
     /// configuration check precedes all database access, including on restart.
     pub async fn advance_capability_shadow(&self) -> Result<()> {
-        use crate::ResourceError;
-        if !self.capability_runner_enabled() {
+        self.advance_capability_pass(false).await
+    }
+
+    pub async fn advance_capability_live_maintenance(&self) -> Result<()> {
+        self.advance_capability_pass(true).await
+    }
+
+    async fn advance_capability_pass(&self, live: bool) -> Result<()> {
+        use crate::{capability_registry::runner, ResourceError};
+        if !self.capability_runner_enabled()
+            || (live && self.capability_registry.live_runners.is_empty())
+        {
             return Ok(());
         }
         let context = self.context()?;
@@ -211,9 +221,12 @@ impl Store {
         };
         context.validate(&mut tx).await?;
         let now = crate::conversation_resources::now_ms();
-        crate::capability_registry::runner::shadow_pass(&mut tx, &context.owner, now)
-            .await
-            .map_err(map)?;
+        if live {
+            runner::supervise_live_alerts(self, &mut tx, &context.owner, now).await
+        } else {
+            runner::shadow_pass(&mut tx, &context.owner, now).await
+        }
+        .map_err(map)?;
         match self.commit_capability_runner(tx).await {
             Err(ResourceError::Conflict("capability_maintenance")) => Ok(()),
             result => result.map_err(map),

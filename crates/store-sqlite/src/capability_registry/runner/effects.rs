@@ -39,10 +39,73 @@ impl PreparedEffect {
     }
 }
 
-fn key(id: ClaimId, slot: i64) -> String {
-    format!("{}:{}:{slot}", id.capability_seq, id.generation)
+fn key(seq: i64, generation: impl std::fmt::Display, slot: i64) -> String {
+    format!("{seq}:{generation}:{slot}")
 }
 
+pub(super) async fn abandon_install(
+    tx: &mut Transaction<'_, Sqlite>,
+    seq: i64,
+    now: i64,
+) -> Result<()> {
+    sqlx::query(
+        "UPDATE capability_effects SET unconfirmed_at_ms=? WHERE capability_seq=? AND shadow=0
+                 AND committed_at_ms IS NULL AND unconfirmed_at_ms IS NULL",
+    )
+    .bind(now)
+    .bind(seq)
+    .execute(&mut **tx)
+    .await
+    .map_err(unavailable)?;
+    Ok(())
+}
+
+pub(super) async fn abandon(
+    tx: &mut Transaction<'_, Sqlite>,
+    seq: i64,
+    generation: &str,
+    slot: i64,
+    now: i64,
+) -> Result<()> {
+    sqlx::query(
+        "UPDATE capability_effects SET unconfirmed_at_ms=? WHERE effect_key=? AND shadow=0
+                 AND committed_at_ms IS NULL AND unconfirmed_at_ms IS NULL",
+    )
+    .bind(now)
+    .bind(key(seq, generation, slot))
+    .execute(&mut **tx)
+    .await
+    .map_err(unavailable)?;
+    Ok(())
+}
+
+pub(super) enum Receipt {
+    Absent,
+    Prepared(String),
+    Committed(i64),
+    Unconfirmed,
+}
+
+pub(super) async fn receipt(
+    tx: &mut Transaction<'_, Sqlite>,
+    seq: i64,
+    generation: &str,
+    slot: i64,
+) -> Result<Receipt> {
+    let row: Option<(String, Option<i64>, Option<i64>)> = sqlx::query_as(
+        "SELECT target_id,committed_at_ms,unconfirmed_at_ms FROM capability_effects WHERE effect_key=? AND shadow=0",
+    )
+    .bind(key(seq, generation, slot))
+    .fetch_optional(&mut **tx)
+    .await
+    .map_err(unavailable)?;
+    Ok(match row {
+        None => Receipt::Absent,
+        Some((_, Some(at), _)) => Receipt::Committed(at),
+        Some((_, _, Some(_))) => Receipt::Unconfirmed,
+        Some((target, _, _)) => Receipt::Prepared(target),
+    })
+}
 async fn live_key(
     tx: &mut Transaction<'_, Sqlite>,
     id: ClaimId,
@@ -58,7 +121,7 @@ async fn live_key(
     };
     Ok(claim
         .filter(|&(_, deadline)| now < deadline)
-        .map(|(slot, deadline)| (key(id, slot), deadline)))
+        .map(|(slot, deadline)| (key(id.capability_seq, id.generation, slot), deadline)))
 }
 
 /// Returns whether this target has already committed the effect.
@@ -91,7 +154,7 @@ async fn prepared_state(
     target: Option<String>,
 ) -> Result<bool> {
     let result: Option<bool> = sqlx::query_scalar(
-        "SELECT committed_at_ms IS NOT NULL FROM capability_effects WHERE effect_key=? AND target_id IS ?",
+        "SELECT committed_at_ms IS NOT NULL FROM capability_effects WHERE effect_key=? AND target_id IS ? AND unconfirmed_at_ms IS NULL",
     )
     .bind(key)
     .bind(target)
@@ -104,7 +167,7 @@ async fn prepared_state(
 }
 
 async fn committed(tx: &mut Transaction<'_, Sqlite>, key: &str, now: i64) -> Result<()> {
-    sqlx::query("UPDATE capability_effects SET committed_at_ms=? WHERE effect_key=? AND committed_at_ms IS NULL")
+    sqlx::query("UPDATE capability_effects SET committed_at_ms=? WHERE effect_key=? AND committed_at_ms IS NULL AND unconfirmed_at_ms IS NULL")
         .bind(now)
         .bind(key)
         .execute(&mut **tx)
@@ -120,9 +183,10 @@ pub(super) async fn require_committed(
 ) -> Result<()> {
     let slot = slot.ok_or(ResourceError::Unavailable)?;
     let recorded: bool = sqlx::query_scalar(
-        "SELECT EXISTS(SELECT 1 FROM capability_effects WHERE effect_key=? AND committed_at_ms IS NOT NULL)",
+        "SELECT EXISTS(SELECT 1 FROM capability_effects WHERE effect_key=? AND shadow=? AND committed_at_ms IS NOT NULL)",
     )
-    .bind(key(id, slot))
+    .bind(key(id.capability_seq, id.generation, slot))
+    .bind(id.shadow)
     .fetch_one(&mut **tx)
     .await
     .map_err(unavailable)?;
@@ -132,7 +196,12 @@ pub(super) async fn require_committed(
     Ok(())
 }
 
+// The only shadow target. Its receipt is isolated by the shadow generation,
+// and the target has no external callable or conversation side effect.
 pub(super) async fn shadow(tx: &mut Transaction<'_, Sqlite>, id: ClaimId, now: i64) -> Result<()> {
+    if !id.shadow {
+        return Err(ResourceError::Conflict("capability_shadow_claim_required"));
+    }
     let (key, _) = live_key(tx, id, now)
         .await?
         .ok_or(ResourceError::Unavailable)?;
@@ -147,6 +216,9 @@ impl Store {
         target: Uuid,
     ) -> Result<Option<PreparedEffect>> {
         let mut tx = self.capability_runner_write().await?;
+        if self.qualified_target(&mut tx, id).await? != Some(target) {
+            return Ok(None);
+        }
         let now = now_ms();
         let Some((key, deadline_at_ms)) = live_key(&mut tx, id, now).await? else {
             return Ok(None);
@@ -171,7 +243,8 @@ impl Store {
     ) -> Result<bool> {
         let mut tx = self.capability_runner_write().await?;
         let now = now_ms();
-        if target.id() != effect.target
+        if self.qualified_target(&mut tx, effect.id).await? != Some(effect.target)
+            || target.id() != effect.target
             || live_key(&mut tx, effect.id, now).await?
                 != Some((effect.key.clone(), effect.deadline_at_ms))
         {

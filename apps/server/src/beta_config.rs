@@ -102,6 +102,9 @@ pub(crate) struct CapabilityRegistryConfig {
     /// Wave 2 enables this after qualifying the release-lock integration.
     #[serde(default)]
     pub lock_operations: bool,
+    /// Explicit package and effect target qualification for each live runner.
+    #[serde(default)]
+    pub live_runners: orkestr_v2_store_sqlite::capability_registry::runner::LiveRunners,
 }
 
 /// Operator-pinned Claude service launcher. Account and full-access
@@ -391,6 +394,7 @@ mod tests {
     fn capability_registry_defaults_to_shadow() {
         let config: BetaConfig = serde_json::from_value(input()).unwrap();
         assert!(!config.capability_registry.lock_operations);
+        assert!(config.capability_registry.live_runners.is_empty());
         for enabled in [false, true] {
             let mut value = input();
             value["capability_registry"] = serde_json::json!({"lock_operations": enabled});

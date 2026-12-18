@@ -165,7 +165,7 @@ async fn restarted_core_recovers_a_due_watcher_and_a_leased_typed_hook() {
 
     let first = child(&root.0, true).await;
     wait_for(async || {
-        sqlx::query_scalar::<_, i64>("SELECT count(*) FROM capability_hook_cursors")
+        sqlx::query_scalar::<_, i64>("SELECT count(*) FROM capability_hook_cursors WHERE shadow=1")
             .fetch_one(&db)
             .await
             .unwrap()
@@ -173,6 +173,22 @@ async fn restarted_core_recovers_a_due_watcher_and_a_leased_typed_hook() {
     })
     .await;
     stop(first).await;
+    sqlx::query(
+        "INSERT INTO capability_watch_timers(capability_seq,shadow,generation,next_run_at_ms)
+         SELECT capability_seq,0,?,1 FROM capability_watch_timers WHERE shadow=1",
+    )
+    .bind(Uuid::new_v4().to_string())
+    .execute(&db)
+    .await
+    .unwrap();
+    sqlx::query(
+        "INSERT INTO capability_hook_cursors(capability_seq,shadow,generation,last_seq)
+         SELECT capability_seq,0,?,0 FROM capability_hook_cursors WHERE shadow=1",
+    )
+    .bind(Uuid::new_v4().to_string())
+    .execute(&db)
+    .await
+    .unwrap();
 
     let producer = producer.unwrap();
     let m = producer.manifest.v1();
@@ -195,7 +211,7 @@ async fn restarted_core_recovers_a_due_watcher_and_a_leased_typed_hook() {
         .await
         .unwrap();
     sqlx::query(
-        "UPDATE capability_hook_cursors SET event_seq=?,claim_id=?,lease_until_ms=1,attempt=1",
+        "UPDATE capability_hook_cursors SET event_seq=?,claim_id=?,lease_until_ms=1,attempt=1 WHERE shadow=1",
     )
     .bind(event)
     .bind(Uuid::new_v4().to_string())
@@ -212,7 +228,7 @@ async fn restarted_core_recovers_a_due_watcher_and_a_leased_typed_hook() {
     }).await;
     assert!(effects(&db).await.is_empty());
     let pending: (i64, i64) = sqlx::query_as(
-        "SELECT next_run_at_ms,lease_until_ms FROM capability_watch_timers CROSS JOIN capability_hook_cursors"
+        "SELECT next_run_at_ms,lease_until_ms FROM capability_watch_timers t CROSS JOIN capability_hook_cursors c WHERE t.shadow=1 AND c.shadow=1"
     ).fetch_one(&db).await.unwrap();
     assert_eq!(pending, (1, 1));
     stop(off).await;
@@ -221,11 +237,21 @@ async fn restarted_core_recovers_a_due_watcher_and_a_leased_typed_hook() {
     wait_for(async || effects(&db).await.len() == 2).await;
     let committed = effects(&db).await;
     assert!(committed.iter().all(|(_, shadow)| *shadow));
-    let consumed: i64 = sqlx::query_scalar("SELECT last_seq FROM capability_hook_cursors")
-        .fetch_one(&db)
-        .await
-        .unwrap();
+    let consumed: i64 =
+        sqlx::query_scalar("SELECT last_seq FROM capability_hook_cursors WHERE shadow=1")
+            .fetch_one(&db)
+            .await
+            .unwrap();
     assert_eq!(consumed, event);
+    let live: (i64, i64, Option<i64>) = sqlx::query_as(
+        "SELECT t.next_run_at_ms,c.last_seq,c.event_seq
+         FROM capability_watch_timers t CROSS JOIN capability_hook_cursors c
+         WHERE t.shadow=0 AND c.shadow=0",
+    )
+    .fetch_one(&db)
+    .await
+    .unwrap();
+    assert_eq!(live, (1, 0, None));
     stop(enabled).await;
     let replay = child(&root.0, true).await;
     stop(replay).await;

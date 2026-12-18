@@ -13,6 +13,9 @@ pub struct WatchClaim {
 pub(super) struct Timer {
     pub(super) capability_seq: i64,
     pub(super) generation: String,
+    shadow: bool,
+    #[sqlx(default)]
+    target: Option<String>,
     owner_id: String,
     manifest: String,
     next_run_at_ms: i64,
@@ -31,11 +34,12 @@ pub(super) async fn claimed(
     id: ClaimId,
 ) -> Result<Option<Timer>> {
     sqlx::query_as(&format!(
-        "{SELECT} WHERE {ACTIVE} AND t.capability_seq=? AND t.generation=? AND t.run_id=?"
+        "{SELECT} WHERE {ACTIVE} AND t.capability_seq=? AND t.generation=? AND t.run_id=? AND t.shadow=?"
     ))
     .bind(id.capability_seq)
     .bind(id.generation.to_string())
     .bind(id.attempt_id.to_string())
+    .bind(id.shadow)
     .fetch_optional(&mut **tx)
     .await
     .map_err(unavailable)
@@ -59,14 +63,58 @@ async fn capture_overlap(
     }
     timer.next_run_at_ms = next(trigger, now);
     sqlx::query(
-        "UPDATE capability_watch_timers SET next_run_at_ms=?,queued_at_ms=? WHERE capability_seq=?",
+        "UPDATE capability_watch_timers SET next_run_at_ms=?,queued_at_ms=? WHERE capability_seq=? AND generation=?",
     )
     .bind(timer.next_run_at_ms)
     .bind(timer.queued_at_ms)
     .bind(timer.capability_seq)
+    .bind(&timer.generation)
     .execute(&mut **tx)
     .await
     .map_err(unavailable)?;
+    Ok(())
+}
+
+pub(super) async fn reap(
+    tx: &mut Transaction<'_, Sqlite>,
+    owner: &str,
+    now: i64,
+    qualified: &str,
+) -> Result<()> {
+    let timers: Vec<Timer> = sqlx::query_as(&format!(
+        "SELECT t.*,v.owner_id,v.manifest,json_extract(q.value,'$.target') target
+         FROM capability_watch_timers t JOIN capability_versions v ON v.seq=t.capability_seq
+         {QUALIFIED} WHERE {ACTIVE} AND v.owner_id=?2 AND t.shadow=0 AND (t.deadline_at_ms<=?3 OR (
+            t.retry_at_ms<=?4 AND EXISTS(
+              SELECT 1 FROM capability_effects e
+              WHERE e.effect_key=printf('%d:%s:%d',t.capability_seq,t.generation,t.scheduled_at_ms)
+                AND e.unconfirmed_at_ms IS NULL AND e.shadow=0)))
+         ORDER BY coalesce(t.deadline_at_ms,t.retry_at_ms),t.capability_seq LIMIT ?5"
+    ))
+    .bind(qualified)
+    .bind(owner)
+    .bind(now)
+    .bind(now.saturating_sub(EFFECT_REPLAY_GRACE_MS))
+    .bind(BATCH)
+    .fetch_all(&mut **tx)
+    .await
+    .map_err(unavailable)?;
+    for mut timer in timers {
+        let manifest = manifest_of(&timer.manifest)?;
+        capture_overlap(tx, &mut timer, watcher(manifest.v1())?, now).await?;
+        if timer.deadline_at_ms.is_some() {
+            expire(tx, &timer, manifest.v1(), now).await?;
+        } else if !reconcile_receipt(tx, &timer, manifest.v1(), now).await? {
+            exhaust(
+                tx,
+                &timer,
+                manifest.v1(),
+                now,
+                FailureCode::EffectUnconfirmed,
+            )
+            .await?;
+        }
+    }
     Ok(())
 }
 
@@ -74,17 +122,22 @@ pub(super) async fn claim(
     tx: &mut Transaction<'_, Sqlite>,
     owner: &str,
     now: i64,
+    shadow: bool,
+    qualified: &str,
 ) -> Result<Vec<WatchClaim>> {
     let timers: Vec<Timer> = sqlx::query_as(&format!(
-        "{SELECT} WHERE {ACTIVE} AND v.owner_id=? AND
-           (next_run_at_ms<=? OR deadline_at_ms<=? OR retry_at_ms<=? OR
+        "SELECT t.*,v.owner_id,v.manifest,json_extract(q.value,'$.target') target
+         FROM capability_watch_timers t JOIN capability_versions v ON v.seq=t.capability_seq
+         {OPTIONAL_QUALIFIED} WHERE {ACTIVE} AND v.owner_id=?2
+         AND t.shadow=?3 AND (t.shadow=1 OR q.key IS NOT NULL) AND
+           (next_run_at_ms<=?4 OR deadline_at_ms<=?4 OR retry_at_ms<=?4 OR
              (scheduled_at_ms IS NULL AND queued_at_ms IS NOT NULL))
          ORDER BY min(next_run_at_ms,coalesce(deadline_at_ms,next_run_at_ms),
-           coalesce(retry_at_ms,next_run_at_ms),coalesce(queued_at_ms,next_run_at_ms)),t.capability_seq LIMIT ?"
+           coalesce(retry_at_ms,next_run_at_ms),coalesce(queued_at_ms,next_run_at_ms)),t.capability_seq LIMIT ?5"
     ))
+    .bind(qualified)
     .bind(owner)
-    .bind(now)
-    .bind(now)
+    .bind(shadow)
     .bind(now)
     .bind(BATCH)
     .fetch_all(&mut **tx)
@@ -98,7 +151,11 @@ pub(super) async fn claim(
         let (scheduled, attempt) = if let Some(scheduled) = timer.scheduled_at_ms {
             capture_overlap(tx, &mut timer, trigger, now).await?;
             if timer.deadline_at_ms.is_some_and(|at| at <= now) {
-                fail(tx, &timer, manifest, now, FailureCode::DeadlineExceeded).await?;
+                expire(tx, &timer, manifest, now).await?;
+                continue;
+            }
+            if reconcile_receipt(tx, &timer, manifest, now).await? {
+                continue;
             }
             if !timer.retry_at_ms.is_some_and(|at| at <= now) {
                 continue;
@@ -118,7 +175,7 @@ pub(super) async fn claim(
         let deadline = now.saturating_add(millis(trigger.deadline.as_str()));
         sqlx::query(
             "UPDATE capability_watch_timers SET run_id=?,scheduled_at_ms=?,attempt=?,deadline_at_ms=?,
-             retry_at_ms=NULL,next_run_at_ms=?,queued_at_ms=? WHERE capability_seq=?",
+             retry_at_ms=NULL,next_run_at_ms=?,queued_at_ms=? WHERE capability_seq=? AND generation=?",
         )
         .bind(attempt_id.to_string())
         .bind(scheduled)
@@ -127,6 +184,7 @@ pub(super) async fn claim(
         .bind(timer.next_run_at_ms)
         .bind(timer.queued_at_ms)
         .bind(timer.capability_seq)
+        .bind(&timer.generation)
         .execute(&mut **tx)
         .await
         .map_err(unavailable)?;
@@ -136,6 +194,7 @@ pub(super) async fn claim(
                 generation: parsed_uuid(&timer.generation)?,
                 attempt_id,
                 kind: ClaimKind::Watcher,
+                shadow,
             },
             scheduled_at_ms: scheduled,
             attempt,
@@ -158,35 +217,81 @@ pub(super) async fn complete(
     let manifest = manifest.v1();
     capture_overlap(tx, &mut timer, watcher(manifest)?, now).await?;
     if timer.deadline_at_ms.is_none_or(|at| at <= now) {
-        fail(tx, &timer, manifest, now, FailureCode::DeadlineExceeded).await?;
+        expire(tx, &timer, manifest, now).await?;
         return Ok(Completion::Released);
     }
     match result {
         RunOutcome::Succeeded => {
             effects::require_committed(tx, id, timer.scheduled_at_ms).await?;
-            idle(tx, timer.capability_seq, now).await?;
-            alerts::resolve(tx, &timer.owner_id, manifest, "watcher_failed", now).await?;
+            succeed(tx, &timer, manifest, now).await?;
             Ok(Completion::Applied)
         }
         RunOutcome::Failed(code) => fail(tx, &timer, manifest, now, code).await,
     }
 }
 
-async fn idle(tx: &mut Transaction<'_, Sqlite>, seq: i64, now: i64) -> Result<()> {
+async fn expire(
+    tx: &mut Transaction<'_, Sqlite>,
+    timer: &Timer,
+    manifest: &ManifestV1,
+    now: i64,
+) -> Result<()> {
+    if !reconcile_receipt(tx, timer, manifest, now).await? {
+        fail(tx, timer, manifest, now, FailureCode::DeadlineExceeded).await?;
+    }
+    Ok(())
+}
+
+async fn reconcile_receipt(
+    tx: &mut Transaction<'_, Sqlite>,
+    timer: &Timer,
+    manifest: &ManifestV1,
+    now: i64,
+) -> Result<bool> {
+    let Some(slot) = timer.scheduled_at_ms.filter(|_| !timer.shadow) else {
+        return Ok(false);
+    };
+    match effects::receipt(tx, timer.capability_seq, &timer.generation, slot).await? {
+        effects::Receipt::Committed(at) => succeed(tx, timer, manifest, at).await?,
+        effects::Receipt::Prepared(target)
+            if timer.target.as_ref().is_some_and(|id| id != &target) =>
+        {
+            exhaust(tx, timer, manifest, now, FailureCode::TargetChanged).await?;
+        }
+        effects::Receipt::Unconfirmed => {
+            exhaust(tx, timer, manifest, now, FailureCode::EffectUnconfirmed).await?;
+        }
+        _ => return Ok(false),
+    }
+    Ok(true)
+}
+
+async fn succeed(
+    tx: &mut Transaction<'_, Sqlite>,
+    timer: &Timer,
+    manifest: &ManifestV1,
+    now: i64,
+) -> Result<()> {
+    idle(tx, timer, now).await?;
+    if !timer.shadow {
+        alerts::resolve(tx, &timer.owner_id, manifest, "watcher_failed", now).await?;
+    }
+    Ok(())
+}
+
+async fn idle(tx: &mut Transaction<'_, Sqlite>, timer: &Timer, now: i64) -> Result<()> {
     sqlx::query(
         "UPDATE capability_watch_timers SET run_id=NULL,scheduled_at_ms=NULL,attempt=0,
-         deadline_at_ms=NULL,retry_at_ms=NULL WHERE capability_seq=?",
+         deadline_at_ms=NULL,retry_at_ms=NULL WHERE capability_seq=? AND generation=?",
     )
-    .bind(seq)
+    .bind(timer.capability_seq)
+    .bind(&timer.generation)
     .execute(&mut **tx)
     .await
     .map_err(unavailable)?;
-    sqlx::query("UPDATE capability_versions SET last_run_at_ms=? WHERE seq=?")
-        .bind(now)
-        .bind(seq)
-        .execute(&mut **tx)
-        .await
-        .map_err(unavailable)?;
+    if !timer.shadow {
+        record_last_run(tx, timer.capability_seq, now).await?;
+    }
     Ok(())
 }
 
@@ -205,27 +310,43 @@ async fn fail(
     {
         let at = now.saturating_add(millis(retry.backoff.as_str()));
         sqlx::query(
-            "UPDATE capability_watch_timers SET run_id=NULL,deadline_at_ms=NULL,retry_at_ms=? WHERE capability_seq=?",
+            "UPDATE capability_watch_timers SET run_id=NULL,deadline_at_ms=NULL,retry_at_ms=? WHERE capability_seq=? AND generation=?",
         )
         .bind(at)
         .bind(timer.capability_seq)
+        .bind(&timer.generation)
         .execute(&mut **tx)
         .await
         .map_err(unavailable)?;
         return Ok(Completion::RetryAt(at));
     }
+    exhaust(tx, timer, manifest, now, code).await
+}
+
+async fn exhaust(
+    tx: &mut Transaction<'_, Sqlite>,
+    timer: &Timer,
+    manifest: &ManifestV1,
+    now: i64,
+    code: FailureCode,
+) -> Result<Completion> {
     let slot = timer.scheduled_at_ms.ok_or(ResourceError::Unavailable)?;
     let event_id = format!("{}:{slot}", timer.generation);
-    idle(tx, timer.capability_seq, now).await?;
+    effects::abandon(tx, timer.capability_seq, &timer.generation, slot, now).await?;
+    idle(tx, timer, now).await?;
     alerts::raise(
         tx,
         &timer.owner_id,
+        timer.capability_seq,
         manifest,
-        "watcher_failed",
-        &event_id,
-        "Watcher attempts exhausted",
-        code.as_str(),
-        true,
+        alerts::Incident {
+            name: "watcher_failed",
+            id: &event_id,
+            summary: "Watcher attempts exhausted",
+            detail: code.as_str(),
+            urgent: true,
+        },
+        timer.shadow,
         now,
     )
     .await?;

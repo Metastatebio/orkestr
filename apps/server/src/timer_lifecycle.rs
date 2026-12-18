@@ -143,7 +143,9 @@ impl Drop for TimerTask {
 
 pub(crate) async fn advance_capabilities(supervisor: &Store) -> Result<(), HistoryError> {
     use orkestr_v2_application::runtime::RuntimeStoreError;
-    match supervisor.advance_capability_shadow().await {
+    let shadow = supervisor.advance_capability_shadow().await;
+    let live = supervisor.advance_capability_live_maintenance().await;
+    match shadow.and(live) {
         Ok(()) => Ok(()),
         Err(
             RuntimeStoreError::Unauthorized
