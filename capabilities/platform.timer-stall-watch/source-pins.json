@@ -20,7 +20,7 @@
     },
     {
       "path": "bin/watch",
-      "payload_sha256": "103d821d817c8744cdc65fda40f8f8c257e063dcce51d7913b308e9c893f697d",
+      "payload_sha256": "e864160d88fb9994695cffed8f88090887d1cfd14510d308f8c8e429008b6a65",
       "source_path": "ops/timer-stall-watch/orkestr-timer-stall-watch",
       "source_commit": "be0785413c81a102cb2ff9bd7d3b9dc65479234d",
       "source_sha256": "5a295b871936f28d2bf0a42f2257585a6e87540fea41be9a28fd8cef212df77b",
@@ -49,6 +49,10 @@
       "source_commit": "be0785413c81a102cb2ff9bd7d3b9dc65479234d",
       "source_sha256": "5a295b871936f28d2bf0a42f2257585a6e87540fea41be9a28fd8cef212df77b",
       "patched": true
+    },
+    {
+      "path": "bin/owner_notice.py",
+      "payload_sha256": "c24ced3c0ce68eed5968abf00401047b5af9ed279f05503da7a70d5c18f1dcd9"
     }
   ],
   "timer_parity": {

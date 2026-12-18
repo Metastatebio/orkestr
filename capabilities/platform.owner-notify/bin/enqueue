@@ -1,0 +1,31 @@
+#!/usr/bin/python3 -ISB
+"""Queue one owner notice with capability-local case and digest custody."""
+from argparse import Namespace
+import json
+from pathlib import Path
+import sys
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from custody import open_router
+
+
+def main():
+    try:
+        settings = json.loads(Path('/areas/owner-route/settings.json').read_bytes())
+        notice = json.load(sys.stdin)
+        args = Namespace(body='', summary='', link='', email_subject='', **{
+            key: notice[key] for key in ('key', 'severity', 'title', 'impact', 'action')
+            if key in notice})
+        args.body = notice.get('body', '')
+        args.summary = notice.get('summary', '')
+        router = open_router('/state', settings['classes'], settings['owners'], {'unit': 'orkestr-notify'},
+                             None, routing=settings.get('routing'), route_bindings=settings.get('route_bindings'))
+        status = router.enqueue(args, settings['route'])
+    except (OSError, KeyError, TypeError, ValueError, SystemExit):
+        return 1
+    print(json.dumps({'status': status}))
+    return 0
+
+
+if __name__ == '__main__':
+    raise SystemExit(main())
