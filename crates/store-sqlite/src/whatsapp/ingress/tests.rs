@@ -523,12 +523,12 @@ async fn whatsapp_ingress_fifo_preserves_members_quotes_and_owner_edits_after_re
     other.close().await;
 }
 
-fn fixture_input(
-    event_id: &'static str,
-    provider_message_id: &'static str,
-    sender_id: &'static str,
+fn fixture_input<'a>(
+    event_id: &'a str,
+    provider_message_id: &'a str,
+    sender_id: &'a str,
     kind: EventKind,
-) -> Observation<'static> {
+) -> Observation<'a> {
     Observation {
         event_id,
         provider_message_id,
@@ -572,5 +572,326 @@ fn completion(
         sender_id: wire(input.sender_id),
         sequence,
         change,
+    }
+}
+
+mod review_regressions {
+    use super::*;
+    use orkestr_v2_contracts::whatsapp_transport::ingress::{
+        HoldReason, IngressDisposition, IngressReceipt, RefusalReason,
+    };
+    use orkestr_v2_contracts::whatsapp_transport::{FailureCode, InboundChange};
+    use orkestr_v2_contracts::MAX_QUEUED_WINDOW_REQUESTS;
+
+    async fn start_session(store: &Store) -> Session<'static> {
+        Session {
+            peer_id: "peer-a",
+            account_id: "account-a",
+            epoch: store
+                .begin_whatsapp_session("peer-a", "account-a")
+                .await
+                .unwrap(),
+        }
+    }
+
+    async fn setup(path: &std::path::Path) -> (Store, OwnerId, ConversationId, Session<'static>) {
+        let store = Store::open(path).await.unwrap();
+        let conversation = store.setup("owner-a", "fixture-hash").await.unwrap();
+        let (owner, _) = store.credentials("owner-a").await.unwrap().unwrap();
+        grant(&store, &owner, &conversation).await;
+        store
+            .set_whatsapp_intake(&owner, group().binding_id, BindingState::Enabled, false)
+            .await
+            .unwrap();
+        let session = start_session(&store).await;
+        (store, owner, conversation, session)
+    }
+
+    async fn reserve(store: &Store, session: &Session<'_>, input: &Observation<'_>) -> Reservation {
+        store
+            .reserve_whatsapp_ingress(session, &group(), input)
+            .await
+            .unwrap()
+    }
+
+    async fn complete(
+        store: &Store,
+        session: &Session<'_>,
+        input: &FixtureCompletion,
+    ) -> Result<IngressReceipt> {
+        store
+            .complete_whatsapp_ingress(session, &group(), input.request())
+            .await
+    }
+
+    fn message(text: &str) -> InboundChange {
+        InboundChange::Message {
+            text: text.into(),
+            quote: None,
+            attachments: vec![],
+        }
+    }
+
+    fn replayed(reservation: Reservation) -> IngressReceipt {
+        serde_json::from_str(&reservation.receipt_json.unwrap()).unwrap()
+    }
+
+    const REFUSED: IngressDisposition = IngressDisposition::Refused {
+        reason: RefusalReason::UnsupportedInput,
+    };
+
+    #[tokio::test]
+    async fn invalid_media_settles_and_replays_across_restart() {
+        let dir = crate::capability_registry::tests::Scratch::new();
+        let path = dir.db();
+        let (store, _, _, session) = setup(&path).await;
+        let mut media = fixture_input("media-head", "provider-media", "owner", EventKind::Message);
+        media.expects_media = true;
+        let first = reserve(&store, &session, &media).await;
+        let tail = fixture_input("text-tail", "provider-text", "owner", EventKind::Message);
+        let second = reserve(&store, &session, &tail).await;
+        let pending = complete(
+            &store,
+            &session,
+            &completion(&tail, second.sequence, message("ordinary text")),
+        )
+        .await
+        .unwrap();
+        assert_eq!(
+            pending.disposition,
+            IngressDisposition::Held {
+                reason: HoldReason::EarlierInput,
+            }
+        );
+        let mut refused = None;
+        for _ in 0..5 {
+            let receipt = store
+                .record_whatsapp_ingress_failure(
+                    &session,
+                    &group(),
+                    &wire(media.event_id),
+                    FailureCode::InvalidAttachment,
+                )
+                .await
+                .unwrap()
+                .unwrap();
+            assert_eq!(receipt.disposition, REFUSED);
+            assert_eq!(*refused.get_or_insert_with(|| receipt.clone()), receipt);
+        }
+        store.close().await;
+
+        let store = Store::open(&path).await.unwrap();
+        let session = start_session(&store).await;
+        assert_eq!(
+            complete(
+                &store,
+                &session,
+                &completion(&media, first.sequence, message("caption")),
+            )
+            .await
+            .unwrap(),
+            refused.unwrap()
+        );
+        assert!(matches!(
+            replayed(reserve(&store, &session, &tail).await).disposition,
+            IngressDisposition::Admitted { .. }
+        ));
+    }
+
+    #[tokio::test]
+    async fn transient_media_limit_survives_caption_and_restart() {
+        let dir = crate::capability_registry::tests::Scratch::new();
+        let path = dir.db();
+        let (store, _, _, session) = setup(&path).await;
+        let mut media = fixture_input("media-head", "provider-media", "owner", EventKind::Message);
+        media.expects_media = true;
+        let first = reserve(&store, &session, &media).await;
+        let tail = fixture_input("text-tail", "provider-text", "owner", EventKind::Message);
+        let second = reserve(&store, &session, &tail).await;
+        let pending = IngressDisposition::Held {
+            reason: HoldReason::MediaPending,
+        };
+        for code in [
+            FailureCode::TransportTimeout,
+            FailureCode::TransportUnavailable,
+        ] {
+            let receipt = store
+                .record_whatsapp_ingress_failure(&session, &group(), &wire(media.event_id), code)
+                .await
+                .unwrap()
+                .unwrap();
+            assert_eq!(receipt.disposition, pending);
+        }
+        let caption = completion(&media, first.sequence, message("caption"));
+        assert_eq!(
+            complete(&store, &session, &caption)
+                .await
+                .unwrap()
+                .disposition,
+            pending
+        );
+        let tail_input = completion(&tail, second.sequence, message("ordinary text"));
+        assert_eq!(
+            complete(&store, &session, &tail_input)
+                .await
+                .unwrap()
+                .disposition,
+            IngressDisposition::Held {
+                reason: HoldReason::EarlierInput
+            }
+        );
+        store.close().await;
+
+        let store = Store::open(&path).await.unwrap();
+        let session = start_session(&store).await;
+        for expected in [pending.clone(), pending, REFUSED] {
+            let receipt = store
+                .record_whatsapp_ingress_failure(
+                    &session,
+                    &group(),
+                    &wire(media.event_id),
+                    FailureCode::TransportTimeout,
+                )
+                .await
+                .unwrap()
+                .unwrap();
+            assert_eq!(receipt.disposition, expected);
+        }
+        assert_eq!(
+            complete(&store, &session, &caption)
+                .await
+                .unwrap()
+                .disposition,
+            REFUSED
+        );
+        assert!(matches!(
+            replayed(reserve(&store, &session, &tail).await).disposition,
+            IngressDisposition::Admitted { .. }
+        ));
+    }
+
+    #[tokio::test]
+    async fn oversized_completion_settles_fifo_after_identity_check() {
+        let dir = crate::capability_registry::tests::Scratch::new();
+        let (store, _, _, session) = setup(&dir.db()).await;
+        let head = fixture_input(
+            "oversized-head",
+            "provider-large",
+            "owner",
+            EventKind::Message,
+        );
+        let first = reserve(&store, &session, &head).await;
+        let tail = fixture_input("normal-tail", "provider-tail", "owner", EventKind::Message);
+        let second = reserve(&store, &session, &tail).await;
+        let oversized = message(&"a".repeat(32 * 1024 + 1));
+        let mut wrong = completion(&head, first.sequence, oversized.clone());
+        wrong.provider_message_id = wire("different-provider-id");
+        assert!(matches!(
+            complete(&store, &session, &wrong).await,
+            Err(StoreError::Conflict)
+        ));
+        assert_eq!(reserve(&store, &session, &head).await, first);
+        let tail_input = completion(&tail, second.sequence, message("ordinary text"));
+        assert_eq!(
+            complete(&store, &session, &tail_input)
+                .await
+                .unwrap()
+                .disposition,
+            IngressDisposition::Held {
+                reason: HoldReason::EarlierInput
+            }
+        );
+
+        let invalid = completion(&head, first.sequence, oversized);
+        let refused = complete(&store, &session, &invalid).await.unwrap();
+        assert_eq!(refused.disposition, REFUSED);
+        assert_eq!(replayed(reserve(&store, &session, &head).await), refused);
+        assert_eq!(complete(&store, &session, &invalid).await.unwrap(), refused);
+        let payload: Option<String> = sqlx::query_scalar(
+            "SELECT payload_json FROM whatsapp_ingress_events WHERE event_id='oversized-head'",
+        )
+        .fetch_one(&store.pool)
+        .await
+        .unwrap();
+        assert_eq!(payload, None);
+        assert!(matches!(
+            replayed(reserve(&store, &session, &tail).await).disposition,
+            IngressDisposition::Admitted { .. }
+        ));
+    }
+
+    #[tokio::test]
+    async fn full_queue_holds_edit_body_and_drains_once_after_restart() {
+        let dir = crate::capability_registry::tests::Scratch::new();
+        let path = dir.db();
+        let (store, owner, _, session) = setup(&path).await;
+        for index in 0..MAX_QUEUED_WINDOW_REQUESTS {
+            let id = format!("message-{index}");
+            let input = fixture_input(&id, &id, "owner", EventKind::Message);
+            let reservation = reserve(&store, &session, &input).await;
+            let completion = completion(&input, reservation.sequence, message("original text"));
+            assert!(matches!(
+                complete(&store, &session, &completion)
+                    .await
+                    .unwrap()
+                    .disposition,
+                IngressDisposition::Admitted { .. }
+            ));
+        }
+        let edit = fixture_input("owner-edit", "message-0", "owner", EventKind::Edit);
+        let reservation = reserve(&store, &session, &edit).await;
+        let edit_body = "replacement text";
+        let input = completion(
+            &edit,
+            reservation.sequence,
+            InboundChange::Edit {
+                text: edit_body.into(),
+                attachments: vec![],
+            },
+        );
+        let held = complete(&store, &session, &input).await.unwrap();
+        assert_eq!(
+            held.disposition,
+            IngressDisposition::Held {
+                reason: HoldReason::QueueBusy
+            }
+        );
+        assert_eq!(replayed(reserve(&store, &session, &edit).await), held);
+        store.close().await;
+
+        let store = Store::open(&path).await.unwrap();
+        let session = start_session(&store).await;
+        assert_eq!(replayed(reserve(&store, &session, &edit).await), held);
+        assert!(store
+            .drain_whatsapp_ingress(&owner, group().binding_id)
+            .await
+            .unwrap()
+            .is_empty());
+        // Free one slot in the isolated queue, withholding the edit from replay.
+        let freed = sqlx::query(
+            "UPDATE execution_window_queue SET state='withdrawn',withdrawal='input_unavailable'
+             WHERE message_id=(SELECT message_id FROM whatsapp_ingress_events WHERE event_id='message-1')",
+        )
+        .execute(&store.pool)
+        .await
+        .unwrap();
+        assert_eq!(freed.rows_affected(), 1);
+        let drained = store
+            .drain_whatsapp_ingress(&owner, group().binding_id)
+            .await
+            .unwrap();
+        let [revised] = drained.as_slice() else {
+            panic!("expected one revision")
+        };
+        assert!(matches!(
+            revised.disposition,
+            IngressDisposition::Revised { .. }
+        ));
+        assert_eq!(&replayed(reserve(&store, &session, &edit).await), revised);
+        let bodies: Vec<String> = sqlx::query_scalar("SELECT text FROM message_revisions")
+            .fetch_all(&store.pool)
+            .await
+            .unwrap();
+        assert_eq!(bodies, [edit_body]);
     }
 }

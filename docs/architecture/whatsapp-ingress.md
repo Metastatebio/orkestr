@@ -18,9 +18,11 @@ client certificates can hand its authenticated TLS stream to
 `grant_session`, `observe_inbound`, `stage_attachment` and inbound reports.
 The optional `complete_inbound` request accepts the existing inbound envelope
 and returns the durable receipt. An older leaf can recover the same receipt
-through `observe_inbound` after losing a completion response. Reports of
-download failures leave media-bearing input pending. The leaf can reobserve,
-stage and complete the original event in a later authenticated session.
+through `observe_inbound` after losing a completion response. For pending
+media, Core records a terminal refusal on an invalid attachment report or
+after five timeout or transport unavailable reports. Core retains the count
+across reconnects and restarts. The leaf can reobserve, stage and complete
+a pending event using its original identity.
 
 ## Custody and settlement
 
@@ -32,14 +34,19 @@ stage and complete the original event in a later authenticated session.
   full execution queue. It drains in sequence and commits the message, author,
   quote, attachment link, queue intent and source receipt together. Resuming
   held work calls `drain_whatsapp_ingress` with the binding owner. Core applies
-  the ordinary execution-window and source-run fences.
+  the ordinary execution-window and source-run fences. A full queue holds
+  owner edits with their original body so Core can apply them after capacity
+  becomes available.
 - Control frames are limited to 64 KiB. Core bounds rendered text to 32 KiB,
   media to eight attachments and 16 MiB per event, staged media to 64 MiB per
   binding, and scoped images to 10 MiB. The media allowlist covers scoped image,
   PDF and plain-text inputs. Staging applies Core's existing attachment
   encryption policy and hides the objects from attachment list/read/export
   until admission links them. A failed download cannot admit the caption by
-  itself. Completed or refused source rows clear their staged body.
+  itself. Core validates the reserved source identity before recording a
+  terminal refusal for an invalid completion. A terminal refusal lets FIFO
+  intake advance and releases any staged attachment bytes. Completed or
+  refused source rows clear their staged body.
 - The first recorded quote is retained. Core resolves it only against a
   previously admitted message in the same binding and preserves unavailable
   quotes. The original source row retains its participant even if the display

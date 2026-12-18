@@ -62,7 +62,7 @@ fn refusal(error: MessageRevisionError) -> Error {
             "restricted_conversation",
             "Messages in a restricted thread cannot be edited or deleted",
         ),
-        MessageRevisionError::Unavailable => Error(
+        MessageRevisionError::Busy | MessageRevisionError::Unavailable => Error(
             StatusCode::SERVICE_UNAVAILABLE,
             "message_revision_unavailable",
             "Message revision unavailable",
