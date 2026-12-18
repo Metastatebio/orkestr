@@ -54,7 +54,7 @@ async fn browser_session(
     Ok((owner, browser::credential(headers)?))
 }
 
-fn failure(error: ResourceError) -> Error {
+pub(crate) fn failure(error: ResourceError) -> Error {
     match error {
         ResourceError::Unauthorized => unauthorized(),
         ResourceError::NotFound => Error(StatusCode::NOT_FOUND, "not_found", "Not found"),
@@ -86,7 +86,7 @@ fn failure(error: ResourceError) -> Error {
     }
 }
 
-fn body<T>(value: Result<Json<T>, JsonRejection>) -> Result<T, Error> {
+pub(crate) fn body<T>(value: Result<Json<T>, JsonRejection>) -> Result<T, Error> {
     value.map(|Json(body)| body).map_err(|error| {
         Error(
             error.status(),

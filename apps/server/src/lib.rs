@@ -33,6 +33,7 @@ mod beta_discovery_http;
 mod browser;
 mod browser_devices;
 pub mod build_identity;
+mod capability_read_http;
 mod capability_registry_http;
 #[cfg(target_os = "linux")]
 pub use capability_registry_http::serve_gateway_discovery;
@@ -884,6 +885,7 @@ pub fn router_with_google_catalog(
         .merge(local_files_waiting_http::router())
         .merge(agent_timers_http::router())
         .merge(capability_registry_http::router())
+        .merge(capability_read_http::router())
         .merge(ledger_http::router())
         .merge(task_center_http::router())
         .merge(task_center_enrollment_http::router())

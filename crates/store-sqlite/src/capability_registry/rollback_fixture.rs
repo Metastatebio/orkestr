@@ -92,7 +92,36 @@ async fn down_if_unused(conn: &mut SqliteConnection) -> bool {
     true
 }
 
+async fn downgrade_read_unused(conn: &mut SqliteConnection) {
+    const INVERSE: &str = include_str!("../../migrations-down/0138_capability_read.down.sql");
+    const FORWARD: &[u8] = include_bytes!("../../migrations/0138_capability_read.sql");
+    const PIN: &str = include_str!("../../migrations-down/0138_capability_read.sha384");
+    const GUARDS: &str = include_str!("../../migrations-down/0138_capability_read.guards.json");
+    let (version, checksum): (i64, Vec<u8>) = sqlx::query_as(
+        "SELECT version,checksum FROM _sqlx_migrations WHERE success=1 ORDER BY version DESC LIMIT 1",
+    )
+    .fetch_one(&mut *conn).await.unwrap();
+    assert_eq!(version, 138);
+    assert_eq!(checksum, Sha384::digest(FORWARD).to_vec());
+    assert_eq!(format!("{:x}\n", Sha384::digest(FORWARD)), PIN);
+    let guards: Guards = serde_json::from_str(GUARDS).unwrap();
+    assert_eq!(guards.must_be_empty, ["capability_read_tokens"]);
+    for table in guards.must_be_empty {
+        let used: bool = sqlx::query_scalar(&format!("SELECT EXISTS(SELECT 1 FROM {table})"))
+            .fetch_one(&mut *conn)
+            .await
+            .unwrap();
+        assert!(!used, "read authorization history must be preserved");
+    }
+    sqlx::raw_sql(INVERSE).execute(&mut *conn).await.unwrap();
+    sqlx::query("DELETE FROM _sqlx_migrations WHERE version=138")
+        .execute(conn)
+        .await
+        .unwrap();
+}
+
 pub(crate) async fn downgrade_unused(conn: &mut SqliteConnection) {
+    downgrade_read_unused(conn).await;
     assert!(
         down_if_unused(conn).await,
         "registry history must be preserved"
@@ -190,6 +219,7 @@ async fn capability_registry_checkpoint_upgrade_and_guarded_inverse_preserve_see
         .await
         .unwrap();
     let mut tx = used.pool.begin_with("BEGIN IMMEDIATE").await.unwrap();
+    downgrade_read_unused(&mut tx).await;
     assert!(!down_if_unused(&mut tx).await);
     tx.commit().await.unwrap();
     assert_eq!(

@@ -140,6 +140,7 @@ type CapabilityWriteFence =
 
 #[derive(Clone, Default)]
 struct CapabilityRegistryControls {
+    reads: std::sync::Arc<capability_registry::read::ReadRuntime>,
     writes_held: CapabilityWriteFence,
     lock_operations: bool,
     live_runners: capability_registry::runner::LiveRunners,
@@ -334,6 +335,7 @@ impl Store {
         self
     }
     pub async fn close(&self) {
+        self.capability_read_pool().close().await;
         // SQLx 0.8.6 can finish its permit wait before a checked-out
         // connection closes, or leave a late return in the idle queue. Its
         // actual connection count must reach zero before a stopped-namespace

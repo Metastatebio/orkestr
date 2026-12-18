@@ -107,6 +107,7 @@ async fn populated_payload_prefix_upgrade_preserves_all_rows_and_foreign_links()
         "production_parallel_deep_deferrals",
         "production_parallel_deep_notes",
         "production_parallel_deep_withdrawals",
+        "capability_read_tokens",
         "agent_timer_limits",
         "service_credentials",
         "message_request_sources",

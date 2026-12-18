@@ -162,8 +162,9 @@ async fn populated_plan_migration_round_trips_with_the_sqlx_checksum() {
             .await
             .unwrap();
     assert_eq!(checksum, Sha384::digest(forward).to_vec());
+    // Compare the restored chain immediately before the capability read migration.
     let restored_tip: (i64, Vec<u8>) = sqlx::query_as(
-        "SELECT version,checksum FROM _sqlx_migrations WHERE success=1 ORDER BY version DESC LIMIT 1",
+        "SELECT version,checksum FROM _sqlx_migrations WHERE success=1 AND version<138 ORDER BY version DESC LIMIT 1",
     )
     .fetch_one(&reopened.pool)
     .await
