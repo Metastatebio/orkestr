@@ -4,6 +4,7 @@ use super::{
     tests_binding::{link, pass, responses},
     tests_fixture::*,
     tests_whatsapp::{admit, admit_request, footer_request, owner_reply},
+    *,
 };
 use orkestr_v2_contracts::{InputAuthor, OwnerInputSource};
 
@@ -15,8 +16,7 @@ async fn lab_with_approval() -> Lab {
     lab
 }
 
-/// The two real shapes (Moteks "29 yes", 2026-12-16): the card text pasted
-/// back with the decision after an arrow, with or without the footer header.
+/// A decision after an arrow binds with or without the footer header.
 #[tokio::test]
 async fn the_owners_decision_under_a_pasted_card_is_recorded_the_first_time() {
     for (key, text) in [
@@ -46,6 +46,179 @@ async fn the_owners_decision_under_a_pasted_card_is_recorded_the_first_time() {
 }
 
 #[tokio::test]
+async fn whatsapp_scope_choice_and_approval_replies_record_the_exact_cards() {
+    let lab = Lab::new().await;
+    for number in 1..=50 {
+        let key = format!("fixture-{number}");
+        lab.open(&key, ask(&key, None)).await;
+    }
+    let task = lab.task("synthetic-publication").await;
+    let choice = RequestOpen {
+        request_kind: RequestKind::Choice,
+        options: vec![
+            RequestOption {
+                key: "scope".into(),
+                label: "Review scope".into(),
+            },
+            RequestOption {
+                key: "hold".into(),
+                label: "Hold".into(),
+            },
+        ],
+        ..ask("direction", Some(task))
+    };
+    let scope = lab.open("scope-choice", choice).await;
+    let explicit = lab
+        .open("explicit", approval("draft", Some(task), 'a'))
+        .await;
+    let pasted = lab.open("pasted", approval("final", Some(task), 'b')).await;
+    let unrelated = lab
+        .open("unrelated", approval("later", Some(task), 'c'))
+        .await;
+    assert_eq!(
+        [
+            scope.short_ref.as_str(),
+            explicit.short_ref.as_str(),
+            pasted.short_ref.as_str()
+        ],
+        ["R-51", "R-52", "R-53"]
+    );
+
+    let choice_reply = lab
+        .message("scope-reply", "R-51 scope", Some(InputAuthor::Owner))
+        .await;
+    let explicit_reply = lab
+        .message("explicit-reply", "R-52 approve", Some(InputAuthor::Owner))
+        .await;
+    let pasted_words =
+        "—\n*Needs you here (4)*\nR-53 · Publish the final draft? Reply 53 yes / 53 no\n\nYES";
+    let pasted_reply = owner_reply(
+        &lab,
+        "pasted-reply",
+        pasted_words,
+        &[(53, pasted.revision), (54, unrelated.revision)],
+        false,
+    )
+    .await;
+
+    assert_eq!(pass(lab.store()).await, 3);
+    let detail = lab.detail(task).await;
+    for (request, source, value) in [
+        (
+            scope,
+            choice_reply,
+            ResponseValue::Choice {
+                option: "scope".into(),
+                note: None,
+            },
+        ),
+        (
+            explicit,
+            explicit_reply,
+            ResponseValue::Approval {
+                decision: ApprovalDecision::Approve,
+                action_digest: "a".repeat(64),
+                note: None,
+            },
+        ),
+        (
+            pasted,
+            pasted_reply,
+            ResponseValue::Approval {
+                decision: ApprovalDecision::Approve,
+                action_digest: "b".repeat(64),
+                note: None,
+            },
+        ),
+    ] {
+        let request = detail
+            .requests
+            .iter()
+            .find(|item| item.id == request.id)
+            .unwrap();
+        let answer = request.answer.as_ref().unwrap();
+        assert_eq!(answer.source_message_id, Some(source));
+        assert_eq!(answer.value, value);
+        assert_eq!(answer.binding, Some(MessageBinding::ExplicitRef));
+        assert_eq!(responses(&lab, source).await, 1);
+    }
+    let unrelated = detail
+        .requests
+        .iter()
+        .find(|item| item.id == unrelated.id)
+        .unwrap();
+    assert_eq!(unrelated.state, RequestState::Open);
+    assert_eq!(pass(lab.store()).await, 0);
+    lab.finish().await;
+}
+
+#[tokio::test]
+async fn quoted_and_pasted_cards_reuse_the_ledgers_approval_words() {
+    for (word, decision) in [
+        ("approve", ApprovalDecision::Approve),
+        ("JA", ApprovalDecision::Approve),
+        ("evet", ApprovalDecision::Approve),
+        ("no", ApprovalDecision::Decline),
+        ("nein", ApprovalDecision::Decline),
+        ("hayır", ApprovalDecision::Decline),
+    ] {
+        let lab = Lab::new().await;
+        let task = lab.task("synthetic-approval").await;
+        for (number, quoted, digest) in [(1, false, 'a'), (2, true, 'b')] {
+            let card = lab
+                .open(
+                    &format!("approval-{number}"),
+                    approval(&format!("publish-{number}"), Some(task), digest),
+                )
+                .await;
+            assert_eq!(parse_request_ref(&card.short_ref), Some(number));
+            let words = if quoted {
+                word.into()
+            } else {
+                format!("{CARD}\n--> {word}")
+            };
+            let source = owner_reply(
+                &lab,
+                &format!("answer-{number}"),
+                &words,
+                &[(number, card.revision)],
+                quoted,
+            )
+            .await;
+            assert_eq!(pass(lab.store()).await, 1, "{word}");
+            let detail = lab.detail(task).await;
+            let answer = detail
+                .responses
+                .iter()
+                .find(|response| response.source_message_id == Some(source))
+                .unwrap_or_else(|| panic!("missing response for {word}, quoted={quoted}"));
+            assert_eq!(answer.request_id, card.id);
+            assert_eq!(
+                answer.value,
+                ResponseValue::Approval {
+                    decision,
+                    action_digest: digest.to_string().repeat(64),
+                    note: None,
+                }
+            );
+            let request = detail
+                .requests
+                .iter()
+                .find(|request| request.id == card.id)
+                .unwrap();
+            assert_eq!(
+                request.state,
+                match decision {
+                    ApprovalDecision::Approve => RequestState::Satisfied,
+                    ApprovalDecision::Decline => RequestState::Declined,
+                }
+            );
+        }
+        lab.finish().await;
+    }
+}
+
+#[tokio::test]
 async fn a_pasted_card_never_widens_what_counts_as_an_answer() {
     let lab = lab_with_approval().await;
     lab.open("second", ask("address", None)).await;
@@ -57,6 +230,8 @@ async fn a_pasted_card_never_widens_what_counts_as_an_answer() {
         (format!("{CARD}\n\n --> I SAID YESSS!!!"), &[(1, 1)][..]),
         (format!("{CARD}\n--> yes please"), &[(1, 1)]),
         (format!("{CARD}\n--> yes?"), &[(1, 1)]),
+        (format!("{CARD}\n--> yes / no"), &[(1, 1)]),
+        (format!("{CARD}\n--> scope"), &[(1, 1)]),
         (format!("{CARD}\n-->"), &[(1, 1)]),
         (two_cards, &[(1, 1), (2, 1)]),
         (foreign, &[(1, 1)]),
@@ -72,6 +247,16 @@ async fn a_pasted_card_never_widens_what_counts_as_an_answer() {
     {
         owner_reply(&lab, &format!("bad-{i}"), &text, items, false).await;
     }
+    let mut mismatched = footer_request(
+        "mismatched",
+        &format!("{CARD}\n--> YES"),
+        &[(1, 1)],
+        false,
+        InputAuthor::Owner,
+        None,
+    );
+    mismatched.text = format!("[WhatsApp: Example]\n\nOwner: {CARD}\n--> NO");
+    admit_request(&lab, lab.case.adapter(), mismatched).await;
     pass(lab.store()).await;
     assert_eq!(lab.count("SELECT count(*) FROM ledger_responses").await, 0);
     lab.finish().await;

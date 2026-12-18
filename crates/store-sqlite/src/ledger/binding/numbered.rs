@@ -63,11 +63,14 @@ pub(super) async fn bind(
         );
     }
     let source = super::super::request_source::source(tx, &request, &candidate.owner).await?;
+    if (source.is_some() || request.kind == RequestKind::Approval)
+        && input.edit_notice.is_none()
+        && !super::super::whatsapp_binding::words_match(&input.text, &evidence.text)
+    {
+        return Ok(Link::unbound(MessageBinding::Ambiguous, Some(id)));
+    }
     let value = if let Some(source) = source {
-        if !natural::source_current(tx, candidate, &request, &source, accepted).await?
-            || (input.edit_notice.is_none()
-                && !super::super::whatsapp_binding::words_match(&input.text, &evidence.text))
-        {
+        if !natural::source_current(tx, candidate, &request, &source, accepted).await? {
             return Ok(Link::unbound(MessageBinding::Ambiguous, Some(id)));
         }
         natural::value(&request, answer)

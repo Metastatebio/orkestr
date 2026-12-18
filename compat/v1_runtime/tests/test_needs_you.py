@@ -141,6 +141,29 @@ class NeedsYouTests(unittest.TestCase):
         self.ledger.acknowledge(key + "-reply", dict(outcome=outcome, deliveredAt=at,
             parentPublicMessageId=key, outboxJobId=key + "-outbox", **extra))
 
+    def test_pasted_footer_carries_delivery_evidence_to_core(self):
+        self.export("older", 2)
+        self.ack("older", "2026-01-02T03:04:01Z",
+                 connectorMessageIds=["older-id"], footerMessageIds=["older-id"])
+        words = FOOTER.replace("2 ·", "R-2 ·") + "\n\nYES"
+        data = self.enqueue("pasted", "[WhatsApp: Example]\n\n" + words)
+        self.assertEqual(data["whatsapp_ledger_reply"],
+                         dict(text=words, items=[dict(number=2, revision=1)], quoted=False))
+        self.assertEqual(self.enqueue("foreign", words, chatId="other")["whatsapp_ledger_reply"]["items"], [])
+        self.assertNotIn("whatsapp_ledger_reply", self.enqueue("member-paste", words,
+                                                              author=dict(OWNER, role="member")))
+        for key, explicit in [("scope", "R-51 scope"), ("approve", "R-52 approve")]:
+            self.assertNotIn("whatsapp_ledger_reply", self.enqueue(key, explicit))
+        self.export("latest")
+        self.ack("latest", "2026-01-02T03:04:02Z", connectorMessageIds=["latest-id"])
+        self.assertEqual(self.enqueue("stale-paste", words)["whatsapp_ledger_reply"]["items"], [])
+        quoted = self.enqueue("quoted-paste", words, replyTo=dict(messageId="older-id", isOwnReply=True))
+        self.assertEqual(quoted["whatsapp_ledger_reply"],
+                         dict(text=words, items=[dict(number=2, revision=1)], quoted=True))
+        request = {}
+        needs_you.add_intake(self.peer, data, request)
+        self.assertEqual(request["whatsapp_ledger_reply"], data["whatsapp_ledger_reply"])
+
     def test_latest_final_without_a_footer_blocks_unquoted_numbers_but_preserves_exact_quotes(self):
         self.export("older", 2)
         self.ack("older", "2026-01-02T03:04:01Z",

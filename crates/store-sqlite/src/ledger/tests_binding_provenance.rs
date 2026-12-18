@@ -296,9 +296,7 @@ async fn the_agent_receives_notes_but_cannot_bind_them_as_owner_answers() {
     lab.finish().await;
 }
 
-/// Speaking Radar R-13 (2026-12-11): the thread cited a transport id that is
-/// not a Core message. That is "unknown", not a refused owner message, so the
-/// thread learns to cite the Core id; nothing is bound either way.
+/// A transport ID is reported as unknown so the caller can cite the Core ID.
 #[tokio::test]
 async fn an_id_core_does_not_know_is_unknown_not_a_refused_owner_message() {
     let mut lab = Lab::new().await;
