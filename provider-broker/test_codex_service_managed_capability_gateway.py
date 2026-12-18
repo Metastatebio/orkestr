@@ -569,23 +569,41 @@ class DispatchTests(unittest.TestCase):
             mode = stat.S_IMODE(next(lab.audit_dir.glob('*.jsonl')).stat().st_mode)
             self.assertEqual((stat.S_IMODE(lab.audit_dir.stat().st_mode), mode), (0o700, 0o600))
 
-    def test_credentials_are_declared_names_through_the_credential_socket_only(self):
+    def test_credentials_use_only_pinned_invocation_files(self):
         lab = Lab(self)
-        lab.grant(PUBLISH)
-        result = lab.serve(gateway.CALL, call(PUBLISH, 'publish', {'site': 'fixture'}))
-        self.assertEqual(result['outcome'], 'succeeded')
-        [argv] = lab.launched()
+        runner = lab.gateway.runner
+        installed = lab.gateway.installed.get(PUBLISH, VERSION)
+        plan = runner.prepare(installed, 'publish')
+        invocation = '55555555-5555-4555-8555-555555555555'
+        snapshot = installed.snapshot('publish', invocation, lab.audit_dir)
+        deadline = int(time.time() * 1000) + 5000
+        request = {'invocation': invocation, 'scope': {'conversation': CONVERSATION},
+                   'deadline_at_ms': deadline}
+        with patch.object(gateway.dispatch, 'provider_secret', return_value=SECRET_VALUE.encode()) as provider:
+            with self.assertRaisesRegex(Refused, 'capability_credentials_unavailable'):
+                runner.deliver(plan, snapshot, request, {'credentials': ['wrong-name']})
+            provider.assert_not_called()
+            delivery = runner.deliver(plan, snapshot, request, {'credentials': ['fixture-site-token']})
+        _, metadata, _ = provider.call_args.args
+        self.assertEqual((metadata['invocation'], metadata['unit'], metadata['name']),
+                         (invocation, gateway.unit_name(invocation), 'fixture-site-token'))
+        _, argv = runner.command(plan, snapshot, (), invocation, CONVERSATION, deadline, 5000, delivery)
         properties = [item[len('--property='):] for item in argv if item.startswith('--property=')]
-        self.assertEqual([p for p in properties if p.startswith('LoadCredential=')],
-                         ['LoadCredential=fixture-site-token:/run/orkestr-credentials/socket'])
-        self.assertIn('RestrictAddressFamilies=AF_INET AF_INET6', properties)
+        [credential] = [p for p in properties if p.startswith('LoadCredential=')]
+        source = snapshot.directory / 'credential-fixture-site-token'
+        self.assertEqual(credential, 'LoadCredential=fixture-site-token:' + str(source))
+        self.assertEqual(stat.S_IMODE(source.stat().st_mode), 0o600)
+        self.assertTrue(source.is_file())
         self.assertIn('User=61234', properties)
+        self.assertIn('RestrictAddressFamilies=AF_INET AF_INET6', properties)
+        self.assertNotIn(SECRET_VALUE, json.dumps(argv))
+        self.assertNotIn(runner.credential_socket, json.dumps(argv))
+        runner.firewall(plan.identity[0], plan.endpoints, 1)
+        runner.firewall(plan.identity[0], (), 1)
         rules = lab.nft.read_text()
         self.assertIn('meta skuid 61234 ip daddr 192.0.2.17 tcp dport 443 accept', rules)
         self.assertIn('meta skuid 61234 drop', rules)
         self.assertTrue(rules.endswith('delete table inet orkestr_cap_61234\n'))
-        self.assertNotIn('PrivateNetwork=yes', properties)
-        self.assertNotIn(SECRET_VALUE, json.dumps(argv))
 
     def test_transport_retry_is_a_receipt_lookup_and_runs_once(self):
         lab = Lab(self)
