@@ -256,9 +256,10 @@ class Package:
             # Grant-gated host tools need the split managed surface and the
             # Core-written conversation grants (ORK-921 W1-04).
             require(self.identity_split,'capability_gateway_configuration')
-            from .capability_gateway import validate_configuration, validate_dispatch_selection
+            from .capability_gateway import validate_configuration
             validate_configuration(value['capability_gateway'],value)
-            validate_dispatch_selection(value['capability_gateway'], self.beta.get('capability_registry', {}))
+        from .capability_gateway import validate_dispatch_selection
+        validate_dispatch_selection(value.get('capability_gateway', {}), self.beta.get('capability_registry', {}))
         if 'desk_login' in value:
             selected=value['desk_login']
             require(self.identity_split and type(selected) is dict and set(selected)=={'path','sha256'} and

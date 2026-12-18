@@ -1592,13 +1592,16 @@ def validate_configuration(value, runtime):
 
 
 def validate_dispatch_selection(gateway, registry):
-    if 'dispatch_version' not in gateway:
-        return
     reason = 'capability_dispatch_registry_mismatch'
-    require(type(registry) is dict and registry.get('lock_operations') is True, reason)
+    require(type(registry) is dict, reason)
     runners = registry.get('live_runners', {})
+    require(type(runners) is dict, reason)
+    if 'dispatch_version' not in gateway:
+        require(not runners, reason)
+        return
+    require(registry.get('lock_operations') is True, reason)
     watchers = gateway.get('watchers', [])
-    require(type(runners) is dict and set(runners) == {row['id'] for row in watchers}, reason)
+    require(set(runners) == {row['id'] for row in watchers}, reason)
     for row in watchers:
         pin = runners[row['id']]
         require(type(pin) is dict and set(pin) == {'target', 'package_sha256'} and pin['target'] == row['target'], reason)
