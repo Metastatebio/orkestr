@@ -1,5 +1,5 @@
 //! Real ordinary Store capabilities and fake owned Unix sockets; no registration.
-#[path = "../src/automatic_reply_transport.rs"]
+#[path = "../src/runtime/automatic_reply_transport.rs"]
 mod automatic_reply_transport;
 #[path = "automatic_reply_transport/fixture.rs"]
 mod fixture;
