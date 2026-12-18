@@ -1,5 +1,7 @@
 //! WhatsApp chat identity and endpoints.
 
+#[cfg(unix)]
+pub mod automatic_reply_transport;
 pub mod ingress_peer;
 pub mod rendering;
 pub mod whatsapp_chats;
