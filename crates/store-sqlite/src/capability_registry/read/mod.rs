@@ -1,12 +1,17 @@
 //! Receipt-bound projections. Only Core authenticates, scopes and opens the store.
-//! Read requests change only their audit trail.
+//! Read requests use a separate read-only pool and in-memory counters.
 mod projections;
 
 use super::*;
 use orkestr_v2_contracts::capability::Operation;
 use serde::Deserialize;
 use serde_json::Value;
-use sqlx::SqliteConnection;
+use sqlx::{sqlite::SqlitePoolOptions, Acquire, SqliteConnection};
+use std::sync::{
+    atomic::{AtomicBool, AtomicU64, Ordering},
+    Arc,
+};
+use std::time::{Duration, Instant};
 use uuid::Uuid;
 
 const CONVERSATION: &str = "core:read:conversation";
@@ -21,6 +26,9 @@ const ALL_ACTIVITY: &str = "core:read:all-activity";
 const ALL_TIMERS: &str = "core:read:all-timers";
 const GRANT_STATE: &str = "core:read:grant-state";
 
+// Matches CoreHttp.DISPATCH_VERSION in the gateway. W1-04b supplies the
+// attested socket handler and selects a version on both sides.
+pub const DISPATCH_VERSION: Option<u32> = None;
 pub const TOKEN_HEADER: &str = "x-orkestr-capability-token";
 const MAX_AGE_MS: i64 = 30 * 24 * 60 * 60 * 1000;
 const INPUT_AGE_MS: i64 = 7 * 24 * 60 * 60 * 1000;
@@ -68,8 +76,8 @@ pub(super) async fn mint(
     let raw = format!("{}{}", Uuid::new_v4().simple(), Uuid::new_v4().simple());
     let saved = sqlx::query(
         "INSERT INTO capability_read_tokens(
-             receipt_seq,token_hash,agent_grant_generation,run_id,dispatch_fence,lease_generation,domains)
-         SELECT a.seq,?1,g.generation,r.id,r.dispatch_fence,r.lease_generation,?2
+             receipt_seq,token_hash,agent_grant_generation,run_id,dispatch_fence,domains)
+         SELECT a.seq,?1,g.generation,r.id,r.dispatch_fence,?2
          FROM capability_audit a
          JOIN capability_versions v ON v.seq=a.capability_seq
          JOIN agent_timer_grants g ON g.owner_id=v.owner_id AND g.conversation_id=a.conversation_id
@@ -109,26 +117,6 @@ pub enum Route {
 }
 
 impl Route {
-    fn audit_name(self) -> &'static str {
-        match self {
-            Self::Conversations => "conversations",
-            Self::Conversation => "conversation",
-            Self::Bindings => "bindings",
-            Self::RunHealth => "run-health",
-            Self::DeadlineCuts => "deadline-cuts",
-            Self::Windows => "windows",
-            Self::WindowQueue => "window-queue",
-            Self::Inputs => "inputs",
-            Self::Posts => "posts",
-            Self::Activity => "activity",
-            Self::Message => "message-by-key",
-            Self::Timers => "timers",
-            Self::TimerPauses => "timer-pauses",
-            Self::GrantCheck => "grant-check",
-            Self::ProviderPolicy => "provider-policy",
-        }
-    }
-
     fn permission(self) -> &'static str {
         match self {
             Self::Conversations => ALL_CONVERSATIONS,
@@ -161,6 +149,7 @@ impl Route {
 pub struct Query {
     pub after: Option<i64>,
     pub after_position: Option<i64>,
+    pub after_ms: Option<i64>,
     pub limit: Option<i64>,
     pub state: Option<String>,
     pub since_ms: Option<i64>,
@@ -210,6 +199,9 @@ impl ReadRequest {
                 .as_ref()
                 .is_none_or(|check| hex64(&check.file_sha256))
             && q.after.is_none_or(|n| n >= 0)
+            && q.after_ms
+                .is_none_or(|n| n >= 0 && matches!(route, Route::Posts))
+            && (!matches!(route, Route::Posts) || q.after.is_some() == q.after_ms.is_some())
             && q.after_position
                 .is_none_or(|n| n >= 0 && matches!(route, Route::WindowQueue) && q.after.is_none())
             && q.limit.is_none_or(|n| (1..=self.max_limit()).contains(&n))
@@ -286,22 +278,22 @@ fn hex64(value: &str) -> bool {
 
 #[derive(FromRow)]
 struct Scope {
-    receipt_seq: i64,
     owner_id: String,
     conversation_id: String,
     domains: String,
+    input_revision: i64,
     eligible: bool,
 }
 
 async fn token_scope(tx: &mut SqliteConnection, token_hash: &str, now: i64) -> Result<Scope> {
     sqlx::query_as(
-            "SELECT a.seq AS receipt_seq,v.owner_id,a.conversation_id,t.domains,
+            "SELECT v.owner_id,a.conversation_id,t.domains,x.revision AS input_revision,
              (t.revoked=0 AND a.outcome='running' AND a.deadline_at_ms>?2
               AND v.lifecycle='active' AND v.current_install=1
               AND v.health_ok=1 AND v.health_observed_at_ms<=?2 AND v.health_valid_until_ms>?2
               AND cg.enabled IS 1 AND ag.grant_hash IS NOT NULL AND ag.generation=t.agent_grant_generation
               AND r.state IN ('starting','running') AND r.dispatch_state='delivery_unknown'
-              AND r.dispatch_fence=t.dispatch_fence AND r.lease_generation=t.lease_generation
+              AND r.dispatch_fence=t.dispatch_fence
               AND r.lease_deadline_ms>?2
               AND NOT EXISTS(SELECT 1 FROM restricted_threads WHERE conversation_id=a.conversation_id AND enabled=1)
               AND NOT EXISTS(SELECT 1 FROM whatsapp_chat_provisions
@@ -309,6 +301,7 @@ async fn token_scope(tx: &mut SqliteConnection, token_hash: &str, now: i64) -> R
              FROM capability_read_tokens t JOIN capability_audit a ON a.seq=t.receipt_seq
              JOIN capability_versions v ON v.seq=a.capability_seq
              JOIN production_runs r ON r.id=t.run_id AND r.owner_id=v.owner_id AND r.conversation_id=a.conversation_id
+             JOIN execution_revisions x ON x.conversation_id=a.conversation_id
              LEFT JOIN capability_chat_grants cg ON cg.capability_seq=v.seq AND cg.conversation_id=a.conversation_id
              LEFT JOIN agent_timer_grants ag ON ag.owner_id=v.owner_id AND ag.conversation_id=a.conversation_id
              WHERE t.token_hash=?1",
@@ -321,42 +314,109 @@ async fn token_scope(tx: &mut SqliteConnection, token_hash: &str, now: i64) -> R
         .ok_or(ResourceError::NotFound)
 }
 
+#[derive(Default)]
+pub(crate) struct ReadRuntime {
+    pool: std::sync::OnceLock<sqlx::SqlitePool>,
+    // Fixed cardinality, no receipt or request content. Sample at powers of two.
+    outcomes: [AtomicU64; 4],
+}
+
+impl ReadRuntime {
+    fn record(&self, result: &Result<Value>) {
+        let (index, outcome) = match result {
+            Ok(_) => (0, "allowed"),
+            Err(ResourceError::Invalid) => (1, "invalid"),
+            Err(ResourceError::Unavailable) => (2, "unavailable"),
+            Err(_) => (3, "denied"),
+        };
+        let count = self.outcomes[index]
+            .fetch_add(1, Ordering::Relaxed)
+            .wrapping_add(1);
+        if count.is_power_of_two() {
+            eprintln!("orkestr-v2-server capability_read_count outcome={outcome} count={count}");
+        }
+    }
+}
+
+struct ReadCancellation(Arc<AtomicBool>);
+
+impl Drop for ReadCancellation {
+    fn drop(&mut self) {
+        self.0.store(true, Ordering::Relaxed);
+    }
+}
+
 impl Store {
     pub async fn capability_read(&self, token: &str, request: &ReadRequest) -> Result<Value> {
+        let result = self.capability_read_snapshot(token, request).await;
+        self.capability_registry.reads.record(&result);
+        result
+    }
+
+    pub(crate) fn capability_read_pool(&self) -> &sqlx::SqlitePool {
+        self.capability_registry.reads.pool.get_or_init(|| {
+            SqlitePoolOptions::new()
+                .max_connections(2)
+                .acquire_timeout(Duration::from_millis(100))
+                .connect_lazy_with(
+                    sqlx::sqlite::SqliteConnectOptions::new()
+                        .filename(self.pool.connect_options().get_filename())
+                        .read_only(true)
+                        .busy_timeout(Duration::from_millis(25)),
+                )
+        })
+    }
+
+    async fn capability_read_snapshot(&self, token: &str, request: &ReadRequest) -> Result<Value> {
         if !hex64(token) || self.check_capability_lock_operations().is_err() {
             return Err(ResourceError::NotFound);
         }
-        let token_hash = crate::digest(token);
-        let mut snapshot = self.pool.begin().await.map_err(unavailable)?;
-        let started_at = now_ms();
-        let scope = token_scope(&mut snapshot, &token_hash, started_at).await?;
-        let mut result = read(&mut snapshot, &scope, request, started_at).await;
-        snapshot.commit().await.map_err(unavailable)?;
+        let mut connection = self
+            .capability_read_pool()
+            .acquire()
+            .await
+            .map_err(unavailable)?;
+        let cancelled = ReadCancellation(Arc::new(AtomicBool::new(false)));
+        let signal = cancelled.0.clone();
+        let deadline = Instant::now() + Duration::from_secs(1);
+        let mut chunks = 3_000;
+        connection
+            .lock_handle()
+            .await
+            .map_err(unavailable)?
+            .set_progress_handler(1_000, move || {
+                chunks = i32::saturating_sub(chunks, 1);
+                chunks > 0 && !signal.load(Ordering::Relaxed) && Instant::now() < deadline
+            });
 
-        // Keep projection work out of Core's writer lock. Revalidate under
-        // the audit lock before returning any result from the read snapshot.
-        let mut tx = self.registry_write().await?;
-        let now = now_ms();
-        let current = token_scope(&mut tx, &token_hash, now).await?;
-        if !current.eligible || current.receipt_seq != scope.receipt_seq {
-            result = Err(ResourceError::NotFound);
+        let result = async {
+            let hash = crate::digest(token);
+            let mut snapshot = connection.begin().await.map_err(unavailable)?;
+            let started_at = now_ms();
+            let scope = token_scope(&mut snapshot, &hash, started_at).await?;
+            let value = read(&mut snapshot, &scope, request, started_at).await?;
+            snapshot.commit().await.map_err(unavailable)?;
+
+            // A new read snapshot observes grants, fences and deadlines that
+            // changed while the projection was in flight.
+            let current = token_scope(&mut connection, &hash, now_ms()).await?;
+            if !current.eligible {
+                return Err(ResourceError::NotFound);
+            }
+            if Instant::now() >= deadline
+                || (matches!(request.route, Route::Inputs | Route::DeadlineCuts)
+                    && current.input_revision != scope.input_revision)
+            {
+                return Err(ResourceError::Unavailable);
+            }
+            Ok(value)
         }
-        sqlx::query(
-            "INSERT INTO capability_read_audit(receipt_seq,route,outcome,at_ms) VALUES(?,?,?,?)",
-        )
-        .bind(scope.receipt_seq)
-        .bind(request.route.audit_name())
-        .bind(match &result {
-            Ok(_) => "allowed",
-            Err(ResourceError::Invalid) => "invalid",
-            Err(ResourceError::Unavailable) => "unavailable",
-            Err(_) => "denied",
-        })
-        .bind(now)
-        .execute(&mut *tx)
-        .await
-        .map_err(unavailable)?;
-        self.commit_registry_write(tx).await?;
+        .await;
+        connection
+            .lock_handle()
+            .await
+            .map_err(unavailable)?
+            .remove_progress_handler();
         result
     }
 }

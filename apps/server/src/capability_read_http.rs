@@ -8,7 +8,7 @@ use axum::{
 };
 use orkestr_v2_contracts::capability::registry::REGISTRY_BODY_MAX;
 use orkestr_v2_store_sqlite::capability_registry::read::{
-    GrantCheck, Query as ReadQuery, ReadRequest, Route, TOKEN_HEADER,
+    GrantCheck, Query as ReadQuery, ReadRequest, Route, DISPATCH_VERSION, TOKEN_HEADER,
 };
 
 pub(crate) fn router() -> Router<AppState> {
@@ -50,11 +50,25 @@ pub(crate) fn router() -> Router<AppState> {
             post(grant_check),
         )
         .layer(DefaultBodyLimit::max(REGISTRY_BODY_MAX))
-        .layer(middleware::from_fn(no_store))
+        .layer(middleware::from_fn(guard))
 }
 
-async fn no_store(request: axum::extract::Request, next: Next) -> Response {
-    let mut response = next.run(request).await;
+async fn guard(request: axum::extract::Request, next: Next) -> Response {
+    let mut response = if request.headers().contains_key(TOKEN_HEADER) {
+        let message = if DISPATCH_VERSION.is_none() {
+            "Capability reads are not enabled until attested dispatch (W1-04b)"
+        } else {
+            "Capability reads require the attested local dispatch socket"
+        };
+        Error(
+            StatusCode::SERVICE_UNAVAILABLE,
+            "capability_read_dispatch_not_enabled",
+            message,
+        )
+        .into_response()
+    } else {
+        next.run(request).await
+    };
     response
         .headers_mut()
         .insert(header::CACHE_CONTROL, HeaderValue::from_static("no-store"));
@@ -216,7 +230,11 @@ mod tests {
                     format!("Bearer {}", lab.bearer),
                     StatusCode::UNAUTHORIZED,
                 ),
-                (TOKEN_HEADER, "0".repeat(64), StatusCode::NOT_FOUND),
+                (
+                    TOKEN_HEADER,
+                    "0".repeat(64),
+                    StatusCode::SERVICE_UNAVAILABLE,
+                ),
             ] {
                 let body = if method == "POST" {
                     Body::from(format!(
@@ -245,6 +263,13 @@ mod tests {
                     response.headers().get(header::CACHE_CONTROL).unwrap(),
                     "no-store"
                 );
+                if field == TOKEN_HEADER {
+                    let bytes = axum::body::to_bytes(response.into_body(), 4096)
+                        .await
+                        .unwrap();
+                    let error: serde_json::Value = serde_json::from_slice(&bytes).unwrap();
+                    assert_eq!(error["code"], "capability_read_dispatch_not_enabled");
+                }
             }
         }
         drop(app);

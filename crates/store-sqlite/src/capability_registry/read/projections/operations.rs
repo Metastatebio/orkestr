@@ -1,5 +1,7 @@
 use super::*;
-use crate::history_import::timers::input::stop_revoked;
+use crate::{
+    production_runtime::stop_origin::PLATFORM_CUT_SQL, source_context::NOT_OWNER_STOP_SQL,
+};
 
 pub(super) async fn window_queue(
     tx: &mut SqliteConnection,
@@ -9,8 +11,12 @@ pub(super) async fn window_queue(
     state: Option<&str>,
 ) -> std::result::Result<Rows, sqlx::Error> {
     sqlx::query_as(&format!(
-        "{DIRECTORY}
-         SELECT q.position,json_object('position',q.position,'conversation_id',q.conversation_id,
+        "{DIRECTORY}, candidates AS MATERIALIZED (
+            SELECT * FROM execution_window_queue INDEXED BY capability_read_queue
+            WHERE owner_id=?1 AND position>?2 ORDER BY position LIMIT ?3
+         )
+         SELECT q.position,CASE WHEN d.conversation_id IS NOT NULL AND (?4 IS NULL OR q.state=?4)
+           THEN json_object('position',q.position,'conversation_id',q.conversation_id,
            'event_id',q.event_id,'input_kind',CASE
              WHEN a.author IN ('owner','member','v1_owner') THEN 'human'
              WHEN q.input_request_key LIKE 'automatic-host-result-%' THEN 'host_result'
@@ -33,8 +39,8 @@ pub(super) async fn window_queue(
                THEN json_object('verdict','warning','reason','original_binding_retired_or_ambiguous')
              WHEN r.state<>'succeeded' OR NOT EXISTS(SELECT 1 FROM production_acceptances WHERE run_id=r.id)
                THEN json_object('verdict','warning','reason','original_source_outcome_unresolved')
-             ELSE json_object('verdict','warning','reason','internal_evidence_unverified') END)
-         FROM execution_window_queue q JOIN visible d ON d.conversation_id=q.conversation_id
+             ELSE json_object('verdict','warning','reason','internal_evidence_unverified') END) END
+         FROM candidates q LEFT JOIN visible d ON d.conversation_id=q.conversation_id
          LEFT JOIN message_authors a ON a.message_id=q.message_id
          LEFT JOIN message_request_sources ms ON ms.message_id=q.message_id AND ms.owner_id=q.owner_id
          LEFT JOIN source_admission_fences f ON f.message_id=q.message_id
@@ -43,8 +49,7 @@ pub(super) async fn window_queue(
          LEFT JOIN session_bindings b ON b.id=r.session_id AND b.owner_id=r.owner_id
             AND b.conversation_id=r.conversation_id AND b.role='deep'
          {SETTINGS_JOIN}
-         WHERE q.owner_id=?1 AND q.position>?2 AND (?4 IS NULL OR q.state=?4)
-         ORDER BY q.position LIMIT ?3"
+         ORDER BY q.position"
     ))
     .bind(owner)
     .bind(after)
@@ -54,43 +59,144 @@ pub(super) async fn window_queue(
     .await
 }
 
+pub(super) async fn posts(
+    tx: &mut SqliteConnection,
+    scope: &Scope,
+    request: &ReadRequest,
+    since: i64,
+    can_read_operator_posts: bool,
+) -> Result<Value> {
+    let selected = request.query.conversation.as_ref().map(ToString::to_string);
+    let author = request.query.author.as_deref();
+    let text = can_read_operator_posts
+        && selected.as_ref() == Some(&scope.conversation_id)
+        && author == Some("operator");
+    let (index, selector) = if selected.is_some() && author.is_some() {
+        (
+            "capability_read_posts_chat",
+            "AND conversation_id=?6 AND author=?5",
+        )
+    } else {
+        ("capability_read_posts", "")
+    };
+    let cursor = request.query.after_ms.unwrap_or(since);
+    let after = if cursor < since { 0 } else { request.after() };
+    let limit = request.limit();
+    // Two index ranges keep equal timestamps bounded even when many posts
+    // share one timestamp. The merge sorts at most two limited keysets.
+    let mut rows: Vec<(i64, i64, Option<String>)> = sqlx::query_as(&format!(
+        "{DIRECTORY}, same_time AS MATERIALIZED (
+            SELECT rowid AS cursor,created_ms FROM conversation_posts INDEXED BY {index}
+            WHERE owner_id=?1 AND created_ms=?4 AND rowid>?2 {selector}
+            ORDER BY rowid LIMIT ?3
+         ), later AS MATERIALIZED (
+            SELECT rowid AS cursor,created_ms FROM conversation_posts INDEXED BY {index}
+            WHERE owner_id=?1 AND created_ms>?4 {selector}
+            ORDER BY created_ms,rowid LIMIT ?3
+         ), candidates AS MATERIALIZED (
+            SELECT * FROM same_time UNION ALL SELECT * FROM later ORDER BY created_ms,cursor LIMIT ?3
+         )
+         SELECT c.cursor,c.created_ms,CASE WHEN d.conversation_id IS NOT NULL
+              AND (?5 IS NULL OR p.author=?5) AND (?6 IS NULL OR p.conversation_id=?6)
+           THEN json_patch(json_object('conversation_id',p.conversation_id,
+              'post_id',p.id,'author',p.author,'created_ms',p.created_ms,
+              'delivered_ms',p.delivered_ms,'request_key',p.request_key,'after_sequence',p.after_sequence),
+              CASE WHEN ?7 THEN json_object('text',p.text) ELSE '{{}}' END) END
+         FROM candidates c JOIN conversation_posts p ON p.rowid=c.cursor
+         LEFT JOIN visible d ON d.conversation_id=p.conversation_id
+         ORDER BY c.created_ms,c.cursor"
+    ))
+    .bind(&scope.owner_id).bind(after).bind(limit+1).bind(cursor.max(since))
+    .bind(author).bind(selected).bind(text).fetch_all(tx).await.map_err(unavailable)?;
+    let next = if rows.len() as i64 > limit {
+        rows.pop();
+        rows.last().map(|(row, ms, _)| (*row, *ms))
+    } else {
+        None
+    };
+    let mut output = page(
+        rows.into_iter().map(|(row, _, body)| (row, body)).collect(),
+        limit,
+    )?;
+    output["next_after"] = json!(next.map(|(row, _)| row));
+    output["next_after_ms"] = json!(next.map(|(_, ms)| ms));
+    Ok(output)
+}
+
+// Production writes each boundary's through-scope at or after the event
+// sequence minus one. Seek that key first, then inspect the event and Stop
+// provenance. An ambiguous oversized history refuses the projection.
+fn stop_revoked(cut: &str) -> String {
+    format!("CASE WHEN {cut} IS NOT NULL AND d.conversation_id IS NOT NULL THEN (
+        WITH boundaries AS MATERIALIZED (
+            SELECT event_id FROM production_stop_boundaries INDEXED BY capability_read_stop_boundaries
+            WHERE owner_id=t.owner_id AND conversation_id=t.conversation_id
+              AND through_scope_sequence>={cut}-1 ORDER BY through_scope_sequence DESC LIMIT 257
+        )
+        SELECT CASE
+            WHEN EXISTS(SELECT 1 FROM boundaries b JOIN events e ON e.id=b.event_id
+                JOIN production_cancellations sc ON sc.event_id=e.id
+                WHERE e.sequence>{cut} AND NOT ({PLATFORM_CUT_SQL} OR {NOT_OWNER_STOP_SQL}))
+            THEN 1
+            WHEN (SELECT count(*) FROM boundaries)>256 THEN NULL
+            WHEN {cut}>0 AND NOT EXISTS(SELECT 1 FROM boundaries b JOIN events e ON e.id=b.event_id
+                WHERE e.sequence>={cut}) THEN 1
+            ELSE 0 END
+    ) END")
+}
+
 pub(super) async fn timers(
     tx: &mut SqliteConnection,
     owner: &str,
     after: i64,
     limit: i64,
-) -> std::result::Result<Rows, sqlx::Error> {
-    let durable_stop = stop_revoked("a.owner_id", "a.conversation_id", "a.stop_sequence");
-    let tracker_stop = stop_revoked("k.owner_id", "k.conversation_id", "k.stop_sequence");
-    sqlx::query_as(&format!(
-        "{DIRECTORY}, timer_page AS (
-            SELECT t.rowid AS cursor,t.namespace,t.generation,t.conversation_id,t.schedule_json,t.next_due_ms,
+) -> Result<Rows> {
+    let durable_stop = stop_revoked("a.stop_sequence");
+    let tracker_stop = stop_revoked("k.stop_sequence");
+    let rows: Vec<(i64, bool, Option<String>)> = sqlx::query_as(&format!(
+        "{DIRECTORY}, candidates AS MATERIALIZED (
+            SELECT rowid AS cursor,* FROM dormant_timers INDEXED BY capability_read_timers
+            WHERE owner_id=?1 AND state='enabled' AND rowid>?2 ORDER BY rowid LIMIT ?3
+         ), timer_page AS MATERIALIZED (
+            SELECT t.cursor,d.conversation_id IS NOT NULL AS visible,t.namespace,t.generation,t.conversation_id,t.schedule_json,t.next_due_ms,
               p.pause_until_ms, q.pause_until_ms AS policy_pause_until_ms, q.skip_dates_json,q.skip_timezone,
-              a.authority_id IS NOT NULL OR k.namespace IS NOT NULL AS has_authority,
-              (a.authority_id IS NOT NULL AND NOT {durable_stop})
-                  OR (k.namespace IS NOT NULL AND NOT {tracker_stop}) AS armed
-            FROM dormant_timers t JOIN visible d ON d.conversation_id=t.conversation_id
+              a.authority_id IS NOT NULL AS durable_present,k.namespace IS NOT NULL AS tracker_present,
+              {durable_stop} AS durable_revoked,{tracker_stop} AS tracker_revoked
+            FROM candidates t LEFT JOIN visible d ON d.conversation_id=t.conversation_id
             LEFT JOIN durable_timer_authorities a ON a.owner_id=t.owner_id AND a.namespace=t.namespace
               AND a.generation=t.generation AND a.conversation_id=t.conversation_id
             LEFT JOIN tracker_scan_authorities k ON k.owner_id=t.owner_id AND k.namespace=t.namespace
               AND k.generation=t.generation AND k.conversation_id=t.conversation_id
             LEFT JOIN conversation_timer_pauses p ON p.owner_id=t.owner_id AND p.conversation_id=t.conversation_id
             LEFT JOIN timer_policies q ON q.owner_id=t.owner_id AND q.namespace=t.namespace
-            WHERE t.owner_id=?1 AND t.state='enabled' AND t.rowid>?2 ORDER BY t.rowid LIMIT ?3
+         ), verdicts AS MATERIALIZED (
+            SELECT *,
+                (durable_present AND NOT durable_revoked) OR (tracker_present AND NOT tracker_revoked) AS armed
+            FROM timer_page
          )
-         SELECT cursor,json_object('namespace',namespace,'generation',generation,
+         SELECT cursor,visible AND armed IS NULL,CASE WHEN visible THEN json_object('namespace',namespace,'generation',generation,
             'conversation_id',conversation_id,'schedule',json(schedule_json),'next_due_ms',next_due_ms,
             'controller_armed',json(CASE WHEN armed THEN 'true' ELSE 'false' END),
-            'stop_revoked',json(CASE WHEN has_authority AND NOT armed THEN 'true' ELSE 'false' END),
+            'stop_revoked',json(CASE WHEN (durable_present OR tracker_present) AND NOT armed THEN 'true' ELSE 'false' END),
             'pause_until_ms',pause_until_ms,'policy_pause_until_ms',policy_pause_until_ms,
-            'skip_dates',json(coalesce(skip_dates_json,'[]')),'skip_timezone',skip_timezone)
-         FROM timer_page ORDER BY cursor"
+            'skip_dates',json(coalesce(skip_dates_json,'[]')),'skip_timezone',skip_timezone) END
+         FROM verdicts ORDER BY cursor"
     ))
     .bind(owner)
     .bind(after)
     .bind(limit)
     .fetch_all(tx)
     .await
+    .map_err(unavailable)?;
+    rows.into_iter()
+        .map(|(cursor, uncertain, body)| {
+            if uncertain {
+                Err(ResourceError::Unavailable)
+            } else {
+                Ok((cursor, body))
+            }
+        })
+        .collect()
 }
 
 pub(super) async fn timer_pauses(
@@ -101,13 +207,15 @@ pub(super) async fn timer_pauses(
     min_until: i64,
 ) -> std::result::Result<Rows, sqlx::Error> {
     sqlx::query_as(&format!(
-        "{DIRECTORY}
-         SELECT d.row_sequence,json_object('conversation_id',p.conversation_id,
+        "{DIRECTORY}, {DIRECTORY_PAGE}
+         SELECT c.row_sequence,CASE WHEN p.pause_until_ms>=?4
+           THEN json_object('conversation_id',p.conversation_id,
           'pause_until_ms',p.pause_until_ms,'updated_ms',p.updated_ms,'enabled_timers',
-          (SELECT count(*) FROM dormant_timers t
-           WHERE t.owner_id=p.owner_id AND t.conversation_id=p.conversation_id AND t.state='enabled'))
-         FROM visible d JOIN conversation_timer_pauses p ON p.owner_id=d.owner_id AND p.conversation_id=d.conversation_id
-         WHERE d.row_sequence>?2 AND p.pause_until_ms>=?4 ORDER BY d.row_sequence LIMIT ?3"
+          (SELECT count(*) FROM (SELECT 1 FROM dormant_timers t INDEXED BY capability_read_timer_chat
+           WHERE t.owner_id=p.owner_id AND t.conversation_id=p.conversation_id AND t.state='enabled' LIMIT 1000))) END
+         FROM directory_page c LEFT JOIN visible d ON d.conversation_id=c.conversation_id
+         LEFT JOIN conversation_timer_pauses p ON p.owner_id=d.owner_id AND p.conversation_id=d.conversation_id
+         ORDER BY c.row_sequence"
     ))
     .bind(owner)
     .bind(after)

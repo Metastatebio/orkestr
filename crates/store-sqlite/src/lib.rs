@@ -144,6 +144,7 @@ struct CapabilityRegistryControls {
     lock_operations: bool,
     live_runners: capability_registry::runner::LiveRunners,
     effect_receipts: Option<std::sync::Arc<dyn capability_registry::runner::EffectReceiptLookup>>,
+    reads: std::sync::Arc<capability_registry::read::ReadRuntime>,
 }
 
 #[derive(Clone)]
@@ -334,6 +335,7 @@ impl Store {
         self
     }
     pub async fn close(&self) {
+        self.capability_read_pool().close().await;
         // SQLx 0.8.6 can finish its permit wait before a checked-out
         // connection closes, or leave a late return in the idle queue. Its
         // actual connection count must reach zero before a stopped-namespace

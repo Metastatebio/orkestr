@@ -384,7 +384,7 @@ async fn capability_registry_read_routes_obey_receipt_scope_and_revocation() {
         .issue_agent_timer_grant(&lab.token, &lab.owner, &chat)
         .await
         .unwrap();
-    asking_turn(&lab, &chat, "read-api-turn").await;
+    let (_, turn) = asking_turn(&lab, &chat, "read-api-turn").await;
     asking_turn(&lab, &other, "read-api-other").await;
     for (chat, text) in [
         (&chat, "synthetic own operator"),
@@ -576,14 +576,66 @@ async fn capability_registry_read_routes_obey_receipt_scope_and_revocation() {
         Err(ResourceError::Invalid)
     ));
 
-    let audit: i64 = sqlx::query_scalar(
-        "SELECT count(DISTINCT route) FROM capability_read_audit WHERE outcome='allowed'",
-    )
-    .fetch_one(&lab.store.pool)
-    .await
-    .unwrap();
-    assert_eq!(audit, 15);
     let mixed = request(Route::Conversation, false);
+    let writer = lab.store.pool.begin_with("BEGIN IMMEDIATE").await.unwrap();
+    assert!(tokio::time::timeout(
+        std::time::Duration::from_secs(2),
+        lab.store.capability_read(token, &mixed)
+    )
+    .await
+    .expect("read must bypass the Core writer")
+    .is_ok());
+    writer.rollback().await.unwrap();
+
+    lab.handle.heartbeat_supervisor().await.unwrap();
+    let renewed = lab
+        .handle
+        .production_renew(&turn.run, turn.run.lease_generation)
+        .await
+        .unwrap();
+    assert!(renewed.lease_generation > turn.run.lease_generation);
+    assert_eq!(renewed.dispatch_fence, turn.run.dispatch_fence);
+    assert!(lab.store.capability_read(token, &mixed).await.is_ok());
+
+    let mut health = request(Route::RunHealth, false);
+    check_bounded_run_history(&lab.store, &chat, &renewed.run_id, token, &mut health).await;
+    check_current_input(&lab.store, &lab.owner, &chat, token).await;
+
+    // Hold the writer across an uncommitted fence replacement. Readers still
+    // see the committed fence until the transaction lands.
+    let mut writer = lab.store.pool.begin_with("BEGIN IMMEDIATE").await.unwrap();
+    sqlx::query("UPDATE production_runs SET dispatch_fence=dispatch_fence+1 WHERE id=?")
+        .bind(renewed.run_id.to_string())
+        .execute(&mut *writer)
+        .await
+        .unwrap();
+    assert!(lab.store.capability_read(token, &mixed).await.is_ok());
+    writer.commit().await.unwrap();
+    assert_eq!(
+        lab.store.capability_read(token, &mixed).await,
+        Err(ResourceError::NotFound)
+    );
+    sqlx::query("UPDATE production_runs SET dispatch_fence=? WHERE id=?")
+        .bind(renewed.dispatch_fence as i64)
+        .bind(renewed.run_id.to_string())
+        .execute(&lab.store.pool)
+        .await
+        .unwrap();
+    sqlx::query("UPDATE production_runs SET lease_deadline_ms=1 WHERE id=?")
+        .bind(renewed.run_id.to_string())
+        .execute(&lab.store.pool)
+        .await
+        .unwrap();
+    assert_eq!(
+        lab.store.capability_read(token, &mixed).await,
+        Err(ResourceError::NotFound)
+    );
+    sqlx::query("UPDATE production_runs SET lease_deadline_ms=? WHERE id=?")
+        .bind(renewed.lease_deadline_ms)
+        .bind(renewed.run_id.to_string())
+        .execute(&lab.store.pool)
+        .await
+        .unwrap();
     let replay = lab
         .store
         .authorize_capability_call(&issued.grant, &chat, call(0, receipt.id))
@@ -612,25 +664,46 @@ async fn capability_registry_read_routes_obey_receipt_scope_and_revocation() {
         .execute(&lab.store.pool)
         .await
         .unwrap();
-    assert!(matches!(
-        lab.store
-            .capability_read(
-                expiring
-                    .core_read
-                    .as_ref()
-                    .unwrap()
-                    .expose_to_trusted_gateway(),
-                &mixed
+    let invalid = expiring
+        .core_read
+        .as_ref()
+        .unwrap()
+        .expose_to_trusted_gateway();
+    {
+        let writer = lab.store.pool.begin_with("BEGIN IMMEDIATE").await.unwrap();
+        assert_eq!(
+            tokio::time::timeout(
+                std::time::Duration::from_secs(2),
+                lab.store.capability_read(invalid, &mixed)
             )
-            .await,
-        Err(ResourceError::NotFound)
-    ));
+            .await
+            .expect("expiry must bypass the Core writer"),
+            Err(ResourceError::NotFound)
+        );
+        writer.rollback().await.unwrap();
+    }
     grant(&lab.store, &proposal, &chat, false).await.unwrap();
     grant(&lab.store, &proposal, &chat, true).await.unwrap();
-    assert!(matches!(
-        lab.store.capability_read(narrow_token, &mixed).await,
-        Err(ResourceError::NotFound)
-    ));
+    let pinned_writer = lab.store.pool.begin_with("BEGIN IMMEDIATE").await.unwrap();
+    for invalid in [
+        expiring
+            .core_read
+            .as_ref()
+            .unwrap()
+            .expose_to_trusted_gateway(),
+        narrow_token,
+    ] {
+        assert_eq!(
+            tokio::time::timeout(
+                std::time::Duration::from_secs(2),
+                lab.store.capability_read(invalid, &mixed)
+            )
+            .await
+            .expect("refusal must bypass the Core writer"),
+            Err(ResourceError::NotFound)
+        );
+    }
+    pinned_writer.rollback().await.unwrap();
     let Ok(InvocationAuthorization::Start(disabled)) = start(0).await else {
         panic!("authorized invocation")
     };
@@ -673,4 +746,143 @@ async fn capability_registry_read_routes_obey_receipt_scope_and_revocation() {
             .await,
         Err(ResourceError::NotFound)
     ));
+}
+
+async fn check_bounded_run_history(
+    store: &Store,
+    chat: &orkestr_v2_contracts::ConversationId,
+    run: &orkestr_v2_contracts::RunId,
+    token: &str,
+    request: &mut crate::capability_registry::read::ReadRequest,
+) {
+    // Enough retained runs to exceed the projection's SQL budget for one
+    // conversation. They reuse one synthetic event to exercise sort ties.
+    sqlx::query("WITH RECURSIVE n(i) AS (VALUES(1) UNION ALL SELECT i+1 FROM n WHERE i<300)
+        INSERT INTO production_runs(
+            id,context_id,incarnation_id,owner_id,conversation_id,session_id,native_session_id,
+            provider_kind,binding_generation,message_id,event_id,scope_sequence,claim_generation,
+            request_key,input_digest,lease_generation,dispatch_fence,lease_deadline_ms,attempt,state,dispatch_state
+        )
+        SELECT 'read-history-'||n.i,r.context_id,r.incarnation_id,r.owner_id,r.conversation_id,
+            r.session_id,r.native_session_id,r.provider_kind,r.binding_generation,r.message_id,
+            r.event_id,100000+n.i,r.claim_generation,'read-history-'||n.i,r.input_digest,
+            r.lease_generation,r.dispatch_fence,r.lease_deadline_ms,1,'cancelled','quarantined'
+        FROM production_runs r CROSS JOIN n WHERE r.id=?")
+        .bind(run.to_string())
+        .execute(&store.pool)
+        .await
+        .unwrap();
+
+    let page = store.capability_read(token, request).await.unwrap();
+    let chat = chat.to_string();
+    let row = page["items"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|item| item["conversation_id"] == chat)
+        .unwrap();
+    assert_eq!(row["history_truncated"], true);
+    assert_eq!(row["runs_since"], 256);
+    assert_eq!(row["active_deep_run"], run.to_string());
+
+    request.query.since_ms = Some(crate::conversation_resources::now_ms() + 60_000);
+    let future = store.capability_read(token, request).await.unwrap();
+    assert!(future["items"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .all(|row| row["runs_since"] == 0));
+}
+
+async fn check_current_input(
+    store: &Store,
+    owner: &orkestr_v2_contracts::OwnerId,
+    chat: &orkestr_v2_contracts::ConversationId,
+    token: &str,
+) {
+    use crate::capability_registry::read::{Query, ReadRequest, Route};
+    use orkestr_v2_contracts::{
+        InputAuthor, MessageInput, MessageRevisionKind, MessageRevisionRequest,
+        MessageRevisionSource,
+    };
+
+    let message = store
+        .admit_authenticated_attributed(
+            BROWSER,
+            owner,
+            chat,
+            &MessageInput {
+                client_message_id: "read-edited".into(),
+                text: "original text".into(),
+            },
+            None,
+            None,
+            None,
+            Some(InputAuthor::Owner),
+            None,
+        )
+        .await
+        .unwrap()
+        .receipt
+        .message_id;
+
+    let request = ReadRequest {
+        route: Route::Inputs,
+        chat: Some(chat.clone()),
+        query: Query::default(),
+        message_key: None,
+        grant: None,
+    };
+    let original = store.capability_read(token, &request).await.unwrap();
+    assert_eq!(original["items"][1]["text"], "original text");
+
+    for (index, text) in [Some("edited once"), Some("current text"), None]
+        .into_iter()
+        .enumerate()
+    {
+        let receipt = store
+            .revise_owner_message(
+                BROWSER,
+                owner,
+                chat,
+                &message,
+                &MessageRevisionRequest {
+                    request_key: format!("read-revision-{index}"),
+                    kind: if text.is_some() {
+                        MessageRevisionKind::Edit
+                    } else {
+                        MessageRevisionKind::Delete
+                    },
+                    text: text.map(str::to_owned),
+                    source: MessageRevisionSource::Web,
+                    expected_revision: None,
+                    part: false,
+                },
+            )
+            .await
+            .unwrap();
+        if index == 0 {
+            assert!(!receipt.agent_saw_earlier_text);
+        }
+        let page = store.capability_read(token, &request).await.unwrap();
+        let items = page["items"].as_array().unwrap();
+        assert_eq!(
+            items.len(),
+            1 + usize::from(text.is_some()),
+            "generated notices must be excluded"
+        );
+        if let Some(text) = text {
+            assert_eq!(items[1]["text"], text);
+        }
+    }
+
+    // A one-row source page can contain only a withdrawn input. Its cursor
+    // must still advance so a caller can reach the next eligible input.
+    let mut paged = request;
+    paged.query.limit = Some(1);
+    let first = store.capability_read(token, &paged).await.unwrap();
+    paged.query.after = first["next_after"].as_i64();
+    let second = store.capability_read(token, &paged).await.unwrap();
+    assert_eq!(second["items"], serde_json::json!([]));
+    assert!(second["next_after"].as_i64() > paged.query.after);
 }
