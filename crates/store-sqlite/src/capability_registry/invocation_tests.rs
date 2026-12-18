@@ -339,3 +339,338 @@ async fn lost_start_response_reconciles_once_after_restart_and_deadline() {
     reopened.close().await;
     std::fs::remove_dir_all(&lab.root).unwrap();
 }
+
+#[tokio::test]
+async fn capability_registry_read_routes_obey_receipt_scope_and_revocation() {
+    use crate::capability_registry::read::{Query, ReadRequest, Route};
+    use serde_json::json;
+
+    let mut lab = setup().await;
+    lab.store = lab.store.with_capability_lock_operations(true);
+    let chat = lab.conversation.clone();
+    let other = conversation(&lab, "other-read-chat").await;
+    lab.store.save_session(BROWSER, &lab.owner).await.unwrap();
+    let mut proposal = sample("host_tool", "1.0.0", &chat);
+    let mut manifest = serde_json::to_value(proposal.manifest).unwrap();
+    let reviewed = json!([
+        "core:read:conversation",
+        "core:read:inputs",
+        "core:read:grant-state",
+        "core:read:all-conversations",
+        "core:read:all-bindings",
+        "core:read:all-runs",
+        "core:read:all-windows",
+        "core:read:all-posts",
+        "core:read:all-activity",
+        "core:read:all-timers",
+        "core:read:operator-posts"
+    ]);
+    manifest["permissions"] = reviewed.clone();
+    manifest["operations"][0]["permissions"] = reviewed;
+    manifest["operations"].as_array_mut().unwrap().push(json!({
+        "name":"own-only", "permissions":["core:read:conversation"], "input_schema":"lookup.json"
+    }));
+    proposal.manifest = serde_json::from_value(manifest).unwrap();
+    let package = install(&lab.store, &proposal).await;
+    health(&lab.store, &proposal, &package, ProbeResult::Healthy)
+        .await
+        .unwrap();
+    change(&lab.store, &proposal, LifecycleAction::Activate)
+        .await
+        .unwrap();
+    grant(&lab.store, &proposal, &chat, true).await.unwrap();
+    let issued = lab
+        .store
+        .issue_agent_timer_grant(&lab.token, &lab.owner, &chat)
+        .await
+        .unwrap();
+    asking_turn(&lab, &chat, "read-api-turn").await;
+    asking_turn(&lab, &other, "read-api-other").await;
+    for (chat, text) in [
+        (&chat, "synthetic own operator"),
+        (&other, "synthetic foreign operator"),
+    ] {
+        sqlx::query(
+            "INSERT INTO conversation_posts(id,owner_id,conversation_id,request_key,author,label,text,after_sequence,created_ms)
+             VALUES(?,?,?,'synthetic-post','operator','fixture',?,0,?)",
+        )
+        .bind(Uuid::new_v4().to_string())
+        .bind(lab.owner.to_string())
+        .bind(chat.to_string())
+        .bind(text)
+        .bind(crate::conversation_resources::now_ms())
+        .execute(&lab.store.pool)
+        .await
+        .unwrap();
+    }
+    sqlx::query(
+        r#"INSERT INTO dormant_timers(owner_id,namespace,source_namespace,source_timer_id,source_enabled,source_digest,
+          schedule_json,state,revision,generation,conversation_id,next_due_ms)
+         VALUES(?,?,'fixture','source',1,'fixture-digest','["interval",60000]','enabled',1,1,?,?)"#,
+    )
+    .bind(lab.owner.to_string())
+    .bind(Uuid::new_v4().to_string())
+    .bind(chat.to_string())
+    .bind(crate::conversation_resources::now_ms())
+    .execute(&lab.store.pool)
+    .await
+    .unwrap();
+    sqlx::query(
+        "INSERT INTO conversation_timer_pauses(owner_id,conversation_id,pause_until_ms,updated_ms)
+         VALUES(?,?,?,?)",
+    )
+    .bind(lab.owner.to_string())
+    .bind(chat.to_string())
+    .bind(crate::conversation_resources::now_ms() + 50 * 86_400_000)
+    .bind(crate::conversation_resources::now_ms())
+    .execute(&lab.store.pool)
+    .await
+    .unwrap();
+
+    let manifest = proposal.manifest.v1();
+    let CapabilityKind::HostTool { operations, .. } = &manifest.kind else {
+        panic!("host tool fixture")
+    };
+    let call = |index: usize, request_id| CapabilityCall {
+        request_id,
+        timeout_ms: 60_000,
+        id: &manifest.id,
+        version: &manifest.version,
+        operation: &operations[index].name,
+        installed_package: &package,
+        arguments: b"{}",
+    };
+    let start = |index| {
+        lab.store
+            .authorize_capability_call(&issued.grant, &chat, call(index, Uuid::new_v4()))
+    };
+    let Ok(InvocationAuthorization::Start(receipt)) = start(0).await else {
+        panic!("authorized invocation")
+    };
+    let Ok(InvocationAuthorization::Start(narrow)) = start(1).await else {
+        panic!("authorized invocation")
+    };
+    let token = receipt
+        .core_read
+        .as_ref()
+        .unwrap()
+        .expose_to_trusted_gateway();
+    let narrow_token = narrow
+        .core_read
+        .as_ref()
+        .unwrap()
+        .expose_to_trusted_gateway();
+    let request = |route: Route, foreign: bool| ReadRequest {
+        route,
+        query: Query::default(),
+        chat: route
+            .needs_conversation()
+            .then(|| if foreign { other.clone() } else { chat.clone() }),
+        message_key: matches!(route, Route::Message).then(|| {
+            if foreign {
+                "read-api-other"
+            } else {
+                "read-api-turn"
+            }
+            .into()
+        }),
+        grant: matches!(route, Route::GrantCheck).then(|| {
+            serde_json::from_value(json!({
+            "kind":"agent-timer",
+            "file_sha256": crate::digest(&format!("orkestr-v2-agent-timer-grant:{}", issued.grant))
+        })).unwrap()
+        }),
+    };
+
+    for route in [
+        Route::Conversations,
+        Route::Conversation,
+        Route::Bindings,
+        Route::RunHealth,
+        Route::DeadlineCuts,
+        Route::Windows,
+        Route::WindowQueue,
+        Route::Inputs,
+        Route::Posts,
+        Route::Activity,
+        Route::Message,
+        Route::Timers,
+        Route::TimerPauses,
+        Route::GrantCheck,
+        Route::ProviderPolicy,
+    ] {
+        let own = request(route, false);
+        assert!(matches!(
+            lab.store.capability_read(&issued.grant, &own).await,
+            Err(ResourceError::NotFound)
+        ));
+        if !matches!(route, Route::Conversation | Route::ProviderPolicy) {
+            assert!(matches!(
+                lab.store.capability_read(narrow_token, &own).await,
+                Err(ResourceError::NotFound)
+            ));
+        }
+        let result = lab.store.capability_read(token, &own).await;
+        assert!(result.is_ok(), "{route:?}: {result:?}");
+        let result = result.unwrap();
+        if route.needs_conversation() && !matches!(route, Route::Conversation) {
+            assert!(matches!(
+                lab.store
+                    .capability_read(token, &request(route, true))
+                    .await,
+                Err(ResourceError::NotFound)
+            ));
+        }
+        match route {
+            Route::Conversations | Route::Bindings | Route::RunHealth | Route::Activity => {
+                assert!(result["items"].as_array().unwrap().len() >= 2)
+            }
+            Route::Inputs => assert_eq!(result["items"].as_array().unwrap().len(), 1),
+            Route::Message => assert_eq!(result["admitted"], true),
+            Route::Posts => {
+                let items = result["items"].as_array().unwrap();
+                assert_eq!(items.len(), 2);
+                assert!(items.iter().all(|item| item.get("text").is_none()));
+                let mut selected = request(Route::Posts, false);
+                selected.query.author = Some("operator".into());
+                selected.query.conversation = Some(chat.clone());
+                let own_post = lab.store.capability_read(token, &selected).await.unwrap();
+                assert_eq!(own_post["items"][0]["text"], "synthetic own operator");
+                selected.query.conversation = Some(other.clone());
+                let foreign_post = lab.store.capability_read(token, &selected).await.unwrap();
+                assert!(foreign_post["items"][0].get("text").is_none());
+            }
+            Route::Timers => {
+                assert_eq!(result["items"][0]["controller_armed"], false);
+                assert_eq!(result["items"][0]["stop_revoked"], false);
+                assert_eq!(result["items"][0]["schedule"], json!(["interval", 60_000]));
+            }
+            Route::TimerPauses => assert_eq!(result["items"][0]["enabled_timers"], 1),
+            Route::GrantCheck => {
+                assert_eq!(result, json!({"matches":true,"issued":true,"generation":1}))
+            }
+            Route::ProviderPolicy => assert_eq!(result["settings"]["provider"], "codex"),
+            _ => {}
+        }
+    }
+
+    let foreign = request(Route::Conversation, true);
+    assert!(matches!(
+        lab.store.capability_read(narrow_token, &foreign).await,
+        Err(ResourceError::NotFound)
+    ));
+    assert_eq!(
+        lab.store.capability_read(token, &foreign).await.unwrap()["conversation_id"],
+        other.to_string()
+    );
+    let mut paged = request(Route::Conversations, false);
+    paged.query.limit = Some(1);
+    let first = lab.store.capability_read(token, &paged).await.unwrap();
+    paged.query.after = first["next_after"].as_i64();
+    assert!(paged.query.after.is_some());
+    let second = lab.store.capability_read(token, &paged).await.unwrap();
+    assert_ne!(first["items"][0], second["items"][0]);
+    paged.query.limit = Some(101);
+    assert!(matches!(
+        lab.store.capability_read(token, &paged).await,
+        Err(ResourceError::Invalid)
+    ));
+
+    let audit: i64 = sqlx::query_scalar(
+        "SELECT count(DISTINCT route) FROM capability_read_audit WHERE outcome='allowed'",
+    )
+    .fetch_one(&lab.store.pool)
+    .await
+    .unwrap();
+    assert_eq!(audit, 15);
+    let mixed = request(Route::Conversation, false);
+    let replay = lab
+        .store
+        .authorize_capability_call(&issued.grant, &chat, call(0, receipt.id))
+        .await
+        .unwrap();
+    assert!(matches!(replay, InvocationAuthorization::Recorded(_)));
+    lab.store
+        .finish_capability_call(receipt.id, InvocationOutcome::Succeeded)
+        .await
+        .unwrap();
+    assert!(matches!(
+        lab.store.capability_read(token, &mixed).await,
+        Err(ResourceError::NotFound)
+    ));
+    assert!(lab
+        .store
+        .capability_read(narrow_token, &mixed)
+        .await
+        .is_ok());
+
+    let Ok(InvocationAuthorization::Start(expiring)) = start(0).await else {
+        panic!("authorized invocation")
+    };
+    sqlx::query("UPDATE capability_audit SET deadline_at_ms=0 WHERE invocation_id=?")
+        .bind(expiring.id.to_string())
+        .execute(&lab.store.pool)
+        .await
+        .unwrap();
+    assert!(matches!(
+        lab.store
+            .capability_read(
+                expiring
+                    .core_read
+                    .as_ref()
+                    .unwrap()
+                    .expose_to_trusted_gateway(),
+                &mixed
+            )
+            .await,
+        Err(ResourceError::NotFound)
+    ));
+    grant(&lab.store, &proposal, &chat, false).await.unwrap();
+    grant(&lab.store, &proposal, &chat, true).await.unwrap();
+    assert!(matches!(
+        lab.store.capability_read(narrow_token, &mixed).await,
+        Err(ResourceError::NotFound)
+    ));
+    let Ok(InvocationAuthorization::Start(disabled)) = start(0).await else {
+        panic!("authorized invocation")
+    };
+    change(&lab.store, &proposal, LifecycleAction::Disable)
+        .await
+        .unwrap();
+    change(&lab.store, &proposal, LifecycleAction::Activate)
+        .await
+        .unwrap();
+    assert!(matches!(
+        lab.store
+            .capability_read(
+                disabled
+                    .core_read
+                    .as_ref()
+                    .unwrap()
+                    .expose_to_trusted_gateway(),
+                &mixed
+            )
+            .await,
+        Err(ResourceError::NotFound)
+    ));
+    let Ok(InvocationAuthorization::Start(rotated)) = start(0).await else {
+        panic!("authorized invocation")
+    };
+    lab.store
+        .issue_agent_timer_grant(&lab.token, &lab.owner, &chat)
+        .await
+        .unwrap();
+    assert!(matches!(
+        lab.store
+            .capability_read(
+                rotated
+                    .core_read
+                    .as_ref()
+                    .unwrap()
+                    .expose_to_trusted_gateway(),
+                &mixed
+            )
+            .await,
+        Err(ResourceError::NotFound)
+    ));
+}

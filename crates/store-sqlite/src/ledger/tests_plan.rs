@@ -126,6 +126,7 @@ async fn populated_plan_migration_round_trips_with_the_sqlx_checksum() {
         .begin_with("BEGIN IMMEDIATE")
         .await
         .unwrap();
+    crate::capability_registry::rollback_fixture::downgrade_read_unused(&mut tx).await;
     crate::capability_registry::rollback_fixture::downgrade_unused(&mut tx).await;
     crate::model_rejection_rollback::downgrade(&mut tx).await;
     super::rollback::downgrade_whatsapp_goals(&mut tx).await;
@@ -168,13 +169,10 @@ async fn populated_plan_migration_round_trips_with_the_sqlx_checksum() {
     .fetch_one(&reopened.pool)
     .await
     .unwrap();
-    assert_eq!(restored_tip.0, 137);
+    assert_eq!(restored_tip.0, 138);
     assert_eq!(
         restored_tip.1,
-        Sha384::digest(include_bytes!(
-            "../../migrations/0137_capability_runner.sql"
-        ))
-        .to_vec()
+        Sha384::digest(include_bytes!("../../migrations/0138_capability_read.sql")).to_vec()
     );
     let used: i64 = sqlx::query_scalar(ROLLBACK_0128_CHECK)
         .fetch_one(&reopened.pool)

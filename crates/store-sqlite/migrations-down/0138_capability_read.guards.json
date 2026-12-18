@@ -1,0 +1,3 @@
+{
+  "must_be_empty": ["capability_read_tokens", "capability_read_audit"]
+}

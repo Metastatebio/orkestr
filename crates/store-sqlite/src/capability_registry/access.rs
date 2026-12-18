@@ -35,6 +35,7 @@ pub struct AuthorizedInvocation {
     pub deadline_at_ms: i64,
     pub operation: Operation,
     pub package: PackageEvidence,
+    pub core_read: Option<read::ReadToken>,
 }
 
 pub enum InvocationAuthorization {
@@ -180,7 +181,8 @@ impl Store {
             return Err(ResourceError::Invalid);
         }
         let mut tx = self.registry_write().await?;
-        let (owner, _, _) = agent_grant_turn(&mut tx, grant, conversation, TURN_REFUSALS).await?;
+        let (owner, run_id, _) =
+            agent_grant_turn(&mut tx, grant, conversation, TURN_REFUSALS).await?;
         let row = version(&mut tx, &owner, call.id, call.version).await?;
         let hash = format!("{:x}", Sha256::digest(call.arguments));
         let package_hash = crate::digest(&json(call.installed_package)?);
@@ -226,17 +228,21 @@ impl Store {
             && row.package()?.as_ref() == Some(call.installed_package);
         let allowed = operation.filter(|_| eligible);
         let deadline = now + call.timeout_ms;
-        sqlx::query(
+        let receipt_seq: i64 = sqlx::query_scalar(
             "INSERT INTO capability_audit(capability_seq,conversation_id,event,operation,argument_sha256,outcome,
              at_ms,invocation_id,duration_ms,deadline_at_ms,invocation_package_sha256)
-             VALUES(?,?,'invocation',?,?,?,?,?,?,?,?)",
+             VALUES(?,?,'invocation',?,?,?,?,?,?,?,?) RETURNING seq",
         )
         .bind(row.seq).bind(conversation.to_string()).bind(call.operation.as_str())
         .bind(hash).bind(if allowed.is_some() { "running" } else { "denied" })
         .bind(now).bind(call.request_id.to_string())
         .bind(allowed.is_none().then_some(0_i64))
         .bind(deadline).bind(package_hash)
-        .execute(&mut *tx).await.map_err(unavailable)?;
+        .fetch_one(&mut *tx).await.map_err(unavailable)?;
+        let core_read = match allowed {
+            Some(operation) => read::mint(&mut tx, receipt_seq, &run_id, operation).await?,
+            None => None,
+        };
         self.commit_registry_write(tx).await?;
         let operation = allowed.ok_or(DENIED)?;
         Ok(InvocationAuthorization::Start(AuthorizedInvocation {
@@ -244,6 +250,7 @@ impl Store {
             deadline_at_ms: deadline,
             operation: operation.clone(),
             package: call.installed_package.clone(),
+            core_read,
         }))
     }
 

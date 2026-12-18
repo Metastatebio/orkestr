@@ -3,6 +3,7 @@
 mod access;
 mod governance;
 mod lifecycle;
+pub mod read;
 #[cfg(test)]
 pub(crate) mod rollback_fixture;
 pub mod runner;
