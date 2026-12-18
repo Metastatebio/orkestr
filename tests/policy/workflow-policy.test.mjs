@@ -350,3 +350,23 @@ test("AWS runner jobs hold read permissions only", () => {
   for (const permissions of ["{contents: read, packages: write}", "{contents: read, id-token: write, attestations: write}", "write-all"])
     assert.throws(() => validateWorkflow(job.replace("    steps:", `    permissions: ${permissions}\n    steps:`), "v2-image.yml"), /workflow_/);
 });
+
+test("Product release uploads require a protected integration push", async () => {
+  const path = new URL("../../.github/workflows/release-debs.yml", import.meta.url);
+  const source = await fs.readFile(path, "utf8");
+  validateWorkflow(source, "release-debs.yml");
+  const workflow = parse(source);
+  assert.deepEqual(Object.keys(workflow.on).sort(), ["pull_request", "push"]);
+  assert.deepEqual(workflow.on.push.branches, ["integration"]);
+  assert.equal(workflow.on.push.tags, undefined);
+  const trusted = "${{ github.repository == 'Metastatebio/orkestr' && github.event_name == 'push' && " +
+    "github.ref == 'refs/heads/integration' && github.ref_protected }}";
+  const { policy, sources, "product-debs": producer } = workflow.jobs;
+  assert.equal(policy.if, "${{ github.repository == 'Metastatebio/orkestr' && github.event_name == 'pull_request' && " +
+    "github.event.pull_request.head.repo.full_name == github.repository }}");
+  assert.equal(sources.if, trusted);
+  assert.equal(producer.if, trusted);
+  assert.equal(producer.needs, "sources");
+  assert.deepEqual(Object.entries(workflow.jobs).filter(([, job]) =>
+    job.steps.some(step => step.uses?.startsWith("actions/upload-artifact@"))).map(([name]) => name), ["product-debs"]);
+});
