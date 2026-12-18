@@ -362,15 +362,32 @@ class CoreHttp:
         if reply in ({'state': 'no_receipt'}, {'state': 'abandoned'}):
             return False
         if operator_alerts:
-            require(type(reply) is dict and set(reply) == {'outcome', 'deadline_at_ms', 'alert_status'}
-                    and reply['deadline_at_ms'] == call['deadline_at_ms']
-                    and (reply['outcome'], reply['alert_status']) in (('succeeded', 'committed'), ('failed', 'refused')),
+            effects = alert_receipt(reply)
+            require(type(reply) is dict and reply.get('deadline_at_ms') == call['deadline_at_ms']
+                    and set(reply) == {'outcome', 'deadline_at_ms'} | effects.keys()
+                    and effects and ('alert_post_ids' not in effects
+                        or set(effects['alert_post_ids']) == {alert['event_id'] for alert in operator_alerts}),
                     'capability_settlement_unknown')
-            return reply['alert_status']
+            return effects
         require(type(reply) is dict and set(reply) == {'outcome', 'deadline_at_ms'}
                 and reply['outcome'] == outcome and reply['deadline_at_ms'] == call['deadline_at_ms'],
                 'capability_settlement_unknown')
         return True
+
+
+def alert_receipt(receipt):
+    if type(receipt) is not dict or 'alert_status' not in receipt:
+        return {}
+    outcome, status = receipt.get('outcome'), receipt['alert_status']
+    require((outcome, status) in (('succeeded', 'committed'), ('failed', 'refused')),
+            'capability_settlement_unknown')
+    effects = {'alert_status': status}
+    if 'alert_post_ids' in receipt:
+        posts = receipt['alert_post_ids']
+        require(status == 'committed' and type(posts) is dict and 1 <= len(posts) <= 8,
+                'capability_settlement_unknown')
+        effects['alert_post_ids'] = {event: identifier(post) for event, post in posts.items()}
+    return effects
 
 
 # --- Installed packages --------------------------------------------------------
@@ -1530,16 +1547,15 @@ class Gateway:
                 if not plan.operator_alerts or not dispatch.valid_operator_alerts(operator_alerts):
                     outcome, result, operator_alerts = 'failed', {'kind': 'capability_alert_invalid'}, []
             snapshot.retained = True
-            settled, alert_status = False, None
+            settled, effects = False, {}
             try:
-                outcome, settled, alert_status = entry.finish(record, outcome, operator_alerts)
+                outcome, settled, effects = entry.finish(record, outcome, operator_alerts)
             except (OSError, Refused, subprocess.SubprocessError):
                 pass
             self._audit(audit, invocation, outcome, None if settled else 'capability_settlement_unknown', elapsed())
             reply = {'kind': 'capability_result', 'invocation': invocation, 'outcome': outcome,
                      'settled': settled, 'result': result}
-            if alert_status is not None:
-                reply['alert_status'] = alert_status
+            reply.update(effects)
             return reply
 
     def recorded(self, invocation, reply, audit, elapsed):
@@ -1548,8 +1564,7 @@ class Gateway:
                 and receipt.get('outcome') in (*OUTCOMES, 'running'), 'capability_authorization_reply')
         self._audit(audit, invocation, 'replayed', None, elapsed())
         result = {'kind': 'capability_receipt', 'invocation': invocation, 'outcome': receipt['outcome'], 'replayed': True}
-        if receipt.get('alert_status') in ('committed', 'refused'):
-            result['alert_status'] = receipt['alert_status']
+        result.update(alert_receipt(receipt))
         return result
 
     def _audit_refusal(self, record, invocation, reason, duration, outcome='refused'):
