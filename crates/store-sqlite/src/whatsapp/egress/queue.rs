@@ -35,7 +35,7 @@ impl Store {
         let (owner, conversation, revision) = self
             .whatsapp_reply_authority_in(&mut tx, credential, producer, input)
             .await?;
-        if producer.account_scope() != &route.account_id {
+        if producer.account_scope() != route.account_id.as_str() {
             return Err(RuntimeStoreError::Fenced);
         }
         let binding = sqlx::query(
@@ -180,10 +180,11 @@ fn validate(parts: &[ReplyPart]) -> Result<()> {
         match &part.file {
             Some(file) => {
                 let attachment = &action["attachment"];
+                let size_bytes = file.byte_length.to_string();
                 if !valid_id(&file.object_key)
                     || !valid_id(&file.content_ref)
                     || !(1..=MAX_FILE_BYTES).contains(&file.byte_length)
-                    || attachment["size_bytes"] != file.byte_length.to_string()
+                    || attachment["size_bytes"] != size_bytes.as_str()
                     || attachment["sha256"] != file.sha256
                     || attachment["content_ref"] != file.content_ref
                     || attachment["attachment_id"] != file.source_reference_id

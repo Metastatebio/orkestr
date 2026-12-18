@@ -203,6 +203,12 @@ async fn populated_payload_prefix_upgrade_preserves_all_rows_and_foreign_links()
         "whatsapp_ingress_aliases",
         "whatsapp_ingress_events",
         "whatsapp_ingress_media",
+        "whatsapp_sender_accounts",
+        "whatsapp_egress_bindings",
+        "whatsapp_sends",
+        "whatsapp_send_files",
+        "whatsapp_send_attempts",
+        "whatsapp_send_evidence",
     ] {
         expected.insert(table.into(), vec![]);
     }
