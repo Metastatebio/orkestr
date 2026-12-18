@@ -16,6 +16,10 @@ and the existing [V1 envelopes](whatsapp-contract.md). The [companion JSON Schem
 client certificates can hand its authenticated TLS stream to
 `serve_whatsapp_ingress_peer`. The peer uses the W3-02 frame format and handles
 `grant_session`, `observe_inbound`, `stage_attachment` and inbound reports.
+It also accepts `provider_ack` sideband frames for the granted account and
+epoch. A frame may carry all three Core correlation IDs or omit them. The
+ingress peer discards these observations without allocating an intake sequence
+or writing a receipt. Outbound settlement belongs to the egress attempt join.
 The optional `complete_inbound` request accepts the existing inbound envelope
 and returns the durable receipt. An older leaf can recover the same receipt
 through `observe_inbound` after losing a completion response. For pending
