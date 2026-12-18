@@ -1,12 +1,4 @@
-"""Why a lost input got no final, whether the chat was told, and whether a later reply overtook it.
-
-A lost input is one without a verified final. Most of them are not silent: the
-adapter closed the input with a failure notice (its `refused` reason). Some are
-overtaken soon after: the owner re-sent or followed up and that answer reached
-the chat, or a connected assistant's (V1-local) reply was copied to the chat.
-"Overtaken" only means a later reply reached the chat; whether it covers the
-request is for a person to check. Only codes and times are kept, never text.
-"""
+"""Classify unverified finals by refusal, notice and later reply evidence."""
 from collections import Counter
 
 # A later reply this long after the input no longer counts as overtaking it.
