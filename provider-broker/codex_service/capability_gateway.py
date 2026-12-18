@@ -102,7 +102,10 @@ HARDENING = (
     'ProtectProc=invisible', 'ProcSubset=pid', 'RestrictSUIDSGID=yes', 'RestrictRealtime=yes',
     'RestrictNamespaces=yes', 'LockPersonality=yes', 'MemoryDenyWriteExecute=yes',
     'CapabilityBoundingSet=', 'AmbientCapabilities=', 'SystemCallArchitectures=native',
-    'SystemCallFilter=@system-service', 'SystemCallFilter=~@privileged @resources @debug @ipc io_uring_setup io_uring_enter io_uring_register socketpair bind listen accept accept4',
+    'SystemCallFilter=@system-service',
+    'SystemCallFilter=~@privileged @resources @debug @ipc io_uring_setup io_uring_enter io_uring_register '
+    'socketpair bind listen accept accept4 kill tkill tgkill pidfd_open pidfd_send_signal '
+    'rt_sigqueueinfo rt_tgsigqueueinfo',
     'SystemCallErrorNumber=EPERM', 'UMask=0077',
     'KeyringMode=private', 'MemoryMax=512M', 'TasksMax=64', 'CPUWeight=20', 'LimitCORE=0')
 
