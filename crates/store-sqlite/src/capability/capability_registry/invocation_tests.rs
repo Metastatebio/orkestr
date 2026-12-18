@@ -1936,15 +1936,21 @@ async fn dispatch_operator_alert_is_atomic_and_deduplicated() {
         }
         let mut replay_call = call.clone();
         replay_call.replay_only = true;
-        let DispatchAuthorization::Recorded(replayed) = lab
+        let replayed = lab
             .store
             .start_capability_dispatch(&broker, &bearer, &issued.grant, &replay_call, boot)
-            .await
-            .unwrap()
-        else {
-            panic!("expected recorded admission");
-        };
-        assert_eq!(check(DispatchSettlement::Receipt(replayed)), post);
+            .await;
+        if index == 4 {
+            assert!(matches!(
+                replayed,
+                Err(ResourceError::Conflict("capability_request_id_conflict"))
+            ));
+        } else {
+            let DispatchAuthorization::Recorded(replayed) = replayed.unwrap() else {
+                panic!("expected recorded admission");
+            };
+            assert_eq!(check(DispatchSettlement::Receipt(replayed)), post);
+        }
         settlement.operator_alerts.clear();
         assert!(matches!(
             lab.store
