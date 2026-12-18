@@ -1,15 +1,15 @@
 //! Registry metadata tests only. Synthetic receipts here are not execution
 //! authority; actual authenticated cancellation/native I/O is exercised by HTTP.
-#[path = "../src/control_dispatch.rs"]
+#[path = "../src/runtime/control_dispatch.rs"]
 #[allow(dead_code)]
 mod control_dispatch;
-#[path = "../src/control_registry.rs"]
+#[path = "../src/runtime/control_registry.rs"]
 #[allow(dead_code)]
 mod control_registry;
-#[path = "../src/steering_registry.rs"]
+#[path = "../src/runtime/steering_registry.rs"]
 #[allow(dead_code)]
 mod steering_registry;
-#[path = "../src/stop_execution/mod.rs"]
+#[path = "../src/runtime/stop_execution/mod.rs"]
 #[allow(dead_code)]
 mod stop_execution;
 

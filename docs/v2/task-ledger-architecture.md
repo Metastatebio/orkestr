@@ -293,7 +293,7 @@ These are proposed module locations, not claims that the files already exist.
 | `crates/application/` | Ledger application/storage ports and command invariants |
 | `crates/store-sqlite/src/ledger/` | Transactions, queries, reconciliation, deduplication and migration logic |
 | `crates/store-sqlite/migrations/` | Additive schema changes and indexes |
-| `apps/server/src/ledger_http/` | Authenticated API, agent tools and ledger queries |
+| `apps/server/src/ledger/` | Authenticated API, agent tools and ledger queries |
 | `apps/server/src/window_runtime/` | Continuation admission, queue linkage and run observations |
 | `apps/ui/src/ledger/` | Global ledger, thread task view and request forms |
 | Existing `packages/connectors/` WhatsApp path | Correlation, command intake and delivery integration |
