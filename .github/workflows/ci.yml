@@ -259,6 +259,7 @@ jobs:
         run: |
           python3 -I -S -B tests/contracts/whatsapp/v1/generate_bindings.py --check
           python3 -I -S -B tests/contracts/whatsapp/v1/check_exchange.py
+          python3 -I -S -B tests/contracts/whatsapp/v1/check_rendering_adapter.py
           node tests/contracts/whatsapp/v1/check_exchange.mts
       - name: Workflow and scanner policy regressions
         run: node --test tests/policy/*.test.mjs

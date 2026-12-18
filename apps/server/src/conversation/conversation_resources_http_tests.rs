@@ -12,6 +12,49 @@ use tokio::io::{AsyncReadExt, AsyncWriteExt};
 const HOST: &str = "127.0.0.1:19882";
 const ORIGIN: &str = "http://127.0.0.1:19882";
 
+#[tokio::test]
+async fn whatsapp_rendering_baseline_preserves_settings_render_outcomes() {
+    let fixture: serde_json::Value = serde_json::from_str(include_str!(
+        "../../../../tests/contracts/whatsapp/v1/rendering-baseline.json"
+    ))
+    .unwrap();
+    let case = case().await;
+    let auth = case.auth();
+    let mut revision = serde_json::json!(0);
+    for row in fixture["no_reply"].as_array().unwrap() {
+        let update = serde_json::json!({
+            "expected_revision": revision,
+            "provider": "codex",
+            "honor_no_reply": row["honor_no_reply"],
+            "reply_prefix": row["reply_prefix"],
+            "reply_footer": row["reply_footer"],
+        });
+        let (status, settings) = send(
+            &case.state,
+            "PUT",
+            &case.path("/settings"),
+            &[&auth],
+            &update.to_string(),
+        )
+        .await;
+        assert_eq!(status, 200, "{settings}");
+        revision = settings["revision"].clone();
+        let body = serde_json::json!({"text": row["input"]});
+        let (status, response) = send(
+            &case.state,
+            "POST",
+            &case.path("/settings/render"),
+            &[&auth],
+            &body.to_string(),
+        )
+        .await;
+        let mut expected = row["legacy_api"].clone();
+        expected["settings_revision"] = revision.clone();
+        assert_eq!((status, response), (200, expected), "{}", row["name"]);
+    }
+    case.finish().await;
+}
+
 pub(crate) struct Case {
     pub root: std::path::PathBuf,
     pub state: AppState,
