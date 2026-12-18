@@ -1,14 +1,12 @@
 #!/bin/sh
-# orkestr-chat-rules host install (one shared rules file for every Orkestr chat); idempotent, root.
-# Run from the root of a checkout of the pinned commit.
-# A replaced file is backed up and rewritten in place (inode, owner, mode and ACL kept).
-
+# orkestr-chat-rules (one shared rules file for every Orkestr chat, 2026-11-21): host install, idempotent. Run as root
+# from the root of a checkout of the pinned commit:
 #   sudo sh ops/chat-rules/install.sh                       # tool + known sections
 #   sudo /usr/local/sbin/orkestr-chat-rules install-shared ops/chat-rules/chat-rules-shared.md --apply
+#   sudo env PYTHONDONTWRITEBYTECODE=1 python3 -I -S -B ops/chat-rules/migrations/shared_rules_20261121.py [--apply]
 #   sudo /usr/local/sbin/orkestr-chat-rules check
 # A replaced file is backed up next to it (<file>.bak-pre-chat-rules-<stamp>) and under $BK, then rewritten in place
 # (inode, owner, mode and ACL kept). A new file is root-owned with the mode below.
-
 set -eu
 S=ops/chat-rules
 STAMP=$(date -u +%Y%m%dT%H%M%SZ)

@@ -1,33 +1,40 @@
 #!/usr/bin/node
-// desk-ensure: start a stopped browser desk on demand, under the caller's own desk lease, so a
-// desk that idle-stop stopped comes back instead of failing with desk_cdp_unavailable.
-// Run INSIDE a desktop_lease.py hold; leases are only read. Output is one JSON line.
-
+// desk-ensure: start a stopped browser desk on demand, under the caller's own desk lease.
+//
+// Owner decision 2026-11-12: idle desks are stopped after 30 minutes (orkestr-desk-idle-stop).
+// The chats' desk tools (desk-form, the customer desk-bank/desk-documents copies, desk-login,
+// desk-login-auto) run this from their held child, so a desk that idle-stop stopped comes back
+// when a chat needs it instead of failing with desk_cdp_unavailable.
+//
 //   desk-ensure.mjs [--slug <slug>] [--print-cdp | --target-json] [--budget-ms <ms>]
 //
-// Run INSIDE a desktop_lease.py hold. The hold sets ORKESTR_DESKTOP_SLUG,
-// ORKESTR_DESKTOP_THREAD_ID and ORKESTR_DESKTOP_FENCING_VERSION; --slug, when given, must equal
-// ORKESTR_DESKTOP_SLUG. Starting a desk needs root; the read-only check of a running desk works
-// for any user.
+// Run INSIDE a desktop_lease.py hold (the held child, or a process it starts). The hold sets
+// ORKESTR_DESKTOP_SLUG, ORKESTR_DESKTOP_THREAD_ID and ORKESTR_DESKTOP_FENCING_VERSION; --slug,
+// when given, must equal ORKESTR_DESKTOP_SLUG. Starting a desk needs root; the read-only check of
+// a running desk works for any user.
 //
-//   1. While desk-idle-stop is stopping this desk (its marker
-//      /run/orkestr-desk-idle-stop/stopping-<slug>.json), wait for it to finish (bounded).
+//   1. While desk-idle-stop is in the middle of stopping this desk (its marker
+//      /run/orkestr-desk-idle-stop/stopping-<slug>.json, written before its last lease re-check
+//      and removed after the stop), wait for it to finish (bounded).
 //   2. browserctl target <slug>: CDP answers -> {"ok":true,"started":false}. Nothing else happens.
 //   3. Otherwise the desk is started only if all of these hold:
 //      - it is a managed plain browser desk (type desktop, an Xvfb and a browser unit, no VM unit,
 //        start allowed) and not whatsapp-bridge or whatsapp-can-de-person;
-//      - the lease file shows an active lease on <slug> for ORKESTR_DESKTOP_THREAD_ID with
-//        ORKESTR_DESKTOP_FENCING_VERSION (the caller's own lease);
+//      - the V1 lease file shows an active lease on <slug> for ORKESTR_DESKTOP_THREAD_ID with
+//        ORKESTR_DESKTOP_FENCING_VERSION (the caller's own lease, which the V2 desk access granted);
 //      - it runs as root (systemd units).
 //      Then `browserctl start <slug>` once, and wait until CDP answers and `browserctl health`
 //      reports visual_ok. The whole run is bounded by --budget-ms (default 90 s).
 //
 // Leases are only read. Output: one JSON line, no grant or fencing token; the CDP URL only with
-// --print-cdp. --target-json prints the shape of `browserctl target` instead.
-// Exit 0 ok, 69 not started or start failed, 64 usage or context. Errors: desk_start_refused,
-// desk_start_failed, desk_cdp_unavailable. Every start attempt is appended to
-// /var/log/orkestr-desk-autostart.log.
-
+// --print-cdp (the desk tools use it; a chat does not need it). --target-json prints the shape of
+// `browserctl target` instead ({"ok", "session": {"slug", "cdp_ok", "cdp_url"}}, plus desk_start),
+// so a held-CDP rules template can swap `browserctl target "$ORKESTR_DESKTOP_SLUG"` for it.
+// Exit 0 ok, 69 not started or start
+// failed, 64 usage or context. Errors: desk_start_refused (not startable / not this caller's
+// lease), desk_start_failed (start, CDP or visual check did not succeed in time),
+// desk_cdp_unavailable (browserctl could not read the desk at all).
+// Every start attempt is appended to /var/log/orkestr-desk-autostart.log.
 import { execFile } from "node:child_process";
 import { readFileSync, appendFileSync } from "node:fs";
 import { fileURLToPath, pathToFileURL } from "node:url";

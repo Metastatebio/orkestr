@@ -1,26 +1,24 @@
 #!/usr/bin/env python3
-"""Install page-qa (headless page QA helper) on the host, as root, from a `git archive` of the pin.
-Actions --check, --apply and --verify; --tarball and --prefix serve offline use and tests.
+"""Install page-qa (headless page QA helper, 2026-11-21) on the host. Run as root from a `git archive` of the pinned commit:
+
+  sudo env PYTHONDONTWRITEBYTECODE=1 python3 -I -S -B ops/page-qa/install_host.py --source <archive root> --check
+  sudo env PYTHONDONTWRITEBYTECODE=1 python3 -I -S -B ops/page-qa/install_host.py --source <archive root> --apply
+  sudo env PYTHONDONTWRITEBYTECODE=1 python3 -I -S -B ops/page-qa/install_host.py --source <archive root> --verify
+
+--check   downloads the pinned playwright-core tarball (vendor.json), checks its npm sha512 integrity, unpacks it into a
+          temporary folder and checks its tree digest against vendor.json and the tool's own pin; checks that
+          host-tools.md is still the version this change was made against. Writes nothing on the host.
+--apply   the same, then: a copy of an existing /usr/local/libexec/orkestr-page-qa and of host-tools.md under
+          /var/lib/orkestr-dr/page-qa-20261121/install-<stamp>/ (host-tools.md also next to itself as
+          .bak-pre-page-qa-<stamp>); the release dir is built beside the old one and swapped in by rename; host-tools.md
+          is replaced in place by tmp + rename (root 0444); the state and audit folders are created. Refuses while a
+          page-qa run is active.
+--verify  installed files equal the source, the vendored tree digest, the agent users can read host-tools.md, and
+          `page-qa self-test` passes (headless Chrome in a network namespace, as orkestr-executor).
+--tarball <file> uses a local copy of the npm tarball instead of downloading it (it must have the pinned integrity).
+--prefix <dir> installs below <dir> (tests; no chown, no self-test).
 Rollback: ops/page-qa/README.md ("Rollback").
 """
-
-#   sudo env PYTHONDONTWRITEBYTECODE=1 python3 -I -S -B ops/page-qa/install_host.py --source <archive root> --check
-#   sudo env PYTHONDONTWRITEBYTECODE=1 python3 -I -S -B ops/page-qa/install_host.py --source <archive root> --apply
-#   sudo env PYTHONDONTWRITEBYTECODE=1 python3 -I -S -B ops/page-qa/install_host.py --source <archive root> --verify
-#
-# --check   downloads the pinned playwright-core tarball (vendor.json), checks its npm sha512 integrity, unpacks it into a
-#           scratch folder and checks its tree digest against vendor.json and the tool's own pin; checks that
-#           host-tools.md is still the version this change was made against. Writes nothing on the host.
-# --apply   the same, then: a copy of an existing /usr/local/libexec/orkestr-page-qa and of host-tools.md under
-#           the DR page-qa folder's install-<stamp>/ (host-tools.md also next to itself as
-#           .bak-pre-page-qa-<stamp>); the release dir is built beside the old one and swapped in by rename; host-tools.md
-#           is replaced in place by tmp + rename (root 0444); the state and audit folders are created. Refuses while a
-#           page-qa run is active.
-# --verify  installed files equal the source, the vendored tree digest, the agent users can read host-tools.md, and
-#           `page-qa self-test` passes (headless Chrome in a network namespace, as orkestr-executor).
-# --tarball <file> uses a local copy of the npm tarball instead of downloading it (it must have the pinned integrity).
-# --prefix <dir> installs below <dir> (tests; no chown, no self-test).
-
 import argparse
 import base64
 import datetime

@@ -1,24 +1,21 @@
 #!/usr/bin/python3 -I -S -B
-"""The Keycloak side of the Orkestr Sites sign-in. Root only, idempotent.
-Sets up client `orkestr-sites` and its owner role in realm `orkestr`, then writes the oauth2-proxy
-files for oauth2-proxy-orkestr-sites.service. Never prints a password, token, secret or user id.
+"""ORK-834: the Keycloak side of the Orkestr Sites sign-in. Root only, idempotent.
+
+  sudo python3 -I -S -B ops/orkestr-sites/keycloak_sites_client.py [--dry-run]
+
+In realm `orkestr` (the identity provider of the Orkestr V2 web sign-in, client `orkestr-v2-sso`):
+  - confidential client `orkestr-sites`: standard flow only with PKCE S256, one redirect URI
+    (https://sites.orkestr.de/_sites_sso/callback), the same browser sign-in flow as `orkestr-v2-sso`;
+  - client role `orkestr-sites:owner`, given to the one user who holds `orkestr-v2-sso:owner`;
+  - an audience mapper so the access token names the client (oauth2-proxy checks it).
+Then writes the oauth2-proxy files for oauth2-proxy-orkestr-sites.service (root 0600, never printed):
+  /etc/oauth2-proxy/orkestr-sites-sso.client-secret  the client secret
+  /etc/oauth2-proxy/orkestr-sites-sso.cookie-secret  32 random bytes, base64url (kept if present)
+  /etc/oauth2-proxy/orkestr-sites-sso.allowed-emails copied from orkestr-v2-sso.allowed-emails (the same identity)
+
+Admin access: the master-realm admin in /etc/cue/cue-keycloak.env (CUE_KEYCLOAK_ADMIN, CUE_KEYCLOAK_ADMIN_PASSWORD).
+Never prints a password, token, client secret or user id.
 """
-
-#   sudo python3 -I -S -B ops/orkestr-sites/keycloak_sites_client.py [--dry-run]
-#
-# In realm `orkestr` (the identity provider of the Orkestr web sign-in):
-#   - confidential client `orkestr-sites`: standard flow only with PKCE S256, one redirect URI
-#     (https://sites.orkestr.de/_sites_sso/callback), the same browser sign-in flow as the web sign-in client;
-#   - client role `orkestr-sites:owner`, given to the one user who holds the web sign-in's owner role;
-#   - an audience mapper so the access token names the client (oauth2-proxy checks it).
-# Then writes the oauth2-proxy files for oauth2-proxy-orkestr-sites.service (root 0600, never printed):
-#   /etc/oauth2-proxy/orkestr-sites-sso.client-secret  the client secret
-#   /etc/oauth2-proxy/orkestr-sites-sso.cookie-secret  32 random bytes, base64url (kept if present)
-#   /etc/oauth2-proxy/orkestr-sites-sso.allowed-emails copied from the web sign-in's allowed-emails (the same identity)
-#
-# Admin access: the master-realm admin in /etc/cue/cue-keycloak.env (CUE_KEYCLOAK_ADMIN, CUE_KEYCLOAK_ADMIN_PASSWORD).
-# Never prints a password, token, client secret or user id.
-
 import base64
 import json
 import os
