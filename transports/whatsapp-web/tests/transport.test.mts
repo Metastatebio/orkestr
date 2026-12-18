@@ -86,7 +86,7 @@ class MockCore extends EventEmitter implements CorePort {
 const temporaryDirectories: string[] = [];
 after(() => Promise.all(temporaryDirectories.map(directory => rm(directory, { recursive: true }))));
 
-async function setup(core = new MockCore(), sessionEpoch = epoch, directory?: string) {
+async function setup(core = new MockCore(), sessionEpoch = epoch, directory?: string, timeoutMs = 1000) {
   if (!directory) {
     directory = await mkdtemp(join(tmpdir(), 'orkestr-wa-acks-'));
     temporaryDirectories.push(directory);
@@ -94,7 +94,7 @@ async function setup(core = new MockCore(), sessionEpoch = epoch, directory?: st
   const correlations = await AckCorrelations.open(directory);
   const provider = new MockProvider();
   const transport = new WhatsAppTransport(core, provider, { accountId: scope.account_id, epoch: sessionEpoch, ownId },
-    1000, () => {}, correlations);
+    timeoutMs, () => {}, correlations);
   return { core, provider, transport, directory };
 }
 
@@ -428,6 +428,49 @@ test('an ack emitted inside the provider send call uses the exact returned ID', 
   assert.equal(ack.send_id, send.send_id);
   assert.equal(ack.attempt_id, send.attempt_id);
   await transport.close();
+});
+
+test('a late provider result joins an early ACK without repeating the send', { timeout: 3000 }, async t => {
+  const fixture = await setup(new MockCore(), epoch, undefined, 30);
+  const { core, provider, transport } = fixture;
+  t.after(() => transport.close());
+  const keepAlive = setTimeout(() => {}, 2500);
+  t.after(() => clearTimeout(keepAlive));
+  await ready(fixture);
+
+  const outgoing = message({ fromMe: true, to: scope.chat_id, ack: whatsapp.MessageAck.ACK_PENDING });
+  const outside = { ...outgoing, id: { ...outgoing.id, _serialized: 'manual-send' } };
+  let release: ((result: ProviderMessage) => void) | undefined;
+  provider.result = () => new Promise(resolve => {
+    release = resolve;
+    provider.emit('message_ack', outgoing, whatsapp.MessageAck.ACK_SERVER);
+    provider.emit('message_ack', outside, whatsapp.MessageAck.ACK_READ);
+  });
+  const observed = (predicate: (ack: Record<string, unknown>) => boolean) => new Promise<Record<string, unknown>>(resolve => {
+    const listener = (ack: unknown) => {
+      if (!record(ack) || !predicate(ack)) return;
+      core.off('ack', listener);
+      resolve(ack);
+    };
+    core.on('ack', listener);
+  });
+  const early = observed(ack => ack.provider_message_id === outgoing.id._serialized && !ack.attempt_id);
+  const manual = observed(ack => ack.provider_message_id === outside.id._serialized);
+  await transport.dispatch(send);
+  const [unjoined, external] = await Promise.all([early, manual]);
+  assert.equal(external.attempt_id, undefined);
+  assert.equal(core.reports.find(r => r.kind === 'failure')?.code, 'transport_timeout');
+  assert(!core.reports.some(r => r.kind === 'receipt'));
+
+  const joined = observed(ack => ack.provider_message_id === outgoing.id._serialized && ack.ack === whatsapp.MessageAck.ACK_SERVER);
+  assert(release);
+  release(outgoing);
+  assert.deepEqual(await joined, { ...unjoined, binding_id: scope.binding_id, send_id: send.send_id, attempt_id: send.attempt_id });
+  assert.deepEqual(core.reports.find(r => r.kind === 'receipt')?.result,
+    { state: 'accepted', provider_message_id: outgoing.id._serialized });
+  assert.equal(core.acks.filter(ack => record(ack) && ack.provider_message_id === outside.id._serialized).length, 1);
+  assert.equal(provider.calls.length, 1);
+  assert.equal(transport.signal.aborted, false);
 });
 
 test('a missing result, a raw negative ack and a disconnect after dispatch stay unknown', async () => {

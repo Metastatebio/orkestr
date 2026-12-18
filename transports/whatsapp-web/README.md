@@ -27,6 +27,13 @@ Core sends the v1 `send` envelope on that stream and receives the leaf's v1 repo
 
 The launcher supplies the same existing private `ackCorrelationDirectory` across reconnects. It must be an absolute directory outside the checkout with owner-only permissions. Records hold transport IDs and the dispatch epoch. A provider result with `ACK_PENDING` (0) produces raw evidence and leaves acceptance unresolved. A positive ACK from the dispatch epoch also produces the v1 acceptance receipt. Across epochs, Core consumes the correlated raw ACK to reconcile the earlier attempt. Missing results and interruptions after dispatch have an unknown outcome. Errors use fixed failure codes.
 
+While a provider send is unresolved, the leaf buffers positive ACKs for up to
+256 provider message identities in memory. An ACK can still reach Core with
+only provider facts at the dispatch deadline. If the result arrives later,
+the leaf persists the exact join and forwards any buffered matching evidence
+with the original observation time and Core IDs. This uses the original
+provider call and remains subject to the live session fence.
+
 ## Invariants
 
 Core assigns ingress sequences and decides which messages or media to admit. Every duplicate is forwarded with the same provider-derived event ID and the sequence Core assigns to that ID. A completion that exceeds the JSON frame ceiling produces a bounded `unsupported_message_class` failure with the same scope and event ID. A provider edit without a stable revision key produces a structured unsupported result. Global deletions carry the original provider message ID. Unresolvable quotes carry `state: unavailable`.

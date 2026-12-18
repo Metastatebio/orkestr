@@ -13,6 +13,7 @@ const MEDIA_CLASS = new Map<string, MediaKind>([
   ['image', 'image'], ['document', 'document'], ['audio', 'audio'], ['ptt', 'voice_note'],
   ['video', 'video'], ['ptv', 'video'], ['sticker', 'sticker'],
 ]);
+const MAX_EARLY_ACK_IDS = 256;
 
 function chatKind(chatId: string): Scope['chat_kind'] | undefined {
   if (chatId.endsWith('@g.us')) return 'group';
@@ -52,7 +53,9 @@ type ChatObservations = { probing?: Promise<unknown>; tail?: Promise<InboundRout
 export class WhatsAppTransport {
   readonly #session = new AbortController();
   readonly #pendingSends = new Map<string, Set<Promise<unknown>>>();
+  readonly #earlyAcks = new Map<string, Map<number, string>>();
   readonly #observations = new Map<string, ChatObservations>();
+  #providerSends = 0;
   #state: SessionState | undefined;
   #sessionSequence = 0n;
   #closing: Promise<void> | undefined;
@@ -135,6 +138,7 @@ export class WhatsAppTransport {
 
   close(): Promise<void> {
     clearTimeout(this.#startupTimer);
+    this.#earlyAcks.clear();
     this.#closing ??= Promise.resolve().then(() => this.provider.destroy()).finally(this.cancelBrowser);
     this.#session.abort();
     return this.#closing;
@@ -157,6 +161,15 @@ export class WhatsAppTransport {
     const observed = String(Date.now());
     const pending = [...(this.#pendingSends.get(chat) ?? [])];
     const identity = this.#providerIdentity(chat, providerId);
+    if (this.#providerSends && ack >= ACK_SERVER && ack <= ACK_PLAYED) {
+      // Capture evidence before the lookup can race the provider result. The
+      // bounded buffer is only used while a provider call is still unresolved.
+      const key = stableId(chat, providerId);
+      const acks = this.#earlyAcks.get(key) ?? new Map<number, string>();
+      acks.set(ack, observed);
+      this.#earlyAcks.set(key, acks);
+      if (this.#earlyAcks.size > MAX_EARLY_ACK_IDS) this.#earlyAcks.delete(this.#earlyAcks.keys().next().value!);
+    }
     let correlation = await this.correlations.get(identity);
     // The browser can emit an ACK before sendMessage returns its generated ID.
     if (!correlation && pending.length) {
@@ -240,14 +253,25 @@ export class WhatsAppTransport {
     const correlation = {
       binding_id: send.scope.binding_id, send_id: send.send_id, attempt_id: send.attempt_id, dispatchEpoch: send.session_epoch,
     };
-    const dispatch = timed(async () => {
-      const result = await this.provider.sendMessage(chat, content, options);
-      const providerId = result?.id?._serialized;
-      if (!result?.fromMe || result.to !== chat || !wireId(providerId)) return;
-      // Capture the join even if the Core socket has closed before the provider returns.
-      await this.correlations.remember(this.#providerIdentity(chat, providerId), correlation);
-      return { providerId, ack: result.ack };
-    }, this.signal, this.timeoutMs);
+    const invokeProvider = async () => {
+      this.#providerSends += 1;
+      try {
+        const result = await this.provider.sendMessage(chat, content, options);
+        const providerId = result?.id?._serialized;
+        if (!result?.fromMe || result.to !== chat || !wireId(providerId)) return;
+        // Capture the join even if the Core socket has closed before the provider returns.
+        await this.correlations.remember(this.#providerIdentity(chat, providerId), correlation);
+        const key = stableId(chat, providerId);
+        const earlyAcks = this.#earlyAcks.get(key);
+        this.#earlyAcks.delete(key);
+        return { providerId, ack: result.ack, earlyAcks };
+      } finally {
+        this.#providerSends -= 1;
+        if (!this.#providerSends) this.#earlyAcks.clear();
+      }
+    };
+    let providerResult: ReturnType<typeof invokeProvider> | undefined;
+    const dispatch = timed(() => providerResult = invokeProvider(), this.signal, this.timeoutMs);
     const pending = this.#pendingSends.get(chat) ?? new Set();
     this.#pendingSends.set(chat, pending);
     pending.add(dispatch);
@@ -255,8 +279,24 @@ export class WhatsAppTransport {
     try {
       result = await dispatch;
     } catch (error) {
-      if (!this.core.signal.aborted) fail(error instanceof Error && error.name === 'TimeoutError'
-        ? 'transport_timeout' : 'transport_unavailable', 'unknown');
+      const timedOut = error instanceof Error && error.name === 'TimeoutError';
+      if (!this.core.signal.aborted) fail(timedOut ? 'transport_timeout' : 'transport_unavailable', 'unknown');
+      if (timedOut && providerResult) {
+        const late = providerResult.catch(() => undefined);
+        this.#observe(async () => {
+          const settled = await late;
+          if (!settled) return;
+          const { providerId, ack, earlyAcks } = settled;
+          if (earlyAcks) {
+            for (const [value, observed] of earlyAcks) {
+              this.#reportAck(chat, send.scope.chat_kind, providerId, value, observed, correlation);
+            }
+          }
+          if (Number.isSafeInteger(ack) && !earlyAcks?.has(ack)) {
+            this.#reportAck(chat, send.scope.chat_kind, providerId, ack, String(Date.now()), correlation);
+          }
+        });
+      }
       return;
     } finally {
       pending.delete(dispatch);
