@@ -15,7 +15,12 @@ permissions:
 
 jobs:
   hygiene:
-    runs-on: ubuntu-24.04
+    runs-on: >-
+      ${{ fromJSON(
+      vars.ORKESTR_AWS_RUNNERS == 'on' && github.repository == 'Metastatebio/orkestr' &&
+      ((github.event_name == 'push' && contains(fromJSON('["refs/heads/integration","refs/heads/prod","refs/heads/main"]'), github.ref)) ||
+      (github.event_name == 'merge_group' && contains(fromJSON('["refs/heads/integration","refs/heads/prod","refs/heads/main"]'), github.event.merge_group.base_ref))) &&
+      format('["orkestr-aws-run-{0}","orkestr-aws-run-{0}-x64"]', github.run_id) || '"ubuntu-24.04"') }}
     timeout-minutes: 20
     env:
       DIFF_BASE: ${{ github.event.pull_request.base.sha || github.event.merge_group.base_sha || github.event.before }}
@@ -46,10 +51,10 @@ jobs:
             git show "$CANDIDATE:$scanner" > "$RUNNER_TEMP/ci_rust_module_size.py"
           fi
           python3 -I -S -B "$RUNNER_TEMP/ci_rust_module_size.py" "$DIFF_BASE" "$CANDIDATE"
-      - name: Check directory READMEs and the generated code map
-        run: |
-          python3 -I -S -B tools/check_readmes.py
-          python3 -I -S -B tools/gen_code_map.py --check
+      - name: Check directory READMEs
+        run: python3 -I -S -B tools/check_readmes.py
+      - name: Check code map index and area pages
+        run: python3 -I -S -B tools/gen_code_map.py --check
       - name: Check file headers describe current purpose
         run: |
           scanner=tools/ci_doc_history.py

@@ -25,6 +25,8 @@ sha1 = "=0.10.7"
 age = { version = "=0.11.2", default-features = false }
 argon2 = { version = "=0.5.3", features = ["std"] }
 async-stream = "=0.3.6"
+fancy-regex = "=0.18.0"
+percent-encoding = "=2.3.2"
 # gzip for API JSON and precompressed static UI assets (already in Cargo.lock).
 flate2 = "=1.1.10"
 # statvfs("/") for the host metrics panel (already in Cargo.lock).

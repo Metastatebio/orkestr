@@ -518,14 +518,13 @@ async fn whatsapp_footer_requires_adapter_credentials_and_enrollment() {
     assert_eq!(status, 201, "{request}");
     let (status, value) = read().await;
     assert_eq!(status, 200);
-    assert_eq!(
-        value["footer"]["items"],
-        json!([{"number": 1, "revision": 1}])
-    );
-    assert_eq!(
-        value["footer"]["text"],
-        "—\n*Needs you here (1)*\n1 · Which legal address goes on the cover page? Reply 1 + answer"
-    );
+    let fixture: Value = serde_json::from_str(include_str!(
+        "../../../../tests/contracts/whatsapp/v1/rendering-baseline.json"
+    ))
+    .unwrap();
+    let expected = &fixture["adapter"]["ledger_footer"];
+    assert_eq!(value["footer"]["items"], expected["items"]);
+    assert_eq!(value["footer"]["text"], expected["text"]);
 }
 
 #[tokio::test]

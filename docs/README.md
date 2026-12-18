@@ -17,7 +17,10 @@ Depends on: nothing. Used by: all components link here; `tools/gen_code_map.py` 
 ## Invariants
 
 - Describe current behavior; no history or ticket references in prose.
-- `architecture/MAP.md` is generated, never hand-edited.
+- `architecture/MAP.md` indexes the generated pages in `architecture/map/`.
+  The generator removes obsolete pages from that directory. Area, app and crate
+  READMEs can declare owners in an optional `## Owners` section. A dash in the
+  map indicates that the README has no declared owner.
 
 ## How to test
 
