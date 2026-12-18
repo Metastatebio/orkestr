@@ -281,13 +281,15 @@ struct Scope {
     owner_id: String,
     conversation_id: String,
     domains: String,
-    input_revision: i64,
+    input_sequence: i64,
+    retirement_tip: i64,
     eligible: bool,
 }
 
 async fn token_scope(tx: &mut SqliteConnection, token_hash: &str, now: i64) -> Result<Scope> {
     sqlx::query_as(
-            "SELECT v.owner_id,a.conversation_id,t.domains,x.revision AS input_revision,
+            "SELECT v.owner_id,a.conversation_id,t.domains,c.sequence AS input_sequence,
+             (SELECT coalesce(max(rowid),0) FROM owner_input_retirements) AS retirement_tip,
              (t.revoked=0 AND a.outcome='running' AND a.deadline_at_ms>?2
               AND v.lifecycle='active' AND v.current_install=1
               AND v.health_ok=1 AND v.health_observed_at_ms<=?2 AND v.health_valid_until_ms>?2
@@ -301,7 +303,7 @@ async fn token_scope(tx: &mut SqliteConnection, token_hash: &str, now: i64) -> R
              FROM capability_read_tokens t JOIN capability_audit a ON a.seq=t.receipt_seq
              JOIN capability_versions v ON v.seq=a.capability_seq
              JOIN production_runs r ON r.id=t.run_id AND r.owner_id=v.owner_id AND r.conversation_id=a.conversation_id
-             JOIN execution_revisions x ON x.conversation_id=a.conversation_id
+             JOIN conversations c ON c.id=a.conversation_id AND c.owner_id=v.owner_id
              LEFT JOIN capability_chat_grants cg ON cg.capability_seq=v.seq AND cg.conversation_id=a.conversation_id
              LEFT JOIN agent_timer_grants ag ON ag.owner_id=v.owner_id AND ag.conversation_id=a.conversation_id
              WHERE t.token_hash=?1",
@@ -403,9 +405,12 @@ impl Store {
             if !current.eligible {
                 return Err(ResourceError::NotFound);
             }
+            // Edits append a notice to the chat. The retirement ledger is
+            // append-only. Lease renewals change neither of these cursors.
             if Instant::now() >= deadline
                 || (matches!(request.route, Route::Inputs | Route::DeadlineCuts)
-                    && current.input_revision != scope.input_revision)
+                    && (current.input_sequence != scope.input_sequence
+                        || current.retirement_tip != scope.retirement_tip))
             {
                 return Err(ResourceError::Unavailable);
             }
