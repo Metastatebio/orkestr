@@ -1,13 +1,15 @@
-//! Conversation desktop leases brokered by V1. The owner binds a
-//! conversation to one V1 thread and slugs and issues a conversation desktop
-//! grant for that conversation's Workers. Lease routes accept the owner or
-//! the grant (header `x-orkestr-desktop-grant`, machine requests only). When
-//! the owner shares all desks with all chats, an acquire of any desk needs no
-//! slug in the binding and no V1 per-thread grant; V1 still decides the lease
-//! under its own access policy and stays the fencing authority. Desk
-//! reservations ([`crate::desktop_reservation_http`]) are checked before V1
-//! is asked and again where the lease is recorded, so every grant caller
-//! honours them.
+//! Conversation desktop leases brokered by the older runtime.
+//! The owner binds a conversation to a thread and issues a grant for its Workers.
+//! Retires: W4-04
+
+// Conversation desktop leases brokered by the older runtime. The owner binds a conversation to
+// one older-runtime thread and slugs and issues a conversation desktop grant for that
+// conversation's Workers. Lease routes accept the owner or the grant (header
+// `x-orkestr-desktop-grant`, machine requests only). When the owner shares all desks with all
+// chats, an acquire of any desk needs no slug in the binding and no per-thread grant; the
+// older runtime still decides the lease under its own access policy and stays the fencing
+// authority. Desk reservations ([`crate::desktop_reservation_http`]) are checked before it is
+// asked and again where the lease is recorded, so every grant caller honours them.
 use super::*;
 use crate::archived_history_http::owner_credential;
 use crate::conversation_resources_http::{conversation, failure, invalid};

@@ -1,7 +1,7 @@
-//! The owner's switch "share all desks with all chats" (ORK-773). On, any chat
-//! with a desktop binding may reserve any desk; off, each chat reaches exactly
-//! the desks its binding lists. Owner credential only: a conversation desktop
-//! grant cannot read or change it.
+//! The owner's switch "share all desks with all chats". On, any chat with a desktop binding may
+//! reserve any desk; off, each chat reaches exactly the desks its binding lists. Owner
+//! credential only: a conversation desktop grant cannot read or change it.
+//! Retires: W4-04
 use super::*;
 use crate::archived_history_http::owner_credential;
 use crate::conversation_resources_http::{failure, invalid};

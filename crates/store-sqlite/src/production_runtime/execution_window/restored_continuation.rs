@@ -1,19 +1,17 @@
-//! A withdrawn Core-owned intent goes back in line: a source continuation
-//! (ORK-886 follow-up, used by `ledger::rebind`), or a timer occurrence or a
-//! task ledger system continuation (ORK-902 and ORK-896, used by
+//! A withdrawn Core-owned intent goes back in line: a source continuation (used by
+//! `ledger::rebind`), or a timer occurrence or a task ledger system continuation (used by
 //! `cut_release`).
-//!
-//! The window dispatcher withdraws a queued `source-continuation:` intent
-//! (`input_unavailable`) when its source fence fails at that moment. An
-//! owner-authored input keeps its inbox row (`superseded_source` retires only
-//! automatic results), so nothing would ever run it again. When the fence
-//! holds again, the exact same row returns to `queued` under its own key and
-//! digest. Core never admitted that key into a window and the manager never
-//! saw it, because only a queued row is ever withdrawn. Its FIFO position is
-//! kept. No new input, message or key is created. Every source predicate of
-//! the dispatcher's own admission runs here first (`admission::source_in`):
-//! the inbox row is still queued, nothing holds it, no window has it, and the
-//! fence validates. The dispatcher then repeats all of them.
+
+// The window dispatcher withdraws a queued `source-continuation:` intent (`input_unavailable`)
+// when its source fence fails at that moment. An owner-authored input keeps its inbox row
+// (`superseded_source` retires only automatic results), so nothing would ever run it again.
+// When the fence holds again, the exact same row returns to `queued` under its own key and
+// digest. Core never admitted that key into a window and the manager never saw it, because only
+// a queued row is ever withdrawn. Its FIFO position is kept. No new input, message or key is
+// created. Every source predicate of the dispatcher's own admission runs here first
+// (`admission::source_in`): the inbox row is still queued, nothing holds it, no window has it,
+// and the fence validates. The dispatcher then repeats all of them.
+
 use super::*;
 use orkestr_v2_contracts::MAX_QUEUED_WINDOW_REQUESTS;
 

@@ -1,7 +1,6 @@
-// Bounded, keyboard-operable resizing of the conversation list (ORK-786).
-// The width is a CSS variable on the workspace and, per viewer, a
-// localStorage value. CSS clamps it again, so no stored value can break the
-// layout. Pointer drag and the arrow keys use the same bounds.
+// Bounded, keyboard-operable resizing of the conversation list. The width is a CSS variable on
+// the workspace and a per-viewer localStorage value; CSS clamps it again, so no stored value can
+// break the layout. Pointer drag and the arrow keys share the same bounds.
 export const MIN = 240;
 export const MAX = 480;
 export const STEP = 16;

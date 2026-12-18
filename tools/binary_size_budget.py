@@ -1,4 +1,4 @@
-"""Size budget for bin/orkestr-v2-server in the release bundle (ORK-918).
+"""Size budget for the server binary in the release bundle.
 
 The host importer (orkestr-personal deployments/rust-beta3/ci_pair_import.py)
 refuses any tar member above its MAX_FILE bound, which would refuse a whole

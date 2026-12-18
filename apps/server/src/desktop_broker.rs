@@ -1,7 +1,9 @@
-//! Minimal client for the V1 desktop lease broker on IPv4 loopback. V1 stays
-//! the lease authority; this client only forwards acquire/heartbeat/release
-//! for the bound V1 thread and reads that thread's V1 desktop grants. The
-//! operator credential comes from a private file and is never logged.
+//! Minimal client for the older runtime's desktop lease broker on IPv4 loopback.
+//! It forwards acquire/heartbeat/release for the bound thread and reads its desktop grants.
+//! Retires: W4-04 (lease broker client)
+
+// That runtime stays the lease authority. The operator credential comes from a private
+// file and is never logged.
 use crate::desktop_inventory_cache::{mutates_inventory, InvalidateOnDrop, InventoryCache};
 use orkestr_v2_store_sqlite::V1LeaseGrant;
 use serde_json::{json, Value};

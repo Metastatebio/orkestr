@@ -1,10 +1,6 @@
-//! Agent-facing timers (TASK-52). A running Deep turn of a conversation holds
-//! that conversation's owner-issued agent-timer grant and may list, create,
-//! cancel, pause, resume and skip timers of that same conversation only. The
-//! conversation always comes from the grant, never from a request field, so
-//! no timer created or changed here can fire into another conversation.
-//! Fast never gets this tool (it is read-only and the grant needs a running
-//! Deep turn).
+//! Agent-facing timers. A running Deep turn holds its conversation's owner-issued timer grant
+//! and may manage timers of that same conversation only; the conversation always comes from the
+//! grant, never from a request field. Fast never gets this tool.
 use crate::{CalendarRule, ConversationId};
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;

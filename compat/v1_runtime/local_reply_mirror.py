@@ -1,25 +1,7 @@
-"""Group copy of a reply outcome for V1-local input.
-
-A V1-local input (connected assistant, CLI `orkestr send`, thread watch,
-Worker, mailbox, V1 web UI; see local_inputs.py) is answered to its
-requester in Orkestr: V1 keeps that reply in the V1 thread, where the
-requester reads it, and acknowledges it `suppressed`. The owner also wants
-every real reply of a thread on WhatsApp. So the accepted final (or refusal
-notice) of such an input is copied once to the chat as its own pseudo timer
-turn: the shape V1 already materializes for V2 timers, posts and web answers,
-and the scoped relay already delivers, deduplicates and acknowledges. The
+"""Group copy of a reply outcome for locally queued input. The accepted final (or refusal
+notice) of such an input is copied once to the chat as its own pseudo timer turn, while the
 original reply still returns to the requester unchanged.
-
-The copy opens with a header naming the requester and, unless the input is
-external (untrusted) content, a one-line excerpt of the request, so the group
-can tell what it answers. The full request is not posted.
-
-For connected-assistant inputs with group mirroring enabled, an exact
-NO_REPLY or empty final yields a fixed acknowledgement in the group. Progress
-and Quick notes are excluded. Group mirroring requires the pinned
-`group_mirror` flag, which respects both requester and binding opt-outs.
-The copy is keyed by the input and the exported reply, written in the
-caller's transaction, and a replay adopts nothing new. Nothing here sends.
+Retires: W3-09/W3-10
 """
 import time
 import uuid

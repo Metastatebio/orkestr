@@ -1,7 +1,9 @@
-//! The admission gate of a due system continuation (ORK-896): every
-//! condition, again, inside the supervisor's admission transaction. A
-//! deferral keeps the row scheduled with a retry time; a closure cancels
-//! it; otherwise the system input is admitted (`system_admit.rs`).
+//! The admission gate of a due system continuation: every condition, checked again inside
+//! the supervisor's admission transaction.
+
+// A deferral keeps the row scheduled with a retry time; a closure cancels it; otherwise the
+// system input is admitted (`system_admit.rs`).
+
 use super::rows::load_task;
 use super::system_admit::{render, system_event, Due, SYSTEM_INPUT_KEY};
 use super::system_limits::{

@@ -1,4 +1,4 @@
-//! Canonical replay variants. Legacy message bytes retain their original shape.
+//! Canonical replay variants of conversation events.
 use crate::*;
 use serde::{de, Deserialize, Deserializer, Serialize};
 

@@ -1,5 +1,5 @@
-//! Explicit command-only dropped-executor environment. No legacy host/env
-//! inheritance, inline credential reader, Root shell or provider account grant.
+//! Explicit command-only dropped-executor environment. No host or environment inheritance,
+//! inline credential reader, Root shell or provider account grant.
 use serde::Deserialize;
 use std::{
     collections::{BTreeMap, BTreeSet},

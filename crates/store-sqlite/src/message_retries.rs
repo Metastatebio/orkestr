@@ -1,22 +1,11 @@
-//! One message per re-admitted owner input (ORK-780).
-//!
-//! The delivery adapter re-admits an owner input whose window ended before
-//! anything of it ran: Core first retires that attempt for re-admission
-//! (`owner_input_retirements`, reason `adapter_readmit`), then the adapter
-//! admits the same input again under fresh keys and names the retired attempt
-//! (`MessageRequest::retry_of`). Messages stay append-only; lists hide the
-//! retired attempt instead:
-//!
-//! - The snapshot omits an attempt retired for re-admission once any later
-//!   owner message exists (its successor, from the adapter's own retirement
-//!   record, not from equal text). That also collapses attempts admitted
-//!   before this link existed. An attempt whose successor never arrived
-//!   stays visible.
-//! - A successor names its link (`Message::retry_of`), so a live timeline
-//!   that already shows the earlier attempt removes it.
-//!
-//! Two identical messages the owner really sent twice are never retired for
-//! re-admission, so both stay.
+//! One message per re-admitted owner input.
+
+// The delivery adapter re-admits an owner input whose window ended before anything of
+// it ran: Core first retires that attempt (`owner_input_retirements`, reason
+// `adapter_readmit`), then the adapter admits the same input again and names the
+// retired attempt (`MessageRequest::retry_of`). Messages stay append-only; lists hide
+// the retired attempt instead of deleting it.
+
 use crate::Store;
 use orkestr_v2_application::StoreError;
 use orkestr_v2_contracts::{ConversationId, MessageId, OwnerId};

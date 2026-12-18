@@ -1,42 +1,33 @@
-//! One fresh Root project check per metadata setup, reused by that setup's
-//! repeated fences (ORK-770).
-//!
-//! A setup polls its broker about every 10 ms, and every poll, flush and
-//! enqueue is a metadata fence. With a fresh Root check in each fence, a chat
-//! with a registered project paid one Root round trip per poll (0.4-1.6 s on a
-//! loaded host). Its readiness handshake then no longer fit the server's 15 s
-//! readiness budget, while chats without a project were unaffected.
-//!
-//! The first fence of a grant (and the first after the attestation lapses)
-//! takes the complete fresh Root check. Each later fence of the SAME grant
-//! derives a new single-effect, per-operation proof from that evidence after
-//! local checks only (`from_evidence`): same owner, conversation and Core
-//! context, the original Root actor, every retained descriptor's identity and
-//! authority attributes, and unchanged directory stamps. The fence transaction
-//! still validates the durable project row. Any difference drops the
-//! attestation and repeats the complete Root check, which decides exactly as
-//! before. What a local check cannot see (a Root-side policy change, or file
-//! content inside `.git`) is seen at the next fresh check: at most
-//! SETUP_ATTESTATION later, and always at readiness confirmation, which keeps
-//! its own fresh Root check (`confirm_metadata_session`).
-//!
-//! A fence's short handoff (`HANDOFF`) starts once the fence holds Core's
-//! writer (`under_writer`), not before it queues for it (ORK-770, again).
-//! Core has one SQLite writer. When several windows open at once, their
-//! setups poll every 10 ms, and each poll is a write transaction. A fence
-//! then waited over 100 ms for `BEGIN IMMEDIATE` alone, its proof expired
-//! before the first durable check (`workspace_handoff_expired`), and the
-//! whole setup failed as `setup_incomplete`. The proof that runs under the
-//! writer is derived from the same attested evidence with the same local
-//! checks, so the time spent queueing no longer counts against the handoff.
-//!
-//! The attestation can also lapse during that wait (a fence that began just
-//! before its 5 s ran out). There is then no evidence young enough to derive
-//! from, and the proof expires as before. Nothing ran under it, so the fence
-//! rolls back and repeats once with a complete fresh Root check
-//! (`lapsed_while_queueing`) instead of revoking the whole setup. Every
-//! other operation restarts its handoff under the writer through
-//! `Store::begin_writer` (writer_handoff.rs).
+//! One fresh Root project check per metadata setup, reused by that setup's repeated fences.
+
+// A setup polls its broker about every 10 ms, and every poll, flush and enqueue is a metadata
+// fence. With a fresh Root check in each fence, a chat with a registered project would pay one
+// Root round trip per poll (0.4-1.6 s on a loaded host) and its readiness handshake would no
+// longer fit the server's 15 s readiness budget.
+//
+// The first fence of a grant (and the first after the attestation lapses) takes the complete
+// fresh Root check. Each later fence of the SAME grant derives a new single-effect,
+// per-operation proof from that evidence after local checks only (`from_evidence`): same
+// owner, conversation and Core context, the original Root actor, every retained descriptor's
+// identity and authority attributes, and unchanged directory stamps. The fence transaction
+// still validates the durable project row. Any difference drops the attestation and repeats
+// the complete Root check. What a local check cannot see (a Root-side policy change, or file
+// content inside `.git`) is seen at the next fresh check: at most SETUP_ATTESTATION later, and
+// always at readiness confirmation, which keeps its own fresh Root check
+// (`confirm_metadata_session`).
+//
+// A fence's short handoff (`HANDOFF`) starts once the fence holds Core's writer
+// (`under_writer`), not before it queues for it. Core has one SQLite writer. When several
+// windows open at once, their setups poll every 10 ms, and each poll is a write transaction.
+// The proof that runs under the writer is derived from the same attested evidence with the
+// same local checks, so the time spent queueing does not count against the handoff.
+//
+// The attestation can also lapse during that wait (a fence that began just before its 5 s ran
+// out). There is then no evidence young enough to derive from, and the proof expires. Nothing
+// ran under it, so the fence rolls back and repeats once with a complete fresh Root check
+// (`lapsed_while_queueing`) instead of revoking the whole setup. Every other operation restarts
+// its handoff under the writer through `Store::begin_writer` (writer_handoff.rs).
+
 use super::*;
 use std::sync::Mutex;
 

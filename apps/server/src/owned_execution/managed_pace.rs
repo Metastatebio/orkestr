@@ -1,20 +1,11 @@
-//! Spacing of the Deep loop's `managed_pending` checks.
-//!
-//! The Deep loop steps its provider pump about every 10 ms. Each
-//! `managed_pending` check is a round trip to the Root manager, which answers
-//! the control requests of every window one at a time. One check per loop step
-//! from about eight Deep windows saturated it on 2026-11-10 (ORK-781): checks
-//! missed their 5 s deadline and every one of those runs was cancelled.
-//!
-//! A managed tool call waits in Root's queue until the next check. While no
-//! call arrives, the checks back off: the first is immediate, then 250 ms,
-//! 500 ms and from then on 1 s apart. A call that finds an idle window
-//! therefore waits at most 1 s longer than before. After a call is found, the
-//! next check runs as soon as that call is handled, so a burst of calls is not
-//! slowed. Ten idle seconds cost at most 13 checks instead of about a thousand.
-//!
-//! An idle check that Root does not answer in time is retried at the same
-//! pace for up to `PENDING_OUTAGE_GRACE` before the window pauses.
+//! Spacing of the Deep loop's `managed_pending` checks to the Root manager.
+
+// Spacing of the Deep loop's `managed_pending` checks to the Root manager, which answers the
+// control requests of every window one at a time. While no managed call arrives the checks back
+// off: the first is immediate, then 250 ms, 500 ms and from then on 1 s apart; after a call is
+// found, the next check runs as soon as that call is handled. An idle check that Root does not
+// answer in time is retried at the same pace for up to `PENDING_OUTAGE_GRACE` before the window
+// pauses.
 use crate::window_runtime::manager_client::ManagerError;
 use std::time::{Duration, Instant};
 

@@ -1,7 +1,12 @@
-// Read-only, same-origin execution/host status channel. The owning component sends cancellation on drop.
-// Between reads it waits on the page's live channel (live_channel.js): a new
-// read when the server reports a change, else every `legacy` ms (2 s) against
-// a server without the channel, or on the channel's slow fallback timer.
+// Read-only, same-origin execution/host status channel; the owning component cancels on drop.
+// Between reads it waits on the page's live channel (live_channel.js) or a caller-given interval.
+
+// Read-only, same-origin execution/host status channel. The owning component sends
+// cancellation on drop. Between reads it waits on the page's live channel
+// (live_channel.js): a new read when the server reports a change, else every
+// caller-given interval (2 s by default) against a server without the channel, or on the channel's slow
+// fallback timer.
+
 const {path, legacy = 2000} = await dioxus.recv();
 const uuid = "[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}";
 const base = `/api/v2/conversations/${uuid}`;

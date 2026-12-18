@@ -1,8 +1,11 @@
-//! "Capabilities" in a conversation's Files panel (ORK-921 W1-03): the
-//! capabilities granted to this chat with kind, version, lifecycle, owner,
-//! grant, health and last run. Every word comes from the server's scoped
-//! view (`/api/v2/conversations/{id}/capabilities/view`), which lists only
-//! what this chat holds a grant for. A failing entry links its alert case.
+//! "Capabilities" in a conversation's Files panel: the capabilities granted to this chat,
+//! from the server's scoped view, with health and last run.
+
+// "Capabilities" in a conversation's Files panel: the capabilities granted to this chat
+// with kind, version, lifecycle, owner, grant, health and last run. Every word comes
+// from the server's scoped view, which lists only what this chat holds a grant for.
+// A failing entry links its alert case.
+
 use dioxus::prelude::*;
 use orkestr_v2_contracts::capability::{
     registry::CapabilityHealth,

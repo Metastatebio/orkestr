@@ -1,4 +1,4 @@
-// Native V2 resumable ciphertext transport. No full File.arrayBuffer(), base64
+// Resumable ciphertext transport for attachments. No full File.arrayBuffer(), base64
 // or plaintext HTTP. An explicit authenticated attachment step verifies and
 // materializes the service-readable file before issuing a composer receipt.
 import {Encrypter} from 'age-encryption';

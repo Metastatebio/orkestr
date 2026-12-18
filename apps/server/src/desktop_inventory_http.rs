@@ -1,5 +1,6 @@
-//! Global owner inventory. The configured V1 bridge is the singleton owner's
+//! Global owner inventory. The configured older-runtime bridge is the singleton owner's
 //! resource authority; discovery never acquires a lease or forwards raw JSON.
+//! Retires: W4-04
 use super::*;
 use crate::archived_history_http::owner_credential;
 use crate::conversation_resources_http::{conversation, failure, invalid};

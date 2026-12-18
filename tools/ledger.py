@@ -1,12 +1,13 @@
 #!/usr/bin/env python3
-"""Task Ledger of THIS conversation, from a running V2 Deep turn (ORK-887).
+"""Task Ledger of THIS conversation, from a running Deep turn.
 
 Uses only this conversation's agent grant (never owner credentials) against
-the V2 ledger API. Subcommands: snapshot [--json], task-create, task-checkpoint,
-task-complete, request-open, request-adopt-question, request-cancel, bind, pause, resume, cancel, wait,
-dependency-record, dependency-satisfy, goal-update, goal-propose, goal-event,
-goal-iteration-result, goal-iteration-decide, work-read, work-commit, work-fields, work-evidence, work-progress, work-unassigned, instructions [--version] (see `ledger.py SUBCOMMAND
---help`). Every change prints its
+the ledger API. Subcommands: snapshot [--json], task-create, task-checkpoint,
+task-complete, request-open, request-adopt-question, request-cancel, bind, pause, resume, cancel,
+wait, dependency-record, dependency-satisfy, goal-update, goal-propose, goal-event,
+goal-iteration-result, goal-iteration-decide, work-read, work-commit, work-fields, work-evidence,
+work-progress, work-unassigned, instructions [--version] (see `ledger.py
+SUBCOMMAND --help`). Every change prints its
 command id first, on stderr. TASK_ID, REQUEST_ID and MESSAGE_ID are the UUIDs
 `snapshot` prints.
 

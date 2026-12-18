@@ -1,6 +1,7 @@
-//! `GET /api/v2/conversations/{id}/message-times`: durable event times of
-//! owner inputs and accepted replies, plus delivery receipts V1 recorded for
-//! replies exported to it (WhatsApp-delegated conversations). Observation only.
+//! `GET /api/conversations/{id}/message-times`: durable event times of owner inputs and
+//! accepted replies, plus delivery receipts the older runtime recorded for replies exported to
+//! it (WhatsApp-delegated conversations). Observation only.
+//! Retires: W4-07 (older-runtime delivery receipts)
 use super::*;
 use crate::archived_history_http::owner_credential;
 use axum::extract::{rejection::QueryRejection, Path, Query};

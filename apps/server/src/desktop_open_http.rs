@@ -1,5 +1,6 @@
-//! Owner viewing through V1's atomic non-superseding share endpoint. No desktop
+//! Owner viewing through the older runtime's atomic non-superseding share endpoint. No desktop
 //! creation, profile change, lease renewal, or browser lifecycle operation.
+//! Retires: W4-04
 use super::*;
 use crate::archived_history_http::owner_credential;
 use crate::conversation_resources_http::{conversation, failure, invalid};

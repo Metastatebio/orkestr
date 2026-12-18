@@ -1,7 +1,6 @@
-//! Conversation posts: assistant-side messages written into a conversation
-//! from outside any run (an external coordinator session, operator alert
-//! tooling). A post never creates an input, never wakes or steers a provider
-//! and never starts execution. See `docs/v2/conversation-posts.md`.
+//! Conversation posts: assistant-side messages written into a conversation from outside any
+//! run (an external coordinator session, operator alert tooling). A post never creates an input,
+//! never wakes or steers a provider and never starts execution.
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 

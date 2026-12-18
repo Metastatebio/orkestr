@@ -1,6 +1,6 @@
-//! Files attached in a composer before sending. A native message carries
-//! the server's note (file names, local paths) in its text; a V1 message
-//! carries the upload ids. Pure helpers; uploads happen in the component.
+//! Files attached in a composer before sending. A native message carries the server's
+//! note (file names, local paths) in its text; a message of the older runtime carries
+//! the upload ids. Pure helpers; uploads happen in the component.
 use orkestr_v2_contracts::{MessageAttachmentReceipt, MessageAttachmentSummary};
 
 #[derive(Clone, Debug, PartialEq)]

@@ -1,5 +1,6 @@
-//! V1 worker sub-threads of a conversation's linked V1 thread (Work tab).
+//! Worker sub-threads of a conversation's linked older-runtime thread (Work tab).
 //! Presentation only: listing a worker never starts or steers it.
+//! Retires: W4-07 (V1 worker list)
 use orkestr_v2_contracts::{SidebarV1Status, V1WorkerEntry, V1WorkerState, V1WorkersPage};
 
 /// Whether the Work tab shows the section at all: only for a conversation

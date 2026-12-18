@@ -1,6 +1,7 @@
-//! V1 worker sub-thread links under the parent's V2 conversation. A worktree
-//! has one writer at a time; V1 -> V2 always passes through `none`, and V2
-//! can claim only after the V1 worker is retired in a fresh V1 snapshot.
+//! Worker sub-thread links of the older runtime under the parent's conversation. A
+//! worktree has one writer at a time; ownership always passes through `none`, and
+//! native can claim only after the older worker is retired in a fresh snapshot.
+//! Retires: W4-07 (worker sub-thread links)
 use super::{now_ms, unavailable, ResourceError, Result};
 use crate::Store;
 use orkestr_v2_contracts::*;

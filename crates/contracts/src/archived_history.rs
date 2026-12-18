@@ -1,6 +1,7 @@
-//! Archived legacy history attached to a native conversation.
-//! These rows are display-only provenance. They never become conversation
-//! input, events, inbox work, outbox effects or execution authority.
+//! Archived history attached to a native conversation.
+//! These rows are display-only provenance. They never become conversation input, events, inbox
+//! work, outbox effects or execution authority.
+//! Retires: W4-09
 use crate::ConversationId;
 use serde::{Deserialize, Serialize};
 

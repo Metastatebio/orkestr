@@ -1,15 +1,13 @@
-//! Read-only parallel Deep slots (docs/v2/parallel-deep.md). Slot 0 is the
-//! canonical Deep lineage and the conversation's only writer; slots 1-3 are
-//! fresh single-turn sessions of one live window that answer one queued
-//! owner chat input each while the canonical turn is running, and only while
-//! the owner's `parallel_deep` switch is on.
-//!
-//! Core grants a slot no more than an ordinary Deep claim: the claim goes
-//! through the unchanged `admit_run`/dispatch path, an input is still
-//! consumed by at most one Deep run (`production_deep_claim`), and a slot
-//! run can never delegate a Worker, steer, ask another thread or take a
-//! timer input. The read-only sandbox is enforced by Runtime and the broker
-//! at launch; Core only refuses what such a turn could otherwise use.
+//! Read-only parallel Deep slots: slot 0 is the canonical Deep lineage and only writer;
+//! slots 1-3 are fresh single-turn sessions of one live window answering queued owner chat input
+//! while the canonical turn runs, only while the owner's `parallel_deep` switch is on.
+
+// Core grants a slot no more than an ordinary Deep claim: the claim goes through the
+// `admit_run`/dispatch path, an input is still consumed by at most one Deep run
+// (`production_deep_claim`), and a slot run can never delegate a Worker, steer, ask another
+// thread or take a timer input. The read-only sandbox is enforced by Runtime and the broker at
+// launch; Core only refuses what such a turn could otherwise use.
+
 use super::*;
 use orkestr_v2_contracts::{ConversationId, EventId, MessageId, RunId, SessionId};
 

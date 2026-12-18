@@ -1,7 +1,8 @@
-//! Owner side of agent reply attachments (ORK-779): the manifest of a file
-//! a running Deep turn of this conversation attached to its reply. Only a
-//! manifest imported under `AGENT_ATTACHMENT_REQUEST_PREFIX` qualifies, so an
-//! owner upload or a WhatsApp import is never mistaken for one.
+//! Owner side of agent reply attachments: the manifest of a file a Deep turn attached.
+
+// Only a manifest imported under `AGENT_ATTACHMENT_REQUEST_PREFIX` qualifies, so an owner upload
+// or a WhatsApp import is never mistaken for one. The turn belongs to this conversation.
+
 use super::*;
 
 impl Store {

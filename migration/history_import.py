@@ -1,10 +1,11 @@
-"""Plan and apply one bundled V1 thread into a V2 conversation as archived history.
-
-Dry-run is the default and never writes. Apply sends only messages after the
-target's per-source cursor (delta), in bounded ordered batches; the server is
-idempotent and quarantines conflicting content. The report holds only counts,
-identifiers and checksums, never message text.
+"""Plan and apply one bundled older-runtime thread into a conversation as archived history.
+Retires: W4-09 (history migration tooling)
 """
+
+# Dry-run is the default and never writes. Apply sends only messages after the target's
+# per-source cursor (delta), in bounded ordered batches; the server is idempotent and
+# quarantines conflicting content. The report holds only counts, identifiers and checksums,
+# never message text.
 import hashlib
 import json
 

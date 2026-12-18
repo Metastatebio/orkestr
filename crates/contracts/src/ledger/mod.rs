@@ -1,17 +1,6 @@
-//! Task Ledger contracts (docs/v2/task-ledger-architecture.md).
-//!
-//! A ledger task is a durable outcome that can span many agent runs; several
-//! tasks may belong to one conversation (thread). A request is an input or
-//! decision needed from the owner. Task lifecycle, task control, request
-//! state, run links, continuation state and request delivery state are kept
-//! separate: reading or delivering a message never resolves a request, and a
-//! successful run never completes a task by itself.
-//!
-//! Every mutation is a [`LedgerCommand`] with a stable client `command_id`.
-//! Repeating a command id with the same payload returns the original receipt;
-//! reusing it with another payload is `ledger_command_conflict`. The actor is
-//! established by authentication (owner session, agent grant, verified owner
-//! message), never by a field of the command.
+//! Task Ledger contracts: a ledger task is a durable outcome that can span many agent runs; a
+//! request is an input or decision needed from the owner. Every mutation is a [`LedgerCommand`]
+//! with a stable client `command_id`; the actor comes from authentication, never from the command.
 mod task_owner;
 pub use task_owner::*;
 mod brief;

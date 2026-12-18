@@ -1,8 +1,11 @@
-//! A visible Copy button on every message and on each code or quote block.
-//! It is a real button (Tab, then Enter or Space), shows a short "Copied"
-//! confirmation that is also announced politely, and falls back to the legacy
-//! copy command where the Clipboard API is unavailable (`copy_text.mjs`).
-//! It does nothing until pressed: one signal per button, no per-message work.
+//! A visible Copy button on every message and on each code or quote block, with an
+//! announced "Copied" confirmation and a fallback where the Clipboard API is unavailable.
+
+// A visible Copy button on every message and on each code or quote block. It is a
+// real button (Tab, then Enter or Space), shows a short "Copied" confirmation that is
+// also announced politely, and falls back to the older copy command where the
+// Clipboard API is unavailable (`copy_text.mjs`). It does nothing until pressed.
+
 use dioxus::prelude::*;
 use serde_json::json;
 

@@ -1,10 +1,12 @@
-//! Owner credential vault routes (ORK-784, `docs/v2/vault.md`).
-//!
-//! Owner routes need a password-signed-in browser session; the router's
-//! guard enforces Origin, Host and CSRF for every mutation. The stored-login
-//! read (`reader`) takes the reader credential from the trusted startup
-//! configuration instead. Responses carry metadata or ciphertext, never a
-//! value, and errors carry fixed codes.
+//! Owner credential vault routes: owner routes need a password-signed-in browser session;
+//! responses carry metadata or ciphertext, never a value, and errors carry fixed codes.
+
+// Owner credential vault routes.
+// Owner routes need a password-signed-in browser session; the router's guard enforces Origin,
+// Host and CSRF for every mutation. The stored-login read (`reader`) takes the reader
+// credential from the trusted startup configuration instead. Responses carry metadata or
+// ciphertext, never a value, and errors carry fixed codes.
+
 use super::*;
 use axum::{
     extract::{

@@ -1,12 +1,13 @@
-//! Per-thread Orkestr chat icons, as the V1 app shows them.
-//!
-//! V1 draws every chat icon from the chat label ("ORKESTR" over the chat
-//! name, "W<n>" for worker sub-threads) and, for WhatsApp groups, saved the
-//! same design as `whatsapp-bridge/outbound-media/chat-icons/<title>-<sha1
-//! (chatId:title)[..10]>.jpg`. `GET /api/v2/thread-icons/{thread}` serves that
-//! original file when the operator makes the V1 icon directory readable
-//! (`ORKESTR_V2_V1_CHAT_ICONS_DIR`) and the association matches; otherwise it
-//! draws the identical V1 design. Only threads the sidebar can show are served.
+//! Per-thread Orkestr chat icons: `GET /api/thread-icons/{thread}` serves the saved file when
+//! the older runtime's icon directory is readable, otherwise draws the same design.
+//! Retires: W4-07 (older-runtime chat icons)
+
+// Per-thread Orkestr chat icons. Each chat icon is drawn from the chat label ("ORKESTR" over
+// the chat name, "W<n>" for worker sub-threads); `GET /api/thread-icons/{thread}` serves the
+// original saved file when the operator makes the older runtime's icon directory readable
+// (`ORKESTR_V2_V1_CHAT_ICONS_DIR`) and the association matches, otherwise it draws the same
+// design. Only threads the sidebar can show are served.
+
 use super::*;
 use axum::{
     extract::Path,

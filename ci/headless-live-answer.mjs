@@ -1,8 +1,9 @@
-// Every interim update of a run stays visible as its own message, in order,
-// marked Update; the run's answer is its own message marked Final, shown once
-// (owner decision 2026-11-18). Nothing is replaced in place. While the run
-// works, a line under the last update says more is coming.
+// Every progress update of a run stays visible as its own message, in order, marked Update; the
+// run's answer is its own message marked Final, shown once. Nothing is replaced in place.
 // Synthetic run, payloads and replies only; the real WASM bundle does the rest.
+
+// While the run works, a line under the last update says more is coming.
+
 import assert from 'node:assert/strict';
 
 const id = n => `00000000-0000-4000-8000-${String(n).padStart(12, '0')}`;

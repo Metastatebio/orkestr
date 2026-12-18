@@ -1,51 +1,7 @@
 """Guarded re-admissions of a stranded chat input, or one honest notice.
-
-An input whose attempt ended for good (a terminal Deep, or a window that ended
-before its Deep started) settles instead of staying `running`. It is retried
-automatically and silently, with backoff (RETRY_BACKOFF_S), only when Core
-itself proves that nothing of the original ran or can still run: the adapter
-first retires the original Core input through the owner route
-`POST /inputs/<message>/retire`. Core allows that only while the inbox row is
-still queued, no run (Fast or Deep) references
-the message, it is in no open window and no window intent is queued for it
-(store-sqlite `retired_inputs.rs`). That one gate also covers an input Core
-handed to a successor window, an input an owner stop moved to the held
-inputs, and a run that never emitted a journal observation. Only after a
-successful retirement is the input admitted again under fresh keys:
-
-* younger than MAX_AGE_S from its original `arrived_at` (rows written before
-  this field existed are treated as possibly started and never retried);
-* no final or uncertain export, no accepted Deep, fewer than
-  len(RETRY_BACKOFF_S) re-admissions so far, not a deadline continuation, and
-  the journal read through Core's current head (a non-streaming snapshot read,
-  not a bounded stream read);
-* never a timer occurrence: Core owns timer retries (`stranded_open.rs`), so
-  the adapter only reports a failed occurrence;
-* the original public and remote IDs stay; the retired Core message, window
-  and runs are kept in `readmitted.previous` (earlier attempts in
-  `readmissions`) and in `own_messages`.
-
-A window that ended before anything of the input ran is usually a transient
-start-up failure (a host under load misses a setup deadline). Retry n waits
-RETRY_BACKOFF_S[n-1] after the previous attempt's failure was decided; with
-each attempt's own window (about 1.5 minutes) the retries span roughly 15
-minutes. The chat sees nothing meanwhile. When they are used up, the input
-closes with one plain notice that says why (`setup_unavailable`, no reason
-code) and one operator ALERT (ORK-770).
-
-While another input's window is open, the retirement is asked for at once:
-a window Core reconciled or failed releases its unrun inputs to the inbox,
-and no later window picks them up, so waiting for that window never helps.
-When Core refuses the retirement it still owns the input (for example in a
-successor window): the adapter keeps matching and waiting, at most
-RETIRE_WAIT_S, then closes it as before this change. A terminal Deep always
-has a run, so it is never retried: the input closes with one notice in the
-chat's language plus an operator ALERT. Older than MAX_AGE_S: settled
-silently (no export) with an ALERT (no historic replay).
-
-The same retirement-gated re-admission is available to an operator (`main`):
-the command records a request row; the live binding worker decides and
-performs it in-process on its own thread.
+A stranded input is retried silently, with backoff, only when Core proves that nothing of
+the original ran or can still run: the original input is first retired through the owner route.
+Retires: W3-09/W3-10
 """
 import argparse
 import json

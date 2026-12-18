@@ -1,24 +1,14 @@
-//! A task ledger input that a release cut passed over (ORK-902: retired with
-//! `cut-pass:` because it could not be put back in line before the cut's
-//! deadline) never runs. Core asks the owner once, from the cut pass's own
-//! transaction (`production_runtime/cut_release.rs`), in a savepoint: a
-//! failure here is logged and never undoes the pass.
-//!
-//! - A system continuation (ORK-896): its dependency was already met at
-//!   admission, so nothing would ask again. One blocking `direction` request
-//!   for its task (`system-cut:<id>`, or the task's open direction request);
-//!   nothing is scheduled again by itself, and the observer cancels it.
-//! - An owner's web answer (M1, a `ledger:` input): the observer holds its
-//!   continuation `source_superseded`, so the task's Resume by the owner
-//!   admits it once more (`continue_web.rs`), as for any stranded answer
-//!   (`rebind.rs`). One non-blocking notice (`answer-cut:<continuation>:<input>`) in Needs you
-//!   says so (without a task, only that he can answer again). It is closed
-//!   once the answer moves on: the Resume or a newer answer admitted it
-//!   again, or his own message carries a newer answer
-//!   (`answer_notice.rs`), so it never invites a second run.
-//!
-//! Answer notice keys stay stable per input. A failed ask is logged as an
-//! ALERT and not retried: the input stays retired.
+//! Owner notice for a task ledger input that a release cut passed over and retired
+//! (`cut-pass:`), asked once from the cut pass's own transaction.
+
+// The notice runs in a savepoint: a failure is logged and never undoes the pass.
+//
+// - A system continuation: one blocking `direction` request for its task
+//   (`system-cut:<id>`); nothing is rescheduled by itself.
+// - An owner's web answer (a `ledger:` input): one non-blocking notice
+//   (`answer-cut:<continuation>:<input>`); Resume by the owner admits it once more
+//   (`continue_web.rs`).
+
 use super::answer_notice::{notice_cut, Answer};
 use super::rows::load_task;
 use super::system_admit::SYSTEM_INPUT_KEY;

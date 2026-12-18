@@ -1,6 +1,6 @@
-//! ORK-919: append held host results after the next post-cut Deep input on
-//! the original native session. The source fence would refuse a standalone
-//! turn once the originating run stopped. Dispatch and carry commit together.
+//! Append held host results after the next post-cut Deep input on the original native
+//! session. The source fence would refuse a standalone turn once the originating run stopped.
+//! Dispatch and carry commit together.
 mod retirement;
 
 use super::*;

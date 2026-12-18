@@ -1,8 +1,11 @@
-// Installable web app assets for the V2 UI bundle: manifest, icons, service worker.
-// Generated at bundle time (no binary files in Git). The service worker only
-// serves the two content-versioned bundle files from its cache, stores them only
-// after checking their SHA-256 against the version, and never handles /api, the
-// live channel, navigations or other origins.
+// Installable web app assets for the UI bundle (manifest, icons, service worker),
+// generated at bundle time with no binary files in Git.
+
+// Installable web app assets for the UI bundle: manifest, icons, service worker.
+// Generated at bundle time (no binary files in Git). The service worker only serves the two
+// content-versioned bundle files from its cache, stores them only after checking their SHA-256
+// against the version, and never handles /api, the live channel, navigations or other origins.
+
 import {writeFileSync} from 'node:fs';
 import {join, resolve} from 'node:path';
 import {fileURLToPath} from 'node:url';

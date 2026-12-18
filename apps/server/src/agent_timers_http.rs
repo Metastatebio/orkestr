@@ -1,28 +1,27 @@
-//! Agent-facing timers of one conversation (TASK-52).
-//!
-//! Owner (browser cookie with CSRF, or machine bearer):
-//! - `GET /api/v2/agent-timer-grants`: every conversation with its grant
-//!   state (never a grant value), for provisioning.
-//! - `GET|PUT|DELETE /api/v2/conversations/{id}/agent-timer-grant`: read,
-//!   issue/rotate (shown once) or revoke the conversation's grant.
-//! - `GET|PUT /api/v2/conversations/{id}/agent-timer-limits`: the
-//!   conversation's rolling 24-hour create cap (`{"mode":"owner_only"}`,
-//!   `"off"`, `"default"`, or `{"mode":"fixed","daily_creates_max":N}`).
-//!
-//! Grant holder (header `x-orkestr-agent-timer-grant`, machine requests only,
-//! never with a cookie, bearer or Origin), only while the conversation has a
-//! running Deep turn:
-//! - `GET  .../agent-timers`: every timer of this conversation.
-//! - `POST .../agent-timers`: create and enable one (201, or 200 for a replay).
-//! - `POST .../agent-timers/upsert`: same body; move this conversation's
-//!   timer with the same label instead of creating another, or create one
-//!   when there is none (200; `changed` false for a replay or no-op).
-//! - `POST .../agent-timers/{namespace}/control`: cancel, pause, resume or
-//!   skip_next one timer of this conversation.
-//!
-//! The conversation is the grant's: a request never names one, and a timer
-//! of any other conversation is not found. No route here starts a provider;
-//! the trusted timer scheduler runs the timer like any other.
+//! Agent-facing timers of one conversation. Routes are relative to the API root.
+
+// Owner (browser cookie with CSRF, or machine bearer):
+// - `GET .../agent-timer-grants`: every conversation with its grant state (never a grant
+//   value), for provisioning.
+// - `GET|PUT|DELETE .../conversations/{id}/agent-timer-grant`: read, issue/rotate (shown once)
+//   or revoke the conversation's grant.
+// - `GET|PUT .../conversations/{id}/agent-timer-limits`: the conversation's rolling 24-hour
+//   create cap (`{"mode":"owner_only"}`, `"off"`, `"default"`, or
+//   `{"mode":"fixed","daily_creates_max":N}`).
+//
+// Grant holder (header `x-orkestr-agent-timer-grant`, machine requests only, never with a
+// cookie, bearer or Origin), only while the conversation has a running Deep turn:
+// - `GET  .../agent-timers`: every timer of this conversation.
+// - `POST .../agent-timers`: create and enable one (201, or 200 for a replay).
+// - `POST .../agent-timers/upsert`: same body; move this conversation's timer with the same
+//   label instead of creating another, or create one when there is none (200; `changed` false
+//   for a replay or no-op).
+// - `POST .../agent-timers/{namespace}/control`: cancel, pause, resume or skip_next one timer
+//   of this conversation.
+//
+// The conversation is the grant's: a request never names one, and a timer of any other
+// conversation is not found. No route here starts a provider; the trusted timer scheduler runs
+// the timer like any other.
 use super::*;
 use crate::archived_history_http::owner_credential;
 use crate::conversation_resources_http::conversation;

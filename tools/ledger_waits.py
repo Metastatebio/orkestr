@@ -1,10 +1,9 @@
-"""Waits, dependencies and automatic continuations for `ledger.py` (ORK-896).
+"""Waits, dependencies and automatic continuations for `ledger.py`."""
 
-`ledger.py` loads this file by its path (the tool runs as `python3 -I -S -B`,
-so its directory is not importable). It holds the agent rules text, the
-subcommands `wait`, `dependency-record` and `dependency-satisfy`, and the
-wording of the system continuations they schedule.
-"""
+# `ledger.py` loads this file by its path (the tool runs as `python3 -I -S -B`,
+# so its directory is not importable). It holds the agent rules text, the
+# subcommands `wait`, `dependency-record` and `dependency-satisfy`, and the
+# wording of the system continuations they schedule.
 import datetime as dt
 
 AGENT_INSTRUCTIONS = """Task ledger of this thread (Orkestr ledger tool)

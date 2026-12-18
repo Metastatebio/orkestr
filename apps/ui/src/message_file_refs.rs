@@ -1,7 +1,11 @@
-//! Extract opaque attachment identities from known message notes, never paths.
-//! The note's file name, type and size come along as display hints for the
-//! card (ORK-786); they are never authority: preview and download still load
-//! and verify the conversation-scoped metadata and bytes.
+//! Extract opaque attachment identities from known message notes, never paths; name, type
+//! and size are display hints only, never authority.
+
+// Extract opaque attachment identities from known message notes, never paths. The
+// note's file name, type and size come along as display hints for the card; they are
+// never authority: preview and download still load and verify the conversation-scoped
+// metadata and bytes.
+
 use serde::Serialize;
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 pub struct FileRef {

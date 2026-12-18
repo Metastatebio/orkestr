@@ -1,11 +1,11 @@
-"""Durable V1 lineage of imported conversations (`PUT /api/v2/conversations/{id}/lineage`).
-
-An imported V1 worker sub-thread keeps its V1 parent so the V2 sidebar can
-group it under that parent, whether the parent is still on V1 or imported
-too. Lineage is write-once on the server: an identical replay is `unchanged`,
-a different one is a `conflict` and is never overwritten. Reports hold only
-identifiers, never message text.
+"""Durable lineage of imported conversations (the conversation lineage API).
+Retires: W4-09 (lineage migration tooling)
 """
+
+# An imported older-runtime worker sub-thread keeps its parent so the sidebar can group it
+# under that parent, whether the parent is still on the older runtime or imported too. Lineage
+# is write-once on the server: an identical replay is `unchanged`, a different one is a
+# `conflict` and is never overwritten. Reports hold only identifiers, never message text.
 import json
 import sqlite3
 from urllib.parse import quote

@@ -1,7 +1,12 @@
-//! View of the V1 thread registry for the sidebar. V1 stays the authority for
-//! its threads; this module reads (through the private loopback V1 client),
-//! bounds and caches what the sidebar shows, and forwards owner input into a
-//! listed thread as V1 web UI input. Nothing here admits V2 work.
+//! View of the older runtime's thread registry for the sidebar: read, bounded, cached,
+//! and forwarding of owner input into a listed thread. Nothing here admits native work.
+//! Retires: W4-07 (older-runtime registry view)
+
+// View of the older runtime's thread registry for the sidebar. That runtime stays the
+// authority for its threads; this module reads (through the private loopback client), bounds
+// and caches what the sidebar shows, and forwards owner input into a listed thread as web input.
+// Nothing here admits native work.
+
 use crate::desktop_broker::{Broker, BrokerError};
 use orkestr_v2_contracts::{
     valid_v1_instance_ref, valid_v1_thread_id, valid_v1_thread_ref, MessageReceipt,

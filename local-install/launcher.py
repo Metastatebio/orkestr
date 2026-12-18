@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Unprivileged V2 directory-package launcher. All homes and ports are explicit."""
+"""Unprivileged directory-package launcher. All homes and ports are explicit."""
 import argparse
 import json
 import os

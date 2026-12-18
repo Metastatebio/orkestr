@@ -1,4 +1,6 @@
-"""Loopback-only V1 compatibility surface for many bindings. This process never sends WhatsApp."""
+"""Loopback-only compatibility surface for many bindings. This process never sends WhatsApp.
+Retires: W3-09/W3-10
+"""
 import argparse
 import base64
 import binascii

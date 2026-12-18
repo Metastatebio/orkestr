@@ -1,41 +1,15 @@
-//! Binding the owner's own replies to ledger requests (ORK-888,
-//! docs/v2/task-ledger-architecture.md 4.2 and 15). This pass reads messages
-//! admitted through the ordinary input path and records which request, if
-//! any, each owner message answers.
-//!
-//! Authority: the verified owner's input and edits must come from the
-//! WhatsApp adapter's service credential. Members, V1 owner relays,
-//! external senders, relayed agents and the connected assistant
-//! (`v1_agent`) are never considered. A reference (`R-n` in the owner's own
-//! words, or in the quoted text of the assistant's own reply) resolves only to
-//! a request of the message's own conversation that existed when the message
-//! was accepted, at the revision current then. Several requests are ambiguous
-//! and nothing is guessed. Only exact forms bind (`binding_text.rs`): text
-//! for information, review, access and direction; one exact option for a
-//! choice; and an explicit `R-<n> approve` / `R-<n> decline` in the
-//! owner's own words for approvals. A WhatsApp footer's delivery evidence
-//! can also supply a compact reference, with exact yes/no for approvals.
-//! Both forms apply to the current digest only while the revision the
-//! owner saw remains current.
-//! Canonical current questions also accept authenticated web quotes and
-//! delivered-revision WhatsApp replies through `natural`. Their immutable
-//! source must remain current, with the exact action displayed for approval.
-//! Historical QuestionAnchor and legacy explicit/recovery rules stay intact.
-//!
-//! Edits and removals: a message edited or deleted before the binder saw it
-//! answers nothing; an edit answers through its notice with the corrected
-//! words. Corrections to explicit R-n answers use the existing duplicate or
-//! conflict rules. Compact footer answers require a still-open request.
-//!
-//! An answer is applied as the owner's `request.respond` with the message as
-//! its source: the owner's own message carries the continuation (`carried`)
-//! and the ledger never queues a second turn.
-//!
-//! Restart safety: each message is handled in one `BEGIN IMMEDIATE`
-//! transaction that writes its `ledger_message_links` row and the binder's
-//! read position together with any response, so a message is considered
-//! exactly once; a crash before commit leaves it for the next pass
-//! (`binding_pass.rs` drives the pass).
+//! Binding the owner's own replies to ledger requests: records which request, if any,
+//! each owner message admitted through the ordinary input path answers.
+
+// owner message answers.
+//
+// Authority: the verified owner's input must come from the WhatsApp adapter's service
+// credential; members, relays, external senders, relayed agents and the connected
+// assistant are never considered. A reference (`R-n`) resolves only to a request of
+// the message's own conversation that existed when the message was accepted. Several
+// requests are ambiguous and nothing is guessed. Only exact forms bind
+// (`binding_text.rs`).
+
 use super::binding_text::{
     after_leading_ref, approval_decision, body, chosen, owner_words, request_numbers,
     unclipped_quote, REFS_MAX,

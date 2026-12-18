@@ -1,15 +1,16 @@
 //! Conversation posts: assistant-side messages from outside a run.
-//!
-//! - `POST /api/v2/conversations/{id}/posts`: write one (201), or replay the
-//!   same `request_key` and body (200). A different body is 409.
-//! - `GET /api/v2/conversations/{id}/posts?pending=true&limit=N`: undelivered,
-//!   oldest first (the WhatsApp delivery adapter).
-//! - `GET /api/v2/conversations/{id}/posts?after_ms=T&limit=N`: created after
-//!   `T`, oldest first; without `after_ms` the newest N, oldest first (the UI).
-//! - `POST /api/v2/conversations/{id}/posts/{post}/delivered`: idempotent.
-//!
-//! Owner credential only (browser cookie with CSRF, or a machine bearer). A
-//! post never admits input, wakes or steers a provider, or starts execution.
+//! Routes are relative to the API root.
+
+// - `POST .../conversations/{id}/posts`: write one (201), or replay the same `request_key`
+//   and body (200). A different body is 409.
+// - `GET .../conversations/{id}/posts?pending=true&limit=N`: undelivered, oldest first (the
+//   WhatsApp delivery adapter).
+// - `GET .../conversations/{id}/posts?after_ms=T&limit=N`: created after `T`, oldest first;
+//   without `after_ms` the newest N, oldest first (the UI).
+// - `POST .../conversations/{id}/posts/{post}/delivered`: idempotent.
+//
+// Owner credential only (browser cookie with CSRF, or a machine bearer). A post never admits
+// input, wakes or steers a provider, or starts execution.
 use super::*;
 use crate::archived_history_http::owner_credential;
 use axum::extract::{

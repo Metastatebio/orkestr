@@ -1,16 +1,19 @@
-"""Read-only stall recorder for the Orkestr V2 provider manager.
-
-No py-spy, no installs. Every 200 ms it samples the manager process (each
-thread's state, wchan and current syscall, cumulative CPU time, schedstat
-run/runqueue-wait), host load and CPU/IO pressure, and once a second the
-latency of a 4 KiB write+fsync on the filesystem that holds the manager and
-Core state. When the pilot journal reports a managed RPC Deadline or
-Unavailable (a manager stall), it writes the last 40 s of samples, including
-the kernel stack of any thread in D state, to OUT/<utc>.json.
-
-It writes nothing into release or state directories except the one probe file.
-Run it as root (it reads /proc of a root process and the unit journal).
+"""Read-only stall recorder for the Orkestr provider manager (run as root; no py-spy, no installs).
+Samples the manager, host load and pressure, and write+fsync latency; on a managed RPC stall it
+writes the last 40 s of samples to OUT/<utc>.json. Writes nothing else in release or state dirs.
 """
+
+# No py-spy, no installs. Every 200 ms it samples the manager process (each
+# thread's state, wchan and current syscall, cumulative CPU time, schedstat
+# run/runqueue-wait), host load and CPU/IO pressure, and once a second the
+# latency of a 4 KiB write+fsync on the filesystem that holds the manager and
+# Core state. When the pilot journal reports a managed RPC Deadline or
+# Unavailable (a manager stall), it writes the last 40 s of samples, including
+# the kernel stack of any thread in D state, to OUT/<utc>.json.
+#
+# It writes nothing into release or state directories except the one probe file.
+# Run it as root (it reads /proc of a root process and the unit journal).
+
 import collections
 import json
 import os

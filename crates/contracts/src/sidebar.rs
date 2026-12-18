@@ -1,7 +1,6 @@
-//! Owner conversation sidebar: native conversations and linked V1 threads in
-//! one activity-ordered list. Observation only: a sidebar entry never admits
-//! input, starts execution or grants authority. Linked V1 entries accept owner
-//! input only through [`V1ThreadInput`], which V1 itself admits and runs.
+//! Owner conversation sidebar: native conversations and linked older-runtime threads in one
+//! activity-ordered list. Observation only: an entry never admits input, starts execution or
+//! grants authority. Linked entries accept owner input only through [`V1ThreadInput`].
 use crate::ConversationId;
 use serde::{Deserialize, Serialize};
 

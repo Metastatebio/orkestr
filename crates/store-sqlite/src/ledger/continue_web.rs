@@ -1,18 +1,13 @@
-//! A web answer continues the work (ORK-886, architecture 7.1 and 15.2).
-//!
-//! In the transaction of the owner's ledger command, each continuation the
-//! command left `pending` (an accepted web answer, or an owner resume that
-//! released a paused one) becomes an owner-authored input plus the Core-owned
-//! `source-continuation:<event>` window intent. It uses the existing atomic
-//! admission of `POST /api/v2/conversations/{id}/messages` with
-//! `continuation_source_run_id` (`intake::admit_with_request_source_in`),
-//! fenced to the conversation's current Deep run when it continues the
-//! asking run's provider and native session (only a real handoff holds it as
-//! `source_superseded`); the existing window dispatcher stays the only
-//! launcher and checks that fence again at dispatch. No new authority: the
-//! input carries only the owner's own answer, admitted with the owner's live
-//! session, in a savepoint so a refused admission leaves a visible hold
-//! (an owner resume retries it) instead of a lost answer.
+//! A web answer continues the work.
+
+// In the transaction of the owner's ledger command, each continuation left `pending`
+// (an accepted web answer, or an owner resume) becomes an owner-authored input plus
+// the Core-owned `source-continuation:<event>` window intent, through the existing
+// atomic admission and fenced to the conversation's current Deep run. The window
+// dispatcher stays the only launcher and checks the fence again at dispatch. No new
+// authority: the input carries only the owner's own answer, in a savepoint so a
+// refused admission leaves a visible hold.
+
 use super::command::Fresh;
 use super::retire::{retire_input, REPLACED};
 use super::rows::{continuation, load_request, load_task, ref_of_continuation};

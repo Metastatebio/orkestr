@@ -1,17 +1,16 @@
-//! Who uses the host: every process is attributed to an owner-meaningful
-//! group and the groups' CPU, memory and I/O are sampled every 10 s.
-//!
-//! Attribution, first match wins:
-//! 1. a V2 conversation: the process or an ancestor runs with its home in
-//!    `…/owned-executions/[role-]<conversation>` (Deep, Fast and Worker
-//!    provider sessions, their native app-servers and tool children);
-//! 2. a workspace: the working directory is inside a workspace root (V1
-//!    thread tools, Worker commands);
-//! 3. its systemd unit (service), container or login session (cgroup).
-//!
-//! Only `/proc/<pid>/stat` is needed for CPU and memory, so every process
-//! counts. Per-process I/O is readable for the service user's own processes;
-//! other services report I/O from their cgroup's `io.stat`.
+//! Who uses the host: every process is attributed to an owner-meaningful group, sampled every 10 s.
+
+// Attribution, first match wins:
+// 1. a native conversation: the process or an ancestor runs with its home in
+//    `…/owned-executions/[role-]<conversation>` (Deep, Fast and Worker provider sessions,
+//    their native app-servers and tool children);
+// 2. a workspace: the working directory is inside a workspace root (linked-thread tools,
+//    Worker commands);
+// 3. its systemd unit (service), container or login session (cgroup).
+//
+// Only `/proc/<pid>/stat` is needed for CPU and memory, so every process counts. Per-process
+// I/O is readable for the service user's own processes; other services report I/O from their
+// cgroup's `io.stat`.
 use orkestr_v2_contracts::{ConsumerKind, HostConsumer, HOST_METRICS_SPARK_POINTS};
 use std::{
     collections::{BTreeMap, HashMap, HashSet, VecDeque},

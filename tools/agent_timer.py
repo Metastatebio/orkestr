@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
-"""Timers of THIS conversation, from a running V2 Deep turn (TASK-52).
+"""Timers of THIS conversation, from a running Deep turn.
 
 Uses only this conversation's agent-timer grant (never owner credentials or
-the V1 timer API) against the V2 API:
+the older timer API) against the server API:
 
   list
   create --label LABEL (--at WHEN | --daily HH:MM [--weekdays 1,2,3] --timezone TZ

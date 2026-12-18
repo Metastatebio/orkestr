@@ -1,8 +1,11 @@
-//! "In this chat" in a conversation's Files panel (ORK-809): one card per
-//! file the owner attached or the assistant sent, newest first, with who sent
-//! it, Preview and Download. The cards are the message file cards: names come
-//! from the message notes, and every Preview or Download loads and verifies
-//! the file in this conversation's scope.
+//! "In this chat" in a conversation's Files panel: one card per file the owner attached or
+//! the assistant sent, newest first, with Preview and Download.
+
+// "In this chat" in a conversation's Files panel: one card per file the owner attached
+// or the assistant sent, newest first, with who sent it, Preview and Download. The
+// cards are the message file cards: names come from the message notes, and every
+// Preview or Download loads and verifies the file in this conversation's scope.
+
 use dioxus::prelude::*;
 use orkestr_v2_ui::{chat_files::ChatFile, session_scope::SessionScope};
 use std::hash::{DefaultHasher, Hash, Hasher};

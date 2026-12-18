@@ -1,32 +1,32 @@
-//! Task Ledger HTTP surface (docs/v2/task-ledger-architecture.md, ORK-887,
-//! ORK-889). Every route calls the same store command handler; tools never
-//! write tables directly.
-//!
-//! Owner (browser cookie with CSRF, or an owner bearer):
-//! - `GET /api/v2/ledger`: Needs you, task counts and the snapshot sequence.
-//! - `GET /api/v2/ledger/needs-you`: oldest unresolved requests and exact counts.
-//! - `GET /api/v2/ledger/tasks?conversation=&closed=&limit=`: tasks.
-//! - `GET /api/v2/ledger/tasks/{id}`: one task with requests, responses,
-//!   continuations, runs and recent events.
-//! - `GET /api/v2/ledger/events?after=&limit=`: events after a sequence.
-//! - `POST /api/v2/ledger/commands`: `request.respond`, `request.cancel`, `request.link_task`,
-//!   `task.control`, `task.complete`, and `goal.set` (browser session only).
-//!   201 with the receipt, 200 for a replay.
-//! - `GET|PUT /api/v2/conversations/{id}/ledger/enrollment`: pilot enrollment.
-//! - `GET|PUT /api/v2/conversations/{id}/ledger/system-limits`: the system
-//!   continuation limits (defaults or the owner's override; `PUT` only with
-//!   the owner's browser session).
-//!
-//! Agent (header `x-orkestr-agent-timer-grant`, the conversation's agent
-//! grant; machine requests only, never with a cookie, bearer or Origin; only
-//! while the conversation has a dispatched Deep run):
-//! - `GET /api/v2/conversations/{id}/ledger/snapshot`
-//! - `POST /api/v2/conversations/{id}/ledger/commands`: `task.create`,
-//!   `task.checkpoint`, `task.complete`, `task.control`, `request.open`,
-//!   `request.cancel`, `request.bind_message`. An agent can never answer a
-//!   request for the owner.
-//!
-//! The actor comes from authentication only; the command body never names it.
+//! Task Ledger HTTP surface. Every route calls the same store command handler.
+//! Routes are relative to the API root.
+
+// Task Ledger HTTP surface. Every route calls the same store command handler; tools never
+// write tables directly. Routes are relative to the API root.
+//
+// Owner (browser cookie with CSRF, or an owner bearer):
+// - `GET .../ledger`: Needs you, task counts and the snapshot sequence.
+// - `GET .../ledger/needs-you`: oldest unresolved requests and exact counts.
+// - `GET .../ledger/tasks?conversation=&closed=&limit=`: tasks.
+// - `GET .../ledger/tasks/{id}`: one task with requests, responses, continuations, runs and
+//   recent events.
+// - `GET .../ledger/events?after=&limit=`: events after a sequence.
+// - `POST .../ledger/commands`: `request.respond`, `request.cancel`, `request.link_task`,
+//   `task.control`, `task.complete`, and `goal.set` (browser session only).
+//   201 with the receipt, 200 for a replay.
+// - `GET|PUT .../conversations/{id}/ledger/enrollment`: pilot enrollment.
+// - `GET|PUT .../conversations/{id}/ledger/system-limits`: the system continuation limits
+//   (defaults or the owner's override; `PUT` only with the owner's browser session).
+//
+// Agent (header `x-orkestr-agent-timer-grant`, the conversation's agent grant; machine
+// requests only, never with a cookie, bearer or Origin; only while the conversation has a
+// dispatched Deep run):
+// - `GET .../conversations/{id}/ledger/snapshot`
+// - `POST .../conversations/{id}/ledger/commands`: `task.create`, `task.checkpoint`,
+//   `task.complete`, `task.control`, `request.open`, `request.cancel`, `request.bind_message`.
+//   An agent can never answer a request for the owner.
+//
+// The actor comes from authentication only; the command body never names it.
 use super::*;
 use crate::agent_timers_http::grant;
 use crate::archived_history_http::owner_credential;

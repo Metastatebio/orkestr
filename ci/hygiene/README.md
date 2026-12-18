@@ -53,3 +53,21 @@ for the existing workspace Rust format check and Clippy with warnings denied.
 The job runs those same commands and rejects a baseline increase. The Rust
 test workflow continues to run its lint job as part of the `rust-v2`
 aggregate check. The repository has no configured Ruff or Pyflakes check.
+
+## Header history
+
+`tools/ci_doc_history.py` reads the leading header block of every tracked
+source file outside `vendor/`, `docs/`, test and fixture paths. A header
+states what the file does now. It does not carry ticket or pull request ids,
+dates, `POC`, `parallel run`, `temporary`, `interim`, `shim`, `phase N`,
+`wave`, `TODO`, `V1`, `V2` or `legacy`. A file that exists only to talk to the
+older runtime says so on one line that starts with `Retires: W<n>-<nn>`, the
+task that deletes it. That line is the only place older-runtime wording may
+appear.
+
+[doc-history-allowlist.json](doc-history-allowlist.json) holds sorted
+`[path, sha256 of the header text]` pairs for headers not yet rewritten. It
+may only shrink. An entry whose header no longer matches the rule, or whose
+header text changed while it still matches, fails the check. New files get no
+entry. Run the check from the repository root with
+`python3 -I -S -B tools/ci_doc_history.py`.

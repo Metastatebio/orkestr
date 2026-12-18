@@ -1,9 +1,8 @@
-"""Explicit optional Core authority / provider executor identity contract.
+"""Explicit optional Core authority / provider executor identity contract."""
 
-Legacy service descriptors retain their existing single UID. A split descriptor
-must provide every field, keep the legacy uid/gid as executor aliases, and select
-an external private provider home. Selecting fields is not launch qualification.
-"""
+# Single-identity service descriptors retain their existing UID. A split descriptor
+# must provide every field, keep the uid/gid as executor aliases, and select
+# an external private provider home. Selecting fields is not launch qualification.
 import ctypes
 import os
 from pathlib import Path

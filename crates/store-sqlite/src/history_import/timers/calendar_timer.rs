@@ -1,6 +1,7 @@
-//! Natively created calendar and event timers (not imported from V1): create
-//! dormant with an immutable conversation mapping, edit the schedule in place,
-//! and preview upcoming runs. Enabling stays the explicit durable-owner step.
+//! Natively created calendar and event timers: create dormant with an immutable
+//! conversation mapping, edit the schedule in place, and preview upcoming runs.
+//! Enabling stays the explicit durable-owner step.
+//! Retires: W4-09 (timer import path)
 use super::authority::store_clock;
 use super::import::timer_source_digest;
 use super::policy::PolicyUpdate;

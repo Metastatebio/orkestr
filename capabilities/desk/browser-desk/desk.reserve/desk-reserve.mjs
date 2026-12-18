@@ -1,32 +1,31 @@
 #!/usr/bin/node
-// Desk reservations, kept in V2 Core (2026-11-27; otcan/orkestr "Desk reservations in Core", migration 0103). Shared
-// by desk-form, its customer copies, desk-login-auto and desk-idle-stop; installed root-owned as
+// Desk reservations, kept in Core: the tools' client of Core's routes, shared by desk-form, its
+// customer copies, desk-login-auto and desk-idle-stop. Installed root-owned as
 // /usr/local/libexec/orkestr-desk-reserve/desk-reserve.mjs and pinned by sha256 in the desk tools.
-//
-// Why: the V2 desktop lease lasts one tool step. On 2026-11-26 chat-b handed pa-4 to the owner for a registrar
-// sign-in, and Chat A worked on pa-4 (fill, select, click, solve-captcha) while the owner was connected to it. The
-// first version of this module (PR #255) kept the reservations in /var/lib/orkestr-desk-reserve and only the tools that
-// read it honoured them; desk-captcha, desktop-control, the operator desk-login, the Google password sync and every
-// other grant caller took the one-step lease and ignored them, and Virtual Desks showed a reserved desk as free.
-//
-// Now V2 Core holds them and refuses the acquire itself, for every tool (docs/v2/conversation-resources.md, "Desk
-// reservations between steps"):
-//   task           every acquire of a chat makes or extends its task to 10 minutes past the lease (V2 does it; touch()
-//                  is a no-op); `reserve --minutes N` keeps it longer (at most 120); `unreserve` ends it.
-//   owner_handoff  `handoff` (desk-form, or desk-login-auto --share for the link's lifetime): no chat acts on the desk,
-//                  the handing chat included (desk_handed_to_owner), until its `handback` or the end time.
-//   owner_viewer   the owner opened a link through Virtual Desks (Link, or Open in a chat): until it expires only the chat
-//                  holding the desk's task keeps working.
-// This module is the tools' client of those routes, with the chat's own desktop grant (its grantEnvFile in desk-form's
-// conversations.json, read here as root). It adds one host check V2 cannot make: the owner's viewer connected to the desk's
-// noVNC port (frontend registry `upstream`), seen twice OWNER_SAMPLE_GAP_MS apart, through a link V2 did not record
-// (an older one). Then too only the chat holding the desk's task keeps working; every other chat gets desk_busy,
-// holder owner_connected, and cannot reserve or hand over the desk meanwhile (that would make it the holder). A desk
-// link (op "share") is still allowed by this check: it changes nothing on the desk.
-// Every refusal names the holder (kind, chat name, until; never another chat's conversation id) and up to three free
-// desks (V2's, for this chat's own desks first, then SUGGEST_DESKS, minus desks the owner is connected to).
-// V2 down, or a V2 without the routes: the tools refuse with reservation_state_unavailable (exit 78), as the acquire
-// would.
+
+// A desktop lease lasts one tool step, so Core holds reservations between steps and refuses the
+// acquire itself, for every tool. A reservation is one of:
+//   task           every acquire of a chat makes or extends its task to 10 minutes past the lease
+//                  (Core does it; touch() is a no-op); `reserve --minutes N` keeps it longer (at
+//                  most 120); `unreserve` ends it.
+//   owner_handoff  `handoff` (desk-form, or desk-login-auto --share for the link's lifetime): no chat
+//                  acts on the desk, the handing chat included (desk_handed_to_owner), until its
+//                  `handback` or the end time.
+//   owner_viewer   the owner opened a link through Virtual Desks (Link, or Open in a chat): until it
+//                  expires only the chat holding the desk's task keeps working.
+// This module is the tools' client of those routes, with the chat's own desktop grant (its
+// grantEnvFile in desk-form's conversations.json, read here as root). It adds one host check Core
+// cannot make: the owner's viewer connected to the desk's noVNC port (frontend registry
+// `upstream`), seen twice OWNER_SAMPLE_GAP_MS apart, through a link Core did not record. Then too
+// only the chat holding the desk's task keeps working; every other chat gets desk_busy, holder
+// owner_connected, and cannot reserve or hand over the desk meanwhile. A desk link (op "share") is
+// still allowed by this check: it changes nothing on the desk.
+// Every refusal names the holder (kind, chat name, until; never another chat's conversation id)
+// and up to three free desks (Core's, for this chat's own desks first, then SUGGEST_DESKS, minus
+// desks the owner is connected to).
+// Core down, or a Core without the routes: the tools refuse with reservation_state_unavailable
+// (exit 78), as the acquire would.
+
 import { readFileSync, lstatSync } from "node:fs";
 import { execFile } from "node:child_process";
 import { fileURLToPath } from "node:url";

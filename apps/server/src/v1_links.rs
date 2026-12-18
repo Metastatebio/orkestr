@@ -1,7 +1,12 @@
-//! Old V1 deep links (`/instance/ins_…/thread/thr_…`) in the Rust UI. The page
-//! route only redirects to a UI fragment; the owner-authenticated lookup maps
-//! the V1 public reference to the V2 conversation of a migrated thread, or to
-//! the linked V1 entry of a thread that is still on V1. Nothing else resolves.
+//! Deep links of the older runtime in the Rust UI: a redirecting page route and an
+//! owner-authenticated lookup that maps the public reference to a conversation or linked entry.
+//! Retires: W4-07 (older-runtime deep links)
+
+// Deep links of the older runtime (`/instance/ins_.../thread/thr_...`) in the Rust UI. The
+// page route only redirects to a UI fragment; the owner-authenticated lookup maps the public
+// reference to the conversation of a migrated thread, or to the linked entry of a thread that is
+// still on the older runtime. Nothing else resolves.
+
 use super::*;
 use crate::archived_history_http::owner_credential;
 use crate::sidebar_v1;

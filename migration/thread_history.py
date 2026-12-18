@@ -1,15 +1,17 @@
 #!/usr/bin/env python3
-"""Per-thread V1 <-> V2 history moves. Explicit paths only; dry-run by default.
+"""Per-thread history moves between the older runtime and this one. Explicit paths only;
+dry-run by default.
 
-  v1-export   consistent read-only V1 snapshot of selected threads -> private bundle
-  v2-import   bundle thread -> V2 conversation archived history (delta, idempotent)
-  v2-status   archived-history cursors/counts/checksums for a conversation
-  v2-export   V2-era conversation messages -> private rollback archive
-  v1-append   rollback archive -> inert archived rows on a migrated V1 sqlite thread
-  v2-lineage  record V1 lineage (source thread, V1 parent) of imported conversations
+  export      consistent read-only snapshot of selected older-runtime threads -> private bundle
+  import      bundle thread -> conversation archived history (delta, idempotent)
+  status      archived-history cursors/counts/checksums for a conversation
+  rollback-export  conversation messages -> private rollback archive
+  append      rollback archive -> inert archived rows on a migrated older-runtime thread
+  lineage     record lineage (source thread, parent) of imported conversations
 
-Output is a JSON report of counts, identifiers and checksums; message text,
-credentials and private paths are never printed.
+Output is a JSON report of counts, identifiers and checksums; message text, credentials and
+private paths are never printed.
+Retires: W4-09 (history migration tooling)
 """
 import argparse
 import json

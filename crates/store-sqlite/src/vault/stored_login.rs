@@ -1,6 +1,6 @@
-//! The stored-login reader's read (`docs/v2/vault.md`, section 4). The server
-//! authenticates the reader; this checks the desk lease and the helper's
-//! selection policy, then returns ciphertext only. Every answer is audited.
+//! The stored-login reader's read. The server authenticates the reader; this checks the desk
+//! lease and the helper's selection policy, then returns ciphertext only. Every answer is
+//! audited.
 use super::items::reader_print;
 use super::*;
 use crate::Store;

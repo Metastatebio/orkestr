@@ -1,23 +1,22 @@
-//! The task ledger's system continuations (ORK-896, architecture 15.3),
-//! admitted by the timer supervisor with the standing authority the
-//! conversation's durable timers have: the same lease and machine session
-//! (`timer_supervisor.rs`), the same pass and drain pause (`durable.rs`),
-//! and, like a timer occurrence (`timer_window.rs`), the ordinary input and
-//! its Core-owned window intent in one transaction, or nothing.
-//!
-//! Each due continuation gets its own `BEGIN IMMEDIATE` transaction that
-//! validates the supervisor context again, rechecks the task, enrollment,
-//! restriction or archive, timer pause, agent grant, owner Stop cut and the
-//! conversation's caps (`ledger::system_admit::gate`), then admits an
-//! unattributed input `ledger-system:<id>` and, with a window dispatcher,
-//! queues `ledger-window:<event>`. Nothing seeds a credential: dispatch
-//! waits for the dispatcher's remembered credential, as timer intents do.
-//!
-//! While a release cut the server accepted (ORK-902) still holds inputs of
-//! the conversation, its due continuations are deferred: admitted after the
-//! drain, such a turn would overtake the held inputs and count as the cut
-//! turn's resume (`cut_release.rs` `RESUMED`), releasing them before the
-//! real one.
+//! The task ledger's system continuations, admitted by the timer supervisor with the standing
+//! authority the conversation's durable timers have.
+
+// Admission uses the same lease and machine session (`timer_supervisor.rs`), the same pass and
+// drain pause (`durable.rs`), and, like a timer occurrence (`timer_window.rs`), the ordinary
+// input and its Core-owned window intent in one transaction, or nothing.
+//
+// Each due continuation gets its own `BEGIN IMMEDIATE` transaction that validates the
+// supervisor context again, rechecks the task, enrollment, restriction or archive, timer
+// pause, agent grant, owner Stop cut and the conversation's caps (`ledger::system_admit::gate`),
+// then admits an unattributed input `ledger-system:<id>` and, with a window dispatcher, queues
+// `ledger-window:<event>`. Nothing seeds a credential: dispatch waits for the dispatcher's
+// remembered credential, as timer intents do.
+//
+// While a release cut the server accepted still holds inputs of the conversation, its due
+// continuations are deferred: admitted after the drain, such a turn would overtake the held
+// inputs and count as the cut turn's resume (`cut_release.rs` `RESUMED`), releasing them before
+// the real one.
+
 use super::*;
 use crate::ledger::system_admit::{self, Facts, Gate, SYSTEM_WINDOW_KEY};
 use crate::ResourceError;

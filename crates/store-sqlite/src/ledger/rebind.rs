@@ -1,33 +1,11 @@
-//! A web answer whose source turn a system Stop cut (ORK-886 follow-up).
-//!
-//! A web answer's input is fenced to the Deep run current when the owner
-//! answered. Its fence (`source_admission_fences`) is immutable. Before this
-//! rule, a system Stop of that run (the release train's drain, a platform
-//! deadline or shutdown, an operator Stop) failed the fence for good, and the
-//! dispatcher withdrew the intent. The owner's input then stayed queued with
-//! nothing left to run it.
-//!
-//! `fence.rs` makes Core accept such an answer at admission and dispatch
-//! while the cut turn's session stays live, without taking the release
-//! train's one resume of that turn. This module repairs an answer the
-//! dispatcher had already withdrawn ([`Store::ledger_rebind`]), for example
-//! one withdrawn before this rule existed. The observer has held that
-//! continuation `source_superseded`. The input may still be queued,
-//! unclaimed and not held, its task neither paused nor closed, and its source
-//! run cut by a system Stop. Then the withdrawn intent row goes back in line
-//! once, under its own key (`continuation.rebound`; the cause is the recorded
-//! Stop key). If that intent is withdrawn again, or the fence can never hold
-//! again (a handoff), the input is retired visibly with a receipt
-//! (`continuation.input_retired`). The continuation stays held, and the
-//! owner's Resume admits a fresh input as before. So a system-stopped answer
-//! is either run once or retired visibly; it never stays queued without an
-//! intent. Nothing here adds authority, an input or a launcher.
-//!
-//! Dedupe is per continuation and input, so per source run: a
-//! `continuation.rebound` event after the continuation's latest
-//! `continuation.queued` (its current input's admission) spends the one
-//! rebind. It commits with the restored intent in one transaction. A second
-//! pass, a restart or a replay finds it.
+//! Repair of a web answer whose source turn a system Stop cut.
+
+// A web answer's input is fenced to the Deep run current when the owner answered
+// (`source_admission_fences`, immutable). `fence.rs` accepts such an answer while the
+// cut turn's session stays live; this module ([`Store::ledger_rebind`]) repairs an
+// answer the dispatcher had already withdrawn, so the owner's input does not stay
+// queued with nothing left to run it.
+
 use super::fence::system_stop;
 use super::*;
 use crate::production_runtime::retired_inputs::{retire_if_unstarted, InputRetirement};

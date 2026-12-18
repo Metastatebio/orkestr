@@ -1,12 +1,15 @@
-// The tab's side of the local folder relay. While the owner keeps this tab
-// open with a granted folder, it polls the conversation's request queue,
-// performs each request inside the folder only and posts the result. File
-// bytes leave the browser only through the encrypted upload client; the
-// result JSON carries listings, hashes and upload references, never bytes.
-// A write applies on its own (ORK-810): the owner allowed reading and
-// changing the folder when he connected it, so no card and no later browser
-// prompt follow. Writes run one at a time, in the order the server queued
+// The tab's side of the local folder relay: polls the conversation's request queue,
+// performs each request inside the granted folder only and posts the result.
+
+// The tab's side of the local folder relay. While the owner keeps this tab open with a
+// granted folder, it polls the conversation's request queue, performs each request
+// inside the folder only and posts the result. File bytes leave the browser only
+// through the encrypted upload client; the result JSON carries listings, hashes and
+// upload references, never bytes. A write applies on its own: the owner allowed
+// reading and changing the folder when he connected it, so no card and no later
+// browser prompt follow. Writes run one at a time, in the order the server queued
 // them, and every one is recorded in the activity with its size.
+
 import {FolderError, LIMITS, hashFiles, listFolder, packageFiles, packageName, readFile, sha256, writeFile} from './folder.mjs';
 
 export const POLL_MS = 2000;

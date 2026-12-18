@@ -1,11 +1,7 @@
 """Creating a new binding over the loopback API (`PUT /bindings/<remote>`).
-
-The Rust server's "New WhatsApp chat" uses this to wire a freshly created V1
-group thread to its V2 conversation without an operator writing files. It can
-only add a binding: an existing file is never changed (an identical request is
-idempotent), and a document that collides with another binding's identity is
-removed again and refused, so an incumbent binding is never disturbed.
-Pausing, revoking or editing a binding stays an operator file edit.
+It can only add a binding: an existing file is never changed (an identical request is
+idempotent), and a document colliding with another binding's identity is removed and refused.
+Retires: W3-09/W3-10
 """
 import json
 import os

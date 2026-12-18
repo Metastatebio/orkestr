@@ -1,9 +1,10 @@
 #!/usr/bin/env python3
-"""Attach files of THIS chat's workspace to the reply a running Deep turn is writing (ORK-779).
+"""Attach files of THIS chat's workspace to the reply a running Deep turn is writing.
 
-  reply_attach.py --v2-url URL --conversation ID --workspace DIR attach FILE [FILE ...] [--request-key KEY]
+  reply_attach.py <server option> --conversation ID --workspace DIR attach FILE [FILE ...]
+                   [--request-key KEY]
   reply_attach.py --workspace DIR check FILE [FILE ...]
-  reply_attach.py instructions [--v2-url URL --conversation ID --workspace DIR --grant-dir DIR]
+  reply_attach.py instructions [<server option> --conversation ID --workspace DIR --grant-dir DIR]
 
 `attach` stores the files in this conversation's attachment store and prints
 one marker line per file on stdout. End the reply with those lines, unchanged,
@@ -30,7 +31,7 @@ A grant file must be a private regular file of the user running the tool:
 the agent, which sees the server's grant directory as its own read-only copy.
 Run as anyone else (root through a Root request or sudo, for example) the tool
 refuses with grant_file_wrong_owner: it never reads files with more rights
-than the agent has (ORK-794).
+than the agent has.
 Exit status: 0 done, 2 refused or failed (one JSON line on stderr).
 """
 import argparse

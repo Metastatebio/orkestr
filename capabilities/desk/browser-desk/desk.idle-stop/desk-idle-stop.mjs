@@ -1,60 +1,43 @@
 #!/usr/bin/env node
-// Stop managed browser desks that have been idle for 30 minutes (owner
-// decision 2026-11-12, every desk including pa, pa-2, pa-3 and pa-4).
-//
-// This does desk idle shutdown and nothing else: no tab cleanup, no browser
-// restarts, no orphan or VM cleanup, no kubectl and no k3s. The quarantined
-// orkestr-resource-lifecycle watchdog stays quarantined; only its exported,
-// tested desktop decision (evaluateDesktopPolicy, classifyDesktop,
-// lifecycleConfig) is imported. Its helpers that are not exported
-// (activeLeaseMap, parsePort, establishedPorts) are ported below with the same
-// rules, except that every input this script cannot read stops the run
-// instead of being treated as "no lease" or "no connection".
+// Stop managed browser desks (including pa, pa-2, pa-3 and pa-4) that have been idle for 30 minutes.
+// Desk idle shutdown only: no tab cleanup, browser restarts, orphan or VM cleanup, kubectl or k3s.
+// At most one desk, the longest idle, is stopped per run through `browserctl stop <slug>` as root.
+
+// This does desk idle shutdown and nothing else: no tab cleanup, no browser restarts, no orphan
+// or VM cleanup, no kubectl and no k3s. Only the resource-lifecycle module's exported, tested
+// desktop decision (evaluateDesktopPolicy, classifyDesktop, lifecycleConfig) is imported; its
+// non-exported helpers (activeLeaseMap, parsePort, establishedPorts) are ported below with the
+// same rules, except that every input this script cannot read stops the run instead of being
+// treated as "no lease" or "no connection".
 //
 // A desk is stopped only when all of these hold:
-//   - it is a managed plain browser desk (Xvfb + browser units, no VM unit),
-//     not in ORKESTR_DESK_IDLE_STOP_EXCLUDE and not in ORKESTR_DESK_IDLE_STOP_VMS;
+//   - it is not in ORKESTR_DESK_IDLE_STOP_EXCLUDE and not in ORKESTR_DESK_IDLE_STOP_VMS;
 //   - it is running;
-//   - it has no active lease in the V1 desktop-leases.json and session.leased
-//     is not true;
+//   - it has no active lease in desktop-leases.json and session.leased is not true;
 //   - nobody is connected to its noVNC port or its CDP port;
-//   - it has no reservation that still holds in V2 Core (task, owner handoff,
-//     or the owner's viewing link; 2026-11-27), read through the reservation
-//     module's listReservations() (ops/desk-reserve/desk-reserve.mjs) with a
-//     chat's desktop grant;
-//   - its last interactive activity is at least 30 minutes old. Activity is a
-//     lease or connection seen by a run, any lease acquire/heartbeat/release
-//     in the lease file, the desk's browser start, and the first time this
-//     script saw the desk.
-// At most one desk is stopped per run (the longest idle), through
-// `browserctl stop <slug>` as root, like the watchdog. Leases are only read.
+//   - it has no reservation that still holds in Core (task, owner handoff, or the owner's
+//     viewing link), read through the reservation module's listReservations() with a chat's
+//     desktop grant;
+//   - its last interactive activity is at least 30 minutes old. Activity is a lease or
+//     connection seen by a run, any lease acquire/heartbeat/release in the lease file, the
+//     desk's browser start, and the first time this script saw the desk.
+// At most one desk is stopped per run (the longest idle), through `browserctl stop <slug>` as
+// root. Leases are only read.
 //
-// Stop marker (2026-11-12): from right before the last lease re-check until the
-// stop is done, /run/orkestr-desk-idle-stop/stopping-<slug>.json ({pid, at})
-// exists. The desk tools' start-on-demand helper (desk-ensure) checks it after
-// taking its lease: a lease taken after the re-check waits for the stop to end
-// and then starts the desk again, instead of losing the desk mid-run. Without
-// the marker the stop does not happen.
+// Stop marker: from right before the last lease re-check until the stop is done,
+// /run/orkestr-desk-idle-stop/stopping-<slug>.json ({pid, at}) exists. The desk tools'
+// start-on-demand helper (desk-ensure) checks it after taking its lease: a lease taken after the
+// re-check waits for the stop to end and then starts the desk again, instead of losing the desk
+// mid-run. Without the marker the stop does not happen.
 //
-// Desk reservations (2026-11-27). This unit stopped pa-4 at 2026-11-26
-// 20:53:06Z and 2026-11-27 10:53:28Z (Chat A's Instagram sign-up)
-// after about 31 idle minutes, looking only at leases and connections. A desk
-// can stay a chat's between steps for longer than that: `desk-form reserve
-// --minutes N` (up to 120) and a desk handed to the owner (`handoff`, `desk-login-auto
-// --share`) hold no lease meanwhile. A reservation now counts like a lease: the
-// desk is kept and its idle clock starts again, so it gets its full idle time
-// after the reservation ends. The module is loaded from
-// ORKESTR_DESK_IDLE_STOP_RESERVE_MODULE (default: the installed desk-reserve.mjs)
-// only when it belongs to this process's user (root) and nobody else can write
-// it; if it cannot be loaded or the reservations cannot be read from V2, nothing
-// is stopped and the run fails, as for the leases. The desk is checked again
-// right before the stop. Since 2026-11-27 the reservations are kept in V2
-// Core; the module reads them with the desktop grant of
-// ORKESTR_DESK_IDLE_STOP_RESERVE_CONVERSATION, else of the first chat in
-// desk-form's conversations.json whose grant works (any chat's grant lists
-// every reservation by chat name).
-//
-// Usage: desk-idle-stop.mjs run | --dry-run
+// Reservations count like a lease: the desk is kept and its idle clock starts again, so it gets
+// its full idle time after the reservation ends. The module is loaded from
+// ORKESTR_DESK_IDLE_STOP_RESERVE_MODULE (default: the installed desk-reserve.mjs) only when it
+// belongs to this process's user (root) and nobody else can write it; if it cannot be loaded or
+// the reservations cannot be read, nothing is stopped and the run fails, as for the leases. The
+// desk is checked again right before the stop. The module reads reservations with the desktop
+// grant of ORKESTR_DESK_IDLE_STOP_RESERVE_CONVERSATION, else of the first chat in desk-form's
+// conversations.json whose grant works (any chat's grant lists every reservation by chat name).
 
 import fs from "node:fs/promises";
 import { lstatSync, readFileSync } from "node:fs";

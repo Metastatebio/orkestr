@@ -1,10 +1,10 @@
-//! age (X25519) sealing of attachment objects, wire-compatible with the V1 app.
-//!
-//! The age plaintext is the V1 payload: `ORKESTR-ATTACHMENT-PAYLOAD/1\n`,
-//! the decimal header length and `\n`, a JSON header with the original
-//! filename, MIME type, size and SHA-256, then the original bytes. The
-//! browser decrypts with its own identity and verifies size and checksum.
-//! Private identities never reach this server.
+//! age (X25519) sealing of attachment objects, readable by the browser app.
+
+// The age plaintext is `ORKESTR-ATTACHMENT-PAYLOAD/1\n`, the decimal header length
+// and `\n`, a JSON header with filename, MIME type, size and SHA-256, then the
+// original bytes. The browser decrypts with its own identity and verifies size and
+// checksum. Private identities never reach this server.
+
 use sha2::{Digest, Sha256};
 use std::io::Write;
 use std::str::FromStr;

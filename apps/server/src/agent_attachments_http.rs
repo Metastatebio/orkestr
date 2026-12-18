@@ -1,24 +1,22 @@
-//! Files a running Deep turn attaches to its own reply (ORK-779; the agent's
-//! tool is `tools/reply_attach.py`, the WhatsApp side
-//! `compat/v1_runtime/reply_files.py`).
-//!
-//! Grant holder (header `x-orkestr-agent-timer-grant`, the conversation's
-//! agent grant; machine requests only, never with a cookie, bearer or
-//! Origin), only while the conversation has a running Deep turn:
-//! - `POST /api/v2/conversations/{id}/agent-attachments`: store up to 8 files
-//!   (16 MiB in all; any type the store takes, never a hidden or secret-looking
-//!   file) in this conversation's attachment store, like an owner upload. 201 with one
-//!   marker line per file for the reply, 200 for a replay of the same
-//!   request key. A plaintext copy goes to the attachment export directory,
-//!   where the WhatsApp adapter reads the bytes it sends.
-//!
-//! Owner (browser cookie or machine bearer):
-//! - `GET /api/v2/conversations/{id}/agent-attachments/{manifest}`: the
-//!   manifest of an agent attachment of this conversation; any other manifest
-//!   is not found. The adapter checks it before it sends a file.
-//!
-//! The conversation is the grant's: an upload never names another one, and a
-//! marker never carries a path.
+//! Files a running Deep turn attaches to its own reply (agent tool `tools/reply_attach.py`).
+//! Routes are relative to the API root.
+
+// Grant holder (header `x-orkestr-agent-timer-grant`, the conversation's agent grant; machine
+// requests only, never with a cookie, bearer or Origin), only while the conversation has a
+// running Deep turn:
+// - `POST .../conversations/{id}/agent-attachments`: store up to 8 files (16 MiB in all; any
+//   type the store takes, never a hidden or secret-looking file) in this conversation's
+//   attachment store, like an owner upload. 201 with one marker line per file for the reply,
+//   200 for a replay of the same request key. A plaintext copy goes to the attachment export
+//   directory, where the WhatsApp adapter reads the bytes it sends.
+//
+// Owner (browser cookie or machine bearer):
+// - `GET .../conversations/{id}/agent-attachments/{manifest}`: the manifest of an agent
+//   attachment of this conversation; any other manifest is not found. The adapter checks it
+//   before it sends a file.
+//
+// The conversation is the grant's: an upload never names another one, and a marker never
+// carries a path.
 use super::*;
 use crate::archived_history_http::owner_credential;
 use crate::conversation_resources_http::conversation;

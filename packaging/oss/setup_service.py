@@ -1,20 +1,19 @@
-"""Browser setup service for an unconfigured container. Runs as UID 10001.
+"""Browser setup service for an unconfigured container. Runs as UID 10001."""
 
-Started only by runtime.py while /state/owner.json is absent and reachable only
-through the setup proxy (nginx-setup.conf) at /api/v2/oss-setup/. Provider requests
-must carry the signed-in owner's browser session; state-changing requests also
-need the exact Origin and the session's CSRF token, verified against the local
-server. Responses only ever contain booleans, a fixed state word, and for an
-active provider login its official sign-in link and one-time device code: never
-provider tokens, the bootstrap token or CLI output.
-
-The optional /account route creates the first local owner without a pasted
-token. Only the explicit loopback deployment opt-in enables it; local_account.py
-keeps the bootstrap credential private and checks the browser request boundary.
-
-The root side is a closed request file (/state/setup/configure.json) that PID1
-validates, re-checks and applies; this process has no capabilities.
-"""
+# Started only by runtime.py while /state/owner.json is absent and reachable only
+# through the setup proxy (nginx-setup.conf) at /oss-setup/ under the API prefix. Provider requests
+# must carry the signed-in owner's browser session; state-changing requests also
+# need the exact Origin and the session's CSRF token, verified against the local
+# server. Responses only ever contain booleans, a fixed state word, and for an
+# active provider login its official sign-in link and one-time device code: never
+# provider tokens, the bootstrap token or CLI output.
+#
+# The optional /account route creates the first local owner without a pasted
+# token. Only the explicit loopback deployment opt-in enables it; local_account.py
+# keeps the bootstrap credential private and checks the browser request boundary.
+#
+# The root side is a closed request file (/state/setup/configure.json) that PID1
+# validates, re-checks and applies; this process has no capabilities.
 import http.server
 import json
 import os

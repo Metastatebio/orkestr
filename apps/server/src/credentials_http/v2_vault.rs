@@ -1,11 +1,10 @@
 //! The built-in vault behind the credentials page: the default store.
-//!
-//! Its items are site logins; a token or API key is kept in the password
-//! field and tagged `type:token` / `type:api_key`. Chats are V1 thread ids
-//! (its grants), the owner's desks may use every login sealed for the
-//! stored-login reader, the site travels with the value (an `https://`
-//! address inside the sealed login), and "show" opens the value in this
-//! browser with its own key. Usage comes from the vault's own audit.
+
+// Its items are site logins; a token or API key is kept in the password field and tagged
+// `type:token` / `type:api_key`. Chats are linked older-runtime thread ids (its grants), the
+// owner's desks may use every login sealed for the stored-login reader, the site travels with
+// the value (an `https://` address inside the sealed login), and "show" opens the value in
+// this browser with its own key. Usage comes from the vault's own audit.
 use super::model::{CredentialView, Kind, Usage};
 use super::usage::Summary;
 use orkestr_v2_store_sqlite::vault::{

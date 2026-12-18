@@ -1,13 +1,11 @@
-//! The OpenBao store: a KV v2 mount on a loopback address (ORK-826).
-//!
-//! The server signs in with an AppRole that may write values and read, list
-//! and edit metadata, but cannot read a value. Each credential is
-//! `<mount>/data/<prefix>/<slug>` with custom metadata `type`, `site`,
-//! `label` and `allowed` (chat ids and/or `owner-desks`). Writes set
-//! `source=orkestr-page`, so an import that only updates what it wrote leaves
-//! them alone. Deleting soft-deletes the current version, which the store's
-//! own `undelete` can restore. Every request names this tool in the
-//! `X-Orkestr-Tool` header for the store's audit log.
+//! The OpenBao store: a versioned key-value mount on a loopback address.
+
+// The server signs in with an AppRole that may write values and read, list and edit metadata,
+// but cannot read a value. Each credential is `<mount>/data/<prefix>/<slug>` with custom
+// metadata `type`, `site`, `label` and `allowed` (chat ids and/or `owner-desks`). Writes set
+// `source=orkestr-page`, so an import that only updates what it wrote leaves them alone.
+// Deleting soft-deletes the current version, which the store's own `undelete` can restore.
+// Every request names this tool in the `X-Orkestr-Tool` header for the store's audit log.
 use super::loopback::{self, HttpError};
 use super::model::{self, CredentialView, Kind, Usage, OWNER_DESKS};
 use serde_json::{json, Map, Value};

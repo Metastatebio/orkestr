@@ -1,33 +1,13 @@
-//! Task Ledger store (ORK-885, docs/v2/task-ledger-architecture.md, migration
-//! 0109): durable tasks, requests, responses, continuations and events.
-//!
-//! Every mutation is one [`LedgerCommand`] applied by [`ledger_apply`] inside
-//! one `BEGIN IMMEDIATE` transaction: authority, idempotency, state rules,
-//! events, continuation and the stored receipt commit together or not at all.
-//! The actor comes from authentication only ([`Caller`]): an owner session, or
-//! the conversation's agent grant while its Deep run is running. An agent can
-//! never answer for the owner; it may only bind a verified owner-authored
-//! message (`message_authors.author = 'owner'`).
-//!
-//! Replays: a `(owner, scope, command_id)` seen before returns its stored
-//! receipt (`duplicate: true`) when the command digest matches and is
-//! `ledger_command_conflict` otherwise. Scopes: `owner`, `agent:<conversation>`
-//! and `message:<message>` (an owner caller acting on its own message).
-//!
-//! A continuation row is a correlation record, never a launcher: `carried`
-//! (the owner's own message or the running turn carries it), `held`, or for
-//! a web answer `queued`: the owner-authored input and its Core-owned window
-//! intent commit with the answer (`continue_web.rs`); the existing window
-//! dispatcher is the only launcher. `observe.rs` follows the runs.
-//!
-//! `binding.rs` (ORK-888) binds the owner's own WhatsApp and web replies to
-//! the requests they name, once per message, under the same owner rules.
-//! `fence.rs` and `rebind.rs` hand a web answer to the next turn once when a
-//! system Stop cut the turn it was queued for.
-//!
-//! M2 (ORK-896, migration 0110): `wait.rs` records typed waits and
-//! dependencies, and `satisfy.rs` schedules a bounded system continuation
-//! when one is met; the timer supervisor admits it (`system_admit.rs`).
+//! Task Ledger store: durable tasks, requests, responses, continuations and events.
+//! Every mutation is one [`LedgerCommand`] applied by [`ledger_apply`] in one transaction.
+
+// Every mutation is one [`LedgerCommand`] applied by [`ledger_apply`] inside one
+// `BEGIN IMMEDIATE` transaction: authority, idempotency, state rules, events,
+// continuation and the stored receipt commit together or not at all. The actor comes
+// from authentication only ([`Caller`]): an owner session, or the conversation's agent
+// grant while its Deep run is running. An agent can never answer for the owner.
+// A repeated `(owner, scope, command_id)` returns its stored receipt.
+
 pub(crate) mod agent_snapshot;
 mod answer_notice;
 mod bind;

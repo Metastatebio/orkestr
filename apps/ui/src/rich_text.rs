@@ -1,13 +1,14 @@
-//! Message formatting: the Markdown agents write (headings, lists, tables,
-//! code, links, emphasis) and the WhatsApp subset relayed chats use (`*bold*`,
-//! `_italic_`, `~strike~`, "•" bullets, ``` code). Parsing only: the view
-//! turns this tree into elements and text nodes, so message text is never
+//! Message formatting: the Markdown agents write and the WhatsApp subset relayed chats use.
+//! Parsing only: the view turns the tree into elements and text nodes, so message text is never
 //! interpreted as HTML and only http(s)/mailto links are produced.
-//!
-//! A Markdown link to a file on the agent's machine (`sandbox:`, `file:`, an
-//! absolute or relative path) is never a link: nothing here can download it.
-//! It becomes `LocalFile`, shown as an unavailable file (ORK-786); only an
-//! attachment record (its own card) is a working download.
+
+// Markdown: headings, lists, tables, code, links, emphasis. WhatsApp subset: `*bold*`, `_italic_`,
+// `~strike~`, "•" bullets, ``` code.
+//
+// A Markdown link to a file on the agent's machine (`sandbox:`, `file:`, an absolute
+// or relative path) is never a link: nothing here can download it. It becomes
+// `LocalFile`, shown as an unavailable file; only an attachment record (its own card)
+// is a working download.
 
 #[derive(Clone, Debug, PartialEq)]
 pub enum Inline {

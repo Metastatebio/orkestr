@@ -1,4 +1,4 @@
-//! Typed one-use split launch; legacy broker binding remains unchanged.
+//! Typed one-use split launch of a managed child; the broker binding is unchanged.
 use super::*;
 
 impl ManagerClient {

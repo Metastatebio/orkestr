@@ -1,7 +1,6 @@
-//! Live channel frames, protocol 1 (`docs/v2/live-channel.md`). The server
-//! sends JSON text frames over a WebSocket, or the same JSON as the `data` of
-//! a server-sent event named after the frame type. The browser sends frames
-//! only over a WebSocket.
+//! Live channel frames, protocol 1. The server sends JSON text frames over a WebSocket, or the
+//! same JSON as the `data` of a server-sent event named after the frame type. The browser sends
+//! frames only over a WebSocket.
 use serde::{Deserialize, Serialize};
 use std::time::Duration;
 

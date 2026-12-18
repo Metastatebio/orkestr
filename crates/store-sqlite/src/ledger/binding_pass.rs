@@ -1,9 +1,9 @@
-//! The reply binder's pass (ORK-888): per enrolled conversation, read the
-//! messages after the binder's read position (`ledger_binding_cursors`) in
-//! sequence order through `UNIQUE(conversation_id,sequence)`, consider each
-//! owner-authored one (`binding.rs`) and move the position with it in the
-//! same transaction. Link rows written by other paths never move the
-//! position, so nothing is skipped and nothing is read twice.
+//! The reply binder's pass: per enrolled conversation, consider each owner-authored message
+//! after the read position (`ledger_binding_cursors`) and move it in the same transaction.
+
+// Messages are read in sequence order and owner-authored ones go to `binding.rs`. Link rows
+// written by other paths never move the position, so nothing is skipped or read twice.
+
 use super::binding::{consider, Candidate};
 use super::{enrollment::PARTICIPATING, *};
 

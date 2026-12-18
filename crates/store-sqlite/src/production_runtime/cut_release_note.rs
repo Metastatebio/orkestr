@@ -1,6 +1,5 @@
-//! ORK-902: the note of a Deep turn that answers input this process released
-//! from a release cut's hold (`cut_release`) after a newer message was
-//! already answered.
+//! The note of a Deep turn that answers input this process released from a release cut's hold
+//! (`cut_release`) after a newer message was already answered.
 use super::cut_release::PERSON_INPUT;
 use super::*;
 use crate::change_feed::CutReleaseMark;

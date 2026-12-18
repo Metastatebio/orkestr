@@ -1,8 +1,10 @@
-//! Conversation desktop bindings, grants and V1-lease fences. The server
-//! calls V1 between `prepare_desktop_acquire` and `record_desktop_acquired`;
-//! every later call is fenced by the hash of V1's fencing token. With desk
-//! sharing on ([`super::desktop_sharing`]) any desk may be prepared through a
-//! binding; the binding then only supplies the V1 thread and the grant.
+//! Conversation desktop bindings, grants and lease fences.
+//! Retires: W4-04 (desktop lease broker client)
+
+// The server calls the older runtime between `prepare_desktop_acquire` and
+// `record_desktop_acquired`; every later call is fenced by the hash of its fencing token. With
+// desk sharing on ([`super::desktop_sharing`]) any desk may be prepared through a binding.
+
 use super::desktop_sharing::shared;
 use super::{now_ms, owned, unavailable, ResourceError, Result};
 use crate::Store;

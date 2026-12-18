@@ -1,9 +1,10 @@
-//! Owner/instance-level "host full access" (V1-equivalent). Operator-only,
-//! default absent. When present, every conversation served by this instance
-//! runs its Codex provider sessions directly on the host with the
-//! `danger-full-access` sandbox and approval `never`, and a trusted workspace
-//! profile may additionally opt into `host_privileged` commands. Equivalent to
-//! host root whenever the service user has passwordless sudo.
+//! Owner/instance-level host full access: operator-only, default absent.
+
+// Owner/instance-level "host full access". Operator-only, default absent. When present, every
+// conversation served by this instance runs its Codex provider sessions directly on the host
+// with the `danger-full-access` sandbox and approval `never`, and a trusted workspace profile
+// may additionally opt into `host_privileged` commands. Equivalent to host root whenever the
+// service user has passwordless sudo.
 use serde::Deserialize;
 use std::collections::BTreeMap;
 

@@ -1,15 +1,14 @@
-//! Task Ledger run observation (ORK-886): once at startup and every five
-//! seconds, a bounded store pass correlates queued ledger continuations with
-//! the runs the existing window dispatcher started for their inputs. It
-//! needs no credential and never launches, retries, retires or completes
-//! anything: the dispatcher stays the only launcher. A second pass
-//! (`Store::ledger_rebind`) puts back in line, once, a web answer whose
-//! withdrawn intent a system Stop of its source turn stranded, or retires it
-//! visibly. It then wakes the dispatcher, which repeats every check.
-//! ORK-902: each tick also releases the queue holds of the release cuts this
-//! process accepted (`cut_release::CutReleases`).
-//! ORK-919: a separate sweep retires deferred host results after their cut
-//! has left the release pass.
+//! Task Ledger run observation: correlates queued continuations with dispatcher-started runs.
+
+// Task Ledger run observation: once at startup and every five seconds, a bounded store pass
+// correlates queued ledger continuations with the runs the existing window dispatcher started
+// for their inputs. It needs no credential and never launches, retries, retires or completes
+// anything: the dispatcher stays the only launcher. A second pass (`Store::ledger_rebind`)
+// puts back in line, once, a web answer whose withdrawn intent a system Stop of its source turn
+// stranded, or retires it visibly. It then wakes the dispatcher, which repeats every check.
+// Each tick also releases the queue holds of the release cuts this process accepted
+// (`cut_release::CutReleases`), and a separate sweep retires deferred host results after their
+// cut has left the release pass.
 use crate::cut_release::CutReleases;
 use orkestr_v2_store_sqlite::Store;
 use std::{sync::Arc, time::Duration};

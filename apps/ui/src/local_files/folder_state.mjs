@@ -1,13 +1,17 @@
-// The local folder control's state in words (ORK-786). The Files panel and
-// the composer's chip always say which of these holds:
+// The local folder control's state in words (unsupported, none, permission, connecting,
+// ready, offline); pure, it reads the relay snapshot and never touches the folder.
+
+// The local folder control's state in words. The Files panel and the composer's chip
+// always say which of these holds:
 //   unsupported  this browser cannot connect a local folder at all
 //   none         no folder is connected
 //   permission   a remembered folder needs the owner's click to allow access
 //   connecting   the tab is starting to serve a folder
 //   ready        the tab serves the folder (reads, and writes that apply on
-//                their own, ORK-810; read-only if the browser allowed only that)
+//                their own; read-only if the browser allowed only that)
 //   offline      this tab's folder worker cannot serve it right now
 // Pure: it reads the relay snapshot and never touches the folder.
+
 export const DENIED = 'The browser did not allow access to the folder. Choose it again; if the browser asked nothing, allow file editing for this site in its site settings.';
 
 export function folderState({supported = true, view = null, saved = null, message = '', writable = true} = {}) {

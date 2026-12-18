@@ -1,4 +1,4 @@
-//! ORK-771: an idle Worker claim takes no physical project check.
+//! An idle Worker claim takes no physical project check.
 use super::*;
 use orkestr_v2_contracts::RunId;
 

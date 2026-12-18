@@ -1,38 +1,17 @@
-//! Windows the manager never admitted, and the reconcile log.
-//!
-//! Core makes an opening durable before manager IPC. When the manager then
-//! refuses the admission (2026-10-26: a timer retry reused its failed
-//! window's request key and got `idempotency_conflict`), Core's window has no
-//! manager record at all. Every reconcile step asked the manager to retire
-//! that exact window first, which it refuses (`window_generation`), so the
-//! conversation stayed `reconciliation_required` forever.
-//!
-//! Such a window holds nothing of the manager's: no admission, no budget, no
-//! credential (Core never issues one before a fresh manager acknowledgement).
-//! Core's failed-open decision is committed locally, without the manager call,
-//! only when the manager's own status proves that: its latest window for the
-//! conversation is an earlier generation and retired (or it has none), and
-//! Core's plan is a failed open whose credential was never issued.
-//!
-//! The manager refuses such an admission also when its latest window is the
-//! direct predecessor that Core already closed but whose manager retirement
-//! was refused (2026-10-28: a Fast companion failed at the work deadline, the
-//! manager still owned its child and marked the window uncertain). No Core
-//! window is unfinished for that predecessor, so nothing reconciled it and the
-//! conversation stayed blocked. Before the never-admitted check, the server
-//! hands the manager exactly the retirement Core committed for that
-//! predecessor (`accepted`/`stopped`, its run and terminal event): the manager
-//! then holds it retired and the successor's failed open commits locally.
-//!
-//! A refusal the opener itself received is the same proof, without waiting:
-//! the manager answered `control_refused` with a receipt that excludes the
-//! window (2026-11-27: a timer firing released by a turn reconciliation was
-//! refused as `input_reused`, and its conversation stayed blocked until the
-//! operator reconciled it). `close_refused_admission` commits that failed
-//! open at once, recorded as the server's decision, but only for a code about
-//! the request itself (`manager_admission.rs`); a refusal that may clear by
-//! itself (`window_capacity`), a deadline or an unavailable manager stays
-//! uncertain.
+//! Windows the manager never admitted, and the reconcile log: Core commits a failed-open
+//! decision locally only when the manager's own status proves the window holds nothing.
+
+// Windows the manager never admitted, and the reconcile log.
+// Core makes an opening durable before manager IPC. When the manager refuses the admission,
+// Core's window has no manager record, so it holds no admission, budget or credential. Core's
+// failed-open decision is committed locally, without the manager call, only when the manager's
+// own status proves that: its latest window for the conversation is an earlier retired
+// generation (or it has none) and Core's plan is a failed open whose credential was never
+// issued. A refusal the opener itself received is the same proof when the manager answered
+// `control_refused` with a receipt that excludes the window; `close_refused_admission` commits
+// it for a code about the request itself, while a refusal that may clear by itself, a deadline
+// or an unavailable manager stays uncertain.
+
 use super::super::Controller;
 use super::{Actor, Decision, Scope};
 use crate::window_runtime::conversation::ConversationController;

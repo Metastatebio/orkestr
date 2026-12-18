@@ -1,11 +1,6 @@
-//! Read-only view of a conversation's working folder on the host: the Files
-//! panel's file browser (`docs/v2/workspace-files.md`).
-//!
-//! Core never opens the folder. A reader on the side that already has access
-//! resolves the folder from the operator's runtime plan and enforces the
-//! confinement and protected names; Core repeats the cheap path checks here
-//! so a refused path never leaves it, and drops any protected name a reader
-//! might still report.
+//! Read-only view of a conversation's working folder on the host: the Files panel's browser.
+//! Core never opens the folder; a reader with access resolves it and enforces confinement and
+//! protected names, and Core repeats the cheap path checks and drops any protected name.
 use crate::ConversationId;
 use serde::{Deserialize, Serialize};
 

@@ -1,6 +1,6 @@
-// Bridge for vault_view.rs (ORK-784): open one sealed login with this
-// browser's own age identity (attachments/age.mjs is prepended). The server
-// only ever sends ciphertext; the values exist here until the owner hides them.
+// Bridge for vault_view.rs: open one sealed login with this browser's own age identity
+// (attachments/age.mjs is prepended). The server only ever sends ciphertext; the values
+// exist here until the owner hides them.
 const input = await dioxus.recv();
 const openLogin = async (id, body, storage) => {
   if (!/^vi_[A-Za-z0-9_-]{6,64}$/.test(id)) throw new Error('Invalid login id.');

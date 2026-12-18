@@ -1,11 +1,12 @@
-//! Idempotent import of V1 vault items (`docs/v2/vault.md`, section 6).
-//!
-//! `source_checksum` is computed by the importer over the V1 record as
-//! stored (metadata and V1 envelope, which is ciphertext), never over a value.
-//! Per source id: new -> `imported`; same checksum -> `unchanged`; changed in
-//! V1 only -> `updated`; changed in V1 and edited in V2 -> `conflict`;
-//! deleted by the owner in V2 -> `deleted_in_v2`. Nothing is ever restored or
-//! overwritten behind the owner's back.
+//! Idempotent import of older-runtime vault items (`docs/vault.md`, section 6).
+//! Retires: W4-09 (vault import from the older runtime)
+
+// `source_checksum` is computed by the importer over the source record as stored (metadata and
+// envelope, which is ciphertext), never over a value. Per source id: new -> `imported`; same
+// checksum -> `unchanged`; changed in the source only -> `updated`; changed in the source and
+// edited here -> `conflict`; deleted by the owner here -> `deleted_in_v2`. Nothing is ever
+// restored or overwritten behind the owner's back.
+
 use super::items::{insert_item, write_grants, write_login, NewItem};
 use super::*;
 use crate::Store;

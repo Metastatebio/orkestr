@@ -1,7 +1,6 @@
-//! Orkestr settings (`#settings`, ORK-789): what belongs to the owner account
-//! and to this server rather than to one chat. It opens from the global header
-//! like the other owner-wide views; a chat's model, replies, provider handoff
-//! and desktops stay in that chat's own settings.
+//! Orkestr settings (`#settings`): what belongs to the owner account and to this server
+//! rather than to one chat. Opens from the global header like the other owner-wide views;
+//! a chat's model, replies, provider handoff and desktops stay in its own settings.
 use dioxus::prelude::*;
 use orkestr_v2_ui::session_scope::SessionScope;
 

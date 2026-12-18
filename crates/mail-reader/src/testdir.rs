@@ -1,4 +1,4 @@
-//! Self-removing temporary directory for tests (no extra dependency).
+//! Self-removing scratch directory for tests (no extra dependency).
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 

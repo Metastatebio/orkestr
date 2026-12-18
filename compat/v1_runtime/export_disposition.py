@@ -1,15 +1,15 @@
 """Audited local-admin suppression of one completed, never-transported export.
 
-This is a negative disposition, not a delivery acknowledgement. It preserves
-the complete input and export text and never calls Core, V1 or a provider.
-Invoke with python3 -I -S -B; inspect is read-only and is the default action.
+This is a negative disposition, not a delivery acknowledgement. It preserves the complete input
+and export text and never calls Core, the older runtime or a provider. Invoke with python3 -I -S -B;
+inspect is read-only and is the default action.
 
-A final whose input still has pending progress exports is refused unless
-the operator opts in with --supersede-pending-progress (ORK-798): those
-progress exports are then marked `superseded` in the same transaction, the
-same outcome the ledger records when V1 settles a final itself, and the
-audit receipt lists their ids. It still refuses when any other pending
-export of the input is a final, or is uncertain (it may have been sent).
+A final whose input still has pending progress exports is refused unless the operator opts in with
+--supersede-pending-progress: those progress exports are then marked `superseded` in the same
+transaction, the same outcome the ledger records when the older runtime settles a final itself, and
+the audit receipt lists their ids. It still refuses when any other pending export of the input is a
+final, or is uncertain (it may have been sent).
+Retires: W3-09/W3-10 (V1 runtime adapter)
 """
 import argparse
 import hashlib

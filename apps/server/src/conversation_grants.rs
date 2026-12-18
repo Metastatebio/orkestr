@@ -1,27 +1,21 @@
-//! Every conversation's agent grants (ORK-794, ORK-804).
-//!
-//! The reply attachment tool (`tools/reply_attach.py`) and the agent timer
-//! tool authenticate with the conversation's agent grant, installed as
-//! `<grant_dir>/<conversation>.grant` (0600, the service user's; the broker
-//! projects the directory read-only to the agent). Only "New WhatsApp chat"
-//! issued one, so a conversation created in the web app could not hand the
-//! owner a file. With `agent_timers` configured the server now makes sure of
-//! the grant when a conversation or a project is created, and after each input
-//! it admits, so an existing conversation without one gets it with its next
-//! message and a lost grant file is replaced.
-//!
-//! ORK-804: the local folder tool (`tools/local_files.py`) has its own
-//! grant, installed beside it as `<conversation>.local-files.grant` the same
-//! way, so no operator step is needed (an operator install into a directory
-//! the agent could not see left the owner's folder unreachable). A grant alone
-//! reaches nothing: the owner still connects a folder in his browser and
-//! allows every write. An installed file counts as present only while it holds
-//! the grant Core has now; a file left stale by a rotation elsewhere is
-//! replaced by a new grant.
-//!
-//! A grant the owner or an operator revoked stays revoked, and a restricted or
-//! archived conversation gets none. A failure is logged and never refuses the
-//! creation or the input: the conversation works, only its tools wait.
+//! Every conversation's agent grants.
+
+// The reply attachment tool (`tools/reply_attach.py`) and the agent timer tool authenticate
+// with the conversation's agent grant, installed as `<grant_dir>/<conversation>.grant` (0600,
+// the service user's; the broker projects the directory read-only to the agent). With
+// `agent_timers` configured the server makes sure of the grant when a conversation or a
+// project is created, and after each input it admits, so an existing conversation without one
+// gets it with its next message and a lost grant file is replaced.
+//
+// The local folder tool (`tools/local_files.py`) has its own grant, installed beside it as
+// `<conversation>.local-files.grant` the same way, so no operator step is needed. A grant
+// alone reaches nothing: the owner still connects a folder in his browser and allows every
+// write. An installed file counts as present only while it holds the grant Core has now; a
+// file left stale by a rotation elsewhere is replaced by a new grant.
+//
+// A grant the owner or an operator revoked stays revoked, and a restricted or archived
+// conversation gets none. A failure is logged and never refuses the creation or the input: the
+// conversation works, only its tools wait.
 use crate::whatsapp_chats::{self as chats, StageError};
 use crate::AppState;
 use orkestr_v2_contracts::{ConversationId, OwnerId};

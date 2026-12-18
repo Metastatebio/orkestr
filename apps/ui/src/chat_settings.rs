@@ -1,7 +1,6 @@
-//! Owner settings of a native conversation (V1 thread-settings parity):
-//! provider, model, effort, NO_REPLY handling, reply prefix/footer and
-//! whether replies wait for review before acceptance. The
-//! form is a full replacement guarded by the revision it was read at.
+//! Owner settings of a native conversation: provider, model, effort, NO_REPLY
+//! handling, reply prefix/footer and whether replies wait for review before
+//! acceptance. The form is a full replacement guarded by the revision it was read at.
 use orkestr_v2_contracts::{
     ConversationProvider, ConversationSettings, ConversationSettingsUpdate,
 };

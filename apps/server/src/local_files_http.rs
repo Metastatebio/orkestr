@@ -1,27 +1,26 @@
-//! Local folder relay (ORK-750, proof of concept). See
-//! `docs/v2/local-files.md`.
-//!
-//! Owner (browser cookie with CSRF, machine bearer, or the owner's live
-//! service credential), for provisioning:
-//! - `GET|PUT|DELETE /api/v2/conversations/{id}/local-files-grant`: read,
-//!   issue/rotate (shown once) or revoke the conversation's grant.
-//!
-//! The owner's browser tab (an interactive browser session only: never a
-//! machine bearer or a service credential; CSRF on every write):
-//! - `GET  .../local-files?limit=N`: grant state, connection, request log.
-//! - `POST .../local-files/poll`: heartbeat; takes the queued requests.
-//! - `POST .../local-files/disconnect`: this tab stops serving the folder.
-//! - `GET  .../local-files/requests/{request}/content?connection_id=ID`:
-//!   the bytes of a write this tab holds.
-//! - `POST .../local-files/requests/{request}/result`: the tab's result.
-//!   A read or package names its completed encrypted upload; the server
-//!   checks that upload itself and never takes file bytes in this JSON.
-//!
-//! Grant holder (header `x-orkestr-local-files-grant`, machine requests
-//! only, never with a cookie, bearer or Origin):
-//! - `POST .../local-files/requests`: queue one request (202, or 200 for a
-//!   replay); `409 local_files_not_connected` without a connected tab.
-//! - `GET  .../local-files/requests/{request}`: its state and result.
+//! Local folder relay. Routes are relative to the API root.
+
+// Owner (browser cookie with CSRF, machine bearer, or the owner's live service credential),
+// for provisioning:
+// - `GET|PUT|DELETE .../conversations/{id}/local-files-grant`: read, issue/rotate (shown once)
+//   or revoke the conversation's grant.
+//
+// The owner's browser tab (an interactive browser session only: never a machine bearer or a
+// service credential; CSRF on every write):
+// - `GET  .../local-files?limit=N`: grant state, connection, request log.
+// - `POST .../local-files/poll`: heartbeat; takes the queued requests.
+// - `POST .../local-files/disconnect`: this tab stops serving the folder.
+// - `GET  .../local-files/requests/{request}/content?connection_id=ID`: the bytes of a write
+//   this tab holds.
+// - `POST .../local-files/requests/{request}/result`: the tab's result. A read or package
+//   names its completed encrypted upload; the server checks that upload itself and never takes
+//   file bytes in this JSON.
+//
+// Grant holder (header `x-orkestr-local-files-grant`, machine requests only, never with a
+// cookie, bearer or Origin):
+// - `POST .../local-files/requests`: queue one request (202, or 200 for a replay);
+//   `409 local_files_not_connected` without a connected tab.
+// - `GET  .../local-files/requests/{request}`: its state and result.
 use super::*;
 use crate::archived_history_http::owner_credential;
 use crate::conversation_resources_http::conversation;

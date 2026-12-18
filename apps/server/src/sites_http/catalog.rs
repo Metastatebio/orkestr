@@ -1,19 +1,14 @@
-//! The host's catalog of published sites (ORK-834, `docs/v2/sites.md`).
-//!
-//! A root tool publishes a chat's static folder (or registers an app) at
-//! `https://<slug>.<sites domain>/` and then rewrites this file atomically:
-//!
-//! ```json
-//! {"format": "orkestr-sites-catalog-v1", "generated_at_ms": 1763208000000,
-//!  "sites": [{"slug": "notes", "title": "Team notes", "url": "https://notes.sites.example.com/",
-//!             "kind": "static", "conversation_id": "<conversation id or null>",
-//!             "published_at_ms": 1763207000000, "version": "v0003", "versions": 3,
-//!             "status": "live"}]}
-//! ```
-//!
-//! It names sites, never their content, and the server never fetches one.
-//! An entry that breaks the contract is dropped on its own; a file that cannot
-//! be used at all gives an empty list and a fixed code.
+//! The host's catalog of published sites: a file a root tool rewrites atomically,
+//! read and validated entry by entry. It names sites, never their content.
+
+// The host's catalog of published sites.
+// A root tool publishes a chat's static folder (or registers an app) at
+// `https://<slug>.<sites domain>/` and then rewrites this file atomically as
+// `{"format", "generated_at_ms", "sites": [{slug, title, url, kind,
+// conversation_id, published_at_ms, version, versions, status}]}`. It names sites, never their
+// content, and the server never fetches one. An entry that breaks the contract is dropped on its
+// own; a file that cannot be used at all gives an empty list and a fixed code.
+
 use serde::{Deserialize, Serialize};
 use std::path::Path;
 

@@ -1,9 +1,7 @@
-//! V1 worker sub-threads ("Parent / Worker N") linked to the V2 conversation
-//! their parent moved to. A link is lineage and ownership bookkeeping only:
-//! history arrives through archived history (`source_thread_id` = worker id),
-//! active work either finishes in V1 or is recreated as a V2 Worker task, and
-//! the worker's git worktree has exactly one writer (`v1`, `v2` or none)
-//! that changes only by explicit transitions passing through `none`.
+//! Worker sub-threads ("Parent / Worker N") of the older runtime, linked to the conversation
+//! their parent moved to. A link is lineage and ownership bookkeeping only, and a worker's git
+//! worktree has exactly one writer that changes only by explicit transitions through none.
+//! Retires: W4-07
 use crate::{ConversationId, TaskId};
 use serde::{Deserialize, Serialize};
 

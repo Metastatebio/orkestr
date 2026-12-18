@@ -1,0 +1,4 @@
+[
+  ["crates/store-sqlite/src/lib.rs", "cb22d3d8b5bdb747edd0327726dac4157fddbbb95a8f9c4974826612b59ebc11"],
+  ["provider-broker/codex_service/capability_gateway.py", "3f4c57f8d909524435c0fd6b94b009a55e5135f132eed5fe731afeddcfc4ca23"]
+]

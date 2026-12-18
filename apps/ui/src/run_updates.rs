@@ -1,8 +1,6 @@
-//! Interim updates in the web chat (owner decision 2026-11-18: "show every
-//! message"). Each progress payload of a Deep run is its own message at its
-//! event, marked Update, like WhatsApp; the run's accepted answer is the
-//! accepted reply, marked Final, and is never shown twice. Pure: paths, page
-//! checks, the kept window and what is shown.
+//! Progress updates in the web chat. Each progress payload of a Deep run is its own message at
+//! its event, marked Update, like WhatsApp; the accepted answer is marked Final and never shown
+//! twice. Pure: paths, page checks, the kept window and what is shown.
 use orkestr_v2_contracts::{AcceptedResult, EventId, RunUpdate, RunUpdates, RUN_UPDATES_PAGE_MAX};
 use std::collections::{BTreeMap, BTreeSet};
 
