@@ -1,4 +1,29 @@
-# Capabilities
+# capabilities
+
+## Purpose
+
+Generic capability packages (skills, watchers, hooks, host tools) with their `orkestr.yaml` manifests, schemas and fixtures. Host and customer configuration stays outside this tree.
+
+## Entry points
+
+- `*/orkestr.yaml` (one package per directory)
+- `schema/` (generated JSON Schemas)
+- `tests/`, `fixtures/`
+
+## Depends on / used by
+
+Depends on: `crates/contracts` (manifest validator). Used by: Core's capability registry and the broker's capability gateway in `provider-broker/`.
+
+## Invariants
+
+- Every manifest passes the contracts validator and declares `grants.default: deny` and a lifecycle.
+- No credentials or host-specific values.
+
+## How to test
+
+`cargo run --locked -p orkestr-v2-contracts --example capability_contract -- capabilities/<package>/orkestr.yaml`
+
+## Details
 
 The [v1 manifest contract](../crates/contracts/src/capability/) implements
 [ADR 0003](../docs/architecture/0003-capability-model.md). Put `orkestr.yaml`

@@ -1,4 +1,27 @@
-# Inert migration tools
+# migration
+
+## Purpose
+
+Inert tools that validate and plan migration of a V1 snapshot into Core state; they do not touch live data.
+
+## Entry points
+
+- `migrate.py` (`validate`, `plan`, ...)
+- `planner.py`, `snapshot.py`
+
+## Depends on / used by
+
+Depends on: Python standard library, fixtures in `fixtures/migration-audit/`. Used by: operators during migration.
+
+## Invariants
+
+- Inert: commands need explicit paths, plan atomically under a lock and never write to a source.
+
+## How to test
+
+`PYTHONDONTWRITEBYTECODE=1 python3 -m unittest discover -s migration/tests -v`
+
+## Details
 
 Python standard library only; no installation, Cargo or network required.
 See `docs/v2/migration-audit/implementation.md` for the proposed adapter edge,
