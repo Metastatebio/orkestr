@@ -9,7 +9,7 @@ pub use work_notice::{WorkNotice, WorkNoticeSettings};
 
 use orkestr_v2_contracts::{
     is_no_reply,
-    ledger::WhatsappGoalsFooter,
+    ledger::whatsapp_goals::WhatsappGoalsFooter,
     whatsapp_transport::{
         rendering::{Audience, RenderOutcome, RenderReceipt, SilentReason},
         ChatKind, Scope,

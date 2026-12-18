@@ -1,4 +1,4 @@
-use orkestr_v2_contracts::ledger::WhatsappGoalsFooter;
+use orkestr_v2_contracts::ledger::whatsapp_goals::WhatsappGoalsFooter;
 
 pub(super) fn goals(summary: &WhatsappGoalsFooter) -> String {
     let mut parts = Vec::new();
