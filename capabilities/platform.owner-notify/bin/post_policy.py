@@ -223,6 +223,17 @@ def digest_lines(plan):
     return [first] + lines[1:4]
 
 
+def render_case_plan(plan, text, source_ref):
+    ref = plan["ref"] or "p-????????"
+    cid = plan["case_id"].split(" ")[0] if plan["case_id"] else None
+    mode = plan["mode"]
+    if plan["fields"]:
+        return render(plan["fields"], cid, mode, ref, plan["who"], plan["evidence"], plan["emoji"], source_ref)
+    prefix = ("Correction to %s: " % cid) if mode == "correction" else ("%s ↩ " % cid) if cid and mode == "followup" else \
+        ("%s · " % cid) if cid else ""
+    return prefix + text
+
+
 def summary_line(plan, ref):
     """What the post tools print, e.g. 'case #C-0003 (followup, immediate)'."""
     if not plan.get("case_id"):
@@ -424,6 +435,11 @@ class PostPolicy:
         plan = {"route": route, "body_hash": hashed, "notes": notes, "evidence": evidence, "fields": fields, "answer": answer,
                 "report": report, "ref": o.get("ref"), "collapsed": False, "dry_run": not write, "resolve": bool(o.get("resolve")),
                 "emoji": o.get("emoji"), "who": o.get("who") or "unknown"}
+        return self.case_plan(plan, text, title, owner, dedup, explicit, correction_of, o, write)
+
+
+    def case_plan(self, plan, text, title, owner, dedup, explicit, correction_of, o, write):
+        route, hashed = plan["route"], plan["body_hash"]
         db = None
         if write:
             db = self.connect(write=True)
@@ -479,14 +495,7 @@ class PostPolicy:
                             plan.update(collapsed=True, duplicate_of="digest item %d" % hit["id"])
                     except sqlite3.Error:
                         pass
-            ref = plan["ref"] or "p-????????"
-            cid = plan["case_id"].split(" ")[0] if plan["case_id"] else None
-            if fields:
-                plan["text"] = render(fields, cid, mode, ref, plan["who"], evidence, plan["emoji"], o.get("source_ref"))
-            else:
-                prefix = ("Correction to %s: " % cid) if mode == "correction" else ("%s ↩ " % cid) if cid and mode == "followup" else \
-                    ("%s · " % cid) if cid else ""
-                plan["text"] = prefix + text
+            plan["text"] = render_case_plan(plan, text, o.get("source_ref"))
             if write and db is not None:
                 db.execute("COMMIT")
         except Exception:
