@@ -119,7 +119,7 @@ safety wake covers it.
    (trigger.rs:124-127); the next change or safety wake covers them.
 3. Is the route in the deployed server? **Yes.** Live release `/opt/orkestr-v2-pilot/releases/2.0.0-beta.6-a8ac997bfe20-host`
    (pilot `current` symlink; commit a8ac997 = merge of PR #724, an ancestor of origin/integration). The route is in source at
-   `apps/server/src/timer/timer_http/mod.rs:252-255` and handler `calendar.rs:355-376`; the string `timer-triggers` is present in
+   `v2/apps/server/src/timer_http/mod.rs:252-255` and handler `calendar.rs:355-376`; the string `timer-triggers` is present in
    its `package/server` binary. `git diff a8ac997 origin/integration` is empty for `timer_http/`, `timers/trigger.rs`,
    `policy.rs`, `claim.rs`, `agent.rs` and `input/mod.rs`.
 
