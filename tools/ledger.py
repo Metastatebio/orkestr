@@ -63,7 +63,6 @@ def agent_instructions(args):
         tool=os.path.abspath(__file__), url=args.v2_url or '<v2 url>',
         conversation=args.conversation or '<conversation id>')
 
-
 HINTS = {
     'unauthorized': 'The ledger grant was refused (no Deep run is active or the grant is wrong).',
     'ledger_not_found': 'That task, request or message is not in this conversation.',
@@ -73,6 +72,7 @@ HINTS = {
     'ledger_task_closed': 'The task is already closed.',
     'ledger_owner_paused': 'The owner paused this task; only the owner can resume it.',
     'ledger_source_not_owner': 'That message was not written by the owner.',
+    'ledger_source_unknown': 'No message with that id exists in this conversation: cite the Core message id of the owner message, not a WhatsApp or V1 id.',
     'ledger_binding_ambiguous': 'Several open requests fit that message; nothing was bound.',
     'ledger_unavailable': 'The ledger is unavailable right now.',
     'ledger_no_running_turn': 'No Deep turn of this conversation is running, so nothing can be recorded.',

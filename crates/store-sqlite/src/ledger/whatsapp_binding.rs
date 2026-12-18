@@ -17,6 +17,9 @@ pub(super) fn form<'a>(
     words: &'a str,
 ) -> Option<(&'a WhatsappLedgerItem, &'a str)> {
     let words = words.trim();
+    if words.lines().any(|line| card_number(line.trim()).is_some()) {
+        return pasted_card_reply(evidence, words);
+    }
     if let Some((digits, answer)) = words.split_once(char::is_whitespace) {
         if !digits.is_empty() && digits.bytes().all(|byte| byte.is_ascii_digit()) {
             let number: i64 = digits.parse().ok()?;
@@ -32,6 +35,64 @@ pub(super) fn form<'a>(
     }
 }
 
+fn card_number(line: &str) -> Option<i64> {
+    let (reference, _) = line.split_once(" · ")?;
+    if !reference.is_empty() && reference.bytes().all(|byte| byte.is_ascii_digit()) {
+        reference.parse().ok()
+    } else {
+        parse_request_ref(reference)
+    }
+}
+
+fn footer_frame(line: &str) -> bool {
+    let line = line.trim_matches('*');
+    let header = line
+        .strip_prefix("Needs you here (")
+        .and_then(|count| count.strip_suffix(')'))
+        .is_some_and(|count| !count.is_empty() && count.bytes().all(|byte| byte.is_ascii_digit()));
+    line == "—" || header || line == super::whatsapp::WEB_LINK
+}
+
+/// One pasted card from the delivered footer supplies the reference. The
+/// owner writes the answer after an arrow or on its own final line.
+fn pasted_card_reply<'a>(
+    evidence: &'a WhatsappLedgerReply,
+    words: &'a str,
+) -> Option<(&'a WhatsappLedgerItem, &'a str)> {
+    let (pasted, answer) = words
+        .rsplit_once("-->")
+        .or_else(|| words.rsplit_once('\n'))?;
+    let answer = answer.trim();
+    if answer.is_empty()
+        || answer
+            .lines()
+            .map(str::trim)
+            .any(|line| card_number(line).is_some() || footer_frame(line))
+    {
+        return None;
+    }
+    let mut number = None;
+    for line in pasted
+        .lines()
+        .map(str::trim)
+        .filter(|line| !line.is_empty())
+    {
+        if let Some(card) = card_number(line) {
+            if number.replace(card).is_some() {
+                return None;
+            }
+            continue;
+        }
+        if !footer_frame(line) {
+            return None;
+        }
+    }
+    let number = number?;
+    no_other_refs(pasted, number)?;
+    let item = evidence.items.iter().find(|item| item.number == number)?;
+    no_other_refs(answer, number).map(|answer| (item, answer))
+}
+
 fn no_other_refs(answer: &str, number: i64) -> Option<&str> {
     binding_text::request_numbers(answer)
         .iter()
@@ -43,11 +104,8 @@ pub(super) fn value(request: &LedgerRequest, answer: &str) -> Option<ResponseVal
     match request.kind {
         RequestKind::Approval => {
             let action = request.action.as_ref()?;
-            let decision = if answer.eq_ignore_ascii_case("yes") {
-                ApprovalDecision::Approve
-            } else if answer.eq_ignore_ascii_case("no") {
-                ApprovalDecision::Decline
-            } else {
+            let number = parse_request_ref(&request.short_ref)?;
+            let Some(decision) = binding_text::approval_decision(answer, number) else {
                 return request
                     .request_key
                     .starts_with(CONTINUOUS_NO_PROGRESS_REQUEST)
