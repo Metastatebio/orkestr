@@ -1,0 +1,204 @@
+use super::*;
+
+/// A Core custody object staged and verified before enqueue.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct FileCustody {
+    pub source_reference_id: String,
+    pub object_key: String,
+    pub content_ref: String,
+    pub byte_length: i64,
+    pub sha256: String,
+}
+
+pub struct ReplyPart {
+    pub action_json: String,
+    pub file: Option<FileCustody>,
+}
+
+impl Store {
+    /// Queue the exact output once. The effect ID comes from the producer's
+    /// durable output event and remains stable through continuation.
+    pub async fn queue_whatsapp_reply(
+        &self,
+        credential: &str,
+        producer: &AutomaticReplyProducer,
+        input: Uuid,
+        route: &SendScope,
+        effect: &str,
+        parts: &[ReplyPart],
+    ) -> Result<Vec<String>> {
+        validate(parts)?;
+        if !valid_id(effect) {
+            return Err(RuntimeStoreError::InvalidInput);
+        }
+        let mut tx = self.begin_writer().await?;
+        let (owner, conversation, revision) = self
+            .whatsapp_reply_authority_in(&mut tx, credential, producer, input)
+            .await?;
+        if producer.account_scope() != &route.account_id {
+            return Err(RuntimeStoreError::Fenced);
+        }
+        let binding = sqlx::query(
+            "SELECT b.* FROM whatsapp_egress_bindings b
+             JOIN whatsapp_sender_accounts a USING(account_id)
+             JOIN whatsapp_ingress_bindings i USING(binding_id)
+             WHERE b.binding_id=? AND b.owner_id=? AND b.conversation_id=? AND b.enabled=1
+               AND a.owner_kind='core' AND i.state='enabled' AND i.grant_generation=b.generation
+               AND (b.owner_id,b.conversation_id,b.account_id,b.chat_id,b.chat_kind)
+                   =(i.owner_id,i.conversation_id,i.account_id,i.chat_id,i.chat_kind)",
+        )
+        .bind(route.binding_id.as_str())
+        .bind(&owner)
+        .bind(&conversation)
+        .fetch_optional(&mut *tx)
+        .await
+        .map_err(db)?
+        .ok_or(RuntimeStoreError::Fenced)?;
+        if scope(&binding) != *route {
+            return Err(RuntimeStoreError::Fenced);
+        }
+        let generation: i64 = binding.get("generation");
+        let from: i64 = binding.get("last_send_sequence");
+        let prior = sqlx::query(
+            "SELECT s.*, f.source_reference_id, f.object_key, f.content_ref, f.byte_length, f.sha256 FROM whatsapp_sends s
+             LEFT JOIN whatsapp_send_files f USING(send_id)
+             WHERE s.automatic_reply_input_id=? OR
+                   (s.owner_id=? AND s.conversation_id=? AND s.source_effect_id=?)
+             ORDER BY s.part_index",
+        )
+        .bind(input.to_string())
+        .bind(&owner)
+        .bind(&conversation)
+        .bind(effect)
+        .fetch_all(&mut *tx)
+        .await
+        .map_err(db)?;
+        if !prior.is_empty() {
+            if prior.len() != parts.len() {
+                return Err(RuntimeStoreError::Conflict);
+            }
+            return prior
+                .iter()
+                .zip(parts)
+                .map(|(row, part)| {
+                    let prior_file = row.get::<Option<String>, _>("source_reference_id").map(
+                        |source_reference_id| FileCustody {
+                            source_reference_id,
+                            object_key: row.get("object_key"),
+                            content_ref: row.get("content_ref"),
+                            byte_length: row.get("byte_length"),
+                            sha256: row.get("sha256"),
+                        },
+                    );
+                    if row.get::<&str, _>("source_effect_id") != effect
+                        || row.get::<i64, _>("binding_generation") != generation
+                        || row.get::<i64, _>("permission_revision") != revision
+                        || row.get::<&str, _>("action_json") != part.action_json
+                        || scope(row) != *route
+                        || prior_file != part.file
+                    {
+                        return Err(RuntimeStoreError::Conflict);
+                    }
+                    Ok(row.get("send_id"))
+                })
+                .collect();
+        }
+        let legacy: bool = sqlx::query_scalar(
+            "SELECT EXISTS(SELECT 1 FROM automatic_reply_sends WHERE input_id=?)",
+        )
+        .bind(input.to_string())
+        .fetch_one(&mut *tx)
+        .await
+        .map_err(db)?;
+        if legacy {
+            return Err(RuntimeStoreError::Fenced);
+        }
+
+        let through = from
+            .checked_add(parts.len() as i64)
+            .ok_or(RuntimeStoreError::Conflict)?;
+        let mut ids = Vec::with_capacity(parts.len());
+        let input = input.to_string();
+        for (index, part) in parts.iter().enumerate() {
+            let json = &part.action_json;
+            let id = Uuid::new_v4().simple().to_string();
+            sqlx::query(
+                "INSERT INTO whatsapp_sends(send_id,binding_id,binding_generation,permission_revision,
+                   automatic_reply_input_id,owner_id,conversation_id,account_id,chat_id,chat_kind,
+                   source_effect_id,part_index,sequence,action_json,action_sha256,state,created_ms,updated_ms)
+                 VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,'queued',unixepoch()*1000,unixepoch()*1000)",
+            )
+            .bind(&id).bind(route.binding_id.as_str()).bind(generation).bind(revision)
+            .bind(&input).bind(&owner).bind(&conversation).bind(&route.account_id)
+            .bind(route.chat_id.as_str()).bind(&route.chat_kind).bind(effect)
+            .bind(index as i64).bind(from + index as i64 + 1).bind(json)
+            .bind(crate::digest(json)).execute(&mut *tx).await.map_err(db)?;
+            if let Some(file) = &part.file {
+                let inserted = sqlx::query(
+                    "INSERT INTO whatsapp_send_files(send_id,source_reference_id,content_ref,object_key,byte_length,sha256)
+                     SELECT ?,o.reference_id,?,?,?,? FROM attachment_objects o
+                     JOIN attachment_manifests m ON m.id=o.manifest_id
+                     WHERE o.reference_id=? AND o.removed=0 AND m.owner_id=? AND m.conversation_id=?",
+                )
+                .bind(&id).bind(&file.content_ref).bind(&file.object_key)
+                .bind(file.byte_length).bind(&file.sha256)
+                .bind(&file.source_reference_id).bind(&owner).bind(&conversation)
+                .execute(&mut *tx).await.map_err(db)?.rows_affected();
+                if inserted != 1 {
+                    return Err(RuntimeStoreError::Fenced);
+                }
+            }
+            ids.push(id);
+        }
+        sqlx::query("UPDATE whatsapp_egress_bindings SET last_send_sequence=? WHERE binding_id=?")
+            .bind(through)
+            .bind(route.binding_id.as_str())
+            .execute(&mut *tx)
+            .await
+            .map_err(db)?;
+        tx.commit().await.map_err(db)?;
+        Ok(ids)
+    }
+}
+
+fn validate(parts: &[ReplyPart]) -> Result<()> {
+    if parts.is_empty() || parts.len() > MAX_FILES + 1 {
+        return Err(RuntimeStoreError::InvalidInput);
+    }
+    let mut files = 0;
+    let mut total = 0;
+    for (index, part) in parts.iter().enumerate() {
+        // Leave room for the wire envelope and maximum-length scope identifiers.
+        if part.action_json.len() > MAX_FRAME - 4096 {
+            return Err(RuntimeStoreError::InvalidInput);
+        }
+        let action: serde_json::Value =
+            serde_json::from_str(&part.action_json).map_err(|_| RuntimeStoreError::InvalidInput)?;
+        if action["type"] != "message" || !action["text"].is_string() {
+            return Err(RuntimeStoreError::InvalidInput);
+        }
+        match &part.file {
+            Some(file) => {
+                let attachment = &action["attachment"];
+                if !valid_id(&file.object_key)
+                    || !valid_id(&file.content_ref)
+                    || !(1..=MAX_FILE_BYTES).contains(&file.byte_length)
+                    || attachment["size_bytes"] != file.byte_length.to_string()
+                    || attachment["sha256"] != file.sha256
+                    || attachment["content_ref"] != file.content_ref
+                    || attachment["attachment_id"] != file.source_reference_id
+                {
+                    return Err(RuntimeStoreError::InvalidInput);
+                }
+                files += 1;
+                total += file.byte_length;
+            }
+            None if index == 0 && action.get("attachment").is_none() && action["text"] != "" => {}
+            None => return Err(RuntimeStoreError::InvalidInput),
+        }
+    }
+    if files > MAX_FILES || total > MAX_FILE_BYTES {
+        return Err(RuntimeStoreError::InvalidInput);
+    }
+    Ok(())
+}
