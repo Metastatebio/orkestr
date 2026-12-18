@@ -1025,6 +1025,35 @@ class ConfigurationTests(unittest.TestCase):
         with self.assertRaisesRegex(Refused, 'capability_read_runner_isolation'):
             runner.prepare(package, 'lookup')
 
+    def test_scoped_stateful_watcher_mounts_exact_evidence_and_owner_notice(self):
+        runner = gateway.SystemdRunner({
+            **self.VALUE['runner'], 'identities': {LOOKUP: 'orkestr-cap-fixture'},
+            'core_read_peer': {'socket': '/run/fixture-read.sock', 'uid': 100, 'gid': 100},
+            'owner_notice_peer': {'socket': '/run/fixture-notice.sock', 'gid': 200},
+            'read_only_files': {'receipts': {'db': '/srv/fixture.sqlite3'}},
+        })
+        permissions = ['core:read:conversation', 'fs:read:receipts', gateway.OWNER_NOTICE_PERMISSION]
+        package = SimpleNamespace(id=LOOKUP, version='1.0.0', secrets=(),
+                                  state='/var/lib/orkestr/cap/' + LOOKUP,
+                                  operation=lambda *_args, **_kwargs: {'permissions': permissions})
+        with patch.object(runner, 'dedicated_identity', return_value=(300, 400)):
+            plan = runner.prepare(package, 'watch', watcher=True)
+            self.assertTrue(plan.core_read and plan.owner_notice)
+            self.assertEqual([(name, write) for name, (_, write, _) in plan.mounts],
+                             [('receipts/db', False), ('state', True)])
+            snapshot = SimpleNamespace(root=Path('/srv/fixture/root'), gate=Path('/srv/fixture/admission'))
+            _, command = runner.command(plan, snapshot, [], FOREIGN, CONVERSATION, 1000, 100,
+                {'files': {}, 'core_read': True, 'socket': '/run/fixture-read.sock', 'uid': 100, 'gid': 100,
+                 'owner_notice': runner.owner_notice_peer})
+            self.assertIn('--property=SupplementaryGroups=100 200', command)
+            self.assertIn('--property=BindReadOnlyPaths=/run/fixture-notice.sock:' + gateway.OWNER_NOTICE_SOCKET,
+                          command)
+            with self.assertRaisesRegex(Refused, 'capability_permission_unsupported'):
+                runner.prepare(package, 'watch')
+        runner.identities.clear()
+        with self.assertRaisesRegex(Refused, 'capability_runner_identity'):
+            runner.prepare(package, 'watch', watcher=True)
+
     def test_closed_configuration(self):
         gateway.validate_configuration(self.VALUE, self.RUNTIME)
         for runtime in ({}, {'managed_operations': True}, {'agent_timer_grants': self.RUNTIME['agent_timer_grants']}):

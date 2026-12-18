@@ -4,6 +4,7 @@ import fcntl
 import json
 import os
 import re
+import tempfile
 import time
 import uuid
 from datetime import datetime, timezone
@@ -11,6 +12,52 @@ from datetime import datetime, timezone
 RANK = {"ok": 0, "info": 0, "warn": 1, "crit": 2}
 EMOJI = {"warn": "⚠️", "crit": "\U0001f6a8", "ok": "✅", "info": "\u2139\ufe0f"}
 POLICY_FLAGS = ("impact", "action", "evidence", "route", "case", "case_new", "case_owner", "case_title", "correction_of", "report")
+
+
+class DeliveryPending(Exception):
+    """The active transport has no terminal receipt yet."""
+
+
+def episode_step(ep, severity, now, r, wake=False):
+    """Advance one key's episode state (ep, mutated) with a warn/crit/ok sighting; returns what it means:
+    post (new problem), rise (severity went up), restart (silent too long: new problem), remind (always-wake reminder),
+    repeat (same problem, still alerting: digest count only), resolve (one 'resolved' post), none (ok with nothing alerting)."""
+    if severity == "ok":
+        was = ep.get("active")
+        ep.clear()
+        return "resolve" if was else "none"
+    rank = RANK[severity]
+    if not ep.get("active"):
+        ep.update(active=True, rank=rank, since=now, posted_at=now, seen=now, iv=0)
+        return "post"
+    gap = now - ep.get("seen", now)
+    iv = ep.get("iv") or 0
+    limit = min(max(float(r.get("gapS", 3600)), 3 * iv) if iv else float(r.get("gapFirstS", 46800)), float(r.get("gapMaxS", 129600)))
+    ep["iv"] = (iv + gap) / 2 if iv else gap
+    ep["seen"] = now
+    if gap > limit:
+        # A cadence just under the cap (a daily monitor) is learned, so its next sighting is a repeat, not another new problem.
+        ep.update(rank=rank, since=now, posted_at=now, iv=gap if gap <= float(r.get("gapMaxS", 129600)) else 0)
+        return "restart"
+    if rank > ep.get("rank", 0):
+        ep.update(rank=rank, posted_at=now)
+        return "rise"
+    if wake and now - ep.get("posted_at", now) >= float(r.get("reminderHours", 24)) * 3600:
+        ep["posted_at"] = now
+        return "remind"
+    return "repeat"
+
+
+def route_decision(r, key, severity, title):
+    """Deterministic target and wake flag for an alert. First matching route wins; no match = platform (Orkestr Rust)."""
+    wake = any(severity in w.get("severities", ["crit"]) and (not w.get("key") or re.search(w["key"], key))
+               and (not w.get("title") or re.search(w["title"], title)) for w in r.get("alwaysWake", []))
+    target = "platform"
+    for rule in r.get("routes", []):
+        if re.search(rule["key"], key) and (not rule.get("title") or re.search(rule["title"], title)):
+            target = rule["target"]
+            break
+    return target, wake
 
 
 def match_class(args, classes):
@@ -76,7 +123,7 @@ def policy_opts(args, P, ctx, ref, item):
                 case_owner=getattr(args, "case_owner", None) or ("lead" if getattr(args, "case_new", False) else None),
                 case_title=getattr(args, "case_title", None) or args.title,
                 dedup_key=None if explicit_case else (("notify-class:" + args.alert_class) if getattr(args, "alert_class", None) else dedup_key(args)), correction_of=getattr(args, "correction_of", None),
-                route=getattr(args, "route", None) or ("digest" if getattr(args, "alert_class", None) else "immediate" if report else None), report=report,
+                route=("digest" if getattr(args, "alert_repeat", False) else None) or getattr(args, "router_route", None) or getattr(args, "route", None) or ("digest" if getattr(args, "alert_class", None) else "immediate" if report else None), report=report,
                 auto_format=True, severity=args.severity, emoji=None if report else EMOJI[args.severity],
                 decision=args.title.strip().endswith("?"), resolve=args.severity == "ok", ref=ref, source_ref=source_ref)
 
@@ -115,13 +162,32 @@ def take(directory):
     return sorted(directory.glob("*.json")) if directory.exists() else []
 
 
+def store_json(path, value):
+    with tempfile.NamedTemporaryFile(mode="w", dir=path.parent, delete=False) as stream:
+        temporary = stream.name
+        try:
+            json.dump(value, stream)
+            stream.flush()
+            os.fsync(stream.fileno())
+            os.replace(temporary, path)
+        finally:
+            if os.path.exists(temporary):
+                os.unlink(temporary)
+    fd = os.open(path.parent, os.O_DIRECTORY | os.O_RDONLY)
+    try:
+        os.fsync(fd)
+    finally:
+        os.close(fd)
+
+
 class Lock:
-    def __init__(self, directory):
+    def __init__(self, directory, name="lock"):
         self.directory = directory
+        self.name = name
 
     def __enter__(self):
         self.directory.mkdir(mode=0o700, parents=True, exist_ok=True)
-        self.fd = os.open(self.directory / "lock", os.O_CREAT | os.O_RDWR, 0o600)
+        self.fd = os.open(self.directory / self.name, os.O_CREAT | os.O_RDWR | os.O_NOFOLLOW, 0o600)
         fcntl.flock(self.fd, fcntl.LOCK_EX)
         return self
 
@@ -130,7 +196,8 @@ class Lock:
 
 
 class Router:
-    def __init__(self, state, classes, provenance, policy, context, transport):
+    def __init__(self, state, classes, provenance, policy, context, transport,
+                 routing=None, route_bindings=None):
         self.state_dir = state
         self.state = state / "state.json"
         self.spool = state / "spool"
@@ -141,6 +208,8 @@ class Router:
         self.policy = policy
         self.context = context
         self.transport = transport
+        self.routing = routing
+        self.route_bindings = route_bindings or {}
 
 
     def log(self, **event):
@@ -160,6 +229,7 @@ class Router:
 
 
     def save_state(self, state):
+        # Keep the existing serialization used by the retained state readers.
         tmp = self.state.with_suffix(".tmp")
         tmp.write_text(json.dumps(state, indent=1))
         os.replace(tmp, self.state)
@@ -168,15 +238,26 @@ class Router:
     def spool_write(self, directory, item):
         directory.mkdir(mode=0o700, parents=True, exist_ok=True)
         name = "%014d-%s.json" % (time.time() * 1000, uuid.uuid4().hex[:8])
-        tmp = self.state_dir / ("tmp-" + name)
-        tmp.write_text(json.dumps(item))
-        os.replace(tmp, directory / name)
+        store_json(directory / name, item)
 
 
     def enqueue(self, args, conf):
         now = time.time()
         cooldown = float(conf.get("cooldownHours", 6)) * 3600
-        klass, escalation = match_class(args, self.classes), None
+        router, target, wake = self.routing, "platform", False
+        try:  # a broken router config must never cost an alert: log it and carry on with the old path
+            if router:
+                target, wake = route_decision(router, args.key, args.severity, args.title)
+        except Exception as error:
+            self.log(event="router_error", key=args.key, why="%s: %s" % (type(error).__name__, str(error)[:200]))
+            router, target, wake = None, "platform", False
+        live = bool(router) and router["mode"] == "live"
+        # One-off posts are never episode-deduped: escalations, decisions, scheduled reports, explicit case handling.
+        eligible = bool(router) and not (getattr(args, "no_class", False) or getattr(args, "report", False) or args.title.strip().endswith("?")
+                                         or getattr(args, "case", None) or getattr(args, "case_new", False) or getattr(args, "correction_of", None))
+        dedupe = live and eligible
+        klass, escalation = (None if (live and wake) else match_class(args, self.classes)), None
+        episode = None
         if klass:
             # Same wording for identical repeats (ids/numbers masked), one case per class, no per-key cooldown:
             # repeats coalesce in the digest with a count instead of being dropped or posted.
@@ -187,6 +268,28 @@ class Router:
         with Lock(self.state_dir):
             state = self.load_state()
             entry = state.get(args.key, {})
+            was_wake, was_posted = False, False
+            if eligible and args.severity != "info" and not klass:
+                try:
+                    ep = entry.get("ep")
+                    if ep is None:  # first sighting under the router: continue an alert that is already active instead of re-posting it
+                        ep = {"active": True, "rank": entry.get("rank", 0), "seen": entry.get("updated_at", now), "posted_at": entry.get("sent_at", now),
+                              "iv": 0} if entry.get("active") else {}
+                    elif not entry.get("active"):
+                        ep = {}  # info / class / resolution reset the alert behind the episode's back: a new sighting is a new problem
+                    entry["ep"] = ep
+                    was_wake = bool(ep.get("wake"))
+                    was_posted = bool(ep.get("posted"))
+                    if args.severity == "ok":
+                        wake = was_wake  # a resolution follows the route of the alert it resolves (always-wake included)
+                    episode = episode_step(ep, args.severity, now, router, wake)
+                    if args.severity != "ok":
+                        ep["wake"] = wake
+                        if episode in ("post", "rise", "restart", "remind") and getattr(args, "route", None) != "digest":
+                            ep["posted"] = True
+                except Exception as error:
+                    self.log(event="router_error", key=args.key, why="%s: %s" % (type(error).__name__, str(error)[:200]))
+                    episode, dedupe, live, router = None, False, False, None
             if klass:
                 entry.update(active=False, sent_at=now)
                 if note_class_hit(state, klass, now):
@@ -202,15 +305,26 @@ class Router:
                     self.log(event="suppressed", key=args.key, why="resolved_without_active_alert")
                     return "suppressed (nothing was alerting)"
                 entry["active"] = False
+                if live and was_posted and (target != "platform" or wake):  # an owned alert's resolution is posted where the alert was
+                    args.router_route = (router.get("resolveRoute") or {}).get("owned", "immediate")
             elif args.severity == "info":
                 # One-off notice (e.g. a deploy summary): never an alert, never deduped against one.
                 entry.update(active=False, sent_at=now)
             else:
                 rank = RANK[args.severity]
-                if entry.get("active") and now - entry.get("sent_at", 0) < cooldown and rank <= entry.get("rank", 0):
+                if dedupe and episode == "repeat":
+                    args.alert_repeat = True  # same problem, still alerting: counted in the digest, never posted (whatever --route says)
+                    entry["active"] = True
+                elif dedupe:
+                    entry.update(active=True, rank=rank, sent_at=now)
+                elif entry.get("active") and now - entry.get("sent_at", 0) < cooldown and rank <= entry.get("rank", 0):
                     C = self.policy
                     case = C.note_duplicate(dedup_key(args)) if C else None
                     self.log(event="suppressed", key=args.key, why="cooldown", case=case)
+                    if router and episode:
+                        self.log(event="router_shadow", key=args.key, severity=args.severity, episode=episode, target=target, wake=wake, actual="suppressed", case=case)
+                        state[args.key] = entry
+                        self.save_state(state)  # persist the advancing shadow episode
                     return "suppressed (cooldown)" + (" collapsed into %s" % case if case else "")
                 entry.update(active=True, rank=rank, sent_at=now)
             entry.update(severity=args.severity, title=args.title, updated_at=now)
@@ -254,7 +368,13 @@ class Router:
                 item.update(rendered=plan["text"], case_id=plan["case_id"], route=plan["route"])
             if status == "queued":
                 item["prov_ref"] = ref
-                self.spool_write(self.spool, item)
+                if live and (target != "platform" or wake):
+                    item["target"] = target
+                    self.spool_write(self.spool, item)
+                    if wake and target != "platform":  # always-wake: the owner thread AND Orkestr Rust, deterministically
+                        self.spool_write(self.spool, dict(item, target="platform"))
+                else:
+                    self.spool_write(self.spool, item)
         if escalation:
             try:
                 self.enqueue(escalation, conf)
@@ -263,12 +383,14 @@ class Router:
         tag = (" " + C.summary_line(plan, ref)) if plan else ""
         self.log(event=status, key=args.key, severity=args.severity, title=args.title, ref=ref, case=plan and plan["case_id"], route=plan and plan["route"],
             alert_class=getattr(args, "alert_class", None))
+        if router and episode:
+            self.log(event="router_shadow" if not live else "router", key=args.key, severity=args.severity, episode=episode, target=target, wake=wake,
+                actual=status, case=plan and plan["case_id"])
         if status == "collapsed":
             return "collapsed (not sent)" + (" ref %s" % ref if ref else "") + tag
         if status == "digest_queued":
             return "digest (queued for the 19:30 daily digest)" + (" ref %s" % ref if ref else "") + tag
         return "queued" + (" ref %s" % ref if ref else "") + tag
-
 
     def mark_items(self, items, **fields):
         P = self.provenance
@@ -295,10 +417,48 @@ class Router:
         return ref
 
 
-    def deliver(self, items, conf):
+    def target_thread(self, target):
+        expected = ((self.routing or {}).get("targets") or {}).get(target)
+        if expected:
+            bound = self.route_bindings.get(expected["threadId"])
+            if (bound and bound.get("backend") == "v2" and bound.get("name") == expected["name"]
+                    and bound.get("conversation") == expected["conversation"]):
+                return expected["threadId"]
+        return None
+
+
+    def deliver(self, items, conf, target="platform"):
+        try:
+            return self.deliver_confirmed(items, conf, target)
+        except DeliveryPending:
+            self.log(event="delivery_pending", target=target, n=len(items))
+            return False
+
+
+    def deliver_confirmed(self, items, conf, target):
         text = render_batch(items)
+        if target != "platform":
+            thread = self.target_thread(target)
+            if thread:
+                try:
+                    ok, why = self.transport.core(text, dict(conf, threadId=thread), items)
+                except DeliveryPending:
+                    raise
+                except Exception as error:
+                    ok, why = False, "v2 %s: %s" % (type(error).__name__, str(error)[:100])
+                if ok:
+                    parts = why.split()
+                    self.mark_items(items, v2_post_id=parts[2] if len(parts) > 2 else None, transport="v2")
+                    self.log(event="delivered", via="v2:" + target, n=len(items), detail=why)
+                    return True
+                self.log(event="router_target_failed", target=target, n=len(items), detail=why)
+            else:
+                self.log(event="router_target_unverified", target=target, n=len(items))
+            text = "(meant for the %s thread; its route could not be used, so it came here)\n" % target + text
         try:
             ok, why = self.transport.core(text, conf, items)
+        except DeliveryPending:
+            raise
         except Exception as error:
             ok, why = False, "v2 %s: %s" % (type(error).__name__, str(error)[:100])
         if ok:
@@ -309,8 +469,13 @@ class Router:
             return True
         if ok is False:
             self.log(event="v2_failed", n=len(items), detail=why)
+        # Explicitly bound receipts need the source notices for stable retry keys.
+        receipts = getattr(self.transport, 'confirmed_receipts', False)
         try:
-            ok, why = self.transport.whatsapp(text, conf)
+            ok, why = (self.transport.whatsapp(text, conf, items) if receipts else
+                       self.transport.whatsapp(text, conf))
+        except DeliveryPending:
+            raise
         except Exception as error:  # proof db / node / socket problems all end in the email fallback
             ok, why = False, "%s: %s" % (type(error).__name__, str(error)[:100])
         ref = self.record_direct(items, conf, text, "fallback", ok, why)
@@ -320,7 +485,8 @@ class Router:
             return True
         self.log(event="whatsapp_failed", n=len(items), detail=why)
         subject, body = email_message(items)
-        ok, why2 = self.transport.email(subject, body, conf)
+        ok, why2 = (self.transport.email(subject, body, conf, items) if receipts else
+                    self.transport.email(subject, body, conf))
         ref = self.record_direct(items, conf, text, "email", ok, why2)
         self.mark_items(items, transport="email", status="delivered" if ok else "queued", note="email " + str(ref))
         self.log(event="delivered" if ok else "email_failed", via="email", n=len(items), detail=why2)
@@ -330,7 +496,16 @@ class Router:
     def flush(self, conf, wait, retry_only):
         if not retry_only and wait:
             time.sleep(wait)  # batch window: everything queued meanwhile goes in the same message
+        with Lock(self.state_dir, "flush.lock"):
+            return self.flush_claimed(conf, retry_only)
+
+
+    def flush_claimed(self, conf, retry_only):
         INFLIGHT = self.state_dir / "inflight"
+        frozen = self.state_dir / "frozen-batch.json"
+        confirmed = getattr(self.transport, 'confirmed_receipts', False)
+        if confirmed and frozen.exists():
+            return self.flush_frozen(frozen, INFLIGHT, conf, json.loads(frozen.read_text()))
         with Lock(self.state_dir):  # claim the files, then deliver without holding the lock so enqueues never block
             INFLIGHT.mkdir(mode=0o700, exist_ok=True)
             claimed = []
@@ -349,17 +524,50 @@ class Router:
             return 0
         latest, dropped = {}, set()
         for f, item in sorted(items, key=lambda x: x[1]["at"]):
-            old = latest.get(item["key"])
+            slot = item["key"] + "|" + item.get("target", "platform")
+            old = latest.get(slot)
             if old and item["severity"] == "ok" and old["severity"] != "ok":
-                dropped.add(item["key"])  # raised and cleared inside one window: nothing to report
-            latest[item["key"]] = item
+                dropped.add(slot)  # raised and cleared inside one window: nothing to report
+            latest[slot] = item
         batch = [i for k, i in sorted(latest.items(), key=lambda kv: kv[1]["at"]) if k not in dropped]
-        delivered = self.deliver(batch, conf) if batch else True
+        groups = {}
+        for item in batch:
+            groups.setdefault(item.get("target", "platform"), []).append(item)
+        if confirmed:
+            plan = {"groups": groups, "files": [path.name for path, _ in items],
+                    "delivered": [], "attempts": {}}
+            store_json(frozen, plan)
+            return self.flush_frozen(frozen, INFLIGHT, conf, plan)
+        delivered = {target: self.deliver(group, conf, target) for target, group in groups.items()}
         with Lock(self.state_dir):
-            for f, _ in items:
-                if delivered:
+            for f, item in items:
+                if delivered.get(item.get("target", "platform"), True):
                     f.unlink(missing_ok=True)
                 else:
                     self.retry.mkdir(mode=0o700, exist_ok=True)
                     os.replace(f, self.retry / f.name)
-        return 0 if delivered else 1
+        return 0 if all(delivered.values()) else 1
+
+
+    def flush_frozen(self, path, inflight, conf, plan):
+        for target, group in plan['groups'].items():
+            if target in plan['delivered']:
+                continue
+            generation = plan['attempts'].get(target, 0)
+            try:
+                accepted = self.deliver_confirmed(
+                    [dict(item, delivery_generation=generation) for item in group], conf, target)
+            except DeliveryPending:
+                self.log(event="delivery_pending", target=target, n=len(group))
+                continue
+            if accepted:
+                plan['delivered'].append(target)
+            else:
+                plan['attempts'][target] = generation + 1
+            store_json(path, plan)
+        if len(plan['delivered']) != len(plan['groups']):
+            return 1
+        for name in plan['files']:
+            (inflight / name).unlink(missing_ok=True)
+        path.unlink()
+        return 0

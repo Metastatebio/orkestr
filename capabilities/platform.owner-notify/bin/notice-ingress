@@ -1,0 +1,112 @@
+#!/usr/bin/python3 -ISB
+"""Accept structured notices from the exact Host-enrolled watcher identities."""
+from argparse import Namespace
+import hashlib
+import json
+import os
+from pathlib import Path
+import pwd
+import re
+import socket
+import stat
+import struct
+from types import ModuleType
+
+MAX_FRAME = 8192
+ACCEPTED = b'{"status":"accepted"}'
+REFUSED = b'{"status":"refused"}'
+FIELDS = frozenset({'key', 'severity', 'title', 'summary', 'body', 'impact', 'action', 'email-subject'})
+KEY = re.compile(r'[a-z0-9][a-zA-Z0-9:_-]{0,239}')
+CONFIG = Path('/etc/orkestr-notify/capability-producers.json')
+LEGACY = Path('/usr/local/bin/orkestr-notify')
+
+
+def protected(path):
+    for parent in path.parents:
+        info = parent.lstat()
+        if not stat.S_ISDIR(info.st_mode) or info.st_uid != 0 or info.st_mode & 0o022:
+            raise ValueError('owner_notice_config_custody')
+    with os.fdopen(os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK), 'rb') as stream:
+        info = os.fstat(stream.fileno())
+        if not stat.S_ISREG(info.st_mode) or info.st_uid != 0 or info.st_mode & 0o022:
+            raise ValueError('owner_notice_config_custody')
+        raw = stream.read(262145)
+    if len(raw) > 262144:
+        raise ValueError('owner_notice_config_bound')
+    return raw
+
+
+def unique(pairs):
+    values = {}
+    for name, value in pairs:
+        if name in values:
+            raise ValueError('owner_notice_duplicate_field')
+        values[name] = value
+    return values
+
+
+def notice(raw, producer):
+    value = json.loads(raw, object_pairs_hook=unique)
+    if (type(value) is not dict or set(value) != FIELDS
+            or any(type(text) is not str or '\0' in text for text in value.values())
+            or not KEY.fullmatch(value['key']) or value['severity'] not in producer['severities']
+            or not any(value['key'].startswith(prefix) for prefix in producer['key_prefixes'])
+            or not value['title'].strip()):
+        raise ValueError('owner_notice_scope')
+    value['email_subject'] = value.pop('email-subject')
+    return Namespace(**value, evidence=[], link='', provenance={'producer': producer['unit']})
+
+
+def handle(peer, producers, enqueue):
+    peer.settimeout(20)
+    _, uid, _ = struct.unpack('3i', peer.getsockopt(socket.SOL_SOCKET, socket.SO_PEERCRED, 12))
+    reply = REFUSED
+    try:
+        if uid not in producers:
+            raise ValueError('owner_notice_peer')
+        raw = peer.recv(MAX_FRAME + 1)
+        if not raw or len(raw) > MAX_FRAME:
+            raise ValueError('owner_notice_bound')
+        enqueue(notice(raw, producers[uid]))
+        reply = ACCEPTED
+    except (OSError, ValueError, SystemExit):
+        pass
+    try:
+        peer.sendall(reply)
+    except OSError:
+        pass
+
+
+def main():
+    if (os.geteuid() != 0 or os.environ.get('LISTEN_PID') != str(os.getpid())
+            or os.environ.get('LISTEN_FDS') != '1'):
+        return 1
+    config = json.loads(protected(CONFIG), object_pairs_hook=unique)
+    raw = protected(LEGACY)
+    if hashlib.sha256(raw).hexdigest() != config['legacy_sha256']:
+        return 1
+    router = ModuleType('reviewed_host_owner_router')
+    router.__file__ = str(LEGACY)
+    exec(compile(raw, str(LEGACY), 'exec'), router.__dict__)
+    producers = {}
+    for account, producer in config['producers'].items():
+        uid = pwd.getpwnam(account).pw_uid
+        if uid <= 0 or uid in producers:
+            return 1
+        producers[uid] = producer
+
+    def enqueue(args):
+        provenance = router.prov()
+        if provenance:
+            args.auto_context = provenance.encode_ctx({'unit': args.provenance['producer']})
+        return router.enqueue(args, router.cfg())
+
+    with socket.socket(fileno=3) as listener:
+        while True:
+            peer, _ = listener.accept()
+            with peer:
+                handle(peer, producers, enqueue)
+
+
+if __name__ == '__main__':
+    raise SystemExit(main())
