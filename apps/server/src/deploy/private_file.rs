@@ -22,7 +22,7 @@ pub(crate) fn read(
     use std::io::Read;
     let file = match open(
         path,
-        OFlags::RDONLY | OFlags::NOFOLLOW | OFlags::CLOEXEC,
+        OFlags::RDONLY | OFlags::NOFOLLOW | OFlags::CLOEXEC | OFlags::NONBLOCK,
         Mode::empty(),
     ) {
         Ok(fd) => std::fs::File::from(fd),

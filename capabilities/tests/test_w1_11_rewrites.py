@@ -31,7 +31,7 @@ def load(package, entry):
 
 class Rewrites(unittest.TestCase):
     @unittest.skipUnless(HOST and shutil.which("bwrap"), "pinned Host checkout and bubblewrap required")
-    def test_apps_links_legacy_gateway_input_legacy_replay(self):
+    def test_apps_links_legacy_and_offline_installer_replay(self):
         legacy = Path(HOST) / "ops/orkestr-app-links/install.sh"
         runner = ROOT / "orkestr.app-links/bin/install"
         with TemporaryDirectory() as work:
@@ -50,8 +50,9 @@ class Rewrites(unittest.TestCase):
             old = [*sandbox, "--ro-bind", str(source), "/fixture/ops/orkestr-app-links",
                    "--setenv", "ORKESTR_V2_HOME", "/areas/app-links", "--chdir", "/fixture",
                    "--ro-bind", str(legacy), "/install-legacy", "--", "/bin/sh", "/install-legacy"]
-            new = [*sandbox, "--ro-bind", str(runner), "/install", "--setenv", "ORKESTR_CAPABILITY_INVOCATION",
-                   "00000000-0000-4000-8000-000000000001", "--", "/install"]
+            new = [*sandbox, "--ro-bind", str(runner), "/install", "--", "/install",
+                   "--source", "/areas/app-links-source/app-links.json",
+                   "--data-directory", "/areas/app-links"]
 
             def write(version):
                 value = {"format": "orkestr-app-links-v1", "links": [
@@ -81,6 +82,43 @@ class Rewrites(unittest.TestCase):
             self.assertEqual(stat.S_IMODE(target.stat().st_mode), 0o600)
             self.assertEqual({file.read_bytes() for file in output.glob("app-links.json.*")}, {first, second})
             self.assertEqual(len(list(output.glob("app-links.json.*"))), 2)
+
+    def test_apps_links_runner_uses_only_the_attested_core_publication(self):
+        tool = load("orkestr.app-links", "install")
+        invocation = "00000000-0000-4000-8000-000000000001"
+        token = "b" * 64
+        requests = []
+
+        class Core(BaseHTTPRequestHandler):
+            def do_POST(self):
+                requests.append((self.path, self.headers["x-orkestr-capability-token"]))
+                body = json.dumps({"invocation": invocation, "changed": True}).encode()
+                self.send_response(200)
+                self.send_header("Content-Length", str(len(body)))
+                self.end_headers()
+                self.wfile.write(body)
+
+            def log_message(self, *_):
+                pass
+
+        with TemporaryDirectory() as work:
+            socket_path = Path(work) / "core.sock"
+            (Path(work) / "core-read").write_text(token)
+            env = {"CREDENTIALS_DIRECTORY": work, "ORKESTR_CORE_READ_SOCKET": str(socket_path),
+                   "ORKESTR_CORE_READ_UID": str(os.getuid()), "ORKESTR_CAPABILITY_INVOCATION": invocation}
+            with UnixStreamServer(str(socket_path), Core) as server:
+                thread = Thread(target=server.serve_forever)
+                thread.start()
+                try:
+                    with patch.dict(os.environ, env, clear=True):
+                        self.assertEqual(tool.publish(), {"status": "installed", "receipt": invocation})
+                        with patch.dict(os.environ, {"ORKESTR_CORE_READ_UID": str(os.getuid() + 1)}):
+                            with self.assertRaisesRegex(ValueError, "app_links_peer"):
+                                tool.publish()
+                finally:
+                    server.shutdown()
+                    thread.join()
+        self.assertEqual(requests, [("/internal/v1/capability-effects/app-links", token)])
 
     def test_timer_lateness_skip_and_pause(self):
         watch = load("platform.timer-stall-watch", "watch")

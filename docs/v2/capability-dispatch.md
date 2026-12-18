@@ -25,8 +25,8 @@ Core records the canonical Deep run and exact fence attested through the
 provider's Root launch context. Watchers use the active durable timer claim,
 its activation and attempt. The policy's optional watcher bindings pin the
 owner, conversation, capability ID and version, reviewed executable name and
-durable runner target. The runner currently supports read-only watcher
-payloads. For either path Core checks the chat and agent grant generations,
+durable runner target. Watcher permissions allow Core reads and the exact
+deadline-continuation watch operation. For either path Core checks the chat and agent grant generations,
 current healthy install and accepted package/payload evidence. Deep binds the
 reviewed schema path and the argument digest. For each host tool operation,
 the protected current entry in `accepted-releases.json` publishes
@@ -83,13 +83,31 @@ per pending invocation, including its UUID. The broker retains the entry and
 retries until Core acknowledges it.
 
 Root runner configuration specifies the Core read socket UID and GID.
-Read-bearing runners use a private network namespace, a separate dynamic UID,
+Runners using the private Core socket use a private network namespace, a separate dynamic UID,
 no external area mounts and a single protected Core socket bind. Core mints
 the short-lived read token in the receipt transaction and the broker writes
 it to a private per-invocation file for `LoadCredential=core-read`. The
 lab probe checks Core's peer UID on that socket before sending the token.
 Watcher and Deep payloads must perform the same check using
 `ORKESTR_CORE_READ_UID`. No credential value is part of argv, environment or audit.
+
+## Private effects
+
+The same socket carries two typed effects. Each effect checks the live
+dispatch receipt, the installed capability and operation, and its reviewed
+permission inside a Core writer transaction.
+
+- `orkestr.app-links/install` reads the configured Host source using Core's
+  filesystem identity. The publication and the invocation receipt commit
+  together. The source path is supplied at startup and the request has an
+  empty body.
+- `platform.deadline-continuation/watch` establishes a durable baseline on
+  its first request. For each later deadline cut, Core checks the target
+  capability chat grant and confirms the cut. Core then commits the
+  continuation input, its window queue intent, and the per-run receipt
+  together. Excerpts also require an active target grant. The existing
+  window dispatcher applies its generation and retirement checks on
+  admission.
 
 Other reviewed secret names request one record each from the Root credential
 service. The broker requires a protected Unix seqpacket socket and

@@ -329,6 +329,11 @@ health:
             ({'permissions': ['train:change:fixture']}, 2),
             ({'permissions': ['broker:change:fixture']}, 2),
             ({'permissions': ['bio:read:fixture']}, 2),
+            ({'id': 'orkestr.app-links', 'kind': 'host_tool', 'permissions': ['core:write:app-links']}, 1),
+            ({'id': 'orkestr.app-links', 'kind': 'watcher', 'permissions': ['core:write:app-links']}, 2),
+            ({'id': 'platform.deadline-continuation', 'kind': 'watcher',
+              'permissions': ['core:write:deadline-continuation']}, 1),
+            ({'permissions': ['core:write:deadline-continuation']}, 2),
         ]:
             with self.subTest(changes=changes):
                 self.assertEqual(

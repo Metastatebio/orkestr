@@ -15,6 +15,10 @@ T1_PERMISSIONS = {
     ('alert', 'emit'), ('event', 'subscribe'), ('core', 'read'),
 }
 CURRENT_CHAT_READ = 'chat:read:current'
+SCOPED_CORE_EFFECTS = {
+    ('orkestr.app-links', 'host_tool'): {'core:write:app-links'},
+    ('platform.deadline-continuation', 'watcher'): {'core:write:deadline-continuation'},
+}
 
 
 def proposal_binding(receipt_sha256: str, proposing_chat: str) -> str:
@@ -25,8 +29,9 @@ def required_tier(manifest: dict, receipt_sha256: str, trusted_proposals: set[st
     permissions = set(manifest['permissions'])
     # The release gate has no inventory of pre-existing secret grants. Unknown
     # permission classes and secret declarations require direct owner approval.
+    core_effects = SCOPED_CORE_EFFECTS.get((manifest['id'], manifest['kind']), set())
     if manifest['secrets'] or any(tuple(permission.split(':')[:2]) not in T1_PERMISSIONS
-                                  for permission in permissions):
+                                  for permission in permissions - core_effects):
         return 2
     chats = manifest['grants']['chats']
     chat_local = (permissions <= {CURRENT_CHAT_READ}

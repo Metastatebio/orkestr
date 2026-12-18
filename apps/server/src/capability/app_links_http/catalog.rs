@@ -100,20 +100,52 @@ pub(crate) fn parse(text: &str) -> Result<Vec<Link>, &'static str> {
     Ok(links)
 }
 
+pub(super) fn listing(text: &str) -> Listing {
+    match parse(text) {
+        Ok(links) => Listing {
+            configured: true,
+            error: None,
+            links,
+        },
+        Err(code) => Listing::refused(code),
+    }
+}
+
+#[cfg(target_os = "linux")]
+pub(super) fn validate_publication(text: &str) -> Result<(), &'static str> {
+    let file: File = serde_json::from_str(text).map_err(|_| "invalid_json")?;
+    if file.links.is_empty()
+        || file.links.len() > MAX_LINKS
+        || parse(text)?.len() != file.links.len()
+    {
+        return Err("invalid_links");
+    }
+    for value in file.links {
+        let entry: Entry = serde_json::from_value(value).map_err(|_| "invalid_links")?;
+        if entry.title.chars().count() > MAX_TITLE_CHARS
+            || [
+                Some(entry.title),
+                entry.group,
+                entry.description,
+                entry.hint,
+            ]
+            .into_iter()
+            .flatten()
+            .any(|label| label.chars().any(char::is_control))
+        {
+            return Err("invalid_links");
+        }
+    }
+    Ok(())
+}
+
 /// Reads the file with its custody checked like the sites catalog: root or
 /// this server's user, no writes by group or others, one link, a regular file.
 pub(crate) fn load(path: &Path) -> Listing {
     use crate::private_file::{read, Refused};
     match read(path, MAX_FILE, false) {
         Ok(None) => Listing::default(),
-        Ok(Some(text)) => match parse(&text) {
-            Ok(links) => Listing {
-                configured: true,
-                error: None,
-                links,
-            },
-            Err(code) => Listing::refused(code),
-        },
+        Ok(Some(text)) => listing(&text),
         Err(Refused::Custody) => Listing::refused("custody_rejected"),
         Err(Refused::TooLarge) => Listing::refused("too_large"),
         Err(Refused::Unreadable) => Listing::refused("unreadable"),

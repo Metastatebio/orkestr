@@ -1,13 +1,16 @@
 #!/usr/bin/python3 -ISB
 """Validate a host-supplied Apps page overlay and replace the file atomically."""
 import argparse
+from http.client import HTTPConnection, HTTPException
 import ipaddress
 import json
 import os
 from pathlib import Path
 import re
 import shutil
+import socket
 import stat
+import struct
 import sys
 from tempfile import NamedTemporaryFile
 from urllib.parse import urlsplit
@@ -122,24 +125,56 @@ def private_open(path: str, flags: int) -> int:
     return os.open(path, flags, 0o600)
 
 
+def publish() -> dict:
+    directory = Path(os.environ["CREDENTIALS_DIRECTORY"])
+    with (directory / "core-read").open("rb") as stream:
+        token = stream.read(65).decode("ascii")
+    if not re.fullmatch(r"[a-f0-9]{64}", token):
+        raise ValueError("app_links_credential")
+    connection = HTTPConnection("localhost", timeout=5)
+    with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as stream:
+        stream.settimeout(connection.timeout)
+        stream.connect(os.environ["ORKESTR_CORE_READ_SOCKET"])
+        credentials = struct.Struct("3i")
+        _, uid, _ = credentials.unpack(
+            stream.getsockopt(socket.SOL_SOCKET, socket.SO_PEERCRED, credentials.size)
+        )
+        if uid != int(os.environ["ORKESTR_CORE_READ_UID"]):
+            raise ValueError("app_links_peer")
+        connection.sock = stream
+        try:
+            connection.request("POST", "/internal/v1/capability-effects/app-links",
+                               headers={"x-orkestr-capability-token": token})
+            response = connection.getresponse()
+            if response.status != 200:
+                raise ValueError("app_links_publish")
+            receipt = json.loads(response.read(1025))
+        finally:
+            connection.close()
+    if (type(receipt) is not dict or type(receipt.get("changed")) is not bool
+            or receipt.get("invocation") != os.environ["ORKESTR_CAPABILITY_INVOCATION"]):
+        raise ValueError("app_links_receipt")
+    return {"status": "installed" if receipt["changed"] else "unchanged",
+            "receipt": receipt["invocation"]}
+
+
 def main() -> int:
     try:
         if "ORKESTR_CAPABILITY_INVOCATION" in os.environ:
             if json.load(sys.stdin) != {}:
                 raise ValueError("app_links_arguments")
-            source = Path("/areas/app-links-source/app-links.json")
-            destination = Path("/areas/app-links")
+            result = publish()
         else:
             parser = argparse.ArgumentParser(description=__doc__)
             parser.add_argument("--source", type=Path, required=True)
             parser.add_argument("--data-directory", type=Path, required=True)
             args = parser.parse_args()
-            source, destination = args.source, args.data_directory
-        changed = install(source, destination)
-    except (OSError, ValueError):
+            changed = install(args.source, args.data_directory)
+            result = {"status": "installed" if changed else "unchanged"}
+    except (HTTPException, KeyError, OSError, ValueError):
         print('{"status":"app_links_install_refused"}')
         return 1
-    print(json.dumps({"status": "installed" if changed else "unchanged"}))
+    print(json.dumps(result))
     return 0
 
 

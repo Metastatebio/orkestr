@@ -95,17 +95,24 @@ pub(super) async fn run_health(
     .await
 }
 
-pub(super) async fn deadline_cuts(
+pub(in super::super) struct DeadlineScope<'a> {
+    pub invocation_chat: Option<&'a str>,
+    pub grant: Option<i64>,
+    pub run: Option<Uuid>,
+}
+
+pub(in super::super) async fn deadline_cuts(
     tx: &mut SqliteConnection,
     owner: &str,
     after: i64,
     limit: i64,
     since: i64,
-    excerpt_chat: Option<&str>,
+    scope: DeadlineScope<'_>,
 ) -> std::result::Result<Rows, sqlx::Error> {
+    let event = deadline_effect::EVENT;
     sqlx::query_as(&format!(
         "{DIRECTORY}, candidates AS MATERIALIZED (
-            SELECT ce.rowid AS cursor,c.run_id,r.conversation_id,r.message_id,ce.occurred_at
+            SELECT ce.rowid AS cursor,c.run_id,r.conversation_id,r.message_id,ce.occurred_at,d.archived
             FROM events ce INDEXED BY capability_read_cuts
             CROSS JOIN production_cancellations c ON c.event_id=ce.id
             CROSS JOIN production_runs r ON r.id=c.run_id AND r.owner_id=ce.owner_id
@@ -114,14 +121,34 @@ pub(super) async fn deadline_cuts(
             WHERE ce.owner_id=?1 AND ce.rowid>?2 AND ce.kind='cancellation_requested'
               AND ce.occurred_at>=strftime('%Y-%m-%dT%H:%M:%fZ',?4/1000.0,'unixepoch')
               AND c.request_key IN ('execution-window-work-deadline','platform/execution-window-work-deadline')
+              AND (?7 IS NULL OR (c.run_id=?7 AND d.archived=0 AND EXISTS(
+                   SELECT 1 FROM capability_chat_grants g
+                   WHERE g.capability_seq=?6 AND g.conversation_id=r.conversation_id AND g.enabled=1)))
             ORDER BY ce.rowid LIMIT ?3
          )
          SELECT c.cursor,json_object('conversation_id',c.conversation_id,'run_id',c.run_id,'message_id',c.message_id,
            'cut_at_ms',CAST(round(unixepoch(c.occurred_at,'subsec')*1000) AS INTEGER),
+           'continuation_granted',json(CASE WHEN c.archived=0 AND EXISTS(
+               SELECT 1 FROM capability_chat_grants g
+               WHERE g.capability_seq=?6 AND g.conversation_id=c.conversation_id AND g.enabled=1
+           ) THEN 'true' ELSE 'false' END),
+           'continuation_pending',json(CASE WHEN c.archived=0 AND EXISTS(
+               SELECT 1 FROM capability_chat_grants g
+               WHERE g.capability_seq=?6 AND g.conversation_id=c.conversation_id AND g.enabled=1
+           ) AND c.cursor > (
+               SELECT CAST(payload AS INTEGER) FROM capability_events
+               WHERE owner_id=?1 AND event_name='{event}' AND event_key='baseline'
+           ) AND NOT EXISTS(
+               SELECT 1 FROM capability_events
+               WHERE owner_id=?1 AND event_name='{event}' AND event_key=c.run_id
+           ) THEN 'true' ELSE 'false' END),
            'input_accepted_at_ms',(SELECT CAST(round(unixepoch(e.occurred_at,'subsec')*1000) AS INTEGER)
                FROM events e WHERE e.message_id=c.message_id AND e.kind='message_accepted'
                  AND e.owner_id=?1 AND e.conversation_id=c.conversation_id),
-           'input_excerpt',CASE WHEN c.conversation_id=?5 THEN (
+           'input_excerpt',CASE WHEN c.conversation_id=?5 OR (c.archived=0 AND EXISTS(
+               SELECT 1 FROM capability_chat_grants g
+               WHERE g.capability_seq=?6 AND g.conversation_id=c.conversation_id AND g.enabled=1
+           )) THEN (
                SELECT substr({CURRENT_TEXT},1,4096) FROM messages m JOIN message_authors a ON a.message_id=m.id
                {LATEST_REVISION}
                WHERE m.id=c.message_id AND m.owner_id=?1 AND m.conversation_id=c.conversation_id
@@ -132,6 +159,8 @@ pub(super) async fn deadline_cuts(
                   WHERE source_run_id=c.run_id ORDER BY rowid LIMIT 101
               ), results AS MATERIALIZED (
                   SELECT substr(m.request_key,1,128) AS request_key,e.sequence,e.occurred_at,
+                    (e.occurred_at>=c.occurred_at OR x.reason IS 'source_superseded'
+                     OR b.run_id IS c.run_id) AS missed_by_cut,
                     CASE WHEN x.reason='source_superseded' THEN 'source_superseded'
                          WHEN b.run_id=c.run_id THEN 'held_by_cut'
                          WHEN h.event_id IS NOT NULL THEN 'held_elsewhere'
@@ -152,6 +181,7 @@ pub(super) async fn deadline_cuts(
               )
               SELECT json_object('truncated',json(CASE WHEN (SELECT count(*) FROM sources)>100 THEN 'true' ELSE 'false' END),
                 'items',json((SELECT json_group_array(json_object('request_key',request_key,'disposition',disposition,
+                   'missed_by_cut',json(CASE WHEN missed_by_cut THEN 'true' ELSE 'false' END),
                    'accepted_at_ms',CAST(round(unixepoch(occurred_at,'subsec')*1000) AS INTEGER)))
                   FROM (SELECT * FROM results ORDER BY occurred_at,sequence)))))))
          FROM candidates c ORDER BY c.cursor"
@@ -160,7 +190,9 @@ pub(super) async fn deadline_cuts(
     .bind(after)
     .bind(limit)
     .bind(since)
-    .bind(excerpt_chat)
+    .bind(scope.invocation_chat)
+    .bind(scope.grant)
+    .bind(scope.run.map(|run| run.to_string()))
     .fetch_all(tx)
     .await
 }

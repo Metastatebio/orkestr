@@ -4,7 +4,7 @@ use serde_json::json;
 mod coordination;
 mod operations;
 mod sparse;
-mod telemetry;
+pub(super) mod telemetry;
 
 pub(super) use coordination::payload_still_present;
 
@@ -119,14 +119,22 @@ pub(super) async fn project(
         Route::RunHealth => telemetry::run_health(tx, owner, after, fetch, since).await,
         Route::DeadlineCuts => {
             let rows = telemetry::deadline_cuts(
-                tx, owner, after, fetch, since, can_read_inputs.then_some(scope.conversation_id.as_str())
+                tx, owner, after, fetch, since, telemetry::DeadlineScope {
+                    invocation_chat: can_read_inputs.then_some(scope.conversation_id.as_str()),
+                    grant: scope.deadline_grant()?,
+                    run: None,
+                }
             ).await.map_err(unavailable)?;
             let mut view = page(rows, limit)?;
             for cut in view["items"].as_array_mut().ok_or(ResourceError::Unavailable)? {
                 cut["input_excerpt"] = json!(cut["input_excerpt"].as_str().and_then(input_excerpt));
-                let eligible: Vec<_> = cut["result_evidence"]["items"].as_array()
-                    .ok_or(ResourceError::Unavailable)?
-                    .iter().filter(|row| row["disposition"] == "pending")
+                let items = cut["result_evidence"]["items"].as_array_mut()
+                    .ok_or(ResourceError::Unavailable)?;
+                for item in items.iter_mut() {
+                    item.as_object_mut().ok_or(ResourceError::Unavailable)?.remove("missed_by_cut");
+                }
+                let eligible: Vec<_> = items.iter()
+                    .filter(|row| row["disposition"] == "pending")
                     .map(|row| json!({"request_key":row["request_key"],"accepted_at_ms":row["accepted_at_ms"]}))
                     .collect();
                 cut["undelivered_results"] = json!(eligible);
@@ -221,7 +229,7 @@ pub(super) async fn project(
     page(rows.map_err(unavailable)?, limit)
 }
 
-fn input_excerpt(text: &str) -> Option<String> {
+pub(super) fn input_excerpt(text: &str) -> Option<String> {
     let text = if text.starts_with("[Chat rules ") {
         text.split_once(']')?.1
     } else {
@@ -234,7 +242,7 @@ fn input_excerpt(text: &str) -> Option<String> {
         .chars()
         .collect::<Vec<_>>();
     if normalized.len() > 140 {
-        normalized.truncate(139);
+        normalized.truncate(140);
         normalized.push('…');
     }
     (!normalized.is_empty()).then(|| normalized.into_iter().collect())

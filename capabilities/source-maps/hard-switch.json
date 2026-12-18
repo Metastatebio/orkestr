@@ -4,15 +4,15 @@
   "rows": {
     "chat-file": {
       "decision": "keep-legacy",
-      "reason": "The package validates a local file. Scoped transport binding and attachment delivery with a durable receipt are missing."
+      "reason": "Workspace digest preflight is available. The V1 parent and binding authority still lives in the connector, and native attachment send and replay receipts depend on the separate WhatsApp ingress and egress work."
     },
     "chat-rules": {
       "decision": "keep-legacy",
-      "reason": "The package is a skill. Legacy rule discovery and existing chat grants have no qualified release replacement."
+      "reason": "The skill is pinned in source. No installed candidate reproduces rule lookup and grants across activation and restoration."
     },
     "chat-session-health": {
       "decision": "keep-legacy",
-      "reason": "Provider session size, durable alert episodes, and the fresh-session repin and first-turn handoff lack broker effects."
+      "reason": "The row pairs two packages. Fresh-session still needs a trusted provider metrics source, durable episodes, opt-outs, revision-checked repin and first turn. Alert delivery belongs to the companion change."
     },
     "codex-coordinator": {
       "decision": "drop-retired",
@@ -20,23 +20,23 @@
     },
     "codex-login-watch": {
       "decision": "keep-legacy",
-      "reason": "Host login probe and deduplicated alert delivery lack a qualified broker binding."
+      "reason": "The pinned probe needs a qualified provider login observation binding and an alert receipt with the legacy deduplication key."
     },
     "connector-files": {
       "decision": "keep-legacy",
-      "reason": "The live file store, download service, and scheduled cleanup lack one qualified gateway route."
+      "reason": "The pinned file service and cleanup watcher lack a common installed gateway route with upload, download, retention and restore evidence."
     },
     "coordinator": {
       "decision": "keep-legacy",
-      "reason": "Mirroring needs the real delivery receipt and a shared replay key across reversal."
+      "reason": "The pinned reply mirror needs the transport's final receipt and a shared replay key across reversal."
     },
     "coordinator-tools": {
       "decision": "keep-legacy",
-      "reason": "The observed views lack revision-checked stop, rearm, retirement, posts, and window operations."
+      "reason": "Scoped inspections exist. Stop, timer rearm, retirement including adapter readmission, posts and window controls still need individually granted revision checks."
     },
     "deadline-continuation": {
       "decision": "keep-legacy",
-      "reason": "Per-chat excerpt authority, durable pending state, and replay-safe continuation admission are missing."
+      "reason": "Core can authorize excerpts per chat, baseline existing cuts and atomically queue one continuation per new cut. Legacy pending-state transfer, expiry and escalation parity, and a paired activation and reversal rehearsal are open."
     },
     "delivery-slo": {
       "decision": "keep-legacy",
@@ -44,15 +44,15 @@
     },
     "desk-attest": {
       "decision": "keep-legacy",
-      "reason": "Attestation refresh and reporting use local process and network permissions not served by broker dispatch."
+      "reason": "The pinned attestation tool still depends on host process and network custody. A paired release must exercise refresh, reporting and restoration under the same grants."
     },
     "desk-autostart": {
       "decision": "keep-legacy",
-      "reason": "The catalog holds provenance. Starting the desk also requires a lease-scoped process operation."
+      "reason": "The provenance hold records the source. A trusted installed runner must bind startup to the current desk lease, confirm the effect and restore the old route."
     },
     "desk-idle-stop": {
       "decision": "keep-legacy",
-      "reason": "The catalog holds provenance. Stopping a desk needs lease-aware admission and a confirmed stop receipt."
+      "reason": "The provenance hold records the source. A trusted installed runner must check lease and idle state, confirm stop, and restore the old route."
     },
     "desk-login": {
       "decision": "keep-legacy",
@@ -60,63 +60,63 @@
     },
     "desk-reserve": {
       "decision": "keep-legacy",
-      "reason": "The proxy calls host process and loopback authorities without a broker binding."
+      "reason": "The pinned reservation proxy still depends on Host process and loopback authority. It needs a lease-bound route and release reversal evidence."
     },
     "desktop-control": {
       "decision": "keep-legacy",
-      "reason": "The event-triggered framebuffer connection has no live broker hook dispatcher."
+      "reason": "The pinned framebuffer component needs an admitted event-driven hook with per-lease authority and reconnect evidence."
     },
     "diagnostics": {
       "decision": "keep-legacy",
-      "reason": "Host process evidence and the sampler's durable output need a qualified runner binding."
+      "reason": "The pinned manager sampler needs a qualified Host process observation and durable sample route, including restart and rollback."
     },
     "git-tool": {
       "decision": "keep-legacy",
-      "reason": "Managed Git grant and mutation gates are absent from the packaged skill."
+      "reason": "The pinned skill does not carry the existing managed Git grants or mutation controls. Preserve the current gate on writes."
     },
     "linkedin-connect-claim": {
       "decision": "keep-legacy",
-      "reason": "Claim persistence and its audit are mediated by an existing private database and process authority."
+      "reason": "The pinned entry point still depends on the private claim store and process. Cutover requires equivalent claim and audit custody with reversible routing."
     },
     "local-files": {
       "decision": "keep-legacy",
-      "reason": "The dry-run planner lacks per-chat credential projection and replay-safe grant issue, rotation and revocation."
+      "reason": "Dry-run grant planning exists. Owner approval, revision-checked local-file and agent-timer issuance, and replay-safe broker credential installation remain Host-owned."
     },
     "model-switch": {
       "decision": "keep-legacy",
-      "reason": "Missing revision-checked settings and handoff writes and V1 Legacy handoff custody."
+      "reason": "Settings and handoff inspections exist. Revision-checked mutation and pending repin, scoped handoff receipts, and V1 Legacy routing remain open."
     },
     "native-assets": {
       "decision": "keep-legacy",
-      "reason": "Release staging requires a reviewed privileged route and must stay under train custody."
+      "reason": "The pinned asset helper requires privileged release-train staging, an exact artifact receipt and the train inverse."
     },
     "new-chat": {
       "decision": "keep-legacy",
-      "reason": "Chat creation remains an existing host workflow. The skill does not preserve its admission."
+      "reason": "The pinned skill provides instructions. Existing transactional chat, adapter and grant provisioning and its reversal remain Host-owned."
     },
     "orkestr-app-links": {
       "decision": "keep-legacy",
-      "reason": "The broker's dedicated UID cannot publish a Core-owned catalog. A scoped writer and compatible reader custody are missing."
+      "reason": "Core can publish a Host-curated catalog from a private dispatch without a runner filesystem mount. The paired train source binding, reviewed Python closure and catalog handback remain unqualified."
     },
     "orkestr-facts": {
       "decision": "keep-legacy",
-      "reason": "The chat label matches. Facts access control, querying, ingest and proposal mutations are unimplemented."
+      "reason": "The chat label matches. Caller and entity ACL, bounded facts reads, proposal transitions, ingest, grant and revocation still belong to the private facts service."
     },
     "orkestr-sites": {
       "decision": "keep-legacy",
-      "reason": "The skill does not carry the existing Sites publication workflow or its owner authority."
+      "reason": "The pinned skill needs the existing owner grant for Sites publication, a durable publication receipt, and reversal to the prior catalog."
     },
     "owner-alerts-20261110": {
       "decision": "keep-legacy",
-      "reason": "Preview and analysis are partial. Deduplicated delivery, case state, digest/fallback and service-control watcher wiring are missing."
+      "reason": "The row includes report, notifier and service-control watcher. The report still needs scoped class-rule custody, and the pinned watcher needs approved service control. Delivery is reviewed in the companion change."
     },
     "page-qa": {
       "decision": "keep-legacy",
-      "reason": "The nested browser sandbox has no qualified broker process and workspace binding."
+      "reason": "The pinned browser payload has no qualified dedicated sandbox, workspace mount, run receipt and inverse."
     },
     "peer-notes": {
       "decision": "keep-legacy",
-      "reason": "The skill does not preserve the old peer-note routing and durable mutation path."
+      "reason": "The pinned skill needs the scoped legacy recipient resolution and a durable post and admission receipt with a shared replay key."
     },
     "supervision/desk-form": {
       "decision": "keep-legacy",
@@ -124,7 +124,7 @@
     },
     "timer-change-trigger": {
       "decision": "keep-legacy",
-      "reason": "Config-change watching and durable deduplicated trigger delivery lack a qualified Core producer."
+      "reason": "The pinned payload needs a trusted Core configuration-change producer and one deduplicated timer delivery across the cut."
     },
     "timer-stall-watch": {
       "decision": "keep-legacy",
@@ -140,7 +140,7 @@
     },
     "workspace-reader": {
       "decision": "keep-legacy",
-      "reason": "The partial package lacks a qualified per-chat mount and the existing extraction workflow."
+      "reason": "The pinned package needs the authorized per-chat workspace and existing extraction commands, exercised through install and restoration."
     }
   }
 }

@@ -1,15 +1,20 @@
 #!/usr/bin/python3 -ISB
-"""Observe deadline cuts and the current window for each cut conversation."""
+"""Drive the scoped Core deadline continuation watcher."""
+import os
 from pathlib import Path
 import sys
 from datetime import datetime, timezone
+from http.client import HTTPException
+import json
+import re
 import time
+from uuid import UUID
 
 LOOKBACK_MS = 6 * 3_600_000
 SETTLING = ("opening", "retiring", "reconciliation_required")
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from core_read import pages, emit
+from core_read import CoreConnection, pages, emit, ReadRefused
 
 
 def window_target(window):
@@ -49,7 +54,54 @@ def observe(now_ms):
 
 
 def main():
-    return emit(lambda: observe(time.time_ns() // 1_000_000))
+    now_ms = time.time_ns() // 1_000_000
+    observe_or_replay = replay if "ORKESTR_CAPABILITY_INVOCATION" in os.environ else observe
+    return emit(lambda: observe_or_replay(now_ms))
+
+
+def continue_deadline(run=None):
+    try:
+        credentials = Path(os.environ["CREDENTIALS_DIRECTORY"]) / "core-read"
+        with credentials.open("rb") as stream:
+            token = stream.read(65).decode("ascii")
+        if not re.fullmatch(r"[a-f0-9]{64}", token):
+            raise ReadRefused("deadline_credential")
+        connection = CoreConnection(Path(os.environ["ORKESTR_CORE_READ_SOCKET"]),
+                                    int(os.environ["ORKESTR_CORE_READ_UID"]))
+        try:
+            arguments = {"run": str(UUID(run))} if run else {}
+            connection.request("POST", "/internal/v1/capability-effects/deadline-continuation",
+                               body=json.dumps(arguments), headers={"Content-Type": "application/json",
+                               "x-orkestr-capability-token": token})
+            response = connection.getresponse()
+            if response.status != 200:
+                raise ReadRefused("deadline_effect_status")
+            value = json.loads(response.read(4097))
+            if type(value) is not dict:
+                raise ReadRefused("deadline_receipt")
+            return value
+        finally:
+            connection.close()
+    except (HTTPException, KeyError, OSError, TypeError, ValueError):
+        raise ReadRefused("deadline_effect_unavailable") from None
+
+
+def replay(now_ms):
+    if continue_deadline().get("state") != "ready":
+        raise ReadRefused("deadline_baseline")
+    cuts = pages("deadline-cuts", since_ms=max(0, now_ms - LOOKBACK_MS))
+    recorded, waiting = 0, 0
+    for row in cuts:
+        if not row.get("continuation_pending"):
+            continue
+        try:
+            receipt = continue_deadline(row["run_id"])
+            if receipt.get("state") not in ("queued", "already_handled", "baseline"):
+                raise ReadRefused("deadline_receipt")
+            recorded += 1
+        except ReadRefused:
+            waiting += 1
+    return {"recorded": recorded, "waiting": waiting}
 
 
 if __name__ == "__main__":

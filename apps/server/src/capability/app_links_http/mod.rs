@@ -14,16 +14,22 @@ use crate::*;
 use std::path::{Path, PathBuf};
 
 mod catalog;
+#[cfg(target_os = "linux")]
+mod publication;
+#[cfg(target_os = "linux")]
+pub(super) use publication::router as effect_router;
 #[cfg(test)]
 mod tests;
 
 pub(crate) const LINKS_ENV: &str = "ORKESTR_V2_APP_LINKS";
+const LINKS_SOURCE_ENV: &str = "ORKESTR_V2_APP_LINKS_SOURCE";
 
 /// Where the links file is read, and the last refusal logged (each refusal is
 /// logged once, not on every page load).
 #[derive(Clone, Default)]
 pub(crate) struct AppLinks {
     path: Option<Arc<PathBuf>>,
+    publication_source: Option<Arc<PathBuf>>,
     logged: Arc<std::sync::Mutex<Option<&'static str>>>,
 }
 
@@ -31,6 +37,7 @@ impl AppLinks {
     pub(crate) fn at(path: PathBuf) -> Self {
         AppLinks {
             path: Some(Arc::new(path)),
+            publication_source: None,
             logged: Arc::default(),
         }
     }
@@ -68,6 +75,8 @@ impl AppState {
             .map(PathBuf::from)
             .unwrap_or_else(|| home.join("app-links.json"));
         self.app_links = AppLinks::at(path);
+        self.app_links.publication_source =
+            std::env::var_os(LINKS_SOURCE_ENV).map(|path| Arc::new(PathBuf::from(path)));
         self
     }
     #[cfg(test)]
@@ -80,8 +89,24 @@ impl AppState {
 /// `{configured, error?, links: [...]}` in the file's order. A refused or
 /// malformed file is an empty list with a fixed `error` code, never a 500.
 async fn list(State(state): State<AppState>, headers: HeaderMap) -> Result<Response, Error> {
-    browser::password_session(&state, &headers).await?;
+    let credential = browser::password_session(&state, &headers).await?;
     let links = state.app_links.clone();
+    if links.publication_source.is_some() {
+        let owner = state
+            .store
+            .vault_owner(&credential)
+            .await
+            .map_err(crate::vault_http::failure)?;
+        if let Some(text) = state
+            .store
+            .published_app_links(&owner)
+            .await
+            .map_err(capability_registry_http::failure)?
+        {
+            let listing = catalog::listing(&text);
+            return Ok(([(header::CACHE_CONTROL, "no-store")], Json(listing)).into_response());
+        }
+    }
     let listing = tokio::task::spawn_blocking(move || links.load())
         .await
         .unwrap_or_else(|_| catalog::Listing::refused("unreadable"));

@@ -148,7 +148,7 @@ pub(super) async fn publish_state_changed(
     append_event(tx, owner, STATE_CHANGED, &audit.to_string(), &payload, now).await
 }
 
-async fn append_event(
+pub(super) async fn append_event(
     tx: &mut Transaction<'_, Sqlite>,
     owner: &OwnerId,
     name: &str,

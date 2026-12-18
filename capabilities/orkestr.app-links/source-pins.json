@@ -1,7 +1,7 @@
 {
   "schema": 1,
   "id": "orkestr.app-links",
-  "version": "1.0.0",
+  "version": "1.1.0",
   "task": "W1-11",
   "epic": "ORK-921",
   "host_row": "ops/orkestr-app-links",
@@ -16,7 +16,7 @@
     },
     {
       "path": "bin/install",
-      "payload_sha256": "7548496cfed2968e36582e924d775d93c5d12d92cf8ee92abf926cf37a9fa7f5",
+      "payload_sha256": "9305b129f707414b6b6a3baacd9b807383bd56321b0ba85653bde4dbcf2298c7",
       "source_path": "ops/orkestr-app-links/install.sh",
       "source_commit": "be0785413c81a102cb2ff9bd7d3b9dc65479234d",
       "source_sha256": "076f3347529dc4fc6124434de5b02ef62a9c5da12e77f73f72cd04072c7644f2",

@@ -1,14 +1,14 @@
 schema_version: 1
 id: platform.deadline-continuation
 kind: watcher
-version: 1.0.0
+version: 1.1.0
 lifecycle: proposed
 owner:
   thread: thread:orkestr-rust
 grants:
   default: deny
   chats: []
-permissions: [core:read:all-runs, core:read:all-windows]
+permissions: [core:read:all-runs, core:read:all-windows, core:read:all-deadline-excerpts, core:write:deadline-continuation]
 trigger:
   schedule: "*:0/2"
   overlap: skip

@@ -1,6 +1,8 @@
 //! Receipt-bound projections. Only Core authenticates, scopes and opens the store.
 //! Read requests use a separate read-only pool and in-memory counters.
+pub mod deadline_effect;
 mod projections;
+pub mod publication;
 
 #[cfg(test)]
 mod budget_tests;
@@ -35,6 +37,7 @@ const RESULT_TEXT: &str = "core:read:result-text";
 const TIMER: &str = "core:read:timer";
 const ALL_POST_PARENTS: &str = "core:read:all-post-parents";
 const HANDOFF_STATUS: &str = "core:read:handoff-status";
+const ALL_DEADLINE_EXCERPTS: &str = "core:read:all-deadline-excerpts";
 
 // Matches CoreHttp.DISPATCH_VERSION in the gateway. W1-04b supplies the
 // attested socket handler and selects a version on both sides.
@@ -78,6 +81,9 @@ fn domains(permissions: &[orkestr_v2_contracts::capability::Permission]) -> Vec<
                     | TIMER
                     | ALL_POST_PARENTS
                     | HANDOFF_STATUS
+                    | ALL_DEADLINE_EXCERPTS
+                    | deadline_effect::PERMISSION
+                    | publication::PERMISSION
             )
         })
         .collect()
@@ -383,11 +389,21 @@ struct Scope {
     conversation_id: String,
     domains: String,
     eligible: bool,
+    deadline_watcher_seq: Option<i64>,
+}
+
+impl Scope {
+    fn deadline_grant(&self) -> Result<Option<i64>> {
+        let domains: Vec<String> = parse_json(&self.domains)?;
+        Ok(self
+            .deadline_watcher_seq
+            .filter(|_| domains.iter().any(|entry| entry == ALL_DEADLINE_EXCERPTS)))
+    }
 }
 
 async fn token_scope(tx: &mut SqliteConnection, token_hash: &str, now: i64) -> Result<Scope> {
     sqlx::query_as(
-            "SELECT v.owner_id,a.conversation_id,t.domains,
+            "SELECT v.owner_id,a.conversation_id,t.domains,NULL AS deadline_watcher_seq,
              (t.revoked=0 AND a.outcome='running' AND a.deadline_at_ms>?2
               AND v.lifecycle='active' AND v.current_install=1
               AND v.health_ok=1 AND v.health_observed_at_ms<=?2 AND v.health_valid_until_ms>?2
@@ -407,6 +423,8 @@ async fn token_scope(tx: &mut SqliteConnection, token_hash: &str, now: i64) -> R
              WHERE t.token_hash=?1
              UNION ALL
              SELECT d.owner_id,a.conversation_id,t.domains,
+               CASE WHEN v.capability_id='platform.deadline-continuation' AND a.operation='watch'
+                    THEN v.seq END AS deadline_watcher_seq,
                (t.revoked=0 AND a.outcome='running' AND a.deadline_at_ms>?2
                 AND v.lifecycle='active' AND v.current_install=1
                 AND v.health_ok=1 AND v.health_observed_at_ms<=?2 AND v.health_valid_until_ms>?2
@@ -479,6 +497,35 @@ fn input_chats<'a>(
             .collect(),
         _ => Ok(Vec::new()),
     }
+}
+
+async fn deadline_grants(
+    tx: &mut SqliteConnection,
+    capability: Option<i64>,
+    chats: &[&str],
+) -> Result<Vec<(String, i64)>> {
+    let Some(capability) = capability else {
+        return Ok(Vec::new());
+    };
+    if chats.is_empty() {
+        return Ok(Vec::new());
+    }
+    sqlx::query_as(
+        "SELECT g.conversation_id,coalesce((SELECT max(a.seq) FROM capability_audit a
+             WHERE a.capability_seq=g.capability_seq AND a.conversation_id=g.conversation_id
+               AND a.event IN ('grant_issued','grant_revoked')),0)
+         FROM (SELECT DISTINCT value FROM json_each(?2)) ids
+         JOIN capability_chat_grants g ON g.capability_seq=?1 AND g.conversation_id=ids.value
+         WHERE g.enabled=1 AND NOT EXISTS(
+             SELECT 1 FROM whatsapp_chat_provisions w
+             WHERE w.conversation_id=g.conversation_id AND w.archived=1)
+         ORDER BY g.conversation_id",
+    )
+    .bind(capability)
+    .bind(json(&chats)?)
+    .fetch_all(tx)
+    .await
+    .map_err(unavailable)
 }
 
 #[derive(Default)]
@@ -564,6 +611,12 @@ impl Store {
             let value = read(&mut snapshot, &scope, request, started_at).await?;
             let chats = input_chats(request.route, &scope.conversation_id, &value)?;
             let versions = input_versions(&mut snapshot, &scope.owner_id, &chats).await?;
+            let deadline_grant = if matches!(request.route, Route::DeadlineCuts) {
+                scope.deadline_grant()?
+            } else {
+                None
+            };
+            let grants = deadline_grants(&mut snapshot, deadline_grant, &chats).await?;
             snapshot.commit().await.map_err(unavailable)?;
 
             // A new read snapshot observes grants, fences and deadlines that
@@ -574,11 +627,14 @@ impl Store {
                 || current.owner_id != scope.owner_id
                 || current.conversation_id != scope.conversation_id
                 || current.domains != scope.domains
+                || current.deadline_watcher_seq != scope.deadline_watcher_seq
             {
                 return Err(ResourceError::NotFound);
             }
             let current_versions =
                 input_versions(&mut current_snapshot, &current.owner_id, &chats).await?;
+            let current_grants =
+                deadline_grants(&mut current_snapshot, deadline_grant, &chats).await?;
             if matches!(request.route, Route::ResultPayload)
                 && !projections::payload_still_present(
                     &mut current_snapshot,
@@ -591,7 +647,10 @@ impl Store {
                 return Err(ResourceError::NotFound);
             }
             current_snapshot.commit().await.map_err(unavailable)?;
-            if Instant::now() >= deadline || current_versions != versions {
+            if Instant::now() >= deadline
+                || current_versions != versions
+                || current_grants != grants
+            {
                 return Err(ResourceError::Unavailable);
             }
             Ok(value)
@@ -662,6 +721,7 @@ mod tests {
             conversation_id: invocation.to_string(),
             domains: json!([ALL_POSTS, OPERATOR_POSTS]).to_string(),
             eligible: true,
+            deadline_watcher_seq: None,
         };
         let mut db = store.pool.acquire().await.unwrap();
         let now = now_ms();
@@ -748,6 +808,7 @@ mod tests {
             conversation_id: chat.to_string(),
             domains: json!([INPUTS, RESULTS]).to_string(),
             eligible: true,
+            deadline_watcher_seq: None,
         };
         let mut db = store.pool.acquire().await.unwrap();
         // One recent input at the far end of older timestamps deliberately
@@ -891,6 +952,7 @@ mod tests {
             conversation_id: scope.conversation_id.clone(),
             domains: scope.domains.clone(),
             eligible: true,
+            deadline_watcher_seq: None,
         };
         assert_eq!(
             read(db, &other, request, now).await,

@@ -11,6 +11,8 @@ use crate::{
 };
 use orkestr_v2_contracts::capability::{registry::*, CapabilityKind};
 use uuid::Uuid;
+#[path = "invocation_effect_tests.rs"]
+mod effects;
 
 #[tokio::test]
 async fn capability_registry_rechecks_grant_and_recovers_digest_receipt() {

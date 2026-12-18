@@ -122,8 +122,7 @@ class Rewrites(unittest.TestCase):
             ("orkestr.coordinator-tools", "read-result", {"conversation": CHAT, "payload": OTHER}, "read_result", ()),
             ("orkestr.facts", "chat-label", {"conversation": CHAT}, "label", ()),
             ("orkestr.model-switch", "inspect", {"conversation": CHAT}, "inspect", ()),
-            ("orkestr.app-links", "install", {}, "install",
-             (Path("/areas/app-links-source/app-links.json"), Path("/areas/app-links"))),
+            ("orkestr.app-links", "install", {}, "publish", ()),
         )
         for package, operation, arguments, function, positional in cases:
             with self.subTest(package=package, operation=operation):
