@@ -1,0 +1,38 @@
+{
+  "schema": 1,
+  "id": "orkestr.app-links",
+  "version": "1.0.0",
+  "task": "W1-11",
+  "epic": "ORK-921",
+  "host_row": "ops/orkestr-app-links",
+  "source_repo": "Metastatebio/orkestr-personal",
+  "source_commit": "be0785413c81a102cb2ff9bd7d3b9dc65479234d",
+  "source_tree": "7a01f4cbe052fcb71d3ba52b1830fca698e78a61",
+  "disposition": "proposed",
+  "files": [
+    {
+      "path": "bin/health",
+      "payload_sha256": "fa1b4f26e85001478e20f2ded70f0eba057c356175a3ae5acb40f5ae71aba285"
+    },
+    {
+      "path": "bin/install",
+      "payload_sha256": "47a64b239d625e8e15c88266fc72ffe08c84f7406c0714486cfe1c06e98779d2",
+      "source_path": "ops/orkestr-app-links/install.sh",
+      "source_commit": "be0785413c81a102cb2ff9bd7d3b9dc65479234d",
+      "source_sha256": "076f3347529dc4fc6124434de5b02ef62a9c5da12e77f73f72cd04072c7644f2",
+      "patched": true
+    },
+    {
+      "path": null,
+      "source_path": "ops/orkestr-app-links/app-links.json",
+      "source_commit": "be0785413c81a102cb2ff9bd7d3b9dc65479234d",
+      "source_sha256": "a7a31a99d6ced8314b8c66ec15cb8fb6fa93c094af22f3dfe746606a55f16c0f",
+      "payload_sha256": null,
+      "retained_in_host": true
+    }
+  ],
+  "timer_parity": {
+    "manifest_schedule": null,
+    "source_timer": null
+  }
+}
