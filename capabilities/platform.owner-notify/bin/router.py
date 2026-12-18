@@ -1,5 +1,6 @@
 """Queue, batch and route owner notices using caller-provided delivery and provenance."""
 import argparse
+from contextlib import contextmanager
 import fcntl
 import json
 import os
@@ -162,18 +163,22 @@ def take(directory):
     return sorted(directory.glob("*.json")) if directory.exists() else []
 
 
-def store_json(path, value):
+def store_json(path, value, *, indent=None):
     with tempfile.NamedTemporaryFile(mode="w", dir=path.parent, delete=False) as stream:
         temporary = stream.name
         try:
-            json.dump(value, stream)
+            json.dump(value, stream, indent=indent)
             stream.flush()
             os.fsync(stream.fileno())
             os.replace(temporary, path)
         finally:
             if os.path.exists(temporary):
                 os.unlink(temporary)
-    fd = os.open(path.parent, os.O_DIRECTORY | os.O_RDONLY)
+    sync_directory(path.parent)
+
+
+def sync_directory(directory):
+    fd = os.open(directory, os.O_DIRECTORY | os.O_RDONLY)
     try:
         os.fsync(fd)
     finally:
@@ -203,6 +208,7 @@ class Router:
         self.spool = state / "spool"
         self.retry = state / "retry"
         self.log_path = state / "log.jsonl"
+        self.enqueue_journal = state / "enqueue-pending.json"
         self.classes = classes
         self.provenance = provenance
         self.policy = policy
@@ -224,21 +230,50 @@ class Router:
     def load_state(self):
         try:
             return json.loads(self.state.read_text())
-        except (OSError, ValueError):
+        except FileNotFoundError:
             return {}
 
 
     def save_state(self, state):
-        # Keep the existing serialization used by the retained state readers.
-        tmp = self.state.with_suffix(".tmp")
-        tmp.write_text(json.dumps(state, indent=1))
-        os.replace(tmp, self.state)
+        store_json(self.state, state, indent=1)
 
 
-    def spool_write(self, directory, item):
+    def spool_write(self, directory, item, name):
         directory.mkdir(mode=0o700, parents=True, exist_ok=True)
-        name = "%014d-%s.json" % (time.time() * 1000, uuid.uuid4().hex[:8])
         store_json(directory / name, item)
+        sync_directory(directory.parent)
+
+
+    def recover_enqueue(self):
+        try:
+            pending = json.loads(self.enqueue_journal.read_bytes())
+        except FileNotFoundError:
+            return
+        for name, item in pending["spool"].items():
+            self.spool_write(self.spool, item, name)
+        if pending["custody"] is not None:
+            store_json(self.provenance.path, pending["custody"])
+        self.save_state(pending["state"])
+        self.enqueue_journal.unlink()
+        sync_directory(self.state_dir)
+
+
+    @contextmanager
+    def enqueue_lock(self):
+        with Lock(self.state_dir):
+            if hasattr(self.provenance, "enqueue_custody"):
+                with self.provenance.enqueue_custody(self.recover_enqueue):
+                    yield
+            else:
+                self.recover_enqueue()
+                yield
+
+
+    def commit_enqueue(self, state, queued, now):
+        batch = {f"{int(now * 1000):014d}-{uuid.uuid4().hex}.json": row for row in queued}
+        store_json(self.enqueue_journal, {"state": state, "spool": batch,
+                   "custody": getattr(self.provenance, "_enqueue_data", None)})
+        self.recover_enqueue()
 
 
     def enqueue(self, args, conf):
@@ -265,7 +300,7 @@ class Router:
             args.summary = mask_text(args.summary or "", klass)
             args.body = mask_text(args.body or "", klass)
             args.alert_class = klass["name"]
-        with Lock(self.state_dir):
+        with self.enqueue_lock():
             state = self.load_state()
             entry = state.get(args.key, {})
             was_wake, was_posted = False, False
@@ -324,12 +359,11 @@ class Router:
                     if router and episode:
                         self.log(event="router_shadow", key=args.key, severity=args.severity, episode=episode, target=target, wake=wake, actual="suppressed", case=case)
                         state[args.key] = entry
-                        self.save_state(state)  # persist the advancing shadow episode
+                    self.commit_enqueue(state, [], now)
                     return "suppressed (cooldown)" + (" collapsed into %s" % case if case else "")
                 entry.update(active=True, rank=rank, sent_at=now)
             entry.update(severity=args.severity, title=args.title, updated_at=now)
             state[args.key] = entry
-            self.save_state(state)
             ref = None
             P = self.provenance
             ctx = {}
@@ -366,15 +400,15 @@ class Router:
             if plan:
                 C.commit(plan, ref or pre_ref, status)
                 item.update(rendered=plan["text"], case_id=plan["case_id"], route=plan["route"])
+            queued = []
             if status == "queued":
                 item["prov_ref"] = ref
                 if live and (target != "platform" or wake):
                     item["target"] = target
-                    self.spool_write(self.spool, item)
-                    if wake and target != "platform":  # always-wake: the owner thread AND Orkestr Rust, deterministically
-                        self.spool_write(self.spool, dict(item, target="platform"))
-                else:
-                    self.spool_write(self.spool, item)
+                    if wake and target != "platform":
+                        queued.append(dict(item, target="platform"))
+                queued.insert(0, item)
+            self.commit_enqueue(state, queued, now)
         if escalation:
             try:
                 self.enqueue(escalation, conf)
@@ -506,7 +540,7 @@ class Router:
         confirmed = getattr(self.transport, 'confirmed_receipts', False)
         if confirmed and frozen.exists():
             return self.flush_frozen(frozen, INFLIGHT, conf, json.loads(frozen.read_text()))
-        with Lock(self.state_dir):  # claim the files, then deliver without holding the lock so enqueues never block
+        with self.enqueue_lock():
             INFLIGHT.mkdir(mode=0o700, exist_ok=True)
             claimed = []
             for f in (take(self.retry) if retry_only else take(self.spool) + take(self.retry)):
