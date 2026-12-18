@@ -161,8 +161,8 @@ async fn capability_registry_routes_enforce_browser_and_chat_scope() {
     );
     assert_eq!(
         send(&lab.state, "GET", &scoped, &[&header], "").await.0,
-        409,
-        "an agent needs a running turn"
+        401,
+        "the shared-directory grant alone has no registry access"
     );
     assert_eq!(
         send(&lab.state, "GET", &scoped, &[&header, &cookie], "")
@@ -173,8 +173,8 @@ async fn capability_registry_routes_enforce_browser_and_chat_scope() {
     for path in [&view, &caps] {
         assert_eq!(
             send(&lab.state, "GET", path, &[&header], "").await.0,
-            409,
-            "the chat channel needs a running turn"
+            401,
+            "the shared-directory grant alone has no view or caps access"
         );
         assert_eq!(
             send(&lab.state, "GET", path, &[&header, &cookie], "")

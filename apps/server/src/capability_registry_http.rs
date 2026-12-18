@@ -3,8 +3,9 @@ use super::*;
 mod github;
 mod records;
 use axum::{
-    extract::{rejection::JsonRejection, Path, Query},
+    extract::{rejection::JsonRejection, ConnectInfo, Path, Query},
     routing::put,
+    Extension,
 };
 use orkestr_v2_contracts::capability::{registry::*, view::*, CapabilityId, PackageVersion};
 use orkestr_v2_store_sqlite::{capability_registry::RegistryViewer, ResourceError};
@@ -29,9 +30,7 @@ pub(crate) fn router() -> Router<AppState> {
             "/api/v2/capabilities/{id}/{version}/grants/{conversation}",
             put(grant),
         )
-        .route(CHAT_REGISTRY_PATH, get(chat_status))
-        .route(CHAT_VIEW_PATH, get(chat_view))
-        .route(CHAT_CAPS_PATH, get(chat_caps))
+        .merge(chat_routes())
         .route(
             "/api/v2/capabilities/train/lifecycle",
             post(train_lifecycle),
@@ -191,19 +190,28 @@ async fn grant(
     ))
 }
 
-/// The viewer is authenticated by Core in both channels: the owner's browser
-/// session (web app) or the running chat's own agent grant (chat `/caps`).
+#[derive(Clone, Copy)]
+struct BrokerPeer(bool);
+
+type DiscoveryPeer = Option<Extension<ConnectInfo<BrokerPeer>>>;
+
 enum ChatPrincipal {
     Browser(String),
     Agent(String),
 }
 
 impl ChatPrincipal {
-    async fn authenticate(state: &AppState, headers: &HeaderMap) -> Result<Self, Error> {
-        if headers.contains_key(AGENT_TIMER_GRANT_HEADER) {
-            Ok(Self::Agent(crate::agent_timers_http::grant(headers)?))
-        } else {
-            Ok(Self::Browser(owner_browser(state, headers).await?))
+    async fn authenticate(
+        state: &AppState,
+        headers: &HeaderMap,
+        peer: DiscoveryPeer,
+    ) -> Result<Self, Error> {
+        match peer {
+            Some(Extension(ConnectInfo(BrokerPeer(true)))) => {
+                Ok(Self::Agent(crate::agent_timers_http::grant(headers)?))
+            }
+            Some(_) => Err(unauthorized()),
+            None => Ok(Self::Browser(owner_browser(state, headers).await?)),
         }
     }
 
@@ -215,14 +223,22 @@ impl ChatPrincipal {
     }
 }
 
+fn chat_routes() -> Router<AppState> {
+    Router::new()
+        .route(CHAT_REGISTRY_PATH, get(chat_status))
+        .route(CHAT_VIEW_PATH, get(chat_view))
+        .route(CHAT_CAPS_PATH, get(chat_caps))
+}
+
 async fn chat_status(
     State(state): State<AppState>,
     headers: HeaderMap,
+    peer: DiscoveryPeer,
     Path(id): Path<String>,
     Query(page): Query<Page>,
 ) -> Result<Response, Error> {
+    let principal = ChatPrincipal::authenticate(&state, &headers, peer).await?;
     let conversation = crate::conversation_resources_http::conversation(&id)?;
-    let principal = ChatPrincipal::authenticate(&state, &headers).await?;
     Ok(reply(
         state
             .store
@@ -235,11 +251,12 @@ async fn chat_status(
 async fn chat_view(
     State(state): State<AppState>,
     headers: HeaderMap,
+    peer: DiscoveryPeer,
     Path(id): Path<String>,
     Query(page): Query<Page>,
 ) -> Result<Response, Error> {
+    let principal = ChatPrincipal::authenticate(&state, &headers, peer).await?;
     let conversation = crate::conversation_resources_http::conversation(&id)?;
-    let principal = ChatPrincipal::authenticate(&state, &headers).await?;
     Ok(reply(
         state
             .store
@@ -252,10 +269,11 @@ async fn chat_view(
 async fn chat_caps(
     State(state): State<AppState>,
     headers: HeaderMap,
+    peer: DiscoveryPeer,
     Path(id): Path<String>,
 ) -> Result<Response, Error> {
+    let principal = ChatPrincipal::authenticate(&state, &headers, peer).await?;
     let conversation = crate::conversation_resources_http::conversation(&id)?;
-    let principal = ChatPrincipal::authenticate(&state, &headers).await?;
     let page = state
         .store
         .chat_capability_view(principal.viewer(), &conversation, 0)
@@ -263,6 +281,12 @@ async fn chat_caps(
         .map_err(failure)?;
     Ok(reply(page.caps_reply()))
 }
+
+#[cfg(target_os = "linux")]
+mod broker_socket;
+
+#[cfg(target_os = "linux")]
+pub use broker_socket::serve_gateway_discovery;
 
 async fn audit(
     State(state): State<AppState>,

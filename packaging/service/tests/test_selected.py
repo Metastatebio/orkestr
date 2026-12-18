@@ -337,6 +337,20 @@ class Selected(unittest.TestCase):
             self.plan['desktop_broker']=bad
             with self.assertRaisesRegex(RuntimeError,'desktop broker path'):selected.prepare(self.plan)
         self.assertFalse((self.root/'release').exists())
+    def test_capability_gateway_requires_managed_operations_and_timer_grants_before_any_read(self):
+        gateway={'installed':'/var/lib/orkestr/capabilities/installed.json',
+                 'runner':{'systemd_run':'/usr/bin/systemd-run','systemctl':'/usr/bin/systemctl'}}
+        self.root.chmod(0o755)
+        provider=self.root/'provider';provider.mkdir(mode=0o700);os.chown(provider,995,986)
+        split=dict(authority_uid=994,authority_gid=986,executor_uid=995,executor_gid=986,provider_home=str(provider))
+        for name in ('home','home/data','bootstrap'):os.chown(self.root/name,994,986)
+        grants={'source':str(self.root/'grants'),'target':str(provider/'grants')}
+        for extra in ({}, dict(split,managed_operations=True),
+                      dict(split,managed_operations=True,resource_namespace={},agent_timer_grants=grants)):
+            plan=dict(self.plan,capability_gateway=gateway,**extra)
+            with self.subTest(extra=sorted(extra)),self.assertRaisesRegex(RuntimeError,'capability gateway requires'):
+                selected.prepare(plan)
+        self.assertFalse((self.root/'release').exists())
     def test_provider_quota_path_refused_before_any_artifact_read(self):
         for bad in ('relative/quota.json','/var/../quota.json',7,'/', '/x\0y','/x\ny','/'+4096*'a'):
             self.plan['provider_quota']=bad
