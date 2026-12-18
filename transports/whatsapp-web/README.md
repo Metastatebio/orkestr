@@ -1,0 +1,43 @@
+# WhatsApp Web transport
+
+## Purpose
+
+Forward WhatsApp Web observations to Core and dispatch Core's supplied text and attachment bytes through the pinned browser library.
+
+## Entry points
+
+The package exports `openWhatsAppWeb` for the local service launcher. It connects to a configured Unix socket using mutual TLS, verifies the Core hostname and exact certificate fingerprint, and asks Core for a session epoch before opening Chrome. The launcher supplies the physical account and expected provider WID, the existing LocalAuth root and client ID, the Chrome executable, the I/O deadline, and the certificate material from outside the checkout. Core requires the corresponding leaf client certificate. Install and launch wiring belongs to the rollout work.
+
+One connection carries one Core grant. A disconnect or authentication failure fences that browser instance. To reconnect, the supervisor closes the previous instance and opens a new connection under Core's next epoch. The launcher must grant exclusive ownership of the physical account and its existing profile across Legacy and the leaf. The leaf uses Chromium's profile lock, keeps provider session takeover disabled and treats pairing as authentication failure. It checks the provider WID before reporting readiness and preserves the profile on logout.
+
+## Depends on / used by
+
+The runtime validates inbound commands using the generated [JSON Schema](../../crates/contracts/schema/whatsapp-transport-v1.json) and uses the generated [TypeScript bindings](../../tests/contracts/whatsapp/v1/bindings.mts). The local stream frames an unsigned big-endian 32-bit JSON length and 32-bit binary length, followed by UTF-8 JSON and the binary segment. The JSON ceiling is 256 KiB and the binary ceiling is 64 MiB per frame. Attachment bytes travel in their own scoped requests, outside the five v1 envelopes.
+
+Core sends the v1 `send` envelope on that stream and receives the leaf's v1 reports. Leaf calls use `{"kind":"request","id":…, "method":…, "value":…}` and Core replies with `{"kind":"response","id":…, "ok":…, "value":…}`.
+
+| Method | Input | Successful response value |
+| --- | --- | --- |
+| `grant_session` | Physical `account_id` | `account_id` and positive decimal `session_epoch` |
+| `observe_inbound` | Session epoch, stable event ID, chat and sender facts, provider message ID, observation time, change and provider media class | `null` to decline, or the exact `scope`, stable decimal `sequence`, and `media_limits` for the observation. `media_limits` is `null` to decline media, or `{max_bytes, mime_types}` |
+| `stage_attachment` | Scope, epoch, event ID, attachment metadata and a binary segment | Opaque content reference |
+| `read_attachment` | Scope, epoch, attempt ID and attachment metadata | Exact opaque content reference, with bytes in the binary segment |
+
+`provider_ack` is a raw local observation alongside the closed v1 envelopes. It reports `account_id`, `chat_id`, `session_epoch`, `provider_message_id`, `observed_at_ms` and the library's integer `ack`. An ack returned from the send call also includes `binding_id`, `send_id` and `attempt_id`. Core reconciles asynchronous acks by account, chat and provider ID. Delivery and read status come from those observations. Library errors are reported as fixed failure codes without provider payloads. Missing results and interruptions after dispatch have an unknown outcome.
+
+## Invariants
+
+Core assigns ingress sequences and decides which messages or media to admit. Every duplicate is forwarded with the same provider-derived event ID and the sequence Core assigns to that ID. A provider edit without a stable revision key produces a structured unsupported result. Global deletions carry the original provider message ID. Unresolvable quotes carry `state: unavailable`.
+
+The leaf verifies attachment byte counts and SHA-256 digests and forwards the text or caption unchanged. Core supplies permitted MIME types and media limits. To preserve scoped Legacy ingress, its grants use the existing 10 MiB image and 16 MiB document limits and deny audio, video and voice notes. The leaf reports an attachment refusal separately from the original caption. It attempts each requested provider operation once. The browser library's read call marks an entire chat, so the leaf reports a scoped mark-read request as unsupported. Sticker egress requires byte conversion by the library and is also unsupported.
+
+## How to test
+
+Use Node 22.23.1 and OpenSSL. Run the following in `transports/whatsapp-web`. The tests use a mock WhatsApp library and short-lived synthetic TLS identities.
+
+```sh
+npm ci --no-audit
+npm run check
+npm run build
+npm test
+```
