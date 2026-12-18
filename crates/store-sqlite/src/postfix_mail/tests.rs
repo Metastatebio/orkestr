@@ -146,7 +146,12 @@ async fn concurrent_consumers_share_one_reservation_and_binding_changes_conflict
             .unwrap(),
         Reservation::Pending(Consumer::Rust)
     );
-    let projection = r#"{"subject":"synthetic"}"#;
+    let projection = r#"{
+        "subject": "synthetic",
+        "from": "sender@example.test",
+        "dateMs": 1700000000000,
+        "messageRef": "0123456789abcdef01234567"
+    }"#;
     store
         .accept_postfix_mail(rust_mail.delivery_key, Consumer::Rust, Some(projection))
         .await
@@ -165,7 +170,88 @@ async fn concurrent_consumers_share_one_reservation_and_binding_changes_conflict
     .fetch_one(&store.pool)
     .await
     .unwrap();
-    assert_eq!(saved, (projection.into(), "none".into()));
+    assert_eq!(
+        saved,
+        (
+            concat!(
+                r#"{"messageRef":"0123456789abcdef01234567","dateMs":1700000000000,"#,
+                r#""from":"sender@example.test","subject":"synthetic"}"#
+            )
+            .into(),
+            "none".into()
+        )
+    );
     store.close().await;
     std::fs::remove_dir_all(dir).unwrap();
+}
+
+#[tokio::test]
+async fn rust_receipt_rejects_body_and_attachment_content_without_accepting_custody() {
+    let dir = std::env::temp_dir().join(format!("postfix-mail-{}", Uuid::new_v4()));
+    std::fs::create_dir(&dir).unwrap();
+    let store = crate::test_template::open(&dir.join("core.sqlite3")).await;
+    let mail = delivery();
+    assert_eq!(
+        store
+            .reserve_postfix_mail(&mail, Consumer::Rust)
+            .await
+            .unwrap(),
+        Reservation::Pending(Consumer::Rust)
+    );
+
+    for projection in [
+        r#"{"subject":"synthetic","body":"synthetic message body","attachments":[{"content":"aGVsbG8="}]}"#,
+        r#"{"subject":"synthetic","text":"synthetic message body"}"#,
+        r#"{"subject":"synthetic","attachments":[{"content":"aGVsbG8="}]}"#,
+        r#"{"subject":{"attachment":"aGVsbG8="}}"#,
+        r#"{"dateMs":"synthetic message body"}"#,
+        r#"{"subject":"first","subject":"second"}"#,
+        r#"["0123456789abcdef01234567",null,"sender@example.test","synthetic"]"#,
+    ] {
+        assert!(matches!(
+            store
+                .accept_postfix_mail(mail.delivery_key, Consumer::Rust, Some(projection))
+                .await,
+            Err(StoreError::Invalid)
+        ));
+    }
+
+    let saved: (String, Option<String>, String) = sqlx::query_as(
+        "SELECT state, reader_message, attachment_policy FROM postfix_mail_acceptance WHERE delivery_key = ?",
+    )
+    .bind(mail.delivery_key)
+    .fetch_one(&store.pool)
+    .await
+    .unwrap();
+    assert_eq!(saved, ("pending".into(), None, "quarantined".into()));
+    store
+        .accept_postfix_mail(
+            mail.delivery_key,
+            Consumer::Rust,
+            Some(r#"{"subject":"synthetic"}"#),
+        )
+        .await
+        .unwrap();
+    store.close().await;
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
+fn reader_metadata_bounds_decoded_fields() {
+    let subject = "📨".repeat(300);
+    let sender = "📨".repeat(500);
+    let metadata = serde_json::json!({"subject": subject, "from": sender});
+    assert!(ReaderMetadata::canonical_json(&metadata.to_string()).is_ok());
+
+    for metadata in [
+        serde_json::json!({"subject": format!("{subject}a")}),
+        serde_json::json!({"from": format!("{sender}a")}),
+        serde_json::json!({"messageRef": "invalid"}),
+        serde_json::json!({"subject": "first\nsecond"}),
+    ] {
+        assert!(matches!(
+            ReaderMetadata::canonical_json(&metadata.to_string()),
+            Err(StoreError::Invalid)
+        ));
+    }
 }
