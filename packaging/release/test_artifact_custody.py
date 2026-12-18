@@ -4,6 +4,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import artifact_custody as custody
+import produce_product_debs as producer
 
 SHA = '1' * 64
 NAME = 'debs-91-2'
@@ -14,6 +15,26 @@ FINAL = f'Artifact {NAME}.zip successfully finalized. Artifact ID 40'
 
 def log(*lines):
     return ''.join(f'2026-12-18T10:00:00.0000000Z {line}\n' for line in lines).encode()
+
+
+class ImagePolicyTest(unittest.TestCase):
+    queue = {'event': 'merge_group', 'run_branch': 'gh-readonly-queue/integration/pr-42-' + 'a' * 40}
+    push = {'event': 'push', 'run_branch': 'integration'}
+
+    def test_native_archives_keep_queue_and_push_roles_distinct(self):
+        modern = 'b' * 40
+        self.assertFalse(producer.verify_image_policy(modern, {**self.queue, 'rollback_baseline': True, 'debian': {}}))
+        self.assertFalse(producer.verify_image_policy(modern, {**self.push, 'debian': {}}))
+        for policy in ({**self.queue, 'debian': {}}, {**self.queue, 'rollback_baseline': True},
+                       {**self.push, 'debian': {}, 'rollback_baseline': True},
+                       {**self.queue, 'run_branch': 'integration', 'rollback_baseline': True, 'debian': {}}):
+            with self.subTest(policy=policy), self.assertRaises(ValueError):
+                producer.verify_image_policy(modern, policy)
+
+    def test_legacy_repack_stays_source_pinned(self):
+        self.assertTrue(producer.verify_image_policy(producer.build_debs.LEGACY_BASELINE, self.queue))
+        with self.assertRaises(ValueError):
+            producer.verify_image_policy('b' * 40, self.queue)
 
 
 class UploadEvidenceTest(unittest.TestCase):

@@ -3,6 +3,7 @@
 import argparse
 import json
 from pathlib import Path
+import re
 import shutil
 import subprocess
 import sys
@@ -22,6 +23,21 @@ PRODUCT_PACKAGES = {
     'orkestr-core': 'amd64', 'orkestr-ui': 'amd64', 'orkestr-broker': 'all',
     'orkestr-service-tools': 'all', 'orkestr-wa-adapter': 'all',
 }
+
+
+def verify_image_policy(source, policy):
+    legacy = source == build_debs.LEGACY_BASELINE
+    native = 'debian' in policy
+    rollback = policy.get('rollback_baseline', False)
+    queue = (policy['event'] == 'merge_group'
+             and re.fullmatch(r'gh-readonly-queue/integration/pr-[1-9][0-9]*-[0-9a-f]{40}',
+                              policy['run_branch']))
+    push = policy['event'] == 'push' and policy['run_branch'] == 'integration'
+    deb.require(type(rollback) is bool and (
+        (legacy and queue and not native and not rollback)
+        or (not legacy and native and ((rollback and queue) or (not rollback and push)))
+    ), 'unexpected image input policy')
+    return legacy
 
 
 def repeat_baseline(checkout, source, bundle, work):
@@ -63,10 +79,7 @@ def verify_packages(directory, checkout, source, pair, pair_dir, version):
 
 def produce(repo, source, output):
     policy = json.loads((HERE / 'image-inputs.json').read_bytes())[source]
-    legacy = source == build_debs.LEGACY_BASELINE
-    deb.require((legacy and policy['event'] == 'merge_group' and 'debian' not in policy)
-                or (not legacy and policy['event'] == 'push' and policy['run_branch'] == 'integration'
-                    and 'debian' in policy), 'unexpected image input policy')
+    legacy = verify_image_policy(source, policy)
     policy.update(head=source, branch='integration', job='linux-image-amd64', repository_id=1500528200,
                   workflow_id=457789284, workflow_path='.github/workflows/v2-image.yml')
     log = custody.verify_job(build_debs.REPOSITORY, repo, policy)
