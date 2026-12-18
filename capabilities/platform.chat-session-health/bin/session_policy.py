@@ -60,10 +60,8 @@ def alert_args(chat_id, chat, condition, threshold, opened_at):
     ]
 
 
-def check(chats, state, state_file, threshold, run):
-    previous = state["episodes"]
+def prepare_episodes(chats, previous, threshold, opened_at):
     episodes = {}
-    opened_at = datetime.now(timezone.utc).isoformat(timespec="microseconds")
     for chat_id, chat in chats.items():
         conditions = {}
         if chat["largest"] is not None and chat["largest"][0] > threshold:
@@ -80,7 +78,12 @@ def check(chats, state, state_file, threshold, run):
                     "anchor": anchor, "notified": False,
                     "args": alert_args(chat_id, chat, condition, threshold, opened_at),
                 }
+    return episodes
 
+
+def check(chats, state, state_file, threshold, run, output=print):
+    opened_at = datetime.now(timezone.utc).isoformat(timespec="microseconds")
+    episodes = prepare_episodes(chats, state["episodes"], threshold, opened_at)
     state["episodes"] = episodes
     save_state(state_file, state)
     sent = failed = 0
@@ -92,12 +95,15 @@ def check(chats, state, state_file, threshold, run):
         try:
             result = run(args, capture_output=True, text=True, check=True, timeout=30)
         except (OSError, subprocess.SubprocessError) as error:
-            print(f"Notify failed for {title} ({type(error).__name__}); pending retry", file=sys.stderr)
+            if output is not None:
+                output(f"Notify failed for {title} ({type(error).__name__}); pending retry", file=sys.stderr)
             failed += 1
             continue
         episode["notified"] = True
         save_state(state_file, state)
         sent += 1
-        print(f"{title} | {result.stdout.strip()}")
-    print(f"Checked {len(chats)} chats; {len(episodes)} open episodes; {sent} alerts accepted; {failed} pending retries")
+        if output is not None:
+            output(f"{title} | {result.stdout.strip()}")
+    if output is not None:
+        output(f"Checked {len(chats)} chats; {len(episodes)} open episodes; {sent} alerts accepted; {failed} pending retries")
     return int(bool(failed))

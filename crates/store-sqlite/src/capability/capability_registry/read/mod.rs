@@ -145,6 +145,7 @@ pub enum Route {
     Conversation,
     Bindings,
     RunHealth,
+    SessionHealthStreaks,
     DeadlineCuts,
     Windows,
     WindowQueue,
@@ -171,7 +172,7 @@ impl Route {
             Self::Conversations => ALL_CONVERSATIONS,
             Self::Conversation | Self::ProviderPolicy => CONVERSATION,
             Self::Bindings => ALL_BINDINGS,
-            Self::RunHealth | Self::DeadlineCuts => ALL_RUNS,
+            Self::RunHealth | Self::SessionHealthStreaks | Self::DeadlineCuts => ALL_RUNS,
             Self::Windows | Self::WindowQueue | Self::QueueEntry => ALL_WINDOWS,
             Self::Inputs | Self::Message => INPUTS,
             Self::Posts => ALL_POSTS,
@@ -350,7 +351,7 @@ impl ReadRequest {
         match self.route {
             // Leave room in the shared SQLite budget for every chat's
             // history, failure classification and backlog counts.
-            Route::RunHealth | Route::Activity => requested.min(20),
+            Route::RunHealth | Route::SessionHealthStreaks | Route::Activity => requested.min(20),
             // Both the compatible result list and the disposition list can
             // contain 100 bounded request keys per cut.
             Route::DeadlineCuts => requested.min(10),
