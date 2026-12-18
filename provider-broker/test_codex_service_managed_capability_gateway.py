@@ -989,6 +989,11 @@ class ConfigurationTests(unittest.TestCase):
         }}
         gateway.validate_dispatch_selection(value, registry)
         gateway.validate_dispatch_selection(self.VALUE, {})
+        gateway.validate_dispatch_selection({}, {'lock_operations': True, 'live_runners': {}})
+        for unversioned in ({}, self.VALUE):
+            with self.subTest(unversioned=unversioned), self.assertRaisesRegex(
+                    Refused, 'capability_dispatch_registry_mismatch'):
+                gateway.validate_dispatch_selection(unversioned, registry)
         for invalid in ({}, {'lock_operations': True}, {**registry, 'lock_operations': False},
                         {**registry, 'live_runners': {LOOKUP: {'target': FOREIGN}}}):
             with self.subTest(invalid=invalid), self.assertRaisesRegex(Refused, 'capability_dispatch_registry_mismatch'):
