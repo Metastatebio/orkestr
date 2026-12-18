@@ -1,11 +1,14 @@
 //! Postfix custody ingress, reachable only through local filesystem sockets.
 
 mod legacy;
+mod reader;
 mod service;
 
 pub use service::PostfixService;
 
 use self::legacy::{Binding, Legacy, Receipt};
+use self::reader::RustInbox;
+use axum::body::Bytes;
 use orkestr_v2_store_sqlite::postfix_mail::{Consumer, Delivery, Reservation};
 use orkestr_v2_store_sqlite::Store;
 use serde::{Deserialize, Serialize};
@@ -58,13 +61,15 @@ impl Envelope {
                 .all(|s| s.len() <= 1024 && !s.chars().any(char::is_control))
     }
 
-    fn custody_key(&self, queue_namespace: &str) -> String {
+    fn custody_key(&self, queue_namespace: &str, mime_sha256: &str) -> String {
         let mut digest = Sha256::new();
         for field in [
             queue_namespace,
             &self.queue_id,
+            &self.sender,
             &self.recipient,
             &self.original_recipient,
+            mime_sha256,
         ] {
             digest.update((field.len() as u64).to_be_bytes());
             digest.update(field);
@@ -108,14 +113,22 @@ struct Dispatcher {
     legacy: Legacy,
     route_file: PathBuf,
     queue_namespace: String,
+    rust_mailboxes: BTreeMap<String, RustInbox>,
 }
 
 impl Dispatcher {
+    fn rust_inbox(&self, binding: &Binding) -> Result<&RustInbox, DispatchError> {
+        self.rust_mailboxes
+            .get(&binding.address)
+            .filter(|inbox| inbox.matches(binding))
+            .ok_or(DispatchError::Binding)
+    }
+
     async fn deliver(
         &self,
         routes: &Routes,
         envelope: Envelope,
-        raw: &[u8],
+        raw: Bytes,
     ) -> Result<(), DispatchError> {
         if !envelope.valid() || raw.is_empty() {
             return Err(DispatchError::Input);
@@ -127,15 +140,15 @@ impl Dispatcher {
             Some(selection) => selection.consumer,
             None => Target::Legacy,
         };
-        let spool = self.legacy.stage(raw).await?;
+        let spool = self.legacy.stage(&raw).await?;
         let inspection = self.legacy.inspect(&spool, &envelope, &binding).await?;
         if inspection.binding != binding
-            || inspection.mime_sha256 != format!("{:x}", Sha256::digest(raw))
+            || inspection.mime_sha256 != format!("{:x}", Sha256::digest(&raw))
         {
             return Err(DispatchError::Binding);
         }
         let expected = Receipt {
-            custody_key: envelope.custody_key(&self.queue_namespace),
+            custody_key: envelope.custody_key(&self.queue_namespace, &inspection.mime_sha256),
             binding,
             dedupe_key: inspection.dedupe_key,
         };
@@ -172,7 +185,12 @@ impl Dispatcher {
                 {
                     return Err(DispatchError::Binding);
                 }
-                Some(reader_projection(raw))
+                let inbox = self.rust_inbox(&expected.binding)?.clone();
+                let key = expected.custody_key.clone();
+                let projection = tokio::task::spawn_blocking(move || inbox.deliver(&key, &raw))
+                    .await
+                    .map_err(|_| DispatchError::Configuration)??;
+                Some(projection)
             }
         };
         self.store
@@ -194,6 +212,9 @@ impl Dispatcher {
             || (request.consumer == Target::Rust && binding.route != "main")
         {
             return Err(DispatchError::Binding);
+        }
+        if request.consumer == Target::Rust {
+            self.rust_inbox(&binding)?.verify()?;
         }
         let route = binding.route_key();
         for (custody_key, dedupe_key) in self
@@ -260,15 +281,22 @@ fn save_routes(path: &Path, routes: &Routes) -> Result<(), DispatchError> {
     result
 }
 
-fn reader_projection(raw: &[u8]) -> String {
-    let message = orkestr_v2_mail_reader::envelope::parse(raw);
-    // Bound serialized text even when every input byte requires JSON escaping.
-    serde_json::json!({
-        "messageRef": message.message_ref,
-        "dateMs": message.date_ms,
-        "from": message.from_addr.chars().take(500).collect::<String>(),
-        "subject": message.subject,
-        "text": message.text.chars().take(8_000).collect::<String>(),
-    })
-    .to_string()
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn reused_queue_id_gets_distinct_custody_keys_for_distinct_mime() {
+        let envelope = Envelope {
+            queue_id: "F17E000001".into(),
+            sender: "sender@example.test".into(),
+            recipient: "jobs@example.test".into(),
+            original_recipient: "jobs@example.test".into(),
+        };
+        let first = format!("{:x}", Sha256::digest("first MIME"));
+        let second = format!("{:x}", Sha256::digest("unrelated MIME"));
+        let previous = envelope.custody_key("same-queue-spool", &first);
+        assert_eq!(previous, envelope.custody_key("same-queue-spool", &first));
+        assert_ne!(previous, envelope.custody_key("same-queue-spool", &second));
+    }
 }
