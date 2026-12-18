@@ -176,6 +176,11 @@ impl Store {
             {
                 let previous = current(tx, owner, id).await?;
                 install(tx, &row, manifest, evidence, previous.as_ref(), now).await?;
+                if self.capability_runner_enabled() {
+                    if let Some(previous) = previous {
+                        runner::release(tx, previous.seq).await?;
+                    }
+                }
                 "installed"
             }
             LifecycleAction::ReportHealth {
@@ -196,6 +201,8 @@ impl Store {
                     return Err(ResourceError::Conflict("capability_health_gate"));
                 }
                 set_lifecycle(tx, row.seq, "active").await?;
+                runner::release(tx, row.seq).await?;
+                runner::register(tx, row.seq, &owner.to_string(), manifest, now, true).await?;
                 "activated"
             }
             LifecycleAction::Disable
@@ -206,6 +213,9 @@ impl Store {
                     ) =>
             {
                 set_lifecycle(tx, row.seq, "disabled").await?;
+                if self.capability_runner_enabled() {
+                    runner::release(tx, row.seq).await?;
+                }
                 "disabled"
             }
             LifecycleAction::NominateRetirement
@@ -233,6 +243,9 @@ impl Store {
             {
                 let current = current(tx, owner, id).await?.ok_or(TRANSITION)?;
                 rollback(tx, &row, manifest, &current, evidence, now).await?;
+                runner::release(tx, current.seq).await?;
+                runner::release(tx, row.seq).await?;
+                runner::register(tx, row.seq, &owner.to_string(), manifest, now, true).await?;
                 "rollback_activated"
             }
             _ => return Err(TRANSITION),
@@ -252,7 +265,24 @@ impl Store {
         } else {
             event(tx, row.seq, None, event_name).await?;
         }
-        version(tx, owner, id, revision).await?.registered(now)
+        let updated = version(tx, owner, id, revision).await?;
+        if self.capability_runner_enabled()
+            && matches!(
+                event_name,
+                "installed" | "activated" | "disabled" | "retired" | "rollback_activated"
+            )
+        {
+            runner::publish_state_changed(
+                tx,
+                owner,
+                manifest,
+                updated.audit_sequence,
+                event_name,
+                now,
+            )
+            .await?;
+        }
+        updated.registered(now)
     }
 }
 

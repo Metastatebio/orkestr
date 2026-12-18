@@ -299,3 +299,34 @@ mod tests {
         ));
     }
 }
+
+impl Store {
+    /// The ordinary Core timer supervisor is the sole shadow consumer. The
+    /// configuration check precedes all database access, including on restart.
+    pub async fn advance_capability_shadow(&self) -> Result<()> {
+        use crate::ResourceError;
+        if !self.capability_runner_enabled() {
+            return Ok(());
+        }
+        let context = self.context()?;
+        context.require_timer_supervisor()?;
+        let map = |error| match error {
+            ResourceError::Unavailable => RuntimeStoreError::Unavailable,
+            _ => RuntimeStoreError::Conflict,
+        };
+        let mut tx = match self.capability_runner_write().await {
+            Ok(tx) => tx,
+            Err(ResourceError::Conflict("capability_maintenance")) => return Ok(()),
+            Err(error) => return Err(map(error)),
+        };
+        context.validate(&mut tx).await?;
+        let now = crate::conversation_resources::now_ms();
+        crate::capability_registry::runner::shadow_pass(&mut tx, &context.owner, now)
+            .await
+            .map_err(map)?;
+        match self.commit_capability_runner(tx).await {
+            Err(ResourceError::Conflict("capability_maintenance")) => Ok(()),
+            result => result.map_err(map),
+        }
+    }
+}

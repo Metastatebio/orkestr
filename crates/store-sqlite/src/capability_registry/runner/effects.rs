@@ -1,0 +1,197 @@
+use super::*;
+use std::{future::Future, time::Duration};
+
+/// A trusted adapter for a target with its own durable idempotency ledger.
+/// The target must check the key and recorded receipt before applying, and
+/// commit the mutation and receipt atomically. A transport that cannot do
+/// this (or natively enforce an equivalent idempotency key) is unsupported.
+pub trait EffectTarget: Sync {
+    /// Stable identifier for the target's idempotency domain.
+    fn id(&self) -> Uuid;
+
+    /// Called only with a prepared key from Core. Replays return the original
+    /// receipt's outcome. The target must honor the absolute deadline.
+    fn apply_once(
+        &self,
+        effect: &PreparedEffect,
+    ) -> impl Future<Output = std::result::Result<(), EffectTargetError>> + Send;
+}
+
+#[derive(Debug)]
+pub struct EffectTargetError;
+
+/// Created by Core after persisting the key, under the active claim fence.
+#[derive(Debug)]
+pub struct PreparedEffect {
+    id: ClaimId,
+    target: Uuid,
+    key: String,
+    deadline_at_ms: i64,
+}
+
+impl PreparedEffect {
+    pub fn key(&self) -> &str {
+        &self.key
+    }
+
+    pub fn deadline_at_ms(&self) -> i64 {
+        self.deadline_at_ms
+    }
+}
+
+fn key(id: ClaimId, slot: i64) -> String {
+    format!("{}:{}:{slot}", id.capability_seq, id.generation)
+}
+
+async fn live_key(
+    tx: &mut Transaction<'_, Sqlite>,
+    id: ClaimId,
+    now: i64,
+) -> Result<Option<(String, i64)>> {
+    let claim = match id.kind {
+        ClaimKind::Watcher => watchers::claimed(tx, id)
+            .await?
+            .and_then(|row| row.scheduled_at_ms.zip(row.deadline_at_ms)),
+        ClaimKind::Hook => hooks::claimed(tx, id)
+            .await?
+            .and_then(|row| row.event_seq.zip(row.lease_until_ms)),
+    };
+    Ok(claim
+        .filter(|&(_, deadline)| now < deadline)
+        .map(|(slot, deadline)| (key(id, slot), deadline)))
+}
+
+/// Returns whether this target has already committed the effect.
+async fn prepare(
+    tx: &mut Transaction<'_, Sqlite>,
+    id: ClaimId,
+    key: &str,
+    target: Option<Uuid>,
+    now: i64,
+) -> Result<bool> {
+    let target = target.map(|uuid| uuid.to_string());
+    sqlx::query(
+        "INSERT INTO capability_effects(effect_key,capability_seq,shadow,target_id,prepared_at_ms)
+         VALUES(?,?,?,?,?) ON CONFLICT(effect_key) DO NOTHING",
+    )
+    .bind(key)
+    .bind(id.capability_seq)
+    .bind(target.is_none())
+    .bind(&target)
+    .bind(now)
+    .execute(&mut **tx)
+    .await
+    .map_err(unavailable)?;
+    prepared_state(tx, key, target).await
+}
+
+async fn prepared_state(
+    tx: &mut Transaction<'_, Sqlite>,
+    key: &str,
+    target: Option<String>,
+) -> Result<bool> {
+    let result: Option<bool> = sqlx::query_scalar(
+        "SELECT committed_at_ms IS NOT NULL FROM capability_effects WHERE effect_key=? AND target_id IS ?",
+    )
+    .bind(key)
+    .bind(target)
+    .fetch_optional(&mut **tx)
+    .await
+    .map_err(unavailable)?;
+    result.ok_or(ResourceError::Conflict(
+        "capability_effect_not_prepared_for_target",
+    ))
+}
+
+async fn committed(tx: &mut Transaction<'_, Sqlite>, key: &str, now: i64) -> Result<()> {
+    sqlx::query("UPDATE capability_effects SET committed_at_ms=? WHERE effect_key=? AND committed_at_ms IS NULL")
+        .bind(now)
+        .bind(key)
+        .execute(&mut **tx)
+        .await
+        .map_err(unavailable)?;
+    Ok(())
+}
+
+pub(super) async fn require_committed(
+    tx: &mut Transaction<'_, Sqlite>,
+    id: ClaimId,
+    slot: Option<i64>,
+) -> Result<()> {
+    let slot = slot.ok_or(ResourceError::Unavailable)?;
+    let recorded: bool = sqlx::query_scalar(
+        "SELECT EXISTS(SELECT 1 FROM capability_effects WHERE effect_key=? AND committed_at_ms IS NOT NULL)",
+    )
+    .bind(key(id, slot))
+    .fetch_one(&mut **tx)
+    .await
+    .map_err(unavailable)?;
+    if !recorded {
+        return Err(ResourceError::Conflict("capability_effect_not_committed"));
+    }
+    Ok(())
+}
+
+pub(super) async fn shadow(tx: &mut Transaction<'_, Sqlite>, id: ClaimId, now: i64) -> Result<()> {
+    let (key, _) = live_key(tx, id, now)
+        .await?
+        .ok_or(ResourceError::Unavailable)?;
+    prepare(tx, id, &key, None, now).await?;
+    committed(tx, &key, now).await
+}
+
+impl Store {
+    pub async fn prepare_capability_effect(
+        &self,
+        id: ClaimId,
+        target: Uuid,
+    ) -> Result<Option<PreparedEffect>> {
+        let mut tx = self.capability_runner_write().await?;
+        let now = now_ms();
+        let Some((key, deadline_at_ms)) = live_key(&mut tx, id, now).await? else {
+            return Ok(None);
+        };
+        prepare(&mut tx, id, &key, Some(target), now).await?;
+        self.commit_capability_runner(tx).await?;
+        Ok(Some(PreparedEffect {
+            id,
+            target,
+            key,
+            deadline_at_ms,
+        }))
+    }
+
+    /// Apply against the target's own durable key, then acknowledge in Core.
+    /// The bounded writer transaction fences lifecycle changes during the
+    /// call. Losing this transaction after target commit replays the same key.
+    pub async fn commit_capability_effect(
+        &self,
+        effect: &PreparedEffect,
+        target: &impl EffectTarget,
+    ) -> Result<bool> {
+        let mut tx = self.capability_runner_write().await?;
+        let now = now_ms();
+        if target.id() != effect.target
+            || live_key(&mut tx, effect.id, now).await?
+                != Some((effect.key.clone(), effect.deadline_at_ms))
+        {
+            return Ok(false);
+        }
+        let already = prepared_state(&mut tx, &effect.key, Some(effect.target.to_string())).await?;
+        if !already {
+            self.check_registry_writes()?;
+            let budget = (effect.deadline_at_ms - now).min(1_000) as u64;
+            tokio::time::timeout(Duration::from_millis(budget), target.apply_once(effect))
+                .await
+                .map_err(unavailable)?
+                .map_err(unavailable)?;
+            let acknowledged = now_ms();
+            if acknowledged >= effect.deadline_at_ms {
+                return Ok(false);
+            }
+            committed(&mut tx, &effect.key, acknowledged).await?;
+        }
+        self.commit_capability_runner(tx).await?;
+        Ok(true)
+    }
+}

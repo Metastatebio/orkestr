@@ -23,6 +23,7 @@ const STEPS: [Step; 2] = [
         pin: include_str!("../../migrations-down/0137_capability_runner.sha384"),
         guards: include_str!("../../migrations-down/0137_capability_runner.guards.json"),
         tables: &[
+            "capability_thread_alerts",
             "capability_effects",
             "capability_hook_failures",
             "capability_hook_cursors",

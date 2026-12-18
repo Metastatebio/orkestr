@@ -70,9 +70,16 @@ pub fn use_alerts(
     use_callback(move |()| stop_wait())
 }
 
-fn groups(alerts: &[OperatorAlert], state: AlertState) -> Vec<(&str, Vec<&OperatorAlert>)> {
+fn groups(
+    alerts: &[OperatorAlert],
+    state: AlertState,
+    digest: bool,
+) -> Vec<(&str, Vec<&OperatorAlert>)> {
     let mut by_source = BTreeMap::<&str, Vec<&OperatorAlert>>::new();
-    for alert in alerts.iter().filter(|alert| alert.state == state) {
+    for alert in alerts
+        .iter()
+        .filter(|alert| alert.state == state && alert.in_capability_digest() == digest)
+    {
         by_source.entry(&alert.source).or_default().push(alert);
     }
     let mut groups: Vec<_> = by_source.into_iter().collect();
@@ -111,14 +118,20 @@ pub fn Alerts(now_ms: i64) -> Element {
                 if snapshot.truncated {
                     p { class: "ledger-status", "Showing the most recent alerts. Some alerts are omitted." }
                 }
-                {render_groups(&snapshot.alerts, AlertState::Firing, now_ms)}
+                {render_groups(&snapshot.alerts, AlertState::Firing, false, now_ms)}
+                if snapshot.alerts.iter().any(OperatorAlert::in_capability_digest) {
+                    details { class: "operator-alerts-resolved",
+                        summary { "Capability alert digest" }
+                        {render_groups(&snapshot.alerts, AlertState::Firing, true, now_ms)}
+                    }
+                }
                 if snapshot.totals.resolved > 0 {
                     details { class: "operator-alerts-resolved",
                         summary { "Resolved ({snapshot.totals.resolved})" }
                         if !snapshot.alerts.iter().any(|alert| alert.state == AlertState::Resolved) {
                             p { class: "ledger-status", "Resolved alerts are omitted from this view." }
                         }
-                        {render_groups(&snapshot.alerts, AlertState::Resolved, now_ms)}
+                        {render_groups(&snapshot.alerts, AlertState::Resolved, false, now_ms)}
                     }
                 }
             } else if error.is_empty() {
@@ -128,9 +141,14 @@ pub fn Alerts(now_ms: i64) -> Element {
     }
 }
 
-fn render_groups(alerts: &[OperatorAlert], state: AlertState, now_ms: i64) -> Element {
+fn render_groups(
+    alerts: &[OperatorAlert],
+    state: AlertState,
+    digest: bool,
+    now_ms: i64,
+) -> Element {
     rsx! {
-        for (source, alerts) in groups(alerts, state) {
+        for (source, alerts) in groups(alerts, state, digest) {
             section { class: "ledger-group operator-alert-group", key: "{source}",
                 h3 { "{source}" }
                 ul { class: "ledger-cards",

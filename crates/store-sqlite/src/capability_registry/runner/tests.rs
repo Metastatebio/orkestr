@@ -1,11 +1,10 @@
 use super::*;
-use crate::capability_registry::tests::{
-    change, fixture, health, install, sample, Scratch, BROWSER,
-};
-use orkestr_v2_contracts::capability::registry::*;
-use serde_json::json;
+use crate::capability_registry::tests::{change, fixture, health, install, sample, BROWSER};
+use serde_json::{json, Value};
+use sqlx::sqlite::{SqliteConnectOptions, SqlitePoolOptions};
+use std::{path::Path, process::Command};
 
-const HOOK_EVENT: &str = "fixture.received";
+const EVENT: &str = "fixture.received";
 
 async fn activate(store: &Store, proposal: &CapabilityProposal) {
     let package = install(store, proposal).await;
@@ -17,378 +16,519 @@ async fn activate(store: &Store, proposal: &CapabilityProposal) {
         .unwrap();
 }
 
-/// A watcher whose trigger is changed after `sample` built the base manifest.
-fn watcher_with(chat: &ConversationId, trigger: serde_json::Value) -> CapabilityProposal {
-    let mut proposal = sample("watcher", "1.0.0", chat);
-    let mut body = serde_json::to_value(&proposal.manifest).unwrap();
-    body["trigger"] = trigger;
-    proposal.manifest = serde_json::from_value(body).unwrap();
-    proposal
+fn manifest_change(proposal: &mut CapabilityProposal, update: impl FnOnce(&mut Value)) {
+    let mut manifest = serde_json::to_value(&proposal.manifest).unwrap();
+    update(&mut manifest);
+    proposal.manifest = serde_json::from_value(manifest).unwrap();
 }
 
-async fn effects(store: &Store) -> i64 {
-    sqlx::query_scalar("SELECT count(*) FROM capability_effects")
-        .fetch_one(&store.pool)
+async fn publish(store: &Store, owner: &OwnerId, key: &str, now: i64) -> Result<()> {
+    let mut tx = store.capability_runner_write().await?;
+    append_event(&mut tx, owner, EVENT, key, "{}", now).await?;
+    store.commit_capability_runner(tx).await
+}
+
+async fn hook(store: &Store, owner: &OwnerId, at: i64) -> Vec<HookDelivery> {
+    let mut tx = store.capability_runner_write().await.unwrap();
+    let claims = hooks::claim(&mut tx, &owner.to_string(), at).await.unwrap();
+    store.commit_capability_runner(tx).await.unwrap();
+    claims
+}
+
+async fn watch(store: &Store, owner: &OwnerId, at: i64) -> Vec<WatchClaim> {
+    let mut tx = store.capability_runner_write().await.unwrap();
+    let claims = watchers::claim(&mut tx, &owner.to_string(), at)
         .await
-        .unwrap()
+        .unwrap();
+    store.commit_capability_runner(tx).await.unwrap();
+    claims
 }
 
-async fn alerts(store: &Store, name: &str) -> Vec<(String, bool, String, String)> {
+async fn finish(store: &Store, id: ClaimId, outcome: RunOutcome, at: i64) -> Result<Completion> {
+    let mut tx = store.capability_runner_write().await?;
+    let result = complete(&mut tx, id, outcome, at).await?;
+    store.commit_capability_runner(tx).await?;
+    Ok(result)
+}
+
+async fn durables(store: &Store) -> (i64, i64, i64, i64, i64, i64) {
     sqlx::query_as(
-        "SELECT severity,action_item,action,state FROM operator_alerts WHERE name=? ORDER BY id",
+        "SELECT (SELECT count(*) FROM capability_events),
+                (SELECT count(*) FROM capability_watch_timers),
+                (SELECT count(*) FROM capability_hook_cursors),
+                (SELECT count(*) FROM capability_effects),
+                (SELECT count(*) FROM capability_thread_alerts),
+                (SELECT count(*) FROM conversation_posts)",
     )
-    .bind(name)
-    .fetch_all(&store.pool)
+    .fetch_one(&store.pool)
     .await
     .unwrap()
 }
 
-fn base() -> i64 {
-    now_ms()
-}
-
 #[tokio::test]
-async fn restart_recovers_a_pending_timer_and_a_leased_hook_with_one_effect_each() {
+async fn switch_off_reopen_closes_all_runner_writes_with_active_and_pending_rows() {
     let (scratch, store, chat, owner) = fixture().await;
+    let proposal = sample("hook", "1.0.0", &chat);
+    activate(&store, &proposal).await;
     activate(&store, &sample("watcher", "1.0.0", &chat)).await;
-    activate(&store, &sample("hook", "1.0.0", &chat)).await;
-    let now = base();
-    let synced = store.sync_capability_runner(now).await.unwrap();
-    assert_eq!(
-        (synced.schedules_created, synced.subscriptions_created),
-        (1, 1)
-    );
-    store
-        .publish_capability_event(&owner, HOOK_EVENT, "e1", &json!({"n": 1}))
-        .await
-        .unwrap();
-    // A runner claims the delivery and the process dies before reporting.
-    let first = store.claim_hook_deliveries(now, 10).await.unwrap();
-    assert_eq!(first.len(), 1);
-    assert!(store
-        .claim_hook_deliveries(now + 1, 10)
+    let now = now_ms();
+    publish(&store, &owner, "pending", now).await.unwrap();
+    let leased = hook(&store, &owner, now).await.remove(0);
+    let watch = watch(&store, &owner, now + 16 * 60_000).await.remove(0);
+    let target = Target::new(None).await;
+    let prepared = store
+        .prepare_capability_effect(leased.id, target.id())
         .await
         .unwrap()
-        .is_empty());
+        .unwrap();
+    let before = durables(&store).await;
     store.close().await;
 
-    let store = Store::open(&scratch.db()).await.unwrap();
-    assert_eq!(
-        store.sync_capability_runner(now + 1).await.unwrap(),
-        RunnerSync::default(),
-        "recovery creates nothing twice"
-    );
-    // The leased event is delivered again once its lease lapsed.
-    let later = now + 16 * 60_000;
-    let again = store.claim_hook_deliveries(later, 10).await.unwrap();
-    assert_eq!(again.len(), 1);
-    assert_eq!(again[0].event_seq, first[0].event_seq);
-    assert_eq!(again[0].effect_key, first[0].effect_key);
-    // The pending timer survived and is claimed at its slot.
-    let claims = store.claim_watcher_runs(later).await.unwrap();
-    assert_eq!(claims.len(), 1);
-    assert_eq!(
-        store
-            .finish_watcher_run(claims[0].run_id, &RunOutcome::Succeeded, later)
-            .await
-            .unwrap(),
-        Completion::Applied
-    );
-    assert_eq!(
-        store
-            .complete_hook_delivery(
-                again[0].capability_seq,
-                again[0].event_seq,
-                &RunOutcome::Succeeded,
-                later
-            )
-            .await
-            .unwrap(),
-        Completion::Applied
-    );
-    assert_eq!(effects(&store).await, 2);
-    assert!(store
-        .claim_hook_deliveries(later + 1, 10)
+    let shadow = Store::open(&scratch.db()).await.unwrap();
+    assert!(matches!(
+        publish(&shadow, &owner, "blocked", now).await,
+        Err(LOCK_OPERATIONS_DISABLED)
+    ));
+    assert!(matches!(
+        shadow.claim_hook_deliveries(&owner).await,
+        Err(LOCK_OPERATIONS_DISABLED)
+    ));
+    assert!(matches!(
+        shadow.claim_watcher_runs(&owner).await,
+        Err(LOCK_OPERATIONS_DISABLED)
+    ));
+    assert!(matches!(
+        shadow
+            .prepare_capability_effect(watch.id, target.id())
+            .await,
+        Err(LOCK_OPERATIONS_DISABLED)
+    ));
+    assert!(matches!(
+        shadow.commit_capability_effect(&prepared, &target).await,
+        Err(LOCK_OPERATIONS_DISABLED)
+    ));
+    for id in [leased.id, watch.id] {
+        assert!(matches!(
+            shadow
+                .complete_capability_claim(id, RunOutcome::Succeeded)
+                .await,
+            Err(LOCK_OPERATIONS_DISABLED)
+        ));
+    }
+    shadow.advance_capability_shadow().await.unwrap();
+    shadow
+        .change_capability_lifecycle(
+            BROWSER,
+            &proposal.manifest.v1().id,
+            &proposal.manifest.v1().version,
+            &LifecycleAction::Disable,
+        )
         .await
-        .unwrap()
-        .is_empty());
+        .unwrap();
+    assert_eq!(durables(&shadow).await, before);
+    assert_eq!(target.mutations().await, 0);
 }
 
 #[tokio::test]
-async fn replaying_an_event_and_its_report_twice_has_one_effect() {
+async fn lifecycle_registers_at_activation_and_fences_old_attempts_without_reconciliation() {
     let (_scratch, store, chat, owner) = fixture().await;
-    activate(&store, &sample("hook", "1.0.0", &chat)).await;
-    let now = base();
-    store.sync_capability_runner(now).await.unwrap();
-    let sent = store
-        .publish_capability_event(&owner, HOOK_EVENT, "same", &json!({"a": 1}))
-        .await
-        .unwrap();
-    let replay = store
-        .publish_capability_event(&owner, HOOK_EVENT, "same", &json!({"a": 1}))
-        .await
-        .unwrap();
-    assert!(!sent.duplicate && replay.duplicate && replay.seq == sent.seq);
-    assert!(matches!(
-        store
-            .publish_capability_event(&owner, HOOK_EVENT, "same", &json!({"a": 2}))
-            .await,
-        Err(ResourceError::Conflict("capability_event_key_reuse"))
-    ));
-    assert!(matches!(
-        store
-            .publish_capability_event(&owner, "NotTyped", "k", &json!({}))
-            .await,
-        Err(ResourceError::Invalid)
-    ));
-    // Two runners hold the same event across a lease expiry and both report.
-    let a = store
-        .claim_hook_deliveries(now, 10)
-        .await
-        .unwrap()
-        .remove(0);
-    let b = store
-        .claim_hook_deliveries(now + 61_000, 10)
-        .await
-        .unwrap()
-        .remove(0);
-    assert_eq!(a.effect_key, b.effect_key);
-    let done = |at| {
-        store.complete_hook_delivery(a.capability_seq, a.event_seq, &RunOutcome::Succeeded, at)
-    };
-    assert_eq!(done(now + 62_000).await.unwrap(), Completion::Applied);
-    assert_eq!(done(now + 63_000).await.unwrap(), Completion::Duplicate);
-    assert_eq!(effects(&store).await, 1);
-}
+    let mut proposal = sample("hook", "1.0.0", &chat);
+    manifest_change(&mut proposal, |m| {
+        m["subscribes"] = json!(["capability.state_changed"])
+    });
+    let watcher = sample("watcher", "1.0.0", &chat);
+    activate(&store, &proposal).await;
+    activate(&store, &watcher).await;
 
-#[tokio::test]
-async fn exhausted_hook_delivery_dead_letters_and_alerts_the_owner_route() {
-    let (_scratch, store, chat, owner) = fixture().await;
-    activate(&store, &sample("hook", "1.0.0", &chat)).await;
-    let mut now = base();
-    store.sync_capability_runner(now).await.unwrap();
-    for key in ["poison", "next"] {
-        store
-            .publish_capability_event(&owner, HOOK_EVENT, key, &json!({}))
+    let now = now_ms();
+    let first = hook(&store, &owner, now).await.remove(0);
+    assert_eq!(first.event_name, "capability.state_changed");
+    assert_eq!(
+        serde_json::from_str::<Value>(&first.payload).unwrap(),
+        json!({"capability_id":"example.hook","version":"1.0.0","transition":"activated"})
+    );
+    let timer = watch(&store, &owner, now + 16 * 60_000).await.remove(0);
+    for proposal in [&proposal, &watcher] {
+        change(&store, proposal, LifecycleAction::Disable)
             .await
             .unwrap();
     }
-    let mut last = None;
-    for attempt in 1..=HOOK_ATTEMPTS {
-        let claim = store
-            .claim_hook_deliveries(now, 10)
-            .await
-            .unwrap()
-            .remove(0);
-        assert_eq!(claim.attempt, attempt);
-        let result = store
-            .complete_hook_delivery(
-                claim.capability_seq,
-                claim.event_seq,
-                &RunOutcome::Failed("boom\nline".into()),
-                now,
-            )
-            .await
-            .unwrap();
-        if let Completion::RetryAt(at) = result {
-            assert!(store
-                .claim_hook_deliveries(at - 1, 10)
+    assert!(hook(&store, &owner, now).await.is_empty());
+    assert!(watch(&store, &owner, now + 16 * 60_000).await.is_empty());
+
+    change(&store, &proposal, LifecycleAction::Activate)
+        .await
+        .unwrap();
+    change(&store, &watcher, LifecycleAction::Activate)
+        .await
+        .unwrap();
+    let current = hook(&store, &owner, now + 1_000).await.remove(0);
+    assert_ne!(current.id.generation, first.id.generation);
+    assert!(current.event_seq > first.event_seq);
+    for old in [first.id, timer.id] {
+        assert_eq!(
+            finish(&store, old, RunOutcome::Succeeded, now)
                 .await
-                .unwrap()
-                .is_empty());
-            now = at;
-        }
-        last = Some(result);
+                .unwrap(),
+            Completion::Released
+        );
     }
-    assert_eq!(last, Some(Completion::DeadLettered));
-    assert_eq!(effects(&store).await, 0);
-    let rows = alerts(&store, "hook_dead_letter").await;
-    assert_eq!(rows.len(), 1);
-    // The default route is info; a dead letter still raises an action item.
-    assert_eq!(rows[0].0, "warn");
-    assert!(rows[0].1 && rows[0].2.contains("thread:sample-maintainer") && rows[0].3 == "firing");
-    // The poison event no longer blocks the subscriber.
-    let next = store.claim_hook_deliveries(now, 10).await.unwrap();
-    assert_eq!(next.len(), 1);
-    assert!(next[0].payload == "{}" && next[0].attempt == 1);
-    let dead: i64 =
-        sqlx::query_scalar("SELECT count(*) FROM capability_hook_failures WHERE state='dead'")
+
+    change(&store, &proposal, LifecycleAction::Disable)
+        .await
+        .unwrap();
+    let mut replacement = sample("hook", "2.0.0", &chat);
+    manifest_change(&mut replacement, |m| {
+        m["subscribes"] = json!(["capability.state_changed"])
+    });
+    activate(&store, &replacement).await;
+    let newer = hook(&store, &owner, now + 1_000).await.remove(0);
+    assert_ne!(current.id.capability_seq, newer.id.capability_seq);
+    assert_eq!(
+        finish(&store, current.id, RunOutcome::Succeeded, now)
+            .await
+            .unwrap(),
+        Completion::Released
+    );
+}
+
+#[tokio::test]
+async fn hook_leases_fence_unclaimed_duplicate_expired_and_superseded_reports() {
+    let (_scratch, store, chat, owner) = fixture().await;
+    activate(&store, &sample("hook", "1.0.0", &chat)).await;
+    let mut now = now_ms();
+    publish(&store, &owner, "poison", now).await.unwrap();
+    publish(&store, &owner, "next", now).await.unwrap();
+    let mut first = None;
+    for attempt in 1..=5 {
+        let claim = hook(&store, &owner, now).await.remove(0);
+        let earlier = *first.get_or_insert(claim.id);
+        assert_eq!(claim.attempt, attempt);
+        assert_eq!(claim.event_seq, 3);
+        let forged = ClaimId {
+            attempt_id: Uuid::new_v4(),
+            ..claim.id
+        };
+        for stale in [forged, earlier].into_iter().filter(|id| *id != claim.id) {
+            assert_eq!(
+                finish(
+                    &store,
+                    stale,
+                    RunOutcome::Failed(FailureCode::WorkerFailed),
+                    now
+                )
+                .await
+                .unwrap(),
+                Completion::Released
+            );
+        }
+        now = claim.deadline_at_ms;
+        if attempt == 1 {
+            assert_eq!(
+                finish(&store, claim.id, RunOutcome::Succeeded, now)
+                    .await
+                    .unwrap(),
+                Completion::Released
+            );
+            assert_eq!(
+                finish(
+                    &store,
+                    claim.id,
+                    RunOutcome::Failed(FailureCode::WorkerFailed),
+                    now
+                )
+                .await
+                .unwrap(),
+                Completion::Released
+            );
+        }
+        assert!(hook(&store, &owner, now).await.is_empty());
+        now += 100_000;
+    }
+    let next = hook(&store, &owner, now).await.remove(0);
+    assert_eq!(next.attempt, 1);
+    assert_eq!(next.event_seq, 4);
+    let dead: (i64, String) =
+        sqlx::query_as("SELECT attempts,failure_code FROM capability_hook_failures")
             .fetch_one(&store.pool)
             .await
             .unwrap();
-    assert_eq!(dead, 1);
+    assert_eq!(dead, (5, "deadline_exceeded".into()));
+}
+
+struct Target {
+    pool: sqlx::SqlitePool,
+    crash_after_commit: bool,
+    rejected_body: Option<String>,
+}
+
+impl Target {
+    async fn new(path: Option<&Path>) -> Self {
+        let options = path.map_or_else(
+            || "sqlite::memory:".parse().unwrap(),
+            |path| {
+                SqliteConnectOptions::new()
+                    .filename(path)
+                    .create_if_missing(true)
+            },
+        );
+        let pool = SqlitePoolOptions::new()
+            .max_connections(1)
+            .connect_with(options)
+            .await
+            .unwrap();
+        sqlx::query("CREATE TABLE receipts(key TEXT PRIMARY KEY)")
+            .execute(&pool)
+            .await
+            .unwrap();
+        sqlx::query("CREATE TABLE effects(count INTEGER NOT NULL)")
+            .execute(&pool)
+            .await
+            .unwrap();
+        sqlx::query("INSERT INTO effects VALUES(0)")
+            .execute(&pool)
+            .await
+            .unwrap();
+        Self {
+            pool,
+            crash_after_commit: false,
+            rejected_body: None,
+        }
+    }
+
+    async fn open_for_crash(path: &Path) -> Self {
+        let pool = SqlitePoolOptions::new()
+            .max_connections(1)
+            .connect_with(SqliteConnectOptions::new().filename(path))
+            .await
+            .unwrap();
+        Self {
+            pool,
+            crash_after_commit: true,
+            rejected_body: None,
+        }
+    }
+
+    async fn mutations(&self) -> i64 {
+        sqlx::query_scalar("SELECT count FROM effects")
+            .fetch_one(&self.pool)
+            .await
+            .unwrap()
+    }
+}
+
+impl EffectTarget for Target {
+    fn id(&self) -> Uuid {
+        Uuid::from_u128(42)
+    }
+
+    async fn apply_once(
+        &self,
+        effect: &PreparedEffect,
+    ) -> std::result::Result<(), EffectTargetError> {
+        if self.rejected_body.is_some() {
+            return Err(EffectTargetError);
+        }
+        let mut tx = self.pool.begin().await.map_err(|_| EffectTargetError)?;
+        let first = sqlx::query("INSERT INTO receipts VALUES(?) ON CONFLICT DO NOTHING")
+            .bind(effect.key())
+            .execute(&mut *tx)
+            .await
+            .map_err(|_| EffectTargetError)?;
+        if first.rows_affected() != 0 {
+            if now_ms() >= effect.deadline_at_ms() {
+                return Err(EffectTargetError);
+            }
+            sqlx::query("UPDATE effects SET count=count+1")
+                .execute(&mut *tx)
+                .await
+                .map_err(|_| EffectTargetError)?;
+        }
+        tx.commit().await.map_err(|_| EffectTargetError)?;
+        if self.crash_after_commit {
+            std::process::exit(73);
+        }
+        Ok(())
+    }
 }
 
 #[tokio::test]
-async fn disabling_a_capability_releases_its_schedule_and_subscription() {
-    let (_scratch, store, chat, owner) = fixture().await;
-    let watcher = sample("watcher", "1.0.0", &chat);
-    let hook = sample("hook", "1.0.0", &chat);
-    activate(&store, &watcher).await;
-    activate(&store, &hook).await;
-    let now = base();
-    store.sync_capability_runner(now).await.unwrap();
+async fn crash_after_target_commit() {
+    let Some(core) = std::env::var_os("CAPABILITY_EFFECT_CRASH_DB").map(std::path::PathBuf::from)
+    else {
+        return;
+    };
+    let store = Store::open(&core)
+        .await
+        .unwrap()
+        .with_capability_lock_operations(true);
+    let (owner, _) = store.credentials("synthetic-owner").await.unwrap().unwrap();
+    let claim = store.claim_hook_deliveries(&owner).await.unwrap().remove(0);
+    let target = Target::open_for_crash(&core.with_file_name("effect-target.sqlite3")).await;
+    let effect = store
+        .prepare_capability_effect(claim.id, target.id())
+        .await
+        .unwrap()
+        .unwrap();
     store
-        .publish_capability_event(&owner, HOOK_EVENT, "e", &json!({}))
+        .commit_capability_effect(&effect, &target)
         .await
         .unwrap();
-    let hook_claim = store
-        .claim_hook_deliveries(now, 10)
-        .await
-        .unwrap()
-        .remove(0);
-    let watch_claim = store
-        .claim_watcher_runs(now + 16 * 60_000)
-        .await
-        .unwrap()
-        .remove(0);
-
-    change(&store, &watcher, LifecycleAction::Disable)
-        .await
-        .unwrap();
-    change(&store, &hook, LifecycleAction::Disable)
-        .await
-        .unwrap();
-    let released = store.sync_capability_runner(now + 1).await.unwrap();
-    assert_eq!(
-        (released.schedules_released, released.subscriptions_released),
-        (1, 1)
-    );
-    assert!(store
-        .claim_watcher_runs(now + 60 * 60_000)
-        .await
-        .unwrap()
-        .is_empty());
-    assert!(store
-        .claim_hook_deliveries(now + 60 * 60_000, 10)
-        .await
-        .unwrap()
-        .is_empty());
-    // Late reports from the released runners cannot write.
-    assert_eq!(
-        store
-            .finish_watcher_run(watch_claim.run_id, &RunOutcome::Succeeded, now)
-            .await
-            .unwrap(),
-        Completion::Released
-    );
-    assert_eq!(
-        store
-            .complete_hook_delivery(
-                hook_claim.capability_seq,
-                hook_claim.event_seq,
-                &RunOutcome::Succeeded,
-                now
-            )
-            .await
-            .unwrap(),
-        Completion::Released
-    );
-    assert_eq!(effects(&store).await, 0);
+    panic!("worker must terminate after the target commit");
 }
 
 #[tokio::test]
-async fn watcher_deadline_retry_and_exhaustion_use_the_durable_timer() {
-    let (_scratch, store, chat, _) = fixture().await;
-    let proposal = watcher_with(
-        &chat,
-        json!({"schedule":"*:0/15","deadline":"1m","overlap":"skip","retry":{"max_attempts":2,"backoff":"10s"}}),
+async fn target_applies_once_across_process_crash_and_reclaimed_attempt() {
+    let (scratch, store, chat, owner) = fixture().await;
+    activate(&store, &sample("hook", "1.0.0", &chat)).await;
+    publish(&store, &owner, "effect", now_ms()).await.unwrap();
+    let core = scratch.db();
+    let target = Target::new(Some(&core.with_file_name("effect-target.sqlite3"))).await;
+    store.close().await;
+
+    let test = format!(
+        "{}::crash_after_target_commit",
+        module_path!().split_once("::").unwrap().1
     );
-    activate(&store, &proposal).await;
-    let now = base();
-    store.sync_capability_runner(now).await.unwrap();
-    let slot = now + 15 * 60_000 - now % 60_000; // upper bound; the real slot is claimed below
-    let due = slot + 15 * 60_000;
-    let first = store.claim_watcher_runs(due).await.unwrap().remove(0);
-    assert_eq!(first.attempt, 1);
-    assert_eq!(first.deadline_at_ms, due + 60_000);
-    assert!(store.claim_watcher_runs(due + 1).await.unwrap().is_empty());
-    // The runner hangs. After the deadline Core fails the attempt and retries.
-    let overdue = first.deadline_at_ms;
-    assert!(store.claim_watcher_runs(overdue).await.unwrap().is_empty());
-    let retry = store
-        .claim_watcher_runs(overdue + 10_000)
+    let status = Command::new(std::env::current_exe().unwrap())
+        .args(["--exact", &test])
+        .env_clear()
+        .env("CAPABILITY_EFFECT_CRASH_DB", &core)
+        .status()
+        .unwrap();
+    assert_eq!(status.code(), Some(73));
+    assert_eq!(target.mutations().await, 1);
+    let store = Store::open(&core)
         .await
         .unwrap()
-        .remove(0);
-    assert_eq!(
-        (
-            retry.attempt,
-            retry.scheduled_at_ms,
-            retry.effect_key.as_str()
-        ),
-        (2, first.scheduled_at_ms, first.effect_key.as_str())
-    );
-    // The hung first runner reports late and cannot write.
-    assert_eq!(
-        store
-            .finish_watcher_run(first.run_id, &RunOutcome::Succeeded, overdue + 11_000)
-            .await
-            .unwrap(),
-        Completion::Released
-    );
-    assert_eq!(effects(&store).await, 0);
-    assert_eq!(
-        store
-            .finish_watcher_run(
-                retry.run_id,
-                &RunOutcome::Failed("still down".into()),
-                overdue + 12_000
-            )
-            .await
-            .unwrap(),
-        Completion::DeadLettered
-    );
-    let rows = alerts(&store, "watcher_failed").await;
-    assert_eq!(rows.len(), 1);
-    assert!(rows[0].1 && rows[0].2.contains("thread:sample-maintainer"));
-    // The next slot still runs after exhaustion, and success resolves the alert.
-    let later = overdue + 30 * 60_000;
-    let next = store.claim_watcher_runs(later).await.unwrap().remove(0);
-    assert_eq!(next.attempt, 1);
+        .with_capability_lock_operations(true);
+    let deadline: i64 = sqlx::query_scalar("SELECT lease_until_ms FROM capability_hook_cursors")
+        .fetch_one(&store.pool)
+        .await
+        .unwrap();
+    let earlier_key: String = sqlx::query_scalar(
+        "SELECT effect_key FROM capability_effects WHERE committed_at_ms IS NULL",
+    )
+    .fetch_one(&store.pool)
+    .await
+    .unwrap();
+    assert!(hook(&store, &owner, deadline).await.is_empty());
+    let retry = hook(&store, &owner, deadline + 5_000).await.remove(0);
+    assert!(matches!(
+        finish(&store, retry.id, RunOutcome::Succeeded, deadline + 5_000).await,
+        Err(ResourceError::Conflict("capability_effect_not_committed"))
+    ));
+    let permit = store
+        .prepare_capability_effect(retry.id, target.id())
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(permit.key(), earlier_key);
+    assert!(store
+        .commit_capability_effect(&permit, &target)
+        .await
+        .unwrap());
+    assert!(store
+        .commit_capability_effect(&permit, &target)
+        .await
+        .unwrap());
     assert_eq!(
         store
-            .finish_watcher_run(next.run_id, &RunOutcome::Succeeded, later)
+            .complete_capability_claim(retry.id, RunOutcome::Succeeded)
             .await
             .unwrap(),
         Completion::Applied
     );
-    assert_eq!(effects(&store).await, 1);
-    assert_eq!(alerts(&store, "watcher_failed").await[0].3, "resolved");
+    assert_eq!(target.mutations().await, 1);
 }
 
 #[tokio::test]
-async fn overlap_skip_drops_the_slot_and_queue_runs_it_once_after() {
-    for (overlap, queued_runs) in [("skip", 0), ("queue", 1)] {
-        let (_scratch, store, chat, _) = fixture().await;
-        let proposal = watcher_with(
-            &chat,
-            json!({"schedule":"*:0/15","deadline":"1h","overlap":overlap}),
-        );
-        activate(&store, &proposal).await;
-        let now = base();
-        store.sync_capability_runner(now).await.unwrap();
-        let due = now + 15 * 60_000;
-        let running = store.claim_watcher_runs(due).await.unwrap().remove(0);
-        let during = due + 16 * 60_000;
-        assert!(store.claim_watcher_runs(during).await.unwrap().is_empty());
+async fn watcher_report_at_deadline_cannot_record_a_success_before_timeout_poll() {
+    let (_scratch, store, chat, owner) = fixture().await;
+    activate(&store, &sample("watcher", "1.0.0", &chat)).await;
+    let claim = watch(&store, &owner, now_ms() + 16 * 60_000)
+        .await
+        .remove(0);
+    assert_eq!(
+        finish(
+            &store,
+            claim.id,
+            RunOutcome::Succeeded,
+            claim.deadline_at_ms
+        )
+        .await
+        .unwrap(),
+        Completion::Released
+    );
+    assert_eq!(durables(&store).await.3, 0);
+}
+
+#[tokio::test]
+async fn overlap_preserves_first_calendar_slot_during_execution_and_backoff() {
+    for mode in ["skip", "queue"] {
+        let (_scratch, store, chat, owner) = fixture().await;
+        let mut watcher = sample("watcher", "1.0.0", &chat);
+        manifest_change(&mut watcher, |m| {
+            m["trigger"] = json!({
+                "schedule":"*:0/15","deadline":"1h","overlap":mode,
+                "retry":{"max_attempts":2,"backoff":"1h"}
+            })
+        });
+        activate(&store, &watcher).await;
+        let first = watch(&store, &owner, now_ms() + 15 * 60_000)
+            .await
+            .remove(0);
+        let slot = first.scheduled_at_ms + 15 * 60_000;
+        let failure = finish(
+            &store,
+            first.id,
+            RunOutcome::Failed(FailureCode::WorkerFailed),
+            slot - 1,
+        )
+        .await
+        .unwrap();
+        let Completion::RetryAt(retry_at) = failure else {
+            panic!("{failure:?}");
+        };
+        assert!(watch(&store, &owner, slot + 1).await.is_empty());
+        let next = watch(&store, &owner, retry_at).await.remove(0);
         assert_eq!(
-            store
-                .finish_watcher_run(running.run_id, &RunOutcome::Succeeded, during + 1)
+            (next.scheduled_at_ms, next.attempt),
+            (first.scheduled_at_ms, 2)
+        );
+        let mut tx = store.capability_runner_write().await.unwrap();
+        effects::shadow(&mut tx, next.id, retry_at).await.unwrap();
+        store.commit_capability_runner(tx).await.unwrap();
+        assert_eq!(
+            finish(&store, next.id, RunOutcome::Succeeded, retry_at)
                 .await
                 .unwrap(),
             Completion::Applied
         );
-        let extra = store.claim_watcher_runs(during + 2).await.unwrap();
-        assert_eq!(extra.len(), queued_runs, "{overlap}");
-        assert_eq!(store.claim_watcher_runs(during + 3).await.unwrap().len(), 0);
+        let queued = watch(&store, &owner, retry_at).await;
+        if mode == "queue" {
+            assert_eq!(queued[0].scheduled_at_ms, slot);
+        } else {
+            assert!(queued.is_empty());
+        }
     }
 }
 
 #[tokio::test]
-async fn failed_health_raises_one_deduped_alert_and_recovery_resolves_it() {
-    let (_scratch, store, chat, _) = fixture().await;
-    let proposal = sample("watcher", "1.0.0", &chat);
+async fn urgent_alert_reaches_named_thread_and_routine_warning_reaches_digest() {
+    let (_scratch, store, chat, owner) = fixture().await;
+    let mut proposal = sample("watcher", "1.0.0", &chat);
+    manifest_change(&mut proposal, |m| {
+        m["owner"]["thread"] = json!("thread:sample-maintainer");
+        m["alert_route"]["default"] = json!("warn");
+        m["trigger"]["schedule"] = json!("Mon *-*-* 03:00");
+    });
+    sqlx::query(
+        "INSERT INTO conversation_lineage(owner_id,conversation_id,source_instance,source_thread_id,recorded_at_ms)
+         VALUES(?,?,'fixture','sample-maintainer',?)",
+    )
+    .bind(owner.to_string()).bind(chat.to_string()).bind(now_ms())
+    .execute(&store.pool).await.unwrap();
     let package = install(&store, &proposal).await;
     health(&store, &proposal, &package, ProbeResult::Healthy)
         .await
@@ -399,60 +539,119 @@ async fn failed_health_raises_one_deduped_alert_and_recovery_resolves_it() {
     health(&store, &proposal, &package, ProbeResult::Failed)
         .await
         .unwrap();
-    let now = base();
-    assert_eq!(store.raise_capability_health_alerts(now).await.unwrap(), 1);
-    assert_eq!(
-        store.raise_capability_health_alerts(now + 1).await.unwrap(),
-        1
-    );
-    let rows = alerts(&store, "health_failed").await;
-    // Routine failure follows the info route: a digest line, not an action item.
-    assert_eq!(rows.len(), 1);
-    assert_eq!((rows[0].0.as_str(), rows[0].1), ("info", false));
-    let count: i64 =
-        sqlx::query_scalar("SELECT count FROM operator_alerts WHERE name='health_failed'")
-            .fetch_one(&store.pool)
+    let mut tx = store.capability_runner_write().await.unwrap();
+    shadow_pass(&mut tx, &owner, now_ms()).await.unwrap();
+    shadow_pass(&mut tx, &owner, now_ms()).await.unwrap();
+    store.commit_capability_runner(tx).await.unwrap();
+    let posts: Vec<(String, String)> =
+        sqlx::query_as("SELECT conversation_id,text FROM conversation_posts")
+            .fetch_all(&store.pool)
             .await
             .unwrap();
-    assert_eq!(count, 1, "the same observation does not repeat");
+    assert_eq!(posts.len(), 1);
+    assert_eq!(posts[0].0, chat.to_string());
+    assert!(posts[0].1.contains("unsupported"));
+    let digest: (String, bool, i64) = sqlx::query_as(
+        "SELECT severity,action_item,count FROM operator_alerts WHERE name='health_failed'",
+    )
+    .fetch_one(&store.pool)
+    .await
+    .unwrap();
+    assert_eq!(digest, ("warn".into(), false, 1));
+    let snapshot = store.operator_alerts(BROWSER).await.unwrap();
+    let routine: Vec<_> = snapshot
+        .alerts
+        .iter()
+        .filter(|alert| alert.in_capability_digest())
+        .collect();
+    assert_eq!(routine.len(), 1);
+    assert_eq!(routine[0].name, "health_failed");
+
     health(&store, &proposal, &package, ProbeResult::Healthy)
         .await
         .unwrap();
-    store.raise_capability_health_alerts(base()).await.unwrap();
-    assert_eq!(alerts(&store, "health_failed").await[0].3, "resolved");
+    let mut tx = store.capability_runner_write().await.unwrap();
+    alerts::health(&mut tx, &owner.to_string(), now_ms())
+        .await
+        .unwrap();
+    store.commit_capability_runner(tx).await.unwrap();
+    let state: String =
+        sqlx::query_scalar("SELECT state FROM operator_alerts WHERE name='health_failed'")
+            .fetch_one(&store.pool)
+            .await
+            .unwrap();
+    assert_eq!(state, "resolved");
 }
 
 #[tokio::test]
-async fn unsupported_schedule_is_refused_with_an_alert_not_guessed() {
-    let (_scratch, store, chat, _) = fixture().await;
-    let proposal = watcher_with(
-        &chat,
-        json!({"schedule":"Mon *-*-* 03:00","deadline":"1m","overlap":"skip"}),
-    );
+async fn failure_reports_are_bounded_and_the_dead_letter_advances_the_cursor() {
+    let (_scratch, store, chat, owner) = fixture().await;
+    let mut proposal = sample("hook", "1.0.0", &chat);
+    manifest_change(&mut proposal, |m| {
+        m["owner"]["thread"] = json!(format!("thread:{chat}"))
+    });
     activate(&store, &proposal).await;
-    let report = store.sync_capability_runner(base()).await.unwrap();
-    assert_eq!((report.schedules_created, report.refused_schedules), (0, 1));
-    assert_eq!(alerts(&store, "schedule_unsupported").await.len(), 1);
+    let mut now = now_ms();
+    publish(&store, &owner, "poison", now).await.unwrap();
+    publish(&store, &owner, "next", now).await.unwrap();
+
+    let raw = format!("synthetic credential marker\n{}", "💥".repeat(200));
+    let mut target = Target::new(None).await;
+    target.rejected_body = Some(raw.clone());
+    for attempt in 1..=5 {
+        let claim = hook(&store, &owner, now).await.remove(0);
+        let permit = store
+            .prepare_capability_effect(claim.id, target.id())
+            .await
+            .unwrap()
+            .unwrap();
+        assert!(store
+            .commit_capability_effect(&permit, &target)
+            .await
+            .is_err());
+        let result = finish(
+            &store,
+            claim.id,
+            RunOutcome::Failed(FailureCode::WorkerFailed),
+            now,
+        )
+        .await
+        .unwrap();
+        if attempt == 5 {
+            assert_eq!(result, Completion::DeadLettered);
+        } else if let Completion::RetryAt(at) = result {
+            now = at;
+        }
+    }
+    assert_eq!(hook(&store, &owner, now).await[0].event_seq, 4);
+    let (code, what): (String, String) = sqlx::query_as(
+        "SELECT failure_code,what FROM capability_hook_failures CROSS JOIN operator_alerts WHERE name='hook_dead_letter'",
+    ).fetch_one(&store.pool).await.unwrap();
+    let mut tx = store.capability_runner_write().await.unwrap();
+    alerts::dispatch(&mut tx, &owner.to_string(), now)
+        .await
+        .unwrap();
+    store.commit_capability_runner(tx).await.unwrap();
+    let text: String =
+        sqlx::query_scalar("SELECT text FROM conversation_posts WHERE conversation_id=?")
+            .bind(chat.to_string())
+            .fetch_one(&store.pool)
+            .await
+            .unwrap();
+    assert!(!text.contains("synthetic credential marker") && text.len() <= 512);
+    assert_eq!(target.mutations().await, 0);
+    assert_eq!(
+        (code.as_str(), what.as_str()),
+        ("worker_failed", "worker_failed")
+    );
 }
 
 #[tokio::test]
-async fn nothing_runs_or_holds_a_schedule_unless_active_and_writes_follow_the_fence() {
-    let (_scratch, store, chat, _) = fixture().await;
-    let proposal = sample("watcher", "1.0.0", &chat);
-    install(&store, &proposal).await; // installed, not active
-    assert_eq!(
-        store.sync_capability_runner(base()).await.unwrap(),
-        RunnerSync::default()
-    );
-    let held = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(true));
-    let probe = held.clone();
-    let store =
-        store.with_capability_write_fence(move || probe.load(std::sync::atomic::Ordering::SeqCst));
+async fn maintenance_fence_refuses_enabled_runner_writes() {
+    let (_scratch, store, _, owner) = fixture().await;
+    let store = store.with_capability_write_fence(|| true);
     assert!(matches!(
-        store.claim_watcher_runs(base()).await,
+        store.claim_hook_deliveries(&owner).await,
         Err(ResourceError::Conflict("capability_maintenance"))
     ));
-    held.store(false, std::sync::atomic::Ordering::SeqCst);
-    assert!(store.claim_watcher_runs(base()).await.unwrap().is_empty());
-    let _ = (Scratch::new, BROWSER);
 }

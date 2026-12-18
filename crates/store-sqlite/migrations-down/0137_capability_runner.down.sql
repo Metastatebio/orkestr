@@ -1,3 +1,4 @@
+DROP TABLE capability_thread_alerts;
 DROP TABLE capability_effects;
 DROP TABLE capability_hook_failures;
 DROP TABLE capability_hook_cursors;
