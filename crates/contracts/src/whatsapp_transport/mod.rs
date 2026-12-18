@@ -283,5 +283,7 @@ pub enum EnvelopeV1 {
 }
 
 pub mod ingress;
+mod provider_ack;
+pub use provider_ack::ProviderAckObservation;
 #[cfg(test)]
 mod tests;

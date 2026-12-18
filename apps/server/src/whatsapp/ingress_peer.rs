@@ -6,7 +6,8 @@ use orkestr_v2_contracts::whatsapp_transport::ingress::{
     StageInboundAttachment, MAX_CONTROL_BYTES, MAX_MEDIA_BYTES,
 };
 use orkestr_v2_contracts::whatsapp_transport::{
-    ChatKind, Decimal, EnvelopeV1, FailedOperation, MediaKind, Scope, WireId,
+    ChatKind, Decimal, EnvelopeV1, FailedOperation, MediaKind, ProviderAckObservation, Scope,
+    WireId,
 };
 use orkestr_v2_store_sqlite::whatsapp_ingress::{
     self as intake, BindingScope, EventKind, Observation, Session,
@@ -127,6 +128,16 @@ impl Peer {
             account_id: current.account_id.as_str(),
             epoch: number(epoch)?,
         })
+    }
+
+    fn accept_provider_ack(&self, ack: ProviderAckObservation) -> Result<()> {
+        self.session(&ack.account_id, &ack.session_epoch)?;
+        if !ack.has_valid_correlation() {
+            return Err(StoreError::Invalid);
+        }
+        // This peer only owns ingress. Outbound settlement needs the egress
+        // attempt join, so consume these observations without creating state.
+        Ok(())
     }
 
     async fn observe(&self, event: ObserveInbound) -> Result<Value> {
@@ -344,7 +355,8 @@ async fn serve_frames<S: AsyncRead + AsyncWrite + Unpin>(
             stream.read_exact(&mut control).await?;
             let value: Value = serde_json::from_slice(&control)
                 .map_err(|_| io::Error::from(ErrorKind::InvalidData))?;
-            if value.get("kind").and_then(Value::as_str) == Some("request") {
+            let kind = value.get("kind").and_then(Value::as_str);
+            if kind == Some("request") {
                 let request: Request =
                     decode(value).map_err(|_| io::Error::from(ErrorKind::InvalidData))?;
                 let mut bytes = vec![0; media_len];
@@ -356,13 +368,17 @@ async fn serve_frames<S: AsyncRead + AsyncWrite + Unpin>(
                     Err(_) => json!({"kind":"response","id":id,"ok":false}),
                 };
                 write_frame(&mut stream, &response).await?;
-            } else if media_len == 0 {
+            } else if media_len != 0 {
+                return Err(io::Error::from(ErrorKind::InvalidData));
+            } else if kind == Some("provider_ack") {
+                decode(value)
+                    .and_then(|ack| peer.accept_provider_ack(ack))
+                    .map_err(|_| io::Error::from(ErrorKind::InvalidData))?;
+            } else {
                 let report = decode(value).map_err(|_| io::Error::from(ErrorKind::InvalidData))?;
                 peer.report(report)
                     .await
                     .map_err(|_| io::Error::from(ErrorKind::InvalidData))?;
-            } else {
-                return Err(io::Error::from(ErrorKind::InvalidData));
             }
             Ok(())
         };

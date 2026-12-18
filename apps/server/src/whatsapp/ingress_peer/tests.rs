@@ -432,6 +432,101 @@ async fn whatsapp_ingress_peer_retries_a_full_binding_on_the_same_session() {
 }
 
 #[tokio::test]
+async fn whatsapp_ingress_peer_keeps_the_grant_after_unmatched_provider_acks() {
+    let scratch = Scratch::new();
+    let store = Store::open(&scratch.0.join("core.sqlite")).await.unwrap();
+    setup_peer(&store).await;
+    let (mut client, server) = tokio::io::duplex(8192);
+    let serving = tokio::spawn(serve_frames(
+        server,
+        Peer {
+            store: store.clone(),
+            peer: "fixture-peer".into(),
+            session: None,
+        },
+    ));
+    let session = send(
+        &mut client,
+        rpc("grant_session", json!({"account_id":"fixture-account"})),
+        &[],
+    )
+    .await;
+    let epoch = &session["value"]["session_epoch"];
+    let mut ack = json!({
+        "kind":"provider_ack","account_id":"fixture-account","chat_id":"2000@c.us",
+        "session_epoch":epoch,"provider_message_id":"manual-send","observed_at_ms":"1234","ack":2
+    });
+    write_frame(&mut client, &ack).await.unwrap();
+    ack["chat_id"] = json!("9000@c.us");
+    write_frame(&mut client, &ack).await.unwrap();
+    ack["binding_id"] = json!("unknown-binding");
+    ack["send_id"] = json!("unknown-send");
+    ack["attempt_id"] = json!("unknown-attempt");
+    write_frame(&mut client, &ack).await.unwrap();
+
+    let result = send(
+        &mut client,
+        rpc(
+            "observe_inbound",
+            json!({
+                "account_id":"fixture-account","chat_id":"2000@c.us","chat_kind":"direct",
+                "session_epoch":epoch,"event_id":"event-1","provider_message_id":"source-1",
+                "sender_id":"2000@c.us","from_me":false,"observed_at_ms":"1235",
+                "change":"message","provider_class":"chat","media_kind":null
+            }),
+        ),
+        &[],
+    )
+    .await;
+    assert_eq!(result["value"]["sequence"], "1");
+    assert!(result["value"].get("receipt").is_none());
+
+    drop(client);
+    serving.await.unwrap().unwrap();
+    store.close().await;
+}
+
+#[tokio::test]
+async fn whatsapp_ingress_peer_fences_provider_acks_to_the_granted_account_and_epoch() {
+    let scratch = Scratch::new();
+    let store = Store::open(&scratch.0.join("core.sqlite")).await.unwrap();
+    setup_peer(&store).await;
+    for (field, invalid) in [
+        ("account_id", "other-account"),
+        ("session_epoch", "0"),
+        ("binding_id", "partial-correlation"),
+    ] {
+        let (mut client, server) = tokio::io::duplex(8192);
+        let serving = tokio::spawn(serve_frames(
+            server,
+            Peer {
+                store: store.clone(),
+                peer: "fixture-peer".into(),
+                session: None,
+            },
+        ));
+        let session = send(
+            &mut client,
+            rpc("grant_session", json!({"account_id":"fixture-account"})),
+            &[],
+        )
+        .await;
+        let mut ack = json!({
+            "kind":"provider_ack","account_id":"fixture-account","chat_id":"2000@c.us",
+            "session_epoch":session["value"]["session_epoch"],"provider_message_id":"manual-send",
+            "observed_at_ms":"1234","ack":2
+        });
+        ack[field] = json!(invalid);
+        write_frame(&mut client, &ack).await.unwrap();
+        assert_eq!(
+            serving.await.unwrap().unwrap_err().kind(),
+            ErrorKind::InvalidData
+        );
+    }
+    store.close().await;
+}
+
+#[tokio::test]
 async fn whatsapp_ingress_peer_rejects_an_oversized_frame_before_receiving_payload() {
     let scratch = Scratch::new();
     let store = Store::open(&scratch.0.join("core.sqlite")).await.unwrap();
