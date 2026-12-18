@@ -78,7 +78,7 @@ impl RustInbox {
             "messageRef": message.message_ref,
             "dateMs": message.date_ms,
             "from": message.from_addr.chars().filter(|c| !c.is_control()).take(500).collect::<String>(),
-            "subject": message.subject,
+            "subject": message.subject.chars().filter(|c| !c.is_control()).collect::<String>(),
         })
         .to_string())
     }
