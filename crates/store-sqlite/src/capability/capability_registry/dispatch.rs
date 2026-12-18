@@ -5,6 +5,7 @@ use crate::production_runtime::agent_grant_turn;
 use orkestr_v2_contracts::capability::{OperationName, SchemaPath};
 use serde::{Deserialize, Serialize};
 use sqlx::SqliteConnection;
+use std::collections::BTreeMap;
 use uuid::Uuid;
 
 mod alerts;
@@ -123,6 +124,16 @@ struct StoredAdmission {
     deadline_at_ms: i64,
     outcome: String,
     alert_status: Option<String>,
+    alert_post_ids: Option<String>,
+}
+
+type AlertPostIds = BTreeMap<String, Uuid>;
+
+fn decode_alert_post_ids(value: Option<&str>) -> Result<Option<AlertPostIds>> {
+    value
+        .map(serde_json::from_str)
+        .transpose()
+        .map_err(unavailable)
 }
 
 #[derive(Serialize)]
@@ -131,6 +142,8 @@ pub struct DispatchReceipt {
     pub outcome: String,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub alert_status: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub alert_post_ids: Option<AlertPostIds>,
 }
 
 /// Constructed by Core's private listener from its Root-managed policy, never
@@ -282,7 +295,8 @@ impl Store {
         let receipt: Option<StoredAdmission> = sqlx::query_as(
             "SELECT d.request_sha256,d.broker_id,d.deployment_id,d.chat_grant_generation,
                     d.grant_event_seq,a.deadline_at_ms,a.outcome,
-                    json_extract(d.stop_evidence,'$.alert_status') AS alert_status
+                    json_extract(d.stop_evidence,'$.alert_status') AS alert_status,
+                    json_extract(d.stop_evidence,'$.alert_post_ids') AS alert_post_ids
              FROM capability_dispatch_bindings d JOIN capability_audit a ON a.seq=d.receipt_seq
              WHERE a.invocation_id=? AND d.owner_id=? AND a.conversation_id=?",
         )
@@ -305,6 +319,7 @@ impl Store {
                 deadline_at_ms: receipt.deadline_at_ms,
                 outcome: receipt.outcome,
                 alert_status: receipt.alert_status,
+                alert_post_ids: decode_alert_post_ids(receipt.alert_post_ids.as_deref())?,
             }));
         }
         if call.replay_only {

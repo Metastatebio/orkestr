@@ -136,7 +136,7 @@ pub(super) async fn admit(
     receipt: &StoredReceipt,
     settlement: &DispatchSettle,
     now: i64,
-) -> Result<()> {
+) -> Result<AlertPostIds> {
     let row: VersionRow = sqlx::query_as("SELECT * FROM capability_versions WHERE seq=?")
         .bind(receipt.capability_seq)
         .fetch_one(&mut **tx)
@@ -207,6 +207,7 @@ pub(super) async fn admit(
     .map_err(unavailable)?
     .ok_or(ResourceError::NotFound)?;
     let conversation = ConversationId(Uuid::parse_str(&route).map_err(unavailable)?);
+    let mut post_ids = AlertPostIds::new();
     for alert in &settlement.operator_alerts {
         let key = format!(
             "{CAPABILITY_NOTIFY_PREFIX}{}",
@@ -234,14 +235,14 @@ pub(super) async fn admit(
             now,
         )
         .await?;
-        let post_id = post.post.id.to_string();
+        let post_id = post.post.id;
         let target: Option<String> = sqlx::query_scalar(
             "INSERT INTO capability_effects(effect_key,capability_seq,shadow,target_id,prepared_at_ms,committed_at_ms)
              VALUES(?,?,0,?,?,?) ON CONFLICT(effect_key) DO NOTHING RETURNING target_id",
         )
         .bind(&key)
         .bind(row.seq)
-        .bind(&post_id)
+        .bind(post_id.to_string())
         .bind(now)
         .bind(now)
         .fetch_optional(&mut **tx)
@@ -253,7 +254,7 @@ pub(super) async fn admit(
                    AND target_id=? AND committed_at_ms IS NOT NULL)",
             )
             .bind(key)
-            .bind(post_id)
+            .bind(post_id.to_string())
             .fetch_one(&mut **tx)
             .await
             .map_err(unavailable)?;
@@ -263,8 +264,9 @@ pub(super) async fn admit(
                 ));
             }
         }
+        post_ids.insert(alert.event_id().to_owned(), post_id);
     }
-    Ok(())
+    Ok(post_ids)
 }
 
 #[cfg(test)]
