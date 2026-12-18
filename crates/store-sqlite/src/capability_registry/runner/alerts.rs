@@ -91,7 +91,7 @@ pub(super) async fn dispatch(
             HAVING count(*)=1))
          WHERE a.owner_id=?1 AND NOT EXISTS(SELECT 1 FROM whatsapp_chat_provisions w
            WHERE w.owner_id=a.owner_id AND w.conversation_id=c.id AND w.archived=1)
-         ORDER BY a.at_ms,a.delivery_key LIMIT ?",
+         ORDER BY a.at_ms,a.delivery_key LIMIT ?2",
     )
     .bind(owner)
     .bind(BATCH)
