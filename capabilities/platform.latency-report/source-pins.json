@@ -60,7 +60,8 @@
       "source_path": "ops/delivery-slo/lost_inputs.py",
       "source_commit": "be0785413c81a102cb2ff9bd7d3b9dc65479234d",
       "source_sha256": "1c38b2b2aaf467e1eb7bee49f444c8e20961b0eee8713ae64ce11b3e9a9d7e23",
-      "payload_sha256": "2c751dfe6d718390bbd715c5c467217f30628df8d62260bad04bcb3b35c35a62"
+      "payload_sha256": "2c751dfe6d718390bbd715c5c467217f30628df8d62260bad04bcb3b35c35a62",
+      "patched": true
     }
   ],
   "timer_parity": {

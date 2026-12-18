@@ -331,7 +331,7 @@ class DispatchGatewayTests(unittest.TestCase):
 
     def test_operator_alert_payload_is_retried_verbatim_without_rerunning(self):
         self.operator_alerts = True
-        notice = {'event_id': 'fixture:open', 'severity': 'warn', 'title': 'Sample queue'}
+        notice = {'event_id': 'fixture:batch', 'text': '🔔 2 alerts\n\nSample queue\n\nNext notice'}
         runner = self.gateway.runner
         prepare = runner.prepare
 
@@ -357,11 +357,17 @@ class DispatchGatewayTests(unittest.TestCase):
             run.assert_called_once()
         self.assertNotIn('Sample queue', json.dumps(self.lab.audit()))
 
+    def test_operator_alert_rejects_mixed_plain_and_prerendered_fields(self):
+        batch = {'event_id': 'fixture:batch', 'text': 'Sample queue'}
+        self.assertTrue(dispatch.valid_operator_alerts([batch]))
+        self.assertFalse(dispatch.valid_operator_alerts([{**batch, 'severity': 'warn', 'title': 'Also plain'}]))
+
     def test_watcher_claim_starts_and_settles_same_attempt(self):
         capability = 'example.watcher'
-        self.lab.add_package(capability, {'check': {'permissions': ['core:read:conversation'],
+        permissions = ['core:read:conversation', 'fs:read:receipts']
+        self.lab.add_package(capability, {'check': {'permissions': permissions,
                                                    'input_schema': 'unused.json'}},
-                             ['core:read:conversation'], {'unused.json': {}})
+                             permissions, {'unused.json': {}})
         entry = self.lab.entries[capability]
         entry['operations'] = {}
         root = Path(entry['root'])
@@ -371,6 +377,14 @@ class DispatchGatewayTests(unittest.TestCase):
         manifest.write_text(json.dumps(reviewed))
         entry['files'][gateway.MANIFEST]['sha256'] = fixtures.digest(manifest.read_bytes())
         self.lab.write_inventory()
+        receipts = self.root / 'receipts.sqlite3'
+        receipts.touch()
+        unrelated = self.root / 'unrelated.txt'
+        unrelated.touch()
+        self.gateway.runner.read_only_files = {
+            'receipts': {'db.sqlite3': str(receipts)},
+            'unrelated': {'other.txt': str(unrelated)},
+        }
         with socket.socket(socket.AF_UNIX) as read_peer:
             path = self.root / 'core-read.sock'
             read_peer.bind(str(path))
@@ -395,6 +409,10 @@ class DispatchGatewayTests(unittest.TestCase):
         self.assertEqual(self.settle_calls[0]['outcome'], 'succeeded')
         [unit] = self.lab.launched()
         self.assertTrue(any(argument.startswith('--property=LoadCredential=core-read:') for argument in unit))
+        evidence_mounts = [argument for argument in unit if ':/areas/' in argument]
+        self.assertEqual(len(evidence_mounts), 1)
+        self.assertRegex(evidence_mounts[0],
+                         r'^--property=BindReadOnlyPaths=/proc/\d+/fd/\d+:/areas/receipts/db\.sqlite3:norbind$')
         self.assertEqual(self.pending(), [])
 
 

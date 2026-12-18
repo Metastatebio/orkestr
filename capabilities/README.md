@@ -97,10 +97,18 @@ v1 sets these rules for each operation:
   `$CREDENTIALS_DIRECTORY/<secret-name>` for operations with
   `credential:read:granted`.
 - Host configuration maps `fs:read:<area>` and `fs:write:<area>` to
-  `/areas/<area>` in the runner. Declared state mounts at `/state`.
+  `/areas/<area>` in the runner. Use `read_only_files` for an `fs:read:<area>`
+  that needs specific files. Each area maps runner-relative file names to
+  exact host file paths. The runner pins regular files without following
+  symlinks and mounts each one read-only under `/areas/<area>`. Watchers
+  can use these file areas alongside the Core read socket. For SQLite WAL
+  evidence, use `mode=ro` and bind the required `-wal` and `-shm` sidecars
+  under their original names when the source requires them. Use
+  `immutable=1` for immutable artifacts. Declared state mounts at `/state`.
   Each `net:egress:<name>` maps to one literal destination IP and TCP port.
   `core:deliver:operator-alert` permits a successful runner to return an
-  `operator_alerts` array alongside its result. The broker passes this array
+  `operator_alerts` array alongside its result. An entry can carry the exact
+  text of one prerendered batch. The broker passes this array
   to Core only in settlement. See [private dispatch](../docs/v2/capability-dispatch.md#operator-post-effect).
 
 ## Desk and attachment capabilities (ORK-921 W1-07)

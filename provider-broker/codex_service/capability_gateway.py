@@ -389,6 +389,22 @@ def _pin_directory(path):
         raise
 
 
+def _pin_regular_file(path):
+    path = Path(path)
+    parent = _pin_directory(path.parent)
+    try:
+        fd = os.open(path.name, os.O_PATH | os.O_NOFOLLOW | os.O_CLOEXEC, dir_fd=parent)
+    finally:
+        os.close(parent)
+    try:
+        if not stat.S_ISREG(os.fstat(fd).st_mode):
+            raise OSError('capability file mount requires a regular file')
+    except BaseException:
+        os.close(fd)
+        raise
+    return fd
+
+
 def _read_protected(path, maximum, custody):
     path = Path(path)
     custody(path)
@@ -512,7 +528,7 @@ class Package:
         if watcher:
             require(not self.operations and not self.state and not self.secrets
                     and self.files.get('bin/' + name, {}).get('executable') is True
-                    and all(p.startswith('core:read:') or p == OPERATOR_ALERT_PERMISSION
+                    and all(p.startswith(('core:read:', 'fs:read:')) or p == OPERATOR_ALERT_PERMISSION
                             for p in self.permissions), 'capability_operation_not_found')
             return {'name': name, 'permissions': self.permissions, 'input_schema': None}
         operation = self.operations.get(name)
@@ -752,7 +768,7 @@ class Plan:
 class SystemdRunner:
     """One bounded, isolated transient unit per invocation (runner ABI v1)."""
 
-    FIELDS = frozenset({'systemd_run', 'systemctl', 'areas', 'egress', 'identities',
+    FIELDS = frozenset({'systemd_run', 'systemctl', 'areas', 'read_only_files', 'egress', 'identities',
                         'credential_socket', 'core_read_peer'})
     environment = RUNNER_ENV
     unit_name = staticmethod(lambda invocation: unit_name(invocation))
@@ -762,6 +778,7 @@ class SystemdRunner:
         self.systemd_run, self.systemctl = config['systemd_run'], config['systemctl']
         self.nft, self.custody = NFT, custody
         self.areas = dict(config.get('areas', {}))
+        self.read_only_files = {area: dict(files) for area, files in config.get('read_only_files', {}).items()}
         self.egress = {name: (ipaddress.ip_address(row['address']), row['port'])
                        for name, row in config.get('egress', {}).items()}
         self.identities = dict(config.get('identities', {}))
@@ -775,8 +792,13 @@ class SystemdRunner:
         for permission in permissions:
             kind, verb, target = permission.split(':')
             if kind == 'fs' and verb in ('read', 'write'):
-                require(target in self.areas, 'capability_permission_unsupported')
-                mounts[target] = (self.areas[target], verb == 'write' or mounts.get(target, ('', False))[1])
+                if verb == 'read' and target in self.read_only_files:
+                    for relative, source in self.read_only_files[target].items():
+                        mounts[target + '/' + relative] = (source, False, _pin_regular_file)
+                else:
+                    require(not watcher and target in self.areas, 'capability_permission_unsupported')
+                    writable = verb == 'write' or mounts.get(target, ('', False))[1]
+                    mounts[target] = (self.areas[target], writable, _pin_directory)
             elif kind == 'net' and verb == 'egress':
                 require(target in self.egress, 'capability_permission_unsupported')
                 endpoints.add(self.egress[target])
@@ -793,10 +815,11 @@ class SystemdRunner:
         user = self.identities.get(package.id)
         identity = self.dedicated_identity(user) if user is not None else None
         if package.state is not None:
-            mounts['state'] = (package.state, True)
-        require(identity is not None or not endpoints and all(not writable for _, writable in mounts.values()),
+            mounts['state'] = (package.state, True, _pin_directory)
+        require(identity is not None or not endpoints and all(not writable for _, writable, _ in mounts.values()),
                 'capability_runner_identity')
-        require(not core_read or not endpoints and not mounts and identity is None,
+        require(not core_read or (not endpoints and not credentials and identity is None
+                and all(pin is _pin_regular_file for _, _, pin in mounts.values())),
                 'capability_read_runner_isolation')
         plan = Plan(package, name, mounts.items(), sorted(endpoints, key=lambda x: (x[0].version, x[0], x[1])),
                     credentials, identity)
@@ -908,9 +931,9 @@ class SystemdRunner:
             self.custody(self.systemctl)
             if plan.endpoints:
                 self.custody(self.nft)
-            for target, (path, writable) in plan.mounts:
+            for target, (path, writable, pin) in plan.mounts:
                 try:
-                    fd = _pin_directory(path)
+                    fd = pin(path)
                 except OSError:
                     raise Refused('capability_runner_area_custody') from None
                 mounts.append((target, (fd, writable)))
@@ -1566,6 +1589,19 @@ def validate_runner(value):
     for name, path in areas.items():
         _match(label, name, 64, reason)
         _literal_path(path, reason)
+    read_only_files = value.get('read_only_files', {})
+    require(type(read_only_files) is dict and len(read_only_files) <= 64
+            and 'state' not in read_only_files and not areas.keys() & read_only_files.keys(), reason)
+    file_count = 0
+    for name, files in read_only_files.items():
+        _match(label, name, 64, reason)
+        require(type(files) is dict and 0 < len(files) <= 256, reason)
+        file_count += len(files)
+        require(file_count <= 256, reason)
+        for target, source in files.items():
+            _match(PACKAGE_PATH, target, 256, reason)
+            require(not any(str(parent) in files for parent in Path(target).parents), reason)
+            _literal_path(source, reason)
     egress = value.get('egress', {})
     require(type(egress) is dict and len(egress) <= 64, reason)
     for name, target in egress.items():

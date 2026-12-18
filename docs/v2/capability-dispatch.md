@@ -84,7 +84,11 @@ retries until Core acknowledges it.
 
 Root runner configuration specifies the Core read socket UID and GID.
 Read-bearing runners use a private network namespace, a separate dynamic UID,
-no external area mounts and a single protected Core socket bind. Core mints
+and a single protected Core socket bind. `fs:read` permissions can also
+project exact regular files from the protected runner configuration's
+`read_only_files` map. Each file has an independent read-only bind. The runner
+refuses missing files, symlinks, directory mounts and writable areas in
+this mode. Core mints
 the short-lived read token in the receipt transaction and the broker writes
 it to a private per-invocation file for `LoadCredential=core-read`. The
 lab probe checks Core's peer UID on that socket before sending the token.
@@ -114,12 +118,14 @@ must both recognize it before the unit starts. The sandbox receives no extra
 socket, credential or mount for the effect.
 
 A successful runner may return `operator_alerts` with up to eight notices
-within the existing output limit. Each notice contains an `event_id`,
-`severity` and `title`, and can include `summary`, `body` and `link`. The
-caller reuses the event ID for a retry of the same notice. Core checks that
+within the existing output limit. A plain notice contains `event_id`,
+`severity` and `title`, and can include `summary`, `body` and `link`. A
+prerendered batch contains `event_id` and `text`. The caller reuses the
+event ID for a retry of the same notice or batch. Core checks that
 the original grant and run or watcher claim still match. Core derives the
 destination from the reviewed route bound to the capability version and
-renders each plain notice as an `Operator` conversation post.
+renders each plain notice as an `Operator` conversation post. It stores a
+prerendered batch as one post with the supplied text.
 
 The broker closes admission, confirms the cgroup is empty and persists the
 settlement before submitting the notices. Core records the posts, effect

@@ -106,6 +106,7 @@ class Rewrites(unittest.TestCase):
             "orkestr.local-files/plan": {"conversation": CHAT, "dry_run": True},
             "orkestr.model-switch/inspect": {"conversation": CHAT},
             "platform.alert-class-report/report": {"since_days": 1},
+            "platform.owner-notify/deliver-batch": {"event_id": "fixture:batch", "text": "Batch text"},
             "platform.owner-notify/deliver-immediate": {"event_id": "fixture:open", "title": "Notice", "severity": "info"},
             "platform.owner-notify/preview-class": {"key": "fixture", "title": "Alert", "severity": "warn"},
         }
@@ -122,6 +123,16 @@ class Rewrites(unittest.TestCase):
         run = subprocess.run([sys.executable, "-I", "-S", "-B", str(tool)],
                              input=json.dumps(notice), text=True, capture_output=True, check=True)
         self.assertEqual(json.loads(run.stdout), {"operator_alerts": [notice]})
+
+    def test_owner_notify_keeps_batch_bytes_and_refuses_oversize_output(self):
+        tool = ROOT / "platform.owner-notify/bin/deliver-batch"
+        batch = {"event_id": "fixture:batch", "text": "🔔 2 alerts\n\n#C-0001 First\n\n#C-0002 Second"}
+        command = [sys.executable, "-I", "-S", "-B", str(tool)]
+        result = subprocess.run(command, input=json.dumps(batch).encode(), capture_output=True, check=True)
+        self.assertEqual(json.loads(result.stdout), {"operator_alerts": [batch]})
+        too_large = {**batch, "text": "🔔" * 1500}
+        result = subprocess.run(command, input=json.dumps(too_large).encode(), capture_output=True)
+        self.assertEqual((result.returncode, result.stdout), (1, b""))
 
     def test_broker_scripts_use_attested_stdin_and_mounts(self):
         cases = (
@@ -177,6 +188,42 @@ class Rewrites(unittest.TestCase):
             with redirect_stdout(output):
                 legacy["report"]({CHAT: {"name": "A chat", "largest": None, "streak": 3}}, True)
             self.assertEqual(result["rows"], json.loads(output.getvalue()))
+
+    def test_chat_health_observes_only_mounted_bound_native_session_files(self):
+        tool = load("platform.chat-session-health")
+        fixtures = {
+            "conversations": [{"conversation_id": CHAT, "name": "Fixture chat"}],
+            "bindings": [
+                {"conversation_id": CHAT, "state": "ready", "provider_kind": "codex", "native_session_id": CHAT},
+                {"conversation_id": CHAT, "state": "ready", "provider_kind": "claude", "native_session_id": OTHER},
+                {"conversation_id": CHAT, "state": "retired", "provider_kind": "claude", "native_session_id": "retired"},
+            ],
+            "run-health": [{"conversation_id": CHAT, "streak_truncated": False, "failure_streak": 0,
+                            "last_success_run_id": None, "latest_failure": None}],
+        }
+        with TemporaryDirectory() as work, patch.object(tool, "pages", projected(fixtures)):
+            root = Path(work)
+            codex = root / "codex/2026/12/18"
+            codex.mkdir(parents=True)
+            (codex / f"rollout-fixture-{CHAT}.jsonl").write_bytes(b"abc")
+            claude = root / "claude/fixture-project"
+            claude.mkdir(parents=True)
+            (claude / f"{OTHER}.jsonl").write_bytes(b"abcde")
+            (claude / "retired.jsonl").write_bytes(b"x" * 10)
+            result = tool.observe(root)
+            self.assertTrue(result["session_sizes_available"])
+            self.assertEqual(result["rows"][0]["largest_session_bytes"], 5)
+            if HOST:
+                oracle = host_defs(CHAT_HEALTH, {"find_sessions", "session_id_from_path", "stat_size", "walk_error"},
+                                   os=os, Path=Path, stat=stat, re=re)
+                legacy = {CHAT: {"bindings": [("codex", CHAT), ("claude", OTHER)]}}
+                oracle["find_sessions"](legacy, {}, {provider: root / provider for provider in tool.PROVIDERS})
+                self.assertEqual(result["rows"][0]["largest_session_bytes"], legacy[CHAT]["largest"][0])
+            (claude / f"{OTHER}.jsonl").unlink()
+            (claude / f"{OTHER}.jsonl").symlink_to(claude / "retired.jsonl")
+            result = tool.observe(root)
+            self.assertFalse(result["session_sizes_available"])
+            self.assertEqual(result["rows"][0]["largest_session_bytes"], 3)
 
     def test_fresh_quiet_precedence_and_exact_bounds(self):
         tool = load("platform.chat-fresh-session")

@@ -952,7 +952,7 @@ async fn watcher_dispatch_settles_operator_alert_with_attempt() {
     let mut proposal = sample("watcher", "1.0.0", &chat);
     manifest_change(&mut proposal, |manifest| {
         manifest["owner"]["thread"] = json!(format!("thread:{chat}"));
-        manifest["permissions"] = json!(["core:deliver:operator-alert"]);
+        manifest["permissions"] = json!(["core:deliver:operator-alert", "fs:read:evidence"]);
     });
     activate(&store, &proposal).await;
     let package = store.capability_registry(BROWSER, 0).await.unwrap().entries[0]
@@ -1019,6 +1019,7 @@ async fn watcher_dispatch_settles_operator_alert_with_attempt() {
     else {
         panic!("reviewed watcher can request operator alerts")
     };
+    let text = "🔔 2 alerts\n\n#C-0001 First case\n\n#C-0002 Second case";
     let settlement = DispatchSettle {
         scope: call.scope,
         invocation: call.invocation,
@@ -1031,7 +1032,7 @@ async fn watcher_dispatch_settles_operator_alert_with_attempt() {
             observed_at_ms: now_ms(),
         },
         operator_alerts: vec![serde_json::from_value(json!({
-            "event_id": "fixture:watcher:open", "title": "Watcher notice", "severity": "warn"
+            "event_id": "fixture:watcher:open", "text": text
         }))
         .unwrap()],
     };
@@ -1046,4 +1047,10 @@ async fn watcher_dispatch_settles_operator_alert_with_attempt() {
          FROM capability_watch_timers WHERE shadow=0",
     ).fetch_one(&store.pool).await.unwrap();
     assert_eq!(state, (1, None));
+    let persisted: String =
+        sqlx::query_scalar("SELECT text FROM conversation_posts WHERE request_key LIKE 'cap-notify:%'")
+            .fetch_one(&store.pool)
+            .await
+            .unwrap();
+    assert_eq!(persisted.as_bytes(), text.as_bytes());
 }
