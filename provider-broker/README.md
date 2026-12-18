@@ -1,4 +1,29 @@
-# Trusted owned-session provider broker
+# provider-broker
+
+## Purpose
+
+Trusted Python standard-library broker, separate from untrusted workers. It opens owned Codex and Claude sessions, enforces the capability gateway and sandboxing, and relays to Core.
+
+## Entry points
+
+- `server.py` (`open-owned-session`)
+- `claude_server.py` (Claude entry)
+- `codex_bootstrap.py`, `claude_bootstrap.py`
+
+## Depends on / used by
+
+Depends on: Python standard library, installed Codex/Claude CLIs. Used by: `crates/orkestr-runtime` and `packaging/`.
+
+## Invariants
+
+- Workers are untrusted; the broker accepts only its fixed protocol arguments.
+- It never resumes a V1 thread or attaches to a shared app-server.
+
+## How to test
+
+`python3 -I -S -B -m unittest discover -s provider-broker -p 'test_*.py'` (CI runs selected files; some need root, see `.github/workflows/v2-rust.yml`)
+
+## Details
 
 This standalone Python standard-library server is a trusted connector, separate
 from untrusted workers. It opens a dedicated Codex app-server over stdio with
