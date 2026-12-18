@@ -51,10 +51,10 @@ jobs:
             git show "$CANDIDATE:$scanner" > "$RUNNER_TEMP/ci_rust_module_size.py"
           fi
           python3 -I -S -B "$RUNNER_TEMP/ci_rust_module_size.py" "$DIFF_BASE" "$CANDIDATE"
-      - name: Check directory READMEs and the generated code map
-        run: |
-          python3 -I -S -B tools/check_readmes.py
-          python3 -I -S -B tools/gen_code_map.py --check
+      - name: Check directory READMEs
+        run: python3 -I -S -B tools/check_readmes.py
+      - name: Check code map index and area pages
+        run: python3 -I -S -B tools/gen_code_map.py --check
       - name: Check file headers describe current purpose
         run: |
           scanner=tools/ci_doc_history.py
