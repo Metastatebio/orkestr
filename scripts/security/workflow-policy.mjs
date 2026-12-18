@@ -91,16 +91,13 @@ const publishDockerCommands = new Set(["load", "login", "logout", "tag", "push"]
 const githubHostedRunners = new Set(["ubuntu-24.04", "ubuntu-24.04-arm"]);
 // Accept the reviewed routing expressions only in read-only CI jobs.
 // See docs/ci-workflow-policy.md for the runner-side admission requirement.
+const awsBranches = `fromJSON('["refs/heads/integration","refs/heads/prod","refs/heads/main"]')`;
 const awsTrustedEvent = "vars.ORKESTR_AWS_RUNNERS == 'on' && github.repository == 'Metastatebio/orkestr' && " +
-  "((github.event_name == 'push' && contains(fromJSON('[\"refs/heads/integration\",\"refs/heads/prod\",\"refs/heads/main\"]'), github.ref)) || " +
-  "github.event_name == 'merge_group' || " +
-  "(github.event_name == 'workflow_dispatch' && " +
-  "contains(fromJSON(vars.ORKESTR_AWS_MAINTAINERS || '[]'), github.actor) && " +
-  "contains(fromJSON(vars.ORKESTR_AWS_MAINTAINERS || '[]'), github.triggering_actor)) || " +
-  "(github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository))";
+  `((github.event_name == 'push' && contains(${awsBranches}, github.ref)) || ` +
+  `(github.event_name == 'merge_group' && contains(${awsBranches}, github.event.merge_group.base_ref)))`;
 export const awsRunnerSelections = Object.freeze({
-  x64: `\${{ fromJSON( ${awsTrustedEvent} && '["self-hosted","orkestr-aws-x64"]' || '"ubuntu-24.04"') }}`,
-  arm64: `\${{ fromJSON( ${awsTrustedEvent} && '["self-hosted","orkestr-aws-arm64"]' || '"ubuntu-24.04-arm"') }}`,
+  x64: `\${{ fromJSON( ${awsTrustedEvent} && format('["orkestr-aws-run-{0}","orkestr-aws-run-{0}-x64"]', github.run_id) || '"ubuntu-24.04"') }}`,
+  arm64: `\${{ fromJSON( ${awsTrustedEvent} && format('["orkestr-aws-run-{0}","orkestr-aws-run-{0}-arm64"]', github.run_id) || '"ubuntu-24.04-arm"') }}`,
 });
 const awsRunnerFiles = new Set(["ci.yml", "hygiene.yml", "release-debs.yml", "v2-rust.yml", "v2-image.yml", "v2-browser.yml"]);
 const awsRunnerSelection = runner => Object.values(awsRunnerSelections).includes(runner);

@@ -90,20 +90,16 @@ permissions. Publishing, cache pruning and external reachability use
 GitHub-hosted runners.
 
 With `ORKESTR_AWS_RUNNERS=on`, the workflow expressions select AWS for
-`Metastatebio/orkestr` pushes to `integration`, `prod` or `main`, merge
-groups, same-repository pull requests, and manual runs started by a
-maintainer. Configure `ORKESTR_AWS_MAINTAINERS` as a JSON list of GitHub
-logins. Manual runs require both the original actor and the actor triggering
-the current attempt to appear in the list. An unset maintainer list sends
-manual runs to GitHub-hosted runners. The fallback uses the pinned
-Ubuntu 24.04 image for the job's architecture.
+`Metastatebio/orkestr` pushes and merge groups for `integration`, `prod` or
+`main`. Each AWS job requests a run-specific label and a run-specific
+architecture label. Pull requests, manual runs, schedules, and other events
+use the pinned hosted Ubuntu 24.04 image for the job's architecture.
 
-Keep the AWS switch off until runner assignment can enforce the trust
-boundary independently of the workflow. A fork can change its workflow
-file. Repository-scoped registrations can receive compatible jobs from
-that repository, and the runner's job-start hook runs in the workflow step
-pipeline. Verify the runner's admission controls on approved fork runs
-before enabling the switch. Keep outside-contributor approval required.
+The scaler checks the Actions run record for the event, branch, repository and
+workflow before provisioning. GitHub's dedicated organization runner group
+must restrict assignment to this repo and the exact trusted workflow refs.
+Keep the AWS switch off until these restrictions and merge-queue support are
+verified. Keep outside-contributor approval required.
 
 To send future jobs back to GitHub-hosted runners, run
 `gh variable set ORKESTR_AWS_RUNNERS --body off -R Metastatebio/orkestr`.

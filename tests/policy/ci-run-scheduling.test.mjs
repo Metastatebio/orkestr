@@ -113,7 +113,12 @@ const events = {
   imageCache: (run) => ({ event_name: "push", ref: "refs/heads/ci/image-cache/warm", run_id: run, event: {} }),
   dispatch: (run) => ({ event_name: "workflow_dispatch", ref: "refs/heads/integration", run_id: run, event: {} }),
   schedule: (run) => ({ event_name: "schedule", ref: "refs/heads/main", run_id: run, event: {} }),
-  mergeGroup: (run) => ({ event_name: "merge_group", ref: "refs/heads/gh-readonly-queue/integration/pr-12", run_id: run, event: {} }),
+  mergeGroup: (run) => ({
+    event_name: "merge_group",
+    ref: "refs/heads/gh-readonly-queue/integration/pr-12",
+    run_id: run,
+    event: { merge_group: { base_ref: "refs/heads/integration" } },
+  }),
 };
 
 function concurrency(workflow, github) {
@@ -152,12 +157,11 @@ test("v2-publish.yml never cancels a publish run", () => {
   assert.equal(workflow.concurrency["cancel-in-progress"], false);
 });
 
-test("product CI routes only trusted events to AWS on both architectures", () => {
+test("product CI routes only protected branch pushes and merge groups to AWS", () => {
   const repository = "Metastatebio/orkestr";
-  const maintainer = "product-maintainer";
-  const outsider = "outside-contributor";
+  const fork = "outside-contributor/orkestr";
   const allowedPR = { pull_request: { head: { repo: { full_name: repository } } } };
-  const forkPR = { pull_request: { head: { repo: { full_name: `${outsider}/orkestr` } } } };
+  const forkPR = { pull_request: { head: { repo: { full_name: fork } } } };
   const eventCases = [
     ["integration push", events.integration(1), true],
     ["prod push", { ...events.integration(1), ref: "refs/heads/prod" }, true],
@@ -165,14 +169,13 @@ test("product CI routes only trusted events to AWS on both architectures", () =>
     ["tag push", events.tag(1), false],
     ["feature push", events.imageCache(1), false],
     ["merge queue", events.mergeGroup(1), true],
+    ["unlisted merge queue", { ...events.mergeGroup(1), event: { merge_group: { base_ref: "refs/heads/feature" } } }, false],
     ["scheduled", events.schedule(1), false],
-    ["maintainer dispatch", events.dispatch(1), true],
-    ["non-maintainer dispatch", { ...events.dispatch(1), actor: outsider }, false],
-    ["non-maintainer retry", { ...events.dispatch(1), triggering_actor: outsider }, false],
-    ["same-repo PR", { ...events.pr(1), event: allowedPR }, true],
+    ["manual dispatch", events.dispatch(1), false],
+    ["same-repo PR", { ...events.pr(1), event: allowedPR }, false],
     ["fork PR", { ...events.pr(1), event: forkPR }, false],
     ["deleted head repo", events.pr(1), false],
-    ["fork repository", { ...events.pr(1), repository: `${outsider}/orkestr`, event: forkPR }, false],
+    ["fork repository", { ...events.integration(1), repository: fork }, false],
     ["PR target", { ...events.pr(1), event_name: "pull_request_target", event: allowedPR }, false],
     ["workflow run", { ...events.integration(1), event_name: "workflow_run" }, false],
   ];
@@ -181,20 +184,21 @@ test("product CI routes only trusted events to AWS on both architectures", () =>
     for (const [id, job] of Object.entries(load(file).jobs)) {
       const arm64 = id === "linux-image-arm64";
       const hosted = arm64 ? "ubuntu-24.04-arm" : "ubuntu-24.04";
-      const aws = ["self-hosted", arm64 ? "orkestr-aws-arm64" : "orkestr-aws-x64"];
+      const aws = run => [`orkestr-aws-run-${run}`, `orkestr-aws-run-${run}-${arm64 ? "arm64" : "x64"}`];
+      const eligible = file !== "release-debs.yml" || id !== "policy";
       const runner = (github, vars) => field(job["runs-on"], expressionContext(
-        { repository, actor: maintainer, triggering_actor: maintainer, ...github },
+        { repository, ...github },
         {
-          values: { vars: { ORKESTR_AWS_RUNNERS: "on", ORKESTR_AWS_MAINTAINERS: JSON.stringify([maintainer]), ...vars } },
+          values: { vars: { ORKESTR_AWS_RUNNERS: "on", ...vars } },
           functions: { fromJSON: JSON.parse, contains: (values, value) => values.some(item => equal(item, value)) },
         },
       ));
       for (const [name, github, trusted] of eventCases) {
-        assert.deepEqual(runner(github), trusted ? aws : hosted, `${file} / ${id} / ${name}`);
+        assert.deepEqual(runner(github), trusted && eligible ? aws(github.run_id) : hosted, `${file} / ${id} / ${name}`);
         assert.equal(runner(github, { ORKESTR_AWS_RUNNERS: "off" }), hosted, `${file} / ${id} / kill switch`);
         assert.equal(runner(github, { ORKESTR_AWS_RUNNERS: "" }), hosted, `${file} / ${id} / no switch`);
       }
-      assert.equal(runner(events.dispatch(1), { ORKESTR_AWS_MAINTAINERS: "" }), hosted, `${file} / ${id} / no maintainers`);
+      assert.deepEqual(runner(events.mergeGroup(2)), eligible ? aws(2) : hosted, `${file} / ${id} / new run`);
     }
   }
 });

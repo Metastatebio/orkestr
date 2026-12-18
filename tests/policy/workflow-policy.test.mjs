@@ -320,11 +320,11 @@ for (const runner of ["ubuntu-latest", "ubuntu-26.04", "ubuntu-22.04", "ubuntu-l
     assert.throws(() => validateWorkflow(fixture.replace("runs-on: ubuntu-24.04", `runs-on: ${runner}`)), /workflow_runner/);
   });
 for (const [name, before, after] of [
-  ["without the fork check", " && github.event.pull_request.head.repo.full_name == github.repository", ""],
   ["without the kill switch", "vars.ORKESTR_AWS_RUNNERS == 'on' && ", ""],
   ["for every branch push", "(github.event_name == 'push' && contains(fromJSON('[\"refs/heads/integration\",\"refs/heads/prod\",\"refs/heads/main\"]'), github.ref))", "github.event_name == 'push'"],
-  ["without the dispatch allowlist", " && contains(fromJSON(vars.ORKESTR_AWS_MAINTAINERS || '[]'), github.actor)", ""],
-  ["with another label", "orkestr-aws-x64", "orkestr-aws-gpu"],
+  ["for pull requests", "github.event_name == 'merge_group'", "github.event_name == 'pull_request'"],
+  ["without the run ID", "github.run_id", "'123'"],
+  ["with another label", "orkestr-aws-run-{0}-x64", "orkestr-aws-run-{0}-gpu"],
   ["with a floating hosted fallback", '"ubuntu-24.04"', '"ubuntu-latest"'],
 ]) test(`rejects an AWS runner selection ${name}`, () => {
   const changed = awsRunnerSelections.x64.replace(before, after);
