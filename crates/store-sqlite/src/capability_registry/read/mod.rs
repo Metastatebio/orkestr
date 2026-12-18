@@ -254,7 +254,13 @@ impl ReadRequest {
     }
 
     fn limit(&self) -> i64 {
-        self.query.limit.unwrap_or(self.max_limit())
+        let requested = self.query.limit.unwrap_or(self.max_limit());
+        match self.route {
+            // Leave room in the shared SQLite budget for every chat's
+            // history, failure classification and backlog counts.
+            Route::RunHealth => requested.min(20),
+            _ => requested,
+        }
     }
 
     fn since(&self, now: i64) -> i64 {
@@ -500,8 +506,108 @@ async fn read(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use orkestr_v2_application::IntakeStore;
+    use orkestr_v2_contracts::{ConversationId, ProjectInput};
     use serde_json::json;
     use sqlx::Connection;
+
+    #[tokio::test]
+    async fn capability_read_hidden_post_history_has_the_same_bounded_cost_as_missing() {
+        let dir = super::super::tests::Scratch::new();
+        let store = Store::open(&dir.db()).await.unwrap();
+        let invocation = store.setup("post-reader", "fixture-hash").await.unwrap();
+        let (owner, _) = store.credentials("post-reader").await.unwrap().unwrap();
+        let target = store
+            .create_project(
+                &owner,
+                &ProjectInput {
+                    client_request_id: "post-history".into(),
+                    name: "Post history".into(),
+                },
+            )
+            .await
+            .unwrap()
+            .project
+            .conversation_id;
+        let scope = Scope {
+            owner_id: owner.to_string(),
+            conversation_id: invocation.to_string(),
+            domains: json!([ALL_POSTS, OPERATOR_POSTS]).to_string(),
+            eligible: true,
+        };
+        let mut db = store.pool.acquire().await.unwrap();
+        let now = now_ms();
+        sqlx::query(
+            "WITH RECURSIVE n(i) AS (VALUES(1) UNION ALL SELECT i+1 FROM n WHERE i<4096)
+             INSERT INTO conversation_posts
+                 (id,owner_id,conversation_id,request_key,author,label,text,after_sequence,created_ms)
+             SELECT printf('00000000-0000-4000-8000-%012d',i),?1,?2,'request-'||i,
+                    'operator','fixture','fixture',0,?3+i%2 FROM n",
+        )
+        .bind(&scope.owner_id)
+        .bind(target.to_string())
+        .bind(now)
+        .execute(&mut *db)
+        .await
+        .unwrap();
+
+        let mut request = ReadRequest {
+            route: Route::Posts,
+            chat: None,
+            query: Query {
+                conversation: Some(target.clone()),
+                limit: Some(1),
+                after: Some(0),
+                after_ms: Some(now),
+                ..Query::default()
+            },
+            message_key: None,
+            grant: None,
+        };
+        let first = read(&mut db, &scope, &request, now).await.unwrap();
+        assert_eq!(first["items"][0]["request_key"], "request-2");
+        assert_eq!(first["next_after_ms"], now);
+        assert!(first["items"][0].get("text").is_none());
+        request.query.after = first["next_after"].as_i64();
+        let second = read(&mut db, &scope, &request, now).await.unwrap();
+        assert_eq!(second["items"][0]["request_key"], "request-4");
+
+        sqlx::query(
+            "INSERT INTO restricted_threads
+                 (conversation_id,owner_id,enabled,revision,policy_json,session_id,updated_at_ms)
+             VALUES(?,?,1,1,'{}','synthetic',0)",
+        )
+        .bind(target.to_string())
+        .bind(&scope.owner_id)
+        .execute(&mut *db)
+        .await
+        .unwrap();
+
+        let missing = ConversationId(Uuid::new_v4());
+        for author in [None, Some("operator")] {
+            request.query.author = author.map(str::to_owned);
+            let mut work = Vec::new();
+            for selector in [&missing, &target] {
+                request.query.conversation = Some(selector.clone());
+                let steps = Arc::new(AtomicU64::new(0));
+                let count = steps.clone();
+                db.lock_handle()
+                    .await
+                    .unwrap()
+                    .set_progress_handler(1, move || count.fetch_add(1, Ordering::Relaxed) < 100);
+                let page = read(&mut db, &scope, &request, now).await;
+                db.lock_handle().await.unwrap().remove_progress_handler();
+                assert_eq!(
+                    page.unwrap(),
+                    json!({"items":[],"next_after":null,"next_after_ms":null})
+                );
+                work.push(steps.load(Ordering::Relaxed));
+            }
+            // Both paths make the same point lookups. Allow for the SQLite
+            // instructions that check matching directory and restriction rows.
+            assert!(work[0].abs_diff(work[1]) <= 16, "{work:?}");
+        }
+    }
 
     #[tokio::test]
     async fn capability_read_versions_follow_only_projected_chats() {

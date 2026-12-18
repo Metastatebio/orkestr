@@ -29,6 +29,7 @@ CREATE INDEX capability_read_directory ON conversation_directory(owner_id,row_se
 CREATE INDEX capability_read_bindings ON session_bindings(owner_id);
 CREATE INDEX capability_read_runs_history ON production_runs(owner_id,conversation_id,scope_sequence);
 CREATE INDEX capability_read_runs_success ON production_runs(owner_id,conversation_id,scope_sequence) WHERE state='succeeded';
+CREATE INDEX capability_read_runs_streak ON production_runs(owner_id,conversation_id,scope_sequence) WHERE state IN ('failed','cancelled');
 CREATE INDEX capability_read_runs_active ON production_runs(owner_id,conversation_id) WHERE role='deep' AND state IN ('starting','running');
 CREATE INDEX capability_read_runs_message ON production_runs(message_id);
 CREATE INDEX capability_read_runs_event ON production_runs(event_id);

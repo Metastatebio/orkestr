@@ -16,6 +16,7 @@ DROP INDEX capability_read_cuts;
 DROP INDEX capability_read_runs_event;
 DROP INDEX capability_read_runs_message;
 DROP INDEX capability_read_runs_active;
+DROP INDEX capability_read_runs_streak;
 DROP INDEX capability_read_runs_success;
 DROP INDEX capability_read_runs_history;
 DROP INDEX capability_read_bindings;

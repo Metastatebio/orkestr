@@ -72,16 +72,33 @@ pub(super) async fn posts(
     let text = can_read_operator_posts
         && selected.as_ref() == Some(&scope.conversation_id)
         && author == Some("operator");
-    let (index, selector) = if selected.is_some() && author.is_some() {
-        (
+    // Both point lookups run for every explicit selector. Invisible chats
+    // return before opening either post range in this same read snapshot.
+    if let Some(chat) = &selected {
+        let visible: bool = sqlx::query_scalar(
+            "SELECT EXISTS(SELECT 1 FROM conversation_directory WHERE conversation_id=?2 AND owner_id=?1)
+              & (NOT EXISTS(SELECT 1 FROM restricted_threads WHERE conversation_id=?2 AND enabled=1))",
+        )
+        .bind(&scope.owner_id)
+        .bind(chat)
+        .fetch_one(&mut *tx)
+        .await
+        .map_err(unavailable)?;
+        if !visible {
+            return Ok(json!({"items":[],"next_after":null,"next_after_ms":null}));
+        }
+    }
+    let (index, selector) = match (selected.is_some(), author.is_some()) {
+        (true, true) => (
             "capability_read_posts_chat",
             "AND p.conversation_id=?6 AND p.author=?5",
-        )
-    } else {
-        (
+        ),
+        (true, false) => ("conversation_posts_recent", "AND p.conversation_id=?6"),
+        (false, _) => (
             "capability_read_posts",
-            "AND (?5 IS NULL OR p.author=?5) AND (?6 IS NULL OR p.conversation_id=?6)",
-        )
+            "AND (?5 IS NULL OR p.author=?5)
+             AND EXISTS(SELECT 1 FROM visible v WHERE v.conversation_id=p.conversation_id)",
+        ),
     };
     let cursor = request.query.after_ms.unwrap_or(since);
     let after = if cursor < since { 0 } else { request.after() };
@@ -92,12 +109,10 @@ pub(super) async fn posts(
         "{DIRECTORY}, same_time AS MATERIALIZED (
             SELECT rowid AS cursor,created_ms FROM conversation_posts p INDEXED BY {index}
             WHERE owner_id=?1 AND created_ms=?4 AND rowid>?2 {selector}
-              AND EXISTS(SELECT 1 FROM visible v WHERE v.conversation_id=p.conversation_id)
             ORDER BY rowid LIMIT ?3
          ), later AS MATERIALIZED (
             SELECT rowid AS cursor,created_ms FROM conversation_posts p INDEXED BY {index}
             WHERE owner_id=?1 AND created_ms>?4 {selector}
-              AND EXISTS(SELECT 1 FROM visible v WHERE v.conversation_id=p.conversation_id)
             ORDER BY created_ms,rowid LIMIT ?3
          ), candidates AS MATERIALIZED (
             SELECT * FROM same_time UNION ALL SELECT * FROM later ORDER BY created_ms,cursor LIMIT ?3

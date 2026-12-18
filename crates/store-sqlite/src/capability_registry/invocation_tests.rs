@@ -771,9 +771,9 @@ async fn check_bounded_run_history(
     token: &str,
     request: &mut crate::capability_registry::read::ReadRequest,
 ) {
-    // Enough retained runs to exceed the projection's SQL budget for one
-    // conversation. They reuse one synthetic event to exercise sort ties.
-    sqlx::query("WITH RECURSIVE n(i) AS (VALUES(1) UNION ALL SELECT i+1 FROM n WHERE i<300)
+    // The latest success lies behind a long gap of cancelled runs without
+    // failure evidence. Those runs must count toward the scan cap.
+    sqlx::query("WITH RECURSIVE n(i) AS (VALUES(1) UNION ALL SELECT i+1 FROM n WHERE i<4096)
         INSERT INTO production_runs(
             id,context_id,incarnation_id,owner_id,conversation_id,session_id,native_session_id,
             provider_kind,binding_generation,message_id,event_id,scope_sequence,claim_generation,
@@ -799,7 +799,9 @@ async fn check_bounded_run_history(
         .find(|item| item["conversation_id"] == chat)
         .unwrap();
     assert_eq!(row["history_truncated"], true);
-    assert_eq!(row["streak_truncated"], false);
+    assert_eq!(row["streak_truncated"], true);
+    assert_eq!(row["failure_streak"], 0);
+    assert_eq!(row["provider_failure_streak"], 0);
     assert_eq!(row["runs_since"], 256);
     assert_eq!(row["active_deep_run"], run.to_string());
     assert!(
@@ -821,11 +823,32 @@ async fn check_bounded_run_history(
         .find(|item| item["conversation_id"] == chat)
         .unwrap();
     assert_eq!(future_row["last_success_at_ms"], row["last_success_at_ms"]);
+    assert_eq!(future_row["streak_truncated"], true);
     assert_eq!(future_row["failure_streak"], row["failure_streak"]);
     assert_eq!(
         future_row["provider_failure_streak"],
         row["provider_failure_streak"]
     );
+
+    // A valid request for a larger page must still get a continuation.
+    sqlx::query(
+        "WITH RECURSIVE n(i) AS (VALUES(1) UNION ALL SELECT i+1 FROM n WHERE i<21)
+         INSERT INTO conversations (id,owner_id,standalone)
+         SELECT printf('00000000-0000-4000-8000-%012d',i),owner_id,1
+         FROM n CROSS JOIN conversations WHERE id=?",
+    )
+    .bind(chat)
+    .execute(&store.pool)
+    .await
+    .unwrap();
+    request.query.limit = Some(100);
+    let first = store.capability_read(token, request).await.unwrap();
+    assert_eq!(first["items"].as_array().unwrap().len(), 20);
+    request.query.after = Some(first["next_after"].as_i64().unwrap());
+    let last = store.capability_read(token, request).await.unwrap();
+    assert_eq!(last["items"].as_array().unwrap().len(), 3);
+    assert!(last["next_after"].is_null());
+    request.query.after = None;
 }
 
 async fn check_cut_pagination(lab: &super::tests::Case, token: &str) {

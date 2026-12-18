@@ -10,37 +10,42 @@ pub(super) async fn run_health(
     // The retained run order is the scoped sequence, with rowid breaking ties.
     // Only the history count uses the requested window. The separate success
     // seek bounds the streak to runs since that success.
+    // Cap the partial-index scan before checking rowid ties and exclusions.
     sqlx::query_as(&format!(
-        "{DIRECTORY}, {DIRECTORY_PAGE}, health_page AS MATERIALIZED (
+        "{DIRECTORY}, {DIRECTORY_PAGE}, latest_success AS MATERIALIZED (
+           SELECT d.*,(SELECT rowid
+               FROM production_runs INDEXED BY capability_read_runs_success
+               WHERE owner_id=?1 AND conversation_id=d.conversation_id AND state='succeeded'
+               ORDER BY scope_sequence DESC,rowid DESC LIMIT 1) AS success_cursor
+           FROM directory_page d
+         ), health_page AS MATERIALIZED (
            SELECT d.row_sequence,d.conversation_id,(
                WITH recent AS MATERIALIZED (
                    SELECT rowid AS cursor,event_id,scope_sequence
                    FROM production_runs INDEXED BY capability_read_runs_history
                    WHERE owner_id=?1 AND conversation_id=d.conversation_id
                    ORDER BY scope_sequence DESC,rowid DESC LIMIT 257
-               ), success AS MATERIALIZED (
-                   SELECT rowid AS cursor,scope_sequence,event_id
-                   FROM production_runs INDEXED BY capability_read_runs_success
-                   WHERE owner_id=?1 AND conversation_id=d.conversation_id AND state='succeeded'
-                   ORDER BY scope_sequence DESC,rowid DESC LIMIT 1
+               ), streak_candidates AS MATERIALIZED (
+                   SELECT rowid AS cursor,scope_sequence,id,state
+                   FROM production_runs INDEXED BY capability_read_runs_streak
+                   WHERE owner_id=?1 AND conversation_id=d.conversation_id
+                     AND state IN ('failed','cancelled')
+                     AND scope_sequence>=coalesce(s.scope_sequence,0)
+                   ORDER BY scope_sequence DESC,rowid DESC LIMIT 257
+               ), streak AS MATERIALIZED (
+                   SELECT * FROM streak_candidates
+                   WHERE s.rowid IS NULL OR (scope_sequence,cursor)>(s.scope_sequence,s.rowid)
                ), failures AS MATERIALIZED (
-                   SELECT r.rowid AS cursor,r.scope_sequence,
+                   SELECT r.state,
                      (EXISTS(SELECT 1 FROM production_failure_classes WHERE run_id=r.id)
                        OR EXISTS(SELECT 1 FROM production_run_lost_failures WHERE run_id=r.id)
                        OR EXISTS(SELECT 1 FROM production_run_lapses l
                             LEFT JOIN production_observations o ON o.event_id=l.evidence_event_id
                             WHERE l.run_id=r.id AND (l.prior_state='failed' OR o.kind IN ('failed','lost')))) AS provider_failure
-                   FROM production_runs r INDEXED BY capability_read_runs_history
-                   WHERE r.owner_id=?1 AND r.conversation_id=d.conversation_id
-                     AND r.scope_sequence>=coalesce((SELECT scope_sequence FROM success),0)
-                     AND (NOT EXISTS(SELECT 1 FROM success)
-                          OR (r.scope_sequence,r.rowid)>(SELECT scope_sequence,cursor FROM success))
-                     AND r.state IN ('failed','cancelled')
-                     AND NOT EXISTS(SELECT 1 FROM production_cancellations WHERE run_id=r.id)
+                   FROM (SELECT * FROM streak ORDER BY scope_sequence DESC,cursor DESC LIMIT 256) r
+                   WHERE NOT EXISTS(SELECT 1 FROM production_cancellations WHERE run_id=r.id)
                      AND NOT EXISTS(SELECT 1 FROM production_run_failures WHERE run_id=r.id)
                      AND NOT EXISTS(SELECT 1 FROM production_run_abandonments WHERE run_id=r.id)
-                     AND (r.state='failed' OR provider_failure)
-                   ORDER BY r.scope_sequence DESC,r.rowid DESC LIMIT 257
                )
                SELECT json_object(
                    'history_truncated',json(CASE WHEN (SELECT count(*) FROM recent)>256 THEN 'true' ELSE 'false' END),
@@ -51,13 +56,13 @@ pub(super) async fn run_health(
                        WHERE e.occurred_at>=strftime('%Y-%m-%dT%H:%M:%fZ',?4/1000.0,'unixepoch')),
                    'last_success_at_ms',(
                        SELECT CAST(round(unixepoch(e.occurred_at,'subsec')*1000) AS INTEGER)
-                       FROM success s JOIN events e ON e.id=s.event_id),
-                   'streak_truncated',json(CASE WHEN (SELECT count(*) FROM failures)>256 THEN 'true' ELSE 'false' END),
-                   'failure_streak',count(*),
+                       FROM events e WHERE e.id=s.event_id),
+                   'streak_truncated',json(CASE WHEN (SELECT count(*) FROM streak)>256 THEN 'true' ELSE 'false' END),
+                   'failure_streak',count(*) FILTER(WHERE state='failed' OR provider_failure),
                    'provider_failure_streak',coalesce(sum(provider_failure),0))
-               FROM (SELECT * FROM failures ORDER BY scope_sequence DESC,cursor DESC LIMIT 256)
+               FROM failures
            ) AS health
-           FROM directory_page d
+           FROM latest_success d LEFT JOIN production_runs s ON s.rowid=d.success_cursor
          )
          SELECT d.row_sequence,json_set(d.health,
             '$.conversation_id',d.conversation_id,

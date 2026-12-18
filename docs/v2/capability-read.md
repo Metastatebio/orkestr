@@ -26,7 +26,8 @@ reads. Posts also return `next_after_ms`, which callers pass as
 `after_ms` together with `after`. The pair orders posts by creation time
 and breaks timestamp ties by row ID. A null cursor ends the scan. A page
 can have no items when every source row on that page is filtered out.
-The default and maximum page size is 100, or 8 for human inputs.
+The default and maximum page size is 100, or 8 for human inputs. Run health
+returns up to 20 conversations per page and accepts requested limits up to 100.
 Timestamp filters use Unix milliseconds. Inputs are limited to seven
 days, and the post and deadline/run lookbacks to 30 days.
 
@@ -36,9 +37,12 @@ days, and the post and deadline/run lookbacks to 30 days.
   `activity`, `timers`, and `timer-pauses` require their corresponding
   owner-wide domain. Restricted conversations are excluded. Deadline
   excerpts require the invocation's own chat and the separate `inputs`
-  permission and use the current visible text. Run health sorts up to
-  256 recent runs per chat in the requested window and sets
-  `history_truncated` if more run history exists. Deadline cuts examine
+  permission and use the current visible text. Run health counts runs in
+  the requested window among the 256 most recent runs and sets
+  `history_truncated` if more run history exists. It looks up the latest
+  success independently and classifies up to 256 newer failed or cancelled
+  runs. If more candidates exist, `streak_truncated` marks the streak
+  counts as partial. Deadline cuts examine
   up to 100 result sources per cut. Activity checks the latest 256
   accepted inputs and 100 inbox entries per chat. Individual backlog
   counts saturate at 1,000 per source. A handback whose callback proof is held outside Core gets
