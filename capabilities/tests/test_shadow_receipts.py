@@ -40,18 +40,18 @@ class Receipts(unittest.TestCase):
         rows = json.loads(CATALOG.read_bytes())['rows']
         self.assertEqual(len(rows), 35)
         self.assertEqual(sum(not row['packages'] for row in rows.values()), 4)
-        counts = {'in_source': 0, 'review_pending': 0}
+        counts = {'in_source': 0, 'provenance_hold': 0, 'review_pending': 0}
         known = set()
         for row in rows.values():
             for cap, pin in row['packages'].items():
                 self.assertNotIn(cap, known)
                 known.add(cap)
                 counts[pin['status']] += 1
-                if pin['status'] == 'in_source':
+                if pin['status'] != 'review_pending':
                     raw = (CAPABILITIES.parent / pin['manifest']).read_bytes()
                     self.assertIn(f'id: {cap}\n'.encode(), raw)
                     self.assertEqual(hashlib.sha256(raw).hexdigest(), pin['sha256'])
-        self.assertEqual(counts, {'in_source': 21, 'review_pending': 15})
+        self.assertEqual(counts, {'in_source': 19, 'provenance_hold': 2, 'review_pending': 15})
 
     def test_pairs_decisions_and_counts_a_denial_without_running_an_effect(self):
         allowed = self.compare.compare(input_at(1))
@@ -63,6 +63,12 @@ class Receipts(unittest.TestCase):
         self.assertEqual(summary[CAPABILITY]['counts']['identical'], 2)
         self.assertEqual(summary[CAPABILITY]['counts']['denial_tests'], 1)
         self.assertEqual(summary['example.no-samples']['stops'], ['insufficient_coverage'])
+
+    def test_catalog_hold_survives_identical_receipts(self):
+        compare = shadow.Comparison([CAPABILITY], [CAPABILITY])
+        compare.compare(input_at(1))
+        compare.compare(input_at(2, 'denied'))
+        self.assertEqual(compare.summary()['capabilities'][CAPABILITY]['stops'], ['catalog_hold'])
 
     def test_urgent_retarget_or_downgrade_and_attempt_halt(self):
         item = input_at(1, alerts=[alert('original-owner-route', 'urgent')])

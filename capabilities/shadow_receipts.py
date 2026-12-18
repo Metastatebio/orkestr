@@ -1,4 +1,4 @@
-"""Compare normalized observations from legacy and read-only capability code."""
+"""Compare normalized observations from two capability decision paths."""
 
 import argparse
 import json
@@ -51,9 +51,10 @@ def observation(value):
 
 
 class Comparison:
-    def __init__(self, capabilities):
+    def __init__(self, capabilities, holds=()):
         self.counts = {capability: Counter() for capability in sorted(capabilities)}
         self.inputs = set()
+        self.holds = set(holds)
 
     def compare(self, item):
         require(fields(item, {'capability', 'input_ref', 'scope_ref', 'expected_access',
@@ -107,6 +108,8 @@ class Comparison:
             stops = [reason for reason in ('shadow_effect_attempt', 'observation_gap', 'denied_access_mismatch',
                                           'unexpected_denial', 'urgent_alert_mismatch', 'decision_or_effect_mismatch')
                      if counts[reason]]
+            if cap in self.holds:
+                stops.append('catalog_hold')
             if counts['candidate_errors'] > counts['legacy_errors']:
                 stops.append('increased_failures')
             if counts['routine_alert_differences'] * 20 > counts['legacy_routine_alerts']:
@@ -123,7 +126,8 @@ def main():
     args = parser.parse_args()
     catalog = json.loads(args.catalog.read_bytes(), object_pairs_hook=unique_object)
     require(catalog['format'] == 'orkestr-capability-shadow-enrollment-v1', 'catalog_format')
-    compare = Comparison(cap for row in catalog['rows'].values() for cap in row['packages'])
+    packages = {cap: package for row in catalog['rows'].values() for cap, package in row['packages'].items()}
+    compare = Comparison(packages, (cap for cap, package in packages.items() if package['status'] != 'in_source'))
     try:
         while line := sys.stdin.buffer.readline(65537):
             require(len(line) <= 65536, 'observation_size')

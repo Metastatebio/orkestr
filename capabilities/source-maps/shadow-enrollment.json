@@ -115,7 +115,7 @@
         "desk.autostart": {
           "manifest": "capabilities/desk/browser-desk/desk.autostart/orkestr.yaml",
           "sha256": "037c919512500b82cd083c077edbcdd2373afbdf1bd9af85170fc401d4ed1d78",
-          "status": "in_source"
+          "status": "provenance_hold"
         }
       }
     },
@@ -124,7 +124,7 @@
         "desk.idle-stop": {
           "manifest": "capabilities/desk/browser-desk/desk.idle-stop/orkestr.yaml",
           "sha256": "86aa6bac88ebba740ff77d0260d78fad051de853cdcb6734121fc1f48a708c05",
-          "status": "in_source"
+          "status": "provenance_hold"
         }
       }
     },
