@@ -79,6 +79,8 @@ MAX_RESULT = 6000
 OPERATOR_ALERT_PERMISSION = 'core:deliver:operator-alert'
 OWNER_NOTICE_PERMISSION = 'host:deliver:owner-notice'
 OWNER_NOTICE_SOCKET = '/run/orkestr/owner-notice.sock'
+OWNER_DELIVERY_WATCHER = 'platform.owner-notify-delivery'
+OWNER_ENQUEUE = 'platform.owner-notify'
 # One 16 KiB managed HTTP frame carries the value as escaped text and, when
 # it fits, again as structured content.
 MAX_REPLY = 6000
@@ -831,7 +833,7 @@ class SystemdRunner:
                 # The sandbox gets no additional mounts or credential for this effect.
                 continue
             elif permission == OWNER_NOTICE_PERMISSION:
-                require(watcher and self.owner_notice_peer is not None, 'capability_permission_unsupported')
+                require(self.owner_notice_peer is not None, 'capability_permission_unsupported')
             elif permission == 'credential:read:granted':
                 require(self.credential_socket is not None, 'capability_credentials_unavailable')
                 credentials = list(package.secrets)
@@ -839,7 +841,7 @@ class SystemdRunner:
                 raise Refused('capability_permission_unsupported')
         user = self.identities.get(package.id)
         identity = self.dedicated_identity(user) if user is not None else None
-        if package.state is not None:
+        if package.state is not None and package.id != OWNER_ENQUEUE:
             mounts['state'] = (package.state, True, _pin_directory)
         require(identity is not None or not endpoints and all(not writable for _, writable, _ in mounts.values()),
                 'capability_runner_identity')
@@ -858,8 +860,10 @@ class SystemdRunner:
         plan.operator_alerts = OPERATOR_ALERT_PERMISSION in permissions
         plan.owner_notice = OWNER_NOTICE_PERMISSION in permissions
         if plan.owner_notice:
-            require(watcher and identity is not None and not endpoints and not credentials
-                    and package.state is not None and not plan.operator_alerts,
+            delivery_runner = watcher and package.id == OWNER_DELIVERY_WATCHER and plan.operator_alerts
+            producer = not plan.operator_alerts and (
+                watcher and package.state is not None or package.id == OWNER_ENQUEUE and name == 'enqueue')
+            require(identity is not None and not endpoints and not credentials and (delivery_runner or producer),
                     'capability_owner_notice_isolation')
         plan.watcher = watcher
         return plan
@@ -1347,12 +1351,29 @@ class Gateway:
                      'capability': package.id, 'version': package.version, 'operation': plan.operation,
                      'argument_sha256': hashlib.sha256(b'{}').hexdigest()}
             started = time.monotonic()
-            self.call_dispatch(scope, package, plan, snapshot, invocation, b'{}', audit, job,
-                               lambda: int((time.monotonic() - started) * 1000))
+            result = self.call_dispatch(scope, package, plan, snapshot, invocation, b'{}', audit, job,
+                                        lambda: int((time.monotonic() - started) * 1000))
+            if package.id == OWNER_DELIVERY_WATCHER:
+                self.confirm_owner_delivery(result)
+            return result
         finally:
             if snapshot is not None and not snapshot.retained:
                 shutil.rmtree(snapshot.directory)
             self.slots.release()
+
+    def confirm_owner_delivery(self, result):
+        for event, post in result.get('alert_post_ids', {}).items():
+            require(re.fullmatch(r'owner:[a-f0-9]{64}', event) is not None,
+                    'capability_owner_delivery_event')
+            path = Path(self.runner.owner_notice_peer['socket'])
+            dispatch.protected_directories(path.parent, 0)
+            with socket.socket(socket.AF_UNIX, socket.SOCK_SEQPACKET) as peer:
+                peer.settimeout(4)
+                peer.connect(str(path))
+                _, uid, _ = struct.unpack('3i', peer.getsockopt(socket.SOL_SOCKET, socket.SO_PEERCRED, 12))
+                require(uid == 0, 'capability_owner_notice_unavailable')
+                peer.sendall(canonical({'event_id': event, 'post_id': identifier(post)}))
+                require(peer.recv(64) == b'{"status":"accepted"}', 'capability_owner_delivery_unconfirmed')
 
     def advertisements(self):
         return advertisements()
@@ -1582,7 +1603,11 @@ class Gateway:
             operator_alerts = []
             if outcome == 'succeeded' and 'operator_alerts' in result:
                 operator_alerts = result.pop('operator_alerts')
-                if not plan.operator_alerts or not dispatch.valid_operator_alerts(operator_alerts):
+                target = result.pop('owner_delivery_target', None)
+                valid = dispatch.valid_operator_alerts(operator_alerts) and plan.operator_alerts
+                if package.id == OWNER_DELIVERY_WATCHER:
+                    valid = valid and target == scope.get('watcher_target') and len(operator_alerts) == 1
+                if not valid:
                     outcome, result, operator_alerts = 'failed', {'kind': 'capability_alert_invalid'}, []
             snapshot.retained = True
             settled, effects = False, {}

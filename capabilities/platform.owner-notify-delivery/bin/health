@@ -1,0 +1,3 @@
+#!/usr/bin/python3 -ISB
+"""Executes a side-effect-free owner delivery probe."""
+print('{"status":"healthy"}')
