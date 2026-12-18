@@ -1,10 +1,12 @@
 """Regression fixtures for the Root-only dispatch guard and source custody."""
+from argparse import Namespace
 import http.server
 import json
 import os
 from pathlib import Path
 import socket
 import socketserver
+import sys
 import tempfile
 import threading
 import time
@@ -160,6 +162,7 @@ class DispatchGatewayTests(unittest.TestCase):
         self.settle_calls, self.admissions, self.claims, self.events = [], [], [], []
         self.receipts, self.misses = {}, set()
         self.watcher_scope = None
+        self.watcher_core_read = True
         self.operator_alerts = False
         self.alert_status = "committed"
         self.gateway = self.lab.gateway
@@ -252,7 +255,7 @@ class DispatchGatewayTests(unittest.TestCase):
         self.receipts[call['invocation']] = {'deadline_at_ms': call['deadline_at_ms'], 'outcome': 'running'}
         return 200, {**reply, 'state': 'start', 'id': call['invocation'], 'operation': call['operation'],
                      'package': call['package'], 'deadline_at_ms': call['deadline_at_ms'], 'credentials': [],
-                     'settle_token': '7' * 64, 'core_read': '9' * 64 if self.watcher_scope else None,
+                     'settle_token': '7' * 64, 'core_read': '9' * 64 if self.watcher_scope and self.watcher_core_read else None,
                      'operator_alerts': self.operator_alerts}
 
     def invoke(self):
@@ -423,6 +426,92 @@ class DispatchGatewayTests(unittest.TestCase):
         self.assertRegex(evidence_mounts[0],
                          r'^--property=BindReadOnlyPaths=/proc/\d+/fd/\d+:/areas/receipts/db\.sqlite3:norbind$')
         self.assertEqual(self.pending(), [])
+
+    def test_carried_owner_spool_settles_only_after_real_gateway_receipt(self):
+        package = Path(__file__).resolve().parents[1] / 'capabilities/platform.owner-notify/bin'
+        with patch.object(sys, 'path', [str(package), *sys.path]):
+            from custody import open_router
+            from receipt_transport import DeliveryQueue, ReceiptTransport
+            from importlib.machinery import SourceFileLoader
+            from importlib.util import module_from_spec, spec_from_loader
+            loader = SourceFileLoader('fixture_owner_ingress', str(package / 'notice-ingress'))
+            ingress = module_from_spec(spec_from_loader(loader.name, loader))
+            loader.exec_module(ingress)
+
+        state = self.root / 'router'
+        state.mkdir()
+        (state / 'state.json').write_text(json.dumps({'carried': {'active': True, 'sent_at': 1}}))
+        target = fixtures.CONVERSATION
+        conf = {'threadId': 'fixture-thread'}
+        queue = DeliveryQueue(state / 'delivery', conf['threadId'], target)
+        transport = ReceiptTransport(queue.submit, queue.lookup)
+        args = Namespace(key='fixture:gateway', title='Fixture outage', severity='warn',
+                         body='', summary='Can reproduce', link='', email_subject='')
+        router = open_router(state, [], {}, {}, transport)
+        self.assertTrue(router.enqueue(args, conf).startswith('queued'))
+        self.assertEqual(router.flush(conf, wait=0, retry_only=False), 1)
+        batch = queue.claim()
+        event = batch['effect']['event_id']
+
+        capability = gateway.OWNER_DELIVERY_WATCHER
+        permissions = [gateway.OPERATOR_ALERT_PERMISSION, gateway.OWNER_NOTICE_PERMISSION]
+        self.lab.add_package(capability, {'watch': {'permissions': permissions,
+                                                    'input_schema': 'unused.json'}},
+                             permissions, {'unused.json': {}})
+        entry = self.lab.entries[capability]
+        entry['operations'] = {}
+        manifest_path = Path(entry['root']) / gateway.MANIFEST
+        manifest = json.loads(manifest_path.read_bytes())
+        manifest.update(kind='watcher', operations=[])
+        manifest_path.write_text(json.dumps(manifest))
+        entry['files'][gateway.MANIFEST]['sha256'] = fixtures.digest(manifest_path.read_bytes())
+        self.lab.write_inventory()
+        self.gateway.runner.identities[capability] = 'nobody'
+        self.watcher_core_read = False
+        self.operator_alerts = True
+        self.watcher_scope = {'owner': fixtures.OWNER, 'conversation': fixtures.CONVERSATION,
+                              'run': str(uuid.uuid4()), 'fence': 2, 'watcher': str(uuid.uuid4())}
+        binding = {'owner': fixtures.OWNER, 'conversation': fixtures.CONVERSATION,
+                   'id': capability, 'version': fixtures.VERSION, 'target': target, 'operation': 'watch'}
+
+        path = self.root / 'owner-notice.sock'
+        runner_result = ('succeeded', {'operator_alerts': [batch['effect']], 'owner_delivery_target': target})
+        with socket.socket(socket.AF_UNIX, socket.SOCK_SEQPACKET) as server:
+            server.bind(str(path))
+            os.chown(path, 0, 65534)
+            path.chmod(0o660)
+            server.listen()
+            server.settimeout(4)
+            self.gateway.runner.owner_notice_peer = {'socket': str(path), 'gid': 65534}
+
+            # Simulate lost acknowledgment after actual private Core settlement.
+            with patch.object(self.gateway, 'confirm_owner_delivery'):
+                with patch.object(self.gateway.runner, 'run', return_value=runner_result):
+                    first = self.gateway.run_watcher(binding)
+            self.assertEqual(first['alert_status'], 'committed')
+            self.assertEqual(queue.claim(), batch)
+
+            def confirm():
+                peer, _ = server.accept()
+                with peer:
+                    ingress.handle(peer, {}, router.enqueue, queue)
+
+            worker = threading.Thread(target=confirm)
+            worker.start()
+            try:
+                replay = self.gateway.run_watcher(binding)
+            finally:
+                worker.join()
+            self.assertTrue(replay['replayed'])
+            self.assertEqual(replay['alert_post_ids'], {event: first['alert_post_ids'][event]})
+
+        reopened = open_router(state, [], {}, {}, transport)
+        self.assertEqual(reopened.flush(conf, wait=0, retry_only=False), 0)
+        self.assertIsNone(queue.claim())
+        self.assertIn('carried', reopened.load_state())
+        self.assertEqual(len(self.settle_calls), 1)
+        self.assertEqual(self.settle_calls[0]['operator_alerts'], [batch['effect']])
+
 
 
 class DispatchReadinessTests(unittest.TestCase):
