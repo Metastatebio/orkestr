@@ -20,6 +20,7 @@ mod native_reset;
 pub(super) mod provider_handoff;
 #[cfg(test)]
 pub(super) mod provider_handoff_migration_fixture;
+pub(super) mod provider_handoff_status;
 pub use bootstrap::ExecutionWindowBootstrap;
 mod conversation_status;
 mod credential;

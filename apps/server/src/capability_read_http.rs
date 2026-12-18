@@ -29,6 +29,22 @@ fn routes() -> Router<AppState> {
         ("/api/v2/capability-read/conversations/{id}", Conversation),
         ("/api/v2/capability-read/conversations/{id}/inputs", Inputs),
         (
+            "/api/v2/capability-read/conversations/{id}/execution",
+            Execution,
+        ),
+        (
+            "/api/v2/capability-read/conversations/{id}/held-inputs",
+            HeldInputs,
+        ),
+        (
+            "/api/v2/capability-read/conversations/{id}/accepted-results",
+            AcceptedResults,
+        ),
+        (
+            "/api/v2/capability-read/conversations/{id}/handoff-status",
+            HandoffStatus,
+        ),
+        (
             "/api/v2/capability-read/conversations/{id}/provider-policy",
             ProviderPolicy,
         ),
@@ -43,7 +59,19 @@ fn routes() -> Router<AppState> {
     router
         .route(
             "/api/v2/capability-read/conversations/{id}/messages/by-key/{request_key}",
-            get(message),
+            get(chat_selector).layer(Extension(Message)),
+        )
+        .route(
+            "/api/v2/capability-read/conversations/{id}/payloads/{payload}",
+            get(chat_selector).layer(Extension(ResultPayload)),
+        )
+        .route(
+            "/api/v2/capability-read/timers/{namespace}",
+            get(owner_selector).layer(Extension(Timer)),
+        )
+        .route(
+            "/api/v2/capability-read/window-queue/{event}",
+            get(owner_selector).layer(Extension(QueueEntry)),
         )
         .route(
             "/api/v2/capability-read/conversations/{id}/grant-check",
@@ -136,7 +164,7 @@ async fn collection(
             route,
             query,
             chat: None,
-            message_key: None,
+            selector: None,
             grant: None,
         },
     )
@@ -157,27 +185,49 @@ async fn chat(
             route,
             query,
             chat: Some(conversation_resources_http::conversation(&id)?),
-            message_key: None,
+            selector: None,
             grant: None,
         },
     )
     .await
 }
 
-async fn message(
+async fn chat_selector(
     State(state): State<AppState>,
+    Extension(route): Extension<Route>,
     headers: HeaderMap,
-    Path((id, request_key)): Path<(String, String)>,
+    Path((id, selector)): Path<(String, String)>,
     Query(query): Query<ReadQuery>,
 ) -> Result<Response, Error> {
     respond(
         &state,
         &headers,
         ReadRequest {
-            route: Route::Message,
+            route,
             query,
             chat: Some(conversation_resources_http::conversation(&id)?),
-            message_key: Some(request_key),
+            selector: Some(selector),
+            grant: None,
+        },
+    )
+    .await
+}
+
+async fn owner_selector(
+    State(state): State<AppState>,
+    Extension(route): Extension<Route>,
+    headers: HeaderMap,
+    Path(selector): Path<String>,
+    Query(query): Query<ReadQuery>,
+) -> Result<Response, Error> {
+    respond(
+        &state,
+        &headers,
+        ReadRequest {
+            route,
+            query,
+            chat: None,
+            selector: Some(selector),
             grant: None,
         },
     )
@@ -199,7 +249,7 @@ async fn grant_check(
             route: Route::GrantCheck,
             query,
             chat: Some(conversation_resources_http::conversation(&id)?),
-            message_key: None,
+            selector: None,
             grant: Some(grant),
         },
     )
@@ -251,6 +301,13 @@ mod tests {
             ("GET", "timer-pauses?min_days=3".into()),
             ("POST", format!("conversations/{chat}/grant-check")),
             ("GET", format!("conversations/{chat}/provider-policy")),
+            ("GET", format!("conversations/{chat}/execution")),
+            ("GET", format!("conversations/{chat}/held-inputs")),
+            ("GET", format!("conversations/{chat}/accepted-results")),
+            ("GET", format!("conversations/{chat}/payloads/{chat}")),
+            ("GET", format!("conversations/{chat}/handoff-status")),
+            ("GET", format!("timers/{chat}")),
+            ("GET", format!("window-queue/{chat}")),
         ];
         for (method, path) in routes {
             for (field, value, expected) in [

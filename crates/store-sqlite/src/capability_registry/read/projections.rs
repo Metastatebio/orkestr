@@ -1,8 +1,12 @@
 use super::*;
 use serde_json::json;
 
+mod coordination;
 mod operations;
+mod sparse;
 mod telemetry;
+
+pub(super) use coordination::payload_still_present;
 
 // All owner-wide queries also exclude restricted threads. The cursor is
 // independent of editable names and timestamps, and never grants authority.
@@ -30,6 +34,7 @@ const SETTINGS: &str = "json_object(
     'provider',coalesce(s.provider,'codex'), 'provider_generation',coalesce(s.provider_generation,0),
     'model',substr(s.model,1,128), 'reasoning_effort',substr(s.reasoning_effort,1,64),
     'revision',coalesce(s.revision,0),
+    'updated_at_ms',s.updated_at_ms,
     'honor_no_reply',json(CASE WHEN coalesce(s.honor_no_reply,1)=1 THEN 'true' ELSE 'false' END)
 )";
 
@@ -112,11 +117,26 @@ pub(super) async fn project(
         ))
         .bind(owner).bind(after).bind(fetch).bind(state).fetch_all(tx).await,
         Route::RunHealth => telemetry::run_health(tx, owner, after, fetch, since).await,
-        Route::DeadlineCuts => telemetry::deadline_cuts(tx, owner, after, fetch, since, can_read_inputs.then_some(scope.conversation_id.as_str())).await,
+        Route::DeadlineCuts => {
+            let rows = telemetry::deadline_cuts(
+                tx, owner, after, fetch, since, can_read_inputs.then_some(scope.conversation_id.as_str())
+            ).await.map_err(unavailable)?;
+            let mut view = page(rows, limit)?;
+            for cut in view["items"].as_array_mut().ok_or(ResourceError::Unavailable)? {
+                cut["input_excerpt"] = json!(cut["input_excerpt"].as_str().and_then(input_excerpt));
+                let eligible: Vec<_> = cut["result_evidence"]["items"].as_array()
+                    .ok_or(ResourceError::Unavailable)?
+                    .iter().filter(|row| row["disposition"] == "pending")
+                    .map(|row| json!({"request_key":row["request_key"],"accepted_at_ms":row["accepted_at_ms"]}))
+                    .collect();
+                cut["undelivered_results"] = json!(eligible);
+            }
+            return Ok(view);
+        }
         Route::Windows => sqlx::query_as(&format!(
             "{DIRECTORY}
              SELECT d.row_sequence,json_object('conversation_id',d.conversation_id,'window_id',w.id,
-                     'generation',w.generation,'state',w.state)
+                     'generation',w.generation,'state',w.state,'expires_at_ms',w.expires_at_ms)
              FROM conversation_directory d INDEXED BY capability_read_directory
              CROSS JOIN execution_windows w ON w.id=(
                 SELECT id FROM execution_windows WHERE owner_id=?1 AND conversation_id=d.conversation_id
@@ -126,20 +146,13 @@ pub(super) async fn project(
              ORDER BY d.row_sequence LIMIT ?3"
         ))
         .bind(owner).bind(after).bind(fetch).fetch_all(tx).await,
-        Route::WindowQueue => operations::window_queue(tx, owner, after, fetch, state).await,
-        Route::Inputs => sqlx::query_as(&format!(
-            "SELECT e.sequence,json_object('text',substr({CURRENT_TEXT},1,4096),
-                    'accepted_at_ms',CAST(round(unixepoch(e.occurred_at,'subsec')*1000) AS INTEGER))
-             FROM events e INDEXED BY capability_read_inputs
-             CROSS JOIN messages m ON m.id=e.message_id AND m.owner_id=?1 AND m.conversation_id=?2
-             CROSS JOIN message_authors a ON a.message_id=m.id
-             {LATEST_REVISION}
-             WHERE e.conversation_id=?2 AND e.sequence>?3 AND e.kind='message_accepted'
-               AND e.occurred_at>=strftime('%Y-%m-%dT%H:%M:%fZ',?5/1000.0,'unixepoch')
-               AND a.author IN ('owner','v1_owner') AND {HUMAN_INPUT}
-             ORDER BY e.sequence LIMIT ?4"
-        ))
-        .bind(owner).bind(chat).bind(after).bind(fetch).bind(since).fetch_all(tx).await,
+        Route::WindowQueue => operations::window_queue(tx, owner, after, fetch, state, None).await,
+        Route::QueueEntry => {
+            let rows = operations::window_queue(tx, owner, 0, 1, None, request.selector.as_deref())
+                .await.map_err(unavailable)?;
+            return one(rows.into_iter().next().map(|(_, item)| item));
+        }
+        Route::Inputs => return sparse::inputs(tx, owner, chat, request, since).await,
         Route::Posts => return operations::posts(tx, scope, request, since, can_read_operator_posts).await,
         Route::Activity => telemetry::activity(tx, owner, after, fetch, since).await,
         Route::Message => {
@@ -166,13 +179,19 @@ pub(super) async fn project(
             )
             .bind(owner)
             .bind(chat)
-            .bind(request.message_key.as_deref())
+            .bind(request.selector.as_deref())
             .fetch_optional(tx)
             .await
             .map_err(unavailable)?;
             return one(item);
         }
         Route::Timers => return page(operations::timers(tx, owner, after, fetch).await?, limit),
+        Route::Timer => return operations::timer(tx, owner, chat, request).await,
+        Route::Execution => return coordination::execution(tx, owner, chat, request.query.run_id).await,
+        Route::HeldInputs => return coordination::held_inputs(tx, owner, chat, after, limit).await,
+        Route::AcceptedResults => return coordination::accepted_results(tx, owner, chat, request).await,
+        Route::ResultPayload => return coordination::result_payload(tx, scope, request, since).await,
+        Route::HandoffStatus => return coordination::handoff_status(tx, owner, chat, now).await,
         Route::TimerPauses => {
             let min = now.saturating_add(request.query.min_days.unwrap_or(2) * 86_400_000);
             operations::timer_pauses(tx, owner, after, fetch, min).await
@@ -200,6 +219,25 @@ pub(super) async fn project(
         }
     };
     page(rows.map_err(unavailable)?, limit)
+}
+
+fn input_excerpt(text: &str) -> Option<String> {
+    let text = if text.starts_with("[Chat rules ") {
+        text.split_once(']')?.1
+    } else {
+        text
+    };
+    let mut normalized = text
+        .split_whitespace()
+        .collect::<Vec<_>>()
+        .join(" ")
+        .chars()
+        .collect::<Vec<_>>();
+    if normalized.len() > 140 {
+        normalized.truncate(139);
+        normalized.push('…');
+    }
+    (!normalized.is_empty()).then(|| normalized.into_iter().collect())
 }
 
 // A part edit cannot be overlaid onto a merged input. Withhold its text until

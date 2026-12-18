@@ -3,6 +3,40 @@ use super::continuity_fence::{has_unsafe_bindings, ContinuityChange};
 use super::*;
 use orkestr_v2_contracts::{ConversationProvider, ProviderHandoffReceipt, ProviderHandoffRequest};
 
+async fn ordinary_queued(
+    tx: &mut SqliteConnection,
+    owner: &OwnerId,
+    conversation: &ConversationId,
+) -> Result<bool> {
+    sqlx::query_scalar(
+        "SELECT EXISTS(SELECT 1 FROM reasoning_inbox WHERE conversation_id=?2 AND state='queued')
+             OR EXISTS(SELECT 1 FROM execution_window_queue WHERE owner_id=?1 AND conversation_id=?2 AND state='queued')",
+    )
+    .bind(owner.to_string())
+    .bind(conversation.to_string())
+    .fetch_one(tx)
+    .await
+    .map_err(db)
+}
+
+async fn unresolved_children(
+    tx: &mut SqliteConnection,
+    owner: &OwnerId,
+    conversation: &ConversationId,
+) -> Result<bool> {
+    sqlx::query_scalar(
+        "SELECT EXISTS(SELECT 1 FROM worker_provider_delegations d WHERE d.owner_id=? AND d.conversation_id=?
+            AND ((d.admitted_run_id IS NULL AND d.state='delegated')
+                OR (d.admitted_run_id IS NOT NULL AND NOT EXISTS(
+                    SELECT 1 FROM production_terminal_evidence t WHERE t.run_id=d.admitted_run_id))))",
+    )
+    .bind(owner.to_string())
+    .bind(conversation.to_string())
+    .fetch_one(tx)
+    .await
+    .map_err(db)
+}
+
 async fn authenticated_owner(
     store: &Store,
     tx: &mut SqliteConnection,
@@ -196,9 +230,9 @@ impl Store {
                 &proof.source_message_id,
             )
             .await?
+                != 0
         } else {
-            sqlx::query_scalar::<_,i64>("SELECT (SELECT count(*) FROM reasoning_inbox WHERE conversation_id=? AND state='queued') + (SELECT count(*) FROM execution_window_queue WHERE owner_id=? AND conversation_id=? AND state='queued')")
-                .bind(conversation.to_string()).bind(owner.to_string()).bind(conversation.to_string()).fetch_one(&mut *tx).await.map_err(db)?
+            ordinary_queued(&mut tx, &owner, conversation).await?
         };
         let unsafe_bindings = has_unsafe_bindings(
             &mut tx,
@@ -207,8 +241,7 @@ impl Store {
             ContinuityChange::ProviderHandoff,
         )
         .await?;
-        let children: i64 = sqlx::query_scalar("SELECT count(*) FROM worker_provider_delegations d WHERE d.owner_id=? AND d.conversation_id=? AND ((d.admitted_run_id IS NULL AND d.state='delegated') OR (d.admitted_run_id IS NOT NULL AND NOT EXISTS(SELECT 1 FROM production_terminal_evidence t WHERE t.run_id=d.admitted_run_id)))")
-            .bind(owner.to_string()).bind(conversation.to_string()).fetch_one(&mut *tx).await.map_err(db)?;
+        let children = unresolved_children(&mut tx, &owner, conversation).await?;
         let prior: i64 = sqlx::query_scalar(
             "SELECT count(*) FROM conversation_provider_handoffs WHERE window_id=?",
         )
@@ -216,7 +249,7 @@ impl Store {
         .fetch_one(&mut *tx)
         .await
         .map_err(db)?;
-        if unsafe_bindings || queued + children != 0 || (prior != 0 && policy.is_none()) {
+        if unsafe_bindings || queued || children || (prior != 0 && policy.is_none()) {
             return Err(RuntimeStoreError::Fenced);
         }
         retired_context::all_prior_retired(

@@ -2,6 +2,9 @@
 //! Read requests use a separate read-only pool and in-memory counters.
 mod projections;
 
+#[cfg(test)]
+mod budget_tests;
+
 use super::*;
 use orkestr_v2_contracts::capability::Operation;
 use serde::Deserialize;
@@ -25,13 +28,20 @@ const OPERATOR_POSTS: &str = "core:read:operator-posts";
 const ALL_ACTIVITY: &str = "core:read:all-activity";
 const ALL_TIMERS: &str = "core:read:all-timers";
 const GRANT_STATE: &str = "core:read:grant-state";
+const EXECUTION: &str = "core:read:execution";
+const HELD_INPUTS: &str = "core:read:held-inputs";
+const RESULTS: &str = "core:read:accepted-results";
+const RESULT_TEXT: &str = "core:read:result-text";
+const TIMER: &str = "core:read:timer";
+const ALL_POST_PARENTS: &str = "core:read:all-post-parents";
+const HANDOFF_STATUS: &str = "core:read:handoff-status";
 
 // Matches CoreHttp.DISPATCH_VERSION in the gateway. W1-04b supplies the
 // attested socket handler and selects a version on both sides.
 pub const DISPATCH_VERSION: Option<u32> = None;
 pub const TOKEN_HEADER: &str = "x-orkestr-capability-token";
 const MAX_AGE_MS: i64 = 30 * 24 * 60 * 60 * 1000;
-const INPUT_AGE_MS: i64 = 7 * 24 * 60 * 60 * 1000;
+const BODY_AGE_MS: i64 = 7 * 24 * 60 * 60 * 1000;
 
 /// Deliberately neither Debug nor Serialize. The trusted dispatch path must
 /// explicitly transfer this to runner credential custody.
@@ -61,6 +71,13 @@ fn domains(permissions: &[orkestr_v2_contracts::capability::Permission]) -> Vec<
                     | ALL_ACTIVITY
                     | ALL_TIMERS
                     | GRANT_STATE
+                    | EXECUTION
+                    | HELD_INPUTS
+                    | RESULTS
+                    | RESULT_TEXT
+                    | TIMER
+                    | ALL_POST_PARENTS
+                    | HANDOFF_STATUS
             )
         })
         .collect()
@@ -139,6 +156,13 @@ pub enum Route {
     TimerPauses,
     GrantCheck,
     ProviderPolicy,
+    Execution,
+    HeldInputs,
+    AcceptedResults,
+    ResultPayload,
+    Timer,
+    QueueEntry,
+    HandoffStatus,
 }
 
 impl Route {
@@ -148,12 +172,18 @@ impl Route {
             Self::Conversation | Self::ProviderPolicy => CONVERSATION,
             Self::Bindings => ALL_BINDINGS,
             Self::RunHealth | Self::DeadlineCuts => ALL_RUNS,
-            Self::Windows | Self::WindowQueue => ALL_WINDOWS,
+            Self::Windows | Self::WindowQueue | Self::QueueEntry => ALL_WINDOWS,
             Self::Inputs | Self::Message => INPUTS,
             Self::Posts => ALL_POSTS,
             Self::Activity => ALL_ACTIVITY,
             Self::Timers | Self::TimerPauses => ALL_TIMERS,
             Self::GrantCheck => GRANT_STATE,
+            Self::Execution => EXECUTION,
+            Self::HeldInputs => HELD_INPUTS,
+            Self::AcceptedResults => RESULTS,
+            Self::ResultPayload => RESULT_TEXT,
+            Self::Timer => TIMER,
+            Self::HandoffStatus => HANDOFF_STATUS,
         }
     }
 
@@ -165,6 +195,11 @@ impl Route {
                 | Self::Message
                 | Self::GrantCheck
                 | Self::ProviderPolicy
+                | Self::Execution
+                | Self::HeldInputs
+                | Self::AcceptedResults
+                | Self::ResultPayload
+                | Self::HandoffStatus
         )
     }
 }
@@ -173,6 +208,7 @@ impl Route {
 #[serde(deny_unknown_fields)]
 pub struct Query {
     pub after: Option<i64>,
+    pub resume: Option<String>,
     pub after_position: Option<i64>,
     pub after_ms: Option<i64>,
     pub limit: Option<i64>,
@@ -182,6 +218,9 @@ pub struct Query {
     pub author: Option<String>,
     pub conversation: Option<ConversationId>,
     pub min_days: Option<i64>,
+    pub newest: Option<bool>,
+    pub include_parent: Option<bool>,
+    pub run_id: Option<Uuid>,
 }
 
 #[derive(Deserialize)]
@@ -201,7 +240,7 @@ enum GrantKind {
 pub struct ReadRequest {
     pub route: Route,
     pub chat: Option<ConversationId>,
-    pub message_key: Option<String>,
+    pub selector: Option<String>,
     pub query: Query,
     pub grant: Option<GrantCheck>,
 }
@@ -210,15 +249,28 @@ impl ReadRequest {
     fn validate(&self) -> Result<()> {
         let q = &self.query;
         let route = self.route;
+        if q.resume.is_some()
+            && (!matches!(route, Route::Inputs | Route::AcceptedResults) || q.after.is_some())
+        {
+            return Err(ResourceError::NotFound);
+        }
         let valid = self.chat.is_some() == route.needs_conversation()
-            && self.message_key.is_some() == matches!(route, Route::Message)
+            && match (route, self.selector.as_deref()) {
+                (Route::Message, Some(key)) => (1..=128).contains(&key.len()),
+                (Route::QueueEntry | Route::ResultPayload | Route::Timer, Some(id)) => {
+                    Uuid::parse_str(id)
+                        .is_ok_and(|value| !value.is_nil() && value.to_string() == id)
+                }
+                (
+                    Route::Message | Route::QueueEntry | Route::ResultPayload | Route::Timer,
+                    None,
+                )
+                | (_, Some(_)) => false,
+                (_, None) => true,
+            }
             && self.grant.is_some() == matches!(route, Route::GrantCheck)
             && self.chat.as_ref().is_none_or(|id| !id.0.is_nil())
             && q.conversation.as_ref().is_none_or(|id| !id.0.is_nil())
-            && self
-                .message_key
-                .as_ref()
-                .is_none_or(|k| (1..=128).contains(&k.len()))
             && self
                 .grant
                 .as_ref()
@@ -239,6 +291,12 @@ impl ReadRequest {
             })
             && q.human
                 .is_none_or(|human| human && matches!(route, Route::Inputs))
+            && q.newest.is_none_or(|_| matches!(route, Route::Inputs))
+            && q.run_id
+                .is_none_or(|id| !id.is_nil() && matches!(route, Route::Execution))
+            && q.include_parent.is_none_or(|_| {
+                matches!(route, Route::Posts) && q.author.as_deref() == Some("coordinator")
+            })
             && q.author.as_deref().is_none_or(|author| {
                 matches!(route, Route::Posts)
                     && matches!(author, "agent" | "coordinator" | "operator")
@@ -259,14 +317,23 @@ impl ReadRequest {
             })
             && (!matches!(
                 route,
-                Route::Conversation | Route::Message | Route::GrantCheck
-            ) || (q.after.is_none() && q.limit.is_none()));
+                Route::Conversation
+                    | Route::Message
+                    | Route::GrantCheck
+                    | Route::Execution
+                    | Route::ResultPayload
+                    | Route::Timer
+                    | Route::QueueEntry
+                    | Route::HandoffStatus
+            ) || (q.after.is_none() && q.limit.is_none()))
+            && (q.newest != Some(true) || q.after != Some(0));
         valid.then_some(()).ok_or(ResourceError::Invalid)
     }
 
     fn max_limit(&self) -> i64 {
         match self.route {
             Route::Inputs => 8,
+            Route::AcceptedResults => 50,
             _ => REGISTRY_PAGE_SIZE as i64,
         }
     }
@@ -283,14 +350,17 @@ impl ReadRequest {
         match self.route {
             // Leave room in the shared SQLite budget for every chat's
             // history, failure classification and backlog counts.
-            Route::RunHealth => requested.min(20),
+            Route::RunHealth | Route::Activity => requested.min(20),
+            // Both the compatible result list and the disposition list can
+            // contain 100 bounded request keys per cut.
+            Route::DeadlineCuts => requested.min(10),
             _ => requested,
         }
     }
 
     fn since(&self, now: i64) -> i64 {
         let age = match self.route {
-            Route::Inputs => INPUT_AGE_MS,
+            Route::Inputs | Route::ResultPayload => BODY_AGE_MS,
             _ => MAX_AGE_MS,
         };
         self.query
@@ -509,6 +579,17 @@ impl Store {
             }
             let current_versions =
                 input_versions(&mut current_snapshot, &current.owner_id, &chats).await?;
+            if matches!(request.route, Route::ResultPayload)
+                && !projections::payload_still_present(
+                    &mut current_snapshot,
+                    &current,
+                    request,
+                    request.since(now_ms()),
+                )
+                .await?
+            {
+                return Err(ResourceError::NotFound);
+            }
             current_snapshot.commit().await.map_err(unavailable)?;
             if Instant::now() >= deadline || current_versions != versions {
                 return Err(ResourceError::Unavailable);
@@ -535,7 +616,10 @@ async fn read(
     let has = |permission: &str| domains.iter().any(|value| value == permission);
     let route = request.route;
     let global_conversation = matches!(route, Route::Conversation) && has(ALL_CONVERSATIONS);
-    if !scope.eligible || (!has(route.permission()) && !global_conversation) {
+    if !scope.eligible
+        || (!has(route.permission()) && !global_conversation)
+        || (request.query.include_parent == Some(true) && !has(ALL_POST_PARENTS))
+    {
         return Err(ResourceError::NotFound);
     }
     if let Some(chat) = &request.chat {
@@ -605,7 +689,7 @@ mod tests {
                 after_ms: Some(now),
                 ..Query::default()
             },
-            message_key: None,
+            selector: None,
             grant: None,
         };
         let first = read(&mut db, &scope, &request, now).await.unwrap();
@@ -651,6 +735,176 @@ mod tests {
             // instructions that check matching directory and restriction rows.
             assert!(work[0].abs_diff(work[1]) <= 16, "{work:?}");
         }
+    }
+
+    #[tokio::test]
+    async fn capability_read_sparse_event_ranges_resume_within_a_fixed_budget() {
+        let dir = super::super::tests::Scratch::new();
+        let store = Store::open(&dir.db()).await.unwrap();
+        let chat = store.setup("sparse-reader", "fixture-hash").await.unwrap();
+        let (owner, _) = store.credentials("sparse-reader").await.unwrap().unwrap();
+        let scope = Scope {
+            owner_id: owner.to_string(),
+            conversation_id: chat.to_string(),
+            domains: json!([INPUTS, RESULTS]).to_string(),
+            eligible: true,
+        };
+        let mut db = store.pool.acquire().await.unwrap();
+        // One recent input at the far end of older timestamps deliberately
+        // violates chronological sequence order.
+        sqlx::query(
+            "WITH RECURSIVE n(i) AS (VALUES(1) UNION ALL SELECT i+1 FROM n WHERE i<=50000)
+             INSERT INTO messages(id,owner_id,conversation_id,request_key,payload_digest,text,actor_kind,sequence)
+             SELECT printf('10000000-0000-4000-8000-%012d',i),?1,?2,'input-'||i,
+                    'fixture','fixture','owner',i FROM n",
+        )
+        .bind(&scope.owner_id)
+        .bind(&scope.conversation_id)
+        .execute(&mut *db)
+        .await
+        .unwrap();
+        sqlx::query(
+            "INSERT INTO events(id,owner_id,conversation_id,message_id,sequence,occurred_at)
+             SELECT printf('20000000-0000-4000-8000-%012d',sequence),owner_id,conversation_id,id,sequence,
+                    CASE WHEN sequence=1 THEN '2026-12-17T00:00:00.000Z' ELSE '2000-01-01T00:00:00.000Z' END
+             FROM messages WHERE conversation_id=?",
+        )
+        .bind(&scope.conversation_id)
+        .execute(&mut *db)
+        .await
+        .unwrap();
+        sqlx::query(
+            "INSERT INTO message_authors VALUES ('10000000-0000-4000-8000-000000000001','owner')",
+        )
+        .execute(&mut *db)
+        .await
+        .unwrap();
+
+        let now = 1_797_552_000_000; // 2026-12-18 UTC
+        for route in [Route::Inputs, Route::AcceptedResults] {
+            let inputs = matches!(route, Route::Inputs);
+            let mut request = ReadRequest {
+                route,
+                chat: Some(chat.clone()),
+                query: Query {
+                    newest: inputs.then_some(true),
+                    ..Query::default()
+                },
+                selector: None,
+                grant: None,
+            };
+            for page_index in 0..=25 {
+                let steps = Arc::new(AtomicU64::new(0));
+                let count = steps.clone();
+                db.lock_handle()
+                    .await
+                    .unwrap()
+                    .set_progress_handler(100, move || {
+                        count.fetch_add(100, Ordering::Relaxed) < 150_000
+                    });
+                let result = read(&mut db, &scope, &request, now).await;
+                db.lock_handle().await.unwrap().remove_progress_handler();
+                let result = result.unwrap();
+                if page_index < 25 {
+                    assert_eq!(result["items"], json!([]));
+                    assert_eq!(result["incomplete"], true);
+                    assert!(result["next_after"].is_null());
+                    let cursor = result["resume_cursor"].as_str().unwrap();
+                    if page_index == 0 {
+                        if inputs {
+                            check_cursor_scope(&mut db, &scope, &mut request, cursor, now).await;
+                        } else {
+                            request.query.resume = Some(cursor.into());
+                            request.route = Route::Inputs;
+                            assert_eq!(
+                                read(&mut db, &scope, &request, now).await,
+                                Err(ResourceError::NotFound)
+                            );
+                            request.route = Route::AcceptedResults;
+                        }
+                    }
+                    request.query.resume = Some(cursor.into());
+                } else {
+                    assert_eq!(
+                        result["items"].as_array().unwrap().len(),
+                        usize::from(inputs)
+                    );
+                    assert_eq!(result["incomplete"], false);
+                    assert!(result["next_after"].is_null() && result["resume_cursor"].is_null());
+                }
+            }
+        }
+    }
+
+    async fn check_cursor_scope(
+        db: &mut SqliteConnection,
+        scope: &Scope,
+        request: &mut ReadRequest,
+        cursor: &str,
+        now: i64,
+    ) {
+        let mut tampered = cursor.to_owned();
+        tampered.replace_range(..1, if cursor.starts_with('0') { "1" } else { "0" });
+        for unknown in [
+            "20000000-0000-4000-8000-000000048002".into(),
+            "20000000-0000-4000-8000-000000000001".into(),
+            Uuid::new_v4().to_string(),
+            tampered,
+        ] {
+            request.query.resume = Some(unknown);
+            assert_eq!(
+                read(db, scope, request, now).await,
+                Err(ResourceError::NotFound)
+            );
+        }
+        let upper = cursor.to_ascii_uppercase();
+        if upper != cursor {
+            request.query.resume = Some(upper);
+            assert_eq!(
+                read(db, scope, request, now).await,
+                Err(ResourceError::NotFound)
+            );
+        }
+
+        request.query.resume = Some(cursor.into());
+        request.query.newest = None;
+        assert_eq!(
+            read(db, scope, request, now).await,
+            Err(ResourceError::NotFound)
+        );
+        request.query.newest = Some(true);
+        request.query.limit = Some(1);
+        assert_eq!(
+            read(db, scope, request, now).await,
+            Err(ResourceError::NotFound)
+        );
+        request.query.limit = None;
+        request.query.since_ms = Some(0);
+        assert_eq!(
+            read(db, scope, request, now).await,
+            Err(ResourceError::NotFound)
+        );
+        request.query.since_ms = None;
+
+        let mut other = Scope {
+            owner_id: Uuid::new_v4().to_string(),
+            conversation_id: scope.conversation_id.clone(),
+            domains: scope.domains.clone(),
+            eligible: true,
+        };
+        assert_eq!(
+            read(db, &other, request, now).await,
+            Err(ResourceError::NotFound)
+        );
+        other.owner_id.clone_from(&scope.owner_id);
+        let other_chat = ConversationId(Uuid::new_v4());
+        other.conversation_id = other_chat.to_string();
+        let original = request.chat.replace(other_chat);
+        assert_eq!(
+            read(db, &other, request, now).await,
+            Err(ResourceError::NotFound)
+        );
+        request.chat = original;
     }
 
     #[tokio::test]

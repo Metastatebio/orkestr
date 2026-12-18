@@ -52,13 +52,23 @@ impl Store {
     }
 }
 
-const ELIGIBLE_INPUTS: &str = "SELECT count(*) FROM reasoning_inbox i WHERE i.conversation_id=? AND i.state IN ('queued','claimed') AND NOT EXISTS(SELECT 1 FROM ordinary_input_holds h WHERE h.event_id=i.event_id) AND (? IS NULL OR EXISTS(SELECT 1 FROM execution_window_inputs wi WHERE wi.window_id=? AND wi.event_id=i.event_id))";
+pub(crate) const UNHELD_INPUT: &str =
+    "NOT EXISTS(SELECT 1 FROM ordinary_input_holds h WHERE h.event_id=i.event_id)";
+
+fn eligible_inputs() -> String {
+    format!(
+        "SELECT 1 FROM reasoning_inbox i WHERE i.conversation_id=?1
+        AND i.state IN ('queued','claimed') AND {UNHELD_INPUT}
+        AND (?2 IS NULL OR EXISTS(SELECT 1 FROM execution_window_inputs wi
+            WHERE wi.window_id=?2 AND wi.event_id=i.event_id))"
+    )
+}
 
 #[cfg(test)]
 #[tokio::test]
 async fn held_input_eligibility_checks_holds_by_event() {
     use crate::query_plan_tests::{assert_indexed, HOLD_LOOKUPS};
-    assert_indexed(ELIGIBLE_INPUTS, 3, HOLD_LOOKUPS).await;
+    assert_indexed(&eligible_inputs(), 2, HOLD_LOOKUPS).await;
 }
 
 /// Shared immutable projection; callers authenticate their own boundary in this
@@ -81,9 +91,8 @@ async fn projection(
             .await
             .map_err(db)?;
     let clock = now(tx).await?;
-    let eligible: i64 = sqlx::query_scalar(ELIGIBLE_INPUTS)
+    let eligible: bool = sqlx::query_scalar(&format!("SELECT EXISTS({})", eligible_inputs()))
         .bind(conversation.to_string())
-        .bind(window)
         .bind(window)
         .fetch_one(&mut **tx)
         .await
@@ -121,7 +130,7 @@ async fn projection(
         observed_at_ms: clock,
         held,
         next_after_sequence,
-        eligible_input_available: eligible != 0,
+        eligible_input_available: eligible,
     })
 }
 mod browser;

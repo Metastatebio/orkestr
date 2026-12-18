@@ -400,3 +400,69 @@ async fn an_owner_stop_still_holds_durable_timers_until_the_owner_enables_them()
         assert_eq!(inputs(&w, namespace).await, 2, "{cut:?}");
     }
 }
+
+#[tokio::test]
+async fn capability_read_closed_handoff_checks_retirement_and_marks_large_chat_incomplete() {
+    let w = Window::open().await;
+    w.activate().await;
+    let writing = writer(&w, "handoff-evidence-writer").await;
+    let provider = writing.provider();
+    w.bound
+        .append_provider_event(
+            &w.f.owner,
+            provider,
+            &observation(provider, 1, ProviderEvent::Started),
+        )
+        .await
+        .unwrap();
+    stop(
+        &w,
+        &writing,
+        Cut::ReleaseTrain("synthetic-handoff-evidence"),
+    )
+    .await;
+
+    let mut db = w.f.store.pool.acquire().await.unwrap();
+    let now = crate::conversation_resources::now_ms();
+    let status = crate::production_runtime::provider_handoff_status(
+        &mut db,
+        &w.f.owner,
+        &w.f.conversation,
+        now,
+    )
+    .await
+    .unwrap();
+    assert_eq!(status["window"]["state"], "closed");
+    assert_eq!(status["incomplete"], false);
+    assert_eq!(status["prior_contexts_retired"], true);
+    // Window::open leaves a separate owner input queued.
+    assert_eq!(status["queued_input"], true);
+    assert_eq!(status["continuity_ready"], false);
+
+    sqlx::query("WITH RECURSIVE n(i) AS (VALUES(1) UNION ALL SELECT i+1 FROM n WHERE i<1024)
+        INSERT INTO production_runs(
+            id,context_id,incarnation_id,owner_id,conversation_id,session_id,native_session_id,
+            provider_kind,binding_generation,message_id,event_id,scope_sequence,claim_generation,
+            request_key,input_digest,lease_generation,dispatch_fence,lease_deadline_ms,attempt,state,dispatch_state
+        )
+        SELECT 'handoff-history-'||n.i,r.context_id,r.incarnation_id,r.owner_id,r.conversation_id,
+            r.session_id,r.native_session_id,r.provider_kind,r.binding_generation,r.message_id,
+            r.event_id,100000+n.i,r.claim_generation,'handoff-history-'||n.i,r.input_digest,
+            r.lease_generation,r.dispatch_fence,r.lease_deadline_ms,1,'cancelled','quarantined'
+        FROM production_runs r CROSS JOIN n WHERE r.id=?")
+        .bind(provider.run.run_id.to_string())
+        .execute(&mut *db)
+        .await
+        .unwrap();
+    let capped = crate::production_runtime::provider_handoff_status(
+        &mut db,
+        &w.f.owner,
+        &w.f.conversation,
+        now,
+    )
+    .await
+    .unwrap();
+    assert_eq!(capped["incomplete"], true);
+    assert_eq!(capped["prior_contexts_retired"], false);
+    assert_eq!(capped["continuity_ready"], false);
+}

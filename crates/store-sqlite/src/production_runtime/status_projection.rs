@@ -7,12 +7,7 @@ use orkestr_v2_contracts::{
 // Released inputs stay in the inbox for exact-source recovery. Only a
 // current queue intent or a new live opening can make one runnable again.
 // In-flight steering keeps its existing conservative pending-input fence.
-const QUEUED_INPUT: &str = "SELECT CAST((julianday(e.occurred_at)-2440587.5)*86400000 AS INTEGER)
-    FROM reasoning_inbox i JOIN events e ON e.id=i.event_id
-    WHERE i.conversation_id=?1 AND i.state IN ('queued','claimed')
-      AND NOT EXISTS(SELECT 1 FROM ordinary_input_holds h WHERE h.event_id=i.event_id)
-      AND (?2 OR (
-        NOT EXISTS(SELECT 1 FROM execution_window_queue q
+pub(crate) const QUEUE_INTENT: &str = "NOT EXISTS(SELECT 1 FROM execution_window_queue q
           WHERE q.event_id=i.event_id AND q.state='withdrawn')
         AND (
           (NOT EXISTS(SELECT 1 FROM execution_window_open_failure_inputs f WHERE f.event_id=i.event_id)
@@ -23,9 +18,17 @@ const QUEUED_INPUT: &str = "SELECT CAST((julianday(e.occurred_at)-2440587.5)*864
             WHERE w.owner_id=e.owner_id AND w.conversation_id=i.conversation_id
                 AND w.input_event_id=i.event_id AND w.state<>'closed'
                 AND w.state IN ('opening','active','retiring'))
-        )
-      ))
-    ORDER BY i.sequence LIMIT 1";
+        )";
+
+fn queued_input() -> String {
+    format!(
+        "SELECT CAST((julianday(e.occurred_at)-2440587.5)*86400000 AS INTEGER)
+        FROM reasoning_inbox i JOIN events e ON e.id=i.event_id
+        WHERE i.conversation_id=?1 AND i.state IN ('queued','claimed')
+          AND {UNHELD_INPUT} AND (?2 OR ({QUEUE_INTENT}))
+        ORDER BY i.sequence LIMIT 1"
+    )
+}
 
 // Start at the proposal for the exact run so a status refresh can seek its event.
 const PENDING_COMPLETIONS: &str = "SELECT o.event_id FROM production_observations o
@@ -124,7 +127,7 @@ impl Store {
             let steering_fence = run
                 .as_ref()
                 .is_some_and(|row| row.get::<&str, _>("state") == "running");
-            sqlx::query_scalar(QUEUED_INPUT)
+            sqlx::query_scalar(&queued_input())
                 .bind(conversation.to_string())
                 .bind(steering_fence)
                 .fetch_optional(&mut *tx)
@@ -290,7 +293,7 @@ mod tests {
             HOLD_LOOKUPS,
         ]
         .concat();
-        assert_indexed(QUEUED_INPUT, 2, &searches).await;
+        assert_indexed(&queued_input(), 2, &searches).await;
     }
 
     #[tokio::test]

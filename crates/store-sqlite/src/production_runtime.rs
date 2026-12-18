@@ -6,6 +6,28 @@ use sqlx::{Row, SqliteConnection};
 use uuid::Uuid;
 mod execution_window;
 pub(crate) use execution_window::enqueue_trusted_intent;
+pub(crate) use execution_window::provider_handoff_status::provider_handoff_status;
+
+// Stopped is the final observation: the writer moves the run from
+// cancel_requested to cancelled and refuses any further observations.
+// Seek it by run sequence before applying the canonical view's proof.
+pub(crate) fn stopped_terminal(run: &str) -> String {
+    format!(
+        "SELECT terminal_kind FROM production_terminal_evidence
+         WHERE run_id={run} AND terminal_kind='stopped' AND event_id=(
+             SELECT event_id FROM production_observations WHERE run_id={run}
+             ORDER BY run_sequence DESC LIMIT 1)"
+    )
+}
+
+pub(crate) fn scoped_terminal(run: &str) -> String {
+    let stopped = stopped_terminal(run);
+    format!(
+        "SELECT terminal_kind FROM production_terminal_evidence
+         WHERE run_id={run} AND terminal_kind<>'stopped'
+         UNION ALL {stopped} LIMIT 1"
+    )
+}
 pub(crate) use execution_window::{
     restore_withdrawn_continuation, restore_withdrawn_intent, Restore, RESTORABLE_KEYS,
 };
@@ -25,7 +47,9 @@ mod acceptance_process_tests;
 #[cfg(test)]
 mod acceptance_tests;
 mod accepted_results;
-pub(crate) use accepted_results::{accepted_question_sources, accepted_quote};
+pub(crate) use accepted_results::{
+    accepted_question_sources, accepted_quote, ACCEPTED_RESULT_EVIDENCE,
+};
 #[cfg(test)]
 mod accepted_results_tests;
 mod admission;
@@ -78,6 +102,7 @@ mod cut_release_note;
 pub(crate) mod cut_timer_retry;
 mod fence;
 mod held_inputs;
+pub(crate) use held_inputs::UNHELD_INPUT;
 mod native_attach_note;
 pub(crate) mod retired_inputs;
 mod stale_inputs;
@@ -143,6 +168,7 @@ mod status_projection;
 pub use execution_window::{
     ConversationStatusSnapshot, LiveMapConversationSnapshot, WindowQueueSnapshot,
 };
+pub(crate) use status_projection::QUEUE_INTENT;
 mod stop;
 mod stopped_metadata;
 mod terminal_restart;
