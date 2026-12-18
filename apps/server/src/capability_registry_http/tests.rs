@@ -163,15 +163,16 @@ async fn capability_registry_routes_enforce_browser_and_chat_scope() {
         .unwrap()
         .unwrap();
     let alerts_cookie = "2".repeat(64);
-    lab.state
+    assert!(lab
+        .state
         .store
         .exchange_service_session(&alerts, &browser::stored(&alerts_cookie))
         .await
         .unwrap()
-        .unwrap();
-    let alerts_cookie = format!("Cookie: orkestr_v2_session={alerts_cookie}");
+        .is_none());
+    let alerts_bearer = format!("Authorization: Bearer {alerts}");
     assert_eq!(
-        send(&lab.state, "GET", &caps, &[&alerts_cookie], "")
+        send(&lab.state, "GET", &caps, &[&alerts_bearer], "")
             .await
             .0,
         401
