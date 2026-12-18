@@ -64,15 +64,15 @@
     },
     {
       "path": "bin/enqueue",
-      "payload_sha256": "98e11bc4c9dedeca02bd37fe603cfcf73a011121f00ab793aa80d24c5ff65747"
+      "payload_sha256": "332d34619b3f1473a97b6f015147fe526e386e1094c271a5fa4430571ef5f65c"
     },
     {
       "path": "bin/notice-ingress",
-      "payload_sha256": "ba91a922a907b23c44ee87db219de5ebd7bb74fa74a383aacb6287449587f8ce"
+      "payload_sha256": "c86cf32d7652c6b1557f014fd8d622f4a4a02d9aeb0c0b1e9e645b191a155a13"
     },
     {
       "path": "bin/receipt_transport.py",
-      "payload_sha256": "f772470d0db07508204ef3a946e2d0584b8bfaff016e6db5e6e54618e478e063"
+      "payload_sha256": "25c644dfd4ff2d93fcee7a75de3ee8995c7d6b179df242c7d77ba39ff5ab1244"
     },
     {
       "path": "schemas/enqueue.json",

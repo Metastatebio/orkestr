@@ -1,31 +1,27 @@
 #!/usr/bin/python3 -ISB
-"""Queue one owner notice with capability-local case and digest custody."""
-from argparse import Namespace
+"""Submit a notice to the same receipt-backed router used by watchers."""
 import json
-from pathlib import Path
+import socket
+import struct
 import sys
-
-sys.path.insert(0, str(Path(__file__).resolve().parent))
-from custody import open_router
-from receipt_transport import gateway_transport
 
 
 def main():
     try:
-        settings = json.loads(Path('/areas/owner-route/settings.json').read_bytes())
         notice = json.load(sys.stdin)
-        args = Namespace(body='', summary='', link='', email_subject='', **{
-            key: notice[key] for key in ('key', 'severity', 'title', 'impact', 'action')
-            if key in notice})
-        args.body = notice.get('body', '')
-        args.summary = notice.get('summary', '')
-        transport = gateway_transport('/run/orkestr/owner-delivery.sock')
-        router = open_router('/state', settings['classes'], settings['owners'], {'unit': 'orkestr-notify'},
-                             transport, routing=settings.get('routing'), route_bindings=settings.get('route_bindings'))
-        status = router.enqueue(args, settings['route'])
-    except (OSError, KeyError, TypeError, ValueError, SystemExit):
+        item = {'summary': '', 'body': '', 'impact': '', 'action': '', 'email-subject': '', **notice}
+        raw = json.dumps(item, ensure_ascii=False, separators=(',', ':')).encode()
+        if len(raw) > 8192:
+            return 1
+        with socket.socket(socket.AF_UNIX, socket.SOCK_SEQPACKET) as peer:
+            peer.settimeout(10)
+            peer.connect('/run/orkestr/owner-notice.sock')
+            _, uid, _ = struct.unpack('3i', peer.getsockopt(socket.SOL_SOCKET, socket.SO_PEERCRED, 12))
+            if uid != 0 or peer.send(raw) != len(raw) or peer.recv(64) != b'{"status":"accepted"}':
+                return 1
+    except (OSError, KeyError, TypeError, ValueError):
         return 1
-    print(json.dumps({'status': status}))
+    print('{"status":"accepted"}')
     return 0
 
 

@@ -1,11 +1,10 @@
 """Translate provider evidence into the router's terminal delivery outcomes."""
 import hashlib
 import json
-import socket
-import struct
+import re
 import uuid
 
-from router import DeliveryPending
+from router import DeliveryPending, store_json
 
 
 class ReceiptTransport:
@@ -49,37 +48,64 @@ class ReceiptTransport:
     def email(self, subject, text, config, items):
         return self.attempt('email', config['emailTo'], {'subject': subject, 'text': text}, items)
 
-def gateway_transport(path, *, uid=0):
-    """Use one protected local gateway peer for bound transport receipts."""
-    def exchange(operation, channel, attempt, destination=None, payload=None):
-        request = dict(operation=operation, channel=channel, attempt=attempt)
-        if operation == 'submit':
-            request.update(destination=destination, payload=payload)
-        raw = json.dumps(request, ensure_ascii=False, separators=(',', ':')).encode()
-        with socket.socket(socket.AF_UNIX, socket.SOCK_SEQPACKET) as peer:
-            peer.settimeout(4)
-            peer.connect(path)
-            _, actual_uid, _ = struct.unpack('3i', peer.getsockopt(socket.SOL_SOCKET, socket.SO_PEERCRED, 12))
-            if actual_uid != uid or peer.send(raw) != len(raw):
-                raise OSError('owner_delivery_gateway_peer')
-            data = peer.recv(8193)
-            if not data or len(data) > 8192:
-                raise ValueError('owner_delivery_gateway_reply')
-        reply = json.loads(data)
-        if channel == 'core' and reply and 'alert_status' in reply:
-            receipt = reply.get('receipt') or {}
-            event = 'owner:' + attempt
-            if reply['alert_status'] == 'committed':
-                post = reply['alert_post_ids'][event]
-                if str(uuid.UUID(post)) != post or uuid.UUID(post).int == 0:
-                    raise ValueError('owner_delivery_gateway_post')
-                receipt = dict(receipt, status='committed', provider_id=post)
-            elif reply['alert_status'] == 'refused':
-                receipt = dict(receipt, status='rejected')
-            return receipt
-        return reply
+class DeliveryQueue:
+    """Hold frozen Core effects until the private broker returns their post IDs."""
 
-    return ReceiptTransport(
-        lambda channel, attempt, dest, payload: exchange('submit', channel, attempt, dest, payload),
-        lambda channel, attempt: exchange('lookup', channel, attempt),
-    )
+    def __init__(self, path, destination, conversation):
+        self.path = path
+        self.destination = destination
+        self.conversation = str(uuid.UUID(conversation))
+        path.mkdir(mode=0o700, exist_ok=True)
+
+    def read(self, attempt):
+        try:
+            return json.loads((self.path / (attempt + '.json')).read_bytes())
+        except FileNotFoundError:
+            return None
+
+    def lookup(self, channel, attempt):
+        row = self.read(attempt) if channel == 'core' else None
+        return row and row.get('receipt')
+
+    def submit(self, channel, attempt, destination, payload):
+        if channel != 'core':
+            return None
+        binding = dict(channel=channel, destination=destination, attempt=attempt)
+        if destination != self.destination:
+            return dict(binding, status='rejected')
+        text = payload['text']
+        effect = dict(event_id='owner:' + attempt, text=text)
+        wire = json.dumps(dict(operator_alerts=[effect], owner_delivery_target=self.conversation),
+                          ensure_ascii=False, separators=(',', ':')).encode()
+        if len(wire) > 6000:
+            raise DeliveryPending
+        row = dict(binding, text=text)
+        existing = self.read(attempt)
+        if existing is None:
+            store_json(self.path / (attempt + '.json'), row)
+            return None
+        if any(existing[key] != value for key, value in row.items()):
+            raise ValueError('owner_delivery_attempt_conflict')
+        return existing.get('receipt')
+
+    def claim(self):
+        for path in sorted(self.path.glob('*.json')):
+            row = json.loads(path.read_bytes())
+            if 'receipt' not in row:
+                return dict(effect=dict(event_id='owner:' + row['attempt'], text=row['text']),
+                            target=self.conversation)
+        return None
+
+    def committed(self, event, post):
+        if not re.fullmatch(r'owner:[a-f0-9]{64}', event) or str(uuid.UUID(post)) != post or uuid.UUID(post).int == 0:
+            raise ValueError('owner_delivery_receipt')
+        attempt = event.removeprefix('owner:')
+        row = self.read(attempt)
+        if row is None:
+            raise ValueError('owner_delivery_unbound_receipt')
+        receipt = dict(channel='core', attempt=attempt, destination=row['destination'],
+                       status='committed', provider_id=post)
+        if row.get('receipt') not in (None, receipt):
+            raise ValueError('owner_delivery_receipt_conflict')
+        row['receipt'] = receipt
+        store_json(self.path / (attempt + '.json'), row)

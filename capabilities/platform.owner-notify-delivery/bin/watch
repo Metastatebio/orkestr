@@ -1,0 +1,31 @@
+#!/usr/bin/python3 -ISB
+"""Return one frozen owner batch for admission by the Core dispatch gateway."""
+import json
+import socket
+import struct
+import sys
+
+
+def main():
+    try:
+        with socket.socket(socket.AF_UNIX, socket.SOCK_SEQPACKET) as peer:
+            peer.settimeout(5)
+            peer.connect('/run/orkestr/owner-notice.sock')
+            _, uid, _ = struct.unpack('3i', peer.getsockopt(socket.SOL_SOCKET, socket.SO_PEERCRED, 12))
+            if uid != 0:
+                return 1
+            peer.sendall(b'{"operation":"claim"}')
+            effect = json.loads(peer.recv(8193))
+        result = {} if effect is None else {'operator_alerts': [effect['effect']],
+                                            'owner_delivery_target': effect['target']}
+        raw = json.dumps(result, ensure_ascii=False, separators=(',', ':')).encode()
+        if len(raw) > 6000:
+            return 1
+        sys.stdout.buffer.write(raw)
+    except (OSError, KeyError, TypeError, ValueError):
+        return 1
+    return 0
+
+
+if __name__ == '__main__':
+    raise SystemExit(main())

@@ -1,16 +1,20 @@
 # platform.owner-notify
 
-Previews the Host alert-class routing override. Pass a notice as JSON on stdin and supply the reviewed rules with the runner's `ORKESTR_ALERT_CLASSES` binding. The preview has no delivery side effects.
+Previews the Host alert-class routing override. Pass a notice as JSON on stdin
+and supply the reviewed rules with the runner's `ORKESTR_ALERT_CLASSES`
+binding. The preview has no delivery side effects.
 
-`deliver-immediate` requests a plain operator post in the conversation bound to
-the installed capability. `deliver-batch` requests one post containing the
+`deliver-immediate` requests a plain operator post in the conversation bound
+to the installed capability. `deliver-batch` requests one post containing the
 exact text of an already-rendered batch within the dispatch output limit.
-Reuse the same `event_id` for retries of one event or batch.
-A committed receipt means Core has recorded the post for the conversation and
-its adapter. The caller supplies the decision to post. Legacy case formatting,
-cooldowns, and digest state are available through `enqueue` with the reviewed
-`owner-route/settings.json` file and backed capability state. The router can
-freeze a batch and advance it only on a bound terminal receipt. `notice-ingress`
-passes enrolled watcher notices to the pinned Host router while it owns delivery.
+Reuse the same `event_id` for retries of one effect.
+
+`enqueue` and enrolled watchers submit to `notice-ingress`. The ingress owns
+the durable router state. Its protected `capability-route.json` supplies the
+classes, owners, route, and the Core `delivery_conversation`. Enroll
+`platform.owner-notify-delivery` with that exact conversation as its qualified
+target and Core alert route. The Product gateway confirms the named post after
+Core commits. The router keeps frozen state through a missing reply and
+retires the batch on the matching receipt.
 
 [Host parity and required interfaces](../source-maps/w1-11e.md)
