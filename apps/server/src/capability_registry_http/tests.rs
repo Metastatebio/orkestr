@@ -119,6 +119,32 @@ async fn capability_registry_routes_enforce_browser_and_chat_scope() {
     let (code, response) = send(&lab.state, "GET", &scoped, &[&cookie], "").await;
     assert_eq!(code, 200);
     assert_eq!(response["capabilities"], json!([]));
+    // The scoped view and the chat `/caps` reply: same authentication, and an
+    // ungranted chat sees zero entries (the proposal above has no grant).
+    let view = lab.path("/capabilities/view");
+    let caps = lab.path("/capabilities/caps");
+    for path in [&view, &caps] {
+        assert_eq!(send(&lab.state, "GET", path, &[], "").await.0, 401);
+        assert_eq!(send(&lab.state, "GET", path, &[&auth], "").await.0, 401);
+    }
+    let (code, response) = send(&lab.state, "GET", &view, &[&cookie], "").await;
+    assert_eq!(code, 200);
+    assert_eq!(response["capabilities"], json!([]));
+    let (code, response) = send(&lab.state, "GET", &caps, &[&cookie], "").await;
+    assert_eq!(code, 200);
+    assert_eq!(response["count"], 0);
+    assert_eq!(
+        response["text"],
+        "No capabilities are granted to this chat."
+    );
+    let unknown = format!(
+        "/api/v2/conversations/{}/capabilities/view",
+        uuid::Uuid::new_v4()
+    );
+    assert_eq!(
+        send(&lab.state, "GET", &unknown, &[&cookie], "").await.0,
+        404
+    );
     let grant = lab
         .state
         .store
@@ -144,6 +170,19 @@ async fn capability_registry_routes_enforce_browser_and_chat_scope() {
             .0,
         401
     );
+    for path in [&view, &caps] {
+        assert_eq!(
+            send(&lab.state, "GET", path, &[&header], "").await.0,
+            409,
+            "the chat channel needs a running turn"
+        );
+        assert_eq!(
+            send(&lab.state, "GET", path, &[&header, &cookie], "")
+                .await
+                .0,
+            401
+        );
+    }
 
     let oversized = format!(r#"{{"manifest":{}}}"#, " ".repeat(REGISTRY_BODY_MAX));
     assert_eq!(

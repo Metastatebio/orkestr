@@ -444,6 +444,19 @@ test('the owner\'s tools and apps list is one fixed same-origin read', async () 
         await assert.rejects(execute({recv:async()=>({...base,method,path,body:null})},()=>assert.fail('fetch must not run')),/Invalid API path/);
 });
 
+test('a chat\'s granted capabilities are one fixed scoped read', async () => {
+    const id = '00000000-0000-4000-8000-000000000001';
+    await execute({recv:async()=>({...base,method:'GET',path:`/api/v2/conversations/${id}/capabilities/view`,body:null})},async(actual,options)=>{
+        assert.equal(actual,`/api/v2/conversations/${id}/capabilities/view`);
+        assert.equal(options.credentials,'same-origin');
+        return Response.json({capabilities:[],next_after:null});
+    });
+    for (const [method,path] of [['POST',`/api/v2/conversations/${id}/capabilities/view`],['GET','/api/v2/capabilities'],
+        ['GET',`/api/v2/conversations/${id}/capabilities`],['GET',`/api/v2/conversations/${id}/capabilities/caps`],
+        ['GET',`/api/v2/conversations/${id}/capabilities/view?after=1`],['GET',`/api/v2/conversations/${id}/capabilities/view/../x`]])
+        await assert.rejects(execute({recv:async()=>({...base,method,path,body:null})},()=>assert.fail('fetch must not run')),/Invalid API path/);
+});
+
 test('Task Center and the task ledger allow scoped paths and retain mutation CSRF', async () => {
     const id = '00000000-0000-4000-8000-000000000001';
     for (const [method, path] of [

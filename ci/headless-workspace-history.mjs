@@ -162,7 +162,7 @@ export function historyScenarios({ page, state, origin, text, waitText, clickTex
       assert.deepEqual(view.current, ['Files']);
       // 2026-11-26: the owner's own folder first, then this chat's files; the
       // server folder and the private copies wait under More.
-      assert.deepEqual(view.sections, ['Your folder', 'In this chat', 'More', 'Server folder', 'Private copies']);
+      assert.deepEqual(view.sections, ['Your folder', 'In this chat', 'Capabilities', 'More', 'Server folder', 'Private copies']);
       assert.equal(view.machinery, false, 'no held inputs, work slots, work window or internal names in Files');
       await page.waitForFunction(() => document.activeElement?.classList.contains('files-drawer-close'));
       // In this chat: the files the owner sent in this chat, newest first, each named and downloadable.
