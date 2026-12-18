@@ -814,6 +814,7 @@ class SystemdRunner:
     def prepare(self, package, name, watcher=False):
         mounts, endpoints, credentials, core_read = {}, set(), [], False
         permissions = package.operation(name, watcher=watcher)['permissions']
+        owner_enqueue = not watcher and package.id == OWNER_ENQUEUE and name == 'enqueue'
         for permission in permissions:
             kind, verb, target = permission.split(':')
             if kind == 'fs' and verb in ('read', 'write'):
@@ -833,7 +834,8 @@ class SystemdRunner:
                 # The sandbox gets no additional mounts or credential for this effect.
                 continue
             elif permission == OWNER_NOTICE_PERMISSION:
-                require(self.owner_notice_peer is not None, 'capability_permission_unsupported')
+                require((watcher or owner_enqueue) and self.owner_notice_peer is not None,
+                        'capability_permission_unsupported')
             elif permission == 'credential:read:granted':
                 require(self.credential_socket is not None, 'capability_credentials_unavailable')
                 credentials = list(package.secrets)
@@ -841,7 +843,7 @@ class SystemdRunner:
                 raise Refused('capability_permission_unsupported')
         user = self.identities.get(package.id)
         identity = self.dedicated_identity(user) if user is not None else None
-        if package.state is not None and package.id != OWNER_ENQUEUE:
+        if package.state is not None and not owner_enqueue:
             mounts['state'] = (package.state, True, _pin_directory)
         require(identity is not None or not endpoints and all(not writable for _, writable, _ in mounts.values()),
                 'capability_runner_identity')
@@ -862,7 +864,7 @@ class SystemdRunner:
         if plan.owner_notice:
             delivery_runner = watcher and package.id == OWNER_DELIVERY_WATCHER and plan.operator_alerts
             producer = not plan.operator_alerts and (
-                watcher and package.state is not None or package.id == OWNER_ENQUEUE and name == 'enqueue')
+                owner_enqueue or watcher and package.state is not None)
             require(identity is not None and not endpoints and not credentials and (delivery_runner or producer),
                     'capability_owner_notice_isolation')
         plan.watcher = watcher
