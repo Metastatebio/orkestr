@@ -39,7 +39,7 @@
       "source_path": "ops/owner-alerts-20261110/usr/local/lib/orkestr-provenance/post_policy.py",
       "source_commit": "be0785413c81a102cb2ff9bd7d3b9dc65479234d",
       "source_sha256": "9f90696a7d7cb4565fc468d542a7373bc2f448c1c959ac30eb6e45a75fd8fa58",
-      "payload_sha256": "a25a853c498ee83cf0f746c8e3610cc75e67d05438811578e234e144dfb7f7cc",
+      "payload_sha256": "573dba25c8da99927056fe0601c76086dae58a6f1166ee5e8c2106f5cd405b4d",
       "patched": true
     },
     {
