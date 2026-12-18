@@ -70,6 +70,7 @@ pub use recipes::*;
 mod whatsapp_chats;
 pub use whatsapp_chats::*;
 mod v1_manage;
+pub mod whatsapp_transport;
 pub use v1_manage::*;
 mod v1_workers;
 pub use v1_workers::*;
