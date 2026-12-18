@@ -5,6 +5,9 @@ import sys
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
+subprocess.run([sys.executable, '-I', '-S', '-B', '-m', 'unittest', 'discover',
+                '-s', str(ROOT / 'capabilities/tests'), '-p', 'test_shadow_receipts.py'],
+               cwd=ROOT, check=True)
 failed = []
 for cap in sorted((ROOT / "capabilities").glob("platform.*")):
     for start in sorted({p.parent for p in cap.rglob("test_*.py")}):
