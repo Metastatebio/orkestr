@@ -865,7 +865,7 @@ async fn watcher_dispatch_read_token_requires_current_activation_attempt_and_gra
         route: Route::Conversation,
         query: Default::default(),
         chat: Some(chat.clone()),
-        message_key: None,
+        selector: None,
         grant: None,
     };
     assert!(store

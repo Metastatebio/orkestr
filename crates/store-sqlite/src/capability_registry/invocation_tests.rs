@@ -1680,7 +1680,7 @@ async fn authenticated_dispatch_fences_replay_and_settlement() {
         route: crate::capability_registry::read::Route::Conversation,
         query: Default::default(),
         chat: Some(chat.clone()),
-        message_key: None,
+        selector: None,
         grant: None,
     };
     assert!(lab
