@@ -1,0 +1,43 @@
+{
+  "type": "object",
+  "properties": {
+    "conversation": {
+      "type": "string",
+      "format": "uuid"
+    },
+    "kind": {
+      "enum": [
+        "local-files",
+        "agent-timer"
+      ]
+    },
+    "dry_run": {
+      "const": true
+    },
+    "rotate": {
+      "type": "boolean"
+    },
+    "revoke": {
+      "type": "boolean"
+    }
+  },
+  "required": [
+    "conversation",
+    "dry_run"
+  ],
+  "additionalProperties": false,
+  "not": {
+    "required": [
+      "rotate",
+      "revoke"
+    ],
+    "properties": {
+      "rotate": {
+        "const": true
+      },
+      "revoke": {
+        "const": true
+      }
+    }
+  }
+}

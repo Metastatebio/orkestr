@@ -1,0 +1,34 @@
+#!/usr/bin/python3 -ISB
+"""Report the coordinator answer timestamps used by the Host latency report."""
+from pathlib import Path
+import sys
+from collections import defaultdict
+import time
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from core_read import ReadRefused, pages, emit
+
+
+def answer_times(rows):
+    by_chat = defaultdict(list)
+    for row in rows:
+        if row["author"] != "coordinator":
+            raise ReadRefused("coordinator_post_author")
+        by_chat[row["conversation_id"]].append((row["delivered_ms"] or row["created_ms"]) / 1000.0)
+    return {conversation: sorted(times) for conversation, times in by_chat.items()}
+
+
+def observe(now_ms):
+    names = {row["conversation_id"]: row["name"] for row in pages("conversations")}
+    times = answer_times(pages("posts", author="coordinator", since_ms=max(0, now_ms - 86_400_000)))
+    return {"rows": [{"conversation_id": conversation, "name": names.get(conversation) or "unnamed chat",
+                      "coordinator_answer_times": values} for conversation, values in sorted(times.items())],
+            "scope": "coordinator_answer_timestamps", "paired_latencies_available": False}
+
+
+def main():
+    return emit(lambda: observe(time.time_ns() // 1_000_000))
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
