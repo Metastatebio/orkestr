@@ -1,0 +1,50 @@
+{
+  "schema": 1,
+  "id": "platform.deadline-continuation",
+  "version": "1.1.0",
+  "task": "W1-11e",
+  "epic": "ORK-921",
+  "host_row": "ops/deadline-continuation",
+  "source_repo": "Metastatebio/orkestr-personal",
+  "source_commit": "be0785413c81a102cb2ff9bd7d3b9dc65479234d",
+  "source_tree": "4afb3ebd5775ee1df4d58f9f2cac1402281cbeb4",
+  "disposition": "proposed",
+  "files": [
+    {
+      "path": "bin/core_read.py",
+      "payload_sha256": "57503863cc89be7768dee53148147306ab05208946449f8b30e0818084195de0",
+      "client_source": {
+        "commit": "7afeaf35275000037e56868824148c628e4ff527",
+        "path": "capabilities/platform.timer-stall-watch/bin/core_read.py",
+        "sha256": "1e7c0ec27bcc278f70c2a2fd88a919c358a5c0a636e54276381fc88f7fa2f1a0"
+      }
+    },
+    {
+      "path": "bin/health",
+      "payload_sha256": "72192e9b8305a49d68fa86034d973cdb7b5313d3d9e89c7d4ec2f67957bc711a"
+    },
+    {
+      "path": "bin/watch",
+      "payload_sha256": "ab1454a21d06d1b2676726fa81111816fe3ab5289e593d9155c7989d1e53f217",
+      "source_path": "ops/deadline-continuation/usr/local/sbin/orkestr-v2-deadline-continue",
+      "source_commit": "be0785413c81a102cb2ff9bd7d3b9dc65479234d",
+      "source_sha256": "ff1461808c59d66126b1b4a518220875fcec8038f02757c275c047daa9346931",
+      "patched": true
+    },
+    {
+      "path": null,
+      "source_path": "ops/deadline-continuation/etc/systemd/system/orkestr-v2-deadline-continue.timer",
+      "source_commit": "be0785413c81a102cb2ff9bd7d3b9dc65479234d",
+      "source_sha256": "862916c19fa55fb55ba162f35d7a9ffcbe1b99f39ec16b6b7f5dc259da577595",
+      "payload_sha256": null,
+      "retained_in_host": true
+    }
+  ],
+  "timer_parity": {
+    "manifest_schedule": "*:0/2",
+    "source_timer": "orkestr-v2-deadline-continue.timer",
+    "daemon_without_unit": false,
+    "retained_in_host": true,
+    "source_interval_seconds": 120
+  }
+}

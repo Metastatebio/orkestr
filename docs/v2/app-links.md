@@ -50,6 +50,14 @@ catalog:
 Unknown fields are ignored. An entry that breaks a rule above, or has a field
 of the wrong type, is dropped on its own; the others are still listed.
 
+For a release with `ORKESTR_V2_APP_LINKS_SOURCE` selected, the granted
+`orkestr.app-links/install` operation publishes a validated Host source
+through the Core dispatch socket. The source follows the same file custody
+and size limits and must be in protected directories. Publication requires
+at least one link, unique IDs, and a valid title and URL for every link. The
+page reads the latest committed publication when one exists. The legacy
+file supplies the initial view until the first publication.
+
 ## 2. Endpoint
 
 `GET /api/v2/app-links` needs the owner's password-signed-in browser session,

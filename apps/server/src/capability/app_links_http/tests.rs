@@ -138,3 +138,60 @@ async fn a_missing_or_refused_links_file_is_an_empty_list_with_a_fixed_code() {
     assert_eq!(links_file.logged(), None);
     case.finish().await;
 }
+
+#[tokio::test]
+async fn apps_page_reads_the_committed_catalog_with_the_publication_path_selected() {
+    use sqlx::{Connection, SqliteConnection};
+
+    let case = case().await;
+    let (owner, _) = case
+        .state
+        .store
+        .credentials("synthetic-owner")
+        .await
+        .unwrap()
+        .unwrap();
+    let legacy = case.root.join("app-links.json");
+    let first = json!({"format": FORMAT, "links": [
+        {"id": "legacy", "title": "Legacy", "url": "https://legacy.example.test/"}
+    ]})
+    .to_string();
+    write(&legacy, &first, 0o600);
+    let mut links = AppLinks::at(legacy);
+    let cookie = format!("Cookie: orkestr_v2_session={}", case.cookie);
+    let listing = |links| {
+        let state = case.state.clone().with_links(links);
+        let cookie = cookie.clone();
+        async move { send(&state, "GET", "/api/v2/app-links", &[&cookie], "").await }
+    };
+    links.publication_source = Some(std::sync::Arc::new(case.root.join("reviewed-source.json")));
+    assert_eq!(listing(links.clone()).await.1["links"][0]["id"], "legacy");
+
+    let committed = json!({"format": FORMAT, "links": [
+        {"id": "published", "title": "Published", "url": "https://published.example.test/"}
+    ]})
+    .to_string();
+    let mut connection = SqliteConnection::connect(&format!(
+        "sqlite://{}",
+        case.root.join("core.sqlite3").display()
+    ))
+    .await
+    .unwrap();
+    sqlx::query(
+        "INSERT INTO capability_events(owner_id,event_name,event_key,payload,payload_sha256,at_ms)
+                  VALUES(?,'internal.app_links_published','synthetic',?,'fixture',1)",
+    )
+    .bind(owner.to_string())
+    .bind(json!({"catalog": committed, "changed": true}).to_string())
+    .execute(&mut connection)
+    .await
+    .unwrap();
+    connection.close().await.unwrap();
+    assert_eq!(
+        listing(links.clone()).await.1["links"][0]["id"],
+        "published"
+    );
+    links.publication_source = None;
+    assert_eq!(listing(links).await.1["links"][0]["id"], "legacy");
+    case.finish().await;
+}

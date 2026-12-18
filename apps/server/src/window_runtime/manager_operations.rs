@@ -171,7 +171,9 @@ impl ManagerClient {
         .map_err(|_| ManagerError::Refused)?;
         #[cfg(all(target_os = "linux", target_pointer_width = "64"))]
         let store = &*workspace;
-        let run = parent.root_run_request();
+        let dispatch_enabled = store.capability_runner_enabled()
+            && crate::capability_registry_http::selected_dispatch_version().is_some();
+        let run = parent.root_run_request(dispatch_enabled);
         let mut request = self.request(
             "managed_run_open",
             &format!(
@@ -217,7 +219,7 @@ impl ManagerClient {
         parent: &ManagedOperationParent,
         deadline: Instant,
     ) -> Result<()> {
-        let run = parent.root_run_request()["run_id"].clone();
+        let run = parent.root_run_request(false)["run_id"].clone();
         let mut request = self.request(
             "managed_run_close",
             &format!(

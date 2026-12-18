@@ -90,7 +90,30 @@ pub(crate) struct RunnerPeer(pub bool);
 
 #[cfg(target_os = "linux")]
 pub(crate) fn private_router() -> Router<AppState> {
-    routes().layer(middleware::from_fn(private_guard))
+    routes()
+        .merge(crate::app_links_http::effect_router())
+        .route(
+            "/internal/v1/capability-effects/deadline-continuation",
+            post(continue_deadline).layer(DefaultBodyLimit::max(1024)),
+        )
+        .layer(middleware::from_fn(private_guard))
+}
+
+#[cfg(target_os = "linux")]
+async fn continue_deadline(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    Json(request): Json<
+        orkestr_v2_store_sqlite::capability_registry::read::deadline_effect::ContinuationRequest,
+    >,
+) -> Result<Response, Error> {
+    let token = read_token(&headers)?;
+    let receipt = state
+        .store
+        .continue_capability_deadline(token, request)
+        .await
+        .map_err(capability_registry_http::failure)?;
+    Ok(Json(receipt).into_response())
 }
 
 #[cfg(target_os = "linux")]
@@ -132,7 +155,7 @@ async fn guard(request: axum::extract::Request, next: Next) -> Response {
     response
 }
 
-fn read_token(headers: &HeaderMap) -> Result<&str, Error> {
+pub(super) fn read_token(headers: &HeaderMap) -> Result<&str, Error> {
     if [header::AUTHORIZATION, header::COOKIE, header::ORIGIN]
         .iter()
         .any(|name| headers.contains_key(name))

@@ -1,0 +1,25 @@
+schema_version: 1
+id: orkestr.app-links
+version: 1.1.0
+kind: host_tool
+lifecycle: proposed
+owner:
+  thread: thread:orkestr-rust
+grants:
+  default: deny
+  chats: []
+permissions: [core:write:app-links]
+operations:
+  - name: install
+    permissions: [core:write:app-links]
+    input_schema: schemas/install.json
+trigger: null
+subscribes: []
+alert_route:
+  default: info
+  to: owner_thread
+  escalate: owner_digest
+health:
+  probe: bin/health
+  interval: 10m
+  stale_after: 30m

@@ -342,9 +342,13 @@ fn tier(
         .permissions
         .iter()
         .map(|permission| match permission.as_str() {
-            p if p.starts_with("core:read:all-") || p == "core:read:operator-posts" => {
+            p if p.starts_with("core:read:all-")
+                || p == "core:read:operator-posts"
+                || p == super::read::publication::PERMISSION =>
+            {
                 ReviewTier::T1
             }
+            super::read::deadline_effect::PERMISSION => ReviewTier::T1,
             p if p.starts_with("core:read:") => ReviewTier::T0,
             p if p.starts_with("net:egress:") || p.starts_with("credential:read:") => {
                 ReviewTier::T1

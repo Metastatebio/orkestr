@@ -328,11 +328,12 @@ impl Store {
                     && call.schema.is_none()
                     && call.schema_sha256.is_none()
                     && call.argument_sha256.as_str() == crate::digest("{}")
-                    && manifest
-                        .v1()
-                        .permissions
-                        .iter()
-                        .all(|p| p.as_str().starts_with("core:read:")) =>
+                    && manifest.v1().permissions.iter().all(|p| {
+                        p.as_str().starts_with("core:read:")
+                            || (p.as_str() == read::deadline_effect::PERMISSION
+                                && call.id.as_str() == "platform.deadline-continuation"
+                                && call.operation.as_str() == "watch")
+                    }) =>
             {
                 (&manifest.v1().permissions, None)
             }

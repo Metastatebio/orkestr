@@ -245,7 +245,7 @@ def discovery_status(reason=None):
 class CoreHttp:
     """Private Core transport. Authenticate Core before writing any header."""
 
-    DISPATCH_VERSION = None
+    DISPATCH_VERSION = 1
 
     def __init__(self, path, grants, authority_uid, timeout=CORE_TIMEOUT_S, selected=None):
         self.path, self.grants = Path(path), grants
@@ -504,7 +504,8 @@ class Package:
         if watcher:
             require(not self.operations and not self.state and not self.secrets
                     and self.files.get('bin/' + name, {}).get('executable') is True
-                    and all(p.startswith('core:read:') for p in self.permissions), 'capability_operation_not_found')
+                    and all(core_socket_permission(p, self.id, name, watcher=True)
+                            for p in self.permissions), 'capability_operation_not_found')
             return {'name': name, 'permissions': self.permissions, 'input_schema': None}
         operation = self.operations.get(name)
         require(operation is not None, 'capability_operation_not_found')
@@ -738,6 +739,14 @@ class Plan:
         self.credentials, self.identity = tuple(credentials), identity
 
 
+def core_socket_permission(permission, capability, operation, watcher):
+    return (permission.startswith('core:read:')
+            or permission == 'core:write:app-links' and (capability, operation, watcher) ==
+            ('orkestr.app-links', 'install', False)
+            or permission == 'core:write:deadline-continuation' and (capability, operation, watcher) ==
+            ('platform.deadline-continuation', 'watch', True))
+
+
 class SystemdRunner:
     """One bounded, isolated transient unit per invocation (runner ABI v1)."""
 
@@ -768,7 +777,7 @@ class SystemdRunner:
             elif kind == 'net' and verb == 'egress':
                 require(target in self.egress, 'capability_permission_unsupported')
                 endpoints.add(self.egress[target])
-            elif kind == 'core' and verb == 'read' and self.core_read_peer is not None:
+            elif core_socket_permission(permission, package.id, name, watcher) and self.core_read_peer is not None:
                 core_read = True
             elif permission == 'credential:read:granted':
                 require(self.credential_socket is not None, 'capability_credentials_unavailable')
@@ -1589,6 +1598,20 @@ def validate_configuration(value, runtime):
     timeout = value.get('timeout_ms', DEFAULT_TIMEOUT_MS)
     require(type(timeout) is int and 1000 <= timeout <= 25000, reason)
     return value
+
+
+def validate_dispatch_selection(gateway, registry):
+    if 'dispatch_version' not in gateway:
+        return
+    reason = 'capability_dispatch_registry_mismatch'
+    require(type(registry) is dict and registry.get('lock_operations') is True, reason)
+    runners = registry.get('live_runners', {})
+    watchers = gateway.get('watchers', [])
+    require(type(runners) is dict and set(runners) == {row['id'] for row in watchers}, reason)
+    for row in watchers:
+        pin = runners[row['id']]
+        require(type(pin) is dict and set(pin) == {'target', 'package_sha256'} and pin['target'] == row['target'], reason)
+        _hex(pin['package_sha256'], 64, reason)
 
 
 def configured(package):

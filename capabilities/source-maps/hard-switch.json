@@ -1,0 +1,146 @@
+{
+  "format": "orkestr-capability-hard-switch-decision-v1",
+  "catalog_sha256": "5ebc2b791d0e6db4e127e236af60aa73a5ac23ac159bd8d2fb9350a7e85fbe69",
+  "rows": {
+    "chat-file": {
+      "decision": "keep-legacy",
+      "reason": "Workspace digest preflight is available. The V1 parent and binding authority still lives in the connector, and native attachment send and replay receipts depend on the separate WhatsApp ingress and egress work."
+    },
+    "chat-rules": {
+      "decision": "keep-legacy",
+      "reason": "The skill is pinned in source. No installed candidate reproduces rule lookup and grants across activation and restoration."
+    },
+    "chat-session-health": {
+      "decision": "keep-legacy",
+      "reason": "The row pairs two packages. Fresh-session still needs a trusted provider metrics source, durable episodes, opt-outs, revision-checked repin and first turn. Alert delivery belongs to the companion change."
+    },
+    "codex-coordinator": {
+      "decision": "drop-retired",
+      "reason": "The catalog records the retired coordinator row without a replacement payload."
+    },
+    "codex-login-watch": {
+      "decision": "keep-legacy",
+      "reason": "The pinned probe needs a qualified provider login observation binding and an alert receipt with the legacy deduplication key."
+    },
+    "connector-files": {
+      "decision": "keep-legacy",
+      "reason": "The pinned file service and cleanup watcher lack a common installed gateway route with upload, download, retention and restore evidence."
+    },
+    "coordinator": {
+      "decision": "keep-legacy",
+      "reason": "The pinned reply mirror needs the transport's final receipt and a shared replay key across reversal."
+    },
+    "coordinator-tools": {
+      "decision": "keep-legacy",
+      "reason": "Scoped inspections exist. Stop, timer rearm, retirement including adapter readmission, posts and window controls still need individually granted revision checks."
+    },
+    "deadline-continuation": {
+      "decision": "keep-legacy",
+      "reason": "Core can authorize excerpts per chat, baseline existing cuts and atomically queue one continuation per new cut. Legacy pending-state transfer, expiry and escalation parity, and a paired activation and reversal rehearsal are open."
+    },
+    "delivery-slo": {
+      "decision": "keep-legacy",
+      "reason": "Both monitors need adapter, V1 and relay evidence plus durable suppression and alert effects."
+    },
+    "desk-attest": {
+      "decision": "keep-legacy",
+      "reason": "The pinned attestation tool still depends on host process and network custody. A paired release must exercise refresh, reporting and restoration under the same grants."
+    },
+    "desk-autostart": {
+      "decision": "keep-legacy",
+      "reason": "The provenance hold records the source. A trusted installed runner must bind startup to the current desk lease, confirm the effect and restore the old route."
+    },
+    "desk-idle-stop": {
+      "decision": "keep-legacy",
+      "reason": "The provenance hold records the source. A trusted installed runner must check lease and idle state, confirm stop, and restore the old route."
+    },
+    "desk-login": {
+      "decision": "keep-legacy",
+      "reason": "Credential-authority row without a Product payload."
+    },
+    "desk-reserve": {
+      "decision": "keep-legacy",
+      "reason": "The pinned reservation proxy still depends on Host process and loopback authority. It needs a lease-bound route and release reversal evidence."
+    },
+    "desktop-control": {
+      "decision": "keep-legacy",
+      "reason": "The pinned framebuffer component needs an admitted event-driven hook with per-lease authority and reconnect evidence."
+    },
+    "diagnostics": {
+      "decision": "keep-legacy",
+      "reason": "The pinned manager sampler needs a qualified Host process observation and durable sample route, including restart and rollback."
+    },
+    "git-tool": {
+      "decision": "keep-legacy",
+      "reason": "The pinned skill does not carry the existing managed Git grants or mutation controls. Preserve the current gate on writes."
+    },
+    "linkedin-connect-claim": {
+      "decision": "keep-legacy",
+      "reason": "The pinned entry point still depends on the private claim store and process. Cutover requires equivalent claim and audit custody with reversible routing."
+    },
+    "local-files": {
+      "decision": "keep-legacy",
+      "reason": "Dry-run grant planning exists. Owner approval, revision-checked local-file and agent-timer issuance, and replay-safe broker credential installation remain Host-owned."
+    },
+    "model-switch": {
+      "decision": "keep-legacy",
+      "reason": "Settings and handoff inspections exist. Revision-checked mutation and pending repin, scoped handoff receipts, and V1 Legacy routing remain open."
+    },
+    "native-assets": {
+      "decision": "keep-legacy",
+      "reason": "The pinned asset helper requires privileged release-train staging, an exact artifact receipt and the train inverse."
+    },
+    "new-chat": {
+      "decision": "keep-legacy",
+      "reason": "The pinned skill provides instructions. Existing transactional chat, adapter and grant provisioning and its reversal remain Host-owned."
+    },
+    "orkestr-app-links": {
+      "decision": "keep-legacy",
+      "reason": "Core can publish a Host-curated catalog from a private dispatch without a runner filesystem mount. The paired train source binding, reviewed Python closure and catalog handback remain unqualified."
+    },
+    "orkestr-facts": {
+      "decision": "keep-legacy",
+      "reason": "The chat label matches. Caller and entity ACL, bounded facts reads, proposal transitions, ingest, grant and revocation still belong to the private facts service."
+    },
+    "orkestr-sites": {
+      "decision": "keep-legacy",
+      "reason": "The pinned skill needs the existing owner grant for Sites publication, a durable publication receipt, and reversal to the prior catalog."
+    },
+    "owner-alerts-20261110": {
+      "decision": "keep-legacy",
+      "reason": "The row includes report, notifier and service-control watcher. The report still needs scoped class-rule custody, and the pinned watcher needs approved service control. Delivery is reviewed in the companion change."
+    },
+    "page-qa": {
+      "decision": "keep-legacy",
+      "reason": "The pinned browser payload has no qualified dedicated sandbox, workspace mount, run receipt and inverse."
+    },
+    "peer-notes": {
+      "decision": "keep-legacy",
+      "reason": "The pinned skill needs the scoped legacy recipient resolution and a durable post and admission receipt with a shared replay key."
+    },
+    "supervision/desk-form": {
+      "decision": "keep-legacy",
+      "reason": "Customer overlay row without a Product payload."
+    },
+    "timer-change-trigger": {
+      "decision": "keep-legacy",
+      "reason": "The pinned payload needs a trusted Core configuration-change producer and one deduplicated timer delivery across the cut."
+    },
+    "timer-stall-watch": {
+      "decision": "keep-legacy",
+      "reason": "Core observations lack the old owner's alert delivery and episode state."
+    },
+    "wa-group-icons": {
+      "decision": "keep-legacy",
+      "reason": "V1 Legacy connector row without a Product payload."
+    },
+    "window-queue-watch": {
+      "decision": "keep-legacy",
+      "reason": "Deferred event cursor, successor evidence and durable alert delivery are missing."
+    },
+    "workspace-reader": {
+      "decision": "keep-legacy",
+      "reason": "The pinned package needs the authorized per-chat workspace and existing extraction commands, exercised through install and restoration."
+    }
+  }
+}

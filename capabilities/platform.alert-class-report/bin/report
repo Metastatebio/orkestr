@@ -1,0 +1,125 @@
+#!/usr/bin/python3 -ISB
+"""Report immediate and digest alert class counts from scoped Core posts."""
+import argparse
+import collections
+import json
+import os
+from pathlib import Path
+import re
+import sys
+import time
+from uuid import UUID
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from core_read import ReadRefused, pages
+
+NONE_RE = re.compile(r"(?i)^\s*(none|no impact|nothing|n/?a|no action|no decision|not needed|none needed|none requested|not stated by the sender)\b")
+SEVERITY = {"\U0001f6a8": "crit", "⚠️": "warn", "ℹ️": "info", "✅": "ok"}
+
+
+def split_items(text):
+    """A post is one alert or a batch ('🔔 N alerts' + blank-line separated alerts); digest posts have no items here."""
+    if text.startswith("\U0001f5d2"):
+        return []
+    if text.startswith("\U0001f514"):
+        parts = re.split(r"\n\n(?=\S)", text.split("\n\n", 1)[1]) if "\n\n" in text else []
+        return [p for p in parts if p.strip()]
+    return [text]
+
+
+def parse_item(text):
+    first = text.strip().splitlines()[0] if text.strip() else ""
+    severity = next((v for k, v in SEVERITY.items() if first.startswith(k)), "other")
+    def field(label):
+        m = re.search(r"^%s: (.*)$" % label, text, re.M)
+        return m.group(1).strip() if m else ""
+    # The first line can carry the "#C-nnnn ↩ " prefix and the emoji before "What happened:".
+    m = re.search(r"What happened: (.*)", text)
+    return {"severity": severity, "what": m.group(1).strip() if m else first, "impact": field("Impact on you"),
+            "action": field("Action/decision"), "decision": bool(m and m.group(1).strip().split(" — ")[0].endswith("?"))}
+
+
+def class_of(item, classes):
+    for c in classes:
+        if item["severity"] in c.get("severities", ["warn"]) and re.search(c["title"], item["what"]) and not item["decision"]:
+            return c
+    return None
+
+
+def masked(text, c):
+    for pattern, repl in c.get("mask", []):
+        text = re.sub(pattern, repl, text)
+    return text
+
+
+def no_impact(item):
+    return item["severity"] != "crit" and not item["decision"] and bool(NONE_RE.match(item["impact"] or "none"))
+
+
+def analyse(posts, classes):
+    """posts: [(created_ms, text)] of operator posts. Returns the report dict."""
+    before, after, digest_lines = collections.Counter(), collections.Counter(), collections.defaultdict(set)
+    posts_before = posts_after = 0
+    quiet_before = quiet_after = 0
+    for _ms, text in posts:
+        items = split_items(text)
+        if not items:
+            continue
+        posts_before += 1
+        parsed = [parse_item(t) for t in items]
+        still_immediate = False
+        for item in parsed:
+            c = class_of(item, classes)
+            name = c["name"] if c else ("other-" + item["severity"])
+            before[name] += 1
+            if c and c.get("route") == "digest":
+                digest_lines[name].add(masked(item["what"], c))
+            else:
+                after[name] += 1
+                still_immediate = True
+        posts_after += still_immediate
+        if any(no_impact(i) for i in parsed):
+            quiet_before += 1
+        if any(no_impact(i) and not (class_of(i, classes) or {}).get("route") == "digest" for i in parsed):
+            quiet_after += 1
+    return {"posts_immediate_before": posts_before, "posts_immediate_after": posts_after,
+            "no_impact_immediate_posts_before": quiet_before, "no_impact_immediate_posts_after": quiet_after,
+            "items_before": dict(before), "items_immediate_after": dict(after),
+            "digest_lines_after": {k: len(v) for k, v in digest_lines.items()}}
+
+
+def load_posts(conversation, since_ms):
+    for row in pages("posts", author="operator", conversation=conversation, since_ms=since_ms):
+        if row.get("conversation_id") != conversation or row.get("author") != "operator" or "text" not in row:
+            raise ReadRefused("operator_post_text_refused")
+        yield row["created_ms"], row["text"]
+
+
+def main():
+    try:
+        if "ORKESTR_CAPABILITY_INVOCATION" in os.environ:
+            since_days = json.load(sys.stdin).get("since_days", 7)
+            chat = str(UUID(os.environ["ORKESTR_CAPABILITY_CONVERSATION"]))
+            classes_path = Path(os.environ["CREDENTIALS_DIRECTORY"]) / "alert-classes"
+        else:
+            parser = argparse.ArgumentParser(description=__doc__)
+            parser.add_argument("--since-days", type=int, choices=range(1, 31), default=7)
+            since_days = parser.parse_args().since_days
+            chat = str(UUID(os.environ["ORKESTR_OPERATOR_CONVERSATION"]))
+            classes_path = Path(os.environ["ORKESTR_ALERT_CLASSES"])
+        with classes_path.open("rb") as stream:
+            raw = stream.read(65_537)
+        if len(raw) > 65_536:
+            raise ValueError("class_file_bound")
+        classes = json.loads(raw)["classes"]
+        since = time.time_ns() // 1_000_000 - since_days * 86_400_000
+        report = analyse(load_posts(chat, since), classes)
+    except (AttributeError, KeyError, OSError, ReadRefused, TypeError, ValueError, re.error):
+        print('{"status":"alert_class_report_refused"}')
+        return 1
+    print(json.dumps(report, sort_keys=True))
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

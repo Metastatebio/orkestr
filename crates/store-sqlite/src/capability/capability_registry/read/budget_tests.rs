@@ -29,6 +29,7 @@ async fn fixture() -> (SqliteConnection, Scope) {
         conversation_id: CHAT.into(),
         domains: json!([RESULTS, RESULT_TEXT, EXECUTION, HELD_INPUTS]).to_string(),
         eligible: true,
+        deadline_watcher_seq: None,
     };
     (db, scope)
 }
@@ -224,6 +225,7 @@ async fn capability_read_observation_budget_is_shared_by_the_page_and_caps_exact
         conversation_id: OTHER_CHAT.into(),
         domains: scope.domains.clone(),
         eligible: true,
+        deadline_watcher_seq: None,
     };
     exact.chat = Some(ConversationId(OTHER_CHAT.parse().unwrap()));
     exact.selector = Some(MISSING_PAYLOAD.into());
