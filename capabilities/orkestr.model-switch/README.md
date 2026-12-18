@@ -1,6 +1,6 @@
 # orkestr.model-switch
 
-Read the current Deep settings, remembered provider-policy rule IDs and latest window with `--conversation ID`. The response is a configuration observation.
+Use `inspect --conversation ID` to read Deep settings, remembered policy rule IDs, current window and expiry, stored Fast settings, and the Core continuity checks for an ordinary provider handoff.
 
 Core access requires the attested local socket and invocation read credential. The package is proposed and defaults to deny.
 

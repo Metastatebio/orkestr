@@ -25,7 +25,7 @@
     },
     {
       "path": "bin/watch",
-      "payload_sha256": "aa9e1f96a91865a39d8b9388473548bc103db325f4ebc1a842012f6c8973140e",
+      "payload_sha256": "5ec13097621792715ea1264ac5fb0e14d366d387b1c5a306091e11f4ea3bd6a7",
       "source_path": "ops/window-queue-watch/usr/local/libexec/orkestr-v2-window-queue-watch.d/src/window_queue_watch.py",
       "source_commit": "be0785413c81a102cb2ff9bd7d3b9dc65479234d",
       "source_sha256": "5b38b84282c6c95c2847be7670bc0ce067483a6192bfc2b4cd3028f1854baded",

@@ -25,7 +25,7 @@
     },
     {
       "path": "bin/watch",
-      "payload_sha256": "39b8f628332b473b60b6cd50f95b9c8319d30c0c295d066f44be879fa4d0faae",
+      "payload_sha256": "2bbdd31fcebeceb11b88d442899efc7196e9b902894db8e61df021adfdc93483",
       "source_path": "ops/deadline-continuation/usr/local/sbin/orkestr-v2-deadline-continue",
       "source_commit": "be0785413c81a102cb2ff9bd7d3b9dc65479234d",
       "source_sha256": "ff1461808c59d66126b1b4a518220875fcec8038f02757c275c047daa9346931",

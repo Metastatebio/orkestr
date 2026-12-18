@@ -8,10 +8,10 @@ owner:
 grants:
   default: deny
   chats: []
-permissions: [core:read:conversation, core:read:all-windows]
+permissions: [core:read:conversation, core:read:handoff-status]
 operations:
   - name: inspect
-    permissions: [core:read:conversation, core:read:all-windows]
+    permissions: [core:read:conversation, core:read:handoff-status]
     input_schema: schemas/inspect.json
 trigger: null
 subscribes: []

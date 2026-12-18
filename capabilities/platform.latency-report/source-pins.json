@@ -25,7 +25,7 @@
     },
     {
       "path": "bin/watch",
-      "payload_sha256": "cc1534368ee5b277df6219bffd1bba54c3ebb90782bf4d2aae8992224177db5a",
+      "payload_sha256": "2d7e9d3a5a04302113c71832164967132e1852ed32d9633c9e7a60b01270afba",
       "source_path": "ops/delivery-slo/latency_report.py",
       "source_commit": "be0785413c81a102cb2ff9bd7d3b9dc65479234d",
       "source_sha256": "1f8de18bca1e31c194cd41bfd66175ac44aa2c8a7d9feab992fd1609e08d26be",
