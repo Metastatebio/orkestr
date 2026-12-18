@@ -247,12 +247,19 @@ impl Peer {
                         event_id,
                     },
                 code,
+                observed_at_ms,
                 ..
             } if wire_scope.account_id == account_id => {
                 let session = self.session(&account_id, &session_epoch)?;
                 let receipt = self
                     .store
-                    .record_whatsapp_ingress_failure(&session, &scope(&wire_scope), &event_id, code)
+                    .record_whatsapp_ingress_failure(
+                        &session,
+                        &scope(&wire_scope),
+                        &event_id,
+                        code,
+                        number(&observed_at_ms)?,
+                    )
                     .await?;
                 as_json(&receipt)
             }

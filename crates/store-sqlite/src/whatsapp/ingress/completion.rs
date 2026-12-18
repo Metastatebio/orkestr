@@ -1,11 +1,12 @@
 use super::*;
+use base64::{engine::general_purpose::URL_SAFE_NO_PAD, Engine as _};
 use orkestr_v2_contracts::whatsapp_transport::ingress::{
-    HoldReason, IngressDisposition, IngressReceipt, RefusalReason, MAX_CONTROL_BYTES,
+    HoldReason, IngressDisposition, IngressReceipt, RefusalReason, MAX_INGRESS_PAYLOAD_BYTES,
 };
 use orkestr_v2_contracts::whatsapp_transport::{Decimal, FailureCode, InboundChange, WireId};
 use sqlx::{Acquire, Sqlite, SqliteConnection, Transaction};
 
-const MAX_MEDIA_FAILURES: u8 = 5;
+const MAX_MEDIA_FAILURES: usize = 5;
 
 pub struct Completion<'a> {
     pub event_id: &'a WireId,
@@ -78,15 +79,11 @@ impl Event {
         payload.is_some_and(|change| !self.expects_media || !media::attachments(change).is_empty())
     }
 
-    // The existing held reason stores a bounded counter suffix. Wire receipts
-    // retain the plain reason, and older rows without a suffix start at zero.
-    fn media_failures(&self) -> Result<u8> {
+    fn media_retry_suffix(&self) -> Option<&str> {
         self.reason
             .as_deref()
             .and_then(|reason| reason.split_once(':'))
-            .map_or(Ok(0), |(_, count)| {
-                count.parse().map_err(|_| StoreError::Unavailable)
-            })
+            .map(|(_, suffix)| suffix)
     }
 
     fn receipt(&self) -> Result<Option<IngressReceipt>> {
@@ -210,6 +207,7 @@ impl Store {
         scope: &BindingScope<'_>,
         event_id: &WireId,
         failure: FailureCode,
+        observed_at_ms: u64,
     ) -> Result<Option<IngressReceipt>> {
         let mut tx = self.pool.begin_with("BEGIN IMMEDIATE").await.map_err(db)?;
         verify_session(&mut tx, session).await?;
@@ -223,7 +221,7 @@ impl Store {
         }
         match failure {
             FailureCode::UnsupportedMessageClass => {
-                if item.payload_json.is_some() {
+                if item.has_complete_payload(item.payload()?.as_ref()) {
                     return item.receipt();
                 }
                 refuse(
@@ -242,32 +240,42 @@ impl Store {
                 if item.has_complete_payload(item.payload()?.as_ref()) {
                     return item.receipt();
                 }
-                let failures = item.media_failures()?.saturating_add(1);
-                if failure == FailureCode::InvalidAttachment || failures >= MAX_MEDIA_FAILURES {
-                    refuse(
-                        &mut tx,
-                        scope.binding_id,
-                        &item,
-                        RefusalReason::UnsupportedInput,
-                    )
-                    .await?;
+                // The event and its attempt timestamp identify the failure
+                // across reconnects. Session verification still fences stale peers.
+                let retry = if failure == FailureCode::InvalidAttachment {
+                    MediaRetry::Exhausted
                 } else {
-                    let reason = match item.receipt()?.map(|found| found.disposition) {
-                        Some(IngressDisposition::Held { reason }) => reason,
-                        _ => HoldReason::MediaPending,
-                    };
-                    let found = receipt(&item, IngressDisposition::Held { reason })?;
-                    sqlx::query(
-                        "UPDATE whatsapp_ingress_events SET state='held',reason=?,receipt_json=?
-                         WHERE binding_id=? AND event_id=?",
-                    )
-                    .bind(held_reason(reason, failures)?)
-                    .bind(serde_json::to_string(&found).map_err(|_| StoreError::Unavailable)?)
-                    .bind(scope.binding_id)
-                    .bind(event_id.as_str())
-                    .execute(&mut *tx)
-                    .await
-                    .map_err(db)?;
+                    media_retry(item.media_retry_suffix(), observed_at_ms)?
+                };
+                match retry {
+                    MediaRetry::Duplicate => return item.receipt(),
+                    MediaRetry::Exhausted => {
+                        refuse(
+                            &mut tx,
+                            scope.binding_id,
+                            &item,
+                            RefusalReason::UnsupportedInput,
+                        )
+                        .await?;
+                    }
+                    MediaRetry::Pending(suffix) => {
+                        let reason = match item.receipt()?.map(|found| found.disposition) {
+                            Some(IngressDisposition::Held { reason }) => reason,
+                            _ => HoldReason::MediaPending,
+                        };
+                        let found = receipt(&item, IngressDisposition::Held { reason })?;
+                        sqlx::query(
+                            "UPDATE whatsapp_ingress_events SET state='held',reason=?,receipt_json=?
+                             WHERE binding_id=? AND event_id=?",
+                        )
+                        .bind(held_reason(reason, Some(&suffix))?)
+                        .bind(serde_json::to_string(&found).map_err(|_| StoreError::Unavailable)?)
+                        .bind(scope.binding_id)
+                        .bind(event_id.as_str())
+                        .execute(&mut *tx)
+                        .await
+                        .map_err(db)?;
+                    }
                 }
             }
             _ => return Ok(None),
@@ -418,7 +426,7 @@ fn bounded_payload(change: &InboundChange) -> Result<String> {
         return Err(StoreError::Invalid);
     }
     let payload = serde_json::to_string(change).map_err(|_| StoreError::Invalid)?;
-    if payload.len() > MAX_CONTROL_BYTES {
+    if payload.len() > MAX_INGRESS_PAYLOAD_BYTES {
         return Err(StoreError::Invalid);
     }
     Ok(payload)
@@ -456,7 +464,7 @@ async fn write_hold(
         "UPDATE whatsapp_ingress_events SET state='held',reason=?,payload_json=?,
              content_sha256=?,receipt_json=? WHERE binding_id=? AND event_id=?",
     )
-    .bind(held_reason(reason, item.media_failures()?)?)
+    .bind(held_reason(reason, item.media_retry_suffix())?)
     .bind(payload)
     .bind(digest)
     .bind(serde_json::to_string(&receipt).map_err(|_| StoreError::Unavailable)?)
@@ -478,13 +486,46 @@ async fn refuse(
     persist_disposition(tx, binding_id, item, &found).await
 }
 
-fn held_reason(reason: HoldReason, media_failures: u8) -> Result<String> {
+fn held_reason(reason: HoldReason, media_retry_suffix: Option<&str>) -> Result<String> {
     let reason = code(&reason)?;
-    if media_failures == 0 {
-        Ok(reason)
-    } else {
-        Ok(format!("{reason}:{media_failures}"))
+    Ok(match media_retry_suffix {
+        Some(suffix) => format!("{reason}:{suffix}"),
+        None => reason,
+    })
+}
+
+enum MediaRetry {
+    Duplicate,
+    Exhausted,
+    Pending(String),
+}
+
+fn media_retry(suffix: Option<&str>, observed_at_ms: u64) -> Result<MediaRetry> {
+    // Keep the older count and record at most four exact timestamps in the
+    // held reason's 64-byte column. The wire receipt keeps its plain reason.
+    let suffix = suffix.unwrap_or("0");
+    let (legacy_count, attempts) = suffix.split_once(':').unwrap_or((suffix, ""));
+    let legacy_count: usize = legacy_count.parse().map_err(|_| StoreError::Unavailable)?;
+    let mut attempts = URL_SAFE_NO_PAD
+        .decode(attempts)
+        .map_err(|_| StoreError::Unavailable)?;
+    let stamp = observed_at_ms.to_be_bytes();
+    let mut saved = attempts.chunks_exact(stamp.len());
+    if !saved.remainder().is_empty() || legacy_count >= MAX_MEDIA_FAILURES {
+        return Err(StoreError::Unavailable);
     }
+    let distinct = saved.len();
+    if saved.any(|attempt| attempt == stamp) {
+        return Ok(MediaRetry::Duplicate);
+    }
+    if legacy_count + distinct + 1 >= MAX_MEDIA_FAILURES {
+        return Ok(MediaRetry::Exhausted);
+    }
+    attempts.extend_from_slice(&stamp);
+    Ok(MediaRetry::Pending(format!(
+        "{legacy_count}:{}",
+        URL_SAFE_NO_PAD.encode(attempts)
+    )))
 }
 
 fn code(value: &impl Serialize) -> Result<String> {

@@ -1,4 +1,5 @@
 use super::*;
+use orkestr_v2_contracts::{ConversationId, OwnerId};
 use orkestr_v2_store_sqlite::whatsapp_ingress::{
     AccountGrant, AliasGrant, AuthorRole, BindingGrant, BindingState,
 };
@@ -20,11 +21,7 @@ impl Drop for Scratch {
 }
 
 async fn send(stream: &mut tokio::io::DuplexStream, request: Value, bytes: &[u8]) -> Value {
-    let request = serde_json::to_vec(&request).unwrap();
-    stream.write_u32(request.len() as u32).await.unwrap();
-    stream.write_u32(bytes.len() as u32).await.unwrap();
-    stream.write_all(&request).await.unwrap();
-    stream.write_all(bytes).await.unwrap();
+    send_frame(stream, &serde_json::to_vec(&request).unwrap(), bytes).await;
     let size = stream.read_u32().await.unwrap() as usize;
     assert_eq!(stream.read_u32().await.unwrap(), 0);
     let mut response = vec![0; size];
@@ -32,14 +29,18 @@ async fn send(stream: &mut tokio::io::DuplexStream, request: Value, bytes: &[u8]
     serde_json::from_slice(&response).unwrap()
 }
 
+async fn send_frame(stream: &mut tokio::io::DuplexStream, request: &[u8], bytes: &[u8]) {
+    stream.write_u32(request.len() as u32).await.unwrap();
+    stream.write_u32(bytes.len() as u32).await.unwrap();
+    stream.write_all(request).await.unwrap();
+    stream.write_all(bytes).await.unwrap();
+}
+
 fn rpc(method: &str, value: Value) -> Value {
     json!({"kind":"request","id":"test-request","method":method,"value":value})
 }
 
-#[tokio::test]
-async fn whatsapp_ingress_peer_handles_unverified_authors_and_replays_held_media() {
-    let scratch = Scratch::new();
-    let store = Store::open(&scratch.0.join("core.sqlite")).await.unwrap();
+async fn setup_peer(store: &Store) -> (OwnerId, ConversationId) {
     let chat = store
         .setup("synthetic-owner", "synthetic-hash")
         .await
@@ -87,6 +88,14 @@ async fn whatsapp_ingress_peer_handles_unverified_authors_and_replays_held_media
         .set_whatsapp_intake(&owner, "direct-binding", BindingState::Enabled, false)
         .await
         .unwrap();
+    (owner, chat)
+}
+
+#[tokio::test]
+async fn whatsapp_ingress_peer_handles_unverified_authors_and_replays_held_media() {
+    let scratch = Scratch::new();
+    let store = Store::open(&scratch.0.join("core.sqlite")).await.unwrap();
+    let (owner, chat) = setup_peer(&store).await;
     const BROWSER_CREDENTIAL: &str = "synthetic-ingress-browser";
     store
         .save_session(BROWSER_CREDENTIAL, &owner)
@@ -158,6 +167,17 @@ async fn whatsapp_ingress_peer_handles_unverified_authors_and_replays_held_media
     )
     .await;
     assert_eq!(pending["value"]["disposition"]["reason"], "media_pending");
+    let timeout = json!({
+        "schema_version":1,"kind":"failure","account_id":"fixture-account","session_epoch":epoch,
+        "observed_at_ms":"9007199254740999","code":"transport_timeout",
+        "failed":{"operation":"inbound","scope":route["scope"],"event_id":"event-1"}
+    });
+    for _ in 0..5 {
+        assert_eq!(
+            send(&mut client, rpc("complete_inbound", timeout.clone()), &[]).await,
+            pending
+        );
+    }
     let bytes = b"synthetic document";
     let mut attachment = json!({
         "attachment_id":"file-1","filename":"fixture.txt","media_kind":"document","media_type":"text/plain",
@@ -235,6 +255,82 @@ async fn whatsapp_ingress_peer_handles_unverified_authors_and_replays_held_media
         .whatsapp_read_eligible(false, "direct-binding", "source-1")
         .await
         .unwrap());
+    drop(client);
+    serving.await.unwrap().unwrap();
+    store.close().await;
+}
+
+#[tokio::test]
+async fn whatsapp_ingress_peer_settles_68391_byte_completion_and_drains_fifo() {
+    let scratch = Scratch::new();
+    let store = Store::open(&scratch.0.join("core.sqlite")).await.unwrap();
+    setup_peer(&store).await;
+    let (mut client, server) = tokio::io::duplex(8192);
+    let serving = tokio::spawn(serve_frames(
+        server,
+        Peer {
+            store: store.clone(),
+            peer: "fixture-peer".into(),
+            session: None,
+        },
+    ));
+    let session = send(
+        &mut client,
+        rpc("grant_session", json!({"account_id":"fixture-account"})),
+        &[],
+    )
+    .await;
+    let epoch = &session["value"]["session_epoch"];
+    let head = json!({
+        "account_id":"fixture-account","chat_id":"2000@c.us","chat_kind":"direct",
+        "session_epoch":epoch,"event_id":"oversized-head","provider_message_id":"oversized-head",
+        "sender_id":"2000@c.us","from_me":false,"observed_at_ms":"20",
+        "change":"message","provider_class":"chat","media_kind":null
+    });
+    let mut tail = head.clone();
+    tail["event_id"] = json!("valid-tail");
+    tail["provider_message_id"] = json!("valid-tail");
+    let head_route = send(&mut client, rpc("observe_inbound", head.clone()), &[]).await;
+    let tail_route = send(&mut client, rpc("observe_inbound", tail.clone()), &[]).await;
+    let mut completion = json!({
+        "schema_version":1,"kind":"inbound_event","scope":tail_route["value"]["scope"],
+        "session_epoch":epoch,"event_id":"valid-tail","provider_message_id":"valid-tail",
+        "sender_id":"2000@c.us","from_me":false,"sequence":"2","observed_at_ms":"20",
+        "change":{"type":"message","text":"ordinary text","attachments":[]}
+    });
+    let held = send(
+        &mut client,
+        rpc("complete_inbound", completion.clone()),
+        &[],
+    )
+    .await;
+    assert_eq!(held["value"]["disposition"]["reason"], "earlier_input");
+
+    completion["event_id"] = head["event_id"].clone();
+    completion["provider_message_id"] = head["provider_message_id"].clone();
+    completion["sequence"] = head_route["value"]["sequence"].clone();
+    let overhead = {
+        completion["change"]["text"] = json!("");
+        serde_json::to_vec(&completion).unwrap().len()
+    };
+    // Match the reported frame size with multibyte text and no JSON padding.
+    let text_bytes = 68_391 - overhead;
+    completion["change"]["text"] = json!("🙂".repeat(text_bytes / 4) + &"a".repeat(text_bytes % 4));
+    let control = serde_json::to_vec(&completion).unwrap();
+    assert_eq!(control.len(), 68_391);
+    send_frame(&mut client, &control, &[]).await;
+    let replay = send(&mut client, rpc("observe_inbound", head), &[]).await;
+    assert_eq!(
+        replay["value"]["receipt"],
+        json!({"event_id":"oversized-head","sequence":"1","disposition":{
+            "state":"refused","reason":"unsupported_input"
+        }})
+    );
+    let drained = send(&mut client, rpc("observe_inbound", tail), &[]).await;
+    assert_eq!(
+        drained["value"]["receipt"]["disposition"]["state"],
+        "admitted"
+    );
     drop(client);
     serving.await.unwrap().unwrap();
     store.close().await;
