@@ -1,6 +1,6 @@
 # platform.deadline-continuation
 
-Reports deadline-cut runs, stable continuation message keys, and current window targets. The result count is the bounded Core projection.
+Reports deadline-cut runs, input acceptance times, continuation keys and current window targets. Same-run result disposition counts carry a history truncation flag.
 
 Core access requires the attested local socket and invocation read credential. The package is proposed and defaults to deny.
 

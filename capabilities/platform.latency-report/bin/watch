@@ -20,9 +20,20 @@ def answer_times(rows):
 
 def observe(now_ms):
     names = {row["conversation_id"]: row["name"] for row in pages("conversations")}
-    times = answer_times(pages("posts", author="coordinator", since_ms=max(0, now_ms - 86_400_000)))
+    posts = list(pages("posts", author="coordinator", since_ms=max(0, now_ms - 86_400_000),
+                       include_parent="true"))
+    times = answer_times(posts)
+    anchors = defaultdict(list)
+    for post in posts:
+        parent = post["inbox_parent"]
+        if parent["status"] == "sequence_anchor":
+            anchors[post["conversation_id"]].append({
+                "post_id": post["post_id"], "message_id": parent["message_id"],
+                "answer_ms": post["delivered_ms"] or post["created_ms"],
+            })
     return {"rows": [{"conversation_id": conversation, "name": names.get(conversation) or "unnamed chat",
-                      "coordinator_answer_times": values} for conversation, values in sorted(times.items())],
+                      "coordinator_answer_times": values, "coordinator_sequence_anchors": anchors[conversation]}
+                     for conversation, values in sorted(times.items())],
             "scope": "coordinator_answer_timestamps", "paired_latencies_available": False}
 
 

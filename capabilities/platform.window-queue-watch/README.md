@@ -1,6 +1,6 @@
 # platform.window-queue-watch
 
-Reports withdrawals and Core's evidence verdict. A handback warning remains unresolved until callback evidence is available.
+Reports withdrawals, retained source run evidence and the Core handback verdict. Use `watch --event ID` for one retained queue event. Callback evidence is required to settle a warning.
 
 Core access requires the attested local socket and invocation read credential. The package is proposed and defaults to deny.
 

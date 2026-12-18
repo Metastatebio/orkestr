@@ -25,7 +25,7 @@
     },
     {
       "path": "bin/watch",
-      "payload_sha256": "3d877a8bc76cba306429e33fab5bd9caaed376ba40a8c831a6a8e1067b747c25",
+      "payload_sha256": "8b404d38cb55fd5e314b4bdac514e5cafa71285bc02c4a697910265c5847a3dc",
       "source_path": "ops/delivery-slo/delivery_slo.py",
       "source_commit": "be0785413c81a102cb2ff9bd7d3b9dc65479234d",
       "source_sha256": "510b0f7a88a1038635c9e5b4e5477addcaed1b0797c8010c6c2e708901a81c1f",

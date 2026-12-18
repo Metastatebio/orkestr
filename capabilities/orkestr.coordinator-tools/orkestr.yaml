@@ -8,11 +8,14 @@ owner:
 grants:
   default: deny
   chats: []
-permissions: [core:read:all-windows, core:read:all-timers]
+permissions: [core:read:all-windows, core:read:all-timers, core:read:execution, core:read:held-inputs, core:read:accepted-results, core:read:timer, core:read:result-text]
 operations:
   - name: inspect
-    permissions: [core:read:all-windows, core:read:all-timers]
+    permissions: [core:read:all-windows, core:read:all-timers, core:read:execution, core:read:held-inputs, core:read:accepted-results, core:read:timer]
     input_schema: schemas/inspect.json
+  - name: read-result
+    permissions: [core:read:result-text]
+    input_schema: schemas/read-result.json
 trigger: null
 subscribes: []
 alert_route:
