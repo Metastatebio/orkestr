@@ -1,5 +1,27 @@
 //! Separate, revocable credentials for unattended consumers of browser-shaped APIs.
 use super::*;
+use crate::conversation_resources::{unavailable, Result as ResourceResult};
+
+/// Require a live adapter session, excluding specialized service credentials.
+pub(crate) async fn adapter_service(
+    c: &mut sqlx::SqliteConnection,
+    credential: &str,
+    owner: &OwnerId,
+) -> ResourceResult<String> {
+    sqlx::query_scalar(
+        "SELECT k.id FROM auth_sessions s JOIN service_credentials k
+           ON k.id=s.service_credential_id AND k.owner_id=s.owner_id
+         WHERE s.token_hash=? AND s.owner_id=? AND s.kind='service_browser'
+           AND s.expires_at>unixepoch() AND k.revoked=0 AND k.expires_at>unixepoch()
+           AND k.purpose IS NULL",
+    )
+    .bind(digest(credential))
+    .bind(owner.to_string())
+    .fetch_optional(c)
+    .await
+    .map_err(unavailable)?
+    .ok_or(ResourceError::Unauthorized)
+}
 
 #[derive(serde::Serialize)]
 pub struct ServiceCredential {

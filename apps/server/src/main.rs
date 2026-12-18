@@ -326,6 +326,22 @@ async fn serve() -> Result<(), Box<dyn std::error::Error>> {
     let beta_state = state.clone();
     let timer_state = state.clone();
     let restricted_state = state.clone();
+    #[cfg(target_os = "linux")]
+    let discovery = if std::env::var("ORKESTR_V2_CAPABILITY_GATEWAY_ENABLED").as_deref() == Ok("1")
+    {
+        match orkestr_v2_server::serve_gateway_discovery(state.clone(), &home) {
+            Ok(discovery) => Some(discovery),
+            Err(error) => {
+                eprintln!(
+                    "capability registry: discovery socket unavailable ({})",
+                    error.kind()
+                );
+                None
+            }
+        }
+    } else {
+        None
+    };
     let mut app = router_with_google_catalog(state, catalog);
     if let Some(dist) = std::env::var_os("ORKESTR_V2_UI_DIST") {
         app = orkestr_v2_server::with_static_ui(app, &PathBuf::from(dist))?;
@@ -390,6 +406,10 @@ async fn serve() -> Result<(), Box<dyn std::error::Error>> {
     // Stop accepting HTTP and stop the supervisor before waiting for HTTP drain.
     let _ = shutdown.send(true);
     registry_sweep.abort();
+    #[cfg(target_os = "linux")]
+    if let Some(discovery) = discovery {
+        discovery.abort();
+    }
     if let Some(timers) = &timers {
         timers.request_shutdown();
     }

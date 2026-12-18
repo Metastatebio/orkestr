@@ -142,6 +142,21 @@ class ClientTests(unittest.TestCase):
     def posts(self, path):
         return [row for row in self.server.observed if row[0] == "POST" and row[1] == path]
 
+    def test_caps_can_only_read_the_binding_conversation(self):
+        route = "/capabilities/caps"
+        caps = {"text": "Capabilities for this chat", "count": 1, "more": False}
+        respond = self.respond
+        self.server.respond = lambda method, path: (
+            (200, caps, {}) if path == PREFIX + route else respond(method, path)
+        )
+        self.assertEqual(self.client.request("GET", route), (200, caps))
+        for method, suffix in (("GET", route + "?after=1"), ("POST", route),
+                               ("GET", f"/api/v2/conversations/{OTHER}{route}")):
+            with self.assertRaises(ClientError):
+                self.client.request(method, suffix)
+        self.assertEqual([(method, path) for method, path, _, _ in self.server.observed if path.endswith(route)],
+                         [("GET", PREFIX + route)])
+
     def test_normal_login_origin_csrf_and_only_selected_intake(self):
         status, value = self.client.request("POST", "/messages",
                                            {"client_message_id": "source:1", "text": "synthetic"}, (202,))

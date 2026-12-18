@@ -10,6 +10,7 @@ pub(crate) use runner::alerts::INPUT_PREFIX as ALERT_INPUT_PREFIX;
 mod schedule;
 #[cfg(test)]
 pub(crate) mod tests;
+mod view;
 
 pub use access::{AuthorizedInvocation, CapabilityCall, InvocationAuthorization, RegistryViewer};
 pub use governance::CapabilityIssuers;

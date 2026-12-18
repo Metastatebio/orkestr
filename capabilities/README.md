@@ -44,6 +44,36 @@ ORKESTR_CAPABILITY_OUTPUT_ROOT="$PWD" cargo test --locked -p orkestr-v2-contract
 Set the output root to a separate directory to generate copies. With no
 output root, the test checks the committed files against the generator.
 
+## Host tool runner ABI
+
+Agents call host tools through `orkestr_capability.{list,describe,call}` on
+the broker's managed MCP surface. The
+[broker gateway](../provider-broker/README.md#grant-gated-capability-gateway-ork-921-w1-04)
+checks the chat grant and the arguments before the runner starts. Runner ABI
+v1 sets these rules for each operation:
+
+- Ship an executable `bin/<operation>` for each declared operation. Include
+  the interpreter and libraries it requires. The gateway copies verified
+  files from the accepted package into a private root for each invocation.
+- Read the canonical JSON arguments from stdin. They have already been validated
+  against the operation's `input_schema`. Schemas may use `type`, `properties`,
+  `required`, `additionalProperties`, `items`, `minItems`, `maxItems`,
+  `minLength`, `maxLength`, `pattern`, `enum`, `const`, `minimum`, `maximum`
+  and the annotations `$schema`, `$id`, `title` and `description`. The gateway
+  refuses any other keyword.
+- Write one JSON object of at most 6,000 bytes to stdout and exit 0 on
+  success. Anything else counts as a failure. Stderr is discarded.
+- `ORKESTR_CAPABILITY_ID`, `_VERSION`, `_OPERATION`, `_INVOCATION`,
+  `_CONVERSATION` and `_DEADLINE_MS` identify the call. The conversation is
+  the Core-attested caller, so do not take a chat from the arguments.
+- The dispatch binding will deliver approved secrets in
+  `$CREDENTIALS_DIRECTORY/<secret-name>` for operations with
+  `credential:read:granted`.
+- Host configuration maps `fs:read:<area>` and `fs:write:<area>` to
+  `/areas/<area>` in the runner. Declared state mounts at `/state`.
+  Each `net:egress:<name>` maps to one literal destination IP and TCP port.
+  Other permission classes, including `core:*`, remain unavailable.
+
 ## Desk and attachment capabilities (ORK-921 W1-07)
 
 Ten packages carry the generic payload of eight Host source rows. The row to

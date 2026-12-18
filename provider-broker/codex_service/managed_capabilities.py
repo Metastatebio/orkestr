@@ -4,6 +4,7 @@ Registration is evidence that an operation can be requested, never Core
 authorization or evidence that a business action will succeed. Other surfaces
 are deliberately outside this incremental manifest's coverage.
 """
+from .capability_gateway import CALL as GATEWAY_CALL, NAMES as GATEWAY_NAMES
 from .contract import identifier, require
 from .managed_budget import DEFAULTS
 from .managed_ingress import MAX_CONNECTIONS
@@ -34,7 +35,7 @@ def manifest(scope, registered, limits=None):
     provider = scope['provider']
     require(provider in ('codex', 'claude'), 'managed_capability_provider')
     names = [tool['name'] for tool in registered]
-    known = {NAME, 'orkestr_desk_login', 'orkestr_root_request_submit', *NAMES}
+    known = {NAME, 'orkestr_desk_login', 'orkestr_root_request_submit', *NAMES, *GATEWAY_NAMES}
     require(len(names) == len(set(names)) and set(names) <= known
             and NAME in names, 'managed_capability_registry')
     capabilities = []
@@ -47,6 +48,12 @@ def manifest(scope, registered, limits=None):
             'operations': [operation] if present else [],
             'setup_action': None if present else 'Ask the owner to configure this scoped tool.',
             'requires_operation_authorization': name != NAME})
+    # The grant-gated host-tool family appears only where it is configured.
+    for name in GATEWAY_NAMES:
+        if name in names:
+            capabilities.append({'tool': name, 'status': 'ready',
+                'operations': [name.rsplit('_', 1)[1]], 'setup_action': None,
+                'requires_operation_authorization': name == GATEWAY_CALL})
     return {'schema_version': 1, 'conversation_id': conversation,
         'surface': 'managed_mcp', 'complete': False, 'freshness': 'per_request',
         'readiness_basis': 'registered_tools',

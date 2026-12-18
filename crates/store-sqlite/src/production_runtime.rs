@@ -177,6 +177,9 @@ pub use workspace_exec::*;
 #[path = "capability_registry/invocation_tests.rs"]
 mod capability_registry_invocation_tests;
 #[cfg(test)]
+#[path = "capability_registry/view_tests.rs"]
+mod capability_registry_view_tests;
+#[cfg(test)]
 mod native_attach_stop_tests;
 #[cfg(test)]
 #[path = "source_receipts/tests.rs"]

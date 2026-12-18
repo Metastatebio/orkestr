@@ -22,7 +22,8 @@ async fn capability_registry_routes_enforce_browser_and_chat_scope() {
         .unwrap()
         .unwrap();
     let service_value = "b".repeat(64);
-    lab.state
+    let adapter = lab
+        .state
         .store
         .create_service_credential(
             &browser::stored(&lab.cookie),
@@ -31,6 +32,7 @@ async fn capability_registry_routes_enforce_browser_and_chat_scope() {
             &service_value,
         )
         .await
+        .unwrap()
         .unwrap();
     let service_cookie_value = "c".repeat(64);
     lab.state
@@ -119,6 +121,92 @@ async fn capability_registry_routes_enforce_browser_and_chat_scope() {
     let (code, response) = send(&lab.state, "GET", &scoped, &[&cookie], "").await;
     assert_eq!(code, 200);
     assert_eq!(response["capabilities"], json!([]));
+    // An ungranted chat sees zero entries (the proposal above has no grant).
+    let view = lab.path("/capabilities/view");
+    let caps = lab.path("/capabilities/caps");
+    for path in [&view, &caps] {
+        assert_eq!(send(&lab.state, "GET", path, &[], "").await.0, 401);
+        assert_eq!(send(&lab.state, "GET", path, &[&auth], "").await.0, 401);
+    }
+    let (code, response) = send(&lab.state, "GET", &view, &[&cookie], "").await;
+    assert_eq!(code, 200);
+    assert_eq!(response["capabilities"], json!([]));
+    let (code, response) = send(&lab.state, "GET", &caps, &[&cookie], "").await;
+    assert_eq!(code, 200);
+    assert_eq!(response["count"], 0);
+    assert_eq!(
+        response["text"],
+        "No capabilities are granted to this chat."
+    );
+    assert_eq!(
+        send(&lab.state, "GET", &caps, &[&service_cookie], "").await,
+        (200, response)
+    );
+    for path in [&scoped, &view] {
+        assert_eq!(
+            send(&lab.state, "GET", path, &[&service_cookie], "")
+                .await
+                .0,
+            401
+        );
+    }
+    let alerts = "1".repeat(64);
+    lab.state
+        .store
+        .create_alerts_service_credential(
+            &browser::stored(&lab.cookie),
+            "synthetic-hash",
+            "fixture alerts",
+            &alerts,
+        )
+        .await
+        .unwrap()
+        .unwrap();
+    let alerts_cookie = "2".repeat(64);
+    assert!(lab
+        .state
+        .store
+        .exchange_service_session(&alerts, &browser::stored(&alerts_cookie))
+        .await
+        .unwrap()
+        .is_none());
+    let alerts_bearer = format!("Authorization: Bearer {alerts}");
+    assert_eq!(
+        send(&lab.state, "GET", &caps, &[&alerts_bearer], "")
+            .await
+            .0,
+        401
+    );
+    let other_caps = format!(
+        "/api/v2/conversations/{}/capabilities/caps",
+        uuid::Uuid::new_v4()
+    );
+    assert_eq!(
+        send(&lab.state, "GET", &other_caps, &[&service_cookie], "")
+            .await
+            .0,
+        404
+    );
+    assert!(lab
+        .state
+        .store
+        .revoke_service_credential(&browser::stored(&lab.cookie), &adapter)
+        .await
+        .unwrap());
+    assert_eq!(
+        send(&lab.state, "GET", &caps, &[&service_cookie], "")
+            .await
+            .0,
+        401
+    );
+    let unknown = format!(
+        "/api/v2/conversations/{}/capabilities/view",
+        uuid::Uuid::new_v4()
+    );
+    assert_eq!(
+        send(&lab.state, "GET", &unknown, &[&cookie], "").await.0,
+        404
+    );
     let grant = lab
         .state
         .store
@@ -135,8 +223,8 @@ async fn capability_registry_routes_enforce_browser_and_chat_scope() {
     );
     assert_eq!(
         send(&lab.state, "GET", &scoped, &[&header], "").await.0,
-        409,
-        "an agent needs a running turn"
+        401,
+        "the shared-directory grant alone has no registry access"
     );
     assert_eq!(
         send(&lab.state, "GET", &scoped, &[&header, &cookie], "")
@@ -144,6 +232,19 @@ async fn capability_registry_routes_enforce_browser_and_chat_scope() {
             .0,
         401
     );
+    for path in [&view, &caps] {
+        assert_eq!(
+            send(&lab.state, "GET", path, &[&header], "").await.0,
+            401,
+            "the shared-directory grant alone has no view or caps access"
+        );
+        assert_eq!(
+            send(&lab.state, "GET", path, &[&header, &cookie], "")
+                .await
+                .0,
+            401
+        );
+    }
 
     let oversized = format!(r#"{{"manifest":{}}}"#, " ".repeat(REGISTRY_BODY_MAX));
     assert_eq!(

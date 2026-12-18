@@ -8,6 +8,7 @@ use crate::{
     production_runtime::retired_inputs::{
         retire_if_unstarted, InputRetirement, WHATSAPP_TASK_SOURCE,
     },
+    service_credentials::adapter_service,
 };
 use orkestr_v2_contracts::{
     task_center::{idle_task_label, TaskCenterState},
@@ -324,25 +325,4 @@ pub(super) async fn open_task_count(c: &mut Conn, owner: &str, conversation: &st
     .await
     .map_err(unavailable)?;
     u64::try_from(count).map_err(unavailable)
-}
-
-/// Specialized service credentials do not expose the WhatsApp ledger.
-pub(super) async fn adapter_service(
-    c: &mut Conn,
-    credential: &str,
-    owner: &OwnerId,
-) -> Result<String> {
-    sqlx::query_scalar(
-        "SELECT k.id FROM auth_sessions s JOIN service_credentials k
-           ON k.id=s.service_credential_id AND k.owner_id=s.owner_id
-         WHERE s.token_hash=? AND s.owner_id=? AND s.kind='service_browser'
-           AND s.expires_at>unixepoch() AND k.revoked=0 AND k.expires_at>unixepoch()
-           AND k.purpose IS NULL",
-    )
-    .bind(crate::digest(credential))
-    .bind(owner.to_string())
-    .fetch_optional(c)
-    .await
-    .map_err(unavailable)?
-    .ok_or(ResourceError::Unauthorized)
 }

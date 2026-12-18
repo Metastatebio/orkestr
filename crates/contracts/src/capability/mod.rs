@@ -6,6 +6,7 @@ mod session;
 #[cfg(test)]
 mod tests;
 mod values;
+pub mod view;
 
 use crate::operator_alerts::Severity;
 #[cfg(test)]
