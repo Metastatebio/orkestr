@@ -1,6 +1,7 @@
 """Isolated fixtures for the W1-11 proposed rewrites."""
 import hashlib
-from http.server import BaseHTTPRequestHandler, HTTPServer
+from http.server import BaseHTTPRequestHandler
+from socketserver import UnixStreamServer
 from importlib.machinery import SourceFileLoader
 from importlib.util import module_from_spec, spec_from_loader
 import json
@@ -93,23 +94,75 @@ class Rewrites(unittest.TestCase):
                 self.end_headers()
                 self.wfile.write(body)
 
-        with TemporaryDirectory() as work, HTTPServer(("127.0.0.1", 0), FakeCore) as core:
+        with TemporaryDirectory() as work:
+            path = Path(work) / "core.sock"
             (Path(work) / "core-read").write_text(synthetic)
-            thread = Thread(target=core.serve_forever)
-            thread.start()
-            try:
-                with patch.dict(os.environ, {"CREDENTIALS_DIRECTORY": work,
-                                             "ORKESTR_CORE_READ_ORIGIN": f"http://127.0.0.1:{core.server_port}"}):
-                    self.assertEqual(list(client.pages("timers", state="enabled")), [{"namespace": "fixture"}])
-                    self.assertIn("after=4", requests[1])
-                    with self.assertRaises(client.ReadRefused):
-                        list(client.pages("posts"))
-            finally:
-                core.shutdown()
-                thread.join()
+            with UnixStreamServer(str(path), FakeCore) as core:
+                # The actual custody check refuses temporary directories
+                # beneath a world-writable ancestor.
+                with self.assertRaisesRegex(client.ReadRefused, "core_read_socket"):
+                    client.check_socket_path(path, os.getuid())
+                thread = Thread(target=core.serve_forever)
+                thread.start()
+                try:
+                    env = {"CREDENTIALS_DIRECTORY": work, "ORKESTR_CORE_READ_SOCKET": str(path),
+                           "ORKESTR_CORE_READ_UID": str(os.getuid())}
+                    with patch.dict(os.environ, env), patch.object(client, "check_socket_path"):
+                        self.assertEqual(list(client.pages("timers", state="enabled")), [{"namespace": "fixture"}])
+                        self.assertIn("after=4", requests[1])
+                        with self.assertRaisesRegex(client.ReadRefused, "core_read_status"):
+                            list(client.pages("posts"))
+                        with patch.dict(os.environ, {"ORKESTR_CORE_READ_UID": str(os.getuid() + 1)}):
+                            with self.assertRaisesRegex(client.ReadRefused, "core_read_peer"):
+                                list(client.pages("timers"))
+                finally:
+                    core.shutdown()
+                    thread.join()
         self.assertEqual(len(requests), 3)
         self.assertEqual((ROOT / "platform.alert-class-report/bin/core_read.py").read_bytes(),
                          (ROOT / "platform.timer-stall-watch/bin/core_read.py").read_bytes())
+
+    def test_alert_report_reads_worst_case_escaped_pages_and_sparse_cursors(self):
+        report = load("platform.alert-class-report", "report")
+        client = __import__("core_read")
+        paths = []
+        text = "\x01" * 16_000
+        items = [{"conversation_id": "synthetic", "author": "operator", "created_ms": NOW, "text": text}]
+        pages = iter([
+            {"items": [], "next_after_ms": NOW, "next_after": 25},
+            {"items": items * client.POST_PAGE_LIMIT, "next_after_ms": NOW + 1, "next_after": 16},
+            {"items": items, "next_after_ms": None, "next_after": None},
+        ])
+
+        class FakeCore(BaseHTTPRequestHandler):
+            def log_message(self, *_):
+                pass
+
+            def do_GET(self):
+                paths.append(self.path)
+                body = json.dumps(next(pages)).encode("ascii")
+                self.send_response(200)
+                self.end_headers()
+                self.wfile.write(body)
+
+        with TemporaryDirectory() as work:
+            path = Path(work) / "core.sock"
+            (Path(work) / "core-read").write_text("a" * 64)
+            with UnixStreamServer(str(path), FakeCore) as core:
+                thread = Thread(target=core.serve_forever)
+                thread.start()
+                try:
+                    env = {"CREDENTIALS_DIRECTORY": work, "ORKESTR_CORE_READ_SOCKET": str(path),
+                           "ORKESTR_CORE_READ_UID": str(os.getuid())}
+                    with patch.dict(os.environ, env), patch.object(client, "check_socket_path"):
+                        posts = list(report.load_posts("synthetic", NOW))
+                finally:
+                    core.shutdown()
+                    thread.join()
+        self.assertEqual(posts, [(NOW, text)] * (client.POST_PAGE_LIMIT + 1))
+        self.assertTrue(all(f"limit={client.POST_PAGE_LIMIT}" in path for path in paths))
+        self.assertIn("after=25", paths[1])
+        self.assertIn(f"after_ms={NOW + 1}", paths[2])
 
     def test_apps_links_validation_atomic_replace_idempotence_and_custody(self):
         installer = load("orkestr.app-links", "install")
