@@ -1,0 +1,6 @@
+{
+  "Quote": { "state": "unavailable", "unexpected": true },
+  "InboundChange": { "type": "delete", "unexpected": true },
+  "Receipt": { "state": "marked_read", "unexpected": true },
+  "FailedOperation": { "operation": "session", "unexpected": true }
+}

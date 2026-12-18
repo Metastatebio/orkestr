@@ -133,7 +133,7 @@ pub enum MediaKind {
 #[cfg_attr(test, derive(JsonSchema))]
 pub enum Quote {
     Resolved { provider_message_id: WireId },
-    Unavailable,
+    Unavailable {},
 }
 
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
@@ -150,7 +150,7 @@ pub enum InboundChange {
         text: String,
         attachments: Vec<Attachment>,
     },
-    Delete,
+    Delete {},
 }
 
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
@@ -176,7 +176,7 @@ pub enum Receipt {
     Accepted { provider_message_id: WireId },
     Delivered { provider_message_id: WireId },
     ReadByRecipient { provider_message_id: WireId },
-    MarkedRead,
+    MarkedRead {},
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
@@ -226,7 +226,7 @@ pub enum FailedOperation {
         attempt_id: WireId,
         dispatch: DispatchState,
     },
-    Session,
+    Session {},
 }
 
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]

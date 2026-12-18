@@ -92,3 +92,10 @@ assert.throws(() => decode({
   ...inbound,
   change: { ...inbound.change, attachments: [{ ...inbound.change.attachments[0], sha256: "invalid" }] },
 }));
+
+for (const [name, wire] of Object.entries<Record<string, unknown>>(load("./unknown-fields.json"))) {
+  const { unexpected, ...valid } = wire;
+  assert.equal(unexpected, true);
+  assert(matches(schema.$defs[name], valid), name);
+  assert(!matches(schema.$defs[name], wire), name);
+}

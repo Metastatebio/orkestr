@@ -1,4 +1,4 @@
-"""Check the legacy observation mapping against the versioned exchange fixture."""
+"""Check the legacy observation mapping and closed variant fields against the wire fixtures."""
 
 import hashlib
 import json
@@ -6,7 +6,8 @@ from pathlib import Path
 import runpy
 
 HERE = Path(__file__).resolve().parent
-EnvelopeV1 = runpy.run_path(str(HERE / "bindings.py"))["EnvelopeV1"]
+BINDINGS = runpy.run_path(str(HERE / "bindings.py"))
+EnvelopeV1 = BINDINGS["EnvelopeV1"]
 
 
 def load(name):
@@ -77,5 +78,24 @@ def check_exchange(rows: list[EnvelopeV1]):
     assert uncertain_send["action"]["attachment"] == migrated["change"]["attachments"][1]
 
 
+def check_unknown_fields():
+    variants = {
+        "Quote": "QuoteUnavailable",
+        "InboundChange": "InboundChangeDelete",
+        "Receipt": "ReceiptMarkedRead",
+        "FailedOperation": "FailedOperationSession",
+    }
+    fixture = load("unknown-fields.json")
+    for name, binding_name in variants.items():
+        wire = fixture[name]
+        binding = BINDINGS[binding_name]
+        allowed = binding.__annotations__.keys()
+        required = binding.__required_keys__
+        assert not required <= wire.keys() <= allowed, name
+        assert wire.pop("unexpected") is True
+        assert required <= wire.keys() <= allowed, name
+
+
 if __name__ == "__main__":
     check_exchange(load("exchange.json"))
+    check_unknown_fields()

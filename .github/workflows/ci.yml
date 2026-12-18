@@ -228,6 +228,8 @@ jobs:
         run: |
           npm ci --prefix ci/browser-dependencies --ignore-scripts --no-audit
           ln -s ci/browser-dependencies/node_modules node_modules
+      - name: Type-check generated WhatsApp transport bindings
+        run: node_modules/.bin/tsc --strict --noEmit tests/contracts/whatsapp/v1/bindings.mts
       - name: Verify WhatsApp transport bindings and exchange fixtures
         run: |
           python3 -I -S -B tests/contracts/whatsapp/v1/generate_bindings.py --check

@@ -129,3 +129,23 @@ fn rejects_bad_scope_shape_and_noncanonical_wire_fields() {
         );
     }
 }
+
+#[test]
+fn rejects_unknown_fields_on_empty_tagged_variants() {
+    fn assert_rejected<T: serde::de::DeserializeOwned + std::fmt::Debug>(wire: &Value) {
+        let error = T::deserialize(wire).expect_err("accepted unexpected field");
+        assert!(
+            error.to_string().contains("unknown field `unexpected`"),
+            "{error}"
+        );
+    }
+
+    let fixture: Value = serde_json::from_str(include_str!(
+        "../../../../tests/contracts/whatsapp/v1/unknown-fields.json"
+    ))
+    .unwrap();
+    assert_rejected::<Quote>(&fixture["Quote"]);
+    assert_rejected::<InboundChange>(&fixture["InboundChange"]);
+    assert_rejected::<Receipt>(&fixture["Receipt"]);
+    assert_rejected::<FailedOperation>(&fixture["FailedOperation"]);
+}
