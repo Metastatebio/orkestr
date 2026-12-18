@@ -18,6 +18,26 @@ pub struct Reservation {
 }
 
 impl Store {
+    /// Resolve scope from the configured account and chat. Reservation performs
+    /// the authenticated epoch and author checks before any durable write.
+    pub async fn whatsapp_ingress_route(
+        &self,
+        account_id: &str,
+        chat_id: &str,
+        chat_kind: ChatKind,
+    ) -> Result<Option<(String, bool)>> {
+        sqlx::query_as(
+            "SELECT binding_id, attachments_enabled FROM whatsapp_ingress_bindings
+             WHERE account_id=? AND chat_id=? AND chat_kind=? AND state='enabled'",
+        )
+        .bind(account_id)
+        .bind(chat_id)
+        .bind(chat_kind.as_str())
+        .fetch_optional(&self.pool)
+        .await
+        .map_err(db)
+    }
+
     /// Authorize before allocating a sequence. Reconnecting to an account
     /// fences superseded sessions while a retry keeps its original reservation.
     pub async fn reserve_whatsapp_ingress(

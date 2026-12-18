@@ -16,7 +16,11 @@ impl Store {
             .attachment_transaction(credential, owner, conversation, false)
             .await?;
         let ids: Vec<String> = sqlx::query_scalar(
-            "SELECT id FROM attachment_manifests WHERE owner_id=? AND conversation_id=? AND id>? ORDER BY id LIMIT ?",
+            "SELECT id FROM attachment_manifests WHERE owner_id=? AND conversation_id=? AND id>? AND NOT EXISTS (
+                 SELECT 1 FROM attachment_objects o
+                 JOIN whatsapp_ingress_media w ON w.reference_id=o.reference_id AND w.state='staged'
+                 WHERE o.manifest_id=attachment_manifests.id
+             ) ORDER BY id LIMIT ?",
         ).bind(owner.to_string()).bind(conversation.to_string())
             .bind(after_id.map(|id| id.to_string()).unwrap_or_default())
             .bind(i64::from(limit)+1).fetch_all(&mut *tx).await.map_err(db)?;

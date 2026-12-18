@@ -282,5 +282,6 @@ pub enum EnvelopeV1 {
     },
 }
 
+pub mod ingress;
 #[cfg(test)]
 mod tests;

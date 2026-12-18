@@ -180,6 +180,222 @@ async fn latest(tx: &mut SqliteConnection, message: &MessageId) -> Result<Option
         .map_err(db)
 }
 
+/// Reuse revision and queue rules inside a previously authorized source
+/// transaction. Native WhatsApp authority comes from the scoped ingress row.
+pub(crate) async fn revise_in(
+    tx: &mut SqliteConnection,
+    owner: &OwnerId,
+    conversation: &ConversationId,
+    message: &MessageId,
+    request: &MessageRevisionRequest,
+    authority: Option<(String, String, Option<String>)>,
+) -> Result<MessageRevisionReceipt> {
+    if !request.is_valid() {
+        return Err(E::Invalid);
+    }
+    let payload = request_digest(message, request);
+    if let Some(receipt) = replay(tx, owner, conversation, request, &payload).await? {
+        if &receipt.message_id != message {
+            return Err(E::Conflict);
+        }
+        return Ok(receipt);
+    }
+    let restricted: i64 = sqlx::query_scalar(
+        "SELECT count(*) FROM restricted_threads WHERE conversation_id=? AND enabled=1",
+    )
+    .bind(conversation.to_string())
+    .fetch_one(&mut *tx)
+    .await
+    .map_err(db)?;
+    if restricted != 0 {
+        return Err(E::Restricted);
+    }
+    let target = sqlx::query("SELECT m.text,m.request_key,m.sequence,a.author,s.session_kind FROM messages m LEFT JOIN message_authors a ON a.message_id=m.id LEFT JOIN message_request_sources s ON s.message_id=m.id AND s.owner_id=m.owner_id WHERE m.id=? AND m.conversation_id=? AND m.owner_id=? AND m.actor_kind='owner'")
+            .bind(message.to_string()).bind(conversation.to_string()).bind(owner.to_string())
+            .fetch_optional(&mut *tx).await.map_err(db)?.ok_or(E::NotFound)?;
+    let original: String = target.get("text");
+    let author: Option<String> = target.get("author");
+    let request_key: String = target.get("request_key");
+    let origin_session: Option<String> = target.get("session_kind");
+    if !revisable(&request_key, author.as_deref(), origin_session.as_deref()) {
+        return Err(E::NotOwnMessage);
+    }
+    // A merged part says nothing about the message's own text or state.
+    let prior = if request.part {
+        None
+    } else {
+        latest(tx, message).await?
+    };
+    if prior
+        .as_ref()
+        .is_some_and(|row| row.get::<String, _>("kind") == "delete")
+    {
+        return Err(E::AlreadyDeleted);
+    }
+    let shown_revision = prior
+        .as_ref()
+        .map_or(0, |row| row.get::<i64, _>("revision"));
+    if request
+        .expected_revision
+        .is_some_and(|expected| expected != shown_revision)
+    {
+        return Err(E::Stale);
+    }
+    let next_revision: i64 = sqlx::query_scalar(
+        "SELECT COALESCE(max(revision),0)+1 FROM message_revisions WHERE target_message_id=?",
+    )
+    .bind(message.to_string())
+    .fetch_one(&mut *tx)
+    .await
+    .map_err(db)?;
+    let earlier = prior
+        .as_ref()
+        .and_then(|row| row.get::<Option<String>, _>("text"))
+        .unwrap_or_else(|| original.clone());
+    if !request.part
+        && request.kind == MessageRevisionKind::Edit
+        && request.text.as_deref().map(str::trim) == Some(earlier.trim())
+    {
+        return Err(E::Unchanged);
+    }
+    let revision_id = Uuid::new_v4();
+    // The newest live form of this message: the original, or the notice
+    // that replaced it. If it is still unstarted, withdraw it now.
+    let head = match &prior {
+        Some(row) => MessageId(
+            row.get::<String, _>("notice_message_id")
+                .parse()
+                .map_err(db)?,
+        ),
+        None => message.clone(),
+    };
+    let reason = match request.kind {
+        MessageRevisionKind::Edit => "Replaced by the owner's edit before it started",
+        MessageRevisionKind::Delete => "Removed by the owner before it started",
+    };
+    let head_key = format!("{NOTICE_KEY_PREFIX}{revision_id}:head");
+    // A connector still drives the input it admitted (window, reply
+    // tracking), so withdrawing that one here would strand its delivery.
+    // It stays, and the agent gets the correction as a notice instead.
+    let head_outcome = if request.part {
+        InputRetirement::NotRetirable
+    } else if prior.is_some() || origin_session.as_deref() == Some("browser") {
+        retire_if_unstarted(tx, owner, conversation, &head, &head_key, reason)
+            .await
+            .map_err(runtime)?
+    } else {
+        InputRetirement::NotRetirable
+    };
+    // An unstarted head only proves the agent never saw this message if
+    // nothing earlier in the chain reached it either.
+    let earlier_chain_seen = prior
+        .as_ref()
+        .is_some_and(|row| row.get::<i64, _>("agent_saw_earlier_text") == 1);
+    let agent_saw_earlier_text =
+        head_outcome == InputRetirement::NotRetirable || earlier_chain_seen;
+    let sequence: i64 = target.get("sequence");
+    let notice = notice_text(
+        request,
+        &original,
+        &earlier,
+        sequence,
+        agent_saw_earlier_text,
+    );
+    // A removal the agent never saw still needs a row: the conversation
+    // shows the change through it. The row is retired straight away below.
+    let input = MessageInput {
+        client_message_id: format!("{NOTICE_KEY_PREFIX}{revision_id}"),
+        text: notice.clone().unwrap_or_else(|| {
+            format!(
+                "[Message removed] The owner deleted message #{sequence} before it was processed."
+            )
+        }),
+    };
+    let admission = admit_in_transaction(tx, owner, conversation, &input)
+        .await
+        .map_err(store)?;
+    let notice_id = admission.receipt.message_id.clone();
+    if let Some((hash, session_kind, service)) = &authority {
+        sqlx::query("INSERT INTO message_request_sources(message_id,owner_id,session_kind,credential_hash,service_credential_id) VALUES(?,?,?,?,?)")
+                .bind(notice_id.to_string()).bind(owner.to_string())
+                .bind(session_kind).bind(hash).bind(service)
+                .execute(&mut *tx).await.map_err(db)?;
+    }
+    if let Some(author) = &author {
+        sqlx::query("INSERT INTO message_authors(message_id,author) VALUES (?,?)")
+            .bind(notice_id.to_string())
+            .bind(author)
+            .execute(&mut *tx)
+            .await
+            .map_err(db)?;
+    }
+    if request.kind == MessageRevisionKind::Edit && !agent_saw_earlier_text {
+        sqlx::query("INSERT OR IGNORE INTO message_reply_to(message_id,reply_to) SELECT ?,reply_to FROM message_reply_to WHERE message_id=?")
+                .bind(notice_id.to_string())
+                .bind(message.to_string())
+                .execute(&mut *tx)
+                .await
+                .map_err(db)?;
+    }
+    let agent_notified = notice.is_some();
+    if agent_notified {
+        // An inbox row alone runs nothing. Queue its window here, in order
+        // behind any running turn, so no client has to stay open for it.
+        crate::production_runtime::enqueue_trusted_intent(
+            tx,
+            owner,
+            conversation,
+            notice_id.clone(),
+            admission.receipt.event_id.clone(),
+            &input.client_message_id,
+            format!("{NOTICE_KEY_PREFIX}{revision_id}:window"),
+        )
+        .await
+        .map_err(runtime)?;
+    } else {
+        let key = format!("{NOTICE_KEY_PREFIX}{revision_id}:notice");
+        let outcome = retire_if_unstarted(tx, owner, conversation, &notice_id, &key, reason)
+            .await
+            .map_err(runtime)?;
+        if outcome != InputRetirement::Retired {
+            return Err(E::Unavailable);
+        }
+    }
+    let clock: i64 =
+        sqlx::query_scalar("SELECT CAST((julianday('now')-2440587.5)*86400000 AS INTEGER)")
+            .fetch_one(&mut *tx)
+            .await
+            .map_err(db)?;
+    let receipt = MessageRevisionReceipt {
+        revision_id,
+        conversation_id: conversation.clone(),
+        message_id: message.clone(),
+        revision: next_revision,
+        kind: request.kind,
+        notice_message_id: notice_id.clone(),
+        notice_event_id: admission.receipt.event_id.clone(),
+        notice_sequence: admission.receipt.sequence,
+        agent_notified,
+        agent_saw_earlier_text,
+        created_at_ms: clock,
+        duplicate: false,
+    };
+    let (hash, session_kind) = authority
+        .as_ref()
+        .map_or(("", "whatsapp_peer"), |(hash, kind, _)| {
+            (hash.as_str(), kind.as_str())
+        });
+    sqlx::query("INSERT INTO message_revisions(id,owner_id,conversation_id,target_message_id,revision,kind,text,source,request_key,payload_digest,notice_message_id,part,agent_notified,agent_saw_earlier_text,credential_hash,session_kind,created_at_ms,receipt_json) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)")
+            .bind(revision_id.to_string()).bind(owner.to_string()).bind(conversation.to_string())
+            .bind(message.to_string()).bind(receipt.revision).bind(request.kind.as_str())
+            .bind(&request.text).bind(request.source.as_str()).bind(&request.request_key).bind(&payload)
+            .bind(notice_id.to_string()).bind(i64::from(request.part)).bind(i64::from(agent_notified)).bind(i64::from(agent_saw_earlier_text))
+            .bind(hash).bind(session_kind).bind(clock)
+            .bind(serde_json::to_string(&receipt).map_err(db)?)
+            .execute(&mut *tx).await.map_err(db)?;
+    Ok(receipt)
+}
+
 impl Store {
     /// Record an edit or removal of the owner's own message, atomically with
     /// the notice the agent receives and the retirement of any unstarted input.
@@ -204,199 +420,18 @@ impl Store {
             .ok_or(E::Unauthorized)?;
         let session_kind: String = session.get("kind");
         let service: Option<String> = session.get("service_credential_id");
-        let payload = request_digest(message, request);
-        if let Some(receipt) = replay(&mut tx, owner, conversation, request, &payload).await? {
-            if &receipt.message_id != message {
-                return Err(E::Conflict);
-            }
-            return Ok(receipt);
-        }
-        let restricted: i64 = sqlx::query_scalar(
-            "SELECT count(*) FROM restricted_threads WHERE conversation_id=? AND enabled=1",
-        )
-        .bind(conversation.to_string())
-        .fetch_one(&mut *tx)
-        .await
-        .map_err(db)?;
-        if restricted != 0 {
-            return Err(E::Restricted);
-        }
-        let target = sqlx::query("SELECT m.text,m.request_key,m.sequence,a.author,s.session_kind FROM messages m LEFT JOIN message_authors a ON a.message_id=m.id LEFT JOIN message_request_sources s ON s.message_id=m.id AND s.owner_id=m.owner_id WHERE m.id=? AND m.conversation_id=? AND m.owner_id=? AND m.actor_kind='owner'")
-            .bind(message.to_string()).bind(conversation.to_string()).bind(owner.to_string())
-            .fetch_optional(&mut *tx).await.map_err(db)?.ok_or(E::NotFound)?;
-        let original: String = target.get("text");
-        let author: Option<String> = target.get("author");
-        let request_key: String = target.get("request_key");
-        let origin_session: Option<String> = target.get("session_kind");
-        if !revisable(&request_key, author.as_deref(), origin_session.as_deref()) {
-            return Err(E::NotOwnMessage);
-        }
-        // A merged part says nothing about the message's own text or state.
-        let prior = if request.part {
-            None
-        } else {
-            latest(&mut tx, message).await?
-        };
-        if prior
-            .as_ref()
-            .is_some_and(|row| row.get::<String, _>("kind") == "delete")
-        {
-            return Err(E::AlreadyDeleted);
-        }
-        let shown_revision = prior
-            .as_ref()
-            .map_or(0, |row| row.get::<i64, _>("revision"));
-        if request
-            .expected_revision
-            .is_some_and(|expected| expected != shown_revision)
-        {
-            return Err(E::Stale);
-        }
-        let next_revision: i64 = sqlx::query_scalar(
-            "SELECT COALESCE(max(revision),0)+1 FROM message_revisions WHERE target_message_id=?",
-        )
-        .bind(message.to_string())
-        .fetch_one(&mut *tx)
-        .await
-        .map_err(db)?;
-        let earlier = prior
-            .as_ref()
-            .and_then(|row| row.get::<Option<String>, _>("text"))
-            .unwrap_or_else(|| original.clone());
-        if !request.part
-            && request.kind == MessageRevisionKind::Edit
-            && request.text.as_deref().map(str::trim) == Some(earlier.trim())
-        {
-            return Err(E::Unchanged);
-        }
-        let revision_id = Uuid::new_v4();
-        // The newest live form of this message: the original, or the notice
-        // that replaced it. If it is still unstarted, withdraw it now.
-        let head = match &prior {
-            Some(row) => MessageId(
-                row.get::<String, _>("notice_message_id")
-                    .parse()
-                    .map_err(db)?,
-            ),
-            None => message.clone(),
-        };
-        let reason = match request.kind {
-            MessageRevisionKind::Edit => "Replaced by the owner's edit before it started",
-            MessageRevisionKind::Delete => "Removed by the owner before it started",
-        };
-        let head_key = format!("{NOTICE_KEY_PREFIX}{revision_id}:head");
-        // A connector still drives the input it admitted (window, reply
-        // tracking), so withdrawing that one here would strand its delivery.
-        // It stays, and the agent gets the correction as a notice instead.
-        let head_outcome = if request.part {
-            InputRetirement::NotRetirable
-        } else if prior.is_some() || origin_session.as_deref() == Some("browser") {
-            retire_if_unstarted(&mut tx, owner, conversation, &head, &head_key, reason)
-                .await
-                .map_err(runtime)?
-        } else {
-            InputRetirement::NotRetirable
-        };
-        // An unstarted head only proves the agent never saw this message if
-        // nothing earlier in the chain reached it either.
-        let earlier_chain_seen = prior
-            .as_ref()
-            .is_some_and(|row| row.get::<i64, _>("agent_saw_earlier_text") == 1);
-        let agent_saw_earlier_text =
-            head_outcome == InputRetirement::NotRetirable || earlier_chain_seen;
-        let sequence: i64 = target.get("sequence");
-        let notice = notice_text(
+        let receipt = revise_in(
+            &mut tx,
+            owner,
+            conversation,
+            message,
             request,
-            &original,
-            &earlier,
-            sequence,
-            agent_saw_earlier_text,
-        );
-        // A removal the agent never saw still needs a row: the conversation
-        // shows the change through it. The row is retired straight away below.
-        let input = MessageInput {
-            client_message_id: format!("{NOTICE_KEY_PREFIX}{revision_id}"),
-            text: notice.clone().unwrap_or_else(|| {
-                format!("[Message removed] The owner deleted message #{sequence} before it was processed.")
-            }),
-        };
-        let admission = admit_in_transaction(&mut tx, owner, conversation, &input)
-            .await
-            .map_err(store)?;
-        let notice_id = admission.receipt.message_id.clone();
-        sqlx::query("INSERT INTO message_request_sources(message_id,owner_id,session_kind,credential_hash,service_credential_id) VALUES(?,?,?,?,?)")
-            .bind(notice_id.to_string()).bind(owner.to_string())
-            .bind(&session_kind).bind(&hash).bind(service)
-            .execute(&mut *tx).await.map_err(db)?;
-        if let Some(author) = &author {
-            sqlx::query("INSERT INTO message_authors(message_id,author) VALUES (?,?)")
-                .bind(notice_id.to_string())
-                .bind(author)
-                .execute(&mut *tx)
-                .await
-                .map_err(db)?;
+            Some((hash, session_kind, service)),
+        )
+        .await?;
+        if !receipt.duplicate {
+            self.commit_inbox(tx, conversation).await.map_err(db)?;
         }
-        if request.kind == MessageRevisionKind::Edit && !agent_saw_earlier_text {
-            sqlx::query("INSERT OR IGNORE INTO message_reply_to(message_id,reply_to) SELECT ?,reply_to FROM message_reply_to WHERE message_id=?")
-                .bind(notice_id.to_string())
-                .bind(message.to_string())
-                .execute(&mut *tx)
-                .await
-                .map_err(db)?;
-        }
-        let agent_notified = notice.is_some();
-        if agent_notified {
-            // An inbox row alone runs nothing. Queue its window here, in order
-            // behind any running turn, so no client has to stay open for it.
-            crate::production_runtime::enqueue_trusted_intent(
-                &mut tx,
-                owner,
-                conversation,
-                notice_id.clone(),
-                admission.receipt.event_id.clone(),
-                &input.client_message_id,
-                format!("{NOTICE_KEY_PREFIX}{revision_id}:window"),
-            )
-            .await
-            .map_err(runtime)?;
-        } else {
-            let key = format!("{NOTICE_KEY_PREFIX}{revision_id}:notice");
-            let outcome =
-                retire_if_unstarted(&mut tx, owner, conversation, &notice_id, &key, reason)
-                    .await
-                    .map_err(runtime)?;
-            if outcome != InputRetirement::Retired {
-                return Err(E::Unavailable);
-            }
-        }
-        let clock: i64 =
-            sqlx::query_scalar("SELECT CAST((julianday('now')-2440587.5)*86400000 AS INTEGER)")
-                .fetch_one(&mut *tx)
-                .await
-                .map_err(db)?;
-        let receipt = MessageRevisionReceipt {
-            revision_id,
-            conversation_id: conversation.clone(),
-            message_id: message.clone(),
-            revision: next_revision,
-            kind: request.kind,
-            notice_message_id: notice_id.clone(),
-            notice_event_id: admission.receipt.event_id.clone(),
-            notice_sequence: admission.receipt.sequence,
-            agent_notified,
-            agent_saw_earlier_text,
-            created_at_ms: clock,
-            duplicate: false,
-        };
-        sqlx::query("INSERT INTO message_revisions(id,owner_id,conversation_id,target_message_id,revision,kind,text,source,request_key,payload_digest,notice_message_id,part,agent_notified,agent_saw_earlier_text,credential_hash,session_kind,created_at_ms,receipt_json) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)")
-            .bind(revision_id.to_string()).bind(owner.to_string()).bind(conversation.to_string())
-            .bind(message.to_string()).bind(receipt.revision).bind(request.kind.as_str())
-            .bind(&request.text).bind(request.source.as_str()).bind(&request.request_key).bind(&payload)
-            .bind(notice_id.to_string()).bind(i64::from(request.part)).bind(i64::from(agent_notified)).bind(i64::from(agent_saw_earlier_text))
-            .bind(&hash).bind(&session_kind).bind(clock)
-            .bind(serde_json::to_string(&receipt).map_err(db)?)
-            .execute(&mut *tx).await.map_err(db)?;
-        self.commit_inbox(tx, conversation).await.map_err(db)?;
         Ok(receipt)
     }
 
