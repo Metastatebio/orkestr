@@ -12,7 +12,7 @@
   "files": [
     {
       "path": "bin/core_read.py",
-      "payload_sha256": "d210e7a05eefbc966c713d1c01ae157da4fd76676311cb35f8209d3c61bb2902"
+      "payload_sha256": "1e7c0ec27bcc278f70c2a2fd88a919c358a5c0a636e54276381fc88f7fa2f1a0"
     },
     {
       "path": "bin/health",
