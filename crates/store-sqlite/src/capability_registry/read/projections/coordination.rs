@@ -279,12 +279,13 @@ pub(super) async fn result_payload(
     request: &ReadRequest,
     since: i64,
 ) -> Result<Value> {
-    // Point lookup first. Only the canonical final progress payload of an
-    // accepted run is eligible. A revoked/removed payload and a guessed ID
-    // have the same refusal. Bound the text by its observation age and 32 KiB.
+    // Seek within the caller's owner and chat before checking canonicality.
+    // Only the canonical final progress payload of an accepted run is eligible.
+    // Removed payloads and guessed IDs get the same refusal. Bound the text
+    // by its observation age and 32 KiB.
     let candidate: Option<(String, i64, i64, String)> = sqlx::query_as(&format!(
         "SELECT p.run_id,progress.run_sequence,o.run_sequence,p.text
-         FROM production_payloads p
+         FROM production_payloads p INDEXED BY capability_read_payload_scope
          CROSS JOIN production_acceptances a ON a.run_id=p.run_id
          {ACCEPTED_RESULT_EVIDENCE}
          CROSS JOIN events e ON e.id=a.event_id AND e.kind='execution_accepted' AND e.schema_version=9
@@ -326,7 +327,8 @@ pub(in crate::capability_registry::read) async fn payload_still_present(
     since: i64,
 ) -> Result<bool> {
     sqlx::query_scalar(&format!(
-        "SELECT EXISTS(SELECT 1 FROM production_payloads p {PAYLOAD_EVENT}
+        "SELECT EXISTS(SELECT 1 FROM production_payloads p INDEXED BY capability_read_payload_scope
+         {PAYLOAD_EVENT}
          WHERE p.id=?3 AND p.owner_id=?1 AND p.conversation_id=?2 AND p.text IS NOT NULL)"
     ))
     .bind(&scope.owner_id)

@@ -93,6 +93,31 @@ async fn down_if_unused(conn: &mut SqliteConnection) -> bool {
 }
 
 async fn downgrade_read_unused(conn: &mut SqliteConnection) {
+    const PAYLOAD_SCOPE: &[u8] =
+        include_bytes!("../../migrations/0140_capability_read_payload_scope.sql");
+    const PAYLOAD_SCOPE_PIN: &str =
+        include_str!("../../migrations-down/0140_capability_read_payload_scope.sha384");
+    const PAYLOAD_SCOPE_DOWN: &str =
+        include_str!("../../migrations-down/0140_capability_read_payload_scope.down.sql");
+    let (version, checksum): (i64, Vec<u8>) = sqlx::query_as(
+        "SELECT version,checksum FROM _sqlx_migrations ORDER BY version DESC LIMIT 1",
+    )
+    .fetch_one(&mut *conn)
+    .await
+    .unwrap();
+    let expected = Sha384::digest(PAYLOAD_SCOPE);
+    assert_eq!(version, 140);
+    assert_eq!(checksum.as_slice(), expected.as_slice());
+    assert_eq!(format!("{expected:x}\n"), PAYLOAD_SCOPE_PIN);
+    sqlx::raw_sql(PAYLOAD_SCOPE_DOWN)
+        .execute(&mut *conn)
+        .await
+        .unwrap();
+    sqlx::query("DELETE FROM _sqlx_migrations WHERE version=140")
+        .execute(&mut *conn)
+        .await
+        .unwrap();
+
     const DISPATCH: &[u8] = include_bytes!("../../migrations/0139_capability_dispatch.sql");
     const DISPATCH_PIN: &str =
         include_str!("../../migrations-down/0139_capability_dispatch.sha384");

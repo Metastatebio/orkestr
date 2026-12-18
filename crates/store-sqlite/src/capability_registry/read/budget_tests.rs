@@ -66,26 +66,37 @@ async fn measured(
     request: &ReadRequest,
     label: &str,
 ) -> Result<Value> {
+    let (result, steps) = counted_read(db, scope, request, 100).await;
+    println!("{label}: {steps} VM steps (100-step sampling)");
+    assert!(steps + 100 < 3_000_000);
+    result
+}
+
+async fn counted_read(
+    db: &mut SqliteConnection,
+    scope: &Scope,
+    request: &ReadRequest,
+    interval: i32,
+) -> (Result<Value>, u64) {
     let steps = Arc::new(AtomicU64::new(0));
     let count = steps.clone();
     db.lock_handle()
         .await
         .unwrap()
-        .set_progress_handler(100, move || {
-            count.fetch_add(100, Ordering::Relaxed) + 100 < 3_000_000
+        .set_progress_handler(interval, move || {
+            let interval = interval as u64;
+            count.fetch_add(interval, Ordering::Relaxed) + interval < 3_000_000
         });
     let result = read(db, scope, request, NOW).await;
     db.lock_handle().await.unwrap().remove_progress_handler();
-    let steps = steps.load(Ordering::Relaxed);
-    println!("{label}: {steps} VM steps (100-step sampling)");
-    assert!(steps + 100 < 3_000_000);
-    result
+    (result, steps.load(Ordering::Relaxed))
 }
 
 #[tokio::test]
 async fn capability_read_observation_budget_is_shared_by_the_page_and_caps_exact_reads() {
     const OLDER_PAYLOAD: &str = "c45172f7-14b6-44bd-b333-805c10011ad6";
     const MISSING_PAYLOAD: &str = "25cbf6d2-8e54-4d61-9a4f-2eda00051e85";
+    const OTHER_CHAT: &str = "61e5e3a9-a0db-4807-96f5-8bedae96b55f";
     let (mut db, scope) = fixture().await;
     seed_run(&mut db, "source", 1).await;
     // This second run proves that exhaustion applies to the whole page.
@@ -199,6 +210,36 @@ async fn capability_read_observation_budget_is_shared_by_the_page_and_caps_exact
             Err(ResourceError::NotFound)
         ));
     }
+
+    // Both requests target the caller's chat. Only the selector differs.
+    sqlx::query(
+        "INSERT INTO conversations(id,owner_id,sequence,standalone) VALUES (?,'owner',0,1)",
+    )
+    .bind(OTHER_CHAT)
+    .execute(&mut db)
+    .await
+    .unwrap();
+    let other_scope = Scope {
+        owner_id: scope.owner_id.clone(),
+        conversation_id: OTHER_CHAT.into(),
+        domains: scope.domains.clone(),
+        eligible: true,
+    };
+    exact.chat = Some(ConversationId(OTHER_CHAT.parse().unwrap()));
+    exact.selector = Some(MISSING_PAYLOAD.into());
+    let (missing, missing_steps) = counted_read(&mut db, &other_scope, &exact, 1).await;
+    exact.selector = Some(PAYLOAD.into());
+    let (out_of_chat, out_of_chat_steps) = counted_read(&mut db, &other_scope, &exact, 1).await;
+    assert!(matches!(missing, Err(ResourceError::NotFound)));
+    assert!(matches!(out_of_chat, Err(ResourceError::NotFound)));
+    println!(
+        "Exact payload refusal VM steps: missing {missing_steps}, out of chat {out_of_chat_steps}"
+    );
+    assert!(
+        missing_steps.abs_diff(out_of_chat_steps) <= 2,
+        "missing payload used {missing_steps} VM steps, out-of-chat payload used {out_of_chat_steps}"
+    );
+
     page.query.after = Some(1_600_004);
     let next = read(&mut db, &scope, &page, NOW).await.unwrap();
     assert_eq!(next["items"][0]["run_id"], "second");

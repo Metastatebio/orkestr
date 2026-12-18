@@ -100,8 +100,13 @@ days, and the post and deadline/run lookbacks to 30 days.
   for the invocation chat. It pages canonical acceptance metadata.
   `conversations/{id}/payloads/{payload_id}` requires `result-text`
   and returns only the canonical payload of an accepted run in that
-  chat, up to 32 KiB. A budget-limited exact lookup with unproven
-  canonicality returns 404. The acceptance item reports
+  chat, up to 32 KiB. The first seek uses the caller's owner and chat.
+  Missing, out-of-chat and budget-limited exact lookups with unproven
+  canonicality return 404. In a scaled fixture, missing and out-of-chat
+  IDs cost the same. A same-chat ID with unproven canonicality can still
+  take about 145,000 SQLite VM steps to refuse, compared with about 700
+  for a miss. Equalize same-chat refusal work before enabling dispatch
+  for external capabilities. The acceptance item reports
   `payload_incomplete` when its evidence search reaches its work limit.
   Core checks that the payload is still present when it revalidates
   the token.

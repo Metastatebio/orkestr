@@ -1,0 +1,1 @@
+DROP INDEX capability_read_payload_scope;
