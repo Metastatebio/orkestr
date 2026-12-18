@@ -96,10 +96,11 @@ architecture label. Pull requests, manual runs, schedules, and other events
 use the pinned hosted Ubuntu 24.04 image for the job's architecture.
 
 The scaler checks the Actions run record for the event, branch, repository and
-workflow before provisioning. GitHub's dedicated organization runner group
-must restrict assignment to this repo and the exact trusted workflow refs.
-Keep the AWS switch off until these restrictions and merge-queue support are
-verified. Keep outside-contributor approval required.
+workflow before provisioning, then registers a runner in this repository
+with labels scoped to the verified run. GitHub Free has no runner-group
+workflow restrictions. Phase 1 uses repository-scoped JIT runners with
+approval required for all outside contributors and a runner startup check
+that rejects fork pull requests before workflow steps execute.
 
 To send future jobs back to GitHub-hosted runners, run
 `gh variable set ORKESTR_AWS_RUNNERS --body off -R Metastatebio/orkestr`.
