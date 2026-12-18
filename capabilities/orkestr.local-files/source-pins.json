@@ -25,7 +25,7 @@
     },
     {
       "path": "bin/plan",
-      "payload_sha256": "ae5b00d25695aef47d020a5cae1bd9b34b42917bb463a419ba17875e47461efa",
+      "payload_sha256": "eb89b4c962c67f4be37a5ed2e3da18e5243947d60c14a6edb83680093934b51c",
       "source_path": "ops/local-files/local_files_grant.py",
       "source_commit": "be0785413c81a102cb2ff9bd7d3b9dc65479234d",
       "source_sha256": "0b6691580c288d7ab8fc7fa0cb583bc95d22ad8c35b2a7cda9e0762ee63bb0f3",
@@ -33,7 +33,7 @@
     },
     {
       "path": "schemas/plan.json",
-      "payload_sha256": "542648a8f6078ebe46691834d489dd8e468f01314ed542fa4dd5560f2199ef93"
+      "payload_sha256": "10e86b2f2c272a9f864ba803c58ac342998e71117877cb60ee0c6fba6ce3ee1b"
     }
   ]
 }

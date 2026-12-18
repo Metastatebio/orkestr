@@ -1,4 +1,4 @@
-#!/usr/bin/env python3
+#!/usr/bin/python3 -ISB
 """Report immediate and digest alert class counts from scoped Core posts."""
 import argparse
 import collections
@@ -96,19 +96,25 @@ def load_posts(conversation, since_ms):
 
 
 def main():
-    parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--since-days", type=int, choices=range(1, 31), default=7)
-    args = parser.parse_args()
     try:
-        chat = str(UUID(os.environ["ORKESTR_OPERATOR_CONVERSATION"]))
-        with Path(os.environ["ORKESTR_ALERT_CLASSES"]).open("rb") as stream:
+        if "ORKESTR_CAPABILITY_INVOCATION" in os.environ:
+            since_days = json.load(sys.stdin).get("since_days", 7)
+            chat = str(UUID(os.environ["ORKESTR_CAPABILITY_CONVERSATION"]))
+            classes_path = Path(os.environ["CREDENTIALS_DIRECTORY"]) / "alert-classes"
+        else:
+            parser = argparse.ArgumentParser(description=__doc__)
+            parser.add_argument("--since-days", type=int, choices=range(1, 31), default=7)
+            since_days = parser.parse_args().since_days
+            chat = str(UUID(os.environ["ORKESTR_OPERATOR_CONVERSATION"]))
+            classes_path = Path(os.environ["ORKESTR_ALERT_CLASSES"])
+        with classes_path.open("rb") as stream:
             raw = stream.read(65_537)
         if len(raw) > 65_536:
             raise ValueError("class_file_bound")
         classes = json.loads(raw)["classes"]
-        since = time.time_ns() // 1_000_000 - args.since_days * 86_400_000
+        since = time.time_ns() // 1_000_000 - since_days * 86_400_000
         report = analyse(load_posts(chat, since), classes)
-    except (KeyError, OSError, ReadRefused, TypeError, ValueError, re.error):
+    except (AttributeError, KeyError, OSError, ReadRefused, TypeError, ValueError, re.error):
         print('{"status":"alert_class_report_refused"}')
         return 1
     print(json.dumps(report, sort_keys=True))

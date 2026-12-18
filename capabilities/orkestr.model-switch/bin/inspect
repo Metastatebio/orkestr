@@ -1,6 +1,8 @@
 #!/usr/bin/python3 -ISB
 """Inspect a conversation's Deep settings, remembered policy and work window."""
 import argparse
+import json
+import os
 from pathlib import Path
 import sys
 from uuid import UUID
@@ -31,6 +33,8 @@ def inspect(conversation):
 
 
 def main():
+    if "ORKESTR_CAPABILITY_INVOCATION" in os.environ:
+        return emit(lambda: inspect(**json.load(sys.stdin)))
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--conversation", required=True)
     args = parser.parse_args()

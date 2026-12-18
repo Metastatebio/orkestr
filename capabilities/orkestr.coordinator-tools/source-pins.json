@@ -25,7 +25,7 @@
     },
     {
       "path": "bin/inspect",
-      "payload_sha256": "f039b506ea4b55bdd0d6f6494b79bf04e0c64960dd6b02fa13ab6c88cb57661b",
+      "payload_sha256": "44491c8451400343a67a6f34fa7ec92f0cb46aeae0bdc966dd7aba9b2bc416b9",
       "source_path": "ops/coordinator-tools/v2_owner_ops.mjs",
       "source_commit": "be0785413c81a102cb2ff9bd7d3b9dc65479234d",
       "source_sha256": "e3c58fd1470885523cf6fbe7108cd5e2ead7153f140c48fbe80d83618f05aee3",
@@ -33,7 +33,7 @@
     },
     {
       "path": "bin/read-result",
-      "payload_sha256": "aa735766cee4bccf1b20e463e387244d3660a1150e02edf395dcb7842e1704ec",
+      "payload_sha256": "cf5f71450fa21f8eb3d44e3df212fae8fe35a3ec0317535fb9c2c5554f29749f",
       "source_path": "ops/coordinator-tools/v2_owner_ops.mjs",
       "source_commit": "be0785413c81a102cb2ff9bd7d3b9dc65479234d",
       "source_sha256": "e3c58fd1470885523cf6fbe7108cd5e2ead7153f140c48fbe80d83618f05aee3",
@@ -41,11 +41,11 @@
     },
     {
       "path": "schemas/inspect.json",
-      "payload_sha256": "9668e2a80170fa5a44df1f677324201188035baf9f70a9ae370b27dc0abb3302"
+      "payload_sha256": "f078bee88b45a6b6671ca489a1cebedf3160cd89186c1a00c68c7396618d21fa"
     },
     {
       "path": "schemas/read-result.json",
-      "payload_sha256": "1687eba8cec0595790a08245b440fac7f57b19c229aea20f921e2a187dcebaea"
+      "payload_sha256": "a5dba9c1c9dff3cd75d2bdf3dd5c318a59bfe4ccc0fb978e46d97c6637c0b644"
     }
   ]
 }

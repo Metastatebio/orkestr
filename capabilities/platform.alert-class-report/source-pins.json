@@ -20,7 +20,7 @@
     },
     {
       "path": "bin/report",
-      "payload_sha256": "53a8ff70fc88a005ee23208e6636d1e9175f57adf8c35b3be80028c5b2454e5a",
+      "payload_sha256": "61279d0d0d3508db41c0d1f4dfd3ca8020a7c3ff7336392be916946b8a8fc175",
       "source_path": "ops/owner-alerts-20261110/tools/alert_class_report.py",
       "source_commit": "be0785413c81a102cb2ff9bd7d3b9dc65479234d",
       "source_sha256": "4af2edd3e4494f6f2c87b0783e4e83278fcf0b86469a462b90447c5c3010af50",

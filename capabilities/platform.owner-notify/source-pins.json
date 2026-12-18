@@ -16,7 +16,7 @@
     },
     {
       "path": "bin/preview-class",
-      "payload_sha256": "43f8719ae4a90a5fbfaeb0c4c6cee563faaa90c089d4bd87642155d2531b0b27",
+      "payload_sha256": "3c7f7b8d818a21f0f0532904e797ddf02ff4eee060cdb198682aae0aa7e39b2e",
       "source_path": "ops/owner-alerts-20261110/usr/local/bin/orkestr-notify",
       "source_commit": "be0785413c81a102cb2ff9bd7d3b9dc65479234d",
       "source_sha256": "9bf07b09ceb6783a8527738f2881327e52525f940dfb91c36e27036c4718bf15",

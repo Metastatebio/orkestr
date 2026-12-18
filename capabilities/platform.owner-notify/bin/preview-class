@@ -43,7 +43,9 @@ def read_json(stream):
 def main():
     try:
         alert = read_json(sys.stdin.buffer)
-        with Path(os.environ["ORKESTR_ALERT_CLASSES"]).open("rb") as stream:
+        classes_path = ("/areas/alert-classes/alert-classes.json" if "ORKESTR_CAPABILITY_INVOCATION" in os.environ
+                        else os.environ["ORKESTR_ALERT_CLASSES"])
+        with Path(classes_path).open("rb") as stream:
             classes = read_json(stream)["classes"]
         print(json.dumps(preview_class(alert, classes), sort_keys=True))
     except (KeyError, OSError, TypeError, ValueError, re.error):

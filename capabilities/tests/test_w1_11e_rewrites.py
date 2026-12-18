@@ -6,7 +6,7 @@ import hashlib
 from http.server import BaseHTTPRequestHandler
 from importlib.machinery import SourceFileLoader
 from importlib.util import module_from_spec, spec_from_loader
-from io import StringIO
+from io import BytesIO, StringIO
 import itertools
 import json
 import os
@@ -92,6 +92,61 @@ def host_defs(path, names, **scope):
 
 
 class Rewrites(unittest.TestCase):
+    def test_gateway_observation_schemas_are_supported(self):
+        provider = str(ROOT.parent / "provider-broker")
+        with patch.object(sys, "path", [provider, *sys.path]):
+            from codex_service.capability_gateway import check_schema, validate_arguments
+
+        examples = {
+            "orkestr.app-links/install": {},
+            "orkestr.chat-file/check-file": {"file": "report.pdf"},
+            "orkestr.coordinator-tools/inspect": {"mode": "execution", "selectors": [CHAT], "run_id": OTHER},
+            "orkestr.coordinator-tools/read-result": {"conversation": CHAT, "payload": OTHER},
+            "orkestr.facts/chat-label": {"conversation": CHAT},
+            "orkestr.local-files/plan": {"conversation": CHAT, "dry_run": True},
+            "orkestr.model-switch/inspect": {"conversation": CHAT},
+            "platform.alert-class-report/report": {"since_days": 1},
+            "platform.owner-notify/preview-class": {"key": "fixture", "title": "Alert", "severity": "warn"},
+        }
+        for operation, arguments in examples.items():
+            with self.subTest(operation=operation):
+                package, name = operation.split("/")
+                schema = json.loads((ROOT / package / "schemas" / f"{name}.json").read_bytes())
+                check_schema(schema)
+                validate_arguments(schema, arguments)
+
+    def test_broker_scripts_use_attested_stdin_and_mounts(self):
+        cases = (
+            ("orkestr.chat-file", "check-file", {"file": "report.pdf"}, "check_file", ("/areas/workspace", "report.pdf")),
+            ("orkestr.coordinator-tools", "inspect", {"mode": "timer", "selectors": [OTHER]}, "inspect", ()),
+            ("orkestr.coordinator-tools", "read-result", {"conversation": CHAT, "payload": OTHER}, "read_result", ()),
+            ("orkestr.facts", "chat-label", {"conversation": CHAT}, "label", ()),
+            ("orkestr.model-switch", "inspect", {"conversation": CHAT}, "inspect", ()),
+            ("orkestr.app-links", "install", {}, "install",
+             (Path("/areas/app-links-source/app-links.json"), Path("/areas/app-links"))),
+        )
+        for package, operation, arguments, function, positional in cases:
+            with self.subTest(package=package, operation=operation):
+                tool = load(package, operation)
+                with patch.dict(os.environ, {"ORKESTR_CAPABILITY_INVOCATION": OTHER}, clear=True), \
+                        patch.object(sys, "stdin", BytesIO(json.dumps(arguments).encode())), \
+                        patch.object(tool, function, return_value={"status": "fixture"}) as execute, \
+                        redirect_stdout(StringIO()):
+                    self.assertEqual(tool.main(), 0)
+                execute.assert_called_once_with(*positional, **({} if positional else arguments))
+
+    def test_grant_plan_rejects_foreign_chat_and_conflicting_actions_before_effects(self):
+        tool = load("orkestr.local-files")
+        env = {"ORKESTR_CAPABILITY_INVOCATION": OTHER, "ORKESTR_CAPABILITY_CONVERSATION": CHAT,
+               "CREDENTIALS_DIRECTORY": "/fixture/private"}
+        with patch.dict(os.environ, env, clear=True), patch.object(tool, "observe") as observe:
+            for arguments in ({"conversation": OTHER, "dry_run": True},
+                              {"conversation": CHAT, "dry_run": True, "rotate": True, "revoke": True}):
+                with self.subTest(arguments=arguments), patch.object(sys, "stdin", BytesIO(json.dumps(arguments).encode())), \
+                        patch.object(sys, "stderr", StringIO()):
+                    self.assertEqual(tool.main(), 1)
+            observe.assert_not_called()
+
     def test_chat_health_report_shape_and_truncation(self):
         tool = load("platform.chat-session-health")
         fixtures = {

@@ -1,6 +1,8 @@
 #!/usr/bin/python3 -ISB
 """Read one canonical accepted result from the invocation chat."""
 import argparse
+import json
+import os
 from pathlib import Path
 import sys
 from uuid import UUID
@@ -18,6 +20,8 @@ def read_result(conversation, payload):
 
 
 def main():
+    if "ORKESTR_CAPABILITY_INVOCATION" in os.environ:
+        return emit(lambda: read_result(**json.load(sys.stdin)))
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--conversation", required=True)
     parser.add_argument("--payload", required=True)

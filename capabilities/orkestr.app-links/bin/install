@@ -1,4 +1,4 @@
-#!/usr/bin/env python3
+#!/usr/bin/python3 -ISB
 """Validate a host-supplied Apps page overlay and replace the file atomically."""
 import argparse
 import ipaddress
@@ -8,6 +8,7 @@ from pathlib import Path
 import re
 import shutil
 import stat
+import sys
 from tempfile import NamedTemporaryFile
 from urllib.parse import urlsplit
 from uuid import uuid4
@@ -122,12 +123,19 @@ def private_open(path: str, flags: int) -> int:
 
 
 def main() -> int:
-    parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--source", type=Path, required=True)
-    parser.add_argument("--data-directory", type=Path, required=True)
-    args = parser.parse_args()
     try:
-        changed = install(args.source, args.data_directory)
+        if "ORKESTR_CAPABILITY_INVOCATION" in os.environ:
+            if json.load(sys.stdin) != {}:
+                raise ValueError("app_links_arguments")
+            source = Path("/areas/app-links-source/app-links.json")
+            destination = Path("/areas/app-links")
+        else:
+            parser = argparse.ArgumentParser(description=__doc__)
+            parser.add_argument("--source", type=Path, required=True)
+            parser.add_argument("--data-directory", type=Path, required=True)
+            args = parser.parse_args()
+            source, destination = args.source, args.data_directory
+        changed = install(source, destination)
     except (OSError, ValueError):
         print('{"status":"app_links_install_refused"}')
         return 1

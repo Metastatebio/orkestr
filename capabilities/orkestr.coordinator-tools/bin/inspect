@@ -1,6 +1,8 @@
 #!/usr/bin/python3 -ISB
 """Read Core execution, timer and window evidence."""
 import argparse
+import json
+import os
 from pathlib import Path
 import sys
 from uuid import UUID
@@ -52,6 +54,8 @@ def inspect(mode, selectors, *, after=None, resume=None, limit=None, run_id=None
 
 
 def main():
+    if "ORKESTR_CAPABILITY_INVOCATION" in os.environ:
+        return emit(lambda: inspect(**json.load(sys.stdin)))
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("mode", choices=MODES)
     parser.add_argument("selectors", nargs="+")
