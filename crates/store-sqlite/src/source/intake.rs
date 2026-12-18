@@ -1,4 +1,4 @@
-use super::*;
+use crate::*;
 use orkestr_v2_application::{Admission, IntakeStore, ProjectAdmission};
 
 mod attributed;

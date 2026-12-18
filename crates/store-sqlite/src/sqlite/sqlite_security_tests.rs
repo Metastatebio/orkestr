@@ -1,5 +1,5 @@
 //! Engine identity and real Store compatibility; not an exploit reproduction.
-use super::*;
+use crate::*;
 struct Directory(std::path::PathBuf);
 impl Directory {
     fn new() -> Self {

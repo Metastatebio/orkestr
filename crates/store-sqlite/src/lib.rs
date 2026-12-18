@@ -1,4 +1,30 @@
 //! Authoritative v2 SQLite adapter. FULL synchronous WAL commits precede receipts.
+
+mod access;
+mod conversation;
+mod message;
+mod notification;
+mod runtime_support;
+mod source;
+mod sqlite;
+mod whatsapp;
+
+pub use access::{browser_devices, owner_password, service_credentials};
+use access::{coordinator_attachment, restricted};
+pub use conversation::conversation_posts;
+use conversation::{sidebar, sidebar_visibility};
+pub use message::attachment_integrity;
+use message::message_retries;
+pub use notification::{operator_alerts, push_subscriptions};
+use runtime_support::replay;
+pub use runtime_support::{model_rejection_rollback, steering_rollback};
+use source::{intake, source_context, source_continuation, source_receipts};
+pub use sqlite::store_diagnostics;
+use sqlite::{change_feed, paths, snapshot_page};
+#[cfg(test)]
+use sqlite::{query_plan_tests, test_template};
+use whatsapp::whatsapp_chats;
+
 use open_error::{OpenError, OpenResult};
 use orkestr_v2_application::{Result, StoreError};
 use orkestr_v2_contracts::*;
@@ -11,35 +37,34 @@ use std::{path::Path, time::Duration};
 use uuid::Uuid;
 pub mod tracker;
 pub use tracker::{ScanRecord, ScannedMessage, TrackerCaller, TrackerConfig};
+// Keep the module path used by diagnostics.
+#[path = "conversation/archived_history/mod.rs"]
 pub mod archived_history;
 pub use archived_history::{
     archived_checksum_next, archived_message_canonical, archived_message_digest,
 };
+#[path = "conversation/conversation_resources/mod.rs"]
 pub mod conversation_resources;
+pub use change_feed::ChangeFeed;
 pub use conversation_resources::codex_default::{
     codex_default_model, codex_default_valid, configure_codex_default_model, CODEX_DEFAULT_MODEL,
 };
 pub use conversation_resources::{
     DesktopCaller, DesktopFence, PreparedAcquire, ResourceError, V1LeaseGrant,
 };
-mod change_feed;
-pub use change_feed::ChangeFeed;
 pub use runtime::InboxPoll;
+#[path = "conversation/conversation_export.rs"]
 mod conversation_export;
-pub mod conversation_posts;
-mod coordinator_attachment;
 pub use conversation_posts::{PostListing, PostReceipt};
+#[path = "conversation/conversations.rs"]
 mod conversations;
-mod restricted;
 pub use restricted::{
     PendingApproval, RestrictedApprovalStatus, RestrictedContextRow, RestrictedRunnerThread,
     SESSION_GRANT_TTL_MS,
 };
-mod sidebar;
-mod sidebar_visibility;
 pub use sidebar::{EventTime, SidebarConversation, SidebarConversations};
-mod whatsapp_chats;
 pub use whatsapp_chats::WhatsAppChatIdentity;
+#[path = "runtime_support/fixture_runtime/mod.rs"]
 pub mod fixture_runtime;
 pub use conversation_export::{
     ConversationExport, ConversationExportError, ConversationExportLimits,
@@ -47,51 +72,23 @@ pub use conversation_export::{
 };
 pub mod history_import;
 pub use history_import::{history_source_digest, HistoryError};
-mod intake;
 pub mod ledger;
-mod message_retries;
+#[path = "message/message_revisions.rs"]
 mod message_revisions;
+#[path = "sqlite/open_error.rs"]
 mod open_error;
-pub mod operator_alerts;
 pub use message_revisions::MessageRevisionError;
-pub mod browser_devices;
-pub mod model_rejection_rollback;
-pub mod owner_password;
-mod paths;
+#[path = "sqlite/pool/mod.rs"]
 mod pool;
+#[path = "sqlite/preflight/mod.rs"]
 mod preflight;
 mod production_runtime;
-pub mod push_subscriptions;
-#[cfg(test)]
-mod query_plan_tests;
-pub mod steering_rollback;
 pub use production_runtime::MetadataFenceDiagnostics;
 pub use production_runtime::{
     CutCandidate, CutPassRule, CutReleasePass, ReleasedHold, CUT_RELEASE_SLACK_MS,
 };
-mod replay;
 mod runtime;
-pub mod service_credentials;
-mod snapshot_page;
 pub use production_runtime::DeskLoginSetup;
-pub use production_runtime::{CompletedDeskLogin, DeskLoginOutcome};
-pub use production_runtime::{
-    CompletedManagedOperation, ConsumedManagedOperation, ManagedCallerEvidence,
-    ManagedOperationConsumption, ManagedOperationOutcome, ManagedOperationParent,
-    ManagedOperationRenewal, ManagedOperationRequest, ManagedOperationSetup,
-    NativeWorkerAvailability, NativeWorkerCall, NativeWorkerObservation,
-};
-mod fast_run_receipt;
-mod source_context;
-pub use source_context::ReleasedContinuation;
-mod source_continuation;
-mod source_intake;
-mod source_receipts;
-#[cfg(test)]
-mod sqlite_security_tests;
-pub mod store_diagnostics;
-#[cfg(test)]
-mod test_template;
 pub use production_runtime::{
     auto_accept_request_key, AutomaticReplyConsumption, AutomaticReplyDelivery,
     AutomaticReplyProducer, AutomaticReplyReservation, AutomaticReplyReservationResult,
@@ -113,9 +110,17 @@ pub use production_runtime::{
     MAX_AUXILIARY_FAST_SLOTS, MAX_DEEP_BURST_QUIET_MS, MAX_PARALLEL_DEEP_SLOTS,
     PARALLEL_DEEP_DEFAULT_EFFORT, PARALLEL_DEFER,
 };
+pub use production_runtime::{CompletedDeskLogin, DeskLoginOutcome};
+pub use production_runtime::{
+    CompletedManagedOperation, ConsumedManagedOperation, ManagedCallerEvidence,
+    ManagedOperationConsumption, ManagedOperationOutcome, ManagedOperationParent,
+    ManagedOperationRenewal, ManagedOperationRequest, ManagedOperationSetup,
+    NativeWorkerAvailability, NativeWorkerCall, NativeWorkerObservation,
+};
 pub use production_runtime::{
     ConsumedDeskLogin, DeskLoginConsumption, DeskLoginNativeCall, DeskLoginParent,
 };
+pub use source_context::ReleasedContinuation;
 
 pub use production_runtime::inspection::{
     ProductionAttemptInspection, ProductionDispatchState, ProductionScopeInspection,
@@ -480,12 +485,15 @@ pub use production_runtime::{
     CodexSteeringAuthority, ConsumedSteering, SteeringConsumption, SteeringReservation,
 };
 
-pub mod attachment_integrity;
+#[path = "capability/capability_registry/mod.rs"]
 pub mod capability_registry;
 
+#[path = "message/attachment_store/mod.rs"]
 pub mod attachment_store;
 
+#[path = "capability/memory/mod.rs"]
 pub mod memory;
 
 /// Owner credential vault (ORK-784).
+#[path = "access/vault/mod.rs"]
 pub mod vault;

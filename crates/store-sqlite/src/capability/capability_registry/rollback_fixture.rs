@@ -18,10 +18,10 @@ struct Step {
 const STEPS: [Step; 2] = [
     Step {
         version: 137,
-        forward: include_bytes!("../../migrations/0137_capability_runner.sql"),
-        inverse: include_str!("../../migrations-down/0137_capability_runner.down.sql"),
-        pin: include_str!("../../migrations-down/0137_capability_runner.sha384"),
-        guards: include_str!("../../migrations-down/0137_capability_runner.guards.json"),
+        forward: include_bytes!("../../../migrations/0137_capability_runner.sql"),
+        inverse: include_str!("../../../migrations-down/0137_capability_runner.down.sql"),
+        pin: include_str!("../../../migrations-down/0137_capability_runner.sha384"),
+        guards: include_str!("../../../migrations-down/0137_capability_runner.guards.json"),
         tables: &[
             "capability_thread_alerts",
             "capability_shadow_alerts",
@@ -35,10 +35,10 @@ const STEPS: [Step; 2] = [
     },
     Step {
         version: 136,
-        forward: include_bytes!("../../migrations/0136_capability_registry.sql"),
-        inverse: include_str!("../../migrations-down/0136_capability_registry.down.sql"),
-        pin: include_str!("../../migrations-down/0136_capability_registry.sha384"),
-        guards: include_str!("../../migrations-down/0136_capability_registry.guards.json"),
+        forward: include_bytes!("../../../migrations/0136_capability_registry.sql"),
+        inverse: include_str!("../../../migrations-down/0136_capability_registry.down.sql"),
+        pin: include_str!("../../../migrations-down/0136_capability_registry.sha384"),
+        guards: include_str!("../../../migrations-down/0136_capability_registry.guards.json"),
         tables: &[
             "capability_audit",
             "capability_chat_grants",
@@ -94,11 +94,11 @@ async fn down_if_unused(conn: &mut SqliteConnection) -> bool {
 
 async fn downgrade_read_unused(conn: &mut SqliteConnection) {
     const PAYLOAD_SCOPE: &[u8] =
-        include_bytes!("../../migrations/0140_capability_read_payload_scope.sql");
+        include_bytes!("../../../migrations/0140_capability_read_payload_scope.sql");
     const PAYLOAD_SCOPE_PIN: &str =
-        include_str!("../../migrations-down/0140_capability_read_payload_scope.sha384");
+        include_str!("../../../migrations-down/0140_capability_read_payload_scope.sha384");
     const PAYLOAD_SCOPE_DOWN: &str =
-        include_str!("../../migrations-down/0140_capability_read_payload_scope.down.sql");
+        include_str!("../../../migrations-down/0140_capability_read_payload_scope.down.sql");
     let (version, checksum): (i64, Vec<u8>) = sqlx::query_as(
         "SELECT version,checksum FROM _sqlx_migrations ORDER BY version DESC LIMIT 1",
     )
@@ -118,13 +118,13 @@ async fn downgrade_read_unused(conn: &mut SqliteConnection) {
         .await
         .unwrap();
 
-    const DISPATCH: &[u8] = include_bytes!("../../migrations/0139_capability_dispatch.sql");
+    const DISPATCH: &[u8] = include_bytes!("../../../migrations/0139_capability_dispatch.sql");
     const DISPATCH_PIN: &str =
-        include_str!("../../migrations-down/0139_capability_dispatch.sha384");
+        include_str!("../../../migrations-down/0139_capability_dispatch.sha384");
     const DISPATCH_DOWN: &str =
-        include_str!("../../migrations-down/0139_capability_dispatch.down.sql");
+        include_str!("../../../migrations-down/0139_capability_dispatch.down.sql");
     const DISPATCH_GUARDS: &str =
-        include_str!("../../migrations-down/0139_capability_dispatch.guards.json");
+        include_str!("../../../migrations-down/0139_capability_dispatch.guards.json");
     let (version, checksum): (i64, Vec<u8>) = sqlx::query_as(
         "SELECT version,checksum FROM _sqlx_migrations ORDER BY version DESC LIMIT 1",
     )
@@ -159,10 +159,10 @@ async fn downgrade_read_unused(conn: &mut SqliteConnection) {
         .await
         .unwrap();
 
-    const INVERSE: &str = include_str!("../../migrations-down/0138_capability_read.down.sql");
-    const FORWARD: &[u8] = include_bytes!("../../migrations/0138_capability_read.sql");
-    const PIN: &str = include_str!("../../migrations-down/0138_capability_read.sha384");
-    const GUARDS: &str = include_str!("../../migrations-down/0138_capability_read.guards.json");
+    const INVERSE: &str = include_str!("../../../migrations-down/0138_capability_read.down.sql");
+    const FORWARD: &[u8] = include_bytes!("../../../migrations/0138_capability_read.sql");
+    const PIN: &str = include_str!("../../../migrations-down/0138_capability_read.sha384");
+    const GUARDS: &str = include_str!("../../../migrations-down/0138_capability_read.guards.json");
     let (version, checksum): (i64, Vec<u8>) = sqlx::query_as(
         "SELECT version,checksum FROM _sqlx_migrations WHERE success=1 ORDER BY version DESC LIMIT 1",
     )

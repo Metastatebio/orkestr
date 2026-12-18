@@ -25,7 +25,9 @@ pub(crate) async fn downgrade(c: &mut sqlx::SqliteConnection) {
     .fetch_one(&mut *c)
     .await
     .unwrap();
-    let expected = Sha384::digest(include_bytes!("../migrations/0135_model_unavailable.sql"));
+    let expected = Sha384::digest(include_bytes!(
+        "../../migrations/0135_model_unavailable.sql"
+    ));
     assert_eq!(version, 135, "undo later migrations first");
     assert_eq!(format!("{expected:x}"), ROLLBACK_0135_SHA384);
     assert_eq!(checksum.as_slice(), expected.as_slice());

@@ -1,8 +1,8 @@
 //! Authenticated read-only evidence. Never admits, resumes, accepts or replays.
-use super::*;
+use crate::*;
 use sqlx::SqliteConnection;
 
-pub(super) fn provider(value: &str) -> Result<ConversationProvider> {
+pub(crate) fn provider(value: &str) -> Result<ConversationProvider> {
     match value {
         "codex" => Ok(ConversationProvider::Codex),
         "claude" => Ok(ConversationProvider::Claude),

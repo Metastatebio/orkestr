@@ -1,5 +1,5 @@
 //! Browser password rotation never revokes separately issued machine sessions.
-use super::*;
+use crate::*;
 
 #[derive(Debug, PartialEq, Eq)]
 pub enum PasswordChange {

@@ -1,5 +1,5 @@
 //! Trusted source identity for a new decision. No adapter-side Core SQL.
-use super::*;
+use crate::*;
 
 impl Store {
     pub async fn source_context(
@@ -145,7 +145,7 @@ pub(crate) fn stop_origin(guarded: bool, key: &str) -> &'static str {
 /// later run (an owner message, a timer firing, a continuation of another
 /// run) still ends R's continuations, and so does a retired, reset or
 /// replaced binding.
-pub(super) async fn source_binding_is_current(
+pub(crate) async fn source_binding_is_current(
     tx: &mut sqlx::SqliteConnection,
     owner: &OwnerId,
     conversation: &ConversationId,
@@ -197,7 +197,7 @@ pub struct ReleasedContinuation {
     pub provider_generation: i64,
 }
 
-pub(super) async fn source_binding_released_once(
+pub(crate) async fn source_binding_released_once(
     tx: &mut sqlx::SqliteConnection,
     owner: &OwnerId,
     conversation: &ConversationId,

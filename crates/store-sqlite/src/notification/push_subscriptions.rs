@@ -2,7 +2,7 @@
 //! A browser can subscribe only from a live remembered sign-in; revoking the
 //! device, signing out of it or changing the password removes the
 //! subscription. Pushes carry no payload, so nothing here holds message data.
-use super::{db, digest, Result, Store};
+use crate::{db, digest, Result, Store};
 use orkestr_v2_contracts::OwnerId;
 
 /// A browser's push subscription as the Push API reports it. The endpoint

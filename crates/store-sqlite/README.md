@@ -9,6 +9,17 @@ The authoritative SQLite adapter for Core state: conversations, posts, attachmen
 - `src/lib.rs` (`Store`)
 - `migrations/` (forward) and `migrations-down/` (rollback sources)
 
+| Source directory | Responsibility |
+|---|---|
+| `src/conversation/`, `src/message/` | Conversations, historical exports, sidebar, messages and attachments |
+| `src/source/` | Durable source intake, receipts and continuations |
+| `src/ledger/`, `src/tracker/` | Work ledger and tracker persistence |
+| `src/runtime/`, `src/production_runtime/`, `src/runtime_support/` | Execution state, production authority, fixtures and rollback |
+| `src/access/` | Owner and service credentials, restricted approvals and vault |
+| `src/capability/` | Capability registry and memory |
+| `src/notification/`, `src/whatsapp/` | Alerts, push subscriptions and WhatsApp conversation identity |
+| `src/sqlite/`, `src/history_import/` | Database opening and diagnostics, change feeds and historical import |
+
 ## Depends on / used by
 
 Depends on: `orkestr-v2-contracts`, `orkestr-v2-domain`, `orkestr-v2-application`, `sqlx` (patched copy in `vendor/`). Used by: `crates/orkestr-runtime`, `crates/restricted`, `apps/server`.

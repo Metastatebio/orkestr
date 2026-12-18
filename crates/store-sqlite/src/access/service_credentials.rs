@@ -1,6 +1,6 @@
 //! Separate, revocable credentials for unattended consumers of browser-shaped APIs.
-use super::*;
 use crate::conversation_resources::{unavailable, Result as ResourceResult};
+use crate::*;
 
 /// Require a live adapter session, excluding specialized service credentials.
 pub(crate) async fn adapter_service(

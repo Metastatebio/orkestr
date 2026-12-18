@@ -1,6 +1,6 @@
 //! Originating-source decisions use ordinary durable window dispatch. Admission
 //! and intent commit together; dispatch never chooses a replacement identity.
-use super::*;
+use crate::*;
 use sqlx::SqliteConnection;
 
 /// Only an actual source mismatch revokes dispatch authority. Storage failures
@@ -15,7 +15,7 @@ pub(crate) fn runtime_error(
     }
 }
 
-pub(super) async fn enqueue(
+pub(crate) async fn enqueue(
     tx: &mut SqliteConnection,
     owner: &OwnerId,
     conversation: &ConversationId,

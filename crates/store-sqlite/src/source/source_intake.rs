@@ -1,6 +1,6 @@
 //! Resolve the original consumed Root submission without modifying its lineage.
-use super::*;
 use crate::production_runtime::{ManagedCallerEvidence, ManagedOperationRequest};
+use crate::*;
 
 impl Store {
     pub async fn root_intake(

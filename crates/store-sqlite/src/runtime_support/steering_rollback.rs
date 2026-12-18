@@ -19,7 +19,7 @@ pub(crate) async fn downgrade_steering_context_limit(c: &mut sqlx::SqliteConnect
             .unwrap();
     assert!(success);
     let expected = Sha384::digest(include_bytes!(
-        "../migrations/0126_steering_context_bound.sql"
+        "../../migrations/0126_steering_context_bound.sql"
     ));
     assert_eq!(format!("{expected:x}"), ROLLBACK_0126_SHA384);
     assert_eq!(checksum.as_slice(), expected.as_slice());

@@ -2,7 +2,7 @@ use super::*;
 use sha2::{Digest, Sha384};
 use sqlx::{sqlite::SqliteConnectOptions, Connection, SqliteConnection};
 
-const UP: &str = include_str!("../../migrations/0126_steering_context_bound.sql");
+const UP: &str = include_str!("../../../migrations/0126_steering_context_bound.sql");
 type ForeignKeyRow = (i64, i64, String, String, String, String, String, String);
 
 async fn fixture() -> SqliteConnection {
@@ -34,7 +34,7 @@ async fn fixture() -> SqliteConnection {
     .await
     .unwrap();
     sqlx::raw_sql(include_str!(
-        "../../migrations/0034_production_steering.sql"
+        "../../../migrations/0034_production_steering.sql"
     ))
     .execute(&mut c)
     .await

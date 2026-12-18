@@ -1,5 +1,5 @@
 //! Read-only exact-input Fast proof; never selects a later run or a Deep result.
-use super::*;
+use crate::*;
 
 impl Store {
     pub async fn fast_run_receipt(

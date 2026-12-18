@@ -2,7 +2,7 @@
 //! than the fixed browser session, renews while used, stops at a hard cap, and
 //! can be listed and revoked. The token itself only ever exists in the
 //! HttpOnly cookie; this module stores its SHA-256 like every session.
-use super::{db, digest, Result, Store};
+use crate::{db, digest, Result, Store};
 use orkestr_v2_contracts::OwnerId;
 use uuid::Uuid;
 

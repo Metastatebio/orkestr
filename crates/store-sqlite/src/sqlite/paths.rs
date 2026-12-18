@@ -3,7 +3,7 @@
 use orkestr_v2_application::{Result, StoreError};
 use std::{fs, io::ErrorKind, path::Path};
 
-pub(super) fn validate(path: &Path) -> Result<()> {
+pub(crate) fn validate(path: &Path) -> Result<()> {
     let parent = path.parent().ok_or(StoreError::Invalid)?;
     if !path.is_absolute()
         || path.file_name().is_none()

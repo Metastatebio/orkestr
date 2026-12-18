@@ -1,6 +1,6 @@
 //! Replay every canonical row as its actual versioned variant.
-use super::*;
-pub(super) async fn events(
+use crate::*;
+pub(crate) async fn events(
     pool: &SqlitePool,
     owner: &OwnerId,
     conversation: &ConversationId,
