@@ -1,0 +1,54 @@
+name: Product release Debian producer
+
+on:
+  pull_request:
+    branches: [integration]
+    paths: ['.github/workflows/release-debs.yml', 'packaging/release/**']
+  push:
+    branches: [integration]
+    paths: ['.github/workflows/release-debs.yml']
+  workflow_dispatch:
+    inputs:
+      source:
+        description: Exact Product SHA listed in packaging/release/image-inputs.json
+        required: true
+        type: string
+
+permissions:
+  contents: read
+
+jobs:
+  product-debs:
+    if: >-
+      ${{ github.repository == 'Metastatebio/orkestr' &&
+      (github.event_name == 'pull_request' ||
+      (github.ref == 'refs/heads/integration' && github.ref_protected)) }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    permissions:
+      contents: read
+      actions: read
+    env:
+      PYTHONDONTWRITEBYTECODE: '1'
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Test upload evidence binding
+        run: python3 -I -S -B packaging/release/test_artifact_custody.py -v
+      - name: Verify the reviewed source, image job, pair and Debian archives
+        env:
+          GH_TOKEN: ${{ github.token }}
+          SOURCE: ${{ inputs.source || '44d4ee72c97c3a8c4479d2b931fb1c68afbfde23' }}
+        run: |
+          python3 -I -S -B packaging/release/produce_product_debs.py \
+            --source "$SOURCE" --output "$RUNNER_TEMP/product-debs"
+      - name: Upload exact package and image inputs
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: ${{ github.event_name == 'pull_request' && 'rehearsal' || 'release' }}-product-debs-${{ github.run_id }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/product-debs/
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: ${{ github.event_name == 'pull_request' && 7 || 90 }}
