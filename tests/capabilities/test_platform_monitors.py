@@ -87,6 +87,7 @@ class Provenance(unittest.TestCase):
                                    ("platform.service-control-watch", "bin/orkestr-service-control-watch"),
                                    ("platform.timer-change-trigger", "test_timer_change_trigger.py"),
                                    ("platform.timer-stall-watch", "bin/watch"),
+                                   ("platform.timer-stall-watch", "bin/timer_policy.py"),
                                    ("platform.alert-class-report", "bin/report")})
 
 

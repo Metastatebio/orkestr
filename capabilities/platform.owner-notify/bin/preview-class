@@ -5,20 +5,12 @@ import os
 from pathlib import Path
 import re
 import sys
+from argparse import Namespace
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from router import match_class
 
 MAX_INPUT = 65_536
-
-
-def match_class(alert, classes):
-    if alert.get("route") or alert.get("report") or alert.get("no_class"):
-        return None
-    if alert["title"].strip().endswith("?"):
-        return None
-    for rule in classes:
-        if (alert["severity"] in rule.get("severities", ["warn"])
-                and re.search(rule["title"], alert["title"])
-                and re.search(rule.get("key", ""), alert["key"])):
-            return rule
 
 
 def preview_class(alert, classes):
@@ -26,7 +18,7 @@ def preview_class(alert, classes):
             or alert.get("route") not in (None, "immediate", "digest")
             or not alert["key"] or not alert["title"]):
         raise ValueError("invalid_notice")
-    rule = match_class(alert, classes)
+    rule = match_class(Namespace(**alert), classes)
     # This is the class override passed to Host policy. A null value leaves
     # the final route to that policy, which also evaluates impact and action.
     return {"alert_class": rule["name"] if rule else None,

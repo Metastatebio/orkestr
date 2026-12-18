@@ -16,7 +16,7 @@
     },
     {
       "path": "bin/preview-class",
-      "payload_sha256": "3c7f7b8d818a21f0f0532904e797ddf02ff4eee060cdb198682aae0aa7e39b2e",
+      "payload_sha256": "3b18aba4e56b94759ad12e67504580a140a811be5ae91e0e1bc223b3a5a287c8",
       "source_path": "ops/owner-alerts-20261110/usr/local/bin/orkestr-notify",
       "source_commit": "be0785413c81a102cb2ff9bd7d3b9dc65479234d",
       "source_sha256": "9bf07b09ceb6783a8527738f2881327e52525f940dfb91c36e27036c4718bf15",
@@ -27,20 +27,28 @@
       "payload_sha256": "8dde9fb5948d655a5b03652b80a9a0033e6afd7434d7d7bb3ef20a2bba60f75e"
     },
     {
-      "path": null,
-      "source_path": "ops/owner-alerts-20261110/usr/local/lib/orkestr-provenance/post_policy.py",
-      "source_commit": "be0785413c81a102cb2ff9bd7d3b9dc65479234d",
-      "source_sha256": "9f90696a7d7cb4565fc468d542a7373bc2f448c1c959ac30eb6e45a75fd8fa58",
-      "payload_sha256": null,
-      "retained_in_host": true
-    },
-    {
       "path": "bin/deliver-immediate",
       "payload_sha256": "fb5f3389ffe7257c002e86bd26a511c5b3f0717089726ca76f4c1612d27e96d2"
     },
     {
       "path": "schemas/deliver-immediate.json",
       "payload_sha256": "7c7c18810a490d8803e1a6cc453eb8bfb125698d4ab4ac7a5c59e6485d8e56e1"
+    },
+    {
+      "path": "bin/post_policy.py",
+      "source_path": "ops/owner-alerts-20261110/usr/local/lib/orkestr-provenance/post_policy.py",
+      "source_commit": "be0785413c81a102cb2ff9bd7d3b9dc65479234d",
+      "source_sha256": "9f90696a7d7cb4565fc468d542a7373bc2f448c1c959ac30eb6e45a75fd8fa58",
+      "payload_sha256": "a25a853c498ee83cf0f746c8e3610cc75e67d05438811578e234e144dfb7f7cc",
+      "patched": true
+    },
+    {
+      "path": "bin/router.py",
+      "payload_sha256": "8e94074dd9e247fb11ce47061bc962a2203605be5d55d70abd93cf46b67b528c",
+      "source_path": "ops/owner-alerts-20261110/usr/local/bin/orkestr-notify",
+      "source_commit": "be0785413c81a102cb2ff9bd7d3b9dc65479234d",
+      "source_sha256": "9bf07b09ceb6783a8527738f2881327e52525f940dfb91c36e27036c4718bf15",
+      "patched": true
     }
   ]
 }
