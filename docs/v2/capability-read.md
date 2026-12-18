@@ -20,12 +20,16 @@ The trusted gateway will deliver the credential via
 Watcher minting depends on the durable watcher firing and runner binding.
 Capabilities keep the value in runner credential custody.
 
-Lists return `items` and an opaque integer `next_after`. Pass that value
-as `after` with the same filters, or as `after_position` on window queue
+Lists return `items` and an integer `next_after`. Pass that value as
+`after` with the same options, or as `after_position` on window queue
 reads. Posts also return `next_after_ms`, which callers pass as
 `after_ms` together with `after`. The pair orders posts by creation time
-and breaks timestamp ties by row ID. A null cursor ends the scan. A page
-can have no items when every source row on that page is filtered out.
+and breaks timestamp ties by row ID. Input and accepted-result pages may
+return a null `next_after` and an opaque `resume_cursor` when the scan
+reaches its work limit, even on a page with no items. Pass
+`resume_cursor` as `resume` in place of `after` on the same route and
+chat, with the original query options. The scan ends when neither
+continuation is present.
 The default and maximum page size is 100, with maxima of 8 for human
 inputs and 50 for accepted results. Run health and activity return up
 to 20 conversations per page. Deadline cuts return up to 10 cuts per page.
@@ -86,7 +90,9 @@ days, and the post and deadline/run lookbacks to 30 days.
 - `conversations/{id}/execution` requires `execution` for the
   invocation chat. It returns the canonical Deep phase, run and control
   revision. An optional `run_id` selects an exact Deep or worker run
-  in that chat.
+  in that chat. When the canonical run search reaches its work limit
+  without a match, `incomplete` is true and the run ID, phase, control
+  revision and input eligibility are null.
 - `conversations/{id}/held-inputs` requires `held-inputs` for the
   invocation chat. It gives Stop boundary metadata and reports whether
   an eligible input is currently available.
@@ -94,8 +100,11 @@ days, and the post and deadline/run lookbacks to 30 days.
   for the invocation chat. It pages canonical acceptance metadata.
   `conversations/{id}/payloads/{payload_id}` requires `result-text`
   and returns only the canonical payload of an accepted run in that
-  chat, up to 32 KiB. Core checks that the payload is still present
-  when it revalidates the token.
+  chat, up to 32 KiB. A budget-limited exact lookup with unproven
+  canonicality returns 404. The acceptance item reports
+  `payload_incomplete` when its evidence search reaches its work limit.
+  Core checks that the payload is still present when it revalidates
+  the token.
 - `timers/{namespace}` requires `timer` and the timer's current or
   retained target must be the invocation chat. It includes disabled
   state, revision, persisted controller authority and hold, and a

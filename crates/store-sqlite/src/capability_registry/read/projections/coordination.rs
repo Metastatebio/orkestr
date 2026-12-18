@@ -4,40 +4,63 @@ use crate::production_runtime::{
     parallel_deep::canonical_run, ACCEPTED_RESULT_EVIDENCE, QUEUE_INTENT, UNHELD_INPUT,
 };
 
+const DEEP_RUN_BUDGET: i64 = 2_000;
+
 pub(super) async fn execution(
     tx: &mut SqliteConnection,
     owner: &str,
     chat: &str,
     run: Option<Uuid>,
 ) -> Result<Value> {
-    let run_id = run.map(|id| id.to_string());
-    let selector = if run.is_some() {
-        "r.id=?3 AND r.role IN ('deep','worker')".to_owned()
+    let (run_id, state, control_revision, search_incomplete) = if let Some(run) = run {
+        let (id, state, revision): (String, String, i64) = sqlx::query_as(
+            "SELECT r.id,r.state,v.revision FROM production_runs r
+             CROSS JOIN production_control_revisions v ON v.run_id=r.id
+             WHERE r.owner_id=?1 AND r.conversation_id=?2 AND r.id=?3
+               AND r.role IN ('deep','worker')",
+        )
+        .bind(owner)
+        .bind(chat)
+        .bind(run.to_string())
+        .fetch_optional(&mut *tx)
+        .await
+        .map_err(unavailable)?
+        .ok_or(ResourceError::NotFound)?;
+        (Some(id), Some(state), Some(revision), false)
     } else {
-        format!("?3 IS NULL AND r.role='deep' AND {}", canonical_run("r"))
+        // The partial index excludes Fast and worker history. Within one
+        // scope sequence it allows at most two rows, so ordering ties by
+        // rowid only needs to sort those rows before applying the limit.
+        sqlx::query_as(&format!(
+            "WITH candidates AS MATERIALIZED (
+                SELECT r.id,r.state,r.owner_id,r.session_id,r.scope_sequence,r.rowid
+                FROM production_runs r INDEXED BY production_deep_claim
+                WHERE r.conversation_id=?2 AND r.role='deep'
+                ORDER BY r.scope_sequence DESC,r.rowid DESC LIMIT ?3+1
+             ), canonical AS (
+                SELECT r.id,r.state,v.revision FROM candidates r
+                CROSS JOIN production_control_revisions v ON v.run_id=r.id
+                WHERE r.owner_id=?1 AND {}
+                ORDER BY r.scope_sequence DESC,r.rowid DESC LIMIT 1
+             )
+             SELECT c.id,c.state,c.revision,
+                    CASE WHEN c.id IS NULL THEN (SELECT count(*) FROM candidates)>?3 ELSE 0 END
+             FROM (SELECT 1) LEFT JOIN canonical c ON true",
+            canonical_run("r")
+        ))
+        .bind(owner)
+        .bind(chat)
+        .bind(DEEP_RUN_BUDGET)
+        .fetch_one(&mut *tx)
+        .await
+        .map_err(unavailable)?
     };
-    let current: Option<(String, String, i64)> = sqlx::query_as(&format!(
-        "SELECT r.id,r.state,v.revision FROM production_runs r
-         CROSS JOIN production_control_revisions v ON v.run_id=r.id
-         WHERE r.owner_id=?1 AND r.conversation_id=?2 AND {selector}
-         ORDER BY r.scope_sequence DESC,r.rowid DESC LIMIT 1"
-    ))
-    .bind(owner)
-    .bind(chat)
-    .bind(run_id)
-    .fetch_optional(&mut *tx)
-    .await
-    .map_err(unavailable)?;
-    if run.is_some() && current.is_none() {
-        return Err(ResourceError::NotFound);
-    }
-    let queued = if run.is_none() {
-        let steering = current
-            .as_ref()
-            .is_some_and(|(_, state, _)| state == "running");
-        inbox_eligibility(tx, chat, Some(steering)).await?
-    } else {
+    let queued = if run.is_some() {
         Some(false)
+    } else if search_incomplete {
+        None
+    } else {
+        inbox_eligibility(tx, chat, Some(state.as_deref() == Some("running"))).await?
     };
     let revision: i64 =
         sqlx::query_scalar("SELECT revision FROM execution_revisions WHERE conversation_id=?")
@@ -45,20 +68,10 @@ pub(super) async fn execution(
             .fetch_one(tx)
             .await
             .map_err(unavailable)?;
-    let (run_id, phase, control_revision) = match current {
-        Some((id, state, revision)) => {
-            let phase = if state == "succeeded" {
-                "completed".into()
-            } else {
-                state
-            };
-            (Some(id), Some(phase), Some(revision))
-        }
-        None => (
-            None,
-            (queued == Some(true)).then(|| "queued".to_owned()),
-            None,
-        ),
+    let phase = match state.as_deref() {
+        Some("succeeded") => Some("completed"),
+        None if queued == Some(true) => Some("queued"),
+        phase => phase,
     };
     Ok(json!({"conversation_id":chat,"run_id":run_id,"phase":phase,
         "revision":revision,"conversation_revision":revision,"control_revision":control_revision,
@@ -300,16 +313,10 @@ pub(super) async fn result_payload(
             before,
         )
         .await?;
-    if newer.id.is_some() {
+    if newer.id.is_some() || newer.incomplete {
         return Err(ResourceError::NotFound);
     }
-    let mut output = json!({"conversation_id":scope.conversation_id,"payload_id":request.selector});
-    if newer.incomplete {
-        output["incomplete"] = json!(true);
-    } else {
-        output["text"] = json!(text);
-    }
-    Ok(output)
+    Ok(json!({"conversation_id":scope.conversation_id,"payload_id":request.selector,"text":text}))
 }
 
 pub(in crate::capability_registry::read) async fn payload_still_present(

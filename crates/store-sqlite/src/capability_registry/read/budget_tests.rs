@@ -84,12 +84,15 @@ async fn measured(
 
 #[tokio::test]
 async fn capability_read_observation_budget_is_shared_by_the_page_and_caps_exact_reads() {
+    const OLDER_PAYLOAD: &str = "c45172f7-14b6-44bd-b333-805c10011ad6";
+    const MISSING_PAYLOAD: &str = "25cbf6d2-8e54-4d61-9a4f-2eda00051e85";
     let (mut db, scope) = fixture().await;
     seed_run(&mut db, "source", 1).await;
     // This second run proves that exhaustion applies to the whole page.
     seed_run(&mut db, "second", 2).await;
     sqlx::query(
         "INSERT INTO events(id,owner_id,conversation_id,sequence,kind,schema_version,occurred_at) VALUES
+         ('older-progress','owner',?1,1000000,'provider_observed',8,'2026-12-17T00:00:00.000Z'),
          ('canonical-progress','owner',?1,1000001,'provider_observed',8,'2026-12-17T00:00:00.000Z'),
          ('canonical-completion','owner',?1,1600003,'provider_observed',5,'2026-12-17T00:00:00.000Z'),
          ('canonical-acceptance','owner',?1,1600004,'execution_accepted',9,'2026-12-17T00:00:00.000Z'),
@@ -102,6 +105,7 @@ async fn capability_read_observation_budget_is_shared_by_the_page_and_caps_exact
     .unwrap();
     sqlx::raw_sql(
         "INSERT INTO production_observations VALUES
+         ('older-progress','source',50001,'digest','progress',2,2,'running'),
          ('canonical-progress','source',50002,'digest','progress',2,2,'running'),
          ('canonical-completion','source',650003,'digest','completed_proposal',2,2,'awaiting_acceptance'),
          ('second-completion','second',1,'digest','completed_proposal',2,2,'awaiting_acceptance');",
@@ -121,10 +125,12 @@ async fn capability_read_observation_budget_is_shared_by_the_page_and_caps_exact
     .unwrap();
     sqlx::query(
         "INSERT INTO production_payloads(id,event_id,owner_id,conversation_id,run_id,text)
-         VALUES (?,'canonical-progress','owner',?,'source','fixture')",
+         VALUES (?1,'canonical-progress','owner',?2,'source','fixture'),
+                (?3,'older-progress','owner',?2,'source','older fixture')",
     )
     .bind(PAYLOAD)
     .bind(CHAT)
+    .bind(OLDER_PAYLOAD)
     .execute(&mut db)
     .await
     .unwrap();
@@ -176,21 +182,139 @@ async fn capability_read_observation_budget_is_shared_by_the_page_and_caps_exact
     assert!(found["items"][0]["payload_id"].is_null());
     assert_eq!(found["items"][1]["payload_incomplete"], true);
     assert_eq!(found["incomplete"], true);
-    assert_eq!(
-        measured(
-            &mut db,
-            &scope,
-            &exact,
-            "exact payload with 600,000 non-progress observations"
-        )
-        .await
-        .unwrap(),
-        json!({"conversation_id": CHAT, "payload_id": PAYLOAD, "incomplete": true})
-    );
+    for (id, label) in [
+        (
+            PAYLOAD,
+            "unproven exact payload with 600,000 non-progress observations",
+        ),
+        (
+            OLDER_PAYLOAD,
+            "noncanonical exact payload with 600,000 non-progress observations",
+        ),
+        (MISSING_PAYLOAD, "missing exact payload"),
+    ] {
+        exact.selector = Some(id.into());
+        assert!(matches!(
+            measured(&mut db, &scope, &exact, label).await,
+            Err(ResourceError::NotFound)
+        ));
+    }
     page.query.after = Some(1_600_004);
     let next = read(&mut db, &scope, &page, NOW).await.unwrap();
     assert_eq!(next["items"][0]["run_id"], "second");
     assert_eq!(next["items"][0]["payload_incomplete"], false);
+}
+
+#[tokio::test]
+async fn capability_read_execution_seeks_deep_runs_and_reports_capped_evidence() {
+    const CANONICAL_RUN: &str = "78f57dd0-966d-48e9-bbc2-60fd61d86adb";
+    let (mut db, scope) = fixture().await;
+    seed_run(&mut db, CANONICAL_RUN, 1).await;
+    sqlx::query("UPDATE production_runs SET state='running' WHERE id=?")
+        .bind(CANONICAL_RUN)
+        .execute(&mut db)
+        .await
+        .unwrap();
+    sqlx::query(
+        "WITH RECURSIVE n(i) AS (VALUES(1) UNION ALL SELECT i+1 FROM n WHERE i<600000)
+         INSERT INTO production_runs(
+            id,context_id,incarnation_id,owner_id,conversation_id,session_id,native_session_id,
+            provider_kind,binding_generation,message_id,event_id,scope_sequence,claim_generation,
+            request_key,input_digest,lease_generation,dispatch_fence,lease_deadline_ms,attempt,state,dispatch_state,role
+         )
+         SELECT 'fast-'||i,'context','incarnation','owner',?1,'fast-binding','native','codex',1,
+            'message-'||i,'fast-event-'||i,i+1,0,'fast-request-'||i,'digest',2,2,100,1,
+            'succeeded','delivery_unknown','fast' FROM n",
+    )
+    .bind(CHAT)
+    .execute(&mut db)
+    .await
+    .unwrap();
+    for sql in [
+        "INSERT INTO messages(id,owner_id,conversation_id,request_key,payload_digest,text,actor_kind,sequence)
+         VALUES ('input','owner',?1,'input-request','digest','fixture','owner',600002)",
+        "INSERT INTO events(id,owner_id,conversation_id,message_id,sequence)
+         VALUES ('input-event','owner',?1,'input',600002)",
+        "INSERT INTO reasoning_inbox(conversation_id,sequence,message_id,event_id)
+         VALUES (?1,600002,'input','input-event')",
+        "INSERT INTO session_bindings(id,owner_id,conversation_id,role,deep_slot)
+         VALUES ('parallel-binding','owner',?1,'deep',1)",
+    ] {
+        sqlx::query(sql).bind(CHAT).execute(&mut db).await.unwrap();
+    }
+    sqlx::raw_sql("ANALYZE;").execute(&mut db).await.unwrap();
+
+    let mut execution = request(Route::Execution);
+    let found = measured(
+        &mut db,
+        &scope,
+        &execution,
+        "execution status with 600,000 newer Fast runs",
+    )
+    .await
+    .unwrap();
+    assert_eq!(found["run_id"], CANONICAL_RUN);
+    assert_eq!(found["phase"], "running");
+    assert_eq!(found["control_revision"], 2);
+    assert_eq!(found["eligible_input_available"], true);
+    assert_eq!(found["incomplete"], false);
+
+    sqlx::query(
+        "INSERT INTO production_runs(
+            id,context_id,incarnation_id,owner_id,conversation_id,session_id,native_session_id,
+            provider_kind,binding_generation,message_id,event_id,scope_sequence,claim_generation,
+            request_key,input_digest,lease_generation,dispatch_fence,lease_deadline_ms,attempt,state,dispatch_state,role,deep_slot
+         )
+         SELECT 'parallel-'||scope_sequence,context_id,incarnation_id,owner_id,conversation_id,
+            'parallel-binding',native_session_id,provider_kind,binding_generation,message_id,event_id,
+            scope_sequence,1,'parallel-request-'||scope_sequence,input_digest,lease_generation,
+            dispatch_fence,lease_deadline_ms,attempt,state,dispatch_state,'deep',1
+         FROM production_runs WHERE owner_id='owner' AND conversation_id=?1
+           AND role='fast' AND scope_sequence BETWEEN 2 AND 2002",
+    )
+    .bind(CHAT)
+    .execute(&mut db)
+    .await
+    .unwrap();
+    let capped = measured(
+        &mut db,
+        &scope,
+        &execution,
+        "execution status with 2,001 newer parallel Deep runs",
+    )
+    .await
+    .unwrap();
+    for field in [
+        "run_id",
+        "phase",
+        "control_revision",
+        "eligible_input_available",
+    ] {
+        assert!(capped[field].is_null(), "{field}");
+    }
+    assert_eq!(capped["incomplete"], true);
+
+    execution.query.run_id = Some(CANONICAL_RUN.parse().unwrap());
+    let exact = measured(
+        &mut db,
+        &scope,
+        &execution,
+        "exact Deep run with capped history",
+    )
+    .await
+    .unwrap();
+    assert_eq!(exact["run_id"], CANONICAL_RUN);
+    assert_eq!(exact["eligible_input_available"], false);
+    assert_eq!(exact["incomplete"], false);
+
+    execution.query.run_id = None;
+    sqlx::raw_sql("DELETE FROM production_runs WHERE id='parallel-2002';")
+        .execute(&mut db)
+        .await
+        .unwrap();
+    let found = read(&mut db, &scope, &execution, NOW).await.unwrap();
+    assert_eq!(found["run_id"], CANONICAL_RUN);
+    assert_eq!(found["incomplete"], false);
 }
 
 #[tokio::test]
