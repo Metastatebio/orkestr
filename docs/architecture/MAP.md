@@ -6,8 +6,8 @@ and the tracked files. Do not edit by hand; CI regenerates it and fails on a dif
 | Directory | Purpose | Files | Languages (files) |
 |---|---|---|---|
 | [`acceptance`](../../acceptance/README.md) | Black-box acceptance harnesses run against a built candidate: Rust fixture checks, Python release-readiness and qualification scripts, and the managed-browser suites. | 99 | JS/TS 68, Python 12, Rust 11, Markdown 7, JSON 1 |
-| [`apps`](../../apps/README.md) | Deployable Rust applications: Core (`server`) and the web app (`ui`). | 948 | Rust 801, JS/TS 121, Markdown 3, TOML 3, JSON 1, Shell 1 |
-| &nbsp;&nbsp;[`apps/server`](../../apps/server/README.md) | Core: the local HTTP API (machine Bearer and browser cookie authentication), owner login, routing and the owned persistent state. | 535 | Rust 533, Markdown 1, TOML 1 |
+| [`apps`](../../apps/README.md) | Deployable Rust applications: Core (`server`) and the web app (`ui`). | 951 | Rust 804, JS/TS 121, Markdown 3, TOML 3, JSON 1, Shell 1 |
+| &nbsp;&nbsp;[`apps/server`](../../apps/server/README.md) | Core: the local HTTP API (machine Bearer and browser cookie authentication), owner login, routing and the owned persistent state. | 538 | Rust 536, Markdown 1, TOML 1 |
 | &nbsp;&nbsp;[`apps/ui`](../../apps/ui/README.md) | The web app: a Dioxus UI compiled to WebAssembly and served by Core. | 412 | Rust 268, JS/TS 121, TOML 2, JSON 1, Markdown 1, Shell 1 |
 | [`capabilities`](../../capabilities/README.md) | Generic capability packages (skills, watchers, hooks, host tools) with their `orkestr.yaml` manifests, schemas and fixtures. | 166 | JSON 45, YAML 23, Markdown 20, Python 20, JS/TS 8, Shell 2, SQL 1 |
 | [`ci`](../../ci/README.md) | Headless browser rendering suites for the UI, the pinned browser tooling and CI hygiene policy files. | 92 | JS/TS 81, JSON 6, Markdown 5 |
@@ -20,7 +20,7 @@ and the tracked files. Do not edit by hand; CI regenerates it and fails on a dif
 | &nbsp;&nbsp;[`crates/orkestr-runtime`](../../crates/orkestr-runtime/README.md) | Runtime protocols and capability-consuming process transport: Codex and Claude RPC, execution supervision, containment and the provider broker client. | 190 | Rust 184, Python 2, Markdown 1, TOML 1 |
 | &nbsp;&nbsp;[`crates/restricted`](../../crates/restricted/README.md) | Restricted threads for a self-hosted OpenAI-compatible model: the model emits structured action requests; the broker decides, audits and executes them. | 18 | Rust 16, Markdown 1, TOML 1 |
 | &nbsp;&nbsp;[`crates/store-sqlite`](../../crates/store-sqlite/README.md) | The authoritative SQLite adapter for Core state: conversations, posts, attachments, capability registry, change feed and more. | 1045 | Rust 872, SQL 159, JSON 5, Markdown 2, TOML 1 |
-| [`docs`](../../docs/README.md) | Product, architecture, operations and security documentation. | 409 | Markdown 402, JSON 2 |
+| [`docs`](../../docs/README.md) | Product, architecture, operations and security documentation. | 410 | Markdown 403, JSON 2 |
 | [`fixtures`](../../fixtures/README.md) | Synthetic JSON fixtures for contract, execution and migration tests. | 21 | JSON 19, Markdown 1 |
 | [`local-install`](../../local-install/README.md) | Unprivileged launcher and installer helpers for the directory package: explicit homes and ports, install state and recovery. | 21 | Python 15, Shell 3, JSON 1, Markdown 1 |
 | [`migration`](../../migration/README.md) | Inert tools that validate and plan migration of a V1 snapshot into Core state; they do not touch live data. | 36 | Python 33, JSON 2, Markdown 1 |

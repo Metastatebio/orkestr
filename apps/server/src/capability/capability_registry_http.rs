@@ -311,6 +311,8 @@ async fn chat_caps(
 mod broker_socket;
 
 #[cfg(target_os = "linux")]
+pub(crate) use broker_socket::bind as bind_private_socket;
+#[cfg(target_os = "linux")]
 pub use broker_socket::serve_gateway_discovery;
 
 async fn audit(

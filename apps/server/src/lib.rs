@@ -91,6 +91,8 @@ use axum::{
     Json, Router,
 };
 #[cfg(target_os = "linux")]
+pub use capability::capability_shadow_read;
+#[cfg(target_os = "linux")]
 pub use capability_registry_http::serve_gateway_discovery;
 use orkestr_v2_application::StoreError;
 use orkestr_v2_contracts::*;

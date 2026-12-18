@@ -343,6 +343,21 @@ async fn serve() -> Result<(), Box<dyn std::error::Error>> {
             }
         }
     };
+    #[cfg(target_os = "linux")]
+    let shadow_read = if let Some(path) = std::env::var_os("ORKESTR_V2_SHADOW_EVIDENCE_DIR") {
+        match orkestr_v2_server::capability_shadow_read::serve(&home, PathBuf::from(path)).await {
+            Ok(task) => Some(task),
+            Err(error) => {
+                eprintln!(
+                    "capability shadow: Core read listener unavailable ({})",
+                    error.kind()
+                );
+                None
+            }
+        }
+    } else {
+        None
+    };
     let mut app = router_with_google_catalog(state, catalog);
     if let Some(dist) = std::env::var_os("ORKESTR_V2_UI_DIST") {
         app = orkestr_v2_server::with_static_ui(app, &PathBuf::from(dist))?;
@@ -410,6 +425,10 @@ async fn serve() -> Result<(), Box<dyn std::error::Error>> {
     #[cfg(target_os = "linux")]
     if let Some(discovery) = discovery {
         discovery.abort();
+    }
+    #[cfg(target_os = "linux")]
+    if let Some(shadow_read) = shadow_read {
+        shadow_read.abort();
     }
     if let Some(timers) = &timers {
         timers.request_shutdown();

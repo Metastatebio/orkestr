@@ -91,7 +91,7 @@ pub async fn serve_gateway_discovery(
     })))
 }
 
-fn bind(home: &FsPath, name: &str, uid: u32, mode: u32) -> io::Result<UnixListener> {
+pub(crate) fn bind(home: &FsPath, name: &str, uid: u32, mode: u32) -> io::Result<UnixListener> {
     let path = home.join(name);
     if let Ok(meta) = fs::symlink_metadata(&path) {
         if !meta.file_type().is_socket() || meta.uid() != uid {
