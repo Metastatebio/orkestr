@@ -93,6 +93,22 @@ async fn down_if_unused(conn: &mut SqliteConnection) -> bool {
 }
 
 async fn downgrade_read_unused(conn: &mut SqliteConnection) {
+    let used: bool = sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM postfix_mail_acceptance)")
+        .fetch_one(&mut *conn)
+        .await
+        .unwrap();
+    assert!(!used, "historical fixture has Postfix custody");
+    sqlx::raw_sql(include_str!(
+        "../../../migrations-down/0141_postfix_mail_acceptance.down.sql"
+    ))
+    .execute(&mut *conn)
+    .await
+    .unwrap();
+    let removed = sqlx::query("DELETE FROM _sqlx_migrations WHERE version=141")
+        .execute(&mut *conn)
+        .await
+        .unwrap();
+    assert_eq!(removed.rows_affected(), 1);
     const PAYLOAD_SCOPE: &[u8] =
         include_bytes!("../../../migrations/0140_capability_read_payload_scope.sql");
     const PAYLOAD_SCOPE_PIN: &str =
