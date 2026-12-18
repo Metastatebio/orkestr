@@ -228,6 +228,27 @@ impl Store {
         Ok(())
     }
 
+    /// Legacy receipts can settle an ambiguous attempt before a selector switch.
+    pub async fn pending_legacy_postfix_mail(
+        &self,
+        route: &str,
+        mailbox: &str,
+        owner: &str,
+    ) -> Result<Vec<(String, String)>> {
+        sqlx::query_as(
+            "SELECT delivery_key, dedupe_key FROM postfix_mail_acceptance
+              WHERE route = ? AND mailbox_id = ? AND owner_id = ?
+                AND state = 'pending' AND consumer = 'legacy'
+              ORDER BY delivery_key LIMIT 16",
+        )
+        .bind(route)
+        .bind(mailbox)
+        .bind(owner)
+        .fetch_all(&self.pool)
+        .await
+        .map_err(db)
+    }
+
     /// Check while holding the same route lock used by the dispatcher. A
     /// deferred delivery with unresolved custody prevents a consumer switch.
     pub async fn postfix_mail_route_pending(&self, route: &str) -> Result<bool> {

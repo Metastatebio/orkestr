@@ -2,7 +2,7 @@ name: Repository hygiene
 
 on:
   pull_request:
-    branches: [integration]
+    branches: [integration, 'ork-921/w4-02-mail-acceptance']
     types: [opened, synchronize, reopened, ready_for_review]
   merge_group:
     types: [checks_requested]

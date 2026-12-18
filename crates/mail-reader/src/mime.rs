@@ -144,6 +144,25 @@ fn walk(headers: &Headers, body: &[u8], depth: usize, budget: &mut usize, out: &
     }
     *budget -= 1;
     let kind = ContentType::parse(headers.get("Content-Type"));
+    let disposition = headers.get("Content-Disposition").unwrap_or_default();
+    let is_attachment = disposition
+        .split(';')
+        .next()
+        .is_some_and(|value| value.trim().eq_ignore_ascii_case("attachment"));
+    let has_file_name = |kind: &ContentType, name: &str| {
+        kind.params.iter().any(|(key, _)| {
+            key == name
+                || key
+                    .strip_prefix(name)
+                    .is_some_and(|suffix| suffix.starts_with('*'))
+        })
+    };
+    if is_attachment
+        || has_file_name(&kind, "name")
+        || has_file_name(&ContentType::parse(Some(disposition)), "filename")
+    {
+        return;
+    }
     if kind.mime.starts_with("multipart/") {
         let Some(boundary) = kind.param("boundary").filter(|b| !b.is_empty()) else {
             return;
@@ -152,12 +171,6 @@ fn walk(headers: &Headers, body: &[u8], depth: usize, budget: &mut usize, out: &
             let (h, b) = split(part);
             walk(&h, b, depth + 1, budget, out);
         }
-        return;
-    }
-    let attachment = headers
-        .get("Content-Disposition")
-        .is_some_and(|d| d.trim().to_ascii_lowercase().starts_with("attachment"));
-    if attachment {
         return;
     }
     let decoded = transfer_decode(headers.get("Content-Transfer-Encoding"), body);
