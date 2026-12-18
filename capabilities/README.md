@@ -126,3 +126,22 @@ credentials stay in Host. Run the checks from the repository root.
 python3 -B -I -S -m unittest discover -s tests/capabilities -p test_platform_monitors.py
 python3 -B -I -S tests/capabilities/run_capability_tests.py
 ```
+
+### Alert monitor policy replays
+
+The six alert monitor packages carry the pinned Host policy for their
+observations and notification decisions. The replay suite exercises the
+policies with synthetic evidence, isolated state directories and recording
+adapters. It compares notification payloads and state bytes against recorded
+Host results. Set `ORKESTR_PARITY_HOST_CHECKOUT` to a Host Git checkout with the
+source commits in the package pins to run the legacy code on the same inputs.
+
+```sh
+PYTHONDONTWRITEBYTECODE=1 python3 -I -S -B capabilities/tests/test_alert_monitor_ports.py
+```
+
+The replay adapters supply verified delivery and handback evidence, provider
+session sizes, provenance and transport outcomes. The current watcher entry
+points report the available Core observations. Cutover requires the production
+runner to supply those inputs, coordinate capability state with settlement
+and return the transport outcomes the router uses to drive retries.

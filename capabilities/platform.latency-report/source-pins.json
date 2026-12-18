@@ -48,12 +48,19 @@
       "retained_in_host": true
     },
     {
-      "path": null,
+      "path": "bin/latency_policy.py",
+      "payload_sha256": "06eba4aa6e77ccb5fcd29d75859cd720ffb083a6e6b3802c0789954ed01df36b",
+      "source_path": "ops/delivery-slo/latency_report.py",
+      "source_commit": "be0785413c81a102cb2ff9bd7d3b9dc65479234d",
+      "source_sha256": "1f8de18bca1e31c194cd41bfd66175ac44aa2c8a7d9feab992fd1609e08d26be",
+      "patched": true
+    },
+    {
+      "path": "bin/lost_inputs.py",
       "source_path": "ops/delivery-slo/lost_inputs.py",
       "source_commit": "be0785413c81a102cb2ff9bd7d3b9dc65479234d",
       "source_sha256": "1c38b2b2aaf467e1eb7bee49f444c8e20961b0eee8713ae64ce11b3e9a9d7e23",
-      "payload_sha256": null,
-      "retained_in_host": true
+      "payload_sha256": "1c38b2b2aaf467e1eb7bee49f444c8e20961b0eee8713ae64ce11b3e9a9d7e23"
     }
   ],
   "timer_parity": {
