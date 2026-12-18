@@ -4,14 +4,18 @@ mod automatic_reply_transport;
 #[path = "automatic_reply_transport/fixture.rs"]
 mod fixture;
 use automatic_reply_transport::*;
-use fixture::Case;
+use fixture::{Case, MEDIA};
 use orkestr_v2_application::runtime::RuntimeStoreError;
-use orkestr_v2_contracts::{AutomaticReplyHoldReason, AutomaticReplySendState};
+use orkestr_v2_contracts::{AutomaticReplyHoldReason, AutomaticReplySendState, EventId};
+use orkestr_v2_server::automatic_reply_transport::{FrozenReply as WhatsAppReply, ReplyTransport};
+use orkestr_v2_store_sqlite::{whatsapp_egress::SenderPeer, Store};
+use serde_json::{json, Value};
 use std::{
     io::{Read, Write},
     os::unix::net::UnixStream,
     time::Duration,
 };
+use uuid::Uuid;
 
 async fn start(
     c: &Case,
@@ -259,4 +263,252 @@ async fn invalid_step_limit_is_terminal_without_any_write() {
         assert!(eof(peer).is_empty());
         c.cleanup().await;
     }
+}
+
+fn whatsapp<'a>(c: &'a Case, peer: &SenderPeer) -> ReplyTransport<'a> {
+    ReplyTransport::new(
+        &c.store,
+        &c.bound,
+        &c.producer,
+        &c.token,
+        peer.clone(),
+        &c.root,
+    )
+}
+
+async fn ready(transport: &ReplyTransport<'_>, peer: &SenderPeer, sequence: u32) {
+    let report = json!({
+        "schema_version": 1, "kind": "session", "state": "ready", "observed_at_ms": "10",
+        "account_id": peer.account_id, "session_epoch": peer.epoch.to_string(),
+        "sequence": sequence.to_string(),
+    });
+    transport.observe(&json_bytes(&report)).await.unwrap();
+}
+
+fn json_bytes(value: &Value) -> Vec<u8> {
+    serde_json::to_vec(value).unwrap()
+}
+
+fn unpack_frame(bytes: &[u8]) -> (Value, &[u8]) {
+    let json_len = u32::from_be_bytes(bytes[..4].try_into().unwrap()) as usize;
+    let binary_len = u32::from_be_bytes(bytes[4..8].try_into().unwrap()) as usize;
+    let (json, binary) = bytes[8..].split_at(json_len);
+    assert_eq!(binary.len(), binary_len);
+    (serde_json::from_slice(json).unwrap(), binary)
+}
+
+async fn send_whatsapp(
+    transport: &ReplyTransport<'_>,
+    id: &str,
+    writes: &mut Vec<Vec<u8>>,
+) -> Value {
+    transport
+        .send(id, |bytes| {
+            writes.push(bytes.to_vec());
+            Ok(())
+        })
+        .await
+        .unwrap()
+        .unwrap();
+    let (send, binary) = unpack_frame(writes.last().unwrap());
+    assert!(binary.is_empty());
+    assert_eq!(send["kind"], "send");
+    assert_eq!(send["send_id"], id);
+    send
+}
+
+fn read_request(send: &Value) -> Value {
+    json!({
+        "kind": "request", "id": Uuid::new_v4(), "method": "read_attachment",
+        "value": {
+            "scope": send["scope"], "session_epoch": send["session_epoch"],
+            "attempt_id": send["attempt_id"], "attachment": send["action"]["attachment"],
+        },
+    })
+}
+
+async fn assert_read_fenced(transport: &ReplyTransport<'_>, request: &Value) {
+    assert!(matches!(
+        transport
+            .read_attachment(&json_bytes(request), |_| panic!(
+                "unexpected attachment write"
+            ))
+            .await,
+        Err(RuntimeStoreError::Fenced)
+    ));
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn whatsapp_attachment_release_allows_another_writer_and_stops_after_receipt() {
+    let c = Case::new(true).await;
+    let scope = c.provision_whatsapp().await;
+    let text = c.export_attachment().await;
+    let reply = WhatsAppReply {
+        owner: &c.owner,
+        conversation: &c.conversation,
+        scope: &scope,
+        input_id: c.input,
+        effect: &EventId(Uuid::new_v4()),
+        text: &text,
+    };
+    let peer = c.install_peer().await;
+    let transport = whatsapp(&c, &peer);
+    ready(&transport, &peer, 1).await;
+    let ids = transport.queue(&reply).await.unwrap();
+    assert_eq!(ids.len(), 1);
+    let mut writes = Vec::new();
+    let send = send_whatsapp(&transport, &ids[0], &mut writes).await;
+    let request = read_request(&send);
+    let mut other_chat = request.clone();
+    other_chat["value"]["scope"]["chat_id"] = json!("456@g.us");
+    assert_read_fenced(&transport, &other_chat).await;
+
+    transport
+        .read_attachment(&json_bytes(&request), |bytes| {
+            // This session report needs its own Store writer transaction.
+            tokio::task::block_in_place(|| {
+                tokio::runtime::Handle::current().block_on(async {
+                    tokio::time::timeout(Duration::from_secs(2), ready(&transport, &peer, 2))
+                        .await
+                        .expect("attachment writer held the Store lock");
+                });
+            });
+            let (response, binary) = unpack_frame(bytes);
+            assert_eq!(
+                response,
+                json!({
+                    "kind": "response", "id": request["id"], "ok": true,
+                    "value": send["action"]["attachment"]["content_ref"],
+                })
+            );
+            assert_eq!(binary, MEDIA);
+            Ok(())
+        })
+        .await
+        .unwrap()
+        .unwrap();
+
+    let receipt = json!({
+        "schema_version": 1, "kind": "receipt", "receipt_id": "receipt:fixture",
+        "scope": send["scope"], "session_epoch": send["session_epoch"],
+        "send_id": send["send_id"], "attempt_id": send["attempt_id"], "observed_at_ms": "20",
+        "result": { "state": "accepted", "provider_message_id": "provider:fixture" },
+    });
+    transport.observe(&json_bytes(&receipt)).await.unwrap();
+    assert_read_fenced(&transport, &request).await;
+    transport.disconnected().await.unwrap();
+
+    let replacement = c.install_peer().await;
+    let current = whatsapp(&c, &replacement);
+    ready(&current, &replacement, 1).await;
+    assert_eq!(current.queue(&reply).await.unwrap(), ids);
+    assert!(matches!(
+        current
+            .send(&ids[0], |_| panic!("unexpected second send"))
+            .await,
+        Err(RuntimeStoreError::Fenced)
+    ));
+    assert_eq!(
+        transport.observe(&json_bytes(&receipt)).await,
+        Err(RuntimeStoreError::Fenced)
+    );
+    assert_eq!(writes.len(), 1);
+    c.cleanup().await;
+}
+
+#[tokio::test]
+async fn whatsapp_unknown_cannot_replay_or_release_media_after_restart() {
+    let mut c = Case::new(true).await;
+    let scope = c.provision_whatsapp().await;
+    let text = c.export_attachment().await;
+    let effect = EventId(Uuid::new_v4());
+    let peer = c.install_peer().await;
+    let transport = whatsapp(&c, &peer);
+    ready(&transport, &peer, 1).await;
+    let ids = transport
+        .queue(&WhatsAppReply {
+            owner: &c.owner,
+            conversation: &c.conversation,
+            scope: &scope,
+            input_id: c.input,
+            effect: &effect,
+            text: &text,
+        })
+        .await
+        .unwrap();
+    assert_eq!(ids.len(), 1);
+    let mut writes = Vec::new();
+    let send = send_whatsapp(&transport, &ids[0], &mut writes).await;
+    let mut request = read_request(&send);
+    let mut refusal = json!({
+        "schema_version": 1, "kind": "failure", "account_id": peer.account_id,
+        "session_epoch": send["session_epoch"], "observed_at_ms": "20", "code": "transport_timeout",
+        "failed": {
+            "operation": "send", "scope": send["scope"], "send_id": send["send_id"],
+            "attempt_id": send["attempt_id"], "dispatch": "confirmed_not_sent",
+        },
+    });
+    transport.observe(&json_bytes(&refusal)).await.unwrap();
+    refusal["observed_at_ms"] = json!("30");
+    refusal["failed"]["dispatch"] = json!("not_attempted");
+    assert_eq!(
+        transport.observe(&json_bytes(&refusal)).await,
+        Err(RuntimeStoreError::Conflict)
+    );
+    assert_read_fenced(&transport, &request).await;
+
+    c.store.close().await;
+    let reopened = Store::open(&c.root.join("core.sqlite3")).await.unwrap();
+    c.bound = c.bound.reattach_supervisor(&reopened).await.unwrap();
+    c.store = reopened;
+    let retired = whatsapp(&c, &peer);
+    retired.disconnected().await.unwrap();
+    let replacement = c.install_peer().await;
+    let current = whatsapp(&c, &replacement);
+    ready(&current, &replacement, 1).await;
+    assert_eq!(
+        retired.observe(&json_bytes(&refusal)).await,
+        Err(RuntimeStoreError::Fenced)
+    );
+    assert_eq!(
+        current.observe(&json_bytes(&refusal)).await,
+        Err(RuntimeStoreError::Fenced)
+    );
+    assert_read_fenced(&retired, &request).await;
+    assert_read_fenced(&current, &request).await;
+    let epoch = json!(replacement.epoch.to_string());
+    refusal["session_epoch"] = epoch.clone();
+    request["value"]["session_epoch"] = epoch;
+    assert_eq!(
+        current.observe(&json_bytes(&refusal)).await,
+        Err(RuntimeStoreError::Fenced)
+    );
+    assert_read_fenced(&current, &request).await;
+
+    let replay_input = c
+        .bound
+        .register_automatic_reply_input(&c.token, &c.producer, Uuid::new_v4(), "synthetic-replay")
+        .await
+        .unwrap()
+        .input_id;
+    let replayed = current
+        .queue(&WhatsAppReply {
+            owner: &c.owner,
+            conversation: &c.conversation,
+            scope: &scope,
+            input_id: replay_input,
+            effect: &effect,
+            text: &text,
+        })
+        .await
+        .unwrap();
+    assert_eq!(replayed, ids);
+    assert!(matches!(
+        current
+            .send(&ids[0], |_| panic!("unexpected second send"))
+            .await,
+        Err(RuntimeStoreError::Fenced)
+    ));
+    assert_eq!(writes.len(), 1);
+    c.cleanup().await;
 }

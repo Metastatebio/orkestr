@@ -213,7 +213,8 @@ pub(super) async fn release(
         &bytes,
     )
     .map_err(|_| RuntimeStoreError::InvalidInput)?;
-    transport
+    let mut queued = None;
+    let checked = transport
         .producer_store
         .with_whatsapp_attachment(
             transport.credential,
@@ -224,8 +225,15 @@ pub(super) async fn release(
                 if current != &custody {
                     return Err(io::ErrorKind::PermissionDenied.into());
                 }
-                write(&response)
+                // Hand off the owned frame while the attempt and peer are fenced.
+                queued = Some(response);
+                Ok(())
             },
         )
-        .await
+        .await?;
+    if let Err(error) = checked {
+        return Ok(Err(error));
+    }
+    let response = queued.ok_or(RuntimeStoreError::Fenced)?;
+    Ok(write(&response))
 }

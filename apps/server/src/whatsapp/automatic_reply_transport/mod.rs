@@ -232,6 +232,7 @@ impl<'a> ReplyTransport<'a> {
         }
     }
 
+    /// Release one verified frame on this exclusive peer after the Store transaction.
     pub async fn read_attachment(
         &self,
         request: &[u8],
