@@ -1,7 +1,7 @@
 //! Invocation-chat execution, Stop and accepted result evidence.
 use super::*;
 use crate::production_runtime::{
-    parallel_deep::canonical_run, ACCEPTED_RESULT_EVIDENCE, ELIGIBLE_INPUTS, QUEUED_INPUT,
+    parallel_deep::canonical_run, ACCEPTED_RESULT_EVIDENCE, QUEUE_INTENT, UNHELD_INPUT,
 };
 
 pub(super) async fn execution(
@@ -32,19 +32,12 @@ pub(super) async fn execution(
         return Err(ResourceError::NotFound);
     }
     let queued = if run.is_none() {
-        sqlx::query_scalar::<_, i64>(QUEUED_INPUT)
-            .bind(chat)
-            .bind(
-                current
-                    .as_ref()
-                    .is_some_and(|(_, state, _)| state == "running"),
-            )
-            .fetch_optional(&mut *tx)
-            .await
-            .map_err(unavailable)?
-            .is_some()
+        let steering = current
+            .as_ref()
+            .is_some_and(|(_, state, _)| state == "running");
+        inbox_eligibility(tx, chat, Some(steering)).await?
     } else {
-        false
+        Some(false)
     };
     let revision: i64 =
         sqlx::query_scalar("SELECT revision FROM execution_revisions WHERE conversation_id=?")
@@ -61,11 +54,15 @@ pub(super) async fn execution(
             };
             (Some(id), Some(phase), Some(revision))
         }
-        None => (None, queued.then(|| "queued".to_owned()), None),
+        None => (
+            None,
+            (queued == Some(true)).then(|| "queued".to_owned()),
+            None,
+        ),
     };
     Ok(json!({"conversation_id":chat,"run_id":run_id,"phase":phase,
         "revision":revision,"conversation_revision":revision,"control_revision":control_revision,
-        "eligible_input_available":queued}))
+        "eligible_input_available":queued,"incomplete":queued.is_none()}))
 }
 
 pub(super) async fn held_inputs(
@@ -95,19 +92,122 @@ pub(super) async fn held_inputs(
     .fetch_all(&mut *tx)
     .await
     .map_err(unavailable)?;
-    let (revision, eligible): (i64, bool) = sqlx::query_as(&format!(
-        "SELECT revision,EXISTS({ELIGIBLE_INPUTS}) FROM execution_revisions WHERE conversation_id=?1"
-    ))
-    .bind(chat)
-    .bind(Option::<String>::None)
-    .fetch_one(tx)
-    .await
-    .map_err(unavailable)?;
+    let revision: i64 =
+        sqlx::query_scalar("SELECT revision FROM execution_revisions WHERE conversation_id=?")
+            .bind(chat)
+            .fetch_one(&mut *tx)
+            .await
+            .map_err(unavailable)?;
+    let eligible = inbox_eligibility(tx, chat, None).await?;
     let mut view = page(rows, limit)?;
     view["conversation_id"] = json!(chat);
     view["revision"] = json!(revision);
     view["eligible_input_available"] = json!(eligible);
+    view["incomplete"] = json!(eligible.is_none());
     Ok(view)
+}
+
+const INBOX_BUDGET: i64 = 2_000;
+
+async fn inbox_eligibility(
+    tx: &mut SqliteConnection,
+    chat: &str,
+    steering: Option<bool>,
+) -> Result<Option<bool>> {
+    let source = if steering.is_some() {
+        "CROSS JOIN events e ON e.id=i.event_id"
+    } else {
+        ""
+    };
+    let intent = if steering == Some(false) {
+        QUEUE_INTENT
+    } else {
+        "1"
+    };
+    // Recent inputs can prove availability even behind a large Stop backlog.
+    // The extra candidate distinguishes a complete scan from a capped scan.
+    let (eligible, remaining): (bool, bool) = sqlx::query_as(&format!(
+        "WITH active AS MATERIALIZED (
+            SELECT event_id,conversation_id FROM reasoning_inbox
+            INDEXED BY reasoning_inbox_active_sequence
+            WHERE conversation_id=?1 AND state IN ('queued','claimed')
+            ORDER BY sequence DESC LIMIT ?2+1
+         )
+         SELECT EXISTS(SELECT 1 FROM active i {source}
+                        WHERE {UNHELD_INPUT} AND ({intent})),
+                (SELECT count(*) FROM active)>?2"
+    ))
+    .bind(chat)
+    .bind(INBOX_BUDGET)
+    .fetch_one(tx)
+    .await
+    .map_err(unavailable)?;
+    Ok((eligible || !remaining).then_some(eligible))
+}
+
+// Shared across the entire page, including runs whose observations have
+// no payload. Count raw rows so filtering cannot push work past the cap.
+const OBSERVATION_BUDGET: i64 = 8_000;
+
+struct ObservationBudget(i64);
+
+struct PayloadEvidence {
+    id: Option<String>,
+    removed: bool,
+    incomplete: bool,
+}
+
+impl ObservationBudget {
+    async fn resolve(
+        &mut self,
+        tx: &mut SqliteConnection,
+        owner: &str,
+        chat: &str,
+        run: &str,
+        after: i64,
+        before: i64,
+    ) -> Result<PayloadEvidence> {
+        if self.0 == 0 {
+            return Ok(PayloadEvidence {
+                id: None,
+                removed: false,
+                incomplete: true,
+            });
+        }
+        let (visited, id, removed, remaining): (i64, Option<String>, bool, bool) = sqlx::query_as(
+            "WITH observations AS MATERIALIZED (
+                SELECT event_id,kind,run_sequence FROM production_observations
+                WHERE run_id=?3 AND run_sequence>?4 AND run_sequence<?5
+                ORDER BY run_sequence DESC LIMIT ?6
+             ), latest AS MATERIALIZED (
+                SELECT p.id,p.text IS NULL AS removed FROM observations o
+                CROSS JOIN production_payloads p ON p.event_id=o.event_id
+                WHERE o.kind='progress' AND p.run_id=?3 AND p.owner_id=?1 AND p.conversation_id=?2
+                ORDER BY o.run_sequence DESC LIMIT 1
+             ), scanned AS (SELECT count(*) AS visited,min(run_sequence) AS edge FROM observations)
+             SELECT visited,(SELECT id FROM latest),coalesce((SELECT removed FROM latest),0),
+                    CASE WHEN visited=?6 AND NOT EXISTS(SELECT 1 FROM latest) THEN EXISTS(
+                        SELECT 1 FROM production_observations
+                        WHERE run_id=?3 AND run_sequence>?4 AND run_sequence<scanned.edge
+                    ) ELSE 0 END
+             FROM scanned",
+        )
+        .bind(owner)
+        .bind(chat)
+        .bind(run)
+        .bind(after)
+        .bind(before)
+        .bind(self.0)
+        .fetch_one(tx)
+        .await
+        .map_err(unavailable)?;
+        self.0 -= visited;
+        Ok(PayloadEvidence {
+            id,
+            removed,
+            incomplete: remaining,
+        })
+    }
 }
 
 pub(super) async fn accepted_results(
@@ -119,23 +219,38 @@ pub(super) async fn accepted_results(
     let projection = format!(
         "SELECT e.sequence AS sequence,json_object('run_id',r.id,
             'completion_event_id',a.completion_event_id,
-            'acceptance_event_id',a.event_id,'acceptance_sequence',e.sequence,'payload_id',p.id,
-            'payload_removed',json(CASE WHEN p.id IS NOT NULL AND p.text IS NULL THEN 'true' ELSE 'false' END),
+            'acceptance_event_id',a.event_id,'acceptance_sequence',e.sequence,
+            'completion_run_sequence',o.run_sequence,
             'auto_accepted',json(CASE WHEN EXISTS(SELECT 1 FROM production_auto_acceptances WHERE run_id=r.id)
                  THEN 'true' ELSE 'false' END)) AS body
          FROM candidates e
          CROSS JOIN production_acceptances a ON a.event_id=e.id
          {ACCEPTED_RESULT_EVIDENCE}
-         LEFT JOIN production_payloads p ON p.event_id=(
-            SELECT progress.event_id FROM production_observations progress
-            CROSS JOIN production_payloads payload ON payload.event_id=progress.event_id
-            WHERE progress.run_id=a.run_id AND progress.run_sequence<o.run_sequence AND progress.kind='progress'
-              AND payload.run_id=a.run_id AND payload.owner_id=?1 AND payload.conversation_id=?2
-            ORDER BY progress.run_sequence DESC LIMIT 1)
          WHERE e.kind='execution_accepted' AND e.schema_version=9
            AND a.owner_id=e.owner_id AND a.conversation_id=e.conversation_id"
     );
     let mut view = sparse::event_page(tx, owner, chat, request, 0, &projection).await?;
+    let mut budget = ObservationBudget(OBSERVATION_BUDGET);
+    let mut incomplete = false;
+    for item in view["items"]
+        .as_array_mut()
+        .ok_or(ResourceError::Unavailable)?
+    {
+        let item = item.as_object_mut().ok_or(ResourceError::Unavailable)?;
+        let before = item
+            .remove("completion_run_sequence")
+            .and_then(|value| value.as_i64())
+            .ok_or(ResourceError::Unavailable)?;
+        let run = item["run_id"].as_str().ok_or(ResourceError::Unavailable)?;
+        let evidence = budget.resolve(tx, owner, chat, run, 0, before).await?;
+        incomplete |= evidence.incomplete;
+        item.insert("payload_id".into(), json!(evidence.id));
+        item.insert("payload_removed".into(), json!(evidence.removed));
+        item.insert("payload_incomplete".into(), json!(evidence.incomplete));
+    }
+    if incomplete {
+        view["incomplete"] = json!(true);
+    }
     view["conversation_id"] = json!(chat);
     Ok(view)
 }
@@ -154,8 +269,8 @@ pub(super) async fn result_payload(
     // Point lookup first. Only the canonical final progress payload of an
     // accepted run is eligible. A revoked/removed payload and a guessed ID
     // have the same refusal. Bound the text by its observation age and 32 KiB.
-    let item = sqlx::query_scalar(&format!(
-        "SELECT json_object('conversation_id',p.conversation_id,'payload_id',p.id,'text',p.text)
+    let candidate: Option<(String, i64, i64, String)> = sqlx::query_as(&format!(
+        "SELECT p.run_id,progress.run_sequence,o.run_sequence,p.text
          FROM production_payloads p
          CROSS JOIN production_acceptances a ON a.run_id=p.run_id
          {ACCEPTED_RESULT_EVIDENCE}
@@ -165,21 +280,36 @@ pub(super) async fn result_payload(
          CROSS JOIN production_observations progress ON progress.event_id=p.event_id
              AND progress.run_id=a.run_id AND progress.kind='progress' AND progress.run_sequence<o.run_sequence
          WHERE p.id=?3 AND p.owner_id=?1 AND p.conversation_id=?2 AND p.text IS NOT NULL
-           AND a.owner_id=p.owner_id AND a.conversation_id=p.conversation_id
-           AND NOT EXISTS(SELECT 1 FROM production_observations newer
-               CROSS JOIN production_payloads payload ON payload.event_id=newer.event_id
-               WHERE newer.run_id=a.run_id AND newer.kind='progress'
-                 AND newer.run_sequence>progress.run_sequence AND newer.run_sequence<o.run_sequence
-                 AND payload.run_id=a.run_id AND payload.owner_id=p.owner_id AND payload.conversation_id=p.conversation_id)"
+           AND a.owner_id=p.owner_id AND a.conversation_id=p.conversation_id"
     ))
     .bind(&scope.owner_id)
     .bind(&scope.conversation_id)
     .bind(request.selector.as_deref())
     .bind(since)
-    .fetch_optional(tx)
+    .fetch_optional(&mut *tx)
     .await
     .map_err(unavailable)?;
-    one(item)
+    let (run, after, before, text) = candidate.ok_or(ResourceError::NotFound)?;
+    let newer = ObservationBudget(OBSERVATION_BUDGET)
+        .resolve(
+            tx,
+            &scope.owner_id,
+            &scope.conversation_id,
+            &run,
+            after,
+            before,
+        )
+        .await?;
+    if newer.id.is_some() {
+        return Err(ResourceError::NotFound);
+    }
+    let mut output = json!({"conversation_id":scope.conversation_id,"payload_id":request.selector});
+    if newer.incomplete {
+        output["incomplete"] = json!(true);
+    } else {
+        output["text"] = json!(text);
+    }
+    Ok(output)
 }
 
 pub(in crate::capability_registry::read) async fn payload_still_present(

@@ -1,4 +1,11 @@
 use super::*;
+use crate::capability_registry::governance::hex;
+use ring::{
+    aead::{Aad, LessSafeKey, Nonce, UnboundKey, CHACHA20_POLY1305, NONCE_LEN},
+    rand::{SecureRandom, SystemRandom},
+};
+use std::fmt::Write;
+use std::sync::OnceLock;
 
 const CANDIDATE_BUDGET: i64 = 2_000;
 
@@ -46,21 +53,10 @@ pub(super) async fn event_page(
     } else {
         ("", "")
     };
-    let bound = if let Some(resume) = request.query.resume {
-        // The opaque cursor is a retained event ID. Authority and scope
-        // still come from the invocation, including on the resume path.
-        sqlx::query_scalar(&format!(
-            "SELECT sequence FROM events WHERE id=? AND owner_id=? AND conversation_id=? {kind}"
-        ))
-        .bind(resume.to_string())
-        .bind(owner)
-        .bind(chat)
-        .fetch_optional(&mut *tx)
-        .await
-        .map_err(unavailable)?
-        .ok_or(ResourceError::NotFound)?
-    } else {
-        request.query.after.unwrap_or(default)
+    let cursor = CursorScope::new(owner, chat, request)?;
+    let bound = match request.query.resume.as_deref() {
+        Some(resume) => cursor.open(resume)?,
+        None => request.query.after.unwrap_or(default),
     };
 
     // Filter only within the bounded sequence range. Time can go backwards
@@ -72,13 +68,13 @@ pub(super) async fn event_page(
             FROM events {index} WHERE conversation_id=?2 AND sequence{comparison}?3 {kind}
             ORDER BY sequence {order} LIMIT ?4
          ), edge AS MATERIALIZED (
-            SELECT id,sequence FROM candidates ORDER BY sequence {reverse} LIMIT 1
+            SELECT sequence FROM candidates ORDER BY sequence {reverse} LIMIT 1
          ), items AS MATERIALIZED (
             {projection} ORDER BY sequence {order} LIMIT ?5
          )
-         SELECT sequence,body,NULL AS cursor FROM items
+         SELECT sequence,body FROM items
          UNION ALL
-         SELECT edge.sequence,NULL,edge.id FROM edge
+         SELECT edge.sequence,NULL FROM edge
          WHERE (SELECT count(*) FROM candidates)=?4 AND EXISTS(
              SELECT 1 FROM events {index} WHERE conversation_id=?2
                 AND sequence{comparison}edge.sequence {kind}
@@ -93,15 +89,14 @@ pub(super) async fn event_page(
         .bind(CANDIDATE_BUDGET)
         .bind(limit + 1);
     let query = if inputs { query.bind(since) } else { query };
-    let rows: Vec<(i64, Option<String>, Option<String>)> =
-        query.fetch_all(tx).await.map_err(unavailable)?;
+    let rows: Vec<(i64, Option<String>)> = query.fetch_all(tx).await.map_err(unavailable)?;
     let mut items = Vec::new();
     let mut edge = None;
-    for (sequence, body, cursor) in rows {
+    for (sequence, body) in rows {
         if let Some(body) = body {
             items.push((sequence, body));
         } else {
-            edge = cursor.map(|id| (sequence, id));
+            edge = Some(sequence);
         }
     }
 
@@ -110,10 +105,69 @@ pub(super) async fn event_page(
     // scanned range must be visible on the next page.
     let resume = edge.filter(|_| output["next_after"].is_null());
     output["incomplete"] = json!(resume.is_some());
-    output["resume_cursor"] = json!(resume.as_ref().map(|(_, id)| id));
-    if let Some((sequence, _)) = resume {
-        // Older callers can still advance with their existing keyset field.
-        output["next_after"] = json!(sequence);
-    }
+    let resume = resume.map(|sequence| cursor.seal(sequence)).transpose()?;
+    output["resume_cursor"] = json!(resume);
     Ok(output)
+}
+
+// The scan edge can be a filtered event. Encrypt only its sequence and
+// authenticate the scope and original query options as associated data.
+struct CursorScope(String);
+
+impl CursorScope {
+    fn new(owner: &str, chat: &str, request: &ReadRequest) -> Result<Self> {
+        let q = &request.query;
+        Ok(Self(crate::capability_registry::json(&(
+            owner,
+            chat,
+            request.route.permission(),
+            q.limit,
+            q.since_ms,
+            q.newest,
+            q.human,
+        ))?))
+    }
+
+    fn key() -> Result<&'static LessSafeKey> {
+        static KEY: OnceLock<Option<LessSafeKey>> = OnceLock::new();
+        KEY.get_or_init(|| {
+            let mut secret = [0; 32];
+            SystemRandom::new().fill(&mut secret).ok()?;
+            UnboundKey::new(&CHACHA20_POLY1305, &secret)
+                .ok()
+                .map(LessSafeKey::new)
+        })
+        .as_ref()
+        .ok_or(ResourceError::Unavailable)
+    }
+
+    fn seal(&self, sequence: i64) -> Result<String> {
+        let mut nonce = [0; NONCE_LEN];
+        SystemRandom::new().fill(&mut nonce).map_err(unavailable)?;
+        let mut sealed = sequence.to_be_bytes().to_vec();
+        Self::key()?
+            .seal_in_place_append_tag(
+                Nonce::assume_unique_for_key(nonce),
+                Aad::from(self.0.as_bytes()),
+                &mut sealed,
+            )
+            .map_err(unavailable)?;
+        let mut token = String::new();
+        for byte in nonce.into_iter().chain(sealed) {
+            write!(&mut token, "{byte:02x}").expect("writing to a String");
+        }
+        Ok(token)
+    }
+
+    fn open(&self, token: &str) -> Result<i64> {
+        let mut token = hex::<{ NONCE_LEN + 8 + 16 }>(token).ok_or(ResourceError::NotFound)?;
+        let (nonce, sealed) = token.split_at_mut(NONCE_LEN);
+        let nonce = Nonce::try_assume_unique_for_key(nonce).map_err(|_| ResourceError::NotFound)?;
+        let position = Self::key()?
+            .open_in_place(nonce, Aad::from(self.0.as_bytes()), sealed)
+            .map_err(|_| ResourceError::NotFound)?;
+        Ok(i64::from_be_bytes(
+            position.try_into().map_err(|_| ResourceError::NotFound)?,
+        ))
+    }
 }

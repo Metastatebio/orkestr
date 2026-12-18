@@ -2,6 +2,9 @@
 //! Read requests use a separate read-only pool and in-memory counters.
 mod projections;
 
+#[cfg(test)]
+mod budget_tests;
+
 use super::*;
 use orkestr_v2_contracts::capability::Operation;
 use serde::Deserialize;
@@ -180,7 +183,7 @@ impl Route {
 #[serde(deny_unknown_fields)]
 pub struct Query {
     pub after: Option<i64>,
-    pub resume: Option<Uuid>,
+    pub resume: Option<String>,
     pub after_position: Option<i64>,
     pub after_ms: Option<i64>,
     pub limit: Option<i64>,
@@ -221,6 +224,11 @@ impl ReadRequest {
     fn validate(&self) -> Result<()> {
         let q = &self.query;
         let route = self.route;
+        if q.resume.is_some()
+            && (!matches!(route, Route::Inputs | Route::AcceptedResults) || q.after.is_some())
+        {
+            return Err(ResourceError::NotFound);
+        }
         let valid = self.chat.is_some() == route.needs_conversation()
             && match (route, self.selector.as_deref()) {
                 (Route::Message, Some(key)) => (1..=128).contains(&key.len()),
@@ -243,11 +251,6 @@ impl ReadRequest {
                 .as_ref()
                 .is_none_or(|check| hex64(&check.file_sha256))
             && q.after.is_none_or(|n| n >= 0)
-            && q.resume.is_none_or(|id| {
-                !id.is_nil()
-                    && matches!(route, Route::Inputs | Route::AcceptedResults)
-                    && q.after.is_none()
-            })
             && q.after_ms
                 .is_none_or(|n| n >= 0 && matches!(route, Route::Posts))
             && (!matches!(route, Route::Posts) || q.after.is_some() == q.after_ms.is_some())
@@ -759,16 +762,24 @@ mod tests {
                 db.lock_handle().await.unwrap().remove_progress_handler();
                 let result = result.unwrap();
                 if page_index < 25 {
-                    let expected_edge = if inputs {
-                        48002 - 2000 * page_index
-                    } else {
-                        2000 * (page_index + 1)
-                    };
                     assert_eq!(result["items"], json!([]));
                     assert_eq!(result["incomplete"], true);
-                    assert_eq!(result["next_after"], expected_edge);
-                    request.query.resume =
-                        Some(serde_json::from_value(result["resume_cursor"].clone()).unwrap());
+                    assert!(result["next_after"].is_null());
+                    let cursor = result["resume_cursor"].as_str().unwrap();
+                    if page_index == 0 {
+                        if inputs {
+                            check_cursor_scope(&mut db, &scope, &mut request, cursor, now).await;
+                        } else {
+                            request.query.resume = Some(cursor.into());
+                            request.route = Route::Inputs;
+                            assert_eq!(
+                                read(&mut db, &scope, &request, now).await,
+                                Err(ResourceError::NotFound)
+                            );
+                            request.route = Route::AcceptedResults;
+                        }
+                    }
+                    request.query.resume = Some(cursor.into());
                 } else {
                     assert_eq!(
                         result["items"].as_array().unwrap().len(),
@@ -779,6 +790,69 @@ mod tests {
                 }
             }
         }
+    }
+
+    async fn check_cursor_scope(
+        db: &mut SqliteConnection,
+        scope: &Scope,
+        request: &mut ReadRequest,
+        cursor: &str,
+        now: i64,
+    ) {
+        let mut tampered = cursor.to_owned();
+        tampered.replace_range(..1, if cursor.starts_with('0') { "1" } else { "0" });
+        for unknown in [
+            "20000000-0000-4000-8000-000000048002".into(),
+            "20000000-0000-4000-8000-000000000001".into(),
+            Uuid::new_v4().to_string(),
+            tampered,
+        ] {
+            request.query.resume = Some(unknown);
+            assert_eq!(
+                read(db, scope, request, now).await,
+                Err(ResourceError::NotFound)
+            );
+        }
+
+        request.query.resume = Some(cursor.into());
+        request.query.newest = None;
+        assert_eq!(
+            read(db, scope, request, now).await,
+            Err(ResourceError::NotFound)
+        );
+        request.query.newest = Some(true);
+        request.query.limit = Some(1);
+        assert_eq!(
+            read(db, scope, request, now).await,
+            Err(ResourceError::NotFound)
+        );
+        request.query.limit = None;
+        request.query.since_ms = Some(0);
+        assert_eq!(
+            read(db, scope, request, now).await,
+            Err(ResourceError::NotFound)
+        );
+        request.query.since_ms = None;
+
+        let mut other = Scope {
+            owner_id: Uuid::new_v4().to_string(),
+            conversation_id: scope.conversation_id.clone(),
+            domains: scope.domains.clone(),
+            eligible: true,
+        };
+        assert_eq!(
+            read(db, &other, request, now).await,
+            Err(ResourceError::NotFound)
+        );
+        other.owner_id.clone_from(&scope.owner_id);
+        let other_chat = ConversationId(Uuid::new_v4());
+        other.conversation_id = other_chat.to_string();
+        let original = request.chat.replace(other_chat);
+        assert_eq!(
+            read(db, &other, request, now).await,
+            Err(ResourceError::NotFound)
+        );
+        request.chat = original;
     }
 
     #[tokio::test]

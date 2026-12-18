@@ -102,7 +102,7 @@ mod cut_release_note;
 pub(crate) mod cut_timer_retry;
 mod fence;
 mod held_inputs;
-pub(crate) use held_inputs::ELIGIBLE_INPUTS;
+pub(crate) use held_inputs::UNHELD_INPUT;
 mod native_attach_note;
 pub(crate) mod retired_inputs;
 mod stale_inputs;
@@ -168,7 +168,7 @@ mod status_projection;
 pub use execution_window::{
     ConversationStatusSnapshot, LiveMapConversationSnapshot, WindowQueueSnapshot,
 };
-pub(crate) use status_projection::QUEUED_INPUT;
+pub(crate) use status_projection::QUEUE_INTENT;
 mod stop;
 mod stopped_metadata;
 mod terminal_restart;
