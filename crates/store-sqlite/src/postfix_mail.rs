@@ -1,6 +1,7 @@
 //! Durable Postfix custody. The dispatcher serializes delivery and route changes.
 use crate::{db, Store};
 use orkestr_v2_application::{Result, StoreError};
+use serde::{Deserialize, Serialize};
 use sqlx::Row;
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -42,6 +43,48 @@ pub enum Reservation {
 
 fn bounded(value: &str, max: usize) -> bool {
     value.len() <= max && !value.chars().any(char::is_control)
+}
+
+#[derive(Deserialize, Serialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+struct ReaderMetadata {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    message_ref: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    date_ms: Option<i64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    from: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    subject: Option<String>,
+}
+
+impl ReaderMetadata {
+    fn canonical_json(input: &str) -> Result<String> {
+        // Bound decoding work and require a named-field object.
+        if input.len() > 65_536 || !input.trim_start().starts_with('{') {
+            return Err(StoreError::Invalid);
+        }
+        let metadata: Self = serde_json::from_str(input).map_err(|_| StoreError::Invalid)?;
+        // Mail reader references are 24 lowercase hex digits. Sender and subject
+        // budgets fit 500 and 300 characters respectively at four bytes each.
+        if !metadata.message_ref.as_deref().is_none_or(|value| {
+            value.len() == 24
+                && value
+                    .bytes()
+                    .all(|byte| byte.is_ascii_hexdigit() && !byte.is_ascii_uppercase())
+        }) || !metadata
+            .from
+            .as_deref()
+            .is_none_or(|value| bounded(value, 2_000))
+            || !metadata
+                .subject
+                .as_deref()
+                .is_none_or(|value| bounded(value, 1_200))
+        {
+            return Err(StoreError::Invalid);
+        }
+        serde_json::to_string(&metadata).map_err(|_| StoreError::Invalid)
+    }
 }
 
 impl Delivery<'_> {
@@ -156,21 +199,18 @@ impl Store {
     }
 
     /// Acknowledge only after the selected consumer has accepted. For Rust,
-    /// commit the bounded reader projection with the receipt in the same write.
+    /// commit the bounded reader metadata with the receipt in the same write.
     pub async fn accept_postfix_mail(
         &self,
         delivery_key: &str,
         consumer: Consumer,
         reader_message: Option<&str>,
     ) -> Result<()> {
-        match (consumer, reader_message) {
-            (Consumer::Legacy, None) => {}
-            (Consumer::Rust, Some(message))
-                if message.len() <= 65_536
-                    && serde_json::from_str::<serde_json::Value>(message)
-                        .is_ok_and(|value| value.is_object()) => {}
+        let reader_message = match (consumer, reader_message) {
+            (Consumer::Legacy, None) => None,
+            (Consumer::Rust, Some(message)) => Some(ReaderMetadata::canonical_json(message)?),
             _ => return Err(StoreError::Invalid),
-        }
+        };
         let changed = sqlx::query(
             "UPDATE postfix_mail_acceptance SET state = 'accepted', reader_message = ?
                WHERE delivery_key = ? AND consumer = ? AND state = 'pending'",
