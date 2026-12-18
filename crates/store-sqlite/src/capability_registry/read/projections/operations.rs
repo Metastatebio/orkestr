@@ -1,6 +1,7 @@
 use super::*;
 use crate::{
-    production_runtime::stop_origin::PLATFORM_CUT_SQL, source_context::NOT_OWNER_STOP_SQL,
+    production_runtime::{scoped_terminal, stop_origin::PLATFORM_CUT_SQL},
+    source_context::NOT_OWNER_STOP_SQL,
 };
 
 pub(super) async fn window_queue(
@@ -20,6 +21,7 @@ pub(super) async fn window_queue(
            AND EXISTS(SELECT 1 FROM visible v WHERE v.conversation_id=q.conversation_id)
          ORDER BY position LIMIT ?3"
     };
+    let terminal = scoped_terminal("r.id");
     let sql = format!(
         "{DIRECTORY}, candidates AS MATERIALIZED ({candidates})
          SELECT q.position,json_object('position',q.position,'conversation_id',q.conversation_id,
@@ -33,12 +35,13 @@ pub(super) async fn window_queue(
            'state',q.state,'withdrawal',q.withdrawal,
            'source_run',json(CASE WHEN r.id IS NOT NULL AND a.author='v1_agent'
                  AND ms.session_kind='service_browser' THEN json_object(
-               'run_id',r.id,'state',r.state,'terminal_kind',terminal.terminal_kind,
+               'run_id',r.id,'state',r.state,'terminal_kind',
+                 ({terminal}),
                'stop_cause',CASE WHEN sc.run_id IS NULL THEN NULL
-                   WHEN NOT {NOT_OWNER_STOP_SQL} THEN 'owner_stop'
-                   WHEN sc.request_key IN ('execution-window-work-deadline','platform/execution-window-work-deadline')
-                       THEN 'work_deadline'
+                   WHEN sc.request_key='platform/execution-window-work-deadline' THEN 'work_deadline'
                    WHEN {PLATFORM_CUT_SQL} THEN 'platform_cut'
+                   WHEN NOT {NOT_OWNER_STOP_SQL} THEN 'owner_stop'
+                   WHEN sc.request_key='execution-window-work-deadline' THEN 'work_deadline'
                    ELSE 'other_cancellation' END) END),
            'stale_handback',CASE
              WHEN q.state<>'withdrawn' OR q.withdrawal<>'input_unavailable'
@@ -64,7 +67,6 @@ pub(super) async fn window_queue(
             AND r.conversation_id=q.conversation_id AND r.role='deep'
          LEFT JOIN session_bindings b ON b.id=r.session_id AND b.owner_id=r.owner_id
             AND b.conversation_id=r.conversation_id AND b.role='deep'
-         LEFT JOIN production_terminal_evidence terminal ON terminal.run_id=r.id
          LEFT JOIN production_cancellations sc ON sc.run_id=r.id
          {SETTINGS_JOIN}
         ORDER BY q.position"

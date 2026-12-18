@@ -3,6 +3,7 @@ use serde_json::json;
 
 mod coordination;
 mod operations;
+mod sparse;
 mod telemetry;
 
 pub(super) use coordination::payload_still_present;
@@ -151,28 +152,7 @@ pub(super) async fn project(
                 .await.map_err(unavailable)?;
             return one(rows.into_iter().next().map(|(_, item)| item));
         }
-        Route::Inputs => {
-            let newest = request.query.newest == Some(true);
-            let (comparison, order, bound) = if newest {
-                ("<", "DESC", request.query.after.unwrap_or(i64::MAX))
-            } else {
-                (">", "ASC", after)
-            };
-            sqlx::query_as(&format!(
-            "SELECT e.sequence,json_object('text',substr({CURRENT_TEXT},1,4096),
-                    'accepted_at_ms',CAST(round(unixepoch(e.occurred_at,'subsec')*1000) AS INTEGER))
-             FROM events e INDEXED BY capability_read_inputs
-             CROSS JOIN messages m ON m.id=e.message_id AND m.owner_id=?1 AND m.conversation_id=?2
-             CROSS JOIN message_authors a ON a.message_id=m.id
-             {LATEST_REVISION}
-             WHERE e.conversation_id=?2 AND e.sequence{comparison}?3 AND e.kind='message_accepted'
-               AND e.occurred_at>=strftime('%Y-%m-%dT%H:%M:%fZ',?5/1000.0,'unixepoch')
-               AND a.author IN ('owner','v1_owner') AND {HUMAN_INPUT}
-               AND m.request_key NOT LIKE 'chat-fresh-session-%'
-             ORDER BY e.sequence {order} LIMIT ?4"
-            ))
-            .bind(owner).bind(chat).bind(bound).bind(fetch).bind(since).fetch_all(tx).await
-        }
+        Route::Inputs => return sparse::inputs(tx, owner, chat, request, since).await,
         Route::Posts => return operations::posts(tx, scope, request, since, can_read_operator_posts).await,
         Route::Activity => telemetry::activity(tx, owner, after, fetch, since).await,
         Route::Message => {
@@ -209,8 +189,8 @@ pub(super) async fn project(
         Route::Timer => return operations::timer(tx, owner, chat, request).await,
         Route::Execution => return coordination::execution(tx, owner, chat, request.query.run_id).await,
         Route::HeldInputs => return coordination::held_inputs(tx, owner, chat, after, limit).await,
-        Route::AcceptedResults => return coordination::accepted_results(tx, owner, chat, after, limit).await,
-        Route::ResultPayload => return coordination::result_payload(tx, scope, request).await,
+        Route::AcceptedResults => return coordination::accepted_results(tx, owner, chat, request).await,
+        Route::ResultPayload => return coordination::result_payload(tx, scope, request, since).await,
         Route::HandoffStatus => return coordination::handoff_status(tx, owner, chat, now).await,
         Route::TimerPauses => {
             let min = now.saturating_add(request.query.min_days.unwrap_or(2) * 86_400_000);

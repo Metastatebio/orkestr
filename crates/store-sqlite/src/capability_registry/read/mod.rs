@@ -38,7 +38,7 @@ const HANDOFF_STATUS: &str = "core:read:handoff-status";
 pub const DISPATCH_VERSION: Option<u32> = None;
 pub const TOKEN_HEADER: &str = "x-orkestr-capability-token";
 const MAX_AGE_MS: i64 = 30 * 24 * 60 * 60 * 1000;
-const INPUT_AGE_MS: i64 = 7 * 24 * 60 * 60 * 1000;
+const BODY_AGE_MS: i64 = 7 * 24 * 60 * 60 * 1000;
 
 /// Deliberately neither Debug nor Serialize. The trusted dispatch path must
 /// explicitly transfer this to runner credential custody.
@@ -180,6 +180,7 @@ impl Route {
 #[serde(deny_unknown_fields)]
 pub struct Query {
     pub after: Option<i64>,
+    pub resume: Option<Uuid>,
     pub after_position: Option<i64>,
     pub after_ms: Option<i64>,
     pub limit: Option<i64>,
@@ -242,6 +243,11 @@ impl ReadRequest {
                 .as_ref()
                 .is_none_or(|check| hex64(&check.file_sha256))
             && q.after.is_none_or(|n| n >= 0)
+            && q.resume.is_none_or(|id| {
+                !id.is_nil()
+                    && matches!(route, Route::Inputs | Route::AcceptedResults)
+                    && q.after.is_none()
+            })
             && q.after_ms
                 .is_none_or(|n| n >= 0 && matches!(route, Route::Posts))
             && (!matches!(route, Route::Posts) || q.after.is_some() == q.after_ms.is_some())
@@ -326,7 +332,7 @@ impl ReadRequest {
 
     fn since(&self, now: i64) -> i64 {
         let age = match self.route {
-            Route::Inputs => INPUT_AGE_MS,
+            Route::Inputs | Route::ResultPayload => BODY_AGE_MS,
             _ => MAX_AGE_MS,
         };
         self.query
@@ -527,8 +533,13 @@ impl Store {
             let current_versions =
                 input_versions(&mut current_snapshot, &current.owner_id, &chats).await?;
             if matches!(request.route, Route::ResultPayload)
-                && !projections::payload_still_present(&mut current_snapshot, &current, request)
-                    .await?
+                && !projections::payload_still_present(
+                    &mut current_snapshot,
+                    &current,
+                    request,
+                    request.since(now_ms()),
+                )
+                .await?
             {
                 return Err(ResourceError::NotFound);
             }
@@ -676,6 +687,97 @@ mod tests {
             // Both paths make the same point lookups. Allow for the SQLite
             // instructions that check matching directory and restriction rows.
             assert!(work[0].abs_diff(work[1]) <= 16, "{work:?}");
+        }
+    }
+
+    #[tokio::test]
+    async fn capability_read_sparse_event_ranges_resume_within_a_fixed_budget() {
+        let dir = super::super::tests::Scratch::new();
+        let store = Store::open(&dir.db()).await.unwrap();
+        let chat = store.setup("sparse-reader", "fixture-hash").await.unwrap();
+        let (owner, _) = store.credentials("sparse-reader").await.unwrap().unwrap();
+        let scope = Scope {
+            owner_id: owner.to_string(),
+            conversation_id: chat.to_string(),
+            domains: json!([INPUTS, RESULTS]).to_string(),
+            eligible: true,
+        };
+        let mut db = store.pool.acquire().await.unwrap();
+        // One recent input at the far end of older timestamps deliberately
+        // violates chronological sequence order.
+        sqlx::query(
+            "WITH RECURSIVE n(i) AS (VALUES(1) UNION ALL SELECT i+1 FROM n WHERE i<=50000)
+             INSERT INTO messages(id,owner_id,conversation_id,request_key,payload_digest,text,actor_kind,sequence)
+             SELECT printf('10000000-0000-4000-8000-%012d',i),?1,?2,'input-'||i,
+                    'fixture','fixture','owner',i FROM n",
+        )
+        .bind(&scope.owner_id)
+        .bind(&scope.conversation_id)
+        .execute(&mut *db)
+        .await
+        .unwrap();
+        sqlx::query(
+            "INSERT INTO events(id,owner_id,conversation_id,message_id,sequence,occurred_at)
+             SELECT printf('20000000-0000-4000-8000-%012d',sequence),owner_id,conversation_id,id,sequence,
+                    CASE WHEN sequence=1 THEN '2026-12-17T00:00:00.000Z' ELSE '2000-01-01T00:00:00.000Z' END
+             FROM messages WHERE conversation_id=?",
+        )
+        .bind(&scope.conversation_id)
+        .execute(&mut *db)
+        .await
+        .unwrap();
+        sqlx::query(
+            "INSERT INTO message_authors VALUES ('10000000-0000-4000-8000-000000000001','owner')",
+        )
+        .execute(&mut *db)
+        .await
+        .unwrap();
+
+        let now = 1_797_552_000_000; // 2026-12-18 UTC
+        for route in [Route::Inputs, Route::AcceptedResults] {
+            let inputs = matches!(route, Route::Inputs);
+            let mut request = ReadRequest {
+                route,
+                chat: Some(chat.clone()),
+                query: Query {
+                    newest: inputs.then_some(true),
+                    ..Query::default()
+                },
+                selector: None,
+                grant: None,
+            };
+            for page_index in 0..=25 {
+                let steps = Arc::new(AtomicU64::new(0));
+                let count = steps.clone();
+                db.lock_handle()
+                    .await
+                    .unwrap()
+                    .set_progress_handler(100, move || {
+                        count.fetch_add(100, Ordering::Relaxed) < 150_000
+                    });
+                let result = read(&mut db, &scope, &request, now).await;
+                db.lock_handle().await.unwrap().remove_progress_handler();
+                let result = result.unwrap();
+                if page_index < 25 {
+                    let expected_edge = if inputs {
+                        48002 - 2000 * page_index
+                    } else {
+                        2000 * (page_index + 1)
+                    };
+                    assert_eq!(result["items"], json!([]));
+                    assert_eq!(result["incomplete"], true);
+                    assert_eq!(result["next_after"], expected_edge);
+                    request.query.resume =
+                        Some(serde_json::from_value(result["resume_cursor"].clone()).unwrap());
+                } else {
+                    assert_eq!(
+                        result["items"].as_array().unwrap().len(),
+                        usize::from(inputs)
+                    );
+                    assert_eq!(result["incomplete"], false);
+                    assert!(result["next_after"].is_null() && result["resume_cursor"].is_null());
+                }
+            }
         }
     }
 

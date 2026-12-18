@@ -6,7 +6,28 @@ use sqlx::{Row, SqliteConnection};
 use uuid::Uuid;
 mod execution_window;
 pub(crate) use execution_window::enqueue_trusted_intent;
-pub(crate) use execution_window::provider_handoff::provider_handoff_status;
+pub(crate) use execution_window::provider_handoff_status::provider_handoff_status;
+
+// Stopped is the final observation: the writer moves the run from
+// cancel_requested to cancelled and refuses any further observations.
+// Seek it by run sequence before applying the canonical view's proof.
+pub(crate) fn stopped_terminal(run: &str) -> String {
+    format!(
+        "SELECT terminal_kind FROM production_terminal_evidence
+         WHERE run_id={run} AND terminal_kind='stopped' AND event_id=(
+             SELECT event_id FROM production_observations WHERE run_id={run}
+             ORDER BY run_sequence DESC LIMIT 1)"
+    )
+}
+
+pub(crate) fn scoped_terminal(run: &str) -> String {
+    let stopped = stopped_terminal(run);
+    format!(
+        "SELECT terminal_kind FROM production_terminal_evidence
+         WHERE run_id={run} AND terminal_kind<>'stopped'
+         UNION ALL {stopped} LIMIT 1"
+    )
+}
 pub(crate) use execution_window::{
     restore_withdrawn_continuation, restore_withdrawn_intent, Restore, RESTORABLE_KEYS,
 };

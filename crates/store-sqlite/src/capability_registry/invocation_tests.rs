@@ -407,7 +407,23 @@ async fn capability_registry_read_routes_obey_receipt_scope_and_revocation() {
     .await;
     owner_input(&lab, &chat, "read-api-turn").await;
     let turn = next_turn(&lab, &chat, "read-api-turn").await;
-    let (_, other_turn) = asking_turn(&lab, &other, "read-api-other").await;
+    let (_, foreign_history) = asking_turn(&lab, &other, "read-api-other").await;
+    finish_parts(
+        &lab,
+        &other,
+        &foreign_history,
+        &["foreign fixture result"],
+        "foreign-accept",
+    )
+    .await;
+    let foreign_payload: String =
+        sqlx::query_scalar("SELECT id FROM production_payloads WHERE run_id=?")
+            .bind(foreign_history.run.run_id.to_string())
+            .fetch_one(&lab.store.pool)
+            .await
+            .unwrap();
+    owner_input(&lab, &other, "read-api-other-live").await;
+    let other_turn = next_turn(&lab, &other, "read-api-other-live").await;
     let timer = Uuid::new_v4().to_string();
     let foreign_timer = Uuid::new_v4().to_string();
     for (chat, text) in [
@@ -650,6 +666,42 @@ async fn capability_registry_read_routes_obey_receipt_scope_and_revocation() {
         Err(ResourceError::NotFound)
     );
     payload_read.chat = Some(chat.clone());
+    // Use the invocation chat in the URL while guessing a real foreign ID.
+    for selector in [foreign_payload, Uuid::new_v4().to_string()] {
+        payload_read.selector = Some(selector);
+        assert_eq!(
+            lab.store.capability_read(token, &payload_read).await,
+            Err(ResourceError::NotFound)
+        );
+    }
+    payload_read.selector = Some(payload.to_string());
+    let original_time: String = sqlx::query_scalar(
+        "SELECT occurred_at FROM events WHERE id=(SELECT event_id FROM production_payloads WHERE id=?)",
+    )
+    .bind(payload.to_string())
+    .fetch_one(&lab.store.pool)
+    .await
+    .unwrap();
+    for timestamp in ["2000-01-01T00:00:00.000Z", original_time.as_str()] {
+        sqlx::query("UPDATE events SET occurred_at=? WHERE id=(SELECT event_id FROM production_payloads WHERE id=?)")
+            .bind(timestamp)
+            .bind(payload.to_string())
+            .execute(&lab.store.pool)
+            .await
+            .unwrap();
+        let body = lab.store.capability_read(token, &payload_read).await;
+        assert_eq!(body.is_ok(), timestamp == original_time);
+        if timestamp != original_time {
+            assert_eq!(body, Err(ResourceError::NotFound));
+            let metadata = lab
+                .store
+                .capability_read(metadata_token, &history_read)
+                .await
+                .unwrap();
+            assert_eq!(metadata["items"][0]["payload_id"], payload.to_string());
+            assert_eq!(metadata["items"][0]["payload_removed"], false);
+        }
+    }
     let progress_payload: String =
         sqlx::query_scalar("SELECT id FROM production_payloads WHERE run_id=? AND id!=?")
             .bind(history.run.run_id.to_string())
@@ -794,6 +846,8 @@ async fn capability_registry_read_routes_obey_receipt_scope_and_revocation() {
         Err(ResourceError::Invalid)
     );
 
+    check_exact_queue(&lab, token).await;
+
     let foreign = request(Route::Conversation, true);
     assert!(matches!(
         lab.store.capability_read(narrow_token, &foreign).await,
@@ -856,6 +910,13 @@ async fn capability_registry_read_routes_obey_receipt_scope_and_revocation() {
     assert!(failed["latest_failure"]["event_id"].is_string());
     assert_eq!(failed["streak_truncated"], false);
     check_current_input(&lab.store, &lab.owner, &chat, token).await;
+    let handoff = lab
+        .store
+        .capability_read(token, &request(Route::HandoffStatus, false))
+        .await
+        .unwrap();
+    assert_eq!(handoff["incomplete"], true);
+    assert_eq!(handoff["continuity_ready"], false);
     check_cut_pagination(&lab, token).await;
 
     // Hold the writer across an uncommitted fence replacement. Readers still
@@ -1003,6 +1064,121 @@ async fn capability_registry_read_routes_obey_receipt_scope_and_revocation() {
             .await,
         Err(ResourceError::NotFound)
     ));
+}
+
+async fn check_exact_queue(lab: &super::tests::Case, token: &str) {
+    use super::{observation_tests::input, thread_asks::tests::input_by, ProviderEvent};
+    use crate::capability_registry::read::{Query, ReadRequest, Route};
+    use orkestr_v2_application::runtime::RuntimeStore;
+    use orkestr_v2_contracts::{ExecutionControlRequest, InputAuthor};
+
+    let chat = conversation(lab, "queue-release-chat").await;
+    let (_, mut turn) = asking_turn(lab, &chat, "queue-release-run").await;
+    lab.handle
+        .append_provider_event(&lab.owner, &turn, &input(&turn, 1, ProviderEvent::Started))
+        .await
+        .unwrap();
+    let status = lab
+        .store
+        .execution_run_status_authenticated(BROWSER, &chat, &turn.run.run_id)
+        .await
+        .unwrap()
+        .unwrap();
+    let (_, cancel) = lab
+        .store
+        .stop_execution_for_release_train_authenticated(
+            BROWSER,
+            &chat,
+            &ExecutionControlRequest {
+                run_id: turn.run.run_id.clone(),
+                expected_revision: status.revision,
+                expected_control_revision: status.control_revision,
+                request_key: "queue-release".into(),
+            },
+        )
+        .await
+        .unwrap();
+    turn.run = cancel.new_fenced_admission;
+    lab.handle
+        .append_provider_event(&lab.owner, &turn, &input(&turn, 2, ProviderEvent::Stopped))
+        .await
+        .unwrap();
+
+    let key = "queue-release-handback";
+    input_by(lab, &chat, key, Some(InputAuthor::V1Agent)).await;
+    let (message, event): (String, String) = sqlx::query_as(
+        "SELECT m.id,e.id FROM messages m JOIN events e ON e.message_id=m.id AND e.kind='message_accepted'
+         WHERE m.conversation_id=? AND m.request_key=?",
+    )
+    .bind(chat.to_string())
+    .bind(key)
+    .fetch_one(&lab.store.pool)
+    .await
+    .unwrap();
+    sqlx::query(
+        "INSERT INTO message_request_sources(message_id,owner_id,session_kind,credential_hash)
+         VALUES(?,?,'service_browser','synthetic')",
+    )
+    .bind(&message)
+    .bind(lab.owner.to_string())
+    .execute(&lab.store.pool)
+    .await
+    .unwrap();
+    sqlx::query(
+        "INSERT INTO source_admission_fences(message_id,expected_provider_generation,source_run_id,
+             source_native_session_id,source_provider,source_binding_generation)
+         SELECT ?,0,id,native_session_id,provider_kind,binding_generation FROM production_runs WHERE id=?",
+    )
+    .bind(&message)
+    .bind(turn.run.run_id.to_string())
+    .execute(&lab.store.pool)
+    .await
+    .unwrap();
+    sqlx::query(
+        "INSERT INTO execution_window_queue(owner_id,conversation_id,request_key,semantic_digest,
+             message_id,event_id,input_request_key,state,withdrawal,queued_at_ms)
+         VALUES(?,?,'queue-release','synthetic',?,?,'queue-release-handback','withdrawn','input_unavailable',0)",
+    )
+    .bind(lab.owner.to_string())
+    .bind(chat.to_string())
+    .bind(&message)
+    .bind(&event)
+    .execute(&lab.store.pool)
+    .await
+    .unwrap();
+    let mut entry = ReadRequest {
+        route: Route::QueueEntry,
+        chat: None,
+        query: Query::default(),
+        selector: Some(event.clone()),
+        grant: None,
+    };
+    let expected = lab.store.capability_read(token, &entry).await.unwrap();
+    assert_eq!(expected["source_run"]["terminal_kind"], "stopped");
+    assert_eq!(expected["source_run"]["stop_cause"], "platform_cut");
+    entry.route = Route::WindowQueue;
+    entry.selector = None;
+    let page = lab.store.capability_read(token, &entry).await.unwrap();
+    assert!(page["items"].as_array().unwrap().contains(&expected));
+
+    sqlx::query(
+        "INSERT INTO restricted_threads
+            (conversation_id,owner_id,enabled,revision,policy_json,session_id,updated_at_ms)
+         VALUES(?,?,1,1,'{}','synthetic',0)",
+    )
+    .bind(chat.to_string())
+    .bind(lab.owner.to_string())
+    .execute(&lab.store.pool)
+    .await
+    .unwrap();
+    entry.route = Route::QueueEntry;
+    for id in [Uuid::new_v4().to_string(), event] {
+        entry.selector = Some(id);
+        assert_eq!(
+            lab.store.capability_read(token, &entry).await,
+            Err(ResourceError::NotFound)
+        );
+    }
 }
 
 async fn check_bounded_run_history(

@@ -114,53 +114,46 @@ pub(super) async fn accepted_results(
     tx: &mut SqliteConnection,
     owner: &str,
     chat: &str,
-    after: i64,
-    limit: i64,
+    request: &ReadRequest,
 ) -> Result<Value> {
-    let rows = sqlx::query_as(&format!(
-        "WITH results AS MATERIALIZED (
-            SELECT e.sequence,r.id AS run_id,a.completion_event_id,a.event_id,o.run_sequence
-            FROM events e
-            CROSS JOIN production_acceptances a ON a.event_id=e.id
-            {ACCEPTED_RESULT_EVIDENCE}
-            WHERE e.conversation_id=?2 AND e.owner_id=?1 AND e.sequence>?3
-              AND e.kind='execution_accepted' AND e.schema_version=9
-              AND a.owner_id=e.owner_id AND a.conversation_id=e.conversation_id
-            ORDER BY e.sequence LIMIT ?4
-         )
-         SELECT a.sequence,json_object('run_id',a.run_id,'completion_event_id',a.completion_event_id,
-            'acceptance_event_id',a.event_id,'acceptance_sequence',a.sequence,'payload_id',p.id,
+    let projection = format!(
+        "SELECT e.sequence AS sequence,json_object('run_id',r.id,
+            'completion_event_id',a.completion_event_id,
+            'acceptance_event_id',a.event_id,'acceptance_sequence',e.sequence,'payload_id',p.id,
             'payload_removed',json(CASE WHEN p.id IS NOT NULL AND p.text IS NULL THEN 'true' ELSE 'false' END),
-            'auto_accepted',json(CASE WHEN EXISTS(SELECT 1 FROM production_auto_acceptances WHERE run_id=a.run_id)
-                 THEN 'true' ELSE 'false' END))
-         FROM results a LEFT JOIN production_payloads p ON p.event_id=(
+            'auto_accepted',json(CASE WHEN EXISTS(SELECT 1 FROM production_auto_acceptances WHERE run_id=r.id)
+                 THEN 'true' ELSE 'false' END)) AS body
+         FROM candidates e
+         CROSS JOIN production_acceptances a ON a.event_id=e.id
+         {ACCEPTED_RESULT_EVIDENCE}
+         LEFT JOIN production_payloads p ON p.event_id=(
             SELECT progress.event_id FROM production_observations progress
             CROSS JOIN production_payloads payload ON payload.event_id=progress.event_id
-            WHERE progress.run_id=a.run_id AND progress.run_sequence<a.run_sequence AND progress.kind='progress'
+            WHERE progress.run_id=a.run_id AND progress.run_sequence<o.run_sequence AND progress.kind='progress'
               AND payload.run_id=a.run_id AND payload.owner_id=?1 AND payload.conversation_id=?2
             ORDER BY progress.run_sequence DESC LIMIT 1)
-         ORDER BY a.sequence"
-    ))
-    .bind(owner)
-    .bind(chat)
-    .bind(after)
-    .bind(limit + 1)
-    .fetch_all(tx)
-    .await
-    .map_err(unavailable)?;
-    let mut view = page(rows, limit)?;
+         WHERE e.kind='execution_accepted' AND e.schema_version=9
+           AND a.owner_id=e.owner_id AND a.conversation_id=e.conversation_id"
+    );
+    let mut view = sparse::event_page(tx, owner, chat, request, 0, &projection).await?;
     view["conversation_id"] = json!(chat);
     Ok(view)
 }
+
+const PAYLOAD_EVENT: &str = "CROSS JOIN events observed ON observed.id=p.event_id
+    AND observed.owner_id=p.owner_id AND observed.conversation_id=p.conversation_id
+    AND observed.kind='provider_observed'
+    AND unixepoch(observed.occurred_at,'subsec')>=?4/1000.0";
 
 pub(super) async fn result_payload(
     tx: &mut SqliteConnection,
     scope: &Scope,
     request: &ReadRequest,
+    since: i64,
 ) -> Result<Value> {
     // Point lookup first. Only the canonical final progress payload of an
     // accepted run is eligible. A revoked/removed payload and a guessed ID
-    // have the same refusal. The schema bounds text to 32 KiB.
+    // have the same refusal. Bound the text by its observation age and 32 KiB.
     let item = sqlx::query_scalar(&format!(
         "SELECT json_object('conversation_id',p.conversation_id,'payload_id',p.id,'text',p.text)
          FROM production_payloads p
@@ -168,6 +161,7 @@ pub(super) async fn result_payload(
          {ACCEPTED_RESULT_EVIDENCE}
          CROSS JOIN events e ON e.id=a.event_id AND e.kind='execution_accepted' AND e.schema_version=9
              AND e.owner_id=a.owner_id AND e.conversation_id=a.conversation_id
+         {PAYLOAD_EVENT}
          CROSS JOIN production_observations progress ON progress.event_id=p.event_id
              AND progress.run_id=a.run_id AND progress.kind='progress' AND progress.run_sequence<o.run_sequence
          WHERE p.id=?3 AND p.owner_id=?1 AND p.conversation_id=?2 AND p.text IS NOT NULL
@@ -181,6 +175,7 @@ pub(super) async fn result_payload(
     .bind(&scope.owner_id)
     .bind(&scope.conversation_id)
     .bind(request.selector.as_deref())
+    .bind(since)
     .fetch_optional(tx)
     .await
     .map_err(unavailable)?;
@@ -191,14 +186,16 @@ pub(in crate::capability_registry::read) async fn payload_still_present(
     tx: &mut SqliteConnection,
     scope: &Scope,
     request: &ReadRequest,
+    since: i64,
 ) -> Result<bool> {
-    sqlx::query_scalar(
-        "SELECT EXISTS(SELECT 1 FROM production_payloads
-         WHERE id=? AND owner_id=? AND conversation_id=? AND text IS NOT NULL)",
-    )
-    .bind(request.selector.as_deref())
+    sqlx::query_scalar(&format!(
+        "SELECT EXISTS(SELECT 1 FROM production_payloads p {PAYLOAD_EVENT}
+         WHERE p.id=?3 AND p.owner_id=?1 AND p.conversation_id=?2 AND p.text IS NOT NULL)"
+    ))
     .bind(&scope.owner_id)
     .bind(&scope.conversation_id)
+    .bind(request.selector.as_deref())
+    .bind(since)
     .fetch_one(tx)
     .await
     .map_err(unavailable)
