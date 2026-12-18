@@ -1,0 +1,91 @@
+#!/usr/bin/python3 -ISB
+"""Compare a runner-projected grant file and report the Host dry-run plan."""
+import argparse
+from pathlib import Path
+import sys
+import hashlib
+import os
+import re
+import stat
+from uuid import UUID
+
+KINDS = ("local-files", "agent-timer")
+NO_FILE_DIGEST = "0" * 64
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from core_read import ReadRefused, chat_route, request, emit
+
+
+def plan(issued, current, rotate=False, revoke=False):
+    if revoke:
+        return "revoke" if issued else "unchanged"
+    if rotate or not issued or not current:
+        return "rotate" if issued else "issue"
+    return "unchanged"
+
+
+def file_digest(path, kind):
+    try:
+        # lstat avoids opening devices, FIFOs or symlinks. fstat checks the
+        # opened object against replacement between lstat and open.
+        before = path.lstat()
+        if not stat.S_ISREG(before.st_mode) or before.st_mode & 0o077:
+            return "invalid", NO_FILE_DIGEST
+        fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
+        with os.fdopen(fd, "rb") as stream:
+            after = os.fstat(stream.fileno())
+            if ((before.st_dev, before.st_ino) != (after.st_dev, after.st_ino)
+                    or not stat.S_ISREG(after.st_mode) or after.st_mode & 0o077):
+                return "invalid", NO_FILE_DIGEST
+            raw = stream.read(1025)
+    except FileNotFoundError:
+        return "missing", NO_FILE_DIGEST
+    value = raw.strip()
+    if len(raw) > 1024 or not re.fullmatch(rb"[0-9a-f]{64}", value):
+        return "invalid", NO_FILE_DIGEST
+    prefix = f"orkestr-v2-{kind}-grant:".encode("ascii")
+    return "present", hashlib.sha256(prefix + value).hexdigest()
+
+
+def observe(conversation, kind, path, rotate=False, revoke=False):
+    if kind not in KINDS or rotate and revoke:
+        raise ValueError("grant_plan_invalid")
+    route = chat_route(conversation, "/grant-check")
+    state, digest = file_digest(path, kind)
+    result = request(route, grant_check={"kind": kind, "file_sha256": digest})
+    issued, current, generation = result["issued"], result["matches"], result["generation"]
+    if type(issued) is not bool or type(current) is not bool or type(generation) is not int or generation < 0:
+        raise ReadRefused("invalid_grant_state")
+    if state == "present":
+        state = "current" if issued and current else "stale"
+    elif state == "invalid" and not issued:
+        state = "stale"
+    return {"conversation_id": str(UUID(conversation)), "kind": kind,
+            "action": plan(issued, state == "current", rotate, revoke),
+            "file": state, "generation": generation, "dry_run": True}
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--conversation", required=True)
+    parser.add_argument("--kind", choices=KINDS, default="local-files")
+    parser.add_argument("--dry-run", action="store_true", required=True)
+    change = parser.add_mutually_exclusive_group()
+    change.add_argument("--rotate", action="store_true")
+    change.add_argument("--revoke", action="store_true")
+    args = parser.parse_args()
+    return emit(lambda: observe(args.conversation, args.kind, projected_grant(args),
+                                args.rotate, args.revoke))
+
+
+def projected_grant(args):
+    # The runner supplies a directory containing only projections for the
+    # invocation chat. The caller cannot supply a path or a grant as input.
+    conversation = str(UUID(args.conversation))
+    if conversation != str(UUID(os.environ["ORKESTR_INVOCATION_CONVERSATION"])):
+        raise ReadRefused("grant_chat_scope")
+    return Path(os.environ["CREDENTIALS_DIRECTORY"]) / f"{args.kind}-grant"
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

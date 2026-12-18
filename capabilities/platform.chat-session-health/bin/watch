@@ -1,0 +1,33 @@
+#!/usr/bin/python3 -ISB
+"""Report failed-run streaks for chats with retained sessions."""
+from pathlib import Path
+import sys
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from core_read import pages, emit
+
+
+def observe():
+    names = {row["conversation_id"]: row["name"] for row in pages("conversations")}
+    retained = {row["conversation_id"] for row in pages("bindings") if row["state"] != "retired"}
+    health = {row["conversation_id"]: row for row in pages("run-health")}
+    rows = []
+    truncated = 0
+    for conversation in sorted(retained & names.keys()):
+        row = health[conversation]
+        truncated += row["streak_truncated"]
+        rows.append({
+            "name": " ".join((names[conversation] or "").split()) or conversation[:8],
+            "largest_session_bytes": None,
+            "failed_run_streak": row["failure_streak"],
+        })
+    rows.sort(key=lambda row: row["name"].casefold())
+    return {"rows": rows, "session_sizes_available": False, "truncated_streaks": truncated}
+
+
+def main():
+    return emit(observe)
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

@@ -1,0 +1,76 @@
+{
+  "schema": 1,
+  "id": "platform.delivery-slo",
+  "version": "1.0.0",
+  "task": "W1-11e",
+  "epic": "ORK-921",
+  "host_row": "ops/delivery-slo",
+  "source_repo": "Metastatebio/orkestr-personal",
+  "source_commit": "be0785413c81a102cb2ff9bd7d3b9dc65479234d",
+  "source_tree": "4afb3ebd5775ee1df4d58f9f2cac1402281cbeb4",
+  "disposition": "proposed",
+  "files": [
+    {
+      "path": "bin/core_read.py",
+      "payload_sha256": "57503863cc89be7768dee53148147306ab05208946449f8b30e0818084195de0",
+      "client_source": {
+        "commit": "7afeaf35275000037e56868824148c628e4ff527",
+        "path": "capabilities/platform.timer-stall-watch/bin/core_read.py",
+        "sha256": "1e7c0ec27bcc278f70c2a2fd88a919c358a5c0a636e54276381fc88f7fa2f1a0"
+      }
+    },
+    {
+      "path": "bin/health",
+      "payload_sha256": "72192e9b8305a49d68fa86034d973cdb7b5313d3d9e89c7d4ec2f67957bc711a"
+    },
+    {
+      "path": "bin/watch",
+      "payload_sha256": "3d877a8bc76cba306429e33fab5bd9caaed376ba40a8c831a6a8e1067b747c25",
+      "source_path": "ops/delivery-slo/delivery_slo.py",
+      "source_commit": "be0785413c81a102cb2ff9bd7d3b9dc65479234d",
+      "source_sha256": "510b0f7a88a1038635c9e5b4e5477addcaed1b0797c8010c6c2e708901a81c1f",
+      "patched": true
+    },
+    {
+      "path": null,
+      "source_path": "ops/delivery-slo/delivery_evidence.py",
+      "source_commit": "be0785413c81a102cb2ff9bd7d3b9dc65479234d",
+      "source_sha256": "76071ea64fdbce6e8ec89779e321083e0e729c598ef9a3e3e49158c0fee557e8",
+      "payload_sha256": null,
+      "retained_in_host": true
+    },
+    {
+      "path": null,
+      "source_path": "ops/delivery-slo/coordinator_receipts.py",
+      "source_commit": "be0785413c81a102cb2ff9bd7d3b9dc65479234d",
+      "source_sha256": "2fad1cf8a264194df3a248c2fedc60d2ed76503d09f3148ef772951e173f8aef",
+      "payload_sha256": null,
+      "retained_in_host": true
+    },
+    {
+      "path": null,
+      "source_path": "ops/delivery-slo/lost_inputs.py",
+      "source_commit": "be0785413c81a102cb2ff9bd7d3b9dc65479234d",
+      "source_sha256": "1c38b2b2aaf467e1eb7bee49f444c8e20961b0eee8713ae64ce11b3e9a9d7e23",
+      "payload_sha256": null,
+      "retained_in_host": true
+    }
+  ],
+  "timer_parity": {
+    "manifest_schedule": "*:0/5",
+    "source_timer": "orkestr-delivery-slo.timer",
+    "daemon_without_unit": false,
+    "retained_in_host": true,
+    "observed_units": [
+      {
+        "unit": "orkestr-delivery-slo.timer",
+        "observed_sha256": "42a9b625db68ff11ad0a08d4bec507fcec5ebba25674f49e7529eaf797f0ce9a"
+      },
+      {
+        "unit": "orkestr-delivery-slo.timer.d/50-lane-v-throttle.conf",
+        "observed_sha256": "bb4ead756c3c1e1033ad3660161bd9772c62d83c3224d0bbe1d2bd354c9ab9fe"
+      }
+    ],
+    "source_interval_seconds": 300
+  }
+}

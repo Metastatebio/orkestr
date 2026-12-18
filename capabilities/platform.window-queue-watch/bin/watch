@@ -1,0 +1,30 @@
+#!/usr/bin/python3 -ISB
+"""Read withdrawn queue entries and Core's handback evidence verdicts."""
+from pathlib import Path
+import sys
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from core_read import ReadRefused, pages, emit
+
+
+def classify(row):
+    verdict = row["stale_handback"]
+    if verdict["verdict"] not in ("ordinary", "warning"):
+        raise ReadRefused("unknown_handback_verdict")
+    kind = row["input_kind"]
+    return {"kind": "withdrawn", "conversation": row["conversation_id"], "event": row["event_id"],
+            "cause": row["withdrawal"], "input_kind": kind,
+            "handback_verdict": verdict["verdict"], "handback_reason": verdict["reason"]}
+
+
+def observe():
+    return {"withdrawals": [classify(row) for row in pages("window-queue", state="withdrawn")],
+            "scope": "core_queue_withdrawals"}
+
+
+def main():
+    return emit(observe)
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
