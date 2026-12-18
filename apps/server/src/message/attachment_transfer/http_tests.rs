@@ -310,13 +310,11 @@ async fn owned_http_process_kill_reopen_preserves_exact_bytes() {
         .0;
     let conversation = state.store.global(&owner).await.unwrap();
     let request = request(owner, conversation.clone());
+    let suite = module_path!().split_once("::").unwrap().1;
+    let child_test = format!("{suite}::disposable_http_child");
     let mut child = Child(
         std::process::Command::new(std::env::current_exe().unwrap())
-            .args([
-                "--exact",
-                "attachment_transfer::http_tests::disposable_http_child",
-                "--nocapture",
-            ])
+            .args(["--exact", &child_test, "--nocapture"])
             .env_clear()
             .env("ATTACHMENT_SYNTHETIC_CHILD_HOME", &home.0)
             .stdin(std::process::Stdio::null())
