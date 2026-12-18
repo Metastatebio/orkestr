@@ -575,6 +575,111 @@ async fn conflicting_provider_receipt_never_permits_a_second_transport_write() {
     assert_eq!(evidence, ["accepted", "not_attempted", "read"]);
 }
 
+async fn assert_unknown_holds_after_not_attempted(first_dispatch: Option<&str>) {
+    let mut f = Case::new().await;
+    let send = f
+        .queue("stable-effect", "fixture body")
+        .await
+        .unwrap()
+        .remove(0);
+    let mut writes = Vec::new();
+    f.send(f.begin(&send, None).await.unwrap(), &mut writes)
+        .await
+        .unwrap();
+    let attempt = attempt_id(&writes[0]).to_owned();
+    if let Some(dispatch) = first_dispatch {
+        f.store
+            .record_whatsapp_outcome(
+                &f.peer,
+                &f.route,
+                &send,
+                &attempt,
+                10,
+                &CorrelatedOutcome::Failure {
+                    code: "transport_timeout".into(),
+                    dispatch: dispatch.into(),
+                    retryable_pre_invocation: false,
+                },
+            )
+            .await
+            .unwrap();
+    } else {
+        f.store
+            .record_whatsapp_sender_session(&f.peer, 2, SenderStatus::Disconnected)
+            .await
+            .unwrap();
+    }
+    assert_eq!(f.state(&send).await, "terminal_unknown");
+
+    let result = f
+        .store
+        .record_whatsapp_outcome(
+            &f.peer,
+            &f.route,
+            &send,
+            &attempt,
+            20,
+            &CorrelatedOutcome::Failure {
+                code: "transport_unavailable".into(),
+                dispatch: "not_attempted".into(),
+                retryable_pre_invocation: true,
+            },
+        )
+        .await;
+    f.replace_peer().await;
+    sqlx::query("UPDATE whatsapp_sends SET retry_at_ms=0 WHERE send_id=? AND state='retry_wait'")
+        .bind(&send)
+        .execute(&f.store.pool)
+        .await
+        .unwrap();
+    match f.begin(&send, None).await {
+        Ok(pending) => f.send(pending, &mut writes).await.unwrap(),
+        Err(RuntimeStoreError::Fenced) => {}
+        Err(error) => panic!("unexpected retry error: {error:?}"),
+    }
+    assert_eq!(writes.len(), 1);
+    assert_eq!(result, Err(RuntimeStoreError::Conflict));
+    let (state, conflict, attempt_state): (String, bool, String) = sqlx::query_as(
+        "SELECT s.state,s.evidence_conflict,a.state FROM whatsapp_sends s
+         JOIN whatsapp_send_attempts a USING(send_id) WHERE a.attempt_id=?",
+    )
+    .bind(&attempt)
+    .fetch_one(&f.store.pool)
+    .await
+    .unwrap();
+    assert_eq!(state, "terminal_unknown");
+    assert!(conflict);
+    assert_eq!(attempt_state, "unknown");
+    let evidence: Vec<String> = sqlx::query_scalar(
+        "SELECT json_extract(observation_json,'$.dispatch') FROM whatsapp_send_evidence
+         WHERE attempt_id=? ORDER BY observed_ms",
+    )
+    .bind(&attempt)
+    .fetch_all(&f.store.pool)
+    .await
+    .unwrap();
+    let expected: Vec<_> = first_dispatch
+        .into_iter()
+        .chain(["not_attempted"])
+        .collect();
+    assert_eq!(evidence, expected);
+}
+
+#[tokio::test]
+async fn correlated_unknown_then_not_attempted_never_retries() {
+    assert_unknown_holds_after_not_attempted(Some("unknown")).await;
+}
+
+#[tokio::test]
+async fn confirmed_not_sent_then_not_attempted_never_retries() {
+    assert_unknown_holds_after_not_attempted(Some("confirmed_not_sent")).await;
+}
+
+#[tokio::test]
+async fn disconnected_session_then_not_attempted_never_retries() {
+    assert_unknown_holds_after_not_attempted(None).await;
+}
+
 /// Reverse the unused egress schema before an isolated fixture rewinds 0142.
 pub(crate) async fn downgrade_empty_egress(conn: &mut SqliteConnection) {
     use sha2::{Digest, Sha384};

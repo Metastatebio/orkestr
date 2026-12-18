@@ -367,7 +367,7 @@ async fn apply(
     if (known.is_some() && provider.is_some() && known != provider)
         || (rank(next) > 0
             && ((next == "marked_read") != (row.get::<&str, _>("action_type") == "mark_read")))
-        || (rank(old) > 0 && next == "not_attempted")
+        || (next == "not_attempted" && (old == "unknown" || rank(old) > 0))
         || (matches!(old, "not_attempted" | "confirmed_not_sent") && rank(next) > 0)
     {
         return Err(RuntimeStoreError::Conflict);
