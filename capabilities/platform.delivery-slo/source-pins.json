@@ -25,7 +25,7 @@
     },
     {
       "path": "bin/watch",
-      "payload_sha256": "87fd4801a25c45bde724cf2f3cc7bb905e6df61f0f69b34c84d1ec75659f0e52",
+      "payload_sha256": "1c7de52264560bf13d2b85e42a76f6a0c5051bc98235130ba1e52705820ef2f6",
       "source_path": "ops/delivery-slo/delivery_slo.py",
       "source_commit": "be0785413c81a102cb2ff9bd7d3b9dc65479234d",
       "source_sha256": "510b0f7a88a1038635c9e5b4e5477addcaed1b0797c8010c6c2e708901a81c1f",
@@ -76,7 +76,7 @@
       "source_path": "ops/delivery-slo/delivery_evidence.py",
       "source_commit": "be0785413c81a102cb2ff9bd7d3b9dc65479234d",
       "source_sha256": "76071ea64fdbce6e8ec89779e321083e0e729c598ef9a3e3e49158c0fee557e8",
-      "payload_sha256": "53de339e18dd18b70cc1ff48a26c7517237d025bad972ad5e01db8ef64224cda",
+      "payload_sha256": "dddb9a52ab80d890a5b921575bf1b9cc0e893c02c886fc43f2125c7e450c8caf",
       "patched": true
     },
     {
@@ -86,6 +86,14 @@
       "source_sha256": "76071ea64fdbce6e8ec89779e321083e0e729c598ef9a3e3e49158c0fee557e8",
       "payload_sha256": "e0bb4c0ce13ccfe2ecb4369b561067704c383b0d0451c2593963a47f75f7ac22",
       "patched": true
+    },
+    {
+      "path": "bin/lost_inputs.py",
+      "payload_sha256": "2c751dfe6d718390bbd715c5c467217f30628df8d62260bad04bcb3b35c35a62"
+    },
+    {
+      "path": "bin/slo_notice.py",
+      "payload_sha256": "2166b012d69702cbf480948c0207fbaffde22ece3d90e18e93cd4693e7c74ec0"
     }
   ],
   "timer_parity": {

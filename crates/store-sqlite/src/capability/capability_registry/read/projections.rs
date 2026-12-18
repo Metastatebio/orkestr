@@ -154,6 +154,10 @@ pub(super) async fn project(
             return one(rows.into_iter().next().map(|(_, item)| item));
         }
         Route::Inputs => return sparse::inputs(tx, owner, chat, request, since).await,
+        Route::DeliveryIntakes => {
+            let conversation = request.query.conversation.as_ref().ok_or(ResourceError::Invalid)?;
+            return sparse::delivery_intakes(tx, owner, &conversation.to_string(), request, since).await;
+        }
         Route::Posts => return operations::posts(tx, scope, request, since, can_read_operator_posts).await,
         Route::Activity => telemetry::activity(tx, owner, after, fetch, since).await,
         Route::Message => {
