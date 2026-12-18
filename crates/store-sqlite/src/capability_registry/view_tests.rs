@@ -165,6 +165,34 @@ async fn chat_view_is_scoped_labelled_and_identical_in_both_channels() {
         chat_channel_c.caps_reply().text,
         "No capabilities are granted to this chat."
     );
+    let token = "1".repeat(64);
+    lab.store
+        .create_service_credential(BROWSER, "synthetic-hash", "sample adapter", &token)
+        .await
+        .unwrap()
+        .unwrap();
+    let adapter = format!("browser:{}", "2".repeat(64));
+    lab.store
+        .exchange_service_session(&token, &adapter)
+        .await
+        .unwrap()
+        .unwrap();
+    for (chat, page) in [
+        (&chat_a, &chat_channel_a),
+        (&chat_b, &chat_channel_b),
+        (&chat_c, &chat_channel_c),
+    ] {
+        let expected = page.caps_reply();
+        let actual = lab
+            .store
+            .chat_caps_for_session(&adapter, &lab.owner, chat)
+            .await
+            .unwrap();
+        assert_eq!(
+            (actual.text, actual.count, actual.more),
+            (expected.text, expected.count, expected.more)
+        );
+    }
     // Another chat's grant cannot read this chat's view, and a revoked grant
     // disappears from the next view.
     assert!(matches!(

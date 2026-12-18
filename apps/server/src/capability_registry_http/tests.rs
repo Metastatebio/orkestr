@@ -22,7 +22,8 @@ async fn capability_registry_routes_enforce_browser_and_chat_scope() {
         .unwrap()
         .unwrap();
     let service_value = "b".repeat(64);
-    lab.state
+    let adapter = lab
+        .state
         .store
         .create_service_credential(
             &browser::stored(&lab.cookie),
@@ -31,6 +32,7 @@ async fn capability_registry_routes_enforce_browser_and_chat_scope() {
             &service_value,
         )
         .await
+        .unwrap()
         .unwrap();
     let service_cookie_value = "c".repeat(64);
     lab.state
@@ -119,8 +121,7 @@ async fn capability_registry_routes_enforce_browser_and_chat_scope() {
     let (code, response) = send(&lab.state, "GET", &scoped, &[&cookie], "").await;
     assert_eq!(code, 200);
     assert_eq!(response["capabilities"], json!([]));
-    // The scoped view and the chat `/caps` reply: same authentication, and an
-    // ungranted chat sees zero entries (the proposal above has no grant).
+    // An ungranted chat sees zero entries (the proposal above has no grant).
     let view = lab.path("/capabilities/view");
     let caps = lab.path("/capabilities/caps");
     for path in [&view, &caps] {
@@ -136,6 +137,67 @@ async fn capability_registry_routes_enforce_browser_and_chat_scope() {
     assert_eq!(
         response["text"],
         "No capabilities are granted to this chat."
+    );
+    assert_eq!(
+        send(&lab.state, "GET", &caps, &[&service_cookie], "").await,
+        (200, response)
+    );
+    for path in [&scoped, &view] {
+        assert_eq!(
+            send(&lab.state, "GET", path, &[&service_cookie], "")
+                .await
+                .0,
+            401
+        );
+    }
+    let alerts = "1".repeat(64);
+    lab.state
+        .store
+        .create_alerts_service_credential(
+            &browser::stored(&lab.cookie),
+            "synthetic-hash",
+            "fixture alerts",
+            &alerts,
+        )
+        .await
+        .unwrap()
+        .unwrap();
+    let alerts_cookie = "2".repeat(64);
+    assert!(lab
+        .state
+        .store
+        .exchange_service_session(&alerts, &browser::stored(&alerts_cookie))
+        .await
+        .unwrap()
+        .is_none());
+    let alerts_bearer = format!("Authorization: Bearer {alerts}");
+    assert_eq!(
+        send(&lab.state, "GET", &caps, &[&alerts_bearer], "")
+            .await
+            .0,
+        401
+    );
+    let other_caps = format!(
+        "/api/v2/conversations/{}/capabilities/caps",
+        uuid::Uuid::new_v4()
+    );
+    assert_eq!(
+        send(&lab.state, "GET", &other_caps, &[&service_cookie], "")
+            .await
+            .0,
+        404
+    );
+    assert!(lab
+        .state
+        .store
+        .revoke_service_credential(&browser::stored(&lab.cookie), &adapter)
+        .await
+        .unwrap());
+    assert_eq!(
+        send(&lab.state, "GET", &caps, &[&service_cookie], "")
+            .await
+            .0,
+        401
     );
     let unknown = format!(
         "/api/v2/conversations/{}/capabilities/view",

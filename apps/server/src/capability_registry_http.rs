@@ -39,12 +39,19 @@ pub(crate) fn router() -> Router<AppState> {
 }
 
 async fn owner_browser(state: &AppState, headers: &HeaderMap) -> Result<String, Error> {
+    Ok(browser_session(state, headers).await?.1)
+}
+
+async fn browser_session(
+    state: &AppState,
+    headers: &HeaderMap,
+) -> Result<(OwnerId, String), Error> {
     if headers.contains_key(AGENT_TIMER_GRANT_HEADER) {
         return Err(unauthorized());
     }
-    browser::owner(state, headers).await?;
-    // The Store rechecks password-session authority in the same transaction.
-    browser::credential(headers)
+    let owner = browser::owner(state, headers).await?;
+    // The Store checks the exact session and its authority in the read transaction.
+    Ok((owner, browser::credential(headers)?))
 }
 
 fn failure(error: ResourceError) -> Error {
@@ -272,6 +279,17 @@ async fn chat_caps(
     peer: DiscoveryPeer,
     Path(id): Path<String>,
 ) -> Result<Response, Error> {
+    if peer.is_none() {
+        let (owner, credential) = browser_session(&state, &headers).await?;
+        let conversation = crate::conversation_resources_http::conversation(&id)?;
+        return Ok(reply(
+            state
+                .store
+                .chat_caps_for_session(&credential, &owner, &conversation)
+                .await
+                .map_err(failure)?,
+        ));
+    }
     let principal = ChatPrincipal::authenticate(&state, &headers, peer).await?;
     let conversation = crate::conversation_resources_http::conversation(&id)?;
     let page = state
