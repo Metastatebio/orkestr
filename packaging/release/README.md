@@ -20,6 +20,13 @@ regular capability receipt checks in effect for all other builds. The first
 candidate uses push `50186226020/1` for `2271f53a`; it must retain the pair from
 that same run because the merge-group archives differ at identical coordinates.
 
+For a release already running from a native merge-queue image, set
+`rollback_baseline: true` on the reviewed image input. Pin both uploads from
+the exact amd64 job that supplied the live release. The producer preserves the
+native Debian bytes under their original coordinates. The Host collector
+accepts this evidence only for a previous lock. Enrollment also requires live
+preimage verification.
+
 The upload contains `packages.json`, `producer-inputs.json`, the five archives
 and the exact input ZIPs. The protected collector uses the attempt's successful
 job and its upload log to bind the upload ID and SHA-256. The job and artifact
