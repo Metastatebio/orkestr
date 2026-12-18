@@ -1,6 +1,7 @@
 //! Publish the Postfix projection into a tracker-readable, private Maildir.
 use super::{Binding, DispatchError};
 use orkestr_v2_mail_reader::{envelope, mime, profile, MailFolder};
+use orkestr_v2_store_sqlite::postfix_mail::AttachmentPolicy;
 use rustix::fs::{open, openat, renameat, unlinkat, AtFlags, Mode, OFlags};
 use serde::Deserialize;
 use std::fs::File;
@@ -47,9 +48,14 @@ impl RustInbox {
         Ok((tmp, new))
     }
 
-    pub fn deliver(&self, key: &str, raw: &[u8]) -> Result<String, DispatchError> {
+    pub fn deliver(
+        &self,
+        key: &str,
+        raw: &[u8],
+        attachment_policy: AttachmentPolicy,
+    ) -> Result<String, DispatchError> {
         let (tmp, new) = self.directories()?;
-        let rendered = reader_mime(raw, key);
+        let rendered = reader_mime(raw, key, attachment_policy);
         let temp_name = format!("postfix-{}", uuid::Uuid::new_v4());
         let published_name = format!("postfix-{key}");
         let mut file = File::from(openat(
@@ -99,7 +105,7 @@ impl From<rustix::io::Errno> for DispatchError {
     }
 }
 
-fn reader_mime(raw: &[u8], key: &str) -> Vec<u8> {
+fn reader_mime(raw: &[u8], key: &str, attachment_policy: AttachmentPolicy) -> Vec<u8> {
     let message = envelope::parse(raw);
     let (headers, _) = mime::split(raw);
     let mut rendered = Vec::new();
@@ -137,11 +143,15 @@ fn reader_mime(raw: &[u8], key: &str) -> Vec<u8> {
         rendered.extend_from_slice(b"Precedence: bulk\n");
     }
     rendered.extend_from_slice(b"Content-Type: text/plain; charset=utf-8\n\n");
-    rendered.extend_from_slice(message.text.as_bytes());
-    for link in &message.links {
-        if !message.text.contains(link) && link.len() <= 2_048 {
-            rendered.push(b'\n');
-            rendered.extend_from_slice(link.as_bytes());
+    // Legacy inspection identifies attachments for custody but returns no part
+    // identities. With quarantine in force, publish headers only.
+    if attachment_policy == AttachmentPolicy::None {
+        rendered.extend_from_slice(message.text.as_bytes());
+        for link in &message.links {
+            if !message.text.contains(link) && link.len() <= 2_048 {
+                rendered.push(b'\n');
+                rendered.extend_from_slice(link.as_bytes());
+            }
         }
     }
     rendered
@@ -152,14 +162,14 @@ mod tests {
     use super::*;
 
     #[test]
-    fn reader_mime_keeps_thread_identity_and_discards_attachment_and_auth_claim() {
+    fn quarantined_mime_keeps_thread_identity_and_discards_body_and_auth_claim() {
         let raw = b"From: Sender <sender@example.test>\r\nSubject: Your application\r\n\
             Message-ID: <reply@example.test>\r\nIn-Reply-To: <sent@example.test>\r\n\
             Authentication-Results: mx.google.com; dkim=pass header.d=example.test\r\n\
             Content-Type: multipart/mixed; boundary=part\r\n\r\n\
             --part\r\nContent-Type: text/plain\r\n\r\nReader text\r\n\
             --part\r\nContent-Type: text/plain; name=sample.txt\r\n\r\nAttachment data\r\n--part--\r\n";
-        let rendered = reader_mime(raw, "fixture");
+        let rendered = reader_mime(raw, "fixture", AttachmentPolicy::Quarantined);
         let message = envelope::parse(&rendered);
         assert_eq!(
             message.message_ref,
@@ -169,10 +179,35 @@ mod tests {
             message.reply_refs,
             [envelope::message_ref("<sent@example.test>")]
         );
-        assert_eq!(message.text, "Reader text");
+        assert!(message.text.is_empty());
         assert_eq!(message.authserv, None);
         assert!(!String::from_utf8(rendered)
             .unwrap()
             .contains("Attachment data"));
+    }
+
+    #[test]
+    fn custody_quarantine_blocks_body_and_links_when_parsers_disagree() {
+        let raw = b"From: sender@example.test\r\nSubject: Fixture\r\nMIME-Version: 1.0\r\n\
+            Content-Type: text/plain\r\nContent-Disposition: attachment (fixture)\r\n\r\n\
+            Synthetic attachment https://attachment.test/private";
+        assert!(!envelope::parse(raw).text.is_empty());
+        assert!(!envelope::parse(raw).links.is_empty());
+        let rendered = reader_mime(raw, "fixture", AttachmentPolicy::Quarantined);
+        let message = envelope::parse(&rendered);
+        assert_eq!(message.subject, "Fixture");
+        assert!(message.text.is_empty());
+        assert!(message.links.is_empty());
+    }
+
+    #[test]
+    fn mail_without_attachments_preserves_reader_text_and_links() {
+        let raw =
+            b"From: sender@example.test\r\nSubject: Fixture\r\nContent-Type: text/html\r\n\r\n\
+            <a href=\"https://example.test/reply\">Reply here</a>";
+        let rendered = reader_mime(raw, "fixture", AttachmentPolicy::None);
+        let message = envelope::parse(&rendered);
+        assert!(message.text.contains("Reply here"));
+        assert_eq!(message.links, ["https://example.test/reply"]);
     }
 }

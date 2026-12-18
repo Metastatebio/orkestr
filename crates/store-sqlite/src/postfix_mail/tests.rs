@@ -28,7 +28,10 @@ async fn legacy_lost_reply_keeps_custody_and_reversal_reuses_the_receipt() {
             .reserve_postfix_mail(&mail, Consumer::Legacy)
             .await
             .unwrap(),
-        Reservation::Pending(Consumer::Legacy)
+        Reservation::Pending {
+            consumer: Consumer::Legacy,
+            attachment_policy: AttachmentPolicy::Quarantined,
+        }
     );
     store.close().await;
 
@@ -39,7 +42,10 @@ async fn legacy_lost_reply_keeps_custody_and_reversal_reuses_the_receipt() {
             .reserve_postfix_mail(&mail, Consumer::Rust)
             .await
             .unwrap(),
-        Reservation::Pending(Consumer::Legacy)
+        Reservation::Pending {
+            consumer: Consumer::Legacy,
+            attachment_policy: AttachmentPolicy::Quarantined,
+        }
     );
     assert!(matches!(
         store
@@ -144,7 +150,10 @@ async fn concurrent_consumers_share_one_reservation_and_binding_changes_conflict
             .reserve_postfix_mail(&rust_mail, Consumer::Rust)
             .await
             .unwrap(),
-        Reservation::Pending(Consumer::Rust)
+        Reservation::Pending {
+            consumer: Consumer::Rust,
+            attachment_policy: AttachmentPolicy::None,
+        }
     );
     let projection = r#"{
         "subject": "synthetic",
@@ -196,7 +205,10 @@ async fn rust_receipt_rejects_body_and_attachment_content_without_accepting_cust
             .reserve_postfix_mail(&mail, Consumer::Rust)
             .await
             .unwrap(),
-        Reservation::Pending(Consumer::Rust)
+        Reservation::Pending {
+            consumer: Consumer::Rust,
+            attachment_policy: AttachmentPolicy::Quarantined,
+        }
     );
 
     for projection in [
