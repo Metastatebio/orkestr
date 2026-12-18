@@ -63,7 +63,7 @@ pub(super) async fn delivery_intakes(
          FROM candidates e
          JOIN messages m ON m.id=e.message_id AND m.owner_id=?1 AND m.conversation_id=?2
          LEFT JOIN reasoning_inbox i ON i.conversation_id=?2 AND i.message_id=e.message_id
-         WHERE unixepoch(e.occurred_at,'subsec')>=?6/1000.0";
+         WHERE m.actor_kind='owner' AND unixepoch(e.occurred_at,'subsec')>=?6/1000.0";
     event_page(tx, owner, chat, request, since, projection).await
 }
 

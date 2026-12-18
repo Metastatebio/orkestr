@@ -57,7 +57,7 @@
     },
     {
       "path": "bin/slo_policy.py",
-      "payload_sha256": "f0d2f1218ec5ed6dd81aff16d34265f6957d4b789c17eb826457ba65e799e1d2",
+      "payload_sha256": "3fb393f76b63d7f86793b65f0b37fa2777264ec5feb41d138faea23232a48165",
       "source_path": "ops/delivery-slo/delivery_slo.py",
       "source_commit": "be0785413c81a102cb2ff9bd7d3b9dc65479234d",
       "source_sha256": "510b0f7a88a1038635c9e5b4e5477addcaed1b0797c8010c6c2e708901a81c1f",

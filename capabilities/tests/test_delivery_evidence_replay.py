@@ -41,7 +41,7 @@ class DeliveryEvidenceReplay(unittest.TestCase):
             path.mkdir()
         (self.root / 'monitor.json').write_text(json.dumps({'activation_at': stamp(NOW - 3600)}))
         (self.root / 'bindings/fixture.json').write_text(json.dumps(dict(remote_thread_id='fixture',
-             conversation_id=CHAT, public_thread_id='public-thread', excluded_public_ids=[])))
+             conversation_id=CHAT, public_thread_id='public-thread', chat_id='fixture-chat', excluded_public_ids=[])))
         self.ledger = self.root / 'ledgers/fixture.sqlite3'
         self.v1 = self.root / 'v1.sqlite3'
         self.relay = self.root / 'relay.sqlite3'
@@ -107,6 +107,33 @@ class DeliveryEvidenceReplay(unittest.TestCase):
             db.execute('INSERT INTO orkestr_thread_messages VALUES(?,?,?,?,?,?)',
                        ('public-thread', 'assistant', 'adapter', json.dumps(data), index + 10, stamp(at)))
 
+    def fast_reply(self, when):
+        self.rows[1]['runs'].append(dict(role='fast', run_id='fast-fixture', state='succeeded'))
+        with closing(sqlite3.connect(self.ledger)) as db, db:
+            data = json.loads(db.execute("SELECT data FROM inputs WHERE public_id='public-final'").fetchone()[0])
+            data['first_response'] = dict(remote_id='fast-remote', run_id='fast-fixture', export_id='fast-export')
+            db.execute("UPDATE inputs SET data=? WHERE public_id='public-final'", (json.dumps(data),))
+            pseudo = dict(public_id='fast-parent', remote_id='fast-remote',
+                          first_response_for=dict(input_id='remote-2', run_id='fast-fixture'))
+            db.execute('INSERT INTO inputs VALUES(?,?)', ('fast-parent', json.dumps(pseudo)))
+            db.execute('INSERT INTO exports VALUES(?,?,?,?,?,?,?)',
+                       ('fast-export', 'fast-remote', '{}', 'delivered', None, 'final', 'quick:fixture'))
+        base = 'timer:' + sha(json.dumps(['public-thread', 'fast-parent'], separators=(',', ':'))) + ':0'
+        with closing(sqlite3.connect(self.root / 'timer-proofs.sqlite3')) as db, db:
+            db.execute('INSERT INTO timer_notification_proofs VALUES(?,?,?,?,?,?)',
+                       (base, 'public-thread', 'fixture-chat', 'fast-parent', 'fast-answer', 'sent'))
+            db.execute('INSERT INTO timer_notification_receipts VALUES(?,?)', (base, '["fixture-fast-provider"]'))
+        parent = dict(id='fast-parent', source='orkestr-v2-timer', role='user', remoteMessageId='fast-remote',
+                      remoteThreadId='fixture', timerId='fast')
+        answer = dict(id='fast-answer', role='assistant', parentMessageId='fast-parent', remoteMessageId='fast-export',
+                      remoteThreadId='fixture', phase='final', deliveryState='delivered',
+                      mirrorOutboxJobId='scoped-relay:' + sha(base)[:40],
+                      whatsappMessageIds=['fixture-fast-provider'], deliveredAt=stamp(when))
+        with closing(sqlite3.connect(self.v1)) as db, db:
+            for index, value in enumerate((parent, answer), start=20):
+                db.execute('INSERT INTO orkestr_thread_messages VALUES(?,?,?,?,?,?)',
+                           ('public-thread', value['role'], 'adapter', json.dumps(value), index, stamp(when)))
+
     def fetch(self, route, query):
         self.assertEqual(route, 'delivery-intakes')
         self.assertEqual(query['conversation'], CHAT)
@@ -118,6 +145,7 @@ class DeliveryEvidenceReplay(unittest.TestCase):
         missing = self.insert('public-breach', NOW - 900, 1)
         delivered = self.insert('public-final', NOW - 800, 2)
         self.export('public-final', delivered, NOW - 710, 2)
+        self.fast_reply(NOW - 770)
         self.export('public-breach', missing, NOW - 700, 1, kind='progress')
         self.insert('public-coordinator', NOW - 420, 3)
         self.projections['posts'] = [dict(conversation_id=CHAT, post_id=OTHER, author='coordinator',
@@ -157,7 +185,7 @@ class DeliveryEvidenceReplay(unittest.TestCase):
             latency.publish(NOW + 6, self.root, self.report, lambda args: notices.append(args))
             [report] = self.report.glob('*.md')
             markdown = report.read_text()
-            self.assertIn('inputs=3 quick=0 finals=3 finals>10min=1', markdown)
+            self.assertIn('inputs=3 quick=1 finals=3 finals>10min=1', markdown)
             self.assertEqual(notices[0][notices[0].index('--body') + 1], markdown)
 
             self.rows[1]['event_id'] = 'another-core-event'
