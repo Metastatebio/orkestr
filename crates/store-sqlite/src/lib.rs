@@ -140,11 +140,11 @@ type CapabilityWriteFence =
 
 #[derive(Clone, Default)]
 struct CapabilityRegistryControls {
+    reads: std::sync::Arc<capability_registry::read::ReadRuntime>,
     writes_held: CapabilityWriteFence,
     lock_operations: bool,
     live_runners: capability_registry::runner::LiveRunners,
     effect_receipts: Option<std::sync::Arc<dyn capability_registry::runner::EffectReceiptLookup>>,
-    reads: std::sync::Arc<capability_registry::read::ReadRuntime>,
 }
 
 #[derive(Clone)]
