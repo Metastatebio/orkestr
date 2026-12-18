@@ -25,7 +25,7 @@
     },
     {
       "path": "bin/inspect",
-      "payload_sha256": "4a3fa866d61ca6bddd9a107d06cdb8ea107def713917269c0d78e9da70e66fa0",
+      "payload_sha256": "f039b506ea4b55bdd0d6f6494b79bf04e0c64960dd6b02fa13ab6c88cb57661b",
       "source_path": "ops/coordinator-tools/v2_owner_ops.mjs",
       "source_commit": "be0785413c81a102cb2ff9bd7d3b9dc65479234d",
       "source_sha256": "e3c58fd1470885523cf6fbe7108cd5e2ead7153f140c48fbe80d83618f05aee3",
@@ -41,7 +41,7 @@
     },
     {
       "path": "schemas/inspect.json",
-      "payload_sha256": "909d7d9f9a70838df0958e50afbdcb3c766219246d317aeb55d043a46f202c74"
+      "payload_sha256": "9668e2a80170fa5a44df1f677324201188035baf9f70a9ae370b27dc0abb3302"
     },
     {
       "path": "schemas/read-result.json",

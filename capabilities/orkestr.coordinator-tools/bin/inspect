@@ -13,11 +13,13 @@ PAGE_MODES = ("held-inputs", "accepted-results")
 MODES = (*LIST_MODES, "execution", "timer", *PAGE_MODES)
 
 
-def inspect(mode, selectors, *, after=None, limit=None, run_id=None):
+def inspect(mode, selectors, *, after=None, resume=None, limit=None, run_id=None):
     if (mode not in MODES or not 1 <= len(selectors) <= 16
             or (mode not in LIST_MODES and len(selectors) != 1)
             or (mode not in PAGE_MODES and (after is not None or limit is not None))
             or (after is not None and after < 0)
+            or (resume is not None and (mode != "accepted-results" or after is not None
+                                        or not 1 <= len(resume) <= 128))
             or (limit is not None and not 1 <= limit <= 50)
             or (run_id is not None and mode != "execution")):
         raise ValueError("inspect_arguments")
@@ -40,6 +42,8 @@ def inspect(mode, selectors, *, after=None, limit=None, run_id=None):
                 query = {"limit": limit if limit is not None else 20}
                 if after is not None:
                     query["after"] = after
+                if resume is not None:
+                    query["resume"] = resume
             if run_id is not None:
                 query["run_id"] = str(UUID(run_id))
             value = request(chat_route(selector, "/" + mode), query=query)
@@ -51,11 +55,14 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("mode", choices=MODES)
     parser.add_argument("selectors", nargs="+")
-    parser.add_argument("--after", type=int)
+    position = parser.add_mutually_exclusive_group()
+    position.add_argument("--after", type=int)
+    position.add_argument("--resume")
     parser.add_argument("--limit", type=int)
     parser.add_argument("--run-id")
     args = parser.parse_args()
-    return emit(lambda: inspect(args.mode, args.selectors, after=args.after, limit=args.limit, run_id=args.run_id))
+    return emit(lambda: inspect(args.mode, args.selectors, after=args.after, resume=args.resume,
+                                limit=args.limit, run_id=args.run_id))
 
 
 if __name__ == "__main__":
