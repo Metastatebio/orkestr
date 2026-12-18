@@ -324,9 +324,9 @@ class Entry:
                 self.save(record)
             raise
         self.retire(record)
-        alert_status = settled if isinstance(settled, str) else None
-        outcome = 'failed' if alert_status == 'refused' else record['result']
-        return outcome, bool(settled), alert_status
+        effects = settled if isinstance(settled, dict) else {}
+        outcome = 'failed' if effects.get('alert_status') == 'refused' else record['result']
+        return outcome, bool(settled), effects
 
     def retire(self, record):
         runner = self.journal.runner

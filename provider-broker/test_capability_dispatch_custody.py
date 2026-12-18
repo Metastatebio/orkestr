@@ -224,6 +224,11 @@ class DispatchGatewayTests(unittest.TestCase):
                 receipt['alert_status'] = self.alert_status
                 if self.alert_status == 'refused':
                     receipt['outcome'] = 'failed'
+                else:
+                    receipt['alert_post_ids'] = {
+                        alert['event_id']: str(uuid.uuid5(uuid.NAMESPACE_URL, alert['event_id']))
+                        for alert in call['operator_alerts']
+                    }
             return 200, receipt
         if path != dispatch.START or not headers.get(gateway.GRANT_HEADER) or not headers.get(dispatch.BROKER_HEADER):
             return 401, {}
@@ -353,7 +358,11 @@ class DispatchGatewayTests(unittest.TestCase):
             self.assertEqual(self.settle_calls[0], self.settle_calls[1])
             self.assertEqual(self.settle_calls[1]['operator_alerts'], [notice])
             self.assertEqual(self.pending(), [])
-            self.assertEqual(self.invoke()['alert_status'], 'committed')
+            replay = self.invoke()
+            self.assertEqual(replay['alert_status'], 'committed')
+            self.assertEqual(replay['alert_post_ids'], {
+                notice['event_id']: str(uuid.uuid5(uuid.NAMESPACE_URL, notice['event_id'])),
+            })
             run.assert_called_once()
         self.assertNotIn('Sample queue', json.dumps(self.lab.audit()))
 

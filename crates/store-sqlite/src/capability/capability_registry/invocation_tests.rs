@@ -1856,6 +1856,7 @@ async fn dispatch_operator_alert_is_atomic_and_deduplicated() {
     let item = json!({"event_id":"fixture:opened", "severity":"warn", "title":"Sample  queue", "summary":"Needs  review"});
     let other = json!({"event_id":"fixture:second", "severity":"info", "title":"Other sample"});
     let expected = ["committed", "committed", "refused", "refused", "refused"];
+    let mut committed_post = None;
     for (index, status) in expected.into_iter().enumerate() {
         call.invocation = Uuid::new_v4();
         if index == 3 {
@@ -1905,9 +1906,20 @@ async fn dispatch_operator_alert_is_atomic_and_deduplicated() {
             },
         };
         let check = |receipt| {
-            assert!(matches!(receipt, DispatchSettlement::Receipt(receipt)
-                if receipt.alert_status.as_deref() == Some(status)
-                    && receipt.outcome == if status == "committed" { "succeeded" } else { "failed" }));
+            let DispatchSettlement::Receipt(receipt) = receipt else {
+                panic!("expected a dispatch receipt");
+            };
+            assert_eq!(receipt.alert_status.as_deref(), Some(status));
+            if status == "committed" {
+                assert_eq!(receipt.outcome, "succeeded");
+                let posts = receipt.alert_post_ids.unwrap();
+                assert_eq!(posts.len(), 1);
+                Some(posts["fixture:opened"])
+            } else {
+                assert_eq!(receipt.outcome, "failed");
+                assert!(receipt.alert_post_ids.is_none());
+                None
+            }
         };
         let (first, replay) = tokio::join!(
             lab.store
@@ -1915,8 +1927,24 @@ async fn dispatch_operator_alert_is_atomic_and_deduplicated() {
             lab.store
                 .settle_capability_dispatch(&settle_token, &settlement),
         );
-        check(first.unwrap());
-        check(replay.unwrap());
+        let post = check(first.unwrap());
+        assert_eq!(check(replay.unwrap()), post);
+        if index == 0 {
+            committed_post = post;
+        } else if status == "committed" {
+            assert_eq!(post, committed_post);
+        }
+        let mut replay_call = call.clone();
+        replay_call.replay_only = true;
+        let DispatchAuthorization::Recorded(replayed) = lab
+            .store
+            .start_capability_dispatch(&broker, &bearer, &issued.grant, &replay_call, boot)
+            .await
+            .unwrap()
+        else {
+            panic!("expected recorded admission");
+        };
+        assert_eq!(check(DispatchSettlement::Receipt(replayed)), post);
         settlement.operator_alerts.clear();
         assert!(matches!(
             lab.store

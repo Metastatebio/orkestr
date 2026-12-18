@@ -49,6 +49,7 @@ pub(super) struct StoredReceipt {
     pub(super) grant_event_seq: i64,
     alert_digest: Option<String>,
     alert_status: Option<String>,
+    alert_post_ids: Option<String>,
     at_ms: i64,
     deadline_at_ms: i64,
     outcome: String,
@@ -66,7 +67,8 @@ async fn stored_receipt(
                 v.capability_id,a.operation,d.grant_event_seq,
                 json_type(d.stop_evidence,'$.abandon') IS NOT NULL AS abandoned,
                 json_extract(d.stop_evidence,'$.alert_digest') AS alert_digest,
-                json_extract(d.stop_evidence,'$.alert_status') AS alert_status
+                json_extract(d.stop_evidence,'$.alert_status') AS alert_status,
+                json_extract(d.stop_evidence,'$.alert_post_ids') AS alert_post_ids
          FROM capability_audit a JOIN capability_dispatch_bindings d ON d.receipt_seq=a.seq
          JOIN capability_versions v ON v.seq=a.capability_seq WHERE a.invocation_id=?",
     )
@@ -176,6 +178,7 @@ impl Store {
                     deadline_at_ms: receipt.deadline_at_ms,
                     outcome: receipt.outcome,
                     alert_status: Some(alert_status),
+                    alert_post_ids: decode_alert_post_ids(receipt.alert_post_ids.as_deref())?,
                 }));
             }
         }
@@ -188,31 +191,35 @@ impl Store {
         }
         let mut outcome = settlement.outcome;
         let mut evidence = serde_json::to_value(&settlement.stop).map_err(unavailable)?;
-        let alert_status = if let Some(digest) = effect_digest {
+        let (alert_status, alert_post_ids) = if let Some(digest) = effect_digest {
             let mut effect = tx.begin().await.map_err(unavailable)?;
-            let status = match alerts::admit(&mut effect, &receipt, settlement, now_ms()).await {
-                Ok(()) => {
-                    effect.commit().await.map_err(unavailable)?;
-                    "committed"
-                }
-                Err(
-                    ResourceError::Invalid
-                    | ResourceError::Unauthorized
-                    | ResourceError::NotFound
-                    | ResourceError::Conflict(_),
-                ) => {
-                    effect.rollback().await.map_err(unavailable)?;
-                    outcome = InvocationOutcome::Failed;
-                    "refused"
-                }
-                Err(error) => return Err(error),
-            };
-            // Store only the replay digest and the result in dispatch evidence.
+            let (status, post_ids) =
+                match alerts::admit(&mut effect, &receipt, settlement, now_ms()).await {
+                    Ok(post_ids) => {
+                        effect.commit().await.map_err(unavailable)?;
+                        ("committed", Some(post_ids))
+                    }
+                    Err(
+                        ResourceError::Invalid
+                        | ResourceError::Unauthorized
+                        | ResourceError::NotFound
+                        | ResourceError::Conflict(_),
+                    ) => {
+                        effect.rollback().await.map_err(unavailable)?;
+                        outcome = InvocationOutcome::Failed;
+                        ("refused", None)
+                    }
+                    Err(error) => return Err(error),
+                };
+            // Keep the effect identifiers with the digest for authenticated replay.
             evidence["alert_digest"] = digest.into();
             evidence["alert_status"] = status.into();
-            Some(status.to_owned())
+            if let Some(ids) = &post_ids {
+                evidence["alert_post_ids"] = serde_json::to_value(ids).map_err(unavailable)?;
+            }
+            (Some(status.to_owned()), post_ids)
         } else {
-            None
+            (None, None)
         };
         let mut saved = self
             .close_dispatch(
@@ -225,6 +232,7 @@ impl Store {
             )
             .await?;
         saved.alert_status = alert_status;
+        saved.alert_post_ids = alert_post_ids;
         self.commit_registry_write(tx).await?;
         Ok(DispatchSettlement::Receipt(saved))
     }
@@ -298,6 +306,7 @@ impl Store {
                     deadline_at_ms,
                     outcome: receipt.outcome.clone(),
                     alert_status: receipt.alert_status.clone(),
+                    alert_post_ids: decode_alert_post_ids(receipt.alert_post_ids.as_deref())?,
                 })
             } else {
                 Err(ResourceError::Conflict("capability_invocation_settled"))
@@ -353,6 +362,7 @@ impl Store {
             deadline_at_ms,
             outcome: recorded.to_owned(),
             alert_status: None,
+            alert_post_ids: None,
         })
     }
 }
