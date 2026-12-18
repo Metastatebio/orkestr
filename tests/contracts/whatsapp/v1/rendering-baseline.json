@@ -134,7 +134,31 @@
         "enabled": false,
         "eligible": false
       }
-    ]
+    ],
+    "path_ledger_footer": {
+      "text": "—\n*Needs you here (1)*\n1 · Use /home/synthetic/cover.txt? Reply 1 + answer",
+      "work": "—\n*This thread*\n🔵 Working · Review [deck](</home/synthetic/My Deck.pdf>)",
+      "items": [
+        {
+          "number": 1,
+          "revision": 1
+        }
+      ]
+    },
+    "path_goal_summary": {
+      "main_goal": {
+        "n": 1,
+        "title": "Review /home/synthetic/private.txt"
+      },
+      "extra_goals": 0,
+      "open_tasks": 0,
+      "open_decisions": 0,
+      "decision_refs": []
+    },
+    "shared_paths": "Sample saved. Grüße 👋\n\n—\n*This thread*\n🔵 Working · Review deck: My Deck.pdf (not attached)\n\n—\n*Needs you here (1)*\n1 · Use cover.txt (not attached)? Reply 1 + answer\n\nGoal 1: Review private.txt (not attached)",
+    "owner_paths": "Sample saved. Grüße 👋\n\n—\n*This thread*\n🔵 Working · Review deck: My Deck.pdf (not attached)\n\n—\n*Needs you here (1)*\n1 · Use /home/synthetic/cover.txt? Reply 1 + answer\n\nGoal 1: Review /home/synthetic/private.txt",
+    "unverified_owner_paths": "Sample saved. Grüße 👋\n\n—\n*This thread*\n🔵 Working · Review deck: My Deck.pdf (not attached)\n\n—\n*Needs you here (1)*\n1 · Use cover.txt (not attached)? Reply 1 + answer\n\nGoal 1: Review private.txt (not attached)",
+    "coordinator_body": "Checking the sample."
   },
   "group": [
     {
@@ -193,6 +217,117 @@
       "text": "🚨 Sample verification unavailable\n\ncodex wk: 80%\nclaude 5h: 90% (1h30) wk: 70%\nq:1 · load:25% · api:0% · help:/help",
       "audience": "participants",
       "recipient": "shared-fixture@g.us"
+    },
+    {
+      "name": "shared_paths",
+      "group": 1,
+      "author": "owner",
+      "input": "shared_paths",
+      "path_footer": true,
+      "owner_only_verified": true,
+      "text": "Sample saved. Grüße 👋\n\n—\n*This thread*\n🔵 Working · Review deck: My Deck.pdf (not attached)\n\n—\n*Needs you here (1)*\n1 · Use cover.txt (not attached)? Reply 1 + answer\n\nGoal 1: Review private.txt (not attached)\n\n🤖 codex fixture-model/high · Agent · msg:*final*\ncodex wk: 80%\nclaude 5h: 90% (1h30) wk: 70%\nq:1 · load:25% · api:0% · help:/help",
+      "audience": "participants",
+      "recipient": "shared-fixture@g.us"
+    },
+    {
+      "name": "owner_paths",
+      "group": 0,
+      "author": "owner",
+      "input": "owner_paths",
+      "path_footer": true,
+      "owner_only_verified": true,
+      "text": "Sample saved. Grüße 👋\n\n—\n*This thread*\n🔵 Working · Review deck: My Deck.pdf (not attached)\n\n—\n*Needs you here (1)*\n1 · Use /home/synthetic/cover.txt? Reply 1 + answer\n\nGoal 1: Review /home/synthetic/private.txt\n\n🤖 codex fixture-model/high · Agent · msg:*final*\ncodex wk: 80%\nclaude 5h: 90% (1h30) wk: 70%\nq:1 · load:25% · api:0% · help:/help",
+      "audience": "owner",
+      "recipient": "owner-fixture@g.us"
+    },
+    {
+      "name": "unverified_owner_paths",
+      "group": 0,
+      "author": "owner",
+      "input": "unverified_owner_paths",
+      "path_footer": true,
+      "owner_only_verified": false,
+      "text": "Sample saved. Grüße 👋\n\n—\n*This thread*\n🔵 Working · Review deck: My Deck.pdf (not attached)\n\n—\n*Needs you here (1)*\n1 · Use cover.txt (not attached)? Reply 1 + answer\n\nGoal 1: Review private.txt (not attached)\n\n🤖 codex fixture-model/high · Agent · msg:*final*\ncodex wk: 80%\nclaude 5h: 90% (1h30) wk: 70%\nq:1 · load:25% · api:0% · help:/help",
+      "audience": "owner",
+      "recipient": "owner-fixture@g.us"
+    },
+    {
+      "name": "coordinator_working",
+      "group": 0,
+      "author": "owner",
+      "input": "coordinator_body",
+      "coordinator_post": {
+        "label": "Coordinator · Working",
+        "verified": true
+      },
+      "text": "Checking the sample.\n\n🤖 Coordinator · 🔵 Working · msg:*update*\ncodex wk: 80%\nclaude 5h: 90% (1h30) wk: 70%\nq:1 · load:25% · api:0% · help:/help",
+      "audience": "owner",
+      "recipient": "owner-fixture@g.us"
+    },
+    {
+      "name": "coordinator_starting",
+      "group": 0,
+      "author": "owner",
+      "input": "coordinator_body",
+      "coordinator_post": {
+        "label": "Coordinator · Starting",
+        "verified": true
+      },
+      "text": "Checking the sample.\n\n🤖 Coordinator · Starting · msg:*update*\ncodex wk: 80%\nclaude 5h: 90% (1h30) wk: 70%\nq:1 · load:25% · api:0% · help:/help",
+      "audience": "owner",
+      "recipient": "owner-fixture@g.us"
+    },
+    {
+      "name": "coordinator_interrupted",
+      "group": 0,
+      "author": "owner",
+      "input": "coordinator_body",
+      "coordinator_post": {
+        "label": "Coordinator · Interrupted",
+        "verified": true
+      },
+      "text": "Checking the sample.\n\n🤖 Coordinator · 🔴 Interrupted · msg:*update*\ncodex wk: 80%\nclaude 5h: 90% (1h30) wk: 70%\nq:1 · load:25% · api:0% · help:/help",
+      "audience": "owner",
+      "recipient": "owner-fixture@g.us"
+    },
+    {
+      "name": "coordinator_answer_part",
+      "group": 0,
+      "author": "owner",
+      "input": "coordinator_body",
+      "coordinator_post": {
+        "label": "Coordinator · Answer part",
+        "verified": true
+      },
+      "text": "Checking the sample.\n\n🤖 Coordinator · Answer part · msg:*update*\ncodex wk: 80%\nclaude 5h: 90% (1h30) wk: 70%\nq:1 · load:25% · api:0% · help:/help",
+      "audience": "owner",
+      "recipient": "owner-fixture@g.us"
+    },
+    {
+      "name": "coordinator_finished",
+      "group": 0,
+      "author": "owner",
+      "input": "coordinator_body",
+      "coordinator_post": {
+        "label": "Coordinator · Finished",
+        "verified": true
+      },
+      "text": "Checking the sample.\n\n🤖 Coordinator · Reply · msg:*final*\ncodex wk: 80%\nclaude 5h: 90% (1h30) wk: 70%\nq:1 · load:25% · api:0% · help:/help",
+      "audience": "owner",
+      "recipient": "owner-fixture@g.us"
+    },
+    {
+      "name": "coordinator_unverified",
+      "group": 0,
+      "author": "owner",
+      "input": "coordinator_body",
+      "coordinator_post": {
+        "label": "Coordinator · Working",
+        "verified": false
+      },
+      "text": "Checking the sample.\n\n🤖 Coordinator · msg:*final*\ncodex wk: 80%\nclaude 5h: 90% (1h30) wk: 70%\nq:1 · load:25% · api:0% · help:/help",
+      "audience": "owner",
+      "recipient": "owner-fixture@g.us"
     }
   ],
   "operator_body": "🚨 Sample verification unavailable",
@@ -248,10 +383,6 @@
       },
       "legacy_relay_raw_silent": true,
       "legacy_relay_export_silent": null,
-      "core": {
-        "outcome": "suppressed",
-        "reason": "no_reply"
-      },
       "render": {
         "outcome": "silent",
         "receipt": {
@@ -276,10 +407,6 @@
       },
       "legacy_relay_raw_silent": true,
       "legacy_relay_export_silent": null,
-      "core": {
-        "outcome": "suppressed",
-        "reason": "no_reply"
-      },
       "render": {
         "outcome": "silent",
         "receipt": {
@@ -304,10 +431,6 @@
       },
       "legacy_relay_raw_silent": true,
       "legacy_relay_export_silent": null,
-      "core": {
-        "outcome": "suppressed",
-        "reason": "no_reply"
-      },
       "render": {
         "outcome": "silent",
         "receipt": {
@@ -332,10 +455,6 @@
       },
       "legacy_relay_raw_silent": true,
       "legacy_relay_export_silent": null,
-      "core": {
-        "outcome": "suppressed",
-        "reason": "no_reply"
-      },
       "render": {
         "outcome": "silent",
         "receipt": {
@@ -361,10 +480,6 @@
       },
       "legacy_relay_raw_silent": true,
       "legacy_relay_export_silent": true,
-      "core": {
-        "outcome": "suppressed",
-        "reason": "no_reply"
-      },
       "render": {
         "outcome": "silent",
         "receipt": {
@@ -390,10 +505,6 @@
       },
       "legacy_relay_raw_silent": true,
       "legacy_relay_export_silent": false,
-      "core": {
-        "outcome": "suppressed",
-        "reason": "no_reply"
-      },
       "render": {
         "outcome": "silent",
         "receipt": {
@@ -419,10 +530,6 @@
       },
       "legacy_relay_raw_silent": true,
       "legacy_relay_export_silent": true,
-      "core": {
-        "outcome": "suppressed",
-        "reason": "no_reply"
-      },
       "render": {
         "outcome": "silent",
         "receipt": {
@@ -448,10 +555,6 @@
       },
       "legacy_relay_raw_silent": true,
       "legacy_relay_export_silent": false,
-      "core": {
-        "outcome": "suppressed",
-        "reason": "no_reply"
-      },
       "render": {
         "outcome": "silent",
         "receipt": {
@@ -477,10 +580,6 @@
       },
       "legacy_relay_raw_silent": false,
       "legacy_relay_export_silent": false,
-      "core": {
-        "outcome": "deliver",
-        "text": "agent: NO_REPLY is a reserved word. Grüße 👋\n\nclosing footer"
-      },
       "render": {
         "outcome": "deliver",
         "audience": "owner",
@@ -505,10 +604,6 @@
       },
       "legacy_relay_raw_silent": false,
       "legacy_relay_export_silent": false,
-      "core": {
-        "outcome": "deliver",
-        "text": "The sample contains NO_REPLY among other words."
-      },
       "render": {
         "outcome": "deliver",
         "audience": "participants",
@@ -533,10 +628,6 @@
       },
       "legacy_relay_raw_silent": false,
       "legacy_relay_export_silent": false,
-      "core": {
-        "outcome": "deliver",
-        "text": "no_reply"
-      },
       "render": {
         "outcome": "deliver",
         "audience": "owner",

@@ -59,12 +59,30 @@ for (const row of fixture.group) {
     delete message.remoteObservedReasoningEffort;
   }
   if (row.system_notice) message.remoteLayer = 'notice';
+  let parent = inputs[row.author];
+  if (row.coordinator_post) {
+    Object.assign(message, {
+      remoteLayer: 'coordinator',
+      remoteIdentitySource: row.coordinator_post.verified ? 'post' : 'run',
+      remoteThreadId: 'thread-fixture',
+      remoteBackend: 'v2',
+    });
+    delete message.remoteProvider;
+    delete message.remoteModel;
+    delete message.remoteObservedReasoningEffort;
+    parent = {
+      ...parent, source: 'orkestr-v2-timer', timerId: 'post', postAuthor: 'coordinator',
+      remoteThreadId: message.remoteThreadId, remoteBackend: message.remoteBackend,
+      text: row.coordinator_post.label,
+    };
+  }
   const timer = row.work_notice ? { timerId: 'work-status' }
-    : row.system_notice ? { timerId: 'post', postAuthor: 'operator' } : null;
+    : row.system_notice ? { timerId: 'post', postAuthor: 'operator' }
+      : row.coordinator_post ? parent : null;
   const deliveryType = timer ? scopedReplyDeliveryType(timer) : 'final';
   const text = fixture.adapter[row.input];
   const chunks = scopedGroupReplyChunks({
-    text, message, thread, messages: [inputs[row.author], queued],
+    text, message, thread, messages: [parent, queued],
     config: groupConfig, formatter, env: {}, deliveryType,
   });
   assert.equal(chunks.length, 1, row.name);

@@ -5,7 +5,7 @@ import os
 from pathlib import Path
 import sys
 import types
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 
 parser = argparse.ArgumentParser(description=__doc__)
 parser.add_argument("--adapter-root", type=Path)
@@ -20,7 +20,7 @@ else:
 
 from v2.compat.v1_runtime import goals_footer, needs_you, work_notices
 from v2.compat.v1_runtime.ledger import Ledger
-from v2.compat.v1_runtime.registry import Registry
+from v2.compat.v1_runtime.registry import Registry, scrubs_paths
 from v2.compat.v1_runtime.worker import Refused, Worker
 
 fixture = json.loads(Path(__file__).with_name("rendering-baseline.json").read_text())
@@ -28,8 +28,11 @@ adapter = fixture["adapter"]
 
 
 class FooterSnapshot:
+    def __init__(self, summary):
+        self.summary = summary
+
     def line(self, rewrite):
-        return goals_footer.compose(adapter["goal_summary"], rewrite)
+        return goals_footer.compose(self.summary, rewrite)
 
 
 # Invoke the existing setting selector and the two final-export composition
@@ -42,9 +45,25 @@ for row in adapter["routine_settings"]:
     enabled = Ledger.routine_footer.fget(settings)
     needs_you.append(reply, adapter["ledger_footer"], include_work=enabled)
     if enabled:
-        goals_footer.append_final(FooterSnapshot(), {}, reply, lambda value: value)
+        goals_footer.append_final(FooterSnapshot(adapter["goal_summary"]), {}, reply, lambda value: value)
     assert reply["text"].encode() == adapter[row["expected"]].encode(), row["name"]
     assert reply["needsYou"]["items"] == adapter["ledger_footer"]["items"], row["name"]
+
+for row in fixture["group"]:
+    if not row.get("path_footer"):
+        continue
+    config = {
+        "owner_only_verified": row["owner_only_verified"],
+        "participants": ["participant-fixture"] if row["audience"] == "participants" else [],
+    }
+    ledger = types.SimpleNamespace(scrub_paths=scrubs_paths(config))
+    reply = {"text": adapter["body"]}
+    needs_you.append(reply, adapter["path_ledger_footer"], include_work=True)
+    Ledger.scrub(ledger, reply)
+    goals_footer.append_final(FooterSnapshot(adapter["path_goal_summary"]), {}, reply,
+                              lambda message: Ledger.scrub(ledger, message))
+    assert reply["text"].encode() == adapter[row["input"]].encode(), row["name"]
+
 
 registry = Registry({}, None, workers=False)
 for row in adapter["work_audience"]:
@@ -82,7 +101,30 @@ def adapter_outcome(row, response):
 
 for row in fixture["no_reply"]:
     assert adapter_outcome(row, "legacy_api") == row["legacy_adapter"], row["name"]
-    expected = {"state": "suppressed"} if row["render"]["outcome"] == "silent" else {
-        "state": "deliver", "text": row["render"]["text"]
-    }
-    assert adapter_outcome(row, "core") == expected, row["name"]
+
+
+# An operator web mirror only acknowledges a suppressed response. A bare
+# deliverable sentinel is still refused when the shared setting is disabled.
+row = next(row for row in fixture["no_reply"] if row["name"] == "owner_honor_disabled_bare")
+render_api = SyntheticRenderApi(row, "legacy_api")
+
+
+def web_call(method, route, payload=None):
+    if (method, route) == ("GET", "/accepted-results?limit=50&after_sequence=0"):
+        return {"results": [{"run_id": "run-fixture", "payload_removed": False,
+                             "payload_id": "payload-fixture"}]}
+    if (method, route) == ("GET", "/payloads/payload-fixture"):
+        return {"run_id": "run-fixture", "text": row["input"]}
+    return render_api.call(method, route, payload)
+
+
+worker = types.SimpleNamespace(call=web_call, provider_identity=Mock(return_value={}), ledger=Mock())
+worker.render_final = types.MethodType(Worker.render_final, worker)
+try:
+    Worker.web_answer(worker, {"sequence": 0, "operator_note": True, "message_id": "operator-fixture"},
+                      "run-fixture")
+except Refused as error:
+    assert str(error) == row["legacy_adapter"]["reason"]
+else:
+    raise AssertionError("operator web mirror accepted a bare deliverable sentinel")
+worker.ledger.complete_web.assert_not_called()

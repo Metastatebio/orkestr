@@ -159,7 +159,7 @@ async fn render(
         .map_err(failure)?;
     Ok(Json(RenderReplyResponse {
         settings_revision: settings.revision,
-        reply: crate::whatsapp_rendering::render_reply_settings(&settings, &request.text),
+        reply: settings.render_reply(&request.text),
     })
     .into_response())
 }

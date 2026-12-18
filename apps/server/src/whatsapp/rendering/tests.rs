@@ -40,6 +40,7 @@ fn destination(group: Option<u64>) -> Destination {
             chat_kind: kind,
         },
         audience,
+        owner_only_verified: audience == Audience::Owner,
         debug_footer_enabled: debug,
         tenant_isolated: false,
     }
@@ -79,8 +80,7 @@ fn debug(fixture: &Value, queue_depth: u64) -> DebugFooter {
     }
 }
 
-fn ledger(fixture: &Value) -> WhatsappLedgerFooter {
-    let ledger = &fixture["adapter"]["ledger_footer"];
+fn ledger(ledger: &Value) -> WhatsappLedgerFooter {
     WhatsappLedgerFooter {
         text: ledger["text"].as_str().unwrap().into(),
         work: ledger["work"].as_str().map(str::to_owned),
@@ -129,12 +129,18 @@ fn whatsapp_rendering_matches_group_and_operator_bytes_and_audience() {
     let mut goal_summary = adapter["goal_summary"].clone();
     goal_summary["decision_refs"] = json!([]);
     let goals = serde_json::from_value(goal_summary).unwrap();
-    let ledger = ledger(&fixture);
+    let routine_ledger = ledger(&adapter["ledger_footer"]);
+    let path_ledger = ledger(&adapter["path_ledger_footer"]);
+    let path_goals = serde_json::from_value(adapter["path_goal_summary"].clone()).unwrap();
     for row in fixture["group"].as_array().unwrap() {
         let mut settings = settings();
-        settings.goal_footer = Some(row["input"] == "routine");
+        let path_footer = row["path_footer"] == true;
+        settings.goal_footer = Some(path_footer || row["input"] == "routine");
         let mut destination = destination(row["group"].as_u64());
         destination.tenant_isolated = row["isolated"] == true;
+        if let Some(verified) = row["owner_only_verified"].as_bool() {
+            destination.owner_only_verified = verified;
+        }
         let (message, items) = if row["work_notice"] == true {
             (
                 Message::Work {
@@ -148,7 +154,28 @@ fn whatsapp_rendering_matches_group_and_operator_bytes_and_audience() {
                 Message::System(adapter["system"].as_str().unwrap()),
                 json!([]),
             )
+        } else if let Some(post_label) = row["coordinator_post"]["label"].as_str() {
+            (
+                Message::Final {
+                    text: adapter["coordinator_body"].as_str().unwrap(),
+                    agent: ObservedAgent {
+                        coordinator: true,
+                        observed_on_post: row["coordinator_post"]["verified"] == true,
+                        post_label: Some(post_label),
+                        ..Default::default()
+                    },
+                    binding_goal_footer: false,
+                    ledger: None,
+                    goals: None,
+                },
+                json!([]),
+            )
         } else {
+            let (ledger, goals) = if path_footer {
+                (&path_ledger, &path_goals)
+            } else {
+                (&routine_ledger, &goals)
+            };
             (
                 Message::Final {
                     text: adapter["body"].as_str().unwrap(),
@@ -159,8 +186,8 @@ fn whatsapp_rendering_matches_group_and_operator_bytes_and_audience() {
                         ..Default::default()
                     },
                     binding_goal_footer: false,
-                    ledger: Some(&ledger),
-                    goals: Some(&goals),
+                    ledger: Some(ledger),
+                    goals: Some(goals),
                 },
                 adapter["ledger_footer"]["items"].clone(),
             )
@@ -191,7 +218,7 @@ fn whatsapp_rendering_matches_group_and_operator_bytes_and_audience() {
 fn whatsapp_rendering_enforces_routine_and_work_visibility() {
     let fixture = fixture();
     let adapter = &fixture["adapter"];
-    let ledger = ledger(&fixture);
+    let ledger = ledger(&fixture["adapter"]["ledger_footer"]);
     let mut goal_summary = adapter["goal_summary"].clone();
     goal_summary["decision_refs"] = json!([]);
     let goals = serde_json::from_value(goal_summary).unwrap();
@@ -258,7 +285,7 @@ fn whatsapp_rendering_enforces_routine_and_work_visibility() {
 #[test]
 fn whatsapp_rendering_silent_receipt_precedes_decoration_for_every_audience() {
     let fixture = fixture();
-    let ledger = ledger(&fixture);
+    let ledger = ledger(&fixture["adapter"]["ledger_footer"]);
     for row in fixture["no_reply"].as_array().unwrap() {
         let mut settings = settings();
         settings.honor_no_reply = row["honor_no_reply"].as_bool().unwrap();

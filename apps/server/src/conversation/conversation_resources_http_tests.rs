@@ -48,7 +48,7 @@ async fn whatsapp_rendering_baseline_preserves_settings_render_outcomes() {
             &body.to_string(),
         )
         .await;
-        let mut expected = row["core"].clone();
+        let mut expected = row["legacy_api"].clone();
         expected["settings_revision"] = revision.clone();
         assert_eq!((status, response), (200, expected), "{}", row["name"]);
     }

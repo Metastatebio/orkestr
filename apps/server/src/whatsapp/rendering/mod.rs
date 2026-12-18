@@ -7,6 +7,7 @@ mod work_notice;
 pub use debug_footer::{DebugFooter, ObservedAgent, ProviderQuota, QuotaStatus, QuotaWindow};
 pub use work_notice::{WorkNotice, WorkNoticeSettings};
 
+use debug_footer::Delivery;
 use orkestr_v2_contracts::{
     is_no_reply,
     ledger::whatsapp_goals::WhatsappGoalsFooter,
@@ -23,6 +24,8 @@ use orkestr_v2_store_sqlite::ledger::WhatsappLedgerFooter;
 pub struct Destination {
     pub scope: Scope,
     pub audience: Audience,
+    /// Membership verification for this chat binding.
+    pub owner_only_verified: bool,
     pub debug_footer_enabled: bool,
     pub tenant_isolated: bool,
 }
@@ -43,16 +46,6 @@ pub enum Message<'a> {
     Operator(&'a str),
 }
 
-/// The legacy settings endpoint keeps its original wire shape.
-pub(crate) fn render_reply_settings(settings: &ConversationSettings, text: &str) -> RenderedReply {
-    if is_no_reply(text) {
-        return RenderedReply::Suppressed {
-            reason: SuppressedReason::NoReply,
-        };
-    }
-    settings.render_reply(text)
-}
-
 /// Render once before enqueue. The dispatcher can persist this decision with
 /// its source identity and reuse the exact deliverable text on retry.
 pub fn render(
@@ -67,8 +60,7 @@ pub fn render(
             reason,
         },
     };
-    let mut needs_you = Vec::new();
-    let (mut text, agent, operator) = match message {
+    let (mut text, agent, operator, needs_you) = match message {
         Message::Final {
             text,
             agent,
@@ -76,7 +68,10 @@ pub fn render(
             ledger,
             goals,
         } => {
-            let text = match render_reply_settings(settings, text) {
+            if is_no_reply(text) {
+                return silent(SilentReason::NoReply);
+            }
+            let text = match settings.render_reply(text) {
                 RenderedReply::Deliver { text } => text,
                 RenderedReply::Suppressed { reason } => {
                     return silent(match reason {
@@ -87,19 +82,10 @@ pub fn render(
             };
             let mut text = debug_footer::strip(&text).to_owned();
             let routine = settings.goal_footer.unwrap_or(binding_goal_footer);
-            if let Some(ledger) = ledger {
-                if let Some(work) = ledger.work.as_deref().filter(|_| routine) {
-                    append(&mut text, work);
-                }
-                if !ledger.text.is_empty() {
-                    append(&mut text, &ledger.text);
-                    needs_you.clone_from(&ledger.items);
-                }
-            }
-            if let Some(goals) = goals.filter(|_| routine) {
-                append(&mut text, &ledger_footer::goals(goals));
-            }
-            (text, Some((agent, "final")), false)
+            let shared =
+                destination.audience == Audience::Participants || !destination.owner_only_verified;
+            let needs_you = ledger_footer::append(&mut text, ledger, goals, routine, shared);
+            (text, Some((agent, Delivery::Final)), false, needs_you)
         }
         Message::Work { notice, visibility } => {
             if destination.scope.chat_kind != ChatKind::Group
@@ -110,12 +96,18 @@ pub fn render(
             }
             (
                 notice.line(),
-                Some((ObservedAgent::default(), "update")),
+                Some((ObservedAgent::default(), Delivery::Update)),
                 false,
+                Vec::new(),
             )
         }
-        Message::System(text) => (debug_footer::strip(text).to_owned(), None, false),
-        Message::Operator(text) => (text.to_owned(), None, true),
+        Message::System(text) => (
+            debug_footer::strip(text).to_owned(),
+            None,
+            false,
+            Vec::new(),
+        ),
+        Message::Operator(text) => (text.to_owned(), None, true, Vec::new()),
     };
     if text.trim().is_empty() {
         return silent(SilentReason::Empty);

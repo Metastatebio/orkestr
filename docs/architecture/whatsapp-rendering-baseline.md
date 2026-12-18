@@ -9,8 +9,8 @@ decision before sending. The WhatsApp Web leaf forwards the text from the
 
 | Output | Selection |
 | --- | --- |
-| Model, provider quota, and queue/load | Enabled groups, including replies to participants, use the reply's observed model identity. The group debug-footer setting and tenant isolation gate this block. An unobserved model stays out of the identity. |
-| Routine goals and `This thread` | The shared `goal_footer` setting takes precedence over the binding default. The combined final appends the work block, Needs you, goals, then the debug footer. |
+| Model, provider quota, and queue/load | Enabled groups, including replies to participants, use the reply's observed model identity. The group debug-footer setting and tenant isolation gate this block. An unobserved model stays out of the identity. A verified coordinator post supplies its own activity label and message type. |
+| Routine goals and `This thread` | The shared `goal_footer` setting takes precedence over the binding default. The combined final appends the work block, Needs you, goals, then the debug footer. The ledger footer uses the adapter's local path rewrite. It neutralizes local links for every audience and rewrites bare local paths in shared or unverified chats. |
 | Needs you | The enrolled conversation's questions and exact request numbers and revisions come from Core's ledger. The routine setting can hide work and goals while the questions remain. [Answer authorization](../v2/task-ledger-architecture.md#157-needs-you-in-whatsapp) uses verified owner input. |
 | Proactive work notices | The relay flag, enabled binding, progress and heartbeat settings, and verified owner-only group membership gate delivery. A group with participants receives no proactive work notice. |
 | Operator and system | Eligible group notices carry compact quota and queue/load lines. An operator direct message carries its original body. Existing trailing legacy debug footers are replaced with one current footer in eligible groups. |
@@ -19,17 +19,15 @@ A final whose entire trimmed text is exactly `NO_REPLY` returns a
 `silent` Core outcome and a receipt with reason `no_reply` and the
 settings revision. The check runs before prefix, footer, or other
 decoration for every WhatsApp audience and either `honor_no_reply` value.
-A reply containing other text is rendered normally. The compatibility
-settings endpoint represents the silent decision as
-`{"outcome":"suppressed","reason":"no_reply"}`, the form the installed
-adapter already accepts.
+A reply containing other text is rendered normally.
 
-The fixture also reproduces the older outputs from the installed
-components. With the legacy settings renderer turned off, the adapter
-refuses a bare deliverable sentinel with `render_shape`, and the scoped
-relay recognizes bare `NO_REPLY` as silent. The legacy settings renderer
-could decorate the sentinel before the adapter saw it. The fixture
-exercises that path and the Core rule against the same inputs.
+The installed adapter still uses `/settings/render`, which applies
+`ConversationSettings::render_reply`. With `honor_no_reply=false` and no
+decoration, it returns the bare text as deliverable and the adapter
+refuses it with `render_shape`. On this path the operator web mirror
+only emits its acknowledgement when the route returns a suppressed
+outcome. The fixtures exercise the compatibility response and the new
+renderer against the same inputs.
 
 ## Verify the renderer
 

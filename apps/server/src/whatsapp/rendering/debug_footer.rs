@@ -6,10 +6,46 @@ pub struct ObservedAgent<'a> {
     pub effort: Option<&'a str>,
     pub coordinator: bool,
     pub observed_on_post: bool,
+    /// Label from the coordinator post that produced this output.
+    pub post_label: Option<&'a str>,
+}
+
+#[derive(Clone, Copy)]
+pub(super) enum Delivery {
+    Final,
+    Update,
+}
+
+impl Delivery {
+    fn label(self) -> &'static str {
+        match self {
+            Self::Final => "final",
+            Self::Update => "update",
+        }
+    }
 }
 
 impl ObservedAgent<'_> {
-    fn line(&self, delivery: &str) -> String {
+    fn post_activity(&self) -> Option<(&'static str, Delivery)> {
+        if !self.coordinator || !self.observed_on_post {
+            return None;
+        }
+        match self.post_label? {
+            "Coordinator · Working" => Some(("🔵 Working", Delivery::Update)),
+            "Coordinator · Starting" => Some(("Starting", Delivery::Update)),
+            "Coordinator · Interrupted" => Some(("🔴 Interrupted", Delivery::Update)),
+            "Coordinator · Answer part" => Some(("Answer part", Delivery::Update)),
+            "Coordinator · Finished" => Some(("Reply", Delivery::Final)),
+            _ => None,
+        }
+    }
+
+    fn line(&self, delivery: Delivery) -> String {
+        let (activity, delivery) = match self.post_activity() {
+            Some((label, delivery)) => (format!(" · {label}"), delivery),
+            None => (String::new(), delivery),
+        };
+        let delivery = delivery.label();
         let role = if self.coordinator {
             "Coordinator"
         } else {
@@ -18,7 +54,7 @@ impl ObservedAgent<'_> {
         let provider = self.provider.filter(|value| observed(value));
         let model = self.model.filter(|value| observed(value));
         if (self.coordinator && !self.observed_on_post) || (provider.is_none() && model.is_none()) {
-            return format!("🤖 {role} · msg:*{delivery}*");
+            return format!("🤖 {role}{activity} · msg:*{delivery}*");
         }
         let provider = provider
             .map(|value| format!("{value} "))
@@ -31,7 +67,7 @@ impl ObservedAgent<'_> {
             )
         });
         let effort = effort.map(|value| format!("/{value}")).unwrap_or_default();
-        format!("🤖 {provider}{model}{effort} · {role} · msg:*{delivery}*")
+        format!("🤖 {provider}{model}{effort} · {role}{activity} · msg:*{delivery}*")
     }
 }
 
@@ -56,7 +92,7 @@ pub struct DebugFooter {
 }
 
 impl DebugFooter {
-    pub(super) fn render(&self, agent: Option<(ObservedAgent<'_>, &str)>) -> String {
+    pub(super) fn render(&self, agent: Option<(ObservedAgent<'_>, Delivery)>) -> String {
         let codex = self.codex.line("codex", self.now_ms);
         let claude = self.claude.line("claude", self.now_ms);
         let (queued, load, cpu) = (self.queue_depth, self.load_pct, self.process_cpu_pct);
