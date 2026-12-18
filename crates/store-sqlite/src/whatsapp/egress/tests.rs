@@ -87,13 +87,13 @@ impl Case {
         let peer = SenderPeer {
             account_id: route.account_id.clone(),
             grant_id: id("fixture-peer"),
-            epoch: 2,
+            epoch: 1,
         };
         sqlx::query(
             "INSERT INTO whatsapp_transport_accounts(account_id,peer_id,session_epoch,enabled,session_active)
-             VALUES('fixture-account','fixture-peer','0000000000000000002',1,1);
+             VALUES('fixture-account','fixture-peer','0000000000000000001',1,1);
              INSERT INTO whatsapp_sender_accounts(account_id,epoch,owner_kind,state)
-             VALUES('fixture-account',1,'core','inactive');",
+             VALUES('fixture-account',0,'core','inactive');",
         )
         .execute(&store.pool).await.unwrap();
         sqlx::query(
@@ -451,6 +451,54 @@ async fn binding_generation_and_competing_legacy_reservation_are_fenced() {
         Err(RuntimeStoreError::Fenced)
     );
     assert!(writes.is_empty());
+}
+
+#[tokio::test]
+async fn contradictory_proof_holds_the_send_and_retains_both_observations() {
+    let f = Case::new().await;
+    let send = f
+        .queue("stable-effect", "fixture body")
+        .await
+        .unwrap()
+        .remove(0);
+    let mut writes = Vec::new();
+    f.send(f.begin(&send, None).await.unwrap(), &mut writes)
+        .await
+        .unwrap();
+    let attempt = attempt_id(&writes[0]);
+    let refusal = CorrelatedOutcome::Failure {
+        code: "transport_unavailable".into(),
+        dispatch: "not_attempted".into(),
+        retryable_pre_invocation: true,
+    };
+    f.store
+        .record_whatsapp_outcome(&f.peer, &f.route, &send, attempt, 10, &refusal)
+        .await
+        .unwrap();
+    let acceptance = CorrelatedOutcome::Receipt {
+        id: id("receipt-conflict"),
+        state: DeliveryState::Accepted,
+        provider_message_id: Some(id("true_123@g.us_CONTRADICTION")),
+    };
+    assert_eq!(
+        f.store
+            .record_whatsapp_outcome(&f.peer, &f.route, &send, attempt, 20, &acceptance)
+            .await,
+        Err(RuntimeStoreError::Conflict),
+    );
+    assert_eq!(f.state(&send).await, "terminal_unknown");
+    assert!(matches!(
+        f.begin(&send, None).await,
+        Err(RuntimeStoreError::Fenced)
+    ));
+    let evidence: i64 =
+        sqlx::query_scalar("SELECT count(*) FROM whatsapp_send_evidence WHERE attempt_id=?")
+            .bind(attempt)
+            .fetch_one(&f.store.pool)
+            .await
+            .unwrap();
+    assert_eq!(evidence, 2);
+    assert_eq!(writes.len(), 1);
 }
 
 /// Reverse the unused egress schema before an isolated fixture rewinds 0142.

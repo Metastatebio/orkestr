@@ -65,8 +65,8 @@ pub use restricted::{
     SESSION_GRANT_TTL_MS,
 };
 pub use sidebar::{EventTime, SidebarConversation, SidebarConversations};
-pub use whatsapp_chats::WhatsAppChatIdentity;
 pub use whatsapp::egress as whatsapp_egress;
+pub use whatsapp_chats::WhatsAppChatIdentity;
 #[path = "runtime_support/fixture_runtime/mod.rs"]
 pub mod fixture_runtime;
 pub use conversation_export::{
