@@ -296,6 +296,32 @@ class DispatchGatewayTests(unittest.TestCase):
         self.assertEqual(self.pending(), [])
         self.assertEqual(self.lab.launched(), [])
 
+    def test_settlement_conflict_alerts_once_across_restart_and_keeps_retrying(self):
+        self.settle_status = 409
+        with patch.object(dispatch.syslog, 'syslog') as alert:
+            result = self.invoke()
+            self.assertFalse(result['settled'])
+            [path] = self.pending()
+            self.gateway.core.selected = None
+            restarted = dispatch.Journal(self.journal.path, self.gateway.core, self.gateway.runner)
+            self.addCleanup(lambda: restarted.scan.close() if restarted.scan is not None else None)
+            with patch.object(gateway.threading, 'Thread') as thread:
+                recovery = gateway.Gateway(self.gateway.core, self.gateway.installed, self.gateway.runner,
+                                           self.gateway.audit, journal=restarted, recovery_only=True)
+                self.assertIsNone(recovery.journal)
+                thread.assert_called_once_with(target=recovery.reconcile, args=(restarted,),
+                                               name='capability-recovery', daemon=True)
+            for _ in range(3):
+                restarted.reconcile()
+            self.assertGreater(len(self.settle_calls), 1)
+            self.assertEqual(self.pending(), [path])
+            alert.assert_called_once_with(dispatch.syslog.LOG_ERR,
+                                          'ALERT orkestr-v2-manager capability_dispatch_settlement_conflict '
+                                          f'invocation={path.name} status=409')
+            self.settle_status = 200
+            restarted.reconcile()
+            self.assertEqual(self.pending(), [])
+
     def test_watcher_claim_starts_and_settles_same_attempt(self):
         capability = 'example.watcher'
         self.lab.add_package(capability, {'check': {'permissions': ['core:read:conversation'],

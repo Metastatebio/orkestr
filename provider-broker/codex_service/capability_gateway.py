@@ -315,6 +315,8 @@ class CoreHttp:
             raise Refused('capability_core_unavailable') from None
         finally:
             connection.close()
+        if response.status == 409 and path == dispatch.SETTLE:
+            raise dispatch.SettlementConflict('capability_core_denied')
         require(response.status not in (401, 403, 404, 409), 'capability_core_denied')
         require(response.status == 200 and len(body) <= MAX_CORE_BODY, 'capability_core_unavailable')
         return _json(body, 'capability_registry_reply')
@@ -1197,20 +1199,21 @@ class Job:
 
 class Gateway:
     def __init__(self, core, installed, runner, audit, timeout_ms=DEFAULT_TIMEOUT_MS,
-                 clock=time.time, slots=MAX_CONCURRENT, journal=None, watchers=()):
+                 clock=time.time, slots=MAX_CONCURRENT, journal=None, watchers=(), recovery_only=False):
         require(type(timeout_ms) is int and 1000 <= timeout_ms <= 25000, 'capability_gateway_timeout')
         self.core, self.installed, self.runner, self.audit = core, installed, runner, audit
         self.timeout_ms, self.clock = timeout_ms, clock
         self.slots = threading.BoundedSemaphore(slots)
-        self.journal = journal
+        self.journal = None if recovery_only else journal
         if journal is not None:
-            threading.Thread(target=self.reconcile, name='capability-recovery', daemon=True).start()
-            if watchers:
+            threading.Thread(target=self.reconcile, args=(journal,),
+                             name='capability-recovery', daemon=True).start()
+            if watchers and self.journal is not None:
                 threading.Thread(target=self.watch, args=(watchers,), name='capability-watchers', daemon=True).start()
 
-    def reconcile(self):
+    def reconcile(self, journal):
         while True:
-            self.journal.reconcile()
+            journal.reconcile()
             time.sleep(2)
 
     def watch(self, watchers):
@@ -1597,8 +1600,10 @@ def configured(package):
     core = CoreHttp(package.data / CORE_SOCKET, runtime['agent_timer_grants']['source'], package.authority_uid)
     core.selected = value.get('dispatch_version')
     runner = SystemdRunner(value['runner'])
-    journal = dispatch.Journal(package.ledger_directory / 'capability-dispatch', core, runner) \
-        if core.selected is not None else None
+    journal_path = package.ledger_directory / 'capability-dispatch'
+    journal = dispatch.Journal(journal_path, core, runner) \
+        if core.selected is not None or journal_path.exists() else None
     return Gateway(core, Installed(value['installed']), runner,
                    Audit(package.ledger_directory / 'capability-gateway-audit'),
-                   value.get('timeout_ms', DEFAULT_TIMEOUT_MS), journal=journal, watchers=value.get('watchers', ()))
+                   value.get('timeout_ms', DEFAULT_TIMEOUT_MS), journal=journal, watchers=value.get('watchers', ()),
+                   recovery_only=core.selected is None)

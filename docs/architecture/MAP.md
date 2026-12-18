@@ -25,7 +25,7 @@ and the tracked files. Do not edit by hand; CI regenerates it and fails on a dif
 | [`local-install`](../../local-install/README.md) | Unprivileged launcher and installer helpers for the directory package: explicit homes and ports, install state and recovery. | 21 | Python 15, Shell 3, JSON 1, Markdown 1 |
 | [`migration`](../../migration/README.md) | Inert tools that validate and plan migration of a V1 snapshot into Core state; they do not touch live data. | 36 | Python 33, JSON 2, Markdown 1 |
 | [`packaging`](../../packaging/README.md) | Builds and verifies release artifacts: directory package, OSS Docker image, desktop bundle, persistent service package and candidate acceptance. | 114 | Python 88, Markdown 9, Shell 3, JSON 2, YAML 2, JS/TS 1 |
-| [`provider-broker`](../../provider-broker/README.md) | Trusted Python standard-library broker, separate from untrusted workers. | 236 | Python 231, JSON 4, Markdown 1 |
+| [`provider-broker`](../../provider-broker/README.md) | Trusted Python standard-library broker, separate from untrusted workers. | 238 | Python 233, JSON 4, Markdown 1 |
 | [`recipes`](../../recipes/README.md) | Declarative rule packs consumed by Core features. | 2 | JSON 1, Markdown 1 |
 | [`scripts`](../../scripts/README.md) | Release, deploy, security and SRE scripts (Node and Python) invoked by CI and operators. | 82 | JS/TS 51, Python 20, Shell 6, JSON 3, Markdown 1, TOML 1 |
 | [`skills`](../../skills/README.md) | Agent skills shipped with the product. | 2 | Markdown 2 |

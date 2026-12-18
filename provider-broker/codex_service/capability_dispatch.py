@@ -11,6 +11,7 @@ import socket
 import stat
 import struct
 import subprocess
+import syslog
 import time
 from urllib.parse import urlencode
 
@@ -25,6 +26,10 @@ RUNNER_SOCKET = '/run/orkestr/core-read.sock'
 BOOT_ID = Path('/proc/sys/kernel/random/boot_id')
 MAX_SECRET = 16 * 1024
 STOP_MARGIN_MS = 350
+
+
+class SettlementConflict(Refused):
+    """Core returned HTTP 409 for this settlement."""
 
 # PID 1 starts this separately from both caller and runner. Close the gate
 # before cgroup.kill: a start queued after this cannot pass ExecCondition.
@@ -286,7 +291,16 @@ class Entry:
             self.save(record)
         token = record.get('settle_token')
         require(token is not None, 'capability_settlement_unknown')
-        settled = self.journal.core.settle_dispatch(call, record['result'], record['stop'], token)
+        try:
+            settled = self.journal.core.settle_dispatch(call, record['result'], record['stop'], token)
+        except SettlementConflict:
+            if not record.get('conflict_alerted'):
+                invocation = identifier(call['invocation'])
+                syslog.syslog(syslog.LOG_ERR, 'ALERT orkestr-v2-manager capability_dispatch_settlement_conflict '
+                              f'invocation={invocation} status=409')
+                record['conflict_alerted'] = True
+                self.save(record)
+            raise
         self.retire(record)
         return record['result'], settled
 
