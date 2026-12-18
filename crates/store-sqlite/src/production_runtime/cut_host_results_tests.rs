@@ -1,4 +1,5 @@
 use super::*;
+use orkestr_v2_contracts::MessageInput;
 
 fn result(operation: Uuid, suffix: &str) -> MessageInput {
     MessageInput {
