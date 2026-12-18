@@ -1,0 +1,18 @@
+{
+  "type": "object",
+  "properties": {
+    "conversation": {
+      "type": "string",
+      "format": "uuid"
+    },
+    "payload": {
+      "type": "string",
+      "format": "uuid"
+    }
+  },
+  "required": [
+    "conversation",
+    "payload"
+  ],
+  "additionalProperties": false
+}

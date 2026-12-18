@@ -25,7 +25,7 @@
     },
     {
       "path": "bin/watch",
-      "payload_sha256": "4abbc99a4ead9621f408d461e9e1ff33c77d6d72fb8bdc9cbd5136a599ccc5fd",
+      "payload_sha256": "d158e0bcb6240dfa649fae2baa9bb84ebcdb7993583db3691741204b04fe1926",
       "source_path": "ops/chat-session-health/orkestr-chat-session-health",
       "source_commit": "be0785413c81a102cb2ff9bd7d3b9dc65479234d",
       "source_sha256": "c9d1256e3dd0f74480c647d0d934534eb7d497cc8dec88e4a20b471efc5900c7",

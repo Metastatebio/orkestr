@@ -1,0 +1,29 @@
+#!/usr/bin/python3 -ISB
+"""Read one canonical accepted result from the invocation chat."""
+import argparse
+from pathlib import Path
+import sys
+from uuid import UUID
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from core_read import ReadRefused, chat_route, request, emit
+
+
+def read_result(conversation, payload):
+    payload = str(UUID(payload))
+    result = request(chat_route(conversation, f"/payloads/{payload}"))
+    if (result["conversation_id"], result["payload_id"]) != (str(UUID(conversation)), payload):
+        raise ReadRefused("result_scope")
+    return result
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--conversation", required=True)
+    parser.add_argument("--payload", required=True)
+    args = parser.parse_args()
+    return emit(lambda: read_result(args.conversation, args.payload))
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

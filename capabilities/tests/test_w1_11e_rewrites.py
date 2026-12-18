@@ -98,12 +98,16 @@ class Rewrites(unittest.TestCase):
             "conversations": [{"conversation_id": CHAT, "name": "  A   chat "},
                               {"conversation_id": OTHER, "name": "Retired chat"}],
             "bindings": [{"conversation_id": CHAT, "state": "ready"}, {"conversation_id": OTHER, "state": "retired"}],
-            "run-health": [{"conversation_id": CHAT, "streak_truncated": True, "failure_streak": 3}],
+            "run-health": [{"conversation_id": CHAT, "streak_truncated": True, "failure_streak": 3,
+                            "last_success_run_id": "success", "latest_failure": {"event_id": "failure"}}],
         }
         with patch.object(tool, "pages", projected(fixtures)):
             result = tool.observe()
         self.assertEqual(result, {"rows": [{"name": "A chat", "largest_session_bytes": None, "failed_run_streak": 3}],
-                                  "session_sizes_available": False, "truncated_streaks": 1})
+                                  "session_sizes_available": False, "truncated_streaks": 1,
+                                  "failure_evidence": [{"conversation_id": CHAT, "last_success_run_id": "success",
+                                                        "latest_failure": {"event_id": "failure"},
+                                                        "streak_truncated": True}]})
         if HOST:
             legacy = host_defs(CHAT_HEALTH, {"report"}, json=json)
             output = StringIO()
@@ -145,7 +149,8 @@ class Rewrites(unittest.TestCase):
             "conversations": [{"conversation_id": CHAT, "settings": {"provider": "codex"}}],
             "bindings": [binding, {**binding, "state": "busy"}, {**binding, "role": "worker", "state": "busy"}],
             "windows": [],
-            "activity": [{"conversation_id": CHAT, "pending_inbox": 0, "last_human_input_ms": None}],
+            "activity": [{"conversation_id": CHAT, "pending_inbox": 0, "fresh_session_input": {
+                "last_accepted_at_ms": None, "history_truncated": False}}],
             "run-health": [{"conversation_id": CHAT, "runs_since": 1, "history_truncated": False}],
             "timers": [{"conversation_id": OTHER, "next_due_ms": NOW, "namespace": "different-chat"}],
         }
@@ -153,17 +158,23 @@ class Rewrites(unittest.TestCase):
             self.assertEqual(tool.observe(NOW)["rows"], [
                 {"conversation_id": CHAT, "quiet": True, "quiet_reason": "",
                  "runs_recent": 1, "history_truncated": False}])
+            fixtures["activity"][0]["fresh_session_input"]["history_truncated"] = True
+            self.assertEqual(tool.observe(NOW)["rows"][0]["quiet_reason"], "recent input history is incomplete")
 
     def test_deadline_cut_lookback_and_window_targets(self):
         tool = load("platform.deadline-continuation")
         cut = {"run_id": "synthetic-run", "conversation_id": CHAT, "cut_at_ms": NOW,
-               "undelivered_results": [{"request_key": "automatic-host-result-fixture"}]}
+               "input_accepted_at_ms": NOW - 1000,
+               "undelivered_results": [{"request_key": "automatic-host-result-fixture"}],
+               "result_evidence": {"truncated": True, "items": [{"disposition": "held_by_cut"}]}}
         active = {"conversation_id": CHAT, "window_id": "synthetic-window", "generation": 2, "state": "active"}
         fixtures = {"deadline-cuts": [cut, {**cut, "cut_at_ms": NOW - tool.LOOKBACK_MS - 1}], "windows": [active]}
         with patch.object(tool, "pages", projected(fixtures)):
             observed, = tool.observe(NOW)["cuts"]
         self.assertEqual(observed["client_message_id"], "deadline-continuation-synthetic-run")
         self.assertEqual(observed["projected_undelivered_results"], 1)
+        self.assertEqual(observed["result_dispositions"], {"held_by_cut": 1})
+        self.assertTrue(observed["result_evidence_truncated"])
         self.assertEqual(observed["window_target"], {"expected_generation": 2, "window_id": "synthetic-window",
                                                       "predecessor_window_id": None})
         if HOST:
@@ -178,7 +189,8 @@ class Rewrites(unittest.TestCase):
     def test_delivery_slo_preserves_anchors_and_never_reports_slo(self):
         tool = load("platform.delivery-slo")
         post = {"conversation_id": CHAT, "post_id": "synthetic-post", "author": "coordinator",
-                "created_ms": NOW, "delivered_ms": None, "after_sequence": 7}
+                "created_ms": NOW, "delivered_ms": None, "after_sequence": 7,
+                "inbox_parent": {"status": "sequence_anchor", "message_id": "prior-fixture-input"}}
         fixtures = {"activity": [{"conversation_id": CHAT, "pending_inbox": 2}],
                     "window-queue": [{"conversation_id": CHAT, "state": "queued"},
                                      {"conversation_id": CHAT, "state": "withdrawn"}],
@@ -190,6 +202,7 @@ class Rewrites(unittest.TestCase):
         item, = row["posts"]
         self.assertEqual((row["pending_inbox"], row["queued_windows"], item["after_sequence"]), (2, 1, 7))
         self.assertIsNone(item["delivered_ms"])
+        self.assertEqual(item["inbox_parent"], post["inbox_parent"])
         if HOST:
             oracle = host_defs(DELIVERY, {"coordinator_posts"}, re=re)["coordinator_posts"]
 
@@ -213,18 +226,28 @@ class Rewrites(unittest.TestCase):
         if HOST:
             oracle = host_defs(DELIVERY, {"coordinator_post_times"})["coordinator_post_times"]
             self.assertEqual(expected, oracle(SimpleNamespace(execute=lambda *_: rows), CHAT))
+        post = {**one, "post_id": "post", "inbox_parent": {"status": "sequence_anchor", "message_id": "inbox"}}
+        explicit = {**post, "post_id": "explicit", "inbox_parent": {"status": "explicit_unverified"}}
+        with patch.object(tool, "pages", projected({"conversations": [], "posts": [post, explicit]})):
+            self.assertEqual(tool.observe(NOW)["rows"][0]["coordinator_sequence_anchors"], [
+                {"post_id": "post", "message_id": "inbox", "answer_ms": NOW + 2_000}])
 
     def test_queue_preserves_warning_and_ignores_queued(self):
         tool = load("platform.window-queue-watch")
         rows = [{"position": 1, "conversation_id": CHAT, "event_id": "one",
                  "input_kind": "host_result", "state": "withdrawn", "withdrawal": "input_unavailable",
+                 "source_run": {"run_id": "source", "terminal_kind": "accepted"},
                  "stale_handback": {"verdict": "warning", "reason": "internal_evidence_unverified"}}]
         fixtures = {"window-queue": [*rows, {**rows[0], "state": "queued", "event_id": "two"}]}
         with patch.object(tool, "pages", projected(fixtures)):
             item, = tool.observe()["withdrawals"]
         self.assertEqual(item, {"kind": "withdrawn", "conversation": CHAT, "event": "one", "cause": "input_unavailable",
                                 "input_kind": "host_result", "handback_verdict": "warning",
-                                "handback_reason": "internal_evidence_unverified"})
+                                "handback_reason": "internal_evidence_unverified", "source_run": rows[0]["source_run"]})
+        with patch.object(tool, "request", return_value={**rows[0], "event_id": CHAT}) as call:
+            exact, = tool.observe(CHAT)["withdrawals"]
+            self.assertEqual(exact["event"], CHAT)
+            call.assert_called_once_with(f"window-queue/{CHAT}")
         if HOST:
             oracle = host_defs(WINDOW, {"input_kind", "HUMAN_AUTHORS"})["input_kind"]
             self.assertEqual(item["input_kind"], oracle("automatic-host-result-fixture", "v1_agent"))
@@ -291,6 +314,18 @@ class Rewrites(unittest.TestCase):
             script += 'console.log(JSON.stringify(pick(d, ["state","controller_armed","controller_hold","revision","generation","next_due_ms"])));'
             legacy = json.loads(subprocess.check_output(["node", "--eval", script], text=True))
             self.assertEqual(observed, {key: legacy[key] for key in observed})
+        with patch.object(tool, "request", return_value={"items": [], "next_after": None}) as call:
+            tool.inspect("held-inputs", [CHAT], after=5, limit=4)
+            call.assert_called_once_with(f"conversations/{CHAT}/held-inputs", query={"after": 5, "limit": 4})
+        with self.assertRaises(ValueError):
+            tool.inspect("accepted-results", [CHAT, OTHER])
+        with self.assertRaises(ValueError):
+            tool.inspect("accepted-results", [CHAT], limit=51)
+        body = load("orkestr.coordinator-tools", "read-result")
+        with patch.object(body, "request", return_value={"conversation_id": CHAT, "payload_id": OTHER, "text": "fixture"}):
+            self.assertEqual(body.read_result(CHAT, OTHER)["text"], "fixture")
+            with self.assertRaises(body.ReadRefused):
+                body.read_result(OTHER, CHAT)
 
     def test_grant_dry_run_state_and_decision_matrix(self):
         tool = load("orkestr.local-files")
@@ -327,14 +362,17 @@ class Rewrites(unittest.TestCase):
     def test_model_settings_and_chat_label(self):
         model = load("orkestr.model-switch")
         facts = load("orkestr.facts")
-        settings = {"provider": "claude", "model": "fixture-model", "reasoning_effort": "high", "revision": 4}
+        settings = {"provider": "claude", "model": "fixture-model", "reasoning_effort": "high", "revision": 4,
+                    "updated_at_ms": 9}
         directory = {"conversation_id": CHAT, "name": "  Sample  chat  ", "settings": settings}
-        with patch.object(model, "request", return_value=directory), patch.object(model, "pages", projected({
-            f"conversations/{CHAT}/provider-policy": ["fixture-rule"], "windows": []})):
+        handoff = {"conversation_id": CHAT, "window": None, "continuity_ready": False}
+        with patch.object(model, "request", side_effect=[directory, handoff]), patch.object(model, "pages", projected({
+            f"conversations/{CHAT}/provider-policy": ["fixture-rule"]})):
             observed = model.inspect(CHAT)
         expected = {"provider": "claude", "model": "fixture-model", "effort": "high", "revision": 4}
         self.assertEqual({key: observed[key] for key in expected}, expected)
         self.assertEqual(observed["provider_policy_rule_ids"], ["fixture-rule"])
+        self.assertEqual(observed["handoff"], handoff)
         if HOST:
             def execute(query):
                 if "conversation_directory" in query:
