@@ -813,6 +813,14 @@ mod tests {
                 Err(ResourceError::NotFound)
             );
         }
+        let upper = cursor.to_ascii_uppercase();
+        if upper != cursor {
+            request.query.resume = Some(upper);
+            assert_eq!(
+                read(db, scope, request, now).await,
+                Err(ResourceError::NotFound)
+            );
+        }
 
         request.query.resume = Some(cursor.into());
         request.query.newest = None;

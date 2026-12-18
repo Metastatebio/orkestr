@@ -160,7 +160,9 @@ impl CursorScope {
     }
 
     fn open(&self, token: &str) -> Result<i64> {
-        let mut token = hex::<{ NONCE_LEN + 8 + 16 }>(token).ok_or(ResourceError::NotFound)?;
+        let mut token = hex::<{ NONCE_LEN + 8 + 16 }>(token)
+            .filter(|_| !token.bytes().any(|byte| byte.is_ascii_uppercase()))
+            .ok_or(ResourceError::NotFound)?;
         let (nonce, sealed) = token.split_at_mut(NONCE_LEN);
         let nonce = Nonce::try_assume_unique_for_key(nonce).map_err(|_| ResourceError::NotFound)?;
         let position = Self::key()?
