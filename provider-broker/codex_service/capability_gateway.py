@@ -229,9 +229,15 @@ def status(row):
     return {key: row[key] for key in ('id', 'version', 'owner', 'kind', 'lifecycle', 'health', 'last_run_at_ms')}
 
 
-def callable_status(row):
+def registry_eligible(row):
     """Core already filters the running agent's view; refuse anything else too."""
     return row['kind'] == 'host_tool' and row['lifecycle'] == 'active' and row['health'] == 'healthy'
+
+
+def discovery_status(reason=None):
+    if reason is None:
+        return {'registry_eligible': True, 'callable': True, 'status': 'callable'}
+    return {'registry_eligible': True, 'callable': False, 'reason': reason, 'status': 'not callable: ' + reason}
 
 
 class CoreHttp:
@@ -242,6 +248,9 @@ class CoreHttp:
     exposes a dispatch binding for this gateway, a call is refused before any
     runner exists. See the W1-04 proposal for that binding.
     """
+
+    # W1-04b sets this only after the dispatch route and its fencing are implemented.
+    DISPATCH_VERSION = None
 
     def __init__(self, path, grants, authority_uid, timeout=CORE_TIMEOUT_S):
         self.path, self.grants = Path(path), grants
@@ -305,6 +314,9 @@ class CoreHttp:
             return json.loads(body.decode('utf-8', 'strict'), object_pairs_hook=unique)
         except (ValueError, UnicodeError, Refused):
             raise Refused('capability_registry_reply') from None
+
+    def dispatch_available(self, conversation):
+        return False
 
     def authorize(self, conversation, call):
         raise Refused('capability_dispatch_unavailable')
@@ -470,6 +482,15 @@ class Package:
         check_schema(value)
         return value
 
+    def verified_payload(self):
+        """Read and verify every file within the runner's payload limits."""
+        total = 0
+        for relative, meta in self.files.items():
+            raw = self.verified(relative, MAX_PACKAGE_FILE)
+            total += len(raw)
+            require(total <= MAX_PACKAGE, 'capability_package_custody')
+            yield relative, raw, meta['executable']
+
     def snapshot(self, name, invocation, staging):
         """Populate a private chroot from the exact bytes hashed on this read."""
         self.operation(name)
@@ -477,15 +498,11 @@ class Package:
         root = directory / 'root'
         try:
             root.mkdir(mode=0o755)
-            total = 0
-            for relative, meta in self.files.items():
-                raw = self.verified(relative, MAX_PACKAGE_FILE)
-                total += len(raw)
-                require(total <= MAX_PACKAGE, 'capability_package_custody')
+            for relative, raw, executable in self.verified_payload():
                 target = root / relative
                 target.parent.mkdir(mode=0o755, parents=True, exist_ok=True)
                 target.write_bytes(raw)
-                target.chmod(0o555 if meta['executable'] else 0o444)
+                target.chmod(0o555 if executable else 0o444)
             gate = directory / 'admission'
             gate.touch(mode=0o600)
             return Snapshot(directory, root, gate)
@@ -1071,7 +1088,7 @@ class Gateway:
         return self.call(scope, arguments, request_key, job)
 
     def granted(self, conversation):
-        return [row for row in self.core.granted(conversation) if callable_status(row)]
+        return [row for row in self.core.granted(conversation) if registry_eligible(row)]
 
     def entry(self, conversation, capability, version=None):
         """Ungranted, revoked, inactive, unhealthy and unknown look identical."""
@@ -1079,6 +1096,15 @@ class Gateway:
         require(len(rows) == 1, 'capability_not_found')
         require(version is None or rows[0]['version'] == version, 'capability_version_mismatch')
         return rows[0]
+
+    def readiness(self, conversation, package):
+        try:
+            for _ in package.verified_payload():
+                pass
+            require(self.core.dispatch_available(conversation), 'capability_dispatch_unavailable')
+        except Refused as error:
+            return discovery_status(reason_of(error))
+        return discovery_status()
 
     def list(self, scope):
         conversation = conversation_of(scope)
@@ -1089,18 +1115,24 @@ class Gateway:
             inventory = self.installed.read() if rows else None
         except Refused as error:
             unreadable = reason_of(error)
+        result = {'schema_version': 1, 'family': FAMILY, 'conversation_id': conversation,
+                  'freshness': 'per_request', 'truncated': len(rows) > MAX_LISTED,
+                  'capabilities': listed}
         for row in rows[:MAX_LISTED]:
             item = {key: row[key] for key in ('id', 'version', 'owner', 'health', 'last_run_at_ms')}
             try:
                 require(inventory is not None, unreadable)
                 package = self.installed.get(row['id'], row['version'], inventory)
-                item.update(operations=sorted(package.operations), callable=True)
             except Refused as error:
-                item.update(operations=[], callable=False, reason=reason_of(error))
+                item.update(operations=[], **discovery_status(reason_of(error)))
+            else:
+                item.update(operations=sorted(package.operations), **self.readiness(conversation, package))
             listed.append(item)
-        return bounded({'schema_version': 1, 'family': FAMILY, 'conversation_id': conversation,
-                        'freshness': 'per_request', 'truncated': len(rows) > MAX_LISTED,
-                        'capabilities': listed})
+            if len(canonical(result)) > MAX_REPLY:
+                listed.pop()
+                result['truncated'] = True
+                break
+        return bounded(result)
 
     def describe(self, scope, arguments):
         conversation = conversation_of(scope)
@@ -1108,6 +1140,7 @@ class Gateway:
         package = self.installed.get(row['id'], row['version'])
         return bounded({'schema_version': 1, 'family': FAMILY, 'conversation_id': conversation,
                         **{key: row[key] for key in ('id', 'version', 'owner', 'health', 'last_run_at_ms')},
+                        **self.readiness(conversation, package),
                         'operations': [{'name': name, 'input_schema': package.schema(name)}
                                        for name in sorted(package.operations)]})
 
@@ -1258,9 +1291,12 @@ def validate_runner(value):
 
 def validate_configuration(value, runtime):
     reason = 'capability_gateway_configuration'
-    require(type(value) is dict and {'installed', 'runner'} <= set(value) <= {'installed', 'runner', 'timeout_ms'},
-            reason)
+    require(type(value) is dict and {'installed', 'runner'} <= set(value) <= {
+        'installed', 'runner', 'timeout_ms', 'dispatch_version'}, reason)
     require(runtime.get('managed_operations') is True and type(runtime.get('agent_timer_grants')) is dict, reason)
+    if 'dispatch_version' in value:
+        version = value['dispatch_version']
+        require(type(version) is int and version == CoreHttp.DISPATCH_VERSION, 'capability_dispatch_unavailable')
     _absolute(value['installed'], reason)
     validate_runner(value['runner'])
     timeout = value.get('timeout_ms', DEFAULT_TIMEOUT_MS)

@@ -124,6 +124,9 @@ class FakeCore:
         self.leaky = False
         self.revoke_on_authorize = False
 
+    def dispatch_available(self, conversation):
+        return True
+
     def register(self, capability, version=VERSION, lifecycle='active', health='healthy', package=None):
         self.rows[capability] = {'id': capability, 'version': version, 'owner': 'thread:example-owner',
                                  'kind': 'host_tool', 'lifecycle': lifecycle, 'health': health,
@@ -323,9 +326,11 @@ class DiscoveryTests(unittest.TestCase):
             self.assertEqual([row['id'] for row in listed['capabilities']], [LOOKUP])
             self.assertEqual(listed['capabilities'][0]['operations'], ['lookup'])
             self.assertTrue(listed['capabilities'][0]['callable'])
+            self.assertTrue(listed['capabilities'][0]['registry_eligible'])
             self.assertEqual(listed['conversation_id'], CONVERSATION)
             described = lab.serve(gateway.DESCRIBE, {'id': LOOKUP}, provider)
             self.assertEqual(described['operations'], [{'name': 'lookup', 'input_schema': LOOKUP_SCHEMA}])
+            self.assertTrue(described['callable'])
             for hidden in ({'id': PUBLISH}, {'id': 'example.unknown'}):
                 with self.assertRaisesRegex(Refused, 'capability_not_found'):
                     lab.serve(gateway.DESCRIBE, hidden, provider)
@@ -346,6 +351,7 @@ class DiscoveryTests(unittest.TestCase):
         with self.assertRaisesRegex(Refused, 'capability_not_found'):
             lab.serve(gateway.CALL, call())
         lab.grant(LOOKUP)
+        lab.core.leaky = True
         lab.core.rows[LOOKUP]['lifecycle'] = 'disabled'
         self.assertEqual(lab.serve(gateway.LIST, {})['capabilities'], [])
         self.assertEqual(len(lab.core.granted_calls), 4, 'every request reads Core again')
@@ -358,6 +364,40 @@ class DiscoveryTests(unittest.TestCase):
         row = lab.serve(gateway.LIST, {})['capabilities'][0]
         self.assertEqual((row['version'], row['callable'], row['operations'], row['reason']),
                          ('1.3.0', False, [], 'capability_installed_version_mismatch'))
+
+    def test_helper_drift_marks_discovery_not_callable_even_with_a_dispatch_route(self):
+        lab = Lab(self)
+        lab.grant(LOOKUP)
+        entry = lab.entries[LOOKUP]
+        helper = Path(entry['root']) / 'helper'
+        helper.write_bytes(b'original synthetic helper')
+        entry['files']['helper'] = {'sha256': digest(helper.read_bytes()), 'executable': False}
+        lab.write_inventory()
+        self.assertTrue(lab.serve(gateway.LIST, {})['capabilities'][0]['callable'])
+        helper.write_bytes(b'changed synthetic helper')
+        listed = lab.serve(gateway.LIST, {})['capabilities'][0]
+        described = lab.serve(gateway.DESCRIBE, {'id': LOOKUP})
+        for row in (listed, described):
+            self.assertFalse(row['callable'])
+            self.assertTrue(row['registry_eligible'])
+            self.assertEqual(row['reason'], 'capability_package_changed')
+            self.assertEqual(row['status'], 'not callable: capability_package_changed')
+        self.assertEqual(lab.core.authorize_calls, [])
+        self.assertEqual(lab.launched(), [])
+
+    def test_list_truncates_to_fit_the_reply_budget_with_refusal_reasons(self):
+        lab = Lab(self)
+        for index in range(gateway.MAX_LISTED):
+            capability = 'example.missing-' + str(index)
+            lab.core.register(capability)
+            lab.grant(capability)
+        listed = lab.serve(gateway.LIST, {})
+        self.assertTrue(listed['truncated'])
+        self.assertGreater(len(listed['capabilities']), 0)
+        self.assertLess(len(listed['capabilities']), gateway.MAX_LISTED)
+        self.assertLessEqual(len(canonical(listed)), gateway.MAX_REPLY)
+        for row in listed['capabilities']:
+            self.assertEqual(row['status'], 'not callable: capability_not_installed')
 
 
 class CallGateTests(unittest.TestCase):
@@ -828,6 +868,12 @@ class CoreHttpTests(unittest.TestCase):
         lab.gateway.core = self.core
         result = lab.serve(gateway.LIST, {})
         self.assertEqual([row['id'] for row in result['capabilities']], [LOOKUP])
+        described = lab.serve(gateway.DESCRIBE, {'id': LOOKUP})
+        for row in (result['capabilities'][0], described):
+            self.assertTrue(row['registry_eligible'])
+            self.assertFalse(row['callable'])
+            self.assertEqual(row['reason'], 'capability_dispatch_unavailable')
+            self.assertEqual(row['status'], 'not callable: capability_dispatch_unavailable')
         with self.assertRaisesRegex(Refused, 'capability_dispatch_unavailable'):
             lab.serve(gateway.CALL, call())
         self.assertEqual(lab.launched(), [])
@@ -909,6 +955,21 @@ class ConfigurationTests(unittest.TestCase):
             with self.subTest(change=change), self.assertRaises(Refused):
                 gateway.validate_configuration({**self.VALUE, **change}, self.RUNTIME)
         self.assertIsNone(gateway.configured(SimpleNamespace(runtime={})))
+
+    def test_dispatch_configuration_requires_a_supported_code_version(self):
+        for version in (1, True, None, '1'):
+            value = {**self.VALUE, 'dispatch_version': version}
+            runtime = {**self.RUNTIME, 'capability_gateway': value}
+            with self.subTest(version=version), self.assertRaisesRegex(Refused, 'capability_dispatch_unavailable'):
+                gateway.configured(SimpleNamespace(runtime=runtime))
+
+        # A future version must explicitly match the version compiled into the adapter.
+        with patch.object(gateway.CoreHttp, 'DISPATCH_VERSION', 1):
+            value = {**self.VALUE, 'dispatch_version': 1}
+            self.assertEqual(gateway.validate_configuration(value, self.RUNTIME), value)
+            for version in (2, True, None, '1'):
+                with self.subTest(version=version), self.assertRaisesRegex(Refused, 'capability_dispatch_unavailable'):
+                    gateway.validate_configuration({**self.VALUE, 'dispatch_version': version}, self.RUNTIME)
 
 
 @unittest.skipUnless(os.geteuid() == 0, 'Root-owned installed inventory custody')
