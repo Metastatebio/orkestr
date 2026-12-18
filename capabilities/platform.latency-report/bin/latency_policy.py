@@ -215,8 +215,11 @@ def render_report(audit, fast, alias, names, now, since, coordinator):
     return report, title, text
 
 
-def publish_report(root, now, report, title, text, notify):
+def publish_report(root, now, report, title, text, notify=None):
     """Store the rendered report in capability state and pass its notice to the caller."""
+    if notify is None:
+        from report_notice import submit
+        notify = submit
     root.mkdir(mode=0o750, exist_ok=True)
     path = root / (datetime.fromtimestamp(now, BERLIN).date().isoformat() + '.md')
     temporary = path.with_name('.' + path.name + '.tmp')

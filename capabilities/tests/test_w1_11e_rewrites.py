@@ -124,6 +124,30 @@ class Rewrites(unittest.TestCase):
                              input=json.dumps(notice), text=True, capture_output=True, check=True)
         self.assertEqual(json.loads(run.stdout), {"operator_alerts": [notice]})
 
+    def test_owner_ingress_preserves_authorized_monitor_routes(self):
+        ingress = load("platform.owner-notify", "notice-ingress")
+        episode = load("platform.chat-session-health", "session_notice.py")
+        scheduled = load("platform.latency-report", "report_notice.py")
+        digest_args = ["orkestr-notify", "--key", "chat-session-health:fixture:size", "--severity", "info",
+                       "--route", "digest", "--title", "Fixture", "--summary", "Size", "--impact", "Lag",
+                       "--action", "Review", "--evidence", "/fixture/session.jsonl"]
+        report_args = ["orkestr-notify", "--key", "latency-report-daily", "--severity", "info",
+                       "--title", "Daily latency", "--summary", "Summary", "--body", "# Report\n" + "x" * 9000,
+                       "--report", "--route", "immediate", "--evidence", "/fixture/latency.md"]
+        for kind, packet, prefix, route in (
+            ("digest-episode", episode.owner_notice(digest_args), "chat-session-health:", "digest"),
+            ("scheduled-report", scheduled.report_notice(report_args), "latency-report-daily", "immediate"),
+        ):
+            producer = {"unit": "fixture.service", "notice_kind": kind, "severities": ["info"],
+                        "key_prefixes": [prefix]}
+            wire = json.dumps(packet).encode()
+            fields = ingress.notice(wire, producer)
+            self.assertEqual(fields.route, route)
+            self.assertEqual(fields.evidence, packet["evidence"])
+            self.assertEqual(fields.body, packet["body"])
+            with self.assertRaises(ValueError):
+                ingress.notice(wire, dict(producer, notice_kind="notice"))
+
     def test_owner_notify_keeps_batch_bytes_and_refuses_oversize_output(self):
         tool = ROOT / "platform.owner-notify/bin/deliver-batch"
         batch = {"event_id": "fixture:batch", "text": "🔔 2 alerts\n\n#C-0001 First\n\n#C-0002 Second"}
@@ -172,7 +196,7 @@ class Rewrites(unittest.TestCase):
             "conversations": [{"conversation_id": CHAT, "name": "  A   chat "},
                               {"conversation_id": OTHER, "name": "Retired chat"}],
             "bindings": [{"conversation_id": CHAT, "state": "ready"}, {"conversation_id": OTHER, "state": "retired"}],
-            "run-health": [{"conversation_id": CHAT, "streak_truncated": True, "failure_streak": 3,
+            "session-health-streaks": [{"conversation_id": CHAT, "streak_truncated": True, "failure_streak": 3,
                             "last_success_run_id": "success", "latest_failure": {"event_id": "failure"}}],
         }
         with patch.object(tool, "pages", projected(fixtures)):
@@ -198,7 +222,7 @@ class Rewrites(unittest.TestCase):
                 {"conversation_id": CHAT, "state": "ready", "provider_kind": "claude", "native_session_id": OTHER},
                 {"conversation_id": CHAT, "state": "retired", "provider_kind": "claude", "native_session_id": "retired"},
             ],
-            "run-health": [{"conversation_id": CHAT, "streak_truncated": False, "failure_streak": 0,
+            "session-health-streaks": [{"conversation_id": CHAT, "streak_truncated": False, "failure_streak": 0,
                             "last_success_run_id": None, "latest_failure": None}],
         }
         with TemporaryDirectory() as work, patch.object(tool, "pages", projected(fixtures)):
@@ -224,6 +248,38 @@ class Rewrites(unittest.TestCase):
             result = tool.observe(root)
             self.assertFalse(result["session_sizes_available"])
             self.assertEqual(result["rows"][0]["largest_session_bytes"], 3)
+
+    def test_chat_health_uses_stable_episode_after_router_refusal(self):
+        tool = load("platform.chat-session-health")
+        fixtures = {
+            "conversations": [{"conversation_id": CHAT, "name": "Fixture chat"}],
+            "bindings": [{"conversation_id": CHAT, "state": "ready"}],
+            "session-health-streaks": [{"conversation_id": CHAT, "streak_truncated": False,
+                                       "failure_streak": 3, "last_success_run_id": None,
+                                       "latest_failure": {"event_id": OTHER,
+                                                          "occurred_at": "2026-12-18T21:00:00Z"}}],
+        }
+        with TemporaryDirectory() as work, patch.object(tool, "pages", projected(fixtures)):
+            root = Path(work)
+            (root / "evidence-paths.json").write_text("{}")
+            state_path = root / "state.json"
+            outcomes = []
+
+            def refuse(args, **_):
+                outcomes.append(args.copy())
+                raise OSError("fixture refusal")
+
+            def accept(args, **_):
+                outcomes.append(args.copy())
+
+            self.assertEqual(tool.reconcile(state_path, root, refuse), 1)
+            episode_id = CHAT + ":failstreak"
+            self.assertFalse(tool.load_state(state_path)["episodes"][episode_id]["notified"])
+            self.assertEqual(tool.reconcile(state_path, root, accept), 0)
+            self.assertTrue(tool.load_state(state_path)["episodes"][episode_id]["notified"])
+            self.assertEqual(tool.reconcile(state_path, root, accept), 0)
+            self.assertEqual(len(outcomes), 2)
+            self.assertEqual(outcomes[0], outcomes[1])
 
     def test_fresh_quiet_precedence_and_exact_bounds(self):
         tool = load("platform.chat-fresh-session")
@@ -534,6 +590,9 @@ class Rewrites(unittest.TestCase):
             self.assertIn("lifecycle: proposed", (cap / "orkestr.yaml").read_text())
             self.assertIn("chats: []", (cap / "orkestr.yaml").read_text())
             self.assertTrue((cap / "bin" / operation).stat().st_mode & stat.S_IXUSR)
+            for source in pins.get("runtime_sources", []):
+                path = ROOT.parent / source["source_path"]
+                self.assertEqual(hashlib.sha256(path.read_bytes()).hexdigest(), source["sha256"])
             for item in pins["files"]:
                 if item["path"]:
                     path = cap / item["path"]
@@ -549,6 +608,12 @@ class Rewrites(unittest.TestCase):
                     self.assertEqual(tree, pins["source_tree"])
             subprocess.run([sys.executable, "-I", "-S", "-B", str(cap / "bin/health")], check=True)
         self.assertEqual(len(clients), 1)
+
+    def test_delivery_monitors_share_the_same_receipt_join(self):
+        delivery = ROOT / "platform.delivery-slo/bin"
+        latency = ROOT / "platform.latency-report/bin"
+        for name in ("delivery_input.py", "delivery_receipts.py"):
+            self.assertEqual((delivery / name).read_bytes(), (latency / name).read_bytes())
 
 
 class SocketClient(unittest.TestCase):
