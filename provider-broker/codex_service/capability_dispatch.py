@@ -140,6 +140,7 @@ def guard_name(unit):
 def arm(runner, unit, gate, deadline):
     reason = 'capability_deadline_guard'
     require(runner.cgroup_available(), reason)
+    runner.custody(runner.systemd_run)
     instant = deadline - STOP_MARGIN_MS
     remaining = instant - millis()
     require(remaining > 0, reason)

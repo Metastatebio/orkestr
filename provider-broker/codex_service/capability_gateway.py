@@ -863,6 +863,7 @@ class SystemdRunner:
         require(result.returncode == 0, 'capability_egress_unavailable')
 
     def clear_firewall(self, uid, invocation):
+        self.custody(self.nft)
         table = 'orkestr_cap_' + uuid.UUID(invocation).hex
         result = subprocess.run([self.nft, 'list', 'tables'], stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
                                 stderr=subprocess.DEVNULL, timeout=STOP_BUDGET_S, env=RUNNER_ENV, check=False)
@@ -983,6 +984,7 @@ class SystemdRunner:
             return False
 
     def systemctl_call(self, arguments, deadline):
+        self.custody(self.systemctl)
         return subprocess.run([self.systemctl, *arguments], stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
                               stderr=subprocess.DEVNULL, timeout=max(0.01, deadline - time.monotonic()),
                               env=RUNNER_ENV, check=False)

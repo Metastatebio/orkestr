@@ -121,6 +121,15 @@ class DispatchCustodyTests(unittest.TestCase):
 
 
 class DispatchReadinessTests(unittest.TestCase):
+    def test_recovery_refuses_an_untrusted_systemctl_before_launch(self):
+        def replaceable(_path):
+            raise Refused('capability_package_custody')
+        runner = gateway.SystemdRunner({'systemd_run': '/runner', 'systemctl': '/control'}, replaceable)
+        with patch.object(gateway.subprocess, 'run') as command:
+            with self.assertRaisesRegex(Refused, 'capability_package_custody'):
+                runner.confirm_stopped(gateway.unit_name(str(uuid.uuid4())))
+        command.assert_not_called()
+
     def test_default_and_wrong_version_are_unavailable(self):
         client = gateway.CoreHttp(Path('/unused'), '/unused', 1)
         self.assertFalse(client.dispatch_available({}))
