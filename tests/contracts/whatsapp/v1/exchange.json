@@ -1,0 +1,383 @@
+[
+  {
+    "schema_version": 1,
+    "kind": "session",
+    "session_epoch": "7",
+    "account_id": "account:fixture",
+    "sequence": "1",
+    "observed_at_ms": "1797600000000",
+    "state": "ready"
+  },
+  {
+    "schema_version": 1,
+    "kind": "inbound_event",
+    "session_epoch": "7",
+    "scope": {
+      "binding_id": "binding:fixture-group",
+      "account_id": "account:fixture",
+      "chat_id": "chat:fixture-group",
+      "chat_kind": "group"
+    },
+    "event_id": "event:inbound-A",
+    "provider_message_id": "provider:inbound-A",
+    "sender_id": "author:fixture-participant",
+    "from_me": false,
+    "sequence": "9007199254740992",
+    "observed_at_ms": "1797600000000",
+    "change": {
+      "type": "message",
+      "text": "Grüße\n📎",
+      "attachments": [
+        {
+          "attachment_id": "asset-a",
+          "content_ref": "blob:asset-a",
+          "filename": "example.pdf",
+          "media_type": "application/pdf",
+          "media_kind": "document",
+          "size_bytes": "14",
+          "sha256": "969a94d0653dcc33e9986033f35671af95e634a0ced99d09e502727e50df58e4"
+        },
+        {
+          "attachment_id": "asset-b",
+          "content_ref": "blob:asset-b",
+          "filename": "sample.png",
+          "media_type": "image/png",
+          "media_kind": "image",
+          "size_bytes": "68",
+          "sha256": "431ced6916a2a21a156e38701afe55bbd7f88969fbbfc56d7fe099d47f265460"
+        }
+      ],
+      "quote": {
+        "state": "unavailable"
+      }
+    }
+  },
+  {
+    "schema_version": 1,
+    "kind": "inbound_event",
+    "session_epoch": "7",
+    "scope": {
+      "binding_id": "binding:fixture-group",
+      "account_id": "account:fixture",
+      "chat_id": "chat:fixture-group",
+      "chat_kind": "group"
+    },
+    "event_id": "event:inbound-A",
+    "provider_message_id": "provider:inbound-A",
+    "sender_id": "author:fixture-participant",
+    "from_me": false,
+    "sequence": "9007199254740992",
+    "observed_at_ms": "1797600000000",
+    "change": {
+      "type": "message",
+      "text": "Grüße\n📎",
+      "attachments": [
+        {
+          "attachment_id": "asset-a",
+          "content_ref": "blob:asset-a",
+          "filename": "example.pdf",
+          "media_type": "application/pdf",
+          "media_kind": "document",
+          "size_bytes": "14",
+          "sha256": "969a94d0653dcc33e9986033f35671af95e634a0ced99d09e502727e50df58e4"
+        },
+        {
+          "attachment_id": "asset-b",
+          "content_ref": "blob:asset-b",
+          "filename": "sample.png",
+          "media_type": "image/png",
+          "media_kind": "image",
+          "size_bytes": "68",
+          "sha256": "431ced6916a2a21a156e38701afe55bbd7f88969fbbfc56d7fe099d47f265460"
+        }
+      ],
+      "quote": {
+        "state": "unavailable"
+      }
+    }
+  },
+  {
+    "schema_version": 1,
+    "kind": "inbound_event",
+    "session_epoch": "7",
+    "scope": {
+      "binding_id": "binding:fixture-group",
+      "account_id": "account:fixture",
+      "chat_id": "chat:fixture-group",
+      "chat_kind": "group"
+    },
+    "event_id": "event:inbound-A:edit-1",
+    "provider_message_id": "provider:inbound-A",
+    "sender_id": "author:fixture-participant",
+    "from_me": false,
+    "sequence": "9007199254740993",
+    "observed_at_ms": "1797600000000",
+    "change": {
+      "type": "edit",
+      "text": "Grüße\n📎 (edited)",
+      "attachments": [
+        {
+          "attachment_id": "asset-a",
+          "content_ref": "blob:asset-a",
+          "filename": "example.pdf",
+          "media_type": "application/pdf",
+          "media_kind": "document",
+          "size_bytes": "14",
+          "sha256": "969a94d0653dcc33e9986033f35671af95e634a0ced99d09e502727e50df58e4"
+        },
+        {
+          "attachment_id": "asset-b",
+          "content_ref": "blob:asset-b",
+          "filename": "sample.png",
+          "media_type": "image/png",
+          "media_kind": "image",
+          "size_bytes": "68",
+          "sha256": "431ced6916a2a21a156e38701afe55bbd7f88969fbbfc56d7fe099d47f265460"
+        }
+      ]
+    }
+  },
+  {
+    "schema_version": 1,
+    "kind": "send",
+    "session_epoch": "7",
+    "scope": {
+      "binding_id": "binding:fixture-group",
+      "account_id": "account:fixture",
+      "chat_id": "chat:fixture-group",
+      "chat_kind": "group"
+    },
+    "send_id": "send:core-A",
+    "attempt_id": "attempt:core-A-1",
+    "sequence": "1",
+    "action": {
+      "type": "message",
+      "text": "Reply\n\nGrüße 📎\n",
+      "quoted_provider_message_id": "provider:inbound-A",
+      "attachment": {
+        "attachment_id": "asset-a",
+        "content_ref": "blob:asset-a",
+        "filename": "example.pdf",
+        "media_type": "application/pdf",
+        "media_kind": "document",
+        "size_bytes": "14",
+        "sha256": "969a94d0653dcc33e9986033f35671af95e634a0ced99d09e502727e50df58e4"
+      }
+    }
+  },
+  {
+    "schema_version": 1,
+    "kind": "receipt",
+    "session_epoch": "7",
+    "scope": {
+      "binding_id": "binding:fixture-group",
+      "account_id": "account:fixture",
+      "chat_id": "chat:fixture-group",
+      "chat_kind": "group"
+    },
+    "send_id": "send:core-A",
+    "attempt_id": "attempt:core-A-1",
+    "receipt_id": "receipt:core-A:accepted",
+    "observed_at_ms": "1797600000010",
+    "result": {
+      "state": "accepted",
+      "provider_message_id": "provider:outbound-A"
+    }
+  },
+  {
+    "schema_version": 1,
+    "kind": "failure",
+    "session_epoch": "7",
+    "account_id": "account:fixture",
+    "observed_at_ms": "1797600000020",
+    "code": "transport_timeout",
+    "failed": {
+      "operation": "send",
+      "scope": {
+        "binding_id": "binding:fixture-group",
+        "account_id": "account:fixture",
+        "chat_id": "chat:fixture-group",
+        "chat_kind": "group"
+      },
+      "send_id": "send:core-B",
+      "attempt_id": "attempt:core-B-1",
+      "dispatch": "unknown"
+    }
+  },
+  {
+    "schema_version": 1,
+    "kind": "inbound_event",
+    "session_epoch": "7",
+    "scope": {
+      "binding_id": "binding:fixture-group",
+      "account_id": "account:fixture",
+      "chat_id": "chat:fixture-group",
+      "chat_kind": "group"
+    },
+    "event_id": "event:inbound-A:delete-1",
+    "provider_message_id": "provider:inbound-A",
+    "sender_id": "author:fixture-participant",
+    "from_me": false,
+    "sequence": "9007199254740994",
+    "observed_at_ms": "1797600000000",
+    "change": {
+      "type": "delete"
+    }
+  },
+  {
+    "schema_version": 1,
+    "kind": "inbound_event",
+    "session_epoch": "7",
+    "scope": {
+      "binding_id": "binding:fixture-direct",
+      "account_id": "account:fixture",
+      "chat_id": "chat:fixture-direct",
+      "chat_kind": "direct"
+    },
+    "event_id": "event:inbound-C",
+    "provider_message_id": "provider:inbound-C",
+    "sender_id": "author:fixture-owner",
+    "from_me": true,
+    "sequence": "1",
+    "observed_at_ms": "1797600000000",
+    "change": {
+      "type": "message",
+      "text": "Direct",
+      "attachments": [],
+      "quote": {
+        "state": "resolved",
+        "provider_message_id": "provider:direct-parent"
+      }
+    }
+  },
+  {
+    "schema_version": 1,
+    "kind": "send",
+    "session_epoch": "7",
+    "scope": {
+      "binding_id": "binding:fixture-group",
+      "account_id": "account:fixture",
+      "chat_id": "chat:fixture-group",
+      "chat_kind": "group"
+    },
+    "send_id": "send:core-seen",
+    "attempt_id": "attempt:core-seen-1",
+    "sequence": "3",
+    "action": {
+      "type": "mark_read",
+      "through_provider_message_id": "provider:inbound-A"
+    }
+  },
+  {
+    "schema_version": 1,
+    "kind": "receipt",
+    "session_epoch": "7",
+    "scope": {
+      "binding_id": "binding:fixture-group",
+      "account_id": "account:fixture",
+      "chat_id": "chat:fixture-group",
+      "chat_kind": "group"
+    },
+    "send_id": "send:core-seen",
+    "attempt_id": "attempt:core-seen-1",
+    "receipt_id": "receipt:core-seen:marked",
+    "observed_at_ms": "1797600000030",
+    "result": {
+      "state": "marked_read"
+    }
+  },
+  {
+    "schema_version": 1,
+    "kind": "failure",
+    "session_epoch": "7",
+    "account_id": "account:fixture",
+    "observed_at_ms": "1797600000040",
+    "code": "unsupported_message_class",
+    "failed": {
+      "operation": "inbound",
+      "scope": {
+        "binding_id": "binding:fixture-group",
+        "account_id": "account:fixture",
+        "chat_id": "chat:fixture-group",
+        "chat_kind": "group"
+      },
+      "event_id": "event:unsupported"
+    }
+  },
+  {
+    "schema_version": 1,
+    "kind": "failure",
+    "session_epoch": "7",
+    "account_id": "account:fixture",
+    "observed_at_ms": "1797600000050",
+    "code": "authentication_required",
+    "failed": {
+      "operation": "session"
+    }
+  },
+  {
+    "schema_version": 1,
+    "kind": "send",
+    "session_epoch": "7",
+    "scope": {
+      "binding_id": "binding:fixture-group",
+      "account_id": "account:fixture",
+      "chat_id": "chat:fixture-group",
+      "chat_kind": "group"
+    },
+    "send_id": "send:core-B",
+    "attempt_id": "attempt:core-B-1",
+    "sequence": "2",
+    "action": {
+      "type": "message",
+      "text": "",
+      "attachment": {
+        "attachment_id": "asset-b",
+        "content_ref": "blob:asset-b",
+        "filename": "sample.png",
+        "media_type": "image/png",
+        "media_kind": "image",
+        "size_bytes": "68",
+        "sha256": "431ced6916a2a21a156e38701afe55bbd7f88969fbbfc56d7fe099d47f265460"
+      }
+    }
+  },
+  {
+    "schema_version": 1,
+    "kind": "receipt",
+    "session_epoch": "7",
+    "scope": {
+      "binding_id": "binding:fixture-group",
+      "account_id": "account:fixture",
+      "chat_id": "chat:fixture-group",
+      "chat_kind": "group"
+    },
+    "send_id": "send:core-A",
+    "attempt_id": "attempt:core-A-1",
+    "receipt_id": "receipt:core-A:delivered",
+    "observed_at_ms": "1797600000010",
+    "result": {
+      "state": "delivered",
+      "provider_message_id": "provider:outbound-A"
+    }
+  },
+  {
+    "schema_version": 1,
+    "kind": "receipt",
+    "session_epoch": "7",
+    "scope": {
+      "binding_id": "binding:fixture-group",
+      "account_id": "account:fixture",
+      "chat_id": "chat:fixture-group",
+      "chat_kind": "group"
+    },
+    "send_id": "send:core-A",
+    "attempt_id": "attempt:core-A-1",
+    "receipt_id": "receipt:core-A:read",
+    "observed_at_ms": "1797600000010",
+    "result": {
+      "state": "read_by_recipient",
+      "provider_message_id": "provider:outbound-A"
+    }
+  }
+]
