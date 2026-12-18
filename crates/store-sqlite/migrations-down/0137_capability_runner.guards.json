@@ -1,0 +1,9 @@
+{
+  "must_be_empty": [
+    "capability_effects",
+    "capability_hook_failures",
+    "capability_hook_cursors",
+    "capability_watch_timers",
+    "capability_events"
+  ]
+}

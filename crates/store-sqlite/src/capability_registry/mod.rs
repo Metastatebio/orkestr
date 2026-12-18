@@ -5,6 +5,8 @@ mod governance;
 mod lifecycle;
 #[cfg(test)]
 pub(crate) mod rollback_fixture;
+pub mod runner;
+mod schedule;
 #[cfg(test)]
 pub(crate) mod tests;
 

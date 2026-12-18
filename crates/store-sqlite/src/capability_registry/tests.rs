@@ -242,7 +242,7 @@ pub(crate) async fn grant(
         .await
 }
 
-async fn fixture() -> (Scratch, Store, ConversationId, OwnerId) {
+pub(crate) async fn fixture() -> (Scratch, Store, ConversationId, OwnerId) {
     let scratch = Scratch::new();
     let store = Store::open(&scratch.db())
         .await
