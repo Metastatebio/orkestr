@@ -1,14 +1,18 @@
 """Regression fixtures for the Root-only dispatch guard and source custody."""
+import http.server
 import json
 import os
 from pathlib import Path
 import socket
+import socketserver
 import tempfile
 import threading
 import time
 import unittest
 from unittest.mock import patch
 import uuid
+
+import test_codex_service_managed_capability_gateway as fixtures
 
 from codex_service import capability_dispatch as dispatch
 from codex_service import capability_gateway as gateway
@@ -25,6 +29,7 @@ class ReceiptCore:
         if self.fail_once:
             self.fail_once = False
             raise Refused('capability_core_unavailable')
+        return True
 
 
 class StopRunner:
@@ -100,7 +105,7 @@ class DispatchCustodyTests(unittest.TestCase):
         snapshot = gateway.Snapshot(sandbox, sandbox / 'root', gate)
         call = {'invocation': invocation, 'deadline_at_ms': dispatch.millis() - 1}
         with journal.open(invocation) as entry:
-            entry.begin(call, snapshot, 'a' * 64, 'b' * 64, None)
+            entry.begin(call, snapshot, 'a' * 64, None)
 
         dispatch.Journal(journal_path, core, runner).reconcile()
         self.assertEqual(core.settle, [])
@@ -114,10 +119,222 @@ class DispatchCustodyTests(unittest.TestCase):
         self.assertEqual(len(core.settle), 2)
         self.assertTrue(core.settle[0] == core.settle[1])
         self.assertFalse(sandbox.exists())
-        self.assertFalse((journal_path / invocation / 'grant').exists())
-        self.assertFalse((journal_path / invocation / 'broker').exists())
+        self.assertFalse((journal_path / invocation).exists())
         dispatch.Journal(journal_path, core, runner).reconcile()
         self.assertEqual(len(core.settle), 2)
+
+    def test_recovery_scan_is_bounded_with_ten_thousand_old_entries(self):
+        journal = dispatch.Journal(self.root / 'journal', None, StopRunner())
+        self.addCleanup(lambda: journal.scan.close() if journal.scan is not None else None)
+        for index in range(10_000):
+            path = journal.path / str(uuid.UUID(int=index, version=4))
+            path.mkdir(mode=0o700)
+            record = path / 'record.json'
+            record.write_text('{"phase":"retired"}')
+            record.chmod(0o600)
+        samples = []
+        for _ in range(4):
+            start = time.monotonic()
+            journal.reconcile()
+            samples.append(time.monotonic() - start)
+        self.assertLess(max(samples), 0.050, samples)
+        remaining = sum(1 for _ in journal.path.iterdir())
+        self.assertLess(remaining, 10_000)
+        self.assertGreaterEqual(remaining, 10_000 - 4 * dispatch.RECOVERY_BATCH)
+
+
+@unittest.skipUnless(os.geteuid() == 0, 'Root custody fixture')
+class DispatchGatewayTests(unittest.TestCase):
+    def setUp(self):
+        self.lab = fixtures.Lab(self)
+        self.lab.grant(fixtures.LOOKUP)
+        temporary = tempfile.TemporaryDirectory(dir='/run', prefix='orkestr-dispatch-wire-')
+        self.addCleanup(temporary.cleanup)
+        self.root = Path(temporary.name)
+        grants = self.root / 'grants'
+        grants.mkdir(mode=0o700)
+        grant = grants / (fixtures.CONVERSATION + '.grant')
+        grant.write_text(fixtures.GRANT + '\n')
+        grant.chmod(0o600)
+        self.start_status = self.settle_status = 200
+        self.settle_calls, self.admissions, self.claims, self.events = [], [], [], []
+        self.receipts, self.misses = {}, set()
+        self.watcher_scope = None
+        self.gateway = self.lab.gateway
+        test = self
+
+        class Handler(http.server.BaseHTTPRequestHandler):
+            def do_POST(self):
+                call = json.loads(self.rfile.read(int(self.headers['Content-Length'])))
+                status, body = test.respond(self.path, self.headers, call)
+                raw = json.dumps(body).encode()
+                self.send_response(status)
+                self.send_header('Content-Type', 'application/json')
+                self.send_header('Content-Length', str(len(raw)))
+                self.end_headers()
+                self.wfile.write(raw)
+
+            def do_GET(self):
+                raw = json.dumps({'capabilities': test.lab.core.granted(fixtures.CONVERSATION),
+                                  'next_after': None}).encode()
+                self.send_response(200)
+                self.send_header('Content-Length', str(len(raw)))
+                self.end_headers()
+                self.wfile.write(raw)
+
+            def log_message(self, *_args):
+                pass
+
+        path = self.root / 'core.sock'
+        server = socketserver.UnixStreamServer(str(path), Handler)
+        path.chmod(0o600)
+        self.addCleanup(server.server_close)
+        thread = threading.Thread(target=server.serve_forever, kwargs={'poll_interval': 0.01}, daemon=True)
+        thread.start()
+        self.addCleanup(server.shutdown)
+        self.gateway.core = gateway.CoreHttp(path, grants, 0, selected=1)
+        self.journal = dispatch.Journal(self.root / 'journal', self.gateway.core, self.gateway.runner)
+        self.addCleanup(lambda: self.journal.scan.close() if self.journal.scan is not None else None)
+        self.gateway.journal = self.journal
+        for patcher in (patch.object(gateway.CoreHttp, 'DISPATCH_VERSION', 1),
+                        patch.object(dispatch, 'broker_credential', return_value='8' * 64),
+                        patch.object(dispatch, 'arm')):
+            patcher.start()
+            self.addCleanup(patcher.stop)
+
+    def respond(self, path, headers, call):
+        if path == dispatch.SETTLE:
+            self.events.append('settle')
+            self.settle_calls.append(call)
+            if (not headers.get(dispatch.SETTLE_TOKEN_HEADER)
+                    or headers.get(gateway.GRANT_HEADER) or headers.get(dispatch.BROKER_HEADER)):
+                return 401, {}
+            if self.settle_status != 200:
+                return self.settle_status, {}
+            receipt = self.receipts.get(call['invocation'])
+            if receipt is None:
+                self.misses.add(call['invocation'])
+                return 200, {'state': 'no_receipt'}
+            if headers[dispatch.SETTLE_TOKEN_HEADER] != '7' * 64:
+                return 401, {}
+            receipt['outcome'] = call['outcome']
+            return 200, receipt
+        if path != dispatch.START or not headers.get(gateway.GRANT_HEADER) or not headers.get(dispatch.BROKER_HEADER):
+            return 401, {}
+        reply = {'dispatch_version': 1}
+        if 'watch' in call:
+            self.events.append('claim')
+            self.claims.append(call['watch'])
+            return 200, {**reply, 'claim': {'scope': self.watcher_scope, 'deadline_at_ms': dispatch.millis() + 5000}}
+        if call['invocation'] in self.misses:
+            return 409, {}
+        receipt = self.receipts.get(call['invocation'])
+        if receipt is not None:
+            self.events.append('replay')
+            return 200, {**reply, 'state': 'recorded', 'receipt': receipt}
+        if call.get('replay_only'):
+            return 200, {**reply, 'state': 'unrecorded'}
+        self.events.append('start')
+        self.admissions.append(call)
+        if self.start_status != 200:
+            return self.start_status, {}
+        self.receipts[call['invocation']] = {'deadline_at_ms': call['deadline_at_ms'], 'outcome': 'running'}
+        return 200, {**reply, 'state': 'start', 'id': call['invocation'], 'operation': call['operation'],
+                     'package': call['package'], 'deadline_at_ms': call['deadline_at_ms'], 'credentials': [],
+                     'settle_token': '7' * 64, 'core_read': '9' * 64 if self.watcher_scope else None}
+
+    def invoke(self):
+        caller = {**fixtures.scope(), 'run_id': fixtures.FOREIGN, 'dispatch_fence': 7}
+        return self.lab.serve(gateway.CALL, fixtures.call(), caller=caller)
+
+    def pending(self):
+        return list(self.journal.path.iterdir())
+
+    def test_call_runs_once_and_replays_after_journal_pruning(self):
+        first = self.invoke()
+        self.assertEqual((first['outcome'], first['settled']), ('succeeded', True))
+        self.assertEqual(self.pending(), [])
+        retry = self.invoke()
+        self.assertEqual(retry, {'kind': 'capability_receipt', 'invocation': first['invocation'],
+                                 'outcome': 'succeeded', 'replayed': True})
+        self.assertEqual(self.events, ['start', 'settle', 'replay'])
+        self.assertEqual(len(self.lab.launched()), 1)
+        self.assertTrue(self.settle_calls[0]['stop']['cgroup_empty'])
+        self.assertEqual(self.pending(), [])
+        self.assertEqual(self.lab.audit()[-1]['outcome'], 'replayed')
+
+    def test_missing_start_response_tries_cancel_and_retains_until_core_confirms(self):
+        self.start_status = self.settle_status = 503
+        with self.assertRaisesRegex(Refused, 'capability_settlement_unknown'):
+            self.invoke()
+        self.assertEqual(self.events, ['start', 'settle'])
+        [path] = self.pending()
+        with self.journal.open(path.name, create=False) as entry:
+            record = entry.read()
+            self.assertEqual(record['phase'], 'stopped')
+            self.assertEqual(record['result'], 'cancelled')
+            self.assertTrue(dispatch.settlement_digest(record['settle_token']) == self.admissions[0]['recovery_sha256'])
+            self.assertEqual({item.name for item in path.iterdir()}, {'record.json'})
+            self.assertFalse((Path(record['snapshot']) / 'admission').exists())
+        # A router 404 after the deadline is not a committed no-receipt marker.
+        self.settle_status = 404
+        with patch.object(dispatch, 'millis', return_value=record['call']['deadline_at_ms'] + 1):
+            self.journal.reconcile()
+        self.assertEqual(self.pending(), [path])
+        self.settle_status = 200
+        self.journal.reconcile()
+        self.assertEqual(self.pending(), [])
+        self.assertEqual([call['outcome'] for call in self.settle_calls], ['cancelled'] * 3)
+        self.assertEqual(self.lab.launched(), [])
+
+    def test_core_refusal_never_launches_and_prunes_after_no_receipt_confirmation(self):
+        self.start_status = 409
+        with self.assertRaisesRegex(Refused, 'capability_core_denied'):
+            self.invoke()
+        self.assertEqual(self.events, ['start', 'settle'])
+        self.assertEqual(self.settle_calls[0]['outcome'], 'cancelled')
+        self.assertEqual(self.pending(), [])
+        self.assertEqual(self.lab.launched(), [])
+
+    def test_watcher_claim_starts_and_settles_same_attempt(self):
+        capability = 'example.watcher'
+        self.lab.add_package(capability, {'check': {'permissions': ['core:read:conversation'],
+                                                   'input_schema': 'unused.json'}},
+                             ['core:read:conversation'], {'unused.json': {}})
+        entry = self.lab.entries[capability]
+        entry['operations'] = {}
+        root = Path(entry['root'])
+        manifest = root / gateway.MANIFEST
+        reviewed = json.loads(manifest.read_text())
+        reviewed.update(kind='watcher', operations=[])
+        manifest.write_text(json.dumps(reviewed))
+        entry['files'][gateway.MANIFEST]['sha256'] = fixtures.digest(manifest.read_bytes())
+        self.lab.write_inventory()
+        with socket.socket(socket.AF_UNIX) as read_peer:
+            path = self.root / 'core-read.sock'
+            read_peer.bind(str(path))
+            os.chown(path, 65534, 65534)
+            path.chmod(0o660)
+            self.gateway.runner.core_read_peer = {'socket': str(path), 'uid': 65534, 'gid': 65534}
+            binding = {'owner': fixtures.OWNER, 'conversation': fixtures.CONVERSATION,
+                       'id': capability, 'version': fixtures.VERSION, 'target': str(uuid.uuid4()),
+                       'operation': 'check'}
+            self.watcher_scope = {'owner': fixtures.OWNER, 'conversation': fixtures.CONVERSATION,
+                                  'run': str(uuid.uuid4()), 'fence': 2, 'watcher': str(uuid.uuid4())}
+            self.gateway.run_watcher(binding)
+        self.assertEqual(self.events, ['claim', 'start', 'settle'])
+        self.assertEqual(self.claims, [binding])
+        [call] = self.admissions
+        self.assertEqual(call['scope'], self.watcher_scope)
+        self.assertEqual(call['watcher_target'], binding['target'])
+        self.assertIsNone(call['schema_sha256'])
+        self.assertEqual(call['argument_sha256'], fixtures.digest(b'{}'))
+        self.assertEqual(call['invocation'], self.watcher_scope['run'])
+        self.assertEqual(self.settle_calls[0]['invocation'], call['invocation'])
+        self.assertEqual(self.settle_calls[0]['outcome'], 'succeeded')
+        [unit] = self.lab.launched()
+        self.assertTrue(any(argument.startswith('--property=LoadCredential=core-read:') for argument in unit))
+        self.assertEqual(self.pending(), [])
 
 
 class DispatchReadinessTests(unittest.TestCase):

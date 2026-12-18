@@ -30,6 +30,7 @@ import os
 from pathlib import Path
 import pwd
 import re
+import secrets
 import selectors
 import shutil
 import socket
@@ -291,13 +292,16 @@ class CoreHttp:
     def _get(self, path, grant):
         return self._request('GET', path, grant)
 
-    def _request(self, method, path, grant, bearer=None, value=None, settling=False):
+    def _request(self, method, path, grant=None, bearer=None, value=None, settle_token=None):
         connection = http.client.HTTPConnection('localhost', timeout=self.timeout)
         try:
             connection.sock = self._connect()
             connection.putrequest(method, path, skip_accept_encoding=True)
             connection.putheader('Accept', 'application/json')
-            connection.putheader(GRANT_HEADER, grant)
+            if grant is not None:
+                connection.putheader(GRANT_HEADER, grant)
+            if settle_token is not None:
+                connection.putheader(dispatch.SETTLE_TOKEN_HEADER, settle_token)
             if bearer is not None:
                 connection.putheader(dispatch.BROKER_HEADER, bearer)
             body = None if value is None else canonical(value)
@@ -311,8 +315,6 @@ class CoreHttp:
             raise Refused('capability_core_unavailable') from None
         finally:
             connection.close()
-        if settling and response.status == 404:
-            raise Refused('capability_receipt_missing')
         require(response.status not in (401, 403, 404, 409), 'capability_core_denied')
         require(response.status == 200 and len(body) <= MAX_CORE_BODY, 'capability_core_unavailable')
         return _json(body, 'capability_registry_reply')
@@ -349,11 +351,16 @@ class CoreHttp:
                 'capability_authorization_reply')
         return reply
 
-    def settle_dispatch(self, call, outcome, stop, credentials):
-        reply = self._request('POST', dispatch.SETTLE, *credentials, settling=True,
+    def settle_dispatch(self, call, outcome, stop, token):
+        reply = self._request('POST', dispatch.SETTLE, settle_token=token,
                               value={'scope': call['scope'], 'invocation': call['invocation'],
                                      'outcome': outcome, 'stop': stop})
-        require(type(reply) is dict and reply.get('outcome') == outcome, 'capability_settlement_unknown')
+        if reply in ({'state': 'no_receipt'}, {'state': 'abandoned'}):
+            return False
+        require(type(reply) is dict and set(reply) == {'outcome', 'deadline_at_ms'}
+                and reply['outcome'] == outcome and reply['deadline_at_ms'] == call['deadline_at_ms'],
+                'capability_settlement_unknown')
+        return True
 
 
 # --- Installed packages --------------------------------------------------------
@@ -1417,23 +1424,27 @@ class Gateway:
                 try:
                     reply = self.core.authorize_dispatch({**record['call'], 'replay_only': True}, auth)
                 except Refused:
-                    if record['phase'] == 'retired':
-                        raise
                     raise Refused('capability_settlement_unknown') from None
                 return self.recorded(invocation, reply, audit, elapsed)
             deadline = min(job.deadline_ms, dispatch.millis() + self.timeout_ms)
             schema = package.operation(plan.operation, watcher=plan.watcher)['input_schema']
+            recovery_token = secrets.token_hex(32)
             call = {'scope': dispatch.attestation(scope), 'invocation': invocation, 'id': package.id,
                     'version': package.version, 'operation': plan.operation, 'schema': schema,
                     'schema_sha256': package.files[schema]['sha256'] if schema else None, 'snapshot_sha256': package.payload_digest,
                     'argument_sha256': audit['argument_sha256'], 'package': package.evidence,
-                    'deadline_at_ms': deadline, 'watcher_target': scope.get('watcher_target')}
+                    'deadline_at_ms': deadline, 'watcher_target': scope.get('watcher_target'),
+                    'recovery_sha256': dispatch.settlement_digest(recovery_token)}
             if plan.watcher:
                 call['scope']['watcher'] = scope['watcher']
+            else:
+                reply = self.core.authorize_dispatch({**call, 'replay_only': True}, auth)
+                if reply.get('state') != 'unrecorded':
+                    return self.recorded(invocation, reply, audit, elapsed)
             unit = unit_name(invocation)
             self.runner.custody(self.runner.systemd_run)
             self.runner.custody(self.runner.systemctl)
-            record = entry.begin(call, snapshot, *auth, plan.identity[0] if plan.endpoints else None)
+            record = entry.begin(call, snapshot, recovery_token, plan.identity[0] if plan.endpoints else None)
             snapshot.retained = True
             try:
                 dispatch.arm(self.runner, unit, snapshot.gate, deadline)
@@ -1450,6 +1461,9 @@ class Gateway:
                 require(authorization.get('state') == 'start' and authorization.get('id') == invocation
                         and authorization.get('operation') == plan.operation and authorization.get('package') == package.evidence
                         and authorization.get('deadline_at_ms') == deadline, 'capability_authorization_reply')
+                record['settle_token'] = _hex(authorization.get('settle_token'), 64,
+                                              'capability_authorization_reply')
+                entry.save(record)
                 self.audit.record(**audit, invocation=invocation, outcome='dispatching',
                                   reason=None, duration_ms=elapsed())
                 delivery = self.runner.deliver(plan, snapshot, call, authorization)
@@ -1460,9 +1474,6 @@ class Gateway:
                 try:
                     entry.finish(record, 'timed_out' if dispatch.millis() >= deadline else 'cancelled')
                 except (OSError, Refused, subprocess.SubprocessError):
-                    if reason_of(error) == 'capability_core_denied':
-                        entry.retire(record)
-                        raise error
                     raise Refused('capability_settlement_unknown') from None
                 if job.dispatched:
                     raise Refused('capability_runner_unknown') from None
@@ -1470,7 +1481,7 @@ class Gateway:
             snapshot.retained = True
             settled = True
             try:
-                outcome = entry.finish(record, outcome)
+                outcome, settled = entry.finish(record, outcome)
             except (OSError, Refused, subprocess.SubprocessError):
                 settled = False
             self._audit(audit, invocation, outcome, None if settled else 'capability_settlement_unknown', elapsed())
