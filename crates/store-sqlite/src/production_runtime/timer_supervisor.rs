@@ -221,15 +221,23 @@ impl Store {
         };
         context.validate(&mut tx).await?;
         let now = crate::conversation_resources::now_ms();
-        if live {
+        let wake = if live {
             runner::supervise_live_alerts(self, &mut tx, &context.owner, now).await
         } else {
-            runner::shadow_pass(&mut tx, &context.owner, now).await
+            runner::shadow_pass(self, &mut tx, &context.owner, now)
+                .await
+                .map(|()| Vec::new())
         }
         .map_err(map)?;
         match self.commit_capability_runner(tx).await {
             Err(ResourceError::Conflict("capability_maintenance")) => Ok(()),
-            result => result.map_err(map),
+            result => {
+                result.map_err(map)?;
+                for conversation in wake {
+                    self.changes.wake_inbox(&conversation);
+                }
+                Ok(())
+            }
         }
     }
 }

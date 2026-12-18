@@ -4,7 +4,7 @@ use crate::capability_registry::tests::{
 };
 use serde_json::{json, Value};
 use sqlx::sqlite::{SqliteConnectOptions, SqlitePoolOptions};
-use std::{path::Path, process::Command};
+use std::{path::Path, process::Command, sync::Arc};
 
 const EVENT: &str = "fixture.received";
 
@@ -66,6 +66,7 @@ async fn publish(store: &Store, owner: &OwnerId, key: &str, now: i64) -> Result<
 async fn hook(store: &Store, owner: &OwnerId, at: i64) -> Vec<HookDelivery> {
     let mut tx = store.capability_runner_write().await.unwrap();
     let claims = hooks::claim(
+        store,
         &mut tx,
         &owner.to_string(),
         at,
@@ -81,6 +82,7 @@ async fn hook(store: &Store, owner: &OwnerId, at: i64) -> Vec<HookDelivery> {
 async fn watch(store: &Store, owner: &OwnerId, at: i64) -> Vec<WatchClaim> {
     let mut tx = store.capability_runner_write().await.unwrap();
     let claims = watchers::claim(
+        store,
         &mut tx,
         &owner.to_string(),
         at,
@@ -95,7 +97,7 @@ async fn watch(store: &Store, owner: &OwnerId, at: i64) -> Vec<WatchClaim> {
 
 async fn finish(store: &Store, id: ClaimId, outcome: RunOutcome, at: i64) -> Result<Completion> {
     let mut tx = store.capability_runner_write().await?;
-    let result = complete(&mut tx, id, outcome, at).await?;
+    let result = complete(store, &mut tx, id, outcome, at).await?;
     store.commit_capability_runner(tx).await?;
     Ok(result)
 }
@@ -133,7 +135,11 @@ async fn switch_off_reopen_closes_all_runner_writes_with_active_and_pending_rows
     let before = durables(&store).await;
     store.close().await;
 
-    let shadow = Store::open(&scratch.db()).await.unwrap();
+    let shadow = qualify(
+        Store::open(&scratch.db()).await.unwrap(),
+        TARGET,
+        &["example.hook", "example.watcher"],
+    );
     assert!(matches!(
         publish(&shadow, &owner, "blocked", now).await,
         Err(LOCK_OPERATIONS_DISABLED)
@@ -165,6 +171,8 @@ async fn switch_off_reopen_closes_all_runner_writes_with_active_and_pending_rows
         ));
     }
     shadow.advance_capability_shadow().await.unwrap();
+    shadow.advance_capability_live_maintenance().await.unwrap();
+    assert_eq!(durables(&shadow).await, before);
     shadow
         .change_capability_lifecycle(
             BROWSER,
@@ -174,7 +182,18 @@ async fn switch_off_reopen_closes_all_runner_writes_with_active_and_pending_rows
         )
         .await
         .unwrap();
-    assert_eq!(durables(&shadow).await, before);
+    let mut expected = before;
+    expected.2 -= 2;
+    assert_eq!(durables(&shadow).await, expected);
+    let status: (bool, bool) = sqlx::query_as(
+        "SELECT committed_at_ms IS NOT NULL,unconfirmed_at_ms IS NOT NULL
+         FROM capability_effects WHERE effect_key=?",
+    )
+    .bind(prepared.key())
+    .fetch_one(&shadow.pool)
+    .await
+    .unwrap();
+    assert_eq!(status, (false, true));
     assert_eq!(target.mutations().await, 0);
 }
 
@@ -401,6 +420,29 @@ impl EffectTarget for Target {
     }
 }
 
+impl EffectReceiptLookup for Target {
+    fn committed<'a>(
+        &'a self,
+        target: Uuid,
+        key: &'a str,
+    ) -> std::pin::Pin<
+        Box<
+            dyn std::future::Future<Output = std::result::Result<bool, EffectTargetError>>
+                + Send
+                + 'a,
+        >,
+    > {
+        Box::pin(async move {
+            assert_eq!(target, self.id());
+            sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM receipts WHERE key=?)")
+                .bind(key)
+                .fetch_one(&self.pool)
+                .await
+                .map_err(|_| EffectTargetError)
+        })
+    }
+}
+
 #[tokio::test]
 async fn crash_after_target_commit() {
     let Some(core) = std::env::var_os("CAPABILITY_EFFECT_CRASH_DB").map(std::path::PathBuf::from)
@@ -580,7 +622,6 @@ async fn urgent_alert_reaches_named_thread_and_routine_warning_reaches_digest() 
     manifest_change(&mut proposal, |m| {
         m["owner"]["thread"] = json!("thread:sample-maintainer");
         m["alert_route"]["default"] = json!("warn");
-        m["trigger"]["schedule"] = json!("Mon *-*-* 03:00");
     });
     sqlx::query(
         "INSERT INTO conversation_lineage(owner_id,conversation_id,source_instance,source_thread_id,recorded_at_ms)
@@ -598,6 +639,16 @@ async fn urgent_alert_reaches_named_thread_and_routine_warning_reaches_digest() 
     health(&store, &proposal, &package, ProbeResult::Failed)
         .await
         .unwrap();
+    let at = now_ms() + 16 * 60_000;
+    let run = watch(&store, &owner, at).await.remove(0);
+    finish(
+        &store,
+        run.id,
+        RunOutcome::Failed(FailureCode::WorkerFailed),
+        at,
+    )
+    .await
+    .unwrap();
     let mut tx = store.capability_runner_write().await.unwrap();
     supervise_live_alerts(&store, &mut tx, &owner, now_ms())
         .await
@@ -613,7 +664,7 @@ async fn urgent_alert_reaches_named_thread_and_routine_warning_reaches_digest() 
             .unwrap();
     assert_eq!(posts.len(), 1);
     assert_eq!(posts[0].0, chat.to_string());
-    assert!(posts[0].1.contains("unsupported"));
+    assert!(posts[0].1.contains("Watcher attempts exhausted"));
     let digest: (String, bool, i64) = sqlx::query_as(
         "SELECT severity,action_item,count FROM operator_alerts WHERE name='health_failed'",
     )
@@ -656,6 +707,8 @@ async fn failure_reports_are_bounded_and_the_dead_letter_advances_the_cursor() {
     let raw = format!("synthetic credential marker\n{}", "💥".repeat(200));
     let mut target = Target::new(None).await;
     target.rejected_body = Some(raw.clone());
+    let target = Arc::new(target);
+    let store = store.with_capability_effect_receipts(target.clone());
     for attempt in 1..=5 {
         let claim = hook(&store, &owner, now).await.remove(0);
         let permit = store
@@ -664,7 +717,7 @@ async fn failure_reports_are_bounded_and_the_dead_letter_advances_the_cursor() {
             .unwrap()
             .unwrap();
         assert!(store
-            .commit_capability_effect(&permit, &target)
+            .commit_capability_effect(&permit, target.as_ref())
             .await
             .is_err());
         let result = finish(

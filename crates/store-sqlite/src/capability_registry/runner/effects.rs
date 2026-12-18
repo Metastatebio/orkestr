@@ -1,5 +1,5 @@
 use super::*;
-use std::{future::Future, time::Duration};
+use std::{future::Future, pin::Pin, sync::Arc, time::Duration};
 
 /// A trusted adapter for a target with its own durable idempotency ledger.
 /// The target must check the key and recorded receipt before applying, and
@@ -19,6 +19,17 @@ pub trait EffectTarget: Sync {
 
 #[derive(Debug)]
 pub struct EffectTargetError;
+
+/// Read-only access to the original target's durable receipt, even after its
+/// package qualification changes. Absence is authoritative only when the
+/// target can guarantee that no in-flight operation can still commit the key.
+pub trait EffectReceiptLookup: Send + Sync {
+    fn committed<'a>(
+        &'a self,
+        target: Uuid,
+        key: &'a str,
+    ) -> Pin<Box<dyn Future<Output = std::result::Result<bool, EffectTargetError>> + Send + 'a>>;
+}
 
 /// Created by Core after persisting the key, under the active claim fence.
 #[derive(Debug)]
@@ -105,6 +116,46 @@ pub(super) async fn receipt(
         Some((_, _, Some(_))) => Receipt::Unconfirmed,
         Some((target, _, _)) => Receipt::Prepared(target),
     })
+}
+
+/// Reconcile before dropping a slot. An unavailable receipt stays uncertain,
+/// so an applied effect cannot be recorded as a failed delivery.
+pub(super) async fn terminal_receipt(
+    store: &Store,
+    tx: &mut Transaction<'_, Sqlite>,
+    seq: i64,
+    generation: &str,
+    slot: i64,
+    shadow: bool,
+    now: i64,
+) -> Result<Receipt> {
+    if shadow {
+        return Ok(Receipt::Absent);
+    }
+    let state = receipt(tx, seq, generation, slot).await?;
+    let Receipt::Prepared(target) = state else {
+        return Ok(state);
+    };
+    let effect_key = key(seq, generation, slot);
+    let outcome = if let Some(lookup) = &store.capability_registry.effect_receipts {
+        store.check_capability_lock_operations()?;
+        store.check_registry_writes()?;
+        tokio::time::timeout(
+            Duration::from_millis(250),
+            lookup.committed(parsed_uuid(&target)?, &effect_key),
+        )
+        .await
+    } else {
+        return Ok(Receipt::Unconfirmed);
+    };
+    match outcome {
+        Ok(Ok(true)) => {
+            committed(tx, &effect_key, now).await?;
+            Ok(Receipt::Committed(now))
+        }
+        Ok(Ok(false)) => Ok(Receipt::Absent),
+        _ => Ok(Receipt::Unconfirmed),
+    }
 }
 async fn live_key(
     tx: &mut Transaction<'_, Sqlite>,
@@ -210,6 +261,11 @@ pub(super) async fn shadow(tx: &mut Transaction<'_, Sqlite>, id: ClaimId, now: i
 }
 
 impl Store {
+    pub fn with_capability_effect_receipts(mut self, lookup: Arc<dyn EffectReceiptLookup>) -> Self {
+        Arc::make_mut(&mut self.capability_registry).effect_receipts = Some(lookup);
+        self
+    }
+
     pub async fn prepare_capability_effect(
         &self,
         id: ClaimId,

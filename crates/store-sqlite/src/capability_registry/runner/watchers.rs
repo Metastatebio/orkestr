@@ -45,8 +45,9 @@ pub(super) async fn claimed(
     .map_err(unavailable)
 }
 
-fn next(trigger: &WatcherTrigger, now: i64) -> i64 {
-    schedule::next_fire(trigger.schedule.as_str(), now).unwrap_or(i64::MAX)
+fn next(trigger: &WatcherTrigger, now: i64) -> Result<i64> {
+    schedule::next_fire(trigger.schedule.as_str(), now)
+        .ok_or(ResourceError::Conflict("capability_schedule_unsupported"))
 }
 
 async fn capture_overlap(
@@ -61,7 +62,7 @@ async fn capture_overlap(
     if matches!(trigger.overlap, WatcherOverlap::Queue) {
         timer.queued_at_ms.get_or_insert(timer.next_run_at_ms);
     }
-    timer.next_run_at_ms = next(trigger, now);
+    timer.next_run_at_ms = next(trigger, now)?;
     sqlx::query(
         "UPDATE capability_watch_timers SET next_run_at_ms=?,queued_at_ms=? WHERE capability_seq=? AND generation=?",
     )
@@ -76,6 +77,7 @@ async fn capture_overlap(
 }
 
 pub(super) async fn reap(
+    store: &Store,
     tx: &mut Transaction<'_, Sqlite>,
     owner: &str,
     now: i64,
@@ -103,9 +105,10 @@ pub(super) async fn reap(
         let manifest = manifest_of(&timer.manifest)?;
         capture_overlap(tx, &mut timer, watcher(manifest.v1())?, now).await?;
         if timer.deadline_at_ms.is_some() {
-            expire(tx, &timer, manifest.v1(), now).await?;
-        } else if !reconcile_receipt(tx, &timer, manifest.v1(), now).await? {
+            expire(store, tx, &timer, manifest.v1(), now).await?;
+        } else if !reconcile_receipt(store, tx, &timer, manifest.v1(), now).await? {
             exhaust(
+                store,
                 tx,
                 &timer,
                 manifest.v1(),
@@ -119,6 +122,7 @@ pub(super) async fn reap(
 }
 
 pub(super) async fn claim(
+    store: &Store,
     tx: &mut Transaction<'_, Sqlite>,
     owner: &str,
     now: i64,
@@ -151,10 +155,10 @@ pub(super) async fn claim(
         let (scheduled, attempt) = if let Some(scheduled) = timer.scheduled_at_ms {
             capture_overlap(tx, &mut timer, trigger, now).await?;
             if timer.deadline_at_ms.is_some_and(|at| at <= now) {
-                expire(tx, &timer, manifest, now).await?;
+                expire(store, tx, &timer, manifest, now).await?;
                 continue;
             }
-            if reconcile_receipt(tx, &timer, manifest, now).await? {
+            if reconcile_receipt(store, tx, &timer, manifest, now).await? {
                 continue;
             }
             if !timer.retry_at_ms.is_some_and(|at| at <= now) {
@@ -168,7 +172,7 @@ pub(super) async fn claim(
             (queued, 1)
         } else {
             let scheduled = timer.next_run_at_ms;
-            timer.next_run_at_ms = next(trigger, now);
+            timer.next_run_at_ms = next(trigger, now)?;
             (scheduled, 1)
         };
         let attempt_id = Uuid::new_v4();
@@ -205,6 +209,7 @@ pub(super) async fn claim(
 }
 
 pub(super) async fn complete(
+    store: &Store,
     tx: &mut Transaction<'_, Sqlite>,
     id: ClaimId,
     result: RunOutcome,
@@ -217,7 +222,7 @@ pub(super) async fn complete(
     let manifest = manifest.v1();
     capture_overlap(tx, &mut timer, watcher(manifest)?, now).await?;
     if timer.deadline_at_ms.is_none_or(|at| at <= now) {
-        expire(tx, &timer, manifest, now).await?;
+        expire(store, tx, &timer, manifest, now).await?;
         return Ok(Completion::Released);
     }
     match result {
@@ -226,23 +231,33 @@ pub(super) async fn complete(
             succeed(tx, &timer, manifest, now).await?;
             Ok(Completion::Applied)
         }
-        RunOutcome::Failed(code) => fail(tx, &timer, manifest, now, code).await,
+        RunOutcome::Failed(code) => fail(store, tx, &timer, manifest, now, code).await,
     }
 }
 
 async fn expire(
+    store: &Store,
     tx: &mut Transaction<'_, Sqlite>,
     timer: &Timer,
     manifest: &ManifestV1,
     now: i64,
 ) -> Result<()> {
-    if !reconcile_receipt(tx, timer, manifest, now).await? {
-        fail(tx, timer, manifest, now, FailureCode::DeadlineExceeded).await?;
+    if !reconcile_receipt(store, tx, timer, manifest, now).await? {
+        fail(
+            store,
+            tx,
+            timer,
+            manifest,
+            now,
+            FailureCode::DeadlineExceeded,
+        )
+        .await?;
     }
     Ok(())
 }
 
 async fn reconcile_receipt(
+    store: &Store,
     tx: &mut Transaction<'_, Sqlite>,
     timer: &Timer,
     manifest: &ManifestV1,
@@ -256,10 +271,18 @@ async fn reconcile_receipt(
         effects::Receipt::Prepared(target)
             if timer.target.as_ref().is_some_and(|id| id != &target) =>
         {
-            exhaust(tx, timer, manifest, now, FailureCode::TargetChanged).await?;
+            exhaust(store, tx, timer, manifest, now, FailureCode::TargetChanged).await?;
         }
         effects::Receipt::Unconfirmed => {
-            exhaust(tx, timer, manifest, now, FailureCode::EffectUnconfirmed).await?;
+            exhaust(
+                store,
+                tx,
+                timer,
+                manifest,
+                now,
+                FailureCode::EffectUnconfirmed,
+            )
+            .await?;
         }
         _ => return Ok(false),
     }
@@ -296,6 +319,7 @@ async fn idle(tx: &mut Transaction<'_, Sqlite>, timer: &Timer, now: i64) -> Resu
 }
 
 async fn fail(
+    store: &Store,
     tx: &mut Transaction<'_, Sqlite>,
     timer: &Timer,
     manifest: &ManifestV1,
@@ -320,10 +344,11 @@ async fn fail(
         .map_err(unavailable)?;
         return Ok(Completion::RetryAt(at));
     }
-    exhaust(tx, timer, manifest, now, code).await
+    exhaust(store, tx, timer, manifest, now, code).await
 }
 
 async fn exhaust(
+    store: &Store,
     tx: &mut Transaction<'_, Sqlite>,
     timer: &Timer,
     manifest: &ManifestV1,
@@ -331,6 +356,21 @@ async fn exhaust(
     code: FailureCode,
 ) -> Result<Completion> {
     let slot = timer.scheduled_at_ms.ok_or(ResourceError::Unavailable)?;
+    let status = effects::terminal_receipt(
+        store,
+        tx,
+        timer.capability_seq,
+        &timer.generation,
+        slot,
+        timer.shadow,
+        now,
+    )
+    .await?;
+    if let effects::Receipt::Committed(at) = status {
+        succeed(tx, timer, manifest, at).await?;
+        return Ok(Completion::Applied);
+    }
+    let uncertain = matches!(status, effects::Receipt::Unconfirmed);
     let event_id = format!("{}:{slot}", timer.generation);
     effects::abandon(tx, timer.capability_seq, &timer.generation, slot, now).await?;
     idle(tx, timer, now).await?;
@@ -340,15 +380,31 @@ async fn exhaust(
         timer.capability_seq,
         manifest,
         alerts::Incident {
-            name: "watcher_failed",
+            name: if uncertain {
+                "effect_unconfirmed"
+            } else {
+                "watcher_failed"
+            },
             id: &event_id,
-            summary: "Watcher attempts exhausted",
-            detail: code.as_str(),
+            summary: if uncertain {
+                "Core could not confirm the target receipt"
+            } else {
+                "Watcher attempts exhausted"
+            },
+            detail: if uncertain {
+                FailureCode::EffectUnconfirmed.as_str()
+            } else {
+                code.as_str()
+            },
             urgent: true,
         },
         timer.shadow,
         now,
     )
     .await?;
-    Ok(Completion::DeadLettered)
+    Ok(if uncertain {
+        Completion::EffectUnconfirmed
+    } else {
+        Completion::DeadLettered
+    })
 }

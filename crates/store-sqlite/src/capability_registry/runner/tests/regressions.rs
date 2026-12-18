@@ -2,7 +2,7 @@ use super::*;
 
 async fn pass(store: &Store, owner: &OwnerId, at: i64) -> Result<()> {
     let mut tx = store.capability_runner_write().await?;
-    shadow_pass(&mut tx, owner, at).await?;
+    shadow_pass(store, &mut tx, owner, at).await?;
     supervise_live_alerts(store, &mut tx, owner, at).await?;
     store.commit_capability_runner(tx).await
 }
@@ -14,11 +14,10 @@ async fn count(store: &Store, query: &str) -> i64 {
         .unwrap()
 }
 
-fn unsupported_watcher(chat: &ConversationId, thread: &str) -> CapabilityProposal {
+fn routed_watcher(chat: &ConversationId, thread: &str) -> CapabilityProposal {
     let mut proposal = sample("watcher", "1.0.0", chat);
     manifest_change(&mut proposal, |m| {
         m["owner"]["thread"] = json!(thread);
-        m["trigger"]["schedule"] = json!("Mon *-*-* 03:00");
     });
     proposal
 }
@@ -33,8 +32,8 @@ async fn cross_thread_owner_route_requires_coordinator_review() {
         .execute(&store.pool)
         .await
         .unwrap();
-    let local = unsupported_watcher(&chat, &format!("thread:{chat}"));
-    let cross = unsupported_watcher(&chat, "thread:sample-maintainer");
+    let local = routed_watcher(&chat, &format!("thread:{chat}"));
+    let cross = routed_watcher(&chat, "thread:sample-maintainer");
     let mut local = local;
     manifest_change(&mut local, |m| m["id"] = json!("example.local"));
     assert_eq!(
@@ -67,23 +66,39 @@ async fn cross_thread_owner_route_requires_coordinator_review() {
          VALUES(?,?,'another-fixture','sample-maintainer',?)",
     )
     .bind(owner.to_string()).bind(chat.to_string()).bind(now_ms()).execute(&store.pool).await.unwrap();
-    pass(&store, &owner, now_ms()).await.unwrap();
+    let at = now_ms() + 16 * 60_000;
+    let run = watch(&store, &owner, at).await.remove(0);
+    finish(
+        &store,
+        run.id,
+        RunOutcome::Failed(FailureCode::WorkerFailed),
+        at,
+    )
+    .await
+    .unwrap();
+    pass(&store, &owner, at).await.unwrap();
     let delivered: String = sqlx::query_scalar("SELECT conversation_id FROM conversation_posts")
         .fetch_one(&store.pool)
         .await
         .unwrap();
     assert_eq!(delivered, other);
+    let wakes: Vec<(String, String, String)> = sqlx::query_as(
+        "SELECT m.conversation_id,i.state,q.state FROM messages m
+         JOIN reasoning_inbox i ON i.message_id=m.id
+         JOIN execution_window_queue q ON q.event_id=i.event_id AND q.message_id=m.id
+         WHERE m.request_key LIKE 'cap-alert:%'",
+    )
+    .fetch_all(&store.pool)
+    .await
+    .unwrap();
+    assert_eq!(wakes, [(other, "queued".into(), "queued".into())]);
 }
 
 #[tokio::test]
 async fn registry_only_shadow_preserves_live_work_and_never_posts() {
     let (scratch, store, chat, owner) = registry_fixture().await;
     activate(&store, &sample("hook", "1.0.0", &chat)).await;
-    activate(
-        &store,
-        &unsupported_watcher(&chat, &format!("thread:{chat}")),
-    )
-    .await;
+    activate(&store, &routed_watcher(&chat, &format!("thread:{chat}"))).await;
     let now = now_ms();
     publish(&store, &owner, "live-event", now).await.unwrap();
     pass(&store, &owner, now).await.unwrap();
@@ -108,7 +123,7 @@ async fn registry_only_shadow_preserves_live_work_and_never_posts() {
             "SELECT count(*) FROM capability_effects WHERE shadow=1"
         )
         .await,
-        1
+        2
     );
     assert_eq!(
         count(
@@ -222,10 +237,14 @@ async fn prepared_effects_with_no_returning_worker_end_after_the_replay_grace() 
     assert_eq!(
         count(
             &store,
-            "SELECT count(*) FROM capability_hook_failures WHERE failure_code='effect_unconfirmed'"
+            "SELECT count(*) FROM operator_alerts WHERE name='effect_unconfirmed'"
         )
         .await,
         1
+    );
+    assert_eq!(
+        count(&store, "SELECT count(*) FROM capability_hook_failures").await,
+        0
     );
 }
 
@@ -309,9 +328,21 @@ async fn critical_health_posts_and_unmatched_route_reaches_digest_and_operator()
     health(&store, &proposal, &package, ProbeResult::Failed)
         .await
         .unwrap();
-    let mut missing = unsupported_watcher(&chat, "thread:missing");
-    manifest_change(&mut missing, |m| m["id"] = json!("example.missing"));
-    activate(&store, &missing).await;
+    let mut missing = routed_watcher(&chat, "thread:missing");
+    manifest_change(&mut missing, |m| {
+        m["id"] = json!("example.missing");
+        m["alert_route"]["default"] = json!("crit");
+    });
+    let package = install(&store, &missing).await;
+    health(&store, &missing, &package, ProbeResult::Healthy)
+        .await
+        .unwrap();
+    change(&store, &missing, LifecycleAction::Activate)
+        .await
+        .unwrap();
+    health(&store, &missing, &package, ProbeResult::Failed)
+        .await
+        .unwrap();
     pass(&store, &owner, now_ms()).await.unwrap();
     assert_eq!(
         count(&store, "SELECT count(*) FROM conversation_posts").await,
@@ -322,7 +353,7 @@ async fn critical_health_posts_and_unmatched_route_reaches_digest_and_operator()
         0
     );
     assert_eq!(count(&store, "SELECT count(*) FROM operator_alerts WHERE name='alert_route_unavailable' AND action_item=1").await, 1);
-    assert_eq!(count(&store, "SELECT count(*) FROM operator_alerts WHERE name='schedule_unsupported_route_fallback' AND action_item=0").await, 1);
+    assert_eq!(count(&store, "SELECT count(*) FROM operator_alerts WHERE name='health_failed_route_fallback' AND action_item=0").await, 1);
 }
 
 #[tokio::test]
@@ -346,6 +377,10 @@ async fn recurring_incidents_post_once_until_case_changes() {
         .unwrap();
     }
     pass(&store, &owner, now + 32 * 60_000).await.unwrap();
+    assert_eq!(
+        count(&store, "SELECT count(*) FROM execution_window_queue").await,
+        1
+    );
     assert_eq!(
         count(&store, "SELECT count(*) FROM conversation_posts").await,
         1
@@ -382,7 +417,195 @@ async fn recurring_incidents_post_once_until_case_changes() {
     .unwrap();
     pass(&store, &owner, at).await.unwrap();
     assert_eq!(
+        count(&store, "SELECT count(*) FROM execution_window_queue").await,
+        2
+    );
+    assert_eq!(
         count(&store, "SELECT count(*) FROM conversation_posts").await,
         2
     );
+}
+
+#[tokio::test]
+async fn final_attempt_recovers_target_receipts_after_restart_and_rotation() {
+    let (scratch, store, chat, owner) = fixture().await;
+    activate(&store, &sample("hook", "1.0.0", &chat)).await;
+    activate(&store, &sample("watcher", "1.0.0", &chat)).await;
+    let now = now_ms();
+    let mut at = now;
+    publish(&store, &owner, "final-attempt", at).await.unwrap();
+    for attempt in 1..5 {
+        let claim = hook(&store, &owner, at).await.remove(0);
+        assert_eq!(claim.attempt, attempt);
+        let Completion::RetryAt(retry) = finish(
+            &store,
+            claim.id,
+            RunOutcome::Failed(FailureCode::WorkerFailed),
+            at,
+        )
+        .await
+        .unwrap() else {
+            panic!("expected retry");
+        };
+        at = retry;
+    }
+    let hook = hook(&store, &owner, at).await.remove(0);
+    assert_eq!(hook.attempt, 5);
+    let watch = watch(&store, &owner, now + 16 * 60_000).await.remove(0);
+    assert_eq!(watch.attempt, 1);
+    let target = Arc::new(Target::new(Some(&scratch.db().with_file_name("receipt.sqlite3"))).await);
+    let mut keys = Vec::new();
+    for id in [hook.id, watch.id] {
+        let prepared = store
+            .prepare_capability_effect(id, TARGET)
+            .await
+            .unwrap()
+            .unwrap();
+        // Crash boundary: the target has committed and Core still has only
+        // the prepared receipt.
+        target.apply_once(&prepared).await.unwrap();
+        keys.push(prepared.key().to_owned());
+    }
+    assert_eq!(target.mutations().await, 2);
+    store.close().await;
+
+    let store = qualify(
+        Store::open(&scratch.db())
+            .await
+            .unwrap()
+            .with_capability_lock_operations(true),
+        Uuid::from_u128(51),
+        &["example.watcher", "example.hook"],
+    )
+    .with_capability_effect_receipts(target.clone());
+    pass(
+        &store,
+        &owner,
+        hook.deadline_at_ms.max(watch.deadline_at_ms),
+    )
+    .await
+    .unwrap();
+    let mut recorded: Vec<String> = sqlx::query_scalar(
+        "SELECT effect_key FROM capability_effects WHERE shadow=0 AND committed_at_ms IS NOT NULL
+           AND unconfirmed_at_ms IS NULL AND target_id=? ORDER BY effect_key",
+    )
+    .bind(TARGET.to_string())
+    .fetch_all(&store.pool)
+    .await
+    .unwrap();
+    recorded.sort();
+    keys.sort();
+    assert_eq!(recorded, keys);
+    assert_eq!(target.mutations().await, 2);
+    assert_eq!(
+        count(&store, "SELECT count(*) FROM capability_hook_failures").await,
+        0
+    );
+    assert_eq!(
+        count(&store, "SELECT count(*) FROM operator_alerts WHERE name IN ('hook_dead_letter','watcher_failed','effect_unconfirmed')").await,
+        0
+    );
+    assert_eq!(
+        count(
+            &store,
+            "SELECT last_seq FROM capability_hook_cursors WHERE shadow=0"
+        )
+        .await,
+        hook.event_seq
+    );
+    assert_eq!(
+        count(&store, "SELECT count(*) FROM capability_watch_timers WHERE shadow=0 AND scheduled_at_ms IS NOT NULL").await,
+        0
+    );
+}
+
+#[tokio::test]
+async fn activation_refuses_an_unsupported_watcher_calendar_atomically() {
+    let (_scratch, store, chat, _) = registry_fixture().await;
+    let mut proposal = sample("watcher", "1.0.0", &chat);
+    manifest_change(&mut proposal, |m| {
+        m["trigger"]["schedule"] = json!("Mon *-*-* 03:00")
+    });
+    let package = install(&store, &proposal).await;
+    health(&store, &proposal, &package, ProbeResult::Healthy)
+        .await
+        .unwrap();
+    let before = durables(&store).await;
+    assert!(matches!(
+        change(&store, &proposal, LifecycleAction::Activate).await,
+        Err(ResourceError::Conflict("capability_schedule_unsupported"))
+    ));
+    assert_eq!(durables(&store).await, before);
+    assert_eq!(
+        count(
+            &store,
+            "SELECT count(*) FROM capability_versions WHERE lifecycle='installed'"
+        )
+        .await,
+        1
+    );
+}
+
+#[tokio::test]
+async fn qualification_revalidates_legacy_watcher_calendars_and_backfills() {
+    let (_scratch, store, chat, owner) = registry_fixture().await;
+    let mut legacy = routed_watcher(&chat, &format!("thread:{chat}"));
+    activate(&store, &legacy).await;
+    manifest_change(&mut legacy, |m| {
+        m["trigger"]["schedule"] = json!("Mon *-*-* 03:00")
+    });
+    let manifest = json(&legacy.manifest).unwrap();
+    sqlx::query("UPDATE capability_versions SET manifest=?,manifest_sha256=?")
+        .bind(&manifest)
+        .bind(crate::digest(&manifest))
+        .execute(&store.pool)
+        .await
+        .unwrap();
+    sqlx::query("UPDATE capability_watch_timers SET next_run_at_ms=?")
+        .bind(i64::MAX)
+        .execute(&store.pool)
+        .await
+        .unwrap();
+    let mut supported = routed_watcher(&chat, &format!("thread:{chat}"));
+    manifest_change(&mut supported, |m| m["id"] = json!("example.missing"));
+    activate(&store, &supported).await;
+    sqlx::query(
+        "DELETE FROM capability_watch_timers WHERE shadow=0 AND capability_seq IN
+           (SELECT seq FROM capability_versions WHERE capability_id='example.missing')",
+    )
+    .execute(&store.pool)
+    .await
+    .unwrap();
+
+    let at = now_ms();
+    pass(&store, &owner, at).await.unwrap();
+    assert_eq!(
+        count(&store, "SELECT count(*) FROM operator_alerts").await,
+        0
+    );
+    let live = qualify(store, TARGET, &["example.watcher", "example.missing"]);
+    pass(&live, &owner, at).await.unwrap();
+    pass(&live, &owner, at + 1).await.unwrap();
+    assert_eq!(
+        count(
+            &live,
+            "SELECT count(*) FROM capability_watch_timers WHERE next_run_at_ms=9223372036854775807"
+        )
+        .await,
+        0
+    );
+    assert_eq!(count(&live, "SELECT count(*) FROM capability_watch_timers t JOIN capability_versions v ON v.seq=t.capability_seq WHERE t.shadow=0 AND v.capability_id='example.missing'").await, 1);
+    assert_eq!(
+        count(
+            &live,
+            "SELECT count FROM operator_alerts WHERE name='schedule_unsupported'"
+        )
+        .await,
+        1
+    );
+    let route: String = sqlx::query_scalar("SELECT conversation_id FROM conversation_posts")
+        .fetch_one(&live.pool)
+        .await
+        .unwrap();
+    assert_eq!(route, chat.to_string());
 }

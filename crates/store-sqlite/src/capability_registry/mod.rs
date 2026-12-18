@@ -6,6 +6,7 @@ mod lifecycle;
 #[cfg(test)]
 pub(crate) mod rollback_fixture;
 pub mod runner;
+pub(crate) use runner::alerts::INPUT_PREFIX as ALERT_INPUT_PREFIX;
 mod schedule;
 #[cfg(test)]
 pub(crate) mod tests;

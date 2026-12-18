@@ -1,5 +1,6 @@
 use super::*;
 use orkestr_v2_contracts::capability::registry::{CapabilityProposal, LifecycleAction};
+use orkestr_v2_store_sqlite::capability_registry::runner::LiveRunners;
 use serde_json::json;
 use sqlx::{sqlite::SqliteConnectOptions, SqlitePool};
 use std::{
@@ -11,6 +12,7 @@ use std::{
 use uuid::Uuid;
 
 const SESSION: &str = "browser:synthetic-capability-restart";
+const PACKAGE_DIGEST: &str = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
 
 struct Home(PathBuf);
 impl Drop for Home {
@@ -156,8 +158,19 @@ async fn restarted_core_recovers_a_due_watcher_and_a_leased_typed_hook() {
         };
         store.propose_capability(SESSION, &proposal).await.unwrap();
         // Runtime fixture only. Governance and atomic activation are tested in Store.
-        sqlx::query("UPDATE capability_versions SET lifecycle='active',current_install=1 WHERE capability_id=?")
-            .bind(proposal.manifest.v1().id.as_str()).execute(&db).await.unwrap();
+        sqlx::query(
+            "UPDATE capability_versions SET lifecycle='active',current_install=1,
+               package=json_object('version',version,'manifest_sha256',manifest_sha256,
+                   'source_commit',?,'package_sha256',?,'release_lock_sha256',?)
+             WHERE capability_id=?",
+        )
+        .bind("b".repeat(40))
+        .bind(PACKAGE_DIGEST)
+        .bind("c".repeat(64))
+        .bind(proposal.manifest.v1().id.as_str())
+        .execute(&db)
+        .await
+        .unwrap();
         if kind == "skill" {
             producer = Some(proposal);
         }
@@ -219,6 +232,17 @@ async fn restarted_core_recovers_a_due_watcher_and_a_leased_typed_hook() {
     .await
     .unwrap();
 
+    // Queue an urgent owner-thread dispatch on the live lane. The off
+    // process is configured with a matching package and target below.
+    sqlx::query(
+        "INSERT INTO capability_thread_alerts(delivery_key,owner_id,capability_seq,conversation_id,event_name,severity,text,at_ms)
+         SELECT 'cap-alert:fixture',owner_id,seq,?,'watcher_failed','warn','Fixture alert',1
+         FROM capability_versions WHERE capability_id='restart.watcher'",
+    )
+    .bind(convo.to_string())
+    .execute(&db)
+    .await
+    .unwrap();
     let off = child(&root.0, false).await;
     let lease = sqlx::query_scalar::<_, i64>("SELECT lease_deadline_ms FROM production_supervisors WHERE namespace='orkestr:durable-timers'")
         .fetch_one(&db).await.unwrap();
@@ -231,6 +255,15 @@ async fn restarted_core_recovers_a_due_watcher_and_a_leased_typed_hook() {
         "SELECT next_run_at_ms,lease_until_ms FROM capability_watch_timers t CROSS JOIN capability_hook_cursors c WHERE t.shadow=1 AND c.shadow=1"
     ).fetch_one(&db).await.unwrap();
     assert_eq!(pending, (1, 1));
+    let delivery: (i64, i64, i64) = sqlx::query_as(
+        "SELECT (SELECT count(*) FROM capability_thread_alerts),
+                (SELECT count(*) FROM conversation_posts),
+                (SELECT count(*) FROM execution_window_queue)",
+    )
+    .fetch_one(&db)
+    .await
+    .unwrap();
+    assert_eq!(delivery, (1, 0, 0));
     stop(off).await;
 
     let enabled = child(&root.0, true).await;
@@ -264,10 +297,19 @@ async fn serve_capability_child() {
         return;
     };
     let enabled = std::env::var("CAPABILITY_RESTART_ENABLED").as_deref() == Ok("1");
-    let store = Store::open(&root.join("core.sqlite3"))
+    let mut store = Store::open(&root.join("core.sqlite3"))
         .await
         .unwrap()
         .with_capability_lock_operations(enabled);
+    if !enabled {
+        let target = Uuid::new_v4();
+        let qualification: LiveRunners = serde_json::from_value(json!({
+            "restart.watcher": {"package_sha256": PACKAGE_DIGEST, "target": target},
+            "restart.hook": {"package_sha256": PACKAGE_DIGEST, "target": target},
+        }))
+        .unwrap();
+        store = store.with_live_capability_runners(qualification);
+    }
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
     let address = listener.local_addr().unwrap();
     let state = crate::AppState::new(

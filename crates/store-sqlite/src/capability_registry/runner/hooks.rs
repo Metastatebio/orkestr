@@ -52,6 +52,7 @@ pub(super) async fn claimed(
 }
 
 pub(super) async fn reap(
+    store: &Store,
     tx: &mut Transaction<'_, Sqlite>,
     owner: &str,
     now: i64,
@@ -78,9 +79,10 @@ pub(super) async fn reap(
     for cursor in cursors {
         let manifest = manifest_of(&cursor.manifest)?;
         if cursor.lease_until_ms.is_some() {
-            expire(tx, &cursor, manifest.v1(), now).await?;
-        } else if !reconcile_receipt(tx, &cursor, manifest.v1(), now).await? {
+            expire(store, tx, &cursor, manifest.v1(), now).await?;
+        } else if !reconcile_receipt(store, tx, &cursor, manifest.v1(), now).await? {
             exhaust(
+                store,
                 tx,
                 &cursor,
                 manifest.v1(),
@@ -94,6 +96,7 @@ pub(super) async fn reap(
 }
 
 pub(super) async fn claim(
+    store: &Store,
     tx: &mut Transaction<'_, Sqlite>,
     owner: &str,
     now: i64,
@@ -124,10 +127,10 @@ pub(super) async fn claim(
         let manifest = manifest_of(&cursor.manifest)?;
         let manifest = manifest.v1();
         if cursor.claim_id.is_some() {
-            expire(tx, &cursor, manifest, now).await?;
+            expire(store, tx, &cursor, manifest, now).await?;
             continue;
         }
-        if reconcile_receipt(tx, &cursor, manifest, now).await? {
+        if reconcile_receipt(store, tx, &cursor, manifest, now).await? {
             continue;
         }
         let CapabilityKind::Hook { subscribes, .. } = &manifest.kind else {
@@ -195,6 +198,7 @@ async fn next_event(
 }
 
 pub(super) async fn complete(
+    store: &Store,
     tx: &mut Transaction<'_, Sqlite>,
     id: ClaimId,
     result: RunOutcome,
@@ -206,7 +210,7 @@ pub(super) async fn complete(
     let manifest = manifest_of(&cursor.manifest)?;
     let manifest = manifest.v1();
     if cursor.lease_until_ms.is_none_or(|at| at <= now) {
-        expire(tx, &cursor, manifest, now).await?;
+        expire(store, tx, &cursor, manifest, now).await?;
         return Ok(Completion::Released);
     }
     match result {
@@ -215,23 +219,33 @@ pub(super) async fn complete(
             succeed(tx, &cursor, manifest, now).await?;
             Ok(Completion::Applied)
         }
-        RunOutcome::Failed(code) => fail(tx, &cursor, manifest, now, code).await,
+        RunOutcome::Failed(code) => fail(store, tx, &cursor, manifest, now, code).await,
     }
 }
 
 async fn expire(
+    store: &Store,
     tx: &mut Transaction<'_, Sqlite>,
     cursor: &Cursor,
     manifest: &ManifestV1,
     now: i64,
 ) -> Result<()> {
-    if !reconcile_receipt(tx, cursor, manifest, now).await? {
-        fail(tx, cursor, manifest, now, FailureCode::DeadlineExceeded).await?;
+    if !reconcile_receipt(store, tx, cursor, manifest, now).await? {
+        fail(
+            store,
+            tx,
+            cursor,
+            manifest,
+            now,
+            FailureCode::DeadlineExceeded,
+        )
+        .await?;
     }
     Ok(())
 }
 
 async fn reconcile_receipt(
+    store: &Store,
     tx: &mut Transaction<'_, Sqlite>,
     cursor: &Cursor,
     manifest: &ManifestV1,
@@ -245,10 +259,18 @@ async fn reconcile_receipt(
         effects::Receipt::Prepared(target)
             if cursor.target.as_ref().is_some_and(|id| id != &target) =>
         {
-            exhaust(tx, cursor, manifest, now, FailureCode::TargetChanged).await?;
+            exhaust(store, tx, cursor, manifest, now, FailureCode::TargetChanged).await?;
         }
         effects::Receipt::Unconfirmed => {
-            exhaust(tx, cursor, manifest, now, FailureCode::EffectUnconfirmed).await?;
+            exhaust(
+                store,
+                tx,
+                cursor,
+                manifest,
+                now,
+                FailureCode::EffectUnconfirmed,
+            )
+            .await?;
         }
         _ => return Ok(false),
     }
@@ -283,6 +305,7 @@ async fn advance(tx: &mut Transaction<'_, Sqlite>, cursor: &Cursor) -> Result<()
 }
 
 async fn fail(
+    store: &Store,
     tx: &mut Transaction<'_, Sqlite>,
     cursor: &Cursor,
     manifest: &ManifestV1,
@@ -303,10 +326,11 @@ async fn fail(
         .map_err(unavailable)?;
         return Ok(Completion::RetryAt(retry));
     }
-    exhaust(tx, cursor, manifest, now, code).await
+    exhaust(store, tx, cursor, manifest, now, code).await
 }
 
 async fn exhaust(
+    store: &Store,
     tx: &mut Transaction<'_, Sqlite>,
     cursor: &Cursor,
     manifest: &ManifestV1,
@@ -314,8 +338,24 @@ async fn exhaust(
     code: FailureCode,
 ) -> Result<Completion> {
     let seq = cursor.event_seq.ok_or(ResourceError::Unavailable)?;
+    let status = effects::terminal_receipt(
+        store,
+        tx,
+        cursor.capability_seq,
+        &cursor.generation,
+        seq,
+        cursor.shadow,
+        now,
+    )
+    .await?;
+    if let effects::Receipt::Committed(at) = status {
+        succeed(tx, cursor, manifest, at).await?;
+        return Ok(Completion::Applied);
+    }
+    let uncertain = matches!(status, effects::Receipt::Unconfirmed);
     effects::abandon(tx, cursor.capability_seq, &cursor.generation, seq, now).await?;
-    sqlx::query(
+    if !uncertain {
+        sqlx::query(
         "INSERT INTO capability_hook_failures(capability_seq,generation,event_seq,attempts,failure_code,at_ms)
          VALUES(?,?,?,?,?,?)",
     )
@@ -328,6 +368,7 @@ async fn exhaust(
     .execute(&mut **tx)
     .await
     .map_err(unavailable)?;
+    }
     advance(tx, cursor).await?;
     let event_id = format!("{}:{seq}", cursor.generation);
     alerts::raise(
@@ -336,15 +377,31 @@ async fn exhaust(
         cursor.capability_seq,
         manifest,
         alerts::Incident {
-            name: "hook_dead_letter",
+            name: if uncertain {
+                "effect_unconfirmed"
+            } else {
+                "hook_dead_letter"
+            },
             id: &event_id,
-            summary: "Hook delivery attempts exhausted",
-            detail: code.as_str(),
+            summary: if uncertain {
+                "Core could not confirm the target receipt"
+            } else {
+                "Hook delivery attempts exhausted"
+            },
+            detail: if uncertain {
+                FailureCode::EffectUnconfirmed.as_str()
+            } else {
+                code.as_str()
+            },
             urgent: true,
         },
         cursor.shadow,
         now,
     )
     .await?;
-    Ok(Completion::DeadLettered)
+    Ok(if uncertain {
+        Completion::EffectUnconfirmed
+    } else {
+        Completion::DeadLettered
+    })
 }

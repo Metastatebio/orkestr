@@ -56,7 +56,7 @@ pub(super) fn parse(expression: &str) -> Option<(Field, Field)> {
 /// expression is unsupported or never fires within eight days.
 pub(super) fn next_fire(expression: &str, after_ms: i64) -> Option<i64> {
     let (hours, minutes) = parse(expression)?;
-    let mut at = (after_ms.div_euclid(MINUTE_MS) + 1) * MINUTE_MS;
+    let mut at = (after_ms.div_euclid(MINUTE_MS) + 1).checked_mul(MINUTE_MS)?;
     for _ in 0..(8 * DAY_MS / MINUTE_MS) {
         let in_day = at.rem_euclid(DAY_MS);
         let (hour, minute) = (
@@ -66,7 +66,7 @@ pub(super) fn next_fire(expression: &str, after_ms: i64) -> Option<i64> {
         if hours.matches(hour) && minutes.matches(minute) {
             return Some(at);
         }
-        at += MINUTE_MS;
+        at = at.checked_add(MINUTE_MS)?;
     }
     None
 }

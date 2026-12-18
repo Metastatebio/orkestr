@@ -1,6 +1,11 @@
 use super::*;
 use crate::operator_alerts::record_core_alert;
+use orkestr_v2_application::runtime::RuntimeStoreError;
 use orkestr_v2_contracts::operator_alerts::{AlertEvent, Severity};
+use orkestr_v2_contracts::MessageInput;
+use sqlx::Acquire;
+
+pub(crate) const INPUT_PREFIX: &str = "cap-alert:";
 
 #[derive(Clone, Copy)]
 pub(in crate::capability_registry) struct Incident<'a> {
@@ -166,7 +171,7 @@ pub(in crate::capability_registry) async fn raise(
         .await
         .map_err(unavailable)?
         .flatten();
-        let delivery_key = format!("cap-alert:{key}");
+        let delivery_key = format!("{INPUT_PREFIX}{key}");
         if let Some(conversation) = conversation {
             sqlx::query(
                 "INSERT INTO capability_thread_alerts(delivery_key,owner_id,capability_seq,conversation_id,event_name,severity,text,at_ms)
@@ -202,7 +207,7 @@ pub(in crate::capability_registry) async fn dispatch(
     owner: &str,
     now: i64,
     qualified: &str,
-) -> Result<()> {
+) -> Result<Vec<ConversationId>> {
     #[derive(FromRow)]
     struct Delivery {
         delivery_key: String,
@@ -227,6 +232,7 @@ pub(in crate::capability_registry) async fn dispatch(
     .fetch_all(&mut **tx)
     .await
     .map_err(unavailable)?;
+    let mut wake = Vec::new();
     for delivery in deliveries {
         let Delivery {
             delivery_key,
@@ -237,8 +243,9 @@ pub(in crate::capability_registry) async fn dispatch(
             capability_id,
         } = delivery;
         if let Some(conversation) = conversation_id {
-            crate::conversation_posts::insert_core_alert_post(
-                tx,
+            let mut item = tx.begin().await.map_err(unavailable)?;
+            let created = crate::conversation_posts::insert_core_alert_post(
+                &mut item,
                 owner,
                 &conversation,
                 &delivery_key,
@@ -246,6 +253,40 @@ pub(in crate::capability_registry) async fn dispatch(
                 now,
             )
             .await?;
+            if created {
+                let conversation = ConversationId(parsed_uuid(&conversation)?);
+                let owner = OwnerId(parsed_uuid(owner)?);
+                let input = MessageInput {
+                    client_message_id: delivery_key.clone(),
+                    text: format!("Core capability alert for this thread.\n\n{text}"),
+                };
+                let admission =
+                    crate::intake::admit_in_transaction(&mut item, &owner, &conversation, &input)
+                        .await
+                        .map_err(unavailable)?;
+                if admission.duplicate {
+                    return Err(ResourceError::Conflict("capability_alert_input_exists"));
+                }
+                let receipt = admission.receipt;
+                let window_key = format!("cap-alert-window:{}", receipt.event_id.0);
+                let enqueued = crate::production_runtime::enqueue_trusted_intent(
+                    &mut item,
+                    &owner,
+                    &conversation,
+                    receipt.message_id,
+                    receipt.event_id,
+                    &delivery_key,
+                    window_key,
+                )
+                .await;
+                if matches!(enqueued, Err(RuntimeStoreError::Busy)) {
+                    item.rollback().await.map_err(unavailable)?;
+                    break;
+                }
+                enqueued.map_err(unavailable)?;
+                wake.push(conversation);
+            }
+            item.commit().await.map_err(unavailable)?;
         } else {
             let mut lines = text.lines();
             let title = lines.next().unwrap_or_default();
@@ -272,7 +313,7 @@ pub(in crate::capability_registry) async fn dispatch(
             .await
             .map_err(unavailable)?;
     }
-    Ok(())
+    Ok(wake)
 }
 
 async fn fallback(

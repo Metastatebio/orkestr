@@ -280,9 +280,7 @@ impl Store {
     }
 }
 
-/// Records an already routed Core alert in the same transaction as its
-/// dispatch receipt. Conversation posts are visible to the normal chat
-/// reader and delivery adapter without creating an input or a provider run.
+/// Record the visible post and return whether this delivery is new.
 pub(crate) async fn insert_core_alert_post(
     tx: &mut sqlx::Transaction<'_, sqlx::Sqlite>,
     owner: &str,
@@ -290,8 +288,8 @@ pub(crate) async fn insert_core_alert_post(
     key: &str,
     text: &str,
     now: i64,
-) -> Result<()> {
-    sqlx::query(
+) -> Result<bool> {
+    let result = sqlx::query(
         "INSERT INTO conversation_posts
          (id,owner_id,conversation_id,request_key,author,label,text,after_sequence,created_ms)
          SELECT ?,owner_id,id,?,'operator','Core',?,sequence,? FROM conversations
@@ -306,7 +304,7 @@ pub(crate) async fn insert_core_alert_post(
     .execute(&mut **tx)
     .await
     .map_err(unavailable)?;
-    Ok(())
+    Ok(result.rows_affected() == 1)
 }
 
 #[cfg(test)]

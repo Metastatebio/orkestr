@@ -10,7 +10,7 @@ mod effects;
 mod hooks;
 mod watchers;
 
-pub use effects::{EffectTarget, EffectTargetError, PreparedEffect};
+pub use effects::{EffectReceiptLookup, EffectTarget, EffectTargetError, PreparedEffect};
 pub use hooks::HookDelivery;
 pub use watchers::WatchClaim;
 
@@ -89,6 +89,7 @@ pub enum Completion {
     Released,
     RetryAt(i64),
     DeadLettered,
+    EffectUnconfirmed,
 }
 
 /// Identifies exactly one attempt of a current activation. The effect key is
@@ -190,29 +191,21 @@ pub(super) async fn register(
     manifest: &ManifestV1,
     now: i64,
     after_tail: bool,
-    live: bool,
 ) -> Result<()> {
     check_producers(manifest)?;
     if matches!(manifest.kind, CapabilityKind::Skill { .. }) {
         return Ok(());
     }
+    let next = match &manifest.kind {
+        CapabilityKind::Watcher { trigger, .. } => Some(
+            schedule::next_fire(trigger.schedule.as_str(), now)
+                .ok_or(ResourceError::Conflict("capability_schedule_unsupported"))?,
+        ),
+        _ => None,
+    };
     alerts::bind_route(tx, owner, row, manifest).await?;
-    register_lane(tx, row.seq, owner, manifest, now, after_tail, true).await?;
-    let unsupported = register_lane(tx, row.seq, owner, manifest, now, after_tail, false).await?;
-    if unsupported {
-        let id = Uuid::new_v4().to_string();
-        alerts::observe(
-            tx,
-            owner,
-            row.seq,
-            manifest,
-            unsupported_schedule(&id),
-            live,
-            now,
-        )
-        .await?;
-    }
-    Ok(())
+    register_lane(tx, row.seq, owner, manifest, next, after_tail, true).await?;
+    register_lane(tx, row.seq, owner, manifest, next, after_tail, false).await
 }
 
 fn unsupported_schedule(id: &str) -> alerts::Incident<'_> {
@@ -230,14 +223,13 @@ async fn register_lane(
     seq: i64,
     owner: &str,
     manifest: &ManifestV1,
-    now: i64,
+    next: Option<i64>,
     after_tail: bool,
     shadow: bool,
-) -> Result<bool> {
+) -> Result<()> {
     let generation = Uuid::new_v4().to_string();
     match &manifest.kind {
-        CapabilityKind::Watcher { trigger, .. } => {
-            let next = schedule::next_fire(trigger.schedule.as_str(), now);
+        CapabilityKind::Watcher { .. } => {
             sqlx::query(
                 "INSERT INTO capability_watch_timers(capability_seq,shadow,generation,next_run_at_ms)
                  VALUES(?,?,?,?)",
@@ -245,11 +237,10 @@ async fn register_lane(
             .bind(seq)
             .bind(shadow)
             .bind(generation)
-            .bind(next.unwrap_or(i64::MAX))
+            .bind(next.ok_or(ResourceError::Unavailable)?)
             .execute(&mut **tx)
             .await
             .map_err(unavailable)?;
-            Ok(next.is_none())
         }
         CapabilityKind::Hook { .. } => {
             sqlx::query(
@@ -264,10 +255,10 @@ async fn register_lane(
             .execute(&mut **tx)
             .await
             .map_err(unavailable)?;
-            Ok(false)
         }
-        _ => Ok(false),
+        _ => {}
     }
+    Ok(())
 }
 
 pub(super) async fn release(tx: &mut Transaction<'_, Sqlite>, seq: i64, now: i64) -> Result<()> {
@@ -293,48 +284,74 @@ async fn backfill(
     shadow: bool,
     qualified: &str,
 ) -> Result<()> {
-    // Older installs lack registrations. Each consumer only backfills its
-    // own lane and cannot register a hook whose producer is missing.
-    let rows: Vec<VersionRow> = sqlx::query_as(&format!(
-        "SELECT v.* FROM capability_versions v {OPTIONAL_QUALIFIED}
-         WHERE owner_id=?2 AND {ACTIVE} AND (?3 OR q.key IS NOT NULL)
-         AND ((json_extract(manifest,'$.kind')='watcher' AND NOT EXISTS(
-                  SELECT 1 FROM capability_watch_timers WHERE capability_seq=v.seq AND shadow=?3))
-           OR (json_extract(manifest,'$.kind')='hook' AND NOT EXISTS(
-                  SELECT 1 FROM capability_hook_cursors WHERE capability_seq=v.seq AND shadow=?3))
-           OR (json_extract(manifest,'$.kind')='host_tool' AND NOT EXISTS(
-                  SELECT 1 FROM capability_alert_routes WHERE capability_seq=v.seq)))
-         AND NOT EXISTS(SELECT 1 FROM json_each(v.manifest,'$.subscribes') WHERE value<>?4 AND value<>?5)
-         ORDER BY seq LIMIT ?6"
-    ))
-    .bind(qualified)
-    .bind(owner)
-    .bind(shadow)
-    .bind(STATE_CHANGED)
-    .bind(if cfg!(test) { "fixture.received" } else { STATE_CHANGED })
-    .bind(BATCH)
-    .fetch_all(&mut **tx)
-    .await
-    .map_err(unavailable)?;
-    for row in rows {
-        let manifest = row.manifest()?;
-        let manifest = manifest.v1();
-        alerts::bind_route(tx, owner, &row, manifest).await?;
-        if register_lane(tx, row.seq, owner, manifest, now, false, shadow).await? {
-            let id = Uuid::new_v4().to_string();
-            alerts::raise(
-                tx,
-                owner,
-                row.seq,
-                manifest,
-                unsupported_schedule(&id),
-                shadow,
-                now,
-            )
-            .await?;
+    // Older installs may lack registrations or have a placeholder watcher
+    // timer. Re-evaluate those calendars before either lane can run them.
+    let mut after = 0;
+    loop {
+        let rows: Vec<VersionRow> = sqlx::query_as(&format!(
+            "SELECT v.* FROM capability_versions v {OPTIONAL_QUALIFIED}
+             WHERE owner_id=?2 AND {ACTIVE} AND (?3 OR q.key IS NOT NULL) AND v.seq>?6
+             AND ((json_extract(manifest,'$.kind')='watcher' AND NOT EXISTS(
+                      SELECT 1 FROM capability_watch_timers WHERE capability_seq=v.seq AND shadow=?3
+                        AND next_run_at_ms<>9223372036854775807))
+               OR (json_extract(manifest,'$.kind')='hook' AND NOT EXISTS(
+                      SELECT 1 FROM capability_hook_cursors WHERE capability_seq=v.seq AND shadow=?3))
+               OR (json_extract(manifest,'$.kind')='host_tool' AND NOT EXISTS(
+                      SELECT 1 FROM capability_alert_routes WHERE capability_seq=v.seq)))
+             AND NOT EXISTS(SELECT 1 FROM json_each(v.manifest,'$.subscribes') WHERE value<>?4 AND value<>?5)
+             ORDER BY v.seq LIMIT ?7"
+        ))
+        .bind(qualified)
+        .bind(owner)
+        .bind(shadow)
+        .bind(STATE_CHANGED)
+        .bind(if cfg!(test) { "fixture.received" } else { STATE_CHANGED })
+        .bind(after)
+        .bind(BATCH)
+        .fetch_all(&mut **tx)
+        .await
+        .map_err(unavailable)?;
+        let more = rows.len() == BATCH as usize;
+        for row in rows {
+            after = row.seq;
+            let manifest = row.manifest()?;
+            let manifest = manifest.v1();
+            alerts::bind_route(tx, owner, &row, manifest).await?;
+            let next = if let CapabilityKind::Watcher { trigger, .. } = &manifest.kind {
+                sqlx::query(
+                    "DELETE FROM capability_watch_timers WHERE capability_seq=? AND shadow=? AND next_run_at_ms=?",
+                )
+                .bind(row.seq)
+                .bind(shadow)
+                .bind(i64::MAX)
+                .execute(&mut **tx)
+                .await
+                .map_err(unavailable)?;
+                let next = schedule::next_fire(trigger.schedule.as_str(), now);
+                if next.is_none() {
+                    let id = format!("schedule-unsupported:{}", row.seq);
+                    alerts::raise(
+                        tx,
+                        owner,
+                        row.seq,
+                        manifest,
+                        unsupported_schedule(&id),
+                        shadow,
+                        now,
+                    )
+                    .await?;
+                    continue;
+                }
+                next
+            } else {
+                None
+            };
+            register_lane(tx, row.seq, owner, manifest, next, false, shadow).await?;
+        }
+        if !more {
+            return Ok(());
         }
     }
-    Ok(())
 }
 
 impl Store {
@@ -400,6 +417,7 @@ impl Store {
     pub async fn claim_watcher_runs(&self, owner: &OwnerId) -> Result<Vec<WatchClaim>> {
         let mut tx = self.capability_runner_write().await?;
         let claims = watchers::claim(
+            self,
             &mut tx,
             &owner.to_string(),
             now_ms(),
@@ -414,6 +432,7 @@ impl Store {
     pub async fn claim_hook_deliveries(&self, owner: &OwnerId) -> Result<Vec<HookDelivery>> {
         let mut tx = self.capability_runner_write().await?;
         let claims = hooks::claim(
+            self,
             &mut tx,
             &owner.to_string(),
             now_ms(),
@@ -434,7 +453,7 @@ impl Store {
         if self.qualified_target(&mut tx, id).await?.is_none() {
             return Ok(Completion::Released);
         }
-        let result = complete(&mut tx, id, result, now_ms()).await?;
+        let result = complete(self, &mut tx, id, result, now_ms()).await?;
         self.commit_capability_runner(tx).await?;
         Ok(result)
     }
@@ -447,33 +466,35 @@ async fn record_last_run(tx: &mut Transaction<'_, Sqlite>, seq: i64, at: i64) ->
 }
 
 async fn complete(
+    store: &Store,
     tx: &mut Transaction<'_, Sqlite>,
     id: ClaimId,
     result: RunOutcome,
     now: i64,
 ) -> Result<Completion> {
     match id.kind {
-        ClaimKind::Watcher => watchers::complete(tx, id, result, now).await,
-        ClaimKind::Hook => hooks::complete(tx, id, result, now).await,
+        ClaimKind::Watcher => watchers::complete(store, tx, id, result, now).await,
+        ClaimKind::Hook => hooks::complete(store, tx, id, result, now).await,
     }
 }
 
 pub(crate) async fn shadow_pass(
+    store: &Store,
     tx: &mut Transaction<'_, Sqlite>,
     owner: &OwnerId,
     now: i64,
 ) -> Result<()> {
     let owner = owner.to_string();
     backfill(tx, &owner, now, true, "{}").await?;
-    let watchers = watchers::claim(tx, &owner, now, true, "{}").await?;
-    let hooks = hooks::claim(tx, &owner, now, true, "{}").await?;
+    let watchers = watchers::claim(store, tx, &owner, now, true, "{}").await?;
+    let hooks = hooks::claim(store, tx, &owner, now, true, "{}").await?;
     for claim in watchers
         .into_iter()
         .map(|run| run.id)
         .chain(hooks.into_iter().map(|hook| hook.id))
     {
         effects::shadow(tx, claim, now).await?;
-        complete(tx, claim, RunOutcome::Succeeded, now).await?;
+        complete(store, tx, claim, RunOutcome::Succeeded, now).await?;
     }
     alerts::health(tx, &owner, now, true, "{}").await
 }
@@ -483,17 +504,17 @@ pub(crate) async fn supervise_live_alerts(
     tx: &mut Transaction<'_, Sqlite>,
     owner: &OwnerId,
     now: i64,
-) -> Result<()> {
+) -> Result<Vec<ConversationId>> {
     let qualified = store.live_runners_json()?;
     if qualified != "{}" {
         let owner = owner.to_string();
         backfill(tx, &owner, now, false, &qualified).await?;
-        watchers::reap(tx, &owner, now, &qualified).await?;
-        hooks::reap(tx, &owner, now, &qualified).await?;
+        watchers::reap(store, tx, &owner, now, &qualified).await?;
+        hooks::reap(store, tx, &owner, now, &qualified).await?;
         alerts::health(tx, &owner, now, false, &qualified).await?;
-        alerts::dispatch(tx, &owner, now, &qualified).await?;
+        return alerts::dispatch(tx, &owner, now, &qualified).await;
     }
-    Ok(())
+    Ok(Vec::new())
 }
 
 #[cfg(test)]

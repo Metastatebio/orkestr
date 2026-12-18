@@ -191,6 +191,7 @@ impl Store {
                 let outcome =
                     report_health(tx, &row, manifest, package, *probe, *observed_at_ms, now)
                         .await?;
+                let disabled = outcome == "disabled_after_failed_health";
                 if self.capability_runner_enabled() && lifecycle == CapabilityLifecycle::Active {
                     let owner_id = owner.to_string();
                     let live = self.live_runner(&row, manifest)?.is_some();
@@ -199,7 +200,6 @@ impl Store {
                             alerts::resolve(tx, &owner_id, manifest, "health_failed", now).await?;
                         }
                     } else {
-                        let disabled = outcome == "disabled_after_failed_health";
                         let observation = format!("{}:{}", row.seq, observed_at_ms);
                         alerts::observe(
                             tx,
@@ -221,10 +221,10 @@ impl Store {
                             now,
                         )
                         .await?;
-                        if disabled {
-                            runner::release(tx, row.seq, now).await?;
-                        }
                     }
+                }
+                if disabled {
+                    runner::release(tx, row.seq, now).await?;
                 }
                 outcome
             }
@@ -240,8 +240,7 @@ impl Store {
                 }
                 set_lifecycle(tx, row.seq, "active").await?;
                 runner::release(tx, row.seq, now).await?;
-                let live = self.live_runner(&row, manifest)?.is_some();
-                runner::register(tx, &row, &owner.to_string(), manifest, now, true, live).await?;
+                runner::register(tx, &row, &owner.to_string(), manifest, now, true).await?;
                 "activated"
             }
             LifecycleAction::Disable
@@ -252,9 +251,7 @@ impl Store {
                     ) =>
             {
                 set_lifecycle(tx, row.seq, "disabled").await?;
-                if self.capability_runner_enabled() {
-                    runner::release(tx, row.seq, now).await?;
-                }
+                runner::release(tx, row.seq, now).await?;
                 "disabled"
             }
             LifecycleAction::NominateRetirement
@@ -284,8 +281,7 @@ impl Store {
                 rollback(tx, &row, manifest, &current, evidence, now).await?;
                 runner::release(tx, current.seq, now).await?;
                 runner::release(tx, row.seq, now).await?;
-                let live = self.live_runner(&row, manifest)?.is_some();
-                runner::register(tx, &row, &owner.to_string(), manifest, now, true, live).await?;
+                runner::register(tx, &row, &owner.to_string(), manifest, now, true).await?;
                 "rollback_activated"
             }
             _ => return Err(TRANSITION),
