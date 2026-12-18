@@ -15,7 +15,18 @@ CREATE TABLE capability_dispatch_bindings (
     snapshot_sha256 TEXT NOT NULL,
     schema_sha256 TEXT,
     request_sha256 TEXT NOT NULL,
+    boot_id TEXT NOT NULL,
+    settle_token_hash TEXT NOT NULL,
+    recovery_token_hash TEXT NOT NULL,
+    overdue_alerted_at_ms INTEGER,
     stop_evidence TEXT CHECK(stop_evidence IS NULL OR json_valid(stop_evidence))
+);
+
+-- Serialize a lost or cancelled start against settlement in either order.
+CREATE TABLE capability_dispatch_no_receipt (
+    invocation_id TEXT PRIMARY KEY NOT NULL,
+    recovery_token_hash TEXT NOT NULL,
+    at_ms INTEGER NOT NULL
 );
 
 CREATE INDEX capability_dispatch_watcher ON capability_dispatch_bindings(run_id,watcher_activation)

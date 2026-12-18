@@ -114,7 +114,8 @@ async fn downgrade_read_unused(conn: &mut SqliteConnection) {
         guards.must_be_empty,
         [
             "capability_watcher_read_tokens",
-            "capability_dispatch_bindings"
+            "capability_dispatch_bindings",
+            "capability_dispatch_no_receipt",
         ]
     );
     for table in guards.must_be_empty {

@@ -1117,6 +1117,8 @@ async fn authenticated_dispatch_fences_replay_and_settlement() {
         owner: lab.owner.clone(),
     };
     let bearer = "ab".repeat(32);
+    let boot = Uuid::new_v4();
+    let recovery_secret = "56".repeat(32);
     let mut call = DispatchStart {
         scope: DispatchScope {
             owner: lab.owner.clone(),
@@ -1137,11 +1139,14 @@ async fn authenticated_dispatch_fences_replay_and_settlement() {
         deadline_at_ms: now_ms() + 12_000,
         watcher_target: None,
         replay_only: false,
+        recovery_sha256: Some(proof(&format!(
+            "orkestr-capability-dispatch-settle-v1:{recovery_secret}"
+        ))),
     };
     call.scope.fence += 1;
     assert!(matches!(
         lab.store
-            .start_capability_dispatch(&broker, &bearer, &issued.grant, &call)
+            .start_capability_dispatch(&broker, &bearer, &issued.grant, &call, boot)
             .await,
         Err(ResourceError::Unauthorized)
     ));
@@ -1149,25 +1154,29 @@ async fn authenticated_dispatch_fences_replay_and_settlement() {
     call.schema = Some(serde_json::from_value(json!("wrong.json")).unwrap());
     assert!(matches!(
         lab.store
-            .start_capability_dispatch(&broker, &bearer, &issued.grant, &call)
+            .start_capability_dispatch(&broker, &bearer, &issued.grant, &call, boot)
             .await,
         Err(ResourceError::NotFound)
     ));
     call.schema = Some(serde_json::from_value(json!("lookup.json")).unwrap());
     let DispatchAuthorization::Start {
         core_read: Some(token),
+        settle_token,
         ..
     } = lab
         .store
-        .start_capability_dispatch(&broker, &bearer, &issued.grant, &call)
+        .start_capability_dispatch(&broker, &bearer, &issued.grant, &call, boot)
         .await
         .unwrap()
     else {
         panic!("expected attested first admission")
     };
+    // A replay after pruning has a fresh deadline and recovery key.
+    call.deadline_at_ms += 200;
+    call.recovery_sha256 = Some(proof("fresh-replay-key"));
     assert!(matches!(
         lab.store
-            .start_capability_dispatch(&broker, &bearer, &issued.grant, &call)
+            .start_capability_dispatch(&broker, &bearer, &issued.grant, &call, boot)
             .await
             .unwrap(),
         DispatchAuthorization::Recorded(_)
@@ -1212,7 +1221,7 @@ async fn authenticated_dispatch_fences_replay_and_settlement() {
     grant(&lab.store, &proposal, &chat, false).await.unwrap();
     assert!(lab
         .store
-        .start_capability_dispatch(&broker, &bearer, &new_grant.grant, &call)
+        .start_capability_dispatch(&broker, &bearer, &new_grant.grant, &call, boot)
         .await
         .is_err());
     sqlx::query("UPDATE capability_audit SET deadline_at_ms=? WHERE invocation_id=?")
@@ -1234,7 +1243,7 @@ async fn authenticated_dispatch_fences_replay_and_settlement() {
         outcome: InvocationOutcome::TimedOut,
         stop: StopEvidence {
             unit: format!("orkestr-cap-{}.service", call.invocation),
-            boot_id: Uuid::new_v4(),
+            boot_id: boot,
             admission_closed: true,
             cgroup_empty: false,
             observed_at_ms: now_ms(),
@@ -1242,40 +1251,45 @@ async fn authenticated_dispatch_fences_replay_and_settlement() {
     };
     assert!(matches!(
         lab.store
-            .settle_capability_dispatch(broker.deployment, &bearer, &issued.grant, &settle)
+            .settle_capability_dispatch(&settle_token, &settle)
             .await,
         Err(ResourceError::Invalid)
     ));
     settle.stop.cgroup_empty = true;
-    assert!(lab
-        .store
-        .settle_capability_dispatch(broker.deployment, &bearer, &new_grant.grant, &settle)
-        .await
-        .is_err());
-    assert!(lab
-        .store
-        .settle_capability_dispatch(Uuid::new_v4(), &bearer, &issued.grant, &settle)
-        .await
-        .is_err());
-    assert!(lab
-        .store
-        .settle_capability_dispatch(broker.deployment, &"cd".repeat(32), &issued.grant, &settle)
-        .await
-        .is_err());
-    for _ in 0..2 {
-        assert_eq!(
-            lab.store
-                .settle_capability_dispatch(broker.deployment, &bearer, &issued.grant, &settle)
-                .await
-                .unwrap()
-                .outcome,
-            "timed_out"
-        );
-    }
+    assert!(matches!(
+        lab.store.settle_capability_dispatch(&bearer, &settle).await,
+        Err(ResourceError::NotFound)
+    ));
+    assert!(matches!(
+        lab.store
+            .settle_capability_dispatch(&"cd".repeat(32), &settle)
+            .await,
+        Err(ResourceError::NotFound)
+    ));
+    settle.scope.fence += 1;
+    assert!(matches!(
+        lab.store
+            .settle_capability_dispatch(&settle_token, &settle)
+            .await,
+        Err(ResourceError::NotFound)
+    ));
+    settle.scope.fence -= 1;
+    // Simulate a lost start response, with the broker's gate closed before
+    // Core's admission timestamp. The original recovery credential can close it.
+    settle.stop.observed_at_ms = now_ms() - 10_000;
+    assert!(matches!(
+        lab.store.settle_capability_dispatch(&recovery_secret, &settle).await.unwrap(),
+        DispatchSettlement::Receipt(receipt) if receipt.outcome == "timed_out"
+    ));
+    settle.stop.observed_at_ms = now_ms();
+    assert!(matches!(
+        lab.store.settle_capability_dispatch(&settle_token, &settle).await.unwrap(),
+        DispatchSettlement::Receipt(receipt) if receipt.outcome == "timed_out"
+    ));
     settle.outcome = InvocationOutcome::Succeeded;
     assert!(matches!(
         lab.store
-            .settle_capability_dispatch(broker.deployment, &bearer, &issued.grant, &settle)
+            .settle_capability_dispatch(&settle_token, &settle)
             .await,
         Err(ResourceError::Conflict("capability_invocation_settled"))
     ));

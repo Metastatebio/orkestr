@@ -266,16 +266,18 @@ impl Store {
     /// start route. A dispatch binding always requires broker stop evidence.
     pub async fn reconcile_expired_capability_calls(&self) -> Result<u64> {
         let mut tx = self.registry_write().await?;
+        let now = now_ms();
         let expired = sqlx::query(
             "UPDATE capability_audit SET outcome='timed_out',duration_ms=deadline_at_ms-at_ms
              WHERE outcome='running' AND deadline_at_ms<=? AND NOT EXISTS (
                  SELECT 1 FROM capability_dispatch_bindings d WHERE d.receipt_seq=capability_audit.seq)",
         )
-        .bind(now_ms())
+        .bind(now)
         .execute(&mut *tx)
         .await
         .map_err(unavailable)?
         .rows_affected();
+        super::dispatch::recovery::alert_overdue(&mut tx, now).await?;
         self.commit_registry_write(tx).await?;
         Ok(expired)
     }

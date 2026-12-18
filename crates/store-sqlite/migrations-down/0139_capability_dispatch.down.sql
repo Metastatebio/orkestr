@@ -1,3 +1,4 @@
+DROP TABLE capability_dispatch_no_receipt;
 DROP TRIGGER capability_watcher_read_revoke_version;
 DROP TRIGGER capability_watcher_read_revoke_chat;
 DROP TABLE capability_watcher_read_tokens;

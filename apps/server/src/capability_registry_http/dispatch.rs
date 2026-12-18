@@ -1,8 +1,9 @@
 use super::*;
 use orkestr_v2_store_sqlite::capability_registry::{
     dispatch::{
-        broker_digest, DispatchAuthorization, DispatchBroker, DispatchScope, DispatchSettle,
-        DispatchStart, WatcherBinding, BROKER_HEADER, SETTLE_PATH, START_PATH,
+        broker_digest, DispatchAbandon, DispatchAuthorization, DispatchBroker, DispatchScope,
+        DispatchSettle, DispatchStart, WatcherBinding, ABANDON_PATH, BROKER_HEADER, SETTLE_PATH,
+        SETTLE_TOKEN_HEADER, START_PATH,
     },
     read::{DISPATCH_VERSION, TOKEN_HEADER},
 };
@@ -16,6 +17,8 @@ pub(super) struct Policy {
     brokers: Vec<Credential>,
     #[serde(default)]
     watchers: Vec<WatcherBinding>,
+    #[serde(default)]
+    abandon_public_key: Option<EvidenceDigest>,
 }
 
 #[derive(Deserialize)]
@@ -69,11 +72,26 @@ impl Policy {
     }
 }
 
-fn auth(headers: &HeaderMap, peer: DiscoveryPeer) -> Result<(&str, String), Error> {
+fn root_only(headers: &HeaderMap, peer: DiscoveryPeer) -> Result<(), Error> {
     if !matches!(peer, Some(Extension(ConnectInfo(BrokerPeer(true)))))
-        || headers.contains_key(TOKEN_HEADER)
-        || headers.contains_key("x-orkestr-csrf")
+        || [
+            "cookie",
+            "authorization",
+            "origin",
+            TOKEN_HEADER,
+            "x-orkestr-csrf",
+        ]
+        .iter()
+        .any(|header| headers.contains_key(*header))
     {
+        return Err(unauthorized());
+    }
+    Ok(())
+}
+
+fn auth(headers: &HeaderMap, peer: DiscoveryPeer) -> Result<(&str, String), Error> {
+    root_only(headers, peer)?;
+    if headers.contains_key(SETTLE_TOKEN_HEADER) {
         return Err(unauthorized());
     }
     let grant = crate::agent_timers_http::grant(headers)?;
@@ -129,6 +147,7 @@ fn enabled(version: u32, records: RecordSource) -> Router<AppState> {
     Router::new()
         .route(START_PATH, get(ready).post(start))
         .route(SETTLE_PATH, post(settle))
+        .route(ABANDON_PATH, post(abandon))
         .layer(Extension(Version(version)))
         .layer(Extension(records))
         .layer(DefaultBodyLimit::max(REGISTRY_BODY_MAX))
@@ -209,26 +228,28 @@ async fn start(
     {
         return Err(unauthorized());
     }
-    records
-        .verify_dispatch_package(&call.package, &call.snapshot_sha256)
-        .map_err(failure)?;
+    records.verify_dispatch_package(&call).map_err(failure)?;
     let authorization = state
         .store
-        .start_capability_dispatch(&broker, bearer, &grant, &call)
+        .start_capability_dispatch(&broker, bearer, &grant, &call, current_boot_id()?)
         .await
         .map_err(failure)?;
     let value = match authorization {
         DispatchAuthorization::Start {
             credentials,
             core_read,
+            settle_token,
         } => serde_json::json!({
             "dispatch_version": version.0, "state": "start", "id": call.invocation,
             "deadline_at_ms": call.deadline_at_ms, "operation": call.operation,
-            "package": call.package, "credentials": credentials,
+            "package": call.package, "credentials": credentials, "settle_token": settle_token,
             "core_read": core_read.as_ref().map(|token| token.expose_to_trusted_gateway()),
         }),
         DispatchAuthorization::Recorded(receipt) => serde_json::json!({
             "dispatch_version": version.0, "state": "recorded", "receipt": receipt,
+        }),
+        DispatchAuthorization::Unrecorded => serde_json::json!({
+            "dispatch_version": version.0, "state": "unrecorded",
         }),
     };
     Ok(reply(value))
@@ -236,18 +257,96 @@ async fn start(
 
 async fn settle(
     State(state): State<AppState>,
-    Extension(records): Extension<RecordSource>,
     headers: HeaderMap,
     peer: DiscoveryPeer,
     input: Result<Json<DispatchSettle>, JsonRejection>,
 ) -> Result<Response, Error> {
-    let (bearer, grant) = auth(&headers, peer)?;
-    let settlement = body(input)?;
-    let records = records.open()?;
-    let (policy, _guard) = records.dispatch_policy().map_err(failure)?;
+    settlement_peer(&headers, peer)?;
+    let mut values = headers.get_all(SETTLE_TOKEN_HEADER).iter();
+    let token = values
+        .next()
+        .and_then(|value| value.to_str().ok())
+        .filter(|value| hex64(value))
+        .ok_or_else(unauthorized)?;
+    if values.next().is_some() {
+        return Err(unauthorized());
+    }
     let receipt = state
         .store
-        .settle_capability_dispatch(policy.deployment, bearer, &grant, &settlement)
+        .settle_capability_dispatch(token, &body(input)?)
+        .await
+        .map_err(failure)?;
+    Ok(reply(receipt))
+}
+
+fn settlement_peer(headers: &HeaderMap, peer: DiscoveryPeer) -> Result<(), Error> {
+    root_only(headers, peer)?;
+    if headers.contains_key(BROKER_HEADER) || headers.contains_key(AGENT_TIMER_GRANT_HEADER) {
+        return Err(unauthorized());
+    }
+    Ok(())
+}
+
+#[derive(Deserialize, serde::Serialize)]
+#[serde(deny_unknown_fields)]
+struct SignedAbandon {
+    payload: String,
+    signature: String,
+}
+
+fn decode_hex<const N: usize>(value: &str) -> Option<[u8; N]> {
+    if value.len() != 2 * N || !value.bytes().all(|byte| byte.is_ascii_hexdigit()) {
+        return None;
+    }
+    let mut bytes = [0; N];
+    for (index, byte) in bytes.iter_mut().enumerate() {
+        *byte = u8::from_str_radix(&value[2 * index..2 * index + 2], 16).ok()?;
+    }
+    Some(bytes)
+}
+
+fn current_boot_id() -> Result<uuid::Uuid, Error> {
+    std::fs::read_to_string("/proc/sys/kernel/random/boot_id")
+        .ok()
+        .and_then(|value| uuid::Uuid::parse_str(value.trim()).ok())
+        .filter(|id| !id.is_nil())
+        .ok_or_else(|| failure(ResourceError::Unavailable))
+}
+
+async fn abandon(
+    State(state): State<AppState>,
+    Extension(records): Extension<RecordSource>,
+    headers: HeaderMap,
+    peer: DiscoveryPeer,
+    input: Result<Json<SignedAbandon>, JsonRejection>,
+) -> Result<Response, Error> {
+    settlement_peer(&headers, peer)?;
+    if headers.contains_key(SETTLE_TOKEN_HEADER) {
+        return Err(unauthorized());
+    }
+    let signed = body(input)?;
+    let records = records.open()?;
+    let (policy, _guard) = records.dispatch_policy().map_err(failure)?;
+    let key = policy
+        .abandon_public_key
+        .and_then(|key| decode_hex::<32>(key.as_str()))
+        .ok_or_else(unauthorized)?;
+    let signature = decode_hex::<64>(&signed.signature).ok_or_else(unauthorized)?;
+    ring::signature::UnparsedPublicKey::new(&ring::signature::ED25519, key)
+        .verify(
+            format!("orkestr-capability-dispatch-abandon-v1\n{}", signed.payload).as_bytes(),
+            &signature,
+        )
+        .map_err(|_| unauthorized())?;
+    let request: DispatchAbandon =
+        serde_json::from_str(&signed.payload).map_err(|_| failure(ResourceError::Invalid))?;
+    let receipt = state
+        .store
+        .abandon_capability_dispatch(
+            &request,
+            current_boot_id()?,
+            &serde_json::json!({"abandon": signed}),
+        )
         .await
         .map_err(failure)?;
     Ok(reply(receipt))
@@ -410,7 +509,16 @@ mod tests {
         let broker = "ef".repeat(32);
         let wrong = "53".repeat(32);
         let deployment = Uuid::new_v4();
-        let mut policy = json!({"deployment":deployment,"brokers":[
+        use ring::signature::{Ed25519KeyPair, KeyPair};
+        let signer = Ed25519KeyPair::from_seed_unchecked(&[7; 32]).unwrap();
+        let hex = |bytes: &[u8]| {
+            bytes
+                .iter()
+                .map(|byte| format!("{byte:02x}"))
+                .collect::<String>()
+        };
+        let mut policy = json!({"deployment":deployment,
+            "abandon_public_key":hex(signer.public_key().as_ref()),"brokers":[
             {"id":Uuid::new_v4(),"owner":owner,"purpose":PURPOSE,"digest":broker_digest(&broker),"revoked":false},
             {"id":Uuid::new_v4(),"owner":owner,"purpose":"discovery","digest":broker_digest(&wrong),"revoked":false},
         ]});
@@ -419,7 +527,8 @@ mod tests {
         fs::write(root.join(".dispatch-update.lock"), []).unwrap();
         fs::write(root.join("dispatch-brokers.json"), policy.to_string()).unwrap();
         let accepted = json!({"lock_sha256":"d".repeat(64),"packages":[
-            {"sha256":"c".repeat(64),"source_sha":"b".repeat(40),"payload_sha256":"e".repeat(64)}]});
+            {"sha256":"c".repeat(64),"source_sha":"b".repeat(40),"payload_sha256":"e".repeat(64),
+             "schema_sha256":{"lookup.json":"f".repeat(64)}}]});
         fs::write(
             root.join("accepted-releases.json"),
             json!({"current":accepted,"previous":accepted}).to_string(),
@@ -442,7 +551,9 @@ mod tests {
         let mut call = json!({"scope":{"owner":owner,"conversation":chat,"run":run.provider.run.run_id,
             "fence":run.provider.run.dispatch_fence},"id":"example.dispatch","version":"1.0.0","operation":"lookup",
             "schema":"lookup.json","schema_sha256":"f".repeat(64),"argument_sha256":"1".repeat(64),
-            "snapshot_sha256":"e".repeat(64),"package":package,"invocation":request_id,"deadline_at_ms":now+20_000});
+            "snapshot_sha256":"e".repeat(64),"package":package,"invocation":request_id,"deadline_at_ms":now+20_000,
+            "recovery_sha256":format!("{:x}",<sha2::Sha256 as sha2::Digest>::digest(
+                format!("orkestr-capability-dispatch-settle-v1:{}", "42".repeat(32))))});
         let pair = [
             (AGENT_TIMER_GRANT_HEADER, grant.as_str()),
             (BROKER_HEADER, broker.as_str()),
@@ -483,10 +594,45 @@ mod tests {
         call["scope"]["fence"] = json!(run.provider.run.dispatch_fence);
         call["replay_only"] = json!(true);
         assert_eq!(
-            request(&app, START_PATH, true, &pair, &call).await.0,
-            StatusCode::NOT_FOUND
+            request(&app, START_PATH, true, &pair, &call).await,
+            (
+                StatusCode::OK,
+                json!({"state":"unrecorded","dispatch_version":1})
+            )
         );
         call["replay_only"] = json!(false);
+        call["schema_sha256"] = json!("2".repeat(64));
+        assert_eq!(
+            request(&app, START_PATH, true, &pair, &call).await.0,
+            StatusCode::CONFLICT
+        );
+        call["schema_sha256"] = json!("f".repeat(64));
+
+        let cancelled = Uuid::new_v4();
+        let recovery = "42".repeat(32);
+        let recovery_headers = [(SETTLE_TOKEN_HEADER, recovery.as_str())];
+        let miss = json!({"scope":call["scope"],"invocation":cancelled,"outcome":"cancelled",
+            "stop":{"unit":format!("orkestr-cap-{cancelled}.service"),"boot_id":current_boot_id().unwrap(),
+                    "admission_closed":true,"cgroup_empty":true,"observed_at_ms":now}});
+        assert_eq!(
+            request(&app, SETTLE_PATH, false, &recovery_headers, &miss)
+                .await
+                .0,
+            StatusCode::UNAUTHORIZED
+        );
+        for _ in 0..2 {
+            assert_eq!(
+                request(&app, SETTLE_PATH, true, &recovery_headers, &miss).await,
+                (StatusCode::OK, json!({"state":"no_receipt"}))
+            );
+        }
+        let mut late = call.clone();
+        late["invocation"] = json!(cancelled);
+        assert_eq!(
+            request(&app, START_PATH, true, &pair, &late).await.0,
+            StatusCode::CONFLICT,
+            "the committed miss blocks a late start even before its deadline"
+        );
         let (status, response) = request(&app, START_PATH, true, &pair, &call).await;
         assert_eq!(status, StatusCode::OK);
         assert_eq!(response["state"], "start");
@@ -511,6 +657,19 @@ mod tests {
         let (_, replay) = request(&app, START_PATH, true, &pair, &call).await;
         assert_eq!(replay["state"], "recorded");
         assert!(replay.get("core_read").is_none());
+        assert!(replay.get("settle_token").is_none());
+        let aged = Uuid::new_v4();
+        let mut aged_call = call.clone();
+        aged_call["invocation"] = json!(aged);
+        aged_call["replay_only"] = json!(false);
+        let (status, aged_start) = request(&app, START_PATH, true, &pair, &aged_call).await;
+        assert_eq!(status, StatusCode::OK);
+        let stop_case = Uuid::new_v4();
+        aged_call["invocation"] = json!(stop_case);
+        assert_eq!(
+            request(&app, START_PATH, true, &pair, &aged_call).await.0,
+            StatusCode::OK
+        );
         policy["brokers"][0]["revoked"] = json!(true);
         fs::write(root.join("dispatch-brokers.json"), policy.to_string()).unwrap();
         assert_eq!(
@@ -530,11 +689,17 @@ mod tests {
         );
         policy["brokers"][0]["revoked"] = json!(true);
         fs::write(root.join("dispatch-brokers.json"), policy.to_string()).unwrap();
+        policy["deployment"] = json!(Uuid::new_v4());
+        fs::write(root.join("dispatch-brokers.json"), policy.to_string()).unwrap();
+        let token = response["settle_token"].as_str().unwrap();
+        let settle_headers = [(SETTLE_TOKEN_HEADER, token)];
         let mut settle = json!({"scope":call["scope"],"invocation":request_id,"outcome":"cancelled",
             "stop":{"unit":format!("orkestr-cap-{request_id}.service"),"boot_id":Uuid::new_v4(),
                     "admission_closed":true,"cgroup_empty":false,"observed_at_ms":now + 50}});
         assert_eq!(
-            request(&app, SETTLE_PATH, true, &pair, &settle).await.0,
+            request(&app, SETTLE_PATH, true, &settle_headers, &settle)
+                .await
+                .0,
             StatusCode::BAD_REQUEST
         );
         settle["stop"]["cgroup_empty"] = json!(true);
@@ -542,12 +707,133 @@ mod tests {
             .duration_since(UNIX_EPOCH)
             .unwrap()
             .as_millis() as i64);
-        let first = request(&app, SETTLE_PATH, true, &pair, &settle).await;
+        let first = request(&app, SETTLE_PATH, true, &settle_headers, &settle).await;
         assert_eq!(first.0, StatusCode::OK);
         assert_eq!(
-            request(&app, SETTLE_PATH, true, &pair, &settle).await,
+            request(&app, SETTLE_PATH, true, &settle_headers, &settle).await,
             first
         );
+        let sign = |value: &Value| {
+            let payload = value.to_string();
+            let message = format!("orkestr-capability-dispatch-abandon-v1\n{payload}");
+            json!({"payload":payload,"signature":hex(signer.sign(message.as_bytes()).as_ref())})
+        };
+        let active_boot = current_boot_id().unwrap();
+        let mut abandon = json!({"invocation": aged, "deployment": deployment, "expires_at_ms":now+120_000,
+                                "evidence":{"kind":"changed_boot","boot_id":active_boot}});
+        assert_eq!(
+            request(&app, ABANDON_PATH, true, &[], &sign(&abandon))
+                .await
+                .0,
+            StatusCode::CONFLICT
+        );
+        // Once the deadline passes, the sweep allows a minute of recovery.
+        sqlx::query("UPDATE capability_audit SET deadline_at_ms=? WHERE invocation_id=?")
+            .bind(now - 1_000)
+            .bind(aged.to_string())
+            .execute(&mut conn)
+            .await
+            .unwrap();
+        store.reconcile_expired_capability_calls().await.unwrap();
+        let count = |id: Uuid| format!("dispatch_overdue:{id}");
+        let alerted: i64 = sqlx::query_scalar("SELECT count(*) FROM operator_alerts WHERE name=?")
+            .bind(count(aged))
+            .fetch_one(&mut conn)
+            .await
+            .unwrap();
+        assert_eq!(alerted, 0);
+        sqlx::query("UPDATE capability_audit SET deadline_at_ms=? WHERE invocation_id IN (?,?)")
+            .bind(now - 61_000)
+            .bind(aged.to_string())
+            .bind(stop_case.to_string())
+            .execute(&mut conn)
+            .await
+            .unwrap();
+        for _ in 0..2 {
+            assert_eq!(store.reconcile_expired_capability_calls().await.unwrap(), 0);
+        }
+        let alerts: Vec<(String, String)> = sqlx::query_as(
+            "SELECT name,state FROM operator_alerts WHERE name IN (?,?) ORDER BY name",
+        )
+        .bind(count(aged))
+        .bind(count(stop_case))
+        .fetch_all(&mut conn)
+        .await
+        .unwrap();
+        assert_eq!(alerts.len(), 2);
+        assert!(alerts.iter().all(|(_, state)| state == "firing"));
+
+        assert_eq!(
+            request(&app, ABANDON_PATH, true, &[], &sign(&abandon))
+                .await
+                .0,
+            StatusCode::BAD_REQUEST
+        );
+        sqlx::query(
+            "UPDATE capability_dispatch_bindings SET boot_id=? WHERE receipt_seq IN
+            (SELECT seq FROM capability_audit WHERE invocation_id=?)",
+        )
+        .bind(Uuid::new_v4().to_string())
+        .bind(aged.to_string())
+        .execute(&mut conn)
+        .await
+        .unwrap();
+
+        let signed = sign(&abandon);
+        assert_eq!(
+            request(&app, ABANDON_PATH, false, &[], &signed).await.0,
+            StatusCode::UNAUTHORIZED
+        );
+        let mut tampered = signed.clone();
+        tampered["payload"] = json!("{}");
+        assert_eq!(
+            request(&app, ABANDON_PATH, true, &[], &tampered).await.0,
+            StatusCode::UNAUTHORIZED
+        );
+        let abandoned = request(&app, ABANDON_PATH, true, &[], &signed).await;
+        assert_eq!(abandoned.0, StatusCode::OK);
+        assert_eq!(abandoned.1["outcome"], "timed_out");
+        assert_eq!(
+            request(&app, ABANDON_PATH, true, &[], &signed).await,
+            abandoned
+        );
+        let mut recovered = settle.clone();
+        recovered["invocation"] = json!(aged);
+        recovered["stop"]["unit"] = json!(format!("orkestr-cap-{aged}.service"));
+        let aged_headers = [(
+            SETTLE_TOKEN_HEADER,
+            aged_start["settle_token"].as_str().unwrap(),
+        )];
+        assert_eq!(
+            request(&app, SETTLE_PATH, true, &aged_headers, &recovered).await,
+            (StatusCode::OK, json!({"state":"abandoned"}))
+        );
+
+        abandon["invocation"] = json!(stop_case);
+        abandon["evidence"] = json!({"kind":"stopped","stop":{"unit":format!("orkestr-cap-{stop_case}.service"),
+            "boot_id":active_boot,"observed_at_ms":settle["stop"]["observed_at_ms"],
+            "admission_closed":true,"cgroup_empty":false}});
+        assert_eq!(
+            request(&app, ABANDON_PATH, true, &[], &sign(&abandon))
+                .await
+                .0,
+            StatusCode::BAD_REQUEST
+        );
+        abandon["evidence"]["stop"]["cgroup_empty"] = json!(true);
+        assert_eq!(
+            request(&app, ABANDON_PATH, true, &[], &sign(&abandon))
+                .await
+                .0,
+            StatusCode::OK
+        );
+        let states: Vec<String> =
+            sqlx::query_scalar("SELECT state FROM operator_alerts WHERE name IN (?,?)")
+                .bind(count(aged))
+                .bind(count(stop_case))
+                .fetch_all(&mut conn)
+                .await
+                .unwrap();
+        assert_eq!(states, vec!["resolved", "resolved"]);
         conn.close().await.unwrap();
         lab.finish().await;
     }

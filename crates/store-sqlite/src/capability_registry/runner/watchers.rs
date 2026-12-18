@@ -121,6 +121,31 @@ pub(super) async fn reap(
     Ok(())
 }
 
+// Keep the read-only poll and the transactional claim on the same readiness predicate.
+const DUE: &str = "(t.next_run_at_ms<=clock.now OR t.retry_at_ms<=clock.now OR
+    (t.scheduled_at_ms IS NULL AND t.queued_at_ms IS NOT NULL) OR
+    (t.deadline_at_ms<=clock.now AND (t.shadow=1 OR NOT EXISTS(
+        SELECT 1 FROM capability_dispatch_bindings d
+        JOIN capability_audit a ON a.seq=d.receipt_seq
+        WHERE d.run_id=t.run_id AND d.watcher_activation=t.generation AND a.outcome='running'
+    ))))";
+
+pub(super) async fn dispatch_due(
+    tx: &mut Transaction<'_, Sqlite>,
+    seq: i64,
+    now: i64,
+) -> Result<bool> {
+    sqlx::query_scalar(&format!(
+        "SELECT EXISTS(SELECT 1 FROM capability_watch_timers t CROSS JOIN (SELECT ?2 AS now) clock
+         WHERE t.capability_seq=?1 AND t.shadow=0 AND {DUE})"
+    ))
+    .bind(seq)
+    .bind(now)
+    .fetch_one(&mut **tx)
+    .await
+    .map_err(unavailable)
+}
+
 pub(super) async fn claim(
     store: &Store,
     tx: &mut Transaction<'_, Sqlite>,
@@ -133,10 +158,9 @@ pub(super) async fn claim(
     let timers: Vec<Timer> = sqlx::query_as(&format!(
         "SELECT t.*,v.owner_id,v.manifest,json_extract(q.value,'$.target') target
          FROM capability_watch_timers t JOIN capability_versions v ON v.seq=t.capability_seq
-         {OPTIONAL_QUALIFIED} WHERE {ACTIVE} AND v.owner_id=?2
+         {OPTIONAL_QUALIFIED} CROSS JOIN (SELECT ?4 AS now) clock WHERE {ACTIVE} AND v.owner_id=?2
          AND t.shadow=?3 AND (t.shadow=1 OR q.key IS NOT NULL) AND (?6 IS NULL OR t.capability_seq=?6) AND
-           (next_run_at_ms<=?4 OR deadline_at_ms<=?4 OR retry_at_ms<=?4 OR
-             (scheduled_at_ms IS NULL AND queued_at_ms IS NOT NULL))
+           {DUE}
          ORDER BY min(next_run_at_ms,coalesce(deadline_at_ms,next_run_at_ms),
            coalesce(retry_at_ms,next_run_at_ms),coalesce(queued_at_ms,next_run_at_ms)),t.capability_seq LIMIT ?5"
     ))

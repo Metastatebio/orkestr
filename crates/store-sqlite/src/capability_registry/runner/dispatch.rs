@@ -18,29 +18,26 @@ impl Store {
         if broker.owner != binding.owner {
             return Err(ResourceError::Unauthorized);
         }
-        let mut tx = self.registry_write().await?;
-        let row = version(&mut tx, &broker.owner, &binding.id, &binding.version).await?;
-        let manifest = row.manifest()?;
-        let status = row.status(manifest.v1(), now_ms())?;
-        if !matches!(manifest.v1().kind, CapabilityKind::Watcher { .. })
-            || !lifecycle::healthy(status.health)
-            || self
-                .live_runner(&row, manifest.v1())?
-                .is_none_or(|runner| runner.target != binding.target)
-            || unavailable_conversation(&mut tx, &broker.owner, &binding.conversation.to_string())
-                .await?
-        {
-            return Err(ResourceError::NotFound);
+        let mut read = self.pool.begin().await.map_err(unavailable)?;
+        let seq = self
+            .dispatch_watcher_version(&mut read, binding, grant)
+            .await?;
+        if !watchers::dispatch_due(&mut read, seq, now_ms()).await? {
+            return Ok(None);
         }
-        watcher_grant(&mut tx, &binding.owner, &binding.conversation, grant).await?;
-        capability_grant(&mut tx, row.seq, &binding.conversation).await?;
+        read.commit().await.map_err(unavailable)?;
+
+        let mut tx = self.registry_write().await?;
+        let seq = self
+            .dispatch_watcher_version(&mut tx, binding, grant)
+            .await?;
         let claim = watchers::claim(
             &mut tx,
             &broker.owner.to_string(),
             now_ms(),
             false,
             &self.live_runners_json()?,
-            Some(row.seq),
+            Some(seq),
         )
         .await?
         .pop();
@@ -55,6 +52,30 @@ impl Store {
             },
             deadline_at_ms: claim.deadline_at_ms,
         }))
+    }
+
+    async fn dispatch_watcher_version(
+        &self,
+        tx: &mut Transaction<'_, Sqlite>,
+        binding: &WatcherBinding,
+        grant: &str,
+    ) -> Result<i64> {
+        let row = version(tx, &binding.owner, &binding.id, &binding.version).await?;
+        let manifest = row.manifest()?;
+        let status = row.status(manifest.v1(), now_ms())?;
+        if !matches!(manifest.v1().kind, CapabilityKind::Watcher { .. })
+            || !lifecycle::healthy(status.health)
+            || self
+                .live_runner(&row, manifest.v1())?
+                .is_none_or(|runner| runner.target != binding.target)
+            || unavailable_conversation(tx, &binding.owner, &binding.conversation.to_string())
+                .await?
+        {
+            return Err(ResourceError::NotFound);
+        }
+        watcher_grant(tx, &binding.owner, &binding.conversation, grant).await?;
+        capability_grant(tx, row.seq, &binding.conversation).await?;
+        Ok(row.seq)
     }
 
     pub(in crate::capability_registry) async fn watcher_dispatch_fence(

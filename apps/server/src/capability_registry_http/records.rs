@@ -74,6 +74,9 @@ struct LockedPackage {
     sha256: EvidenceDigest,
     source_sha: SourceCommit,
     payload_sha256: Option<EvidenceDigest>,
+    #[cfg(target_os = "linux")]
+    #[serde(default)]
+    schema_sha256: std::collections::BTreeMap<String, EvidenceDigest>,
 }
 
 impl AcceptedLock {
@@ -169,15 +172,22 @@ impl Records {
     #[cfg(target_os = "linux")]
     pub(super) fn verify_dispatch_package(
         &self,
-        evidence: &PackageEvidence,
-        payload: &EvidenceDigest,
+        call: &orkestr_v2_store_sqlite::capability_registry::dispatch::DispatchStart,
     ) -> Result<(), ResourceError> {
+        let evidence = &call.package;
         let lock = self.accepted_releases()?.current;
         if lock.lock_sha256 != evidence.release_lock_sha256
             || !lock.packages.iter().any(|package| {
                 package.sha256 == evidence.package_sha256
                     && package.source_sha == evidence.source_commit
-                    && package.payload_sha256.as_ref() == Some(payload)
+                    && package.payload_sha256.as_ref() == Some(&call.snapshot_sha256)
+                    && match (&call.schema, &call.schema_sha256) {
+                        (None, None) => true,
+                        (Some(path), Some(hash)) => {
+                            package.schema_sha256.get(path.as_str()) == Some(hash)
+                        }
+                        _ => false,
+                    }
             })
         {
             return Err(MISMATCH);

@@ -804,6 +804,16 @@ async fn watcher_dispatch_read_token_requires_current_activation_attempt_and_gra
         target: TARGET,
         operation: serde_json::from_value(json!("check")).unwrap(),
     };
+    let held = store.registry_write().await.unwrap();
+    let idle = tokio::time::timeout(
+        std::time::Duration::from_secs(1),
+        store.claim_dispatch_watcher(&broker, &issued.grant, &binding),
+    )
+    .await
+    .expect("an idle poll must not wait for the writer")
+    .unwrap();
+    assert!(idle.is_none());
+    held.rollback().await.unwrap();
     sqlx::query("UPDATE capability_watch_timers SET next_run_at_ms=0 WHERE shadow=0")
         .execute(&store.pool)
         .await
@@ -831,11 +841,13 @@ async fn watcher_dispatch_read_token_requires_current_activation_attempt_and_gra
         deadline_at_ms: now_ms() + 10_000,
         watcher_target: Some(TARGET),
         replay_only: false,
+        recovery_sha256: Some(proof("synthetic-watcher-recovery")),
     };
     call.scope.fence += 1;
     let bearer = "ca".repeat(32);
+    let boot = Uuid::new_v4();
     assert!(store
-        .start_capability_dispatch(&broker, &bearer, &issued.grant, &call)
+        .start_capability_dispatch(&broker, &bearer, &issued.grant, &call, boot)
         .await
         .is_err());
     call.scope.fence -= 1;
@@ -843,7 +855,7 @@ async fn watcher_dispatch_read_token_requires_current_activation_attempt_and_gra
         core_read: Some(token),
         ..
     } = store
-        .start_capability_dispatch(&broker, &bearer, &issued.grant, &call)
+        .start_capability_dispatch(&broker, &bearer, &issued.grant, &call, boot)
         .await
         .unwrap()
     else {
@@ -878,4 +890,56 @@ async fn watcher_dispatch_read_token_requires_current_activation_attempt_and_gra
         .capability_read(token.expose_to_trusted_gateway(), &request)
         .await
         .is_err());
+
+    let expired = now_ms() - 61_000;
+    sqlx::query("UPDATE capability_watch_timers SET deadline_at_ms=? WHERE shadow=0")
+        .bind(expired)
+        .execute(&store.pool)
+        .await
+        .unwrap();
+    sqlx::query("UPDATE capability_audit SET deadline_at_ms=? WHERE invocation_id=?")
+        .bind(expired)
+        .bind(call.invocation.to_string())
+        .execute(&store.pool)
+        .await
+        .unwrap();
+    let result = store
+        .claim_dispatch_watcher(&broker, &issued.grant, &binding)
+        .await
+        .unwrap();
+    assert!(result.is_none());
+    let active: Option<String> =
+        sqlx::query_scalar("SELECT run_id FROM capability_watch_timers WHERE shadow=0")
+            .fetch_one(&store.pool)
+            .await
+            .unwrap();
+    assert_eq!(active, Some(call.invocation.to_string()));
+
+    use crate::capability_registry::dispatch::{AbandonEvidence, DispatchAbandon};
+    let current_boot = Uuid::new_v4();
+    let result = store
+        .abandon_capability_dispatch(
+            &DispatchAbandon {
+                invocation: call.invocation,
+                deployment: broker.deployment,
+                expires_at_ms: now_ms() + 30_000,
+                evidence: AbandonEvidence::ChangedBoot {
+                    boot_id: current_boot,
+                },
+            },
+            current_boot,
+            &json!({"abandon":"synthetic verified request"}),
+        )
+        .await
+        .unwrap();
+    assert_eq!(result.outcome, "timed_out");
+    let active: Option<String> =
+        sqlx::query_scalar("SELECT run_id FROM capability_watch_timers WHERE shadow=0")
+            .fetch_one(&store.pool)
+            .await
+            .unwrap();
+    assert!(
+        active.is_none(),
+        "operator abandonment releases the watcher attempt"
+    );
 }

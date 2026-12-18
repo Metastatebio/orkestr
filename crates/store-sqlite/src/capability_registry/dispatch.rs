@@ -7,8 +7,13 @@ use serde::{Deserialize, Serialize};
 use sqlx::SqliteConnection;
 use uuid::Uuid;
 
+pub(super) mod recovery;
+pub use recovery::{AbandonEvidence, DispatchAbandon, DispatchSettlement};
+
 const MAX_DISPATCH_MS: i64 = 25_000;
 pub const BROKER_HEADER: &str = "x-orkestr-capability-broker";
+pub const SETTLE_TOKEN_HEADER: &str = "x-orkestr-capability-settle-token";
+pub const ABANDON_PATH: &str = "/internal/v1/capability-dispatch/abandon";
 pub const START_PATH: &str = "/internal/v1/capability-dispatch/start";
 pub const SETTLE_PATH: &str = "/internal/v1/capability-dispatch/settle";
 
@@ -57,14 +62,18 @@ pub struct DispatchStart {
     pub watcher_target: Option<Uuid>,
     #[serde(default)]
     pub replay_only: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub recovery_sha256: Option<EvidenceDigest>,
 }
 
 pub enum DispatchAuthorization {
     Start {
         credentials: Vec<String>,
         core_read: Option<read::ReadToken>,
+        settle_token: String,
     },
     Recorded(DispatchReceipt),
+    Unrecorded,
 }
 
 #[derive(Deserialize, Serialize)]
@@ -109,6 +118,16 @@ pub struct DispatchBroker {
     pub deployment: Uuid,
     pub id: Uuid,
     pub owner: OwnerId,
+}
+
+fn settle_digest(value: &str) -> String {
+    crate::digest(&format!("orkestr-capability-dispatch-settle-v1:{value}"))
+}
+
+fn receipt_token_digest(deployment: &str, value: &str) -> String {
+    crate::digest(&format!(
+        "orkestr-capability-dispatch-receipt-v1:{deployment}:{value}"
+    ))
 }
 
 pub fn broker_digest(value: &str) -> String {
@@ -202,9 +221,11 @@ impl Store {
         bearer: &str,
         grant: &str,
         call: &DispatchStart,
+        boot_id: Uuid,
     ) -> Result<DispatchAuthorization> {
         self.check_capability_lock_operations()?;
-        if call.invocation.is_nil()
+        if boot_id.is_nil()
+            || call.invocation.is_nil()
             || (call.scope.watcher.is_some() && call.invocation != call.scope.run)
             || call.scope.watcher.is_some() != call.watcher_target.is_some()
         {
@@ -220,8 +241,22 @@ impl Store {
             live_turn(&mut tx, broker, grant, &call.scope, now).await?
         };
         let epoch = capability_grant(&mut tx, row.seq, &call.scope.conversation).await?;
+        let blocked: bool = sqlx::query_scalar(
+            "SELECT EXISTS(SELECT 1 FROM capability_dispatch_no_receipt WHERE invocation_id=?)",
+        )
+        .bind(call.invocation.to_string())
+        .fetch_one(&mut *tx)
+        .await
+        .map_err(unavailable)?;
+        if blocked {
+            return Err(ResourceError::Conflict("capability_dispatch_cancelled"));
+        }
+        // The deadline and recovery key belong to the first admission attempt.
+        // A transport retry binds the same request without renewing either.
         let mut original = call.clone();
         original.replay_only = false;
+        original.deadline_at_ms = 0;
+        original.recovery_sha256 = None;
         let request_hash = crate::digest(&json(&original)?);
         let receipt: Option<StoredAdmission> = sqlx::query_as(
             "SELECT d.request_sha256,d.broker_id,d.deployment_id,d.chat_grant_generation,
@@ -250,7 +285,7 @@ impl Store {
             }));
         }
         if call.replay_only {
-            return Err(ResourceError::NotFound);
+            return Ok(DispatchAuthorization::Unrecorded);
         }
         if call.deadline_at_ms <= now
             || call.deadline_at_ms > (now + MAX_DISPATCH_MS).min(lease_deadline)
@@ -306,6 +341,11 @@ impl Store {
             Vec::new()
         };
 
+        let recovery_hash = call
+            .recovery_sha256
+            .as_ref()
+            .ok_or(ResourceError::Invalid)?;
+        let settle_token = crate::runtime::ledger::secret();
         let receipt: i64 = sqlx::query_scalar(
             "INSERT INTO capability_audit(capability_seq,conversation_id,event,operation,argument_sha256,
                  outcome,at_ms,invocation_id,deadline_at_ms,invocation_package_sha256)
@@ -325,8 +365,9 @@ impl Store {
         sqlx::query(
             "INSERT INTO capability_dispatch_bindings(receipt_seq,owner_id,deployment_id,broker_id,
                  broker_hash,chat_grant_hash,chat_grant_generation,grant_event_seq,run_id,
-                 dispatch_fence,watcher_activation,snapshot_sha256,schema_sha256,request_sha256)
-             VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
+                 dispatch_fence,watcher_activation,snapshot_sha256,schema_sha256,request_sha256,
+                 boot_id,settle_token_hash,recovery_token_hash)
+             VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
         )
         .bind(receipt)
         .bind(broker.owner.to_string())
@@ -342,6 +383,12 @@ impl Store {
         .bind(call.snapshot_sha256.as_str())
         .bind(call.schema_sha256.as_ref().map(EvidenceDigest::as_str))
         .bind(request_hash)
+        .bind(boot_id.to_string())
+        .bind(receipt_token_digest(
+            &broker.deployment.to_string(),
+            &settle_token,
+        ))
+        .bind(recovery_hash.as_str())
         .execute(&mut *tx)
         .await
         .map_err(unavailable)?;
@@ -354,98 +401,7 @@ impl Store {
         Ok(DispatchAuthorization::Start {
             credentials,
             core_read,
-        })
-    }
-
-    /// The original credentials confer authority over this receipt alone.
-    /// Their continued validity for a new invocation is intentionally irrelevant.
-    pub async fn settle_capability_dispatch(
-        &self,
-        deployment: Uuid,
-        bearer: &str,
-        grant: &str,
-        settlement: &DispatchSettle,
-    ) -> Result<DispatchReceipt> {
-        let scope = &settlement.scope;
-        if settlement.invocation.is_nil()
-            || settlement.stop.boot_id.is_nil()
-            || settlement.stop.unit != format!("orkestr-cap-{}.service", settlement.invocation)
-            || !settlement.stop.admission_closed
-            || !settlement.stop.cgroup_empty
-        {
-            return Err(ResourceError::Invalid);
-        }
-        let mut tx = self.registry_write().await?;
-        let (seq, version, at_ms, deadline_at_ms, recorded): (i64, i64, i64, i64, String) =
-            sqlx::query_as(
-                "SELECT a.seq,a.capability_seq,a.at_ms,a.deadline_at_ms,a.outcome
-             FROM capability_dispatch_bindings d JOIN capability_audit a ON a.seq=d.receipt_seq
-             WHERE a.invocation_id=? AND a.conversation_id=? AND d.owner_id=?
-               AND d.run_id=? AND d.dispatch_fence=? AND d.watcher_activation IS ? AND d.deployment_id=?
-               AND d.broker_hash=? AND d.chat_grant_hash=?",
-            )
-            .bind(settlement.invocation.to_string())
-            .bind(scope.conversation.to_string())
-            .bind(scope.owner.to_string())
-            .bind(scope.run.to_string())
-            .bind(scope.fence.to_string())
-        .bind(scope.watcher.map(|watcher| watcher.to_string()))
-            .bind(deployment.to_string())
-            .bind(broker_digest(bearer))
-            .bind(grant_digest(grant))
-            .fetch_optional(&mut *tx)
-            .await
-            .map_err(unavailable)?
-            .ok_or(ResourceError::NotFound)?;
-        let result = outcome(settlement.outcome);
-        if recorded != "running" {
-            return if recorded == result {
-                Ok(DispatchReceipt {
-                    deadline_at_ms,
-                    outcome: recorded,
-                })
-            } else {
-                Err(ResourceError::Conflict("capability_invocation_settled"))
-            };
-        }
-        let now = now_ms();
-        if settlement.stop.observed_at_ms < at_ms
-            || settlement.stop.observed_at_ms > now
-            || (settlement.outcome == InvocationOutcome::Succeeded
-                && settlement.stop.observed_at_ms > deadline_at_ms)
-        {
-            return Err(ResourceError::Invalid);
-        }
-        sqlx::query("UPDATE capability_dispatch_bindings SET stop_evidence=? WHERE receipt_seq=?")
-            .bind(json(&settlement.stop)?)
-            .bind(seq)
-            .execute(&mut *tx)
-            .await
-            .map_err(unavailable)?;
-        sqlx::query("UPDATE capability_audit SET outcome=?,duration_ms=? WHERE seq=?")
-            .bind(result)
-            .bind(settlement.stop.observed_at_ms - at_ms)
-            .bind(seq)
-            .execute(&mut *tx)
-            .await
-            .map_err(unavailable)?;
-        sqlx::query("UPDATE capability_versions SET last_run_at_ms=max(coalesce(last_run_at_ms,0),?) WHERE seq=?")
-            .bind(now).bind(version).execute(&mut *tx).await.map_err(unavailable)?;
-        if let Some(activation) = scope.watcher {
-            self.finish_dispatched_watcher(
-                &mut tx,
-                version,
-                activation,
-                scope.run,
-                settlement.outcome,
-                now,
-            )
-            .await?;
-        }
-        self.commit_registry_write(tx).await?;
-        Ok(DispatchReceipt {
-            deadline_at_ms,
-            outcome: result.to_owned(),
+            settle_token,
         })
     }
 }

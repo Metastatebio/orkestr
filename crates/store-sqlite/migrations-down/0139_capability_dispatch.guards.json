@@ -1,3 +1,3 @@
 {
-  "must_be_empty": ["capability_watcher_read_tokens", "capability_dispatch_bindings"]
+  "must_be_empty": ["capability_watcher_read_tokens", "capability_dispatch_bindings", "capability_dispatch_no_receipt"]
 }
