@@ -155,7 +155,9 @@ impl Store {
         if !wire_id(grant.sender_id)
             || !wire_id(grant.participant_id)
             || grant.label.is_empty()
-            || grant.label.len() > 256
+            || grant.label.chars().count() > 64
+            || grant.label.trim() != grant.label
+            || grant.label.contains([':', '[', ']'])
             || grant.label.chars().any(char::is_control)
         {
             return Err(StoreError::Invalid);

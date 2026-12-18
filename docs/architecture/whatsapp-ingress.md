@@ -1,0 +1,85 @@
+# Core WhatsApp ingress
+
+Core assigns a durable source sequence when an authenticated transport
+observes a message. The account grant identifies the transport certificate
+by the lowercase SHA-256 of its DER bytes. The session epoch fences an earlier
+connection. An enabled binding fixes the account, chat, chat kind, Core
+conversation and owner. Each raw sender must match an active, reviewed alias
+for that binding. An alias identifies a participant and the participant's
+role. Multiple aliases may represent the same participant. A missing author
+cannot acquire a sequence. An edit or deletion needs the same verified owner
+participant as the original input.
+
+The inbound peer consumes requests defined in
+[the Rust ingress contract](../../crates/contracts/src/whatsapp_transport/ingress.rs)
+and the existing [V1 envelopes](whatsapp-contract.md). The [companion JSON Schema](../../crates/contracts/schema/whatsapp-ingress-v1.json) generates the ingress bindings. A listener that requires
+client certificates can hand its authenticated TLS stream to
+`serve_whatsapp_ingress_peer`. The peer uses the W3-02 frame format and handles
+`grant_session`, `observe_inbound`, `stage_attachment` and inbound reports.
+The optional `complete_inbound` request accepts the existing inbound envelope
+and returns the durable receipt. An older leaf can recover the same receipt
+through `observe_inbound` after losing a completion response. Reports of
+download failures leave media-bearing input pending. The leaf can reobserve,
+stage and complete the original event in a later authenticated session.
+
+## Custody and settlement
+
+- The binding and original provider message ID identify an initial message.
+  The event ID identifies the immutable observation, including individual
+  edits or deletes. The receipt belongs to one source sequence throughout
+  reservation, hold, refusal or admission.
+- Core holds completed input behind an earlier reservation, a paused hold or a
+  full execution queue. It drains in sequence and commits the message, author,
+  quote, attachment link, queue intent and source receipt together. Resuming
+  held work calls `drain_whatsapp_ingress` with the binding owner. Core applies
+  the ordinary execution-window and source-run fences.
+- Control frames are limited to 64 KiB. Core bounds rendered text to 32 KiB,
+  media to eight attachments and 16 MiB per event, staged media to 64 MiB per
+  binding, and scoped images to 10 MiB. The media allowlist covers scoped image,
+  PDF and plain-text inputs. Staging applies Core's existing attachment
+  encryption policy and hides the objects from attachment list/read/export
+  until admission links them. A failed download cannot admit the caption by
+  itself. Completed or refused source rows clear their staged body.
+- The first recorded quote is retained. Core resolves it only against a
+  previously admitted message in the same binding and preserves unavailable
+  quotes. The original source row retains its participant even if the display
+  label or alias grant later changes.
+- Ingress emits no mark-read command. A dispatcher must check
+  `whatsapp_read_eligible` with the effective global read setting and the
+  scoped consumed input. The global P2 setting is off.
+- Ledger recognizes a native owner task input from the admitted source row
+  and exact Core destination. Legacy service credentials retain their
+  existing authorization. Native footer-backed answer authority depends on
+  the reviewed output delivery join.
+
+## Rollout review
+
+Release 0141, then 0142, then 0143 in separate steps. Migration 0142 provisions
+empty tables. Its guarded rollback is available only before any new row is
+written. The ingress peer is a Core handler for an authenticated Web transport
+listener. Core startup does not bind or enroll it.
+
+Before enabling a route, review the following differences against its V1
+policy and verify the corresponding data and transport support.
+
+- W3-02 can report null group authors. Review the binding's phone and LID
+  aliases. An input without matching evidence stays outside Core. The
+  account mismatch identified by the compatibility census stays outside the
+  cohort.
+- Replaying a transient download failure requires the leaf to fetch the
+  original provider message and resubmit it using the same event identity.
+  W3-02 still needs that recovery driver. Self-originated callbacks also
+  need the outbound correlation implemented with W3-04 so an echo cannot
+  claim owner authority.
+- Core records each event separately and uses the ordinary Core queue.
+  Review the Legacy same-author three-second burst policy, hold/backlog
+  capacity and expiry, participant refusal replies, coordinator attachment,
+  chat-specific rules and command handling before enrollment. Native
+  provider observation also lacks V1-only quote snapshots and agent-output
+  quote evidence. Use the existing V1 route until the cohort decisions and
+  output joins are reviewed.
+
+Synthetic server and store fixtures exercise the framed peer, scope rejection,
+canonical ordering, exact receipt replay, both group and direct chat, staged
+and changed media retries, scoped quotes, mutations, hold/drain after restart,
+and the disabled global read gate.

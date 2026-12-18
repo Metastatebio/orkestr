@@ -1,0 +1,416 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "IngressPayloadV1",
+  "anyOf": [
+    {
+      "$ref": "#/$defs/GrantSession"
+    },
+    {
+      "$ref": "#/$defs/SessionGrant"
+    },
+    {
+      "$ref": "#/$defs/ObserveInbound"
+    },
+    {
+      "$ref": "#/$defs/InboundRoute"
+    },
+    {
+      "$ref": "#/$defs/StageInboundAttachment"
+    },
+    {
+      "$ref": "#/$defs/IngressReceipt"
+    }
+  ],
+  "$defs": {
+    "ChangeKind": {
+      "type": "string",
+      "enum": [
+        "message",
+        "edit",
+        "delete"
+      ]
+    },
+    "ChatKind": {
+      "type": "string",
+      "enum": [
+        "group",
+        "direct"
+      ]
+    },
+    "Decimal": {
+      "type": "string",
+      "pattern": "^(0|[1-9][0-9]{0,18})$(?![\\s\\S])"
+    },
+    "GrantSession": {
+      "description": "Session acquisition is restricted to the authenticated account principal.",
+      "type": "object",
+      "properties": {
+        "account_id": {
+          "$ref": "#/$defs/WireId"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "account_id"
+      ]
+    },
+    "HoldReason": {
+      "type": "string",
+      "enum": [
+        "intake_held",
+        "earlier_input",
+        "media_pending",
+        "queue_busy"
+      ]
+    },
+    "InboundAttachment": {
+      "type": "object",
+      "properties": {
+        "attachment_id": {
+          "$ref": "#/$defs/WireId"
+        },
+        "filename": {
+          "type": "string"
+        },
+        "media_kind": {
+          "$ref": "#/$defs/MediaKind"
+        },
+        "media_type": {
+          "type": "string"
+        },
+        "sha256": {
+          "$ref": "#/$defs/Sha256"
+        },
+        "size_bytes": {
+          "$ref": "#/$defs/Decimal"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "attachment_id",
+        "filename",
+        "media_kind",
+        "media_type",
+        "size_bytes",
+        "sha256"
+      ]
+    },
+    "InboundRoute": {
+      "type": "object",
+      "properties": {
+        "media_limits": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/MediaLimits"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "receipt": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/IngressReceipt"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "scope": {
+          "$ref": "#/$defs/Scope"
+        },
+        "sequence": {
+          "$ref": "#/$defs/Decimal"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "scope",
+        "sequence"
+      ]
+    },
+    "IngressDisposition": {
+      "oneOf": [
+        {
+          "type": "object",
+          "properties": {
+            "reason": {
+              "$ref": "#/$defs/HoldReason"
+            },
+            "state": {
+              "type": "string",
+              "const": "held"
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "state",
+            "reason"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "event_id": {
+              "type": "string",
+              "format": "uuid"
+            },
+            "message_id": {
+              "type": "string",
+              "format": "uuid"
+            },
+            "state": {
+              "type": "string",
+              "const": "admitted"
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "state",
+            "message_id",
+            "event_id"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "revision_id": {
+              "type": "string",
+              "format": "uuid"
+            },
+            "state": {
+              "type": "string",
+              "const": "revised"
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "state",
+            "revision_id"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "reason": {
+              "$ref": "#/$defs/RefusalReason"
+            },
+            "state": {
+              "type": "string",
+              "const": "refused"
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "state",
+            "reason"
+          ]
+        }
+      ]
+    },
+    "IngressReceipt": {
+      "type": "object",
+      "properties": {
+        "disposition": {
+          "$ref": "#/$defs/IngressDisposition"
+        },
+        "event_id": {
+          "$ref": "#/$defs/WireId"
+        },
+        "sequence": {
+          "$ref": "#/$defs/Decimal"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "event_id",
+        "sequence",
+        "disposition"
+      ]
+    },
+    "MediaKind": {
+      "type": "string",
+      "enum": [
+        "document",
+        "image",
+        "audio",
+        "voice_note",
+        "video",
+        "sticker"
+      ]
+    },
+    "MediaLimits": {
+      "type": "object",
+      "properties": {
+        "max_bytes": {
+          "type": "integer",
+          "format": "uint",
+          "minimum": 0
+        },
+        "mime_types": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "max_bytes",
+        "mime_types"
+      ]
+    },
+    "ObserveInbound": {
+      "type": "object",
+      "properties": {
+        "account_id": {
+          "$ref": "#/$defs/WireId"
+        },
+        "change": {
+          "$ref": "#/$defs/ChangeKind"
+        },
+        "chat_id": {
+          "$ref": "#/$defs/WireId"
+        },
+        "chat_kind": {
+          "$ref": "#/$defs/ChatKind"
+        },
+        "event_id": {
+          "$ref": "#/$defs/WireId"
+        },
+        "from_me": {
+          "type": "boolean"
+        },
+        "media_kind": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/MediaKind"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "observed_at_ms": {
+          "$ref": "#/$defs/Decimal"
+        },
+        "provider_class": {
+          "$ref": "#/$defs/WireId"
+        },
+        "provider_message_id": {
+          "$ref": "#/$defs/WireId"
+        },
+        "sender_id": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/WireId"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "session_epoch": {
+          "$ref": "#/$defs/Decimal"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "account_id",
+        "chat_id",
+        "chat_kind",
+        "session_epoch",
+        "event_id",
+        "provider_message_id",
+        "from_me",
+        "observed_at_ms",
+        "change",
+        "provider_class"
+      ]
+    },
+    "RefusalReason": {
+      "type": "string",
+      "enum": [
+        "grant_changed",
+        "member_access_change",
+        "unsupported_input",
+        "mutation_target"
+      ]
+    },
+    "Scope": {
+      "type": "object",
+      "properties": {
+        "account_id": {
+          "$ref": "#/$defs/WireId"
+        },
+        "binding_id": {
+          "$ref": "#/$defs/WireId"
+        },
+        "chat_id": {
+          "$ref": "#/$defs/WireId"
+        },
+        "chat_kind": {
+          "$ref": "#/$defs/ChatKind"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "binding_id",
+        "account_id",
+        "chat_id",
+        "chat_kind"
+      ]
+    },
+    "SessionGrant": {
+      "description": "Bound to one authenticated local connection and one Core epoch.",
+      "type": "object",
+      "properties": {
+        "account_id": {
+          "$ref": "#/$defs/WireId"
+        },
+        "session_epoch": {
+          "$ref": "#/$defs/Decimal"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "account_id",
+        "session_epoch"
+      ]
+    },
+    "Sha256": {
+      "type": "string",
+      "pattern": "^[0-9a-f]{64}$(?![\\s\\S])"
+    },
+    "StageInboundAttachment": {
+      "type": "object",
+      "properties": {
+        "attachment": {
+          "$ref": "#/$defs/InboundAttachment"
+        },
+        "event_id": {
+          "$ref": "#/$defs/WireId"
+        },
+        "scope": {
+          "$ref": "#/$defs/Scope"
+        },
+        "session_epoch": {
+          "$ref": "#/$defs/Decimal"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "scope",
+        "session_epoch",
+        "event_id",
+        "attachment"
+      ]
+    },
+    "WireId": {
+      "type": "string",
+      "pattern": "^[!-~]{1,256}$(?![\\s\\S])"
+    }
+  }
+}

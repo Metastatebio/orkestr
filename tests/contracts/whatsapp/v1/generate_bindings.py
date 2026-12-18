@@ -5,7 +5,7 @@ import json
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
-SCHEMA = HERE.parents[3] / "crates/contracts/schema/whatsapp-transport-v1.json"
+SCHEMAS = HERE.parents[3] / "crates/contracts/schema"
 PRIMITIVES = {
     "string": ("string", "str"),
     "boolean": ("boolean", "bool"),
@@ -106,15 +106,16 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--check", action="store_true")
     args = parser.parse_args()
-    schema = json.loads(SCHEMA.read_text(encoding="utf-8"))
-    for name, python in [("bindings.mts", False), ("bindings.py", True)]:
-        path = HERE / name
-        expected = render(schema, python)
-        if args.check:
-            if path.read_text(encoding="utf-8") != expected:
-                raise SystemExit(f"Regenerate {name}")
-        else:
-            path.write_text(expected, encoding="utf-8")
+    for source, output in [("transport", "bindings"), ("ingress", "ingress-bindings")]:
+        schema = json.loads((SCHEMAS / f"whatsapp-{source}-v1.json").read_text(encoding="utf-8"))
+        for extension, python in [("mts", False), ("py", True)]:
+            path = HERE / f"{output}.{extension}"
+            expected = render(schema, python)
+            if args.check:
+                if path.read_text(encoding="utf-8") != expected:
+                    raise SystemExit(f"Regenerate {path.name}")
+            else:
+                path.write_text(expected, encoding="utf-8")
 
 
 if __name__ == "__main__":
