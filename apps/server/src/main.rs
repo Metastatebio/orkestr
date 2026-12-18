@@ -386,6 +386,8 @@ async fn serve() -> Result<(), Box<dyn std::error::Error>> {
     );
     let mut timers = timer_supervisor
         .map(|(supervisor, bootstrap)| timer_state.start_timers(supervisor, bootstrap));
+    #[cfg(target_os = "linux")]
+    let postfix = orkestr_v2_server::postfix::PostfixService::from_env(store.clone(), &home)?;
     let (shutdown, mut requested) = tokio::sync::watch::channel(false);
     let mut serving = tokio::spawn(async move {
         // Peer addresses key the authentication limits per source.
@@ -406,6 +408,10 @@ async fn serve() -> Result<(), Box<dyn std::error::Error>> {
     // An open SSE connection must not delay the owned execution fence/cleanup.
     // Stop accepting HTTP and stop the supervisor before waiting for HTTP drain.
     let _ = shutdown.send(true);
+    #[cfg(target_os = "linux")]
+    if let Some(postfix) = postfix {
+        postfix.shutdown().await;
+    }
     registry_sweep.abort();
     #[cfg(target_os = "linux")]
     if let Some(discovery) = discovery {
