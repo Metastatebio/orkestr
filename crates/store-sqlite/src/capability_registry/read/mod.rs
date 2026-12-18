@@ -281,15 +281,12 @@ struct Scope {
     owner_id: String,
     conversation_id: String,
     domains: String,
-    input_sequence: i64,
-    retirement_tip: i64,
     eligible: bool,
 }
 
 async fn token_scope(tx: &mut SqliteConnection, token_hash: &str, now: i64) -> Result<Scope> {
     sqlx::query_as(
-            "SELECT v.owner_id,a.conversation_id,t.domains,c.sequence AS input_sequence,
-             (SELECT coalesce(max(rowid),0) FROM owner_input_retirements) AS retirement_tip,
+            "SELECT v.owner_id,a.conversation_id,t.domains,
              (t.revoked=0 AND a.outcome='running' AND a.deadline_at_ms>?2
               AND v.lifecycle='active' AND v.current_install=1
               AND v.health_ok=1 AND v.health_observed_at_ms<=?2 AND v.health_valid_until_ms>?2
@@ -314,6 +311,54 @@ async fn token_scope(tx: &mut SqliteConnection, token_hash: &str, now: i64) -> R
         .await
         .map_err(unavailable)?
         .ok_or(ResourceError::NotFound)
+}
+
+// Edits and Stop events advance the chat sequence. Retirements can land
+// without a new event, so track their append-only version in the same scope.
+async fn input_versions(
+    tx: &mut SqliteConnection,
+    owner: &str,
+    chats: &[&str],
+) -> Result<Vec<(String, i64, i64)>> {
+    if chats.is_empty() {
+        return Ok(Vec::new());
+    }
+    sqlx::query_as(
+        "SELECT c.id,c.sequence,coalesce((
+             SELECT rowid FROM owner_input_retirements INDEXED BY capability_read_retirements
+             WHERE owner_id=?1 AND conversation_id=c.id ORDER BY rowid DESC LIMIT 1
+         ),0)
+         FROM (SELECT DISTINCT value FROM json_each(?2)) ids
+         CROSS JOIN conversations c ON c.id=ids.value AND c.owner_id=?1
+         WHERE NOT EXISTS(SELECT 1 FROM restricted_threads WHERE conversation_id=c.id AND enabled=1)
+         ORDER BY c.id",
+    )
+    .bind(owner)
+    .bind(json(&chats)?)
+    .fetch_all(tx)
+    .await
+    .map_err(unavailable)
+}
+
+fn input_chats<'a>(
+    route: Route,
+    invocation_chat: &'a str,
+    value: &'a Value,
+) -> Result<Vec<&'a str>> {
+    match route {
+        Route::Inputs => Ok(vec![invocation_chat]),
+        Route::DeadlineCuts => value["items"]
+            .as_array()
+            .ok_or(ResourceError::Unavailable)?
+            .iter()
+            .map(|item| {
+                item["conversation_id"]
+                    .as_str()
+                    .ok_or(ResourceError::Unavailable)
+            })
+            .collect(),
+        _ => Ok(Vec::new()),
+    }
 }
 
 #[derive(Default)]
@@ -397,21 +442,25 @@ impl Store {
             let started_at = now_ms();
             let scope = token_scope(&mut snapshot, &hash, started_at).await?;
             let value = read(&mut snapshot, &scope, request, started_at).await?;
+            let chats = input_chats(request.route, &scope.conversation_id, &value)?;
+            let versions = input_versions(&mut snapshot, &scope.owner_id, &chats).await?;
             snapshot.commit().await.map_err(unavailable)?;
 
             // A new read snapshot observes grants, fences and deadlines that
             // changed while the projection was in flight.
-            let current = token_scope(&mut connection, &hash, now_ms()).await?;
-            if !current.eligible {
+            let mut current_snapshot = connection.begin().await.map_err(unavailable)?;
+            let current = token_scope(&mut current_snapshot, &hash, now_ms()).await?;
+            if !current.eligible
+                || current.owner_id != scope.owner_id
+                || current.conversation_id != scope.conversation_id
+                || current.domains != scope.domains
+            {
                 return Err(ResourceError::NotFound);
             }
-            // Edits append a notice to the chat. The retirement ledger is
-            // append-only. Lease renewals change neither of these cursors.
-            if Instant::now() >= deadline
-                || (matches!(request.route, Route::Inputs | Route::DeadlineCuts)
-                    && (current.input_sequence != scope.input_sequence
-                        || current.retirement_tip != scope.retirement_tip))
-            {
+            let current_versions =
+                input_versions(&mut current_snapshot, &current.owner_id, &chats).await?;
+            current_snapshot.commit().await.map_err(unavailable)?;
+            if Instant::now() >= deadline || current_versions != versions {
                 return Err(ResourceError::Unavailable);
             }
             Ok(value)
@@ -446,4 +495,77 @@ async fn read(
     }
     request.validate()?;
     projections::project(tx, scope, request, now, has(OPERATOR_POSTS), has(INPUTS)).await
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+    use sqlx::Connection;
+
+    #[tokio::test]
+    async fn capability_read_versions_follow_only_projected_chats() {
+        let mut db = SqliteConnection::connect("sqlite::memory:").await.unwrap();
+        sqlx::raw_sql(
+            "CREATE TABLE conversations(id TEXT PRIMARY KEY, owner_id TEXT, sequence INTEGER);
+             CREATE TABLE restricted_threads(conversation_id TEXT PRIMARY KEY, enabled INTEGER);
+             CREATE TABLE owner_input_retirements(owner_id TEXT, conversation_id TEXT);
+             CREATE INDEX capability_read_retirements ON owner_input_retirements(owner_id,conversation_id);
+             INSERT INTO conversations VALUES
+                 ('invocation','reader',1),('cut','reader',2),('off-page','reader',3),('foreign','other',4);",
+        )
+        .execute(&mut db).await.unwrap();
+
+        let page = json!({"items":[{"conversation_id":"cut"},{"conversation_id":"cut"}]});
+        let inputs = input_chats(Route::Inputs, "invocation", &page).unwrap();
+        let cuts = input_chats(Route::DeadlineCuts, "invocation", &page).unwrap();
+        let input_before = input_versions(&mut db, "reader", &inputs).await.unwrap();
+        let cut_before = input_versions(&mut db, "reader", &cuts).await.unwrap();
+        assert_eq!(input_before, vec![("invocation".to_owned(), 1, 0)]);
+        assert_eq!(cut_before, vec![("cut".to_owned(), 2, 0)]);
+
+        sqlx::query(
+            "INSERT INTO owner_input_retirements VALUES ('other','foreign'),('reader','off-page')",
+        )
+        .execute(&mut db)
+        .await
+        .unwrap();
+        assert_eq!(
+            input_versions(&mut db, "reader", &inputs).await.unwrap(),
+            input_before
+        );
+        assert_eq!(
+            input_versions(&mut db, "reader", &cuts).await.unwrap(),
+            cut_before
+        );
+
+        sqlx::query("INSERT INTO owner_input_retirements VALUES ('reader','cut')")
+            .execute(&mut db)
+            .await
+            .unwrap();
+        assert_eq!(
+            input_versions(&mut db, "reader", &inputs).await.unwrap(),
+            input_before
+        );
+        assert_ne!(
+            input_versions(&mut db, "reader", &cuts).await.unwrap(),
+            cut_before
+        );
+
+        sqlx::raw_sql(
+            "INSERT INTO owner_input_retirements VALUES ('reader','invocation');
+            INSERT INTO restricted_threads VALUES ('cut',1);",
+        )
+        .execute(&mut db)
+        .await
+        .unwrap();
+        assert_ne!(
+            input_versions(&mut db, "reader", &inputs).await.unwrap(),
+            input_before
+        );
+        assert!(input_versions(&mut db, "reader", &cuts)
+            .await
+            .unwrap()
+            .is_empty());
+    }
 }

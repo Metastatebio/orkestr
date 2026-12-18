@@ -28,10 +28,11 @@ END;
 CREATE INDEX capability_read_directory ON conversation_directory(owner_id,row_sequence);
 CREATE INDEX capability_read_bindings ON session_bindings(owner_id);
 CREATE INDEX capability_read_runs_history ON production_runs(owner_id,conversation_id,scope_sequence);
+CREATE INDEX capability_read_runs_success ON production_runs(owner_id,conversation_id,scope_sequence) WHERE state='succeeded';
 CREATE INDEX capability_read_runs_active ON production_runs(owner_id,conversation_id) WHERE role='deep' AND state IN ('starting','running');
 CREATE INDEX capability_read_runs_message ON production_runs(message_id);
 CREATE INDEX capability_read_runs_event ON production_runs(event_id);
-CREATE INDEX capability_read_cuts ON production_cancellations(request_key);
+CREATE INDEX capability_read_cuts ON events(owner_id) WHERE kind='cancellation_requested';
 CREATE INDEX capability_read_sources ON source_admission_fences(source_run_id);
 CREATE INDEX capability_read_queue ON execution_window_queue(owner_id,position);
 CREATE INDEX capability_read_posts ON conversation_posts(owner_id,created_ms);
@@ -41,6 +42,7 @@ CREATE INDEX capability_read_timer_chat ON dormant_timers(owner_id,conversation_
 CREATE INDEX capability_read_policy ON conversation_provider_policy_matches(owner_id,conversation_id);
 CREATE INDEX capability_read_revision ON message_revisions(target_message_id,revision) WHERE part=0;
 CREATE INDEX capability_read_inputs ON events(conversation_id,sequence) WHERE kind='message_accepted';
+CREATE INDEX capability_read_retirements ON owner_input_retirements(owner_id,conversation_id);
 CREATE INDEX capability_read_tool_delegation ON worker_tool_delegations(owner_id,conversation_id) WHERE state IN ('delegated','delivery_unknown');
 CREATE INDEX capability_read_provider_delegation ON worker_provider_delegations(owner_id,conversation_id) WHERE state='delegated';
 CREATE INDEX capability_read_unsafe_bindings ON session_bindings(owner_id,conversation_id)

@@ -16,12 +16,14 @@ WITH visible AS NOT MATERIALIZED (
 )
 ";
 
-// Limit the indexed source before visibility checks or correlated projections.
+// Seek the owner's index and filter hidden chats before taking the page.
 const DIRECTORY_PAGE: &str = "
     directory_page AS MATERIALIZED (
-        SELECT row_sequence,conversation_id FROM conversation_directory
+        SELECT row_sequence,conversation_id,owner_id FROM conversation_directory d
         INDEXED BY capability_read_directory
-        WHERE owner_id=?1 AND row_sequence>?2 ORDER BY row_sequence LIMIT ?3
+        WHERE owner_id=?1 AND row_sequence>?2
+          AND EXISTS(SELECT 1 FROM visible v WHERE v.conversation_id=d.conversation_id)
+        ORDER BY row_sequence LIMIT ?3
     )";
 
 const SETTINGS: &str = "json_object(
@@ -38,7 +40,7 @@ const CONVERSATION_FIELDS: &str = "
 const SETTINGS_JOIN: &str =
     "LEFT JOIN conversation_settings s ON s.owner_id=d.owner_id AND s.conversation_id=d.conversation_id";
 
-type Rows = Vec<(i64, Option<String>)>;
+type Rows = Vec<(i64, String)>;
 
 fn page(mut rows: Rows, limit: i64) -> Result<Value> {
     let next = if rows.len() as i64 > limit {
@@ -49,8 +51,7 @@ fn page(mut rows: Rows, limit: i64) -> Result<Value> {
     };
     let items = rows
         .into_iter()
-        .filter_map(|(_, body)| body)
-        .map(|body| parse_json::<Value>(&body))
+        .map(|(_, body)| parse_json::<Value>(&body))
         .collect::<Result<Vec<_>>>()?;
     Ok(json!({"items":items, "next_after":next}))
 }
@@ -91,54 +92,52 @@ pub(super) async fn project(
         }
         Route::Conversations => sqlx::query_as(&format!(
             "{DIRECTORY}, {DIRECTORY_PAGE}
-             SELECT p.row_sequence,CASE WHEN d.conversation_id IS NOT NULL
-                 THEN json_object({CONVERSATION_FIELDS},'settings',{SETTINGS}) END
-             FROM directory_page p LEFT JOIN visible d ON d.conversation_id=p.conversation_id
+             SELECT p.row_sequence,json_object({CONVERSATION_FIELDS},'settings',{SETTINGS})
+             FROM directory_page p JOIN visible d ON d.conversation_id=p.conversation_id
              {SETTINGS_JOIN} ORDER BY p.row_sequence"
         ))
         .bind(owner).bind(after).bind(fetch).fetch_all(tx).await,
         Route::Bindings => sqlx::query_as(&format!(
             "{DIRECTORY}, candidates AS MATERIALIZED (
-                 SELECT rowid AS cursor,* FROM session_bindings INDEXED BY capability_read_bindings
-                 WHERE owner_id=?1 AND rowid>?2 ORDER BY rowid LIMIT ?3
+                 SELECT rowid AS cursor,* FROM session_bindings b INDEXED BY capability_read_bindings
+                 WHERE owner_id=?1 AND rowid>?2 AND (?4 IS NULL OR state=?4)
+                   AND EXISTS(SELECT 1 FROM visible v WHERE v.conversation_id=b.conversation_id)
+                 ORDER BY rowid LIMIT ?3
              )
-             SELECT b.cursor,CASE WHEN d.conversation_id IS NOT NULL AND (?4 IS NULL OR b.state=?4)
-                 THEN json_object('conversation_id',b.conversation_id,'binding_id',b.id,
+             SELECT b.cursor,json_object('conversation_id',b.conversation_id,'binding_id',b.id,
                    'role',b.role,'provider_kind',b.provider_kind,'native_session_id',substr(b.native_session_id,1,4096),
-                   'state',b.state,'generation',b.generation,'deep_slot',b.deep_slot) END
-             FROM candidates b LEFT JOIN visible d ON d.conversation_id=b.conversation_id
+                   'state',b.state,'generation',b.generation,'deep_slot',b.deep_slot)
+             FROM candidates b
              ORDER BY b.cursor"
         ))
         .bind(owner).bind(after).bind(fetch).bind(state).fetch_all(tx).await,
         Route::RunHealth => telemetry::run_health(tx, owner, after, fetch, since).await,
         Route::DeadlineCuts => telemetry::deadline_cuts(tx, owner, after, fetch, since, can_read_inputs.then_some(scope.conversation_id.as_str())).await,
         Route::Windows => sqlx::query_as(&format!(
-            "{DIRECTORY}, {DIRECTORY_PAGE}
-             SELECT p.row_sequence,CASE WHEN d.conversation_id IS NOT NULL AND w.id IS NOT NULL
-                 THEN json_object('conversation_id',d.conversation_id,'window_id',w.id,
-                     'generation',w.generation,'state',w.state) END
-             FROM directory_page p LEFT JOIN visible d ON d.conversation_id=p.conversation_id
-             LEFT JOIN execution_windows w ON w.id=(
+            "{DIRECTORY}
+             SELECT d.row_sequence,json_object('conversation_id',d.conversation_id,'window_id',w.id,
+                     'generation',w.generation,'state',w.state)
+             FROM conversation_directory d INDEXED BY capability_read_directory
+             CROSS JOIN execution_windows w ON w.id=(
                 SELECT id FROM execution_windows WHERE owner_id=?1 AND conversation_id=d.conversation_id
                 ORDER BY generation DESC LIMIT 1)
-             ORDER BY p.row_sequence"
+             WHERE d.owner_id=?1 AND d.row_sequence>?2
+               AND EXISTS(SELECT 1 FROM visible v WHERE v.conversation_id=d.conversation_id)
+             ORDER BY d.row_sequence LIMIT ?3"
         ))
         .bind(owner).bind(after).bind(fetch).fetch_all(tx).await,
         Route::WindowQueue => operations::window_queue(tx, owner, after, fetch, state).await,
         Route::Inputs => sqlx::query_as(&format!(
-            "WITH candidates AS MATERIALIZED (
-                 SELECT sequence,message_id,occurred_at FROM events INDEXED BY capability_read_inputs
-                 WHERE conversation_id=?2 AND sequence>?3 AND kind='message_accepted'
-                 ORDER BY sequence LIMIT ?4
-             )
-             SELECT e.sequence,CASE WHEN {HUMAN_INPUT} AND a.author IN ('owner','v1_owner')
-                     AND e.occurred_at>=strftime('%Y-%m-%dT%H:%M:%fZ',?5/1000.0,'unixepoch')
-                 THEN json_object('text',substr({CURRENT_TEXT},1,4096),
-                    'accepted_at_ms',CAST(round(unixepoch(e.occurred_at,'subsec')*1000) AS INTEGER)) END
-             FROM candidates e JOIN messages m ON m.id=e.message_id AND m.owner_id=?1 AND m.conversation_id=?2
-             LEFT JOIN message_authors a ON a.message_id=m.id
+            "SELECT e.sequence,json_object('text',substr({CURRENT_TEXT},1,4096),
+                    'accepted_at_ms',CAST(round(unixepoch(e.occurred_at,'subsec')*1000) AS INTEGER))
+             FROM events e INDEXED BY capability_read_inputs
+             CROSS JOIN messages m ON m.id=e.message_id AND m.owner_id=?1 AND m.conversation_id=?2
+             CROSS JOIN message_authors a ON a.message_id=m.id
              {LATEST_REVISION}
-             ORDER BY e.sequence"
+             WHERE e.conversation_id=?2 AND e.sequence>?3 AND e.kind='message_accepted'
+               AND e.occurred_at>=strftime('%Y-%m-%dT%H:%M:%fZ',?5/1000.0,'unixepoch')
+               AND a.author IN ('owner','v1_owner') AND {HUMAN_INPUT}
+             ORDER BY e.sequence LIMIT ?4"
         ))
         .bind(owner).bind(chat).bind(after).bind(fetch).bind(since).fetch_all(tx).await,
         Route::Posts => return operations::posts(tx, scope, request, since, can_read_operator_posts).await,

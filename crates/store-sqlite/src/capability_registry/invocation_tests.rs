@@ -385,7 +385,7 @@ async fn capability_registry_read_routes_obey_receipt_scope_and_revocation() {
         .await
         .unwrap();
     let (_, turn) = asking_turn(&lab, &chat, "read-api-turn").await;
-    asking_turn(&lab, &other, "read-api-other").await;
+    let (_, other_turn) = asking_turn(&lab, &other, "read-api-other").await;
     for (chat, text) in [
         (&chat, "synthetic own operator"),
         (&other, "synthetic foreign operator"),
@@ -599,7 +599,23 @@ async fn capability_registry_read_routes_obey_receipt_scope_and_revocation() {
 
     let mut health = request(Route::RunHealth, false);
     check_bounded_run_history(&lab.store, &chat, &renewed.run_id, token, &mut health).await;
+    sqlx::query("UPDATE production_runs SET state='failed' WHERE id=?")
+        .bind(other_turn.run.run_id.to_string())
+        .execute(&lab.store.pool)
+        .await
+        .unwrap();
+    let future_health = lab.store.capability_read(token, &health).await.unwrap();
+    let failed = future_health["items"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|row| row["conversation_id"] == other.to_string())
+        .unwrap();
+    assert_eq!(failed["runs_since"], 0);
+    assert_eq!(failed["failure_streak"], 1);
+    assert_eq!(failed["streak_truncated"], false);
     check_current_input(&lab.store, &lab.owner, &chat, token).await;
+    check_cut_pagination(&lab, token).await;
 
     // Hold the writer across an uncommitted fence replacement. Readers still
     // see the committed fence until the transaction lands.
@@ -766,7 +782,8 @@ async fn check_bounded_run_history(
         SELECT 'read-history-'||n.i,r.context_id,r.incarnation_id,r.owner_id,r.conversation_id,
             r.session_id,r.native_session_id,r.provider_kind,r.binding_generation,r.message_id,
             r.event_id,100000+n.i,r.claim_generation,'read-history-'||n.i,r.input_digest,
-            r.lease_generation,r.dispatch_fence,r.lease_deadline_ms,1,'cancelled','quarantined'
+            r.lease_generation,r.dispatch_fence,r.lease_deadline_ms,1,
+            CASE WHEN n.i=1 THEN 'succeeded' ELSE 'cancelled' END,'quarantined'
         FROM production_runs r CROSS JOIN n WHERE r.id=?")
         .bind(run.to_string())
         .execute(&store.pool)
@@ -782,8 +799,13 @@ async fn check_bounded_run_history(
         .find(|item| item["conversation_id"] == chat)
         .unwrap();
     assert_eq!(row["history_truncated"], true);
+    assert_eq!(row["streak_truncated"], false);
     assert_eq!(row["runs_since"], 256);
     assert_eq!(row["active_deep_run"], run.to_string());
+    assert!(
+        row["last_success_at_ms"].as_i64().is_some(),
+        "success lies beyond the history slice"
+    );
 
     request.query.since_ms = Some(crate::conversation_resources::now_ms() + 60_000);
     let future = store.capability_read(token, request).await.unwrap();
@@ -792,6 +814,160 @@ async fn check_bounded_run_history(
         .unwrap()
         .iter()
         .all(|row| row["runs_since"] == 0));
+    let future_row = future["items"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|item| item["conversation_id"] == chat)
+        .unwrap();
+    assert_eq!(future_row["last_success_at_ms"], row["last_success_at_ms"]);
+    assert_eq!(future_row["failure_streak"], row["failure_streak"]);
+    assert_eq!(
+        future_row["provider_failure_streak"],
+        row["provider_failure_streak"]
+    );
+}
+
+async fn check_cut_pagination(lab: &super::tests::Case, token: &str) {
+    use crate::capability_registry::read::{Query, ReadRequest, Route};
+    use orkestr_v2_contracts::{ConversationId, OwnerId};
+    use serde_json::json;
+
+    let mut request = ReadRequest {
+        route: Route::DeadlineCuts,
+        chat: None,
+        query: Query {
+            limit: Some(1),
+            ..Query::default()
+        },
+        message_key: None,
+        grant: None,
+    };
+    let foreign = {
+        let owner = OwnerId(Uuid::new_v4());
+        let chat = ConversationId(Uuid::new_v4());
+        let mut fixture = lab.store.pool.begin().await.unwrap();
+        // The shipping schema allows one owner. Seed a second only in this
+        // fixture so the owner-wide read must prove its isolation.
+        sqlx::query("PRAGMA ignore_check_constraints=ON")
+            .execute(&mut *fixture)
+            .await
+            .unwrap();
+        sqlx::query(
+            "INSERT INTO owners(id,username,password_hash,singleton)
+             VALUES(?,'foreign-fixture','fixture-hash',2)",
+        )
+        .bind(owner.to_string())
+        .execute(&mut *fixture)
+        .await
+        .unwrap();
+        sqlx::query("PRAGMA ignore_check_constraints=OFF")
+            .execute(&mut *fixture)
+            .await
+            .unwrap();
+        sqlx::query("INSERT INTO conversations(id,owner_id) VALUES(?,?)")
+            .bind(chat.to_string())
+            .bind(owner.to_string())
+            .execute(&mut *fixture)
+            .await
+            .unwrap();
+        fixture.commit().await.unwrap();
+        let browser = "cd".repeat(32);
+        lab.store.save_session(&browser, &owner).await.unwrap();
+        let handle = lab
+            .store
+            .authorize_supervisor(
+                &browser,
+                super::tests::config(super::ProductionTakeover::First),
+            )
+            .await
+            .unwrap();
+        super::tests::Case {
+            store: lab.store.clone(),
+            handle,
+            root: lab.root.clone(),
+            owner,
+            conversation: chat,
+            token: browser,
+        }
+    };
+    let (_, turn) = asking_turn(&foreign, &foreign.conversation, "cut-foreign").await;
+    foreign
+        .handle
+        .request_platform_cancel(
+            &foreign.owner,
+            &turn.run.run_id,
+            "execution-window-work-deadline",
+        )
+        .await
+        .unwrap();
+    assert_eq!(
+        lab.store.capability_read(token, &request).await.unwrap(),
+        json!({"items":[],"next_after":null})
+    );
+
+    let mut visible = Vec::new();
+    for (name, old, restricted) in [
+        ("cut-too-old", true, false),
+        ("cut-restricted", false, true),
+        ("cut-visible-first", false, false),
+        ("cut-visible-second", false, false),
+    ] {
+        let chat = conversation(lab, name).await;
+        let (_, turn) = asking_turn(lab, &chat, name).await;
+        lab.handle
+            .request_platform_cancel(
+                &lab.owner,
+                &turn.run.run_id,
+                "execution-window-work-deadline",
+            )
+            .await
+            .unwrap();
+        if old {
+            sqlx::query(
+                "UPDATE events SET occurred_at='2000-01-01T00:00:00.000Z'
+                WHERE id=(SELECT event_id FROM production_cancellations WHERE run_id=?)",
+            )
+            .bind(turn.run.run_id.to_string())
+            .execute(&lab.store.pool)
+            .await
+            .unwrap();
+        }
+        if restricted {
+            sqlx::query(
+                "INSERT INTO restricted_threads(
+                 conversation_id,owner_id,enabled,revision,policy_json,session_id,updated_at_ms)
+                 VALUES(?,?,1,1,'{}','synthetic',0)",
+            )
+            .bind(chat.to_string())
+            .bind(lab.owner.to_string())
+            .execute(&lab.store.pool)
+            .await
+            .unwrap();
+        }
+        if old || restricted {
+            assert_eq!(
+                lab.store.capability_read(token, &request).await.unwrap(),
+                json!({"items":[],"next_after":null})
+            );
+        } else {
+            visible.push(turn.run.run_id.to_string());
+        }
+    }
+
+    let first = lab.store.capability_read(token, &request).await.unwrap();
+    assert_eq!(first["items"][0]["run_id"], visible[0]);
+    request.query.after = Some(first["next_after"].as_i64().unwrap());
+    let second = lab.store.capability_read(token, &request).await.unwrap();
+    assert_eq!(second["items"][0]["run_id"], visible[1]);
+    assert!(second["next_after"].is_null());
+
+    request.query.since_ms = Some(crate::conversation_resources::now_ms() + 60_000);
+    request.query.after = None;
+    assert_eq!(
+        lab.store.capability_read(token, &request).await.unwrap(),
+        json!({"items":[],"next_after":null})
+    );
 }
 
 async fn check_current_input(
@@ -876,13 +1052,10 @@ async fn check_current_input(
         }
     }
 
-    // A one-row source page can contain only a withdrawn input. Its cursor
-    // must still advance so a caller can reach the next eligible input.
+    // Withdrawn inputs and generated notices cannot extend the page.
     let mut paged = request;
     paged.query.limit = Some(1);
     let first = store.capability_read(token, &paged).await.unwrap();
-    paged.query.after = first["next_after"].as_i64();
-    let second = store.capability_read(token, &paged).await.unwrap();
-    assert_eq!(second["items"], serde_json::json!([]));
-    assert!(second["next_after"].as_i64() > paged.query.after);
+    assert_eq!(first["items"].as_array().unwrap().len(), 1);
+    assert!(first["next_after"].is_null());
 }
