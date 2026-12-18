@@ -197,6 +197,18 @@ async fn populated_payload_prefix_upgrade_preserves_all_rows_and_foreign_links()
         "capability_dispatch_bindings",
         "capability_dispatch_no_receipt",
         "capability_watcher_read_tokens",
+        "postfix_mail_acceptance",
+        "whatsapp_transport_accounts",
+        "whatsapp_ingress_bindings",
+        "whatsapp_ingress_aliases",
+        "whatsapp_ingress_events",
+        "whatsapp_ingress_media",
+        "whatsapp_sender_accounts",
+        "whatsapp_egress_bindings",
+        "whatsapp_sends",
+        "whatsapp_send_files",
+        "whatsapp_send_attempts",
+        "whatsapp_send_evidence",
     ] {
         expected.insert(table.into(), vec![]);
     }
