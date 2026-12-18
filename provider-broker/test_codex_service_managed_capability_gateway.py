@@ -506,6 +506,9 @@ class DispatchTests(unittest.TestCase):
             self.assertTrue(any(p.startswith('BindReadOnlyPaths=/proc/') and
                                 p.endswith(':/areas/fixture-data:norbind') for p in properties))
             self.assertTrue(any(p.startswith('SystemCallFilter=~socket') for p in properties))
+            blocked = next(p.split()[1:] for p in properties if p.startswith('SystemCallFilter=~@privileged'))
+            self.assertIn('pidfd_send_signal', blocked)
+            self.assertIn('kill', blocked)
             self.assertFalse([p for p in properties if p.startswith(('LoadCredential=', 'ReadWritePaths='))])
             self.assertNotIn('fixture-12345', json.dumps(argv), 'arguments travel on stdin only')
             self.assertEqual(lab.core.finished, [(invocation, 'succeeded')])
