@@ -6,6 +6,7 @@ mod session;
 #[cfg(test)]
 mod tests;
 mod values;
+pub mod view;
 
 use crate::operator_alerts::Severity;
 #[cfg(test)]
@@ -46,6 +47,8 @@ pub struct ManifestV1 {
     pub schema_version: SchemaVersion,
     pub id: CapabilityId,
     pub version: PackageVersion,
+    #[serde(default)]
+    pub lifecycle: CapabilityLifecycle,
     pub owner: CapabilityOwner,
     pub grants: ChatScope,
     pub permissions: Vec<Permission>,
@@ -103,6 +106,19 @@ impl ManifestV1 {
         }
         Ok(())
     }
+}
+
+#[derive(Clone, Copy, Debug, Default, Deserialize, Serialize)]
+#[cfg_attr(test, derive(JsonSchema))]
+#[serde(rename_all = "snake_case")]
+pub enum CapabilityLifecycle {
+    Proposed,
+    #[default]
+    Reviewed,
+    Installed,
+    Active,
+    Disabled,
+    Retired,
 }
 
 #[derive(Clone, Debug, Deserialize, Serialize)]

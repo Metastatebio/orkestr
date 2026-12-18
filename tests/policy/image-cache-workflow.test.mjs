@@ -49,6 +49,30 @@ test("native image cache jobs keep PR imports read only and exact-source checks"
   assert.equal(scopes.size, 2);
 });
 
+test("both architectures build and verify Debian packages with the pinned intake", () => {
+  for (const arch of ["amd64", "arm64"]) {
+    const { steps } = workflow.jobs[`linux-image-${arch}`];
+    const priors = steps.filter(step => step.with?.path === "${{ runner.temp }}/debian-prior");
+    assert.equal(priors.length, 1);
+    assert.match(priors[0].uses, /^actions\/download-artifact@/);
+    assert.equal(priors[0].with.repository, "Metastatebio/orkestr");
+    assert.equal(priors[0].with["run-id"], "${{ env.DEBIAN_PRIOR_RUN }}");
+    assert.equal(priors[0].with.name, `v2-linux-${arch}-debian-\${{ env.DEBIAN_PRIOR_RUN }}-\${{ env.DEBIAN_PRIOR_ATTEMPT }}`);
+    const verification = steps.find(step => step.run?.includes("debian_ci.py"));
+    assert.ok(verification);
+    assert.ok(steps.indexOf(priors[0]) < steps.indexOf(verification));
+    assert.equal(verification.env.SOURCE, "${{ github.event.pull_request.head.sha || github.sha }}");
+    assert.equal(verification.env.ORKESTR_CAPABILITY_PROPOSAL_SHA256S, "${{ vars.ORKESTR_CAPABILITY_PROPOSAL_SHA256S }}");
+    assert.match(workflow.env.DEBIAN_PRIOR_SOURCE, /'[a-f0-9]{40}'/);
+    assert.ok(verification.run.includes(`debian_inputs.sh ${arch} "$RUNNER_TEMP"`));
+    assert.ok(verification.run.includes('--prior-source "$DEBIAN_PRIOR_SOURCE"'));
+    assert.ok(verification.run.includes("-k credential_write -k signed_rehearsal"));
+    assert.ok(verification.run.includes("-k read_only_watcher -k diagnostics_omit"));
+    assert.ok(verification.run.includes(`--architecture ${arch} --dpkg-image orkestr-v2:fresh`));
+  }
+});
+
+
 test("cache usage read permission cannot escape the image workflow or become write", () => {
   assert.throws(() => validateWorkflow(source, "ci.yml"), /workflow_permissions/);
   assert.throws(() => validateWorkflow(source.replaceAll("actions: read", "actions: write"), "v2-image.yml"), /workflow_permissions/);

@@ -138,8 +138,9 @@ broker derives the chat from the original authenticated native process and
 reads only that chat's grant. Core serves this view on the 0600
 `capability-registry.sock` under its private data directory. Core requires a
 Root peer and one conversation grant. The broker checks Core's authority UID
-before sending the grant. The public registry route requires the owner browser
-session, including on deployments that share a timer grant directory.
+before sending the grant. The public status, view and `/caps` routes require
+the owner browser session, including on deployments that share a timer grant
+directory. The same routes on the private socket serve the broker scope.
 
 The train inventory format is `orkestr-installed-capabilities-v2`.
 The train's protected `accepted-releases.json` publishes `payload_sha256`

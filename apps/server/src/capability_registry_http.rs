@@ -3,10 +3,11 @@ use super::*;
 mod github;
 mod records;
 use axum::{
-    extract::{rejection::JsonRejection, Path, Query},
+    extract::{rejection::JsonRejection, ConnectInfo, Path, Query},
     routing::put,
+    Extension,
 };
-use orkestr_v2_contracts::capability::{registry::*, CapabilityId, PackageVersion};
+use orkestr_v2_contracts::capability::{registry::*, view::*, CapabilityId, PackageVersion};
 use orkestr_v2_store_sqlite::{capability_registry::RegistryViewer, ResourceError};
 use serde::Deserialize;
 
@@ -29,7 +30,7 @@ pub(crate) fn router() -> Router<AppState> {
             "/api/v2/capabilities/{id}/{version}/grants/{conversation}",
             put(grant),
         )
-        .route(CHAT_REGISTRY_PATH, get(chat_status))
+        .merge(chat_routes())
         .route(
             "/api/v2/capabilities/train/lifecycle",
             post(train_lifecycle),
@@ -189,25 +190,96 @@ async fn grant(
     ))
 }
 
+#[derive(Clone, Copy)]
+struct BrokerPeer(bool);
+
+type DiscoveryPeer = Option<Extension<ConnectInfo<BrokerPeer>>>;
+
+enum ChatPrincipal {
+    Browser(String),
+    Agent(String),
+}
+
+impl ChatPrincipal {
+    async fn authenticate(
+        state: &AppState,
+        headers: &HeaderMap,
+        peer: DiscoveryPeer,
+    ) -> Result<Self, Error> {
+        match peer {
+            Some(Extension(ConnectInfo(BrokerPeer(true)))) => {
+                Ok(Self::Agent(crate::agent_timers_http::grant(headers)?))
+            }
+            Some(_) => Err(unauthorized()),
+            None => Ok(Self::Browser(owner_browser(state, headers).await?)),
+        }
+    }
+
+    fn viewer(&self) -> RegistryViewer<'_> {
+        match self {
+            Self::Browser(credential) => RegistryViewer::OwnerBrowser(credential),
+            Self::Agent(grant) => RegistryViewer::RunningAgent(grant),
+        }
+    }
+}
+
+fn chat_routes() -> Router<AppState> {
+    Router::new()
+        .route(CHAT_REGISTRY_PATH, get(chat_status))
+        .route(CHAT_VIEW_PATH, get(chat_view))
+        .route(CHAT_CAPS_PATH, get(chat_caps))
+}
+
 async fn chat_status(
     State(state): State<AppState>,
     headers: HeaderMap,
+    peer: DiscoveryPeer,
     Path(id): Path<String>,
     Query(page): Query<Page>,
 ) -> Result<Response, Error> {
+    let principal = ChatPrincipal::authenticate(&state, &headers, peer).await?;
     let conversation = crate::conversation_resources_http::conversation(&id)?;
-    let credential = owner_browser(&state, &headers).await?;
     Ok(reply(
         state
             .store
-            .chat_capabilities(
-                RegistryViewer::OwnerBrowser(&credential),
-                &conversation,
-                page.after,
-            )
+            .chat_capabilities(principal.viewer(), &conversation, page.after)
             .await
             .map_err(failure)?,
     ))
+}
+
+async fn chat_view(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    peer: DiscoveryPeer,
+    Path(id): Path<String>,
+    Query(page): Query<Page>,
+) -> Result<Response, Error> {
+    let principal = ChatPrincipal::authenticate(&state, &headers, peer).await?;
+    let conversation = crate::conversation_resources_http::conversation(&id)?;
+    Ok(reply(
+        state
+            .store
+            .chat_capability_view(principal.viewer(), &conversation, page.after)
+            .await
+            .map_err(failure)?,
+    ))
+}
+
+async fn chat_caps(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    peer: DiscoveryPeer,
+    Path(id): Path<String>,
+) -> Result<Response, Error> {
+    let principal = ChatPrincipal::authenticate(&state, &headers, peer).await?;
+    let conversation = crate::conversation_resources_http::conversation(&id)?;
+    let page = state
+        .store
+        .chat_capability_view(principal.viewer(), &conversation, 0)
+        .await
+        .map_err(failure)?;
+    Ok(reply(page.caps_reply()))
 }
 
 #[cfg(target_os = "linux")]

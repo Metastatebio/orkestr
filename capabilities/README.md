@@ -52,8 +52,9 @@ the broker's managed MCP surface. The
 checks the chat grant and the arguments before the runner starts. Runner ABI
 v1 sets these rules for each operation:
 
-- Ship an executable `bin/<operation>` for each declared operation. The
-  gateway checks its SHA-256 against the installed inventory before each run.
+- Ship an executable `bin/<operation>` for each declared operation. Include
+  the interpreter and libraries it requires. The gateway copies verified
+  files from the accepted package into a private root for each invocation.
 - Read the canonical JSON arguments from stdin. They have already been validated
   against the operation's `input_schema`. Schemas may use `type`, `properties`,
   `required`, `additionalProperties`, `items`, `minItems`, `maxItems`,
@@ -65,11 +66,13 @@ v1 sets these rules for each operation:
 - `ORKESTR_CAPABILITY_ID`, `_VERSION`, `_OPERATION`, `_INVOCATION`,
   `_CONVERSATION` and `_DEADLINE_MS` identify the call. The conversation is
   the Core-attested caller, so do not take a chat from the arguments.
-- Read secrets from `$CREDENTIALS_DIRECTORY/<secret-name>`. Only the declared
-  `secrets` of an operation with `credential:read:granted` are loaded.
-- Host configuration maps `fs:read:<area>`, `fs:write:<area>` and
-  `net:egress:<name>`. Other permission classes, including `core:*`, wait for
-  the Core read API and are refused for now.
+- The dispatch binding will deliver approved secrets in
+  `$CREDENTIALS_DIRECTORY/<secret-name>` for operations with
+  `credential:read:granted`.
+- Host configuration maps `fs:read:<area>` and `fs:write:<area>` to
+  `/areas/<area>` in the runner. Declared state mounts at `/state`.
+  Each `net:egress:<name>` maps to one literal destination IP and TCP port.
+  Other permission classes, including `core:*`, remain unavailable.
 
 ## Desk and attachment capabilities (ORK-921 W1-07)
 

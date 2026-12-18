@@ -200,55 +200,58 @@ and Claude Deep sessions already load. The MCP tool names are
 `orkestr_capability_list`, `orkestr_capability_describe` and
 `orkestr_capability_call` because both providers allow only `[A-Za-z0-9_-]`.
 The tools appear only when the sealed runtime selects `capability_gateway`.
-That selection requires `managed_operations`, the split identity and
-`agent_timer_grants`.
+That selection requires `managed_operations`, `managed_host`, the split
+identity and `agent_timer_grants`.
 
 - **Identity.** The conversation is the Root-attested caller scope that Root
   bound to Core's launch request. No argument names a chat, owner, grant or
   role, and the closed request shape refuses one. Root reads only that
-  conversation's Core-issued grant file and sends it in the
-  `x-orkestr-agent-timer-grant` header. Core checks the grant against the
-  conversation and its running turn.
+  conversation's Core-issued grant file. Root verifies Core's process UID on
+  the private Unix socket before sending the grant. Core checks that its peer
+  is Root and matches the grant to the conversation and running turn.
 - **Freshness.** Every list, describe and call reads
   `GET /api/v2/conversations/{id}/capabilities` and the installed inventory
   again. Nothing is cached, so a revoke or disable applies to the next request.
   Ungranted, revoked, inactive, unhealthy and unknown capabilities all return
   `capability_not_found`.
 - **Order of a call.** The gateway checks the grant, then the requested,
-  registered and installed versions, the operation, and the schema and entry
-  digests. It validates the arguments and maps permissions to runner
-  properties before Core authorizes the call. The runner starts only after Core
+  registered and installed versions, the reviewed operation, and the
+  accepted package. It validates arguments in a subprocess with a deadline,
+  maps permissions, and copies verified payload bytes into a private
+  invocation root before Core authorizes the call. The runner starts only after Core
   records a running receipt and after a durable `dispatching` audit record.
   A refusal at any earlier step runs nothing. A transport retry derives the
   same request UUID and receives Core's receipt instead of a second run.
 - **Runner.** Each invocation runs as a transient
   `orkestr-cap-<invocation>.service` started with `systemd-run`. It runs with a
-  dynamic user or a configured dedicated identity, a fixed hardening set, no
-  network unless the operation has a mapped `net:egress` permission, and only
-  the mapped `fs` areas. Arguments go on stdin. Declared secret names reach the
-  unit through `LoadCredential=` from the credential-service socket, so values
-  never appear in argv, the environment or this process. A deadline or
-  cancellation stops exactly that unit. `core:*`, `service:*` and other
-  permission classes have no runner mapping yet and are refused.
+  dynamic user or a configured dedicated identity inside the verified root
+  with private temporary filesystems, pinned area mounts and Unix sockets
+  denied. Egress requires a dedicated identity and an exact destination IP
+  and TCP port for each mapped `net:egress` permission. Root applies the
+  default-deny nftables rules before launch. Arguments go on stdin.
+  Timeout and cancellation close admission, stop the unit and verify that
+  its cgroup is empty before settlement. An unconfirmed stop leaves the
+  receipt for reconciliation.
 - **Audit.** `capability-gateway-audit/` under the ledger directory is a
   root-private (0700/0600) append-only JSON-lines log. Each record holds the
   provider, conversation, capability ID and version, operation, argument
-  SHA-256, invocation, outcome, reason and duration. Records never include
-  arguments, results, grants or credentials. Core keeps its own invocation
+  SHA-256, invocation, outcome, reason and duration. Capability selectors
+  appear only after resolution against trusted metadata. Records never
+  include arguments, results, grants or credentials. Core keeps its own invocation
   receipt.
 - **Open binding.** Core does not yet expose `authorize_capability_call` or
   `finish_capability_call` to this gateway, and
   `capability_registry.lock_operations=false` also refuses them. Until then
   `orkestr_capability_call` refuses with `capability_dispatch_unavailable`
-  before a runner exists. List and describe already work.
+  before a runner exists. Discovery uses the protected socket and the train's
+  verified inventory.
 
-The installed inventory is a root-owned JSON file in the format
-`orkestr-installed-capabilities-v1`. The train writes it after a verified
-install. Each entry gives the installed version, the package root, the package
-evidence that Core compares with the registered package, the normalized
-permissions, secrets, state and operations, and the SHA-256 of every schema and
-`bin/<operation>` entry point. The runner ABI is described in
-[capabilities/README.md](../capabilities/README.md#host-tool-runner-abi).
+The train publishes the root-owned `orkestr-installed-capabilities-v2`
+inventory and records the payload digest alongside the artifact digest in
+the current accepted release. Each installed entry binds the package root
+to its reviewed manifest, permission policy and complete file inventory.
+See the [runtime ADR](../docs/architecture/0004-capability-runtime.md#mcp-gateway-discovery-and-runner-custody)
+and the [runner ABI](../capabilities/README.md#host-tool-runner-abi).
 
 ## Diagnostics on an installed service
 

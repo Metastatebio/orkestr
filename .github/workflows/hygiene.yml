@@ -46,6 +46,15 @@ jobs:
         with:
           workspaces: . -> ${{ runner.temp }}/hygiene-target
           save-if: ${{ github.ref == 'refs/heads/integration' }}
+      - name: Require explicit lifecycle in new capability manifests
+        shell: bash
+        run: |
+          git diff --no-renames --diff-filter=A --name-only -z "$DIFF_BASE" "$CANDIDATE" -- \
+            ':(glob)capabilities/**/orkestr.yaml' \
+            ':(glob,exclude)capabilities/**/fixtures/**' \
+            ':(glob,exclude)capabilities/**/tests/**' |
+            xargs -0 -r cargo +1.99.1 run --locked --quiet -p orkestr-v2-contracts \
+              --example capability_contract -- --require-lifecycle
       - name: Rust format and Clippy (zero findings)
         run: |
           cargo +1.99.1 fmt --all -- --check

@@ -1,8 +1,5 @@
 use super::*;
-use axum::{
-    extract::{connect_info::Connected, ConnectInfo},
-    serve::IncomingStream,
-};
+use axum::{extract::connect_info::Connected, serve::IncomingStream};
 use std::{
     fs, io,
     os::unix::fs::{FileTypeExt, MetadataExt, PermissionsExt},
@@ -12,38 +9,10 @@ use tokio::net::UnixListener;
 
 const SOCKET_NAME: &str = "capability-registry.sock";
 
-#[derive(Clone, Copy)]
-struct BrokerPeer(bool);
-
 impl Connected<IncomingStream<'_, UnixListener>> for BrokerPeer {
     fn connect_info(stream: IncomingStream<'_, UnixListener>) -> Self {
         Self(stream.io().peer_cred().is_ok_and(|peer| peer.uid() == 0))
     }
-}
-
-async fn read(
-    State(state): State<AppState>,
-    ConnectInfo(BrokerPeer(is_root)): ConnectInfo<BrokerPeer>,
-    headers: HeaderMap,
-    Path(id): Path<String>,
-    Query(page): Query<Page>,
-) -> Result<Response, Error> {
-    if !is_root {
-        return Err(unauthorized());
-    }
-    let grant = crate::agent_timers_http::grant(&headers)?;
-    let conversation = crate::conversation_resources_http::conversation(&id)?;
-    Ok(reply(
-        state
-            .store
-            .chat_capabilities(
-                RegistryViewer::RunningAgent(&grant),
-                &conversation,
-                page.after,
-            )
-            .await
-            .map_err(failure)?,
-    ))
 }
 
 /// This router is served exclusively on the Core-owned private Unix socket.
@@ -84,7 +53,7 @@ pub fn serve_gateway_discovery(
     }
     let listener = UnixListener::bind(&path)?;
     fs::set_permissions(&path, fs::Permissions::from_mode(0o600))?;
-    let app = router(state);
+    let app = chat_routes().with_state(state);
     Ok(tokio::spawn(async move {
         if axum::serve(
             listener,
@@ -96,12 +65,6 @@ pub fn serve_gateway_discovery(
             eprintln!("capability registry: discovery socket stopped");
         }
     }))
-}
-
-fn router(state: AppState) -> Router {
-    Router::new()
-        .route(CHAT_REGISTRY_PATH, get(read))
-        .with_state(state)
 }
 
 #[cfg(test)]
@@ -127,7 +90,7 @@ mod tests {
             .issue_agent_timer_grant(&lab.bearer, &owner, &lab.conversation)
             .await
             .unwrap();
-        let app = router(lab.state.clone());
+        let app = chat_routes().with_state(lab.state.clone());
 
         for (root, path, headers, expected) in [
             (
@@ -179,6 +142,24 @@ mod tests {
                 .await
                 .unwrap();
             assert_eq!(response.status(), expected);
+        }
+        for suffix in ["/capabilities/view", "/capabilities/caps"] {
+            let path = lab.path(suffix);
+            for (root, expected) in [
+                (false, StatusCode::UNAUTHORIZED),
+                (true, StatusCode::CONFLICT),
+            ] {
+                let request = Request::builder()
+                    .uri(&path)
+                    .extension(ConnectInfo(BrokerPeer(root)))
+                    .header(AGENT_TIMER_GRANT_HEADER, &issued.grant)
+                    .body(Body::empty())
+                    .unwrap();
+                assert_eq!(
+                    app.clone().oneshot(request).await.unwrap().status(),
+                    expected
+                );
+            }
         }
         lab.finish().await;
     }

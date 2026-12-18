@@ -382,7 +382,15 @@ pub fn Conversation(
                         if files_open { crate::chat_files_view::ChatFiles { conversation: id.clone(), files: chat_files(), session_scope } }
                     }
                 }
-                // 3. More, collapsed: the folder this chat's agent works in on
+                // 3. What this chat is granted: kind, version, lifecycle,
+                // owner, health and last run, as the server words them.
+                section { class: "files-section files-capabilities", "aria-labelledby": "files-capabilities-{id}",
+                    h3 { id: "files-capabilities-{id}", "Capabilities" }
+                    if files_open {
+                        crate::capabilities_view::ChatCapabilities { key: "capabilities-{id}-{generation}", conversation: id.clone(), session_scope, onexpired }
+                    }
+                }
+                // 4. More, collapsed: the folder this chat's agent works in on
                 // the server (read-only) and the private locker.
                 details { class: "files-more",
                     summary { class: "files-more-toggle", "More" }

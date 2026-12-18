@@ -14,6 +14,10 @@ on:
   workflow_dispatch:
 permissions:
   contents: read
+env:
+  DEBIAN_PRIOR_SOURCE: ${{ vars.ORKESTR_DEBIAN_PRIOR_SOURCE || '67e66aaa2edaf0a381066456f4f979dcda4d65f9' }}
+  DEBIAN_PRIOR_RUN: ${{ vars.ORKESTR_DEBIAN_PRIOR_RUN || '50120012029' }}
+  DEBIAN_PRIOR_ATTEMPT: ${{ vars.ORKESTR_DEBIAN_PRIOR_ATTEMPT || '1' }}
 # A newer run replaces an older one for the same PR, and a newer push to
 # integration replaces the older integration run. Manual runs and the
 # ci/image-cache/** branches keep a unique group and are never cancelled.
@@ -60,7 +64,9 @@ jobs:
         run: |
           test "$(docker info --format '{{.Architecture}}')" = x86_64
       - name: Failure-oriented bootstrap checks
-        run: python3 -I -S -B -m unittest discover -s packaging/oss/tests -v
+        run: |
+          python3 -I -S -B -m unittest discover -s packaging/oss/tests -v
+          python3 -I -S -B -m unittest discover -s packaging/service/tests -p test_deb.py -v
       - name: Reserve this architecture's share of measured free cache space
         id: cache-allowance
         if: ${{ github.event_name == 'push' || github.event_name == 'workflow_dispatch' }}
@@ -106,6 +112,10 @@ jobs:
             SOURCE_COMMIT=${{ github.event.pull_request.head.sha || github.sha }}
             SOURCE_REPOSITORY=${{ env.SOURCE_REPOSITORY }}
             BUILD_JOBS=4
+            GITHUB_EVENT_NAME=${{ github.event_name }}
+            ORKESTR_CAPABILITY_COORDINATOR_IDS=${{ vars.ORKESTR_CAPABILITY_COORDINATOR_IDS }}
+            ORKESTR_CAPABILITY_REVIEWER_IDS=${{ vars.ORKESTR_CAPABILITY_REVIEWER_IDS }}
+            ORKESTR_CAPABILITY_PROPOSAL_SHA256S=${{ vars.ORKESTR_CAPABILITY_PROPOSAL_SHA256S }}
           push: false
           target: runtime
           load: true
@@ -129,6 +139,41 @@ jobs:
         run: python3 -B -I -S tools/binary_size_budget.py "$RUNNER_TEMP/bundle"
         env:
           PYTHONDONTWRITEBYTECODE: '1'
+      - name: Download retained prior Debian packages for rollback
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          github-token: ${{ github.token }}
+          repository: Metastatebio/orkestr
+          run-id: ${{ env.DEBIAN_PRIOR_RUN }}
+          name: v2-linux-amd64-debian-${{ env.DEBIAN_PRIOR_RUN }}-${{ env.DEBIAN_PRIOR_ATTEMPT }}
+          path: ${{ runner.temp }}/debian-prior
+      - name: Verify Debian packages in signed throwaway apt origins
+        env:
+          ORKESTR_CAPABILITY_COORDINATOR_IDS: ${{ vars.ORKESTR_CAPABILITY_COORDINATOR_IDS }}
+          ORKESTR_CAPABILITY_REVIEWER_IDS: ${{ vars.ORKESTR_CAPABILITY_REVIEWER_IDS }}
+          ORKESTR_CAPABILITY_PROPOSAL_SHA256S: ${{ vars.ORKESTR_CAPABILITY_PROPOSAL_SHA256S }}
+          SOURCE: ${{ github.event.pull_request.head.sha || github.sha }}
+          PYTHONDONTWRITEBYTECODE: '1'
+        run: |
+          bash packaging/oss/debian_inputs.sh amd64 "$RUNNER_TEMP"
+          CAPABILITY_TEST_VALIDATOR="$RUNNER_TEMP/capability-target/debug/examples/capability_contract" \
+            DEBIAN_TEST_DPKG_IMAGE=orkestr-v2:fresh python3 -I -S -B -m unittest discover \
+            -s packaging/service/tests -p test_deb.py \
+            -k credential_write -k signed_rehearsal -k read_only_watcher -k diagnostics_omit -k lifecycle -v
+          python3 -I -S -B packaging/oss/debian_ci.py \
+            --source "$SOURCE" --prior-source "$DEBIAN_PRIOR_SOURCE" --work "$RUNNER_TEMP" \
+            --architecture amd64 --dpkg-image orkestr-v2:fresh
+      - name: Retain verified Debian build artifacts
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: v2-linux-amd64-debian-${{ github.run_id }}-${{ github.run_attempt }}
+          path: |
+            ${{ runner.temp }}/debian/*.deb
+            ${{ runner.temp }}/debian/packages.json
+            ${{ runner.temp }}/debian/apt-acceptance.json
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 90
       - name: Everyday Compose commands need no exported commit
         env:
           SOURCE: ${{ github.event.pull_request.head.sha || github.sha }}
@@ -284,7 +329,9 @@ jobs:
         run: |
           test "$(docker info --format '{{.Architecture}}')" = aarch64
       - name: Failure-oriented bootstrap checks
-        run: python3 -I -S -B -m unittest discover -s packaging/oss/tests -v
+        run: |
+          python3 -I -S -B -m unittest discover -s packaging/oss/tests -v
+          python3 -I -S -B -m unittest discover -s packaging/service/tests -p test_deb.py -v
       - name: Reserve this architecture's share of measured free cache space
         id: cache-allowance
         if: ${{ github.event_name == 'push' || github.event_name == 'workflow_dispatch' }}
@@ -330,6 +377,10 @@ jobs:
             SOURCE_COMMIT=${{ github.event.pull_request.head.sha || github.sha }}
             SOURCE_REPOSITORY=${{ env.SOURCE_REPOSITORY }}
             BUILD_JOBS=4
+            GITHUB_EVENT_NAME=${{ github.event_name }}
+            ORKESTR_CAPABILITY_COORDINATOR_IDS=${{ vars.ORKESTR_CAPABILITY_COORDINATOR_IDS }}
+            ORKESTR_CAPABILITY_REVIEWER_IDS=${{ vars.ORKESTR_CAPABILITY_REVIEWER_IDS }}
+            ORKESTR_CAPABILITY_PROPOSAL_SHA256S=${{ vars.ORKESTR_CAPABILITY_PROPOSAL_SHA256S }}
           push: false
           target: runtime
           load: true
@@ -353,6 +404,41 @@ jobs:
         run: python3 -B -I -S tools/binary_size_budget.py "$RUNNER_TEMP/bundle"
         env:
           PYTHONDONTWRITEBYTECODE: '1'
+      - name: Download retained prior Debian packages for rollback
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          github-token: ${{ github.token }}
+          repository: Metastatebio/orkestr
+          run-id: ${{ env.DEBIAN_PRIOR_RUN }}
+          name: v2-linux-arm64-debian-${{ env.DEBIAN_PRIOR_RUN }}-${{ env.DEBIAN_PRIOR_ATTEMPT }}
+          path: ${{ runner.temp }}/debian-prior
+      - name: Verify Debian packages in signed throwaway apt origins
+        env:
+          ORKESTR_CAPABILITY_COORDINATOR_IDS: ${{ vars.ORKESTR_CAPABILITY_COORDINATOR_IDS }}
+          ORKESTR_CAPABILITY_REVIEWER_IDS: ${{ vars.ORKESTR_CAPABILITY_REVIEWER_IDS }}
+          ORKESTR_CAPABILITY_PROPOSAL_SHA256S: ${{ vars.ORKESTR_CAPABILITY_PROPOSAL_SHA256S }}
+          SOURCE: ${{ github.event.pull_request.head.sha || github.sha }}
+          PYTHONDONTWRITEBYTECODE: '1'
+        run: |
+          bash packaging/oss/debian_inputs.sh arm64 "$RUNNER_TEMP"
+          CAPABILITY_TEST_VALIDATOR="$RUNNER_TEMP/capability-target/debug/examples/capability_contract" \
+            DEBIAN_TEST_DPKG_IMAGE=orkestr-v2:fresh python3 -I -S -B -m unittest discover \
+            -s packaging/service/tests -p test_deb.py \
+            -k credential_write -k signed_rehearsal -k read_only_watcher -k diagnostics_omit -k lifecycle -v
+          python3 -I -S -B packaging/oss/debian_ci.py \
+            --source "$SOURCE" --prior-source "$DEBIAN_PRIOR_SOURCE" --work "$RUNNER_TEMP" \
+            --architecture arm64 --dpkg-image orkestr-v2:fresh
+      - name: Retain verified Debian build artifacts
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: v2-linux-arm64-debian-${{ github.run_id }}-${{ github.run_attempt }}
+          path: |
+            ${{ runner.temp }}/debian/*.deb
+            ${{ runner.temp }}/debian/packages.json
+            ${{ runner.temp }}/debian/apt-acceptance.json
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 90
       - name: Everyday Compose commands need no exported commit
         env:
           SOURCE: ${{ github.event.pull_request.head.sha || github.sha }}

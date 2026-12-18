@@ -29,12 +29,18 @@ jobs:
           python3 -I -S -B packaging/oss/publish_tags.py "$GITHUB_REF_NAME" "$version" "$GITHUB_REPOSITORY"
           python3 -I -S -B -m unittest discover -s packaging/oss/tests -v
       - name: Build from the anonymous public tag commit
+        env:
+          ORKESTR_CAPABILITY_COORDINATOR_IDS: ${{ vars.ORKESTR_CAPABILITY_COORDINATOR_IDS }}
+          ORKESTR_CAPABILITY_REVIEWER_IDS: ${{ vars.ORKESTR_CAPABILITY_REVIEWER_IDS }}
+          ORKESTR_CAPABILITY_PROPOSAL_SHA256S: ${{ vars.ORKESTR_CAPABILITY_PROPOSAL_SHA256S }}
         run: |
           set -euo pipefail
           mkdir "$RUNNER_TEMP/empty-docker-config"
           export DOCKER_CONFIG="$RUNNER_TEMP/empty-docker-config"
           docker build --progress=plain --build-arg SOURCE_COMMIT="$GITHUB_SHA" \
             --build-arg SOURCE_REPOSITORY="$GITHUB_REPOSITORY" \
+            --build-arg ORKESTR_CAPABILITY_COORDINATOR_IDS --build-arg ORKESTR_CAPABILITY_REVIEWER_IDS \
+            --build-arg ORKESTR_CAPABILITY_PROPOSAL_SHA256S \
             --label org.opencontainers.image.source="$GITHUB_SERVER_URL/$GITHUB_REPOSITORY" \
             --label org.opencontainers.image.revision="$GITHUB_SHA" \
             --label org.opencontainers.image.version="$GITHUB_REF_NAME" \
@@ -71,12 +77,18 @@ jobs:
           python3 -I -S -B packaging/oss/publish_tags.py "$GITHUB_REF_NAME" "$version" "$GITHUB_REPOSITORY"
           python3 -I -S -B -m unittest discover -s packaging/oss/tests -v
       - name: Build from the anonymous public tag commit
+        env:
+          ORKESTR_CAPABILITY_COORDINATOR_IDS: ${{ vars.ORKESTR_CAPABILITY_COORDINATOR_IDS }}
+          ORKESTR_CAPABILITY_REVIEWER_IDS: ${{ vars.ORKESTR_CAPABILITY_REVIEWER_IDS }}
+          ORKESTR_CAPABILITY_PROPOSAL_SHA256S: ${{ vars.ORKESTR_CAPABILITY_PROPOSAL_SHA256S }}
         run: |
           set -euo pipefail
           mkdir "$RUNNER_TEMP/empty-docker-config"
           export DOCKER_CONFIG="$RUNNER_TEMP/empty-docker-config"
           docker build --progress=plain --build-arg SOURCE_COMMIT="$GITHUB_SHA" \
             --build-arg SOURCE_REPOSITORY="$GITHUB_REPOSITORY" \
+            --build-arg ORKESTR_CAPABILITY_COORDINATOR_IDS --build-arg ORKESTR_CAPABILITY_REVIEWER_IDS \
+            --build-arg ORKESTR_CAPABILITY_PROPOSAL_SHA256S \
             --label org.opencontainers.image.source="$GITHUB_SERVER_URL/$GITHUB_REPOSITORY" \
             --label org.opencontainers.image.revision="$GITHUB_SHA" \
             --label org.opencontainers.image.version="$GITHUB_REF_NAME" \

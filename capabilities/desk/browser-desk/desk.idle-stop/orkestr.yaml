@@ -2,6 +2,7 @@ schema_version: 1
 id: desk.idle-stop
 kind: watcher
 version: 1.0.0
+lifecycle: proposed
 owner:
   thread: thread:orkestr-platform
 grants:
