@@ -410,7 +410,7 @@ mod tests {
         let broker = "ef".repeat(32);
         let wrong = "53".repeat(32);
         let deployment = Uuid::new_v4();
-        let policy = json!({"deployment":deployment,"brokers":[
+        let mut policy = json!({"deployment":deployment,"brokers":[
             {"id":Uuid::new_v4(),"owner":owner,"purpose":PURPOSE,"digest":broker_digest(&broker),"revoked":false},
             {"id":Uuid::new_v4(),"owner":owner,"purpose":"discovery","digest":broker_digest(&wrong),"revoked":false},
         ]});
@@ -511,6 +511,14 @@ mod tests {
         let (_, replay) = request(&app, START_PATH, true, &pair, &call).await;
         assert_eq!(replay["state"], "recorded");
         assert!(replay.get("core_read").is_none());
+        policy["brokers"][0]["revoked"] = json!(true);
+        fs::write(root.join("dispatch-brokers.json"), policy.to_string()).unwrap();
+        assert_eq!(
+            request(&app, START_PATH, true, &pair, &call).await.0,
+            StatusCode::UNAUTHORIZED
+        );
+        policy["brokers"][0]["revoked"] = json!(false);
+        fs::write(root.join("dispatch-brokers.json"), policy.to_string()).unwrap();
         let revoked = store
             .revoke_agent_timer_grant(&lab.bearer, &owner, chat)
             .await
@@ -520,6 +528,8 @@ mod tests {
             request(&app, START_PATH, true, &pair, &call).await.0,
             StatusCode::UNAUTHORIZED
         );
+        policy["brokers"][0]["revoked"] = json!(true);
+        fs::write(root.join("dispatch-brokers.json"), policy.to_string()).unwrap();
         let mut settle = json!({"scope":call["scope"],"invocation":request_id,"outcome":"cancelled",
             "stop":{"unit":format!("orkestr-cap-{request_id}.service"),"boot_id":Uuid::new_v4(),
                     "admission_closed":true,"cgroup_empty":false,"observed_at_ms":now + 50}});
