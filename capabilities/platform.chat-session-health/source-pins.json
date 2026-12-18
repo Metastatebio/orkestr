@@ -1,0 +1,50 @@
+{
+  "schema": 1,
+  "id": "platform.chat-session-health",
+  "version": "1.0.0",
+  "task": "W1-11e",
+  "epic": "ORK-921",
+  "host_row": "ops/chat-session-health",
+  "source_repo": "Metastatebio/orkestr-personal",
+  "source_commit": "be0785413c81a102cb2ff9bd7d3b9dc65479234d",
+  "source_tree": "4afb3ebd5775ee1df4d58f9f2cac1402281cbeb4",
+  "disposition": "proposed",
+  "files": [
+    {
+      "path": "bin/core_read.py",
+      "payload_sha256": "57503863cc89be7768dee53148147306ab05208946449f8b30e0818084195de0",
+      "client_source": {
+        "commit": "7afeaf35275000037e56868824148c628e4ff527",
+        "path": "capabilities/platform.timer-stall-watch/bin/core_read.py",
+        "sha256": "1e7c0ec27bcc278f70c2a2fd88a919c358a5c0a636e54276381fc88f7fa2f1a0"
+      }
+    },
+    {
+      "path": "bin/health",
+      "payload_sha256": "72192e9b8305a49d68fa86034d973cdb7b5313d3d9e89c7d4ec2f67957bc711a"
+    },
+    {
+      "path": "bin/watch",
+      "payload_sha256": "48f9d81d5c28a722256c04fe6ec9939b28908d286e3f743716295f86e4288dec",
+      "source_path": "ops/chat-session-health/orkestr-chat-session-health",
+      "source_commit": "be0785413c81a102cb2ff9bd7d3b9dc65479234d",
+      "source_sha256": "c9d1256e3dd0f74480c647d0d934534eb7d497cc8dec88e4a20b471efc5900c7",
+      "patched": true
+    },
+    {
+      "path": null,
+      "source_path": "ops/chat-session-health/systemd/orkestr-chat-session-health.timer",
+      "source_commit": "be0785413c81a102cb2ff9bd7d3b9dc65479234d",
+      "source_sha256": "188fe50b282a0faff3befface0f3aa94c1279bf42992fa830f7cc6de298a4371",
+      "payload_sha256": null,
+      "retained_in_host": true
+    }
+  ],
+  "timer_parity": {
+    "manifest_schedule": "*:0/30",
+    "source_timer": "orkestr-chat-session-health.timer",
+    "daemon_without_unit": false,
+    "retained_in_host": true,
+    "source_interval_seconds": 1800
+  }
+}

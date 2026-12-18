@@ -1,0 +1,25 @@
+schema_version: 1
+id: orkestr.coordinator-tools
+kind: host_tool
+version: 1.0.0
+lifecycle: proposed
+owner:
+  thread: thread:orkestr-rust
+grants:
+  default: deny
+  chats: []
+permissions: [core:read:all-windows, core:read:all-timers]
+operations:
+  - name: inspect
+    permissions: [core:read:all-windows, core:read:all-timers]
+    input_schema: schemas/inspect.json
+trigger: null
+subscribes: []
+alert_route:
+  default: info
+  to: owner_thread
+  escalate: owner_digest
+health:
+  probe: bin/health
+  interval: 10m
+  stale_after: 30m

@@ -1,0 +1,39 @@
+{
+  "schema": 1,
+  "id": "orkestr.local-files",
+  "version": "1.0.0",
+  "task": "W1-11e",
+  "epic": "ORK-921",
+  "host_row": "ops/local-files",
+  "source_repo": "Metastatebio/orkestr-personal",
+  "source_commit": "be0785413c81a102cb2ff9bd7d3b9dc65479234d",
+  "source_tree": "4afb3ebd5775ee1df4d58f9f2cac1402281cbeb4",
+  "disposition": "proposed",
+  "files": [
+    {
+      "path": "bin/core_read.py",
+      "payload_sha256": "57503863cc89be7768dee53148147306ab05208946449f8b30e0818084195de0",
+      "client_source": {
+        "commit": "7afeaf35275000037e56868824148c628e4ff527",
+        "path": "capabilities/platform.timer-stall-watch/bin/core_read.py",
+        "sha256": "1e7c0ec27bcc278f70c2a2fd88a919c358a5c0a636e54276381fc88f7fa2f1a0"
+      }
+    },
+    {
+      "path": "bin/health",
+      "payload_sha256": "93b145ed18cd0f10f2a71882a1845194c7fda090f61ceb5dbefba8b05f88c1b0"
+    },
+    {
+      "path": "bin/plan",
+      "payload_sha256": "ae5b00d25695aef47d020a5cae1bd9b34b42917bb463a419ba17875e47461efa",
+      "source_path": "ops/local-files/local_files_grant.py",
+      "source_commit": "be0785413c81a102cb2ff9bd7d3b9dc65479234d",
+      "source_sha256": "0b6691580c288d7ab8fc7fa0cb583bc95d22ad8c35b2a7cda9e0762ee63bb0f3",
+      "patched": true
+    },
+    {
+      "path": "schemas/plan.json",
+      "payload_sha256": "542648a8f6078ebe46691834d489dd8e468f01314ed542fa4dd5560f2199ef93"
+    }
+  ]
+}
