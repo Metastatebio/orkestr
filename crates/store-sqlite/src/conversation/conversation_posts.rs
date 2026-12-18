@@ -231,7 +231,7 @@ pub(crate) async fn insert_operator_or_coordinator_post(
     .map_err(unavailable)?;
     if let Some(row) = existing {
         let existing = post(&row)?;
-        return if same(&existing, &request) {
+        return if same(&existing, request) {
             Ok(PostReceipt {
                 post: existing,
                 created: false,
