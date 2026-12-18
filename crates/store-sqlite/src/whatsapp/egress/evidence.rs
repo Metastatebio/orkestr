@@ -131,13 +131,19 @@ impl Store {
         {
             return Err(RuntimeStoreError::Fenced);
         }
-        if record(&mut tx, peer, &key, Some(attempt), &report).await? {
-            apply(&mut tx, &row, next, provider, retryable).await?;
-            if let Some(provider) = provider {
-                join_early_acks(&mut tx, peer, &route.chat_id, provider, attempt).await?;
+        let mut outcome = Ok(());
+        match record(&mut tx, peer, &key, Some(attempt), &report).await {
+            Ok(true) => {
+                outcome = apply(&mut tx, &row, next, provider, retryable).await;
+                if let Some(provider) = provider.filter(|_| outcome.is_ok()) {
+                    outcome =
+                        join_early_acks(&mut tx, peer, &route.chat_id, provider, attempt).await;
+                }
             }
+            Ok(false) => {}
+            Err(error) => outcome = Err(error),
         }
-        tx.commit().await.map_err(db)
+        finish_evidence(tx, Some(send), outcome).await
     }
 
     /// Keep early observations and match only an exact account/chat/provider id.
@@ -187,6 +193,8 @@ impl Store {
         .fetch_optional(&mut *tx)
         .await
         .map_err(db)?;
+        let mut send = None;
+        let mut outcome = Ok(());
         if record(
             &mut tx,
             peer,
@@ -196,21 +204,45 @@ impl Store {
         )
         .await?
         {
-            if let Some(attempt) = attempt {
-                if next != "unknown" {
-                    let row = attempt_row(&mut tx, &attempt).await?;
-                    apply(
-                        &mut tx,
-                        &row,
-                        next,
-                        Some(ack.provider_message_id.as_str()),
-                        false,
-                    )
-                    .await?;
-                }
+            if let Some(attempt) = attempt.filter(|_| next != "unknown") {
+                let row = attempt_row(&mut tx, &attempt).await?;
+                send = Some(row.get::<String, _>("send_id"));
+                outcome = apply(
+                    &mut tx,
+                    &row,
+                    next,
+                    Some(ack.provider_message_id.as_str()),
+                    false,
+                )
+                .await;
             }
         }
-        tx.commit().await.map_err(db)
+        finish_evidence(tx, send.as_deref(), outcome).await
+    }
+}
+
+// Keep contradictory authenticated observations and revoke any unsent retry.
+async fn finish_evidence(
+    mut tx: sqlx::Transaction<'static, sqlx::Sqlite>,
+    send: Option<&str>,
+    outcome: Result<()>,
+) -> Result<()> {
+    match outcome {
+        Ok(()) => tx.commit().await.map_err(db),
+        Err(RuntimeStoreError::Conflict) => {
+            sqlx::query(
+                "UPDATE whatsapp_sends SET state='terminal_unknown',retry_at_ms=NULL,
+                    updated_ms=max(updated_ms,unixepoch()*1000)
+                 WHERE send_id=? AND state IN ('queued','in_flight','retry_wait','refused')",
+            )
+            .bind(send)
+            .execute(&mut *tx)
+            .await
+            .map_err(db)?;
+            tx.commit().await.map_err(db)?;
+            outcome
+        }
+        Err(_) => outcome,
     }
 }
 
