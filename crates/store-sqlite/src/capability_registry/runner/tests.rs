@@ -88,6 +88,7 @@ async fn watch(store: &Store, owner: &OwnerId, at: i64) -> Vec<WatchClaim> {
         at,
         false,
         &store.live_runners_json().unwrap(),
+        None,
     )
     .await
     .unwrap();
@@ -768,3 +769,113 @@ async fn maintenance_fence_refuses_enabled_runner_writes() {
 }
 
 mod regressions;
+
+#[tokio::test]
+async fn watcher_dispatch_read_token_requires_current_activation_attempt_and_grant() {
+    use crate::capability_registry::{
+        dispatch::{DispatchAuthorization, DispatchBroker, DispatchStart, WatcherBinding},
+        read::{ReadRequest, Route},
+        tests::grant,
+    };
+    let (_scratch, store, chat, owner) = fixture().await;
+    let mut proposal = sample("watcher", "1.0.0", &chat);
+    manifest_change(&mut proposal, |manifest| {
+        manifest["permissions"] = json!(["core:read:conversation"])
+    });
+    activate(&store, &proposal).await;
+    grant(&store, &proposal, &chat, true).await.unwrap();
+    let owner_token = &"54".repeat(32);
+    store.save_session(owner_token, &owner).await.unwrap();
+    let issued = store
+        .issue_agent_timer_grant(owner_token, &owner, &chat)
+        .await
+        .unwrap();
+    let broker = DispatchBroker {
+        deployment: Uuid::new_v4(),
+        id: Uuid::new_v4(),
+        owner: owner.clone(),
+    };
+    let manifest = proposal.manifest.v1();
+    let binding = WatcherBinding {
+        owner,
+        conversation: chat.clone(),
+        id: manifest.id.clone(),
+        version: manifest.version.clone(),
+        target: TARGET,
+        operation: serde_json::from_value(json!("check")).unwrap(),
+    };
+    sqlx::query("UPDATE capability_watch_timers SET next_run_at_ms=0 WHERE shadow=0")
+        .execute(&store.pool)
+        .await
+        .unwrap();
+    let claim = store
+        .claim_dispatch_watcher(&broker, &issued.grant, &binding)
+        .await
+        .unwrap()
+        .unwrap();
+    let mut call = DispatchStart {
+        invocation: claim.scope.run,
+        scope: claim.scope,
+        id: manifest.id.clone(),
+        version: manifest.version.clone(),
+        operation: binding.operation.clone(),
+        schema: None,
+        schema_sha256: None,
+        argument_sha256: proof("{}"),
+        snapshot_sha256: proof("watcher-snapshot"),
+        package: store.capability_registry(BROWSER, 0).await.unwrap().entries[0]
+            .capability
+            .package
+            .clone()
+            .unwrap(),
+        deadline_at_ms: now_ms() + 10_000,
+        watcher_target: Some(TARGET),
+        replay_only: false,
+    };
+    call.scope.fence += 1;
+    let bearer = "ca".repeat(32);
+    assert!(store
+        .start_capability_dispatch(&broker, &bearer, &issued.grant, &call)
+        .await
+        .is_err());
+    call.scope.fence -= 1;
+    let DispatchAuthorization::Start {
+        core_read: Some(token),
+        ..
+    } = store
+        .start_capability_dispatch(&broker, &bearer, &issued.grant, &call)
+        .await
+        .unwrap()
+    else {
+        panic!("watcher token")
+    };
+    let request = ReadRequest {
+        route: Route::Conversation,
+        query: Default::default(),
+        chat: Some(chat.clone()),
+        message_key: None,
+        grant: None,
+    };
+    assert!(store
+        .capability_read(token.expose_to_trusted_gateway(), &request)
+        .await
+        .is_ok());
+    sqlx::query("UPDATE capability_watch_timers SET attempt=attempt+1 WHERE shadow=0")
+        .execute(&store.pool)
+        .await
+        .unwrap();
+    assert!(store
+        .capability_read(token.expose_to_trusted_gateway(), &request)
+        .await
+        .is_err());
+    sqlx::query("UPDATE capability_watch_timers SET attempt=attempt-1 WHERE shadow=0")
+        .execute(&store.pool)
+        .await
+        .unwrap();
+    grant(&store, &proposal, &chat, false).await.unwrap();
+    grant(&store, &proposal, &chat, true).await.unwrap();
+    assert!(store
+        .capability_read(token.expose_to_trusted_gateway(), &request)
+        .await
+        .is_err());
+}

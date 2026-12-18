@@ -6,6 +6,7 @@ use std::collections::HashMap;
 use uuid::Uuid;
 
 pub(super) mod alerts;
+mod dispatch;
 mod effects;
 mod hooks;
 mod watchers;
@@ -423,6 +424,7 @@ impl Store {
             now_ms(),
             false,
             &self.live_runners_json()?,
+            None,
         )
         .await?;
         self.commit_capability_runner(tx).await?;
@@ -486,7 +488,7 @@ pub(crate) async fn shadow_pass(
 ) -> Result<()> {
     let owner = owner.to_string();
     backfill(tx, &owner, now, true, "{}").await?;
-    let watchers = watchers::claim(store, tx, &owner, now, true, "{}").await?;
+    let watchers = watchers::claim(store, tx, &owner, now, true, "{}", None).await?;
     let hooks = hooks::claim(store, tx, &owner, now, true, "{}").await?;
     for claim in watchers
         .into_iter()

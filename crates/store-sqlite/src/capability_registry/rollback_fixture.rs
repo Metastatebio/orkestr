@@ -93,6 +93,46 @@ async fn down_if_unused(conn: &mut SqliteConnection) -> bool {
 }
 
 async fn downgrade_read_unused(conn: &mut SqliteConnection) {
+    const DISPATCH: &[u8] = include_bytes!("../../migrations/0139_capability_dispatch.sql");
+    const DISPATCH_PIN: &str =
+        include_str!("../../migrations-down/0139_capability_dispatch.sha384");
+    const DISPATCH_DOWN: &str =
+        include_str!("../../migrations-down/0139_capability_dispatch.down.sql");
+    const DISPATCH_GUARDS: &str =
+        include_str!("../../migrations-down/0139_capability_dispatch.guards.json");
+    let (version, checksum): (i64, Vec<u8>) = sqlx::query_as(
+        "SELECT version,checksum FROM _sqlx_migrations ORDER BY version DESC LIMIT 1",
+    )
+    .fetch_one(&mut *conn)
+    .await
+    .unwrap();
+    assert_eq!(version, 139);
+    assert_eq!(checksum, Sha384::digest(DISPATCH).to_vec());
+    assert_eq!(format!("{:x}\n", Sha384::digest(DISPATCH)), DISPATCH_PIN);
+    let guards: Guards = serde_json::from_str(DISPATCH_GUARDS).unwrap();
+    assert_eq!(
+        guards.must_be_empty,
+        [
+            "capability_watcher_read_tokens",
+            "capability_dispatch_bindings"
+        ]
+    );
+    for table in guards.must_be_empty {
+        let used: bool = sqlx::query_scalar(&format!("SELECT EXISTS(SELECT 1 FROM {table})"))
+            .fetch_one(&mut *conn)
+            .await
+            .unwrap();
+        assert!(!used, "dispatch authorization history must be preserved");
+    }
+    sqlx::raw_sql(DISPATCH_DOWN)
+        .execute(&mut *conn)
+        .await
+        .unwrap();
+    sqlx::query("DELETE FROM _sqlx_migrations WHERE version=139")
+        .execute(&mut *conn)
+        .await
+        .unwrap();
+
     const INVERSE: &str = include_str!("../../migrations-down/0138_capability_read.down.sql");
     const FORWARD: &[u8] = include_bytes!("../../migrations/0138_capability_read.sql");
     const PIN: &str = include_str!("../../migrations-down/0138_capability_read.sha384");

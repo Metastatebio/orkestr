@@ -1,0 +1,544 @@
+use super::*;
+use orkestr_v2_store_sqlite::capability_registry::{
+    dispatch::{
+        broker_digest, DispatchAuthorization, DispatchBroker, DispatchScope, DispatchSettle,
+        DispatchStart, WatcherBinding, BROKER_HEADER, SETTLE_PATH, START_PATH,
+    },
+    read::{DISPATCH_VERSION, TOKEN_HEADER},
+};
+
+const PURPOSE: &str = "capability-dispatch-v1";
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(super) struct Policy {
+    deployment: uuid::Uuid,
+    brokers: Vec<Credential>,
+    #[serde(default)]
+    watchers: Vec<WatcherBinding>,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Credential {
+    id: uuid::Uuid,
+    owner: orkestr_v2_contracts::OwnerId,
+    purpose: String,
+    digest: EvidenceDigest,
+    revoked: bool,
+}
+
+impl Policy {
+    pub(super) fn from_json(raw: &str) -> Result<Self, ResourceError> {
+        let policy: Self = serde_json::from_str(raw).map_err(|_| ResourceError::Unauthorized)?;
+        let mut digests = std::collections::HashSet::new();
+        if policy.deployment.is_nil()
+            || policy.brokers.len() > 256
+            || policy.watchers.len() > 256
+            || policy
+                .brokers
+                .iter()
+                .any(|entry| entry.id.is_nil() || !digests.insert(entry.digest.as_str()))
+        {
+            return Err(ResourceError::Unauthorized);
+        }
+        Ok(policy)
+    }
+
+    fn authenticate(
+        &self,
+        bearer: &str,
+        owner: &orkestr_v2_contracts::OwnerId,
+    ) -> Result<DispatchBroker, Error> {
+        let digest = broker_digest(bearer);
+        let entry = self
+            .brokers
+            .iter()
+            .find(|entry| {
+                entry.digest.as_str() == digest
+                    && &entry.owner == owner
+                    && entry.purpose == PURPOSE
+                    && !entry.revoked
+            })
+            .ok_or_else(unauthorized)?;
+        Ok(DispatchBroker {
+            deployment: self.deployment,
+            id: entry.id,
+            owner: entry.owner.clone(),
+        })
+    }
+}
+
+fn auth(headers: &HeaderMap, peer: DiscoveryPeer) -> Result<(&str, String), Error> {
+    if !matches!(peer, Some(Extension(ConnectInfo(BrokerPeer(true)))))
+        || headers.contains_key(TOKEN_HEADER)
+        || headers.contains_key("x-orkestr-csrf")
+    {
+        return Err(unauthorized());
+    }
+    let grant = crate::agent_timers_http::grant(headers)?;
+    let mut values = headers.get_all(BROKER_HEADER).iter();
+    let bearer = values
+        .next()
+        .and_then(|v| v.to_str().ok())
+        .filter(|v| hex64(v));
+    if values.next().is_some() || !hex64(&grant) {
+        return Err(unauthorized());
+    }
+    Ok((bearer.ok_or_else(unauthorized)?, grant))
+}
+
+fn hex64(value: &str) -> bool {
+    value.len() == 64
+        && value
+            .bytes()
+            .all(|c| matches!(c, b'0'..=b'9' | b'a'..=b'f'))
+}
+
+#[derive(Clone, Copy)]
+struct Version(u32);
+
+pub(super) fn router() -> Router<AppState> {
+    match DISPATCH_VERSION {
+        Some(version) => enabled(version, RecordSource::Host),
+        None => Router::new(),
+    }
+}
+
+#[derive(Clone, Default)]
+enum RecordSource {
+    #[default]
+    Host,
+    #[cfg(test)]
+    Fixture(std::sync::Arc<records::Records>),
+}
+
+impl RecordSource {
+    fn open(&self) -> Result<std::sync::Arc<records::Records>, Error> {
+        match self {
+            Self::Host => Ok(std::sync::Arc::new(
+                records::host_records().map_err(failure)?,
+            )),
+            #[cfg(test)]
+            Self::Fixture(records) => Ok(records.clone()),
+        }
+    }
+}
+
+fn enabled(version: u32, records: RecordSource) -> Router<AppState> {
+    Router::new()
+        .route(START_PATH, get(ready).post(start))
+        .route(SETTLE_PATH, post(settle))
+        .layer(Extension(Version(version)))
+        .layer(Extension(records))
+        .layer(DefaultBodyLimit::max(REGISTRY_BODY_MAX))
+}
+
+async fn ready(
+    State(state): State<AppState>,
+    Extension(version): Extension<Version>,
+    Extension(records): Extension<RecordSource>,
+    headers: HeaderMap,
+    peer: DiscoveryPeer,
+    Query(scope): Query<DispatchScope>,
+) -> Result<Response, Error> {
+    let (bearer, grant) = auth(&headers, peer)?;
+    let records = records.open()?;
+    let (policy, _guard) = records.dispatch_policy().map_err(failure)?;
+    let broker = policy.authenticate(bearer, &scope.owner)?;
+    state
+        .store
+        .dispatch_ready(&broker, &grant, &scope)
+        .await
+        .map_err(failure)?;
+    Ok(reply(serde_json::json!({"dispatch_version":version.0})))
+}
+
+#[derive(Deserialize)]
+#[serde(untagged)]
+enum StartInput {
+    Watcher(WatcherRequest),
+    Dispatch(Box<DispatchStart>),
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct WatcherRequest {
+    watch: WatcherBinding,
+}
+
+async fn start(
+    State(state): State<AppState>,
+    Extension(version): Extension<Version>,
+    Extension(records): Extension<RecordSource>,
+    headers: HeaderMap,
+    peer: DiscoveryPeer,
+    input: Result<Json<StartInput>, JsonRejection>,
+) -> Result<Response, Error> {
+    let (bearer, grant) = auth(&headers, peer)?;
+    let input = body(input)?;
+    let records = records.open()?;
+    let (policy, _guard) = records.dispatch_policy().map_err(failure)?;
+    let call = match input {
+        StartInput::Watcher(WatcherRequest { watch }) => {
+            let broker = policy.authenticate(bearer, &watch.owner)?;
+            if !policy.watchers.contains(&watch) {
+                return Err(unauthorized());
+            }
+            let claim = state
+                .store
+                .claim_dispatch_watcher(&broker, &grant, &watch)
+                .await
+                .map_err(failure)?;
+            return Ok(reply(
+                serde_json::json!({"dispatch_version":version.0,"claim":claim}),
+            ));
+        }
+        StartInput::Dispatch(call) => call,
+    };
+    let broker = policy.authenticate(bearer, &call.scope.owner)?;
+    if call.scope.watcher.is_some()
+        && !policy.watchers.iter().any(|binding| {
+            binding.owner == call.scope.owner
+                && binding.conversation == call.scope.conversation
+                && binding.id == call.id
+                && binding.version == call.version
+                && Some(binding.target) == call.watcher_target
+                && binding.operation == call.operation
+        })
+    {
+        return Err(unauthorized());
+    }
+    records
+        .verify_dispatch_package(&call.package, &call.snapshot_sha256)
+        .map_err(failure)?;
+    let authorization = state
+        .store
+        .start_capability_dispatch(&broker, bearer, &grant, &call)
+        .await
+        .map_err(failure)?;
+    let value = match authorization {
+        DispatchAuthorization::Start {
+            credentials,
+            core_read,
+        } => serde_json::json!({
+            "dispatch_version": version.0, "state": "start", "id": call.invocation,
+            "deadline_at_ms": call.deadline_at_ms, "operation": call.operation,
+            "package": call.package, "credentials": credentials,
+            "core_read": core_read.as_ref().map(|token| token.expose_to_trusted_gateway()),
+        }),
+        DispatchAuthorization::Recorded(receipt) => serde_json::json!({
+            "dispatch_version": version.0, "state": "recorded", "receipt": receipt,
+        }),
+    };
+    Ok(reply(value))
+}
+
+async fn settle(
+    State(state): State<AppState>,
+    Extension(records): Extension<RecordSource>,
+    headers: HeaderMap,
+    peer: DiscoveryPeer,
+    input: Result<Json<DispatchSettle>, JsonRejection>,
+) -> Result<Response, Error> {
+    let (bearer, grant) = auth(&headers, peer)?;
+    let settlement = body(input)?;
+    let records = records.open()?;
+    let (policy, _guard) = records.dispatch_policy().map_err(failure)?;
+    let receipt = state
+        .store
+        .settle_capability_dispatch(policy.deployment, bearer, &grant, &settlement)
+        .await
+        .map_err(failure)?;
+    Ok(reply(receipt))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::conversation_resources_http::tests::case;
+    use axum::{
+        body::{to_bytes, Body},
+        http::{Request, StatusCode},
+    };
+    use orkestr_v2_application::runtime::*;
+    use orkestr_v2_store_sqlite::ExecutionConsumption;
+    use serde_json::{json, Value};
+    use sqlx::{Connection, SqliteConnection};
+    use std::{
+        fs,
+        sync::Arc,
+        time::{Duration, SystemTime, UNIX_EPOCH},
+    };
+    use tower::ServiceExt;
+    use uuid::Uuid;
+
+    async fn request(
+        app: &Router,
+        path: &str,
+        root: bool,
+        headers: &[(&str, &str)],
+        value: &Value,
+    ) -> (StatusCode, Value) {
+        let mut builder = Request::post(path)
+            .header("content-type", "application/json")
+            .extension(ConnectInfo(BrokerPeer(root)));
+        for &(name, value) in headers {
+            builder = builder.header(name, value);
+        }
+        let response = app
+            .clone()
+            .oneshot(builder.body(Body::from(value.to_string())).unwrap())
+            .await
+            .unwrap();
+        let status = response.status();
+        let data = to_bytes(response.into_body(), REGISTRY_BODY_MAX)
+            .await
+            .unwrap();
+        (status, serde_json::from_slice(&data).unwrap_or(Value::Null))
+    }
+
+    #[tokio::test]
+    async fn private_http_dispatch_rejects_mixed_stale_or_revoked_authority() {
+        let mut lab = case().await;
+        lab.state.store = lab.state.store.with_capability_lock_operations(true);
+        let store = &lab.state.store;
+        let (owner, _) = store.credentials("synthetic-owner").await.unwrap().unwrap();
+        let chat = &lab.conversation;
+        let grant = store
+            .issue_agent_timer_grant(&lab.bearer, &owner, chat)
+            .await
+            .unwrap()
+            .grant;
+        let handle = store
+            .authorize_supervisor(
+                &lab.bearer,
+                ProductionSupervisorConfig {
+                    provider: ProviderKind::Codex,
+                    namespace: "dispatch-http".into(),
+                    supervisor_key: "dispatch-test".into(),
+                    takeover: ProductionTakeover::First,
+                },
+            )
+            .await
+            .unwrap();
+        let deep = handle
+            .ensure_role_bindings(&owner, chat)
+            .await
+            .unwrap()
+            .deep;
+        let deep = handle
+            .confirm_native_session(NativeSessionConfirmation {
+                session_id: deep.session_id,
+                expected_generation: deep.generation,
+                native_session_id: "synthetic-dispatch-native".into(),
+                protocol_version: "codex-rpc-1".into(),
+                source_event_key: "synthetic-run".into(),
+            })
+            .await
+            .unwrap();
+        use orkestr_v2_application::IntakeStore;
+        store
+            .admit(
+                &owner,
+                chat,
+                &MessageInput {
+                    client_message_id: "dispatch-http-input".into(),
+                    text: "Synthetic dispatch".into(),
+                },
+            )
+            .await
+            .unwrap();
+        let claim = handle
+            .claim_next(&owner, chat, &deep.session_id, Duration::from_secs(60))
+            .await
+            .unwrap()
+            .unwrap();
+        let run = handle
+            .admit_run(
+                &claim,
+                &deep.session_id,
+                deep.generation,
+                "dispatch-http-run",
+            )
+            .await
+            .unwrap();
+        let DispatchClaimResult::Reserved(reservation) = handle
+            .claim_provider_dispatch(&run, "dispatch-http-reserve")
+            .await
+            .unwrap()
+        else {
+            panic!("reserve run")
+        };
+        assert!(matches!(
+            handle.consume_execution(&reservation).await.unwrap(),
+            ExecutionConsumption::Dispatch(_)
+        ));
+
+        // Seed the accepted install in this test's disposable store.
+        let now = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .unwrap()
+            .as_millis() as i64;
+        let package = json!({"version":"1.0.0","manifest_sha256":"a".repeat(64),"source_commit":"b".repeat(40),
+                      "package_sha256":"c".repeat(64),"release_lock_sha256":"d".repeat(64)});
+        let manifest = json!({
+            "schema_version":1,"id":"example.dispatch","version":"1.0.0","kind":"host_tool",
+            "owner":{"thread":"thread:example-owner"},"grants":{"default":"deny","chats":[format!("chat:{chat}")]},
+            "permissions":["core:read:conversation"],"alert_route":{"default":"info","to":"owner_thread","escalate":"owner_digest"},
+            "health":{"probe":"bin/probe","interval":"10s","stale_after":"1m"},
+            "operations":[{"name":"lookup","permissions":["core:read:conversation"],"input_schema":"lookup.json"}],
+        });
+        let mut conn = SqliteConnection::connect(&format!(
+            "sqlite://{}",
+            lab.root.join("core.sqlite3").display()
+        ))
+        .await
+        .unwrap();
+        let seq: i64 = sqlx::query_scalar(
+            "INSERT INTO capability_versions(owner_id,capability_id,version,manifest,manifest_sha256,required_tier,
+              lifecycle,package,current_install,health_observed_at_ms,health_valid_until_ms,health_ok)
+              VALUES(?,'example.dispatch','1.0.0',?,?,1,'active',?,1,?,?,1) RETURNING seq")
+            .bind(owner.to_string()).bind(manifest.to_string()).bind("a".repeat(64)).bind(package.to_string())
+            .bind(now).bind(now+60_000).fetch_one(&mut conn).await.unwrap();
+        sqlx::query("INSERT INTO capability_chat_grants VALUES(?,?,1)")
+            .bind(seq)
+            .bind(chat.to_string())
+            .execute(&mut conn)
+            .await
+            .unwrap();
+        let broker = "ef".repeat(32);
+        let wrong = "53".repeat(32);
+        let deployment = Uuid::new_v4();
+        let policy = json!({"deployment":deployment,"brokers":[
+            {"id":Uuid::new_v4(),"owner":owner,"purpose":PURPOSE,"digest":broker_digest(&broker),"revoked":false},
+            {"id":Uuid::new_v4(),"owner":owner,"purpose":"discovery","digest":broker_digest(&wrong),"revoked":false},
+        ]});
+        let root = lab.root.join("dispatch-fixture");
+        fs::create_dir(&root).unwrap();
+        fs::write(root.join(".dispatch-update.lock"), []).unwrap();
+        fs::write(root.join("dispatch-brokers.json"), policy.to_string()).unwrap();
+        let accepted = json!({"lock_sha256":"d".repeat(64),"packages":[
+            {"sha256":"c".repeat(64),"source_sha":"b".repeat(40),"payload_sha256":"e".repeat(64)}]});
+        fs::write(
+            root.join("accepted-releases.json"),
+            json!({"current":accepted,"previous":accepted}).to_string(),
+        )
+        .unwrap();
+        use std::os::unix::fs::PermissionsExt;
+        for file in [
+            ".dispatch-update.lock",
+            "dispatch-brokers.json",
+            "accepted-releases.json",
+        ] {
+            fs::set_permissions(root.join(file), fs::Permissions::from_mode(0o600)).unwrap();
+        }
+        let app = enabled(
+            1,
+            RecordSource::Fixture(Arc::new(records::dispatch_fixture(&root))),
+        )
+        .with_state(lab.state.clone());
+        let request_id = Uuid::new_v4();
+        let mut call = json!({"scope":{"owner":owner,"conversation":chat,"run":run.provider.run.run_id,
+            "fence":run.provider.run.dispatch_fence},"id":"example.dispatch","version":"1.0.0","operation":"lookup",
+            "schema":"lookup.json","schema_sha256":"f".repeat(64),"argument_sha256":"1".repeat(64),
+            "snapshot_sha256":"e".repeat(64),"package":package,"invocation":request_id,"deadline_at_ms":now+20_000});
+        let pair = [
+            (AGENT_TIMER_GRANT_HEADER, grant.as_str()),
+            (BROKER_HEADER, broker.as_str()),
+        ];
+        for headers in [
+            vec![pair[0]],
+            vec![pair[1]],
+            vec![pair[0], pair[1], pair[1]],
+            vec![pair[0], pair[0], pair[1]],
+            vec![pair[0], pair[1], ("cookie", "synthetic")],
+            vec![pair[0], (BROKER_HEADER, &wrong)],
+        ] {
+            assert_eq!(
+                request(&app, START_PATH, true, &headers, &call).await.0,
+                StatusCode::UNAUTHORIZED
+            );
+        }
+        assert_eq!(
+            request(&app, START_PATH, false, &pair, &call).await.0,
+            StatusCode::UNAUTHORIZED
+        );
+        let public = crate::router(lab.state.clone());
+        assert_eq!(
+            request(&public, START_PATH, true, &pair, &call).await.0,
+            StatusCode::NOT_FOUND
+        );
+        call["scope"]["conversation"] = json!(Uuid::new_v4());
+        assert_eq!(
+            request(&app, START_PATH, true, &pair, &call).await.0,
+            StatusCode::UNAUTHORIZED
+        );
+        call["scope"]["conversation"] = json!(chat);
+        call["scope"]["fence"] = json!(run.provider.run.dispatch_fence + 1);
+        assert_eq!(
+            request(&app, START_PATH, true, &pair, &call).await.0,
+            StatusCode::UNAUTHORIZED
+        );
+        call["scope"]["fence"] = json!(run.provider.run.dispatch_fence);
+        call["replay_only"] = json!(true);
+        assert_eq!(
+            request(&app, START_PATH, true, &pair, &call).await.0,
+            StatusCode::NOT_FOUND
+        );
+        call["replay_only"] = json!(false);
+        let (status, response) = request(&app, START_PATH, true, &pair, &call).await;
+        assert_eq!(status, StatusCode::OK);
+        assert_eq!(response["state"], "start");
+        assert!(response["core_read"]
+            .as_str()
+            .is_some_and(|s| s.len() == 64));
+        let reader = crate::capability_read_http::private_router().with_state(lab.state.clone());
+        for (verified, expected) in [(true, StatusCode::OK), (false, StatusCode::UNAUTHORIZED)] {
+            let read = Request::get(format!("/api/v2/capability-read/conversations/{chat}"))
+                .header(TOKEN_HEADER, response["core_read"].as_str().unwrap())
+                .extension(ConnectInfo(crate::capability_read_http::RunnerPeer(
+                    verified,
+                )))
+                .body(Body::empty())
+                .unwrap();
+            assert_eq!(
+                reader.clone().oneshot(read).await.unwrap().status(),
+                expected
+            );
+        }
+        call["replay_only"] = json!(true);
+        let (_, replay) = request(&app, START_PATH, true, &pair, &call).await;
+        assert_eq!(replay["state"], "recorded");
+        assert!(replay.get("core_read").is_none());
+        let revoked = store
+            .revoke_agent_timer_grant(&lab.bearer, &owner, chat)
+            .await
+            .unwrap();
+        assert!(!revoked.issued);
+        assert_eq!(
+            request(&app, START_PATH, true, &pair, &call).await.0,
+            StatusCode::UNAUTHORIZED
+        );
+        let mut settle = json!({"scope":call["scope"],"invocation":request_id,"outcome":"cancelled",
+            "stop":{"unit":format!("orkestr-cap-{request_id}.service"),"boot_id":Uuid::new_v4(),
+                    "admission_closed":true,"cgroup_empty":false,"observed_at_ms":now + 50}});
+        assert_eq!(
+            request(&app, SETTLE_PATH, true, &pair, &settle).await.0,
+            StatusCode::BAD_REQUEST
+        );
+        settle["stop"]["cgroup_empty"] = json!(true);
+        settle["stop"]["observed_at_ms"] = json!(SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .unwrap()
+            .as_millis() as i64);
+        let first = request(&app, SETTLE_PATH, true, &pair, &settle).await;
+        assert_eq!(first.0, StatusCode::OK);
+        assert_eq!(
+            request(&app, SETTLE_PATH, true, &pair, &settle).await,
+            first
+        );
+        conn.close().await.unwrap();
+        lab.finish().await;
+    }
+}

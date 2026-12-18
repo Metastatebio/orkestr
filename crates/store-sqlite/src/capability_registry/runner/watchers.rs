@@ -128,12 +128,13 @@ pub(super) async fn claim(
     now: i64,
     shadow: bool,
     qualified: &str,
+    capability_seq: Option<i64>,
 ) -> Result<Vec<WatchClaim>> {
     let timers: Vec<Timer> = sqlx::query_as(&format!(
         "SELECT t.*,v.owner_id,v.manifest,json_extract(q.value,'$.target') target
          FROM capability_watch_timers t JOIN capability_versions v ON v.seq=t.capability_seq
          {OPTIONAL_QUALIFIED} WHERE {ACTIVE} AND v.owner_id=?2
-         AND t.shadow=?3 AND (t.shadow=1 OR q.key IS NOT NULL) AND
+         AND t.shadow=?3 AND (t.shadow=1 OR q.key IS NOT NULL) AND (?6 IS NULL OR t.capability_seq=?6) AND
            (next_run_at_ms<=?4 OR deadline_at_ms<=?4 OR retry_at_ms<=?4 OR
              (scheduled_at_ms IS NULL AND queued_at_ms IS NOT NULL))
          ORDER BY min(next_run_at_ms,coalesce(deadline_at_ms,next_run_at_ms),
@@ -144,6 +145,7 @@ pub(super) async fn claim(
     .bind(shadow)
     .bind(now)
     .bind(BATCH)
+    .bind(capability_seq)
     .fetch_all(&mut **tx)
     .await
     .map_err(unavailable)?;
@@ -242,6 +244,16 @@ async fn expire(
     manifest: &ManifestV1,
     now: i64,
 ) -> Result<()> {
+    // A dispatch attempt keeps the firing fenced until Root proves the
+    // service stopped. Legacy/shadow firings do not have a broker receipt.
+    if !timer.shadow && sqlx::query_scalar::<_, bool>(
+        "SELECT EXISTS(SELECT 1 FROM capability_dispatch_bindings d
+            JOIN capability_audit a ON a.seq=d.receipt_seq
+            JOIN capability_watch_timers t ON t.run_id=d.run_id AND t.generation=d.watcher_activation
+            WHERE t.capability_seq=? AND a.outcome='running')",
+    ).bind(timer.capability_seq).fetch_one(&mut **tx).await.map_err(unavailable)? {
+        return Ok(());
+    }
     if !reconcile_receipt(store, tx, timer, manifest, now).await? {
         fail(
             store,
@@ -289,7 +301,7 @@ async fn reconcile_receipt(
     Ok(true)
 }
 
-async fn succeed(
+pub(super) async fn succeed(
     tx: &mut Transaction<'_, Sqlite>,
     timer: &Timer,
     manifest: &ManifestV1,
@@ -318,7 +330,7 @@ async fn idle(tx: &mut Transaction<'_, Sqlite>, timer: &Timer, now: i64) -> Resu
     Ok(())
 }
 
-async fn fail(
+pub(super) async fn fail(
     store: &Store,
     tx: &mut Transaction<'_, Sqlite>,
     timer: &Timer,

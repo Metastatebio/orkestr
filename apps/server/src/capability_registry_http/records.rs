@@ -73,6 +73,7 @@ struct AcceptedLock {
 struct LockedPackage {
     sha256: EvidenceDigest,
     source_sha: SourceCommit,
+    payload_sha256: Option<EvidenceDigest>,
 }
 
 impl AcceptedLock {
@@ -97,6 +98,14 @@ struct RetirementRecord {
     package: PackageEvidence,
     archive: Option<StateArchiveEvidence>,
     registration_release_sha256: EvidenceDigest,
+}
+
+#[cfg(all(test, target_os = "linux"))]
+pub(super) fn dispatch_fixture(directory: &Path) -> Records {
+    Records {
+        directory: File::open(directory).unwrap(),
+        custodian: rustix::process::geteuid().as_raw(),
+    }
 }
 
 impl Records {
@@ -142,6 +151,38 @@ impl Records {
             return Err(ResourceError::Unauthorized);
         }
         Ok(guard)
+    }
+
+    #[cfg(target_os = "linux")]
+    pub(super) fn dispatch_policy(&self) -> Result<(super::dispatch::Policy, File), ResourceError> {
+        // The Root policy and accepted-release publisher take the exclusive
+        // lock before replacement. The broker cannot publish policy.
+        let guard = self.open(".dispatch-update.lock")?;
+        flock(&guard, FlockOperation::NonBlockingLockShared)
+            .map_err(|_| ResourceError::Unavailable)?;
+        Ok((
+            super::dispatch::Policy::from_json(&self.read("dispatch-brokers.json")?)?,
+            guard,
+        ))
+    }
+
+    #[cfg(target_os = "linux")]
+    pub(super) fn verify_dispatch_package(
+        &self,
+        evidence: &PackageEvidence,
+        payload: &EvidenceDigest,
+    ) -> Result<(), ResourceError> {
+        let lock = self.accepted_releases()?.current;
+        if lock.lock_sha256 != evidence.release_lock_sha256
+            || !lock.packages.iter().any(|package| {
+                package.sha256 == evidence.package_sha256
+                    && package.source_sha == evidence.source_commit
+                    && package.payload_sha256.as_ref() == Some(payload)
+            })
+        {
+            return Err(MISMATCH);
+        }
+        Ok(())
     }
 
     fn accepted_releases(&self) -> Result<AcceptedReleases, ResourceError> {
