@@ -235,6 +235,7 @@ async fn whatsapp_ingress_0142_forward_and_inverse_preserve_retained_input() {
 }
 
 pub(crate) async fn downgrade_empty_ingress(conn: &mut sqlx::SqliteConnection) {
+    crate::whatsapp_egress::tests::downgrade_empty_egress(conn).await;
     let guards: serde_json::Value = serde_json::from_str(include_str!(
         "../../../migrations-down/0142_whatsapp_ingress.guards.json"
     ))

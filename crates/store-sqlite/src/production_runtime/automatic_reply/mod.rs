@@ -150,3 +150,37 @@ fn receipt(row: &sqlx::sqlite::SqliteRow) -> Result<AutomaticReplySendReceipt> {
         written_bytes: u32::try_from(row.get::<i64, _>("written_bytes")).map_err(db)?,
     })
 }
+
+impl Store {
+    pub(crate) async fn whatsapp_reply_authority_in(
+        &self,
+        tx: &mut SqliteConnection,
+        credential: &str,
+        producer: &AutomaticReplyProducer,
+        input: Uuid,
+    ) -> Result<(String, String, i64)> {
+        producer_in(self, tx, credential, producer).await?;
+        let revision = input_in(tx, producer, input).await?;
+        Ok((
+            producer.context.owner.to_string(),
+            producer.conversation.to_string(),
+            revision,
+        ))
+    }
+}
+
+async fn legacy_sender_in(tx: &mut SqliteConnection, account: &str, input: Uuid) -> Result<()> {
+    let managed: bool = sqlx::query_scalar(
+        "SELECT EXISTS(SELECT 1 FROM whatsapp_sends WHERE automatic_reply_input_id=?)
+             OR EXISTS(SELECT 1 FROM whatsapp_sender_accounts WHERE account_id=? AND owner_kind!='legacy')",
+    )
+    .bind(input.to_string())
+    .bind(account)
+    .fetch_one(tx)
+    .await
+    .map_err(db)?;
+    if managed {
+        return Err(RuntimeStoreError::Fenced);
+    }
+    Ok(())
+}

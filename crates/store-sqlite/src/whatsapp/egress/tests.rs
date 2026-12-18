@@ -1,0 +1,495 @@
+use super::*;
+
+struct Case {
+    store: Store,
+    handle: Store,
+    db_path: std::path::PathBuf,
+    credential: String,
+    producer: AutomaticReplyProducer,
+    input: Uuid,
+    route: SendScope,
+    peer: SenderPeer,
+}
+impl Case {
+    async fn new() -> Self {
+        use orkestr_v2_application::runtime::{
+            ProductionSupervisorConfig, ProductionTakeover, ProviderKind,
+        };
+        let root = std::path::PathBuf::from(std::env::var_os("ORKESTR_V2_HOME").unwrap())
+            .join(format!("whatsapp-egress-{}", Uuid::new_v4()));
+        std::fs::create_dir_all(&root).unwrap();
+        let db_path = root.join("core.sqlite3");
+        let store = crate::test_template::open(&db_path).await;
+        let conversation = store
+            .setup("synthetic-owner", "synthetic-hash")
+            .await
+            .unwrap();
+        let owner = store
+            .credentials("synthetic-owner")
+            .await
+            .unwrap()
+            .unwrap()
+            .0;
+        let credential = "ab".repeat(32);
+        store.save_session(&credential, &owner).await.unwrap();
+        let handle = store
+            .authorize_supervisor(
+                &credential,
+                ProductionSupervisorConfig {
+                    provider: ProviderKind::Codex,
+                    namespace: "synthetic-subscription".into(),
+                    supervisor_key: "deep-supervisor".into(),
+                    takeover: ProductionTakeover::First,
+                },
+            )
+            .await
+            .unwrap();
+        let producer = handle
+            .bind_automatic_reply_route(
+                &credential,
+                &conversation,
+                Uuid::new_v4(),
+                "fixture-account",
+                0,
+            )
+            .await
+            .unwrap();
+        store
+            .set_automatic_reply_permission_authenticated(
+                &credential,
+                &conversation,
+                &orkestr_v2_contracts::AutomaticReplyPermissionRequest {
+                    route_id: producer.route_id(),
+                    expected_route_generation: producer.route_generation(),
+                    expected_permission_revision: 0,
+                    request_key: "enable".into(),
+                    enabled: true,
+                },
+            )
+            .await
+            .unwrap();
+        let input = handle
+            .register_automatic_reply_input(
+                &credential,
+                &producer,
+                Uuid::new_v4(),
+                "synthetic-input",
+            )
+            .await
+            .unwrap()
+            .input_id;
+        let route = SendScope {
+            binding_id: id("fixture-binding"),
+            account_id: id("fixture-account"),
+            chat_id: id("123@g.us"),
+            chat_kind: "group".to_owned(),
+        };
+        let peer = SenderPeer {
+            account_id: route.account_id.clone(),
+            grant_id: id("fixture-peer"),
+            epoch: 2,
+        };
+        sqlx::query(
+            "INSERT INTO whatsapp_transport_accounts(account_id,peer_id,session_epoch,enabled,session_active)
+             VALUES('fixture-account','fixture-peer','0000000000000000002',1,1);
+             INSERT INTO whatsapp_sender_accounts(account_id,epoch,owner_kind,state)
+             VALUES('fixture-account',1,'core','inactive');",
+        )
+        .execute(&store.pool).await.unwrap();
+        sqlx::query(
+            "INSERT INTO whatsapp_ingress_bindings(binding_id,account_id,chat_id,chat_kind,owner_id,
+                conversation_id,state,pending_limit)
+             VALUES('fixture-binding','fixture-account','123@g.us','group',?,?,'enabled',8)",
+        )
+        .bind(owner.to_string()).bind(conversation.to_string()).execute(&store.pool).await.unwrap();
+        sqlx::query(
+            "INSERT INTO whatsapp_egress_bindings(binding_id,owner_id,conversation_id,account_id,
+                chat_id,chat_kind,generation,enabled)
+             VALUES('fixture-binding',?,?,'fixture-account','123@g.us','group',1,1)",
+        )
+        .bind(owner.to_string())
+        .bind(conversation.to_string())
+        .execute(&store.pool)
+        .await
+        .unwrap();
+        store.install_whatsapp_sender(&peer).await.unwrap();
+        store
+            .record_whatsapp_sender_session(&peer, 1, SenderStatus::Ready)
+            .await
+            .unwrap();
+        Self {
+            store,
+            handle,
+            db_path,
+            credential,
+            producer,
+            input,
+            route,
+            peer,
+        }
+    }
+
+    async fn queue(&self, effect: &str, text: &str) -> Result<Vec<String>> {
+        self.handle
+            .queue_whatsapp_reply(
+                &self.credential,
+                &self.producer,
+                self.input,
+                &self.route,
+                effect,
+                &[ReplyPart {
+                    action_json: serde_json::json!({"type": "message", "text": text}).to_string(),
+                    file: None,
+                }],
+            )
+            .await
+    }
+
+    async fn begin(&self, send: &str, provider: Option<&str>) -> Result<PendingDispatch> {
+        self.handle
+            .begin_whatsapp_attempt(&self.credential, &self.producer, &self.peer, send, provider)
+            .await
+    }
+
+    async fn send(&self, pending: PendingDispatch, observed: &mut Vec<Dispatch>) -> Result<()> {
+        self.handle
+            .transmit_whatsapp(
+                &self.credential,
+                &self.producer,
+                &self.peer,
+                pending,
+                |value| {
+                    observed.push(value.clone());
+                    Ok::<_, ()>(())
+                },
+            )
+            .await?
+            .unwrap();
+        Ok(())
+    }
+
+    async fn replace_peer(&mut self) {
+        self.store.retire_whatsapp_sender(&self.peer).await.unwrap();
+        sqlx::query("UPDATE whatsapp_transport_accounts SET session_epoch='0000000000000000003'")
+            .execute(&self.store.pool)
+            .await
+            .unwrap();
+        self.peer.epoch = 3;
+        self.store
+            .install_whatsapp_sender(&self.peer)
+            .await
+            .unwrap();
+        self.store
+            .record_whatsapp_sender_session(&self.peer, 1, SenderStatus::Ready)
+            .await
+            .unwrap();
+    }
+
+    async fn state(&self, send: &str) -> String {
+        sqlx::query_scalar("SELECT state FROM whatsapp_sends WHERE send_id=?")
+            .bind(send)
+            .fetch_one(&self.store.pool)
+            .await
+            .unwrap()
+    }
+}
+
+fn id(value: &str) -> String {
+    value.to_owned()
+}
+
+fn attempt_id(frame: &Dispatch) -> &str {
+    &frame.attempt_id
+}
+
+#[tokio::test]
+async fn lost_result_reconciles_only_a_durable_exact_provider_id() {
+    for known in [true, false] {
+        let mut f = Case::new().await;
+        let send = f
+            .queue("stable-effect", "fixture body")
+            .await
+            .unwrap()
+            .remove(0);
+        let provider = id("true_123@g.us_TEST");
+        let mut writes = Vec::new();
+        f.send(
+            f.begin(&send, known.then_some(provider.as_str()))
+                .await
+                .unwrap(),
+            &mut writes,
+        )
+        .await
+        .unwrap();
+        let old = f.peer.clone();
+        f.replace_peer().await;
+        assert_eq!(f.state(&send).await, "terminal_unknown");
+        assert!(matches!(
+            f.begin(&send, None).await,
+            Err(RuntimeStoreError::Fenced)
+        ));
+        assert_eq!(
+            f.queue("stable-effect", "fixture body").await.unwrap(),
+            vec![send.clone()]
+        );
+        assert_eq!(
+            f.queue("other-effect", "fixture body").await,
+            Err(RuntimeStoreError::Conflict)
+        );
+
+        let ack = ProviderAck {
+            chat_id: f.route.chat_id.clone(),
+            provider_message_id: provider,
+            observed_ms: 10,
+            ack: 3,
+        };
+        assert_eq!(
+            f.store.record_whatsapp_provider_ack(&old, &ack).await,
+            Err(RuntimeStoreError::Fenced)
+        );
+        f.store
+            .record_whatsapp_provider_ack(&f.peer, &ack)
+            .await
+            .unwrap();
+        f.store
+            .record_whatsapp_provider_ack(&f.peer, &ack)
+            .await
+            .unwrap();
+        assert_eq!(
+            f.state(&send).await,
+            if known { "read" } else { "terminal_unknown" }
+        );
+        let counts: (i64, i64) =
+            sqlx::query_as("SELECT count(*), count(attempt_id) FROM whatsapp_send_evidence")
+                .fetch_one(&f.store.pool)
+                .await
+                .unwrap();
+        assert_eq!(counts, (1, i64::from(known)));
+        assert!(matches!(
+            f.begin(&send, None).await,
+            Err(RuntimeStoreError::Fenced)
+        ));
+        assert_eq!(writes.len(), 1);
+    }
+}
+
+#[tokio::test]
+async fn early_ack_joins_correlated_receipt_without_regression_or_replay() {
+    let f = Case::new().await;
+    let send = f
+        .queue("stable-effect", "fixture body")
+        .await
+        .unwrap()
+        .remove(0);
+    let mut writes = Vec::new();
+    f.send(f.begin(&send, None).await.unwrap(), &mut writes)
+        .await
+        .unwrap();
+    let attempt = attempt_id(&writes[0]);
+    let provider = id("true_123@g.us_TEST");
+    f.store
+        .record_whatsapp_provider_ack(
+            &f.peer,
+            &ProviderAck {
+                chat_id: f.route.chat_id.clone(),
+                provider_message_id: provider.clone(),
+                observed_ms: 10,
+                ack: 3,
+            },
+        )
+        .await
+        .unwrap();
+    assert_eq!(f.state(&send).await, "in_flight");
+    let receipt = CorrelatedOutcome::Receipt {
+        id: id("receipt-1"),
+        state: DeliveryState::Accepted,
+        provider_message_id: Some(provider),
+    };
+    for observed in [20, 30] {
+        f.store
+            .record_whatsapp_outcome(&f.peer, &f.route, &send, attempt, observed, &receipt)
+            .await
+            .unwrap();
+    }
+    let continuation = f
+        .handle
+        .register_automatic_reply_input(
+            &f.credential,
+            &f.producer,
+            Uuid::new_v4(),
+            "force-start-continuation",
+        )
+        .await
+        .unwrap();
+    let replayed = f
+        .handle
+        .queue_whatsapp_reply(
+            &f.credential,
+            &f.producer,
+            continuation.input_id,
+            &f.route,
+            "stable-effect",
+            &[ReplyPart {
+                action_json: serde_json::json!({"type":"message","text":"fixture body"})
+                    .to_string(),
+                file: None,
+            }],
+        )
+        .await
+        .unwrap();
+    assert_eq!(replayed, vec![send.clone()]);
+    assert_eq!(f.state(&send).await, "read");
+    let matched: i64 =
+        sqlx::query_scalar("SELECT count(*) FROM whatsapp_send_evidence WHERE attempt_id=?")
+            .bind(attempt)
+            .fetch_one(&f.store.pool)
+            .await
+            .unwrap();
+    assert_eq!(matched, 2);
+    assert!(matches!(
+        f.begin(&send, None).await,
+        Err(RuntimeStoreError::Fenced)
+    ));
+    assert_eq!(writes.len(), 1);
+}
+
+#[tokio::test]
+async fn retry_after_reopen_requires_authoritative_pre_invocation_failure() {
+    let mut f = Case::new().await;
+    let send = f
+        .queue("stable-effect", "fixture body")
+        .await
+        .unwrap()
+        .remove(0);
+    let mut writes = Vec::new();
+    f.send(f.begin(&send, None).await.unwrap(), &mut writes)
+        .await
+        .unwrap();
+    f.store
+        .record_whatsapp_outcome(
+            &f.peer,
+            &f.route,
+            &send,
+            attempt_id(&writes[0]),
+            10,
+            &CorrelatedOutcome::Failure {
+                code: "transport_unavailable".into(),
+                dispatch: "not_attempted".into(),
+                retryable_pre_invocation: true,
+            },
+        )
+        .await
+        .unwrap();
+    assert_eq!(f.state(&send).await, "retry_wait");
+    f.replace_peer().await;
+    let reopened = Store::open(&f.db_path).await.unwrap();
+    f.handle = f.handle.reattach_supervisor(&reopened).await.unwrap();
+    f.store = reopened;
+    sqlx::query("UPDATE whatsapp_sends SET retry_at_ms=0")
+        .execute(&f.store.pool)
+        .await
+        .unwrap();
+    let second = f.begin(&send, None).await.unwrap();
+    assert!(matches!(
+        f.begin(&send, None).await,
+        Err(RuntimeStoreError::Fenced)
+    ));
+    f.send(second, &mut writes).await.unwrap();
+    assert_ne!(attempt_id(&writes[0]), attempt_id(&writes[1]));
+    let receipt = CorrelatedOutcome::Receipt {
+        id: id("retry-accepted"),
+        state: DeliveryState::Accepted,
+        provider_message_id: Some(id("true_123@g.us_RETRY")),
+    };
+    f.store
+        .record_whatsapp_outcome(
+            &f.peer,
+            &f.route,
+            &send,
+            attempt_id(&writes[1]),
+            20,
+            &receipt,
+        )
+        .await
+        .unwrap();
+    assert_eq!(f.state(&send).await, "accepted");
+    assert_eq!(writes.len(), 2);
+    assert!(matches!(
+        f.begin(&send, None).await,
+        Err(RuntimeStoreError::Fenced)
+    ));
+}
+
+#[tokio::test]
+async fn binding_generation_and_competing_legacy_reservation_are_fenced() {
+    let f = Case::new().await;
+    let send = f
+        .queue("stable-effect", "fixture body")
+        .await
+        .unwrap()
+        .remove(0);
+    assert!(matches!(
+        f.handle
+            .reserve_automatic_reply(
+                &f.credential,
+                &f.producer,
+                f.input,
+                "legacy",
+                b"fixture body"
+            )
+            .await,
+        Err(RuntimeStoreError::Fenced)
+    ));
+    let pending = f.begin(&send, None).await.unwrap();
+    sqlx::query("UPDATE whatsapp_ingress_bindings SET grant_generation=grant_generation+1")
+        .execute(&f.store.pool)
+        .await
+        .unwrap();
+    let mut writes = Vec::new();
+    assert_eq!(
+        f.send(pending, &mut writes).await,
+        Err(RuntimeStoreError::Fenced)
+    );
+    assert!(writes.is_empty());
+}
+
+/// Reverse the unused egress schema before an isolated fixture rewinds 0142.
+pub(crate) async fn downgrade_empty_egress(conn: &mut SqliteConnection) {
+    use sha2::{Digest, Sha384};
+    const FORWARD: &[u8] = include_bytes!("../../../migrations/0143_whatsapp_egress.sql");
+    const PIN: &str = include_str!("../../../migrations-down/0143_whatsapp_egress.sha384");
+    let (version, checksum): (i64, Vec<u8>) = sqlx::query_as(
+        "SELECT version,checksum FROM _sqlx_migrations ORDER BY version DESC LIMIT 1",
+    )
+    .fetch_one(&mut *conn)
+    .await
+    .unwrap();
+    let expected = Sha384::digest(FORWARD);
+    assert_eq!(version, 143);
+    assert_eq!(checksum.as_slice(), expected.as_slice());
+    assert_eq!(format!("{expected:x}\n"), PIN);
+    let guards: serde_json::Value = serde_json::from_str(include_str!(
+        "../../../migrations-down/0143_whatsapp_egress.guards.json"
+    ))
+    .unwrap();
+    for guard in guards["must_be_empty"].as_array().unwrap() {
+        let used: bool = sqlx::query_scalar(&format!(
+            "SELECT EXISTS(SELECT 1 FROM {})",
+            guard.as_str().unwrap()
+        ))
+        .fetch_one(&mut *conn)
+        .await
+        .unwrap();
+        assert!(!used);
+    }
+    sqlx::raw_sql(include_str!(
+        "../../../migrations-down/0143_whatsapp_egress.down.sql"
+    ))
+    .execute(&mut *conn)
+    .await
+    .unwrap();
+    sqlx::query("DELETE FROM _sqlx_migrations WHERE version=143")
+        .execute(conn)
+        .await
+        .unwrap();
+}
