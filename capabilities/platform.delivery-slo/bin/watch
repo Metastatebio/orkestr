@@ -1,13 +1,20 @@
 #!/usr/bin/python3 -ISB
-"""Observe Core coordinator post anchors and inbox/window backlog."""
+"""Reconcile delivery incidents from Core-attributed transport evidence."""
+import argparse
 from pathlib import Path
 import sys
 from collections import defaultdict
+from datetime import datetime, timezone
+import fcntl
+import json
+import sqlite3
 import time
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from core_read import ReadRefused, pages, emit
-from delivery_input import receipt_counts
+from delivery_input import collect, receipt_counts
+from slo_policy import reconcile_audit
+from slo_notice import notify
 
 
 def observe(now_ms, evidence_root=None):
@@ -37,8 +44,38 @@ def observe(now_ms, evidence_root=None):
     return result
 
 
+EVIDENCE = Path("/areas/delivery-evidence")
+STATE = Path("/state")
+
+
+def reconcile(now, root=EVIDENCE, state=STATE, send=None):
+    if send is None:
+        send = lambda message, wake: notify(state, message, wake)
+    config = json.loads((root / "monitor.json").read_bytes())
+    with (state / "watch.lock").open("a") as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        try:
+            audit, _, _ = collect(root, now - 86_400, now, pages, config)
+        except (OSError, sqlite3.Error, ReadRefused, KeyError, TypeError, ValueError):
+            iso = lambda at: datetime.fromtimestamp(at, timezone.utc).isoformat()
+            audit = dict(records=[], totals={}, at=iso(now), since=iso(now - 86_400),
+                         source_errors=[dict(binding="global", reason="source_evidence_unavailable")])
+        return reconcile_audit(state, config, audit, now, send)
+
+
 def main():
-    return emit(lambda: observe(time.time_ns() // 1_000_000, Path("/areas/delivery-evidence")))
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--observe", action="store_true", help="return the read-only projection")
+    now = time.time()
+    if parser.parse_args().observe:
+        return emit(lambda: observe(int(now * 1000)))
+    try:
+        summary = reconcile(now)
+    except (OSError, sqlite3.Error, ReadRefused, KeyError, TypeError, ValueError):
+        return 1
+    print(json.dumps({"status": "checked", "breaches": summary["breaches"],
+                      "source_errors": len(summary["source_errors"])}))
+    return 0
 
 
 if __name__ == "__main__":

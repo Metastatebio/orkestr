@@ -4,10 +4,7 @@ import argparse
 from collections import defaultdict
 import fcntl
 import json
-import os
 from pathlib import Path
-import re
-import stat
 import sys
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
@@ -15,48 +12,37 @@ from core_read import ReadRefused, pages, emit
 from session_notice import submit
 from session_policy import MB, check, load_state
 
-SESSION_FILES = Path("/areas/chat-session-files")
+SESSION_METADATA = Path("/areas/chat-session-metadata/sessions.json")
 PROVIDERS = ("codex", "claude")
-CODEX_PATH = re.compile(
-    r"\d{4}/\d{2}/\d{2}/rollout-.*-([a-fA-F0-9]{8}(?:-[a-fA-F0-9]{4}){3}-[a-fA-F0-9]{12})\.jsonl"
-)
 
 
-def session_sizes(root, wanted, evidence_paths=None):
-    """Stat the individual native session files projected by the runner."""
-    def walk_error(error):
-        if not isinstance(error, FileNotFoundError):
-            raise error
-
+def session_sizes(metadata, wanted):
+    """Read the published session identities, byte counts and evidence paths."""
+    with metadata.open("rb") as stream:
+        raw = stream.read(4_194_305)
+    if len(raw) > 4_194_304:
+        raise ReadRefused("session_metadata_bound")
+    envelope = json.loads(raw)
+    if type(envelope) is not dict or set(envelope) != {"version", "sessions"} or envelope["version"] != 1:
+        raise ReadRefused("session_metadata_format")
+    if type(envelope["sessions"]) is not list:
+        raise ReadRefused("session_metadata_format")
     sizes = {}
-    for provider in PROVIDERS:
-        directory = root / provider
-        for parent, _, names in os.walk(directory, onerror=walk_error):
-            for name in names:
-                path = Path(parent) / name
-                if path.suffix != ".jsonl":
-                    continue
-                if provider == "codex":
-                    match = CODEX_PATH.fullmatch(path.relative_to(directory).as_posix())
-                    if not match:
-                        continue
-                    native = match[1]
-                else:
-                    native = path.stem
-                identity = (provider, native)
-                if identity not in wanted:
-                    continue
-                try:
-                    info = path.stat(follow_symlinks=False)
-                except FileNotFoundError:
-                    continue
-                if stat.S_ISREG(info.st_mode):
-                    evidence = str(path) if evidence_paths is None else evidence_paths[path.relative_to(root).as_posix()]
-                    sizes[identity] = max((info.st_size, evidence), sizes.get(identity, (-1, "")))
+    for entry in envelope["sessions"]:
+        if type(entry) is not dict or set(entry) != {"provider", "native_session_id", "bytes", "path"}:
+            raise ReadRefused("session_metadata_entry")
+        identity = (entry["provider"], entry["native_session_id"])
+        path, size = entry["path"], entry["bytes"]
+        if (identity[0] not in PROVIDERS or not isinstance(identity[1], str)
+                or type(size) is not int or size < 0 or not isinstance(path, str)
+                or not path.startswith("/") or len(path) > 1024 or any(ch in path for ch in "\r\n\0")):
+            raise ReadRefused("session_metadata_entry")
+        if identity in wanted:
+            sizes[identity] = max((size, path), sizes.get(identity, (-1, "")))
     return sizes
 
 
-def snapshot(session_files, evidence_paths=None):
+def snapshot(metadata):
     names = {row["conversation_id"]: row["name"] for row in pages("conversations")}
     retained = defaultdict(set)
     for row in pages("bindings"):
@@ -66,7 +52,11 @@ def snapshot(session_files, evidence_paths=None):
         if row.get("provider_kind") in PROVIDERS and row.get("native_session_id"):
             identities.add((row["provider_kind"], row["native_session_id"]))
     wanted = {identity for identities in retained.values() for identity in identities}
-    sizes = session_sizes(session_files, wanted, evidence_paths)
+    try:
+        sizes = session_sizes(metadata, wanted)
+        complete = wanted <= sizes.keys()
+    except FileNotFoundError:
+        sizes, complete = {}, False
     health = {row["conversation_id"]: row for row in pages("session-health-streaks")}
     chats = {}
     for conversation, identities in retained.items():
@@ -76,11 +66,11 @@ def snapshot(session_files, evidence_paths=None):
             **health[conversation],
         }
     paths = {f"{provider}:{native}": entry[1] for (provider, native), entry in sizes.items()}
-    return chats, paths, session_files.is_dir() and wanted <= sizes.keys()
+    return chats, paths, complete
 
 
-def observe(session_files=SESSION_FILES):
-    chats, _, complete = snapshot(session_files)
+def observe(metadata=SESSION_METADATA):
+    chats, _, complete = snapshot(metadata)
     rows = []
     failure_evidence = []
     truncated = 0
@@ -104,12 +94,11 @@ def observe(session_files=SESSION_FILES):
             "failure_evidence": failure_evidence}
 
 
-def reconcile(state_path, session_files=SESSION_FILES, notify=submit):
+def reconcile(state_path, metadata=SESSION_METADATA, notify=submit):
     with state_path.with_suffix(".lock").open("a") as lock:
         fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
         state = load_state(state_path)
-        evidence = json.loads((session_files / "evidence-paths.json").read_bytes())
-        observations, paths, complete = snapshot(session_files, evidence)
+        observations, paths, complete = snapshot(metadata)
         if not complete or any(row["streak_truncated"] for row in observations.values()):
             raise ReadRefused("session_health_incomplete")
         chats = {}

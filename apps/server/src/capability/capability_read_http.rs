@@ -25,6 +25,7 @@ fn routes() -> Router<AppState> {
         ("/api/v2/capability-read/windows", Windows),
         ("/api/v2/capability-read/window-queue", WindowQueue),
         ("/api/v2/capability-read/posts", Posts),
+        ("/api/v2/capability-read/delivery-intakes", DeliveryIntakes),
         ("/api/v2/capability-read/activity", Activity),
         ("/api/v2/capability-read/timers", Timers),
         ("/api/v2/capability-read/timer-pauses", TimerPauses),

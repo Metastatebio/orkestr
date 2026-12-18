@@ -25,7 +25,7 @@
     },
     {
       "path": "bin/watch",
-      "payload_sha256": "b176141ee6950318479afc6d21eee278cfb509e61c62ae01d1c34187238fde44",
+      "payload_sha256": "b18824dc55aead065422772bde46883f7ea6cbe99bc183c9ebeed0d331b678b7",
       "source_path": "ops/chat-session-health/orkestr-chat-session-health",
       "source_commit": "be0785413c81a102cb2ff9bd7d3b9dc65479234d",
       "source_sha256": "c9d1256e3dd0f74480c647d0d934534eb7d497cc8dec88e4a20b471efc5900c7",
@@ -50,6 +50,10 @@
     {
       "path": "bin/session_notice.py",
       "payload_sha256": "e60883e2b67502e9cb20060ce126be9264860435172f617ac204c3f31bf005bf"
+    },
+    {
+      "path": "bin/session-metadata",
+      "payload_sha256": "5924d4ca429edca8256234e739af308f9d95f8a87a906d73c516ba265ef9d2c1"
     }
   ],
   "timer_parity": {
