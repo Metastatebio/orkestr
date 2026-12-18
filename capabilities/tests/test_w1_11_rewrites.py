@@ -7,13 +7,16 @@ from importlib.util import module_from_spec, spec_from_loader
 import json
 import os
 from pathlib import Path
+import shutil
 import stat
+import subprocess
 from tempfile import TemporaryDirectory
 from threading import Thread
 import unittest
 from unittest.mock import patch
 
 ROOT = Path(__file__).resolve().parents[1]
+HOST = os.environ.get("ORKESTR_PARITY_HOST_CHECKOUT")
 NOW = 1_800_000_000_000
 
 
@@ -27,6 +30,58 @@ def load(package, entry):
 
 
 class Rewrites(unittest.TestCase):
+    @unittest.skipUnless(HOST and shutil.which("bwrap"), "pinned Host checkout and bubblewrap required")
+    def test_apps_links_legacy_gateway_input_legacy_replay(self):
+        legacy = Path(HOST) / "ops/orkestr-app-links/install.sh"
+        runner = ROOT / "orkestr.app-links/bin/install"
+        with TemporaryDirectory() as work:
+            root = Path(work)
+            source = root / "source"
+            source.mkdir()
+            output = root / "output"
+            output.mkdir()
+            target = output / "app-links.json"
+            overlay = source / target.name
+            sandbox = ["bwrap", "--unshare-all", "--uid", "0", "--gid", "0", "--die-with-parent",
+                       "--clearenv", "--setenv", "PATH", "/usr/bin", "--ro-bind", "/usr", "/usr",
+                       "--symlink", "usr/bin", "/bin", "--symlink", "usr/lib", "/lib",
+                       "--symlink", "usr/lib64", "/lib64", "--ro-bind", str(source), "/areas/app-links-source",
+                       "--bind", str(output), "/areas/app-links"]
+            old = [*sandbox, "--ro-bind", str(source), "/fixture/ops/orkestr-app-links",
+                   "--setenv", "ORKESTR_V2_HOME", "/areas/app-links", "--chdir", "/fixture",
+                   "--ro-bind", str(legacy), "/install-legacy", "--", "/bin/sh", "/install-legacy"]
+            new = [*sandbox, "--ro-bind", str(runner), "/install", "--setenv", "ORKESTR_CAPABILITY_INVOCATION",
+                   "00000000-0000-4000-8000-000000000001", "--", "/install"]
+
+            def write(version):
+                value = {"format": "orkestr-app-links-v1", "links": [
+                    {"id": "fixture", "title": "Fixture", "url": f"https://example.test/{version}"}]}
+                overlay.write_text(json.dumps(value))
+                return overlay.read_bytes()
+
+            def invoke(route):
+                return subprocess.run(route, input="{}", text=True, capture_output=True, check=True, timeout=10).stdout
+
+            first = write("legacy")
+            self.assertIn("installed", invoke(old))
+            old_inode = target.stat().st_ino
+            self.assertEqual(json.loads(invoke(new)), {"status": "unchanged"})
+            self.assertEqual(target.stat().st_ino, old_inode)
+
+            second = write("core")
+            self.assertEqual(json.loads(invoke(new)), {"status": "installed"})
+            new_inode = target.stat().st_ino
+            self.assertEqual(json.loads(invoke(new)), {"status": "unchanged"})
+            self.assertIn("unchanged", invoke(old))
+            self.assertEqual(target.stat().st_ino, new_inode)
+
+            third = write("restored")
+            self.assertIn("installed", invoke(old))
+            self.assertEqual(target.read_bytes(), third)
+            self.assertEqual(stat.S_IMODE(target.stat().st_mode), 0o600)
+            self.assertEqual({file.read_bytes() for file in output.glob("app-links.json.*")}, {first, second})
+            self.assertEqual(len(list(output.glob("app-links.json.*"))), 2)
+
     def test_timer_lateness_skip_and_pause(self):
         watch = load("platform.timer-stall-watch", "watch")
         timer = {

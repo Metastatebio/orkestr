@@ -313,6 +313,17 @@ mod broker_socket;
 #[cfg(target_os = "linux")]
 pub use broker_socket::serve_gateway_discovery;
 
+pub(crate) fn selected_dispatch_version() -> Option<u32> {
+    let selected = std::env::var("ORKESTR_V2_CAPABILITY_DISPATCH_VERSION")
+        .ok()?
+        .parse::<u32>()
+        .ok()?;
+    let supported = orkestr_v2_store_sqlite::capability_registry::read::DISPATCH_VERSION?;
+    (selected == supported
+        && std::env::var("ORKESTR_V2_CAPABILITY_GATEWAY_ENABLED").as_deref() == Ok("1"))
+    .then_some(supported)
+}
+
 async fn audit(
     State(state): State<AppState>,
     headers: HeaderMap,
