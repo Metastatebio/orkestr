@@ -1,4 +1,28 @@
-# Local mail ingestion
+# orkestr-v2-mail-reader
+
+## Purpose
+
+Read-only job-mail ingestion from a desktop mail client's local store (Thunderbird Maildir/mbox). It classifies mail with the job-tracker rule pack and never connects to mail servers or writes to mailboxes.
+
+## Entry points
+
+- `src/lib.rs` (`profile::discover`, `scan_folders`)
+- `recipes/job-tracker/rules.json` (rule pack)
+
+## Depends on / used by
+
+Depends on: `orkestr-v2-contracts`. Used by: `apps/server`.
+
+## Invariants
+
+- Never writes to a mailbox, opens credential stores or follows symlinks and hardlinked mail files.
+- Classification is deterministic.
+
+## How to test
+
+`cargo test --locked -p orkestr-v2-mail-reader`
+
+## Details
 
 This crate reads Thunderbird's existing local Inbox and Sent folders and emits
 tracker events using the job-tracker recipe's deterministic rule pack. It does
