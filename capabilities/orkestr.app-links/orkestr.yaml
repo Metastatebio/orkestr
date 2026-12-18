@@ -8,10 +8,10 @@ owner:
 grants:
   default: deny
   chats: []
-permissions: [fs:write:app-links]
+permissions: [fs:read:app-links-source, fs:write:app-links]
 operations:
   - name: install
-    permissions: [fs:write:app-links]
+    permissions: [fs:read:app-links-source, fs:write:app-links]
     input_schema: schemas/install.json
 trigger: null
 subscribes: []
