@@ -3,12 +3,15 @@
 mod evidence;
 
 use axum::{
-    extract::{connect_info::Connected, ConnectInfo, Path, State},
-    http::{header, HeaderMap, Method, StatusCode},
+    extract::{connect_info::Connected, ConnectInfo, Path, Request, State},
+    http::{header, Method, StatusCode},
+    middleware::{self, Next},
     response::{IntoResponse, Response},
     routing::get,
     Json, Router,
 };
+use orkestr_v2_contracts::AGENT_TIMER_GRANT_HEADER;
+use orkestr_v2_store_sqlite::capability_registry::read::TOKEN_HEADER;
 use std::{
     fs,
     io::{self, Read},
@@ -99,42 +102,32 @@ pub async fn serve(home: &FsPath, evidence: PathBuf) -> io::Result<tokio::task::
 fn router(state: Arc<ReadState>) -> Router {
     Router::new()
         .route("/api/v2/capability-read/shadow/{hour}", get(page))
+        .layer(middleware::from_fn_with_state(state.clone(), guard))
         .with_state(state)
 }
 
-async fn page(
-    State(state): State<Arc<ReadState>>,
-    ConnectInfo(peer): ConnectInfo<Peer>,
-    method: Method,
-    headers: HeaderMap,
-    Path(hour): Path<u16>,
-) -> Response {
-    let mut response = if peer.uid == 0
-        || peer.uid != state.window.collector_uid()
-        || !peer.in_collector_unit
-        || [header::AUTHORIZATION, header::COOKIE, header::ORIGIN]
-            .iter()
-            .any(|name| headers.contains_key(name))
+async fn guard(State(state): State<Arc<ReadState>>, request: Request, next: Next) -> Response {
+    let authorized_peer =
+        request
+            .extensions()
+            .get::<ConnectInfo<Peer>>()
+            .is_some_and(|ConnectInfo(peer)| {
+                peer.uid != 0 && peer.uid == state.window.collector_uid() && peer.in_collector_unit
+            });
+    let mut response = if !authorized_peer
+        || [
+            header::AUTHORIZATION.as_str(),
+            header::COOKIE.as_str(),
+            header::ORIGIN.as_str(),
+            TOKEN_HEADER,
+            AGENT_TIMER_GRANT_HEADER,
+        ]
+        .iter()
+        .any(|name| request.headers().contains_key(*name))
     {
         StatusCode::UNAUTHORIZED.into_response()
-    } else if method != Method::GET || hour >= HOURS {
-        StatusCode::BAD_REQUEST.into_response()
-    } else if let Ok(slot) = state.read_slot.clone().try_acquire_owned() {
-        let result = tokio::task::spawn_blocking(move || {
-            let _slot = slot;
-            state
-                .window
-                .page(&state.path, hour, crate::ledger_observer::now_ms())
-                .and_then(|page| serde_json::to_value(page).map_err(|_| EvidenceError::Invalid))
-        })
-        .await;
-        match result {
-            Ok(Ok(page)) => Json(page).into_response(),
-            Ok(Err(EvidenceError::Pending)) => StatusCode::ACCEPTED.into_response(),
-            _ => StatusCode::CONFLICT.into_response(),
-        }
     } else {
-        StatusCode::TOO_MANY_REQUESTS.into_response()
+        next.run(request).await
     };
     response.headers_mut().insert(
         header::CACHE_CONTROL,
@@ -143,44 +136,112 @@ async fn page(
     response
 }
 
+async fn page(
+    State(state): State<Arc<ReadState>>,
+    method: Method,
+    Path(hour): Path<u16>,
+) -> Response {
+    if method != Method::GET || hour >= HOURS {
+        StatusCode::BAD_REQUEST.into_response()
+    } else if let Ok(slot) = state.read_slot.clone().try_acquire_owned() {
+        tokio::task::spawn_blocking(move || {
+            let _slot = slot;
+            match state
+                .window
+                .page(&state.path, hour, crate::ledger_observer::now_ms())
+            {
+                Ok(page) => Json(page).into_response(),
+                Err(EvidenceError::Pending) => {
+                    (StatusCode::ACCEPTED, Json(state.window.identity())).into_response()
+                }
+                Err(EvidenceError::Invalid) => StatusCode::CONFLICT.into_response(),
+            }
+        })
+        .await
+        .unwrap_or_else(|_| StatusCode::CONFLICT.into_response())
+    } else {
+        StatusCode::TOO_MANY_REQUESTS.into_response()
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
-    use axum::{body::Body, http::Request};
+    use axum::body::{to_bytes, Body};
+    use serde_json::json;
     use tower::ServiceExt;
 
     #[tokio::test]
-    async fn shadow_read_requires_uid_and_unit_and_exposes_only_get() {
+    async fn shadow_read_guards_credentials_and_cache_at_the_router_boundary() {
+        let start_ms = crate::ledger_observer::now_ms();
+        let window = evidence::tests::window(start_ms);
+        let identity = serde_json::to_value(window.identity()).unwrap();
         let state = Arc::new(ReadState {
             path: "/nonexistent".into(),
-            window: evidence::tests::window(),
+            window,
             read_slot: Arc::new(Semaphore::new(1)),
         });
         let app = router(state);
-        for (uid, in_collector_unit, request, status) in [
-            (0, true, "GET", StatusCode::UNAUTHORIZED),
-            (42, true, "GET", StatusCode::UNAUTHORIZED),
-            (2000, false, "GET", StatusCode::UNAUTHORIZED),
-            (2000, true, "HEAD", StatusCode::BAD_REQUEST),
-            (2000, true, "POST", StatusCode::METHOD_NOT_ALLOWED),
-            (2000, true, "GET", StatusCode::CONFLICT),
+        let route = "/api/v2/capability-read/shadow/0";
+        let bad_hour = "/api/v2/capability-read/shadow/invalid";
+        let out_of_range = "/api/v2/capability-read/shadow/168";
+        let denied = StatusCode::UNAUTHORIZED;
+        let bad_request = StatusCode::BAD_REQUEST;
+        let wrong_method = StatusCode::METHOD_NOT_ALLOWED;
+        let mixed: &[&str] = &[TOKEN_HEADER, AGENT_TIMER_GRANT_HEADER];
+        for (uid, in_collector_unit, method, uri, headers, status) in [
+            (0, true, "GET", route, &[][..], denied),
+            (42, true, "GET", route, &[], denied),
+            (2000, false, "GET", route, &[], denied),
+            (2000, true, "GET", route, &["authorization"], denied),
+            (2000, true, "GET", route, &["cookie"], denied),
+            (2000, true, "GET", route, &["origin"], denied),
+            (2000, true, "GET", route, &[TOKEN_HEADER], denied),
+            (
+                2000,
+                true,
+                "GET",
+                route,
+                &[AGENT_TIMER_GRANT_HEADER],
+                denied,
+            ),
+            (2000, true, "GET", route, mixed, denied),
+            (2000, true, "POST", route, mixed, denied),
+            (2000, true, "HEAD", route, &[], bad_request),
+            (2000, true, "POST", route, &[], wrong_method),
+            (2000, true, "GET", bad_hour, &[], bad_request),
+            (2000, true, "GET", out_of_range, &[], bad_request),
+            (2000, true, "GET", "/unknown", &[], StatusCode::NOT_FOUND),
+            (2000, true, "GET", route, &[], StatusCode::ACCEPTED),
         ] {
+            let mut request = Request::builder()
+                .method(method)
+                .uri(uri)
+                .extension(ConnectInfo(Peer {
+                    uid,
+                    in_collector_unit,
+                }));
+            for name in headers {
+                request = request.header(*name, "fixture");
+            }
             let response = app
                 .clone()
-                .oneshot(
-                    Request::builder()
-                        .method(request)
-                        .uri("/api/v2/capability-read/shadow/0")
-                        .extension(ConnectInfo(Peer {
-                            uid,
-                            in_collector_unit,
-                        }))
-                        .body(Body::empty())
-                        .unwrap(),
-                )
+                .oneshot(request.body(Body::empty()).unwrap())
                 .await
                 .unwrap();
-            assert_eq!(response.status(), status);
+            assert_eq!(response.status(), status, "{method} {uri} {headers:?}");
+            assert_eq!(response.headers()[header::CACHE_CONTROL], "no-store");
+            if status == StatusCode::ACCEPTED {
+                assert_eq!(response.headers()[header::CONTENT_TYPE], "application/json");
+                let raw = to_bytes(response.into_body(), 4096).await.unwrap();
+                let body: serde_json::Value = serde_json::from_slice(&raw).unwrap();
+                assert_eq!(
+                    body,
+                    json!({
+                        "window_sha256": identity["window_sha256"], "start_ms": start_ms, "first_cursor": 7,
+                    })
+                );
+            }
         }
     }
 }

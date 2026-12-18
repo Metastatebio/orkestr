@@ -26,6 +26,7 @@ of `window.json` at startup.
 | `receipt_sha256` | Lower-case SHA-256 of exact legacy-train staging receipt |
 | `projection_sha256` | Lower-case SHA-256 of the reviewed producer and projection inventory, including release, overlays, scope and eligibility policy |
 | `capabilities` | Frozen capability IDs, which the collector checks against the staged catalog |
+| `scope_refs` | Nonempty list of unique approved opaque chat scope references, each 64 lower-case hex characters |
 | `producer_keys` | Four distinct raw Ed25519 public keys as 64 lower-case hex characters, keyed by `expected`, `legacy`, `candidate`, `monitor` |
 
 ## Independent evidence
@@ -58,14 +59,21 @@ Observations carry up to 16 opaque effect references and 16 alerts. Producers
 must hold on overflow or incomplete evidence. A valid zero-activity hour
 still requires four signed empty feeds. Core checks the signatures, plan
 digest, hour, closed fields, bounds, cursor binding and monitor completeness.
+Every expected row must name a capability and chat scope listed in the
+hashed window plan.
 The Host collector checks continuity across hours, rejects held catalog rows
 and uses the pinned reducer to assess parity on the full window.
 
-Core returns 202 before the hour closes or while its sealed files are missing,
+Core returns 202 before the hour closes or while its sealed files are missing.
+The 202 JSON body contains the frozen `window_sha256`, `start_ms` and
+`first_cursor` for the collector's startup check. Core returns
 200 with `window_sha256`, `hour`, `start_ms`, `next_cursor` and a reducer
 `batch` when evidence verifies, and 409 for invalid evidence or after the
 ten-minute sealing deadline. A batch uses inclusive `last_cursor`, with
-JSON null for a sealed empty range. Responses carry `Cache-Control: no-store`.
+JSON null for a sealed empty range. All responses carry
+`Cache-Control: no-store`, including path and method refusals. The socket
+rejects Authorization, Cookie, Origin, capability-token and agent-grant
+headers.
 
 For live readiness, review the exact producer implementations and how each
 establishes completeness from its upstream authority. The API can verify a

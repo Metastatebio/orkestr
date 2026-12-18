@@ -39,12 +39,20 @@ struct Plan {
     receipt_sha256: String,
     projection_sha256: String,
     capabilities: Vec<String>,
+    scope_refs: Vec<String>,
     producer_keys: Keys,
 }
 
 pub(super) struct Window {
     plan: Plan,
     sha256: String,
+}
+
+#[derive(Serialize)]
+pub(super) struct WindowIdentity<'a> {
+    window_sha256: &'a str,
+    start_ms: i64,
+    first_cursor: u64,
 }
 
 #[derive(Deserialize)]
@@ -222,6 +230,9 @@ impl Window {
                         .bytes()
                         .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || b".-".contains(&c))
             })
+            || plan.scope_refs.is_empty()
+            || plan.scope_refs.iter().collect::<HashSet<_>>().len() != plan.scope_refs.len()
+            || !plan.scope_refs.iter().all(|scope| reference(scope))
             || keys.iter().any(|key| !reference(key))
             || keys.into_iter().collect::<HashSet<_>>().len() != 4
         {
@@ -235,6 +246,14 @@ impl Window {
 
     pub(super) fn collector_uid(&self) -> u32 {
         self.plan.collector_uid
+    }
+
+    pub(super) fn identity(&self) -> WindowIdentity<'_> {
+        WindowIdentity {
+            window_sha256: &self.sha256,
+            start_ms: self.plan.start_ms,
+            first_cursor: self.plan.first_cursor,
+        }
     }
 
     fn feed<T: DeserializeOwned>(
@@ -254,10 +273,21 @@ impl Window {
         };
         let raw = read_file("json", MAX_FEED_BYTES)?;
         let signature = read_file("sig", 64)?;
+        self.decode_feed(hour, role, key, &raw, &signature)
+    }
+
+    fn decode_feed<T: DeserializeOwned>(
+        &self,
+        hour: u16,
+        role: &str,
+        key: &str,
+        raw: &[u8],
+        signature: &[u8],
+    ) -> Result<Feed<T>, EvidenceError> {
         // Bind the signature to the feed name even when two empty feeds have
         // identical JSON bodies.
-        verify(role, key, &raw, &signature)?;
-        let feed: Feed<T> = serde_json::from_slice(&raw).map_err(|_| EvidenceError::Invalid)?;
+        verify(role, key, raw, signature)?;
+        let feed: Feed<T> = serde_json::from_slice(raw).map_err(|_| EvidenceError::Invalid)?;
         if feed.window_sha256 != self.sha256 || feed.hour != hour || feed.rows.len() > MAX_ROWS {
             return Err(EvidenceError::Invalid);
         }
@@ -312,7 +342,7 @@ impl Window {
             || monitor.rows.len() != expected.rows.len()
             || !expected.rows.iter().all(|row| {
                 self.plan.capabilities.contains(&row.capability)
-                    && reference(&row.scope_ref)
+                    && self.plan.scope_refs.contains(&row.scope_ref)
                     && reference(&row.input_ref)
             })
         {
