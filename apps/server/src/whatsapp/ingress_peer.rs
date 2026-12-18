@@ -2,8 +2,8 @@
 
 use orkestr_v2_application::{Result, StoreError};
 use orkestr_v2_contracts::whatsapp_transport::ingress::{
-    ChangeKind, GrantSession, InboundRoute, ObserveInbound, SessionGrant, StageInboundAttachment,
-    MAX_CONTROL_BYTES, MAX_MEDIA_BYTES,
+    ChangeKind, GrantSession, InboundDeferred, InboundRoute, ObserveInbound, SessionGrant,
+    StageInboundAttachment, MAX_CONTROL_BYTES, MAX_MEDIA_BYTES,
 };
 use orkestr_v2_contracts::whatsapp_transport::{
     ChatKind, Decimal, EnvelopeV1, FailedOperation, MediaKind, Scope, WireId,
@@ -16,10 +16,12 @@ use serde::Deserialize;
 use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
 use std::io::{self, ErrorKind};
+use std::num::NonZeroU16;
 use tokio::io::{AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt};
 use tokio_rustls::server::TlsStream;
 
 const FRAME_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(30);
+const INGRESS_RETRY_MS: NonZeroU16 = NonZeroU16::new(1_000).unwrap();
 
 /// Serve one already authenticated TLS connection from the WhatsApp Web leaf.
 /// The listener must require client certificates. Core looks up the leaf by
@@ -182,11 +184,18 @@ impl Peer {
                         ChangeKind::Delete => EventKind::Delete,
                     },
                     observed_at_ms: number(&event.observed_at_ms)?,
+                    replay_only: event.replay_only,
                 },
             )
             .await;
         let reserved = match reserved {
-            Ok(reserved) => reserved,
+            Ok(Some(reserved)) => reserved,
+            Ok(None) => {
+                return as_json(&InboundDeferred::Backpressure {
+                    scope: wire_scope,
+                    retry_after_ms: INGRESS_RETRY_MS,
+                });
+            }
             Err(StoreError::NotFound) => return Ok(Value::Null),
             Err(error) => return Err(error),
         };

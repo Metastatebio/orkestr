@@ -30,6 +30,7 @@ export interface ObserveInbound {
   observed_at_ms: Decimal;
   provider_class: WireId;
   provider_message_id: WireId;
+  replay_only?: boolean;
   sender_id?: WireId | null;
   session_epoch: Decimal;
 }
@@ -86,6 +87,14 @@ export interface InboundRoute {
   sequence: Decimal;
 }
 
+export interface InboundDeferredBackpressure {
+  retry_after_ms: number;
+  scope: Scope;
+  state: "backpressure";
+}
+
+export type InboundDeferred = InboundDeferredBackpressure;
+
 export type Sha256 = string;
 
 export interface InboundAttachment {
@@ -104,4 +113,4 @@ export interface StageInboundAttachment {
   session_epoch: Decimal;
 }
 
-export type IngressPayloadV1 = GrantSession | SessionGrant | ObserveInbound | InboundRoute | StageInboundAttachment | IngressReceipt;
+export type IngressPayloadV1 = GrantSession | SessionGrant | ObserveInbound | InboundRoute | InboundDeferred | StageInboundAttachment | IngressReceipt;

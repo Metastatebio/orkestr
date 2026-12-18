@@ -337,6 +337,101 @@ async fn whatsapp_ingress_peer_settles_68391_byte_completion_and_drains_fifo() {
 }
 
 #[tokio::test]
+async fn whatsapp_ingress_peer_retries_a_full_binding_on_the_same_session() {
+    let scratch = Scratch::new();
+    let store = Store::open(&scratch.0.join("core.sqlite")).await.unwrap();
+    setup_peer(&store).await;
+    let (mut client, server) = tokio::io::duplex(8192);
+    let serving = tokio::spawn(serve_frames(
+        server,
+        Peer {
+            store: store.clone(),
+            peer: "fixture-peer".into(),
+            session: None,
+        },
+    ));
+    let session = send(
+        &mut client,
+        rpc("grant_session", json!({"account_id":"fixture-account"})),
+        &[],
+    )
+    .await;
+    let epoch = &session["value"]["session_epoch"];
+    let observe = |index: i32| {
+        json!({
+            "account_id":"fixture-account","chat_id":"2000@c.us","chat_kind":"direct",
+            "session_epoch":epoch,"event_id":format!("event-{index}"),
+            "provider_message_id":format!("source-{index}"),"sender_id":"2000@c.us",
+            "from_me":false,"observed_at_ms":index.to_string(),
+            "change":"message","provider_class":"chat","media_kind":null
+        })
+    };
+    let expect_backpressure: Value = serde_json::from_str(include_str!(concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/../../tests/contracts/whatsapp/v1/ingress-backpressure.json"
+    )))
+    .unwrap();
+    for index in 1..=8 {
+        let route = send(&mut client, rpc("observe_inbound", observe(index)), &[]).await;
+        assert_eq!(route["value"]["sequence"], index.to_string());
+    }
+
+    let ninth = rpc("observe_inbound", observe(9));
+    for _ in 0..2 {
+        assert_eq!(
+            send(&mut client, ninth.clone(), &[]).await,
+            expect_backpressure
+        );
+    }
+    let mut unreserved = observe(9);
+    unreserved["replay_only"] = json!(true);
+    assert_eq!(
+        send(&mut client, rpc("observe_inbound", unreserved), &[]).await,
+        json!({"kind":"response","id":"test-request","ok":true,"value":null})
+    );
+    let mut conflicting = observe(9);
+    conflicting["provider_message_id"] = json!("source-1");
+    assert_eq!(
+        send(&mut client, rpc("observe_inbound", conflicting), &[]).await["ok"],
+        false
+    );
+
+    let mut head = observe(1);
+    head["replay_only"] = json!(true);
+    let route = send(&mut client, rpc("observe_inbound", head), &[]).await;
+    assert_eq!(route["value"]["sequence"], "1");
+    let complete = |index: i32| {
+        rpc(
+            "complete_inbound",
+            json!({
+                "schema_version":1,"kind":"inbound_event","scope":route["value"]["scope"],
+                "session_epoch":epoch,"sequence":index.to_string(),"event_id":format!("event-{index}"),
+                "provider_message_id":format!("source-{index}"),"sender_id":"2000@c.us",
+                "from_me":false,"observed_at_ms":index.to_string(),
+                "change":{"type":"message","text":format!("Input {index}"),"attachments":[]}
+            }),
+        )
+    };
+    let held = send(&mut client, complete(8), &[]).await;
+    assert_eq!(held["value"]["disposition"]["reason"], "earlier_input");
+    let first = send(&mut client, complete(1), &[]).await;
+    assert_eq!(first["value"]["disposition"]["state"], "admitted");
+    let route = send(&mut client, ninth.clone(), &[]).await;
+    assert_eq!(route["value"]["sequence"], "9");
+    let held = send(&mut client, complete(9), &[]).await;
+    assert_eq!(held["value"]["disposition"]["reason"], "earlier_input");
+    assert_eq!(held, send(&mut client, complete(9), &[]).await);
+    assert_eq!(
+        send(&mut client, ninth, &[]).await["value"]["receipt"],
+        held["value"]
+    );
+
+    drop(client);
+    serving.await.unwrap().unwrap();
+    store.close().await;
+}
+
+#[tokio::test]
 async fn whatsapp_ingress_peer_rejects_an_oversized_frame_before_receiving_payload() {
     let scratch = Scratch::new();
     let store = Store::open(&scratch.0.join("core.sqlite")).await.unwrap();
