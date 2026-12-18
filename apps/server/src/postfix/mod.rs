@@ -164,13 +164,16 @@ impl Dispatcher {
             owner_id: &expected.binding.owner_id,
             attachment_count: inspection.attachment_count,
         };
-        let consumer = match self
+        let (consumer, attachment_policy) = match self
             .store
             .reserve_postfix_mail(&delivery, selection.into())
             .await?
         {
             Reservation::Accepted(_) => return Ok(()),
-            Reservation::Pending(consumer) => consumer,
+            Reservation::Pending {
+                consumer,
+                attachment_policy,
+            } => (consumer, attachment_policy),
         };
         let reader_message = match consumer {
             Consumer::Legacy => {
@@ -187,9 +190,11 @@ impl Dispatcher {
                 }
                 let inbox = self.rust_inbox(&expected.binding)?.clone();
                 let key = expected.custody_key.clone();
-                let projection = tokio::task::spawn_blocking(move || inbox.deliver(&key, &raw))
-                    .await
-                    .map_err(|_| DispatchError::Configuration)??;
+                let projection = tokio::task::spawn_blocking(move || {
+                    inbox.deliver(&key, &raw, attachment_policy)
+                })
+                .await
+                .map_err(|_| DispatchError::Configuration)??;
                 Some(projection)
             }
         };
