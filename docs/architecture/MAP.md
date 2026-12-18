@@ -6,8 +6,8 @@ and the tracked files. Do not edit by hand; CI regenerates it and fails on a dif
 | Directory | Purpose | Files | Languages (files) |
 |---|---|---|---|
 | [`acceptance`](../../acceptance/README.md) | Black-box acceptance harnesses run against a built candidate: Rust fixture checks, Python release-readiness and qualification scripts, and the managed-browser suites. | 99 | JS/TS 68, Python 12, Rust 11, Markdown 7, JSON 1 |
-| [`apps`](../../apps/README.md) | Deployable Rust applications: Core (`server`) and the web app (`ui`). | 951 | Rust 804, JS/TS 121, Markdown 3, TOML 3, JSON 1, Shell 1 |
-| &nbsp;&nbsp;[`apps/server`](../../apps/server/README.md) | Core: the local HTTP API (machine Bearer and browser cookie authentication), owner login, routing and the owned persistent state. | 538 | Rust 536, Markdown 1, TOML 1 |
+| [`apps`](../../apps/README.md) | Deployable Rust applications: Core (`server`) and the web app (`ui`). | 952 | Rust 805, JS/TS 121, Markdown 3, TOML 3, JSON 1, Shell 1 |
+| &nbsp;&nbsp;[`apps/server`](../../apps/server/README.md) | Core: the local HTTP API (machine Bearer and browser cookie authentication), owner login, routing and the owned persistent state. | 539 | Rust 537, Markdown 1, TOML 1 |
 | &nbsp;&nbsp;[`apps/ui`](../../apps/ui/README.md) | The web app: a Dioxus UI compiled to WebAssembly and served by Core. | 412 | Rust 268, JS/TS 121, TOML 2, JSON 1, Markdown 1, Shell 1 |
 | [`capabilities`](../../capabilities/README.md) | Generic capability packages (skills, watchers, hooks, host tools) with their `orkestr.yaml` manifests, schemas and fixtures. | 162 | JSON 44, YAML 23, Markdown 19, Python 18, JS/TS 8, Shell 2, SQL 1 |
 | [`ci`](../../ci/README.md) | Headless browser rendering suites for the UI, the pinned browser tooling and CI hygiene policy files. | 92 | JS/TS 81, JSON 6, Markdown 5 |

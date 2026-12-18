@@ -40,6 +40,8 @@ struct Config {
     legacy_url: String,
     legacy_token_file: PathBuf,
     legacy_spool: PathBuf,
+    #[serde(default)]
+    rust_mailboxes: std::collections::BTreeMap<String, super::RustInbox>,
 }
 
 impl PostfixService {
@@ -75,9 +77,17 @@ impl PostfixService {
             legacy_url,
             legacy_token_file,
             legacy_spool,
+            rust_mailboxes,
         } = config;
         let legacy = super::Legacy::new(&legacy_url, &legacy_token_file, legacy_spool)?;
         if queue_namespace.is_empty() || queue_namespace.len() > 128 {
+            return Err(DispatchError::Configuration);
+        }
+        let mut destinations = std::collections::BTreeSet::new();
+        if !rust_mailboxes
+            .values()
+            .all(|inbox| destinations.insert(&inbox.inbox))
+        {
             return Err(DispatchError::Configuration);
         }
         let directory = std::fs::symlink_metadata(&socket_dir)?;
@@ -109,6 +119,7 @@ impl PostfixService {
                 legacy,
                 route_file,
                 queue_namespace,
+                rust_mailboxes,
             },
             routes: Mutex::new(Some(routes)),
             _lock: lock,
@@ -219,7 +230,7 @@ async fn deliver(State(state): State<Arc<StateData>>, request: Request) -> Statu
             .ok_or(DispatchError::Input)?;
         let envelope: Envelope =
             serde_json::from_slice(&body[..newline]).map_err(|_| DispatchError::Input)?;
-        let raw = &body[newline + 1..];
+        let raw = body.slice(newline + 1..);
         if raw.len() > MAX_MESSAGE_BYTES {
             return Err(DispatchError::Input);
         }
