@@ -20,9 +20,12 @@ The optional `complete_inbound` request accepts the existing inbound envelope
 and returns the durable receipt. An older leaf can recover the same receipt
 through `observe_inbound` after losing a completion response. For pending
 media, Core records a terminal refusal on an invalid attachment report or
-after five timeout or transport unavailable reports. Core retains the count
-across reconnects and restarts. The leaf can reobserve, stage and complete
-a pending event using its original identity.
+after five distinct timeout or transport unavailable attempts. The source
+event and the failure's `observed_at_ms` identify an attempt. A replay keeps
+that timestamp when submitted under a new session epoch. Core records the
+attempt with the held receipt so duplicates cannot spend the budget across
+reconnects or restarts. The leaf can reobserve, stage and complete a pending
+event using its original identity.
 
 ## Custody and settlement
 
@@ -37,9 +40,12 @@ a pending event using its original identity.
   the ordinary execution-window and source-run fences. A full queue holds
   owner edits with their original body so Core can apply them after capacity
   becomes available.
-- Control frames are limited to 64 KiB. Core bounds rendered text to 32 KiB,
-  media to eight attachments and 16 MiB per event, staged media to 64 MiB per
-  binding, and scoped images to 10 MiB. The media allowlist covers scoped image,
+- The peer accepts control frames up to the leaf's 256 KiB frame limit. Core
+  limits the stored change to 64 KiB and rendered text to 32 KiB. A completion
+  beyond the frame limit requires a bounded inbound
+  `unsupported_message_class` failure with the reserved scope and event ID.
+  Core limits media to eight attachments and 16 MiB per event, staged media
+  to 64 MiB per binding, and scoped images to 10 MiB. The allowlist covers scoped image,
   PDF and plain-text inputs. Staging applies Core's existing attachment
   encryption policy and hides the objects from attachment list/read/export
   until admission links them. A failed download cannot admit the caption by
@@ -78,6 +84,8 @@ policy and verify the corresponding data and transport support.
   W3-02 still needs that recovery driver. Self-originated callbacks also
   need the outbound correlation implemented with W3-04 so an echo cannot
   claim owner authority.
+- Before enrollment, the leaf must report the bounded failure above when it
+  cannot frame a completion for an existing reservation.
 - Core records each event separately and uses the ordinary Core queue.
   Review the Legacy same-author three-second burst policy, hold/backlog
   capacity and expiry, participant refusal replies, coordinator attachment,

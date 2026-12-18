@@ -670,6 +670,7 @@ mod review_regressions {
                     &group(),
                     &wire(media.event_id),
                     FailureCode::InvalidAttachment,
+                    30,
                 )
                 .await
                 .unwrap()
@@ -710,12 +711,21 @@ mod review_regressions {
         let pending = IngressDisposition::Held {
             reason: HoldReason::MediaPending,
         };
-        for code in [
-            FailureCode::TransportTimeout,
-            FailureCode::TransportUnavailable,
+        let first_attempt = 9_007_199_254_740_993;
+        let second_attempt = 9_007_199_254_740_992;
+        for (code, observed_at_ms) in [
+            (FailureCode::TransportTimeout, first_attempt),
+            (FailureCode::TransportUnavailable, second_attempt),
+            (FailureCode::TransportTimeout, first_attempt),
         ] {
             let receipt = store
-                .record_whatsapp_ingress_failure(&session, &group(), &wire(media.event_id), code)
+                .record_whatsapp_ingress_failure(
+                    &session,
+                    &group(),
+                    &wire(media.event_id),
+                    code,
+                    observed_at_ms,
+                )
                 .await
                 .unwrap()
                 .unwrap();
@@ -743,13 +753,19 @@ mod review_regressions {
 
         let store = Store::open(&path).await.unwrap();
         let session = start_session(&store).await;
-        for expected in [pending.clone(), pending, REFUSED] {
+        for (observed_at_ms, expected) in [
+            (first_attempt, pending.clone()),
+            (31, pending.clone()),
+            (30, pending),
+            (32, REFUSED),
+        ] {
             let receipt = store
                 .record_whatsapp_ingress_failure(
                     &session,
                     &group(),
                     &wire(media.event_id),
                     FailureCode::TransportTimeout,
+                    observed_at_ms,
                 )
                 .await
                 .unwrap()
@@ -817,6 +833,36 @@ mod review_regressions {
             replayed(reserve(&store, &session, &tail).await).disposition,
             IngressDisposition::Admitted { .. }
         ));
+    }
+
+    #[tokio::test]
+    async fn unframeable_completion_failure_refuses_incomplete_media() {
+        let dir = crate::capability_registry::tests::Scratch::new();
+        let (store, _, _, session) = setup(&dir.db()).await;
+        let mut input = fixture_input("media-head", "provider-media", "owner", EventKind::Message);
+        input.expects_media = true;
+        let reservation = reserve(&store, &session, &input).await;
+        let caption = completion(&input, reservation.sequence, message("caption"));
+        let held = complete(&store, &session, &caption).await.unwrap();
+        assert_eq!(
+            held.disposition,
+            IngressDisposition::Held {
+                reason: HoldReason::MediaPending
+            }
+        );
+        let refusal = store
+            .record_whatsapp_ingress_failure(
+                &session,
+                &group(),
+                &wire(input.event_id),
+                FailureCode::UnsupportedMessageClass,
+                30,
+            )
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(refusal.disposition, REFUSED);
+        assert_eq!(replayed(reserve(&store, &session, &input).await), refusal);
     }
 
     #[tokio::test]

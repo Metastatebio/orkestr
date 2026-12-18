@@ -8,7 +8,12 @@ use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
-pub const MAX_CONTROL_BYTES: usize = 65_536;
+/// Maximum UTF-8 bytes in a control frame, shared with the WhatsApp Web leaf.
+/// If a completion cannot fit, report an inbound `unsupported_message_class`
+/// failure tied to the reserved scope and event so Core can settle it.
+pub const MAX_CONTROL_BYTES: usize = 256 * 1024;
+/// The separate limit on the normalized change that Core may persist.
+pub const MAX_INGRESS_PAYLOAD_BYTES: usize = 65_536;
 pub const MAX_MEDIA_BYTES: usize = 16 * 1024 * 1024;
 
 #[cfg_attr(test, derive(JsonSchema))]
