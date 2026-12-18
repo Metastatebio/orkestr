@@ -32,6 +32,7 @@ impl Store {
             .dispatch_watcher_version(&mut tx, binding, grant)
             .await?;
         let claim = watchers::claim(
+            self,
             &mut tx,
             &broker.owner.to_string(),
             now_ms(),
@@ -139,7 +140,7 @@ impl Store {
                     } else {
                         FailureCode::WorkerFailed
                     };
-                    watchers::fail(tx, &timer, manifest.v1(), now, failure).await?;
+                    watchers::fail(self, tx, &timer, manifest.v1(), now, failure).await?;
                 }
             }
         }

@@ -2,8 +2,10 @@
 
 Production dispatch remains disabled. Core's dispatch marker and the broker's
 `CoreHttp.DISPATCH_VERSION` are unset. Tests explicitly select a version. The
-private registry socket's existing enable guard still applies. The regular
-HTTP listener never accepts dispatch requests or capability read credentials.
+private registry socket's enable guard applies to discovery and new dispatch.
+Migration 0139 keeps the private settle and abandon routes available even
+when the dispatch marker or gateway flag is off. The regular HTTP listener
+never accepts dispatch requests or capability read credentials.
 
 The broker verifies the Core UID before sending any credentials. Core serves
 start, settle and abandon only to Root peers of its private Unix listener.
@@ -52,10 +54,13 @@ UUIDs for recovery. The receipt continues fencing retirement, rollback and
 any watcher attempt until it is settled or abandoned. Either action resolves
 the alert.
 
-To abandon an overdue receipt, configure the optional Ed25519
-`abandon_public_key` as 64 hex characters in Root-owned
-`dispatch-brokers.json`. Send an envelope with string fields `payload` and
-`signature` to `POST /internal/v1/capability-dispatch/abandon` as Root. The
+The Root operator provisions an Ed25519 key in OpenBao Transit and pins its
+public half as `abandon_public_key` in Root-owned `dispatch-brokers.json`.
+Use the Host repo's `orkestr-openbao capability-abandon` command with the
+invocation and original deployment UUIDs from the overdue alert. The command
+signs through the Root-only AppRole and submits directly to Core. The
+private endpoint `POST /internal/v1/capability-dispatch/abandon` accepts
+an envelope with string fields `payload` and `signature`. The
 signature is hex Ed25519 over the UTF-8 bytes of
 `orkestr-capability-dispatch-abandon-v1`, a newline and the exact payload
 string. That string is a JSON object with `invocation`, the receipt's
@@ -64,9 +69,16 @@ original `deployment`, `expires_at_ms` in the next five minutes and
 when the host has rebooted since admission. On the same boot, use
 `{"kind":"stopped","stop":{...}}`, with the exact service name, current boot
 UUID, observation timestamp in milliseconds, closed admission and an empty
-cgroup. Core checks the boot UUID against the local kernel. Verified
+cgroup. Core checks the boot UUID against the local kernel. For same-boot
+abandonment Core queries systemd for the exact transient unit, refuses an
+active unit or pending job, and reads the kernel's cgroup v2 population state
+under `system.slice`. A populated or unreadable group blocks abandonment. Verified
 abandonment records a timed-out outcome and the signed evidence in the
 receipt.
+
+An HTTP 409 during broker settlement raises one error-priority journal alert
+per pending invocation, including its UUID. The broker retains the entry and
+retries until Core acknowledges it.
 
 Root runner configuration specifies the Core read socket UID and GID.
 Read-bearing runners use a private network namespace, a separate dynamic UID,

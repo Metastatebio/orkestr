@@ -160,8 +160,8 @@ impl Store {
         Ok(DispatchSettlement::Receipt(saved))
     }
 
-    /// The private listener verifies the operator signature and reads the
-    /// local boot ID before calling this method.
+    /// The private listener verifies the operator signature, local boot ID
+    /// and same-boot unit state before calling this method.
     pub async fn abandon_capability_dispatch(
         &self,
         request: &DispatchAbandon,
@@ -191,7 +191,9 @@ impl Store {
                 now
             }
             AbandonEvidence::Stopped { stop }
-                if stop.valid(request.invocation) && stop.boot_id == current_boot =>
+                if stop.valid(request.invocation)
+                    && stop.boot_id == current_boot
+                    && stop.boot_id.to_string() == receipt.boot_id =>
             {
                 stop.observed_at_ms
             }

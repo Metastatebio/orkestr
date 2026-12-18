@@ -17,6 +17,17 @@ pub const ABANDON_PATH: &str = "/internal/v1/capability-dispatch/abandon";
 pub const START_PATH: &str = "/internal/v1/capability-dispatch/start";
 pub const SETTLE_PATH: &str = "/internal/v1/capability-dispatch/settle";
 
+impl Store {
+    pub async fn dispatch_migration_applied(&self) -> Result<bool> {
+        sqlx::query_scalar(
+            "SELECT EXISTS(SELECT 1 FROM _sqlx_migrations WHERE version=139 AND success=1)",
+        )
+        .fetch_one(&self.pool)
+        .await
+        .map_err(unavailable)
+    }
+}
+
 #[derive(Clone, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 pub struct DispatchScope {

@@ -24,10 +24,19 @@ impl Connected<IncomingStream<'_, UnixListener>> for BrokerPeer {
 
 /// This router is served exclusively on the Core-owned private Unix socket.
 /// Root supplies the chat of the original process-attested MCP caller.
-pub fn serve_gateway_discovery(
+pub async fn serve_gateway_discovery(
     state: AppState,
     home: &FsPath,
-) -> io::Result<tokio::task::JoinHandle<()>> {
+    gateway_enabled: bool,
+) -> io::Result<Option<tokio::task::JoinHandle<()>>> {
+    let recovery = state
+        .store
+        .dispatch_migration_applied()
+        .await
+        .map_err(|_| io::Error::other("capability dispatch migration unavailable"))?;
+    if !gateway_enabled && !recovery {
+        return Ok(None);
+    }
     let uid = rustix::process::geteuid().as_raw();
     for dir in home.ancestors() {
         let meta = fs::symlink_metadata(dir)?;
@@ -43,15 +52,23 @@ pub fn serve_gateway_discovery(
         }
     }
     let listener = bind(home, SOCKET_NAME, uid, 0o600)?;
-    let read = if orkestr_v2_store_sqlite::capability_registry::read::DISPATCH_VERSION.is_some() {
+    let version = (gateway_enabled && recovery)
+        .then_some(orkestr_v2_store_sqlite::capability_registry::read::DISPATCH_VERSION)
+        .flatten();
+    let read = if version.is_some() {
         Some(bind(home, READ_SOCKET, uid, 0o660)?)
     } else {
         None
     };
-    let app = chat_routes()
-        .merge(super::dispatch::router())
+    let discovery_routes = if gateway_enabled {
+        chat_routes()
+    } else {
+        Router::new()
+    };
+    let app = discovery_routes
+        .merge(super::dispatch::router(recovery, version))
         .with_state(state.clone());
-    Ok(tokio::spawn(async move {
+    Ok(Some(tokio::spawn(async move {
         let discovery = axum::serve(
             listener,
             app.into_make_service_with_connect_info::<BrokerPeer>(),
@@ -71,7 +88,7 @@ pub fn serve_gateway_discovery(
         } else if discovery.await.is_err() {
             eprintln!("capability registry: discovery socket stopped");
         }
-    }))
+    })))
 }
 
 fn bind(home: &FsPath, name: &str, uid: u32, mode: u32) -> io::Result<UnixListener> {

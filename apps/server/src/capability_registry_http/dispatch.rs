@@ -1,12 +1,14 @@
 use super::*;
 use orkestr_v2_store_sqlite::capability_registry::{
     dispatch::{
-        broker_digest, DispatchAbandon, DispatchAuthorization, DispatchBroker, DispatchScope,
-        DispatchSettle, DispatchStart, WatcherBinding, ABANDON_PATH, BROKER_HEADER, SETTLE_PATH,
-        SETTLE_TOKEN_HEADER, START_PATH,
+        broker_digest, AbandonEvidence, DispatchAbandon, DispatchAuthorization, DispatchBroker,
+        DispatchScope, DispatchSettle, DispatchStart, WatcherBinding, ABANDON_PATH, BROKER_HEADER,
+        SETTLE_PATH, SETTLE_TOKEN_HEADER, START_PATH,
     },
-    read::{DISPATCH_VERSION, TOKEN_HEADER},
+    read::TOKEN_HEADER,
 };
+
+mod stop;
 
 const PURPOSE: &str = "capability-dispatch-v1";
 
@@ -116,11 +118,8 @@ fn hex64(value: &str) -> bool {
 #[derive(Clone, Copy)]
 struct Version(u32);
 
-pub(super) fn router() -> Router<AppState> {
-    match DISPATCH_VERSION {
-        Some(version) => enabled(version, RecordSource::Host),
-        None => Router::new(),
-    }
+pub(super) fn router(recovery: bool, version: Option<u32>) -> Router<AppState> {
+    routes(recovery, version, RecordSource::Host)
 }
 
 #[derive(Clone, Default)]
@@ -128,7 +127,10 @@ enum RecordSource {
     #[default]
     Host,
     #[cfg(test)]
-    Fixture(std::sync::Arc<records::Records>),
+    Fixture {
+        records: std::sync::Arc<records::Records>,
+        cgroups: std::path::PathBuf,
+    },
 }
 
 impl RecordSource {
@@ -138,17 +140,35 @@ impl RecordSource {
                 records::host_records().map_err(failure)?,
             )),
             #[cfg(test)]
-            Self::Fixture(records) => Ok(records.clone()),
+            Self::Fixture { records, .. } => Ok(records.clone()),
+        }
+    }
+
+    async fn unit_stopped(&self, unit: &str) -> bool {
+        match self {
+            Self::Host => stop::verified(unit).await,
+            #[cfg(test)]
+            Self::Fixture { cgroups, .. } => stop::empty_group(cgroups, unit),
         }
     }
 }
 
-fn enabled(version: u32, records: RecordSource) -> Router<AppState> {
-    Router::new()
-        .route(START_PATH, get(ready).post(start))
+fn routes(recovery: bool, version: Option<u32>, records: RecordSource) -> Router<AppState> {
+    if !recovery {
+        return Router::new();
+    }
+    let recovery_routes = Router::new()
         .route(SETTLE_PATH, post(settle))
-        .route(ABANDON_PATH, post(abandon))
-        .layer(Extension(Version(version)))
+        .route(ABANDON_PATH, post(abandon));
+    let routes = match version {
+        Some(version) => recovery_routes.merge(
+            Router::new()
+                .route(START_PATH, get(ready).post(start))
+                .layer(Extension(Version(version))),
+        ),
+        None => recovery_routes,
+    };
+    routes
         .layer(Extension(records))
         .layer(DefaultBodyLimit::max(REGISTRY_BODY_MAX))
 }
@@ -325,8 +345,8 @@ async fn abandon(
         return Err(unauthorized());
     }
     let signed = body(input)?;
-    let records = records.open()?;
-    let (policy, _guard) = records.dispatch_policy().map_err(failure)?;
+    let policy_records = records.open()?;
+    let (policy, _guard) = policy_records.dispatch_policy().map_err(failure)?;
     let key = policy
         .abandon_public_key
         .and_then(|key| decode_hex::<32>(key.as_str()))
@@ -340,13 +360,22 @@ async fn abandon(
         .map_err(|_| unauthorized())?;
     let request: DispatchAbandon =
         serde_json::from_str(&signed.payload).map_err(|_| failure(ResourceError::Invalid))?;
+    let boot = current_boot_id()?;
+    if let AbandonEvidence::Stopped { stop } = &request.evidence {
+        let unit = format!("orkestr-cap-{}.service", request.invocation);
+        if stop.unit != unit || stop.boot_id != boot || !stop.admission_closed || !stop.cgroup_empty
+        {
+            return Err(failure(ResourceError::Invalid));
+        }
+        if !records.unit_stopped(&unit).await {
+            return Err(failure(ResourceError::Conflict(
+                "capability_dispatch_stop_unverified",
+            )));
+        }
+    }
     let receipt = state
         .store
-        .abandon_capability_dispatch(
-            &request,
-            current_boot_id()?,
-            &serde_json::json!({"abandon": signed}),
-        )
+        .abandon_capability_dispatch(&request, boot, &serde_json::json!({"abandon": signed}))
         .await
         .map_err(failure)?;
     Ok(reply(receipt))
@@ -542,11 +571,13 @@ mod tests {
         ] {
             fs::set_permissions(root.join(file), fs::Permissions::from_mode(0o600)).unwrap();
         }
-        let app = enabled(
-            1,
-            RecordSource::Fixture(Arc::new(records::dispatch_fixture(&root))),
-        )
-        .with_state(lab.state.clone());
+        let cgroups = root.join("system.slice");
+        fs::create_dir(&cgroups).unwrap();
+        let records = RecordSource::Fixture {
+            records: Arc::new(records::dispatch_fixture(&root)),
+            cgroups: cgroups.clone(),
+        };
+        let app = routes(true, Some(1), records.clone()).with_state(lab.state.clone());
         let request_id = Uuid::new_v4();
         let mut call = json!({"scope":{"owner":owner,"conversation":chat,"run":run.provider.run.run_id,
             "fence":run.provider.run.dispatch_fence},"id":"example.dispatch","version":"1.0.0","operation":"lookup",
@@ -783,6 +814,19 @@ mod tests {
         .await
         .unwrap();
 
+        assert!(store.dispatch_migration_applied().await.unwrap());
+        let no_migration = routes(false, Some(1), records.clone()).with_state(lab.state.clone());
+        assert_eq!(
+            request(&no_migration, SETTLE_PATH, true, &[], &json!({}))
+                .await
+                .0,
+            StatusCode::NOT_FOUND
+        );
+        let app = routes(true, None, records).with_state(lab.state.clone());
+        assert_eq!(
+            request(&app, START_PATH, true, &pair, &call).await.0,
+            StatusCode::NOT_FOUND
+        );
         let signed = sign(&abandon);
         assert_eq!(
             request(&public, ABANDON_PATH, true, &[], &signed).await.0,
@@ -828,6 +872,20 @@ mod tests {
             StatusCode::BAD_REQUEST
         );
         abandon["evidence"]["stop"]["cgroup_empty"] = json!(true);
+        let group = cgroups.join(format!("orkestr-cap-{stop_case}.service"));
+        fs::create_dir(&group).unwrap();
+        for events in [None, Some("populated 1\nfrozen 0\n")] {
+            if let Some(events) = events {
+                fs::write(group.join("cgroup.events"), events).unwrap();
+            }
+            assert_eq!(
+                request(&app, ABANDON_PATH, true, &[], &sign(&abandon))
+                    .await
+                    .0,
+                StatusCode::CONFLICT
+            );
+        }
+        fs::write(group.join("cgroup.events"), "populated 0\nfrozen 0\n").unwrap();
         assert_eq!(
             request(&app, ABANDON_PATH, true, &[], &sign(&abandon))
                 .await

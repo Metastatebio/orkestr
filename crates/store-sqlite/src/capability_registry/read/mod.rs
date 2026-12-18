@@ -336,8 +336,7 @@ async fn token_scope(tx: &mut SqliteConnection, token_hash: &str, now: i64) -> R
              LEFT JOIN agent_timer_grants ag ON ag.owner_id=v.owner_id AND ag.conversation_id=a.conversation_id
              WHERE t.token_hash=?1
              UNION ALL
-             SELECT d.owner_id,a.conversation_id,t.domains,c.sequence AS input_sequence,
-               (SELECT coalesce(max(rowid),0) FROM owner_input_retirements) AS retirement_tip,
+             SELECT d.owner_id,a.conversation_id,t.domains,
                (t.revoked=0 AND a.outcome='running' AND a.deadline_at_ms>?2
                 AND v.lifecycle='active' AND v.current_install=1
                 AND v.health_ok=1 AND v.health_observed_at_ms<=?2 AND v.health_valid_until_ms>?2
