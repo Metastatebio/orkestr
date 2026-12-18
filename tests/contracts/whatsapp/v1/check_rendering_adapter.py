@@ -63,18 +63,26 @@ assert work_notices._line(notice, None, 1000).encode() == adapter["work_started"
 
 
 class SyntheticRenderApi:
-    def __init__(self, row):
+    def __init__(self, row, response):
         self.row = row
+        self.response = response
 
     def call(self, method, route, payload):
         assert (method, route, payload) == ("POST", "/settings/render", {"text": self.row["input"]})
-        return self.row["core"]
+        return self.row[self.response]
+
+
+def adapter_outcome(row, response):
+    try:
+        text = Worker.render_final(SyntheticRenderApi(row, response), row["input"])
+        return {"state": "suppressed"} if text is None else {"state": "deliver", "text": text}
+    except Refused as error:
+        return {"state": "refused", "reason": str(error)}
 
 
 for row in fixture["no_reply"]:
-    try:
-        text = Worker.render_final(SyntheticRenderApi(row), row["input"])
-        outcome = {"state": "suppressed"} if text is None else {"state": "deliver", "text": text}
-    except Refused as error:
-        outcome = {"state": "refused", "reason": str(error)}
-    assert outcome == row["adapter"], row["name"]
+    assert adapter_outcome(row, "legacy_api") == row["legacy_adapter"], row["name"]
+    expected = {"state": "suppressed"} if row["render"]["outcome"] == "silent" else {
+        "state": "deliver", "text": row["render"]["text"]
+    }
+    assert adapter_outcome(row, "core") == expected, row["name"]

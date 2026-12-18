@@ -142,21 +142,27 @@
       "group": 0,
       "author": "owner",
       "input": "routine",
-      "text": "Sample saved. Grüße 👋\n\n—\n*This thread*\n🔵 Working · Sample verification\n\n—\n*Needs you here (1)*\n1 · Which legal address goes on the cover page? Reply 1 + answer\n\nGoal 1: Publish a sample · +1 goal · Open: 2 tasks · 1 decision\n\n🤖 codex fixture-model/high · Agent · msg:*final*\ncodex wk: 80%\nclaude 5h: 90% (1h30) wk: 70%\nq:1 · load:25% · api:0% · help:/help"
+      "text": "Sample saved. Grüße 👋\n\n—\n*This thread*\n🔵 Working · Sample verification\n\n—\n*Needs you here (1)*\n1 · Which legal address goes on the cover page? Reply 1 + answer\n\nGoal 1: Publish a sample · +1 goal · Open: 2 tasks · 1 decision\n\n🤖 codex fixture-model/high · Agent · msg:*final*\ncodex wk: 80%\nclaude 5h: 90% (1h30) wk: 70%\nq:1 · load:25% · api:0% · help:/help",
+      "audience": "owner",
+      "recipient": "owner-fixture@g.us"
     },
     {
       "name": "participant_group_final",
       "group": 1,
       "author": "participant",
       "input": "quiet",
-      "text": "Sample saved. Grüße 👋\n\n—\n*Needs you here (1)*\n1 · Which legal address goes on the cover page? Reply 1 + answer\n\n🤖 codex fixture-model/high · Agent · msg:*final*\ncodex wk: 80%\nclaude 5h: 90% (1h30) wk: 70%\nq:1 · load:25% · api:0% · help:/help"
+      "text": "Sample saved. Grüße 👋\n\n—\n*Needs you here (1)*\n1 · Which legal address goes on the cover page? Reply 1 + answer\n\n🤖 codex fixture-model/high · Agent · msg:*final*\ncodex wk: 80%\nclaude 5h: 90% (1h30) wk: 70%\nq:1 · load:25% · api:0% · help:/help",
+      "audience": "participants",
+      "recipient": "shared-fixture@g.us"
     },
     {
       "name": "group_debug_footer_off",
       "group": 2,
       "author": "owner",
       "input": "quiet",
-      "text": "Sample saved. Grüße 👋\n\n—\n*Needs you here (1)*\n1 · Which legal address goes on the cover page? Reply 1 + answer"
+      "text": "Sample saved. Grüße 👋\n\n—\n*Needs you here (1)*\n1 · Which legal address goes on the cover page? Reply 1 + answer",
+      "audience": "owner",
+      "recipient": "quiet-fixture@g.us"
     },
     {
       "name": "isolated_group_debug_footer_off",
@@ -164,7 +170,9 @@
       "author": "participant",
       "input": "quiet",
       "isolated": true,
-      "text": "Sample saved. Grüße 👋\n\n—\n*Needs you here (1)*\n1 · Which legal address goes on the cover page? Reply 1 + answer"
+      "text": "Sample saved. Grüße 👋\n\n—\n*Needs you here (1)*\n1 · Which legal address goes on the cover page? Reply 1 + answer",
+      "audience": "participants",
+      "recipient": "shared-fixture@g.us"
     },
     {
       "name": "verified_owner_work_notice",
@@ -172,7 +180,9 @@
       "author": "owner",
       "input": "work_started",
       "work_notice": true,
-      "text": "🔵 Started · Sample verification\n\n🤖 Agent · msg:*update*\ncodex wk: 80%\nclaude 5h: 90% (1h30) wk: 70%\nq:1 · load:25% · api:0% · help:/help"
+      "text": "🔵 Started · Sample verification\n\n🤖 Agent · msg:*update*\ncodex wk: 80%\nclaude 5h: 90% (1h30) wk: 70%\nq:1 · load:25% · api:0% · help:/help",
+      "audience": "owner",
+      "recipient": "owner-fixture@g.us"
     },
     {
       "name": "group_system_notice",
@@ -180,7 +190,9 @@
       "author": "owner",
       "input": "system",
       "system_notice": true,
-      "text": "🚨 Sample verification unavailable\n\ncodex wk: 80%\nclaude 5h: 90% (1h30) wk: 70%\nq:1 · load:25% · api:0% · help:/help"
+      "text": "🚨 Sample verification unavailable\n\ncodex wk: 80%\nclaude 5h: 90% (1h30) wk: 70%\nq:1 · load:25% · api:0% · help:/help",
+      "audience": "participants",
+      "recipient": "shared-fixture@g.us"
     }
   ],
   "operator_body": "🚨 Sample verification unavailable",
@@ -190,71 +202,347 @@
       "name": "operator_owner_group",
       "group": 0,
       "stacked": true,
-      "text": "🚨 Sample verification unavailable\n\ncodex wk: 80%\nclaude 5h: 90% (1h30) wk: 70%\nq:0 · load:25% · api:0% · help:/help"
+      "text": "🚨 Sample verification unavailable\n\ncodex wk: 80%\nclaude 5h: 90% (1h30) wk: 70%\nq:0 · load:25% · api:0% · help:/help",
+      "audience": "owner",
+      "recipient": "owner-fixture@g.us"
     },
     {
       "name": "operator_shared_group",
       "group": 1,
       "stacked": false,
-      "text": "🚨 Sample verification unavailable\n\ncodex wk: 80%\nclaude 5h: 90% (1h30) wk: 70%\nq:0 · load:25% · api:0% · help:/help"
+      "text": "🚨 Sample verification unavailable\n\ncodex wk: 80%\nclaude 5h: 90% (1h30) wk: 70%\nq:0 · load:25% · api:0% · help:/help",
+      "audience": "participants",
+      "recipient": "shared-fixture@g.us"
     },
     {
       "name": "operator_suppressed_footer",
       "group": 2,
       "stacked": false,
-      "text": "🚨 Sample verification unavailable"
+      "text": "🚨 Sample verification unavailable",
+      "audience": "owner",
+      "recipient": "quiet-fixture@g.us"
     },
     {
       "name": "operator_direct_text",
       "group": null,
       "stacked": false,
-      "text": "🚨 Sample verification unavailable"
+      "text": "🚨 Sample verification unavailable",
+      "audience": "owner",
+      "recipient": "direct-fixture@c.us"
     }
   ],
   "no_reply": [
     {
-      "name": "honor_enabled",
+      "name": "owner_honor_enabled_bare",
+      "group": 0,
       "input": "NO_REPLY",
       "honor_no_reply": true,
       "reply_prefix": null,
+      "reply_footer": null,
+      "legacy_api": {
+        "outcome": "suppressed",
+        "reason": "no_reply"
+      },
+      "legacy_adapter": {
+        "state": "suppressed"
+      },
+      "legacy_relay_raw_silent": true,
+      "legacy_relay_export_silent": null,
       "core": {
         "outcome": "suppressed",
         "reason": "no_reply"
       },
-      "adapter": {
-        "state": "suppressed"
-      },
-      "bare_relay_silent": null
+      "render": {
+        "outcome": "silent",
+        "receipt": {
+          "settings_revision": 42,
+          "reason": "no_reply"
+        }
+      }
     },
     {
-      "name": "honor_disabled_bare",
+      "name": "owner_honor_enabled_decorated",
+      "group": 0,
+      "input": "NO_REPLY",
+      "honor_no_reply": true,
+      "reply_prefix": "agent:",
+      "reply_footer": "closing footer",
+      "legacy_api": {
+        "outcome": "suppressed",
+        "reason": "no_reply"
+      },
+      "legacy_adapter": {
+        "state": "suppressed"
+      },
+      "legacy_relay_raw_silent": true,
+      "legacy_relay_export_silent": null,
+      "core": {
+        "outcome": "suppressed",
+        "reason": "no_reply"
+      },
+      "render": {
+        "outcome": "silent",
+        "receipt": {
+          "settings_revision": 42,
+          "reason": "no_reply"
+        }
+      }
+    },
+    {
+      "name": "participant_honor_enabled_bare",
+      "group": 1,
+      "input": " \tNO_REPLY\n ",
+      "honor_no_reply": true,
+      "reply_prefix": null,
+      "reply_footer": null,
+      "legacy_api": {
+        "outcome": "suppressed",
+        "reason": "no_reply"
+      },
+      "legacy_adapter": {
+        "state": "suppressed"
+      },
+      "legacy_relay_raw_silent": true,
+      "legacy_relay_export_silent": null,
+      "core": {
+        "outcome": "suppressed",
+        "reason": "no_reply"
+      },
+      "render": {
+        "outcome": "silent",
+        "receipt": {
+          "settings_revision": 42,
+          "reason": "no_reply"
+        }
+      }
+    },
+    {
+      "name": "participant_honor_enabled_decorated",
+      "group": 1,
+      "input": " \tNO_REPLY\n ",
+      "honor_no_reply": true,
+      "reply_prefix": "agent:",
+      "reply_footer": "closing footer",
+      "legacy_api": {
+        "outcome": "suppressed",
+        "reason": "no_reply"
+      },
+      "legacy_adapter": {
+        "state": "suppressed"
+      },
+      "legacy_relay_raw_silent": true,
+      "legacy_relay_export_silent": null,
+      "core": {
+        "outcome": "suppressed",
+        "reason": "no_reply"
+      },
+      "render": {
+        "outcome": "silent",
+        "receipt": {
+          "settings_revision": 42,
+          "reason": "no_reply"
+        }
+      }
+    },
+    {
+      "name": "owner_honor_disabled_bare",
+      "group": 0,
       "input": "NO_REPLY",
       "honor_no_reply": false,
       "reply_prefix": null,
-      "core": {
+      "reply_footer": null,
+      "legacy_api": {
         "outcome": "deliver",
         "text": "NO_REPLY"
       },
-      "adapter": {
+      "legacy_adapter": {
         "state": "refused",
         "reason": "render_shape"
       },
-      "bare_relay_silent": true
+      "legacy_relay_raw_silent": true,
+      "legacy_relay_export_silent": true,
+      "core": {
+        "outcome": "suppressed",
+        "reason": "no_reply"
+      },
+      "render": {
+        "outcome": "silent",
+        "receipt": {
+          "settings_revision": 42,
+          "reason": "no_reply"
+        }
+      }
     },
     {
-      "name": "honor_disabled_prefixed",
+      "name": "owner_honor_disabled_decorated",
+      "group": 0,
       "input": "NO_REPLY",
       "honor_no_reply": false,
       "reply_prefix": "agent:",
+      "reply_footer": "closing footer",
+      "legacy_api": {
+        "outcome": "deliver",
+        "text": "agent: NO_REPLY\n\nclosing footer"
+      },
+      "legacy_adapter": {
+        "state": "deliver",
+        "text": "agent: NO_REPLY\n\nclosing footer"
+      },
+      "legacy_relay_raw_silent": true,
+      "legacy_relay_export_silent": false,
+      "core": {
+        "outcome": "suppressed",
+        "reason": "no_reply"
+      },
+      "render": {
+        "outcome": "silent",
+        "receipt": {
+          "settings_revision": 42,
+          "reason": "no_reply"
+        }
+      }
+    },
+    {
+      "name": "participant_honor_disabled_bare",
+      "group": 1,
+      "input": " \tNO_REPLY\n ",
+      "honor_no_reply": false,
+      "reply_prefix": null,
+      "reply_footer": null,
+      "legacy_api": {
+        "outcome": "deliver",
+        "text": " \tNO_REPLY\n "
+      },
+      "legacy_adapter": {
+        "state": "refused",
+        "reason": "render_shape"
+      },
+      "legacy_relay_raw_silent": true,
+      "legacy_relay_export_silent": true,
+      "core": {
+        "outcome": "suppressed",
+        "reason": "no_reply"
+      },
+      "render": {
+        "outcome": "silent",
+        "receipt": {
+          "settings_revision": 42,
+          "reason": "no_reply"
+        }
+      }
+    },
+    {
+      "name": "participant_honor_disabled_decorated",
+      "group": 1,
+      "input": " \tNO_REPLY\n ",
+      "honor_no_reply": false,
+      "reply_prefix": "agent:",
+      "reply_footer": "closing footer",
+      "legacy_api": {
+        "outcome": "deliver",
+        "text": "agent:  \tNO_REPLY\n \n\nclosing footer"
+      },
+      "legacy_adapter": {
+        "state": "deliver",
+        "text": "agent:  \tNO_REPLY\n \n\nclosing footer"
+      },
+      "legacy_relay_raw_silent": true,
+      "legacy_relay_export_silent": false,
+      "core": {
+        "outcome": "suppressed",
+        "reason": "no_reply"
+      },
+      "render": {
+        "outcome": "silent",
+        "receipt": {
+          "settings_revision": 42,
+          "reason": "no_reply"
+        }
+      }
+    },
+    {
+      "name": "embedded_text_group_0",
+      "group": 0,
+      "input": "NO_REPLY is a reserved word. Grüße 👋",
+      "honor_no_reply": true,
+      "reply_prefix": "agent:",
+      "reply_footer": "closing footer",
+      "legacy_api": {
+        "outcome": "deliver",
+        "text": "agent: NO_REPLY is a reserved word. Grüße 👋\n\nclosing footer"
+      },
+      "legacy_adapter": {
+        "state": "deliver",
+        "text": "agent: NO_REPLY is a reserved word. Grüße 👋\n\nclosing footer"
+      },
+      "legacy_relay_raw_silent": false,
+      "legacy_relay_export_silent": false,
       "core": {
         "outcome": "deliver",
-        "text": "agent: NO_REPLY"
+        "text": "agent: NO_REPLY is a reserved word. Grüße 👋\n\nclosing footer"
       },
-      "adapter": {
+      "render": {
+        "outcome": "deliver",
+        "audience": "owner",
+        "text": "agent: NO_REPLY is a reserved word. Grüße 👋\n\nclosing footer",
+        "needs_you": []
+      }
+    },
+    {
+      "name": "embedded_text_group_1",
+      "group": 1,
+      "input": "The sample contains NO_REPLY among other words.",
+      "honor_no_reply": true,
+      "reply_prefix": null,
+      "reply_footer": null,
+      "legacy_api": {
+        "outcome": "deliver",
+        "text": "The sample contains NO_REPLY among other words."
+      },
+      "legacy_adapter": {
         "state": "deliver",
-        "text": "agent: NO_REPLY"
+        "text": "The sample contains NO_REPLY among other words."
       },
-      "bare_relay_silent": false
+      "legacy_relay_raw_silent": false,
+      "legacy_relay_export_silent": false,
+      "core": {
+        "outcome": "deliver",
+        "text": "The sample contains NO_REPLY among other words."
+      },
+      "render": {
+        "outcome": "deliver",
+        "audience": "participants",
+        "text": "The sample contains NO_REPLY among other words.",
+        "needs_you": []
+      }
+    },
+    {
+      "name": "lowercase_text",
+      "group": 0,
+      "input": "no_reply",
+      "honor_no_reply": true,
+      "reply_prefix": null,
+      "reply_footer": null,
+      "legacy_api": {
+        "outcome": "deliver",
+        "text": "no_reply"
+      },
+      "legacy_adapter": {
+        "state": "deliver",
+        "text": "no_reply"
+      },
+      "legacy_relay_raw_silent": false,
+      "legacy_relay_export_silent": false,
+      "core": {
+        "outcome": "deliver",
+        "text": "no_reply"
+      },
+      "render": {
+        "outcome": "deliver",
+        "audience": "owner",
+        "text": "no_reply",
+        "needs_you": []
+      }
     }
   ]
 }

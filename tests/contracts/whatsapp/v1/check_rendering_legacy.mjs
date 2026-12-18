@@ -81,7 +81,13 @@ for (const row of fixture.operator) {
 }
 
 for (const row of fixture.no_reply) {
-  if (row.core.outcome === 'deliver') {
-    assert.equal(isSilentNoReply({ text: row.core.text }), row.bare_relay_silent, row.name);
+  assert.equal(isSilentNoReply({ text: row.input }), row.legacy_relay_raw_silent, row.name);
+  if (row.legacy_api.outcome === 'deliver') {
+    assert.equal(isSilentNoReply({ text: row.legacy_api.text }), row.legacy_relay_export_silent, row.name);
+  }
+  if (row.render.outcome === 'silent') {
+    assert.equal(isSilentNoReply({ visibility: 'silent', silentReason: row.render.receipt.reason }), true, row.name);
+  } else {
+    assert.equal(isSilentNoReply({ text: row.render.text }), false, row.name);
   }
 }

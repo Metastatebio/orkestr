@@ -27,6 +27,7 @@ async fn whatsapp_rendering_baseline_preserves_settings_render_outcomes() {
             "provider": "codex",
             "honor_no_reply": row["honor_no_reply"],
             "reply_prefix": row["reply_prefix"],
+            "reply_footer": row["reply_footer"],
         });
         let (status, settings) = send(
             &case.state,

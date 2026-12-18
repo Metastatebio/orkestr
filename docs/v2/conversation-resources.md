@@ -38,8 +38,9 @@ Claude execution path), selecting Claude is refused with
 
 `POST /api/v2/conversations/{id}/settings/render` with `{"text": ...}` returns
 `{"outcome":"deliver","text":...}` or `{"outcome":"suppressed","reason":"no_reply"|"empty"}`
-plus `settings_revision`, so any delivering adapter applies the same canonical
-rules (`ConversationSettings::render_reply`). The multi-chat WhatsApp adapter
+plus `settings_revision`. For WhatsApp, the final reply rule treats an exact
+trimmed `NO_REPLY` as silent before any prefix or footer, for either value of
+`honor_no_reply`. The multi-chat WhatsApp adapter
 (`compat/v1_runtime`) renders every exported final reply, including timer
 replies, through it: suppressed answers are exported as V1's silent
 `NO_REPLY`; prefix and footer are applied once. Intermediate progress keeps

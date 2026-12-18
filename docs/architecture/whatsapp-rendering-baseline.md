@@ -1,45 +1,53 @@
-# WhatsApp rendering baseline
+# WhatsApp rendering in Core
 
-The [rendering fixture](../../tests/contracts/whatsapp/v1/rendering-baseline.json)
-records UTF-8 output and destination classes for synthetic inputs using the
-scoped connector, adapter, and Core settings and ledger routes. It pins the
-clock, quota values, load, and process CPU readings. The model name, text,
-chat IDs, and quota observations are synthetic.
+The [WhatsApp renderer](../../apps/server/src/whatsapp/rendering/mod.rs)
+takes a verified destination, shared conversation settings, and scoped
+Core snapshots. It returns the destination scope and final UTF-8 bytes
+with any displayed Needs you references. The dispatcher can persist the
+decision before sending. The WhatsApp Web leaf forwards the text from the
+[transport envelope](whatsapp-contract.md) verbatim.
 
-| Output | Observed selection |
+| Output | Selection |
 | --- | --- |
-| Model, provider quota, and queue/load footer | Eligible replies in owner and shared groups, including replies to a participant. The group debug-footer setting and tenant isolation gate this block. An observed reply identity supplies the model line. |
-| Routine goal and `This thread` blocks | Eligible finals use the explicit shared `goal_footer` setting when set, then the adapter binding default. Existing append order is work, Needs you, goals, then debug footer in the combined final fixture. |
-| Needs you | Core supplies the enrolled conversation's questions and the exact request numbers and revisions. The routine footer setting can hide work and goals while the question remains. The destination fixture describes who sees the text. [Answer authorization](../v2/task-ledger-architecture.md#157-needs-you-in-whatsapp) still uses verified owner input. |
-| Proactive work notices | The work relay flag, enabled binding, progress and heartbeat settings, verified owner-only membership, and absence of listed participants gate eligibility. The standalone `work-status` export is an update. |
-| Operator and system | A system post and the configured operator group fallback carry compact quota and queue/load lines. The direct operator path carries the original body. The operator fixture with stacked legacy debug footers yields one footer. |
+| Model, provider quota, and queue/load | Enabled groups, including replies to participants, use the reply's observed model identity. The group debug-footer setting and tenant isolation gate this block. An unobserved model stays out of the identity. |
+| Routine goals and `This thread` | The shared `goal_footer` setting takes precedence over the binding default. The combined final appends the work block, Needs you, goals, then the debug footer. |
+| Needs you | The enrolled conversation's questions and exact request numbers and revisions come from Core's ledger. The routine setting can hide work and goals while the questions remain. [Answer authorization](../v2/task-ledger-architecture.md#157-needs-you-in-whatsapp) uses verified owner input. |
+| Proactive work notices | The relay flag, enabled binding, progress and heartbeat settings, and verified owner-only group membership gate delivery. A group with participants receives no proactive work notice. |
+| Operator and system | Eligible group notices carry compact quota and queue/load lines. An operator direct message carries its original body. Existing trailing legacy debug footers are replaced with one current footer in eligible groups. |
 
-The settings route and scoped WhatsApp pipeline differ on the bare
-`NO_REPLY` sentinel. This is a visibility decision for the renderer handoff.
+A final whose entire trimmed text is exactly `NO_REPLY` returns a
+`silent` Core outcome and a receipt with reason `no_reply` and the
+settings revision. The check runs before prefix, footer, or other
+decoration for every WhatsApp audience and either `honor_no_reply` value.
+A reply containing other text is rendered normally. The compatibility
+settings endpoint represents the silent decision as
+`{"outcome":"suppressed","reason":"no_reply"}`, the form the installed
+adapter already accepts.
 
-| Setting and decoration | Core settings render | Installed adapter and scoped relay |
-| --- | --- | --- |
-| `honor_no_reply=true` | `suppressed` with reason `no_reply` | No reply bytes |
-| `honor_no_reply=false` with no decoration | `deliver` with literal `NO_REPLY` | The adapter refuses `render_shape`. The relay also recognizes the bare text as silent when presented with it. |
-| `honor_no_reply=false` with prefix `agent:` | `deliver` with `agent: NO_REPLY` | The adapter passes the decorated text and the relay considers it visible. |
+The fixture also reproduces the older outputs from the installed
+components. With the legacy settings renderer turned off, the adapter
+refuses a bare deliverable sentinel with `render_shape`, and the scoped
+relay recognizes bare `NO_REPLY` as silent. The legacy settings renderer
+could decorate the sentinel before the adapter saw it. The fixture
+exercises that path and the Core rule against the same inputs.
 
-A production renderer needs one reviewed rule for the undecorated setting-off
-case before it can replace these stages. For outbound custody and transport
-receipts, see the [transport contract](whatsapp-contract.md). The TypeScript
-leaf's provider test checks exact text forwarding for a synthetic Core
-envelope. A complete delivery test also needs the Core producer to dispatch
-the selected bytes and audience through that envelope.
+## Verify the renderer
 
-## Reproduce the baseline
-
-From the Product checkout, run the focused Core route tests and the read-only
-adapter check. The Legacy script takes the root of a pinned connectors
-checkout with its existing dependencies or a prepared release. These checks
-use synthetic inputs and do not send messages.
+The [fixtures](../../tests/contracts/whatsapp/v1/rendering-baseline.json)
+use synthetic text, chat IDs, and a fixed quota and telemetry snapshot.
+The focused Core tests check byte and audience parity, settings, and the
+silent receipt. The installed adapter and Legacy connector checks use
+synthetic inputs with no messages sent.
 
 ```sh
-cargo test --locked -p orkestr-v2-server --lib whatsapp_rendering_baseline_preserves_settings_render_outcomes
+cargo test --locked -p orkestr-v2-server --lib whatsapp_rendering
 cargo test --locked -p orkestr-v2-server --lib whatsapp_footer_requires_adapter_credentials_and_enrollment
 PYTHONDONTWRITEBYTECODE=1 python3 -I -S -B tests/contracts/whatsapp/v1/check_rendering_adapter.py
 node tests/contracts/whatsapp/v1/check_rendering_legacy.mjs /path/to/legacy/connectors
 ```
+
+The [Core render result](../../crates/contracts/src/whatsapp_transport/rendering.rs)
+carries a deliverable scope, audience, text and optional ledger references,
+or a silent receipt. The dispatch producer owns persistent receipt identity,
+part sizing, queue admission, and retries. The synthetic leaf check passes
+the same golden text and destination to a mock provider.
