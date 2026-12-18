@@ -31,11 +31,16 @@ jobs:
     if: ${{ github.event.pull_request.draft != true }}
     # Ephemeral AWS runner for trusted events, GitHub-hosted otherwise (ORK-774).
     runs-on: >-
-      ${{ vars.ORKESTR_AWS_RUNNERS == 'on' && github.repository == 'Metastatebio/orkestr' &&
-      ((github.event_name == 'push' && (github.ref == 'refs/heads/integration' || startsWith(github.ref, 'refs/tags/'))) ||
-      github.event_name == 'schedule' || github.event_name == 'workflow_dispatch' ||
+      ${{ fromJSON(
+      vars.ORKESTR_AWS_RUNNERS == 'on' && github.repository == 'Metastatebio/orkestr' &&
+      ((github.event_name == 'push' &&
+      contains(fromJSON('["refs/heads/integration","refs/heads/prod","refs/heads/main"]'), github.ref)) ||
+      github.event_name == 'merge_group' ||
+      (github.event_name == 'workflow_dispatch' &&
+      contains(fromJSON(vars.ORKESTR_AWS_MAINTAINERS || '[]'), github.actor) &&
+      contains(fromJSON(vars.ORKESTR_AWS_MAINTAINERS || '[]'), github.triggering_actor)) ||
       (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository)) &&
-      fromJSON('["self-hosted","orkestr-aws-x64"]') || 'ubuntu-24.04' }}
+      '["self-hosted","orkestr-aws-x64"]' || '"ubuntu-24.04"') }}
     timeout-minutes: 75
     permissions:
       contents: read
@@ -296,11 +301,16 @@ jobs:
     if: ${{ github.event_name != 'pull_request' }}
     # Ephemeral AWS runner for trusted events, GitHub-hosted otherwise (ORK-774).
     runs-on: >-
-      ${{ vars.ORKESTR_AWS_RUNNERS == 'on' && github.repository == 'Metastatebio/orkestr' &&
-      ((github.event_name == 'push' && (github.ref == 'refs/heads/integration' || startsWith(github.ref, 'refs/tags/'))) ||
-      github.event_name == 'schedule' || github.event_name == 'workflow_dispatch' ||
+      ${{ fromJSON(
+      vars.ORKESTR_AWS_RUNNERS == 'on' && github.repository == 'Metastatebio/orkestr' &&
+      ((github.event_name == 'push' &&
+      contains(fromJSON('["refs/heads/integration","refs/heads/prod","refs/heads/main"]'), github.ref)) ||
+      github.event_name == 'merge_group' ||
+      (github.event_name == 'workflow_dispatch' &&
+      contains(fromJSON(vars.ORKESTR_AWS_MAINTAINERS || '[]'), github.actor) &&
+      contains(fromJSON(vars.ORKESTR_AWS_MAINTAINERS || '[]'), github.triggering_actor)) ||
       (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository)) &&
-      fromJSON('["self-hosted","orkestr-aws-arm64"]') || 'ubuntu-24.04-arm' }}
+      '["self-hosted","orkestr-aws-arm64"]' || '"ubuntu-24.04-arm"') }}
     timeout-minutes: 75
     permissions:
       contents: read
@@ -558,7 +568,17 @@ jobs:
     # Preserve the existing required status across the image workflow move.
     if: ${{ always() && !cancelled() && github.event.pull_request.draft != true }}
     needs: [linux-image-amd64, linux-image-arm64]
-    runs-on: ubuntu-24.04
+    runs-on: >-
+      ${{ fromJSON(
+      vars.ORKESTR_AWS_RUNNERS == 'on' && github.repository == 'Metastatebio/orkestr' &&
+      ((github.event_name == 'push' &&
+      contains(fromJSON('["refs/heads/integration","refs/heads/prod","refs/heads/main"]'), github.ref)) ||
+      github.event_name == 'merge_group' ||
+      (github.event_name == 'workflow_dispatch' &&
+      contains(fromJSON(vars.ORKESTR_AWS_MAINTAINERS || '[]'), github.actor) &&
+      contains(fromJSON(vars.ORKESTR_AWS_MAINTAINERS || '[]'), github.triggering_actor)) ||
+      (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository)) &&
+      '["self-hosted","orkestr-aws-x64"]' || '"ubuntu-24.04"') }}
     steps:
       - name: Require each applicable image build
         env:

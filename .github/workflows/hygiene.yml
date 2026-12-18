@@ -15,7 +15,17 @@ permissions:
 
 jobs:
   hygiene:
-    runs-on: ubuntu-24.04
+    runs-on: >-
+      ${{ fromJSON(
+      vars.ORKESTR_AWS_RUNNERS == 'on' && github.repository == 'Metastatebio/orkestr' &&
+      ((github.event_name == 'push' &&
+      contains(fromJSON('["refs/heads/integration","refs/heads/prod","refs/heads/main"]'), github.ref)) ||
+      github.event_name == 'merge_group' ||
+      (github.event_name == 'workflow_dispatch' &&
+      contains(fromJSON(vars.ORKESTR_AWS_MAINTAINERS || '[]'), github.actor) &&
+      contains(fromJSON(vars.ORKESTR_AWS_MAINTAINERS || '[]'), github.triggering_actor)) ||
+      (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository)) &&
+      '["self-hosted","orkestr-aws-x64"]' || '"ubuntu-24.04"') }}
     timeout-minutes: 20
     env:
       DIFF_BASE: ${{ github.event.pull_request.base.sha || github.event.merge_group.base_sha || github.event.before }}

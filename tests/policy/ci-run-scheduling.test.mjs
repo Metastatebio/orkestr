@@ -152,6 +152,53 @@ test("v2-publish.yml never cancels a publish run", () => {
   assert.equal(workflow.concurrency["cancel-in-progress"], false);
 });
 
+test("product CI routes only trusted events to AWS on both architectures", () => {
+  const repository = "Metastatebio/orkestr";
+  const maintainer = "product-maintainer";
+  const outsider = "outside-contributor";
+  const allowedPR = { pull_request: { head: { repo: { full_name: repository } } } };
+  const forkPR = { pull_request: { head: { repo: { full_name: `${outsider}/orkestr` } } } };
+  const eventCases = [
+    ["integration push", events.integration(1), true],
+    ["prod push", { ...events.integration(1), ref: "refs/heads/prod" }, true],
+    ["main push", { ...events.integration(1), ref: "refs/heads/main" }, true],
+    ["tag push", events.tag(1), false],
+    ["feature push", events.imageCache(1), false],
+    ["merge queue", events.mergeGroup(1), true],
+    ["scheduled", events.schedule(1), false],
+    ["maintainer dispatch", events.dispatch(1), true],
+    ["non-maintainer dispatch", { ...events.dispatch(1), actor: outsider }, false],
+    ["non-maintainer retry", { ...events.dispatch(1), triggering_actor: outsider }, false],
+    ["same-repo PR", { ...events.pr(1), event: allowedPR }, true],
+    ["fork PR", { ...events.pr(1), event: forkPR }, false],
+    ["deleted head repo", events.pr(1), false],
+    ["fork repository", { ...events.pr(1), repository: `${outsider}/orkestr`, event: forkPR }, false],
+    ["PR target", { ...events.pr(1), event_name: "pull_request_target", event: allowedPR }, false],
+    ["workflow run", { ...events.integration(1), event_name: "workflow_run" }, false],
+  ];
+  const files = ["ci.yml", "hygiene.yml", "release-debs.yml", "v2-rust.yml", "v2-image.yml", "v2-browser.yml"];
+  for (const file of files) {
+    for (const [id, job] of Object.entries(load(file).jobs)) {
+      const arm64 = id === "linux-image-arm64";
+      const hosted = arm64 ? "ubuntu-24.04-arm" : "ubuntu-24.04";
+      const aws = ["self-hosted", arm64 ? "orkestr-aws-arm64" : "orkestr-aws-x64"];
+      const runner = (github, vars) => field(job["runs-on"], expressionContext(
+        { repository, actor: maintainer, triggering_actor: maintainer, ...github },
+        {
+          values: { vars: { ORKESTR_AWS_RUNNERS: "on", ORKESTR_AWS_MAINTAINERS: JSON.stringify([maintainer]), ...vars } },
+          functions: { fromJSON: JSON.parse, contains: (values, value) => values.some(item => equal(item, value)) },
+        },
+      ));
+      for (const [name, github, trusted] of eventCases) {
+        assert.deepEqual(runner(github), trusted ? aws : hosted, `${file} / ${id} / ${name}`);
+        assert.equal(runner(github, { ORKESTR_AWS_RUNNERS: "off" }), hosted, `${file} / ${id} / kill switch`);
+        assert.equal(runner(github, { ORKESTR_AWS_RUNNERS: "" }), hosted, `${file} / ${id} / no switch`);
+      }
+      assert.equal(runner(events.dispatch(1), { ORKESTR_AWS_MAINTAINERS: "" }), hosted, `${file} / ${id} / no maintainers`);
+    }
+  }
+});
+
 // Which jobs start, modelling GitHub's job rules: an `if:` without a status
 // function also needs every `needs` job to have succeeded; always() does not.
 // Every job that runs is taken to succeed.

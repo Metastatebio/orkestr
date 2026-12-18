@@ -305,23 +305,13 @@ for (const [name, before, after] of [
 
 // ORK-774: ephemeral AWS runners only through the exact reviewed selections.
 const awsFixture = (selection) => fixture.replace("runs-on: ubuntu-24.04", `runs-on: ${JSON.stringify(selection)}`);
-test("exact AWS runner selections pass only in the V2 build and test workflows", () => {
+test("exact AWS runner selections pass only in reviewed CI workflows", () => {
   for (const selection of Object.values(awsRunnerSelections)) {
-    for (const filename of ["v2-rust.yml", "v2-image.yml", "v2-browser.yml"])
+    for (const filename of ["ci.yml", "hygiene.yml", "release-debs.yml", "v2-rust.yml", "v2-image.yml", "v2-browser.yml"])
       assert.deepEqual(validateWorkflow(awsFixture(selection), filename), { jobs: 1, actions: 1 }, filename);
-    for (const filename of ["", "ci.yml", "v2-publish.yml", "external-reachability.yml", "v2-rust.yaml"])
+    for (const filename of ["", "cache-prune.yml", "v2-publish.yml", "external-reachability.yml", "v2-rust.yaml"])
       assert.throws(() => validateWorkflow(awsFixture(selection), filename), /workflow_runner/, filename);
   }
-});
-test("AWS runner selections keep forks, other events and the kill switch on GitHub-hosted runners", () => {
-  const { x64, arm64 } = awsRunnerSelections;
-  for (const selection of [x64, arm64]) {
-    assert.match(selection, /^\$\{\{ vars\.ORKESTR_AWS_RUNNERS == 'on' && github\.repository == 'Metastatebio\/orkestr' && /);
-    assert.match(selection, /github\.event_name == 'pull_request' && github\.event\.pull_request\.head\.repo\.full_name == github\.repository/);
-    assert.doesNotMatch(selection, /pull_request_target|workflow_run|merge_group/);
-  }
-  assert.match(x64, /fromJSON\('\["self-hosted","orkestr-aws-x64"\]'\) \|\| 'ubuntu-24\.04' \}\}$/);
-  assert.match(arm64, /fromJSON\('\["self-hosted","orkestr-aws-arm64"\]'\) \|\| 'ubuntu-24\.04-arm' \}\}$/);
 });
 // Hosted images follow the production host's Ubuntu release: a floating label
 // changed Python, Bubblewrap and libffi under unchanged pull requests.
@@ -332,9 +322,10 @@ for (const runner of ["ubuntu-latest", "ubuntu-26.04", "ubuntu-22.04", "ubuntu-l
 for (const [name, before, after] of [
   ["without the fork check", " && github.event.pull_request.head.repo.full_name == github.repository", ""],
   ["without the kill switch", "vars.ORKESTR_AWS_RUNNERS == 'on' && ", ""],
-  ["for every branch push", "(github.event_name == 'push' && (github.ref == 'refs/heads/integration' || startsWith(github.ref, 'refs/tags/')))", "github.event_name == 'push'"],
+  ["for every branch push", "(github.event_name == 'push' && contains(fromJSON('[\"refs/heads/integration\",\"refs/heads/prod\",\"refs/heads/main\"]'), github.ref))", "github.event_name == 'push'"],
+  ["without the dispatch allowlist", " && contains(fromJSON(vars.ORKESTR_AWS_MAINTAINERS || '[]'), github.actor)", ""],
   ["with another label", "orkestr-aws-x64", "orkestr-aws-gpu"],
-  ["with a floating hosted fallback", "'ubuntu-24.04' }}", "'ubuntu-latest' }}"],
+  ["with a floating hosted fallback", '"ubuntu-24.04"', '"ubuntu-latest"'],
 ]) test(`rejects an AWS runner selection ${name}`, () => {
   const changed = awsRunnerSelections.x64.replace(before, after);
   assert.notEqual(changed, awsRunnerSelections.x64);

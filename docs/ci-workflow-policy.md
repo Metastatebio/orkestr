@@ -81,42 +81,33 @@ Image CI filters pushes and reports the required `image` check on every pull
 request. Merge groups run on the combined candidate SHA. Image publication
 uses the dedicated beta-tag workflow.
 
-## Ephemeral AWS runners for the heavy V2 jobs (ORK-774)
+## Ephemeral AWS runners
 
-Most CI time used to be spent queueing for a GitHub-hosted runner. The jobs
-that build or test Rust (`http` and the `unit` shards in `v2-rust.yml`, both
-image builds in `v2-image.yml`, and headless rendering) can run on ephemeral
-self-hosted runners in the owner's AWS account instead. `lint` and `service`
-are short and stay on GitHub-hosted runners, which leaves the AWS runners for
-the longer jobs (ORK-791). Pull requests build only the amd64 image; the arm64
-image is built on integration pushes, cache-warming pushes and manual runs.
-The policy accepts exactly two runner selections for them
-(`awsRunnerSelections` in `scripts/security/workflow-policy.mjs`), only in
-those three workflows and only in jobs that hold read permissions. Plain
-`self-hosted` labels, other expressions and every other workflow are still
-rejected; `v2-publish.yml` and the release gates never use these runners.
+The workflow policy allows the two exact runner selections in
+`awsRunnerSelections` for general CI, hygiene, release Debian production,
+Rust, native images and browser tests. Each eligible job holds read-only
+permissions. Publishing, cache pruning and external reachability use
+GitHub-hosted runners.
 
-A job goes to AWS only if all of these hold, otherwise it runs on the
-GitHub-hosted runner named at the end of the selection:
+With `ORKESTR_AWS_RUNNERS=on`, the workflow expressions select AWS for
+`Metastatebio/orkestr` pushes to `integration`, `prod` or `main`, merge
+groups, same-repository pull requests, and manual runs started by a
+maintainer. Configure `ORKESTR_AWS_MAINTAINERS` as a JSON list of GitHub
+logins. Manual runs require both the original actor and the actor triggering
+the current attempt to appear in the list. An unset maintainer list sends
+manual runs to GitHub-hosted runners. The fallback uses the pinned
+Ubuntu 24.04 image for the job's architecture.
 
-- the repository variable `ORKESTR_AWS_RUNNERS` is `on` (set it to anything
-  else to send every job back to GitHub-hosted runners at once);
-- the run belongs to `Metastatebio/orkestr`, so forks of the repository never wait
-  for runners they do not have;
-- the event is a push to `integration` or a tag, a schedule, a manual run, or
-  a pull request whose head branch is in this repository. Pull requests from
-  forks always use GitHub-hosted runners.
+Keep the AWS switch off until runner assignment can enforce the trust
+boundary independently of the workflow. A fork can change its workflow
+file. Repository-scoped registrations can receive compatible jobs from
+that repository, and the runner's job-start hook runs in the workflow step
+pipeline. Verify the runner's admission controls on approved fork runs
+before enabling the switch. Keep outside-contributor approval required.
 
-A fork pull request could rewrite `runs-on` in its own copy of a workflow, so
-the selection is not the only barrier. The runner side, which lives in the
-private operations repository, checks the same rules twice more: the scaler
-starts a runner only for a queued job in a trusted run (allowed event, head
-repository is this repository), and on the instance a job-start hook fails
-any job whose event or head repository is not allowed before a single step
-runs. Each instance takes one just-in-time registration, runs one job and
-terminates. Instances have no cloud credentials, accept no inbound
-connections, cannot reach the production host, and are capped in number,
-size, lifetime and monthly spend.
+To send future jobs back to GitHub-hosted runners, run
+`gh variable set ORKESTR_AWS_RUNNERS --body off -R Metastatebio/orkestr`.
+Jobs already queued with AWS labels keep those labels.
 
 The runner image mirrors the hosted Ubuntu 24.04 paths (user `runner`,
 `/home/runner/work`, `/home/runner/.cargo`), so the Rust dependency caches
