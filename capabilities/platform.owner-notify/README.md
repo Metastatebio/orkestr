@@ -19,4 +19,10 @@ retires the batch on the matching receipt. The scheduled digest is frozen as
 one or more posts within the same delivery limit as immediate batches. Parts
 go out in order, and each part retires its digest items on its own receipt.
 
+The private Host ingress accepts `notice_kind: digest-episode` for reviewed
+episode producers and `notice_kind: scheduled-report` for reviewed report
+producers. It requires the digest or immediate route respectively, and passes
+the original report Markdown and evidence reference to the router. A reply
+acknowledges router acceptance. Provider delivery uses the router's receipts.
+
 [Host parity and required interfaces](../source-maps/w1-11e.md)

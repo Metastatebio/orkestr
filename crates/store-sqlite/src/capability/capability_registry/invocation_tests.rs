@@ -553,6 +553,7 @@ async fn capability_registry_read_routes_obey_receipt_scope_and_revocation() {
         Route::Conversation,
         Route::Bindings,
         Route::RunHealth,
+        Route::SessionHealthStreaks,
         Route::DeadlineCuts,
         Route::Windows,
         Route::WindowQueue,
@@ -592,7 +593,10 @@ async fn capability_registry_read_routes_obey_receipt_scope_and_revocation() {
             ));
         }
         match route {
-            Route::Conversations | Route::Bindings | Route::RunHealth => {
+            Route::Conversations
+            | Route::Bindings
+            | Route::RunHealth
+            | Route::SessionHealthStreaks => {
                 assert!(result["items"].as_array().unwrap().len() >= 2)
             }
             Route::Activity => {
@@ -909,6 +913,23 @@ async fn capability_registry_read_routes_obey_receipt_scope_and_revocation() {
     assert_eq!(failed["failure_streak"], 1);
     assert!(failed["latest_failure"]["event_id"].is_string());
     assert_eq!(failed["streak_truncated"], false);
+    let session_health = lab
+        .store
+        .capability_read(token, &request(Route::SessionHealthStreaks, false))
+        .await
+        .unwrap();
+    let session_failure = session_health["items"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|row| row["conversation_id"] == other.to_string())
+        .unwrap();
+    assert_eq!(session_failure["failure_streak"], 1);
+    assert_eq!(
+        session_failure["latest_failure"]["event_id"],
+        failed["latest_failure"]["event_id"]
+    );
+    assert!(session_failure["latest_failure"]["occurred_at"].is_string());
     check_current_input(&lab.store, &lab.owner, &chat, token).await;
     let handoff = lab
         .store

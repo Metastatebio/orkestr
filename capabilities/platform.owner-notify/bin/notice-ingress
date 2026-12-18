@@ -16,6 +16,7 @@ from custody import open_router
 from receipt_transport import DeliveryQueue, ReceiptTransport
 
 MAX_FRAME = 8192
+MAX_REPORT_FRAME = 131_072
 ACCEPTED = b'{"status":"accepted"}'
 REFUSED = b'{"status":"refused"}'
 FIELDS = frozenset({'key', 'severity', 'title', 'summary', 'body', 'impact', 'action', 'email-subject'})
@@ -51,14 +52,28 @@ def unique(pairs):
 
 def notice(raw, producer):
     value = json.loads(raw, object_pairs_hook=unique)
-    if (type(value) is not dict or set(value) != FIELDS
-            or any(type(text) is not str or '\0' in text for text in value.values())
+    kind = producer.get('notice_kind', 'notice')
+    extensions = {'notice': set(), 'digest-episode': {'route', 'evidence'},
+                  'scheduled-report': {'route', 'evidence', 'report'}}
+    if not isinstance(kind, str) or kind not in extensions:
+        raise ValueError('owner_notice_kind')
+    if (type(value) is not dict or set(value) != FIELDS | extensions[kind]
+            or any(type(value[field]) is not str or '\0' in value[field] for field in FIELDS)
             or not KEY.fullmatch(value['key']) or value['severity'] not in producer['severities']
             or not any(value['key'].startswith(prefix) for prefix in producer['key_prefixes'])
             or not value['title'].strip()):
         raise ValueError('owner_notice_scope')
+    if kind == 'digest-episode' and (value['route'] != 'digest' or value['severity'] != 'info' or value['body']):
+        raise ValueError('owner_notice_digest_episode')
+    if kind == 'scheduled-report' and (value['route'] != 'immediate' or value['report'] is not True
+                                       or value['severity'] != 'info' or not value['body'].strip()):
+        raise ValueError('owner_notice_scheduled_report')
+    evidence = value.pop('evidence', [])
+    if kind != 'notice' and (type(evidence) is not list or len(evidence) != 1 or type(evidence[0]) is not str
+                             or not 1 <= len(evidence[0]) <= 1024 or any(ch in evidence[0] for ch in '\0\n\r')):
+        raise ValueError('owner_notice_evidence')
     value['email_subject'] = value.pop('email-subject')
-    return Namespace(**value, evidence=[], link='', provenance={'producer': producer['unit']})
+    return Namespace(**value, evidence=evidence, link='', provenance={'producer': producer['unit']})
 
 
 def handle(peer, producers, enqueue, delivery=None):

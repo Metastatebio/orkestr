@@ -117,6 +117,7 @@ pub(super) async fn project(
         ))
         .bind(owner).bind(after).bind(fetch).bind(state).fetch_all(tx).await,
         Route::RunHealth => telemetry::run_health(tx, owner, after, fetch, since).await,
+        Route::SessionHealthStreaks => telemetry::session_health_streaks(tx, owner, after, fetch).await,
         Route::DeadlineCuts => {
             let rows = telemetry::deadline_cuts(
                 tx, owner, after, fetch, since, can_read_inputs.then_some(scope.conversation_id.as_str())

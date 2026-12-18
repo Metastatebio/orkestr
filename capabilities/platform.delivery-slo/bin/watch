@@ -7,9 +7,10 @@ import time
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from core_read import ReadRefused, pages, emit
+from delivery_input import receipt_counts
 
 
-def observe(now_ms):
+def observe(now_ms, evidence_root=None):
     since_ms = max(0, now_ms - 86_400_000)
     activity = {row["conversation_id"]: row for row in pages("activity")}
     queue_counts = defaultdict(int)
@@ -29,12 +30,15 @@ def observe(now_ms):
                      "posts": [{"post_id": row["post_id"], "after_sequence": row["after_sequence"],
                                 "delivered_ms": row["delivered_ms"],
                                 "inbox_parent": row["inbox_parent"]} for row in items]})
-    return {"rows": rows, "scope": "core_post_and_queue_observations",
-            "delivery_slo_available": False}
+    result = {"rows": rows, "scope": "core_post_and_queue_observations",
+              "delivery_slo_available": False}
+    if evidence_root is not None:
+        result["external_receipts"] = receipt_counts(evidence_root, since_ms / 1000, now_ms / 1000)
+    return result
 
 
 def main():
-    return emit(lambda: observe(time.time_ns() // 1_000_000))
+    return emit(lambda: observe(time.time_ns() // 1_000_000, Path("/areas/delivery-evidence")))
 
 
 if __name__ == "__main__":

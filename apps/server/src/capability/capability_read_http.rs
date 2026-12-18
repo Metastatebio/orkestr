@@ -17,6 +17,10 @@ fn routes() -> Router<AppState> {
         ("/api/v2/capability-read/conversations", Conversations),
         ("/api/v2/capability-read/bindings", Bindings),
         ("/api/v2/capability-read/run-health", RunHealth),
+        (
+            "/api/v2/capability-read/session-health-streaks",
+            SessionHealthStreaks,
+        ),
         ("/api/v2/capability-read/deadline-cuts", DeadlineCuts),
         ("/api/v2/capability-read/windows", Windows),
         ("/api/v2/capability-read/window-queue", WindowQueue),
@@ -287,6 +291,7 @@ mod tests {
             ("GET", format!("conversations/{chat}")),
             ("GET", "bindings?state=ready".into()),
             ("GET", "run-health".into()),
+            ("GET", "session-health-streaks".into()),
             ("GET", "deadline-cuts".into()),
             ("GET", "windows".into()),
             ("GET", "window-queue?after_position=0".into()),
