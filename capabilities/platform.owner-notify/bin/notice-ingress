@@ -13,7 +13,7 @@ import sys
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from custody import open_router
-from receipt_transport import gateway_transport
+from receipt_transport import DeliveryQueue, ReceiptTransport
 
 MAX_FRAME = 8192
 ACCEPTED = b'{"status":"accepted"}'
@@ -23,7 +23,6 @@ KEY = re.compile(r'[a-z0-9][a-zA-Z0-9:_-]{0,239}')
 CONFIG = Path('/etc/orkestr-notify/capability-producers.json')
 SETTINGS = Path('/etc/orkestr-notify/capability-route.json')
 STATE = Path('/var/lib/orkestr/cap/platform.owner-notify')
-GATEWAY = '/run/orkestr/owner-delivery.sock'
 
 
 def protected(path):
@@ -62,17 +61,35 @@ def notice(raw, producer):
     return Namespace(**value, evidence=[], link='', provenance={'producer': producer['unit']})
 
 
-def handle(peer, producers, enqueue):
+def handle(peer, producers, enqueue, delivery=None):
     peer.settimeout(20)
     _, uid, _ = struct.unpack('3i', peer.getsockopt(socket.SOL_SOCKET, socket.SO_PEERCRED, 12))
     reply = REFUSED
     try:
-        if uid not in producers:
-            raise ValueError('owner_notice_peer')
-        raw = peer.recv(MAX_FRAME + 1)
-        if not raw or len(raw) > MAX_FRAME:
-            raise ValueError('owner_notice_bound')
-        enqueue(notice(raw, producers[uid]))
+        if uid == 0 and delivery is not None:
+            raw = peer.recv(MAX_FRAME + 1)
+            if len(raw) > MAX_FRAME:
+                raise ValueError('owner_delivery_bound')
+            record = json.loads(raw, object_pairs_hook=unique)
+            if set(record) != {'event_id', 'post_id'}:
+                raise ValueError('owner_delivery_shape')
+            delivery.committed(record['event_id'], record['post_id'])
+        else:
+            if uid not in producers:
+                raise ValueError('owner_notice_peer')
+            producer = producers[uid]
+            limit = MAX_REPORT_FRAME if producer.get('notice_kind') == 'scheduled-report' else MAX_FRAME
+            raw = peer.recv(limit + 1)
+            if not raw or len(raw) > limit:
+                raise ValueError('owner_notice_bound')
+            if producer.get('notice_kind') == 'core-delivery' and delivery is not None:
+                if raw != b'{"operation":"claim"}':
+                    raise ValueError('owner_delivery_request')
+                effect = delivery.claim()
+                reply = json.dumps(effect, ensure_ascii=False, separators=(',', ':')).encode()
+                peer.sendall(reply)
+                return
+            enqueue(notice(raw, producer))
         reply = ACCEPTED
     except (OSError, KeyError, TypeError, ValueError, SystemExit):
         pass
@@ -88,9 +105,9 @@ def main():
         return 1
     config = json.loads(protected(CONFIG), object_pairs_hook=unique)
     settings = json.loads(protected(SETTINGS), object_pairs_hook=unique)
-    transport = gateway_transport(GATEWAY)
-    state = STATE
-    router = open_router(state, settings['classes'], settings['owners'], {}, transport,
+    delivery = DeliveryQueue(STATE / 'delivery', settings['route']['threadId'], settings['delivery_conversation'])
+    transport = ReceiptTransport(delivery.submit, delivery.lookup)
+    router = open_router(STATE, settings['classes'], settings['owners'], {}, transport,
                          routing=settings.get('routing'), route_bindings=settings.get('route_bindings'))
     producers = {}
     for account, producer in config['producers'].items():
@@ -112,7 +129,7 @@ def main():
                 pass
             else:
                 with peer:
-                    handle(peer, producers, enqueue)
+                    handle(peer, producers, enqueue, delivery)
             try:
                 router.flush(settings['route'], wait=0, retry_only=False)
             except OSError:
