@@ -1,0 +1,34 @@
+#!/usr/bin/python3 -ISB
+"""Inspect the latest Core windows or enabled timer projections."""
+import argparse
+from pathlib import Path
+import sys
+from uuid import UUID
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from core_read import pages, emit
+
+
+def inspect(mode, selectors):
+    if mode == "windows":
+        wanted = [str(UUID(value)) for value in selectors]
+        rows = {item["conversation_id"]: item for item in pages("windows")}
+    else:
+        wanted = selectors
+        rows = {item["namespace"]: {
+            "state": "enabled", "controller_armed": item["controller_armed"],
+            "generation": item["generation"], "next_due_ms": item["next_due_ms"],
+        } for item in pages("timers", state="enabled")}
+    return {"scope": mode, "rows": [rows.get(selector) for selector in wanted]}
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("mode", choices=("windows", "enabled-timers"))
+    parser.add_argument("selectors", nargs="+")
+    args = parser.parse_args()
+    return emit(lambda: inspect(args.mode, args.selectors))
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

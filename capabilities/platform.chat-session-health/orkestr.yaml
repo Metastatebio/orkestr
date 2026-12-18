@@ -1,0 +1,24 @@
+schema_version: 1
+id: platform.chat-session-health
+kind: watcher
+version: 1.0.0
+lifecycle: proposed
+owner:
+  thread: thread:orkestr-rust
+grants:
+  default: deny
+  chats: []
+permissions: [core:read:all-conversations, core:read:all-bindings, core:read:all-runs]
+trigger:
+  schedule: "*:0/30"
+  overlap: skip
+  deadline: 15m
+subscribes: []
+alert_route:
+  default: info
+  to: owner_thread
+  escalate: owner_digest
+health:
+  probe: bin/health
+  interval: 10m
+  stale_after: 30m

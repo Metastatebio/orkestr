@@ -1,0 +1,38 @@
+#!/usr/bin/python3 -ISB
+"""Inspect a conversation's Deep settings, remembered policy and work window."""
+import argparse
+from pathlib import Path
+import sys
+from uuid import UUID
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from core_read import ReadRefused, chat_route, pages, request, emit
+
+
+def settings_view(settings):
+    return {"provider": settings["provider"], "model": settings["model"],
+            "effort": settings["reasoning_effort"], "revision": settings["revision"]}
+
+
+def inspect(conversation):
+    route = chat_route(conversation)
+    conversation = str(UUID(conversation))
+    directory = request(route)
+    if directory["conversation_id"] != conversation:
+        raise ReadRefused("model_switch_chat_scope")
+    policy = list(pages(route + "/provider-policy", item_key="rule_ids"))
+    window = next((row for row in pages("windows") if row["conversation_id"] == conversation), None)
+    return {"conversation": conversation, "name": directory["name"],
+            **settings_view(directory["settings"]), "provider_policy_rule_ids": policy,
+            "window": window, "scope": "core_deep_configuration"}
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--conversation", required=True)
+    args = parser.parse_args()
+    return emit(lambda: inspect(args.conversation))
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

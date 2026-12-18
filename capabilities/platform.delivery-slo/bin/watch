@@ -1,0 +1,40 @@
+#!/usr/bin/python3 -ISB
+"""Observe Core coordinator post anchors and inbox/window backlog."""
+from pathlib import Path
+import sys
+from collections import defaultdict
+import time
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from core_read import ReadRefused, pages, emit
+
+
+def observe(now_ms):
+    since_ms = max(0, now_ms - 86_400_000)
+    activity = {row["conversation_id"]: row for row in pages("activity")}
+    queue_counts = defaultdict(int)
+    for row in pages("window-queue", state="queued"):
+        queue_counts[row["conversation_id"]] += 1
+    posts = defaultdict(list)
+    for row in pages("posts", author="coordinator", since_ms=since_ms):
+        if row["author"] != "coordinator":
+            raise ReadRefused("coordinator_post_author")
+        posts[row["conversation_id"]].append(row)
+
+    rows = []
+    for conversation, status in sorted(activity.items()):
+        items = sorted(posts[conversation], key=lambda row: (row["created_ms"], row["post_id"]))
+        rows.append({"conversation_id": conversation, "pending_inbox": status["pending_inbox"],
+                     "queued_windows": queue_counts[conversation],
+                     "posts": [{"post_id": row["post_id"], "after_sequence": row["after_sequence"],
+                                "delivered_ms": row["delivered_ms"]} for row in items]})
+    return {"rows": rows, "scope": "core_post_and_queue_observations",
+            "delivery_slo_available": False}
+
+
+def main():
+    return emit(lambda: observe(time.time_ns() // 1_000_000))
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
