@@ -1047,10 +1047,11 @@ async fn watcher_dispatch_settles_operator_alert_with_attempt() {
          FROM capability_watch_timers WHERE shadow=0",
     ).fetch_one(&store.pool).await.unwrap();
     assert_eq!(state, (1, None));
-    let persisted: String =
-        sqlx::query_scalar("SELECT text FROM conversation_posts WHERE request_key LIKE 'cap-notify:%'")
-            .fetch_one(&store.pool)
-            .await
-            .unwrap();
+    let persisted: String = sqlx::query_scalar(
+        "SELECT text FROM conversation_posts WHERE request_key LIKE 'cap-notify:%'",
+    )
+    .fetch_one(&store.pool)
+    .await
+    .unwrap();
     assert_eq!(persisted.as_bytes(), text.as_bytes());
 }
