@@ -19,7 +19,7 @@ Core sends the v1 `send` envelope on that stream and receives the leaf's v1 repo
 | Method | Input | Successful response value |
 | --- | --- | --- |
 | `grant_session` | Physical `account_id` | `account_id` and positive decimal `session_epoch` |
-| `observe_inbound` | Session epoch, stable event ID, chat and sender facts, provider message ID, observation time, change and provider media class | `null` to decline, or the exact `scope`, stable decimal `sequence`, and `media_limits` for the observation. `media_limits` is `null` to decline media, or `{max_bytes, mime_types}` |
+| `observe_inbound` | Session epoch, stable event ID, chat and sender facts, provider message ID, observation time, change and provider media class. Set `replay_only: true` to look up an existing reservation | `null` for no route, a reservation with the exact `scope`, stable decimal `sequence` and `media_limits`, or `{state: "backpressure", scope, retry_after_ms}` for a full binding. `media_limits` is `null` to decline media, or `{max_bytes, mime_types}` |
 | `stage_attachment` | Scope, epoch, event ID, attachment metadata and a binary segment | Opaque content reference |
 | `read_attachment` | Scope, epoch, attempt ID and attachment metadata | Exact opaque content reference, with bytes in the binary segment |
 
@@ -30,6 +30,12 @@ The launcher supplies the same existing private `ackCorrelationDirectory` across
 ## Invariants
 
 Core assigns ingress sequences and decides which messages or media to admit. Every duplicate is forwarded with the same provider-derived event ID and the sequence Core assigns to that ID. A completion that exceeds the JSON frame ceiling produces a bounded `unsupported_message_class` failure with the same scope and event ID. A provider edit without a stable revision key produces a structured unsupported result. Global deletions carry the original provider message ID. Unresolvable quotes carry `state: unavailable`.
+
+The leaf keeps the session open on backpressure and retries the oldest deferred
+observation for that chat after the delay supplied by Core. Replay lookups and
+other chats continue while it waits. The leaf preserves the observation and its
+original timestamp across retries. Deferred observations live in the current
+session. Recovery across sessions requires provider replay.
 
 The leaf verifies attachment byte counts and SHA-256 digests and forwards the text or caption unchanged. Core supplies permitted MIME types and media limits. To preserve scoped Legacy ingress, its grants use the existing 10 MiB image and 16 MiB document limits and deny audio, video and voice notes. The leaf reports an attachment refusal separately from the original caption. It attempts each requested provider operation once. The browser library's read call marks an entire chat, so the leaf reports a scoped mark-read request as unsupported. Sticker egress requires byte conversion by the library and is also unsupported.
 

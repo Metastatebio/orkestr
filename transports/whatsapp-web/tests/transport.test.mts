@@ -8,6 +8,7 @@ import { after, test } from 'node:test';
 import whatsapp from 'whatsapp-web.js';
 import type { MessageMedia, MessageSendOptions } from 'whatsapp-web.js';
 import exchange from '../../../tests/contracts/whatsapp/v1/exchange.json' with { type: 'json' };
+import backpressure from '../../../tests/contracts/whatsapp/v1/ingress-backpressure.json' with { type: 'json' };
 import type { EnvelopeV1, EnvelopeV1Send, Scope } from '../../../tests/contracts/whatsapp/v1/bindings.mjs';
 import { AckCorrelations } from '../src/ack-correlations.mjs';
 import type { CorePort, Frame } from '../src/core-peer.mjs';
@@ -161,6 +162,100 @@ test('duplicates retain stable identity and Core sequence across sessions', asyn
   assert.deepEqual(events.map(r => r.sender_id), ['456@lid', '456@lid', '456@lid']);
   assert.deepEqual(events[0]?.change, { type: 'message', attachments: [], text });
   await second.transport.close();
+});
+
+test('a full binding retries in order while a reserved replay and another chat can advance', async () => {
+  const fixture = await setup();
+  const { core, provider, transport } = fixture;
+  const direct = backpressure.value.scope;
+  const accepted = new Map<string, string>();
+  const defaultRequest = core.request.bind(core);
+  let full = true;
+  core.request = async (method, value, payload) => {
+    if (method !== 'observe_inbound' || !record(value) || value.chat_id !== direct.chat_id) {
+      return defaultRequest(method, value, payload);
+    }
+    core.requests.push({ method, value });
+    const source = value.provider_message_id;
+    assert(typeof source === 'string');
+    let sequence = accepted.get(source);
+    if (sequence && value.replay_only === true && source === 'source-1') full = false;
+    if (!sequence && value.replay_only === true) return { value: null, bytes: Buffer.alloc(0) };
+    if (!sequence && full && accepted.size === 8) {
+      core.emit('full');
+      return { value: backpressure.value, bytes: Buffer.alloc(0) };
+    }
+    if (!sequence) {
+      sequence = String(accepted.size + 1);
+      accepted.set(source, sequence);
+    }
+    if (source === 'source-10') core.emit('drained');
+    return { value: { scope: direct, sequence, media_limits: null }, bytes: Buffer.alloc(0) };
+  };
+  await ready(fixture);
+  try {
+    const receive = (index: number) => provider.emit('message_create', message({
+      from: direct.chat_id, body: `original ${index}`, id: { ...message().id, _serialized: `source-${index}` },
+    }));
+    const wait = AbortSignal.timeout(8_000);
+    const blocked = once(core, 'full', { signal: wait });
+    for (let index = 1; index <= 9; index++) receive(index);
+    await blocked;
+    await setImmediate();
+    assert.equal(transport.signal.aborted, false);
+    assert.equal(core.signal.aborted, false);
+    assert.equal(provider.closes, 0);
+
+    receive(10);
+    provider.emit('message_create', message());
+    await setImmediate();
+    assert(core.reports.some(r => r.kind === 'inbound_event' && r.scope.binding_id === scope.binding_id));
+    assert(!core.reports.some(r => r.kind === 'inbound_event' && r.provider_message_id === 'source-9'));
+    assert.equal(accepted.size, 8);
+
+    const drained = once(core, 'drained', { signal: wait });
+    receive(1);
+    await drained;
+    await setImmediate();
+    const requests = core.requests.map(request => request.value).filter(record);
+    const ninth = requests.filter(request => request.provider_message_id === 'source-9');
+    assert(ninth.length >= 2);
+    assert(ninth.every(request => JSON.stringify(request) === JSON.stringify(ninth[0])));
+    assert(requests.some(request => request.provider_message_id === 'source-1' && request.replay_only === true));
+    assert(requests.some(request => request.provider_message_id === 'source-10' && request.replay_only === true));
+    const resumed = core.reports.filter(r => r.kind === 'inbound_event').filter(r => r.scope.binding_id === direct.binding_id &&
+      ['source-9', 'source-10'].includes(r.provider_message_id));
+    assert.deepEqual(resumed.map(r => [r.provider_message_id, r.sequence, r.change]), [
+      ['source-9', '9', { type: 'message', attachments: [], text: 'original 9' }],
+      ['source-10', '10', { type: 'message', attachments: [], text: 'original 10' }],
+    ]);
+    assert.equal(provider.starts, 1);
+    assert.equal(provider.closes, 0);
+    assert.equal(core.signal.aborted, false);
+    assert(!core.reports.some(r => r.kind === 'failure'));
+  } finally {
+    await transport.close();
+  }
+});
+
+test('closing the session cancels an outstanding Core backpressure timer', async () => {
+  const fixture = await setup();
+  const { core, provider, transport } = fixture;
+  let requests = 0;
+  core.request = async () => {
+    requests++;
+    core.emit('full');
+    return { value: { ...backpressure.value, scope, retry_after_ms: 20 }, bytes: Buffer.alloc(0) };
+  };
+  await ready(fixture);
+  const blocked = once(core, 'full', { signal: AbortSignal.timeout(1_000) });
+  provider.emit('message_create', message());
+  await blocked;
+  await setImmediate();
+  await transport.close();
+  await new Promise(resolve => setTimeout(resolve, 40));
+  assert.equal(requests, 1);
+  assert.equal(provider.closes, 1);
 });
 
 test('edits require a provider mutation key and deletes refer to the original message', async () => {

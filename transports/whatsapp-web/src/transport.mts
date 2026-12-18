@@ -1,4 +1,5 @@
 import type { MessageSendOptions } from 'whatsapp-web.js';
+import { setTimeout as delay } from 'node:timers/promises';
 import type {
   Attachment, DispatchState, EnvelopeV1Failure, EnvelopeV1InboundEvent, EnvelopeV1Receipt,
   EnvelopeV1Send, EnvelopeV1Session, FailureCode, MediaKind, Quote, Scope, SessionState,
@@ -13,7 +14,7 @@ const MEDIA_CLASS = new Map<string, MediaKind>([
   ['video', 'video'], ['ptv', 'video'], ['sticker', 'sticker'],
 ]);
 
-function chatKind(chatId: string) {
+function chatKind(chatId: string): Scope['chat_kind'] | undefined {
   if (chatId.endsWith('@g.us')) return 'group';
   if (chatId.endsWith('@c.us') || chatId.endsWith('@lid')) return 'direct';
   return undefined;
@@ -38,9 +39,20 @@ function boundScope(value: unknown): value is Scope {
     (value.chat_kind === 'group' || value.chat_kind === 'direct');
 }
 
+type InboundObservation = {
+  account_id: string; chat_id: string; chat_kind: Scope['chat_kind'];
+  session_epoch: string; event_id: string; provider_message_id: string;
+  sender_id: string | null; from_me: boolean; observed_at_ms: string;
+  change: 'message' | 'edit' | 'delete'; provider_class: string; media_kind: MediaKind | null;
+};
+type InboundRoute = { scope: Scope; sequence: string; media_limits: unknown };
+type Backpressure = { state: 'backpressure'; scope: Scope; retry_after_ms: number };
+type ChatObservations = { probing?: Promise<unknown>; tail?: Promise<InboundRoute | null> };
+
 export class WhatsAppTransport {
   readonly #session = new AbortController();
   readonly #pendingSends = new Map<string, Set<Promise<unknown>>>();
+  readonly #observations = new Map<string, ChatObservations>();
   #state: SessionState | undefined;
   #sessionSequence = 0n;
   #closing: Promise<void> | undefined;
@@ -77,7 +89,9 @@ export class WhatsAppTransport {
     if (this.#session.signal.aborted || this.core.signal.aborted) return;
     void Promise.resolve().then(() => {
       if (!this.#session.signal.aborted && !this.core.signal.aborted) return observe();
-    }).catch(() => this.core.close());
+    }).catch(() => {
+      if (!this.signal.aborted) this.core.close();
+    });
   }
 
   #status(state: SessionState) {
@@ -267,22 +281,21 @@ export class WhatsAppTransport {
     const observed = String(Date.now());
     const mediaKind = MEDIA_CLASS.get(message.type);
     const chat = { account_id: this.physical.accountId, chat_id: chatId, chat_kind: kind };
-    const route = await this.core.request('observe_inbound', {
+    const text = editText ?? message.body;
+    const route = await this.#routeInbound({
       ...chat, session_epoch: this.physical.epoch, event_id: eventId, provider_message_id: providerId,
       sender_id: wireId(senderId) ? senderId : null, from_me: message.fromMe, observed_at_ms: observed, change: type,
       provider_class: message.type, media_kind: mediaKind ?? null,
     });
-    if (route.value === null || this.#session.signal.aborted) return;
-    if (route.bytes.length || !record(route.value) || !boundScope(route.value.scope) ||
-        !sameChat(route.value.scope, chat) || !sequence(route.value.sequence)) throw new Error('invalid_core_inbound_scope');
-    const { scope } = route.value;
+    if (!route || this.signal.aborted) return;
+    const { scope } = route;
     const fail = (code: FailureCode) => this.#failure({ operation: 'inbound', scope, event_id: eventId }, code);
     if (!wireId(senderId) || missingMutationKey || (type !== 'delete' && message.type !== 'chat' && !mediaKind)) {
       return fail('unsupported_message_class');
     }
     const envelope = {
       schema_version: 1, kind: 'inbound_event', scope, session_epoch: this.physical.epoch,
-      event_id: eventId, provider_message_id: providerId, observed_at_ms: observed, sequence: route.value.sequence,
+      event_id: eventId, provider_message_id: providerId, observed_at_ms: observed, sequence: route.sequence,
       from_me: message.fromMe, sender_id: senderId,
     } as const;
     if (type === 'delete') {
@@ -290,18 +303,82 @@ export class WhatsAppTransport {
       return;
     }
     const [attachment, quote] = await Promise.all([
-      mediaKind ? this.#inboundMedia(scope, eventId, message, mediaKind, route.value.media_limits, fail) : undefined,
+      mediaKind ? this.#inboundMedia(scope, eventId, message, mediaKind, route.media_limits, fail) : undefined,
       type === 'message' && message.hasQuotedMsg ? this.#quote(message, chatId) : undefined,
     ]);
     if (this.#session.signal.aborted) return;
     const attachments = attachment ? [attachment] : [];
-    const text = editText ?? message.body;
     const completion = {
       ...envelope,
       change: type === 'edit' ? { type, attachments, text } : { type, attachments, text, ...(quote && { quote }) },
     } satisfies EnvelopeV1InboundEvent;
     if (Buffer.byteLength(JSON.stringify(completion)) > MAX_CONTROL_BYTES) return fail('unsupported_message_class');
     this.core.report(completion);
+  }
+
+  async #routeInbound(observation: InboundObservation): Promise<InboundRoute | null> {
+    const chat = observation.chat_id;
+    const lane = this.#observations.get(chat) ?? {};
+    this.#observations.set(chat, lane);
+    const prune = () => {
+      if (!lane.probing && !lane.tail && this.#observations.get(chat) === lane) {
+        this.#observations.delete(chat);
+      }
+    };
+    const probe = Promise.resolve(lane.probing).then(async () => {
+      if (this.signal.aborted) return { route: null };
+      const previous = lane.tail;
+      // While a new observation waits, let existing reservations resume
+      // immediately so they can free capacity for the deferred observations.
+      const result = await this.#requestInboundRoute(observation, !!previous);
+      if (result && 'sequence' in result) return { route: result };
+      if (!result && !previous) return { route: null };
+
+      const retry = this.#retryInbound(observation, previous, result);
+      lane.tail = retry;
+      const release = () => {
+        if (lane.tail === retry) delete lane.tail;
+        prune();
+      };
+      void retry.then(release, release);
+      return { route: retry };
+    });
+    lane.probing = probe;
+    const release = () => {
+      if (lane.probing === probe) delete lane.probing;
+      prune();
+    };
+    void probe.then(release, release);
+    return await (await probe).route;
+  }
+
+  async #retryInbound(observation: InboundObservation, previous: ChatObservations['tail'], first: Backpressure | null) {
+    await previous;
+    let result: InboundRoute | Backpressure | null = first;
+    do {
+      if (result && 'retry_after_ms' in result) {
+        await delay(result.retry_after_ms, undefined, { signal: this.signal });
+      }
+      if (this.signal.aborted) return null;
+      result = await this.#requestInboundRoute(observation, false);
+    } while (result && 'retry_after_ms' in result);
+    return result;
+  }
+
+  async #requestInboundRoute(observation: InboundObservation, replayOnly: boolean): Promise<InboundRoute | Backpressure | null> {
+    const { value, bytes } = await this.core.request('observe_inbound',
+      replayOnly ? { ...observation, replay_only: true } : observation);
+    if (bytes.length === 0 && value === null) return null;
+    if (bytes.length || !record(value) || !boundScope(value.scope) || !sameChat(value.scope, observation)) {
+      throw new Error('invalid_core_inbound_scope');
+    }
+    if (value.state === 'backpressure' && !replayOnly && Object.keys(value).length === 3 &&
+        typeof value.retry_after_ms === 'number' && Number.isInteger(value.retry_after_ms) &&
+        value.retry_after_ms >= 1 && value.retry_after_ms <= 65_535) {
+      return { state: value.state, scope: value.scope, retry_after_ms: value.retry_after_ms };
+    }
+    if ('state' in value || !sequence(value.sequence)) throw new Error('invalid_core_inbound_route');
+    return { scope: value.scope, sequence: value.sequence, media_limits: value.media_limits };
   }
 
   async #quote(message: ProviderMessage, chat: string): Promise<Quote> {
