@@ -20,7 +20,7 @@ and the tracked files. Do not edit by hand; CI regenerates it and fails on a dif
 | &nbsp;&nbsp;[`crates/orkestr-runtime`](../../crates/orkestr-runtime/README.md) | Runtime protocols and capability-consuming process transport: Codex and Claude RPC, execution supervision, containment and the provider broker client. | 190 | Rust 184, Python 2, Markdown 1, TOML 1 |
 | &nbsp;&nbsp;[`crates/restricted`](../../crates/restricted/README.md) | Restricted threads for a self-hosted OpenAI-compatible model: the model emits structured action requests; the broker decides, audits and executes them. | 18 | Rust 16, Markdown 1, TOML 1 |
 | &nbsp;&nbsp;[`crates/store-sqlite`](../../crates/store-sqlite/README.md) | The authoritative SQLite adapter for Core state: conversations, posts, attachments, capability registry, change feed and more. | 1045 | Rust 872, SQL 159, JSON 5, Markdown 2, TOML 1 |
-| [`docs`](../../docs/README.md) | Product, architecture, operations and security documentation. | 409 | Markdown 402, JSON 2 |
+| [`docs`](../../docs/README.md) | Product, architecture, operations and security documentation. | 410 | Markdown 403, JSON 2 |
 | [`fixtures`](../../fixtures/README.md) | Synthetic JSON fixtures for contract, execution and migration tests. | 21 | JSON 19, Markdown 1 |
 | [`local-install`](../../local-install/README.md) | Unprivileged launcher and installer helpers for the directory package: explicit homes and ports, install state and recovery. | 21 | Python 15, Shell 3, JSON 1, Markdown 1 |
 | [`migration`](../../migration/README.md) | Inert tools that validate and plan migration of a V1 snapshot into Core state; they do not touch live data. | 36 | Python 33, JSON 2, Markdown 1 |
@@ -29,7 +29,7 @@ and the tracked files. Do not edit by hand; CI regenerates it and fails on a dif
 | [`recipes`](../../recipes/README.md) | Declarative rule packs consumed by Core features. | 2 | JSON 1, Markdown 1 |
 | [`scripts`](../../scripts/README.md) | Release, deploy, security and SRE scripts (Node and Python) invoked by CI and operators. | 82 | JS/TS 51, Python 20, Shell 6, JSON 3, Markdown 1, TOML 1 |
 | [`skills`](../../skills/README.md) | Agent skills shipped with the product. | 2 | Markdown 2 |
-| [`tests`](../../tests/README.md) | Cross-component Python tests (execution, identity, intake, boundaries), policy tests in Node and contract fixtures. | 139 | Python 109, JS/TS 9, JSON 7, YAML 4, Markdown 2 |
+| [`tests`](../../tests/README.md) | Cross-component Python tests (execution, identity, intake, boundaries), policy tests in Node and contract fixtures. | 142 | Python 110, JS/TS 10, JSON 8, YAML 4, Markdown 2 |
 | [`tools`](../../tools/README.md) | Operator and CI helper scripts: hygiene scanner, README and code-map checks, desktop control, timers, alerts and the ledger tools. | 62 | Python 50, JSON 2, Markdown 1, SQL 1 |
 | [`vendor`](../../vendor/README.md) | Vendored third-party source. | 58 | Rust 51, Markdown 2, JSON 1, TOML 1 |
 
