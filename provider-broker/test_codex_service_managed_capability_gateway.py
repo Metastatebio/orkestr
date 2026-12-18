@@ -960,6 +960,42 @@ class ConfigurationTests(unittest.TestCase):
     VALUE = {'installed': '/var/lib/orkestr/capabilities/installed.json',
              'runner': {'systemd_run': '/usr/bin/systemd-run', 'systemctl': '/usr/bin/systemctl'}}
 
+    def test_exact_file_map_rejects_conflicting_or_unsafe_paths(self):
+        runner = self.VALUE['runner']
+        invalid = [
+            {'read_only_files': {'evidence': {}}},
+            {'read_only_files': {'state': {'db': '/srv/receipt'}}},
+            {'read_only_files': {'evidence': {'../db': '/srv/receipt'}}},
+            {'read_only_files': {'evidence': {'db': '/srv/receipt:%n'}}},
+            {'read_only_files': {'evidence': {'db': '/srv/receipt', 'db/wal': '/srv/wal'}}},
+            {'read_only_files': {'evidence': {'db': '/srv/receipt'}}, 'areas': {'evidence': '/srv'}},
+        ]
+        for update in invalid:
+            with self.subTest(update=update), self.assertRaisesRegex(Refused, 'capability_runner_configuration'):
+                gateway.validate_runner({**runner, **update})
+
+    def test_exact_file_descriptor_refuses_symlinks_and_special_files(self):
+        with tempfile.TemporaryDirectory() as root:
+            folder = Path(root)
+            source = folder / 'receipt'
+            source.write_bytes(b'first inode')
+            link = folder / 'link'
+            link.symlink_to(source)
+            parent_link = folder / 'parent-link'
+            parent_link.symlink_to(folder)
+            fifo = folder / 'fifo'
+            os.mkfifo(fifo)
+            for path in (link, folder, parent_link / 'receipt', fifo, folder / 'missing'):
+                with self.subTest(path=path.name), self.assertRaises(OSError):
+                    gateway._pin_regular_file(path)
+            fd = gateway._pin_regular_file(source)
+            try:
+                source.unlink()
+                source.write_bytes(b'replacement inode')
+                self.assertEqual(Path(f'/proc/self/fd/{fd}').read_bytes(), b'first inode')
+            finally:
+                os.close(fd)
+
     def test_closed_configuration(self):
         gateway.validate_configuration(self.VALUE, self.RUNTIME)
         for runtime in ({}, {'managed_operations': True}, {'agent_timer_grants': self.RUNTIME['agent_timer_grants']}):

@@ -342,6 +342,7 @@ impl Store {
                     && call.argument_sha256.as_str() == crate::digest("{}")
                     && manifest.v1().permissions.iter().all(|p| {
                         p.as_str().starts_with("core:read:")
+                            || p.as_str().starts_with("fs:read:")
                             || p.as_str() == OPERATOR_ALERT_PERMISSION
                     }) =>
             {
