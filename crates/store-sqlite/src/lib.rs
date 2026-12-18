@@ -35,6 +35,7 @@ use sqlx::{
 };
 use std::{path::Path, time::Duration};
 use uuid::Uuid;
+pub mod postfix_mail;
 pub mod tracker;
 pub use tracker::{ScanRecord, ScannedMessage, TrackerCaller, TrackerConfig};
 // Keep the module path used by diagnostics.
