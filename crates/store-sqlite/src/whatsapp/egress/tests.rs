@@ -87,13 +87,13 @@ impl Case {
         let peer = SenderPeer {
             account_id: route.account_id.clone(),
             grant_id: id("fixture-peer"),
-            epoch: 2,
+            epoch: 1,
         };
         sqlx::query(
             "INSERT INTO whatsapp_transport_accounts(account_id,peer_id,session_epoch,enabled,session_active)
-             VALUES('fixture-account','fixture-peer','0000000000000000002',1,1);
+             VALUES('fixture-account','fixture-peer','0000000000000000001',1,1);
              INSERT INTO whatsapp_sender_accounts(account_id,epoch,owner_kind,state)
-             VALUES('fixture-account',1,'core','inactive');",
+             VALUES('fixture-account',0,'core','inactive');",
         )
         .execute(&store.pool).await.unwrap();
         sqlx::query(
