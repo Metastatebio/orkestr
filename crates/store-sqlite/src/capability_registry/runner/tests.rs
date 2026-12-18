@@ -548,9 +548,16 @@ async fn overlap_preserves_first_calendar_slot_during_execution_and_backoff() {
             (next.scheduled_at_ms, next.attempt),
             (first.scheduled_at_ms, 2)
         );
-        let mut tx = store.capability_runner_write().await.unwrap();
-        effects::shadow(&mut tx, next.id, retry_at).await.unwrap();
-        store.commit_capability_runner(tx).await.unwrap();
+        let target = Target::new(None).await;
+        let effect = store
+            .prepare_capability_effect(next.id, target.id())
+            .await
+            .unwrap()
+            .unwrap();
+        assert!(store
+            .commit_capability_effect(&effect, &target)
+            .await
+            .unwrap());
         assert_eq!(
             finish(&store, next.id, RunOutcome::Succeeded, retry_at)
                 .await
