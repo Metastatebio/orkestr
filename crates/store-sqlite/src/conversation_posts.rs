@@ -280,6 +280,33 @@ impl Store {
     }
 }
 
+/// Record the visible post and return whether this delivery is new.
+pub(crate) async fn insert_core_alert_post(
+    tx: &mut sqlx::Transaction<'_, sqlx::Sqlite>,
+    owner: &str,
+    conversation: &str,
+    key: &str,
+    text: &str,
+    now: i64,
+) -> Result<bool> {
+    let result = sqlx::query(
+        "INSERT INTO conversation_posts
+         (id,owner_id,conversation_id,request_key,author,label,text,after_sequence,created_ms)
+         SELECT ?,owner_id,id,?,'operator','Core',?,sequence,? FROM conversations
+         WHERE owner_id=? AND id=? ON CONFLICT(owner_id,conversation_id,request_key) DO NOTHING",
+    )
+    .bind(Uuid::new_v4().to_string())
+    .bind(key)
+    .bind(text)
+    .bind(now)
+    .bind(owner)
+    .bind(conversation)
+    .execute(&mut **tx)
+    .await
+    .map_err(unavailable)?;
+    Ok(result.rows_affected() == 1)
+}
+
 #[cfg(test)]
 #[path = "conversation_posts_tests.rs"]
 mod tests;

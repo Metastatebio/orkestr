@@ -136,6 +136,35 @@ impl Store {
     }
 }
 
+/// Records an alert raised by Core itself inside the caller's transaction. The
+/// same validation, per-event dedupe and upsert apply as for scoped producers.
+/// Returns false when this exact event was already recorded.
+pub(crate) async fn record_core_alert(
+    tx: &mut sqlx::Transaction<'_, sqlx::Sqlite>,
+    owner: &str,
+    event: &AlertEvent,
+    now: i64,
+) -> Result<bool> {
+    let action_item = validation::validate(event, now)?;
+    let inserted = sqlx::query(
+        "INSERT INTO operator_alert_receipts(owner_id,event_key,received_ms) VALUES(?,?,?)
+         ON CONFLICT(owner_id,event_key) DO NOTHING",
+    )
+    .bind(owner)
+    .bind(event_key(event))
+    .bind(now)
+    .execute(&mut **tx)
+    .await
+    .map_err(db)?
+    .rows_affected();
+    if inserted == 0 {
+        return Ok(false);
+    }
+    upsert(tx, owner, event, action_item, now).await?;
+    prune(tx, owner, now).await?;
+    Ok(true)
+}
+
 fn event_key(event: &AlertEvent) -> Vec<u8> {
     use sha2::{Digest, Sha256};
     let mut hash = Sha256::new();

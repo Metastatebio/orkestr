@@ -304,7 +304,8 @@ impl AppState {
             .bind_maintenance(config.deploy_maintenance_marker.as_deref(), home)?;
         self.store = self
             .store
-            .with_capability_lock_operations(config.capability_registry.lock_operations);
+            .with_capability_lock_operations(config.capability_registry.lock_operations)
+            .with_live_capability_runners(config.capability_registry.live_runners.clone());
         self.release_interruptions = config
             .release_interruption_dir
             .as_deref()

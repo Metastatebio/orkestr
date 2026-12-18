@@ -91,6 +91,14 @@ pub struct OperatorAlert {
     pub updated_ms: i64,
 }
 
+impl OperatorAlert {
+    pub fn in_capability_digest(&self) -> bool {
+        self.state == AlertState::Firing
+            && !self.action_item
+            && self.source.starts_with("capability:")
+    }
+}
+
 #[derive(Debug, Clone, Default, Deserialize, Serialize)]
 pub struct AlertTotals {
     pub firing_action: u32,

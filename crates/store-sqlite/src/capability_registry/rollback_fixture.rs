@@ -5,10 +5,47 @@ use serde::Deserialize;
 use sha2::{Digest, Sha384};
 use sqlx::SqliteConnection;
 
-const FORWARD: &[u8] = include_bytes!("../../migrations/0136_capability_registry.sql");
-const INVERSE: &str = include_str!("../../migrations-down/0136_capability_registry.down.sql");
-const PIN: &str = include_str!("../../migrations-down/0136_capability_registry.sha384");
-const GUARDS: &str = include_str!("../../migrations-down/0136_capability_registry.guards.json");
+struct Step {
+    version: i64,
+    forward: &'static [u8],
+    inverse: &'static str,
+    pin: &'static str,
+    guards: &'static str,
+    tables: &'static [&'static str],
+}
+
+/// Newest first: the release reader undoes later migrations first.
+const STEPS: [Step; 2] = [
+    Step {
+        version: 137,
+        forward: include_bytes!("../../migrations/0137_capability_runner.sql"),
+        inverse: include_str!("../../migrations-down/0137_capability_runner.down.sql"),
+        pin: include_str!("../../migrations-down/0137_capability_runner.sha384"),
+        guards: include_str!("../../migrations-down/0137_capability_runner.guards.json"),
+        tables: &[
+            "capability_thread_alerts",
+            "capability_shadow_alerts",
+            "capability_alert_routes",
+            "capability_effects",
+            "capability_hook_failures",
+            "capability_hook_cursors",
+            "capability_watch_timers",
+            "capability_events",
+        ],
+    },
+    Step {
+        version: 136,
+        forward: include_bytes!("../../migrations/0136_capability_registry.sql"),
+        inverse: include_str!("../../migrations-down/0136_capability_registry.down.sql"),
+        pin: include_str!("../../migrations-down/0136_capability_registry.sha384"),
+        guards: include_str!("../../migrations-down/0136_capability_registry.guards.json"),
+        tables: &[
+            "capability_audit",
+            "capability_chat_grants",
+            "capability_versions",
+        ],
+    },
+];
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -19,37 +56,39 @@ struct Guards {
 /// Mirrors the release reader's empty-table and checksum guards in the
 /// historical SQLx fixtures. Call only inside their isolated transaction.
 async fn down_if_unused(conn: &mut SqliteConnection) -> bool {
-    let (version, checksum): (i64, Vec<u8>) = sqlx::query_as(
-        "SELECT version,checksum FROM _sqlx_migrations WHERE success=1 ORDER BY version DESC LIMIT 1",
-    )
-    .fetch_one(&mut *conn).await.unwrap();
-    let expected = Sha384::digest(FORWARD);
-    assert_eq!(version, 136);
-    assert_eq!(format!("{expected:x}\n"), PIN);
-    assert_eq!(checksum.as_slice(), expected.as_slice());
-    let guards: Guards = serde_json::from_str(GUARDS).unwrap();
-    assert_eq!(
-        guards.must_be_empty,
-        [
-            "capability_audit",
-            "capability_chat_grants",
-            "capability_versions"
-        ]
-    );
-    for table in guards.must_be_empty {
-        let used: bool = sqlx::query_scalar(&format!("SELECT EXISTS(SELECT 1 FROM {table})"))
-            .fetch_one(&mut *conn)
-            .await
-            .unwrap();
-        if used {
-            return false;
+    // Check every step's guards before applying any inverse.
+    for step in &STEPS {
+        let guards: Guards = serde_json::from_str(step.guards).unwrap();
+        assert_eq!(guards.must_be_empty, step.tables);
+        for table in guards.must_be_empty {
+            let used: bool = sqlx::query_scalar(&format!("SELECT EXISTS(SELECT 1 FROM {table})"))
+                .fetch_one(&mut *conn)
+                .await
+                .unwrap();
+            if used {
+                return false;
+            }
         }
     }
-    sqlx::raw_sql(INVERSE).execute(&mut *conn).await.unwrap();
-    sqlx::query("DELETE FROM _sqlx_migrations WHERE version=136")
-        .execute(conn)
-        .await
-        .unwrap();
+    for step in &STEPS {
+        let (version, checksum): (i64, Vec<u8>) = sqlx::query_as(
+            "SELECT version,checksum FROM _sqlx_migrations WHERE success=1 ORDER BY version DESC LIMIT 1",
+        )
+        .fetch_one(&mut *conn).await.unwrap();
+        let expected = Sha384::digest(step.forward);
+        assert_eq!(version, step.version);
+        assert_eq!(format!("{expected:x}\n"), step.pin);
+        assert_eq!(checksum.as_slice(), expected.as_slice());
+        sqlx::raw_sql(step.inverse)
+            .execute(&mut *conn)
+            .await
+            .unwrap();
+        sqlx::query("DELETE FROM _sqlx_migrations WHERE version=?")
+            .bind(step.version)
+            .execute(&mut *conn)
+            .await
+            .unwrap();
+    }
     true
 }
 

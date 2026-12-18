@@ -383,6 +383,7 @@ impl DurableTimerController {
                 wake();
             }
         }
+        crate::timer_lifecycle::advance_capabilities(&self.supervisor).await?;
         Ok(result)
     }
     fn hold(&mut self, namespace: Uuid, now: Instant) {
