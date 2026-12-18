@@ -8,7 +8,10 @@ owner:
 grants:
   default: deny
   chats: []
-permissions: [core:read:all-conversations, core:read:all-timers]
+permissions: [core:read:all-conversations, core:read:all-timers, host:deliver:owner-notice]
+state:
+  path: /var/lib/orkestr/cap/platform.timer-stall-watch
+  backup: true
 trigger:
   schedule: "*:0/15"
   overlap: skip

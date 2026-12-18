@@ -1,12 +1,17 @@
 #!/usr/bin/python3 -ISB
 """Read withdrawn queue entries and Core's handback evidence verdicts."""
 import argparse
+import json
+import os
 from pathlib import Path
 import sys
 from uuid import UUID
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from core_read import ReadRefused, pages, request, emit
+from evidence import Evidence
+from owner_notice import submit
+from queue_policy import check
 
 
 def classify(row):
@@ -36,8 +41,19 @@ def observe(event=None):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--event")
+    parser.add_argument("--observe", action="store_true", help="read-only Core projection")
     args = parser.parse_args()
-    return emit(lambda: observe(args.event))
+    if args.event or args.observe or os.environ.get("ORKESTR_CAPABILITY_OPERATION") != "watch":
+        return emit(lambda: observe(args.event))
+    try:
+        state = Path('/state/state.json')
+        evidence = Evidence(Path('/areas/window-evidence/snapshot.json'), state)
+        effects = check(state, submit, evidence.collect, evidence.journal)
+    except (OSError, KeyError, TypeError, ValueError):
+        print('{"status":"window_evidence_refused"}', file=sys.stderr)
+        return 1
+    print(json.dumps({"effects": len(effects)}))
+    return 0
 
 
 if __name__ == "__main__":

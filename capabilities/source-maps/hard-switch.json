@@ -1,6 +1,6 @@
 {
   "format": "orkestr-capability-hard-switch-decision-v1",
-  "catalog_sha256": "5ebc2b791d0e6db4e127e236af60aa73a5ac23ac159bd8d2fb9350a7e85fbe69",
+  "catalog_sha256": "25c94dc5babd46082213ab75e0bc7dea32c5b2f00e58c25dcd58b8550f61436e",
   "rows": {
     "chat-file": {
       "decision": "keep-legacy",
@@ -108,7 +108,7 @@
     },
     "owner-alerts-20261110": {
       "decision": "keep-legacy",
-      "reason": "Core can admit one prerendered batch with a dispatch receipt. The capability still needs durable router custody, digest scheduling, confirmed fallback receipts and service-control wiring."
+      "reason": "The package has case and digest custody and can hold a batch for terminal receipts. Production provider receipt adapters and end-to-end admission of the installed router's producer routes require qualification."
     },
     "page-qa": {
       "decision": "keep-legacy",
@@ -128,7 +128,7 @@
     },
     "timer-stall-watch": {
       "decision": "keep-legacy",
-      "reason": "Core exposes timer observations and an immediate post effect. The diagnostic still needs durable episode state, legacy routing and a paired release rehearsal."
+      "reason": "Scheduled reconciliation and owner notice ingress are staged. The production corpus lacks scoped Core timer reads across the replay window and an exercised owner-route handoff."
     },
     "wa-group-icons": {
       "decision": "keep-legacy",
@@ -136,7 +136,7 @@
     },
     "window-queue-watch": {
       "decision": "keep-legacy",
-      "reason": "Core can admit an immediate operator post. Deferred-event backfill, callback and successor evidence and durable alert episode settlement remain required."
+      "reason": "The retained journal and callback evidence replay matches the legacy policy. The paired Host evidence and owner route still need qualification through a staged capability runner."
     },
     "workspace-reader": {
       "decision": "keep-legacy",

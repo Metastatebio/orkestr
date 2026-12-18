@@ -44,7 +44,7 @@
     },
     {
       "path": "bin/router.py",
-      "payload_sha256": "8e94074dd9e247fb11ce47061bc962a2203605be5d55d70abd93cf46b67b528c",
+      "payload_sha256": "57f85df732d44d59852a305f4a3f42416979d71afe5c32be10bc4569f19270d1",
       "source_path": "ops/owner-alerts-20261110/usr/local/bin/orkestr-notify",
       "source_commit": "be0785413c81a102cb2ff9bd7d3b9dc65479234d",
       "source_sha256": "9bf07b09ceb6783a8527738f2881327e52525f940dfb91c36e27036c4718bf15",
@@ -57,6 +57,26 @@
     {
       "path": "schemas/deliver-batch.json",
       "payload_sha256": "72ec620ac5866bc3e54faa57413e063a0e50376a44ed5b4a8fab84e865e43ed9"
+    },
+    {
+      "path": "bin/custody.py",
+      "payload_sha256": "c3afebce32426aafac06f0b206bd8d52f105c1343ad2c116bf8c18f873d206ad"
+    },
+    {
+      "path": "bin/enqueue",
+      "payload_sha256": "1b057feb603fec67a894911f6258b4dc29214d3a78e0e5559399291fb471024d"
+    },
+    {
+      "path": "bin/notice-ingress",
+      "payload_sha256": "0a8e967b4e7a16265e714df6d972ddab5df7099871cd7c069f33debd4a883da0"
+    },
+    {
+      "path": "bin/receipt_transport.py",
+      "payload_sha256": "0101a623619efe880de3ff722fccc162a5ab24c149c72f3fcfff655cb40b3cf3"
+    },
+    {
+      "path": "schemas/enqueue.json",
+      "payload_sha256": "d073f015b4de40cf1e87c1149cb0d01e37fce8351f5cb2d4d069b16244466090"
     }
   ]
 }

@@ -250,7 +250,7 @@
         },
         "platform.owner-notify": {
           "manifest": "capabilities/platform.owner-notify/orkestr.yaml",
-          "sha256": "3b55d10fa2029b28cd743a7aafafe5fdff43a0e4dc0d491a6adaa0e46515db78",
+          "sha256": "2f79114328f775ff0b4299e4ccc02b06021588d13e911a4bb0db22c3a305e773",
           "status": "review_pending"
         },
         "platform.service-control-watch": {
@@ -295,7 +295,7 @@
       "packages": {
         "platform.timer-stall-watch": {
           "manifest": "capabilities/platform.timer-stall-watch/orkestr.yaml",
-          "sha256": "8dc27433be059bff8509f554a3ac2893fdb27e6561dc9bc608fa76ef098f9b81",
+          "sha256": "710d9494dd2d782adb7e2e59bee6c586a01c91e898a63b8169fed4958d72ace5",
           "status": "review_pending"
         }
       }
@@ -308,7 +308,7 @@
       "packages": {
         "platform.window-queue-watch": {
           "manifest": "capabilities/platform.window-queue-watch/orkestr.yaml",
-          "sha256": "2de85409366a7b3e2843ab0609c35ef875a58209d8ed7d576aadc79593e2ba51",
+          "sha256": "b60a4f4ce95610c577fd55e9f984dc26f4270ef058ca4f30ad323adb6fbcfa16",
           "status": "review_pending"
         }
       }

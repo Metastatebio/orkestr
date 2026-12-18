@@ -1,5 +1,7 @@
-#!/usr/bin/env python3
-"""Check enabled Core timers and produce an effect-free diagnostic report."""
+#!/usr/bin/python3 -ISB
+"""Check enabled Core timers and reconcile episodes through the owner router."""
+import argparse
+import fcntl
 import json
 from pathlib import Path
 import sys
@@ -7,8 +9,8 @@ import time
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from core_read import ReadRefused, pages
-
-from timer_policy import evaluate as evaluate_legacy
+from owner_notice import submit
+from timer_policy import evaluate as evaluate_legacy, reconcile
 
 
 def evaluate(timers, now_ms):
@@ -34,14 +36,34 @@ def report(now_ms):
     return {"stalled": stalled, "counts": counts, "long_pauses": pauses}
 
 
+def reconcile_report(observation, state_path, now_ms, runner):
+    stalled = [(row["namespace"], row["generation"], row["reason"])
+               for row in observation["stalled"]]
+    pauses = [(row["conversation_id"], row["name"], row["pause_until_ms"], row["updated_ms"],
+               row["enabled_timers"]) for row in observation["long_pauses"]]
+    sent, failed = reconcile(stalled, pauses, str(state_path), now_ms, runner)
+    return {**observation["counts"], "long_pauses": len(pauses), "sent": sent, "failed": failed}
+
+
+def run(state_path, runner=submit, clock=time.time_ns):
+    with state_path.with_suffix('.lock').open('a') as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        now_ms = clock() // 1_000_000
+        return reconcile_report(report(now_ms), state_path, now_ms, runner)
+
+
 def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument('--observe', action='store_true', help='read-only diagnostic report')
+    args = parser.parse_args()
     try:
-        outcome = report(time.time_ns() // 1_000_000)
-    except (ReadRefused, KeyError, TypeError, ValueError):
+        outcome = (report(time.time_ns() // 1_000_000) if args.observe else
+                   run(Path('/state/timer-episodes.json')))
+    except (ReadRefused, KeyError, OSError, TypeError, ValueError):
         print('{"status":"timer_read_refused"}')
         return 1
     print(json.dumps(outcome, sort_keys=True))
-    return 0
+    return int(bool(outcome.get('failed')))
 
 
 if __name__ == "__main__":
