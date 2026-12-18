@@ -1,0 +1,348 @@
+//! Translate authorized Core replies and authenticated WhatsApp egress observations.
+//!
+//! The connection owner supplies the exclusive authenticated peer and owns
+//! shutdown on a partial frame. This module has no listener or account enrollment.
+
+mod reply_files;
+#[cfg(test)]
+mod tests;
+
+use orkestr_v2_application::runtime::{Result, RuntimeStoreError};
+use orkestr_v2_contracts::whatsapp_transport::{
+    AttachmentReadRequest, ChatKind, Decimal, DispatchState, EnvelopeV1, FailedOperation,
+    FailureCode, Receipt, Scope, SessionState, WireId,
+};
+use orkestr_v2_contracts::{ConversationId, EventId, OwnerId};
+use orkestr_v2_store_sqlite::{
+    whatsapp_egress::{
+        CorrelatedOutcome, DeliveryState, Dispatch, ProviderAck, SendScope, SenderPeer,
+        SenderStatus,
+    },
+    AutomaticReplyProducer, Store,
+};
+use reply_files::prepare_parts;
+use std::io;
+use uuid::Uuid;
+
+const MAX_FRAME: usize = 256 * 1024;
+const MAX_BINARY: usize = 64 * 1024 * 1024;
+
+/// Trusted output identity. Force-start replay passes the original output event.
+pub struct FrozenReply<'a> {
+    pub owner: &'a OwnerId,
+    pub conversation: &'a ConversationId,
+    pub scope: &'a Scope,
+    pub input_id: Uuid,
+    pub effect: &'a EventId,
+    pub text: &'a str,
+}
+
+/// Server-side egress processor bound to a single authenticated leaf connection.
+/// The owner must retire it and stop the former browser before replacement.
+pub struct ReplyTransport<'a> {
+    store: &'a Store,
+    producer_store: &'a Store,
+    producer: &'a AutomaticReplyProducer,
+    credential: &'a str,
+    peer: SenderPeer,
+    export_root: &'a std::path::Path,
+}
+
+impl<'a> ReplyTransport<'a> {
+    pub fn new(
+        store: &'a Store,
+        producer_store: &'a Store,
+        producer: &'a AutomaticReplyProducer,
+        credential: &'a str,
+        peer: SenderPeer,
+        export_root: &'a std::path::Path,
+    ) -> Self {
+        Self {
+            store,
+            producer_store,
+            producer,
+            credential,
+            peer,
+            export_root,
+        }
+    }
+
+    pub async fn queue(&self, reply: &FrozenReply<'_>) -> Result<Vec<String>> {
+        let parts = prepare_parts(self.store, self.credential, self.export_root, reply).await?;
+        self.producer_store
+            .queue_whatsapp_reply(
+                self.credential,
+                self.producer,
+                reply.input_id,
+                &store_scope(reply.scope),
+                &reply.effect.to_string(),
+                &parts,
+            )
+            .await
+    }
+
+    /// The caller executes one short, nonblocking write on this exclusive peer.
+    /// On incomplete write it closes the physical connection and retires its grant.
+    pub async fn send(
+        &self,
+        id: &str,
+        write: impl FnOnce(&[u8]) -> io::Result<()>,
+    ) -> Result<io::Result<()>> {
+        let pending = self
+            .producer_store
+            .begin_whatsapp_attempt(self.credential, self.producer, &self.peer, id, None)
+            .await?;
+        self.producer_store
+            .transmit_whatsapp(
+                self.credential,
+                self.producer,
+                &self.peer,
+                pending,
+                |dispatch| {
+                    let envelope = wire_send(dispatch).map_err(|_| io::ErrorKind::InvalidData)?;
+                    write(&frame(&envelope, &[])?)
+                },
+            )
+            .await
+    }
+
+    pub async fn disconnected(&self) -> Result<()> {
+        self.store.retire_whatsapp_sender(&self.peer).await
+    }
+
+    pub async fn observe(&self, json: &[u8]) -> Result<()> {
+        if json.len() > MAX_FRAME {
+            return Err(RuntimeStoreError::InvalidInput);
+        }
+        let observation: serde_json::Value =
+            serde_json::from_slice(json).map_err(|_| RuntimeStoreError::InvalidInput)?;
+        if observation
+            .get("kind")
+            .is_some_and(|kind| kind == "provider_ack")
+        {
+            let ack: orkestr_v2_contracts::whatsapp_transport::ProviderAckObservation =
+                serde_json::from_value(observation).map_err(|_| RuntimeStoreError::InvalidInput)?;
+            self.check_peer(&ack.account_id, &ack.session_epoch)?;
+            if ack.binding_id.is_some() != ack.send_id.is_some()
+                || ack.send_id.is_some() != ack.attempt_id.is_some()
+            {
+                return Err(RuntimeStoreError::InvalidInput);
+            }
+            // Every raw ACK joins by exact provider id. A correlated v1 receipt
+            // establishes the mapping before a raw ACK can settle the send.
+            return self
+                .store
+                .record_whatsapp_provider_ack(
+                    &self.peer,
+                    &ProviderAck {
+                        chat_id: ack.chat_id.into(),
+                        provider_message_id: ack.provider_message_id.into(),
+                        observed_ms: number(&ack.observed_at_ms)?,
+                        ack: ack.ack,
+                    },
+                )
+                .await;
+        }
+        let envelope =
+            serde_json::from_value(observation).map_err(|_| RuntimeStoreError::InvalidInput)?;
+        match envelope {
+            EnvelopeV1::Receipt {
+                scope,
+                session_epoch,
+                send_id,
+                attempt_id,
+                receipt_id,
+                observed_at_ms,
+                result,
+                ..
+            } => {
+                self.check_peer(&scope.account_id, &session_epoch)?;
+                let result = receipt(receipt_id, result);
+                self.store
+                    .record_whatsapp_outcome(
+                        &self.peer,
+                        &store_scope(&scope),
+                        send_id.as_str(),
+                        attempt_id.as_str(),
+                        number(&observed_at_ms)?,
+                        &result,
+                    )
+                    .await
+            }
+            EnvelopeV1::Failure {
+                account_id,
+                session_epoch,
+                observed_at_ms,
+                code,
+                failed:
+                    FailedOperation::Send {
+                        scope,
+                        send_id,
+                        attempt_id,
+                        dispatch,
+                    },
+                ..
+            } => {
+                self.check_peer(&account_id, &session_epoch)?;
+                if scope.account_id != account_id {
+                    return Err(RuntimeStoreError::Fenced);
+                }
+                let outcome = CorrelatedOutcome::Failure {
+                    code: enum_string(code)?,
+                    dispatch: enum_string(dispatch)?,
+                    retryable_pre_invocation: dispatch == DispatchState::NotAttempted
+                        && matches!(
+                            code,
+                            FailureCode::TransportUnavailable
+                                | FailureCode::SessionUnavailable
+                                | FailureCode::AuthenticationRequired
+                                | FailureCode::TransportTimeout
+                        ),
+                };
+                self.store
+                    .record_whatsapp_outcome(
+                        &self.peer,
+                        &store_scope(&scope),
+                        send_id.as_str(),
+                        attempt_id.as_str(),
+                        number(&observed_at_ms)?,
+                        &outcome,
+                    )
+                    .await
+            }
+            EnvelopeV1::Session {
+                account_id,
+                session_epoch,
+                sequence,
+                state,
+                ..
+            } => {
+                self.check_peer(&account_id, &session_epoch)?;
+                let state = match state {
+                    SessionState::Connecting => SenderStatus::Connecting,
+                    SessionState::Ready => SenderStatus::Ready,
+                    SessionState::Disconnected => SenderStatus::Disconnected,
+                    SessionState::AuthenticationRequired => SenderStatus::AuthenticationRequired,
+                };
+                self.store
+                    .record_whatsapp_sender_session(&self.peer, number(&sequence)?, state)
+                    .await
+            }
+            _ => Err(RuntimeStoreError::InvalidInput),
+        }
+    }
+
+    pub async fn read_attachment(
+        &self,
+        request: &[u8],
+        write: impl FnOnce(&[u8]) -> io::Result<()>,
+    ) -> Result<io::Result<()>> {
+        if request.len() > MAX_FRAME {
+            return Err(RuntimeStoreError::InvalidInput);
+        }
+        let request: AttachmentReadRequest =
+            serde_json::from_slice(request).map_err(|_| RuntimeStoreError::InvalidInput)?;
+        self.check_peer(
+            &request.value.scope.account_id,
+            &request.value.session_epoch,
+        )?;
+        reply_files::release(self, &request, write).await
+    }
+
+    fn check_peer(&self, account: &WireId, epoch: &Decimal) -> Result<()> {
+        if account.as_str() != self.peer.account_id || number(epoch)? != self.peer.epoch {
+            return Err(RuntimeStoreError::Fenced);
+        }
+        Ok(())
+    }
+}
+
+fn wire_id(value: &str) -> Result<WireId> {
+    value
+        .to_owned()
+        .try_into()
+        .map_err(|_| RuntimeStoreError::InvalidInput)
+}
+fn number(value: &Decimal) -> Result<i64> {
+    value
+        .as_str()
+        .parse()
+        .map_err(|_| RuntimeStoreError::InvalidInput)
+}
+fn decimal(value: i64) -> Result<Decimal> {
+    value
+        .to_string()
+        .try_into()
+        .map_err(|_| RuntimeStoreError::InvalidInput)
+}
+fn enum_string(value: impl serde::Serialize) -> Result<String> {
+    serde_json::to_value(value)
+        .ok()
+        .and_then(|value| value.as_str().map(str::to_owned))
+        .ok_or(RuntimeStoreError::InvalidInput)
+}
+fn store_scope(scope: &Scope) -> SendScope {
+    SendScope {
+        binding_id: scope.binding_id.as_str().to_owned(),
+        account_id: scope.account_id.as_str().to_owned(),
+        chat_id: scope.chat_id.as_str().to_owned(),
+        chat_kind: match scope.chat_kind {
+            ChatKind::Group => "group",
+            ChatKind::Direct => "direct",
+        }
+        .into(),
+    }
+}
+fn wire_send(send: &Dispatch) -> Result<EnvelopeV1> {
+    let scope = Scope {
+        binding_id: wire_id(&send.scope.binding_id)?,
+        account_id: wire_id(&send.scope.account_id)?,
+        chat_id: wire_id(&send.scope.chat_id)?,
+        chat_kind: match send.scope.chat_kind.as_str() {
+            "group" => ChatKind::Group,
+            "direct" => ChatKind::Direct,
+            _ => return Err(RuntimeStoreError::Unavailable),
+        },
+    };
+    Ok(EnvelopeV1::Send {
+        schema_version: 1.try_into().map_err(|_| RuntimeStoreError::Unavailable)?,
+        scope,
+        session_epoch: decimal(send.sender_epoch)?,
+        send_id: wire_id(&send.send_id)?,
+        attempt_id: wire_id(&send.attempt_id)?,
+        sequence: decimal(send.sequence)?,
+        action: serde_json::from_str(&send.action_json)
+            .map_err(|_| RuntimeStoreError::Unavailable)?,
+    })
+}
+fn receipt(id: WireId, receipt: Receipt) -> CorrelatedOutcome {
+    let (state, provider) = match receipt {
+        Receipt::Accepted {
+            provider_message_id,
+        } => (DeliveryState::Accepted, Some(provider_message_id)),
+        Receipt::Delivered {
+            provider_message_id,
+        } => (DeliveryState::Delivered, Some(provider_message_id)),
+        Receipt::ReadByRecipient {
+            provider_message_id,
+        } => (DeliveryState::Read, Some(provider_message_id)),
+        Receipt::MarkedRead {} => (DeliveryState::MarkedRead, None),
+    };
+    CorrelatedOutcome::Receipt {
+        id: id.into(),
+        state,
+        provider_message_id: provider.map(Into::into),
+    }
+}
+fn frame(message: &impl serde::Serialize, media: &[u8]) -> io::Result<Vec<u8>> {
+    let json = serde_json::to_vec(message).map_err(|_| io::ErrorKind::InvalidData)?;
+    if json.len() > MAX_FRAME || media.len() > MAX_BINARY {
+        return Err(io::ErrorKind::InvalidData.into());
+    }
+    let mut buffer = Vec::with_capacity(8 + json.len() + media.len());
+    buffer.extend((json.len() as u32).to_be_bytes());
+    buffer.extend((media.len() as u32).to_be_bytes());
+    buffer.extend(json);
+    buffer.extend_from_slice(media);
+    Ok(buffer)
+}
