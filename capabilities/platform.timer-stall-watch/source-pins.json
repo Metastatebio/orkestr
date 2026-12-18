@@ -1,0 +1,53 @@
+{
+  "schema": 1,
+  "id": "platform.timer-stall-watch",
+  "version": "1.0.0",
+  "task": "W1-11",
+  "epic": "ORK-921",
+  "host_row": "ops/timer-stall-watch",
+  "source_repo": "Metastatebio/orkestr-personal",
+  "source_commit": "be0785413c81a102cb2ff9bd7d3b9dc65479234d",
+  "source_tree": "30c39078aa4ba58ca0f828a649f84add43247aa0",
+  "disposition": "proposed",
+  "files": [
+    {
+      "path": "bin/core_read.py",
+      "payload_sha256": "d210e7a05eefbc966c713d1c01ae157da4fd76676311cb35f8209d3c61bb2902"
+    },
+    {
+      "path": "bin/health",
+      "payload_sha256": "0bacee40185785e345c473c1f8f96710d565487fd76e89d1b3c2150ec58eacd4"
+    },
+    {
+      "path": "bin/watch",
+      "payload_sha256": "5550e592c21e5c99b931a517fca4c1af670a277909069a006cea8f6ab5c8c03d",
+      "source_path": "ops/timer-stall-watch/orkestr-timer-stall-watch",
+      "source_commit": "be0785413c81a102cb2ff9bd7d3b9dc65479234d",
+      "source_sha256": "5a295b871936f28d2bf0a42f2257585a6e87540fea41be9a28fd8cef212df77b",
+      "patched": true
+    },
+    {
+      "path": null,
+      "source_path": "ops/timer-stall-watch/systemd/orkestr-timer-stall-watch.timer",
+      "source_commit": "be0785413c81a102cb2ff9bd7d3b9dc65479234d",
+      "source_sha256": "826197a31473d4cdac04295681bdf501632c2b41405105d73184721c760d4592",
+      "payload_sha256": null,
+      "retained_in_host": true
+    },
+    {
+      "path": null,
+      "source_path": "ops/timer-stall-watch/systemd/orkestr-timer-stall-watch.service",
+      "source_commit": "be0785413c81a102cb2ff9bd7d3b9dc65479234d",
+      "source_sha256": "a7ef10978e4dc502e3b8ce504103da75543d1922d3e68ce0b566d83aeea720a1",
+      "payload_sha256": null,
+      "retained_in_host": true
+    }
+  ],
+  "timer_parity": {
+    "manifest_schedule": "*:0/15",
+    "source_timer": "orkestr-timer-stall-watch.timer",
+    "daemon_without_unit": false,
+    "retained_in_host": true,
+    "source_interval_seconds": 900
+  }
+}

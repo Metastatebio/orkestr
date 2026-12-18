@@ -16,7 +16,7 @@ DENY = [r"oguzcan", r"openclaw", r"easylab", r"@gmail\.com", r"88087678-16b4", r
         r"6042d96c-0a3f"]
 ADDRESS = re.compile(r"[A-Za-z0-9._%+-]+@(?!example\.|g\.us|c\.us|s\.whatsapp|lid\b|broadcast|newsletter)[A-Za-z0-9-]+\.(?!service\b|timer\b)[A-Za-z]{2,}")
 # Rows that open Core SQLite directly wait for the Core read API (W1-04); the Codex coordinator is retired in Host.
-ROWS = {"codex-login-watch", "coordinator", "diagnostics", "owner-alerts-20261110", "timer-change-trigger"}
+ROWS = {"codex-login-watch", "coordinator", "diagnostics", "owner-alerts-20261110", "timer-change-trigger", "timer-stall-watch"}
 
 
 def pins(cap):
@@ -82,7 +82,9 @@ class Provenance(unittest.TestCase):
         patched = {(cap.name, entry["path"]) for cap in CAPS for entry in pins(cap)["files"] if entry.get("patched")}
         self.assertEqual(patched, {("platform.timer-change-trigger", "orkestr-timer-change-trigger"),
                                    ("platform.service-control-watch", "bin/orkestr-service-control-watch"),
-                                   ("platform.timer-change-trigger", "test_timer_change_trigger.py")})
+                                   ("platform.timer-change-trigger", "test_timer_change_trigger.py"),
+                                   ("platform.timer-stall-watch", "bin/watch"),
+                                   ("platform.alert-class-report", "bin/report")})
 
 
 class TimerParity(unittest.TestCase):
@@ -96,6 +98,15 @@ class TimerParity(unittest.TestCase):
             self.assertEqual(schedule, timer["manifest_schedule"])
             if timer["daemon_without_unit"]:
                 self.assertFalse(list((cap / "units").glob("*")) if (cap / "units").is_dir() else [], cap.name)
+                continue
+            if timer.get("retained_in_host"):
+                unit = next(entry for entry in pins(cap)["files"]
+                            if entry.get("retained_in_host") and entry["source_path"].endswith(".timer"))
+                self.assertTrue(unit["source_path"].endswith(timer["source_timer"]))
+                step = re.fullmatch(r"\*:0/(\d+)", schedule)
+                self.assertIsNotNone(step, cap.name)
+                self.assertEqual(int(step.group(1)) * 60, timer["source_interval_seconds"])
+                checked += 1
                 continue
             values = unit_values(cap, timer["source_timer"])
             interval = values.get("OnUnitActiveSec") or values.get("OnUnitInactiveSec")

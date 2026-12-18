@@ -1,0 +1,139 @@
+#!/usr/bin/env python3
+"""Validate a host-supplied Apps page overlay and replace the file atomically."""
+import argparse
+import ipaddress
+import json
+import os
+from pathlib import Path
+import re
+import shutil
+import stat
+from tempfile import NamedTemporaryFile
+from urllib.parse import urlsplit
+from uuid import uuid4
+
+MAX_OVERLAY_BYTES = 512 * 1024
+SLUG = re.compile(r"[a-z0-9](?:[a-z0-9-]{0,38}[a-z0-9])?")
+DNS_LABEL = re.compile(r"[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?")
+
+
+def valid_url(value: object) -> bool:
+    if (
+        not isinstance(value, str)
+        or not 1 <= len(value) <= 512
+        or not value.startswith("https://")
+        or any(not 33 <= ord(char) < 127 or char in "\"'<>\\`" for char in value)
+    ):
+        return False
+    try:
+        split = urlsplit(value)
+        host = split.hostname
+        _ = split.port
+    except ValueError:
+        return False
+    if not host or split.username is not None or split.password is not None:
+        return False
+    labels = host.split(".")
+    if len(labels) < 2 or not all(DNS_LABEL.fullmatch(label) for label in labels):
+        return False
+    try:
+        ipaddress.ip_address(host)
+    except ValueError:
+        return any(char.isalpha() for char in labels[-1])
+    return False
+
+
+def validate(raw: bytes) -> None:
+    data = json.loads(raw)
+    if not isinstance(data, dict) or data.get("format") != "orkestr-app-links-v1":
+        raise ValueError("app_links_format")
+    links = data.get("links")
+    if not isinstance(links, list) or not 1 <= len(links) <= 200:
+        raise ValueError("app_links_count")
+    seen: set[str] = set()
+    for entry in links:
+        if not isinstance(entry, dict):
+            raise ValueError("app_links_entry")
+        slug = entry.get("id")
+        if not isinstance(slug, str) or not SLUG.fullmatch(slug) or slug in seen:
+            raise ValueError("app_links_id")
+        seen.add(slug)
+        title = entry.get("title")
+        if not isinstance(title, str) or not title.strip() or not title.isprintable() or len(title) > 80:
+            raise ValueError("app_links_title")
+        if not valid_url(entry.get("url")):
+            raise ValueError("app_links_url")
+        for field in ("group", "description", "hint"):
+            value = entry.get(field)
+            if value is not None and (not isinstance(value, str) or not value.isprintable()):
+                raise ValueError("app_links_label")
+
+
+def install(source: Path, destination: Path) -> bool:
+    with source.open("rb") as stream:
+        raw = stream.read(MAX_OVERLAY_BYTES + 1)
+    if len(raw) > MAX_OVERLAY_BYTES:
+        raise ValueError("app_links_size")
+    validate(raw)
+
+    target = destination / "app-links.json"
+    custody = destination.stat()
+    try:
+        existing = target.lstat()
+    except FileNotFoundError:
+        existing = None
+    if existing is not None:
+        if not stat.S_ISREG(existing.st_mode) or existing.st_nlink != 1:
+            raise ValueError("app_links_custody")
+        with target.open("rb") as stream:
+            unchanged = stream.read(MAX_OVERLAY_BYTES + 1) == raw
+        if unchanged and (existing.st_uid, existing.st_gid, stat.S_IMODE(existing.st_mode)) == (
+            custody.st_uid, custody.st_gid, 0o600
+        ):
+            return False
+
+    with NamedTemporaryFile(dir=destination, prefix=".app-links.", delete=False) as staged:
+        try:
+            staged.write(raw)
+            staged.flush()
+            os.fchown(staged.fileno(), custody.st_uid, custody.st_gid)
+            os.fchmod(staged.fileno(), 0o600)
+            os.fsync(staged.fileno())
+            if existing is not None:
+                backup = destination / f"app-links.json.previous-{uuid4().hex}"
+                with open(backup, "xb", opener=private_open) as saved, target.open("rb") as previous:
+                    shutil.copyfileobj(previous, saved)
+                    saved.flush()
+                    os.fchown(saved.fileno(), custody.st_uid, custody.st_gid)
+                    os.fsync(saved.fileno())
+            os.replace(staged.name, target)
+            fd = os.open(destination, os.O_RDONLY | os.O_DIRECTORY)
+            try:
+                os.fsync(fd)
+            finally:
+                os.close(fd)
+        finally:
+            Path(staged.name).unlink(missing_ok=True)
+    return True
+
+
+def private_open(path: str, flags: int) -> int:
+    return os.open(path, flags, 0o600)
+
+
+def main() -> int:
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--source", type=Path, required=True)
+    parser.add_argument("--data-directory", type=Path, required=True)
+    args = parser.parse_args()
+    try:
+        changed = install(args.source, args.data_directory)
+    except (OSError, ValueError):
+        print('{"status":"app_links_install_refused"}')
+        return 1
+    print(json.dumps({"status": "installed" if changed else "unchanged"}))
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
