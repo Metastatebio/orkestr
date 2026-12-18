@@ -1,6 +1,6 @@
 # orkestr.coordinator-tools
 
-Read the latest windows by conversation or the enabled timers by namespace. Use `inspect windows CONVERSATION...` or `inspect enabled-timers NAMESPACE...`. A missing selector appears as null.
+Read latest windows and enabled timers with `inspect windows CONVERSATION...` or `inspect enabled-timers NAMESPACE...`. Inspect one invocation chat with `inspect execution CONVERSATION [--run-id RUN]`, `inspect held-inputs CONVERSATION [--after CURSOR] [--limit N]` or `inspect accepted-results CONVERSATION [--after CURSOR] [--limit N]`. Use `inspect timer NAMESPACE` for a timer in that chat. `read-result --conversation CONVERSATION --payload PAYLOAD` uses a separate permission to return the accepted result text.
 
 Core access requires the attested local socket and invocation read credential. The package is proposed and defaults to deny.
 

@@ -1,6 +1,6 @@
 # platform.latency-report
 
-Reports 24 hours of coordinator answer timestamps, grouped by Core conversation. It prefers recorded delivery time and falls back to creation time, as in the Host report.
+Reports 24 hours of coordinator answer timestamps and historical Core sequence anchors, grouped by conversation. Answer times prefer recorded delivery time and fall back to creation time. Transport latency requires verified intake and delivery evidence.
 
 Core access requires the attested local socket and invocation read credential. The package is proposed and defaults to deny.
 

@@ -32,10 +32,18 @@ def observe(now_ms):
     for cut in sorted(cuts, key=lambda row: row["cut_at_ms"]):
         run, conversation = cut["run_id"], cut["conversation_id"]
         cut_at = datetime.fromtimestamp(cut["cut_at_ms"] / 1000, timezone.utc)
+        evidence = cut["result_evidence"]
+        counts = {}
+        for item in evidence["items"]:
+            disposition = item["disposition"]
+            counts[disposition] = counts.get(disposition, 0) + 1
         rows.append({"run": run, "conversation": conversation,
                      "cut_at": cut_at.isoformat(timespec="milliseconds").replace("+00:00", "Z"),
                      "client_message_id": "deadline-continuation-" + run,
+                     "input_accepted_at_ms": cut["input_accepted_at_ms"],
                      "projected_undelivered_results": len(cut["undelivered_results"]),
+                     "result_dispositions": counts,
+                     "result_evidence_truncated": evidence["truncated"],
                      "window_target": window_target(windows.get(conversation))})
     return {"cuts": rows, "scope": "core_deadline_cuts"}
 

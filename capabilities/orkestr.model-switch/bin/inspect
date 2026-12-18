@@ -21,10 +21,13 @@ def inspect(conversation):
     if directory["conversation_id"] != conversation:
         raise ReadRefused("model_switch_chat_scope")
     policy = list(pages(route + "/provider-policy", item_key="rule_ids"))
-    window = next((row for row in pages("windows") if row["conversation_id"] == conversation), None)
+    handoff = request(route + "/handoff-status")
+    if handoff["conversation_id"] != conversation:
+        raise ReadRefused("model_switch_chat_scope")
     return {"conversation": conversation, "name": directory["name"],
             **settings_view(directory["settings"]), "provider_policy_rule_ids": policy,
-            "window": window, "scope": "core_deep_configuration"}
+            "settings_updated_at_ms": directory["settings"]["updated_at_ms"],
+            "window": handoff["window"], "handoff": handoff, "scope": "core_deep_configuration"}
 
 
 def main():
