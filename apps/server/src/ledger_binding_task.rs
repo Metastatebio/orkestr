@@ -1,9 +1,11 @@
-//! Task Ledger reply binding loop (ORK-888): binds the owner's own WhatsApp
-//! and web replies to the ledger requests they name, once at startup and then
-//! every few seconds until shutdown. The store does the work, one transaction
-//! per message, so stopping or restarting in the middle of a backlog loses or
-//! repeats nothing. The message route, the adapter and admission are
-//! untouched: this only reads what was admitted.
+//! Task Ledger reply binding loop: binds the owner's replies to the ledger requests they name.
+//! Runs at startup and then every few seconds until shutdown.
+
+// Task Ledger reply binding loop: binds the owner's own WhatsApp and web replies to the ledger
+// requests they name, once at startup and then every few seconds until shutdown. The store does
+// the work, one transaction per message, so stopping or restarting in the middle of a backlog
+// loses or repeats nothing. The message route, the adapter and admission are untouched: this
+// only reads what was admitted.
 use orkestr_v2_store_sqlite::{ResourceError, Store};
 use std::{
     future::Future,

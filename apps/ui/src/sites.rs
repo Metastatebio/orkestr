@@ -1,6 +1,6 @@
-//! Sites (ORK-834): what `/api/v2/sites` answers, the chat header's Site link
-//! and the Sites page's wording. The host's catalog names each published site;
-//! nothing here fetches a site.
+//! Sites: what the sites endpoint answers, the chat header's Site link and the Sites
+//! page's wording. The host's catalog names each published site; nothing here fetches
+//! a site.
 use crate::credentials::ChatNames;
 use serde::Deserialize;
 

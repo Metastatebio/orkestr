@@ -1,4 +1,5 @@
-//! One authenticated conversation's V1 link, without sidebar activity/previews.
+//! One authenticated conversation's older-runtime link, without sidebar activity/previews.
+//! Retires: W4-07 (sidebar lineage of linked older-runtime chats)
 use super::*;
 
 impl Store {

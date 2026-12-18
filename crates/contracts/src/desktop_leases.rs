@@ -1,9 +1,10 @@
-//! Brokered V1 desktop leases for a V2 conversation during the parallel run.
-//! V1's lease broker stays the authority: V2 binds a conversation to exactly
-//! one V1 thread identity and a set of granted desktop slugs, forwards
-//! acquire/heartbeat/release to V1 and fences every follow-up by the V1
-//! lease's fencing token (stored by V2 only as a hash). V2 never launches a
-//! browser, never reads profiles and never returns noVNC/CDP endpoints.
+//! Brokered desktop leases for a conversation; the older runtime's lease broker is the authority.
+//! A conversation is bound to one thread identity and granted desktop slugs; every follow-up is
+//! fenced by the lease's fencing token (stored only as a hash).
+//! Retires: W4-04 (older-runtime lease broker client)
+
+// No browser is launched and no endpoint is returned.
+
 use crate::ConversationId;
 use serde::{Deserialize, Serialize};
 

@@ -1,12 +1,13 @@
-//! Task ledger system continuations in the durable timer pass (ORK-896).
-//!
-//! The same trusted supervisor Store, pass, drain pause and window-dispatch
-//! choice as timer occurrences and thread asks: a due continuation is
-//! admitted with its Core-owned window intent or not at all. Like thread
-//! asks, a refusal never stops timers: continuations stay durable and are
-//! retried on the next pass; a lasting refusal is logged once. While a
-//! release cut this process accepted still holds inputs of a conversation
-//! (ORK-902), its continuations wait (`cut_release::CutReleases`).
+//! Task ledger system continuations in the durable timer pass: a due continuation is
+//! admitted with its Core-owned window intent or not at all; refusals never stop timers.
+
+// Task ledger system continuations in the durable timer pass.
+// Same trusted supervisor Store, pass, drain pause and window-dispatch choice as timer
+// occurrences and thread asks: a due continuation is admitted with its Core-owned window intent
+// or not at all. A refusal never stops timers: continuations stay durable and are retried on the
+// next pass; a lasting refusal is logged once. While a release cut this process accepted still
+// holds inputs of a conversation, its continuations wait (`cut_release::CutReleases`).
+
 use orkestr_v2_store_sqlite::Store;
 
 /// One bounded pass; returns how many continuations were admitted.

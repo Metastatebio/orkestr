@@ -1,19 +1,23 @@
-//! Per-conversation tracker (the job-tracking recipe's table).
-//!
-//! - `GET /api/v2/conversations/{id}/tracker`: rows, newest contact first.
-//! - `PUT .../tracker {recipe, notify_on?}`: turn it on (owner).
-//! - `POST .../tracker/events {request_key, events}`: record events
-//!   (dedupe, merge, monotonic status); returns the changeset.
-//! - `GET .../tracker/rows/{row}/events`: one row's timeline.
-//! - `POST .../tracker/rows/{row}`: inline edit (owner, `expected_revision`).
-//! - `POST .../tracker/merge {keep, absorb}`: merge two rows (owner).
-//! - `GET .../tracker/export.csv?delimiter=comma|semicolon`: CSV download.
-//! - `POST|DELETE .../tracker/grant`: issue (shown once) or revoke the
-//!   conversation tracker annotation grant for the assistant (owner).
-//!
-//! Reads and the export accept the owner or the grant; grant events are annotations (header
-//! `x-orkestr-tracker-grant`, machine requests only). Nothing here admits
-//! input, wakes or steers a provider, or sends anything.
+//! Per-conversation tracker (the job-tracking recipe's table): rows, events, edits, merge,
+//! CSV export and the assistant's annotation grant.
+
+// Per-conversation tracker (the job-tracking recipe's table).
+//
+// - `GET /api/conversations/{id}/tracker`: rows, newest contact first.
+// - `PUT .../tracker {recipe, notify_on?}`: turn it on (owner).
+// - `POST .../tracker/events {request_key, events}`: record events
+//   (dedupe, merge, monotonic status); returns the changeset.
+// - `GET .../tracker/rows/{row}/events`: one row's timeline.
+// - `POST .../tracker/rows/{row}`: inline edit (owner, `expected_revision`).
+// - `POST .../tracker/merge {keep, absorb}`: merge two rows (owner).
+// - `GET .../tracker/export.csv?delimiter=comma|semicolon`: CSV download.
+// - `POST|DELETE .../tracker/grant`: issue (shown once) or revoke the
+//   conversation tracker annotation grant for the assistant (owner).
+//
+// Reads and the export accept the owner or the grant; grant events are annotations
+// (header `x-orkestr-tracker-grant`, machine requests only). Nothing here admits input,
+// wakes or steers a provider, or sends anything.
+
 use super::*;
 use crate::archived_history_http::owner_credential;
 use crate::conversation_resources_http::{conversation, failure, invalid};

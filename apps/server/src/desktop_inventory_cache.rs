@@ -1,4 +1,6 @@
-//! Display-only V1 inventory. Lease and ownership checks call V1 directly.
+//! Display-only desktop inventory from the older runtime. Lease and ownership checks call it
+//! directly.
+//! Retires: W4-04
 use crate::{desktop_broker::Broker, desktop_inventory_http, observability};
 use orkestr_v2_contracts::DesktopResource;
 use std::{

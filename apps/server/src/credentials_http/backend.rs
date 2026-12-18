@@ -1,25 +1,24 @@
 //! Which store the credentials page manages, chosen at startup.
-//!
-//! Without a configuration file the page manages the built-in vault
-//! (`vault_http`), as before. An operator selects OpenBao with
-//! `<ORKESTR_V2_HOME>/credentials-backend.json`, or the file named by
-//! `ORKESTR_V2_CREDENTIALS_CONFIG` (for example a systemd credential:
-//! `%d/credentials-backend.json`). It holds the AppRole secret, so its custody
-//! is checked like the stored-login file: a regular file owned by root or
-//! this service's user, mode 0600 or 0400.
-//!
-//! ```json
-//! {"format": "orkestr-v2-credentials-backend-v1", "backend": "openbao",
-//!  "address": "http://127.0.0.1:8200", "mount": "orkestr", "prefix": "creds",
-//!  "role_id": "<uuid>", "secret_id": "<uuid>",
-//!  "catalog": "/var/lib/example/credentials-catalog.json",
-//!  "usage_summary": "/var/lib/example/credentials-usage.json",
-//!  "reveal_url": "https://bao.example.invalid/ui/vault/secrets/orkestr/show/creds/{id}"}
-//! ```
-//!
-//! `catalog`, `usage_summary` and `reveal_url` are optional. A refused file
-//! does not fall back to the built-in vault: the page reports the refusal, so
-//! the owner never edits a store he did not mean to.
+
+// Without a configuration file the page manages the built-in vault (`vault_http`). An
+// operator selects OpenBao with `<ORKESTR_V2_HOME>/credentials-backend.json`, or the file
+// named by `ORKESTR_V2_CREDENTIALS_CONFIG` (for example a systemd credential:
+// `%d/credentials-backend.json`). It holds the AppRole secret, so its custody is checked like
+// the stored-login file: a regular file owned by root or this service's user, mode 0600 or
+// 0400.
+//
+// ```json
+// {"format": "<format tag>", "backend": "openbao",
+//  "address": "http://127.0.0.1:8200", "mount": "orkestr", "prefix": "creds",
+//  "role_id": "<uuid>", "secret_id": "<uuid>",
+//  "catalog": "/var/lib/example/credentials-catalog.json",
+//  "usage_summary": "/var/lib/example/credentials-usage.json",
+//  "reveal_url": "https://bao.example.invalid/ui/vault/secrets/orkestr/show/creds/{id}"}
+// ```
+//
+// `catalog`, `usage_summary` and `reveal_url` are optional. A refused file does not fall back
+// to the built-in vault: the page reports the refusal, so the owner never edits a store he
+// did not mean to.
 use super::loopback;
 use super::openbao::OpenBao;
 use std::path::{Path, PathBuf};

@@ -1,13 +1,12 @@
-//! The owner's credentials page (ORK-826, `docs/v2/credentials.md`):
-//! passwords, tokens and API keys the owner's chats and desks may use.
-//!
-//! One API over a store chosen at startup (`backend`): the built-in vault by
-//! default, or OpenBao. Every route needs the owner's password-signed-in
-//! browser session (a service session is refused, as for the vault); the
-//! router's guard enforces Origin, Host and CSRF for every change. Answers
-//! carry metadata, usage and fixed codes, never a value: revealing one value
-//! is the browser's own key (built-in vault) or the store's own UI under the
-//! owner's sign-in (OpenBao), both outside these routes.
+//! The owner's credentials page: passwords, tokens and API keys the owner's chats and desks
+//! may use.
+
+// One API over a store chosen at startup (`backend`): the built-in vault by default, or
+// OpenBao. Every route needs the owner's password-signed-in browser session (a service session
+// is refused, as for the vault); the router's guard enforces Origin, Host and CSRF for every
+// change. Answers carry metadata, usage and fixed codes, never a value: revealing one value is
+// the browser's own key (built-in vault) or the store's own UI under the owner's sign-in
+// (OpenBao), both outside these routes.
 use super::*;
 use axum::{
     extract::{

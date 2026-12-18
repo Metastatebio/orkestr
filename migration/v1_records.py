@@ -1,4 +1,9 @@
-"""Deterministic V1 thread-message row -> archived message mapping (no I/O besides uploads)."""
+"""Deterministic older-runtime thread-message row -> archived message mapping.
+
+Performs no I/O besides uploads.
+
+Retires: W4-09 (older-runtime record mapping)
+"""
 from datetime import datetime, timezone
 import hashlib
 import json

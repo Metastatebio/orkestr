@@ -1,31 +1,29 @@
 //! Operator deploy drain: pause admission so a restart needs no quiet moment.
-//!
-//! A root deploy tool creates `<ORKESTR_V2_HOME>/deploy-drain.request`. While it
-//! exists this process:
-//!
-//! * opens no new execution window and joins no follow-up to a live one; every
-//!   such intent is queued durably in Core (the same queue as capacity waits),
-//!   so the next process admits it in FIFO order;
-//! * defers timer fires: due occurrences stay due in Core and the next process
-//!   (or this one, after resume) admits them;
-//! * retires every live window as soon as it is idle (all roles accepted,
-//!   nothing pending), so in-flight work finishes at its own pace.
-//!
-//! The process acknowledges in `<home>/deploy-drain.status.json` (pid, draining,
-//! since, unresolved windows, queued intents). The tool waits until Core shows
-//! no unresolved window, stops the unit and starts the new release; it removes
-//! the request on timeout to resume admission instead. A request never
-//! survives a restart: startup removes a stale one, so drain is per process.
-//! The optional sealed `deploy_maintenance_marker` is independent: Root alone
-//! publishes and clears it outside the Core home. Its hold survives restart and
-//! composes with ordinary drain until consumer publication and health complete.
-//!
-//! ORK-902: the release train cuts busy turns under the drain. When the request
-//! is removed while this process lives (an aborted train), admission stays
-//! paused until the settle hook released the holds of the cuts made during
-//! that drain ([`DrainEpisode`]). A drain the previous process was stopped in
-//! is read from its last status before startup removes it
-//! ([`DeployDrain::take_previous_episode`]).
+
+// A root deploy tool creates `<ORKESTR_V2_HOME>/deploy-drain.request`. While it exists this
+// process:
+//
+// * opens no new execution window and joins no follow-up to a live one; every such intent is
+//   queued durably in Core (the same queue as capacity waits), so the next process admits it
+//   in FIFO order;
+// * defers timer fires: due occurrences stay due in Core and the next process (or this one,
+//   after resume) admits them;
+// * retires every live window as soon as it is idle (all roles accepted, nothing pending), so
+//   in-flight work finishes at its own pace.
+//
+// The process acknowledges in `<home>/deploy-drain.status.json` (pid, draining, since,
+// unresolved windows, queued intents). The tool waits until Core shows no unresolved window,
+// stops the unit and starts the new release; it removes the request on timeout to resume
+// admission instead. A request never survives a restart: startup removes a stale one, so drain
+// is per process. The optional sealed `deploy_maintenance_marker` is independent: Root alone
+// publishes and clears it outside the Core home. Its hold survives restart and composes with
+// ordinary drain until consumer publication and health complete.
+//
+// The release train cuts busy turns under the drain. When the request is removed while this
+// process lives (an aborted train), admission stays paused until the settle hook released the
+// holds of the cuts made during that drain ([`DrainEpisode`]). A drain the previous process
+// was stopped in is read from its last status before startup removes it
+// ([`DeployDrain::take_previous_episode`]).
 use serde::Serialize;
 use std::{
     future::Future,

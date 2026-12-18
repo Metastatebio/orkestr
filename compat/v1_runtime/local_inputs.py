@@ -1,19 +1,7 @@
-"""V1-local input for a delegated binding (`inputKind: "v1_local"`).
-
-Everything V1 queues for a delegated thread that did not come from the
-WhatsApp group: thread-to-thread and agent messages, watch results, Worker
-assignments, mailbox and job signals, CLI `orkestr send` and the V1 web UI.
-V1 is authenticated by the Bearer secret; it states the input's source and
-origin, and the adapter pins them with the input. An origin never grants
-control: the owner role only drops the non-owner note.
-
-The reply is exported like any other. V1 keeps it in the V1 thread, where the
-requester receives it (for example as its watch result), and reports it as
-`suppressed`. A real reply is also copied to the WhatsApp group, marked as a
-reply to the requester (local_reply_mirror.py), unless the binding sets
-`local_reply_mirror: false` or the requester stated `origin.groupReply:
-false`. That choice is pinned with the input (`group_mirror`), so the note
-the model reads always matches what happens. Nothing here sends.
+"""Locally queued input for a delegated binding (`inputKind: "v1_local"`): agent and thread
+messages, watch results, Worker assignments, CLI sends and web UI input. The caller states
+the input's source and origin, which the adapter pins; an origin never grants control.
+Retires: W3-09/W3-10
 """
 import re
 

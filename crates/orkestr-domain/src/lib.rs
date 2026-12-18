@@ -1,6 +1,6 @@
-//! Orkestr v2 event-driven domain starter.
+//! Orkestr event-driven domain core.
 //! In-memory only. No persisted event journal, policies, approvals or real effects.
-//! A replay-safe state machine is the narrow first milestone, not an agent runtime.
+//! A replay-safe state machine, not an agent runtime.
 
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;

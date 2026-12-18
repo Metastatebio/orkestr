@@ -1,7 +1,6 @@
-// Marks in front of the browser tab's title (ORK-804). Their state lives on
-// the document, so every copy of this module sees the same marks, and a title
-// the page sets meanwhile keeps its marks in front. Since writes apply on
-// their own (ORK-810) the only mark is the connected folder.
+// Marks in front of the browser tab's title. Their state lives on the document, so
+// every copy of this module sees the same marks, and a title the page sets meanwhile
+// keeps its marks in front. The only mark is the connected folder.
 const KEY = Symbol.for('orkestr.title-marks');
 // Outermost first; marks with the same text are shown once.
 const MARKS = [

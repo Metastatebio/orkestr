@@ -1,28 +1,18 @@
-"""Admission of managed calls: concurrency and pace, with a large backstop.
+"""Admission of managed calls: concurrency and pace, with a large backstop."""
 
-History. The managed surface began (2026-11-05) as an inert observer for desk
-logins and Root submissions, a few calls per turn. Every window then had a
-lifetime bound of 32 claims and every native one of 128 HTTP requests, so that
-one caller could not fill the Root-private claim journal. Native Worker calls
-and Root host.exec requests later went through the same claims, and a busy
-chat reached 32 within an hour of one window (windows extend up to 4 h while
-working). From then on every call failed, and the refusal closed the
-connection without an answer, so the chat saw only a transport error.
-
-The bounds now protect what is actually shared:
-
-* in flight: claims of one window whose caller still waits. They hold the
-  manager's connection slots (`MAX_CONNECTIONS`, shared by all windows) and
-  Core serves them one at a time;
-* pace: a token bucket of new claims per window and of HTTP requests per
-  original native. A refusal names the seconds until the next token;
-* backstop: claims one window keeps in the journal. The journal keeps every
-  claim of a held window (idempotence and the negative-stop proof read it), so
-  this bounds its size. A refusal here lasts until the window closes.
-
-Each refusal is answered (`Busy.refusal`) and reported on stderr; it never
-creates a claim. Nothing here grants or executes an operation.
-"""
+# The bounds protect what is actually shared:
+#
+# * in flight: claims of one window whose caller still waits. They hold the
+#   manager's connection slots (`MAX_CONNECTIONS`, shared by all windows) and
+#   Core serves them one at a time;
+# * pace: a token bucket of new claims per window and of HTTP requests per
+#   original native. A refusal names the seconds until the next token;
+# * backstop: claims one window keeps in the journal. The journal keeps every
+#   claim of a held window (idempotence and the negative-stop proof read it), so
+#   this bounds its size. A refusal here lasts until the window closes.
+#
+# Each refusal is answered (`Busy.refusal`) and reported on stderr; it never
+# creates a claim. Nothing here grants or executes an operation.
 import math
 import re
 import sys

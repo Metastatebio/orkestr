@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
-"""V2 Worker client for V1-brokered desktop leases (parallel run).
+"""Worker client for desktop leases brokered by the older runtime.
 
 Uses only the conversation desktop grant (never owner credentials) against
-the V2 API, which forwards to V1's lease broker for the bound V1 thread.
+the server API, which forwards to the older runtime's lease broker for the bound thread.
 
   list
   acquire SLUG --ttl-ms N [--purpose TEXT] [--system-step]
@@ -15,10 +15,12 @@ ORKESTR_DESKTOP_THREAD_ID, ORKESTR_DESKTOP_FENCING_TOKEN and
 ORKESTR_DESKTOP_FENCING_VERSION, heartbeats (renewing expiry) while it runs,
 stops it if the lease is lost (exit 75) and always releases afterwards.
 `--system-step` marks a system job's step (a sync or token renewal on the
-chat's desk): V2 refuses it on a reserved desk like any step, but it makes
+chat's desk): the server refuses it on a reserved desk like any step, but it makes
 or extends no desk reservation for the chat.
 The grant comes from ORKESTR_V2_DESKTOP_GRANT or a private --grant-file and
 is never printed. No browser is launched and no profile is touched here.
+
+Retires: W4-04 (older-runtime lease broker client)
 """
 import argparse
 import json

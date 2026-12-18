@@ -1,8 +1,7 @@
-//! "New WhatsApp chat" from the Rust UI: a native conversation plus a V1
-//! WhatsApp group thread whose runtime is delegated to it through the
-//! compatibility adapter. The request carries owner preferences only; group
-//! participants, accounts and every credential come from private server
-//! configuration and never from the browser.
+//! "New WhatsApp chat" from the Rust UI: a native conversation plus a WhatsApp group thread
+//! whose runtime is delegated to it through the compatibility adapter. The request carries owner
+//! preferences only; participants, accounts and credentials come from private server configuration.
+//! Retires: W3-06/W3-08 (older-runtime group thread)
 use crate::{ConversationId, ConversationProvider, ConversationSettingsUpdate};
 use serde::{Deserialize, Serialize};
 

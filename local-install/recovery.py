@@ -1,4 +1,6 @@
-"""Database-aware V2 recovery snapshots. Same-package dormant apply only; migration/activation remain gated."""
+"""Database-aware recovery snapshots; dormant apply within this package only."""
+
+# Migration and activation remain gated.
 from contextlib import closing
 import json
 import time

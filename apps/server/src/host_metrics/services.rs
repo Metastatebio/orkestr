@@ -1,6 +1,6 @@
-//! Operator-listed systemd units, read with `systemctl show` (no privileges
-//! needed). The list comes from `<ORKESTR_V2_HOME>/health-units.json`:
-//! `[{"label": "Adapter", "unit": "orkestr-v2-wa-adapter.service"}, …]`.
+//! Operator-listed systemd units, read with `systemctl show` (no privileges needed). The list
+//! comes from `<ORKESTR_V2_HOME>/health-units.json`:
+//! `[{"label": "Adapter", "unit": "<name>.service"}, …]`.
 use orkestr_v2_contracts::{ServiceHealth, ServiceState};
 use std::path::Path;
 

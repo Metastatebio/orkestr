@@ -1,6 +1,6 @@
-//! The normalised envelope every mail ingress yields (ORK-607 §5.1): hashed
-//! message reference, date, sender, subject, bounded plain text, links and
-//! the receiving server's authentication verdicts. No raw body is kept.
+//! The normalised envelope every mail ingress yields: hashed message reference, date,
+//! sender, subject, bounded plain text, links and the receiving server's
+//! authentication verdicts. No raw body is kept.
 use crate::mime;
 use sha2::{Digest, Sha256};
 

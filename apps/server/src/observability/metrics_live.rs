@@ -1,8 +1,9 @@
-//! Browser live channel counters (see `docs/v2/live-channel.md`): open
-//! channels per transport, opens and reconnects, frames pushed per type,
-//! paths reported changed, server-side fingerprint reads, closes per reason,
-//! and the fallback polls and reconnects browsers report while degraded.
-//! Counts only: no paths, owners or conversation ids.
+//! Browser live channel counters. Counts only: no paths, owners or conversation ids.
+
+// Browser live channel counters: open channels per transport, opens and reconnects, frames
+// pushed per type, paths reported changed, server-side fingerprint reads, closes per reason,
+// and the fallback polls and reconnects browsers report while degraded.
+// Counts only: no paths, owners or conversation ids.
 use serde_json::{json, Value};
 use std::{
     fmt::Write,

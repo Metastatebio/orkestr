@@ -1,19 +1,17 @@
-//! The chat rules line for a Deep turn that came without it (ORK-804).
-//!
-//! The WhatsApp adapter starts every intake of a binding with an
-//! `instructions_path` with its `[Chat rules v...: read <path> ...]` line
-//! (`fast_rules`). An input the owner typed in the web app reaches Core
-//! directly, so a Deep turn of a WhatsApp-bound conversation typed there (or a
-//! timer occurrence, or accepted results) never saw the chat's rules and got
-//! only the generic house note. Such a turn now starts with the line of the
-//! conversation's latest earlier adapter intake, unchanged.
-//!
-//! Only a line the adapter wrote counts (`fast_rules::leading_line`: followed
-//! by its source header, which owner text never supplies), only from this
-//! conversation's own earlier inputs, and the rendered text depends on stored
-//! inputs only, so a replayed dispatch renders the same turn. Core cannot
-//! read every rules file (the agent can), so the line keeps the adapter's
-//! version; the next WhatsApp intake brings a newer one. Fast is unchanged.
+//! The chat rules line for a Deep turn that came without it.
+
+// The WhatsApp adapter starts every intake of a binding with an `instructions_path` with its
+// `[Chat rules v...: read <path> ...]` line (`fast_rules`). An input the owner typed in the web
+// app reaches Core directly, so a Deep turn of a WhatsApp-bound conversation typed there (or a
+// timer occurrence, or accepted results) would see only the generic house note. Such a turn
+// starts with the line of the conversation's latest earlier adapter intake, unchanged.
+//
+// Only a line the adapter wrote counts (`fast_rules::leading_line`: followed by its source
+// header, which owner text never supplies), only from this conversation's own earlier inputs,
+// and the rendered text depends on stored inputs only, so a replayed dispatch renders the same
+// turn. Core cannot read every rules file (the agent can), so the line keeps the adapter's
+// version; the next WhatsApp intake brings a newer one. Fast is unchanged.
+
 use super::*;
 
 /// Earlier inputs scanned for an adapter line (newest first).

@@ -1,20 +1,19 @@
-//! The host's list of the owner's tools and apps (`docs/v2/app-links.md`).
-//!
-//! The operator keeps one small file next to the sites catalog and edits it
-//! by hand or with a deployment tool, writing it atomically:
-//!
-//! ```json
-//! {"format": "orkestr-app-links-v1",
-//!  "links": [{"id": "vault", "title": "Vault (passwords)",
-//!             "url": "https://vault.example.com/ui/", "group": "Tools",
-//!             "description": "Passwords, tokens and API keys.",
-//!             "hint": "Sign in with OIDC (your Orkestr login)"}]}
-//! ```
-//!
-//! It names addresses, never a secret, and the server never fetches one.
-//! The order of the file is the order of the page. An entry that breaks the
-//! contract is dropped on its own; a file that cannot be used at all gives an
-//! empty list and a fixed code.
+//! The host's list of the owner's tools and apps, kept by the operator in one small file.
+
+// The operator keeps one small file next to the sites catalog and edits it by hand or with a
+// deployment tool, writing it atomically:
+//
+// ```json
+// {"format": "<format tag>",
+//  "links": [{"id": "vault", "title": "Vault (passwords)",
+//             "url": "https://vault.example.com/ui/", "group": "Tools",
+//             "description": "Passwords, tokens and API keys.",
+//             "hint": "Sign in with OIDC (your Orkestr login)"}]}
+// ```
+//
+// It names addresses, never a secret, and the server never fetches one. The order of the file
+// is the order of the page. An entry that breaks the contract is dropped on its own; a file
+// that cannot be used at all gives an empty list and a fixed code.
 use crate::sites_http::catalog::{domain, https_host, slug_valid};
 use serde::{Deserialize, Serialize};
 use std::path::Path;

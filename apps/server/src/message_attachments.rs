@@ -1,17 +1,16 @@
 //! Attach and Paste text from the web UI.
-//!
-//! Native conversation: the files are stored in the conversation attachment
-//! store (idempotent per request key) and written as local files the provider
-//! can open, `<dir>/<conversation>/<sha256><ext>`, like the WhatsApp adapter
-//! does. The receipt carries a note naming each file and its local path; the
-//! UI appends it to the message, so the model sees the file. Nothing here
-//! admits input.
-//!
-//! Linked V1 chat: the files are uploaded to V1 as the V1 web UI does it — through
-//! V1's encrypted inbound sessions when V1 requires attachment encryption, else
-//! `POST /api/threads/:id/uploads` — and V1's attachment descriptors are kept here
-//! for an hour under an upload id; the owner input then names those ids and V1
-//! attaches the files to the message.
+
+// Native conversation: the files are stored in the conversation attachment store (idempotent
+// per request key) and written as local files the provider can open,
+// `<dir>/<conversation>/<sha256><ext>`, like the WhatsApp adapter does. The receipt carries a
+// note naming each file and its local path; the UI appends it to the message, so the model
+// sees the file. Nothing here admits input.
+//
+// Linked older-runtime chat: the files are uploaded to that runtime as its web UI does it,
+// through its encrypted inbound sessions when it requires attachment encryption, else
+// `POST /api/threads/:id/uploads`, and its attachment descriptors are kept here for an hour
+// under an upload id; the owner input then names those ids and that runtime attaches the files
+// to the message.
 use super::*;
 use crate::archived_history_http::owner_credential;
 use axum::extract::{rejection::JsonRejection, DefaultBodyLimit, Path};

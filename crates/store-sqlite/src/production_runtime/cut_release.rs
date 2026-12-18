@@ -1,63 +1,54 @@
-//! ORK-902: release the queue holds of a release cut, once, in order.
-//!
-//! The release train, and an operator, stop a busy Deep run through the
-//! guarded Stop route in Hold mode. Its Stop boundary holds every input queued
-//! at the cut (`production_held_inputs`, cancellation.rs). Only an owner Stop
-//! is meant to keep inputs. A system cut parked them all, and nothing ever
-//! released them (live: 460 holds from 2026-11-24 on, every one from a system
-//! Stop).
-//!
-//! Which cut: Core only lists the candidates, cuts made by a guarded Stop
-//! whose key is the release train's (`release-…`) or an operator's forced
-//! release (`forced-release…`) ([`Store::cut_release_candidates`]). The server
-//! decides which of them is the update's cut: for `release-…` a Root record
-//! of that exact run must exist (ORK-792), and either it names the source
-//! this process runs or the cut falls in the deploy drain the cut was made
-//! under (apps/server `cut_release`). Deadline, budget, shutdown, runtime and
-//! operator (`lead-…`) cuts are never candidates: their holds stay, as
-//! before.
-//!
-//! How ([`Store::release_cut_holds`], one accepted cut per call): the cut's
-//! held inputs, in queue order.
-//!
-//! - A retired input never runs and is never released (the adapter retires
-//!   one it carries into the cut turn's continuation, ORK-902 PR C). A host
-//!   tool result stays held for the Deep dispatch of the next post-cut input
-//!   on the same native session (ORK-919). Other automatic results and external
-//!   content stay held. These inputs do not block the rest.
-//! - People: the owner, group participants and local agents (owner decision
-//!   2026-11-18), and timer occurrences (a revoked timer stays held by its
-//!   own rule). A task ledger system continuation (ORK-896) is released like
-//!   a timer occurrence: the timer supervisor admitted it with the same
-//!   standing authority, and nothing else would ever run it again (its
-//!   ledger continuation stays `queued`).
-//! - While the cut turn's resume is still expected (the server says so),
-//!   nothing is released until a later Deep turn of the conversation was
-//!   admitted: that resume, or a newer message. The inputs stay held and are
-//!   reported as parked, so the dispatcher leaves their intents queued.
-//! - An input another explicit Stop (the owner's, an operator's) covers ends
-//!   the pass: the owner's Stop keeps holding.
-//! - An input is released when it is still queued, unclaimed and never
-//!   admitted, and it will run: its window intent is still queued, or its
-//!   withdrawn intent is one Core queued itself (`RESTORABLE_KEYS`), which
-//!   goes back in line once under its own key. A task ledger answer whose
-//!   continuation the observer already held is queued again for that, once
-//!   (`ledger::rebind::queue_for_cut_release`, `continuation.rebound`). The first input that cannot be
-//!   released (a joined-window message without an intent, an adapter intent
-//!   the dispatcher withdrew, a refused restore) ends the pass, so a released
-//!   input never overtakes an earlier one that stays held.
-//! - Once the blocker deadline passes, a timer with a dispatched intent
-//!   can go back in line once if its failed-open history proves it unstarted
-//!   (ORK-906). Other dispatched inputs stay held.
-//!
-//! A released hold is deleted in the same savepoint as the intent restore, so
-//! each input is released exactly once. Nothing here launches anything: the
-//! existing dispatcher admits the released inputs in FIFO order and repeats
-//! every source predicate. A Deep turn that answers such an input after a
-//! newer message was already answered says so (`cut_release_note`). While
-//! an accepted cut still holds such inputs ([`holds_pending`]), the timer
-//! supervisor admits no task ledger system continuation of its conversation
-//! (`ledger_system.rs`): it would overtake them and count as the resume.
+//! Release the queue holds of a release cut, once, in order.
+
+// The release train, and an operator, stop a busy Deep run through the guarded Stop route in
+// Hold mode. Its Stop boundary holds every input queued at the cut (`production_held_inputs`,
+// cancellation.rs). Only an owner Stop is meant to keep inputs; a system cut must release
+// them.
+//
+// Which cut: Core only lists the candidates, cuts made by a guarded Stop whose key is the
+// release train's (`release-...`) or an operator's forced release (`forced-release...`)
+// ([`Store::cut_release_candidates`]). The server decides which of them is the update's cut:
+// for `release-...` a Root record of that exact run must exist, and either it names the
+// source this process runs or the cut falls in the deploy drain the cut was made under
+// (apps/server `cut_release`). Deadline, budget, shutdown, runtime and operator (`lead-...`)
+// cuts are never candidates: their holds stay.
+//
+// How ([`Store::release_cut_holds`], one accepted cut per call): the cut's held inputs, in
+// queue order.
+//
+// - A retired input never runs and is never released (the adapter retires one it carries into
+//   the cut turn's continuation). A host tool result stays held for the Deep dispatch of the
+//   next post-cut input on the same native session. Other automatic results and external
+//   content stay held. These inputs do not block the rest.
+// - People: the owner, group participants and local agents, and timer occurrences (a revoked
+//   timer stays held by its own rule). A task ledger system continuation is released like a
+//   timer occurrence: the timer supervisor admitted it with the same standing authority, and
+//   nothing else would ever run it again (its ledger continuation stays `queued`).
+// - While the cut turn's resume is still expected (the server says so), nothing is released
+//   until a later Deep turn of the conversation was admitted: that resume, or a newer
+//   message. The inputs stay held and are reported as parked, so the dispatcher leaves their
+//   intents queued.
+// - An input another explicit Stop (the owner's, an operator's) covers ends the pass: the
+//   owner's Stop keeps holding.
+// - An input is released when it is still queued, unclaimed and never admitted, and it will
+//   run: its window intent is still queued, or its withdrawn intent is one Core queued itself
+//   (`RESTORABLE_KEYS`), which goes back in line once under its own key. A task ledger answer
+//   whose continuation the observer already held is queued again for that, once
+//   (`ledger::rebind::queue_for_cut_release`, `continuation.rebound`). The first input that
+//   cannot be released (a joined-window message without an intent, an adapter intent the
+//   dispatcher withdrew, a refused restore) ends the pass, so a released input never
+//   overtakes an earlier one that stays held.
+// - Once the blocker deadline passes, a timer with a dispatched intent can go back in line
+//   once if its failed-open history proves it unstarted. Other dispatched inputs stay held.
+//
+// A released hold is deleted in the same savepoint as the intent restore, so each input is
+// released exactly once. Nothing here launches anything: the existing dispatcher admits the
+// released inputs in FIFO order and repeats every source predicate. A Deep turn that answers
+// such an input after a newer message was already answered says so (`cut_release_note`).
+// While an accepted cut still holds such inputs ([`holds_pending`]), the timer supervisor
+// admits no task ledger system continuation of its conversation (`ledger_system.rs`): it
+// would overtake them and count as the resume.
+
 mod held;
 pub(crate) mod host_results;
 use super::retired_inputs::InputRetirement;

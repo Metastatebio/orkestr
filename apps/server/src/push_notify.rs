@@ -1,40 +1,43 @@
-//! "Needs you" notifier (app lane A3e-2). When work in a restricted thread
-//! stops for the owner's approval (a pending `restricted_approvals` row), the
-//! owner's remembered devices get a payload-free push through the reviewed
-//! sender. Runs only with `ORKESTR_PUSH=on`.
-//!
-//! Delivery state is durable and per approval, in
-//! `<home>/push-notifier.json` (atomic replace, mode 0600):
-//!
-//! - Every round pages through the approvals still pending (at most `PAGES`
-//!   pages of `BATCH`, resuming where the last round stopped and wrapping at
-//!   the end), so every pending approval is reached, also one inserted late
-//!   or with an earlier timestamp. An approval missing from a page is dropped
-//!   from the state only when the store says it is no longer pending.
-//! - The attempt budget is checked before every send: an approval at
-//!   `MAX_ATTEMPTS` (also one persisted there before a crash) is given up
-//!   without sending. A store error while sending uses up an attempt too.
-//! - Only a missing state file means first use. An unreadable or invalid
-//!   one stops the notifier (nothing is sent) instead of forgetting which
-//!   alerts were accepted.
-//! - An approval is done once a push service **accepted** a push for its
-//!   owner (2xx). Accepted approvals are never alerted again, also after a
-//!   restart.
-//! - No subscribed device, the server's key unavailable, or every send
-//!   failing keeps the approval **unresolved**: it is tried again with a
-//!   bounded backoff, so a device that opts in later still gets it. After
-//!   `MAX_ATTEMPTS` the notifier gives up on it (it stays visible in the app).
-//! - A timeout or network error after the request left is ambiguous: the
-//!   phone may already show it. Such an approval is retried, so the owner
-//!   can see the alert twice but never loses it. Nothing here promises
-//!   exactly-once delivery to the phone.
-//! - Each delivery attempt starts a quiet period for its owner, including
-//!   attempts with an ambiguous or unsuccessful outcome. Approvals that
-//!   arrive during it wait until the period ends or the owner resolves them.
-//! - Decided or expired approvals leave the state at the next round.
-//!
-//! After a tap the app asks `GET /api/v2/push/needs-you` (signed in) which
-//! conversation is waiting; nothing about it travels in the push.
+//! "Needs you" notifier: pushes to the owner's devices when restricted work awaits approval.
+//! Runs only with `ORKESTR_PUSH=on`.
+
+// "Needs you" notifier. When work in a restricted thread
+// stops for the owner's approval (a pending `restricted_approvals` row), the
+// owner's remembered devices get a payload-free push through the reviewed
+// sender. Runs only with `ORKESTR_PUSH=on`.
+//
+// Delivery state is durable and per approval, in
+// `<home>/push-notifier.json` (atomic replace, mode 0600):
+//
+// - Every round pages through the approvals still pending (at most `PAGES`
+//   pages of `BATCH`, resuming where the last round stopped and wrapping at
+//   the end), so every pending approval is reached, also one inserted late
+//   or with an earlier timestamp. An approval missing from a page is dropped
+//   from the state only when the store says it is no longer pending.
+// - The attempt budget is checked before every send: an approval at
+//   `MAX_ATTEMPTS` (also one persisted there before a crash) is given up
+//   without sending. A store error while sending uses up an attempt too.
+// - Only a missing state file means first use. An unreadable or invalid
+//   one stops the notifier (nothing is sent) instead of forgetting which
+//   alerts were accepted.
+// - An approval is done once a push service **accepted** a push for its
+//   owner (2xx). Accepted approvals are never alerted again, also after a
+//   restart.
+// - No subscribed device, the server's key unavailable, or every send
+//   failing keeps the approval **unresolved**: it is tried again with a
+//   bounded backoff, so a device that opts in later still gets it. After
+//   `MAX_ATTEMPTS` the notifier gives up on it (it stays visible in the app).
+// - A timeout or network error after the request left is ambiguous: the
+//   phone may already show it. Such an approval is retried, so the owner
+//   can see the alert twice but never loses it. Nothing here promises
+//   exactly-once delivery to the phone.
+// - Each delivery attempt starts a quiet period for its owner, including
+//   attempts with an ambiguous or unsuccessful outcome. Approvals that
+//   arrive during it wait until the period ends or the owner resolves them.
+// - Decided or expired approvals leave the state at the next round.
+//
+// After a tap the app asks `GET /api/push/needs-you` (signed in) which
+// conversation is waiting; nothing about it travels in the push.
 use crate::{
     push_http::Push,
     push_send::{Delivery, Sender},

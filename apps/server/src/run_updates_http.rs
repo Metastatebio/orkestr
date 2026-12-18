@@ -1,9 +1,12 @@
-//! Every interim update of a conversation's Deep runs, in event order:
-//! `GET /api/v2/conversations/{id}/updates` with `after_sequence` (forward
-//! pages) or `before_sequence` (the newest page below it), `limit` 1..=100.
-//! The web chat shows each update as its own message, like WhatsApp; the
-//! payload an accepted result names is marked `final_answer` and shown once,
-//! as the accepted reply. Read-only; the texts are read like answers.
+//! Every intermediate update of a conversation's Deep runs, in event order, read-only:
+//! `GET /api/conversations/{id}/updates`; the accepted result's payload is the `final_answer`.
+
+// Every intermediate update of a conversation's Deep runs, in event order:
+// `GET /api/conversations/{id}/updates` with `after_sequence` (forward pages) or
+// `before_sequence` (the newest page below it), `limit` 1..=100. The web chat shows each update
+// as its own message; the payload an accepted result names is marked `final_answer` and shown
+// once, as the accepted reply. Read-only; the texts are read like answers.
+
 use super::*;
 use axum::extract::{rejection::QueryRejection, Path, Query};
 use orkestr_v2_application::runtime::RuntimeStoreError;

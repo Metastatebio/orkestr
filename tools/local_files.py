@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Files in the owner's local folder, from a running V2 turn (ORK-750 POC).
+"""Files in the owner's local folder, from a running turn.
 
 The owner connects a folder of his own computer in the Orkestr web app
 (Chrome or Edge, "Connect folder" next to Attach). While that tab is open on
@@ -19,7 +19,7 @@ PATH is relative to the connected folder ("docs/plan.md"); it can never name
 anything outside it. Every request waits for the owner's tab (--timeout,
 default 120 s, at most 600 s). A tab in the background may poll only once a
 minute, so a write's timeout is never below 120 s (a shorter one is raised).
-Writes need no approval (ORK-810): the owner allowed changes when he
+Writes need no approval: the owner allowed changes when he
 connected the folder, the tab applies them in order and lists each one in its
 Folder activity. While the conversation's queue is full the tool waits and
 asks again within its timeout. Each request prints its request key first

@@ -10,7 +10,7 @@ and the tracked files. Do not edit by hand; CI regenerates it and fails on a dif
 | &nbsp;&nbsp;[`apps/server`](../../apps/server/README.md) | Core: the local HTTP API (machine Bearer and browser cookie authentication), owner login, routing and the owned persistent state. | 514 | Rust 512, Markdown 1, TOML 1 |
 | &nbsp;&nbsp;[`apps/ui`](../../apps/ui/README.md) | The web app: a Dioxus UI compiled to WebAssembly and served by Core. | 412 | Rust 268, JS/TS 121, TOML 2, JSON 1, Markdown 1, Shell 1 |
 | [`capabilities`](../../capabilities/README.md) | Generic capability packages (skills, watchers, hooks, host tools) with their `orkestr.yaml` manifests, schemas and fixtures. | 162 | JSON 44, YAML 23, Markdown 19, Python 18, JS/TS 8, Shell 2, SQL 1 |
-| [`ci`](../../ci/README.md) | Headless browser rendering suites for the UI, the pinned browser tooling and CI hygiene policy files. | 91 | JS/TS 81, JSON 5, Markdown 5 |
+| [`ci`](../../ci/README.md) | Headless browser rendering suites for the UI, the pinned browser tooling and CI hygiene policy files. | 92 | JS/TS 81, JSON 6, Markdown 5 |
 | [`compat`](../../compat/README.md) | Python transition adapters: the multi-chat WhatsApp adapter in `v1_runtime/`, the service client and operator alert client. | 179 | Python 175, Markdown 4 |
 | [`crates`](../../crates/README.md) | Shared Rust libraries of the workspace: contracts, domain, application ports, SQLite storage, runtime transport, restricted threads and mail reading. | 1417 | Rust 1197, SQL 151, Markdown 9, TOML 7, JSON 3, Python 3 |
 | &nbsp;&nbsp;[`crates/application`](../../crates/application/README.md) | Application storage port: the traits Core uses to admit and read work. | 8 | Rust 6, Markdown 1, TOML 1 |
@@ -30,7 +30,7 @@ and the tracked files. Do not edit by hand; CI regenerates it and fails on a dif
 | [`scripts`](../../scripts/README.md) | Release, deploy, security and SRE scripts (Node and Python) invoked by CI and operators. | 82 | JS/TS 51, Python 20, Shell 6, JSON 3, Markdown 1, TOML 1 |
 | [`skills`](../../skills/README.md) | Agent skills shipped with the product. | 2 | Markdown 2 |
 | [`tests`](../../tests/README.md) | Cross-component Python tests (execution, identity, intake, boundaries), policy tests in Node and contract fixtures. | 131 | Python 106, JS/TS 9, JSON 4, YAML 4, Markdown 2 |
-| [`tools`](../../tools/README.md) | Operator and CI helper scripts: hygiene scanner, README and code-map checks, desktop control, timers, alerts and the ledger tools. | 59 | Python 48, JSON 1, Markdown 1, SQL 1 |
+| [`tools`](../../tools/README.md) | Operator and CI helper scripts: hygiene scanner, README and code-map checks, desktop control, timers, alerts and the ledger tools. | 60 | Python 49, JSON 1, Markdown 1, SQL 1 |
 | [`vendor`](../../vendor/README.md) | Vendored third-party source. | 58 | Rust 51, Markdown 2, JSON 1, TOML 1 |
 
 ## Architecture decisions

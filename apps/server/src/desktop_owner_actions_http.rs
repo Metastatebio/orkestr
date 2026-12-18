@@ -1,14 +1,17 @@
-//! Owner Start, Stop and Link for the global Virtual Desks page, where a desk
-//! need not be connected to any chat. Browser session only, so Bearer service
-//! credentials and chat agents cannot reach these V1 lifecycle actions.
-//!
-//! V1 is called with no thread scope and applies its own policy: desks under
-//! enforcement refuse outright, and on every other desk V1 performs no lease
-//! check at all, so Stop cannot rely on it. Stop re-reads the reservation
-//! itself just before acting and requires a confirmation that matches what it
-//! finds. Lease state is never written from here: no force, no break-glass.
-//! A desk reserved in V2 between steps also needs the confirmation, and a
-//! link opens the owner's viewing window ([`crate::desktop_reservation_http`]).
+//! Owner Start, Stop and Link for the global Virtual Desks page.
+//! Browser session only, so service credentials and chat agents cannot reach them.
+//! Retires: W4-04
+
+// Owner Start, Stop and Link for the global Virtual Desks page, where a desk need not be
+// connected to any chat. Browser session only, so Bearer service credentials and chat agents
+// cannot reach these lifecycle actions.
+//
+// The older runtime is called with no thread scope and applies its own policy: desks under
+// enforcement refuse outright, and on every other desk it performs no lease check at all, so
+// Stop cannot rely on it. Stop re-reads the reservation itself just before acting and requires
+// a confirmation that matches what it finds. Lease state is never written from here: no force,
+// no break-glass. A desk reserved here between steps also needs the confirmation, and a link
+// opens the owner's viewing window ([`crate::desktop_reservation_http`]).
 use super::*;
 use crate::conversation_resources_http::invalid;
 use crate::desktop_broker::Broker;

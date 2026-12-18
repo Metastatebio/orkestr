@@ -1,19 +1,19 @@
 //! A value-free catalog of the OpenBao store, written by a root job.
-//!
-//! Listing a large store through the API would read every credential's
-//! metadata on every page load, and each read is a line in the store's audit
-//! log. A root job that already follows that log refreshes only what changed
-//! and writes this file (`catalog` in the backend configuration):
-//!
-//! ```json
-//! {"format": "orkestr-credentials-catalog-v1", "generated_at_ms": 1700000000000,
-//!  "credentials": [{"id": "search", "type": "api_key", "site": "search.example.com", "label": "Search",
-//!                   "allowed": ["<conversation id>", "owner-desks"], "version": 3,
-//!                   "updated_time": "2026-01-01T00:00:00Z"}]}
-//! ```
-//!
-//! Deleted credentials are left out. A missing, refused or stale file makes
-//! the server read the store directly instead (bounded).
+
+// Listing a large store through the API would read every credential's metadata on every page
+// load, and each read is a line in the store's audit log. A root job that already follows that
+// log refreshes only what changed and writes this file (`catalog` in the backend
+// configuration):
+//
+// ```json
+// {"format": "<format tag>", "generated_at_ms": 1700000000000,
+//  "credentials": [{"id": "search", "type": "api_key", "site": "search.example.com",
+//                   "label": "Search", "allowed": ["<conversation id>", "owner-desks"],
+//                   "version": 3, "updated_time": "2026-01-01T00:00:00Z"}]}
+// ```
+//
+// Deleted credentials are left out. A missing, refused or stale file makes the server read the
+// store directly instead (bounded).
 use super::model::{self, CredentialView, Kind, Usage, OWNER_DESKS};
 use serde::Deserialize;
 

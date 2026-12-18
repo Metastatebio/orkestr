@@ -1,13 +1,13 @@
-//! Root-recorded release interruptions (ORK-792).
-//!
-//! The release train records each Deep run it stops for a release, before the
-//! Stop, as `<dir>/<run id>.json`: root-owned, not group or world writable,
-//! one link. A fenced continuation of exactly that run in exactly that
-//! conversation, at the recorded provider generation and before the record
-//! expires, gets a grant for Core's one-time released-binding check
-//! (`store-sqlite` `source_binding_released_once`). Anything else gets no
-//! grant and keeps today's refusal. Core only reads; it never removes records.
-//! Off unless the sealed configuration names `release_interruption_dir`.
+//! Root-recorded release interruptions.
+//! The release train records each Deep run it stops for a release; Core only reads them.
+
+// The release train records each Deep run it stops for a release, before the Stop, as
+// `<dir>/<run id>.json`: root-owned, not group or world writable, one link. A fenced
+// continuation of exactly that run in exactly that conversation, at the recorded provider
+// generation and before the record expires, gets a grant for Core's one-time released-binding
+// check (`store-sqlite` `source_binding_released_once`). Anything else gets no grant. Core only
+// reads; it never removes records. Off unless the sealed configuration names
+// `release_interruption_dir`.
 use orkestr_v2_contracts::{ConversationId, RunId};
 use orkestr_v2_store_sqlite::ReleasedContinuation;
 use std::path::{Path, PathBuf};

@@ -1,8 +1,9 @@
-// ORK-921 W1-03: the Files panel's Capabilities list in the real WASM bundle
-// against the synthetic scoped view (headless-capabilities-mock.mjs). Two
-// chats get distinct lists; a chat with no grant sees no entry at all. Every
-// seeded entry shows kind, version, lifecycle, owner, grant, health and last
-// run; a failing one links its alert case; no other chat's data appears.
+// The Files panel's Capabilities list in the real WASM bundle against the synthetic scoped view
+// (headless-capabilities-mock.mjs): two chats get distinct lists, a chat with no grant sees none.
+// Every entry shows kind, version, lifecycle, owner, grant, health and last run.
+
+// A failing entry links its alert case; no other chat's data appears.
+
 import assert from 'node:assert/strict';
 import { capabilityViews } from './headless-capabilities-mock.mjs';
 

@@ -1,5 +1,5 @@
-//! Native V2 browser ciphertext transport. Chunk limits apply before body
-//! buffering. Kept distinct from legacy base64 uploads and message admission.
+//! Native browser ciphertext transport. Chunk limits apply before body buffering. Kept distinct
+//! from base64 uploads and message admission.
 use crate::{archived_history_http::owner_credential, AppState};
 use axum::{
     body::Bytes,

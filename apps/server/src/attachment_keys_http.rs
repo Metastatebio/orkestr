@@ -1,12 +1,12 @@
-//! Browser recipients for attachment encryption (V1 protocol).
-//!
-//! - `GET /api/v2/attachment-keys`: policy, recipients and a plaintext-residue count.
-//! - `POST /api/v2/attachment-keys`: register an `age1...` recipient; returns
-//!   its possession challenge (age ciphertext for that recipient).
-//! - `POST /api/v2/attachment-keys/{id}/verify`: the decrypted challenge
-//!   activates the recipient; plaintext objects are then sealed for it.
-//! - `POST /api/v2/attachment-keys/{id}/revoke`: excluded from new objects.
-//! - `POST /api/v2/attachment-keys/policy`: fail-closed switch (needs an active key).
+//! Browser recipients for attachment encryption. Routes are relative to the API root.
+
+// - `GET .../attachment-keys`: policy, recipients and a plaintext-residue count.
+// - `POST .../attachment-keys`: register an `age1...` recipient; returns its possession
+//   challenge (age ciphertext for that recipient).
+// - `POST .../attachment-keys/{id}/verify`: the decrypted challenge activates the recipient;
+//   plaintext objects are then sealed for it.
+// - `POST .../attachment-keys/{id}/revoke`: excluded from new objects.
+// - `POST .../attachment-keys/policy`: fail-closed switch (needs an active key).
 use super::*;
 use crate::archived_history_http::owner_credential;
 use axum::extract::{rejection::JsonRejection, Path};

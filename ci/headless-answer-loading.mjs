@@ -1,6 +1,6 @@
-// ORK-797: a chat reads its answers' texts in one batch, keeps them, and
-// retries a busy server quietly. It never says "Loading this answer again…",
-// and an answer's text, once shown, never disappears.
+// A chat reads its answers' texts in one batch, keeps them, and retries a busy server quietly.
+// It never says "Loading this answer again…", and an answer's text, once shown, never
+// disappears.
 import assert from 'node:assert/strict';
 
 const ANSWERS = 25;

@@ -1,8 +1,10 @@
-//! The owner's request metrics, `GET /api/v2/request-metrics?window=SECONDS`
-//! (10..=3600, default 300): the same JSON summary the local-only metrics
-//! listener serves (per route p50/p95/p99, errors, response bytes and rows,
-//! and the conversations with the most request time) for a password-signed-in
-//! owner browser session, so a slow chat can be read from the browser.
+//! The owner's request metrics, `GET /api/request-metrics?window=SECONDS`.
+
+// The owner's request metrics, `GET /api/request-metrics?window=SECONDS`
+// (10..=3600, default 300): the same JSON summary the local-only metrics
+// listener serves (per route p50/p95/p99, errors, response bytes and rows,
+// and the conversations with the most request time) for a password-signed-in
+// owner browser session, so a slow chat can be read from the browser.
 use super::Observer;
 use crate::{browser, AppState, Error};
 use axum::{

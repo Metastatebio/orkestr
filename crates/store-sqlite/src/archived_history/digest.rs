@@ -1,13 +1,12 @@
 //! Pinned binary content digest shared with the Python producer.
-//!
-//! Bytes: ASCII `orkestr-archived-message-v1` + NUL; then source message ID
-//! (string), source position (i64 BE), role (string), phase (optional),
-//! created_at (optional), text (string), attachment count (u64 BE) and per
-//! attachment name (string), sha256 (string), bytes (u64 BE), media type
-//! (optional), available (one byte). A string is its UTF-8 byte length as
-//! u64 BE followed by the exact bytes; an optional is byte 0 when absent or
-//! byte 1 followed by the string. Volatile delivery state, update timestamps
-//! and cursors are stored but deliberately excluded from identity.
+//! Retires: W4-09 (archived-history digest shared with the older runtime)
+
+// Hashed bytes: an ASCII domain tag + NUL, then source message ID, source position
+// (i64 BE), role, phase, created_at, text, attachment count (u64 BE) and per
+// attachment name, sha256, bytes, media type and availability. Strings are u64 BE
+// length-prefixed; optionals are a presence byte. Volatile delivery state, update
+// timestamps and cursors are stored but excluded from identity.
+
 use orkestr_v2_contracts::ArchivedMessage;
 use sha2::{Digest, Sha256};
 

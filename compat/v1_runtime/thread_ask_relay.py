@@ -1,17 +1,7 @@
-"""Export the turn a returned thread-ask answer starts (V2 TASK-61 follow-up).
-
-When another thread answers this binding's request after the asking turn
-ended, Core admits the outcome as an input of this conversation and queues
-its own Deep turn. Nothing in the WhatsApp queue knows that input, so the
-owner never saw what the agent did with the answer. This adopts each such
-input as an awaited web-style answer: the existing `drive_web` watch then
-exports the accepted Deep answer of exactly that input to the group, once,
-labelled "↩ from <thread name>".
-
-The adapter never opens a window, accepts a run or mirrors the input text
-(it is another agent's answer, not an owner message). A server without the
-route answers 404 and nothing happens. The first scan only records the
-current position, so earlier returned answers are never replayed.
+"""Export the turn a returned thread-ask answer starts.
+When another thread answers this binding's request after the asking turn ended, the accepted
+Deep answer of that input is exported to the group once, labelled with the thread name.
+Retires: W3-09/W3-10
 """
 import json
 import time

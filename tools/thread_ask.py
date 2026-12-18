@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
-"""Ask another thread of the same owner, from a running V2 turn ("ask thread X").
+"""Ask another thread of the same owner, from a running turn ("ask thread X").
 
 Uses only this conversation's thread-ask grant (never owner credentials, the
-V1 CLI or browser pairing) against the V2 API:
+older CLI or browser pairing) against the server API:
 
   targets
   directory [--after UUID] [--limit N]
@@ -20,7 +20,8 @@ TARGET is a conversation UUID or an exact (case-insensitive) name from
 target's own turn and returns its final answer exactly once: to the asking turn
 if it is still running and collects it (`--wait` or `wait`; that turn may
 collect again), otherwise as a new message in this thread. Requests that are
-not answered within the window lifetime ceiling fail as `expired`. A request that is only `sent` has NOT been processed.
+not answered within the window lifetime ceiling fail as `expired`.
+A request that is only `sent` has NOT been processed.
 
 Exit status: 0 answered (or sent, without --wait), 3 not answered yet when the
 wait ended, 4 the target did not answer, 2 refused or failed.

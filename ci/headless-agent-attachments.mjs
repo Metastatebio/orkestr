@@ -1,6 +1,6 @@
-// An accepted reply that attached a workspace file (ORK-779) shows it as an
-// attachment card. Synthetic manifest, payload and owner only; the real WASM
-// bundle parses the marker, hides it and mounts the scoped file controls.
+// An accepted reply that attached a workspace file shows it as an attachment card. Synthetic
+// manifest, payload and owner only; the real WASM bundle parses the marker, hides it and
+// mounts the scoped file controls.
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
 import { gzipSync } from 'node:zlib';

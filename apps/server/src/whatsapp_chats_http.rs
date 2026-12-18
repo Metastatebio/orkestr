@@ -1,14 +1,14 @@
-//! Owner routes of "New WhatsApp chat" (see `whatsapp_chats`).
-//!
-//! - `GET /api/v2/whatsapp-chats`: availability, providers, how many owner
-//!   numbers a group gets, and the owner's provisions.
-//! - `POST /api/v2/whatsapp-chats`: create, or continue the same request
-//!   (with `agent_timers` configured it also issues the chat's agent-timer
-//!   grant, see `whatsapp_chats`).
-//! - `POST /api/v2/whatsapp-chats/{request}/relay-registered`: the operator
-//!   registered the group with the scoped relay; the chat is ready.
-//! - `POST /api/v2/whatsapp-chats/{request}/archive`: mark a provision
-//!   archived (the V1 and adapter sides are retired by the operator).
+//! Owner routes of "New WhatsApp chat" (see `whatsapp_chats`): availability, create or continue,
+//! relay-registered and archive.
+//! Retires: W3-06/W3-08 (WhatsApp chat provisioning through the older runtime)
+
+// Owner routes of "New WhatsApp chat" (see `whatsapp_chats`).
+// - `GET /api/whatsapp-chats`: availability, providers, owner numbers per group, provisions.
+// - `POST /api/whatsapp-chats`: create, or continue the same request.
+// - `POST /api/whatsapp-chats/{request}/relay-registered`: the operator registered the
+//   group with the scoped relay; the chat is ready.
+// - `POST /api/whatsapp-chats/{request}/archive`: mark a provision archived.
+
 use super::*;
 use crate::archived_history_http::owner_credential;
 use crate::whatsapp_chats::{self as chats, StageError};

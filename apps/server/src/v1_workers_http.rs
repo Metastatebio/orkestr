@@ -1,7 +1,7 @@
-//! V1 worker sub-threads of a conversation's linked V1 thread, for its Work
-//! tab. Reads the sidebar's cached V1 registry (15 s freshness) and its cached
-//! previews only: no V1 read beyond the registry refresh the sidebar already
-//! does, and nothing here admits input or starts work.
+//! Worker sub-threads of a conversation's linked older-runtime thread, for its Work tab. Reads
+//! the sidebar's cached registry (15 s freshness) and its cached previews only: no read beyond
+//! the registry refresh the sidebar already does, and nothing here admits input or starts work.
+//! Retires: W4-07 (older-runtime worker threads)
 use super::*;
 use crate::archived_history_http::owner_credential;
 use crate::sidebar_v1::{self, V1Thread};

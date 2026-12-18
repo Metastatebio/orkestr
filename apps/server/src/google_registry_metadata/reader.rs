@@ -1,4 +1,4 @@
-//! Linux-only bounded read; no legacy connector helpers, initialization or writes.
+//! Linux-only bounded read; no connector helpers, initialization or writes.
 use super::strict_json;
 use serde_json::{json, Value};
 use std::{collections::HashSet, path::Path};

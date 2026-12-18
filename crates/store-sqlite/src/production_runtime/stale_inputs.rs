@@ -1,35 +1,31 @@
-//! ORK-798: operator settlement of an automatic result that can never run.
-//!
-//! An automatic result (a host tool result fenced to the Deep turn that asked
-//! for it, `source_admission_fences`) that a window released when it ended
-//! was left behind in two shapes before the ORK-783 fix (243 rows on
-//! 2026-11-12):
-//!
-//! - claimed by a Deep session whose claim lapsed while its window closed.
-//!   Reconciliation releases the input but keeps it `claimed`; Core claims
-//!   only inputs of the current window and only a `queued` result is queued
-//!   again, so it never runs and is never retired;
-//! - still queued after its own Fast run finished (Fast once ran on every
-//!   input). A result with any run is never queued again.
-//!
-//! This route settles both automatic-result shapes, including the lapsed claim,
-//! with the ordinary immutable retirement receipt (reason
-//! [`STALE_INPUT_SETTLEMENT_REASON`]), so they stop counting as eligible
-//! input (`/held-inputs`, conversation status, steering order). It needs the
-//! owner's own browser session; a service or machine session is refused.
-//!
-//! It refuses (409, nothing written) unless all of these hold in one
-//! `BEGIN IMMEDIATE` transaction:
-//! - the input is an owner-actor automatic result with a source fence;
-//! - its window queue intent was dispatched to a window that is `closed`,
-//!   and it is not a member of any window that is not closed;
-//! - it was never admitted; every run of it is a Fast run that finished
-//!   (`succeeded`, `failed` or `cancelled`), and no fixture run exists;
-//! - it is `claimed` with a lapsed claim, or `queued` and unclaimed with a
-//!   finished Fast run.
-//!
-//! Nothing is replayed or sent; no run, window or message is created, and a
-//! Stop hold stays a hold. The same request key returns the same receipt.
+//! Operator settlement of an automatic result that can never run.
+
+// An automatic result (a host tool result fenced to the Deep turn that asked for it,
+// `source_admission_fences`) that a window released when it ended can be left behind in two
+// shapes:
+//
+// - claimed by a Deep session whose claim lapsed while its window closed. Reconciliation
+//   releases the input but keeps it `claimed`; Core claims only inputs of the current window
+//   and only a `queued` result is queued again, so it never runs and is never retired;
+// - still queued after its own Fast run finished. A result with any run is never queued again.
+//
+// This route settles both automatic-result shapes, including the lapsed claim, with the
+// ordinary immutable retirement receipt (reason [`STALE_INPUT_SETTLEMENT_REASON`]), so they
+// stop counting as eligible input (`/held-inputs`, conversation status, steering order). It
+// needs the owner's own browser session; a service or machine session is refused.
+//
+// It refuses (409, nothing written) unless all of these hold in one `BEGIN IMMEDIATE`
+// transaction:
+// - the input is an owner-actor automatic result with a source fence;
+// - its window queue intent was dispatched to a window that is `closed`, and it is not a member
+//   of any window that is not closed;
+// - it was never admitted; every run of it is a Fast run that finished (`succeeded`, `failed`
+//   or `cancelled`), and no fixture run exists;
+// - it is `claimed` with a lapsed claim, or `queued` and unclaimed with a finished Fast run.
+//
+// Nothing is replayed or sent; no run, window or message is created, and a Stop hold stays a
+// hold. The same request key returns the same receipt.
+
 use super::*;
 use orkestr_v2_contracts::{
     ConversationId, EventId, MessageId, OwnerInputRetirementReceipt, OwnerInputRetirementState,

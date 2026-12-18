@@ -1,35 +1,13 @@
 //! What a managed result release that did not go through means for its run.
-//!
-//! By the time a result is released, Core has already persisted the
-//! operation's outcome and the Deep run's managed slot is free again. Any
-//! release error used to pause the whole window ("release unknown; replay
-//! refused"); the automatic reconciliation then abandoned the window and the
-//! owner's turn was lost. On 2026-11-27 a Root-request result was refused
-//! inside Core (workspace preflight or result fence) before anything was sent;
-//! the manager's record shows no authorization. The pause then reaped the
-//! run, and with it the caller that was still waiting for that result.
-//!
-//! A definite refusal ([`ResultRefused`]) means the manager never authorized
-//! the result, so nothing can be replayed or applied twice. Only that one
-//! delivery fails and the run continues:
-//!
-//! - The Deep loop goes on polling `managed_pending` for the next managed
-//!   call. The refused claim is already terminal at the manager (`completed`),
-//!   so it is never listed or consumed again.
-//! - The agent's tool call is answered by the manager, never by a replay:
-//!   with outcome `unknown` at the caller's own deadline
-//!   (`managed_call_deadline`, at most about five minutes after the
-//!   consumption), or `cancelled` (`source_run_closed`) if the run's managed
-//!   scope closes first (Stop, work deadline). The agent then carries on with
-//!   its turn, as after any other unknown managed outcome; the request itself
-//!   stays applied exactly once.
-//!
-//! A release Root did not answer in time (deadline, unavailable peer) no longer
-//! pauses the window either (`settle_unanswered_release`): Core keeps no release
-//! state, so whatever Root did, the run can continue, and Root's own record
-//! shows whether it authorized the result. Any other unknown release (malformed
-//! answer, a Core commit that failed after the frame was written) still pauses
-//! the window.
+
+// A definite refusal ([`ResultRefused`]) means the manager never authorized the result, so
+// nothing can be replayed or applied twice. Only that delivery fails and the run continues: the
+// Deep loop keeps polling `managed_pending`, and the agent's tool call is answered by the
+// manager (outcome `unknown` at the caller's deadline, or `cancelled` if the run's managed
+// scope closes first), never by a replay. A release Root did not answer in time pauses nothing
+// either (`settle_unanswered_release`): Core keeps no release state, and Root's own record
+// shows whether it authorized the result. Any other unknown release (malformed answer, a Core
+// commit that failed after the frame was written) still pauses the window.
 use crate::window_runtime::manager_client::{ManagerError, ResultRefused};
 use crate::window_runtime::manager_stall::{across_stall, STALL_GRACE};
 

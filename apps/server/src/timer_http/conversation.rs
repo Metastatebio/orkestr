@@ -1,7 +1,12 @@
-//! Owner routes for moving a V1 thread's timers into a conversation: dormant
-//! import with an immutable conversation mapping, a per-conversation listing,
-//! and the timer-produced inputs a delivery adapter relays. Nothing here
-//! enables a timer or grants execution; enable remains the explicit route.
+//! Owner routes for moving a linked older-runtime thread's timers into a conversation:
+//! dormant import, per-conversation listing and the timer inputs a delivery adapter relays.
+//! Retires: W4-08/W4-09 (timer import from the older runtime)
+
+// Owner routes for moving a linked older-runtime thread's timers into a conversation: dormant
+// import with an immutable conversation mapping, a per-conversation listing, and the
+// timer-produced inputs a delivery adapter relays. Nothing here enables a timer or grants
+// execution; enable remains the explicit route.
+
 use super::*;
 use orkestr_v2_contracts::ConversationId;
 use orkestr_v2_store_sqlite::history_import::timers::{

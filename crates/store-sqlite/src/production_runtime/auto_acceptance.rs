@@ -1,21 +1,22 @@
-//! Owner auto-acceptance by the server's system principal (V1 behaviour).
-//!
-//! Principal: the API server acting for the owner, not a browser session.
-//! Authority, checked in the acceptance's own immediate transaction:
-//! - this Store is bound to the conversation's live execution window by the
-//!   window's private credential (held only by the server's window task,
-//!   never by a provider process or an HTTP client), with the supervisor's
-//!   current incarnation;
-//! - the conversation's owner setting `review_before_accepting` is off, which
-//!   is the owner's explicit, persisted delegation;
-//! - the run belongs to an input of that same window.
-//!
-//! Every other acceptance rule is the owner path's own: exact owner,
-//! conversation and run, an `awaiting_acceptance` completed proposal, the
-//! exact revision, no undecided descendants. Each acceptance is audited in
-//! `production_auto_acceptances` (actor `auto_accept`, window, context and
-//! settings revision), so it is distinguishable from a browser decision.
-//! This is not a `RuntimeStore` provider port: provider output cannot call it.
+//! Owner auto-acceptance by the server's system principal.
+
+// Principal: the API server acting for the owner, not a browser session.
+// Authority, checked in the acceptance's own immediate transaction:
+// - this Store is bound to the conversation's live execution window by the
+//   window's private credential (held only by the server's window task,
+//   never by a provider process or an HTTP client), with the supervisor's
+//   current incarnation;
+// - the conversation's owner setting `review_before_accepting` is off, which
+//   is the owner's explicit, persisted delegation;
+// - the run belongs to an input of that same window.
+//
+// Every other acceptance rule is the owner path's own: exact owner,
+// conversation and run, an `awaiting_acceptance` completed proposal, the
+// exact revision, no undecided descendants. Each acceptance is audited in
+// `production_auto_acceptances` (actor `auto_accept`, window, context and
+// settings revision), so it is distinguishable from a browser decision.
+// This is not a `RuntimeStore` provider port: provider output cannot call it.
+
 use super::acceptance::Principal;
 use super::*;
 use orkestr_v2_contracts::{

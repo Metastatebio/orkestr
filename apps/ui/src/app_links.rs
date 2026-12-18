@@ -1,7 +1,6 @@
-//! The Apps page (`#apps`): the owner's tools and apps that the host lists
-//! (`/api/v2/app-links`, `docs/v2/app-links.md`), grouped as the host lists
-//! them, and the live sites his chats published (ORK-834). Nothing here
-//! fetches a link: every one opens in a new tab.
+//! The Apps page (`#apps`): the owner's tools and apps that the host lists, grouped as
+//! the host lists them, and the live sites his chats published. Nothing here fetches
+//! a link: every one opens in a new tab.
 use crate::sites::{self, plain_https, Site};
 use serde::Deserialize;
 

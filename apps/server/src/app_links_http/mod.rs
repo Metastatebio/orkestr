@@ -1,14 +1,15 @@
-//! The owner's tools and apps (`docs/v2/app-links.md`): links to web apps the
-//! host runs beside Orkestr, such as the credential store's own UI or an ops
-//! dashboard. The web app's Apps page lists them next to the published sites
-//! (ORK-834), so a new one shows without a release of the app.
-//!
-//! The server only reads a value-free list the operator keeps (`catalog`):
-//! `<ORKESTR_V2_HOME>/app-links.json`, or the file named by
-//! `ORKESTR_V2_APP_LINKS`, resolved once at startup and read on each request,
-//! so an edit shows without a restart. It never fetches a link. The route
-//! needs the owner's password-signed-in browser session, like the sites and
-//! credentials pages: no other session learns these addresses.
+//! The owner's tools and apps: links to web apps the host runs beside Orkestr.
+//! The web app's Apps page lists them next to the published sites.
+
+// The owner's tools and apps: links to web apps the host runs beside Orkestr, such as the
+// credential store's own UI or an ops dashboard. The web app's Apps page lists them next to
+// the published sites, so a new one shows without a release of the app.
+//
+// The server only reads a value-free list the operator keeps (`catalog`):
+// `<ORKESTR_V2_HOME>/app-links.json`, or the file named by `ORKESTR_V2_APP_LINKS`, resolved
+// once at startup and read on each request, so an edit shows without a restart. It never
+// fetches a link. The route needs the owner's password-signed-in browser session, like the
+// sites and credentials pages: no other session learns these addresses.
 use super::*;
 use std::path::{Path, PathBuf};
 

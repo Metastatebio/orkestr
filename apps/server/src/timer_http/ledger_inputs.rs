@@ -1,9 +1,12 @@
-//! Task ledger system continuation inputs in the timer-input listing
-//! (ORK-896). Only with `include=ledger`: the compat WhatsApp adapter relays
-//! them exactly like timer occurrences, so the turn's reply reaches the
-//! group and its window watch keeps the dispatcher's credential current.
-//! Without the parameter the listing is unchanged (older adapters reject
-//! any row that is not a timer occurrence).
+//! Task ledger system continuation inputs in the timer-input listing, only with
+//! `include=ledger`; without it the listing is unchanged.
+
+// Task ledger system continuation inputs in the timer-input listing. Only with
+// `include=ledger`: the compat WhatsApp adapter relays them exactly like timer occurrences, so
+// the turn's reply reaches the group and its window watch keeps the dispatcher's credential
+// current. Without the parameter the listing is unchanged (adapters reject any row that is not
+// a timer occurrence).
+
 use super::conversation::Input;
 use super::*;
 use orkestr_v2_store_sqlite::{ledger::LedgerSystemInput, ResourceError};

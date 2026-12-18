@@ -1,4 +1,4 @@
-//! ORK-770: one setup pays one fresh Root check; a real change still fences.
+//! One setup pays one fresh Root check; a real change still fences.
 use super::*;
 use std::time::Instant;
 

@@ -1,14 +1,11 @@
-//! `task.wait` and `dependency.record` (ORK-896, migration 0110), and the
-//! scheduling of a system continuation both of them and `satisfy.rs` use.
-//!
-//! A wait is a typed `scheduled_time` dependency: the task's next check. It
-//! schedules exactly one system continuation for the task's next
-//! eligibility epoch, due at that time; a newer wait replaces the open one
-//! and its continuation together. A satisfied dependency has its own.
-//! Nothing here launches or admits work: the timer supervisor admits a due
-//! continuation later (`system_admit.rs`), rechecking every condition.
-//! Waits and dependencies are agent commands of the agent's own enrolled
-//! conversation (cross-conversation dependencies are a later milestone).
+//! `task.wait` and `dependency.record`, and the scheduling of a system continuation
+//! that both and `satisfy.rs` use.
+
+// A wait is a typed `scheduled_time` dependency: the task's next check. It schedules
+// exactly one system continuation for the task's next eligibility epoch; a newer wait
+// replaces the open one and its continuation together. Nothing here launches or
+// admits work: the timer supervisor admits a due continuation (`system_admit.rs`).
+
 use super::command::Ctx;
 use super::rows::{load_task, ref_of_system, ref_of_task, system_continuation};
 use super::*;

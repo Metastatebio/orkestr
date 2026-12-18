@@ -1,5 +1,7 @@
-//! Owner-authenticated conversation settings (V1 thread controls parity) and
-//! V1 worker sub-thread links. Neither admits input nor starts execution.
+//! Owner-authenticated conversation settings (thread-control parity with the older runtime)
+//! and worker sub-thread links to older-runtime threads. Neither admits input nor starts
+//! execution.
+//! Retires: W4-07
 use super::*;
 use crate::archived_history_http::owner_credential;
 use axum::extract::{rejection::JsonRejection, Path, RawQuery};

@@ -1,6 +1,5 @@
-// ORK-780: an input the adapter re-admitted shows once in the chat.
-// The synthetic API serves every row, as an older server would; the
-// timeline itself keeps one message for an attempt and its retry.
+// An input the adapter re-admitted shows once in the chat. The synthetic API serves every row,
+// as an older server would; the timeline itself keeps one message for an attempt and its retry.
 import assert from 'node:assert/strict';
 
 const FIRST = '00000000-0000-4000-8000-000000009201';

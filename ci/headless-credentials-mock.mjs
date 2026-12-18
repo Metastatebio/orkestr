@@ -1,8 +1,10 @@
-// Synthetic /api/v2/credentials for the CI browser tests (ORK-826). Fake ids,
-// fake sites and fake values only; it behaves like the OpenBao store: values
-// go in and never come back, every change names the revision it saw.
-// The synthetic chats of headless-workspace-mock.mjs (Assistant, Research notes,
-// Queued errands); repeated here so the two mocks do not import each other.
+// Synthetic credentials answer for the CI browser tests. Fake ids, fake sites and fake values
+// only; it behaves like the credential store: values go in and never come back, every change
+// names the revision it saw.
+
+// The synthetic chats of headless-workspace-mock.mjs (Assistant, Research notes, Queued errands)
+// are repeated here so the two mocks do not import each other.
+
 const A = '00000000-0000-4000-8000-00000000000a';
 const B = '00000000-0000-4000-8000-00000000000b';
 const C = '00000000-0000-4000-8000-00000000000c';

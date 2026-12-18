@@ -1,22 +1,18 @@
-//! Native-attach holds (`orkestr attach`): while the owner works in a
-//! conversation's native provider session from a terminal, V2 never resumes
-//! that session in parallel.
-//!
-//! Root writes `<dir>/<conversation id>.json` by atomic rename while the
-//! terminal is attached and renews it; Core only reads and never removes. A
-//! hold is active while its record is valid and `now < min(expires_at_ms,
-//! renewed_at_ms + 5 min)`, so a terminal that died stops holding within
-//! minutes. Custody as for release interruptions (ORK-792): a root-owned
-//! directory and record, neither group nor world writable, one link, at most
-//! 4096 bytes. An invalid or foreign record is ignored (one static line, never
-//! its content). While a hold is active, window admission and dispatch only
-//! queue (no open, no join), an open window takes no further Deep input and
-//! closes, and provider handoff and native reset are refused. The queued work
-//! runs on the same native session after release or expiry. The optional
-//! `<dir>/<conversation id>.ended.json` describes the last attach; the first
-//! Deep run after it gets a one-line internal note. No other name in the
-//! directory is ever read. Off unless the sealed configuration names
-//! `native_attach_dir`; a server without this module ignores the directory.
+//! Native-attach holds (`orkestr attach`): the server never resumes a conversation's native
+//! session in parallel while the owner works in it from a terminal.
+
+// Native-attach holds (`orkestr attach`): while the owner works in a conversation's native
+// provider session from a terminal, the server never resumes that session in parallel.
+// Root writes `<dir>/<conversation id>.json` by atomic rename and renews it; Core only reads
+// and never removes. A hold is active while its record is valid and `now < min(expires_at_ms,
+// renewed_at_ms + 5 min)`. Custody: a root-owned directory and record, neither group nor world
+// writable, one link, at most 4096 bytes; an invalid or foreign record is ignored. While a hold
+// is active, admission and dispatch only queue, an open window takes no further Deep input and
+// closes, and provider handoff and native reset are refused; queued work runs on the same
+// native session after release or expiry. The optional `<dir>/<conversation id>.ended.json`
+// describes the last attach; the first Deep run after it gets a one-line internal note. No
+// other name in the directory is read. Off unless the sealed configuration names
+// `native_attach_dir`.
 use orkestr_v2_contracts::ConversationId;
 use std::{
     path::{Path, PathBuf},

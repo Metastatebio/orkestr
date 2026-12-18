@@ -1,7 +1,6 @@
-// Synthetic live channel for the headless workspace mock (docs/v2/live-channel.md):
-// the event-stream transport only (a WebSocket upgrade gets the mock's 404,
-// so the page falls back to the event stream). The test pushes `changed`
-// frames and can stall the channel (no hello, no heartbeat).
+// Synthetic live channel for the headless workspace mock: the event-stream transport only (a
+// WebSocket upgrade gets the mock's 404, so the page falls back to the event stream). The test
+// pushes `changed` frames and can stall the channel (no hello, no heartbeat).
 export function createLive() {
   return { streams: new Set(), opens: [], stalled: false, snapshotRevisions: new Map() };
 }

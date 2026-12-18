@@ -1,19 +1,18 @@
 //! Core's committed retirement of a closed window, for the manager replay.
-//!
-//! A window's ordinary close commits Core's retirement first and only then
-//! asks the manager to retire the same window. When that manager call is
-//! refused (2026-10-28: a Fast companion failed at the work deadline, so the
-//! manager still owned its child, `owned_child_not_reaped`), the manager marks
-//! the window uncertain while Core already holds it closed. No Core window is
-//! then unfinished for it, so nothing ever reconciled the manager record, and
-//! the manager refused every later admission of that conversation
-//! (`previous_window_unretired`) — leaving Core's next window stuck
-//! `reconciliation_required` with no credential.
-//!
-//! This read returns exactly the decision Core committed for that closed
-//! window (`accepted` or `stopped`, its prior run and terminal event), so the
-//! server can hand the manager the same decision. It never infers one: any
-//! other close (an audited reconciliation or a failed open) returns None.
+
+// A window's ordinary close commits Core's retirement first and only then asks the manager to
+// retire the same window. When that manager call is refused (for example a Fast companion
+// failed at the work deadline, so the manager still owned its child, `owned_child_not_reaped`),
+// the manager marks the window uncertain while Core already holds it closed. No Core window is
+// then unfinished for it, so the manager record needs this read to be reconciled; otherwise the
+// manager refuses every later admission of that conversation (`previous_window_unretired`) and
+// Core's next window stays `reconciliation_required` with no credential.
+//
+// This read returns exactly the decision Core committed for that closed window (`accepted` or
+// `stopped`, its prior run and terminal event), so the server can hand the manager the same
+// decision. It never infers one: any other close (an audited reconciliation or a failed open)
+// returns None.
+
 use super::*;
 use orkestr_v2_contracts::ExecutionWindowTerminalOutcome as Outcome;
 

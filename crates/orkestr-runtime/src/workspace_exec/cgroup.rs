@@ -1,4 +1,4 @@
-//! Per-command cgroup v2 ownership, independent of process-group/session IDs.
+//! Per-command cgroup ownership (unified hierarchy), independent of process-group/session IDs.
 use super::{Error, Result};
 use std::{
     fs::{self, File, OpenOptions},

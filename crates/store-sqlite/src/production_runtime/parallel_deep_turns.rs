@@ -1,7 +1,6 @@
-//! Turn content and outcomes of read-only parallel Deep slots (phase 2 of
-//! docs/v2/parallel-deep.md): the slot's turn note, its launch model, the
-//! writer's note of parallel answers, deferral to the writer and the burst
-//! marker for channel adapters. Every path is inert while no slot run exists.
+//! Turn content and outcomes of read-only parallel Deep slots: the slot's turn note, its launch
+//! model, the writer's note of parallel answers, deferral to the writer and the burst marker for
+//! channel adapters. Every path is inert while no slot run exists.
 use super::*;
 use orkestr_v2_contracts::{ConversationId, RunId, TurnLaunch};
 use sqlx::sqlite::SqliteRow;

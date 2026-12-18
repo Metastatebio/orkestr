@@ -1,31 +1,18 @@
-//! "New WhatsApp chat" from the Rust UI, like V1's
-//! `orkestr create "<name>" --wa-participant …`, wired straight to V2:
-//!
-//! 1. the native conversation (keyed by the owner's request id) and its
-//!    provider, model and effort;
-//! 2. a V1 thread (`POST /api/threads` with a fresh id) and a WhatsApp group
-//!    with the owner's numbers (`POST /api/connectors/whatsapp/thread-groups`);
-//! 3. an enabled adapter binding (`PUT /bindings/<route>` on the loopback
-//!    adapter) that routes the V1 thread to the conversation, with the full
-//!    onboarding template: only the owner is answered, 24 outstanding inputs,
-//!    no extra participants, `owner_only_verified: false` (an operator sets it
-//!    after a membership check) and, with `rules_dir`, a generated chat rules
-//!    file as `instructions_path`;
-//!    with `agent_timers`, the conversation's agent-timer grant (TASK-52) is
-//!    issued once first and installed as `<grant_dir>/<conversation>.grant`
-//!    (0600), and the rules carry this chat's `agent_timer.py` command, so the
-//!    chat's agent can list, pause, resume, skip and cancel its own timers from
-//!    the first message (the group holds only the owner's numbers, so the
-//!    chat is owner-only when the grant is issued);
-//! 4. the V1 delegated binding (`PUT /api/threads/:id/binding` with
-//!    `remoteBackend`, `remoteThreadId`, runtime and mirror on, legacy mirror
-//!    off).
-//!
-//! Every stage is idempotent and recorded (migration 0058), so a retry with the
-//! same request id continues where the last attempt stopped. Inbound group
-//! messages start once an operator registers the new group with the scoped
-//! relay (`relay_pending` → `ready`). Owner numbers, accounts and the adapter
-//! token come from a private server file and never reach the browser.
+//! "New WhatsApp chat" from the Rust UI: creates the conversation, thread, WhatsApp group and
+//! adapter binding in idempotent, recorded stages, so a retry with the same request id continues.
+//! Retires: W3-06/W3-08 (WhatsApp chat provisioning through the older runtime)
+
+// "New WhatsApp chat" from the Rust UI: creates the native conversation (keyed by the owner's
+// request id) with its provider, model and effort; an older-runtime thread and a WhatsApp group
+// with the owner's numbers; an enabled adapter binding routing the thread to the conversation
+// with the full onboarding template (owner-only answers, 24 outstanding inputs, no extra
+// participants, `owner_only_verified: false`, optional generated chat rules and agent-timer
+// grant); and the delegated binding of the thread. Every stage is idempotent and recorded, so a
+// retry with the same request id continues where the last attempt stopped. Inbound group
+// messages start once an operator registers the new group with the scoped relay
+// (`relay_pending` -> `ready`). Owner numbers, accounts and the adapter token come from a
+// private server file and never reach the browser.
+
 use crate::desktop_broker::{Broker, BrokerError};
 use orkestr_v2_contracts::valid_v1_thread_id;
 use serde::Deserialize;

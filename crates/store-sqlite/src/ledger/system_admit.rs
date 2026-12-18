@@ -1,14 +1,12 @@
-//! Admission of a due system continuation (ORK-896, architecture 15.3).
-//!
-//! Only the timer supervisor's pass calls this
-//! (`production_runtime/ledger_system.rs`), inside its own validated
-//! `BEGIN IMMEDIATE` transaction, which also admits the input and queues
-//! the Core-owned `ledger-window:` intent. Here: the gate (every condition
-//! rechecked at admission) and the ledger's own records of the outcome.
-//!
-//! The input is a system input (key `ledger-system:<id>`, origin `ledger`)
-//! with no verified author: it is never an owner message, so it can answer
-//! no request, relay no owner instruction and command no thread ask.
+//! Admission of a due system continuation.
+
+// Only the timer supervisor's pass calls this (`production_runtime/ledger_system.rs`),
+// inside its own `BEGIN IMMEDIATE` transaction, which also admits the input and queues
+// the Core-owned `ledger-window:` intent. Here: the gate and the ledger's own records
+// of the outcome. The input is a system input (key `ledger-system:<id>`, origin
+// `ledger`) with no verified author: it never answers a request or relays an owner
+// instruction.
+
 pub(crate) use super::system_gate::{gate, Facts, Gate};
 use super::*;
 

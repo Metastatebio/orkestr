@@ -1,20 +1,21 @@
 #!/usr/bin/env python3
-"""Move a V1 parent thread's worker sub-threads with the parent into V2.
+"""Move an older-runtime parent thread's worker sub-threads with the parent.
 
-  plan    read-only: list the parent's V1 workers and the proposed mapping
+  plan    read-only: list the parent's workers and the proposed mapping
   apply   register links under the parent conversation, set dispositions,
           import each bundled worker's history as archived history and
-          (only when asked) transfer retired workers' worktrees to V2
+          (only when asked) transfer retired workers' worktrees
 
-Mapping (docs/v2/legacy-workers.md):
+Mapping:
   retired worker  -> archived history under the parent conversation
   active worker   -> finish_in_v1 (default) or, with --recreate, recreate_in_v2
-                     (continued as a V2 Worker task after V1 retires it)
-  worktree        -> exactly one writer; V1 -> none -> V2 only with
-                     --transfer-worktree after V1 shows the worker retired
+                     (continued as a Worker task after the older runtime retires it)
+  worktree        -> exactly one writer; older runtime -> none -> here only with
+                     --transfer-worktree after the older runtime shows the worker retired
 
-Dry-run is the default; --apply is required to write. Reports contain only
-identifiers, states and counts, never titles, message text or paths.
+Dry-run is the default; --apply is required to write. Reports contain only identifiers,
+states and counts, never titles, message text or paths.
+Retires: W4-09 (worker migration tooling)
 """
 import argparse
 import hashlib

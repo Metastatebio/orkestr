@@ -1,8 +1,7 @@
-"""Durable per-binding input, export and delivery-acknowledgement ledger.
-
-One SQLite file belongs to exactly one binding scope. Exported replies stay
-visible to V1 until V1 acknowledges their transport outcome; only then is the
-input settled and its text pruned. Nothing here sends or replays a message.
+"""Durable per-binding input, export and delivery-acknowledgement ledger (one SQLite file per scope).
+Exported replies stay visible to the older runtime until it acknowledges their transport outcome;
+only then is the input settled and its text pruned. Nothing here sends or replays a message.
+Retires: W3-09/W3-10 (older-runtime compat adapter)
 """
 import hashlib
 import json

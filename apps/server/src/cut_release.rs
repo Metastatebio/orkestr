@@ -1,33 +1,30 @@
-//! ORK-902: which release cut's queue holds this process releases, and when.
-//!
-//! Core lists the candidate cuts, made by a guarded `release-…` or
-//! `forced-release…` Stop (`Store::cut_release_candidates`). This process
-//! accepts a candidate as the update's cut only with one of these anchors:
-//!
-//! - startup: Root recorded the cut run as interrupted by the release that
-//!   deployed the source this process runs (`release_source`, read from the
-//!   Root record, expired or not: a slow train still counts);
-//! - a deploy drain the cut was made under: the drain the previous process
-//!   was stopped in (startup), or a drain that ended while this process lives
-//!   (an aborted train, released before admission resumes). A `release-…`
-//!   cut still needs its Root record there; a `forced-release…` cut has none.
-//!
-//! Deadline, budget, shutdown, runtime and operator (`lead-…`) cuts are never
-//! candidates, an older cut has no anchor, and a crash restart outside a
-//! drain accepts nothing: their holds stay, as before.
-//!
-//! Ordering: a recorded cut's turn resumes once (ORK-792). Until a later
-//! Deep turn of the conversation was admitted (that resume, or a newer
-//! message), at most [`RESUME_WAIT_MS`] and never past the record's
-//! expiry, the cut's held inputs stay held and are parked: the window
-//! dispatcher skips their queued intents instead of withdrawing them. Then
-//! they are released in queue order, each once (`Store::release_cut_holds`).
-//! An input that cannot be released (a joined message the adapter has not
-//! carried yet, a refused restore) keeps the later ones parked until the
-//! same deadline; after it, it is passed over with an ALERT: it stays held
-//! and never runs, and the rest follows in order. A refused restore is
-//! logged once and retried with a growing backoff. A cut is dropped (and
-//! unparked) [`SLACK_MS`] after its record expired.
+//! Which release cut's queue holds this process releases, and when.
+
+// Core lists the candidate cuts, made by a guarded `release-…` or `forced-release…` Stop
+// (`Store::cut_release_candidates`). This process accepts a candidate as the update's cut only
+// with one of these anchors:
+//
+// - startup: Root recorded the cut run as interrupted by the release that deployed the source
+//   this process runs (`release_source`, read from the Root record, expired or not: a slow
+//   train still counts);
+// - a deploy drain the cut was made under: the drain the previous process was stopped in
+//   (startup), or a drain that ended while this process lives (an aborted train, released
+//   before admission resumes). A `release-…` cut still needs its Root record there; a
+//   `forced-release…` cut has none.
+//
+// Deadline, budget, shutdown, runtime and operator (`lead-…`) cuts are never candidates, an
+// older cut has no anchor, and a crash restart outside a drain accepts nothing: their holds
+// stay.
+//
+// Ordering: a recorded cut's turn resumes once. Until a later Deep turn of the conversation
+// was admitted (that resume, or a newer message), at most [`RESUME_WAIT_MS`] and never past
+// the record's expiry, the cut's held inputs stay held and are parked: the window dispatcher
+// skips their queued intents instead of withdrawing them. Then they are released in queue
+// order, each once (`Store::release_cut_holds`). An input that cannot be released (a joined
+// message the adapter has not carried yet, a refused restore) keeps the later ones parked
+// until the same deadline; after it, it is passed over with an ALERT: it stays held and never
+// runs, and the rest follows in order. A refused restore is logged once and retried with a
+// growing backoff. A cut is dropped (and unparked) [`SLACK_MS`] after its record expired.
 use crate::deploy_drain::DrainEpisode;
 use crate::release_interruption::{RecordedCut, ReleaseInterruptions};
 use orkestr_v2_contracts::{ConversationId, RunId};

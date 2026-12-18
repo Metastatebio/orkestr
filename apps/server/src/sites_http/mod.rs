@@ -1,13 +1,13 @@
-//! The owner's sites (ORK-834, `docs/v2/sites.md`): static microsites and
-//! apps the host serves at `https://<slug>.<sites domain>/`, listed so a chat
-//! can link the site it published and one page can list them all.
-//!
-//! The server only reads a value-free catalog the host's publishing tool
-//! writes (`catalog`): `<ORKESTR_V2_HOME>/sites-catalog.json`, or the file
-//! named by `ORKESTR_V2_SITES_CATALOG`, resolved once at startup and read on
-//! each request (it changes only when something is published). It never
-//! fetches a site. The route needs the owner's password-signed-in browser
-//! session, like the credentials page.
+//! The owner's sites: static microsites and apps served at `https://<slug>.<sites domain>/`,
+//! listed from the host's value-free catalog so a chat can link the site it published.
+
+// The owner's sites: static microsites and apps the host serves at
+// `https://<slug>.<sites domain>/`, listed so a chat can link the site it published.
+// The server only reads a value-free catalog the host's publishing tool writes (`catalog`):
+// `<ORKESTR_V2_HOME>/sites-catalog.json`, or the file named by `ORKESTR_V2_SITES_CATALOG`,
+// resolved once at startup and read on each request. It never fetches a site. The route needs
+// the owner's password-signed-in browser session, like the credentials page.
+
 use super::*;
 use std::path::{Path, PathBuf};
 

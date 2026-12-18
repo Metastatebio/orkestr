@@ -1,4 +1,6 @@
-//! Passive, explicitly owner-bound V1 quota projection. Never contacts a provider.
+//! Passive, explicitly owner-bound projection of the older runtime's provider quota. Never
+//! contacts a provider.
+//! Retires: W4-07 (older-runtime quota projection)
 use crate::{browser, desktop_broker::Broker, AppState, Error};
 use axum::{
     extract::{RawQuery, State},

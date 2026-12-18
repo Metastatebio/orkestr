@@ -1,7 +1,6 @@
-//! The Files panel's folder view: the conversation's working folder on the
-//! host, read-only (`docs/v2/workspace-files.md`). Pure presentation: paths,
-//! breadcrumbs, URLs and wording. The server and the workspace reader decide
-//! what may be shown.
+//! The Files panel's folder view: the conversation's working folder on the host, read-only.
+//! Pure presentation: paths, breadcrumbs, URLs and wording. The server and the workspace
+//! reader decide what may be shown.
 use orkestr_v2_contracts::{WorkspaceListing, WorkspaceRootKind, WorkspaceState};
 
 /// Percent-encode a query value (every byte outside unreserved characters).

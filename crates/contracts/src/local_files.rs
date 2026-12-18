@@ -1,11 +1,6 @@
-//! Local folder relay (ORK-750, proof of concept). A running Deep turn queues
-//! file requests for its OWN conversation (list, read, hash, write, package).
-//! Only the owner's open browser tab that granted a folder for that
-//! conversation performs them, inside that folder only, and returns the
-//! result. Bytes read from the folder reach the server only through the
-//! encrypted upload path; a write carries its content in the request and
-//! needs the owner's confirmation in the tab. No request names a
-//! conversation: it always comes from the grant.
+//! Local folder relay. A running Deep turn queues file requests (list, read, hash, write,
+//! package) for its own conversation; only the owner's open browser tab that granted the folder
+//! performs them, inside that folder only. No request names a conversation: the grant does.
 use crate::ConversationId;
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;

@@ -1,7 +1,6 @@
-//! Synthetic interoperability vector (test only). Generated once with the V1
-//! browser library `age-encryption` 0.3.1 for a throwaway identity that never
-//! protected real data.
-// Split so secret scanners do not flag this synthetic test key.
+//! Synthetic interoperability vector (test only), generated with the browser library
+//! `age-encryption` 0.3.1 for a throwaway identity that never protected real data.
+//! Split so secret scanners do not flag this synthetic test key.
 pub const IDENTITY: &str = concat!(
     "AGE-SECRET-KEY-",
     "1H2DDUKPMQJ6LLU79NVGC",

@@ -1,43 +1,41 @@
-"""Windows whose cleanup was uncertain: operator release and refusal notices.
+"""Windows whose cleanup was uncertain: operator release and refusal notices."""
 
-A window whose emergency cleanup was uncertain (its descendant walk failed,
-for example on a child with another uid, and its tree was force-killed) is
-never reconciled by the manager that holds it: `reconcile` refuses
-`owned_cleanup_uncertain` for the rest of that manager's life. On 2026-11-10
-(ORK-781) one such window blocked its conversation until the pilot restarted.
-
-Operator release, without a restart: an operator who has checked the host
-creates an empty root-owned file named `<window_id>.<generation>` in the
-Root-only `operator-releases` directory of the manager's ledger directory
-(for example `install -m 600 /dev/null <ledger>/operator-releases/<id>.<gen>`).
-At its next tick the manager checks, fail-closed, that nothing of that window
-can still run:
-
-* this manager holds the window at that generation, its relay is closed, and
-  the manager is not custody-faulted;
-* every broker of the window was launched by this manager (identity split),
-  so an orphan of its tree can only be re-parented to this subreaper;
-* the descendant walk of whatever is still alive succeeds;
-* every recorded identity of the window is gone, compared by pid and start
-  time (any uid): a zombie or a reused pid does not pass;
-* every identity the failed walk saw but could not record is gone the same way;
-* the manager has no unassigned or undrained adopted child.
-
-Only then does the window's custody count as released, and the server's next
-reconcile attempt closes the window. Any failed check changes nothing. The
-manager removes the request, writes `<window_id>.<generation>.receipt` (JSON:
-outcome and closed reason code) and logs one line either way. Retirement, the
-graceful path, still never accepts uncertain cleanup.
-
-Automatic re-check (ORK-828): when the only cause of the uncertainty is a
-descendant refused for its uid (`owned_child_identity`, typically a short-lived
-setuid helper), the walk kept that descendant's pid and start time, so the
-same proof covers everything the walk saw. `reconcile` then runs the proof
-itself on every attempt instead of waiting for an operator file: on
-2026-11-14 such a window blocked its conversation, and every release train,
-for 38 minutes after its whole tree was gone. Every other uncertainty still
-needs the operator request.
-"""
+# A window whose emergency cleanup was uncertain (its descendant walk failed,
+# for example on a child with another uid, and its tree was force-killed) is
+# never reconciled by the manager that holds it: `reconcile` refuses
+# `owned_cleanup_uncertain` for the rest of that manager's life, so such a window blocks its
+# conversation until the server restarts unless an operator releases it.
+#
+# Operator release, without a restart: an operator who has checked the host
+# creates an empty root-owned file named `<window_id>.<generation>` in the
+# Root-only `operator-releases` directory of the manager's ledger directory
+# (for example `install -m 600 /dev/null <ledger>/operator-releases/<id>.<gen>`).
+# At its next tick the manager checks, fail-closed, that nothing of that window
+# can still run:
+#
+# * this manager holds the window at that generation, its relay is closed, and
+#   the manager is not custody-faulted;
+# * every broker of the window was launched by this manager (identity split),
+#   so an orphan of its tree can only be re-parented to this subreaper;
+# * the descendant walk of whatever is still alive succeeds;
+# * every recorded identity of the window is gone, compared by pid and start
+#   time (any uid): a zombie or a reused pid does not pass;
+# * every identity the failed walk saw but could not record is gone the same way;
+# * the manager has no unassigned or undrained adopted child.
+#
+# Only then does the window's custody count as released, and the server's next
+# reconcile attempt closes the window. Any failed check changes nothing. The
+# manager removes the request, writes `<window_id>.<generation>.receipt` (JSON:
+# outcome and closed reason code) and logs one line either way. Retirement, the
+# graceful path, still never accepts uncertain cleanup.
+#
+# Automatic re-check: when the only cause of the uncertainty is a
+# descendant refused for its uid (`owned_child_identity`, typically a short-lived
+# setuid helper), the walk kept that descendant's pid and start time, so the
+# same proof covers everything the walk saw. `reconcile` then runs the proof
+# itself on every attempt instead of waiting for an operator file, so a window
+# whose whole tree is gone does not block its conversation. Every other
+# uncertainty still needs the operator request.
 import json
 import os
 import re

@@ -1,11 +1,10 @@
-"""Optional passive Codex quota projection. No execution or account authority.
+"""Optional passive Codex quota projection. No execution or account authority."""
 
-Codex app-server reports account usage through `account/rateLimits/updated`
-(a sparse RateLimitSnapshot). This projects only the account-wide five-hour
-and weekly windows into the same closed `orkestr-provider-quota-v1` cache the
-Claude broker writes, as `codex.json`, so V1's footer/quota API keeps fresh
-Codex values after Codex work moved from V1 threads to this broker.
-"""
+# Codex app-server reports account usage through `account/rateLimits/updated`
+# (a sparse RateLimitSnapshot). This projects only the account-wide five-hour
+# and weekly windows into the same closed provider quota cache the
+# Claude broker writes, as `codex.json`, so the footer/quota API keeps fresh
+# Codex values for Codex work run through this broker.
 import json
 import math
 import os

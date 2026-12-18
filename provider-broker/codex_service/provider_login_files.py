@@ -1,6 +1,6 @@
 """Credential files for provider sign-in. Runs only under the executor identity.
 
-Reads the CLI's private temporary home and replaces the working credential.
+Reads the CLI's private scratch home and replaces the working credential.
 Nothing here returns credential bytes to a caller.
 """
 import errno

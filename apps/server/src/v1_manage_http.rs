@@ -1,8 +1,12 @@
-//! Owner management of linked V1 chats through V1's API (V1 web UI parity):
-//! model and effort, timers (list, create, edit, pause, resume, delete),
-//! WhatsApp binding options and desktop grants/leases (read-only). Only
-//! threads the sidebar lists are reachable. Writes to a thread whose runtime
-//! is delegated to V2 are refused: it is managed through its V2 conversation.
+//! Owner management of linked older-runtime chats through that runtime's API: model, effort,
+//! timers, WhatsApp binding options and desktop grants. Only sidebar-listed threads are reachable.
+//! Retires: W4-07 (older-runtime chat management)
+
+// Owner management of linked older-runtime chats through that runtime's API: model and
+// effort, timers (list, create, edit, pause, resume, delete), WhatsApp binding options and
+// desktop grants/leases (read-only). Only threads the sidebar lists are reachable. Writes to a
+// thread whose runtime is delegated here are refused: it is managed through its conversation.
+
 use super::*;
 use crate::archived_history_http::owner_credential;
 use crate::desktop_broker::Broker;

@@ -1,15 +1,17 @@
-//! ORK-795: a queued source continuation (for example an automatic host
-//! result handed back to the run that issued it) whose source binding has
-//! moved on can never be dispatched: `source_continuation::validate` refuses
-//! it for good, because a later run that did not continue the source run
-//! already used the source session (or the provider generation or binding
-//! changed). A later run that only continued the same source run (its other
-//! results) does not supersede it (ORK-843). Admission used to report that as
-//! a refused admission, which ended the whole execution window and released
-//! every other input waiting in it: owner follow-ups, timer firings and other
-//! results. Only that one input is retired here, with an immutable retirement
-//! receipt (reason `source_superseded`), and the window takes its next input.
-//! Nothing is replayed, no run is created and the source fence is unchanged.
+//! A queued source continuation whose source binding has moved on is retired on its own, with an
+//! immutable receipt (reason `source_superseded`), so the rest of its execution window goes on.
+
+// A queued source continuation (for example an automatic host result handed back to the run
+// that issued it) whose source binding has moved on can never be dispatched:
+// `source_continuation::validate` refuses it for good, because a later run that did not
+// continue the source run already used the source session (or the provider generation or
+// binding changed). A later run that only continued the same source run (its other results)
+// does not supersede it. Such an input is retired on its own, with an immutable retirement
+// receipt (reason `source_superseded`), so that a refused admission does not end the whole
+// execution window and release every other input waiting in it: owner follow-ups, timer
+// firings and other results. The window takes its next input. Nothing is replayed, no run is
+// created and the source fence is unchanged.
+
 use super::{
     cut_release::{host_results::HOST_RESULT, release_stop},
     *,

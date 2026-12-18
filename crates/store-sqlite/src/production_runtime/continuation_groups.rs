@@ -1,31 +1,25 @@
-//! Automatic results handed back to a finished Deep turn (ORK-733, ORK-783).
-//!
-//! A host tool result (or another automatic result) reaches the turn that
-//! requested it twice: the broker publishes it where that turn can read it
-//! while it still runs, then posts it to Core as an input fenced to that turn
-//! (`source_admission_fences`). Core cannot see whether the turn read it. So
-//! once the turn was accepted, its first queued result became a turn of its
-//! own (the fence still held), the agent answered "no change" as a "Task
-//! update", and every later result of the same turn was retired unseen as
-//! superseded (ORK-795).
-//!
-//! Now the first queued result of an accepted source turn takes every other
-//! queued result of that same turn into its one continuation turn, consumed
-//! in the same admission commit. The turn text lists them and tells the agent
-//! to answer exactly NO_REPLY when its previous answer already used them all:
-//! the session that read them is the only record of that, and a NO_REPLY
-//! answer is never sent to the chat. A result the previous turn did not use
-//! is answered in that one turn. So the results queued when a source turn
-//! ends share one continuation, and none of its queued results is retired
-//! unseen. A result of the same turn that arrives while or after that
-//! continuation runs (one too large to join it, or one whose request took
-//! longer) is not "moved on" by it: the session only continued the source
-//! turn, so it is admitted and runs in the next continuation (ORK-843,
-//! `source_context::source_binding_is_current`).
-//!
-//! Only continuations of an accepted (succeeded) source turn are grouped.
-//! Release and deadline continuations continue a cancelled run (ORK-792):
-//! they are not results, and keep their own single turn and exact text.
+//! Automatic results handed back to a finished Deep turn.
+
+// A host tool result (or another automatic result) reaches the turn that requested it twice:
+// the broker publishes it where that turn can read it while it still runs, then posts it to
+// Core as an input fenced to that turn (`source_admission_fences`). Core cannot see whether
+// the turn read it.
+//
+// The first queued result of an accepted source turn therefore takes every other queued
+// result of that same turn into its one continuation turn, consumed in the same admission
+// commit. The turn text lists them and tells the agent to answer exactly NO_REPLY when its
+// previous answer already used them all: the session that read them is the only record of
+// that, and a NO_REPLY answer is never sent to the chat. A result the previous turn did not
+// use is answered in that one turn, so none of the queued results is retired unseen. A result
+// of the same turn that arrives while or after that continuation runs (one too large to join
+// it, or one whose request took longer) is not "moved on" by it: the session only continued
+// the source turn, so it is admitted and runs in the next continuation
+// (`source_context::source_binding_is_current`).
+//
+// Only continuations of an accepted (succeeded) source turn are grouped. Release and deadline
+// continuations continue a cancelled run: they are not results, and keep their own single
+// turn and exact text.
+
 use super::*;
 use orkestr_v2_contracts::ConversationId;
 use sqlx::sqlite::SqliteRow;

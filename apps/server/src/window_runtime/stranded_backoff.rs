@@ -1,18 +1,12 @@
-//! Spacing of automatic reconcile attempts the manager refused.
-//!
-//! The manager that holds a window refuses its reconciliation while its
-//! cleanup is uncertain (`owned_cleanup_uncertain`) or a child is not reaped.
-//! Every status poll, dispatcher pass and admission runs the automatic
-//! reconcile paths, and each attempt holds the global `opening` lock for
-//! several Core and manager calls. Without spacing they retried one such
-//! window 798 times in ten minutes on 2026-11-10 (ORK-781).
-//!
-//! After a manager refusal, automatic attempts of that exact window wait 1 s,
-//! then 2, 4, 8 and 16 s, then 30 s between attempts. The first refusal logs one
-//! `ALERT`; the first success after refusals logs one line. A window that
-//! needs an operator (see the manager's operator release) is therefore retried
-//! at most every 30 s once its custody is released. Owner decisions (the
-//! explicit endpoint, a new owner message) never wait for this.
+//! Spacing of automatic reconcile attempts the manager refused: 1 s doubling to 30 s per window,
+//! so repeated polls and admissions do not hold the global `opening` lock.
+
+// Spacing of automatic reconcile attempts the manager refused.
+// After a manager refusal, automatic attempts of that exact window wait 1 s, then 2, 4, 8 and
+// 16 s, then 30 s between attempts, so repeated polls and admissions do not hold the global
+// `opening` lock. The first refusal logs one `ALERT`; the first success after refusals logs one
+// line. Owner decisions (the explicit endpoint, a new owner message) never wait for this.
+
 use orkestr_v2_contracts::ExecutionWindowStatus;
 use std::{
     collections::HashMap,

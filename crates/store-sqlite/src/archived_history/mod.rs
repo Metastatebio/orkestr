@@ -1,5 +1,6 @@
-//! Append-only archived legacy history attached to an owned native conversation.
+//! Append-only archived history attached to an owned native conversation.
 //! Never writes messages, events, inbox, outbox or execution rows.
+//! Retires: W4-09 (archived history from the older runtime)
 mod digest;
 mod read;
 #[cfg(test)]

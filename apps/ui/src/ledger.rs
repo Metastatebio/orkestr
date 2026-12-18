@@ -1,7 +1,11 @@
-//! Task Ledger page logic (ORK-889): wording, counts and command bodies.
-//! The page is a view of `GET /api/v2/ledger` and sends only typed commands
-//! to `POST /api/v2/ledger/commands`. Receipts never say work "started" or
-//! "resumed": start is observed later, as a continuation in state `started`.
+//! Task Ledger page logic: wording, counts and command bodies. The page reads the ledger
+//! endpoint and sends only typed commands; receipts never claim work started or resumed.
+
+// Task Ledger page logic: wording, counts and command bodies. The page is a view of
+// the ledger read endpoint and sends only typed commands to the ledger command
+// endpoint. Receipts never say work "started" or "resumed": start is observed later,
+// as a continuation in state `started`.
+
 use orkestr_v2_contracts::ledger::{
     opening_question, ApprovalDecision, ContinuationHold, ContinuationState, DisplayState,
     LedgerCommand, LedgerCommandEnvelope, LedgerReceipt, LedgerRequest, LedgerTask, NeedsYouItem,

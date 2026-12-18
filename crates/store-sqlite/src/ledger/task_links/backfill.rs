@@ -1,8 +1,7 @@
-//! Import legacy goal JSON before serving reads or permitting link edits.
-//! An older binary can drop the JSON completion marker when it saves a goal.
-//! The next startup retries the import while preserving existing rows and
+//! Import goal JSON from the older runtime before serving reads or permitting link
+//! edits. The next startup retries the import while preserving existing rows and
 //! explicit unlinks recorded in the append-only task history.
-//! Old markers are upgraded without retrying their frozen import candidates.
+//! Retires: W4-09 (goal JSON import)
 use crate::{conversation_resources::now_ms, Store};
 use sqlx::SqlitePool;
 use std::collections::BTreeMap;

@@ -1,5 +1,6 @@
-//! Owner-level desk sharing (ORK-773). Every authorization it affects reads it
-//! in that decision's own transaction, so a change is never half seen.
+//! Owner-level desk sharing. Every authorization it affects reads it in that
+//! decision's own transaction, so a change is never half seen.
+//! Retires: W4-04
 use super::{now_ms, unavailable, ResourceError, Result};
 use crate::Store;
 use orkestr_v2_contracts::{DesktopSharing, DesktopSharingRequest, OwnerId};

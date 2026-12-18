@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Prepare fresh V2-only Docker context/Compose JSON; no Docker calls or builds."""
+"""Prepare a fresh Docker context and Compose JSON; no Docker calls or builds."""
 import argparse
 import hashlib
 import json

@@ -1,4 +1,4 @@
-//! Fenced synchronous commands for the legacy local workspace sandbox.
+//! Fenced synchronous commands for the local workspace sandbox.
 use super::{now_ms, render, ConsumedWorkspaceExec, WorkspaceExecDispatcher, WorkspaceExecOutput};
 use crate::delegated_process::{self, CancelOnDrop, GrantDeadline, RESULT_MARGIN_MS};
 use orkestr_runtime::{

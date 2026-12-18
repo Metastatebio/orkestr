@@ -1,13 +1,15 @@
-//! The Files panel's file browser (`docs/v2/workspace-files.md`): a read-only
-//! view of the folder a conversation's Deep session works in.
-//!
-//! Core is the web-facing process and never opens that folder. The reader
-//! (`reader::Reader`; on a host the workspace reader socket) resolves the
-//! folder from the operator's runtime plan and enforces confinement and
-//! protected names. Core checks the path first (relative, no `.`/`..`, no
-//! protected part), drops any protected name a reader still reports, and
-//! serves files with fixed safe headers. Every route needs the owner's
-//! password-signed-in browser session; there is no write route.
+//! The Files panel's file browser: a read-only view of the folder a conversation's Deep session
+//! works in, served by Core through a confined reader and gated by the owner's session.
+
+// The Files panel's file browser: a read-only view of the folder a conversation's Deep
+// session works in.
+// Core is the web-facing process and never opens that folder. The reader (`reader::Reader`; on
+// a host the workspace reader socket) resolves the folder from the operator's runtime plan and
+// enforces confinement and protected names. Core checks the path first (relative, no `.`/`..`,
+// no protected part), drops any protected name a reader still reports, and serves files with
+// fixed safe headers. Every route needs the owner's password-signed-in browser session; there
+// is no write route.
+
 use super::*;
 use axum::extract::{rejection::QueryRejection, Path, Query};
 use orkestr_v2_store_sqlite::ResourceError;

@@ -1,6 +1,7 @@
-//! Owner sidebar observations: per-conversation activity, preview and unread
-//! counts, forward-only read marks and write-once V1 lineage. Reads never
-//! sweep, reconcile or admit anything.
+//! Owner sidebar observations: per-conversation activity, preview and unread counts,
+//! forward-only read marks and write-once lineage to an older-runtime thread. Reads never sweep,
+//! reconcile or admit anything.
+//! Retires: W4-07 (sidebar lineage of linked older-runtime chats)
 use crate::conversation_resources::{now_ms, unavailable, ResourceError};
 use crate::sidebar_visibility::UNLISTED_CONVERSATIONS;
 use crate::Store;

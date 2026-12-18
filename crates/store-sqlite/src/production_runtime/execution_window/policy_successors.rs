@@ -1,35 +1,31 @@
-//! ORK-837: what a standing operator provider-policy handoff waits for, and
-//! what it settles in its own transaction.
-//!
-//! The policy source was queued because it matched while a window was still
-//! active. Every input queued behind it (host results, timer firings, owner
-//! follow-ups) inherits that match and waits for the switch. The owner's
-//! explicit handoff requires an empty conversation queue, which these inputs
-//! can never provide: they drain only after the switch. The policy handoff
-//! therefore waits only for work that is ahead of, or in flight with, its
-//! source:
-//!
-//! - an inbox row a session claimed;
-//! - a queued window intent queued before the source's own intent (every
-//!   queued intent when the source has none);
-//! - an inbox row bound to a window that is not closed.
-//!
-//! Successors stay queued and are admitted in their order after the switch.
-//!
-//! A successor fenced to a run of the previous provider generation (a host
-//! result handed back to the Deep turn that asked for it,
-//! `source_admission_fences`) can never run after the switch: no session of
-//! the new provider issued that call, and its fence no longer matches the
-//! conversation's provider generation. Dispatch would withdraw it on its next
-//! pass (ORK-783). The handoff withdraws the intent (`input_unavailable`) and
-//! retires superseded automatic results with the ordinary receipt. The
-//! caller gets each withdrawn event to alert on.
-//!
-//! An inbox row without a queued intent and outside every unclosed window
-//! (for example an input whose window admission was never requested) is
-//! neither ahead nor in flight: no window claims it and no dispatcher admits
-//! it. It is left exactly as it is, for a later admission or the owner's
-//! retire route.
+//! What a standing operator provider-policy handoff waits for, and what it settles in its own
+//! transaction.
+
+// The policy source was queued because it matched while a window was still active. Every
+// input queued behind it (host results, timer firings, owner follow-ups) inherits that match
+// and waits for the switch. The owner's explicit handoff requires an empty conversation queue,
+// which these inputs can never provide: they drain only after the switch. The policy handoff
+// therefore waits only for work that is ahead of, or in flight with, its source:
+//
+// - an inbox row a session claimed;
+// - a queued window intent queued before the source's own intent (every queued intent when the
+//   source has none);
+// - an inbox row bound to a window that is not closed.
+//
+// Successors stay queued and are admitted in their order after the switch.
+//
+// A successor fenced to a run of the previous provider generation (a host result handed back
+// to the Deep turn that asked for it, `source_admission_fences`) can never run after the
+// switch: no session of the new provider issued that call, and its fence no longer matches the
+// conversation's provider generation. Dispatch would withdraw it on its next pass. The handoff
+// withdraws the intent (`input_unavailable`) and retires superseded automatic results with the
+// ordinary receipt. The caller gets each withdrawn event to alert on.
+//
+// An inbox row without a queued intent and outside every unclosed window (for example an input
+// whose window admission was never requested) is neither ahead nor in flight: no window claims
+// it and no dispatcher admits it. It is left exactly as it is, for a later admission or the
+// owner's retire route.
+
 use super::*;
 
 /// Work ahead of or in flight with the source `?3` in conversation `?1` of

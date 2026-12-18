@@ -1,8 +1,6 @@
-//! Per-conversation controls with V1 thread parity: provider (Codex/Claude),
-//! model, reasoning effort, `NO_REPLY` handling and reply prefix/footer.
-//! Settings are owner preferences. They grant no execution authority; a
-//! provider change takes effect at the next turn boundary with a new
-//! `provider_generation`, never by mutating a running session.
+//! Per-conversation controls: provider (Codex/Claude), model, reasoning effort, `NO_REPLY`
+//! handling and reply prefix/footer. Settings are owner preferences and grant no execution
+//! authority; a provider change takes effect at the next turn boundary.
 use crate::ConversationId;
 use serde::{Deserialize, Serialize};
 

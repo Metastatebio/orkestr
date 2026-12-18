@@ -1,17 +1,17 @@
-//! The stored-login reader: trusted startup configuration and its read route.
-//!
-//! The operator writes `<ORKESTR_V2_HOME>/vault-stored-login.json` (or the
-//! file named by `ORKESTR_V2_VAULT_STORED_LOGIN_CONFIG`), owned by this
-//! service's user or root, mode 0600 or 0400:
-//!
-//! ```json
-//! {"format": "orkestr-v2-vault-stored-login-v1", "owner_id": "<uuid>",
-//!  "recipient": "age1...", "reader_token_sha256": "<64 hex>"}
-//! ```
-//!
-//! Only the public recipient and the token's digest are here; the token and
-//! the identity stay with the root helper. A missing or rejected file only
-//! turns stored-login reads off; the rest of the server starts as usual.
+//! The stored-login reader: trusted startup configuration (`vault-stored-login.json`)
+//! and its read route. A missing or rejected file only turns stored-login reads off.
+
+// The stored-login reader: trusted startup configuration and its read route.
+//
+// The operator writes `<ORKESTR_V2_HOME>/vault-stored-login.json` (or the
+// file named by `ORKESTR_V2_VAULT_STORED_LOGIN_CONFIG`), owned by this
+// service's user or root, mode 0600 or 0400:
+//
+// It holds a `format` marker, the `owner_id`, the public age `recipient` and the
+// `reader_token_sha256`. Only the public recipient and the token's digest are here; the token and
+// the identity stay with the root helper. A missing or rejected file only
+// turns stored-login reads off; the rest of the server starts as usual.
+
 use super::*;
 use orkestr_v2_store_sqlite::vault::StoredLoginRequest;
 use sha2::{Digest, Sha256};

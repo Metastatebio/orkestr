@@ -1,8 +1,9 @@
-// Synthetic /api/v2/sites for the CI browser tests (ORK-834): the catalog the
-// host's publishing tool writes, with example hosts only. Nothing is served
-// at those hosts and the tests never open them.
-// The synthetic chats of headless-workspace-mock.mjs (Assistant, Research notes,
-// Queued errands); repeated here so the two mocks do not import each other.
+// Synthetic sites answer for the CI browser tests: the catalog the host's publishing tool writes,
+// with example hosts only. Nothing is served at those hosts and the tests never open them.
+// The synthetic chats of headless-workspace-mock.mjs are repeated here so the mocks stay independent.
+
+// Repeated chats: Assistant, Research notes, Queued errands.
+
 const A = '00000000-0000-4000-8000-00000000000a';
 const C = '00000000-0000-4000-8000-00000000000c';
 

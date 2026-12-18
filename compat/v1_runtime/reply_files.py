@@ -1,29 +1,7 @@
-"""Files a Deep turn attached to its reply with the reply-attach tool (ORK-779).
-
-The tool stores each file in the conversation's attachment store and the agent
-ends its reply with one marker line per file:
-`[orkestr-attachment manifest=<id> reference=<id> name="..."]`. Before the
-reply is exported, `prepare` takes the markers out of the text and, for each
-file that Core confirms is an agent attachment of THIS binding's conversation,
-adds a descriptor V1 imports as a remote attachment of the reply:
-`{id, filename, mimetype, size, sha256}` (id is the store reference).
-
-V1 then fetches the bytes from this adapter
-(`GET /threads/<remote>/attachments/<id>/download`, see `server.py`) and sends
-them with the reply through the chat's own reply route, like its text. The
-adapter serves only files of its binding's unsettled exports, read from Core's
-delivery copy (`$ORKESTR_V2_ADAPTER_CORE_EXPORT_DIR/<conversation>/<sha256>.<ext>`)
-and checked against Core's digest. It never sends WhatsApp itself.
-
-This is the one way an assistant's file reaches a chat (ORK-787): the web chat
-shows the card, and WhatsApp gets the file with the same reply. Every type goes
-(ORK-827): the descriptor carries the store's type in canonical form, or
-`application/octet-stream` when it has none, and the worker sends photos,
-videos and audio as media and everything else as a document under its own
-name. A file over the WhatsApp limit, or one that cannot be verified, is named
-in the text instead, plainly: "Not sent on WhatsApp: <name> (<reason>). It is
-in the Orkestr app." Sending is on unless an operator pauses it with
-`ORKESTR_V2_ADAPTER_REPLY_FILES=off`; then every file gets that line.
+"""Files a Deep turn attached to its reply with the reply-attach tool.
+Before export, `prepare` takes the attachment markers out of the text and, for each file Core
+confirms for this binding's conversation, adds a descriptor the chat transport imports.
+Retires: W3-09/W3-10
 """
 import hashlib
 import os

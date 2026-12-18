@@ -1,6 +1,6 @@
-//! Automatic attachment-key enrollment for this browser (V1 behaviour): runs
-//! once per signed-in session. The age identity stays in this browser; the
-//! server only learns its public recipient (see `attachments/age.mjs`).
+//! Automatic attachment-key enrollment for this browser: runs once per signed-in
+//! session. The age identity stays in this browser; the server only learns its public
+//! recipient (see `attachments/age.mjs`).
 use dioxus::prelude::*;
 use serde_json::{json, Value};
 

@@ -1,47 +1,7 @@
-"""A timer occurrence a release cut holds waits for Core's release (ORK-902).
-
-When the release train stops a busy Deep turn, Core's Stop boundary holds
-every input still queued in that conversation, timer occurrences (and task
-ledger system continuations, which ride the same timer path) included
-(`production_held_inputs`): the timer-inputs listing reads `held`. Until
-ORK-902 such a hold was final, so the adapter closed a held occurrence at
-once ("Core will never execute it"). Core now releases the update's cut once
-after its restart (store-sqlite `cut_release.rs`): an occurrence whose own
-window intent is still queued, or was withdrawn under its Core key, goes back
-in line and runs a few minutes later. Closed, its reply had no relay to
-WhatsApp.
-
-An occurrence Core lists as held therefore:
-
-* waits (phase `waiting_for_cut_release`, the chat's later inputs behind it,
-  as behind any queued occurrence) when the Stop boundary that holds it is
-  the stop of a run Root recorded as interrupted by a release
-  (`recovery.hold_row`, `recovery.release_hold`: the same proof as for held
-  chat messages) and its intent can still be restored (queued or withdrawn).
-  It never opens a window of its own meanwhile. Once Core released it, the
-  ordinary timer path follows (queued, dispatched, one reply);
-* is left open when Core released it between the listing and the hold read
-  (the listing read again says so): the next pass takes the ordinary path;
-* closes as before when no Stop holds it (the timer was disabled or handed
-  back, or Core retired it), and when another Stop holds it (the owner's, an
-  operator's, or a forced release: none has a Root record, and the adapter
-  cannot tell them apart; logged as `timer_cut_hold_closed
-  reason=no_root_record`, without an alert);
-* closes with an operator ALERT when Core cannot release it (no intent, or
-  one already dispatched into the stopped window: Core passes it over) or
-  when its hold cannot be read;
-* closes with an ALERT once Core no longer releases it (`deadline`). Core
-  releases a cut's holds at the latest RESUME_WAIT_S after it accepted the
-  cut at its restart (apps/server `cut_release.rs`), and then passes the rest
-  over (`cut-pass:`); the hold stays and the listing cannot tell that from a
-  hold still waiting. The restart is the first pass that reads Core running
-  the release's source (the client pins the source it talks to). A train that
-  never shows that source (aborted, released by its drain) is waited for
-  UNSEEN_WAIT_S after the stop, and no wait outlasts the record's expiry by
-  more than EXPIRY_SLACK_S.
-
-The wait is recorded on the row (`cut_hold`), so a restarted adapter waits
-for the same cut, even once its Root record expired, and never twice.
+"""A timer occurrence that a release cut holds waits for Core's release.
+An occurrence Core lists as held is kept open until Core releases it after the restart,
+instead of being closed at once, so its reply still reaches WhatsApp.
+Retires: W3-09/W3-10
 """
 import sys
 import time

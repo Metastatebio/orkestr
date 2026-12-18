@@ -1,4 +1,5 @@
-//! Archived (imported V1) history: display-only provenance, never native input.
+//! Archived (imported older-runtime) history: display-only provenance, never native input.
+//! Retires: W4-09
 use orkestr_v2_contracts::{ArchivedEntry, ArchivedHistoryPage, ARCHIVED_PAGE_MAX};
 use std::collections::BTreeMap;
 

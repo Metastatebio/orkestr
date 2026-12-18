@@ -1,6 +1,7 @@
-//! Per-conversation timer mapping for the parallel run: import a V1 thread's
-//! timers dormant into one owned conversation, list them, and expose the
-//! ordinary inputs they produced so a delivery adapter can relay replies.
+//! Per-conversation timer mapping: import an older-runtime thread's timers dormant
+//! into one owned conversation, list them, and expose the ordinary inputs they
+//! produced so a delivery adapter can relay replies.
+//! Retires: W4-09 (timer import path)
 use super::detail::{detail_in, TimerDetail};
 use super::*;
 

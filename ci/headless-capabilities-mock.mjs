@@ -1,7 +1,6 @@
-// Synthetic scoped capability views for the CI browser tests (ORK-921 W1-03):
-// the server's `/api/v2/conversations/{id}/capabilities/view` answer per chat.
-// Each chat lists only what it holds a grant for; the labels are the words
-// the server authors (crates/contracts capability/view.rs).
+// Synthetic scoped capability views for the CI browser tests (the per-conversation view answer).
+// Each chat lists only what it holds a grant for; labels are the words the server authors
+// (crates/contracts capability/view.rs).
 const A = '00000000-0000-4000-8000-00000000000a';
 const B = '00000000-0000-4000-8000-00000000000b';
 

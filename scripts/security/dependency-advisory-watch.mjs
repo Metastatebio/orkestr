@@ -1,12 +1,13 @@
 #!/usr/bin/env node
 // Scheduled dependency advisory watch for origin/main.
-//
-// Scans the current origin/main lockfile in a temporary worktree with that
+
+// Scans the current origin/main lockfile in a scratch worktree with that
 // commit's own advisory scanner and exits non-zero with a short summary when
 // the scan is blocked or new high/critical advisories appeared since the last
 // run. `--fix-branch [name]` creates a LOCAL branch with lockfile-only updates
 // for the affected packages (exact direct pins only within the same major),
 // rescans it and reports whether that clears the block. Nothing is pushed.
+
 import { execFile } from "node:child_process";
 import fs from "node:fs";
 import os from "node:os";

@@ -1,7 +1,6 @@
-//! Admission gates of read-only parallel Deep slots beyond host pressure
-//! (docs/v2/parallel-deep.md): the Codex account's five-hour quota and the
-//! window's egress budget. Every gate fails closed: an unreadable, stale or
-//! unconfigured reading starts no new slot. Slots already live finish.
+//! Admission gates of read-only parallel Deep slots beyond host pressure: the Codex account's
+//! five-hour quota and the window's egress budget. Every gate fails closed: an unreadable, stale
+//! or unconfigured reading starts no new slot. Slots already live finish.
 use std::path::{Path, PathBuf};
 use std::sync::{Mutex, OnceLock};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};

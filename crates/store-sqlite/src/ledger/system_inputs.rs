@@ -1,7 +1,8 @@
-//! The admitted inputs of system continuations in one conversation (ORK-896),
-//! for the compat WhatsApp adapter: it relays them like timer occurrences
-//! (`GET …/timer-inputs?include=ledger`), so the turn's reply reaches the
-//! group and its window watch keeps the dispatcher's credential current.
+//! The admitted inputs of system continuations in one conversation, for the WhatsApp adapter.
+
+// The adapter relays them like timer occurrences (`GET …/timer-inputs?include=ledger`), so the
+// turn's reply reaches the group and its window watch keeps the dispatcher's credential current.
+
 use super::*;
 
 /// One admitted system continuation input, in the timer-input shape.

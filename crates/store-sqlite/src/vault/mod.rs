@@ -1,11 +1,11 @@
-//! Owner credential vault (ORK-784, `docs/v2/vault.md`).
-//!
-//! A login's secret part (URL, domain, username, password, notes, extra
-//! fields) is sealed with age, inside its write transaction, for the
-//! stored-login reader recipient and the owner's active browser recipients.
-//! This server keeps no identity that opens it. Plain metadata is the name,
-//! URL, domain and tags. Owner calls need a password-signed-in browser
-//! session (`kind='browser'`); errors and audit rows never carry values.
+//! Owner credential vault.
+
+// A login's secret part (URL, domain, username, password, notes, extra fields) is sealed with
+// age, inside its write transaction, for the stored-login reader recipient and the owner's
+// active browser recipients. This server keeps no identity that opens it. Plain metadata is the
+// name, URL, domain and tags. Owner calls need a password-signed-in browser session
+// (`kind='browser'`); errors and audit rows never carry values.
+
 mod import;
 mod items;
 mod stored_login;

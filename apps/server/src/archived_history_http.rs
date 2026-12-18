@@ -1,5 +1,6 @@
-//! Owner-authenticated archived legacy history. Import is display-only
+//! Owner-authenticated archived history from the older runtime. Import is display-only
 //! provenance: it never admits input, starts execution or replays effects.
+//! Retires: W4-09
 use super::*;
 use axum::extract::{
     rejection::{JsonRejection, QueryRejection},

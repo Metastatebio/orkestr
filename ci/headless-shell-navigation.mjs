@@ -1,9 +1,9 @@
-// ORK-786 application shell against the synthetic API, in the real WASM
-// bundle: the compact global header, Chat / Files with the rest under
-// More, global Virtual desks, Apps, host and Orkestr settings views (ORK-789), quota
-// and host states, and the collapsible, resizable conversation list. Five
-// widths plus 200% zoom (1280 x 860 at 2x = 640 x 430 CSS px). Synthetic data
-// only; no provider.
+// Application shell against the synthetic API, in the real WASM bundle: the compact global header,
+// Chat / Files with the rest under More, global Virtual desks, Apps, host and Orkestr settings views,
+// quota and host states, and the collapsible, resizable conversation list. Synthetic data only.
+
+// Five widths plus 200% zoom (1280 x 860 at 2x = 640 x 430 CSS px); no provider.
+
 import assert from 'node:assert/strict';
 import { mkdir } from 'node:fs/promises';
 import { setTimeout as delay } from 'node:timers/promises';

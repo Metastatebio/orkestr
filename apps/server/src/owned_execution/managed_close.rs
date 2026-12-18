@@ -1,14 +1,10 @@
-//! Managed control requests issued when a Deep run ends (`managed_run_close`
-//! and the cancellation cleanup's `query_managed`). The manager serves every
-//! window's control requests one at a time, so under load one short attempt
-//! can time out without anything being wrong (2026-11-20, PA: a 1 s closure
-//! paused the window after a successful run).
-//!
-//! A request that timed out may still be executed by the manager later, so
-//! repeating it would only add load to a queue that is already saturated.
-//! Each request therefore gets one attempt within the shared budget. Only
-//! `Unavailable` (the socket refused or dropped the connection) is retried,
-//! after a short backoff, inside the same budget.
+//! Managed control requests issued when a Deep run ends (`managed_run_close`, `query_managed`).
+
+// Managed control requests issued when a Deep run ends (`managed_run_close` and the
+// cancellation cleanup's `query_managed`). The manager serves control requests one at a time,
+// so each request gets one attempt within the shared budget: a timed-out request may still run
+// later, and repeating it would only add load. Only `Unavailable` (socket refused or dropped)
+// is retried, after a short backoff, inside the same budget.
 use std::{
     future::Future,
     time::{Duration, Instant},

@@ -1,5 +1,5 @@
-//! Test-only: a ledger test's next Deep turn, and what its consumed dispatch
-//! carries: the ledger enrollment (ORK-887) and the turn text (ORK-902).
+//! Test-only: a ledger test's next Deep turn, and what its consumed dispatch carries: the
+//! ledger enrollment and the turn text.
 use super::super::thread_asks::tests::ready_in;
 use super::super::{ConsumedProviderDispatch, ExecutionConsumption};
 use super::LedgerCase;

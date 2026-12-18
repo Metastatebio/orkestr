@@ -1,6 +1,6 @@
-// Put text on the clipboard. The Clipboard API needs a secure context (https
-// or localhost); a plain-http host or an older browser gets a hidden, read-only
-// textarea and the legacy copy command instead. Focus returns to where it was.
+// Put text on the clipboard. The Clipboard API needs a secure context (https or
+// localhost); a plain-http host or an older browser gets a hidden, read-only textarea
+// and the older copy command instead. Focus returns to where it was.
 export async function copyText(text, env = globalThis) {
   const nav = env.navigator;
   const doc = env.document;

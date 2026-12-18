@@ -1,10 +1,6 @@
-//! Typed waits and dependencies, and the bounded system-originated
-//! continuations they cause (ORK-896, architecture 15.3, migration 0110).
-//!
-//! A system continuation runs with the standing authority of the
-//! conversation's durable timers: it is admitted by the timer supervisor as
-//! a labelled system input, never as an owner message, and it approves
-//! nothing that is reserved to the owner.
+//! Typed waits and dependencies, and the bounded system-originated continuations they cause.
+//! A system continuation is admitted by the timer supervisor as a labelled system input, never
+//! as an owner message, and approves nothing that is reserved to the owner.
 use super::*;
 
 /// Default: system continuations admitted per conversation in any hour

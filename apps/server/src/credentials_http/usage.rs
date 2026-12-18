@@ -1,19 +1,19 @@
 //! "Used by" and "last used": a value-free summary of the store's audit log.
-//!
-//! The audit log itself stays with root; a root job writes this summary,
-//! typically every minute, to a file this server may read (`usage_summary`
-//! in the backend configuration, by default `<home>/credentials-usage.json`):
-//!
-//! ```json
-//! {"format": "orkestr-credentials-usage-v1", "generated_at_ms": 1700000000000,
-//!  "credentials": {"<credential id>": {
-//!     "last_used_at_ms": 1700000000000, "last_used_by": "<chat id>",
-//!     "chats": [{"id": "<chat id>", "last_at_ms": 1700000000000, "uses": 3}],
-//!     "last_sign_in": {"at_ms": 1700000000000, "result": "failed", "outcome": "login_failed"}}}}
-//! ```
-//!
-//! Ids, times, counts and fixed outcome codes only. A missing, refused or
-//! malformed file shows every credential as "never used" with no error.
+
+// The audit log itself stays with root; a root job writes this summary, typically every
+// minute, to a file this server may read (`usage_summary` in the backend configuration, by
+// default `<home>/credentials-usage.json`):
+//
+// ```json
+// {"format": "<format tag>", "generated_at_ms": 1700000000000,
+//  "credentials": {"<credential id>": {
+//      "last_used_at_ms": 1700000000000, "last_used_by": "<chat id>",
+//      "chats": [{"id": "<chat id>", "last_at_ms": 1700000000000, "uses": 3}],
+//      "last_sign_in": {"at_ms": 1700000000000, "result": "failed", "outcome": "login_failed"}}}}
+// ```
+//
+// Ids, times, counts and fixed outcome codes only. A missing, refused or malformed file shows
+// every credential as "never used" with no error.
 use super::model::{ChatUse, Status, Usage};
 use serde::Deserialize;
 use std::collections::BTreeMap;

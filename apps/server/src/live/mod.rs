@@ -1,10 +1,12 @@
-//! Browser live channel (`docs/v2/live-channel.md`): one server-to-browser
-//! channel per tab that says which watched reads changed, so the browser
-//! refetches only then instead of polling. `GET /api/v2/live` is the
-//! WebSocket; `GET /api/v2/live/events` is the server-sent events fallback
-//! for networks that refuse the upgrade. Both need the same browser session
-//! cookie and Host as every polled read, and every watched path is read with
-//! that session, so a channel only reports on what the session may read.
+//! Browser live channel: one server-to-browser channel per tab saying which watched reads changed.
+//! `GET .../live` is the WebSocket; `GET .../live/events` is the server-sent events fallback.
+
+// Browser live channel: one server-to-browser channel per tab that says which watched reads
+// changed, so the browser refetches only then instead of polling. `GET .../live` is the
+// WebSocket; `GET .../live/events` is the server-sent events fallback for networks that refuse
+// the upgrade. Both need the same browser session cookie and Host as every polled read, and
+// every watched path is read with that session, so a channel only reports on what the session
+// may read.
 mod protocol;
 mod reads;
 mod session;

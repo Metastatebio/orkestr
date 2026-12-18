@@ -1,10 +1,9 @@
-"""Exact GHCR tags for one V2 beta image publish; refuses everything else.
+"""Exact GHCR tags for one beta image publish; refuses everything else."""
 
-The repository's V1 image (root ci.yml) owns :latest, :main, :sha-* and the
-v0.* release tags in the same GHCR package. A V2 publish may only write
-v2.0.0-beta.N (the release) or v2.0.0-beta.N-rc.M (a pre-release candidate),
-plus their -amd64/-arm64 per-architecture tags. Never :latest.
-"""
+# The repository's root image (root ci.yml) owns :latest, :main, :sha-* and the
+# v0.* release tags in the same GHCR package. A beta publish may only write
+# the beta release tag or its -rc.M pre-release candidate (exact `v<version>-beta.N`
+# shapes), plus their -amd64/-arm64 per-architecture tags. Never :latest.
 import json
 import re
 import sys

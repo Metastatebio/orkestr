@@ -1,13 +1,6 @@
-//! Files a running Deep turn attaches to its own reply (ORK-779).
-//!
-//! The agent uploads a file of its workspace with the reply-attach tool
-//! (`POST /api/v2/conversations/{id}/agent-attachments`, the conversation's
-//! agent grant). The server stores it in the conversation's attachment store
-//! and answers with one marker line per file. The agent ends its reply with
-//! those lines: the web chat shows each as an attachment card, and the
-//! WhatsApp adapter strips them from the text and sends the files with the
-//! reply to the chat's own WhatsApp group. A marker carries opaque scoped IDs
-//! only, never a path; it grants nothing by itself.
+//! Files a running Deep turn attaches to its own reply.
+//! The agent uploads a workspace file with the reply-attach tool and ends its reply with one
+//! marker line per file. A marker carries opaque scoped IDs only, never a path; it grants nothing.
 use uuid::Uuid;
 
 /// Attachment store request keys of agent attachments start with this. Only

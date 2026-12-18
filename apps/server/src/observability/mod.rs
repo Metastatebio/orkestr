@@ -1,13 +1,12 @@
-//! Request observability: a request id on every request (returned in
-//! `x-request-id`, sent upstream to V1 and written to every log line), one
-//! structured JSON log line per request with the route template, status,
-//! duration, response bytes, returned rows and upstream timings, a
-//! `Server-Timing` header with the same timings, a slow-request warning above
-//! a threshold, and per-route latency, size and error metrics for the
-//! local-only metrics listener and the owner's request metrics page. Logs
-//! never contain bodies, query strings, cookies or tokens; of the path they
-//! keep the matched route template and the conversation id (so a slow chat
-//! can be found), never other identifiers.
+//! Request observability: request ids, one structured JSON log line per request, route metrics.
+
+// Request observability: a request id on every request (returned in `x-request-id`, sent
+// upstream and written to every log line), one structured JSON log line per request with the
+// route template, status, duration, response bytes, returned rows and upstream timings, a
+// `Server-Timing` header with the same timings, a slow-request warning above a threshold, and
+// per-route latency, size and error metrics for the local-only metrics listener and the owner's
+// request metrics page. Logs never contain bodies, query strings, cookies or tokens; of the path
+// they keep the matched route template and the conversation id, never other identifiers.
 mod context;
 mod log;
 pub mod metrics;

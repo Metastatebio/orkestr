@@ -1,8 +1,6 @@
-//! The Files panel's folder view: the folder this chat's agent works in on
-//! the host, read-only (`docs/v2/workspace-files.md`). Folders first, then
-//! files, newest first; a folder opens in place, breadcrumbs lead back; a file
-//! opens a preview (text or image) with Download. Nothing here can write,
-//! rename or delete. Every read is the server's owner-only folder routes.
+//! The Files panel's folder view: the folder this chat's agent works in on the host,
+//! read-only. Folders first, then files, newest first; a file opens a preview with Download.
+//! Nothing here can write, rename or delete; every read uses the server's owner-only routes.
 use dioxus::prelude::*;
 use orkestr_v2_contracts::{
     WorkspaceEntry, WorkspaceEntryKind, WorkspaceFilePreview, WorkspaceLinkTarget,

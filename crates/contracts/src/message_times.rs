@@ -1,6 +1,7 @@
 //! When messages happened and what real transports confirmed about them.
-//! Times come from durable rows (conversation events, V1 message records);
-//! a receipt exists only when a transport recorded one. Nothing is inferred.
+//! Times come from durable rows; a receipt exists only when a transport recorded one.
+//! Nothing is inferred.
+//! Retires: W4-07
 use serde::{Deserialize, Serialize};
 
 pub const MESSAGE_TIMES_PAGE_MAX: u32 = 200;

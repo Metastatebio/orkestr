@@ -1,12 +1,11 @@
-//! Timer steps for the agent-facing timer tool (TASK-52). Each runs inside a
-//! write transaction the caller already authorized for exactly one owner and
-//! one conversation (`production_runtime::agent_timers`): the conversation is
-//! the grant's, never a request field. Only timers mapped to that
-//! conversation are visible or controllable; any other namespace reads as
-//! not found. Nothing here stops, rolls back or re-homes a timer, and every
-//! step reuses the owner path's own transitions (import, mapping, durable
-//! enable, disable, policy pause), so the scheduler treats agent timers like
-//! any other.
+//! Timer steps for the agent-facing timer tool, scoped to one owner and conversation.
+//! Only timers mapped to that conversation are visible or controllable.
+
+// Each step runs inside a write transaction the caller already authorized for exactly one owner
+// and conversation: the conversation is the grant's, never a request field. Any other namespace
+// reads as not found. Steps reuse the owner path's own transitions, so the scheduler treats
+// agent timers like any other.
+
 use super::authority::{enable_durable_in, store_clock, DurableTimerEnable};
 use super::calendar_timer::{preview_schedule, CALENDAR_SOURCE};
 use super::policy::{read_in, write_in, TimerPolicy, FOREVER_MS};

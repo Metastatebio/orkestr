@@ -1,5 +1,5 @@
 // Browser setup for an unconfigured Orkestr container. Talks only to
-// same-origin /api/v2 (session cookie + CSRF); shows the provider's own link
+// same-origin API paths (session cookie + CSRF); shows the provider's own link
 // and one-time code, never tokens.
 'use strict';
 const $ = (id) => document.getElementById(id);

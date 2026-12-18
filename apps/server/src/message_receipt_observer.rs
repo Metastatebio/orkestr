@@ -1,5 +1,6 @@
-//! Bounded, read-only V1 receipt observation. Core times do not wait for V1.
-//! Recorded terminal receipts remain historical facts, not fresh observations.
+//! Bounded, read-only receipt observation from the older runtime. Core times do not wait for
+//! it. Recorded terminal receipts remain historical facts, not fresh observations.
+//! Retires: W4-07
 use crate::{desktop_broker::Broker, sidebar_v1::export_receipts};
 use orkestr_v2_contracts::{ConversationId, MessageReceipt, MessageReceiptKind, OwnerId};
 use std::{

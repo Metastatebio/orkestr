@@ -1,8 +1,12 @@
-//! Owner conversation sidebar. Native conversations and linked V1 threads in
-//! one activity-ordered list with previews, unread counts and live activity;
-//! forward-only read marks; write-once lineage of imported conversations;
-//! recent history of linked V1 threads and owner input into them, which V1
-//! admits and runs exactly as input from its own web UI.
+//! Owner conversation sidebar: native and linked older-runtime threads in one activity-ordered
+//! list, with read marks, import lineage, linked-thread history and owner input into them.
+//! Retires: W4-07 (linked older-runtime threads)
+
+// Owner conversation sidebar. Native conversations and linked older-runtime threads in one
+// activity-ordered list with previews, unread counts and live activity; forward-only read
+// marks; write-once lineage of imported conversations; recent history of linked threads and
+// owner input into them, which the older runtime admits and runs like its own web input.
+
 use super::*;
 use crate::archived_history_http::owner_credential;
 use crate::sidebar_v1::{self, V1Thread};

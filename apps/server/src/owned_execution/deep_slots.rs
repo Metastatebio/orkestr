@@ -1,13 +1,13 @@
-//! Read-only parallel Deep slots of one live window (docs/v2/parallel-deep.md).
-//!
-//! While the canonical writer runs a turn and the owner's `parallel_deep`
-//! switch is on, the pool starts at most three fresh read-only Deep natives,
-//! each answering exactly one queued owner chat input. A slot launches on the
-//! read-only (Fast) service profile and its connection requests and requires
-//! the read-only sandbox, so it can never write or act. Core decides every
-//! claim, admission, acceptance and retirement; the pool only paces starts
-//! by live host pressure. The writer waits for every slot to finish before
-//! its window closes, and the owner's Stop of the writer stops every slot.
+//! Read-only parallel Deep slots of one live window.
+//! Fresh read-only natives each answer one queued owner chat input beside the writer.
+
+// While the canonical writer runs a turn and the owner's `parallel_deep` switch is on, the pool
+// starts at most three fresh read-only Deep natives, each answering exactly one queued owner
+// chat input. A slot launches on the read-only (Fast) service profile and requires the
+// read-only sandbox, so it can never write or act. Core decides every claim, admission,
+// acceptance and retirement; the pool only paces starts by live host pressure. The writer waits
+// for every slot to finish before its window closes, and the owner's Stop of the writer stops
+// every slot.
 use super::*;
 use orkestr_runtime::containment::{metadata::ReapedMetadata, ReapedBroker};
 use orkestr_runtime::execution::PreparingCodex;

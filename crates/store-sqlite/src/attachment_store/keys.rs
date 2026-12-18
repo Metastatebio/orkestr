@@ -1,5 +1,5 @@
-//! Owner registry of browser age recipients (V1 protocol) and the sealing of
-//! plaintext residue once a recipient is active.
+//! Owner registry of browser age recipients and the sealing of plaintext residue
+//! once a recipient is active.
 use super::seal::{self, fingerprint, parse_recipient, PROOF_PREFIX};
 use super::*;
 use sqlx::Row;

@@ -1,17 +1,16 @@
-//! ORK-783: an automatic result (a source continuation, for example a host
-//! tool result) released by a window that ended before its turn came.
-//!
-//! Like a timer occurrence it has no sender who could send it again: the
-//! adapter re-admits released owner messages, but nothing re-admits a result.
-//! Its queue intent stayed `dispatched` to the closed window and Core claims
-//! only inputs of the current window, so it never ran and was never retired
-//! (about 860 host results on 2026-11-12). Its queue intent now goes back in
-//! line exactly once, under its own retry key, the same way
-//! `open::retry_timer_inputs` handles a timer. The dispatcher then rechecks
-//! its source fence before any window opens for it: a result whose source
-//! turn is still the session's latest gets its one continuation turn
-//! (`continuation_groups`); one whose session moved on is retired with a
-//! receipt (`superseded_source`). A second release leaves it released.
+//! An automatic result (a source continuation, for example a host tool result) released by a
+//! window that ended before its turn came.
+
+// Like a timer occurrence it has no sender who could send it again: the adapter re-admits
+// released owner messages, but nothing re-admits a result. Its queue intent stays `dispatched`
+// to the closed window and Core claims only inputs of the current window, so it would never run
+// and never be retired. Its queue intent therefore goes back in line exactly once, under its
+// own retry key, the same way `open::retry_timer_inputs` handles a timer. The dispatcher then
+// rechecks its source fence before any window opens for it: a result whose source turn is still
+// the session's latest gets its one continuation turn (`continuation_groups`); one whose
+// session moved on is retired with a receipt (`superseded_source`). A second release leaves it
+// released.
+
 use super::*;
 
 pub(super) async fn retry_continuation_inputs(

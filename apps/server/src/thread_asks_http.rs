@@ -1,29 +1,32 @@
-//! Scoped agent requests between conversations of one owner ("ask thread X").
-//!
-//! Owner (browser cookie with CSRF, or machine bearer):
-//! - `GET /api/v2/thread-ask-grants`: every conversation with its grant state
-//!   (never a grant value), for provisioning.
-//! - `GET|PUT|DELETE /api/v2/conversations/{id}/thread-ask-grant`: read,
-//!   issue/rotate (shown once) or revoke the conversation's grant.
-//! - `GET /api/v2/conversations/{id}/thread-asks?limit=N`: requests sent from
-//!   or received by this conversation, newest first (no answers).
-//! - `GET /api/v2/conversations/{id}/thread-ask-inputs?after_sequence=N&limit=M`:
-//!   returned outcomes admitted into this conversation (a delivery adapter
-//!   exports the follow-up turn of each).
-//! - `POST .../thread-asks/{ask}/cancel`: fail an unsettled request sent from
-//!   or to this conversation (`cancelled_by_owner`).
-//!
-//! Grant holder (header `x-orkestr-thread-ask-grant`, machine requests only,
-//! never with a cookie, bearer or Origin):
-//! - `GET  .../thread-asks/targets`: conversations it may ask.
-//! - `POST .../thread-asks`: send one request (202, or 200 for a replay).
-//! - `GET  .../thread-asks/{ask}`: read-only status.
-//! - `POST .../thread-asks/{ask}/collect`: return a settled outcome to the
-//!   running asking turn; that same run may collect again while it runs.
-//!
-//! No route here starts a provider: the trusted scheduler queues the target's
-//! ordinary Deep turn and returns the outcome. There is no V1 CLI or browser
-//! pairing anywhere in this path.
+//! Scoped agent requests between conversations of one owner ("ask thread X"):
+//! grants, request listings and the returned-outcome inputs, over owner and grant routes.
+
+// Scoped agent requests between conversations of one owner ("ask thread X").
+//
+// Owner (browser cookie with CSRF, or machine bearer):
+// - `GET /api/thread-ask-grants`: every conversation with its grant state
+//   (never a grant value), for provisioning.
+// - `GET|PUT|DELETE /api/conversations/{id}/thread-ask-grant`: read,
+//   issue/rotate (shown once) or revoke the conversation's grant.
+// - `GET /api/conversations/{id}/thread-asks?limit=N`: requests sent from
+//   or received by this conversation, newest first (no answers).
+// - `GET /api/conversations/{id}/thread-ask-inputs?after_sequence=N&limit=M`:
+//   returned outcomes admitted into this conversation (a delivery adapter
+//   exports the follow-up turn of each).
+// - `POST .../thread-asks/{ask}/cancel`: fail an unsettled request sent from
+//   or to this conversation (`cancelled_by_owner`).
+//
+// Grant holder (header `x-orkestr-thread-ask-grant`, machine requests only,
+// never with a cookie, bearer or Origin):
+// - `GET  .../thread-asks/targets`: conversations it may ask.
+// - `POST .../thread-asks`: send one request (202, or 200 for a replay).
+// - `GET  .../thread-asks/{ask}`: read-only status.
+// - `POST .../thread-asks/{ask}/collect`: return a settled outcome to the
+//   running asking turn; that same run may collect again while it runs.
+//
+// No route here starts a provider: the trusted scheduler queues the target's
+// ordinary Deep turn and returns the outcome.
+
 use super::*;
 use crate::archived_history_http::owner_credential;
 use crate::conversation_resources_http::conversation;
