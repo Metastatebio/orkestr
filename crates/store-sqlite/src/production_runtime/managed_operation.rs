@@ -175,11 +175,17 @@ impl ManagedOperationParent {
     pub fn root_run_request(&self) -> Value {
         let s = &self.setup;
         let b = &s.binding;
-        json!({"run_id":self.parent.run.run_id.to_string(),"dispatch_fence":self.parent.run.dispatch_fence,"source_message_id":self.source_message_id,
+        let mut request = json!({"run_id":self.parent.run.run_id.to_string(),"source_message_id":self.source_message_id,
             "source_event_id":self.source_event_id,"setup":{"owner_id":b.owner_id.to_string(),
             "conversation_id":b.conversation_id.to_string(),"session_id":b.session_id.to_string(),
             "generation":b.generation,"role":"deep","provider":match s.provider {ProviderKind::Codex=>"codex",ProviderKind::Claude=>"claude",_=>"unsupported"},
-            "incarnation":s.incarnation,"native_session_id":b.native_session_id,"resume_setup_id":s.resume_setup_id}})
+            "incarnation":s.incarnation,"native_session_id":b.native_session_id,"resume_setup_id":s.resume_setup_id}});
+        // Older Root managers accept a closed field set. Preserve that wire
+        // contract until the corresponding dispatch protocol is selected.
+        if crate::capability_registry::read::DISPATCH_VERSION.is_some() {
+            request["dispatch_fence"] = json!(self.parent.run.dispatch_fence);
+        }
+        request
     }
 }
 async fn current(

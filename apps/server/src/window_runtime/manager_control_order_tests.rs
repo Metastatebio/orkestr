@@ -394,6 +394,7 @@ fn managed_run_attests_before_connecting_single_thread_root() {
             }
             "managed_run_open" => {
                 assert!(armed);
+                assert!(request["run"].get("dispatch_fence").is_none());
                 assert_eq!(
                     attestations,
                     operations + 1,
