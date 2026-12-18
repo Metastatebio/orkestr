@@ -817,9 +817,10 @@ class SystemdRunner:
             mounts['state'] = (package.state, True, _pin_directory)
         require(identity is not None or not endpoints and all(not writable for _, writable, _ in mounts.values()),
                 'capability_runner_identity')
-        require(not core_read or (not endpoints and not credentials and identity is None
-                and all(pin is _pin_regular_file for _, _, pin in mounts.values())),
-                'capability_read_runner_isolation')
+        if core_read:
+            exact_files_only = all(pin is _pin_regular_file for _, _, pin in mounts.values())
+            require(not endpoints and identity is None and (not mounts or exact_files_only and not credentials),
+                    'capability_read_runner_isolation')
         plan = Plan(package, name, mounts.items(), sorted(endpoints, key=lambda x: (x[0].version, x[0], x[1])),
                     credentials, identity)
         plan.core_read = core_read
