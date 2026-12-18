@@ -1,6 +1,7 @@
 #!/usr/bin/python3 -ISB
 """Accept structured notices from the exact Host-enrolled watcher identities."""
 from argparse import Namespace
+from datetime import datetime
 import json
 import os
 from pathlib import Path
@@ -11,10 +12,12 @@ import stat
 import struct
 import subprocess
 import sys
+from zoneinfo import ZoneInfo
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from custody import open_router
+from custody import deliver_digest, open_router
 from receipt_transport import DeliveryQueue, ReceiptTransport
+from router import store_json
 
 MAX_FRAME = 8192
 MAX_REPORT_FRAME = 131_072
@@ -130,6 +133,27 @@ def handle(peer, producers, enqueue, delivery=None, wake=coordinator_wake):
         pass
 
 
+def reconcile_delivery(router, config, now):
+    router.flush(config, wait=0, retry_only=False)
+    marker = router.state_dir / 'daily-digest.json'
+    day = now.date().isoformat()
+    try:
+        last = json.loads(marker.read_bytes())
+    except FileNotFoundError:
+        last = None
+    try:
+        pending = json.loads((router.state_dir / 'pending-digest.json').read_bytes())
+    except FileNotFoundError:
+        pending = None
+    if pending is not None:
+        batch_day = datetime.fromtimestamp(pending['at'], now.tzinfo).date().isoformat()
+        if deliver_digest(router, config):
+            store_json(marker, batch_day)
+    elif (now.hour, now.minute) >= (19, 30) and last != day and deliver_digest(router, config):
+        store_json(marker, day)
+
+
+
 def main():
     if (os.geteuid() != 0 or os.environ.get('LISTEN_PID') != str(os.getpid())
             or os.environ.get('LISTEN_FDS') != '1'):
@@ -162,7 +186,7 @@ def main():
                 with peer:
                     handle(peer, producers, enqueue, delivery)
             try:
-                router.flush(settings['route'], wait=0, retry_only=False)
+                reconcile_delivery(router, settings['route'], datetime.now(ZoneInfo('Europe/Berlin')))
             except OSError:
                 # The durable outbox will be retried on the next pass.
                 continue

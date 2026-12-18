@@ -92,7 +92,8 @@ def reconcile_audit(root, config, audit, now, notify):
                     binding=row['binding'], public_id=row['public_id'])
     alerts, recoveries = reconcile(audit, state, now)
     aged = aged_reminders(state, now)
-    if audit['source_errors'] or any(not item.get('resolved') for item in state['incidents'].values()):
+    if (audit['source_errors'] or audit.get('source_pending')
+            or any(not item.get('resolved') for item in state['incidents'].values())):
         state['clean_since'] = None
     elif alerts:
         state['clean_since'] = now

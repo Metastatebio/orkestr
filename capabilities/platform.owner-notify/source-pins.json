@@ -68,7 +68,7 @@
     },
     {
       "path": "bin/notice-ingress",
-      "payload_sha256": "54e91064199af561f984a9b0f4e262dab4cb7d78f68347efd2632db9c9d859ac"
+      "payload_sha256": "be7160a68f5f8bcdb9c5437830836684bb728cf887ceec62de140ef8b2142df5"
     },
     {
       "path": "bin/receipt_transport.py",
