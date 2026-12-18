@@ -370,7 +370,7 @@ def router_trace(oracle, root):
 
     provenance.record = record
     post = load_source("owner-notify", "post_policy", oracle, provenance_ledger=provenance)
-    policy = post if oracle else post.PostPolicy(root, provenance, [])
+    policy = post if oracle else post.PostPolicy(root, provenance, [], sqlite3.connect)
     router = load_source("owner-notify", "router", oracle)
     router.datetime = clock.datetime()
     router.time = post.time = clock

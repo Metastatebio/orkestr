@@ -264,10 +264,11 @@ class PostPolicy:
     Refused = Refused
     summary_line = staticmethod(summary_line)
 
-    def __init__(self, state, provenance, owners):
+    def __init__(self, state, provenance, owners, open_digest):
         self.digest_db = state / "post-digest.sqlite"
         self.provenance = provenance
         self.owners = {"lead": "lead", **{owner.lower(): owner for owner in owners}}
+        self.open_digest = open_digest
 
 
     def now_iso(self):
@@ -283,17 +284,7 @@ class PostPolicy:
 
 
     def digest_connect(self):
-        new = not self.digest_db.exists()
-        old = os.umask(0o077)
-        try:
-            db = sqlite3.connect(str(self.digest_db), timeout=10)
-        finally:
-            os.umask(old)
-        if new:
-            try:
-                os.chmod(self.digest_db, 0o600)
-            except OSError:
-                pass
+        db = self.open_digest(self.digest_db)
         db.execute("PRAGMA journal_mode=DELETE")
         db.executescript(DIGEST_SCHEMA)
         db.row_factory = sqlite3.Row
