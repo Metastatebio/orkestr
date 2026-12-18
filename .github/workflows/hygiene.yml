@@ -37,6 +37,10 @@ jobs:
             git show "$CANDIDATE:$scanner" > "$RUNNER_TEMP/ci_hygiene.py"
           fi
           python3 -I -S -B "$RUNNER_TEMP/ci_hygiene.py" "$DIFF_BASE" "$CANDIDATE"
+      - name: Check directory READMEs and the generated code map
+        run: |
+          python3 -I -S -B tools/check_readmes.py
+          python3 -I -S -B tools/gen_code_map.py --check
       - name: Check file headers describe current purpose
         run: |
           scanner=tools/ci_doc_history.py
