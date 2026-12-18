@@ -372,6 +372,7 @@ async fn capability_registry_read_routes_obey_receipt_scope_and_revocation() {
         "core:read:result-text",
         "core:read:timer",
         "core:read:all-post-parents",
+        "core:read:delivery-intakes",
         "core:read:handoff-status"
     ]);
     manifest["permissions"] = reviewed.clone();
@@ -782,6 +783,27 @@ async fn capability_registry_read_routes_obey_receipt_scope_and_revocation() {
     .fetch_one(&lab.store.pool)
     .await
     .unwrap();
+    let mut delivery = request(Route::DeliveryIntakes, false);
+    delivery.query.conversation = Some(chat.clone());
+    assert_eq!(
+        lab.store.capability_read(metadata_token, &delivery).await,
+        Err(ResourceError::NotFound)
+    );
+    let intakes = lab.store.capability_read(token, &delivery).await.unwrap();
+    let intake = intakes["items"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|row| row["message_id"] == parent_message)
+        .unwrap();
+    assert_eq!(intake["event_id"], parent_event);
+    assert_eq!(intake["sequence"], parent_sequence);
+    assert!(intake["runs"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .any(|run| run["run_id"] == turn.run.run_id.to_string() && run["role"] == "deep"));
+    assert!(intake.get("text").is_none());
     for key in [
         "legacy-coordinator-post",
         "coordinator-input:explicit:answer",
