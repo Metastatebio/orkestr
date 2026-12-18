@@ -7,7 +7,7 @@ use orkestr_v2_contracts::{
 // Released inputs stay in the inbox for exact-source recovery. Only a
 // current queue intent or a new live opening can make one runnable again.
 // In-flight steering keeps its existing conservative pending-input fence.
-const QUEUED_INPUT: &str = "SELECT CAST((julianday(e.occurred_at)-2440587.5)*86400000 AS INTEGER)
+pub(crate) const QUEUED_INPUT: &str = "SELECT CAST((julianday(e.occurred_at)-2440587.5)*86400000 AS INTEGER)
     FROM reasoning_inbox i JOIN events e ON e.id=i.event_id
     WHERE i.conversation_id=?1 AND i.state IN ('queued','claimed')
       AND NOT EXISTS(SELECT 1 FROM ordinary_input_holds h WHERE h.event_id=i.event_id)

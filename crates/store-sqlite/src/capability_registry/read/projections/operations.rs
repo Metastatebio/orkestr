@@ -9,22 +9,37 @@ pub(super) async fn window_queue(
     after: i64,
     limit: i64,
     state: Option<&str>,
+    event: Option<&str>,
 ) -> std::result::Result<Rows, sqlx::Error> {
-    sqlx::query_as(&format!(
-        "{DIRECTORY}, candidates AS MATERIALIZED (
-            SELECT * FROM execution_window_queue q INDEXED BY capability_read_queue
-            WHERE owner_id=?1 AND position>?2 AND (?4 IS NULL OR q.state=?4)
-              AND EXISTS(SELECT 1 FROM visible v WHERE v.conversation_id=q.conversation_id)
-            ORDER BY position LIMIT ?3
-         )
+    let candidates = if event.is_some() {
+        "SELECT * FROM execution_window_queue q WHERE q.event_id=?2 AND q.owner_id=?1
+           AND EXISTS(SELECT 1 FROM visible v WHERE v.conversation_id=q.conversation_id)"
+    } else {
+        "SELECT * FROM execution_window_queue q INDEXED BY capability_read_queue
+         WHERE owner_id=?1 AND position>?2 AND (?4 IS NULL OR q.state=?4)
+           AND EXISTS(SELECT 1 FROM visible v WHERE v.conversation_id=q.conversation_id)
+         ORDER BY position LIMIT ?3"
+    };
+    let sql = format!(
+        "{DIRECTORY}, candidates AS MATERIALIZED ({candidates})
          SELECT q.position,json_object('position',q.position,'conversation_id',q.conversation_id,
-           'event_id',q.event_id,'input_kind',CASE
-             WHEN a.author IN ('owner','member','v1_owner') THEN 'human'
+           'event_id',q.event_id,'queued_at_ms',q.queued_at_ms,'window_id',q.window_id,
+           'input_kind',CASE
+             WHEN a.author IN ('owner','member','v1_owner','v1_external') THEN 'human'
              WHEN q.input_request_key LIKE 'automatic-host-result-%' THEN 'host_result'
              WHEN q.input_request_key LIKE 'timer:%' THEN 'timer'
              WHEN a.author='v1_agent' THEN 'agent' WHEN a.author IS NULL THEN 'unattributed'
              ELSE 'unknown' END,
            'state',q.state,'withdrawal',q.withdrawal,
+           'source_run',json(CASE WHEN r.id IS NOT NULL AND a.author='v1_agent'
+                 AND ms.session_kind='service_browser' THEN json_object(
+               'run_id',r.id,'state',r.state,'terminal_kind',terminal.terminal_kind,
+               'stop_cause',CASE WHEN sc.run_id IS NULL THEN NULL
+                   WHEN NOT {NOT_OWNER_STOP_SQL} THEN 'owner_stop'
+                   WHEN sc.request_key IN ('execution-window-work-deadline','platform/execution-window-work-deadline')
+                       THEN 'work_deadline'
+                   WHEN {PLATFORM_CUT_SQL} THEN 'platform_cut'
+                   ELSE 'other_cancellation' END) END),
            'stale_handback',CASE
              WHEN q.state<>'withdrawn' OR q.withdrawal<>'input_unavailable'
                THEN json_object('verdict','ordinary','reason','different_queue_outcome')
@@ -49,13 +64,16 @@ pub(super) async fn window_queue(
             AND r.conversation_id=q.conversation_id AND r.role='deep'
          LEFT JOIN session_bindings b ON b.id=r.session_id AND b.owner_id=r.owner_id
             AND b.conversation_id=r.conversation_id AND b.role='deep'
+         LEFT JOIN production_terminal_evidence terminal ON terminal.run_id=r.id
+         LEFT JOIN production_cancellations sc ON sc.run_id=r.id
          {SETTINGS_JOIN}
-         ORDER BY q.position"
-    ))
-    .bind(owner)
-    .bind(after)
-    .bind(limit)
-    .bind(state)
+        ORDER BY q.position"
+    );
+    let query = sqlx::query_as(&sql).bind(owner);
+    match event {
+        Some(event) => query.bind(event),
+        None => query.bind(after).bind(limit).bind(state),
+    }
     .fetch_all(tx)
     .await
 }
@@ -103,6 +121,18 @@ pub(super) async fn posts(
     let cursor = request.query.after_ms.unwrap_or(since);
     let after = if cursor < since { 0 } else { request.after() };
     let limit = request.limit();
+    let parent = if request.query.include_parent == Some(true) {
+        "json_object('inbox_parent',json(CASE
+             WHEN substr(p.request_key,1,18)='coordinator-input:' THEN json_object('status','explicit_unverified')
+             ELSE coalesce((SELECT json_object('status','sequence_anchor','message_id',i.message_id,
+                       'event_id',i.event_id,'sequence',i.sequence)
+                  FROM reasoning_inbox i CROSS JOIN messages m ON m.id=i.message_id
+                    AND m.owner_id=p.owner_id AND m.conversation_id=p.conversation_id
+                  WHERE i.conversation_id=p.conversation_id AND i.sequence<=p.after_sequence
+                  ORDER BY i.sequence DESC LIMIT 1), json_object('status','unavailable')) END))"
+    } else {
+        "'{}'"
+    };
     // Two index ranges keep equal timestamps bounded even when many posts
     // share one timestamp. The merge sorts at most two limited keysets.
     let mut rows: Vec<(i64, i64, String)> = sqlx::query_as(&format!(
@@ -117,10 +147,10 @@ pub(super) async fn posts(
          ), candidates AS MATERIALIZED (
             SELECT * FROM same_time UNION ALL SELECT * FROM later ORDER BY created_ms,cursor LIMIT ?3
          )
-         SELECT c.cursor,c.created_ms,json_patch(json_object('conversation_id',p.conversation_id,
+         SELECT c.cursor,c.created_ms,json_patch(json_patch(json_object('conversation_id',p.conversation_id,
               'post_id',p.id,'author',p.author,'created_ms',p.created_ms,
               'delivered_ms',p.delivered_ms,'request_key',p.request_key,'after_sequence',p.after_sequence),
-              CASE WHEN ?7 THEN json_object('text',p.text) ELSE '{{}}' END)
+              CASE WHEN ?7 THEN json_object('text',p.text) ELSE '{{}}' END),{parent})
          FROM candidates c JOIN conversation_posts p ON p.rowid=c.cursor
          ORDER BY c.created_ms,c.cursor"
     ))
@@ -139,6 +169,49 @@ pub(super) async fn posts(
     output["next_after"] = json!(next.map(|(row, _)| row));
     output["next_after_ms"] = json!(next.map(|(_, ms)| ms));
     Ok(output)
+}
+
+pub(super) async fn timer(
+    tx: &mut SqliteConnection,
+    owner: &str,
+    chat: &str,
+    request: &ReadRequest,
+) -> Result<Value> {
+    let revoked = stop_revoked("a.stop_sequence");
+    let row: Option<(bool, String)> = sqlx::query_as(&format!(
+        "{DIRECTORY}, detail AS MATERIALIZED (
+            SELECT t.namespace,t.state,t.generation,t.revision,d.conversation_id,t.next_due_ms,
+                (a.generation IS NOT NULL) AS has_authority,
+                CASE WHEN t.state='enabled' AND a.generation IS NOT NULL THEN {revoked} ELSE 0 END AS revoked,
+                EXISTS(SELECT 1 FROM durable_timer_authorities g WHERE g.owner_id=t.owner_id
+                    AND g.namespace=t.namespace AND g.conversation_id=d.conversation_id) AS instruction_present
+            FROM dormant_timers t
+            LEFT JOIN dormant_timer_targets target ON target.owner_id=t.owner_id AND target.namespace=t.namespace
+            CROSS JOIN visible d ON d.conversation_id=coalesce(t.conversation_id,target.conversation_id)
+            LEFT JOIN durable_timer_authorities a ON a.owner_id=t.owner_id AND a.namespace=t.namespace
+                AND a.generation=t.generation AND a.conversation_id=d.conversation_id
+            WHERE t.owner_id=?1 AND t.namespace=?2 AND d.conversation_id=?3
+         )
+         SELECT revoked IS NULL,json_object('namespace',namespace,'state',state,'generation',generation,
+             'revision',revision,'conversation_id',conversation_id,'next_due_ms',next_due_ms,
+             'controller_armed',json(CASE WHEN state='enabled' AND has_authority AND NOT revoked
+                 THEN 'true' ELSE 'false' END),
+             'controller_hold',CASE WHEN state='enabled' AND NOT has_authority THEN 'durable_owner_enable_required'
+                 WHEN state='enabled' AND revoked THEN 'stop_revoked' END,
+             'instruction_present',json(CASE WHEN instruction_present THEN 'true' ELSE 'false' END))
+         FROM detail"
+    ))
+    .bind(owner)
+    .bind(request.selector.as_deref())
+    .bind(chat)
+    .fetch_optional(tx)
+    .await
+    .map_err(unavailable)?;
+    let (uncertain, item) = row.ok_or(ResourceError::NotFound)?;
+    if uncertain {
+        return Err(ResourceError::Unavailable);
+    }
+    one(Some(item))
 }
 
 // Production writes each boundary's through-scope at or after the event

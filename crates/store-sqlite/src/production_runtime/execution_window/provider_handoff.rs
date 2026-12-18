@@ -3,6 +3,116 @@ use super::continuity_fence::{has_unsafe_bindings, ContinuityChange};
 use super::*;
 use orkestr_v2_contracts::{ConversationProvider, ProviderHandoffReceipt, ProviderHandoffRequest};
 
+async fn ordinary_queued(
+    tx: &mut SqliteConnection,
+    owner: &OwnerId,
+    conversation: &ConversationId,
+) -> Result<bool> {
+    sqlx::query_scalar(
+        "SELECT EXISTS(SELECT 1 FROM reasoning_inbox WHERE conversation_id=?2 AND state='queued')
+             OR EXISTS(SELECT 1 FROM execution_window_queue WHERE owner_id=?1 AND conversation_id=?2 AND state='queued')",
+    )
+    .bind(owner.to_string())
+    .bind(conversation.to_string())
+    .fetch_one(tx)
+    .await
+    .map_err(db)
+}
+
+async fn unresolved_children(
+    tx: &mut SqliteConnection,
+    owner: &OwnerId,
+    conversation: &ConversationId,
+) -> Result<bool> {
+    sqlx::query_scalar(
+        "SELECT EXISTS(SELECT 1 FROM worker_provider_delegations d WHERE d.owner_id=? AND d.conversation_id=?
+            AND ((d.admitted_run_id IS NULL AND d.state='delegated')
+                OR (d.admitted_run_id IS NOT NULL AND NOT EXISTS(
+                    SELECT 1 FROM production_terminal_evidence t WHERE t.run_id=d.admitted_run_id))))",
+    )
+    .bind(owner.to_string())
+    .bind(conversation.to_string())
+    .fetch_one(tx)
+    .await
+    .map_err(db)
+}
+
+/// Read evidence for the ordinary handoff gates in the caller's scoped snapshot.
+pub(crate) async fn provider_handoff_status(
+    tx: &mut SqliteConnection,
+    owner: &OwnerId,
+    conversation: &ConversationId,
+    now: i64,
+) -> Result<serde_json::Value> {
+    let window: Option<(String, i64, String, i64, bool)> = sqlx::query_as(
+        "SELECT w.id,w.generation,w.state,w.expires_at_ms,
+                EXISTS(SELECT 1 FROM conversation_provider_handoffs h WHERE h.window_id=w.id
+                    AND h.owner_id=w.owner_id AND h.conversation_id=w.conversation_id)
+         FROM execution_windows w WHERE w.owner_id=? AND w.conversation_id=?
+         ORDER BY w.generation DESC LIMIT 1",
+    )
+    .bind(owner.to_string())
+    .bind(conversation.to_string())
+    .fetch_optional(&mut *tx)
+    .await
+    .map_err(db)?;
+    let fast_settings: Option<String> = sqlx::query_scalar(
+        "SELECT json_object('model',model,'reasoning_effort',reasoning_effort,
+            'revision',revision,'updated_at_ms',updated_at_ms) FROM conversation_fast_settings
+         WHERE owner_id=? AND conversation_id=?",
+    )
+    .bind(owner.to_string())
+    .bind(conversation.to_string())
+    .fetch_optional(&mut *tx)
+    .await
+    .map_err(db)?;
+    let fast_settings = fast_settings
+        .map(|raw| serde_json::from_str::<serde_json::Value>(&raw))
+        .transpose()
+        .map_err(db)?;
+    let queued = ordinary_queued(tx, owner, conversation).await?;
+    let children = unresolved_children(tx, owner, conversation).await?;
+    let unsafe_bindings =
+        has_unsafe_bindings(tx, owner, conversation, ContinuityChange::ProviderHandoff).await?;
+    let mut retired = false;
+    if let Some((id, _, state, _, _)) = &window {
+        if state == "closed" {
+            let physical = super::handoff_cut::custody_in(tx, owner, conversation, id).await;
+            match physical {
+                Ok(physical) => {
+                    retired = match retired_context::all_prior_retired(
+                        tx,
+                        owner,
+                        conversation,
+                        physical.get("namespace"),
+                        physical.get("supervisor_key"),
+                        None,
+                    )
+                    .await
+                    {
+                        Ok(()) => true,
+                        Err(RuntimeStoreError::Fenced) => false,
+                        Err(error) => return Err(error),
+                    };
+                }
+                Err(RuntimeStoreError::Fenced) => {}
+                Err(error) => return Err(error),
+            }
+        }
+    }
+    let prior = window.as_ref().is_some_and(|(_, _, _, _, prior)| *prior);
+    Ok(serde_json::json!({
+        "conversation_id":conversation,
+        "window":window.map(|(id, generation, state, expiry, _)| serde_json::json!({
+            "window_id":id,"generation":generation,"state":state,"expires_at_ms":expiry,"expired":expiry<=now
+        })),
+        "prior_handoff":prior, "queued_input":queued, "unresolved_children":children,
+        "unsafe_bindings":unsafe_bindings,"prior_contexts_retired":retired,
+        "fast_settings":fast_settings,
+        "continuity_ready":retired && !(queued || children || unsafe_bindings || prior)
+    }))
+}
+
 async fn authenticated_owner(
     store: &Store,
     tx: &mut SqliteConnection,
@@ -196,9 +306,9 @@ impl Store {
                 &proof.source_message_id,
             )
             .await?
+                != 0
         } else {
-            sqlx::query_scalar::<_,i64>("SELECT (SELECT count(*) FROM reasoning_inbox WHERE conversation_id=? AND state='queued') + (SELECT count(*) FROM execution_window_queue WHERE owner_id=? AND conversation_id=? AND state='queued')")
-                .bind(conversation.to_string()).bind(owner.to_string()).bind(conversation.to_string()).fetch_one(&mut *tx).await.map_err(db)?
+            ordinary_queued(&mut tx, &owner, conversation).await?
         };
         let unsafe_bindings = has_unsafe_bindings(
             &mut tx,
@@ -207,8 +317,7 @@ impl Store {
             ContinuityChange::ProviderHandoff,
         )
         .await?;
-        let children: i64 = sqlx::query_scalar("SELECT count(*) FROM worker_provider_delegations d WHERE d.owner_id=? AND d.conversation_id=? AND ((d.admitted_run_id IS NULL AND d.state='delegated') OR (d.admitted_run_id IS NOT NULL AND NOT EXISTS(SELECT 1 FROM production_terminal_evidence t WHERE t.run_id=d.admitted_run_id)))")
-            .bind(owner.to_string()).bind(conversation.to_string()).fetch_one(&mut *tx).await.map_err(db)?;
+        let children = unresolved_children(&mut tx, &owner, conversation).await?;
         let prior: i64 = sqlx::query_scalar(
             "SELECT count(*) FROM conversation_provider_handoffs WHERE window_id=?",
         )
@@ -216,7 +325,7 @@ impl Store {
         .fetch_one(&mut *tx)
         .await
         .map_err(db)?;
-        if unsafe_bindings || queued + children != 0 || (prior != 0 && policy.is_none()) {
+        if unsafe_bindings || queued || children || (prior != 0 && policy.is_none()) {
             return Err(RuntimeStoreError::Fenced);
         }
         retired_context::all_prior_retired(

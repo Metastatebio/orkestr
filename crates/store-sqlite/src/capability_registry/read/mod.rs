@@ -25,6 +25,13 @@ const OPERATOR_POSTS: &str = "core:read:operator-posts";
 const ALL_ACTIVITY: &str = "core:read:all-activity";
 const ALL_TIMERS: &str = "core:read:all-timers";
 const GRANT_STATE: &str = "core:read:grant-state";
+const EXECUTION: &str = "core:read:execution";
+const HELD_INPUTS: &str = "core:read:held-inputs";
+const RESULTS: &str = "core:read:accepted-results";
+const RESULT_TEXT: &str = "core:read:result-text";
+const TIMER: &str = "core:read:timer";
+const ALL_POST_PARENTS: &str = "core:read:all-post-parents";
+const HANDOFF_STATUS: &str = "core:read:handoff-status";
 
 // Matches CoreHttp.DISPATCH_VERSION in the gateway. W1-04b supplies the
 // attested socket handler and selects a version on both sides.
@@ -67,6 +74,13 @@ pub(super) async fn mint(
                     | ALL_ACTIVITY
                     | ALL_TIMERS
                     | GRANT_STATE
+                    | EXECUTION
+                    | HELD_INPUTS
+                    | RESULTS
+                    | RESULT_TEXT
+                    | TIMER
+                    | ALL_POST_PARENTS
+                    | HANDOFF_STATUS
             )
         })
         .collect();
@@ -114,6 +128,13 @@ pub enum Route {
     TimerPauses,
     GrantCheck,
     ProviderPolicy,
+    Execution,
+    HeldInputs,
+    AcceptedResults,
+    ResultPayload,
+    Timer,
+    QueueEntry,
+    HandoffStatus,
 }
 
 impl Route {
@@ -123,12 +144,18 @@ impl Route {
             Self::Conversation | Self::ProviderPolicy => CONVERSATION,
             Self::Bindings => ALL_BINDINGS,
             Self::RunHealth | Self::DeadlineCuts => ALL_RUNS,
-            Self::Windows | Self::WindowQueue => ALL_WINDOWS,
+            Self::Windows | Self::WindowQueue | Self::QueueEntry => ALL_WINDOWS,
             Self::Inputs | Self::Message => INPUTS,
             Self::Posts => ALL_POSTS,
             Self::Activity => ALL_ACTIVITY,
             Self::Timers | Self::TimerPauses => ALL_TIMERS,
             Self::GrantCheck => GRANT_STATE,
+            Self::Execution => EXECUTION,
+            Self::HeldInputs => HELD_INPUTS,
+            Self::AcceptedResults => RESULTS,
+            Self::ResultPayload => RESULT_TEXT,
+            Self::Timer => TIMER,
+            Self::HandoffStatus => HANDOFF_STATUS,
         }
     }
 
@@ -140,6 +167,11 @@ impl Route {
                 | Self::Message
                 | Self::GrantCheck
                 | Self::ProviderPolicy
+                | Self::Execution
+                | Self::HeldInputs
+                | Self::AcceptedResults
+                | Self::ResultPayload
+                | Self::HandoffStatus
         )
     }
 }
@@ -157,6 +189,9 @@ pub struct Query {
     pub author: Option<String>,
     pub conversation: Option<ConversationId>,
     pub min_days: Option<i64>,
+    pub newest: Option<bool>,
+    pub include_parent: Option<bool>,
+    pub run_id: Option<Uuid>,
 }
 
 #[derive(Deserialize)]
@@ -176,7 +211,7 @@ enum GrantKind {
 pub struct ReadRequest {
     pub route: Route,
     pub chat: Option<ConversationId>,
-    pub message_key: Option<String>,
+    pub selector: Option<String>,
     pub query: Query,
     pub grant: Option<GrantCheck>,
 }
@@ -186,14 +221,22 @@ impl ReadRequest {
         let q = &self.query;
         let route = self.route;
         let valid = self.chat.is_some() == route.needs_conversation()
-            && self.message_key.is_some() == matches!(route, Route::Message)
+            && match (route, self.selector.as_deref()) {
+                (Route::Message, Some(key)) => (1..=128).contains(&key.len()),
+                (Route::QueueEntry | Route::ResultPayload | Route::Timer, Some(id)) => {
+                    Uuid::parse_str(id)
+                        .is_ok_and(|value| !value.is_nil() && value.to_string() == id)
+                }
+                (
+                    Route::Message | Route::QueueEntry | Route::ResultPayload | Route::Timer,
+                    None,
+                )
+                | (_, Some(_)) => false,
+                (_, None) => true,
+            }
             && self.grant.is_some() == matches!(route, Route::GrantCheck)
             && self.chat.as_ref().is_none_or(|id| !id.0.is_nil())
             && q.conversation.as_ref().is_none_or(|id| !id.0.is_nil())
-            && self
-                .message_key
-                .as_ref()
-                .is_none_or(|k| (1..=128).contains(&k.len()))
             && self
                 .grant
                 .as_ref()
@@ -214,6 +257,12 @@ impl ReadRequest {
             })
             && q.human
                 .is_none_or(|human| human && matches!(route, Route::Inputs))
+            && q.newest.is_none_or(|_| matches!(route, Route::Inputs))
+            && q.run_id
+                .is_none_or(|id| !id.is_nil() && matches!(route, Route::Execution))
+            && q.include_parent.is_none_or(|_| {
+                matches!(route, Route::Posts) && q.author.as_deref() == Some("coordinator")
+            })
             && q.author.as_deref().is_none_or(|author| {
                 matches!(route, Route::Posts)
                     && matches!(author, "agent" | "coordinator" | "operator")
@@ -234,14 +283,23 @@ impl ReadRequest {
             })
             && (!matches!(
                 route,
-                Route::Conversation | Route::Message | Route::GrantCheck
-            ) || (q.after.is_none() && q.limit.is_none()));
+                Route::Conversation
+                    | Route::Message
+                    | Route::GrantCheck
+                    | Route::Execution
+                    | Route::ResultPayload
+                    | Route::Timer
+                    | Route::QueueEntry
+                    | Route::HandoffStatus
+            ) || (q.after.is_none() && q.limit.is_none()))
+            && (q.newest != Some(true) || q.after != Some(0));
         valid.then_some(()).ok_or(ResourceError::Invalid)
     }
 
     fn max_limit(&self) -> i64 {
         match self.route {
             Route::Inputs => 8,
+            Route::AcceptedResults => 50,
             _ => REGISTRY_PAGE_SIZE as i64,
         }
     }
@@ -258,7 +316,10 @@ impl ReadRequest {
         match self.route {
             // Leave room in the shared SQLite budget for every chat's
             // history, failure classification and backlog counts.
-            Route::RunHealth => requested.min(20),
+            Route::RunHealth | Route::Activity => requested.min(20),
+            // Both the compatible result list and the disposition list can
+            // contain 100 bounded request keys per cut.
+            Route::DeadlineCuts => requested.min(10),
             _ => requested,
         }
     }
@@ -465,6 +526,12 @@ impl Store {
             }
             let current_versions =
                 input_versions(&mut current_snapshot, &current.owner_id, &chats).await?;
+            if matches!(request.route, Route::ResultPayload)
+                && !projections::payload_still_present(&mut current_snapshot, &current, request)
+                    .await?
+            {
+                return Err(ResourceError::NotFound);
+            }
             current_snapshot.commit().await.map_err(unavailable)?;
             if Instant::now() >= deadline || current_versions != versions {
                 return Err(ResourceError::Unavailable);
@@ -491,7 +558,10 @@ async fn read(
     let has = |permission: &str| domains.iter().any(|value| value == permission);
     let route = request.route;
     let global_conversation = matches!(route, Route::Conversation) && has(ALL_CONVERSATIONS);
-    if !scope.eligible || (!has(route.permission()) && !global_conversation) {
+    if !scope.eligible
+        || (!has(route.permission()) && !global_conversation)
+        || (request.query.include_parent == Some(true) && !has(ALL_POST_PARENTS))
+    {
         return Err(ResourceError::NotFound);
     }
     if let Some(chat) = &request.chat {
@@ -561,7 +631,7 @@ mod tests {
                 after_ms: Some(now),
                 ..Query::default()
             },
-            message_key: None,
+            selector: None,
             grant: None,
         };
         let first = read(&mut db, &scope, &request, now).await.unwrap();

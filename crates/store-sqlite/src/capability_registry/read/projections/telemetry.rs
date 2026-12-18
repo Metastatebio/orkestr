@@ -26,7 +26,7 @@ pub(super) async fn run_health(
                    WHERE owner_id=?1 AND conversation_id=d.conversation_id
                    ORDER BY scope_sequence DESC,rowid DESC LIMIT 257
                ), streak_candidates AS MATERIALIZED (
-                   SELECT rowid AS cursor,scope_sequence,id,state
+                   SELECT rowid AS cursor,scope_sequence,id,state,event_id
                    FROM production_runs INDEXED BY capability_read_runs_streak
                    WHERE owner_id=?1 AND conversation_id=d.conversation_id
                      AND state IN ('failed','cancelled')
@@ -36,7 +36,7 @@ pub(super) async fn run_health(
                    SELECT * FROM streak_candidates
                    WHERE s.rowid IS NULL OR (scope_sequence,cursor)>(s.scope_sequence,s.rowid)
                ), failures AS MATERIALIZED (
-                   SELECT r.state,
+                   SELECT r.state,r.event_id,r.scope_sequence,r.cursor,
                      (EXISTS(SELECT 1 FROM production_failure_classes WHERE run_id=r.id)
                        OR EXISTS(SELECT 1 FROM production_run_lost_failures WHERE run_id=r.id)
                        OR EXISTS(SELECT 1 FROM production_run_lapses l
@@ -57,6 +57,12 @@ pub(super) async fn run_health(
                    'last_success_at_ms',(
                        SELECT CAST(round(unixepoch(e.occurred_at,'subsec')*1000) AS INTEGER)
                        FROM events e WHERE e.id=s.event_id),
+                   'last_success_run_id',s.id,
+                   'latest_failure',json((SELECT json_object('event_id',e.id,
+                      'accepted_at_ms',CAST(round(unixepoch(e.occurred_at,'subsec')*1000) AS INTEGER))
+                      FROM failures f CROSS JOIN events e ON e.id=f.event_id
+                      WHERE f.state='failed' OR f.provider_failure
+                      ORDER BY f.scope_sequence DESC,f.cursor DESC LIMIT 1)),
                    'streak_truncated',json(CASE WHEN (SELECT count(*) FROM streak)>256 THEN 'true' ELSE 'false' END),
                    'failure_streak',count(*) FILTER(WHERE state='failed' OR provider_failure),
                    'provider_failure_streak',coalesce(sum(provider_failure),0))
@@ -112,28 +118,42 @@ pub(super) async fn deadline_cuts(
          )
          SELECT c.cursor,json_object('conversation_id',c.conversation_id,'run_id',c.run_id,'message_id',c.message_id,
            'cut_at_ms',CAST(round(unixepoch(c.occurred_at,'subsec')*1000) AS INTEGER),
+           'input_accepted_at_ms',(SELECT CAST(round(unixepoch(e.occurred_at,'subsec')*1000) AS INTEGER)
+               FROM events e WHERE e.message_id=c.message_id AND e.kind='message_accepted'
+                 AND e.owner_id=?1 AND e.conversation_id=c.conversation_id),
            'input_excerpt',CASE WHEN c.conversation_id=?5 THEN (
-               SELECT substr({CURRENT_TEXT},1,140) FROM messages m JOIN message_authors a ON a.message_id=m.id
+               SELECT substr({CURRENT_TEXT},1,4096) FROM messages m JOIN message_authors a ON a.message_id=m.id
                {LATEST_REVISION}
                WHERE m.id=c.message_id AND m.owner_id=?1 AND m.conversation_id=c.conversation_id
                  AND a.author IN ('owner','v1_owner') AND {HUMAN_INPUT}) END,
-           'undelivered_results',json((SELECT json_group_array(json_object(
-                'request_key',request_key,'accepted_at_ms',accepted_at_ms)) FROM (
+           'result_evidence',json((
               WITH sources AS MATERIALIZED (
-                  SELECT message_id FROM source_admission_fences INDEXED BY capability_read_sources
-                  WHERE source_run_id=c.run_id ORDER BY rowid LIMIT 100
+                  SELECT rowid AS cursor,message_id FROM source_admission_fences INDEXED BY capability_read_sources
+                  WHERE source_run_id=c.run_id ORDER BY rowid LIMIT 101
+              ), results AS MATERIALIZED (
+                  SELECT substr(m.request_key,1,128) AS request_key,e.sequence,e.occurred_at,
+                    CASE WHEN x.reason='source_superseded' THEN 'source_superseded'
+                         WHEN b.run_id=c.run_id THEN 'held_by_cut'
+                         WHEN h.event_id IS NOT NULL THEN 'held_elsewhere'
+                         WHEN x.event_id IS NOT NULL THEN 'retired'
+                         ELSE 'pending' END AS disposition
+                  FROM (SELECT message_id FROM sources ORDER BY cursor LIMIT 100) f
+                  JOIN messages m ON m.id=f.message_id AND m.owner_id=?1 AND m.conversation_id=c.conversation_id
+                  JOIN events e ON e.message_id=m.id AND e.kind='message_accepted'
+                      AND e.owner_id=m.owner_id AND e.conversation_id=m.conversation_id
+                  LEFT JOIN owner_input_retirements x ON x.event_id=e.id
+                  LEFT JOIN production_held_inputs h ON h.event_id=e.id
+                  LEFT JOIN production_stop_boundaries b ON b.event_id=h.boundary_event_id
+                      AND b.owner_id=m.owner_id AND b.conversation_id=m.conversation_id
+                  WHERE m.request_key LIKE 'automatic-host-result-%'
+                    AND NOT EXISTS(SELECT 1 FROM production_runs WHERE message_id=m.id)
+                    AND NOT EXISTS(SELECT 1 FROM production_runs WHERE event_id=e.id)
+                    AND (e.occurred_at>=c.occurred_at OR x.reason='source_superseded' OR b.run_id=c.run_id)
               )
-              SELECT substr(m.request_key,1,128) AS request_key,
-                CAST(round(unixepoch(e.occurred_at,'subsec')*1000) AS INTEGER) AS accepted_at_ms
-              FROM sources f JOIN messages m ON m.id=f.message_id AND m.owner_id=?1
-                 AND m.conversation_id=c.conversation_id
-              JOIN events e ON e.message_id=m.id AND e.kind='message_accepted'
-              WHERE m.request_key LIKE 'automatic-host-result-%' AND e.occurred_at>=c.occurred_at
-                AND NOT EXISTS(SELECT 1 FROM production_runs WHERE message_id=m.id)
-                AND NOT EXISTS(SELECT 1 FROM production_runs WHERE event_id=e.id)
-                AND NOT EXISTS(SELECT 1 FROM owner_input_retirements x WHERE x.event_id=e.id AND x.reason='source_superseded')
-                AND NOT EXISTS(SELECT 1 FROM production_held_inputs h WHERE h.event_id=e.id)
-              ORDER BY e.sequence))))
+              SELECT json_object('truncated',json(CASE WHEN (SELECT count(*) FROM sources)>100 THEN 'true' ELSE 'false' END),
+                'items',json((SELECT json_group_array(json_object('request_key',request_key,'disposition',disposition,
+                   'accepted_at_ms',CAST(round(unixepoch(occurred_at,'subsec')*1000) AS INTEGER)))
+                  FROM (SELECT * FROM results ORDER BY occurred_at,sequence)))))))
          FROM candidates c ORDER BY c.cursor"
     ))
     .bind(owner)
@@ -163,8 +183,24 @@ pub(super) async fn activity(
              SELECT CAST(round(unixepoch(e.occurred_at,'subsec')*1000) AS INTEGER)
                FROM recent e JOIN messages m ON m.id=e.message_id AND m.owner_id=?1 AND m.conversation_id=d.conversation_id
                JOIN message_authors a ON a.message_id=m.id {LATEST_REVISION}
-               WHERE e.occurred_at>=strftime('%Y-%m-%dT%H:%M:%fZ',?4/1000.0,'unixepoch') AND {HUMAN_INPUT}
+               WHERE e.occurred_at>=strftime('%Y-%m-%dT%H:%M:%fZ',?4/1000.0,'unixepoch')
+                 AND {HUMAN_INPUT}
                ORDER BY e.sequence DESC LIMIT 1),
+           'fresh_session_input',json((WITH recent AS MATERIALIZED (
+               SELECT message_id,occurred_at,sequence FROM events INDEXED BY capability_read_inputs
+               WHERE conversation_id=d.conversation_id AND kind='message_accepted'
+               ORDER BY sequence DESC LIMIT 257
+             )
+             SELECT json_object(
+               'last_accepted_at_ms',max(CAST(round(unixepoch(e.occurred_at,'subsec')*1000) AS INTEGER)),
+               'history_truncated',json(CASE WHEN (SELECT count(*) FROM recent)>256 THEN 'true' ELSE 'false' END))
+             FROM (SELECT * FROM recent ORDER BY sequence DESC LIMIT 256) e
+             CROSS JOIN messages m ON m.id=e.message_id AND m.owner_id=?1 AND m.conversation_id=d.conversation_id
+             CROSS JOIN message_authors a ON a.message_id=m.id
+             {LATEST_REVISION}
+             WHERE e.occurred_at>=strftime('%Y-%m-%dT%H:%M:%fZ',?4/1000.0,'unixepoch')
+               AND {HUMAN_INPUT} AND m.request_key NOT LIKE 'chat-fresh-session-%'
+               AND substr({CURRENT_TEXT},1,14)<>'[Operator note')),
            'pending_inbox',(SELECT count(*) FROM (SELECT 1 FROM reasoning_inbox i
                WHERE i.conversation_id=d.conversation_id AND i.state IN ('queued','claimed') LIMIT 1000)),
            'inbox_parent_for_sequence',json((SELECT json_group_object(sequence,parent_sequence) FROM (

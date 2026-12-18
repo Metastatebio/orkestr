@@ -342,7 +342,9 @@ async fn lost_start_response_reconciles_once_after_restart_and_deadline() {
 
 #[tokio::test]
 async fn capability_registry_read_routes_obey_receipt_scope_and_revocation() {
+    use super::thread_asks::tests::{finish_parts, next_turn, owner_input};
     use crate::capability_registry::read::{Query, ReadRequest, Route};
+    use orkestr_v2_contracts::PayloadId;
     use serde_json::json;
 
     let mut lab = setup().await;
@@ -363,12 +365,22 @@ async fn capability_registry_read_routes_obey_receipt_scope_and_revocation() {
         "core:read:all-posts",
         "core:read:all-activity",
         "core:read:all-timers",
-        "core:read:operator-posts"
+        "core:read:operator-posts",
+        "core:read:execution",
+        "core:read:held-inputs",
+        "core:read:accepted-results",
+        "core:read:result-text",
+        "core:read:timer",
+        "core:read:all-post-parents",
+        "core:read:handoff-status"
     ]);
     manifest["permissions"] = reviewed.clone();
     manifest["operations"][0]["permissions"] = reviewed;
     manifest["operations"].as_array_mut().unwrap().push(json!({
         "name":"own-only", "permissions":["core:read:conversation"], "input_schema":"lookup.json"
+    }));
+    manifest["operations"].as_array_mut().unwrap().push(json!({
+        "name":"metadata", "permissions":["core:read:accepted-results","core:read:all-posts"], "input_schema":"lookup.json"
     }));
     proposal.manifest = serde_json::from_value(manifest).unwrap();
     let package = install(&lab.store, &proposal).await;
@@ -384,8 +396,20 @@ async fn capability_registry_read_routes_obey_receipt_scope_and_revocation() {
         .issue_agent_timer_grant(&lab.token, &lab.owner, &chat)
         .await
         .unwrap();
-    let (_, turn) = asking_turn(&lab, &chat, "read-api-turn").await;
+    let (_, history) = asking_turn(&lab, &chat, "read-api-history").await;
+    finish_parts(
+        &lab,
+        &chat,
+        &history,
+        &["earlier synthetic output", &"X".repeat(32_768)],
+        "read-api-accept",
+    )
+    .await;
+    owner_input(&lab, &chat, "read-api-turn").await;
+    let turn = next_turn(&lab, &chat, "read-api-turn").await;
     let (_, other_turn) = asking_turn(&lab, &other, "read-api-other").await;
+    let timer = Uuid::new_v4().to_string();
+    let foreign_timer = Uuid::new_v4().to_string();
     for (chat, text) in [
         (&chat, "synthetic own operator"),
         (&other, "synthetic foreign operator"),
@@ -399,6 +423,24 @@ async fn capability_registry_read_routes_obey_receipt_scope_and_revocation() {
         .bind(chat.to_string())
         .bind(text)
         .bind(crate::conversation_resources::now_ms())
+        .execute(&lab.store.pool)
+        .await
+        .unwrap();
+    }
+    for (namespace, target, state) in [
+        (&timer, &chat, "disabled"),
+        (&foreign_timer, &other, "disabled"),
+    ] {
+        sqlx::query(
+            r#"INSERT INTO dormant_timers(owner_id,namespace,source_namespace,source_timer_id,source_enabled,source_digest,
+              schedule_json,state,revision,generation,conversation_id,next_due_ms)
+             VALUES(?,?,'fixture',?,1,'fixture-digest','["interval",60000]',?,7,3,?,NULL)"#,
+        )
+        .bind(lab.owner.to_string())
+        .bind(namespace)
+        .bind(namespace)
+        .bind(state)
+        .bind(target.to_string())
         .execute(&lab.store.pool)
         .await
         .unwrap();
@@ -450,6 +492,9 @@ async fn capability_registry_read_routes_obey_receipt_scope_and_revocation() {
     let Ok(InvocationAuthorization::Start(narrow)) = start(1).await else {
         panic!("authorized invocation")
     };
+    let Ok(InvocationAuthorization::Start(metadata)) = start(2).await else {
+        panic!("authorized invocation")
+    };
     let token = receipt
         .core_read
         .as_ref()
@@ -460,13 +505,18 @@ async fn capability_registry_read_routes_obey_receipt_scope_and_revocation() {
         .as_ref()
         .unwrap()
         .expose_to_trusted_gateway();
+    let metadata_token = metadata
+        .core_read
+        .as_ref()
+        .unwrap()
+        .expose_to_trusted_gateway();
     let request = |route: Route, foreign: bool| ReadRequest {
         route,
         query: Query::default(),
         chat: route
             .needs_conversation()
             .then(|| if foreign { other.clone() } else { chat.clone() }),
-        message_key: matches!(route, Route::Message).then(|| {
+        selector: matches!(route, Route::Message).then(|| {
             if foreign {
                 "read-api-other"
             } else {
@@ -498,6 +548,10 @@ async fn capability_registry_read_routes_obey_receipt_scope_and_revocation() {
         Route::TimerPauses,
         Route::GrantCheck,
         Route::ProviderPolicy,
+        Route::Execution,
+        Route::HeldInputs,
+        Route::AcceptedResults,
+        Route::HandoffStatus,
     ] {
         let own = request(route, false);
         assert!(matches!(
@@ -522,10 +576,14 @@ async fn capability_registry_read_routes_obey_receipt_scope_and_revocation() {
             ));
         }
         match route {
-            Route::Conversations | Route::Bindings | Route::RunHealth | Route::Activity => {
+            Route::Conversations | Route::Bindings | Route::RunHealth => {
                 assert!(result["items"].as_array().unwrap().len() >= 2)
             }
-            Route::Inputs => assert_eq!(result["items"].as_array().unwrap().len(), 1),
+            Route::Activity => {
+                assert!(result["items"].as_array().unwrap().len() >= 2);
+                assert!(result["items"][0]["fresh_session_input"].is_object());
+            }
+            Route::Inputs => assert_eq!(result["items"].as_array().unwrap().len(), 2),
             Route::Message => assert_eq!(result["admitted"], true),
             Route::Posts => {
                 let items = result["items"].as_array().unwrap();
@@ -550,9 +608,191 @@ async fn capability_registry_read_routes_obey_receipt_scope_and_revocation() {
                 assert_eq!(result, json!({"matches":true,"issued":true,"generation":1}))
             }
             Route::ProviderPolicy => assert_eq!(result["settings"]["provider"], "codex"),
+            Route::Execution => {
+                assert_eq!(result["run_id"], turn.run.run_id.to_string());
+                assert!(result["control_revision"].as_i64().is_some());
+            }
+            Route::HeldInputs => assert_eq!(result["eligible_input_available"], false),
+            Route::AcceptedResults => {
+                assert_eq!(result["items"][0]["run_id"], history.run.run_id.to_string())
+            }
+            Route::HandoffStatus => assert_eq!(result["continuity_ready"], false),
             _ => {}
         }
     }
+
+    let history_read = request(Route::AcceptedResults, false);
+    let results = lab
+        .store
+        .capability_read(metadata_token, &history_read)
+        .await
+        .unwrap();
+    let result = &results["items"][0];
+    assert!(result.get("text").is_none());
+    let payload: PayloadId = serde_json::from_value(result["payload_id"].clone()).unwrap();
+    let mut payload_read = request(Route::ResultPayload, false);
+    payload_read.selector = Some(payload.to_string());
+    assert_eq!(
+        lab.store
+            .capability_read(metadata_token, &payload_read)
+            .await,
+        Err(ResourceError::NotFound)
+    );
+    let output = lab
+        .store
+        .capability_read(token, &payload_read)
+        .await
+        .unwrap();
+    assert_eq!(output["text"].as_str().unwrap().len(), 32_768);
+    payload_read.chat = Some(other.clone());
+    assert_eq!(
+        lab.store.capability_read(token, &payload_read).await,
+        Err(ResourceError::NotFound)
+    );
+    payload_read.chat = Some(chat.clone());
+    let progress_payload: String =
+        sqlx::query_scalar("SELECT id FROM production_payloads WHERE run_id=? AND id!=?")
+            .bind(history.run.run_id.to_string())
+            .bind(payload.to_string())
+            .fetch_one(&lab.store.pool)
+            .await
+            .unwrap();
+    payload_read.selector = Some(progress_payload);
+    assert_eq!(
+        lab.store.capability_read(token, &payload_read).await,
+        Err(ResourceError::NotFound)
+    );
+    lab.store
+        .remove_provider_payload(&lab.owner, &chat, &payload)
+        .await
+        .unwrap();
+    payload_read.selector = Some(payload.to_string());
+    assert_eq!(
+        lab.store.capability_read(token, &payload_read).await,
+        Err(ResourceError::NotFound)
+    );
+    let removed = lab
+        .store
+        .capability_read(token, &history_read)
+        .await
+        .unwrap();
+    assert_eq!(removed["items"][0]["payload_removed"], true);
+
+    let mut timer_read = request(Route::Timer, false);
+    timer_read.selector = Some(timer);
+    let detail = lab.store.capability_read(token, &timer_read).await.unwrap();
+    assert_eq!(detail["state"], "disabled");
+    assert_eq!(detail["revision"], 7);
+    assert_eq!(detail["instruction_present"], false);
+    assert!(detail.get("instruction").is_none() && detail.get("source_digest").is_none());
+    for selector in [foreign_timer, Uuid::new_v4().to_string()] {
+        timer_read.selector = Some(selector);
+        assert_eq!(
+            lab.store.capability_read(token, &timer_read).await,
+            Err(ResourceError::NotFound)
+        );
+    }
+
+    let mut exact_execution = request(Route::Execution, false);
+    exact_execution.query.run_id = Some(other_turn.run.run_id.0);
+    assert_eq!(
+        lab.store.capability_read(token, &exact_execution).await,
+        Err(ResourceError::NotFound)
+    );
+    let mut bounded = request(Route::AcceptedResults, false);
+    bounded.query.limit = Some(51);
+    assert_eq!(
+        lab.store.capability_read(token, &bounded).await,
+        Err(ResourceError::Invalid)
+    );
+    let mut newest = request(Route::Inputs, false);
+    newest.query.newest = Some(true);
+    newest.query.limit = Some(1);
+    let latest = lab.store.capability_read(token, &newest).await.unwrap();
+    assert_eq!(latest["items"][0]["text"], "synthetic input read-api-turn");
+    newest.query.after = latest["next_after"].as_i64();
+    let prior = lab.store.capability_read(token, &newest).await.unwrap();
+    assert_eq!(
+        prior["items"][0]["text"],
+        "synthetic input read-api-history"
+    );
+    assert!(prior["next_after"].is_null());
+
+    let (parent_message, parent_event, parent_sequence): (String, String, i64) = sqlx::query_as(
+        "SELECT message_id,event_id,sequence FROM reasoning_inbox
+         WHERE conversation_id=? ORDER BY sequence DESC LIMIT 1",
+    )
+    .bind(chat.to_string())
+    .fetch_one(&lab.store.pool)
+    .await
+    .unwrap();
+    for key in [
+        "legacy-coordinator-post",
+        "coordinator-input:explicit:answer",
+    ] {
+        sqlx::query(
+            "INSERT INTO conversation_posts(id,owner_id,conversation_id,request_key,author,label,text,after_sequence,created_ms)
+             VALUES(?,?,?,?,'coordinator','fixture','private fixture',?,?)",
+        )
+        .bind(Uuid::new_v4().to_string())
+        .bind(lab.owner.to_string())
+        .bind(chat.to_string())
+        .bind(key)
+        .bind(parent_sequence)
+        .bind(crate::conversation_resources::now_ms())
+        .execute(&lab.store.pool)
+        .await
+        .unwrap();
+    }
+    let mut anchors = request(Route::Posts, false);
+    anchors.query.author = Some("coordinator".into());
+    anchors.query.include_parent = Some(true);
+    assert_eq!(
+        lab.store.capability_read(metadata_token, &anchors).await,
+        Err(ResourceError::NotFound)
+    );
+    let anchored = lab.store.capability_read(token, &anchors).await.unwrap();
+    assert_eq!(
+        anchored["items"][0]["inbox_parent"],
+        json!({
+            "status":"sequence_anchor","message_id":parent_message,"event_id":parent_event,"sequence":parent_sequence
+        })
+    );
+    assert_eq!(
+        anchored["items"][1]["inbox_parent"],
+        json!({"status":"explicit_unverified"})
+    );
+    assert!(anchored["items"][0].get("text").is_none());
+    anchors.query.include_parent = None;
+    let unanchored = lab
+        .store
+        .capability_read(metadata_token, &anchors)
+        .await
+        .unwrap();
+    assert!(unanchored["items"][0].get("inbox_parent").is_none());
+
+    sqlx::query(
+        "INSERT INTO execution_window_queue(owner_id,conversation_id,request_key,semantic_digest,
+             message_id,event_id,input_request_key,state,withdrawal,queued_at_ms)
+         VALUES(?,?,'fixture','synthetic',?,?,'read-api-turn','withdrawn','input_unavailable',0)",
+    )
+    .bind(lab.owner.to_string())
+    .bind(chat.to_string())
+    .bind(&parent_message)
+    .bind(&parent_event)
+    .execute(&lab.store.pool)
+    .await
+    .unwrap();
+    let mut entry = request(Route::QueueEntry, false);
+    entry.selector = Some(parent_event);
+    let exact = lab.store.capability_read(token, &entry).await.unwrap();
+    assert_eq!(exact["state"], "withdrawn");
+    assert_eq!(exact["input_kind"], "human");
+    entry.query.limit = Some(1);
+    assert_eq!(
+        lab.store.capability_read(token, &entry).await,
+        Err(ResourceError::Invalid)
+    );
 
     let foreign = request(Route::Conversation, true);
     assert!(matches!(
@@ -580,7 +820,7 @@ async fn capability_registry_read_routes_obey_receipt_scope_and_revocation() {
     let writer = lab.store.pool.begin_with("BEGIN IMMEDIATE").await.unwrap();
     assert!(tokio::time::timeout(
         std::time::Duration::from_secs(2),
-        lab.store.capability_read(token, &mixed)
+        lab.store.capability_read(token, &history_read)
     )
     .await
     .expect("read must bypass the Core writer")
@@ -613,6 +853,7 @@ async fn capability_registry_read_routes_obey_receipt_scope_and_revocation() {
         .unwrap();
     assert_eq!(failed["runs_since"], 0);
     assert_eq!(failed["failure_streak"], 1);
+    assert!(failed["latest_failure"]["event_id"].is_string());
     assert_eq!(failed["streak_truncated"], false);
     check_current_input(&lab.store, &lab.owner, &chat, token).await;
     check_cut_pagination(&lab, token).await;
@@ -863,7 +1104,7 @@ async fn check_cut_pagination(lab: &super::tests::Case, token: &str) {
             limit: Some(1),
             ..Query::default()
         },
-        message_key: None,
+        selector: None,
         grant: None,
     };
     let foreign = {
@@ -974,12 +1215,29 @@ async fn check_cut_pagination(lab: &super::tests::Case, token: &str) {
                 json!({"items":[],"next_after":null})
             );
         } else {
+            if name == "cut-visible-first" {
+                seed_cut_read_evidence(lab, &chat, &turn.run.run_id).await;
+            }
             visible.push(turn.run.run_id.to_string());
         }
     }
 
     let first = lab.store.capability_read(token, &request).await.unwrap();
     assert_eq!(first["items"][0]["run_id"], visible[0]);
+    let cut = &first["items"][0];
+    assert!(cut["input_accepted_at_ms"].is_i64());
+    assert!(cut["input_excerpt"].is_null());
+    let result_evidence = &cut["result_evidence"];
+    assert_eq!(result_evidence["truncated"], true);
+    let items = result_evidence["items"].as_array().unwrap();
+    assert_eq!(items.len(), 100);
+    assert!(items
+        .iter()
+        .any(|item| item["disposition"] == "held_by_cut"));
+    assert!(items
+        .iter()
+        .any(|item| item["disposition"] == "source_superseded"));
+    assert_eq!(cut["undelivered_results"].as_array().unwrap().len(), 98);
     request.query.after = Some(first["next_after"].as_i64().unwrap());
     let second = lab.store.capability_read(token, &request).await.unwrap();
     assert_eq!(second["items"][0]["run_id"], visible[1]);
@@ -991,6 +1249,65 @@ async fn check_cut_pagination(lab: &super::tests::Case, token: &str) {
         lab.store.capability_read(token, &request).await.unwrap(),
         json!({"items":[],"next_after":null})
     );
+}
+
+async fn seed_cut_read_evidence(
+    lab: &super::tests::Case,
+    chat: &orkestr_v2_contracts::ConversationId,
+    run: &orkestr_v2_contracts::RunId,
+) {
+    for index in 0..101 {
+        super::thread_asks::tests::owner_input(
+            lab,
+            chat,
+            &format!("automatic-host-result-fixture-{index}"),
+        )
+        .await;
+    }
+    let mut db = lab.store.pool.begin().await.unwrap();
+    sqlx::query(
+        "INSERT INTO source_admission_fences(message_id,expected_provider_generation,source_run_id,
+             source_native_session_id,source_provider,source_binding_generation)
+         SELECT m.id,0,r.id,r.native_session_id,r.provider_kind,r.binding_generation
+         FROM production_runs r JOIN messages m ON m.conversation_id=r.conversation_id
+         WHERE r.id=? AND m.request_key LIKE 'automatic-host-result-fixture-%' ORDER BY m.sequence",
+    )
+    .bind(run.to_string())
+    .execute(&mut *db)
+    .await
+    .unwrap();
+    sqlx::query(
+        "INSERT INTO production_stop_boundaries(event_id,owner_id,conversation_id,run_id,through_scope_sequence)
+         SELECT e.id,e.owner_id,e.conversation_id,c.run_id,e.sequence-1
+         FROM production_cancellations c JOIN events e ON e.id=c.event_id WHERE c.run_id=?",
+    )
+    .bind(run.to_string())
+    .execute(&mut *db)
+    .await
+    .unwrap();
+    sqlx::query(
+        "INSERT INTO production_held_inputs(event_id,conversation_id,scope_sequence,message_id,boundary_event_id,reason)
+         SELECT i.event_id,i.conversation_id,i.sequence,i.message_id,b.event_id,'stop_boundary'
+         FROM production_stop_boundaries b JOIN reasoning_inbox i ON i.conversation_id=b.conversation_id
+         JOIN messages m ON m.id=i.message_id WHERE b.run_id=? AND m.request_key='automatic-host-result-fixture-0'",
+    )
+    .bind(run.to_string())
+    .execute(&mut *db)
+    .await
+    .unwrap();
+    sqlx::query(
+        "INSERT INTO owner_input_retirements(id,owner_id,conversation_id,message_id,event_id,
+             scope_sequence,request_key,reason,retired_at_ms,receipt_json)
+         SELECT ?,m.owner_id,m.conversation_id,m.id,i.event_id,i.sequence,'cut-fixture','source_superseded',0,'{}'
+         FROM reasoning_inbox i JOIN messages m ON m.id=i.message_id
+         WHERE i.conversation_id=? AND m.request_key='automatic-host-result-fixture-1'",
+    )
+    .bind(Uuid::new_v4().to_string())
+    .bind(chat.to_string())
+    .execute(&mut *db)
+    .await
+    .unwrap();
+    db.commit().await.unwrap();
 }
 
 async fn check_current_input(
@@ -1029,11 +1346,13 @@ async fn check_current_input(
         route: Route::Inputs,
         chat: Some(chat.clone()),
         query: Query::default(),
-        message_key: None,
+        selector: None,
         grant: None,
     };
     let original = store.capability_read(token, &request).await.unwrap();
-    assert_eq!(original["items"][1]["text"], "original text");
+    let original_items = original["items"].as_array().unwrap();
+    assert_eq!(original_items.last().unwrap()["text"], "original text");
+    let retained = original_items.len() - 1;
 
     for (index, text) in [Some("edited once"), Some("current text"), None]
         .into_iter()
@@ -1067,18 +1386,18 @@ async fn check_current_input(
         let items = page["items"].as_array().unwrap();
         assert_eq!(
             items.len(),
-            1 + usize::from(text.is_some()),
+            retained + usize::from(text.is_some()),
             "generated notices must be excluded"
         );
         if let Some(text) = text {
-            assert_eq!(items[1]["text"], text);
+            assert_eq!(items.last().unwrap()["text"], text);
         }
     }
 
     // Withdrawn inputs and generated notices cannot extend the page.
     let mut paged = request;
-    paged.query.limit = Some(1);
+    paged.query.limit = Some(retained.try_into().unwrap());
     let first = store.capability_read(token, &paged).await.unwrap();
-    assert_eq!(first["items"].as_array().unwrap().len(), 1);
+    assert_eq!(first["items"].as_array().unwrap().len(), retained);
     assert!(first["next_after"].is_null());
 }
