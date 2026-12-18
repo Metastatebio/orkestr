@@ -47,7 +47,8 @@ invocation. The broker prunes the journal entry and sandbox after explicit
 acknowledgment. Pending recovery scans process at most 16 entries per pass.
 
 Core raises an operator alert for a running receipt more than 60 seconds
-past its deadline. The receipt continues fencing retirement, rollback and
+past its deadline. The alert includes the invocation and original deployment
+UUIDs for recovery. The receipt continues fencing retirement, rollback and
 any watcher attempt until it is settled or abandoned. Either action resolves
 the alert.
 

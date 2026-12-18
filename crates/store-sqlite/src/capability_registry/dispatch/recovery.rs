@@ -271,6 +271,7 @@ impl Store {
                 &receipt.owner_id,
                 &receipt.capability_id,
                 &invocation.to_string(),
+                &receipt.deployment_id,
                 now,
                 false,
             )
@@ -287,8 +288,8 @@ pub(in crate::capability_registry) async fn alert_overdue(
     tx: &mut Transaction<'_, Sqlite>,
     now: i64,
 ) -> Result<()> {
-    let overdue: Vec<(i64, String, String, String)> = sqlx::query_as(
-        "SELECT a.seq,a.invocation_id,d.owner_id,v.capability_id FROM capability_audit a
+    let overdue: Vec<(i64, String, String, String, String)> = sqlx::query_as(
+        "SELECT a.seq,a.invocation_id,d.owner_id,v.capability_id,d.deployment_id FROM capability_audit a
          JOIN capability_dispatch_bindings d ON d.receipt_seq=a.seq
          JOIN capability_versions v ON v.seq=a.capability_seq
          WHERE a.outcome='running' AND a.deadline_at_ms<=? AND d.overdue_alerted_at_ms IS NULL
@@ -299,8 +300,8 @@ pub(in crate::capability_registry) async fn alert_overdue(
     .fetch_all(&mut **tx)
     .await
     .map_err(unavailable)?;
-    for (seq, invocation, owner, capability) in overdue {
-        dispatch_alert(tx, &owner, &capability, &invocation, now, true).await?;
+    for (seq, invocation, owner, capability, deployment) in overdue {
+        dispatch_alert(tx, &owner, &capability, &invocation, &deployment, now, true).await?;
         sqlx::query(
             "UPDATE capability_dispatch_bindings SET overdue_alerted_at_ms=? WHERE receipt_seq=?",
         )
@@ -318,6 +319,7 @@ async fn dispatch_alert(
     owner: &str,
     capability: &str,
     invocation: &str,
+    deployment: &str,
     now: i64,
     overdue: bool,
 ) -> Result<()> {
@@ -338,7 +340,9 @@ async fn dispatch_alert(
             "Capability dispatch closed"
         }
         .into(),
-        what: Some(format!("Invocation {invocation}")),
+        what: Some(format!(
+            "Invocation {invocation} in deployment {deployment}"
+        )),
         impact: None,
         action: overdue.then(|| {
             "Recover the broker journal or use Root-signed abandonment with stop evidence.".into()

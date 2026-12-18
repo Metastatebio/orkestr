@@ -752,8 +752,8 @@ mod tests {
         for _ in 0..2 {
             assert_eq!(store.reconcile_expired_capability_calls().await.unwrap(), 0);
         }
-        let alerts: Vec<(String, String)> = sqlx::query_as(
-            "SELECT name,state FROM operator_alerts WHERE name IN (?,?) ORDER BY name",
+        let alerts: Vec<(String, String, String)> = sqlx::query_as(
+            "SELECT name,state,what FROM operator_alerts WHERE name IN (?,?) ORDER BY name",
         )
         .bind(count(aged))
         .bind(count(stop_case))
@@ -761,7 +761,11 @@ mod tests {
         .await
         .unwrap();
         assert_eq!(alerts.len(), 2);
-        assert!(alerts.iter().all(|(_, state)| state == "firing"));
+        assert!(alerts.iter().all(|(name, state, detail)| {
+            state == "firing"
+                && detail.contains(name.trim_start_matches("dispatch_overdue:"))
+                && detail.contains(&deployment.to_string())
+        }));
 
         assert_eq!(
             request(&app, ABANDON_PATH, true, &[], &sign(&abandon))
@@ -780,6 +784,10 @@ mod tests {
         .unwrap();
 
         let signed = sign(&abandon);
+        assert_eq!(
+            request(&public, ABANDON_PATH, true, &[], &signed).await.0,
+            StatusCode::NOT_FOUND
+        );
         assert_eq!(
             request(&app, ABANDON_PATH, false, &[], &signed).await.0,
             StatusCode::UNAUTHORIZED
