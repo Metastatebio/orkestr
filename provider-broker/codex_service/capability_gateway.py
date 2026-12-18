@@ -24,13 +24,20 @@ digest, outcome, reason and duration; never arguments, results or credentials.
 """
 import hashlib
 import http.client
+import ipaddress
 import json
 import os
 from pathlib import Path
+import pwd
 import re
 import selectors
+import shutil
+import socket
 import stat
+import struct
 import subprocess
+import sys
+import tempfile
 import threading
 import time
 import uuid
@@ -41,8 +48,10 @@ FAMILY = 'orkestr_capability'
 LIST, DESCRIBE, CALL = FAMILY + '_list', FAMILY + '_describe', FAMILY + '_call'
 NAMES = (LIST, DESCRIBE, CALL)
 GRANT_HEADER = 'x-orkestr-agent-timer-grant'
+CORE_SOCKET = 'capability-registry.sock'
+ACCEPTED_RELEASES = '/etc/orkestr/capability-governance/accepted-releases.json'
 CHAT_REGISTRY = '/api/v2/conversations/%s/capabilities?after=%d'
-INVENTORY_FORMAT = 'orkestr-installed-capabilities-v1'
+INVENTORY_FORMAT = 'orkestr-installed-capabilities-v2'
 PROVIDERS = ('codex', 'claude')
 
 ID = re.compile(r'[a-z][a-z0-9_-]*(\.[a-z][a-z0-9_-]*)*')
@@ -71,6 +80,10 @@ MAX_REPLY = 6000
 MAX_LISTED = 40
 MAX_CONCURRENT = 4
 CORE_TIMEOUT_S = 3.0
+VALIDATION_TIMEOUT_S = 1.0
+MAX_PACKAGE = 64 << 20
+MAX_PACKAGE_FILE = 16 << 20
+MANIFEST = 'orkestr.json'
 DEFAULT_TIMEOUT_MS = 20000
 LIFECYCLES = ('proposed', 'reviewed', 'installed', 'active', 'disabled', 'retired')
 HEALTH = ('not_required', 'unknown', 'healthy', 'failed', 'stale')
@@ -83,13 +96,14 @@ UNSETTLED = ('capability_settlement_unknown', 'capability_runner_unknown')
 # Fixed hardening for every runner unit. Per-call properties add only what the
 # operation's reviewed permissions require.
 HARDENING = (
-    'NoNewPrivileges=yes', 'ProtectSystem=strict', 'ProtectHome=yes', 'PrivateTmp=yes',
+    'NoNewPrivileges=yes', 'ProtectSystem=strict', 'ProtectHome=yes',
     'PrivateDevices=yes', 'PrivateIPC=yes', 'ProtectKernelTunables=yes', 'ProtectKernelModules=yes',
     'ProtectKernelLogs=yes', 'ProtectControlGroups=yes', 'ProtectClock=yes', 'ProtectHostname=yes',
     'ProtectProc=invisible', 'ProcSubset=pid', 'RestrictSUIDSGID=yes', 'RestrictRealtime=yes',
     'RestrictNamespaces=yes', 'LockPersonality=yes', 'MemoryDenyWriteExecute=yes',
     'CapabilityBoundingSet=', 'AmbientCapabilities=', 'SystemCallArchitectures=native',
-    'SystemCallFilter=@system-service', 'SystemCallFilter=~@privileged @resources', 'UMask=0077',
+    'SystemCallFilter=@system-service', 'SystemCallFilter=~@privileged @resources @debug @ipc io_uring_setup io_uring_enter io_uring_register socketpair bind listen accept accept4',
+    'SystemCallErrorNumber=EPERM', 'UMask=0077',
     'KeyringMode=private', 'MemoryMax=512M', 'TasksMax=64', 'CPUWeight=20', 'LimitCORE=0')
 
 
@@ -218,7 +232,7 @@ def callable_status(row):
 
 
 class CoreHttp:
-    """Core's running-agent registry view over loopback, per request.
+    """Core's broker-only running-agent registry view over a private Unix socket.
 
     `authorize_capability_call` and `finish_capability_call` are not on Core's
     HTTP surface (W1-02 keeps dispatch off the registry routes). Until Core
@@ -226,9 +240,32 @@ class CoreHttp:
     runner exists. See the W1-04 proposal for that binding.
     """
 
-    def __init__(self, port, grants, authority_uid, timeout=CORE_TIMEOUT_S):
-        require(type(port) is int and 1024 <= port <= 65535, 'capability_core_port')
-        self.port, self.grants, self.authority_uid, self.timeout = port, grants, authority_uid, timeout
+    def __init__(self, path, grants, authority_uid, timeout=CORE_TIMEOUT_S):
+        self.path, self.grants = Path(path), grants
+        self.authority_uid, self.timeout = authority_uid, timeout
+
+    def _connect(self):
+        reason = 'capability_core_peer'
+        parent = self.path.parent
+        for directory in (parent, *parent.parents):
+            info = directory.lstat()
+            private = directory == parent
+            require(stat.S_ISDIR(info.st_mode) and info.st_uid in (0, self.authority_uid)
+                    and not info.st_mode & (0o077 if private else 0o022)
+                    and (not private or info.st_uid == self.authority_uid), reason)
+        info = self.path.lstat()
+        require(stat.S_ISSOCK(info.st_mode) and info.st_uid == self.authority_uid
+                and stat.S_IMODE(info.st_mode) == 0o600, reason)
+        stream = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+        try:
+            stream.settimeout(self.timeout)
+            stream.connect(str(self.path))
+            _, uid, _ = struct.unpack('3i', stream.getsockopt(socket.SOL_SOCKET, socket.SO_PEERCRED, 12))
+            require(uid == self.authority_uid, reason)
+            return stream
+        except BaseException:
+            stream.close()
+            raise
 
     def granted(self, conversation):
         grant = conversation_grant(self.grants, conversation, self.authority_uid)
@@ -245,8 +282,9 @@ class CoreHttp:
         raise Refused('capability_registry_page_bound')
 
     def _get(self, path, grant):
-        connection = http.client.HTTPConnection('127.0.0.1', self.port, timeout=self.timeout)
+        connection = http.client.HTTPConnection('localhost', timeout=self.timeout)
         try:
+            connection.sock = self._connect()
             connection.putrequest('GET', path, skip_accept_encoding=True)
             connection.putheader('Accept', 'application/json')
             connection.putheader(GRANT_HEADER, grant)
@@ -274,21 +312,38 @@ class CoreHttp:
 
 # --- Installed packages --------------------------------------------------------
 
+def _pin_directory(path):
+    flags = os.O_PATH | os.O_DIRECTORY | os.O_NOFOLLOW | os.O_CLOEXEC
+    handle = os.open('/', flags)
+    try:
+        for part in Path(path).parts[1:]:
+            child = os.open(part, flags, dir_fd=handle)
+            os.close(handle)
+            handle = child
+        return handle
+    except BaseException:
+        os.close(handle)
+        raise
+
+
 def _read_protected(path, maximum, custody):
     path = Path(path)
     custody(path)
     flags = os.O_RDONLY | os.O_NOFOLLOW | os.O_CLOEXEC | os.O_NONBLOCK
     try:
-        handle = os.open(path, flags)
+        folder = _pin_directory(path.parent)
+        try:
+            handle = os.open(path.name, flags, dir_fd=folder)
+        finally:
+            os.close(folder)
+        with os.fdopen(handle, 'rb') as file:
+            info = os.fstat(file.fileno())
+            require(stat.S_ISREG(info.st_mode) and info.st_size <= maximum and info.st_nlink == 1
+                    and (custody is not _root_custody or info.st_uid == 0 and not info.st_mode & 0o022),
+                    'capability_package_custody')
+            raw = file.read(maximum + 1)
     except OSError:
         raise Refused('capability_package_unavailable') from None
-    try:
-        info = os.fstat(handle)
-        require(stat.S_ISREG(info.st_mode) and info.st_size <= maximum and info.st_nlink == 1,
-                'capability_package_custody')
-        raw = os.read(handle, maximum + 1)
-    finally:
-        os.close(handle)
     require(len(raw) <= maximum, 'capability_package_custody')
     return raw, info
 
@@ -325,6 +380,7 @@ class Package:
         require(type(root) is str and root.startswith('/') and '\0' not in root and len(root) <= 4096
                 and all(part not in ('', '.', '..') for part in root.split('/')[1:]), reason)
         self.root = Path(root)
+        self.custody = custody
         package = entry['package']
         require(type(package) is dict and set(package) == {'version', 'manifest_sha256', 'source_commit',
                                                            'package_sha256', 'release_lock_sha256'}
@@ -354,17 +410,40 @@ class Package:
                     and type(operation['permissions']) is list and operation['permissions']
                     and set(operation['permissions']) <= set(permissions), reason)
             _match(SCHEMA_PATH, operation['input_schema'], 200, reason)
-            self.operations[name] = {'permissions': tuple(operation['permissions']),
+            self.operations[name] = {'name': name, 'permissions': tuple(operation['permissions']),
                                      'input_schema': operation['input_schema']}
         files = entry['files']
-        require(type(files) is dict and len(files) <= 256, reason)
-        for relative, digest in files.items():
+        require(type(files) is dict and len(files) <= 256 and MANIFEST in files, reason)
+        for relative, file in files.items():
             _match(PACKAGE_PATH, relative, 200, reason)
-            _hex(digest, 64, reason)
+            require(relative.split('/')[0] not in {'proc', 'sys', 'dev', 'run', 'tmp', 'var', 'areas', 'state'}
+                    and type(file) is dict and set(file) == {'sha256', 'executable'}
+                    and type(file['executable']) is bool, reason)
+            _hex(file['sha256'], 64, reason)
+        require(files[MANIFEST]['sha256'] == self.evidence['manifest_sha256'], 'capability_package_changed')
+        descriptor = {'id': self.id, **{key: entry[key] for key in
+                      ('version', 'permissions', 'secrets', 'state', 'operations', 'files')}}
+        self.payload_digest = hashlib.sha256(canonical(descriptor)).hexdigest()
         for name, operation in self.operations.items():
-            require(operation['input_schema'] in files and 'bin/' + name in files, reason)
+            require(operation['input_schema'] in files and files.get('bin/' + name, {}).get('executable') is True, reason)
         self.files = dict(files)
-        self.custody = custody
+
+    def verify_manifest(self):
+        reason = 'capability_package_changed'
+        manifest = _json(self.verified(MANIFEST, MAX_SCHEMA), reason)
+        require(type(manifest) is dict and {'state', 'operations'} <= set(manifest)
+                and manifest.get('schema_version') == 1 and manifest.get('kind') == 'host_tool'
+                and manifest.get('id') == self.id and manifest.get('version') == self.version
+                and manifest.get('permissions') == list(self.permissions)
+                and manifest.get('secrets') == list(self.secrets), reason)
+        state, rows = manifest['state'], manifest['operations']
+        require((state is None and self.state is None) or
+                (type(state) is dict and self.state is not None and state.get('path') == self.state), reason)
+        require(type(rows) is list and len(rows) == len(self.operations), reason)
+        expected = {key: {**op, 'permissions': list(op['permissions'])} for key, op in self.operations.items()}
+        for operation in rows:
+            require(type(operation) is dict and type(operation.get('name')) is str
+                    and expected.pop(operation['name'], None) == operation, reason)
 
     def operation(self, name):
         operation = self.operations.get(name)
@@ -378,27 +457,52 @@ class Package:
         path = self.root / relative
         require(self.root in path.parents, 'capability_package_custody')
         raw, info = _read_protected(path, maximum, self.custody)
-        require(hashlib.sha256(raw).hexdigest() == expected, 'capability_package_changed')
-        return path, raw, info
+        require(hashlib.sha256(raw).hexdigest() == expected['sha256']
+                and bool(info.st_mode & stat.S_IXUSR) == expected['executable'], 'capability_package_changed')
+        return raw
 
     def schema(self, name):
-        _, raw, _ = self.verified(self.operation(name)['input_schema'], MAX_SCHEMA)
+        raw = self.verified(self.operation(name)['input_schema'], MAX_SCHEMA)
         value = _json(raw, 'capability_schema_invalid')
         check_schema(value)
         return value
 
-    def entry(self, name):
+    def snapshot(self, name, invocation, staging):
+        """Populate a private chroot from the exact bytes hashed on this read."""
         self.operation(name)
-        path, _, info = self.verified('bin/' + name, 16 << 20)
-        require(info.st_mode & stat.S_IXUSR, 'capability_package_custody')
-        return path
+        directory = Path(tempfile.mkdtemp(prefix='runner-' + invocation + '-', dir=staging))
+        root = directory / 'root'
+        try:
+            root.mkdir(mode=0o755)
+            total = 0
+            for relative, meta in self.files.items():
+                raw = self.verified(relative, MAX_PACKAGE_FILE)
+                total += len(raw)
+                require(total <= MAX_PACKAGE, 'capability_package_custody')
+                target = root / relative
+                target.parent.mkdir(mode=0o755, parents=True, exist_ok=True)
+                target.write_bytes(raw)
+                target.chmod(0o555 if meta['executable'] else 0o444)
+            gate = directory / 'admission'
+            gate.touch(mode=0o600)
+            return Snapshot(directory, root, gate)
+        except BaseException:
+            shutil.rmtree(directory)
+            raise
+
+
+class Snapshot:
+    def __init__(self, directory, root, gate):
+        self.directory, self.root, self.gate = directory, root, gate
+        self.retained = False
+
 
 
 class Installed:
     """Root-owned inventory the train writes after a verified install."""
 
-    def __init__(self, path, custody=_root_custody):
-        self.path, self.custody = Path(path), custody
+    def __init__(self, path, custody=_root_custody, accepted=ACCEPTED_RELEASES):
+        self.path, self.custody, self.accepted = Path(path), custody, Path(accepted)
 
     def read(self):
         """One fresh read per request; never kept across requests."""
@@ -415,6 +519,16 @@ class Installed:
         require(entry is not None, 'capability_not_installed')
         package = Package(capability, entry, self.custody)
         require(package.version == version, 'capability_installed_version_mismatch')
+        raw, _ = _read_protected(self.accepted, MAX_INVENTORY, self.custody)
+        record = _json(raw, 'capability_package_changed')
+        selected = record.get('current') if type(record) is dict else None
+        require(type(selected) is dict and selected.get('lock_sha256') == package.evidence['release_lock_sha256']
+                and type(selected.get('packages')) is list and any(
+                    type(item) is dict and item.get('sha256') == package.evidence['package_sha256']
+                    and item.get('source_sha') == package.evidence['source_commit']
+                    and item.get('payload_sha256') == package.payload_digest
+                    for item in selected['packages']), 'capability_package_changed')
+        package.verify_manifest()
         return package
 
 
@@ -441,7 +555,7 @@ def check_schema(schema, depth=0):
         require(type(schema['pattern']) is str and len(schema['pattern']) <= 512, reason)
         try:
             re.compile(schema['pattern'])
-        except re.error:
+        except (re.error, RecursionError):
             raise Refused(reason) from None
     require('enum' not in schema or type(schema['enum']) is list and schema['enum'], reason)
     require('required' not in schema or type(schema['required']) is list
@@ -511,130 +625,286 @@ def validate_arguments(schema, value, depth=0):
                     validate_arguments(extra, item, depth + 1)
 
 
+
+_VALIDATOR = """
+import json, sys
+sys.path.insert(0, sys.argv[1])
+from codex_service.capability_gateway import validate_arguments, Refused
+try:
+    validate_arguments(*json.load(sys.stdin.buffer))
+except Refused:
+    sys.exit(2)
+"""
+
+
+def validate_in_subprocess(schema, arguments, deadline_ms):
+    timeout = min(VALIDATION_TIMEOUT_S, deadline_ms / 1000 - time.time())
+    require(timeout > 0, 'capability_deadline_passed')
+    try:
+        result = subprocess.run([sys.executable, '-I', '-S', '-B', '-c', _VALIDATOR,
+                                 str(Path(__file__).resolve().parents[1])],
+                                input=canonical([schema, arguments]), timeout=timeout,
+                                stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+                                env={'PATH': '/usr/bin:/bin', 'LANG': 'C.UTF-8'}, check=False)
+    except subprocess.TimeoutExpired:
+        raise Refused('capability_schema_validation_timeout') from None
+    except OSError:
+        raise Refused('capability_schema_validation_unavailable') from None
+    require(result.returncode != 2, 'capability_arguments_invalid')
+    require(result.returncode == 0, 'capability_schema_validation_unavailable')
+
 # --- Runner --------------------------------------------------------------------
 
-class Plan:
-    """Runner properties derived only from the operation's reviewed permissions."""
+RUNNER_ENV = {'PATH': '/usr/sbin:/usr/bin', 'LANG': 'C.UTF-8'}
+STOP_BUDGET_S = 5
+NFT = '/usr/sbin/nft'
+SLICE = 'system.slice'
+CGROUPS = Path('/sys/fs/cgroup') / SLICE
+# The condition is trusted host code. The capability itself runs in the chroot.
+ADMISSION = ('+/usr/bin/python3 -I -S -B -c "import os,sys,time; '
+             'sys.exit(255*int(time.time_ns()//1000000 >= int(sys.argv[1]) or '
+             'not os.path.isfile(sys.argv[2])))"')
 
-    def __init__(self, package, operation, entry, read_paths, write_paths, network, credentials, user):
-        self.package, self.operation, self.entry = package, operation, entry
-        self.read_paths, self.write_paths = tuple(read_paths), tuple(write_paths)
-        self.network, self.credentials, self.user = network, tuple(credentials), user
+
+class Plan:
+    def __init__(self, package, operation, mounts, endpoints, credentials, identity):
+        self.package, self.operation = package, operation
+        self.mounts, self.endpoints = tuple(mounts), tuple(endpoints)
+        self.credentials, self.identity = tuple(credentials), identity
 
 
 class SystemdRunner:
-    """Transient hardened systemd unit per invocation.
-
-    Runner ABI v1: the unit executes the package's `bin/<operation>` with the
-    canonical JSON arguments on stdin and must write one JSON object (at most
-    8 KiB) to stdout. Exit status 0 means succeeded. Granted credentials
-    arrive through systemd `LoadCredential=` from the credential service
-    socket, never argv, environment or this process.
-    """
+    """One bounded, isolated transient unit per invocation (runner ABI v1)."""
 
     FIELDS = frozenset({'systemd_run', 'systemctl', 'areas', 'egress', 'identities', 'credential_socket'})
 
-    def __init__(self, config):
+    def __init__(self, config, custody=_root_custody):
         validate_runner(config)
         self.systemd_run, self.systemctl = config['systemd_run'], config['systemctl']
+        self.nft, self.custody = NFT, custody
         self.areas = dict(config.get('areas', {}))
-        self.egress = frozenset(config.get('egress', ()))
+        self.egress = {name: (ipaddress.ip_address(row['address']), row['port'])
+                       for name, row in config.get('egress', {}).items()}
         self.identities = dict(config.get('identities', {}))
         self.credential_socket = config.get('credential_socket')
+        self.unconfirmed = {}
 
-    def prepare(self, package, name, entry):
-        """Map permissions to unit properties before Core authorization.
-
-        Unknown or unmapped permission classes refuse: the runner never widens
-        access beyond what host configuration explicitly maps.
-        """
-        operation = package.operation(name)
-        reads, writes, network, credentials = [], [], False, []
-        for permission in operation['permissions']:
+    def prepare(self, package, name):
+        mounts, endpoints, credentials = {}, set(), []
+        for permission in package.operation(name)['permissions']:
             kind, verb, target = permission.split(':')
             if kind == 'fs' and verb in ('read', 'write'):
-                path = self.areas.get(target)
-                require(path is not None, 'capability_permission_unsupported')
-                (reads if verb == 'read' else writes).append(path)
+                require(target in self.areas, 'capability_permission_unsupported')
+                mounts[target] = (self.areas[target], verb == 'write' or mounts.get(target, ('', False))[1])
             elif kind == 'net' and verb == 'egress':
                 require(target in self.egress, 'capability_permission_unsupported')
-                network = True
+                endpoints.add(self.egress[target])
             elif permission == 'credential:read:granted':
                 require(self.credential_socket is not None, 'capability_credentials_unavailable')
                 credentials = list(package.secrets)
             else:
                 raise Refused('capability_permission_unsupported')
-        return Plan(package, name, entry, reads, writes, network, credentials, self.identities.get(package.id))
+        user = self.identities.get(package.id)
+        identity = self.dedicated_identity(user) if user is not None else None
+        if package.state is not None:
+            mounts['state'] = (package.state, True)
+        require(identity is not None or not endpoints and all(not writable for _, writable in mounts.values()),
+                'capability_runner_identity')
+        return Plan(package, name, mounts.items(), sorted(endpoints, key=lambda x: (x[0].version, x[0], x[1])),
+                    credentials, identity)
 
-    def command(self, plan, invocation, conversation, deadline_ms, now_ms):
+    def dedicated_identity(self, user):
+        try:
+            account = pwd.getpwnam(user)
+            groups = os.getgrouplist(user, account.pw_gid)
+        except (KeyError, OSError):
+            raise Refused('capability_runner_identity') from None
+        require(account.pw_uid > 0 and account.pw_gid > 0 and groups == [account.pw_gid]
+                and account.pw_shell in ('/usr/sbin/nologin', '/sbin/nologin', '/bin/false', '/usr/bin/false')
+                and all(other.pw_uid != account.pw_uid or other.pw_name == user for other in pwd.getpwall()),
+                'capability_runner_identity')
+        return account.pw_uid, account.pw_gid
+
+    def command(self, plan, snapshot, mounts, invocation, conversation, deadline_ms, remaining_ms):
         unit = unit_name(invocation)
-        seconds = max(1, (deadline_ms - now_ms) // 1000)
-        properties = [*HARDENING, 'RuntimeMaxSec=%d' % seconds]
-        properties.append('User=' + plan.user if plan.user else 'DynamicUser=yes')
-        if plan.network:
-            properties.append('RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6')
+        gate = _literal_path(str(snapshot.gate), 'capability_runner_configuration')
+        properties = [*HARDENING, 'Slice=' + SLICE, 'KillMode=control-group', 'SendSIGKILL=yes',
+                      'TimeoutStopSec=2s', 'TimeoutStartSec=%dms' % remaining_ms,
+                      'RuntimeMaxSec=%dms' % remaining_ms,
+                      'RootDirectory=' + str(snapshot.root), 'RootDirectoryStartOnly=yes', 'WorkingDirectory=/', 'MountAPIVFS=no', 'PrivateMounts=yes',
+                      'TemporaryFileSystem=/tmp:mode=1777,nosuid,nodev,noexec /var/tmp:mode=1777,nosuid,nodev,noexec',
+                      'InaccessiblePaths=-+/proc -+/sys', 'NoExecPaths=-+/areas -+/state',
+                      'ConditionPathExists=' + gate, 'ExecCondition=%s %d %s' % (ADMISSION, deadline_ms, gate)]
+        if plan.identity is None:
+            properties.append('DynamicUser=yes')
         else:
-            properties += ['PrivateNetwork=yes', 'RestrictAddressFamilies=AF_UNIX', 'IPAddressDeny=any']
-        properties += ['BindReadOnlyPaths=' + path for path in plan.read_paths]
-        properties += ['ReadWritePaths=' + path for path in plan.write_paths]
-        if plan.package.state is not None:
-            properties += ['StateDirectory=orkestr/cap/' + plan.package.id, 'StateDirectoryMode=0700']
+            properties.extend(('User=%d' % plan.identity[0], 'Group=%d' % plan.identity[1]))
+        if plan.endpoints:
+            properties.append('RestrictAddressFamilies=AF_INET AF_INET6')
+        else:
+            properties.extend(('PrivateNetwork=yes', 'RestrictAddressFamilies=AF_INET AF_INET6',
+                               'IPAddressDeny=any', 'SystemCallFilter=~socket socketpair'))
+        for target, (fd, writable) in mounts:
+            destination = '/state' if target == 'state' else '/areas/' + target
+            source = '/proc/%d/fd/%d' % (os.getpid(), fd)
+            properties.append('%s=%s:%s:norbind' %
+                              ('BindPaths' if writable else 'BindReadOnlyPaths', source, destination))
+            if writable:
+                properties.append('ReadWritePaths=+' + destination)
         properties += ['LoadCredential=%s:%s' % (name, self.credential_socket) for name in plan.credentials]
         environment = {'ORKESTR_CAPABILITY_ID': plan.package.id, 'ORKESTR_CAPABILITY_VERSION': plan.package.version,
                        'ORKESTR_CAPABILITY_OPERATION': plan.operation, 'ORKESTR_CAPABILITY_INVOCATION': invocation,
                        'ORKESTR_CAPABILITY_CONVERSATION': conversation,
                        'ORKESTR_CAPABILITY_DEADLINE_MS': str(deadline_ms)}
-        return unit, [self.systemd_run, '--quiet', '--wait', '--pipe', '--collect', '--service-type=exec',
+        return unit, [self.systemd_run, '--quiet', '--wait', '--pipe', '--service-type=exec',
                       '--unit=' + unit, *('--property=' + p for p in properties),
                       *('--setenv=%s=%s' % item for item in sorted(environment.items())),
-                      '--', str(plan.entry)]
+                      '--', '/bin/' + plan.operation]
 
-    def run(self, plan, invocation, conversation, arguments, deadline_ms, job):
-        """Run once under Core's absolute deadline. Returns (outcome, result)."""
-        now = int(time.time() * 1000)
-        require(deadline_ms > now, 'capability_deadline_passed')
-        unit, argv = self.command(plan, invocation, conversation, deadline_ms, now)
-        with job.lock:
-            require(not job.cancelled, 'capability_call_cancelled')
-            job.unit = unit
-            job.dispatched = True
-        process = subprocess.Popen(argv, stdin=subprocess.PIPE, stdout=subprocess.PIPE,
-                                   stderr=subprocess.DEVNULL, close_fds=True,
-                                   env={'PATH': '/usr/sbin:/usr/bin', 'LANG': 'C.UTF-8'})
+    def firewall(self, uid, endpoints, timeout):
+        """Install the whole UID policy atomically before systemd receives a start."""
+        table = 'orkestr_cap_%d' % uid
+        if not endpoints:
+            rules = 'delete table inet %s\n' % table
+        else:
+            rules = 'create table inet %s\n' % table
+            rules += 'add chain inet %s output { type filter hook output priority 300; policy accept; }\n' % table
+            for address, port in endpoints:
+                family = 'ip' if address.version == 4 else 'ip6'
+                rules += 'add rule inet %s output meta skuid %d %s daddr %s tcp dport %d accept\n' % (
+                    table, uid, family, address, port)
+            rules += 'add rule inet %s output meta skuid %d drop\n' % (table, uid)
+        try:
+            result = subprocess.run([self.nft, '-f', '-'], input=rules.encode('ascii'),
+                                    stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+                                    timeout=timeout, env=RUNNER_ENV, check=False)
+        except (OSError, subprocess.SubprocessError):
+            raise Refused('capability_egress_unavailable') from None
+        require(result.returncode == 0, 'capability_egress_unavailable')
+
+    def run(self, plan, snapshot, invocation, conversation, arguments, deadline_ms, job):
         deadline = min(deadline_ms, job.deadline_ms)
+        remaining = deadline - int(time.time() * 1000)
+        require(remaining > 0, 'capability_deadline_passed')
+        mounts, firewall_installed = [], False
+        unit = unit_name(invocation)
+        require(not self.unconfirmed, 'capability_runner_unavailable')
         try:
-            output, finished = exchange(process, arguments, deadline)
-            code = process.wait(timeout=max(0.1, deadline / 1000 - time.time())) if finished else None
-        except subprocess.TimeoutExpired:
-            finished = False
-        except BaseException:
-            self.halt(unit, process)
-            raise
-        if not finished:
-            self.halt(unit, process)
-            return ('cancelled' if job.cancelled else 'timed_out'), None
-        if output is None:
-            return 'failed', {'kind': 'capability_result_bound'}
-        try:
-            value = _json(output, 'capability_result_invalid')
-            require(type(value) is dict, 'capability_result_invalid')
-        except Refused:
-            return 'failed', {'kind': 'capability_result_invalid'}
-        return ('succeeded' if code == 0 else 'failed'), value
+            self.custody(self.systemd_run)
+            self.custody(self.systemctl)
+            if plan.endpoints:
+                self.custody(self.nft)
+            for target, (path, writable) in plan.mounts:
+                try:
+                    fd = _pin_directory(path)
+                except OSError:
+                    raise Refused('capability_runner_area_custody') from None
+                mounts.append((target, (fd, writable)))
+            if plan.endpoints:
+                self.firewall(plan.identity[0], plan.endpoints, remaining / 1000)
+                firewall_installed = True
+            with job.lock:
+                require(not job.cancelled.is_set(), 'capability_call_cancelled')
+                remaining = deadline - int(time.time() * 1000)
+                require(remaining > 0, 'capability_deadline_passed')
+                _, argv = self.command(plan, snapshot, mounts, invocation, conversation, deadline, remaining)
+                job.gate = snapshot.gate
+                job.dispatched = True
+            try:
+                process = subprocess.Popen(argv, stdin=subprocess.PIPE, stdout=subprocess.PIPE,
+                                           stderr=subprocess.DEVNULL, close_fds=True, env=RUNNER_ENV)
+            except OSError:
+                # The local launcher did not exec and could not submit a start.
+                job.dispatched = False
+                raise Refused('capability_runner_unavailable') from None
+            try:
+                output, eof = exchange(process, arguments, deadline, job.cancelled)
+                code = self.wait_launcher(process, deadline, job.cancelled) if eof else None
+                expired = time.time_ns() // 1000000 >= deadline
+            finally:
+                # Until proven stopped, preserve the snapshot, bind descriptors and firewall.
+                snapshot.retained = True
+                self.unconfirmed[unit] = mounts
+                try:
+                    snapshot.gate.unlink(missing_ok=True)
+                finally:
+                    if self.halt(unit, process):
+                        del self.unconfirmed[unit]
+                        snapshot.retained = False
+            require(not snapshot.retained, 'capability_runner_unknown')
+            if job.cancelled.is_set() or expired:
+                return ('cancelled' if job.cancelled.is_set() else 'timed_out'), None
+            if output is None:
+                return 'failed', {'kind': 'capability_result_bound'}
+            try:
+                value = _json(output, 'capability_result_invalid')
+                require(type(value) is dict, 'capability_result_invalid')
+            except Refused:
+                return 'failed', {'kind': 'capability_result_invalid'}
+            return ('succeeded' if code == 0 else 'failed'), value
+        finally:
+            if not snapshot.retained:
+                for _, (fd, _) in mounts:
+                    os.close(fd)
+                if firewall_installed:
+                    self.firewall(plan.identity[0], (), STOP_BUDGET_S)
+
+    def wait_launcher(self, process, deadline_ms, cancelled):
+        while not cancelled.is_set():
+            remaining = deadline_ms / 1000 - time.time()
+            if remaining <= 0:
+                return None
+            try:
+                return process.wait(timeout=min(remaining, 0.1))
+            except subprocess.TimeoutExpired:
+                continue
+        return None
 
     def halt(self, unit, process):
-        self.stop(unit)
-        process.kill()
-        process.wait()
-
-    def stop(self, unit):
-        """Stop exactly this invocation's unit; never a pattern."""
+        """Fence the launcher, stop this unit and require an empty cgroup."""
+        deadline = time.monotonic() + STOP_BUDGET_S
+        completed = process.poll() == 0
         try:
-            subprocess.run([self.systemctl, 'stop', '--no-block', unit], stdin=subprocess.DEVNULL,
-                           stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=5,
-                           env={'PATH': '/usr/sbin:/usr/bin', 'LANG': 'C.UTF-8'}, check=False)
-        except (OSError, subprocess.SubprocessError):
-            pass
+            if process.returncode is None:
+                process.kill()
+            process.wait(timeout=max(0.01, deadline - time.monotonic()))
+            stop = self.systemctl_call(['stop', unit], deadline)
+            state = self.systemctl_call(['show', '--property=LoadState,ActiveState,Job,ControlGroup', unit], deadline)
+            if state.returncode:
+                return False
+            fields = dict(line.split('=', 1) for line in state.stdout.decode('ascii').splitlines() if '=' in line)
+            if fields.get('Job') != '' or fields.get('ActiveState') not in ('inactive', 'failed'):
+                return False
+            if fields.get('LoadState') == 'not-found':
+                # A pending start may still be in transit if the launcher never acknowledged it.
+                if not completed and stop.returncode:
+                    return False
+            elif stop.returncode or fields.get('LoadState') != 'loaded':
+                return False
+            group = fields.get('ControlGroup')
+            if group not in ('', '/%s/%s' % (SLICE, unit)) or not self.empty_cgroup(unit):
+                return False
+            if fields.get('ActiveState') == 'failed':
+                try:
+                    self.systemctl_call(['reset-failed', unit], deadline)
+                except (OSError, subprocess.SubprocessError):
+                    pass
+            return True
+        except (OSError, UnicodeError, subprocess.SubprocessError):
+            return False
+
+    def systemctl_call(self, arguments, deadline):
+        return subprocess.run([self.systemctl, *arguments], stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
+                              stderr=subprocess.DEVNULL, timeout=max(0.01, deadline - time.monotonic()),
+                              env=RUNNER_ENV, check=False)
+
+    def empty_cgroup(self, unit):
+        if not CGROUPS.parent.joinpath('cgroup.controllers').is_file():
+            return False
+        try:
+            return 'populated 0' in (CGROUPS / unit / 'cgroup.events').read_text().splitlines()
+        except FileNotFoundError:
+            return not (CGROUPS / unit).exists()
 
 
 def unit_name(invocation):
@@ -642,7 +912,7 @@ def unit_name(invocation):
     return 'orkestr-cap-' + invocation + '.service'
 
 
-def exchange(process, payload, deadline_ms):
+def exchange(process, payload, deadline_ms, cancelled):
     """Write the arguments, read at most MAX_RESULT bytes until EOF or deadline.
 
     Returns (bytes or None when the output exceeded the bound, finished)."""
@@ -658,9 +928,9 @@ def exchange(process, payload, deadline_ms):
     try:
         while True:
             remaining = deadline_ms / 1000 - time.time()
-            if remaining <= 0:
+            if remaining <= 0 or cancelled.is_set():
                 return None, False
-            for key, _ in selector.select(min(remaining, 0.5)):
+            for key, _ in selector.select(min(remaining, 0.1)):
                 if key.fileobj is process.stdin:
                     try:
                         written = os.write(process.stdin.fileno(), pending[:65536])
@@ -746,8 +1016,9 @@ class Job:
         self.arguments, self.request_key, self.deadline_ms = arguments, request_key, deadline_ms
         self.lock = threading.Lock()
         self.done = threading.Event()
-        self.value = self.error = self.unit = None
-        self.cancelled = self.dispatched = False
+        self.value = self.error = self.gate = None
+        self.cancelled = threading.Event()
+        self.dispatched = False
         self.thread = threading.Thread(target=self._run, name='capability-gateway', daemon=True)
 
     def _run(self):
@@ -762,10 +1033,12 @@ class Job:
 
     def cancel(self):
         with self.lock:
-            self.cancelled = True
-            unit = self.unit
-        if unit is not None and not self.done.is_set():
-            self.gateway.runner.stop(unit)
+            self.cancelled.set()
+            if self.gate is not None:
+                try:
+                    self.gate.unlink(missing_ok=True)
+                except OSError:
+                    pass  # The worker still stops and verifies the unit.
 
 
 class Gateway:
@@ -839,9 +1112,9 @@ class Gateway:
         started = time.monotonic()
         conversation = conversation_of(scope)
         raw = canonical(arguments['arguments'])
-        record = {'provider': scope['provider'], 'conversation_id': conversation, 'capability': arguments['id'],
-                  'version': arguments['version'], 'operation': arguments['operation'],
+        record = {'provider': scope['provider'], 'conversation_id': conversation,
                   'argument_sha256': hashlib.sha256(raw).hexdigest()}
+        snapshot = None
         invocation, authorized = None, False
 
         def elapsed():
@@ -851,15 +1124,18 @@ class Gateway:
             self._audit_refusal(record, None, 'capability_gateway_busy', elapsed())
             raise Refused('capability_gateway_busy')
         try:
-            self.entry(conversation, arguments['id'], arguments['version'])
-            package = self.installed.get(arguments['id'], arguments['version'])
-            package.operation(arguments['operation'])
-            validate_arguments(package.schema(arguments['operation']), arguments['arguments'])
-            plan = self.runner.prepare(package, arguments['operation'], package.entry(arguments['operation']))
+            row = self.entry(conversation, arguments['id'], arguments['version'])
+            record.update(capability=row['id'], version=row['version'])
+            package = self.installed.get(row['id'], row['version'])
+            operation = package.operation(arguments['operation'])['name']
+            record['operation'] = operation
+            validate_in_subprocess(package.schema(operation), arguments['arguments'], job.deadline_ms)
+            plan = self.runner.prepare(package, operation)
             invocation = request_uuid(scope, request_key, record)
+            snapshot = package.snapshot(operation, invocation, self.audit.directory)
             authorization = self.core.authorize(conversation, {
                 'request_id': invocation, 'timeout_ms': self.timeout_ms, 'id': package.id,
-                'version': package.version, 'operation': arguments['operation'],
+                'version': package.version, 'operation': operation,
                 'installed_package': package.evidence, 'arguments': raw})
             if authorization.get('state') == 'recorded':
                 outcome = authorization.get('outcome')
@@ -868,7 +1144,7 @@ class Gateway:
                 return {'kind': 'capability_receipt', 'invocation': invocation, 'outcome': outcome,
                         'replayed': True}
             require(authorization.get('state') == 'start' and authorization.get('id') == invocation
-                    and authorization.get('operation') == arguments['operation']
+                    and authorization.get('operation') == operation
                     and authorization.get('package') == package.evidence
                     and type(authorization.get('deadline_at_ms')) is int, 'capability_authorization_reply')
             authorized = True
@@ -879,7 +1155,7 @@ class Gateway:
             except (OSError, Refused):
                 raise Refused('capability_audit_unavailable') from None
             try:
-                outcome, result = self.runner.run(plan, invocation, conversation, raw,
+                outcome, result = self.runner.run(plan, snapshot, invocation, conversation, raw,
                                                   authorization['deadline_at_ms'], job)
             except Exception as error:
                 if job.dispatched:
@@ -907,7 +1183,11 @@ class Gateway:
                                 'unknown' if reason in UNSETTLED else 'refused')
             raise
         finally:
-            self.slots.release()
+            try:
+                if snapshot is not None and not snapshot.retained:
+                    shutil.rmtree(snapshot.directory)
+            finally:
+                self.slots.release()
 
     def _audit_refusal(self, record, invocation, reason, duration, outcome='refused'):
         self._audit(record, invocation, outcome, reason, duration)
@@ -930,28 +1210,46 @@ def _absolute(value, reason):
     return value
 
 
+def _literal_path(value, reason):
+    _absolute(value, reason)
+    require(re.fullmatch(r'/[a-zA-Z0-9._/-]+', value) is not None, reason)
+    return value
+
+
 def validate_runner(value):
     reason = 'capability_runner_configuration'
     require(type(value) is dict and {'systemd_run', 'systemctl'} <= set(value) <= SystemdRunner.FIELDS, reason)
     _absolute(value['systemd_run'], reason)
     _absolute(value['systemctl'], reason)
     areas = value.get('areas', {})
-    require(type(areas) is dict and len(areas) <= 64, reason)
+    label = re.compile(r'[a-z][a-z0-9._-]{0,63}')
+    require(type(areas) is dict and len(areas) <= 64 and 'state' not in areas, reason)
     for name, path in areas.items():
-        require(type(name) is str and re.fullmatch(r'[a-z][a-z0-9._-]{0,63}', name) is not None, reason)
-        _absolute(path, reason)
-        require(not any(ch.isspace() for ch in path), reason)
-    egress = value.get('egress', [])
-    require(type(egress) is list and len(egress) <= 64 and all(
-        type(name) is str and re.fullmatch(r'[a-z][a-z0-9._-]{0,63}', name) for name in egress), reason)
+        _match(label, name, 64, reason)
+        _literal_path(path, reason)
+    egress = value.get('egress', {})
+    require(type(egress) is dict and len(egress) <= 64, reason)
+    for name, target in egress.items():
+        _match(label, name, 64, reason)
+        require(type(target) is dict and set(target) == {'address', 'port'} and
+                type(target['address']) is str and type(target['port']) is int and
+                0 < target['port'] <= 65535, reason)
+        try:
+            address = ipaddress.ip_address(target['address'])
+        except ValueError:
+            raise Refused(reason) from None
+        require(str(address) == target['address'] and '%' not in target['address']
+                and not (address.is_unspecified or address.is_multicast or address.is_loopback
+                         or address.is_link_local or getattr(address, 'ipv4_mapped', None)), reason)
     identities = value.get('identities', {})
     require(type(identities) is dict and len(identities) <= 256, reason)
     for capability, user in identities.items():
         _match(ID, capability, 96, reason)
         _match(USER, user, 32, reason)
-        require(user != 'root', reason)
+        require(user.startswith('orkestr-cap-'), reason)
+    require(len(set(identities.values())) == len(identities), reason)
     if 'credential_socket' in value:
-        _absolute(value['credential_socket'], reason)
+        _literal_path(value['credential_socket'], reason)
     return value
 
 
@@ -973,7 +1271,7 @@ def configured(package):
     if 'capability_gateway' not in runtime:
         return None
     value = validate_configuration(runtime['capability_gateway'], runtime)
-    core = CoreHttp(runtime['port'], runtime['agent_timer_grants']['source'], package.authority_uid)
+    core = CoreHttp(package.data / CORE_SOCKET, runtime['agent_timer_grants']['source'], package.authority_uid)
     return Gateway(core, Installed(value['installed']), SystemdRunner(value['runner']),
                    Audit(package.ledger_directory / 'capability-gateway-audit'),
                    value.get('timeout_ms', DEFAULT_TIMEOUT_MS))

@@ -254,7 +254,8 @@ def prepare(plan):
     require('managed_limits' not in plan or plan.get('managed_operations') is True,
             'managed limits require managed operations')
     require('capability_gateway' not in plan or plan.get('managed_operations') is True
-            and 'agent_timer_grants' in plan,'capability gateway requires managed operations and timer grants')
+            and 'agent_timer_grants' in plan and 'managed_host' in plan,
+            'capability gateway requires managed operations, managed host and timer grants')
     if 'desk_login' in plan:
         desk=plan['desk_login']
         require('authority_uid' in plan and type(desk) is dict and set(desk)=={'path','sha256'} and

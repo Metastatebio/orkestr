@@ -196,22 +196,25 @@ async fn chat_status(
     Query(page): Query<Page>,
 ) -> Result<Response, Error> {
     let conversation = crate::conversation_resources_http::conversation(&id)?;
-    let credential;
-    let viewer = if headers.contains_key(AGENT_TIMER_GRANT_HEADER) {
-        credential = crate::agent_timers_http::grant(&headers)?;
-        RegistryViewer::RunningAgent(&credential)
-    } else {
-        credential = owner_browser(&state, &headers).await?;
-        RegistryViewer::OwnerBrowser(&credential)
-    };
+    let credential = owner_browser(&state, &headers).await?;
     Ok(reply(
         state
             .store
-            .chat_capabilities(viewer, &conversation, page.after)
+            .chat_capabilities(
+                RegistryViewer::OwnerBrowser(&credential),
+                &conversation,
+                page.after,
+            )
             .await
             .map_err(failure)?,
     ))
 }
+
+#[cfg(target_os = "linux")]
+mod broker_socket;
+
+#[cfg(target_os = "linux")]
+pub use broker_socket::serve_gateway_discovery;
 
 async fn audit(
     State(state): State<AppState>,

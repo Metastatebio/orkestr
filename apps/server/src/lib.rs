@@ -34,6 +34,8 @@ mod browser;
 mod browser_devices;
 pub mod build_identity;
 mod capability_registry_http;
+#[cfg(target_os = "linux")]
+pub use capability_registry_http::serve_gateway_discovery;
 pub mod claude_execution;
 pub mod control_dispatch;
 pub mod control_registry;

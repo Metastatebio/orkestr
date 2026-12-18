@@ -344,7 +344,9 @@ class Selected(unittest.TestCase):
         provider=self.root/'provider';provider.mkdir(mode=0o700);os.chown(provider,995,986)
         split=dict(authority_uid=994,authority_gid=986,executor_uid=995,executor_gid=986,provider_home=str(provider))
         for name in ('home','home/data','bootstrap'):os.chown(self.root/name,994,986)
-        for extra in ({}, dict(split,managed_operations=True)):
+        grants={'source':str(self.root/'grants'),'target':str(provider/'grants')}
+        for extra in ({}, dict(split,managed_operations=True),
+                      dict(split,managed_operations=True,resource_namespace={},agent_timer_grants=grants)):
             plan=dict(self.plan,capability_gateway=gateway,**extra)
             with self.subTest(extra=sorted(extra)),self.assertRaisesRegex(RuntimeError,'capability gateway requires'):
                 selected.prepare(plan)

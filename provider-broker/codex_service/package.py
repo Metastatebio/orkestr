@@ -158,6 +158,8 @@ class Package:
         self.runtime = metadata(self.root / "service.json")
         self.profile = metadata(self.root / "profile.json")
         self.beta = metadata(self.root / "beta.json", MAX_BETA_CONFIG_BYTES)
+        require('capability_gateway' not in self.runtime or type(self.beta.get('managed_host')) is dict,
+                'capability_gateway_configuration')
         if "resource_namespace" in self.runtime:
             from .resource_receipt import verify_package
             verify_package(self)
@@ -508,6 +510,7 @@ class Package:
                 **({"ORKESTR_TRUST_PROXY_HEADERS": "1", "ORKESTR_TRUSTED_PROXY_IPS": "127.0.0.1"}
                    if self.runtime.get("trusted_loopback_proxy") else {}),
                 **({'ORKESTR_V2_DESK_LOGIN_ENABLED':'1'} if 'desk_login' in self.runtime else {}),
+                **({'ORKESTR_V2_CAPABILITY_GATEWAY_ENABLED':'1'} if 'capability_gateway' in self.runtime else {}),
                 **({'ORKESTR_V2_MANAGED_OPERATIONS_ENABLED':'1'} if self.runtime.get('managed_operations') else {}),
                 **({'ORKESTR_V2_MANAGED_WORKERS_ENABLED':'1'} if self.runtime.get('managed_workers') else {}),
                 **({'ORKESTR_V2_MANAGED_WORKER_EXECUTION_BUDGET_MS':str(self.runtime['managed_worker_execution_budget_ms'])}

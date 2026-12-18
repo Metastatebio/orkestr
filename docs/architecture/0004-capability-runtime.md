@@ -129,3 +129,46 @@ retiring the version. The custody record binds the current audit sequence.
 
 A runner records a stable request UUID before dispatch, enforces the absolute
 deadline returned by Core and treats a replay as a receipt lookup.
+
+## MCP gateway discovery and runner custody
+
+The sealed service selects `capability_gateway` with split service identities,
+`managed_host`, `managed_operations` and the timer grant projection. The Root
+broker derives the chat from the original authenticated native process and
+reads only that chat's grant. Core serves this view on the 0600
+`capability-registry.sock` under its private data directory. Core requires a
+Root peer and one conversation grant. The broker checks Core's authority UID
+before sending the grant. The public registry route requires the owner browser
+session, including on deployments that share a timer grant directory.
+
+The train inventory format is `orkestr-installed-capabilities-v2`.
+The train's protected `accepted-releases.json` publishes `payload_sha256`
+alongside the verified capability artifact's existing `sha256` and
+`source_sha` in the current accepted lock. The train derives that payload
+digest from the descriptor in the verified artifact. It hashes compact UTF-8
+JSON with sorted keys, containing `id`, `version`, `permissions`, `secrets`,
+`state`, `operations` and `files`. Each file maps its relative path to
+`sha256` and `executable`. The descriptor includes `orkestr.json`, whose
+exact bytes are Core's normalized reviewed manifest and match
+`manifest_sha256`. The runner checks the installed inventory against this
+membership record and checks its permissions, operations and state against
+the reviewed manifest. The private invocation root contains only verified
+copies of descriptor files.
+The package includes the interpreter and libraries it requires. The runner
+adds private temporary filesystems, minimal devices and only the explicitly
+mounted area directories.
+
+Runner `areas` map permission labels to literal host directory paths. The
+runner pins those directories before launch and mounts them non-recursively
+under `/areas/<label>`. Declared private state mounts at `/state`. Egress or
+persistent writes require a dedicated service identity named `orkestr-cap-…`.
+For egress, each label maps one literal IP address and one TCP port. The
+broker installs the dedicated UID's default-deny nftables rules in one
+transaction before submitting the unit. It retains the policy and invocation
+root when a stop is unconfirmed. Settlement requires a completed stop and an
+empty invocation cgroup. The Root audit records an unknown outcome when the
+broker cannot establish those facts.
+
+The production broker currently refuses dispatch. Core invocation authorization,
+scoped settlement, credential delivery and recovery of unconfirmed units are
+part of the dispatch binding.

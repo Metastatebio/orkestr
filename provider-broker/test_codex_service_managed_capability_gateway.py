@@ -12,6 +12,7 @@ import os
 from pathlib import Path
 import shutil
 import socket
+import socketserver
 import stat
 import sys
 import tempfile
@@ -19,6 +20,7 @@ import threading
 import time
 from types import SimpleNamespace
 import unittest
+from unittest.mock import patch
 
 from codex_service import capability_gateway as gateway
 from codex_service import managed_capabilities
@@ -77,6 +79,9 @@ print(json.dumps({'argument_sha256': hashlib.sha256(raw).hexdigest(),
 FAKE_SYSTEMD_RUN = '''#!%s -ISB
 import json, os, subprocess, sys
 argv = sys.argv[1:]
+gate = next(value.split('=', 2)[2] for value in argv if value.startswith('--property=ConditionPathExists='))
+if not os.path.isfile(gate):
+    sys.exit(1)
 with open(%r, 'a') as log:
     log.write(json.dumps(argv) + '\\n')
 split = argv.index('--')
@@ -85,13 +90,23 @@ for item in argv[:split]:
     if item.startswith('--setenv='):
         key, value = item[len('--setenv='):].split('=', 1)
         env[key] = value
-sys.exit(subprocess.run(argv[split + 1:], env=env).returncode)
+root = next(value.split('=', 2)[2] for value in argv if value.startswith('--property=RootDirectory='))
+entry = root + argv[split + 1]
+os.execve(entry, [entry], env)
 '''
 
 FAKE_SYSTEMCTL = '''#!%s -ISB
 import json, sys
 with open(%r, 'a') as log:
     log.write(json.dumps(sys.argv[1:]) + '\\n')
+if sys.argv[1] == 'show':
+    print('LoadState=loaded\\nActiveState=inactive\\nJob=\\nControlGroup=')
+'''
+
+FAKE_NFT = '''#!%s -ISB
+import sys
+with open(%r, 'ab') as log:
+    log.write(sys.stdin.buffer.read())
 '''
 
 
@@ -156,8 +171,13 @@ class Lab:
         self.root = Path(self.temporary.name)
         self.launches = self.root / 'systemd-run.log'
         self.stops = self.root / 'systemctl.log'
+        self.nft = self.root / 'nft.log'
+        self.accepted = self.root / 'accepted-releases.json'
+        self.area = self.root / 'area'
+        self.area.mkdir()
         for name, body in (('systemd-run', FAKE_SYSTEMD_RUN % (sys.executable, str(self.launches))),
-                           ('systemctl', FAKE_SYSTEMCTL % (sys.executable, str(self.stops)))):
+                           ('systemctl', FAKE_SYSTEMCTL % (sys.executable, str(self.stops))),
+                           ('nft', FAKE_NFT % (sys.executable, str(self.nft)))):
             path = self.root / name
             path.write_text(body)
             path.chmod(0o755)
@@ -174,15 +194,21 @@ class Lab:
                          secrets=['fixture-site-token'], schemas={'schemas/publish.json': PUBLISH_SCHEMA})
         self.write_inventory()
         config = {'systemd_run': str(self.root / 'systemd-run'), 'systemctl': str(self.root / 'systemctl'),
-                  'areas': {'fixture-data': '/srv/fixture-data'}, 'egress': ['fixture-site'],
+                  'areas': {'fixture-data': str(self.area)},
+                  'egress': {'fixture-site': {'address': '192.0.2.17', 'port': 443}},
+                  'identities': {PUBLISH: 'orkestr-cap-fixture'},
                   'credential_socket': '/run/orkestr-credentials/socket'}
         config.update(runner_config or {})
         self.core = FakeCore()
-        self.core.register(LOOKUP)
-        self.core.register(PUBLISH)
+        self.core.register(LOOKUP, package=self.entries[LOOKUP]['package'])
+        self.core.register(PUBLISH, package=self.entries[PUBLISH]['package'])
         self.audit_dir = self.root / 'audit'
-        self.gateway = gateway.Gateway(self.core, gateway.Installed(self.inventory, custody),
-                                       gateway.SystemdRunner(config), gateway.Audit(self.audit_dir),
+        runner = gateway.SystemdRunner(config, custody)
+        runner.nft = str(self.root / 'nft')
+        runner.dedicated_identity = lambda user: (61234, 61234)
+        runner.empty_cgroup = lambda unit: True
+        self.gateway = gateway.Gateway(self.core, gateway.Installed(self.inventory, custody, self.accepted),
+                                       runner, gateway.Audit(self.audit_dir),
                                        timeout_ms=5000)
 
     def add_package(self, capability, operations, permissions, schemas, secrets=()):
@@ -192,18 +218,35 @@ class Lab:
             path = root / relative
             path.parent.mkdir(parents=True, exist_ok=True)
             path.write_text(json.dumps(schema))
-            files[relative] = digest(path.read_bytes())
+            files[relative] = {'sha256': digest(path.read_bytes()), 'executable': False}
         for name in operations:
             path = root / 'bin' / name
             path.parent.mkdir(parents=True, exist_ok=True)
             path.write_text(ENTRY)
             path.chmod(0o755)
-            files['bin/' + name] = digest(path.read_bytes())
-        self.entries[capability] = {'version': VERSION, 'root': str(root), 'package': evidence(),
+            files['bin/' + name] = {'sha256': digest(path.read_bytes()), 'executable': True}
+        reviewed = {'id': capability, 'version': VERSION, 'schema_version': 1, 'kind': 'host_tool',
+                    'permissions': list(permissions), 'secrets': list(secrets), 'state': None,
+                    'operations': [{'name': name, **operation} for name, operation in operations.items()]}
+        manifest = root / gateway.MANIFEST
+        manifest.write_bytes(canonical(reviewed))
+        files[gateway.MANIFEST] = {'sha256': digest(manifest.read_bytes()), 'executable': False}
+        artifact = {**evidence(), 'package_sha256': digest(capability.encode())}
+        self.entries[capability] = {'version': VERSION, 'root': str(root), 'package': artifact,
                                     'permissions': list(permissions), 'secrets': list(secrets), 'state': None,
                                     'operations': operations, 'files': files}
 
     def write_inventory(self):
+        packages = []
+        for capability, entry in self.entries.items():
+            package = entry['package']
+            package['manifest_sha256'] = entry['files'][gateway.MANIFEST]['sha256']
+            payload = digest(canonical({'id': capability, **{key: entry[key] for key in
+                                       ('version', 'permissions', 'secrets', 'state', 'operations', 'files')}}))
+            packages.append({'sha256': package['package_sha256'], 'source_sha': package['source_commit'],
+                             'payload_sha256': payload})
+        self.accepted.write_text(json.dumps({'current': {'lock_sha256': evidence()['release_lock_sha256'],
+                                                         'packages': packages}}))
         self.inventory.write_text(json.dumps({'format': gateway.INVENTORY_FORMAT, 'capabilities': self.entries}))
 
     def grant(self, *capabilities, conversation=CONVERSATION):
@@ -412,7 +455,7 @@ class CallGateTests(unittest.TestCase):
         lab.grant(PUBLISH)
         self.assert_nothing_ran(lab, 'capability_permission_unsupported',
                                 call(PUBLISH, 'refresh', {'site': 'fixture'}))
-        lab = Lab(self, runner_config={'egress': []})
+        lab = Lab(self, runner_config={'egress': {}})
         lab.grant(PUBLISH)
         self.assert_nothing_ran(lab, 'capability_permission_unsupported',
                                 call(PUBLISH, 'publish', {'site': 'fixture'}))
@@ -456,8 +499,13 @@ class DispatchTests(unittest.TestCase):
             properties = {item[len('--property='):] for item in argv if item.startswith('--property=')}
             for required in ('NoNewPrivileges=yes', 'DynamicUser=yes', 'ProtectSystem=strict', 'ProtectHome=yes',
                              'PrivateNetwork=yes', 'IPAddressDeny=any', 'CapabilityBoundingSet=',
-                             'BindReadOnlyPaths=/srv/fixture-data', 'RestrictAddressFamilies=AF_UNIX'):
+                             'RestrictAddressFamilies=AF_INET AF_INET6'):
                 self.assertIn(required, properties)
+            self.assertTrue(any(p.startswith('RootDirectory=') for p in properties))
+            self.assertTrue(any(p.startswith('TemporaryFileSystem=/tmp:') for p in properties))
+            self.assertTrue(any(p.startswith('BindReadOnlyPaths=/proc/') and
+                                p.endswith(':/areas/fixture-data:norbind') for p in properties))
+            self.assertTrue(any(p.startswith('SystemCallFilter=~socket') for p in properties))
             self.assertFalse([p for p in properties if p.startswith(('LoadCredential=', 'ReadWritePaths='))])
             self.assertNotIn('fixture-12345', json.dumps(argv), 'arguments travel on stdin only')
             self.assertEqual(lab.core.finished, [(invocation, 'succeeded')])
@@ -487,7 +535,12 @@ class DispatchTests(unittest.TestCase):
         properties = [item[len('--property='):] for item in argv if item.startswith('--property=')]
         self.assertEqual([p for p in properties if p.startswith('LoadCredential=')],
                          ['LoadCredential=fixture-site-token:/run/orkestr-credentials/socket'])
-        self.assertIn('RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6', properties)
+        self.assertIn('RestrictAddressFamilies=AF_INET AF_INET6', properties)
+        self.assertIn('User=61234', properties)
+        rules = lab.nft.read_text()
+        self.assertIn('meta skuid 61234 ip daddr 192.0.2.17 tcp dport 443 accept', rules)
+        self.assertIn('meta skuid 61234 drop', rules)
+        self.assertTrue(rules.endswith('delete table inet orkestr_cap_61234\n'))
         self.assertNotIn('PrivateNetwork=yes', properties)
         self.assertNotIn(SECRET_VALUE, json.dumps(argv))
 
@@ -516,7 +569,7 @@ class DispatchTests(unittest.TestCase):
         self.assertEqual(job.value['outcome'], 'timed_out')
         unit = 'orkestr-cap-%s.service' % job.value['invocation']
         self.assertEqual([json.loads(line) for line in lab.stops.read_text().splitlines()],
-                         [['stop', '--no-block', unit]])
+                         [['stop', unit], ['show', '--property=LoadState,ActiveState,Job,ControlGroup', unit]])
         self.assertEqual(lab.core.finished, [(job.value['invocation'], 'timed_out')])
 
     def test_audit_failure_before_dispatch_runs_nothing_and_releases_the_receipt(self):
@@ -533,6 +586,152 @@ class DispatchTests(unittest.TestCase):
         [(conversation, authorized)] = lab.core.authorize_calls
         self.assertEqual(lab.core.finished, [(authorized['request_id'], 'cancelled')])
 
+    def test_unresolved_selectors_never_reach_audit(self):
+        lab = Lab(self)
+        lab.grant(LOOKUP)
+        for arguments, reason in ((call(capability=GRANT), 'capability_not_found'),
+                                  (call(version='9.8.7'), 'capability_version_mismatch'),
+                                  (call(operation=GRANT), 'capability_operation_not_found')):
+            with self.subTest(reason=reason), self.assertRaisesRegex(Refused, reason):
+                lab.serve(gateway.CALL, arguments)
+        rows = lab.audit()
+        self.assertNotIn(GRANT, json.dumps(rows))
+        self.assertNotIn('9.8.7', json.dumps(rows))
+        self.assertTrue(all(row['operation'] is None for row in rows))
+
+    def test_complete_payload_is_verified(self):
+        lab = Lab(self)
+        lab.grant(LOOKUP)
+        entry = lab.entries[LOOKUP]
+        helper = Path(entry['root']) / 'helper'
+        helper.write_bytes(b'original synthetic helper')
+        entry['files']['helper'] = {'sha256': digest(helper.read_bytes()), 'executable': False}
+        lab.write_inventory()
+        helper.write_bytes(b'changed synthetic helper')
+        with self.assertRaisesRegex(Refused, 'capability_package_changed'):
+            lab.serve(gateway.CALL, call())
+        self.assertEqual(lab.core.authorize_calls, [])
+
+    def test_runner_uses_snapshot_when_train_path_changes_after_verification(self):
+        lab = Lab(self)
+        lab.grant(LOOKUP)
+        entry = Path(lab.entries[LOOKUP]['root']) / 'bin/lookup'
+        authorize = lab.core.authorize
+
+        def replace_then_authorize(conversation, request):
+            replacement = entry.with_name('replacement')
+            replacement.write_bytes(b'different synthetic entry')
+            replacement.chmod(0o755)
+            replacement.replace(entry)
+            return authorize(conversation, request)
+
+        lab.core.authorize = replace_then_authorize
+        self.assertEqual(lab.serve(gateway.CALL, call())['outcome'], 'succeeded')
+
+    def test_package_policy_must_match_accepted_lock(self):
+        lab = Lab(self)
+        lab.grant(LOOKUP)
+        record = json.loads(lab.accepted.read_text())
+        record['current']['packages'] = []
+        lab.accepted.write_text(json.dumps(record))
+        with self.assertRaisesRegex(Refused, 'capability_package_changed'):
+            lab.serve(gateway.CALL, call())
+        self.assertEqual(lab.core.authorize_calls, [])
+
+    def test_inventory_permissions_cannot_change_independently_of_the_lock(self):
+        lab = Lab(self)
+        lab.grant(LOOKUP)
+        inventory = json.loads(lab.inventory.read_text())
+        inventory['capabilities'][LOOKUP]['permissions'].append('fs:write:fixture-data')
+        lab.inventory.write_text(json.dumps(inventory))
+        with self.assertRaisesRegex(Refused, 'capability_package_changed'):
+            lab.serve(gateway.CALL, call())
+        self.assertEqual(lab.core.authorize_calls, [])
+
+    def test_runner_refuses_symlinked_area(self):
+        lab = Lab(self)
+        lab.grant(LOOKUP)
+        lab.area.rmdir()
+        lab.area.symlink_to(lab.root, target_is_directory=True)
+        with self.assertRaisesRegex(Refused, 'capability_runner_area_custody'):
+            lab.serve(gateway.CALL, call())
+        self.assertEqual(lab.launched(), [])
+
+    def test_egress_enforcement_failure_prevents_launch(self):
+        lab = Lab(self)
+        lab.grant(PUBLISH)
+        (lab.root / 'nft').write_text('#!' + sys.executable + ' -ISB\nraise SystemExit(1)\n')
+        with self.assertRaisesRegex(Refused, 'capability_egress_unavailable'):
+            lab.serve(gateway.CALL, call(PUBLISH, 'publish', {'site': 'fixture'}))
+        self.assertEqual(lab.launched(), [])
+
+    def test_schema_validation_has_an_independent_deadline(self):
+        lab = Lab(self)
+        lab.grant(LOOKUP)
+        with patch.object(gateway.subprocess, 'run', side_effect=gateway.subprocess.TimeoutExpired([], 1)):
+            with self.assertRaisesRegex(Refused, 'capability_schema_validation_timeout'):
+                lab.serve(gateway.CALL, call())
+        self.assertEqual(lab.core.authorize_calls, [])
+
+    def test_runner_mount_map_rejects_systemd_path_syntax(self):
+        for path in ('/srv/data:/other', '/srv/data/%n', '/srv/data\\test'):
+            with self.subTest(path=path), self.assertRaises(Refused):
+                gateway.validate_runner({'systemd_run': '/usr/bin/systemd-run',
+                                         'systemctl': '/usr/bin/systemctl',
+                                         'areas': {'fixture': path}})
+
+    def test_egress_labels_require_exact_destination_and_port(self):
+        with self.assertRaises(Refused):
+            gateway.validate_runner({'systemd_run': '/usr/bin/systemd-run',
+                                     'systemctl': '/usr/bin/systemctl',
+                                     'egress': ['fixture-site']})
+
+    def test_unconfirmed_stop_cannot_settle(self):
+        lab = Lab(self)
+        lab.grant(LOOKUP)
+        (lab.root / 'systemctl').write_text('#!' + sys.executable + ' -ISB\nraise SystemExit(1)\n')
+        job = lab.gateway.start(gateway.CALL, scope(), call(arguments={'sample_id': 'fixture-1', 'sleep_ms': 1800}),
+                                'mcp:unconfirmed', int(time.time() * 1000) + 600)
+        job.thread.join(10)
+        self.assertEqual(job.error, 'capability_runner_unknown')
+        self.assertEqual(lab.core.finished, [])
+
+    def test_cancel_during_launch_closes_admission_before_unit_creation(self):
+        lab = Lab(self)
+        lab.grant(LOOKUP)
+        entered, proceed = threading.Event(), threading.Event()
+        launch = gateway.subprocess.Popen
+
+        def delayed(argv, *args, **kwargs):
+            if argv[0] == lab.gateway.runner.systemd_run:
+                entered.set()
+                if not proceed.wait(3):
+                    raise AssertionError('the synthetic launcher was never released')
+            return launch(argv, *args, **kwargs)
+
+        with patch.object(gateway.subprocess, 'Popen', side_effect=delayed):
+            job = lab.gateway.start(gateway.CALL, scope(), call(), 'mcp:cancel-during-start',
+                                    time.time_ns() // 1000000 + 5000)
+            try:
+                self.assertTrue(entered.wait(2))
+                job.cancel()
+                self.assertFalse(job.gate.exists())
+            finally:
+                proceed.set()
+                job.thread.join(8)
+        self.assertIsNone(job.error)
+        self.assertEqual(lab.launched(), [])
+        self.assertEqual(lab.core.finished, [(job.value['invocation'], 'cancelled')])
+
+    def test_stop_with_populated_cgroup_never_settles(self):
+        lab = Lab(self)
+        lab.grant(LOOKUP)
+        lab.gateway.runner.empty_cgroup = lambda unit: False
+        job = lab.job(gateway.CALL, call())
+        self.assertEqual(job.error, 'capability_runner_unknown')
+        self.assertEqual(lab.core.finished, [])
+        self.assertEqual(lab.audit()[-1]['outcome'], 'unknown')
+
     def test_concurrency_bound_refuses_without_running(self):
         lab = Lab(self)
         lab.grant(LOOKUP)
@@ -544,10 +743,10 @@ class DispatchTests(unittest.TestCase):
 
 
 class CoreHttpTests(unittest.TestCase):
-    """The production Core client: grant header only, and no dispatch binding yet."""
+    """The production Core client over a peer-authenticated Unix socket."""
 
     def setUp(self):
-        self.temporary = tempfile.TemporaryDirectory(prefix='capability-core-')
+        self.temporary = tempfile.TemporaryDirectory(prefix='cap-core-', dir=Path.home())
         self.addCleanup(self.temporary.cleanup)
         self.grants = Path(self.temporary.name) / 'grants'
         self.grants.mkdir(mode=0o700)
@@ -560,6 +759,9 @@ class CoreHttpTests(unittest.TestCase):
                                               'last_run_at_ms': None, 'future_field': 'ignored'}],
                             'next_after': None})
         lab = self
+
+        class UnixHttpServer(socketserver.UnixStreamServer):
+            pass
 
         class Handler(http.server.BaseHTTPRequestHandler):
             def do_GET(self):
@@ -575,12 +777,14 @@ class CoreHttpTests(unittest.TestCase):
             def log_message(self, *args):
                 pass
 
-        self.server = http.server.HTTPServer(('127.0.0.1', 0), Handler)
+        path = Path(self.temporary.name) / gateway.CORE_SOCKET
+        self.server = UnixHttpServer(str(path), Handler)
+        path.chmod(0o600)
         self.addCleanup(self.server.server_close)
         thread = threading.Thread(target=self.server.serve_forever, daemon=True)
         thread.start()
         self.addCleanup(self.server.shutdown)
-        self.core = gateway.CoreHttp(self.server.server_address[1], str(self.grants), os.geteuid())
+        self.core = gateway.CoreHttp(path, str(self.grants), os.geteuid())
 
     def test_registry_read_uses_only_this_conversations_grant_header(self):
         rows = self.core.granted(CONVERSATION)
@@ -595,6 +799,12 @@ class CoreHttpTests(unittest.TestCase):
         with self.assertRaisesRegex(Refused, 'capability_identity_unavailable'):
             self.core.granted(FOREIGN)
         self.assertEqual(len(self.requests), 1, 'no other conversation grant is ever read or sent')
+
+    def test_unverified_core_peer_receives_no_request(self):
+        with patch.object(gateway.struct, 'unpack', return_value=(99, os.geteuid() + 1, 0)):
+            with self.assertRaisesRegex(Refused, 'capability_core_peer'):
+                self.core.granted(CONVERSATION)
+        self.assertEqual(self.requests, [])
 
     def test_grant_custody_and_core_refusals_fail_closed(self):
         grant = self.grants / (CONVERSATION + '.grant')
@@ -712,11 +922,12 @@ class RootCustodyTests(unittest.TestCase):
         for capability in lab.entries:
             lab.entries[capability]['root'] = str(package / capability / VERSION)
         lab.inventory = base / 'installed.json'
+        lab.accepted = base / 'accepted-releases.json'
         lab.write_inventory()
         for path in (base, *base.rglob('*')):
             os.chown(path, 0, 0, follow_symlinks=False)
             path.chmod(path.stat().st_mode & 0o755)
-        lab.gateway.installed = gateway.Installed(lab.inventory)
+        lab.gateway.installed = gateway.Installed(lab.inventory, accepted=lab.accepted)
         self.assertEqual(lab.serve(gateway.LIST, {})['capabilities'][0]['callable'], True)
         schema = package / LOOKUP / VERSION / 'schemas/lookup.json'
         schema.chmod(0o664)
@@ -756,6 +967,8 @@ class PackageRuntimeTests(identity_tests.SplitPackageTests):
         value = ConfigurationTests.VALUE
         for flags in ({'capability_gateway': value},
                       {'managed_operations': True, 'capability_gateway': value},
+                      {'managed_operations': True, 'capability_gateway': value, 'resource_namespace': {},
+                       'agent_timer_grants': ConfigurationTests.RUNTIME['agent_timer_grants']},
                       {'managed_operations': True, 'capability_gateway': {**value, 'runner': {}}}):
             with self.subTest(flags=sorted(flags)), self.assertRaisesRegex(Refused, 'capability_'):
                 Package(self.fixture.package, selected(flags))
