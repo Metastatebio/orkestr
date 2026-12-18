@@ -195,6 +195,7 @@ async fn populated_payload_prefix_upgrade_preserves_all_rows_and_foreign_links()
     let mut conn = raw(&dir.db()).await;
     for table in [
         "capability_dispatch_bindings",
+        "capability_dispatch_no_receipt",
         "capability_watcher_read_tokens",
     ] {
         expected.insert(table.into(), vec![]);
