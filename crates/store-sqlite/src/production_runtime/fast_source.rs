@@ -54,7 +54,9 @@ async fn periodic_reads_fast_source_seeks_the_conversation_cursor_without_a_wind
     use crate::query_plan_tests::{assert_indexed, HOLD_LOOKUPS};
     let searches = [
         &[
-            "sqlite_autoindex_events_2 (conversation_id=? AND sequence>?)",
+            // The accepted-input partial index and the full event index both
+            // seek this same range. The choice does not change the read bound.
+            "(conversation_id=? AND sequence>?)",
             "sqlite_autoindex_messages_1 (id=?)",
             "production_fast_source (owner_id=? AND event_id=?)",
         ][..],
