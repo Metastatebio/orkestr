@@ -996,6 +996,22 @@ class ConfigurationTests(unittest.TestCase):
             finally:
                 os.close(fd)
 
+    def test_core_read_keeps_existing_credential_only_binding(self):
+        runner = gateway.SystemdRunner({
+            **self.VALUE['runner'], 'credential_socket': '/run/fixture-credentials.sock',
+            'core_read_peer': {'socket': '/run/fixture-read.sock', 'uid': 100, 'gid': 100},
+            'read_only_files': {'receipts': {'db': '/srv/fixture.sqlite3'}},
+        })
+        permissions = ['core:read:conversation', 'credential:read:granted']
+        package = SimpleNamespace(id=LOOKUP, secrets=('fixture-credential',), state=None,
+                                  operation=lambda *_args, **_kwargs: {'permissions': permissions})
+        plan = runner.prepare(package, 'lookup')
+        self.assertTrue(plan.core_read)
+        self.assertEqual(plan.credentials, package.secrets)
+        permissions.append('fs:read:receipts')
+        with self.assertRaisesRegex(Refused, 'capability_read_runner_isolation'):
+            runner.prepare(package, 'lookup')
+
     def test_closed_configuration(self):
         gateway.validate_configuration(self.VALUE, self.RUNTIME)
         for runtime in ({}, {'managed_operations': True}, {'agent_timer_grants': self.RUNTIME['agent_timer_grants']}):
