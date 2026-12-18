@@ -12,7 +12,7 @@
     },
     "chat-session-health": {
       "decision": "keep-legacy",
-      "reason": "Core can admit an immediate operator post. Provider session bytes, alert episode state, and fresh-session repin and first-turn handoff still need authority."
+      "reason": "The runner can stat individually projected native sessions. Complete Host file enrollment, durable alert episodes, and fresh-session repin and first-turn handoff remain required."
     },
     "codex-coordinator": {
       "decision": "drop-retired",
@@ -108,7 +108,7 @@
     },
     "owner-alerts-20261110": {
       "decision": "keep-legacy",
-      "reason": "Core can admit an immediate operator post with a dispatch receipt. Legacy case and episode state, class escalation, batching, digest, fallback and service-control wiring remain required."
+      "reason": "Core can admit one prerendered batch with a dispatch receipt. The capability still needs durable router custody, digest scheduling, confirmed fallback receipts and service-control wiring."
     },
     "page-qa": {
       "decision": "keep-legacy",

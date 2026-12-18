@@ -49,6 +49,14 @@
       "source_commit": "be0785413c81a102cb2ff9bd7d3b9dc65479234d",
       "source_sha256": "9bf07b09ceb6783a8527738f2881327e52525f940dfb91c36e27036c4718bf15",
       "patched": true
+    },
+    {
+      "path": "bin/deliver-batch",
+      "payload_sha256": "ec670941305fa94c986808a99516101aac072da123edab2690ff6a414a80b9fe"
+    },
+    {
+      "path": "schemas/deliver-batch.json",
+      "payload_sha256": "72ec620ac5866bc3e54faa57413e063a0e50376a44ed5b4a8fab84e865e43ed9"
     }
   ]
 }

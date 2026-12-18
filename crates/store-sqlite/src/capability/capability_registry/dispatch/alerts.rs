@@ -12,58 +12,85 @@ const MAX_ALERTS: usize = 8;
 const MAX_ALERT_BYTES: usize = 6_000;
 
 #[derive(Deserialize, Serialize)]
-#[serde(deny_unknown_fields)]
-pub struct DispatchAlert {
-    event_id: String,
-    severity: Severity,
-    title: String,
-    #[serde(default, skip_serializing_if = "String::is_empty")]
-    summary: String,
-    #[serde(default, skip_serializing_if = "String::is_empty")]
-    body: String,
-    #[serde(default, skip_serializing_if = "String::is_empty")]
-    link: String,
+#[serde(deny_unknown_fields, untagged)]
+pub enum DispatchAlert {
+    Plain {
+        event_id: String,
+        severity: Severity,
+        title: String,
+        #[serde(default, skip_serializing_if = "String::is_empty")]
+        summary: String,
+        #[serde(default, skip_serializing_if = "String::is_empty")]
+        body: String,
+        #[serde(default, skip_serializing_if = "String::is_empty")]
+        link: String,
+    },
+    Prerendered {
+        event_id: String,
+        text: String,
+    },
 }
 
 impl DispatchAlert {
+    fn event_id(&self) -> &str {
+        match self {
+            Self::Plain { event_id, .. } | Self::Prerendered { event_id, .. } => event_id,
+        }
+    }
+
     fn render(&self) -> Result<String> {
-        if self.event_id.is_empty()
-            || self.event_id.len() > 128
-            || !self.event_id.bytes().all(|byte| {
+        let event_id = self.event_id();
+        if event_id.is_empty()
+            || event_id.len() > 128
+            || !event_id.bytes().all(|byte| {
                 byte.is_ascii_alphanumeric() || matches!(byte, b'-' | b'_' | b':' | b'.')
             })
-            || self.title.trim_matches(python_whitespace).is_empty()
-            || self
-                .link
-                .chars()
-                .any(|c| c.is_whitespace() || c.is_control())
         {
             return Err(ResourceError::Invalid);
         }
-        let (emoji, prefix) = match self.severity {
-            Severity::Info => ("ℹ️", ""),
-            Severity::Warn => ("⚠️", ""),
-            Severity::Crit => ("🚨", ""),
-            Severity::Ok => ("✅", "Resolved: "),
-        };
-        let summary = if self.summary.is_empty() {
-            &self.body
-        } else {
-            &self.summary
-        };
-        let mut lines = vec![format!("{emoji} {prefix}{}", clip(&self.title, 140))];
-        lines.extend(
-            summary
-                .split(python_line_break)
-                .filter(|line| !line.trim_matches(python_whitespace).is_empty())
-                .take(4)
-                .map(|line| clip(line, 200)),
-        );
-        if !self.link.is_empty() {
-            lines.push(self.link.clone());
+        match self {
+            Self::Plain {
+                severity,
+                title,
+                summary,
+                body,
+                link,
+                ..
+            } => render_plain(
+                *severity,
+                title,
+                if summary.is_empty() { body } else { summary },
+                link,
+            ),
+            Self::Prerendered { text, .. } => Ok(text.clone()),
         }
-        Ok(lines.join("\n"))
     }
+}
+
+fn render_plain(severity: Severity, title: &str, summary: &str, link: &str) -> Result<String> {
+    if title.trim_matches(python_whitespace).is_empty()
+        || link.chars().any(|c| c.is_whitespace() || c.is_control())
+    {
+        return Err(ResourceError::Invalid);
+    }
+    let (emoji, prefix) = match severity {
+        Severity::Info => ("ℹ️", ""),
+        Severity::Warn => ("⚠️", ""),
+        Severity::Crit => ("🚨", ""),
+        Severity::Ok => ("✅", "Resolved: "),
+    };
+    let mut lines = vec![format!("{emoji} {prefix}{}", clip(title, 140))];
+    lines.extend(
+        summary
+            .split(python_line_break)
+            .filter(|line| !line.trim_matches(python_whitespace).is_empty())
+            .take(4)
+            .map(|line| clip(line, 200)),
+    );
+    if !link.is_empty() {
+        lines.push(link.to_owned());
+    }
+    Ok(lines.join("\n"))
 }
 
 fn python_whitespace(c: char) -> bool {
@@ -186,7 +213,7 @@ pub(super) async fn admit(
             crate::digest(&json(&(
                 &receipt.owner_id,
                 &receipt.capability_id,
-                &alert.event_id,
+                alert.event_id(),
             ))?)
         );
         let request = normalized(&ConversationPostRequest {
@@ -249,6 +276,14 @@ mod tests {
         path::PathBuf,
         process::{Command, Stdio},
     };
+
+    #[test]
+    fn operator_alert_rejects_mixed_plain_and_prerendered_fields() {
+        assert!(serde_json::from_value::<DispatchAlert>(json!({
+            "event_id": "fixture:batch", "text": "Rendered", "severity": "warn", "title": "Plain"
+        }))
+        .is_err());
+    }
 
     #[test]
     fn dispatch_operator_alert_rendering_matches_the_pinned_legacy_renderer() {

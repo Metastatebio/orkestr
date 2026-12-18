@@ -53,10 +53,14 @@ def valid_operator_alerts(alerts):
         return False
     required = {'event_id', 'severity', 'title'}
     optional = {'summary', 'body', 'link'}
-    if not all(type(alert) is dict and required <= alert.keys() <= required | optional
-               and all(type(value) is str for value in alert.values())
-               and alert['severity'] in ('info', 'warn', 'crit', 'ok') for alert in alerts):
-        return False
+    for alert in alerts:
+        if type(alert) is not dict or not all(type(value) is str for value in alert.values()):
+            return False
+        if alert.keys() == {'event_id', 'text'}:
+            continue
+        if not (required <= alert.keys() <= required | optional
+                and alert['severity'] in ('info', 'warn', 'crit', 'ok')):
+            return False
     try:
         return len(canonical(alerts)) <= 6000
     except Refused:
