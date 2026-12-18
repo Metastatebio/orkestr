@@ -3,6 +3,8 @@
 #[cfg(test)]
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
+mod local_egress;
+pub use local_egress::{AttachmentReadRequest, AttachmentReadValue, ProviderAckObservation};
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
 #[serde(try_from = "u8", into = "u8")]
