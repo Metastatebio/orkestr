@@ -501,6 +501,80 @@ async fn contradictory_proof_holds_the_send_and_retains_both_observations() {
     assert_eq!(writes.len(), 1);
 }
 
+#[tokio::test]
+async fn conflicting_provider_receipt_never_permits_a_second_transport_write() {
+    let mut f = Case::new().await;
+    let send = f
+        .queue("stable-effect", "fixture body")
+        .await
+        .unwrap()
+        .remove(0);
+    let provider = "true_123@g.us_EXPECTED";
+    let mut writes = Vec::new();
+    f.send(f.begin(&send, Some(provider)).await.unwrap(), &mut writes)
+        .await
+        .unwrap();
+    let attempt = attempt_id(&writes[0]).to_owned();
+    let acceptance = CorrelatedOutcome::Receipt {
+        id: id("receipt-conflict"),
+        state: DeliveryState::Accepted,
+        provider_message_id: Some(id("true_123@g.us_CONTRADICTORY")),
+    };
+    assert_eq!(
+        f.store
+            .record_whatsapp_outcome(&f.peer, &f.route, &send, &attempt, 10, &acceptance)
+            .await,
+        Err(RuntimeStoreError::Conflict),
+    );
+    assert_eq!(f.state(&send).await, "terminal_unknown");
+
+    let reopened = Store::open(&f.db_path).await.unwrap();
+    f.handle = f.handle.reattach_supervisor(&reopened).await.unwrap();
+    f.store = reopened;
+    let refusal = CorrelatedOutcome::Failure {
+        code: "transport_unavailable".into(),
+        dispatch: "not_attempted".into(),
+        retryable_pre_invocation: true,
+    };
+    f.store
+        .record_whatsapp_outcome(&f.peer, &f.route, &send, &attempt, 20, &refusal)
+        .await
+        .unwrap();
+    sqlx::query("UPDATE whatsapp_sends SET retry_at_ms=0 WHERE send_id=? AND state='retry_wait'")
+        .bind(&send)
+        .execute(&f.store.pool)
+        .await
+        .unwrap();
+    match f.begin(&send, Some("true_123@g.us_SECOND")).await {
+        Ok(pending) => f.send(pending, &mut writes).await.unwrap(),
+        Err(RuntimeStoreError::Fenced) => {}
+        Err(error) => panic!("unexpected retry error: {error:?}"),
+    }
+    assert_eq!(writes.len(), 1);
+    assert_eq!(f.state(&send).await, "terminal_unknown");
+
+    f.replace_peer().await;
+    let ack = ProviderAck {
+        chat_id: f.route.chat_id.clone(),
+        provider_message_id: id(provider),
+        observed_ms: 30,
+        ack: 3,
+    };
+    f.store
+        .record_whatsapp_provider_ack(&f.peer, &ack)
+        .await
+        .unwrap();
+    assert_eq!(f.state(&send).await, "terminal_unknown");
+    let evidence: Vec<String> = sqlx::query_scalar(
+        "SELECT outcome FROM whatsapp_send_evidence WHERE attempt_id=? ORDER BY observed_ms",
+    )
+    .bind(&attempt)
+    .fetch_all(&f.store.pool)
+    .await
+    .unwrap();
+    assert_eq!(evidence, ["accepted", "not_attempted", "read"]);
+}
+
 /// Reverse the unused egress schema before an isolated fixture rewinds 0142.
 pub(crate) async fn downgrade_empty_egress(conn: &mut SqliteConnection) {
     use sha2::{Digest, Sha384};

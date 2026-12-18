@@ -221,7 +221,7 @@ impl Store {
     }
 }
 
-// Keep contradictory authenticated observations and revoke any unsent retry.
+// Retain contradictory observations and make their hold durable.
 async fn finish_evidence(
     mut tx: sqlx::Transaction<'static, sqlx::Sqlite>,
     send: Option<&str>,
@@ -231,9 +231,10 @@ async fn finish_evidence(
         Ok(()) => tx.commit().await.map_err(db),
         Err(RuntimeStoreError::Conflict) => {
             sqlx::query(
-                "UPDATE whatsapp_sends SET state='terminal_unknown',retry_at_ms=NULL,
+                "UPDATE whatsapp_sends SET state='terminal_unknown',evidence_conflict=1,retry_at_ms=NULL,
                     updated_ms=max(updated_ms,unixepoch()*1000)
-                 WHERE send_id=? AND state IN ('queued','in_flight','retry_wait','refused')",
+                 WHERE send_id=? AND evidence_conflict=0
+                   AND state IN ('queued','in_flight','retry_wait','refused','terminal_unknown')",
             )
             .bind(send)
             .execute(&mut *tx)
@@ -248,7 +249,8 @@ async fn finish_evidence(
 
 async fn attempt_row(tx: &mut SqliteConnection, attempt: &str) -> Result<SqliteRow> {
     sqlx::query(
-        "SELECT a.*,s.binding_id,s.chat_kind,json_extract(s.action_json,'$.type') AS action_type
+        "SELECT a.*,s.binding_id,s.chat_kind,s.evidence_conflict,
+                json_extract(s.action_json,'$.type') AS action_type
          FROM whatsapp_send_attempts a JOIN whatsapp_sends s USING(send_id) WHERE a.attempt_id=?",
     )
     .bind(attempt)
@@ -370,7 +372,8 @@ async fn apply(
     {
         return Err(RuntimeStoreError::Conflict);
     }
-    if (rank(old) > 0 && rank(next) <= rank(old))
+    if row.get::<bool, _>("evidence_conflict")
+        || (rank(old) > 0 && rank(next) <= rank(old))
         || (old != "in_flight" && next == "unknown")
         || (old == next)
     {

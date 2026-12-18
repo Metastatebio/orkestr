@@ -45,10 +45,12 @@ CREATE TABLE whatsapp_sends (
     action_sha256 TEXT NOT NULL CHECK(length(action_sha256) = 64 AND action_sha256 NOT GLOB '*[^0-9a-f]*'),
     state TEXT NOT NULL CHECK(state IN ('queued','in_flight','retry_wait','accepted','delivered','read',
                                        'marked_read','refused','terminal_unknown')),
+    evidence_conflict INTEGER NOT NULL DEFAULT 0 CHECK(evidence_conflict IN (0,1)),
     retry_at_ms INTEGER CHECK(retry_at_ms >= 0),
     created_ms INTEGER NOT NULL CHECK(created_ms >= 0),
     updated_ms INTEGER NOT NULL CHECK(updated_ms >= created_ms),
     CHECK((state = 'retry_wait') = (retry_at_ms IS NOT NULL)),
+    CHECK(evidence_conflict = 0 OR state = 'terminal_unknown'),
     FOREIGN KEY(conversation_id,owner_id) REFERENCES conversations(id,owner_id),
     UNIQUE(owner_id,conversation_id,source_effect_id,part_index),
     UNIQUE(automatic_reply_input_id,part_index),
@@ -88,6 +90,8 @@ CREATE TABLE whatsapp_send_attempts (
 ) STRICT;
 CREATE UNIQUE INDEX whatsapp_send_unresolved_attempt ON whatsapp_send_attempts(send_id)
     WHERE state IN ('in_flight','unknown');
+CREATE INDEX whatsapp_send_in_flight_epoch ON whatsapp_send_attempts(account_id,sender_epoch,send_id)
+    WHERE state = 'in_flight';
 CREATE UNIQUE INDEX whatsapp_send_provider_id ON whatsapp_send_attempts(account_id,chat_id,provider_message_id)
     WHERE provider_message_id IS NOT NULL;
 
