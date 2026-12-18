@@ -1,0 +1,650 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "EnvelopeV1",
+  "oneOf": [
+    {
+      "type": "object",
+      "properties": {
+        "change": {
+          "$ref": "#/$defs/InboundChange"
+        },
+        "event_id": {
+          "$ref": "#/$defs/WireId"
+        },
+        "from_me": {
+          "type": "boolean"
+        },
+        "kind": {
+          "type": "string",
+          "const": "inbound_event"
+        },
+        "observed_at_ms": {
+          "$ref": "#/$defs/Decimal"
+        },
+        "provider_message_id": {
+          "$ref": "#/$defs/WireId"
+        },
+        "schema_version": {
+          "$ref": "#/$defs/VersionV1"
+        },
+        "scope": {
+          "$ref": "#/$defs/Scope"
+        },
+        "sender_id": {
+          "$ref": "#/$defs/WireId"
+        },
+        "sequence": {
+          "$ref": "#/$defs/Decimal"
+        },
+        "session_epoch": {
+          "$ref": "#/$defs/Decimal"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "kind",
+        "schema_version",
+        "scope",
+        "session_epoch",
+        "event_id",
+        "provider_message_id",
+        "sender_id",
+        "from_me",
+        "sequence",
+        "observed_at_ms",
+        "change"
+      ]
+    },
+    {
+      "type": "object",
+      "properties": {
+        "action": {
+          "$ref": "#/$defs/SendAction"
+        },
+        "attempt_id": {
+          "$ref": "#/$defs/WireId"
+        },
+        "kind": {
+          "type": "string",
+          "const": "send"
+        },
+        "schema_version": {
+          "$ref": "#/$defs/VersionV1"
+        },
+        "scope": {
+          "$ref": "#/$defs/Scope"
+        },
+        "send_id": {
+          "$ref": "#/$defs/WireId"
+        },
+        "sequence": {
+          "$ref": "#/$defs/Decimal"
+        },
+        "session_epoch": {
+          "$ref": "#/$defs/Decimal"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "kind",
+        "schema_version",
+        "scope",
+        "session_epoch",
+        "send_id",
+        "attempt_id",
+        "sequence",
+        "action"
+      ]
+    },
+    {
+      "type": "object",
+      "properties": {
+        "attempt_id": {
+          "$ref": "#/$defs/WireId"
+        },
+        "kind": {
+          "type": "string",
+          "const": "receipt"
+        },
+        "observed_at_ms": {
+          "$ref": "#/$defs/Decimal"
+        },
+        "receipt_id": {
+          "$ref": "#/$defs/WireId"
+        },
+        "result": {
+          "$ref": "#/$defs/Receipt"
+        },
+        "schema_version": {
+          "$ref": "#/$defs/VersionV1"
+        },
+        "scope": {
+          "$ref": "#/$defs/Scope"
+        },
+        "send_id": {
+          "$ref": "#/$defs/WireId"
+        },
+        "session_epoch": {
+          "$ref": "#/$defs/Decimal"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "kind",
+        "schema_version",
+        "scope",
+        "session_epoch",
+        "send_id",
+        "attempt_id",
+        "receipt_id",
+        "observed_at_ms",
+        "result"
+      ]
+    },
+    {
+      "type": "object",
+      "properties": {
+        "account_id": {
+          "$ref": "#/$defs/WireId"
+        },
+        "kind": {
+          "type": "string",
+          "const": "session"
+        },
+        "observed_at_ms": {
+          "$ref": "#/$defs/Decimal"
+        },
+        "schema_version": {
+          "$ref": "#/$defs/VersionV1"
+        },
+        "sequence": {
+          "$ref": "#/$defs/Decimal"
+        },
+        "session_epoch": {
+          "$ref": "#/$defs/Decimal"
+        },
+        "state": {
+          "$ref": "#/$defs/SessionState"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "kind",
+        "schema_version",
+        "account_id",
+        "session_epoch",
+        "sequence",
+        "observed_at_ms",
+        "state"
+      ]
+    },
+    {
+      "type": "object",
+      "properties": {
+        "account_id": {
+          "$ref": "#/$defs/WireId"
+        },
+        "code": {
+          "$ref": "#/$defs/FailureCode"
+        },
+        "failed": {
+          "$ref": "#/$defs/FailedOperation"
+        },
+        "kind": {
+          "type": "string",
+          "const": "failure"
+        },
+        "observed_at_ms": {
+          "$ref": "#/$defs/Decimal"
+        },
+        "schema_version": {
+          "$ref": "#/$defs/VersionV1"
+        },
+        "session_epoch": {
+          "$ref": "#/$defs/Decimal"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "kind",
+        "schema_version",
+        "account_id",
+        "session_epoch",
+        "observed_at_ms",
+        "code",
+        "failed"
+      ]
+    }
+  ],
+  "$defs": {
+    "Attachment": {
+      "type": "object",
+      "properties": {
+        "attachment_id": {
+          "$ref": "#/$defs/WireId"
+        },
+        "content_ref": {
+          "$ref": "#/$defs/WireId"
+        },
+        "filename": {
+          "type": "string"
+        },
+        "media_kind": {
+          "$ref": "#/$defs/MediaKind"
+        },
+        "media_type": {
+          "type": "string"
+        },
+        "sha256": {
+          "$ref": "#/$defs/Sha256"
+        },
+        "size_bytes": {
+          "$ref": "#/$defs/Decimal"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "attachment_id",
+        "content_ref",
+        "filename",
+        "media_type",
+        "media_kind",
+        "size_bytes",
+        "sha256"
+      ]
+    },
+    "ChatKind": {
+      "type": "string",
+      "enum": [
+        "group",
+        "direct"
+      ]
+    },
+    "Decimal": {
+      "type": "string",
+      "pattern": "^(0|[1-9][0-9]{0,18})$(?![\\s\\S])"
+    },
+    "DispatchState": {
+      "type": "string",
+      "enum": [
+        "not_attempted",
+        "confirmed_not_sent",
+        "unknown"
+      ]
+    },
+    "FailedOperation": {
+      "oneOf": [
+        {
+          "type": "object",
+          "properties": {
+            "event_id": {
+              "$ref": "#/$defs/WireId"
+            },
+            "operation": {
+              "type": "string",
+              "const": "inbound"
+            },
+            "scope": {
+              "$ref": "#/$defs/Scope"
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "operation",
+            "scope",
+            "event_id"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "attempt_id": {
+              "$ref": "#/$defs/WireId"
+            },
+            "dispatch": {
+              "$ref": "#/$defs/DispatchState"
+            },
+            "operation": {
+              "type": "string",
+              "const": "send"
+            },
+            "scope": {
+              "$ref": "#/$defs/Scope"
+            },
+            "send_id": {
+              "$ref": "#/$defs/WireId"
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "operation",
+            "scope",
+            "send_id",
+            "attempt_id",
+            "dispatch"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "operation": {
+              "type": "string",
+              "const": "session"
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "operation"
+          ]
+        }
+      ]
+    },
+    "FailureCode": {
+      "type": "string",
+      "enum": [
+        "unsupported_message_class",
+        "invalid_attachment",
+        "session_unavailable",
+        "session_fence_mismatch",
+        "authentication_required",
+        "transport_timeout",
+        "provider_rejected",
+        "transport_unavailable"
+      ]
+    },
+    "InboundChange": {
+      "oneOf": [
+        {
+          "type": "object",
+          "properties": {
+            "attachments": {
+              "type": "array",
+              "items": {
+                "$ref": "#/$defs/Attachment"
+              }
+            },
+            "quote": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/Quote"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "text": {
+              "type": "string"
+            },
+            "type": {
+              "type": "string",
+              "const": "message"
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "type",
+            "text",
+            "attachments"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "attachments": {
+              "type": "array",
+              "items": {
+                "$ref": "#/$defs/Attachment"
+              }
+            },
+            "text": {
+              "type": "string"
+            },
+            "type": {
+              "type": "string",
+              "const": "edit"
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "type",
+            "text",
+            "attachments"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "type": {
+              "type": "string",
+              "const": "delete"
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "type"
+          ]
+        }
+      ]
+    },
+    "MediaKind": {
+      "type": "string",
+      "enum": [
+        "document",
+        "image",
+        "audio",
+        "voice_note",
+        "video",
+        "sticker"
+      ]
+    },
+    "Quote": {
+      "oneOf": [
+        {
+          "type": "object",
+          "properties": {
+            "provider_message_id": {
+              "$ref": "#/$defs/WireId"
+            },
+            "state": {
+              "type": "string",
+              "const": "resolved"
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "state",
+            "provider_message_id"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "state": {
+              "type": "string",
+              "const": "unavailable"
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "state"
+          ]
+        }
+      ]
+    },
+    "Receipt": {
+      "oneOf": [
+        {
+          "type": "object",
+          "properties": {
+            "provider_message_id": {
+              "$ref": "#/$defs/WireId"
+            },
+            "state": {
+              "type": "string",
+              "const": "accepted"
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "state",
+            "provider_message_id"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "provider_message_id": {
+              "$ref": "#/$defs/WireId"
+            },
+            "state": {
+              "type": "string",
+              "const": "delivered"
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "state",
+            "provider_message_id"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "provider_message_id": {
+              "$ref": "#/$defs/WireId"
+            },
+            "state": {
+              "type": "string",
+              "const": "read_by_recipient"
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "state",
+            "provider_message_id"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "state": {
+              "type": "string",
+              "const": "marked_read"
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "state"
+          ]
+        }
+      ]
+    },
+    "Scope": {
+      "type": "object",
+      "properties": {
+        "account_id": {
+          "$ref": "#/$defs/WireId"
+        },
+        "binding_id": {
+          "$ref": "#/$defs/WireId"
+        },
+        "chat_id": {
+          "$ref": "#/$defs/WireId"
+        },
+        "chat_kind": {
+          "$ref": "#/$defs/ChatKind"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "binding_id",
+        "account_id",
+        "chat_id",
+        "chat_kind"
+      ]
+    },
+    "SendAction": {
+      "oneOf": [
+        {
+          "type": "object",
+          "properties": {
+            "attachment": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/Attachment"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "quoted_provider_message_id": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/WireId"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "text": {
+              "type": "string"
+            },
+            "type": {
+              "type": "string",
+              "const": "message"
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "type",
+            "text"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "through_provider_message_id": {
+              "$ref": "#/$defs/WireId"
+            },
+            "type": {
+              "type": "string",
+              "const": "mark_read"
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "type",
+            "through_provider_message_id"
+          ]
+        }
+      ]
+    },
+    "SessionState": {
+      "type": "string",
+      "enum": [
+        "connecting",
+        "ready",
+        "disconnected",
+        "authentication_required"
+      ]
+    },
+    "Sha256": {
+      "type": "string",
+      "pattern": "^[0-9a-f]{64}$(?![\\s\\S])"
+    },
+    "VersionV1": {
+      "type": "integer",
+      "format": "uint8",
+      "const": 1,
+      "maximum": 255,
+      "minimum": 0
+    },
+    "WireId": {
+      "type": "string",
+      "pattern": "^[!-~]{1,256}$(?![\\s\\S])"
+    }
+  }
+}
