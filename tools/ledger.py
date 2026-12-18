@@ -7,9 +7,8 @@ task-complete, request-open, request-adopt-question, request-cancel, bind, pause
 wait, dependency-record, dependency-satisfy, goal-update, goal-propose, goal-event,
 goal-iteration-result, goal-iteration-decide, work-read, work-commit, work-fields, work-evidence,
 work-progress, work-unassigned, instructions [--version] (see `ledger.py
-SUBCOMMAND --help`). Every change prints its
-command id first, on stderr. TASK_ID, REQUEST_ID and MESSAGE_ID are the UUIDs
-`snapshot` prints.
+SUBCOMMAND --help`). Every change prints its command id first, on stderr.
+TASK_ID, REQUEST_ID and MESSAGE_ID are the UUIDs `snapshot` prints.
 
 Command IDs hash the subcommand and arguments; goal commands use a fresh id.
 After a lost response rerun the SAME command with its printed --command-id.
