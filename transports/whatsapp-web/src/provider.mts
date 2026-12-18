@@ -4,6 +4,8 @@ import whatsapp from 'whatsapp-web.js';
 import type { LaunchOptions } from 'puppeteer';
 import type { Message, MessageMedia, MessageSendOptions } from 'whatsapp-web.js';
 
+export const { ACK_SERVER, ACK_PLAYED } = whatsapp.MessageAck;
+
 export interface ProviderMessage extends Pick<Message,
   'id' | 'from' | 'to' | 'author' | 'fromMe' | 'body' | 'type' | 'ack' | 'hasMedia' | 'hasQuotedMsg' |
   'latestEditMsgKey' | 'protocolMessageKey' | 'rawData' | 'downloadMedia'> {

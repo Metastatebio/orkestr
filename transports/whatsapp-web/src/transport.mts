@@ -3,9 +3,10 @@ import type {
   Attachment, DispatchState, EnvelopeV1Failure, EnvelopeV1InboundEvent, EnvelopeV1Receipt,
   EnvelopeV1Send, EnvelopeV1Session, FailureCode, MediaKind, Quote, Scope, SessionState,
 } from '../../../tests/contracts/whatsapp/v1/bindings.mjs';
+import type { AckCorrelations, SendCorrelation } from './ack-correlations.mjs';
 import type { CorePort } from './core-peer.mjs';
-import { createMessageMedia, type Provider, type ProviderMessage } from './provider.mjs';
-import { MAX_MEDIA_BYTES, record, sameChat, sequence, sha256, stableId, wireId } from './wire.mjs';
+import { ACK_PLAYED, ACK_SERVER, createMessageMedia, type Provider, type ProviderMessage } from './provider.mjs';
+import { MAX_CONTROL_BYTES, MAX_MEDIA_BYTES, record, sameChat, sequence, sha256, stableId, wireId } from './wire.mjs';
 
 const MEDIA_CLASS = new Map<string, MediaKind>([
   ['image', 'image'], ['document', 'document'], ['audio', 'audio'], ['ptt', 'voice_note'],
@@ -39,6 +40,7 @@ function boundScope(value: unknown): value is Scope {
 
 export class WhatsAppTransport {
   readonly #session = new AbortController();
+  readonly #pendingSends = new Map<string, Set<Promise<unknown>>>();
   #state: SessionState | undefined;
   #sessionSequence = 0n;
   #closing: Promise<void> | undefined;
@@ -50,6 +52,7 @@ export class WhatsAppTransport {
     private readonly physical: { accountId: string; epoch: string; ownId: string },
     private readonly timeoutMs: number,
     private readonly cancelBrowser: () => void,
+    private readonly correlations: AckCorrelations,
   ) {
     core.signal.addEventListener('abort', () => { void this.close().catch(() => {}); }, { once: true });
     provider.on('ready', () => this.#observe(() => {
@@ -67,6 +70,8 @@ export class WhatsAppTransport {
     provider.on('message_revoke_everyone', (message, previous) => this.#observe(() => this.#inbound(previous ?? message, 'delete', undefined, message)));
     provider.on('message_ack', (message, ack) => this.#observe(() => this.#ack(message, ack)));
   }
+
+  get signal() { return this.#session.signal; }
 
   #observe(observe: () => void | Promise<void>) {
     if (this.#session.signal.aborted || this.core.signal.aborted) return;
@@ -116,8 +121,9 @@ export class WhatsAppTransport {
 
   close(): Promise<void> {
     clearTimeout(this.#startupTimer);
+    this.#closing ??= Promise.resolve().then(() => this.provider.destroy()).finally(this.cancelBrowser);
     this.#session.abort();
-    return this.#closing ??= this.provider.destroy().finally(this.cancelBrowser);
+    return this.#closing;
   }
 
   #failure(failed: EnvelopeV1Failure['failed'], code: FailureCode) {
@@ -128,15 +134,43 @@ export class WhatsAppTransport {
     } satisfies EnvelopeV1Failure);
   }
 
-  #ack(message: ProviderMessage, ack: number, send?: EnvelopeV1Send) {
+  async #ack(message: ProviderMessage, ack: number) {
     const chat = message.to;
-    if (this.#state !== 'ready' || !message.fromMe || !wireId(chat) || !chatKind(chat) ||
-        !wireId(message.id._serialized) || !Number.isSafeInteger(ack)) return;
-    // Core correlates raw library observations to recorded attempts by provider ID.
+    const kind = chatKind(chat);
+    const providerId = message.id?._serialized;
+    if (this.#state !== 'ready' || !message.fromMe || !wireId(chat) || !kind ||
+        !wireId(providerId) || !Number.isSafeInteger(ack)) return;
+    const observed = String(Date.now());
+    const pending = [...(this.#pendingSends.get(chat) ?? [])];
+    const identity = this.#providerIdentity(chat, providerId);
+    let correlation = await this.correlations.get(identity);
+    // The browser can emit an ACK before sendMessage returns its generated ID.
+    if (!correlation && pending.length) {
+      await Promise.allSettled(pending);
+      correlation = await this.correlations.get(identity);
+    }
+    this.#reportAck(chat, kind, providerId, ack, observed, correlation);
+  }
+
+  #providerIdentity(chat: string, providerId: string) {
+    return { account_id: this.physical.accountId, chat_id: chat, provider_message_id: providerId };
+  }
+
+  #reportAck(chat: string, kind: Scope['chat_kind'], providerId: string, ack: number, observed: string, correlation?: SendCorrelation) {
+    if (this.signal.aborted || this.core.signal.aborted) return;
+    if (correlation && correlation.dispatchEpoch === this.physical.epoch && ack >= ACK_SERVER && ack <= ACK_PLAYED) {
+      this.core.report({
+        schema_version: 1, kind: 'receipt',
+        scope: { account_id: this.physical.accountId, chat_id: chat, chat_kind: kind, binding_id: correlation.binding_id },
+        session_epoch: this.physical.epoch, attempt_id: correlation.attempt_id, send_id: correlation.send_id,
+        receipt_id: stableId(correlation.attempt_id, 'accepted', providerId), observed_at_ms: observed,
+        result: { state: 'accepted', provider_message_id: providerId },
+      } satisfies EnvelopeV1Receipt);
+    }
     this.core.report({
-      kind: 'provider_ack', account_id: this.physical.accountId, chat_id: chat, session_epoch: this.physical.epoch,
-      provider_message_id: message.id._serialized, observed_at_ms: String(Date.now()), ack,
-      ...(send && { binding_id: send.scope.binding_id, attempt_id: send.attempt_id, send_id: send.send_id }),
+      kind: 'provider_ack', ...this.#providerIdentity(chat, providerId), session_epoch: this.physical.epoch,
+      observed_at_ms: observed, ack,
+      ...(correlation && { binding_id: correlation.binding_id, send_id: correlation.send_id, attempt_id: correlation.attempt_id }),
     });
   }
 
@@ -188,30 +222,36 @@ export class WhatsAppTransport {
       if (!this.core.signal.aborted) fail('session_unavailable', 'not_attempted');
       return;
     }
-    let result: ProviderMessage | undefined;
+    const chat = send.scope.chat_id;
+    const correlation = {
+      binding_id: send.scope.binding_id, send_id: send.send_id, attempt_id: send.attempt_id, dispatchEpoch: send.session_epoch,
+    };
+    const dispatch = timed(async () => {
+      const result = await this.provider.sendMessage(chat, content, options);
+      const providerId = result?.id?._serialized;
+      if (!result?.fromMe || result.to !== chat || !wireId(providerId)) return;
+      // Capture the join even if the Core socket has closed before the provider returns.
+      await this.correlations.remember(this.#providerIdentity(chat, providerId), correlation);
+      return { providerId, ack: result.ack };
+    }, this.signal, this.timeoutMs);
+    const pending = this.#pendingSends.get(chat) ?? new Set();
+    this.#pendingSends.set(chat, pending);
+    pending.add(dispatch);
+    let result: Awaited<typeof dispatch>;
     try {
-      result = await timed(() => this.provider.sendMessage(send.scope.chat_id, content, options), this.#session.signal, this.timeoutMs);
+      result = await dispatch;
     } catch (error) {
       if (!this.core.signal.aborted) fail(error instanceof Error && error.name === 'TimeoutError'
         ? 'transport_timeout' : 'transport_unavailable', 'unknown');
       return;
+    } finally {
+      pending.delete(dispatch);
+      if (!pending.size) this.#pendingSends.delete(chat);
     }
     if (this.core.signal.aborted) return;
-    if (!result?.fromMe || result.to !== send.scope.chat_id || !wireId(result.id?._serialized)) {
-      return fail('transport_unavailable', 'unknown');
-    }
-    if (result.ack < 0) {
-      this.#ack(result, result.ack, send);
-      return fail('provider_rejected', 'unknown');
-    }
-    const providerId = result.id._serialized;
-    this.core.report({
-      schema_version: 1, kind: 'receipt', scope: send.scope, session_epoch: send.session_epoch,
-      attempt_id: send.attempt_id, send_id: send.send_id,
-      receipt_id: stableId(send.attempt_id, 'accepted', providerId), observed_at_ms: String(Date.now()),
-      result: { state: 'accepted', provider_message_id: providerId },
-    } satisfies EnvelopeV1Receipt);
-    this.#ack(result, result.ack, send);
+    if (!result || !Number.isSafeInteger(result.ack)) return fail('transport_unavailable', 'unknown');
+    this.#reportAck(chat, send.scope.chat_kind, result.providerId, result.ack, String(Date.now()), correlation);
+    if (result.ack < 0) return fail('provider_rejected', 'unknown');
   }
 
   async #inbound(message: ProviderMessage, type: 'message' | 'edit' | 'delete', editText?: string, revoked?: ProviderMessage) {
@@ -256,10 +296,12 @@ export class WhatsAppTransport {
     if (this.#session.signal.aborted) return;
     const attachments = attachment ? [attachment] : [];
     const text = editText ?? message.body;
-    this.core.report({
+    const completion = {
       ...envelope,
       change: type === 'edit' ? { type, attachments, text } : { type, attachments, text, ...(quote && { quote }) },
-    } satisfies EnvelopeV1InboundEvent);
+    } satisfies EnvelopeV1InboundEvent;
+    if (Buffer.byteLength(JSON.stringify(completion)) > MAX_CONTROL_BYTES) return fail('unsupported_message_class');
+    this.core.report(completion);
   }
 
   async #quote(message: ProviderMessage, chat: string): Promise<Quote> {

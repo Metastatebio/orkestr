@@ -31,7 +31,7 @@ and the tracked files. Do not edit by hand; CI regenerates it and fails on a dif
 | [`skills`](../../skills/README.md) | Agent skills shipped with the product. | 2 | Markdown 2 |
 | [`tests`](../../tests/README.md) | Cross-component Python tests (execution, identity, intake, boundaries), policy tests in Node and contract fixtures. | 139 | Python 109, JS/TS 9, JSON 7, YAML 4, Markdown 2 |
 | [`tools`](../../tools/README.md) | Operator and CI helper scripts: hygiene scanner, README and code-map checks, desktop control, timers, alerts and the ledger tools. | 62 | Python 50, JSON 2, Markdown 1, SQL 1 |
-| [`transports`](../../transports/README.md) | Transport leaves exchange provider data with Core through the versioned service contracts. | 13 | JSON 3, Markdown 2 |
+| [`transports`](../../transports/README.md) | Transport leaves exchange provider data with Core through the versioned service contracts. | 14 | JSON 3, Markdown 2 |
 | [`vendor`](../../vendor/README.md) | Vendored third-party source. | 58 | Rust 51, Markdown 2, JSON 1, TOML 1 |
 
 ## Architecture decisions

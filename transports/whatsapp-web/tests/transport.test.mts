@@ -1,22 +1,24 @@
 import assert from 'node:assert/strict';
-import { EventEmitter } from 'node:events';
+import { EventEmitter, once } from 'node:events';
 import { mkdtemp, readdir, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { setImmediate } from 'node:timers/promises';
-import { test } from 'node:test';
+import { after, test } from 'node:test';
 import whatsapp from 'whatsapp-web.js';
 import type { MessageMedia, MessageSendOptions } from 'whatsapp-web.js';
 import exchange from '../../../tests/contracts/whatsapp/v1/exchange.json' with { type: 'json' };
 import type { EnvelopeV1, EnvelopeV1Send, Scope } from '../../../tests/contracts/whatsapp/v1/bindings.mjs';
+import { AckCorrelations } from '../src/ack-correlations.mjs';
 import type { CorePort, Frame } from '../src/core-peer.mjs';
 import { createProvider, type Provider, type ProviderEvents, type ProviderMessage } from '../src/provider.mjs';
 import { WhatsAppTransport } from '../src/transport.mjs';
-import { record, sha256, validateEnvelope } from '../src/wire.mjs';
+import { MAX_CONTROL_BYTES, record, sha256, validateEnvelope } from '../src/wire.mjs';
 
 const scope: Scope = { account_id: 'fixture-account', chat_id: '100-200@g.us', chat_kind: 'group', binding_id: 'fixture-binding' };
 const ownId = '123@c.us';
 const epoch = '9007199254740993';
+const nextEpoch = '9007199254740994';
 const text = '  Grüße 👎\r\n\n';
 const bytes = Buffer.from([0, 0x80, 0xff, 13, 10]);
 const send: EnvelopeV1Send = {
@@ -50,7 +52,7 @@ class MockProvider extends EventEmitter<ProviderEvents> implements Provider {
   }
 }
 
-class MockCore implements CorePort {
+class MockCore extends EventEmitter implements CorePort {
   #controller = new AbortController();
   get signal() { return this.#controller.signal; }
   reports: EnvelopeV1[] = [];
@@ -68,8 +70,10 @@ class MockCore implements CorePort {
     }
   }
   report(value: unknown) {
+    assert(Buffer.byteLength(JSON.stringify(value)) <= MAX_CONTROL_BYTES);
     if (record(value) && value.kind === 'provider_ack') {
       this.acks.push(value);
+      this.emit('ack', value);
       return;
     }
     assert(validateEnvelope(value), JSON.stringify(validateEnvelope.errors));
@@ -78,20 +82,29 @@ class MockCore implements CorePort {
   close() { this.#controller.abort(); }
 }
 
-function setup(core = new MockCore(), sessionEpoch = epoch) {
+const temporaryDirectories: string[] = [];
+after(() => Promise.all(temporaryDirectories.map(directory => rm(directory, { recursive: true }))));
+
+async function setup(core = new MockCore(), sessionEpoch = epoch, directory?: string) {
+  if (!directory) {
+    directory = await mkdtemp(join(tmpdir(), 'orkestr-wa-acks-'));
+    temporaryDirectories.push(directory);
+  }
+  const correlations = await AckCorrelations.open(directory);
   const provider = new MockProvider();
-  const transport = new WhatsAppTransport(core, provider, { accountId: scope.account_id, epoch: sessionEpoch, ownId }, 1000, () => {});
-  return { core, provider, transport };
+  const transport = new WhatsAppTransport(core, provider, { accountId: scope.account_id, epoch: sessionEpoch, ownId },
+    1000, () => {}, correlations);
+  return { core, provider, transport, directory };
 }
 
-async function ready({ transport, provider }: ReturnType<typeof setup>) {
+async function ready({ transport, provider }: Awaited<ReturnType<typeof setup>>) {
   await transport.start();
   provider.emit('ready');
   await setImmediate();
 }
 
 test('disconnect fences the old client and a fresh Core epoch explicitly reconnects', async () => {
-  const first = setup();
+  const first = await setup();
   await ready(first);
   first.provider.emit('disconnected', 'CONFLICT');
   await setImmediate();
@@ -104,19 +117,19 @@ test('disconnect fences the old client and a fresh Core epoch explicitly reconne
   assert.equal(first.provider.calls.length, 0);
   assert.deepEqual(first.core.reports.filter(r => r.kind === 'session').map(r => [r.state, r.sequence]),
     [['connecting', '1'], ['ready', '2'], ['disconnected', '3']]);
-  const second = setup(new MockCore(), '9007199254740994');
+  const second = await setup(new MockCore(), nextEpoch);
   await ready(second);
   await second.transport.dispatch(send);
   assert.equal(second.provider.calls.length, 0);
   assert.equal(second.core.reports.find(r => r.kind === 'failure')?.code, 'session_fence_mismatch');
-  await second.transport.dispatch({ ...send, session_epoch: '9007199254740994' });
+  await second.transport.dispatch({ ...send, session_epoch: nextEpoch });
   assert.equal(second.provider.calls.length, 1);
   await second.transport.close();
 });
 
 test('an authentication failure fences sends and a later ready callback', async () => {
   for (const event of ['auth_failure', 'qr', 'ready'] as const) {
-    const { core, provider, transport } = setup();
+    const { core, provider, transport } = await setup();
     await transport.start();
     provider.account = '999@c.us';
     provider.emit(event);
@@ -131,13 +144,13 @@ test('an authentication failure fences sends and a later ready callback', async 
 });
 
 test('duplicates retain stable identity and Core sequence across sessions', async () => {
-  const first = setup();
+  const first = await setup();
   await ready(first);
   first.provider.emit('message_create', message());
   first.provider.emit('message_create', message());
   await setImmediate();
   await first.transport.close();
-  const second = setup(new MockCore(), '9007199254740994');
+  const second = await setup(new MockCore(), nextEpoch);
   await ready(second);
   second.provider.emit('message_create', message());
   await setImmediate();
@@ -151,7 +164,7 @@ test('duplicates retain stable identity and Core sequence across sessions', asyn
 });
 
 test('edits require a provider mutation key and deletes refer to the original message', async () => {
-  const fixture = setup();
+  const fixture = await setup();
   await ready(fixture);
   const { core, provider, transport } = fixture;
   const original = message();
@@ -169,8 +182,28 @@ test('edits require a provider mutation key and deletes refer to the original me
   await transport.close();
 });
 
+test('an oversized inbound completion reports a bounded failure and the next event is forwarded', async () => {
+  const fixture = await setup();
+  await ready(fixture);
+  const { core, provider, transport } = fixture;
+  // The text alone fits as UTF-8. JSON escapes push the framed completion over the limit.
+  provider.emit('message_create', message({ body: 'ä\u0000'.repeat(35_000) }));
+  await setImmediate();
+  const observation = core.requests.find(r => r.method === 'observe_inbound')?.value;
+  assert(record(observation));
+  const failure = core.reports.find(r => r.kind === 'failure');
+  assert.equal(failure?.code, 'unsupported_message_class');
+  assert.deepEqual(failure.failed, { operation: 'inbound', scope, event_id: observation.event_id });
+  assert(!core.reports.some(r => r.kind === 'inbound_event'));
+  assert.equal(core.signal.aborted, false);
+  provider.emit('message_create', message({ id: { ...message().id, _serialized: 'next-message' } }));
+  await setImmediate();
+  assert.deepEqual(core.reports.filter(r => r.kind === 'inbound_event').map(r => r.provider_message_id), ['next-message']);
+  await transport.close();
+});
+
 test('media stages separate binary bytes, preserves caption and checks the send digest', async () => {
-  const fixture = setup();
+  const fixture = await setup();
   await ready(fixture);
   const { core, provider, transport } = fixture;
   const media = new whatsapp.MessageMedia('image/png', bytes.toString('base64'), 'synthetic.png');
@@ -206,7 +239,7 @@ test('media stages separate binary bytes, preserves caption and checks the send 
 });
 
 test('byte-exact send forwards raw ack values and reports acceptance separately', async () => {
-  const fixture = setup();
+  const fixture = await setup();
   await ready(fixture);
   const { core, provider, transport } = fixture;
   await transport.dispatch(send);
@@ -217,8 +250,11 @@ test('byte-exact send forwards raw ack values and reports acceptance separately'
   const accepted = core.reports.find(r => r.kind === 'receipt');
   assert.deepEqual(accepted?.result, { state: 'accepted', provider_message_id: 'original-message' });
   assert.equal(accepted?.attempt_id, send.attempt_id);
+  const observed = once(core, 'ack', { signal: AbortSignal.timeout(1000) });
   provider.emit('message_ack', message({ fromMe: true, to: scope.chat_id }), 3);
-  await setImmediate();
+  const [delivery] = await observed;
+  assert.equal(delivery.send_id, send.send_id);
+  assert.equal(delivery.attempt_id, send.attempt_id);
   assert.deepEqual(core.acks.map(a => record(a) && a.ack), [1, 3]);
   await transport.dispatch({ ...send, action: { type: 'mark_read', through_provider_message_id: 'proof' } });
   assert.equal(provider.calls.length, 1);
@@ -226,8 +262,81 @@ test('byte-exact send forwards raw ack values and reports acceptance separately'
   await transport.close();
 });
 
+test('a pending send keeps its raw ID and only a positive async ack yields acceptance', async () => {
+  const fixture = await setup();
+  await ready(fixture);
+  const { core, provider, transport } = fixture;
+  const localMessage = message({ fromMe: true, to: scope.chat_id, ack: whatsapp.MessageAck.ACK_PENDING });
+  provider.result = async () => localMessage;
+  await transport.dispatch(send);
+  assert(!core.reports.some(r => r.kind === 'receipt'));
+  assert.deepEqual(core.acks.map(a => record(a) && [a.ack, a.provider_message_id, a.send_id, a.attempt_id]),
+    [[0, localMessage.id._serialized, send.send_id, send.attempt_id]]);
+  const observed = once(core, 'ack', { signal: AbortSignal.timeout(1000) });
+  provider.emit('message_ack', localMessage, whatsapp.MessageAck.ACK_SERVER);
+  await observed;
+  assert.deepEqual(core.reports.find(r => r.kind === 'receipt')?.result,
+    { state: 'accepted', provider_message_id: localMessage.id._serialized });
+  await transport.close();
+});
+
+test('a fresh epoch correlates replayed acks even when the previous Core socket lost the whole send result', async () => {
+  const first = await setup();
+  await ready(first);
+  const outgoing = message({ fromMe: true, to: scope.chat_id, ack: whatsapp.MessageAck.ACK_PENDING });
+  first.provider.result = async () => outgoing;
+  const report = first.core.report.bind(first.core);
+  first.core.report = value => {
+    if (record(value) && (value.kind === 'receipt' || value.kind === 'provider_ack')) first.core.close();
+    else report(value);
+  };
+  await first.transport.dispatch(send);
+  await first.transport.close();
+  assert(first.core.signal.aborted);
+  assert.deepEqual(first.core.acks, []);
+  assert(!first.core.reports.some(r => r.kind === 'receipt'));
+
+  const second = await setup(new MockCore(), nextEpoch, first.directory);
+  await ready(second);
+  for (const chat of ['999@g.us', scope.chat_id, scope.chat_id]) {
+    const observed = once(second.core, 'ack', { signal: AbortSignal.timeout(1000) });
+    second.provider.emit('message_ack', { ...outgoing, to: chat }, whatsapp.MessageAck.ACK_READ);
+    const [ack] = await observed;
+    assert.equal(ack.session_epoch, nextEpoch);
+    assert.equal(ack.provider_message_id, outgoing.id._serialized);
+    assert.equal(ack.chat_id, chat);
+    assert.deepEqual([ack.binding_id, ack.send_id, ack.attempt_id], chat === scope.chat_id
+      ? [scope.binding_id, send.send_id, send.attempt_id] : [undefined, undefined, undefined]);
+  }
+  assert.equal(second.provider.calls.length, 0);
+  assert(!second.core.reports.some(r => r.kind === 'receipt'));
+  await second.transport.close();
+});
+
+test('an ack emitted inside the provider send call uses the exact returned ID', { timeout: 2000 }, async () => {
+  const fixture = await setup();
+  await ready(fixture);
+  const { core, provider, transport } = fixture;
+  const outgoing = message({ fromMe: true, to: scope.chat_id, ack: whatsapp.MessageAck.ACK_PENDING });
+  provider.result = async () => {
+    provider.emit('message_ack', outgoing, whatsapp.MessageAck.ACK_DEVICE);
+    return outgoing;
+  };
+  const observed = new Promise<unknown>(resolve => core.on('ack', ack => {
+    if (ack.ack === whatsapp.MessageAck.ACK_DEVICE) resolve(ack);
+  }));
+  await transport.dispatch(send);
+  const ack = await observed;
+  assert(record(ack));
+  assert.equal(ack.provider_message_id, outgoing.id._serialized);
+  assert.equal(ack.binding_id, scope.binding_id);
+  assert.equal(ack.send_id, send.send_id);
+  assert.equal(ack.attempt_id, send.attempt_id);
+  await transport.close();
+});
+
 test('a missing result, a raw negative ack and a disconnect after dispatch stay unknown', async () => {
-  const fixture = setup();
+  const fixture = await setup();
   await ready(fixture);
   const { core, provider, transport } = fixture;
   provider.result = async () => undefined;
