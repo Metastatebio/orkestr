@@ -165,6 +165,8 @@ class Peer:
             request_key='mcp:'+hashlib.sha256(canonical([self.call,name])).hexdigest()
             budget_ms=int((self.deadline-time.monotonic()-3)*1000)
             require(budget_ms>1000,'managed_call_deadline')
+            if getattr(gateway,'journal',None) is not None:
+                self.ingress.runs.attach(self)
             self.job=gateway.start(name,self.source,arguments,request_key,int(time.time()*1000)+budget_ms)
             raise BlockingIOError()
         require(type(name) is str and name in (*NAMES,'orkestr_desk_login','orkestr_root_request_submit'),'managed_mcp_tool')

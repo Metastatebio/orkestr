@@ -193,6 +193,13 @@ async fn populated_payload_prefix_upgrade_preserves_all_rows_and_foreign_links()
     conn.close().await.unwrap();
     let store = Store::open(&dir.db()).await.unwrap();
     let mut conn = raw(&dir.db()).await;
+    for table in [
+        "capability_dispatch_bindings",
+        "capability_dispatch_no_receipt",
+        "capability_watcher_read_tokens",
+    ] {
+        expected.insert(table.into(), vec![]);
+    }
     assert_eq!(rows(&mut conn).await, expected);
     for table in [
         "owner_input_retirements",

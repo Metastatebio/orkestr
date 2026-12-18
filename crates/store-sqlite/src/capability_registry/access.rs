@@ -3,21 +3,25 @@ use crate::{
     conversation_resources::owned,
     production_runtime::{agent_grant_turn, unavailable_conversation},
 };
+#[cfg(test)]
 use orkestr_v2_contracts::capability::{Operation, OperationName};
+#[cfg(test)]
 use sha2::{Digest, Sha256};
 use uuid::Uuid;
 
+#[cfg(test)]
 const MAX_INVOCATION_TIMEOUT_MS: i64 = 5 * 60 * 1000;
 const DENIED: ResourceError = ResourceError::NotFound;
-const TURN_REFUSALS: (&str, &str) = ("capability_chat_unavailable", "capability_no_running_turn");
+pub(super) const TURN_REFUSALS: (&str, &str) =
+    ("capability_chat_unavailable", "capability_no_running_turn");
 
 pub enum RegistryViewer<'a> {
     OwnerBrowser(&'a str),
     RunningAgent(&'a str),
 }
 
-/// Input from the trusted gateway after schema validation and package
-/// verification. The HTTP registry does not expose a dispatch endpoint.
+/// Historical registry fixture input. Production uses the broker binding.
+#[cfg(test)]
 pub struct CapabilityCall<'a> {
     /// Stable caller-generated ID, retained before asking Core to dispatch.
     pub request_id: Uuid,
@@ -30,6 +34,7 @@ pub struct CapabilityCall<'a> {
     pub arguments: &'a [u8],
 }
 
+#[cfg(test)]
 pub struct AuthorizedInvocation {
     pub id: Uuid,
     pub deadline_at_ms: i64,
@@ -38,12 +43,14 @@ pub struct AuthorizedInvocation {
     pub core_read: Option<read::ReadToken>,
 }
 
+#[cfg(test)]
 pub enum InvocationAuthorization {
     Start(AuthorizedInvocation),
     /// Core already recorded this request. A replay has no dispatch authority.
     Recorded(InvocationReceipt),
 }
 
+#[cfg(test)]
 #[derive(FromRow)]
 pub struct InvocationReceipt {
     capability_seq: i64,
@@ -167,6 +174,7 @@ impl Store {
     /// Check all gates and append the start receipt in one transaction at
     /// dispatch time. A revoke/disable committed before this check takes
     /// effect immediately. In-flight work must settle before finalization.
+    #[cfg(test)]
     pub async fn authorize_capability_call(
         &self,
         grant: &str,
@@ -254,25 +262,29 @@ impl Store {
         }))
     }
 
-    /// The runner's hard deadline is a fence on execution and side effects.
-    /// Expiring a receipt never retries work, even if its start reply was lost.
+    /// Reconcile legacy registry-only receipts. The legacy gateway had no
+    /// start route. A dispatch binding always requires broker stop evidence.
     pub async fn reconcile_expired_capability_calls(&self) -> Result<u64> {
         let mut tx = self.registry_write().await?;
+        let now = now_ms();
         let expired = sqlx::query(
             "UPDATE capability_audit SET outcome='timed_out',duration_ms=deadline_at_ms-at_ms
-             WHERE outcome='running' AND deadline_at_ms<=?",
+             WHERE outcome='running' AND deadline_at_ms<=? AND NOT EXISTS (
+                 SELECT 1 FROM capability_dispatch_bindings d WHERE d.receipt_seq=capability_audit.seq)",
         )
-        .bind(now_ms())
+        .bind(now)
         .execute(&mut *tx)
         .await
         .map_err(unavailable)?
         .rows_affected();
+        super::dispatch::recovery::alert_overdue(&mut tx, now).await?;
         self.commit_registry_write(tx).await?;
         Ok(expired)
     }
 
     /// Complete a Core-issued receipt. Trusted callers settle cancelled work
     /// only once the runner is known to have stopped. Replays are idempotent.
+    #[cfg(test)]
     pub async fn finish_capability_call(&self, id: Uuid, result: InvocationOutcome) -> Result<()> {
         let result = match result {
             InvocationOutcome::Succeeded => "succeeded",
@@ -285,7 +297,8 @@ impl Store {
         let id = id.to_string();
         let updated: Option<i64> = sqlx::query_scalar(
             "UPDATE capability_audit SET outcome=?,duration_ms=max(0,?-at_ms)
-             WHERE invocation_id=? AND outcome='running' AND deadline_at_ms>? RETURNING capability_seq",
+             WHERE invocation_id=? AND outcome='running' AND deadline_at_ms>? AND NOT EXISTS (
+                 SELECT 1 FROM capability_dispatch_bindings d WHERE d.receipt_seq=capability_audit.seq) RETURNING capability_seq",
         )
         .bind(result)
         .bind(now)

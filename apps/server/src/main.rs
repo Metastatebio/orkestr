@@ -327,10 +327,10 @@ async fn serve() -> Result<(), Box<dyn std::error::Error>> {
     let timer_state = state.clone();
     let restricted_state = state.clone();
     #[cfg(target_os = "linux")]
-    let discovery = if std::env::var("ORKESTR_V2_CAPABILITY_GATEWAY_ENABLED").as_deref() == Ok("1")
-    {
-        match orkestr_v2_server::serve_gateway_discovery(state.clone(), &home) {
-            Ok(discovery) => Some(discovery),
+    let discovery = {
+        let enabled = std::env::var("ORKESTR_V2_CAPABILITY_GATEWAY_ENABLED").as_deref() == Ok("1");
+        match orkestr_v2_server::serve_gateway_discovery(state.clone(), &home, enabled).await {
+            Ok(discovery) => discovery,
             Err(error) => {
                 eprintln!(
                     "capability registry: discovery socket unavailable ({})",
@@ -339,8 +339,6 @@ async fn serve() -> Result<(), Box<dyn std::error::Error>> {
                 None
             }
         }
-    } else {
-        None
     };
     let mut app = router_with_google_catalog(state, catalog);
     if let Some(dist) = std::env::var_os("ORKESTR_V2_UI_DIST") {

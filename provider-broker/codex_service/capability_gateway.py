@@ -30,6 +30,7 @@ import os
 from pathlib import Path
 import pwd
 import re
+import secrets
 import selectors
 import shutil
 import socket
@@ -42,6 +43,7 @@ import threading
 import time
 import uuid
 
+from . import capability_dispatch as dispatch
 from .contract import Refused, canonical, identifier, require, unique
 
 FAMILY = 'orkestr_capability'
@@ -241,20 +243,14 @@ def discovery_status(reason=None):
 
 
 class CoreHttp:
-    """Core's broker-only running-agent registry view over a private Unix socket.
+    """Private Core transport. Authenticate Core before writing any header."""
 
-    `authorize_capability_call` and `finish_capability_call` are not on Core's
-    HTTP surface (W1-02 keeps dispatch off the registry routes). Until Core
-    exposes a dispatch binding for this gateway, a call is refused before any
-    runner exists. See the W1-04 proposal for that binding.
-    """
-
-    # W1-04b sets this only after the dispatch route and its fencing are implemented.
     DISPATCH_VERSION = None
 
-    def __init__(self, path, grants, authority_uid, timeout=CORE_TIMEOUT_S):
+    def __init__(self, path, grants, authority_uid, timeout=CORE_TIMEOUT_S, selected=None):
         self.path, self.grants = Path(path), grants
         self.authority_uid, self.timeout = authority_uid, timeout
+        self.selected = selected
 
     def _connect(self):
         reason = 'capability_core_peer'
@@ -294,35 +290,79 @@ class CoreHttp:
         raise Refused('capability_registry_page_bound')
 
     def _get(self, path, grant):
+        return self._request('GET', path, grant)
+
+    def _request(self, method, path, grant=None, bearer=None, value=None, settle_token=None):
         connection = http.client.HTTPConnection('localhost', timeout=self.timeout)
         try:
             connection.sock = self._connect()
-            connection.putrequest('GET', path, skip_accept_encoding=True)
+            connection.putrequest(method, path, skip_accept_encoding=True)
             connection.putheader('Accept', 'application/json')
-            connection.putheader(GRANT_HEADER, grant)
-            connection.endheaders()
+            if grant is not None:
+                connection.putheader(GRANT_HEADER, grant)
+            if settle_token is not None:
+                connection.putheader(dispatch.SETTLE_TOKEN_HEADER, settle_token)
+            if bearer is not None:
+                connection.putheader(dispatch.BROKER_HEADER, bearer)
+            body = None if value is None else canonical(value)
+            if body is not None:
+                connection.putheader('Content-Type', 'application/json')
+                connection.putheader('Content-Length', str(len(body)))
+            connection.endheaders(body)
             response = connection.getresponse()
             body = response.read(MAX_CORE_BODY + 1)
         except (OSError, http.client.HTTPException):
             raise Refused('capability_core_unavailable') from None
         finally:
             connection.close()
-        # 401/404: grant or conversation refused; 409: no running turn.
+        if response.status == 409 and path == dispatch.SETTLE:
+            raise dispatch.SettlementConflict('capability_core_denied')
         require(response.status not in (401, 403, 404, 409), 'capability_core_denied')
         require(response.status == 200 and len(body) <= MAX_CORE_BODY, 'capability_core_unavailable')
-        try:
-            return json.loads(body.decode('utf-8', 'strict'), object_pairs_hook=unique)
-        except (ValueError, UnicodeError, Refused):
-            raise Refused('capability_registry_reply') from None
-
-    def dispatch_available(self, conversation):
-        return False
+        return _json(body, 'capability_registry_reply')
 
     def authorize(self, conversation, call):
         raise Refused('capability_dispatch_unavailable')
 
-    def finish(self, invocation, outcome):
-        raise Refused('capability_dispatch_unavailable')
+    def dispatch_credentials(self, scope):
+        require(self.selected is not None and self.selected == self.DISPATCH_VERSION,
+                'capability_dispatch_unavailable')
+        return (conversation_grant(self.grants, identifier(scope['conversation_id']), self.authority_uid),
+                _hex(dispatch.broker_credential(), 64, 'capability_credentials_custody'))
+
+    def dispatch_available(self, scope):
+        if self.selected is None or self.selected != self.DISPATCH_VERSION:
+            return False
+        try:
+            reply = self._request('GET', dispatch.START + '?' + dispatch.readiness_query(scope),
+                                  *self.dispatch_credentials(scope))
+            return (type(reply) is dict and type(reply.get('dispatch_version')) is int
+                    and reply == {'dispatch_version': self.selected})
+        except Refused:
+            return False
+
+    def claim_watcher(self, binding, credentials):
+        response = self._request('POST', dispatch.START, *credentials, value={'watch': binding})
+        require(type(response) is dict and response.get('dispatch_version') == self.selected,
+                'capability_authorization_reply')
+        return response.get('claim')
+
+    def authorize_dispatch(self, call, credentials):
+        reply = self._request('POST', dispatch.START, *credentials, value=call)
+        require(type(reply) is dict and reply.get('dispatch_version') == self.selected,
+                'capability_authorization_reply')
+        return reply
+
+    def settle_dispatch(self, call, outcome, stop, token):
+        reply = self._request('POST', dispatch.SETTLE, settle_token=token,
+                              value={'scope': call['scope'], 'invocation': call['invocation'],
+                                     'outcome': outcome, 'stop': stop})
+        if reply in ({'state': 'no_receipt'}, {'state': 'abandoned'}):
+            return False
+        require(type(reply) is dict and set(reply) == {'outcome', 'deadline_at_ms'}
+                and reply['outcome'] == outcome and reply['deadline_at_ms'] == call['deadline_at_ms'],
+                'capability_settlement_unknown')
+        return True
 
 
 # --- Installed packages --------------------------------------------------------
@@ -417,7 +457,7 @@ class Package:
         require(entry['state'] in (None, '/var/lib/orkestr/cap/' + self.id), reason)
         self.state = entry['state']
         operations = entry['operations']
-        require(type(operations) is dict and 0 < len(operations) <= 64, reason)
+        require(type(operations) is dict and len(operations) <= 64, reason)
         self.operations = {}
         for name, operation in operations.items():
             _match(OPERATION, name, 64, reason)
@@ -446,12 +486,12 @@ class Package:
     def verify_manifest(self):
         reason = 'capability_package_changed'
         manifest = _json(self.verified(MANIFEST, MAX_SCHEMA), reason)
-        require(type(manifest) is dict and {'state', 'operations'} <= set(manifest)
-                and manifest.get('schema_version') == 1 and manifest.get('kind') == 'host_tool'
+        kind = 'host_tool' if self.operations else 'watcher'
+        require(type(manifest) is dict and manifest.get('schema_version') == 1 and manifest.get('kind') == kind
                 and manifest.get('id') == self.id and manifest.get('version') == self.version
                 and manifest.get('permissions') == list(self.permissions)
-                and manifest.get('secrets') == list(self.secrets), reason)
-        state, rows = manifest['state'], manifest['operations']
+                and manifest.get('secrets', []) == list(self.secrets), reason)
+        state, rows = manifest.get('state'), manifest.get('operations', [])
         require((state is None and self.state is None) or
                 (type(state) is dict and self.state is not None and state.get('path') == self.state), reason)
         require(type(rows) is list and len(rows) == len(self.operations), reason)
@@ -460,7 +500,12 @@ class Package:
             require(type(operation) is dict and type(operation.get('name')) is str
                     and expected.pop(operation['name'], None) == operation, reason)
 
-    def operation(self, name):
+    def operation(self, name, watcher=False):
+        if watcher:
+            require(not self.operations and not self.state and not self.secrets
+                    and self.files.get('bin/' + name, {}).get('executable') is True
+                    and all(p.startswith('core:read:') for p in self.permissions), 'capability_operation_not_found')
+            return {'name': name, 'permissions': self.permissions, 'input_schema': None}
         operation = self.operations.get(name)
         require(operation is not None, 'capability_operation_not_found')
         return operation
@@ -491,9 +536,9 @@ class Package:
             require(total <= MAX_PACKAGE, 'capability_package_custody')
             yield relative, raw, meta['executable']
 
-    def snapshot(self, name, invocation, staging):
+    def snapshot(self, name, invocation, staging, watcher=False):
         """Populate a private chroot from the exact bytes hashed on this read."""
-        self.operation(name)
+        self.operation(name, watcher=watcher)
         directory = Path(tempfile.mkdtemp(prefix='runner-' + invocation + '-', dir=staging))
         root = directory / 'root'
         try:
@@ -696,7 +741,10 @@ class Plan:
 class SystemdRunner:
     """One bounded, isolated transient unit per invocation (runner ABI v1)."""
 
-    FIELDS = frozenset({'systemd_run', 'systemctl', 'areas', 'egress', 'identities', 'credential_socket'})
+    FIELDS = frozenset({'systemd_run', 'systemctl', 'areas', 'egress', 'identities',
+                        'credential_socket', 'core_read_peer'})
+    environment = RUNNER_ENV
+    unit_name = staticmethod(lambda invocation: unit_name(invocation))
 
     def __init__(self, config, custody=_root_custody):
         validate_runner(config)
@@ -707,11 +755,12 @@ class SystemdRunner:
                        for name, row in config.get('egress', {}).items()}
         self.identities = dict(config.get('identities', {}))
         self.credential_socket = config.get('credential_socket')
+        self.core_read_peer = config.get('core_read_peer')
         self.unconfirmed = {}
 
-    def prepare(self, package, name):
-        mounts, endpoints, credentials = {}, set(), []
-        for permission in package.operation(name)['permissions']:
+    def prepare(self, package, name, watcher=False):
+        mounts, endpoints, credentials, core_read = {}, set(), [], False
+        for permission in package.operation(name, watcher=watcher)['permissions']:
             kind, verb, target = permission.split(':')
             if kind == 'fs' and verb in ('read', 'write'):
                 require(target in self.areas, 'capability_permission_unsupported')
@@ -719,6 +768,8 @@ class SystemdRunner:
             elif kind == 'net' and verb == 'egress':
                 require(target in self.egress, 'capability_permission_unsupported')
                 endpoints.add(self.egress[target])
+            elif kind == 'core' and verb == 'read' and self.core_read_peer is not None:
+                core_read = True
             elif permission == 'credential:read:granted':
                 require(self.credential_socket is not None, 'capability_credentials_unavailable')
                 credentials = list(package.secrets)
@@ -730,8 +781,13 @@ class SystemdRunner:
             mounts['state'] = (package.state, True)
         require(identity is not None or not endpoints and all(not writable for _, writable in mounts.values()),
                 'capability_runner_identity')
-        return Plan(package, name, mounts.items(), sorted(endpoints, key=lambda x: (x[0].version, x[0], x[1])),
+        require(not core_read or not endpoints and not mounts and identity is None,
+                'capability_read_runner_isolation')
+        plan = Plan(package, name, mounts.items(), sorted(endpoints, key=lambda x: (x[0].version, x[0], x[1])),
                     credentials, identity)
+        plan.core_read = core_read
+        plan.watcher = watcher
+        return plan
 
     def dedicated_identity(self, user):
         try:
@@ -745,7 +801,7 @@ class SystemdRunner:
                 'capability_runner_identity')
         return account.pw_uid, account.pw_gid
 
-    def command(self, plan, snapshot, mounts, invocation, conversation, deadline_ms, remaining_ms):
+    def command(self, plan, snapshot, mounts, invocation, conversation, deadline_ms, remaining_ms, delivery=None):
         unit = unit_name(invocation)
         gate = _literal_path(str(snapshot.gate), 'capability_runner_configuration')
         properties = [*HARDENING, 'Slice=' + SLICE, 'KillMode=control-group', 'SendSIGKILL=yes',
@@ -759,7 +815,14 @@ class SystemdRunner:
             properties.append('DynamicUser=yes')
         else:
             properties.extend(('User=%d' % plan.identity[0], 'Group=%d' % plan.identity[1]))
-        if plan.endpoints:
+        if delivery is not None:
+            timer = dispatch.guard_name(unit) + '.timer'
+            properties.extend(('BindsTo=' + timer, 'After=' + timer, 'KillSignal=SIGKILL'))
+        if delivery is not None and delivery.get('core_read'):
+            properties.extend(('PrivateNetwork=yes', 'RestrictAddressFamilies=AF_UNIX', 'IPAddressDeny=any',
+                               'BindReadOnlyPaths=' + delivery['socket'] + ':' + dispatch.RUNNER_SOCKET,
+                               'SupplementaryGroups=' + str(delivery['gid'])))
+        elif plan.endpoints:
             properties.append('RestrictAddressFamilies=AF_INET AF_INET6')
         else:
             properties.extend(('PrivateNetwork=yes', 'RestrictAddressFamilies=AF_INET AF_INET6',
@@ -771,19 +834,25 @@ class SystemdRunner:
                               ('BindPaths' if writable else 'BindReadOnlyPaths', source, destination))
             if writable:
                 properties.append('ReadWritePaths=+' + destination)
-        properties += ['LoadCredential=%s:%s' % (name, self.credential_socket) for name in plan.credentials]
+        if delivery is not None:
+            properties.extend('LoadCredential=%s:%s' % (name, path) for name, path in delivery['files'].items())
+        else:
+            require(not plan.credentials, 'capability_credentials_unavailable')
         environment = {'ORKESTR_CAPABILITY_ID': plan.package.id, 'ORKESTR_CAPABILITY_VERSION': plan.package.version,
                        'ORKESTR_CAPABILITY_OPERATION': plan.operation, 'ORKESTR_CAPABILITY_INVOCATION': invocation,
                        'ORKESTR_CAPABILITY_CONVERSATION': conversation,
                        'ORKESTR_CAPABILITY_DEADLINE_MS': str(deadline_ms)}
+        if delivery is not None and delivery.get('core_read'):
+            environment['ORKESTR_CORE_READ_SOCKET'] = dispatch.RUNNER_SOCKET
+            environment['ORKESTR_CORE_READ_UID'] = str(delivery['uid'])
         return unit, [self.systemd_run, '--quiet', '--wait', '--pipe', '--service-type=exec',
                       '--unit=' + unit, *('--property=' + p for p in properties),
                       *('--setenv=%s=%s' % item for item in sorted(environment.items())),
                       '--', '/bin/' + plan.operation]
 
-    def firewall(self, uid, endpoints, timeout):
+    def firewall(self, uid, endpoints, timeout, invocation=None):
         """Install the whole UID policy atomically before systemd receives a start."""
-        table = 'orkestr_cap_%d' % uid
+        table = ('orkestr_cap_%d' % uid if invocation is None else 'orkestr_cap_' + uuid.UUID(invocation).hex)
         if not endpoints:
             rules = 'delete table inet %s\n' % table
         else:
@@ -802,7 +871,16 @@ class SystemdRunner:
             raise Refused('capability_egress_unavailable') from None
         require(result.returncode == 0, 'capability_egress_unavailable')
 
-    def run(self, plan, snapshot, invocation, conversation, arguments, deadline_ms, job):
+    def clear_firewall(self, uid, invocation):
+        self.custody(self.nft)
+        table = 'orkestr_cap_' + uuid.UUID(invocation).hex
+        result = subprocess.run([self.nft, 'list', 'tables'], stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
+                                stderr=subprocess.DEVNULL, timeout=STOP_BUDGET_S, env=RUNNER_ENV, check=False)
+        require(result.returncode == 0, 'capability_egress_unavailable')
+        if ('table inet ' + table).encode('ascii') in result.stdout.splitlines():
+            self.firewall(uid, (), STOP_BUDGET_S, invocation)
+
+    def run(self, plan, snapshot, invocation, conversation, arguments, deadline_ms, job, delivery=None):
         deadline = min(deadline_ms, job.deadline_ms)
         remaining = deadline - int(time.time() * 1000)
         require(remaining > 0, 'capability_deadline_passed')
@@ -821,13 +899,14 @@ class SystemdRunner:
                     raise Refused('capability_runner_area_custody') from None
                 mounts.append((target, (fd, writable)))
             if plan.endpoints:
-                self.firewall(plan.identity[0], plan.endpoints, remaining / 1000)
+                self.firewall(plan.identity[0], plan.endpoints, remaining / 1000,
+                              invocation if delivery is not None else None)
                 firewall_installed = True
             with job.lock:
                 require(not job.cancelled.is_set(), 'capability_call_cancelled')
                 remaining = deadline - int(time.time() * 1000)
                 require(remaining > 0, 'capability_deadline_passed')
-                _, argv = self.command(plan, snapshot, mounts, invocation, conversation, deadline, remaining)
+                _, argv = self.command(plan, snapshot, mounts, invocation, conversation, deadline, remaining, delivery)
                 job.gate = snapshot.gate
                 job.dispatched = True
             try:
@@ -840,7 +919,7 @@ class SystemdRunner:
             try:
                 output, eof = exchange(process, arguments, deadline, job.cancelled)
                 code = self.wait_launcher(process, deadline, job.cancelled) if eof else None
-                expired = time.time_ns() // 1000000 >= deadline
+                expired = dispatch.millis() >= deadline - (dispatch.STOP_MARGIN_MS if delivery is not None else 0)
             finally:
                 # Until proven stopped, preserve the snapshot, bind descriptors and firewall.
                 snapshot.retained = True
@@ -850,8 +929,8 @@ class SystemdRunner:
                 finally:
                     if self.halt(unit, process):
                         del self.unconfirmed[unit]
-                        snapshot.retained = False
-            require(not snapshot.retained, 'capability_runner_unknown')
+                        snapshot.retained = delivery is not None
+            require(unit not in self.unconfirmed, 'capability_runner_unknown')
             if job.cancelled.is_set() or expired:
                 return ('cancelled' if job.cancelled.is_set() else 'timed_out'), None
             if output is None:
@@ -863,10 +942,10 @@ class SystemdRunner:
                 return 'failed', {'kind': 'capability_result_invalid'}
             return ('succeeded' if code == 0 else 'failed'), value
         finally:
-            if not snapshot.retained:
+            if unit not in self.unconfirmed:
                 for _, (fd, _) in mounts:
                     os.close(fd)
-                if firewall_installed:
+                if firewall_installed and delivery is None:
                     self.firewall(plan.identity[0], (), STOP_BUDGET_S)
 
     def wait_launcher(self, process, deadline_ms, cancelled):
@@ -914,9 +993,66 @@ class SystemdRunner:
             return False
 
     def systemctl_call(self, arguments, deadline):
+        self.custody(self.systemctl)
         return subprocess.run([self.systemctl, *arguments], stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
                               stderr=subprocess.DEVNULL, timeout=max(0.01, deadline - time.monotonic()),
                               env=RUNNER_ENV, check=False)
+
+    @staticmethod
+    def cgroup_path(unit):
+        return CGROUPS / unit
+
+    @staticmethod
+    def cgroup_available():
+        return CGROUPS.parent.joinpath('cgroup.controllers').is_file()
+
+    def confirm_stopped(self, unit):
+        deadline = time.monotonic() + STOP_BUDGET_S
+        try:
+            self.systemctl_call(['stop', unit], deadline)
+            state = self.systemctl_call(['show', '--property=LoadState,ActiveState,Job,ControlGroup', unit], deadline)
+            fields = dict(line.split('=', 1) for line in state.stdout.decode('ascii').splitlines() if '=' in line)
+            return state.returncode == 0 and fields.get('LoadState') in ('loaded', 'not-found') \
+                and fields.get('ActiveState') in ('inactive', 'failed') and fields.get('Job') == '' \
+                and fields.get('ControlGroup') in ('', '/%s/%s' % (SLICE, unit)) and self.empty_cgroup(unit)
+        except (OSError, UnicodeError, subprocess.SubprocessError):
+            return False
+
+    def disarm(self, unit):
+        guard = dispatch.guard_name(unit)
+        self.systemctl_call(['stop', guard + '.timer', guard + '.service'], time.monotonic() + STOP_BUDGET_S)
+
+    def deliver(self, plan, snapshot, call, authorization):
+        reason = 'capability_credentials_unavailable'
+        names = authorization.get('credentials')
+        require(type(names) is list and sorted(names) == sorted(plan.credentials), reason)
+        delivery = {'files': {}}
+        token = authorization.get('core_read')
+        require((token is not None) == plan.core_read, reason)
+        values = {}
+        if token is not None:
+            peer = self.core_read_peer
+            path = Path(peer['socket'])
+            dispatch.protected_directories(path.parent, peer['uid'])
+            info = path.lstat()
+            require(stat.S_ISSOCK(info.st_mode) and info.st_uid == peer['uid']
+                    and info.st_gid == peer['gid'] and stat.S_IMODE(info.st_mode) == 0o660, reason)
+            delivery.update(core_read=True, socket=str(path), uid=peer['uid'], gid=peer['gid'])
+            values['core-read'] = _hex(token, 64, reason).encode('ascii')
+        for name in names:
+            require(name != 'core-read', reason)
+            timeout = min(CORE_TIMEOUT_S, (call['deadline_at_ms'] - dispatch.millis()) / 1000)
+            require(timeout > 0, 'capability_deadline_passed')
+            request = {'format': 1, 'invocation': call['invocation'], 'scope': call['scope'],
+                       'unit': unit_name(call['invocation']), 'id': plan.package.id,
+                       'version': plan.package.version, 'operation': plan.operation,
+                       'name': name, 'deadline_at_ms': call['deadline_at_ms']}
+            values[name] = dispatch.provider_secret(Path(self.credential_socket), request, timeout)
+        for name, raw in values.items():
+            path = snapshot.directory / ('credential-' + name)
+            dispatch.write_private(path, raw)
+            delivery['files'][name] = _literal_path(str(path), reason)
+        return delivery
 
     def empty_cgroup(self, unit):
         if not CGROUPS.parent.joinpath('cgroup.controllers').is_file():
@@ -1018,7 +1154,7 @@ class Audit:
 def request_uuid(scope, request_key, call):
     """Stable across an exact transport retry, so Core answers with the receipt."""
     stable = {k: scope.get(k) for k in ('owner_id', 'conversation_id', 'session_id', 'generation',
-                                        'incarnation', 'provider', 'native_session_id', 'resume_setup_id')}
+                                        'incarnation', 'provider', 'native_session_id', 'resume_setup_id', 'run_id', 'dispatch_fence')}
     digest = hashlib.sha256(canonical({'scope': stable, 'key': request_key, 'call': call})).digest()
     return str(uuid.UUID(bytes=digest[:16], version=4))
 
@@ -1063,11 +1199,65 @@ class Job:
 
 class Gateway:
     def __init__(self, core, installed, runner, audit, timeout_ms=DEFAULT_TIMEOUT_MS,
-                 clock=time.time, slots=MAX_CONCURRENT):
+                 clock=time.time, slots=MAX_CONCURRENT, journal=None, watchers=(), recovery_only=False):
         require(type(timeout_ms) is int and 1000 <= timeout_ms <= 25000, 'capability_gateway_timeout')
         self.core, self.installed, self.runner, self.audit = core, installed, runner, audit
         self.timeout_ms, self.clock = timeout_ms, clock
         self.slots = threading.BoundedSemaphore(slots)
+        self.journal = None if recovery_only else journal
+        if journal is not None:
+            threading.Thread(target=self.reconcile, args=(journal,),
+                             name='capability-recovery', daemon=True).start()
+            if watchers and self.journal is not None:
+                threading.Thread(target=self.watch, args=(watchers,), name='capability-watchers', daemon=True).start()
+
+    def reconcile(self, journal):
+        while True:
+            journal.reconcile()
+            time.sleep(2)
+
+    def watch(self, watchers):
+        while True:
+            for binding in watchers:
+                try:
+                    self.run_watcher(binding)
+                except (OSError, Refused, subprocess.SubprocessError):
+                    continue
+            time.sleep(2)
+
+    def run_watcher(self, binding):
+        if not self.slots.acquire(blocking=False):
+            return
+        snapshot = None
+        try:
+            scope = {'owner_id': binding['owner'], 'conversation_id': binding['conversation'],
+                     'provider': 'watcher', 'watcher_target': binding['target']}
+            package = self.installed.get(binding['id'], binding['version'])
+            plan = self.runner.prepare(package, binding['operation'], watcher=True)
+            auth = self.core.dispatch_credentials(scope)
+            claim = self.core.claim_watcher(binding, auth)
+            if claim is None:
+                return
+            require(type(claim) is dict and type(claim.get('scope')) is dict
+                    and type(claim.get('deadline_at_ms')) is int, 'capability_authorization_reply')
+            attested = claim['scope']
+            require(attested.get('owner') == binding['owner'] and attested.get('conversation') == binding['conversation'],
+                    'capability_scope')
+            scope.update(run_id=identifier(attested.get('run')), dispatch_fence=attested.get('fence'),
+                         watcher=identifier(attested.get('watcher')))
+            invocation = scope['run_id']
+            snapshot = package.snapshot(plan.operation, invocation, self.audit.directory, watcher=True)
+            job = Job(self, None, scope, None, None, claim['deadline_at_ms'])
+            audit = {'provider': 'watcher', 'conversation_id': scope['conversation_id'],
+                     'capability': package.id, 'version': package.version, 'operation': plan.operation,
+                     'argument_sha256': hashlib.sha256(b'{}').hexdigest()}
+            started = time.monotonic()
+            self.call_dispatch(scope, package, plan, snapshot, invocation, b'{}', audit, job,
+                               lambda: int((time.monotonic() - started) * 1000))
+        finally:
+            if snapshot is not None and not snapshot.retained:
+                shutil.rmtree(snapshot.directory)
+            self.slots.release()
 
     def advertisements(self):
         return advertisements()
@@ -1097,11 +1287,11 @@ class Gateway:
         require(version is None or rows[0]['version'] == version, 'capability_version_mismatch')
         return rows[0]
 
-    def readiness(self, conversation, package):
+    def readiness(self, scope, package):
         try:
             for _ in package.verified_payload():
                 pass
-            require(self.core.dispatch_available(conversation), 'capability_dispatch_unavailable')
+            require(self.core.dispatch_available(scope), 'capability_dispatch_unavailable')
         except Refused as error:
             return discovery_status(reason_of(error))
         return discovery_status()
@@ -1126,7 +1316,7 @@ class Gateway:
             except Refused as error:
                 item.update(operations=[], **discovery_status(reason_of(error)))
             else:
-                item.update(operations=sorted(package.operations), **self.readiness(conversation, package))
+                item.update(operations=sorted(package.operations), **self.readiness(scope, package))
             listed.append(item)
             if len(canonical(result)) > MAX_REPLY:
                 listed.pop()
@@ -1140,7 +1330,7 @@ class Gateway:
         package = self.installed.get(row['id'], row['version'])
         return bounded({'schema_version': 1, 'family': FAMILY, 'conversation_id': conversation,
                         **{key: row[key] for key in ('id', 'version', 'owner', 'health', 'last_run_at_ms')},
-                        **self.readiness(conversation, package),
+                        **self.readiness(scope, package),
                         'operations': [{'name': name, 'input_schema': package.schema(name)}
                                        for name in sorted(package.operations)]})
 
@@ -1169,6 +1359,8 @@ class Gateway:
             plan = self.runner.prepare(package, operation)
             invocation = request_uuid(scope, request_key, record)
             snapshot = package.snapshot(operation, invocation, self.audit.directory)
+            if self.journal is not None:
+                return self.call_dispatch(scope, package, plan, snapshot, invocation, raw, record, job, elapsed)
             authorization = self.core.authorize(conversation, {
                 'request_id': invocation, 'timeout_ms': self.timeout_ms, 'id': package.id,
                 'version': package.version, 'operation': operation,
@@ -1224,6 +1416,87 @@ class Gateway:
                     shutil.rmtree(snapshot.directory)
             finally:
                 self.slots.release()
+
+    def call_dispatch(self, scope, package, plan, snapshot, invocation, raw, audit, job, elapsed):
+        auth = self.core.dispatch_credentials(scope)
+        with self.journal.open(invocation) as entry:
+            record = entry.read()
+            if record is not None:
+                # A lost first response can only produce a receipt here. Even
+                # an unexpected second API start reply has no local authority.
+                try:
+                    reply = self.core.authorize_dispatch({**record['call'], 'replay_only': True}, auth)
+                except Refused:
+                    raise Refused('capability_settlement_unknown') from None
+                return self.recorded(invocation, reply, audit, elapsed)
+            deadline = min(job.deadline_ms, dispatch.millis() + self.timeout_ms)
+            schema = package.operation(plan.operation, watcher=plan.watcher)['input_schema']
+            recovery_token = secrets.token_hex(32)
+            call = {'scope': dispatch.attestation(scope), 'invocation': invocation, 'id': package.id,
+                    'version': package.version, 'operation': plan.operation, 'schema': schema,
+                    'schema_sha256': package.files[schema]['sha256'] if schema else None, 'snapshot_sha256': package.payload_digest,
+                    'argument_sha256': audit['argument_sha256'], 'package': package.evidence,
+                    'deadline_at_ms': deadline, 'watcher_target': scope.get('watcher_target'),
+                    'recovery_sha256': dispatch.settlement_digest(recovery_token)}
+            if plan.watcher:
+                call['scope']['watcher'] = scope['watcher']
+            else:
+                reply = self.core.authorize_dispatch({**call, 'replay_only': True}, auth)
+                if reply.get('state') != 'unrecorded':
+                    return self.recorded(invocation, reply, audit, elapsed)
+            unit = unit_name(invocation)
+            self.runner.custody(self.runner.systemd_run)
+            self.runner.custody(self.runner.systemctl)
+            record = entry.begin(call, snapshot, recovery_token, plan.identity[0] if plan.endpoints else None)
+            snapshot.retained = True
+            try:
+                dispatch.arm(self.runner, unit, snapshot.gate, deadline)
+            except Refused:
+                entry.retire(record)
+                raise
+            try:
+                require(not job.cancelled.is_set() and dispatch.millis() < deadline - dispatch.STOP_MARGIN_MS,
+                        'capability_call_cancelled')
+                authorization = self.core.authorize_dispatch(call, auth)
+                if authorization.get('state') == 'recorded':
+                    entry.retire(record)
+                    return self.recorded(invocation, authorization, audit, elapsed)
+                require(authorization.get('state') == 'start' and authorization.get('id') == invocation
+                        and authorization.get('operation') == plan.operation and authorization.get('package') == package.evidence
+                        and authorization.get('deadline_at_ms') == deadline, 'capability_authorization_reply')
+                record['settle_token'] = _hex(authorization.get('settle_token'), 64,
+                                              'capability_authorization_reply')
+                entry.save(record)
+                self.audit.record(**audit, invocation=invocation, outcome='dispatching',
+                                  reason=None, duration_ms=elapsed())
+                delivery = self.runner.deliver(plan, snapshot, call, authorization)
+                outcome, result = self.runner.run(plan, snapshot, invocation, scope['conversation_id'], raw,
+                                                  deadline, job, delivery)
+            except (OSError, Refused, subprocess.SubprocessError) as error:
+                snapshot.retained = True
+                try:
+                    entry.finish(record, 'timed_out' if dispatch.millis() >= deadline else 'cancelled')
+                except (OSError, Refused, subprocess.SubprocessError):
+                    raise Refused('capability_settlement_unknown') from None
+                if job.dispatched:
+                    raise Refused('capability_runner_unknown') from None
+                raise error
+            snapshot.retained = True
+            settled = True
+            try:
+                outcome, settled = entry.finish(record, outcome)
+            except (OSError, Refused, subprocess.SubprocessError):
+                settled = False
+            self._audit(audit, invocation, outcome, None if settled else 'capability_settlement_unknown', elapsed())
+            return {'kind': 'capability_result', 'invocation': invocation, 'outcome': outcome,
+                    'settled': settled, 'result': result}
+
+    def recorded(self, invocation, reply, audit, elapsed):
+        receipt = reply.get('receipt')
+        require(reply.get('state') == 'recorded' and type(receipt) is dict
+                and receipt.get('outcome') in (*OUTCOMES, 'running'), 'capability_authorization_reply')
+        self._audit(audit, invocation, 'replayed', None, elapsed())
+        return {'kind': 'capability_receipt', 'invocation': invocation, 'outcome': receipt['outcome'], 'replayed': True}
 
     def _audit_refusal(self, record, invocation, reason, duration, outcome='refused'):
         self._audit(record, invocation, outcome, reason, duration)
@@ -1286,17 +1559,31 @@ def validate_runner(value):
     require(len(set(identities.values())) == len(identities), reason)
     if 'credential_socket' in value:
         _literal_path(value['credential_socket'], reason)
+    if 'core_read_peer' in value:
+        peer = value['core_read_peer']
+        require(type(peer) is dict and set(peer) == {'socket', 'uid', 'gid'}
+                and all(type(peer[key]) is int and 0 < peer[key] < 2**32 - 1 for key in ('uid', 'gid')), reason)
+        _literal_path(peer['socket'], reason)
     return value
 
 
 def validate_configuration(value, runtime):
     reason = 'capability_gateway_configuration'
     require(type(value) is dict and {'installed', 'runner'} <= set(value) <= {
-        'installed', 'runner', 'timeout_ms', 'dispatch_version'}, reason)
+        'installed', 'runner', 'timeout_ms', 'dispatch_version', 'watchers'}, reason)
     require(runtime.get('managed_operations') is True and type(runtime.get('agent_timer_grants')) is dict, reason)
     if 'dispatch_version' in value:
         version = value['dispatch_version']
         require(type(version) is int and version == CoreHttp.DISPATCH_VERSION, 'capability_dispatch_unavailable')
+    watchers = value.get('watchers', [])
+    require(type(watchers) is list and len(watchers) <= 16 and (not watchers or 'dispatch_version' in value), reason)
+    for binding in watchers:
+        require(type(binding) is dict and set(binding) == {'owner', 'conversation', 'id', 'version', 'target', 'operation'}, reason)
+        for key in ('owner', 'conversation', 'target'):
+            identifier(binding[key])
+        _match(ID, binding['id'], 96, reason)
+        _match(VERSION, binding['version'], 128, reason)
+        _match(OPERATION, binding['operation'], 64, reason)
     _absolute(value['installed'], reason)
     validate_runner(value['runner'])
     timeout = value.get('timeout_ms', DEFAULT_TIMEOUT_MS)
@@ -1311,6 +1598,12 @@ def configured(package):
         return None
     value = validate_configuration(runtime['capability_gateway'], runtime)
     core = CoreHttp(package.data / CORE_SOCKET, runtime['agent_timer_grants']['source'], package.authority_uid)
-    return Gateway(core, Installed(value['installed']), SystemdRunner(value['runner']),
+    core.selected = value.get('dispatch_version')
+    runner = SystemdRunner(value['runner'])
+    journal_path = package.ledger_directory / 'capability-dispatch'
+    journal = dispatch.Journal(journal_path, core, runner) \
+        if core.selected is not None or journal_path.exists() else None
+    return Gateway(core, Installed(value['installed']), runner,
                    Audit(package.ledger_directory / 'capability-gateway-audit'),
-                   value.get('timeout_ms', DEFAULT_TIMEOUT_MS))
+                   value.get('timeout_ms', DEFAULT_TIMEOUT_MS), journal=journal, watchers=value.get('watchers', ()),
+                   recovery_only=core.selected is None)

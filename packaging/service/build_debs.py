@@ -136,10 +136,9 @@ def intake_error(code: str, manifest: PurePosixPath, detail: str, capability_id:
     return deb.Rejected(f'{code} {capability_id or "<unvalidated-capability>"} (path sha256:{path_digest}): {detail}')
 
 
-def normalized_manifest(validator: Path, manifest_file: Path) -> dict:
-    raw = subprocess.check_output([validator.resolve(), '--json', manifest_file],
-                                  stderr=subprocess.DEVNULL, timeout=30)
-    return json.loads(raw)
+def normalized_manifest_bytes(validator: Path, manifest_file: Path) -> bytes:
+    return subprocess.check_output([validator.resolve(), '--json', manifest_file],
+                                   stderr=subprocess.DEVNULL, timeout=30)
 
 
 def capability_selection(checkout: Path, source: str, tree: set[str],
@@ -155,7 +154,7 @@ def capability_selection(checkout: Path, source: str, tree: set[str],
         for manifest in sorted(manifests):
             try:
                 manifest_file.write_bytes(from_tree(checkout, source, [manifest])[manifest][0])
-                validated = normalized_manifest(validator, manifest_file)
+                validated = json.loads(normalized_manifest_bytes(validator, manifest_file))
                 if validated['lifecycle'] == 'proposed':
                     proposed[manifest] = {'id': validated['id'], 'status': PROPOSED_STATUS}
                 else:
@@ -246,7 +245,8 @@ def reviewed_payload(checkout: Path, source: str, row: dict, validator: Path,
             path.chmod(mode)
         capability_id = None
         try:
-            validated = normalized_manifest(validator, root / 'orkestr.yaml')
+            normalized = normalized_manifest_bytes(validator, root / 'orkestr.yaml')
+            validated = json.loads(normalized)
             deb.require(validated['lifecycle'] != 'proposed', 'proposed capability is ineligible for packaging')
             validated_id, version = validated['id'], validated['version']
             deb.require(len(validated_id) <= 96 and CAPABILITY.fullmatch(validated_id)
@@ -283,12 +283,34 @@ def reviewed_payload(checkout: Path, source: str, row: dict, validator: Path,
             raise intake_error('CAPABILITY_SCANNER_ERROR', manifest, 'redacted secret scan failed',
                                capability_id) from None
 
-    return payload, {
+    evidence = {
         'capability_id': capability_id, 'capability_version': version,
         'capability_manifest_sha256': inventory['orkestr.yaml']['sha256'],
         'capability_payload_sha256': deb.sha(deb.json_bytes(inventory)),
         'review_sha256': expected_row['review_sha256'],
     }
+    if validated['kind'] in {'host_tool', 'watcher'}:
+        deb.require('orkestr.json' not in payload, 'Debian package file ownership conflict')
+        # Core hashes the validator's compact serialization of the manifest.
+        payload['orkestr.json'] = (normalized, 0o644)
+        operations = {}
+        if validated['kind'] == 'host_tool':
+            operations = {operation['name']: {key: operation[key] for key in ('permissions', 'input_schema')}
+                          for operation in validated['operations']}
+        descriptor = {'id': capability_id, 'version': version, 'permissions': validated['permissions'],
+                      'secrets': validated.get('secrets', []), 'state': (validated.get('state') or {}).get('path'),
+                      'operations': operations,
+                      'files': {name: {'sha256': deb.sha(content), 'executable': mode == 0o755}
+                                for name, (content, mode) in payload.items()}}
+        # Match the broker's canonical installed-payload descriptor. The
+        # packaging receipt retains its separate reviewed-file inventory hash.
+        raw = json.dumps(descriptor, sort_keys=True, separators=(',', ':'), ensure_ascii=False).encode()
+        evidence['capability_dispatch'] = {
+            'payload_sha256': deb.sha(raw),
+            'schema_sha256': {operation['input_schema']: inventory[operation['input_schema']]['sha256']
+                              for operation in operations.values()},
+        }
+    return payload, evidence
 
 
 def verify_approval(checkout: Path, source: str, manifest: PurePosixPath, selected: list[str],
@@ -321,9 +343,13 @@ def emit_capability(output: Path, payload: deb.Payload, evidence: dict, license_
     # Debian names forbid underscores. Capability IDs forbid plus signs.
     capability_id = evidence['capability_id']
     name = 'orkestr-cap-' + capability_id.replace('_', '+')
-    deb.require('copyright' not in payload, 'Debian package file ownership conflict')
+    deb.require(not {'copyright', 'dispatch-evidence.json'}.intersection(payload),
+                'Debian package file ownership conflict')
+    installed = {**payload, 'copyright': license_file}
+    if 'capability_dispatch' in evidence:
+        installed['dispatch-evidence.json'] = (deb.json_bytes(evidence['capability_dispatch']), 0o644)
     return deb.build(output, name, deb_version(evidence['capability_version']) + '-1', 'all',
-                     'capabilities/' + capability_id, {**payload, 'copyright': license_file},
+                     'capabilities/' + capability_id, installed,
                      {'capability_manifest': 'orkestr.yaml'}, evidence, 0)
 
 

@@ -1,5 +1,7 @@
 use super::*;
 
+#[cfg(target_os = "linux")]
+mod dispatch;
 mod github;
 mod records;
 use axum::{
