@@ -213,7 +213,7 @@ class Rewrites(unittest.TestCase):
                 legacy["report"]({CHAT: {"name": "A chat", "largest": None, "streak": 3}}, True)
             self.assertEqual(result["rows"], json.loads(output.getvalue()))
 
-    def test_chat_health_observes_only_mounted_bound_native_session_files(self):
+    def test_chat_health_reads_only_derived_bound_session_metadata(self):
         tool = load("platform.chat-session-health")
         fixtures = {
             "conversations": [{"conversation_id": CHAT, "name": "Fixture chat"}],
@@ -234,7 +234,11 @@ class Rewrites(unittest.TestCase):
             claude.mkdir(parents=True)
             (claude / f"{OTHER}.jsonl").write_bytes(b"abcde")
             (claude / "retired.jsonl").write_bytes(b"x" * 10)
-            result = tool.observe(root)
+            publisher = load("platform.chat-session-health", "session-metadata")
+            metadata = root / "sessions.json"
+            publisher.publish(metadata, root / "codex", root / "claude")
+            self.assertNotIn(b"abcde", metadata.read_bytes())
+            result = tool.observe(metadata)
             self.assertTrue(result["session_sizes_available"])
             self.assertEqual(result["rows"][0]["largest_session_bytes"], 5)
             if HOST:
@@ -245,7 +249,8 @@ class Rewrites(unittest.TestCase):
                 self.assertEqual(result["rows"][0]["largest_session_bytes"], legacy[CHAT]["largest"][0])
             (claude / f"{OTHER}.jsonl").unlink()
             (claude / f"{OTHER}.jsonl").symlink_to(claude / "retired.jsonl")
-            result = tool.observe(root)
+            publisher.publish(metadata, root / "codex", root / "claude")
+            result = tool.observe(metadata)
             self.assertFalse(result["session_sizes_available"])
             self.assertEqual(result["rows"][0]["largest_session_bytes"], 3)
 
@@ -261,7 +266,8 @@ class Rewrites(unittest.TestCase):
         }
         with TemporaryDirectory() as work, patch.object(tool, "pages", projected(fixtures)):
             root = Path(work)
-            (root / "evidence-paths.json").write_text("{}")
+            metadata = root / "sessions.json"
+            metadata.write_text('{"version":1,"sessions":[]}')
             state_path = root / "state.json"
             outcomes = []
 
@@ -272,12 +278,12 @@ class Rewrites(unittest.TestCase):
             def accept(args, **_):
                 outcomes.append(args.copy())
 
-            self.assertEqual(tool.reconcile(state_path, root, refuse), 1)
+            self.assertEqual(tool.reconcile(state_path, metadata, refuse), 1)
             episode_id = CHAT + ":failstreak"
             self.assertFalse(tool.load_state(state_path)["episodes"][episode_id]["notified"])
-            self.assertEqual(tool.reconcile(state_path, root, accept), 0)
+            self.assertEqual(tool.reconcile(state_path, metadata, accept), 0)
             self.assertTrue(tool.load_state(state_path)["episodes"][episode_id]["notified"])
-            self.assertEqual(tool.reconcile(state_path, root, accept), 0)
+            self.assertEqual(tool.reconcile(state_path, metadata, accept), 0)
             self.assertEqual(len(outcomes), 2)
             self.assertEqual(outcomes[0], outcomes[1])
 

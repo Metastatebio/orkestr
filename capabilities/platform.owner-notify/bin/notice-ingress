@@ -9,6 +9,7 @@ import re
 import socket
 import stat
 import struct
+import subprocess
 import sys
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
@@ -80,7 +81,19 @@ def notice(raw, producer):
     return Namespace(**value, evidence=evidence, link='', provenance={'producer': producer['unit']})
 
 
-def handle(peer, producers, enqueue, delivery=None):
+def coordinator_wake(raw):
+    request = json.loads(raw, object_pairs_hook=unique)
+    if type(request) is not dict or set(request) != {'wake'}:
+        raise ValueError('coordinator_wake_shape')
+    message = request['wake']
+    if (type(message) is not str or len(raw) > 4096 or not message.startswith('Delivery SLO: new breaches=')
+            or any(ord(char) < 32 for char in message)):
+        raise ValueError('coordinator_wake_scope')
+    subprocess.run(['/usr/local/bin/orkestr-coordinator-wake', message], check=True,
+                   timeout=15, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+
+
+def handle(peer, producers, enqueue, delivery=None, wake=coordinator_wake):
     peer.settimeout(20)
     _, uid, _ = struct.unpack('3i', peer.getsockopt(socket.SOL_SOCKET, socket.SO_PEERCRED, 12))
     reply = REFUSED
@@ -112,9 +125,12 @@ def handle(peer, producers, enqueue, delivery=None):
                 reply = json.dumps(effect, ensure_ascii=False, separators=(',', ':')).encode()
                 peer.sendall(reply)
                 return
-            enqueue(notice(raw, producer))
+            if producer.get('notice_kind') == 'coordinator-wake':
+                wake(raw)
+            else:
+                enqueue(notice(raw, producer))
         reply = ACCEPTED
-    except (OSError, KeyError, TypeError, ValueError, SystemExit):
+    except (OSError, KeyError, TypeError, ValueError, SystemExit, subprocess.SubprocessError):
         pass
     try:
         peer.sendall(reply)

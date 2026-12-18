@@ -15,3 +15,8 @@ SQLite read-only mode.
 Core access requires the attested local socket and invocation read credential. The package is proposed and defaults to deny.
 
 [Host parity and required interfaces](../source-maps/w1-11e.md)
+
+The scheduled entry point joins the same scoped Core and external receipt
+evidence as Delivery SLO. It writes the report under `/state` and sends the
+scheduled-report notice to the enrolled owner ingress. The full report
+remains available in capability state.

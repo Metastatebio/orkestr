@@ -25,7 +25,7 @@
     },
     {
       "path": "bin/watch",
-      "payload_sha256": "7e53a88969aa01f6988330d62d092f35d60c57d8c0df05f3a60e8e3e96f74b02",
+      "payload_sha256": "82fea91d0040af9914fccbcc2a1057725d5bddb316ba6e989fb21df04e96b3ed",
       "source_path": "ops/delivery-slo/latency_report.py",
       "source_commit": "be0785413c81a102cb2ff9bd7d3b9dc65479234d",
       "source_sha256": "1f8de18bca1e31c194cd41bfd66175ac44aa2c8a7d9feab992fd1609e08d26be",
@@ -68,7 +68,7 @@
       "source_path": "ops/delivery-slo/delivery_evidence.py",
       "source_commit": "be0785413c81a102cb2ff9bd7d3b9dc65479234d",
       "source_sha256": "76071ea64fdbce6e8ec89779e321083e0e729c598ef9a3e3e49158c0fee557e8",
-      "payload_sha256": "53de339e18dd18b70cc1ff48a26c7517237d025bad972ad5e01db8ef64224cda",
+      "payload_sha256": "dddb9a52ab80d890a5b921575bf1b9cc0e893c02c886fc43f2125c7e450c8caf",
       "patched": true
     },
     {
@@ -82,6 +82,10 @@
     {
       "path": "bin/report_notice.py",
       "payload_sha256": "4cba96c2fbd704f5e4f446b1504c6bc565459ff65cb4f46127556b91c15b0d50"
+    },
+    {
+      "path": "bin/delivery_verdict.py",
+      "payload_sha256": "9a6dc021410affcefb092d4f3e4162c41fb1dfd1d536f8502adf4ac43dde0822"
     }
   ],
   "timer_parity": {

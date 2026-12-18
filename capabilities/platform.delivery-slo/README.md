@@ -15,3 +15,13 @@ SQLite read-only mode.
 Core access requires the attested local socket and invocation read credential. The package is proposed and defaults to deny.
 
 [Host parity and required interfaces](../source-maps/w1-11e.md)
+
+The scheduled entry point reconciles incidents and recovery from exact V1,
+adapter and relay evidence joined to scoped Core intake identities, run states
+and coordinator posts. It records reports and incident state under `/state`.
+The incident wake uses the enrolled `coordinator-wake` producer through the
+owner notice socket. Bind `transport.sqlite3` and `monitor.json` in the
+delivery-evidence area along with the other evidence files. The monitor
+configuration supplies the retained activation timestamp and baseline digest.
+It can include bot mentions, source grace and derived coordinator custody by
+conversation and Core intake ID.

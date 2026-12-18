@@ -1,13 +1,18 @@
 #!/usr/bin/python3 -ISB
-"""Report the coordinator answer timestamps used by the Host latency report."""
+"""Publish the scheduled report from Core-attributed intake and delivery evidence."""
+import argparse
 from pathlib import Path
 import sys
 from collections import defaultdict
+import fcntl
+import json
+import sqlite3
 import time
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from core_read import ReadRefused, pages, emit
-from delivery_input import receipt_counts
+from delivery_input import collect, receipt_counts
+from latency_policy import publish_report, render_report
 
 
 def answer_times(rows):
@@ -42,8 +47,32 @@ def observe(now_ms, evidence_root=None):
     return result
 
 
+EVIDENCE = Path("/areas/delivery-evidence")
+STATE = Path("/state")
+
+
+def publish(now, root=EVIDENCE, state=STATE, send=None):
+    since = now - 86_400
+    config = json.loads((root / "monitor.json").read_bytes())
+    with (state / "watch.lock").open("a") as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        audit, fast, names = collect(root, since, now, pages, config)
+        report, title, summary = render_report(audit, fast, {}, names, now, since, {})
+        return publish_report(state, now, report, title, summary, send)
+
+
 def main():
-    return emit(lambda: observe(time.time_ns() // 1_000_000, Path("/areas/delivery-evidence")))
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--observe", action="store_true", help="return the read-only projection")
+    now = time.time()
+    if parser.parse_args().observe:
+        return emit(lambda: observe(int(now * 1000)))
+    try:
+        publish(now)
+    except (OSError, sqlite3.Error, ReadRefused, KeyError, TypeError, ValueError):
+        return 1
+    print('{"status":"published"}')
+    return 0
 
 
 if __name__ == "__main__":
