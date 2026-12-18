@@ -273,8 +273,8 @@ async fn activation_rejects_a_subscription_without_a_producer() {
 
 #[tokio::test]
 async fn rapid_health_failures_persist_alerts_and_release_the_registration() {
-    let (_scratch, store, chat, _) = fixture().await;
-    let proposal = sample("watcher", "1.0.0", &chat);
+    let (_scratch, store, chat, owner) = fixture().await;
+    let proposal = routed_watcher(&chat, &format!("thread:{chat}"));
     let package = install(&store, &proposal).await;
     health(&store, &proposal, &package, ProbeResult::Healthy)
         .await
@@ -282,10 +282,19 @@ async fn rapid_health_failures_persist_alerts_and_release_the_registration() {
     change(&store, &proposal, LifecycleAction::Activate)
         .await
         .unwrap();
-    for _ in 0..3 {
+    for expected in [0, 0, 1] {
         health(&store, &proposal, &package, ProbeResult::Failed)
             .await
             .unwrap();
+        pass(&store, &owner, now_ms()).await.unwrap();
+        let windows: i64 = sqlx::query_scalar(
+            "SELECT count(*) FROM execution_window_queue WHERE conversation_id=? AND state='queued'",
+        )
+        .bind(chat.to_string())
+        .fetch_one(&store.pool)
+        .await
+        .unwrap();
+        assert_eq!(windows, expected);
     }
     assert_eq!(
         count(&store, "SELECT count(*) FROM capability_watch_timers").await,
