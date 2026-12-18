@@ -54,6 +54,22 @@
       "source_sha256": "1c38b2b2aaf467e1eb7bee49f444c8e20961b0eee8713ae64ce11b3e9a9d7e23",
       "payload_sha256": null,
       "retained_in_host": true
+    },
+    {
+      "path": "bin/slo_policy.py",
+      "payload_sha256": "f0d2f1218ec5ed6dd81aff16d34265f6957d4b789c17eb826457ba65e799e1d2",
+      "source_path": "ops/delivery-slo/delivery_slo.py",
+      "source_commit": "be0785413c81a102cb2ff9bd7d3b9dc65479234d",
+      "source_sha256": "510b0f7a88a1038635c9e5b4e5477addcaed1b0797c8010c6c2e708901a81c1f",
+      "patched": true
+    },
+    {
+      "path": "bin/delivery_verdict.py",
+      "source_path": "ops/delivery-slo/delivery_evidence.py",
+      "source_commit": "be0785413c81a102cb2ff9bd7d3b9dc65479234d",
+      "source_sha256": "76071ea64fdbce6e8ec89779e321083e0e729c598ef9a3e3e49158c0fee557e8",
+      "payload_sha256": "9a6dc021410affcefb092d4f3e4162c41fb1dfd1d536f8502adf4ac43dde0822",
+      "patched": true
     }
   ],
   "timer_parity": {

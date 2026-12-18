@@ -20,7 +20,7 @@
     },
     {
       "path": "bin/watch",
-      "payload_sha256": "5550e592c21e5c99b931a517fca4c1af670a277909069a006cea8f6ab5c8c03d",
+      "payload_sha256": "103d821d817c8744cdc65fda40f8f8c257e063dcce51d7913b308e9c893f697d",
       "source_path": "ops/timer-stall-watch/orkestr-timer-stall-watch",
       "source_commit": "be0785413c81a102cb2ff9bd7d3b9dc65479234d",
       "source_sha256": "5a295b871936f28d2bf0a42f2257585a6e87540fea41be9a28fd8cef212df77b",
@@ -41,6 +41,14 @@
       "source_sha256": "a7ef10978e4dc502e3b8ce504103da75543d1922d3e68ce0b566d83aeea720a1",
       "payload_sha256": null,
       "retained_in_host": true
+    },
+    {
+      "path": "bin/timer_policy.py",
+      "payload_sha256": "009043d9e182d5f787f4b192b07b3d66b6af8fed78e7115c60d579b5cc7d8b94",
+      "source_path": "ops/timer-stall-watch/orkestr-timer-stall-watch",
+      "source_commit": "be0785413c81a102cb2ff9bd7d3b9dc65479234d",
+      "source_sha256": "5a295b871936f28d2bf0a42f2257585a6e87540fea41be9a28fd8cef212df77b",
+      "patched": true
     }
   ],
   "timer_parity": {
