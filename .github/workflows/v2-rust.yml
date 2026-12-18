@@ -5,7 +5,7 @@ on:
     branches: [integration]
     paths: ['apps/**', 'crates/**', 'capabilities/**', 'provider-broker/**', 'compat/**', 'ci/**', 'packaging/**', 'local-install/**', 'tools/**', 'tests/**', 'vendor/**', 'Cargo.*', 'rust-toolchain.toml', '.github/workflows/v2-rust.yml', 'scripts/security/cargo-*', 'scripts/security/dependency-*']
   pull_request:
-    branches: [integration, 'v2/**']
+    branches: [integration, 'v2/**', 'ork-921/w4-02-mail-acceptance']
     paths: ['apps/**', 'crates/**', 'provider-broker/**', 'compat/**', 'ci/**', 'packaging/**', 'local-install/**', 'tools/**', 'tests/**', 'vendor/**', 'Cargo.*', 'rust-toolchain.toml', '.github/workflows/v2-rust.yml', 'scripts/security/cargo-*', 'scripts/security/dependency-*']
     # Draft PRs run only the advisory scan; ready_for_review starts the full run.
     types: [opened, synchronize, reopened, ready_for_review]
