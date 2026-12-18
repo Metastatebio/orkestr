@@ -1,12 +1,12 @@
 -- Durable authority, attempts and transport observations for Core WhatsApp egress.
 CREATE TABLE whatsapp_sender_accounts (
     account_id TEXT PRIMARY KEY NOT NULL REFERENCES whatsapp_transport_accounts(account_id),
-    epoch INTEGER NOT NULL CHECK(epoch > 0),
+    epoch INTEGER NOT NULL CHECK(epoch >= 0),
     owner_kind TEXT NOT NULL CHECK(owner_kind IN ('legacy','core','disabled')),
     peer_grant_id TEXT,
     state TEXT NOT NULL CHECK(state IN ('inactive','connecting','ready','disconnected','authentication_required')),
     last_session_sequence INTEGER NOT NULL DEFAULT 0 CHECK(last_session_sequence >= 0),
-    CHECK(peer_grant_id IS NULL OR owner_kind = 'core'),
+    CHECK(peer_grant_id IS NULL OR (owner_kind = 'core' AND epoch > 0)),
     CHECK(state NOT IN ('connecting','ready') OR peer_grant_id IS NOT NULL)
 ) STRICT;
 CREATE UNIQUE INDEX whatsapp_sender_peer_grant ON whatsapp_sender_accounts(peer_grant_id)
