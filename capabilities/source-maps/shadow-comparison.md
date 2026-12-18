@@ -4,6 +4,8 @@ The [source map](shadow-enrollment.json) accounts for all 35 Host rows from the
 agent and workspace, desk and attachment, and monitoring waves. A single Host
 row can map to several capabilities. The map pins 21 manifests in Product
 source and 15 proposed manifests in [draft #43](https://github.com/Metastatebio/orkestr/pull/43).
+The catalog's `review_pending_source_commit` identifies the exact tree for
+verifying the proposed manifest hashes.
 Three rows require a separate authority or ownership decision and one is retired.
 Desk autostart and idle-stop are on provenance hold. Their Product configuration
 changes after the source map was recorded require refreshed payload parity and
@@ -57,6 +59,6 @@ candidate effect attempts. Routine variance counts changed alert tuples against
 the legacy routine alert count on the paired inputs. A moved routine alert can
 count as a removal and an addition. A nonzero change with zero baseline alerts
 requires review and blocks. Receipt parity requires the same normalized old and
-new decisions, alert set and proposed effects. A zero-sample capability cannot
-pass. The reducer's summary is input to coordinator review of collection
+new decisions, alert set and proposed effects. Coverage requires a successful
+paired allowance and a paired denial. The reducer's summary is input to coordinator review of collection
 completeness, routine differences and the full observation interval.

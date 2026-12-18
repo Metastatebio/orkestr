@@ -37,7 +37,9 @@ class Receipts(unittest.TestCase):
         return self.compare.summary()['capabilities'][CAPABILITY]['stops']
 
     def test_inventory_denominator_and_manifest_pins(self):
-        rows = json.loads(CATALOG.read_bytes())['rows']
+        catalog = json.loads(CATALOG.read_bytes())
+        self.assertEqual(catalog['review_pending_source_commit'], '159acb198daa9fdc18ccd2eea6a1a9700de8fc24')
+        rows = catalog['rows']
         self.assertEqual(len(rows), 35)
         self.assertEqual(sum(not row['packages'] for row in rows.values()), 4)
         counts = {'in_source': 0, 'provenance_hold': 0, 'review_pending': 0}
@@ -62,7 +64,23 @@ class Receipts(unittest.TestCase):
         self.assertEqual(summary[CAPABILITY]['stops'], [])
         self.assertEqual(summary[CAPABILITY]['counts']['identical'], 2)
         self.assertEqual(summary[CAPABILITY]['counts']['denial_tests'], 1)
+        self.assertEqual(summary[CAPABILITY]['counts']['accepted_tests'], 1)
         self.assertEqual(summary['example.no-samples']['stops'], ['insufficient_coverage'])
+
+    def test_only_a_successful_paired_allowance_counts_as_accepted_coverage(self):
+        for decision in ('error', 'skip'):
+            with self.subTest(decision=decision):
+                comparison = shadow.Comparison([CAPABILITY])
+                allowed = input_at(1)
+                for side in ('legacy', 'candidate'):
+                    allowed[side]['decision'] = decision
+                comparison.compare(allowed)
+                comparison.compare(input_at(2, 'denied'))
+                result = comparison.summary()['capabilities'][CAPABILITY]
+                self.assertEqual(result['counts'].get('accepted_tests', 0), 0)
+                self.assertEqual(result['stops'], ['insufficient_coverage'])
+                comparison.compare(input_at(3))
+                self.assertEqual(comparison.summary()['capabilities'][CAPABILITY]['stops'], [])
 
     def test_catalog_hold_survives_identical_receipts(self):
         compare = shadow.Comparison([CAPABILITY], [CAPABILITY])
@@ -109,62 +127,3 @@ class Receipts(unittest.TestCase):
             self.compare.compare(item)
         with self.assertRaisesRegex(ValueError, 'receipt_fields'):
             self.compare.compare({**item, 'payload': 'fixture payload'})
-
-
-class RouteFixture:
-    """One synthetic route and sink with a shared effect key across route epochs."""
-
-    def __init__(self):
-        self.route = ('legacy', 1)
-        self.open = True
-        self.pending = set()
-        self.effects = {}
-
-    def admit(self, route, key):
-        if not self.open or route != self.route or key in self.pending or key in self.effects:
-            return False
-        self.pending.add(key)
-        return True
-
-    def settle(self, route, key):
-        if route != self.route or key not in self.pending:
-            return False
-        self.pending.remove(key)
-        self.effects[key] = route
-        return True
-
-    def handoff(self, route):
-        self.open = False
-        if self.pending:
-            return False
-        self.route = (route, self.route[1] + 1)
-        self.open = True
-        return True
-
-
-class RouteReversal(unittest.TestCase):
-    def test_drained_rollback_fences_late_and_replayed_work(self):
-        route = RouteFixture()
-        legacy = route.route
-        first = ref('first-due-slot')
-        self.assertFalse(route.admit(('candidate', 0), first))
-        self.assertTrue(route.admit(legacy, first))
-        self.assertFalse(route.handoff('candidate'))
-        self.assertFalse(route.admit(legacy, ref('next-slot')))
-        self.assertTrue(route.settle(legacy, first))
-        self.assertTrue(route.handoff('candidate'))
-        candidate = route.route
-        self.assertFalse(route.admit(candidate, first))
-        second = ref('next-slot')
-        self.assertTrue(route.admit(candidate, second))
-        self.assertFalse(route.handoff('legacy'))
-        self.assertTrue(route.settle(candidate, second))
-        self.assertTrue(route.handoff('legacy'))
-        restored = route.route
-        self.assertFalse(route.settle(candidate, second))
-        self.assertFalse(route.admit(legacy, ref('third-slot')))
-        self.assertFalse(route.admit(restored, second))
-        third = ref('third-slot')
-        self.assertTrue(route.admit(restored, third))
-        self.assertTrue(route.settle(restored, third))
-        self.assertEqual(route.effects, {first: legacy, second: candidate, third: restored})

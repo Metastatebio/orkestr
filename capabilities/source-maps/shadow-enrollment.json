@@ -1,5 +1,6 @@
 {
   "format": "orkestr-capability-shadow-enrollment-v1",
+  "review_pending_source_commit": "159acb198daa9fdc18ccd2eea6a1a9700de8fc24",
   "rows": {
     "chat-file": {
       "packages": {

@@ -97,6 +97,8 @@ class Comparison:
             counts['routine_alert_differences'] += sum(alert[2] == 'routine' for alert in changed_alerts)
             if old_decision != new_decision or old_effects != new_effects:
                 failures.append('decision_or_effect_mismatch')
+            if access == 'allowed' and old_decision == new_decision == 'allow' and not failures:
+                counts['accepted_tests'] += 1
             if sides[0] == sides[1] and not failures:
                 counts['identical'] += 1
         counts.update(failures)
@@ -114,7 +116,7 @@ class Comparison:
                 stops.append('increased_failures')
             if counts['routine_alert_differences'] * 20 > counts['legacy_routine_alerts']:
                 stops.append('routine_alert_variance_over_five_percent')
-            if not counts['paired'] or not counts['denial_tests'] or counts['paired'] == counts['denial_tests']:
+            if not counts['accepted_tests'] or not counts['denial_tests']:
                 stops.append('insufficient_coverage')
             results[cap] = {'counts': dict(counts), 'stops': stops}
         return {'format': 'orkestr-capability-shadow-summary-v1', 'capabilities': results}
