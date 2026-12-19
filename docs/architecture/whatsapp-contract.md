@@ -204,3 +204,13 @@ The file list and package namespace are independent of whether a feature is
 currently enabled. Keep read-receipt, Fast, provider authentication and
 continuation fixtures in the next import audit even where an operational gate
 is currently off.
+
+## W3-09 outcome
+
+Retired by W3-09 (ORK-921): the 156 "WA retirement" files under
+`compat/v1_runtime/`, `tests/contracts/whatsapp/v1/check_rendering_adapter.py`
+and the adapter-only hygiene allowlist rows. The Rust capacity fixture no
+longer calls `test_policy_refusal.check_continuation_notice`; it keeps its
+status assertions. The 7 + 3 shared-retention files stay and still ship in the
+`wa-adapter` deb, which `packaging/service/build_debs.py` now fills with only
+those files. The earlier sections describe the pre-switch census.
