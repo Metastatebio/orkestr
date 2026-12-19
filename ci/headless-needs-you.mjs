@@ -226,6 +226,18 @@ export async function needsYou({ page, state, origin, phone }) {
   state.liveChannel = priorLive;
   delete state.anchoredQuestion;
   await operatorAlerts({ page, state, origin, phone });
+  elsewhere.request.blocking = false;
+  await page.goto(`${origin}/#conversation/${B}/request/${requestId(2)}`, { waitUntil: 'domcontentloaded' });
+  const clearAnswered = '.request-thread-context [data-request="R-2"] .ledger-clear-request';
+  await page.waitForSelector(clearAnswered, { visible: true });
+  const beforeClear = state.ledgerPosts.length;
+  await visibleClick(page, clearAnswered);
+  await page.waitForSelector(clearAnswered, { hidden: true });
+  assert.deepEqual(state.ledgerPosts.at(-1).command, {
+    kind: 'request.cancel', request_id: requestId(2), expected_request_revision: 1,
+    reason: 'Owner already answered in chat.',
+  });
+  assert.equal(state.ledgerPosts.length, beforeClear + 1);
 }
 
 export async function needsYouTablet({ page, state, origin }) {
