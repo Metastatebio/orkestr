@@ -162,10 +162,75 @@ impl Store {
                     row.proposing_conversation_id.as_deref(),
                     previous.as_ref(),
                 )?;
+                let scope = approved_permissions(manifest)?;
+                // Core alone records the approval scope and its provenance.
+                if evidence
+                    .approved_permissions_sha256
+                    .as_ref()
+                    .is_some_and(|claimed| *claimed != scope)
+                    || evidence.owner_approval_key_id.is_some()
+                    || evidence.owner_approval_carried_from.is_some()
+                    || evidence.release_statement.is_some()
+                    || evidence.package_manifest_sha256.is_some()
+                {
+                    return Err(EVIDENCE);
+                }
+                let package_manifest_sha256 = package_manifest(&row, manifest, evidence)?;
                 let (issuers, signed, receipt) =
                     authority.as_mut().ok_or(ResourceError::Unauthorized)?;
-                issuers.review(signed, evidence, tier, receipt)?;
-                review(tx, &row, evidence, tier).await?;
+                let carried =
+                    carried_approval(tx, previous.as_ref(), tier, evidence, &scope, issuers)
+                        .await?;
+                // A release statement co-signs only an upgrade that keeps its
+                // approved scope. Other reviews need the online signatures.
+                let release = issuers.release_statement(signed)?;
+                if let Some((statement, _)) = &release {
+                    let listed = statement
+                        .capabilities
+                        .iter()
+                        .filter(|listed| listed.id == *id);
+                    let listed: Vec<_> = listed.collect();
+                    if carried.is_none()
+                        || statement.source_commit != evidence.source_commit
+                        || !matches!(listed[..], [entry] if entry.version == *revision
+                            && entry.manifest_sha256.as_str() == row.manifest_sha256
+                            && entry.package_manifest_sha256 == package_manifest_sha256
+                            && entry.approved_permissions_sha256 == scope)
+                    {
+                        return Err(EVIDENCE);
+                    }
+                }
+                // A carried owner approval still needs the coordinator review.
+                let signing_tier = if carried.is_some() {
+                    ReviewTier::T1
+                } else {
+                    tier
+                };
+                issuers.review(signed, evidence, signing_tier, receipt)?;
+                let mut recorded = evidence.clone();
+                if let Some((approval, origin)) = carried {
+                    recorded.owner_approval = Some(approval);
+                    recorded.owner_approval_carried_from = Some(origin);
+                } else if recorded.owner_approval.is_some() {
+                    let key = receipt.signatures.get("owner").ok_or(EVIDENCE)?.key_id();
+                    recorded.owner_approval_key_id =
+                        Some(key.to_owned().try_into().map_err(unavailable)?);
+                }
+                recorded.approved_permissions_sha256 = recorded.owner_approval.map(|_| scope);
+                recorded.package_manifest = None;
+                recorded.package_manifest_sha256 = Some(package_manifest_sha256);
+                recorded.release_statement =
+                    release.map(|(statement, statement_sha256)| ReleaseReview {
+                        statement_sha256,
+                        ops_head: statement.ops_head,
+                        release_lock_sha256: statement.release_lock_sha256,
+                        statement: signed
+                            .release_statement
+                            .as_ref()
+                            .map(|release| release.statement.clone())
+                            .unwrap_or_default(),
+                    });
+                review(tx, &row, &recorded, tier).await?;
                 "reviewed"
             }
             LifecycleAction::Install { evidence }
@@ -378,6 +443,168 @@ fn tier(
     }
 }
 
+/// Core's canonical digest of what an owner approval covers.
+///
+/// Compact JSON with sorted keys and sorted unique values: `{"grants":[chat
+/// scopes],"kind":kind,"operations":{name:[permissions]},"owner":thread,
+/// "permissions":[...],"secrets":[...],"state":null|{"backup":bool},
+/// "subscribes":[hook events]}`.
+pub(super) fn approved_permissions(manifest: &ManifestV1) -> Result<EvidenceDigest> {
+    use std::collections::{BTreeMap, BTreeSet};
+
+    #[derive(serde::Serialize)]
+    struct State {
+        backup: bool,
+    }
+
+    #[derive(serde::Serialize)]
+    struct Scope<'a> {
+        grants: BTreeSet<&'a str>,
+        kind: &'static str,
+        operations: BTreeMap<&'a str, BTreeSet<&'a str>>,
+        owner: &'a str,
+        permissions: BTreeSet<&'a str>,
+        secrets: BTreeSet<&'a str>,
+        state: Option<State>,
+        subscribes: BTreeSet<&'a str>,
+    }
+
+    let mut operations = BTreeMap::new();
+    let mut subscribes = BTreeSet::new();
+    let kind = match &manifest.kind {
+        CapabilityKind::Skill { .. } => "skill",
+        CapabilityKind::Watcher { .. } => "watcher",
+        CapabilityKind::Hook {
+            subscribes: events, ..
+        } => {
+            subscribes.extend(events.iter().map(|event| event.as_str()));
+            "hook"
+        }
+        CapabilityKind::HostTool {
+            operations: tools, ..
+        } => {
+            for operation in tools {
+                let permissions = operation.permissions.iter().map(|p| p.as_str()).collect();
+                operations.insert(operation.name.as_str(), permissions);
+            }
+            "host_tool"
+        }
+    };
+    let scope = Scope {
+        grants: manifest
+            .grants
+            .chats
+            .iter()
+            .map(|chat| chat.as_str())
+            .collect(),
+        kind,
+        operations,
+        owner: manifest.owner.thread.as_str(),
+        permissions: manifest.permissions.iter().map(|p| p.as_str()).collect(),
+        secrets: manifest
+            .secrets
+            .iter()
+            .map(|secret| secret.as_str())
+            .collect(),
+        state: manifest.state.as_ref().map(|state| State {
+            backup: state.backup,
+        }),
+        subscribes,
+    };
+    crate::digest(&json(&scope)?)
+        .try_into()
+        .map_err(unavailable)
+}
+
+/// The digest of the packaged manifest that install evidence must name.
+///
+/// When the train proposes the packaged `orkestr.json` with the approved grant
+/// scope added, Core applies that scope to the packaged file itself and
+/// requires the result to be exactly the proposed manifest.
+fn package_manifest(
+    row: &VersionRow,
+    manifest: &ManifestV1,
+    evidence: &ReviewEvidence,
+) -> Result<EvidenceDigest> {
+    let Some(packaged) = &evidence.package_manifest else {
+        return row.manifest_sha256.clone().try_into().map_err(unavailable);
+    };
+    if packaged.len() > REGISTRY_BODY_MAX {
+        return Err(EVIDENCE);
+    }
+    // Refuse a repeated key up front, as the broker does, instead of keeping its last value.
+    let orkestr_v2_contracts::capability::UniqueJson(mut overlaid) =
+        serde_json::from_str(packaged).map_err(|_| EVIDENCE)?;
+    serde_json::from_value::<CapabilityManifest>(overlaid.clone()).map_err(|_| EVIDENCE)?;
+    overlaid["grants"] = serde_json::to_value(&manifest.grants).map_err(unavailable)?;
+    let overlaid: CapabilityManifest = serde_json::from_value(overlaid).map_err(|_| EVIDENCE)?;
+    if crate::digest(&json(&overlaid)?) != row.manifest_sha256 {
+        return Err(EVIDENCE);
+    }
+    crate::digest(packaged).try_into().map_err(unavailable)
+}
+
+/// The running predecessor's owner approval and its origin, when it covers
+/// exactly this scope and the current owner key signed the original review.
+async fn carried_approval(
+    tx: &mut Transaction<'_, Sqlite>,
+    previous: Option<&VersionRow>,
+    tier: ReviewTier,
+    evidence: &ReviewEvidence,
+    scope: &EvidenceDigest,
+    issuers: &CapabilityIssuers,
+) -> Result<Option<(uuid::Uuid, CarriedApproval)>> {
+    let Some(previous) = previous else {
+        return Ok(None);
+    };
+    // An owner disable or retirement nomination stops the carry.
+    if tier != ReviewTier::T2
+        || evidence.owner_approval.is_some()
+        || !matches!(
+            previous.lifecycle()?,
+            CapabilityLifecycle::Installed | CapabilityLifecycle::Active
+        )
+        || previous.retirement_reason.is_some()
+    {
+        return Ok(None);
+    }
+    let Some(review) = previous.review.as_deref() else {
+        return Ok(None);
+    };
+    let review: ReviewEvidence = parse_json(review)?;
+    let Some(approval) = review
+        .owner_approval
+        .filter(|_| review.approved_permissions_sha256.as_ref() == Some(scope))
+    else {
+        return Ok(None);
+    };
+    let origin = match (
+        review.owner_approval_carried_from,
+        review.owner_approval_key_id,
+    ) {
+        (Some(origin), _) => origin,
+        (None, Some(owner_key_id)) => {
+            let audit_sequence: Option<i64> = sqlx::query_scalar(
+                "SELECT max(seq) FROM capability_audit
+                 WHERE capability_seq=? AND event='reviewed' AND outcome='accepted'",
+            )
+            .bind(previous.seq)
+            .fetch_one(&mut **tx)
+            .await
+            .map_err(unavailable)?;
+            CarriedApproval {
+                audit_sequence: audit_sequence.ok_or(EVIDENCE)?,
+                owner_key_id,
+            }
+        }
+        (None, None) => return Ok(None),
+    };
+    if !issuers.current_owner_key(origin.owner_key_id.as_str()) {
+        return Ok(None);
+    }
+    Ok(Some((approval, origin)))
+}
+
 fn matches_review(evidence: &ReviewEvidence, row: &VersionRow, tier: ReviewTier) -> bool {
     evidence.manifest_sha256.as_str() == row.manifest_sha256
         && (tier == ReviewTier::T0 || evidence.coordinator_review.is_some())
@@ -415,7 +642,15 @@ async fn install(
         || !matches_review(&review, row, tier)
         || evidence.version != manifest.version
         || evidence.source_commit != review.source_commit
-        || evidence.manifest_sha256 != review.manifest_sha256
+        || evidence.manifest_sha256
+            != *review
+                .package_manifest_sha256
+                .as_ref()
+                .unwrap_or(&review.manifest_sha256)
+        || review
+            .release_statement
+            .as_ref()
+            .is_some_and(|release| release.release_lock_sha256 != evidence.release_lock_sha256)
     {
         return Err(EVIDENCE);
     }
@@ -434,24 +669,36 @@ async fn install(
             return Err(ResourceError::Conflict("capability_version_downgrade"));
         }
         let old_lifecycle = previous.lifecycle()?;
-        if !matches!(
+        // A release installs its package over the running predecessor, which
+        // stays disabled so a later rollback can restore it.
+        let running = matches!(
             old_lifecycle,
-            CapabilityLifecycle::Disabled | CapabilityLifecycle::Retired
-        ) {
+            CapabilityLifecycle::Installed | CapabilityLifecycle::Active
+        );
+        if !running
+            && !matches!(
+                old_lifecycle,
+                CapabilityLifecycle::Disabled | CapabilityLifecycle::Retired
+            )
+        {
             return Err(TRANSITION);
         }
-        if old_lifecycle == CapabilityLifecycle::Disabled
+        if old_lifecycle != CapabilityLifecycle::Retired
             && old_manifest.v1().state.as_ref().map(|s| &s.path)
                 != manifest.state.as_ref().map(|s| &s.path)
         {
             return Err(ResourceError::Conflict("capability_state_custody"));
         }
         drained(tx, previous.seq).await?;
-        sqlx::query("UPDATE capability_versions SET current_install=0 WHERE seq=?")
-            .bind(previous.seq)
-            .execute(&mut **tx)
-            .await
-            .map_err(unavailable)?;
+        sqlx::query(if running {
+            "UPDATE capability_versions SET current_install=0, lifecycle='disabled' WHERE seq=?"
+        } else {
+            "UPDATE capability_versions SET current_install=0 WHERE seq=?"
+        })
+        .bind(previous.seq)
+        .execute(&mut **tx)
+        .await
+        .map_err(unavailable)?;
         event(tx, previous.seq, None, "superseded").await?;
     }
     sqlx::query("UPDATE capability_versions SET package=?, current_install=1, installed_at_ms=?, previous_install_seq=?, lifecycle='installed', rolled_back=0, health_observed_at_ms=NULL,

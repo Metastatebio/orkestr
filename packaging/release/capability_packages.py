@@ -31,6 +31,10 @@ DISPATCHABLE = {'host_tool', 'watcher'}
 PACKAGER_FILES = {'copyright', 'dispatch-evidence.json'}
 IMPORT_GUARDS = {'ImportError', 'ModuleNotFoundError', 'Exception', 'BaseException'}
 PROBE_TIMEOUT = 60
+# Each release stamps its packages <major>.<minor>.<patch * RELEASE_SPAN + sequence>.
+RELEASE_SPAN = 1_000_000
+SOURCE_VERSION = re.compile(r'(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)')
+MANIFEST_VERSION = re.compile(rb'^version:[ \t]*([^\s#]+)[ \t]*$', re.M)
 
 # Runs in a separate isolated interpreter for one directory of the staged
 # package: sys.path[0] is that directory, as it is for the package's scripts.
@@ -48,6 +52,67 @@ for name in scripts:
 def package_name(capability_id: str) -> str:
     # Debian names forbid underscores. Capability IDs forbid plus signs.
     return PREFIX + capability_id.replace('_', '+')
+
+
+def release_sequence(checkout: Path, source: str) -> int:
+    """The number of commits reachable from the release source.
+
+    It is fixed for a source and higher for every commit that lands after it,
+    so each release's capability versions are strictly higher than the last.
+    """
+    sequence = int(build_debs.git(checkout, 'rev-list', '--count', source))
+    deb.require(0 < sequence < RELEASE_SPAN, 'release sequence is outside the capability version encoding')
+    return sequence
+
+
+def require_full_history(checkout: Path) -> None:
+    """Refuse a shallow checkout, whose commit count would stamp a lower release version."""
+    shallow = build_debs.git(checkout, 'rev-parse', '--is-shallow-repository').strip()
+    deb.require(shallow == b'false', 'capability release versions need the full source history; '
+                'fetch the complete history (for example with fetch-depth: 0)')
+
+
+def release_version(version: str, sequence: int) -> str:
+    match = SOURCE_VERSION.fullmatch(version)
+    deb.require(match is not None and 0 < sequence < RELEASE_SPAN,
+                'capability source version must be major.minor.patch')
+    major, minor, patch = (int(part) for part in match.groups())
+    return f'{major}.{minor}.{patch * RELEASE_SPAN + sequence}'
+
+
+def stamp_release(manifest: bytes, sequence: int) -> bytes:
+    """Set the release version in a packaged manifest. The source keeps its reviewed version."""
+    found = MANIFEST_VERSION.findall(manifest)
+    deb.require(len(found) == 1, 'capability manifest needs exactly one top-level version')
+    version = release_version(found[0].decode(), sequence)
+    return MANIFEST_VERSION.sub(lambda _: b'version: ' + version.encode(), manifest, count=1)
+
+
+def stamp_release_version(manifest: bytes) -> str:
+    return MANIFEST_VERSION.findall(manifest)[0].decode()
+
+
+def approved_permissions_sha256(manifest: dict) -> str:
+    """Core's canonical digest of what an owner approval covers.
+
+    It covers permissions, operation permissions, secrets, grant scopes, the
+    owner thread, the kind, hook subscriptions and state presence. A release
+    version with the same digest as its running predecessor can keep the
+    predecessor's T2 owner approval. Any other change needs a new approval.
+    """
+    kind = manifest['kind']
+    operations = {}
+    if kind == 'host_tool':
+        operations = {operation['name']: sorted(set(operation['permissions']))
+                      for operation in manifest.get('operations') or []}
+    state = manifest.get('state')
+    scope = {'grants': sorted(set((manifest.get('grants') or {}).get('chats') or [])), 'kind': kind,
+             'operations': operations, 'owner': manifest['owner']['thread'],
+             'permissions': sorted(set(manifest.get('permissions') or [])),
+             'secrets': sorted(set(manifest.get('secrets') or [])),
+             'state': None if state is None else {'backup': bool(state['backup'])},
+             'subscribes': sorted(set(manifest.get('subscribes') or [])) if kind == 'hook' else []}
+    return deb.sha(json.dumps(scope, sort_keys=True, separators=(',', ':'), ensure_ascii=False).encode())
 
 
 def check_pin(capability_id: object, pin: object) -> None:
@@ -116,9 +181,11 @@ def source_payload(checkout: Path, source: str, manifest: str, tree: set[str]) -
 
 
 def assemble(checkout: Path, source: str, capability_id: str, manifest: str, tree: set[str],
-             validator: Path, scanner: Path) -> tuple[deb.Payload, dict]:
-    """Validate one capability's exact source payload and derive its dispatch evidence."""
+             validator: Path, scanner: Path, sequence: int) -> tuple[deb.Payload, dict]:
+    """Validate one capability's exact source payload and derive its release dispatch evidence."""
     payload = source_payload(checkout, source, manifest, tree)
+    content, mode = payload['orkestr.yaml']
+    payload['orkestr.yaml'] = (stamp_release(content, sequence), mode)
     with tempfile.TemporaryDirectory(prefix='orkestr-capability-release-') as temp:
         root = Path(temp)
         for name, (content, mode) in payload.items():
@@ -128,8 +195,8 @@ def assemble(checkout: Path, source: str, capability_id: str, manifest: str, tre
             path.chmod(mode)
         normalized = build_debs.normalized_manifest_bytes(validator, root / 'orkestr.yaml')
         validated = json.loads(normalized)
-        deb.require(validated['id'] == capability_id and build_debs.SEMVER.fullmatch(validated['version'])
-                    and validated['kind'] in DISPATCHABLE,
+        deb.require(validated['id'] == capability_id and validated['kind'] in DISPATCHABLE
+                    and validated['version'] == stamp_release_version(payload['orkestr.yaml'][0]),
                     'validated capability identity or kind differs from its enrollment')
         required = {operation['input_schema'] for operation in validated.get('operations') or []}
         for path in (validated.get('config_schema'), (validated.get('health') or {}).get('probe')):
@@ -155,6 +222,7 @@ def build(checkout: Path, source: str, pins: dict[str, dict], validator: Path, s
           output: Path) -> list[dict]:
     """Build one `.deb` per enrolled capability. Every package must match its enrollment pins."""
     tree = build_debs.source_tree(checkout, source)
+    sequence = release_sequence(checkout, source)
     epoch = int(build_debs.git(checkout, 'show', '-s', '--format=%ct', source))
     version = tomllib.loads(build_debs.git(checkout, 'show', f'{source}:Cargo.toml').decode())[
         'workspace']['package']['version']
@@ -166,9 +234,10 @@ def build(checkout: Path, source: str, pins: dict[str, dict], validator: Path, s
     rows = []
     for capability_id, pin in sorted(pins.items()):
         check_pin(capability_id, pin)
-        payload, evidence = assemble(checkout, source, capability_id, pin['manifest'], tree, validator, scanner)
-        deb.require(evidence['capability_manifest_sha256'] == pin['manifest_sha256'],
-                    'enrolled manifest differs from the landed source')
+        source_manifest = build_debs.from_tree(checkout, source, [pin['manifest']])[pin['manifest']][0]
+        deb.require(deb.sha(source_manifest) == pin['manifest_sha256'], 'enrolled manifest differs from the landed source')
+        payload, evidence = assemble(checkout, source, capability_id, pin['manifest'], tree, validator, scanner,
+                                     sequence)
         deb.require(evidence['capability_dispatch']['payload_sha256'] == pin['payload_sha256'],
                     'capability payload differs from its enrollment')
         row = build_debs.emit_capability(output, payload, {**provenance, **evidence}, license_file)
@@ -398,15 +467,16 @@ def main() -> None:
     checkout = args.checkout.resolve()
     try:
         deb.require(COMMIT.fullmatch(args.source), 'exact Product source required')
+        require_full_history(checkout)
         tree = build_debs.source_tree(checkout, args.source)
+        sequence = release_sequence(checkout, args.source)
         pins = {}
         for manifest in args.manifests:
-            capability_id = re.search(r'^id: ([^\s#]+)\s*$', build_debs.from_tree(
-                checkout, args.source, [manifest])[manifest][0].decode(), re.M)[1]
+            source_manifest = build_debs.from_tree(checkout, args.source, [manifest])[manifest][0]
+            capability_id = re.search(r'^id: ([^\s#]+)\s*$', source_manifest.decode(), re.M)[1]
             _, evidence = assemble(checkout, args.source, capability_id, manifest, tree,
-                                   args.validator, args.scanner)
-            pins[capability_id] = {'manifest': manifest,
-                                   'manifest_sha256': evidence['capability_manifest_sha256'],
+                                   args.validator, args.scanner, sequence)
+            pins[capability_id] = {'manifest': manifest, 'manifest_sha256': deb.sha(source_manifest),
                                    'payload_sha256': evidence['capability_dispatch']['payload_sha256']}
         with tempfile.TemporaryDirectory(prefix='orkestr-capability-enroll-') as temp:
             _, _, probes = produce(checkout, args.source, pins, args.validator, args.scanner, Path(temp))

@@ -56,6 +56,7 @@ def add_capabilities(checkout, source, pins, native, work, tools=None):
         image = json.loads((native / 'packages.json').read_bytes())['packages']
         deb.require(not {row['package'] for row in image} & {capabilities.package_name(name) for name in pins},
                     'enrolled capability is also an image package')
+    capabilities.require_full_history(checkout)
     validator, scanner = tools or capabilities.prepare_tools(checkout, work / 'capability-tools')
     return capabilities.produce(checkout, source, pins, validator, scanner, work)
 

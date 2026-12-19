@@ -371,3 +371,29 @@ fn skill_session_follows_effective_grants() {
         assert!(off.skills.is_empty());
     }
 }
+
+#[test]
+fn rejects_repeated_keys_instead_of_keeping_the_last() {
+    let raw = serde_json::to_string(&document("example.health")).unwrap();
+    assert!(serde_json::from_str::<CapabilityManifest>(&raw).is_ok());
+    for repeated in [
+        raw.replacen(
+            "\"permissions\":[",
+            "\"permissions\":[\"root:write:fixture\"],\"permissions\":[",
+            1,
+        ),
+        raw.replacen(
+            "\"owner\":{",
+            "\"owner\":{\"thread\":\"thread:other\"},\"owner\":{",
+            1,
+        ),
+        raw.replacen("\"thread\":", "\"thread\":\"thread:other\",\"thread\":", 1),
+    ] {
+        assert_ne!(repeated, raw);
+        let refused = serde_json::from_str::<CapabilityManifest>(&repeated).unwrap_err();
+        assert!(refused.to_string().contains("duplicate key"), "{refused}");
+        // A proposal carrying the manifest is refused the same way.
+        let proposal = format!("{{\"proposing_chat\":null,\"manifest\":{repeated}}}");
+        assert!(serde_json::from_str::<super::registry::CapabilityProposal>(&proposal).is_err());
+    }
+}
