@@ -206,6 +206,61 @@ class DeliveryEvidenceReplay(unittest.TestCase):
             self.assertEqual(withheld['counts'], {})
             self.assertEqual(len(withheld['source_errors']), 1)
 
+    def test_refreshed_bundle_has_the_same_receipts_and_refuses_stale_evidence(self):
+        remote = self.insert('public-bundle', NOW - 120, 1)
+        self.export('public-bundle', remote, NOW - 100, 1)
+        product = load('platform.delivery-slo')
+        expected = product.receipt_counts(self.root, NOW - 600, NOW)
+        self.assertEqual(expected['verified_finals'], 1)
+        bundle = self.root / 'adapter-evidence.sqlite3'
+        database(bundle, '''CREATE TABLE bindings(binding_id,data,modified_at,available);
+            CREATE TABLE inputs(binding_id,public_id,data);
+            CREATE TABLE exports(binding_id,export_id,input_id,message,outcome,ack,kind,source_key);''')
+        with closing(sqlite3.connect(bundle)) as db, db:
+            db.execute('INSERT INTO bindings VALUES(?,?,?,1)',
+                       ('fixture', (self.root / 'bindings/fixture.json').read_text(), NOW))
+            db.execute('ATTACH DATABASE ? AS ledger', (str(self.ledger),))
+            for table in ('inputs', 'exports'):
+                db.execute(f"INSERT INTO {table} SELECT 'fixture',* FROM ledger.{table}")
+                db.execute(f"INSERT INTO {table} SELECT 'other',* FROM ledger.{table}")
+            db.execute("UPDATE exports SET outcome='failed' WHERE binding_id='other'")
+        self.assertEqual(product.receipt_counts(self.root, NOW - 600, NOW), expected)
+        os.utime(bundle, (1, 1))
+        with self.assertRaisesRegex(ValueError, 'adapter_evidence_stale'):
+            product.receipt_counts(self.root, NOW - 600, NOW)
+        os.utime(bundle, None)
+        self.assertEqual(load('platform.latency-report').receipt_counts(self.root, NOW - 600, NOW), expected)
+
+    def test_read_only_evidence_opens_with_or_without_wal_sidecars(self):
+        for package in ('platform.delivery-slo', 'platform.latency-report'):
+            folder = self.root / package
+            folder.mkdir()
+            self.addCleanup(folder.chmod, 0o755)
+            path = folder / 'relay.sqlite3'
+            reader = [str(ROOT / 'compat'), str(ROOT / 'capabilities' / package / 'bin'), *sys.path]
+            with closing(sqlite3.connect(path)) as writer, patch.object(sys, 'path', reader):
+                writer.execute('PRAGMA journal_mode=WAL')
+                writer.execute('CREATE TABLE receipts(id)')
+                writer.execute("INSERT INTO receipts VALUES('fixture-receipt')")
+                writer.commit()
+                monitor = load(package, 'delivery_input.py')
+                # The open writer still holds the committed row in its WAL.
+                self.assertTrue(path.with_name('relay.sqlite3-wal').exists())
+                with closing(monitor.read_only(path)) as db:
+                    self.assertEqual([tuple(row) for row in db.execute('SELECT id FROM receipts')],
+                                     [('fixture-receipt',)])
+            # The last close checkpoints the WAL and removes both sidecars.
+            self.assertEqual([item.name for item in folder.iterdir()], ['relay.sqlite3'])
+            folder.chmod(0o555)
+            with patch.object(sys, 'path', [str(ROOT / 'compat'), *sys.path]):
+                with closing(monitor.read_only(path)) as db:
+                    self.assertEqual([tuple(row) for row in db.execute('SELECT id FROM receipts')],
+                                     [('fixture-receipt',)])
+                if os.geteuid() != 0:
+                    from v1_runtime.read_receipt_proofs import readonly
+                    with closing(readonly(path)) as db, self.assertRaises(sqlite3.OperationalError):
+                        db.execute('SELECT id FROM receipts').fetchall()
+
     def test_explicit_coordinator_reply_follows_scoped_input_and_provider_proof(self):
         public = '00000000-0000-0000-0000-000000000003'
         post_key = 'coordinator-input:' + public + ':answer'

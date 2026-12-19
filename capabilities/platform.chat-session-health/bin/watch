@@ -4,8 +4,10 @@ import argparse
 from collections import defaultdict
 import fcntl
 import json
+from os import fstat
 from pathlib import Path
 import sys
+import time
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from core_read import ReadRefused, pages, emit
@@ -19,6 +21,8 @@ PROVIDERS = ("codex", "claude")
 def session_sizes(metadata, wanted):
     """Read the published session identities, byte counts and evidence paths."""
     with metadata.open("rb") as stream:
+        if time.time() - fstat(stream.fileno()).st_mtime > 180:
+            raise ReadRefused("session_metadata_stale")
         raw = stream.read(4_194_305)
     if len(raw) > 4_194_304:
         raise ReadRefused("session_metadata_bound")

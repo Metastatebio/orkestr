@@ -250,7 +250,7 @@
         },
         "platform.owner-notify": {
           "manifest": "capabilities/platform.owner-notify/orkestr.yaml",
-          "sha256": "2f79114328f775ff0b4299e4ccc02b06021588d13e911a4bb0db22c3a305e773",
+          "sha256": "0a2dba6d95347f58b00c54b931b288b44bc3d2687c0afa84f15f83424aa0746a",
           "status": "review_pending"
         },
         "platform.service-control-watch": {
