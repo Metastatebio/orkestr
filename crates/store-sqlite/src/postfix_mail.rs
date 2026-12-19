@@ -35,9 +35,19 @@ pub struct Delivery<'a> {
     pub attachment_count: u8,
 }
 
+#[derive(Clone, Copy, PartialEq, Eq, Debug, sqlx::Type)]
+#[sqlx(rename_all = "snake_case")]
+pub enum AttachmentPolicy {
+    None,
+    Quarantined,
+}
+
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Reservation {
-    Pending(Consumer),
+    Pending {
+        consumer: Consumer,
+        attachment_policy: AttachmentPolicy,
+    },
     Accepted(Consumer),
 }
 
@@ -144,9 +154,9 @@ impl Store {
         .bind(delivery.owner_id)
         .bind(delivery.attachment_count)
         .bind(if delivery.attachment_count == 0 {
-            "none"
+            AttachmentPolicy::None
         } else {
-            "quarantined"
+            AttachmentPolicy::Quarantined
         })
         .bind(selected.as_str())
         .execute(&mut *tx)
@@ -155,7 +165,8 @@ impl Store {
 
         let rows = sqlx::query(
             "SELECT dedupe_key, delivery_key, route, mailbox_id, owner_id, consumer, state,
-                    queue_id, smtp_sender, recipient, original_recipient, attachment_count
+                    queue_id, smtp_sender, recipient, original_recipient,
+                    attachment_count, attachment_policy
                FROM postfix_mail_acceptance
               WHERE dedupe_key = ? OR delivery_key = ?",
         )
@@ -190,7 +201,10 @@ impl Store {
             _ => return Err(StoreError::Unavailable),
         };
         let reservation = match row.get::<&str, _>("state") {
-            "pending" if same_delivery => Reservation::Pending(consumer),
+            "pending" if same_delivery => Reservation::Pending {
+                consumer,
+                attachment_policy: row.try_get("attachment_policy").map_err(db)?,
+            },
             "accepted" => Reservation::Accepted(consumer),
             _ => return Err(StoreError::Conflict),
         };
@@ -226,6 +240,27 @@ impl Store {
             return Err(StoreError::Conflict);
         }
         Ok(())
+    }
+
+    /// Legacy receipts can settle an ambiguous attempt before a selector switch.
+    pub async fn pending_legacy_postfix_mail(
+        &self,
+        route: &str,
+        mailbox: &str,
+        owner: &str,
+    ) -> Result<Vec<(String, String)>> {
+        sqlx::query_as(
+            "SELECT delivery_key, dedupe_key FROM postfix_mail_acceptance
+              WHERE route = ? AND mailbox_id = ? AND owner_id = ?
+                AND state = 'pending' AND consumer = 'legacy'
+              ORDER BY delivery_key LIMIT 16",
+        )
+        .bind(route)
+        .bind(mailbox)
+        .bind(owner)
+        .fetch_all(&self.pool)
+        .await
+        .map_err(db)
     }
 
     /// Check while holding the same route lock used by the dispatcher. A

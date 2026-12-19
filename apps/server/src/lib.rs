@@ -9,6 +9,8 @@ mod ledger;
 mod legacy;
 mod message;
 mod native;
+#[cfg(target_os = "linux")]
+pub mod postfix;
 mod provider;
 mod push;
 mod runtime;
