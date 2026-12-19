@@ -111,6 +111,10 @@ pub struct ReviewEvidence {
     /// The owner-signed review a carried `owner_approval` comes from.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub owner_approval_carried_from: Option<CarriedApproval>,
+    /// The release statement that co-signed a carried upgrade review. Install
+    /// then requires the statement's release lock.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub release_statement: Option<ReleaseReview>,
 }
 
 #[derive(Clone, Debug, Eq, PartialEq, Deserialize, Serialize)]
@@ -184,6 +188,55 @@ pub struct SignedCapabilityAction {
     pub independent_signature: Option<String>,
     pub coordinator_signature: Option<String>,
     pub owner_signature: Option<String>,
+    /// Replaces the per-review independent and coordinator signatures for an
+    /// upgrade review that keeps its predecessor's approved scope.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub release_statement: Option<SignedReleaseStatement>,
+}
+
+/// A release statement and its independent and coordinator signatures. Each
+/// issuer signs the UTF-8 bytes of `orkestr-capability-release-v1/<role>\n<statement>`.
+#[derive(Clone, Debug, Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct SignedReleaseStatement {
+    /// JSON of a [`ReleaseStatement`], exactly as signed.
+    pub statement: String,
+    pub independent_signature: String,
+    pub coordinator_signature: String,
+}
+
+/// The independent reviewer's and coordinator's sign-off for one release's
+/// capability upgrades.
+#[derive(Clone, Debug, Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct ReleaseStatement {
+    pub audience: String,
+    pub issuer_policy_revision: u64,
+    /// Product release source commit.
+    pub source_commit: SourceCommit,
+    /// Host operations commit of the release.
+    pub ops_head: SourceCommit,
+    pub release_lock_sha256: EvidenceDigest,
+    pub signed_at_ms: i64,
+    pub expires_at_ms: i64,
+    pub capabilities: Vec<ReleaseCapability>,
+}
+
+#[derive(Clone, Debug, Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct ReleaseCapability {
+    pub id: CapabilityId,
+    pub version: PackageVersion,
+    pub approved_permissions_sha256: EvidenceDigest,
+}
+
+/// The release statement Core accepted for a review.
+#[derive(Clone, Debug, Eq, PartialEq, Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct ReleaseReview {
+    pub statement_sha256: EvidenceDigest,
+    pub ops_head: SourceCommit,
+    pub release_lock_sha256: EvidenceDigest,
 }
 
 #[derive(Clone, Debug, Deserialize, Serialize)]
