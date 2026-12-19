@@ -69,6 +69,7 @@ async fn get_mcp(State(state): State<AppState>, headers: HeaderMap) -> Response 
         StatusCode::OK,
         "Connect Orkestr to an assistant",
         &format!("<p>Use <code>{}</code> as the connector address.</p><p><a href=\"/api/v2/mcp-oauth/connections\">View connected assistants</a></p>", super::escape(&resource_url(&state))),
+        "'none'",
     )
 }
 
