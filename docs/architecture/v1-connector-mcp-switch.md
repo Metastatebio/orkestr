@@ -48,7 +48,7 @@ tokens or addresses were read into this page.
 | Connector tools without a ledger: `set_typing`, `orkestr_conversation.*`, `orkestr_routing.*`, `orkestr_runtime.*`, other `orkestr_auth` actions, resources | not provable | **Keep** until the bearer switch below. Each has a V2 owner: W3 adapter (typing, pairing, ingress), `orkestr.new-chat` (create), Core bindings (routing), Core run lifecycle (runtime), Core Google connect (status). |
 | Expired env bearer (scoped MCP drop-in) | 0 possible since 2026-10-18 | **Retire** the drop-in. |
 | Connector non-tool routes: WhatsApp inbound, inbound media, replay, legacy REST, `/health` | — | **Keep.** WhatsApp transport, owned by W3-10. |
-| Tenant API agent Google Workspace tools (Gmail, Calendar, Drive) | 0 (`api_agent_*` events) | **Retire.** The V1 API agent engine is switched off by its guard. |
+| Tenant API agent Google Workspace tools, all 17: Gmail search, read, read latest, modify, create draft, send draft, send message; Gmail notifications list, create, update, delete, run now; Calendar list, create, update, delete events; Drive get file | 0 (`api_agent_*` events) | **Retire.** The V1 API agent engine is switched off by its guard. |
 
 No Gmail or Workspace operation was used through MCP in the window, so there
 is no Gmail or Workspace tool to port. The only Google path that remains, the
@@ -87,7 +87,7 @@ caps a call at 25 s, and `wait_for_reply` waits up to 45 s. These operations,
 and the external OAuth client, need the Core-owned route below. The runner
 route remains the path for an in-chat agent that is granted the capability.
 
-## Core-owned MCP OAuth flow (specified)
+## Core-owned MCP OAuth flow
 
 Core serves the same public contract at the same issuer and resource URL
 (`https://app.orkestr.de` and `https://app.orkestr.de/mcp`), so existing
@@ -102,6 +102,7 @@ connections keep working after an edge route flip.
 - **Rules carried over.** PKCE S256 only. Codes are single use for 5 minutes,
   access tokens last 1 hour, refresh tokens 30 days and rotate on use, grants
   last 90 days, consent ids 10 minutes and are bound to the owner session.
+  The consent id and the owner session are stored only as SHA-256 hashes.
   DCR accepts 1 to 5 HTTPS redirect URIs on the allowed hosts (default
   `chatgpt.com`, `chat.openai.com`; loopback only when enabled). Client ID
   Metadata Documents are fetched without redirects from public addresses,
@@ -115,12 +116,20 @@ connections keep working after an edge route flip.
   the scopes and the WhatsApp accounts offered for reading.
 - **Principal and grant.** A bearer resolves to a delegated-agent principal:
   owner, agent id (client id, or `mcpdoc_` plus 24 hex of the SHA-256 of a
-  metadata-document client id), grant id and scopes. The grant holds
-  `observe`, `reply` and `message` (V1 consent writes `all`), the consented
-  WhatsApp read accounts, `enabled` and expiry. `all` is evaluated against
-  Core's live conversation list on every call, so new conversations are
-  included and deleted ones vanish, as in V1. Revoking removes the grant and
-  every token of that client for the owner, effective on the next request.
+  metadata-document client id), grant id and scopes. As in V1, the grant must
+  carry issuer `orkestr`, auth method `orkestr-oauth`, the principal's agent
+  id and client id, be enabled and unexpired, and belong to an existing
+  owner; anything else resolves to no principal. The grant holds `observe`,
+  `reply` and `message` (V1 consent writes `all`), the consented WhatsApp
+  read accounts and the expiry. Revoking removes every token and code of the
+  grant, effective on the next request.
+- **What `all` covers.** Exactly what it covers in V1: the grant owner's own
+  conversations that came from a V1 thread (Core's V1 lineage) and are not
+  hidden or archived in Core. It never covers a V2-only conversation (canary,
+  test, coordinator or any conversation created in Core). A named list covers
+  only listed threads within that same set. Reaching any other conversation
+  needs a new consent with a new scope. The set is evaluated on every call, so
+  hiding or archiving a conversation removes it at once.
 - **Gate per call.** Resolve the token; re-read the grant and the capability
   row (lifecycle active, health healthy); validate arguments against the
   operation schema before any effect; check the operation's scope; resolve
@@ -129,18 +138,18 @@ connections keep working after an edge route flip.
   V1's idempotency (`request_id`), the 30 per hour message budget, passive
   source labelling and no command parsing. Each request records operation,
   outcome class, era and duration, never arguments.
-- **Storage. This needs a schema migration, so implementation stops here.**
-  Core has no table for OAuth clients, authorization codes, token hashes,
-  consents or delegated-agent grants. The migration needs five tables:
+- **Storage: migration 0144, shipped alone as release R-I.** Five tables:
   `mcp_oauth_clients` (client id, name, redirect URIs, auth method, secret
-  hash, created), `mcp_oauth_codes` (hash, client, owner, grant, redirect URI,
-  code challenge, resource, scopes, expiry), `mcp_oauth_tokens` (hash, kind,
-  client, owner, grant, resource, scopes, expiry), `mcp_oauth_consents` (id,
-  owner, session, request, offered WhatsApp accounts, expiry) and
-  `delegated_agent_grants` (id, owner, agent, client, name, observe, reply,
-  message, WhatsApp read accounts, enabled, created, expiry), with a down
-  migration and guard file as for 0139. Per-capability grants stay in the
-  existing registry tables.
+  hash, origin, created), `delegated_agent_grants` (id, owner, agent, client,
+  name, issuer, auth method, observe, reply, message, WhatsApp read
+  accounts, origin, created, expiry, revoked), `mcp_oauth_codes` (code hash,
+  client, grant, redirect URI, code challenge, resource, scopes, expiry),
+  `mcp_oauth_tokens` (token hash, kind, client, grant, resource, scopes,
+  origin, expiry) and `mcp_oauth_consents` (consent hash, owner, session
+  hash, request, offered WhatsApp accounts, expiry), with a reviewed down step
+  and an empty-table guard on all five. Per-capability grants stay in the
+  existing registry tables. The OAuth handlers ship in a later release on top
+  of R-I.
 - **Handlers Core lacks today.** Visible history of a conversation paged by
   message id with `actor.kind`; a change feed by cursor; a passive delegated
   comment with idempotency receipt; delegated input submission (no command
@@ -148,16 +157,22 @@ connections keep working after an edge route flip.
   SSE keep-alive; status from native execution; quota readings; incoming
   WhatsApp from the W3 ingress journal per consented account.
 - **State handoff.** V1 stores SHA-256 token hashes with fixed prefixes, so
-  Core can import the registered client, the live refresh and access token
-  hashes and the three grants verbatim. The connected assistant then keeps its
-  connection. Without the import the owner reconnects once. One grant expires
-  2026-12-31, as it would on V1.
+  Core imports the registered client, the live refresh and access token
+  hashes and the enabled, unexpired `orkestr-oauth` grants of the owner. Each
+  token keeps its exact scopes, stays bound to its grant and client, and
+  expires no later than its grant; nothing is widened. The connected assistant
+  keeps its connection. One grant expires 2026-12-31 and still does after the
+  import.
 
 ## Hard switch and rollback
 
 One switch, no shadow or observation window. Order:
 
-1. **Parity and rehearsal.** Core route merged with the migration. The
+0. **Release R-I.** Ship migration 0144 alone with its Host rollback pin.
+   It adds empty tables only; no route, handler or behaviour changes. Its
+   rollback is the reviewed down step, refused once any of the five tables
+   holds a row.
+1. **Parity and rehearsal.** Core route merged on top of R-I. The
    gateway tests in this PR plus Core tests run the same probe fixtures
    (`capabilities/connector.thread-bridge/fixtures/probes.json`). An isolated
    rehearsal imports a synthetic copy of V1 OAuth state into a scratch Core and
@@ -171,8 +186,11 @@ One switch, no shadow or observation window. Order:
    `/.well-known/oauth-*` and the sign-in leg from `:18912` to Core on
    `app.orkestr.de` and on the W4-07 connect closure. In the same release
    retire the expired env bearer drop-in and move the 122 WhatsApp scoped
-   bearer records out of the connector MCP's token file. The operator bearer
-   stays: only V1 UI typing uses it, and it leaves with the V1 UI unit.
+   bearer records out of the connector MCP's token file. The same release
+   disables `ensureWhatsAppScopedTokens` (tenant routing and broker
+   migration call it), otherwise it mints the bearers again. The operator
+   bearer stays: only V1 UI typing uses it, and it leaves with the V1 UI
+   unit.
 4. **Verify with counters.** Old route: the count of V1 `mcp_request`
    events must stop growing. New route: Core's per-operation counters must show
    the connected assistant's refresh and tool calls. A tool error rate above
@@ -185,15 +203,18 @@ One switch, no shadow or observation window. Order:
    OAuth module and MCP Events; the connector MCP tool registration (the
    WhatsApp ingress routes stay with W3-10).
 
-**Rollback.** Reverse the edge route to `:18912` (the V1 OAuth state is
-untouched by the import, so V1 accepts the same tokens) and restore the
-bearer file and drop-in from the copies kept by step 3. Both take effect
-without restarting Core; the connector token file is re-read per request.
+**Rollback.** Reverse the edge route to `:18912` and restore the bearer
+file, the drop-in and `ensureWhatsAppScopedTokens` from the copies kept by
+step 3. The import does not change V1's OAuth state, so a token Core has not
+rotated works on V1 again. A client whose refresh token Core rotated holds
+only Core-issued tokens, which V1 does not know: that client must reconnect.
+Before the route reversal, remove from V1's OAuth state every imported token
+hash that Core no longer holds (rotated or revoked in Core), so a consumed
+token never becomes valid again on V1. Rolling back R-I itself needs the five
+tables empty.
 
 ## Open gates
 
-- The Core route and its five-table migration need coordinator approval
-  before implementation.
 - Connector MCP tools without a ledger can only be proven unused by the
   switch-time counter in step 4.
 - Thread ids: the connected assistant may hold V1 thread ids. Core must keep
