@@ -118,6 +118,20 @@ pub(super) async fn consider(
     }) {
         return Ok(false);
     }
+    // Its goal command route consumes registered goal sources, whose quoted
+    // titles can name a request.
+    let goal_source: bool = sqlx::query_scalar(
+        "SELECT EXISTS(SELECT 1 FROM owner_input_retirements WHERE owner_id=? AND message_id=? AND reason=?)",
+    )
+    .bind(owner)
+    .bind(message.to_string())
+    .bind(crate::production_runtime::retired_inputs::WHATSAPP_GOAL_SOURCE)
+    .fetch_one(&mut **tx)
+    .await
+    .map_err(unavailable)?;
+    if goal_source {
+        return Ok(false);
+    }
     let link = decide(tx, candidate, input.as_ref(), accepted).await?;
     sqlx::query("INSERT INTO ledger_message_links(owner_id,message_id,conversation_id,binding,request_id,response_id,considered_ms) VALUES(?,?,?,?,?,?,?)")
         .bind(owner).bind(message.to_string()).bind(conversation).bind(link.binding.as_str())
