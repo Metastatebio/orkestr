@@ -20,3 +20,10 @@ The scheduled entry point joins the same scoped Core and external receipt
 evidence as Delivery SLO. It writes the report under `/state` and sends the
 scheduled-report notice to the enrolled owner ingress. The full report
 remains available in capability state.
+
+The watcher publishes once per Berlin date. After a published notice it
+atomically writes `/state/state.json` with format
+`orkestr-latency-report-state-v1`, `last_report_date` (Berlin) and
+`last_report_at`. A scheduled run whose Berlin date is already recorded exits
+without a notice. A missing or unreadable record publishes once. The Host cut
+seeds this record from the newest legacy report.
