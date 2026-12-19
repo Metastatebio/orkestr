@@ -81,19 +81,24 @@ def import_thread(client, manifest, messages_by_thread, thread_id, conversation=
             raise ExportError('mcp_visibility_refresh_requires_new_export_and_existing_conversation')
         # A separate archive preserves the original append-only owner history.
         instance = f'mcp-visibility-v1:staged/{snapshot}'
-    oversized = [m['source_message_id'] for m in messages if _size(m) > TRANSPORT_MAX]
     sendable = [m for m in messages if _size(m) <= TRANSPORT_MAX]
+    oversized = len(messages) - len(sendable)
     report = {
         'mode': 'apply' if apply else 'dry_run', 'snapshot_id': snapshot,
         'source_instance': instance, 'thread_id': thread_id,
         'bundle': {'source_messages': thread['source_messages'], 'exported': thread['exported'],
                    'watermark': thread['watermark'], 'unsettled_tail': thread['unsettled_tail'],
-                   'quarantined_local': thread['quarantined'], 'oversized_local': len(oversized),
+                   'quarantined_local': thread['quarantined'], 'oversized_local': oversized,
                    'attachments': thread['attachments'], 'roles': thread['roles']},
-        'expected_checksum': archive_digest.checksum(sendable),
     }
     if refresh_mcp_visibility:
+        report['quarantined_rows'] = sum(thread['quarantined'].values()) + oversized
+        if report['quarantined_rows']:
+            # Publishing an incomplete export could hide previously verified history.
+            report.update(conversation_id=conversation, verified='skipped_quarantined_rows')
+            return report
         report['expected_visible'] = mcp_visibility(sendable)
+    report['expected_checksum'] = archive_digest.checksum(sendable)
     created = False
     if conversation is None:
         if apply:
@@ -115,7 +120,7 @@ def import_thread(client, manifest, messages_by_thread, thread_id, conversation=
                          'state': 'planned'}
     if not apply:
         return report
-    if refresh_mcp_visibility and (oversized or thread['quarantined'] or thread['unsettled_tail']):
+    if refresh_mcp_visibility and thread['unsettled_tail']:
         raise ExportError('mcp_visibility_refresh_requires_complete_export')
     inserted = duplicates = 0
     quarantined = {}
