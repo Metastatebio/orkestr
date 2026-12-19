@@ -76,12 +76,14 @@ CREATE TABLE whatsapp_reversal_inventories (
 -- Origin of an authenticated V1-local input, pinned with its message author.
 CREATE TABLE message_local_origins (
     message_id TEXT PRIMARY KEY NOT NULL REFERENCES message_authors(message_id),
+    binding_id TEXT REFERENCES whatsapp_egress_bindings(binding_id),
     label TEXT NOT NULL CHECK(length(label) BETWEEN 1 AND 64),
     source TEXT NOT NULL CHECK(length(source) BETWEEN 1 AND 64),
     sender_ref TEXT CHECK(length(sender_ref) BETWEEN 1 AND 256),
     request_text TEXT CHECK(length(CAST(request_text AS BLOB)) <= 65536),
     group_mirror INTEGER NOT NULL CHECK(group_mirror IN (0,1)),
-    connected_assistant_label TEXT CHECK(length(connected_assistant_label) BETWEEN 1 AND 40)
+    connected_assistant_label TEXT CHECK(length(connected_assistant_label) BETWEEN 1 AND 40),
+    CHECK(group_mirror=0 OR binding_id IS NOT NULL)
 ) STRICT;
 
 -- Run-less Core dispatch and its immutable broker result.
