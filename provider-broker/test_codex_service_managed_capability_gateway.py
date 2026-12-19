@@ -14,6 +14,7 @@ import shutil
 import socket
 import socketserver
 import stat
+import struct
 import sys
 import tempfile
 import threading
@@ -730,6 +731,46 @@ class DispatchTests(unittest.TestCase):
         with self.assertRaisesRegex(Refused, 'capability_runner_area_custody'):
             lab.serve(gateway.CALL, call())
         self.assertEqual(lab.launched(), [])
+
+    def test_owner_delivery_returns_post_ids_and_core_refusals_to_ingress(self):
+        committed, refused = 'owner:' + 'a' * 64, 'owner:' + 'b' * 64
+        post = '44444444-4444-4444-8444-444444444444'
+        sent = []
+
+        class Peer:
+            def __init__(self, *_args):
+                pass
+
+            def __enter__(self):
+                return self
+
+            def __exit__(self, *_exc):
+                return False
+
+            def settimeout(self, _seconds):
+                pass
+
+            def connect(self, _path):
+                pass
+
+            def getsockopt(self, *_args):
+                return struct.pack('3i', 1, 0, 0)
+
+            def sendall(self, raw):
+                sent.append(json.loads(raw))
+
+            def recv(self, _limit):
+                return b'{"status":"accepted"}'
+
+        lab = Lab(self, {'owner_notice_peer': {'socket': '/run/fixture-notice.sock', 'gid': 200}})
+        with patch.object(gateway.socket, 'socket', Peer), \
+                patch.object(gateway.dispatch, 'protected_directories'):
+            lab.gateway.confirm_owner_delivery({'alert_post_ids': {committed: post}, 'alert_refused': [refused]})
+        self.assertEqual(sent, [{'event_id': committed, 'post_id': post},
+                                {'event_id': refused, 'status': 'rejected'}])
+        self.assertEqual(gateway.owner_delivery_events([{'event_id': refused, 'text': 'x'}]), [refused])
+        for malformed in ([{'event_id': 'fixture:batch', 'text': 'x'}], [{'text': 'x'}], {'event_id': refused}):
+            self.assertEqual(gateway.owner_delivery_events(malformed), [])
 
     def test_egress_enforcement_failure_prevents_launch(self):
         lab = Lab(self)

@@ -141,3 +141,6 @@ broker journal retains the request only until Core acknowledges it.
 and the established conversation-post adapter path. Adapter custody and
 provider delivery have their own receipts. The Host router still owns class
 escalation, incident cooldowns, cases, digest and direct transport fallback.
+For `platform.owner-notify-delivery`, the gateway returns each committed post
+ID to the owner notice ingress. It also reports each refused batch, whether
+Core or the gateway refused it, by event ID as `alert_refused`.

@@ -1,10 +1,16 @@
 """Translate provider evidence into the router's terminal delivery outcomes."""
 import hashlib
 import json
+import os
 import re
+import time
 import uuid
 
-from router import DELIVERY_RESULT_LIMIT, DeliveryPending, delivery_result, store_json
+from router import DELIVERY_RESULT_LIMIT, DeliveryPending, clean_text, delivery_result, store_json
+
+# Settled receipts stay this long for replay, then the queue drops them.
+RECEIPT_RETENTION_S = 3600
+LEGACY_NOTICE = 'Core refused this owner notice, so the legacy owner route carried it.\n\n'
 
 
 class ReceiptTransport:
@@ -48,26 +54,48 @@ class ReceiptTransport:
     def email(self, subject, text, config, items):
         return self.attempt('email', config['emailTo'], {'subject': subject, 'text': text}, items)
 
-class DeliveryQueue:
-    """Hold frozen Core effects until the private broker returns their post IDs."""
 
-    def __init__(self, path, destination, conversation):
+class LegacyHandoffTransport(ReceiptTransport):
+    """Hand a batch that Core refused to the still-live legacy owner router."""
+
+    def whatsapp(self, text, config, items):
+        severity = 'crit' if any(item.get('severity') == 'crit' for item in items) else 'warn'
+        return self.attempt('legacy', 'legacy-owner-router', {'text': text, 'severity': severity}, items)
+
+    def email(self, subject, text, config, items):
+        # The legacy handoff returns a receipt or stays pending; it has no further fallback.
+        raise DeliveryPending
+
+
+class DeliveryQueue:
+    """Hold frozen Core effects until the private broker returns their post IDs.
+
+    A Core refusal comes back as a rejected receipt. The router then hands the
+    batch to the legacy owner router through `legacy_spool`.
+    """
+
+    def __init__(self, path, destination, conversation, legacy_spool=None):
         self.path = path
         self.destination = destination
         self.conversation = str(uuid.UUID(conversation))
+        self.legacy_spool = legacy_spool
+        self.handoffs = path.parent / 'legacy-handoff'
         path.mkdir(mode=0o700, exist_ok=True)
 
-    def read(self, attempt):
+    def read(self, attempt, directory=None):
         try:
-            return json.loads((self.path / (attempt + '.json')).read_bytes())
+            return json.loads(((directory or self.path) / (attempt + '.json')).read_bytes())
         except FileNotFoundError:
             return None
 
     def lookup(self, channel, attempt):
-        row = self.read(attempt) if channel == 'core' else None
+        row = self.read(attempt, self.handoffs) if channel == 'legacy' else (
+            self.read(attempt) if channel == 'core' else None)
         return row and row.get('receipt')
 
     def submit(self, channel, attempt, destination, payload):
+        if channel == 'legacy':
+            return self.hand_off(attempt, destination, payload)
         if channel != 'core':
             return None
         binding = dict(channel=channel, destination=destination, attempt=attempt)
@@ -86,23 +114,75 @@ class DeliveryQueue:
             raise ValueError('owner_delivery_attempt_conflict')
         return existing.get('receipt')
 
+    def hand_off(self, attempt, destination, payload):
+        binding = dict(channel='legacy', attempt=attempt, destination=destination)
+        if self.legacy_spool is None or destination != 'legacy-owner-router':
+            return dict(binding, status='rejected')
+        name = 'capability-refused-%s.json' % attempt
+        text = LEGACY_NOTICE + clean_text(payload['text'])
+        item = {'key': 'capability-refused:' + attempt, 'severity': payload['severity'],
+                'title': 'Owner notice refused by Core', 'body': text, 'rendered': text,
+                'link': '', 'at': time.time()}
+        try:
+            self.spool_item(name, json.dumps(item, ensure_ascii=False).encode())
+        except OSError as error:
+            raise DeliveryPending from error
+        receipt = dict(binding, status='delivered', provider_id='legacy-spool:' + name)
+        self.handoffs.mkdir(mode=0o700, exist_ok=True)
+        store_json(self.handoffs / (attempt + '.json'), dict(binding, receipt=receipt))
+        return receipt
+
+    def spool_item(self, name, raw):
+        """Create the item once in the legacy router's private spool directory."""
+        self.legacy_spool.mkdir(mode=0o700, exist_ok=True)
+        folder = os.open(self.legacy_spool, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW | os.O_CLOEXEC)
+        try:
+            info = os.fstat(folder)
+            if info.st_uid != os.geteuid() or info.st_mode & 0o022:
+                raise PermissionError('owner_notice_legacy_spool_custody')
+            try:
+                fd = os.open(name, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW | os.O_CLOEXEC,
+                             0o600, dir_fd=folder)
+            except FileExistsError:
+                return  # A retry after a crash finds the same unclaimed item.
+            with os.fdopen(fd, 'wb') as stream:
+                stream.write(raw)
+                stream.flush()
+                os.fsync(stream.fileno())
+            os.fsync(folder)
+        finally:
+            os.close(folder)
+
     def claim(self):
-        for path in sorted(self.path.glob('*.json')):
-            row = json.loads(path.read_bytes())
-            if 'receipt' not in row:
-                return dict(effect=dict(event_id='owner:' + row['attempt'], text=row['text']),
-                            target=self.conversation)
+        expired = time.time() - RECEIPT_RETENTION_S
+        for directory in (self.handoffs, self.path):
+            for path in sorted(directory.glob('*.json')):
+                row = json.loads(path.read_bytes())
+                if 'receipt' not in row:
+                    return dict(effect=dict(event_id='owner:' + row['attempt'], text=row['text']),
+                                target=self.conversation)
+                if path.stat().st_mtime < expired:
+                    # The router used this receipt in the pass that stored it.
+                    # Core replays a resubmitted attempt by its event ID.
+                    path.unlink()
         return None
 
     def committed(self, event, post):
-        if not re.fullmatch(r'owner:[a-f0-9]{64}', event) or str(uuid.UUID(post)) != post or uuid.UUID(post).int == 0:
+        if type(post) is not str or str(uuid.UUID(post)) != post or uuid.UUID(post).int == 0:
+            raise ValueError('owner_delivery_receipt')
+        self.settle(event, status='committed', provider_id=post)
+
+    def rejected(self, event):
+        self.settle(event, status='rejected')
+
+    def settle(self, event, **outcome):
+        if not re.fullmatch(r'owner:[a-f0-9]{64}', event):
             raise ValueError('owner_delivery_receipt')
         attempt = event.removeprefix('owner:')
         row = self.read(attempt)
         if row is None:
             raise ValueError('owner_delivery_unbound_receipt')
-        receipt = dict(channel='core', attempt=attempt, destination=row['destination'],
-                       status='committed', provider_id=post)
+        receipt = dict(channel='core', attempt=attempt, destination=row['destination'], **outcome)
         if row.get('receipt') not in (None, receipt):
             raise ValueError('owner_delivery_receipt_conflict')
         row['receipt'] = receipt

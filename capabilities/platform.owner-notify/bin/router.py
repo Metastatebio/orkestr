@@ -16,6 +16,8 @@ DELIVERY_RESULT_LIMIT = 6000
 RANK = {"ok": 0, "info": 0, "warn": 1, "crit": 2}
 EMOJI = {"warn": "⚠️", "crit": "\U0001f6a8", "ok": "✅", "info": "\u2139\ufe0f"}
 POLICY_FLAGS = ("impact", "action", "evidence", "route", "case", "case_new", "case_owner", "case_title", "correction_of", "report")
+# Core refuses post text with control characters other than tab, newline and carriage return.
+CONTROL = re.compile("[\x00-\x08\x0b\x0c\x0e-\x1f\x7f-\x9f]")
 
 
 class DeliveryPending(Exception):
@@ -137,14 +139,19 @@ def clip(text, n):
     return text if len(text) <= n else text[: n - 1] + "…"
 
 
+def clean_text(text):
+    """Replace control characters that Core refuses in post text."""
+    return CONTROL.sub("\ufffd", text)
+
+
 def render_item(item):
     if item.get("rendered"):
-        return item["rendered"]
+        return clean_text(item["rendered"])
     head = EMOJI[item["severity"]] + " " + ("Resolved: " if item["severity"] == "ok" else "") + clip(item["title"], 140)
     lines = [clip(l, 200) for l in (item.get("summary") or item["body"]).splitlines() if l.strip()][:4]
     if item.get("link"):
         lines.append(item["link"])
-    return "\n".join([head] + lines)
+    return clean_text("\n".join([head] + lines))
 
 
 def render_batch(items):
