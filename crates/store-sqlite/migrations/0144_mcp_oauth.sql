@@ -57,9 +57,13 @@ CREATE TABLE mcp_oauth_tokens (
     resource TEXT NOT NULL CHECK (length(resource) BETWEEN 1 AND 2048),
     scopes TEXT NOT NULL CHECK (json_valid(scopes) AND json_type(scopes) = 'array'),
     origin TEXT NOT NULL CHECK (origin IN ('issued', 'v1_import')),
-    expires_at_ms INTEGER NOT NULL
+    expires_at_ms INTEGER NOT NULL,
+    family_id TEXT NOT NULL,
+    status TEXT NOT NULL DEFAULT 'active' CHECK (status IN ('active', 'spent', 'revoked')),
+    CHECK (status <> 'spent' OR kind = 'refresh')
 ) STRICT;
 
+CREATE INDEX mcp_oauth_tokens_family ON mcp_oauth_tokens (family_id);
 CREATE INDEX mcp_oauth_tokens_grant ON mcp_oauth_tokens (grant_id);
 
 CREATE TABLE mcp_oauth_consents (

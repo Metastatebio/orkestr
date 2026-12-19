@@ -172,26 +172,22 @@ async fn authorization_code_flow_stores_only_hashes_and_rotates_refresh_tokens()
         .unwrap()
         .unwrap();
     assert_eq!(rotated.scopes, all);
-    assert_eq!(
-        store
-            .mcp_refresh(&pair.refresh_token, "mcp_fixture", NOW + 11)
-            .await
-            .unwrap(),
-        None
-    );
-    assert!(store
-        .mcp_principal(&rotated.access_token, RESOURCE, NOW + 12)
-        .await
-        .unwrap()
-        .is_some());
-    store.mcp_revoke_token(&rotated.access_token).await.unwrap();
-    assert_eq!(
-        store
-            .mcp_principal(&rotated.access_token, RESOURCE, NOW + 13)
-            .await
-            .unwrap(),
-        None
-    );
+    assert!(store.mcp_principal(&rotated.access_token, RESOURCE, NOW + 11)
+        .await.unwrap().is_some());
+    let independent = store.mcp_issue_tokens("mcp_fixture", &grant.grant_id, RESOURCE, &all, NOW + 11)
+        .await.unwrap();
+    assert_eq!(store.mcp_refresh(&pair.refresh_token, "mcp_fixture", NOW + 12)
+        .await.unwrap(), None);
+    for bearer in [&pair.access_token, &rotated.access_token] {
+        assert_eq!(store.mcp_principal(bearer, RESOURCE, NOW + 13).await.unwrap(), None);
+    }
+    assert_eq!(store.mcp_refresh(&rotated.refresh_token, "mcp_fixture", NOW + 13)
+        .await.unwrap(), None);
+    for (client, active) in [("mcp_other", true), ("mcp_fixture", false)] {
+        store.mcp_revoke_token(&independent.access_token, client).await.unwrap();
+        assert_eq!(store.mcp_principal(&independent.access_token, RESOURCE, NOW + 14)
+            .await.unwrap().is_some(), active);
+    }
 
     let dump = stored_values(&store).await;
     for raw in [
@@ -207,7 +203,7 @@ async fn authorization_code_flow_stores_only_hashes_and_rotates_refresh_tokens()
 }
 
 #[tokio::test]
-async fn tokens_never_outlive_their_grant_and_revocation_removes_them() {
+async fn tokens_never_outlive_their_grant_and_revocation_tombstones_them() {
     let (store, owner) = store().await;
     let grant = grant(
         &owner,
@@ -564,6 +560,32 @@ async fn v1_import_keeps_hashes_scopes_grants_and_expiry_without_widening() {
 }
 
 #[tokio::test]
+async fn v1_reimport_preserves_spent_and_revoked_token_tombstones() {
+    let (store, owner) = store().await;
+    let expiry = "2026-02-01T00:00:00Z";
+    let grants = [v1_grant("mcp_a", expiry)];
+    let scopes = scopes(&["threads:read"]);
+    let state = V1OAuthState {
+        clients: vec![],
+        tokens: vec![
+            v1_token("old-refresh", "refresh", "mcp_a", expiry, &scopes),
+            v1_token("old-access", "access", "mcp_a", expiry, &scopes),
+        ],
+    };
+    store.mcp_import_v1(&state, &grants, &owner, "v1-owner", RESOURCE, NOW).await.unwrap();
+    let pair = store.mcp_refresh("old-refresh", "mcp_a", NOW + 1).await.unwrap().unwrap();
+    let repeated = store.mcp_import_v1(&state, &grants, &owner, "v1-owner", RESOURCE, NOW + 2).await.unwrap();
+    assert_eq!(repeated.tokens, 0);
+    assert_eq!(store.mcp_refresh("old-refresh", "mcp_a", NOW + 3).await.unwrap(), None);
+    let repeated = store.mcp_import_v1(&state, &grants, &owner, "v1-owner", RESOURCE, NOW + 4).await.unwrap();
+    assert_eq!(repeated.tokens, 0);
+    for token in ["old-access", &pair.access_token] {
+        assert_eq!(store.mcp_principal(token, RESOURCE, NOW + 5).await.unwrap(), None);
+    }
+    assert_eq!(store.mcp_refresh(&pair.refresh_token, "mcp_a", NOW + 5).await.unwrap(), None);
+}
+
+#[tokio::test]
 async fn v1_import_refuses_widened_or_mismatched_tokens_and_commits_nothing() {
     let (store, owner) = store().await;
     let grants = vec![v1_grant("mcp_a", "2026-12-31T00:00:00.000Z")];
@@ -635,6 +657,10 @@ async fn v1_import_refuses_widened_or_mismatched_tokens_and_commits_nothing() {
 }
 
 async fn conversation(store: &Store, owner: &str, v1_thread: Option<&str>) -> String {
+    linked_conversation(store, owner, v1_thread, None).await
+}
+
+async fn linked_conversation(store: &Store, owner: &str, v1_thread: Option<&str>, parent: Option<&str>) -> String {
     let id = Uuid::new_v4().to_string();
     sqlx::query("INSERT INTO conversations(id, owner_id, standalone) VALUES (?, ?, 1)")
         .bind(&id)
@@ -645,12 +671,13 @@ async fn conversation(store: &Store, owner: &str, v1_thread: Option<&str>) -> St
     if let Some(thread) = v1_thread {
         sqlx::query(
             "INSERT INTO conversation_lineage
-                (owner_id, conversation_id, source_instance, source_thread_id, recorded_at_ms)
-             VALUES (?, ?, 'fixture-instance', ?, 1)",
+                (owner_id, conversation_id, source_instance, source_thread_id, source_parent_thread_id, recorded_at_ms)
+             VALUES (?, ?, 'fixture-instance', ?, ?, 1)",
         )
         .bind(owner)
         .bind(&id)
         .bind(thread)
+        .bind(parent)
         .execute(&store.pool)
         .await
         .unwrap();
@@ -666,6 +693,11 @@ async fn all_covers_only_the_owners_visible_v1_lineage_conversations() {
     let native = conversation(&store, &owner, None).await;
     let archived = conversation(&store, &owner, Some("fixture-thread-3")).await;
     let hidden_v1 = conversation(&store, &owner, Some("fixture-thread-4")).await;
+    let child = linked_conversation(&store, &owner, Some("fixture-child"), Some("fixture-thread-3")).await;
+    let grandchild = linked_conversation(&store, &owner, Some("fixture-grandchild"), Some("fixture-child")).await;
+    let wa_archived = conversation(&store, &owner, Some("fixture-wa")).await;
+    sqlx::query("INSERT INTO whatsapp_chat_provisions(owner_id,request_key,conversation_id,name,v1_thread_id,remote_thread_id,stage,archived,created_at_ms,updated_at_ms) VALUES(?, 'fixture-wa', ?, 'Fixture', 'fixture-wa', 'fixture-wa', 6, 1, 1, 1)")
+        .bind(&owner).bind(&wa_archived).execute(&store.pool).await.unwrap();
     for key in [format!("v2:{archived}"), "v1:fixture-thread-4".to_string()] {
         sqlx::query("INSERT INTO sidebar_hidden_entries(owner_id, entry_key, hidden_at_ms) VALUES (?, ?, 1)")
             .bind(&owner)
@@ -686,7 +718,7 @@ async fn all_covers_only_the_owners_visible_v1_lineage_conversations() {
         .await
         .unwrap());
     assert_eq!(all, vec![linked.clone(), second.clone()]);
-    for excluded in [&native, &archived, &hidden_v1] {
+    for excluded in [&native, &archived, &hidden_v1, &child, &grandchild, &wa_archived] {
         assert!(store
             .mcp_bridge_conversation(&grant, Access::Message, excluded)
             .await

@@ -352,10 +352,17 @@ impl Store {
             }
             let scopes = scopes_json(&token.scopes)?;
             let bound = expires.min(*grant_expiry);
+            // V1 has no family identifier. Keep imported tokens for each grant
+            // in one family so reuse can revoke all of its imported descendants.
+            let family_id = format!("v1:{}", token.grant_id);
             let inserted = sqlx::query(
                 "INSERT INTO mcp_oauth_tokens
-                    (token_hash, kind, client_id, grant_id, resource, scopes, origin, expires_at_ms)
-                 VALUES (?, ?, ?, ?, ?, ?, 'v1_import', ?) ON CONFLICT DO NOTHING",
+                    (token_hash, kind, client_id, grant_id, resource, scopes, origin, expires_at_ms, family_id, status)
+                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, 'v1_import', ?7, ?8, CASE WHEN EXISTS (
+                     SELECT 1 FROM delegated_agent_grants WHERE grant_id = ?4 AND revoked_at_ms IS NOT NULL
+                 ) OR EXISTS (
+                     SELECT 1 FROM mcp_oauth_tokens WHERE family_id = ?8 AND kind = 'refresh' AND status = 'revoked'
+                 ) THEN 'revoked' ELSE 'active' END) ON CONFLICT DO NOTHING",
             )
             .bind(&token.hash)
             .bind(&token.kind)
@@ -364,6 +371,7 @@ impl Store {
             .bind(resource)
             .bind(&scopes)
             .bind(bound)
+            .bind(family_id)
             .execute(&mut *tx)
             .await
             .map_err(db)?;
@@ -373,13 +381,14 @@ impl Store {
             }
             let same: bool = sqlx::query_scalar(
                 "SELECT EXISTS(SELECT 1 FROM mcp_oauth_tokens WHERE token_hash = ? AND kind = ?
-                   AND client_id = ? AND grant_id = ? AND scopes = ? AND expires_at_ms = ?
+                   AND client_id = ? AND grant_id = ? AND resource = ? AND scopes = ? AND expires_at_ms = ?
                    AND origin = 'v1_import')",
             )
             .bind(&token.hash)
             .bind(&token.kind)
             .bind(&token.client_id)
             .bind(&token.grant_id)
+            .bind(resource)
             .bind(&scopes)
             .bind(bound)
             .fetch_one(&mut *tx)

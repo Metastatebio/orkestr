@@ -9,12 +9,13 @@ mod import;
 #[cfg(test)]
 pub(crate) mod tests;
 
-use crate::{db, Store};
+use crate::{db, sidebar_visibility::UNLISTED_CONVERSATIONS, Store};
 use base64::{engine::general_purpose::URL_SAFE_NO_PAD, Engine as _};
 use orkestr_v2_application::{Result, StoreError};
 use ring::rand::{SecureRandom, SystemRandom};
 use sha2::{Digest, Sha256};
 use sqlx::{sqlite::SqliteRow, Row};
+use subtle::ConstantTimeEq;
 
 pub use import::{ImportReport, V1Client, V1Files, V1Grant, V1OAuthState, V1Permission, V1Token};
 
@@ -465,7 +466,9 @@ impl Store {
         Ok(row
             .filter(|row| {
                 row.get::<&str, _>("owner_id") == owner_id
-                    && row.get::<&str, _>("session_hash") == secret_hash(session)
+                    && bool::from(
+                        row.get::<&str, _>("session_hash").as_bytes().ct_eq(secret_hash(session).as_bytes()),
+                    )
                     && row.get::<i64, _>("expires_at_ms") > now_ms
             })
             .map(|row| ConsentRecord {
@@ -588,14 +591,13 @@ impl Store {
         now_ms: i64,
     ) -> Result<TokenPair> {
         let mut tx = self.pool.begin_with("BEGIN IMMEDIATE").await.map_err(db)?;
-        let pair = issue_pair(&mut tx, client_id, grant_id, resource, scopes, now_ms).await?;
+        let pair = issue_pair(&mut tx, client_id, grant_id, resource, scopes, now_ms, None).await?;
         tx.commit().await.map_err(db)?;
         Ok(pair)
     }
 
-    /// Rotate a refresh token: the presented token is removed and a new pair
-    /// with the same grant, resource and scopes is issued. A token of another
-    /// client is left in place and refused.
+    /// Rotate a refresh token and retain its spent hash. Reuse by the same
+    /// client revokes the family, including tokens issued by a later rotation.
     pub async fn mcp_refresh(
         &self,
         refresh_token: &str,
@@ -603,20 +605,32 @@ impl Store {
         now_ms: i64,
     ) -> Result<Option<TokenPair>> {
         let mut tx = self.pool.begin_with("BEGIN IMMEDIATE").await.map_err(db)?;
+        let hash = secret_hash(refresh_token);
         let row = sqlx::query(
-            "SELECT client_id, grant_id, resource, scopes FROM mcp_oauth_tokens
-              WHERE token_hash = ? AND kind = 'refresh' AND expires_at_ms > ?",
+            "SELECT grant_id, resource, scopes, family_id, status, expires_at_ms
+               FROM mcp_oauth_tokens
+              WHERE token_hash = ? AND client_id = ? AND kind = 'refresh'",
         )
-        .bind(secret_hash(refresh_token))
-        .bind(now_ms)
+        .bind(&hash)
+        .bind(client_id)
         .fetch_optional(&mut *tx)
         .await
         .map_err(db)?;
-        let Some(row) = row.filter(|row| row.get::<&str, _>("client_id") == client_id) else {
+        let Some(row) = row else {
             return Ok(None);
         };
-        sqlx::query("DELETE FROM mcp_oauth_tokens WHERE token_hash = ?")
-            .bind(secret_hash(refresh_token))
+        let family = row.get::<&str, _>("family_id");
+        match row.get::<&str, _>("status") {
+            "spent" => {
+                revoke_family(&mut tx, family).await?;
+                tx.commit().await.map_err(db)?;
+                return Ok(None);
+            }
+            "active" if row.get::<i64, _>("expires_at_ms") > now_ms => {}
+            _ => return Ok(None),
+        }
+        sqlx::query("UPDATE mcp_oauth_tokens SET status = 'spent' WHERE token_hash = ?")
+            .bind(hash)
             .execute(&mut *tx)
             .await
             .map_err(db)?;
@@ -628,6 +642,7 @@ impl Store {
             row.get("resource"),
             &scopes,
             now_ms,
+            Some(family),
         )
         .await
         {
@@ -643,14 +658,31 @@ impl Store {
         Ok(Some(pair))
     }
 
-    /// RFC 7009 revocation: remove the token if it exists.
-    pub async fn mcp_revoke_token(&self, token: &str) -> Result<()> {
-        sqlx::query("DELETE FROM mcp_oauth_tokens WHERE token_hash = ?")
-            .bind(secret_hash(token))
-            .execute(&self.pool)
-            .await
-            .map_err(db)?;
-        Ok(())
+    /// Revoke a token issued to the authenticated client. An unknown token
+    /// and a token issued to another client get the same response.
+    pub async fn mcp_revoke_token(&self, token: &str, client_id: &str) -> Result<()> {
+        let mut tx = self.pool.begin_with("BEGIN IMMEDIATE").await.map_err(db)?;
+        let hash = secret_hash(token);
+        let row = sqlx::query(
+            "SELECT kind, family_id FROM mcp_oauth_tokens WHERE token_hash = ? AND client_id = ?",
+        )
+        .bind(&hash)
+        .bind(client_id)
+        .fetch_optional(&mut *tx)
+        .await
+        .map_err(db)?;
+        if let Some(row) = row {
+            if row.get::<&str, _>("kind") == "refresh" {
+                revoke_family(&mut tx, row.get("family_id")).await?;
+            } else {
+                sqlx::query("UPDATE mcp_oauth_tokens SET status = 'revoked' WHERE token_hash = ?")
+                    .bind(hash)
+                    .execute(&mut *tx)
+                    .await
+                    .map_err(db)?;
+            }
+        }
+        tx.commit().await.map_err(db)
     }
 
     /// Resolve a bearer for `resource`. Nothing is cached: a revoked, expired
@@ -667,7 +699,7 @@ impl Store {
                JOIN delegated_agent_grants g ON g.grant_id = t.grant_id
                JOIN owners o ON o.id = g.owner_id
               WHERE t.token_hash = ? AND t.kind = 'access' AND t.resource = ?
-                AND t.expires_at_ms > ? AND g.revoked_at_ms IS NULL AND g.expires_at_ms > ?
+                AND t.status = 'active' AND t.expires_at_ms > ? AND g.revoked_at_ms IS NULL AND g.expires_at_ms > ?
                 AND g.client_id = t.client_id AND g.issuer = 'orkestr'
                 AND g.auth_method = 'orkestr-oauth'"
         ))
@@ -697,18 +729,16 @@ impl Store {
         grant: &Grant,
         access: Access,
     ) -> Result<Vec<BridgeConversation>> {
-        let rows = sqlx::query(
-            "SELECT d.conversation_id, l.source_thread_id, d.name
+        let rows = sqlx::query(&format!(
+            "{UNLISTED_CONVERSATIONS}
+             SELECT d.conversation_id, l.source_thread_id, d.name
                FROM conversation_directory d
                JOIN conversation_lineage l
                  ON l.owner_id = d.owner_id AND l.conversation_id = d.conversation_id
-              WHERE d.owner_id = ?
-                AND NOT EXISTS (SELECT 1 FROM sidebar_hidden_entries h
-                                 WHERE h.owner_id = d.owner_id
-                                   AND h.entry_key IN ('v2:' || d.conversation_id,
-                                                       'v1:' || l.source_thread_id))
+              WHERE d.owner_id = ?1
+                AND NOT EXISTS (SELECT 1 FROM unlisted WHERE id = d.conversation_id)
               ORDER BY d.row_sequence",
-        )
+        ))
         .bind(&grant.owner_id)
         .fetch_all(&self.pool)
         .await
@@ -770,7 +800,7 @@ impl Store {
     }
 
     /// Revoke one of the owner's connections: the grant is marked revoked and
-    /// every code and token of it is removed in the same transaction.
+    /// its codes are removed and its tokens tombstoned in the same transaction.
     pub async fn mcp_revoke_connection(
         &self,
         owner_id: &str,
@@ -791,17 +821,29 @@ impl Store {
         .rows_affected()
             == 1;
         if revoked {
-            for table in ["mcp_oauth_tokens", "mcp_oauth_codes"] {
-                sqlx::query(&format!("DELETE FROM {table} WHERE grant_id = ?"))
-                    .bind(grant_id)
-                    .execute(&mut *tx)
-                    .await
-                    .map_err(db)?;
-            }
+            sqlx::query("DELETE FROM mcp_oauth_codes WHERE grant_id = ?")
+                .bind(grant_id)
+                .execute(&mut *tx)
+                .await
+                .map_err(db)?;
+            sqlx::query("UPDATE mcp_oauth_tokens SET status = 'revoked' WHERE grant_id = ?")
+                .bind(grant_id)
+                .execute(&mut *tx)
+                .await
+                .map_err(db)?;
         }
         tx.commit().await.map_err(db)?;
         Ok(revoked)
     }
+}
+
+async fn revoke_family(tx: &mut sqlx::SqliteConnection, family_id: &str) -> Result<()> {
+    sqlx::query("UPDATE mcp_oauth_tokens SET status = 'revoked' WHERE family_id = ?")
+        .bind(family_id)
+        .execute(tx)
+        .await
+        .map_err(db)?;
+    Ok(())
 }
 
 async fn issue_pair(
@@ -811,6 +853,7 @@ async fn issue_pair(
     resource: &str,
     scopes: &[String],
     now_ms: i64,
+    family_id: Option<&str>,
 ) -> Result<TokenPair> {
     let scopes_value = scopes_json(scopes)?;
     if !bounded(client_id, 2048) || !bounded(resource, 2048) {
@@ -831,6 +874,8 @@ async fn issue_pair(
     };
     let access = random_secret("mat")?;
     let refresh = random_secret("mrt")?;
+    let refresh_hash = secret_hash(&refresh);
+    let family_id = family_id.unwrap_or(&refresh_hash);
     let access_expiry = (now_ms + ACCESS_TTL_MS).min(grant_expiry);
     for (kind, token, expiry) in [
         ("access", &access, access_expiry),
@@ -842,8 +887,8 @@ async fn issue_pair(
     ] {
         sqlx::query(
             "INSERT INTO mcp_oauth_tokens
-                (token_hash, kind, client_id, grant_id, resource, scopes, origin, expires_at_ms)
-             VALUES (?, ?, ?, ?, ?, ?, 'issued', ?)",
+                (token_hash, kind, client_id, grant_id, resource, scopes, origin, expires_at_ms, family_id)
+             VALUES (?, ?, ?, ?, ?, ?, 'issued', ?, ?)",
         )
         .bind(secret_hash(token))
         .bind(kind)
@@ -852,6 +897,7 @@ async fn issue_pair(
         .bind(resource)
         .bind(&scopes_value)
         .bind(expiry)
+        .bind(family_id)
         .execute(&mut *tx)
         .await
         .map_err(db)?;
