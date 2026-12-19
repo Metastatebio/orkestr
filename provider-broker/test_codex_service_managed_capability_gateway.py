@@ -386,6 +386,40 @@ class DiscoveryTests(unittest.TestCase):
             lab.serve(gateway.CALL, call(), request_key='mcp:previous-release')
         self.assertEqual(len(lab.launched()), 2)
 
+    def test_release_rollback_restores_the_previous_lock_and_inventory(self):
+        lab = Lab(self)
+        lab.grant(LOOKUP)
+        previous_entries = json.loads(json.dumps(lab.entries))
+        previous_lock = json.loads(lab.accepted.read_text())['current']
+        self.assertEqual(lab.serve(gateway.CALL, call(), request_key='mcp:previous')['outcome'], 'succeeded')
+        upgraded = '1.2.3000007'
+        with patch.object(sys.modules[__name__], 'VERSION', upgraded):
+            lab.add_package(LOOKUP, {'lookup': {'permissions': ['fs:read:fixture-data'],
+                                                'input_schema': 'schemas/lookup.json'}},
+                            permissions=['fs:read:fixture-data'], schemas={'schemas/lookup.json': LOOKUP_SCHEMA})
+        package = lab.entries[LOOKUP]['package']
+        package.update(version=upgraded, release_lock_sha256='f' * 64, package_sha256='9' * 64)
+        lab.write_inventory()
+        release_lock = {**json.loads(lab.accepted.read_text())['current'], 'lock_sha256': 'f' * 64}
+        lab.accepted.write_text(json.dumps({'current': release_lock, 'previous': previous_lock}))
+        lab.core.register(LOOKUP, version=upgraded, package=package)
+        self.assertEqual(lab.serve(gateway.CALL, call(version=upgraded), request_key='mcp:release')['outcome'],
+                         'succeeded')
+
+        # Rollback restores the previous inventory under the previous lock.
+        lab.entries = previous_entries
+        lab.inventory.write_text(json.dumps({'format': gateway.INVENTORY_FORMAT, 'capabilities': lab.entries}))
+        lab.accepted.write_text(json.dumps({'current': previous_lock, 'previous': release_lock}))
+        lab.core.register(LOOKUP, package=lab.entries[LOOKUP]['package'])
+        self.assertEqual(lab.serve(gateway.CALL, call(), request_key='mcp:rolled-back')['outcome'], 'succeeded')
+        with self.assertRaisesRegex(Refused, 'capability_version_mismatch'):
+            lab.serve(gateway.CALL, call(version=upgraded), request_key='mcp:release-after-rollback')
+        # The restored inventory is refused while the released lock is current.
+        lab.accepted.write_text(json.dumps({'current': release_lock, 'previous': previous_lock}))
+        with self.assertRaisesRegex(Refused, 'capability_package_changed'):
+            lab.serve(gateway.CALL, call(), request_key='mcp:stale-inventory')
+        self.assertEqual(len(lab.launched()), 3)
+
     def test_helper_drift_marks_discovery_not_callable_even_with_a_dispatch_route(self):
         lab = Lab(self)
         lab.grant(LOOKUP)

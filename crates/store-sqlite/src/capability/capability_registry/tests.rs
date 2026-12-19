@@ -71,6 +71,8 @@ fn review_evidence(proposed: &RegisteredCapability) -> ReviewEvidence {
         coordinator_review: Some(31),
         owner_approval: Some(Uuid::from_u128(42)),
         approved_permissions_sha256: None,
+        owner_approval_key_id: None,
+        owner_approval_carried_from: None,
     }
 }
 
@@ -921,13 +923,170 @@ fn approved_permission_digest_is_canonical() {
         ]
     }))
     .unwrap();
-    // The release producer's Python reference computes the same digest.
+    // The release producer's Python reference computes the same digests.
     assert_eq!(
         lifecycle::approved_permissions(manifest.v1())
             .unwrap()
             .as_str(),
-        "a8af64d8fe18b865150a100116a84d5aa6439626d4ac866a3b9c5c6ea9c4eaf0"
+        "6398418d3ec1d5cb9163319b8128812d531ee67b27d590961e113643502a665c"
     );
+    let hook: CapabilityManifest = serde_json::from_value(json!({
+        "schema_version": 1, "id": "example.hook", "version": "1.0.6161", "kind": "hook",
+        "owner": {"thread": "thread:sample-maintainer"},
+        "grants": {"default": "deny", "chats": []},
+        "permissions": ["core:read:fixture"],
+        "state": {"path": "/var/lib/orkestr/cap/example.hook", "backup": true},
+        "alert_route": {"default": "info", "to": "owner_thread", "escalate": "owner_digest"},
+        "health": {"probe": "fixture/probe", "interval": "10s", "stale_after": "1m"},
+        "subscribes": ["fixture.received"]
+    }))
+    .unwrap();
+    assert_eq!(
+        lifecycle::approved_permissions(hook.v1()).unwrap().as_str(),
+        "00b42c5eb72c9bad1e89bf832a526741f17266b619d3daa80fd5cfcb8ebf7887"
+    );
+}
+
+/// Change a release manifest's JSON.
+fn edited(proposal: &CapabilityProposal, edit: impl FnOnce(&mut Value)) -> CapabilityProposal {
+    let mut body = serde_json::to_value(&proposal.manifest).unwrap();
+    edit(&mut body);
+    CapabilityProposal {
+        proposing_chat: proposal.proposing_chat.clone(),
+        manifest: serde_json::from_value(body).unwrap(),
+    }
+}
+
+/// Review without an owner approval or owner signature, under these issuers.
+async fn review_without_owner(
+    store: &Store,
+    proposal: &CapabilityProposal,
+    sequence: u64,
+    issuers: Option<CapabilityIssuers>,
+) -> Result<RegisteredCapability> {
+    let proposed = store.propose_capability(BROWSER, proposal).await?;
+    let evidence = ReviewEvidence {
+        source_commit: format!("{sequence:040x}").try_into().unwrap(),
+        owner_approval: None,
+        ..review_evidence(&proposed)
+    };
+    let (default, mut signed) =
+        signed_action(store, proposal, LifecycleAction::Review { evidence }).await;
+    signed.owner_signature = None;
+    store
+        .apply_capability_train_action(
+            &issuers.unwrap_or(default),
+            &signed,
+            async |_| Ok(()),
+            |_, _| Ok(()),
+            || Ok(()),
+        )
+        .await
+}
+
+/// The first release, approved once by the owner and running.
+async fn approved_release(store: &Store, chat: &ConversationId) -> CapabilityProposal {
+    let first = release(chat, 6161, &[]);
+    let (_, package) = review_release(store, &first, 6161, Some(Uuid::from_u128(42)))
+        .await
+        .unwrap();
+    install_release(store, &first, &package, chat)
+        .await
+        .unwrap();
+    first
+}
+
+#[tokio::test]
+async fn scope_changes_need_a_fresh_owner_signature() {
+    let (_scratch, store, chat, _) = fixture().await;
+    approved_release(&store, &chat).await;
+    let unchanged = release(&chat, 6170, &[]);
+    let carried = review_without_owner(&store, &unchanged, 6170, None)
+        .await
+        .unwrap();
+    assert_eq!(
+        carried.review.unwrap().owner_approval,
+        Some(Uuid::from_u128(42))
+    );
+
+    // Moving operator posts to another conversation is a new scope.
+    let redirected = edited(&release(&chat, 6175, &[]), |body| {
+        body["owner"]["thread"] = json!("thread:some-other-group")
+    });
+    assert!(matches!(
+        review_without_owner(&store, &redirected, 6175, None).await,
+        Err(EVIDENCE)
+    ));
+    // So is turning the watcher into a hook with the same permissions.
+    let hook = edited(&release(&chat, 6180, &[]), |body| {
+        body["kind"] = json!("hook");
+        body.as_object_mut().unwrap().remove("trigger");
+        body["subscribes"] = json!(["fixture.received"]);
+    });
+    assert!(matches!(
+        review_without_owner(&store, &hook, 6180, None).await,
+        Err(EVIDENCE)
+    ));
+    let (reviewed, _) = review_release_again(&store, &hook, 6180, Some(Uuid::from_u128(44)))
+        .await
+        .unwrap();
+    let fresh = reviewed.review.unwrap();
+    assert_eq!(fresh.owner_approval, Some(Uuid::from_u128(44)));
+    assert!(fresh.owner_approval_key_id.is_some());
+    assert!(fresh.owner_approval_carried_from.is_none());
+}
+
+#[tokio::test]
+async fn owner_stop_and_key_changes_end_the_carried_approval() {
+    // An owner disable or retirement nomination stops the carry.
+    for stop in [
+        LifecycleAction::Disable,
+        LifecycleAction::NominateRetirement,
+    ] {
+        let (_scratch, store, chat, _) = fixture().await;
+        let first = approved_release(&store, &chat).await;
+        change(&store, &first, stop).await.unwrap();
+        assert!(matches!(
+            review_without_owner(&store, &release(&chat, 6175, &[]), 6175, None).await,
+            Err(EVIDENCE)
+        ));
+    }
+
+    // A rotated or revoked owner key ends it too.
+    let train = Ed25519KeyPair::from_seed_unchecked(&[1; 32]).unwrap();
+    let key = |seed| {
+        hex(Ed25519KeyPair::from_seed_unchecked(&[seed; 32])
+            .unwrap()
+            .public_key()
+            .as_ref())
+    };
+    let policy = |owner: String, revoked: Vec<String>| {
+        CapabilityIssuers::from_config(
+            &json!({
+                "audience": "fixture", "repository": "fixture/product", "revision": 1,
+                "revoked_key_ids": revoked, "train": hex(train.public_key().as_ref()),
+                "independent": key(2), "coordinator": key(3), "owner": owner,
+            })
+            .to_string(),
+        )
+        .unwrap()
+    };
+    let rotated = policy(key(6), Vec::new());
+    let revoked = policy(key(4), vec![crate::digest(&key(4))]);
+    for (sequence, issuers) in [(6175, rotated), (6176, revoked)] {
+        let (_scratch, store, chat, _) = fixture().await;
+        approved_release(&store, &chat).await;
+        assert!(matches!(
+            review_without_owner(
+                &store,
+                &release(&chat, sequence, &[]),
+                sequence,
+                Some(issuers)
+            )
+            .await,
+            Err(EVIDENCE)
+        ));
+    }
 }
 
 #[tokio::test]
@@ -941,11 +1100,10 @@ async fn consecutive_releases_upgrade_in_place_and_roll_back() {
         .await
         .unwrap();
     assert_eq!(reviewed.required_tier, ReviewTier::T2);
-    let scope = reviewed
-        .review
-        .unwrap()
-        .approved_permissions_sha256
-        .unwrap();
+    let first_review = reviewed.review.unwrap();
+    let scope = first_review.approved_permissions_sha256.clone().unwrap();
+    assert!(first_review.owner_approval_key_id.is_some());
+    assert!(first_review.owner_approval_carried_from.is_none());
     let active = install_release(&store, &first, &first_package, &chat)
         .await
         .unwrap();
@@ -975,6 +1133,21 @@ async fn consecutive_releases_upgrade_in_place_and_roll_back() {
     let carried = reviewed.review.unwrap();
     assert_eq!(carried.owner_approval, Some(approval));
     assert_eq!(carried.approved_permissions_sha256, Some(scope.clone()));
+    // The carried approval names the owner-signed review it comes from.
+    let origin = carried.owner_approval_carried_from.unwrap();
+    assert_eq!(
+        Some(origin.owner_key_id),
+        first_review.owner_approval_key_id
+    );
+    assert!(carried.owner_approval_key_id.is_none());
+    let signed_review: i64 = sqlx::query_scalar(
+        "SELECT max(a.seq) FROM capability_audit a JOIN capability_versions v ON v.seq=a.capability_seq
+         WHERE v.version='1.0.6161' AND a.event='reviewed'",
+    )
+    .fetch_one(&store.pool)
+    .await
+    .unwrap();
+    assert_eq!(origin.audit_sequence, signed_review);
     let active = install_release(&store, &second, &second_package, &chat)
         .await
         .unwrap();

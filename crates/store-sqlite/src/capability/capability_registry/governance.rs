@@ -42,7 +42,19 @@ pub(super) fn hex<const N: usize>(text: &str) -> Option<[u8; N]> {
     Some(bytes)
 }
 
+impl VerifiedSignature<'_> {
+    pub(super) fn key_id(&self) -> &str {
+        &self.key_id
+    }
+}
+
 impl CapabilityIssuers {
+    /// Whether this key ID is the current owner key and not revoked.
+    pub(super) fn current_owner_key(&self, key_id: &str) -> bool {
+        crate::digest(&self.owner.to_ascii_lowercase()) == key_id
+            && !self.revoked_key_ids.iter().any(|id| id.as_str() == key_id)
+    }
+
     pub fn from_config(text: &str) -> std::result::Result<Self, &'static str> {
         let config: Self = serde_json::from_str(text).map_err(|_| "invalid capability issuers")?;
         let keys = [

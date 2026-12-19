@@ -163,16 +163,21 @@ impl Store {
                     previous.as_ref(),
                 )?;
                 let scope = approved_permissions(manifest)?;
+                // Core alone records the approval scope and its provenance.
                 if evidence
                     .approved_permissions_sha256
                     .as_ref()
                     .is_some_and(|claimed| *claimed != scope)
+                    || evidence.owner_approval_key_id.is_some()
+                    || evidence.owner_approval_carried_from.is_some()
                 {
                     return Err(EVIDENCE);
                 }
-                let carried = carried_approval(previous.as_ref(), tier, evidence, &scope)?;
                 let (issuers, signed, receipt) =
                     authority.as_mut().ok_or(ResourceError::Unauthorized)?;
+                let carried =
+                    carried_approval(tx, previous.as_ref(), tier, evidence, &scope, issuers)
+                        .await?;
                 // A carried owner approval still needs the coordinator review.
                 let signing_tier = if carried.is_some() {
                     ReviewTier::T1
@@ -181,7 +186,14 @@ impl Store {
                 };
                 issuers.review(signed, evidence, signing_tier, receipt)?;
                 let mut recorded = evidence.clone();
-                recorded.owner_approval = recorded.owner_approval.or(carried);
+                if let Some((approval, origin)) = carried {
+                    recorded.owner_approval = Some(approval);
+                    recorded.owner_approval_carried_from = Some(origin);
+                } else if recorded.owner_approval.is_some() {
+                    let key = receipt.signatures.get("owner").ok_or(EVIDENCE)?.key_id();
+                    recorded.owner_approval_key_id =
+                        Some(key.to_owned().try_into().map_err(unavailable)?);
+                }
                 recorded.approved_permissions_sha256 = recorded.owner_approval.map(|_| scope);
                 review(tx, &row, &recorded, tier).await?;
                 "reviewed"
@@ -398,28 +410,50 @@ fn tier(
 
 /// Core's canonical digest of what an owner approval covers.
 ///
-/// Compact JSON with sorted keys and sorted unique values:
-/// `{"grants":[chat scopes],"operations":{name:[permissions]},"permissions":[...],"secrets":[...]}`.
+/// Compact JSON with sorted keys and sorted unique values: `{"grants":[chat
+/// scopes],"kind":kind,"operations":{name:[permissions]},"owner":thread,
+/// "permissions":[...],"secrets":[...],"state":null|{"backup":bool},
+/// "subscribes":[hook events]}`.
 pub(super) fn approved_permissions(manifest: &ManifestV1) -> Result<EvidenceDigest> {
     use std::collections::{BTreeMap, BTreeSet};
 
     #[derive(serde::Serialize)]
-    struct Scope<'a> {
-        grants: BTreeSet<&'a str>,
-        operations: BTreeMap<&'a str, BTreeSet<&'a str>>,
-        permissions: BTreeSet<&'a str>,
-        secrets: BTreeSet<&'a str>,
+    struct State {
+        backup: bool,
     }
 
-    let operations = match &manifest.kind {
-        CapabilityKind::HostTool { operations, .. } => operations
-            .iter()
-            .map(|operation| {
+    #[derive(serde::Serialize)]
+    struct Scope<'a> {
+        grants: BTreeSet<&'a str>,
+        kind: &'static str,
+        operations: BTreeMap<&'a str, BTreeSet<&'a str>>,
+        owner: &'a str,
+        permissions: BTreeSet<&'a str>,
+        secrets: BTreeSet<&'a str>,
+        state: Option<State>,
+        subscribes: BTreeSet<&'a str>,
+    }
+
+    let mut operations = BTreeMap::new();
+    let mut subscribes = BTreeSet::new();
+    let kind = match &manifest.kind {
+        CapabilityKind::Skill { .. } => "skill",
+        CapabilityKind::Watcher { .. } => "watcher",
+        CapabilityKind::Hook {
+            subscribes: events, ..
+        } => {
+            subscribes.extend(events.iter().map(|event| event.as_str()));
+            "hook"
+        }
+        CapabilityKind::HostTool {
+            operations: tools, ..
+        } => {
+            for operation in tools {
                 let permissions = operation.permissions.iter().map(|p| p.as_str()).collect();
-                (operation.name.as_str(), permissions)
-            })
-            .collect(),
-        _ => BTreeMap::new(),
+                operations.insert(operation.name.as_str(), permissions);
+            }
+            "host_tool"
+        }
     };
     let scope = Scope {
         grants: manifest
@@ -428,32 +462,46 @@ pub(super) fn approved_permissions(manifest: &ManifestV1) -> Result<EvidenceDige
             .iter()
             .map(|chat| chat.as_str())
             .collect(),
+        kind,
         operations,
+        owner: manifest.owner.thread.as_str(),
         permissions: manifest.permissions.iter().map(|p| p.as_str()).collect(),
         secrets: manifest
             .secrets
             .iter()
             .map(|secret| secret.as_str())
             .collect(),
+        state: manifest.state.as_ref().map(|state| State {
+            backup: state.backup,
+        }),
+        subscribes,
     };
     crate::digest(&json(&scope)?)
         .try_into()
         .map_err(unavailable)
 }
 
-/// The predecessor's owner approval, when it covers exactly this scope.
-fn carried_approval(
+/// The running predecessor's owner approval and its origin, when it covers
+/// exactly this scope and the current owner key signed the original review.
+async fn carried_approval(
+    tx: &mut Transaction<'_, Sqlite>,
     previous: Option<&VersionRow>,
     tier: ReviewTier,
     evidence: &ReviewEvidence,
     scope: &EvidenceDigest,
-) -> Result<Option<uuid::Uuid>> {
+    issuers: &CapabilityIssuers,
+) -> Result<Option<(uuid::Uuid, CarriedApproval)>> {
     let Some(previous) = previous else {
         return Ok(None);
     };
+    // An owner disable or retirement nomination stops the carry.
     if tier != ReviewTier::T2
         || evidence.owner_approval.is_some()
-        || previous.lifecycle()? == CapabilityLifecycle::Retired
+        || !matches!(
+            previous.lifecycle()?,
+            CapabilityLifecycle::Installed | CapabilityLifecycle::Active
+        )
+        || previous.retirement_reason.is_some()
     {
         return Ok(None);
     }
@@ -461,9 +509,37 @@ fn carried_approval(
         return Ok(None);
     };
     let review: ReviewEvidence = parse_json(review)?;
-    Ok(review
+    let Some(approval) = review
         .owner_approval
-        .filter(|_| review.approved_permissions_sha256.as_ref() == Some(scope)))
+        .filter(|_| review.approved_permissions_sha256.as_ref() == Some(scope))
+    else {
+        return Ok(None);
+    };
+    let origin = match (
+        review.owner_approval_carried_from,
+        review.owner_approval_key_id,
+    ) {
+        (Some(origin), _) => origin,
+        (None, Some(owner_key_id)) => {
+            let audit_sequence: Option<i64> = sqlx::query_scalar(
+                "SELECT max(seq) FROM capability_audit
+                 WHERE capability_seq=? AND event='reviewed' AND outcome='accepted'",
+            )
+            .bind(previous.seq)
+            .fetch_one(&mut **tx)
+            .await
+            .map_err(unavailable)?;
+            CarriedApproval {
+                audit_sequence: audit_sequence.ok_or(EVIDENCE)?,
+                owner_key_id,
+            }
+        }
+        (None, None) => return Ok(None),
+    };
+    if !issuers.current_owner_key(origin.owner_key_id.as_str()) {
+        return Ok(None);
+    }
+    Ok(Some((approval, origin)))
 }
 
 fn matches_review(evidence: &ReviewEvidence, row: &VersionRow, tier: ReviewTier) -> bool {

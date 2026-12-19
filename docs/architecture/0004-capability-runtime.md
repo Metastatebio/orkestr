@@ -140,11 +140,15 @@ the new version and restores the predecessor with the signed rollback action.
 
 Core stores `approved_permissions_sha256` with each owner approval. It is the
 SHA-256 of compact JSON with sorted keys and sorted unique values:
-`{"grants":[chat scopes],"operations":{name:[permissions]},"permissions":[...],"secrets":[...]}`.
-A T2 review without an owner approval keeps the installed predecessor's
-approval when the new manifest has the same digest. It still needs the
-coordinator review. Any change to permissions, secrets or grant scopes needs a
-new owner signature.
+`{"grants":[chat scopes],"kind":kind,"operations":{name:[permissions]},"owner":thread,"permissions":[...],"secrets":[...],"state":null|{"backup":bool},"subscribes":[hook events]}`.
+A T2 review without an owner approval keeps the predecessor's approval only
+when the new manifest has the same digest and the predecessor is installed or
+active, not disabled and not nominated for retirement. The review still needs
+the coordinator. Core records a fresh approval's owner key ID and, for a
+carried approval, `owner_approval_carried_from` with the audit sequence and
+owner key ID of the original owner-signed review. A rotated or revoked owner
+key ends the carry. Any change to the covered scope needs a new owner
+signature.
 
 For retirement, the train publishes the exact capability version's verified
 teardown and state custody record. Core compares the signed retirement against

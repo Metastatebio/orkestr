@@ -185,15 +185,28 @@ class ReleaseVersionTest(unittest.TestCase):
 
     def test_approved_permission_digest_matches_core(self):
         manifest = {
-            'kind': 'host_tool', 'grants': {'default': 'deny', 'chats': ['chat:fixture-b', 'chat:fixture-a']},
+            'kind': 'host_tool', 'owner': {'thread': 'thread:sample-maintainer'},
+            'grants': {'default': 'deny', 'chats': ['chat:fixture-b', 'chat:fixture-a']},
             'permissions': ['fs:read:fixture', 'credential:read:granted', 'core:read:fixture'],
             'secrets': ['fixture-login'],
             'operations': [{'name': 'lookup', 'permissions': ['core:read:fixture']},
                            {'name': 'fetch', 'permissions': ['fs:read:fixture', 'credential:read:granted']}],
         }
-        # Core's test `approved_permission_digest_is_canonical` pins the same value.
+        hook = {'kind': 'hook', 'owner': {'thread': 'thread:sample-maintainer'},
+                'grants': {'default': 'deny', 'chats': []}, 'permissions': ['core:read:fixture'],
+                'state': {'path': '/var/lib/orkestr/cap/example.hook', 'backup': True},
+                'subscribes': ['fixture.received']}
+        # Core's test `approved_permission_digest_is_canonical` pins the same values.
         self.assertEqual(capabilities.approved_permissions_sha256(manifest),
-                         'a8af64d8fe18b865150a100116a84d5aa6439626d4ac866a3b9c5c6ea9c4eaf0')
+                         '6398418d3ec1d5cb9163319b8128812d531ee67b27d590961e113643502a665c')
+        self.assertEqual(capabilities.approved_permissions_sha256(hook),
+                         '00b42c5eb72c9bad1e89bf832a526741f17266b619d3daa80fd5cfcb8ebf7887')
+        base = capabilities.approved_permissions_sha256(hook)
+        for change in ({'owner': {'thread': 'thread:some-other-group'}}, {'kind': 'watcher'},
+                       {'subscribes': ['fixture.other']}, {'state': None},
+                       {'state': {'path': '/var/lib/orkestr/cap/example.hook', 'backup': False}}):
+            with self.subTest(change=change):
+                self.assertNotEqual(capabilities.approved_permissions_sha256({**hook, **change}), base)
 
 
 class ProducerTest(unittest.TestCase):
@@ -336,6 +349,17 @@ class FixturePackageTest(unittest.TestCase):
         stage = '/' + str(deb.STAGE / 'capabilities/example.watch') + '/'
         packaged = MANIFEST.replace('version: 1.2.0', 'version: 1.2.2').encode()
         self.assertEqual(rows[1]['files'][stage + 'orkestr.yaml']['sha256'], deb.sha(packaged))
+
+    def test_release_versions_refuse_a_shallow_checkout(self):
+        self.commit()
+        self.runtime = b'READER = "second"\n'
+        self.commit()
+        capabilities.require_full_history(self.checkout)
+        shallow = self.root / 'shallow'
+        subprocess.run(['git', 'clone', '-q', '--depth', '1', self.checkout.as_uri(), shallow], check=True,
+                       stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        with self.assertRaisesRegex(ValueError, 'full source history'):
+            capabilities.require_full_history(shallow)
 
     def test_staged_dispatch_evidence_must_match_the_catalog(self):
         built, (row,), _ = self.produce(self.commit())

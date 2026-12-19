@@ -99,11 +99,27 @@ pub struct ReviewEvidence {
     pub independent_review: u64,
     pub coordinator_review: Option<u64>,
     pub owner_approval: Option<Uuid>,
-    /// Core's canonical digest of the permissions, operation permissions,
-    /// secrets and grant scopes that `owner_approval` covers. Core records it
-    /// with the review; a later version with the same digest keeps the approval.
+    /// Core's canonical digest of the scope that `owner_approval` covers:
+    /// permissions, operation permissions, secrets, grant scopes, owner thread,
+    /// kind, hook subscriptions and state presence. Core records it with the
+    /// review; a later version with the same digest can keep the approval.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub approved_permissions_sha256: Option<EvidenceDigest>,
+    /// Key ID of the owner signature Core verified for a fresh `owner_approval`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub owner_approval_key_id: Option<EvidenceDigest>,
+    /// The owner-signed review a carried `owner_approval` comes from.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub owner_approval_carried_from: Option<CarriedApproval>,
+}
+
+#[derive(Clone, Debug, Eq, PartialEq, Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct CarriedApproval {
+    /// Audit sequence of the review whose owner signature Core verified.
+    pub audit_sequence: i64,
+    /// Key ID of that owner signature. A rotated or revoked key ends the carry.
+    pub owner_key_id: EvidenceDigest,
 }
 
 #[derive(Clone, Debug, Eq, PartialEq, Deserialize, Serialize)]

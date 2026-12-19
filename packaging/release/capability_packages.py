@@ -65,6 +65,13 @@ def release_sequence(checkout: Path, source: str) -> int:
     return sequence
 
 
+def require_full_history(checkout: Path) -> None:
+    """Refuse a shallow checkout, whose commit count would stamp a lower release version."""
+    shallow = build_debs.git(checkout, 'rev-parse', '--is-shallow-repository').strip()
+    deb.require(shallow == b'false', 'capability release versions need the full source history; '
+                'fetch the complete history (for example with fetch-depth: 0)')
+
+
 def release_version(version: str, sequence: int) -> str:
     match = SOURCE_VERSION.fullmatch(version)
     deb.require(match is not None and 0 < sequence < RELEASE_SPAN,
@@ -88,16 +95,23 @@ def stamp_release_version(manifest: bytes) -> str:
 def approved_permissions_sha256(manifest: dict) -> str:
     """Core's canonical digest of what an owner approval covers.
 
-    A release version with the same digest as its installed predecessor keeps
-    the predecessor's T2 owner approval. Any other change needs a new approval.
+    It covers permissions, operation permissions, secrets, grant scopes, the
+    owner thread, the kind, hook subscriptions and state presence. A release
+    version with the same digest as its running predecessor can keep the
+    predecessor's T2 owner approval. Any other change needs a new approval.
     """
+    kind = manifest['kind']
     operations = {}
-    if manifest.get('kind') == 'host_tool':
+    if kind == 'host_tool':
         operations = {operation['name']: sorted(set(operation['permissions']))
                       for operation in manifest.get('operations') or []}
-    scope = {'grants': sorted(set((manifest.get('grants') or {}).get('chats') or [])), 'operations': operations,
+    state = manifest.get('state')
+    scope = {'grants': sorted(set((manifest.get('grants') or {}).get('chats') or [])), 'kind': kind,
+             'operations': operations, 'owner': manifest['owner']['thread'],
              'permissions': sorted(set(manifest.get('permissions') or [])),
-             'secrets': sorted(set(manifest.get('secrets') or []))}
+             'secrets': sorted(set(manifest.get('secrets') or [])),
+             'state': None if state is None else {'backup': bool(state['backup'])},
+             'subscribes': sorted(set(manifest.get('subscribes') or [])) if kind == 'hook' else []}
     return deb.sha(json.dumps(scope, sort_keys=True, separators=(',', ':'), ensure_ascii=False).encode())
 
 
@@ -453,6 +467,7 @@ def main() -> None:
     checkout = args.checkout.resolve()
     try:
         deb.require(COMMIT.fullmatch(args.source), 'exact Product source required')
+        require_full_history(checkout)
         tree = build_debs.source_tree(checkout, args.source)
         sequence = release_sequence(checkout, args.source)
         pins = {}
