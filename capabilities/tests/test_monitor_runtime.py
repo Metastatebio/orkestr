@@ -11,6 +11,7 @@ import sys
 import time
 from tempfile import TemporaryDirectory
 from unittest import TestCase, main
+from unittest.mock import patch
 
 CAPS = Path(__file__).resolve().parents[1]
 sys.path[:0] = [str(CAPS / package / 'bin') for package in
@@ -19,7 +20,7 @@ from custody import deliver_digest, open_router
 from evidence import Evidence
 from post_policy import render_digest
 from receipt_transport import LEGACY_NOTICE, DeliveryQueue, LegacyHandoffTransport, ReceiptTransport
-from router import DELIVERY_RESULT_LIMIT, delivery_result, delivery_size, render_batch, route_fallback
+from router import DELIVERY_RESULT_LIMIT, DeliveryPending, delivery_result, delivery_size, render_batch, route_fallback
 
 DIGEST_TARGET = '00000000-0000-0000-0000-000000000001'
 
@@ -428,6 +429,50 @@ class MonitorRuntime(TestCase):
             self.assertEqual(router.policy.pending_digest(), [])
             self.assertEqual(len(list(legacy.glob('*.json'))), 2)
             self.assertIsNone(queue.claim())
+
+    def test_legacy_spool_item_appears_only_when_complete(self):
+        import receipt_transport
+
+        with TemporaryDirectory() as directory:
+            root = Path(directory)
+            legacy = root / 'legacy-spool'
+            legacy.mkdir(mode=0o700)
+            queue = DeliveryQueue(root / 'delivery', 'thread', DIGEST_TARGET, legacy_spool=legacy)
+            attempt, payload = 'd' * 64, {'text': 'Refused owner notice', 'severity': 'crit'}
+            sync = os.fsync
+
+            def interrupted(fd):
+                raise OSError('synthetic interrupted write')
+
+            # An interrupted write leaves nothing the legacy flush could read.
+            with patch.object(receipt_transport.os, 'fsync', side_effect=interrupted):
+                with self.assertRaises(DeliveryPending):
+                    queue.submit('legacy', attempt, 'legacy-owner-router', payload)
+            self.assertEqual(list(legacy.iterdir()), [])
+            self.assertIsNone(queue.lookup('legacy', attempt))
+
+            published = []
+            rename = os.rename
+
+            def observed(source, target, **kwargs):
+                self.assertEqual(list(legacy.glob('*.json')), [])
+                [pending] = legacy.iterdir()
+                self.assertFalse(pending.name.endswith('.json'))
+                published.append(json.loads(pending.read_bytes()))
+                return rename(source, target, **kwargs)
+
+            with patch.object(receipt_transport.os, 'rename', side_effect=observed):
+                receipt = queue.submit('legacy', attempt, 'legacy-owner-router', payload)
+            self.assertEqual(receipt['status'], 'delivered')
+            [item] = legacy.iterdir()
+            self.assertEqual(item.name, 'capability-refused-%s.json' % attempt)
+            self.assertEqual(json.loads(item.read_bytes()), published[0])
+            self.assertEqual(published[0]['severity'], 'crit')
+            self.assertEqual(item.stat().st_mode & 0o777, 0o600)
+            # A replay before the legacy flush claims it keeps one item.
+            queue.hand_off(attempt, 'legacy-owner-router', payload)
+            self.assertEqual([path.name for path in legacy.iterdir()], [item.name])
+            self.assertIs(os.fsync, sync)
 
     def test_delivery_queue_drops_settled_receipts_after_retention(self):
         with TemporaryDirectory() as directory:
