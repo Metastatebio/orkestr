@@ -1,4 +1,4 @@
-//! Egress sideband messages carried beside the closed v1 envelopes on the local connection.
+//! Egress sideband messages exchanged on the local connection next to the closed envelopes.
 use super::{Attachment, Decimal, Scope, WireId};
 use serde::Deserialize;
 
