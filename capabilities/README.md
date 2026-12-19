@@ -86,6 +86,8 @@ v1 sets these rules for each operation:
   `minLength`, `maxLength`, `pattern`, `enum`, `const`, `minimum`, `maximum`
   and the annotations `$schema`, `$id`, `title` and `description`. The gateway
   refuses any other keyword.
+  A `pattern` must match the whole string, so an anchored pattern refuses a
+  trailing newline as an ECMAScript `$` does.
 - Write one JSON object of at most 6,000 bytes to stdout and exit 0 on
   success. Anything else counts as a failure. Stderr is discarded.
 - `ORKESTR_CAPABILITY_ID`, `_VERSION`, `_OPERATION`, `_INVOCATION`,
