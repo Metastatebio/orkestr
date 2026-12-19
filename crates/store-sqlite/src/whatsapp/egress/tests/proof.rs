@@ -43,7 +43,7 @@ async fn migration_after_real_0144_preserves_mcp_rows_and_refuses_used_state() {
 }
 
 async fn verify_upgrade_and_downgrade(with_0144: bool) {
-    use sqlx::migrate::{Migrate, Migration, MigrationType};
+    use sqlx::migrate::Migrate;
     let mut conn = SqliteConnection::connect("sqlite::memory:").await.unwrap();
     conn.ensure_migrations_table().await.unwrap();
     let migrations = sqlx::migrate!("./migrations");
@@ -51,19 +51,9 @@ async fn verify_upgrade_and_downgrade(with_0144: bool) {
         conn.apply(migration).await.unwrap();
     }
     if with_0144 {
-        // The pinned sibling PR supplies 0144 until it lands on integration.
-        let pinned = Migration::new(
-            144,
-            "mcp oauth".into(),
-            MigrationType::Simple,
-            include_str!("0144_mcp_oauth.fixture.sql").into(),
-            false,
-        );
-        let predecessor = migrations
-            .iter()
-            .find(|row| row.version == 144)
-            .unwrap_or(&pinned);
-        conn.apply(predecessor).await.unwrap();
+        conn.apply(&crate::preflight::mcp_oauth_checkpoint())
+            .await
+            .unwrap();
         sqlx::query("INSERT INTO mcp_oauth_clients VALUES('fixture-client','fixture','[\"https://example.test/\"]','none',NULL,'registered',0)")
             .execute(&mut conn).await.unwrap();
     }
