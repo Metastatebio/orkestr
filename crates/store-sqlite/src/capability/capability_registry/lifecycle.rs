@@ -191,6 +191,7 @@ impl Store {
                     if carried.is_none()
                         || statement.source_commit != evidence.source_commit
                         || !matches!(listed[..], [entry] if entry.version == *revision
+                            && entry.manifest_sha256.as_str() == row.manifest_sha256
                             && entry.approved_permissions_sha256 == scope)
                     {
                         return Err(EVIDENCE);
@@ -218,6 +219,11 @@ impl Store {
                         statement_sha256,
                         ops_head: statement.ops_head,
                         release_lock_sha256: statement.release_lock_sha256,
+                        statement: signed
+                            .release_statement
+                            .as_ref()
+                            .map(|release| release.statement.clone())
+                            .unwrap_or_default(),
                     });
                 review(tx, &row, &recorded, tier).await?;
                 "reviewed"

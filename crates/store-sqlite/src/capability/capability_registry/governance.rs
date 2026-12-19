@@ -8,6 +8,8 @@ const ACTION_DOMAIN: &str = "orkestr-capability-action-v1";
 const RELEASE_DOMAIN: &str = "orkestr-capability-release-v1";
 /// A release statement is valid for at most one day after signing.
 const MAX_RELEASE_VALIDITY_MS: i64 = 24 * 60 * 60 * 1000;
+/// Accepted clock difference between the signer and Core.
+const RELEASE_CLOCK_SKEW_MS: i64 = 60 * 1000;
 
 #[derive(Clone, Eq, PartialEq, serde::Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -189,11 +191,13 @@ impl CapabilityIssuers {
         }
         let statement: ReleaseStatement = parse_json(&release.statement).map_err(|_| EVIDENCE)?;
         let now = now_ms();
+        let validity = statement.expires_at_ms.checked_sub(statement.signed_at_ms);
         if statement.audience != self.audience
             || statement.issuer_policy_revision != self.revision
-            || statement.signed_at_ms > now
+            || statement.signed_at_ms > now + RELEASE_CLOCK_SKEW_MS
+            || statement.signed_at_ms < now - MAX_RELEASE_VALIDITY_MS
             || statement.expires_at_ms <= now
-            || statement.expires_at_ms - statement.signed_at_ms > MAX_RELEASE_VALIDITY_MS
+            || validity.is_none_or(|validity| validity > MAX_RELEASE_VALIDITY_MS)
         {
             return Err(EVIDENCE);
         }

@@ -227,6 +227,8 @@ pub struct ReleaseStatement {
 pub struct ReleaseCapability {
     pub id: CapabilityId,
     pub version: PackageVersion,
+    /// Core's SHA-256 of the full proposed manifest, with the grant overlay applied.
+    pub manifest_sha256: EvidenceDigest,
     pub approved_permissions_sha256: EvidenceDigest,
 }
 
@@ -237,6 +239,9 @@ pub struct ReleaseReview {
     pub statement_sha256: EvidenceDigest,
     pub ops_head: SourceCommit,
     pub release_lock_sha256: EvidenceDigest,
+    /// The statement exactly as signed, so its co-signatures in the audit
+    /// receipt can be verified again.
+    pub statement: String,
 }
 
 #[derive(Clone, Debug, Deserialize, Serialize)]
