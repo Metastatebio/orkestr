@@ -36,16 +36,13 @@ pub(crate) fn public_address(address: IpAddr) -> bool {
                 || a >= 240)
         }
         IpAddr::V6(v6) => {
-            if let Some(mapped) = v6.to_ipv4_mapped() {
-                return public_address(IpAddr::V4(mapped));
-            }
-            let first = v6.segments()[0];
-            !(v6.is_loopback()
-                || v6.is_unspecified()
-                || v6.is_multicast()
-                || (first & 0xfe00) == 0xfc00
-                || (first & 0xffc0) == 0xfe80
-                || first == 0x2001 && v6.segments()[1] == 0x0db8)
+            let [first, second, ..] = v6.segments();
+            // Require ordinary global unicast. Exclude special allocations
+            // inside 2000::/3, including 6to4 and both documentation ranges.
+            (first & 0xe000) == 0x2000
+                && !(first == 0x2001 && (second <= 0x01ff || second == 0x0db8))
+                && first != 0x2002
+                && !(first == 0x3fff && second < 0x1000)
         }
     }
 }
@@ -77,6 +74,7 @@ impl ClientMetadata for PublicFetch {
                 .redirect(reqwest::redirect::Policy::none())
                 .timeout(TIMEOUT)
                 .https_only(true)
+                .no_proxy()
                 .resolve(&host, addresses[0])
                 .build()
                 .map_err(|_| "client_metadata_unavailable")?;

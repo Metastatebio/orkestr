@@ -109,6 +109,10 @@ pub(crate) async fn guard(
     if matches!(*method, Method::GET | Method::HEAD | Method::OPTIONS) {
         return Ok(());
     }
+    if path == crate::mcp_oauth::DECIDE && *method == Method::POST {
+        // The HTML form carries a single-use token bound to the owner session.
+        return same_origin(state, headers);
+    }
     if path == SESSION_PATH && *method == Method::POST {
         // Credentials bootstrap browser authority; there is no CSRF token before login.
         same_origin(state, headers)?;
