@@ -4,7 +4,8 @@
 //! (`{"status": n, "body": …}`) served every time, or a list served in order
 //! whose last entry repeats. The key is the method, the route path and the
 //! query parameters sorted by name, then the JSON body with sorted keys for
-//! a write (`POST /timer-outcomes {"claim_id":…,"text":…}`). The journal is
+//! a write (`POST /timer-outcomes {"claim_id":…,"text":…}`); a write
+//! scripted as `<method> <path> *` answers any body. The journal is
 //! scripted whole under [`JOURNAL`]: an events read returns the journal's
 //! events after the cursor, as Core would. Generators record the same keys
 //! from the pinned adapter's stub client, so a Rust observer driven by the
@@ -124,9 +125,18 @@ impl ReplayView {
     fn take(&self, key: String) -> ViewResult<Scripted> {
         self.log.lock().expect("replay log").push(key.clone());
         let mut responses = self.responses.lock().expect("replay responses");
-        let queue = responses
-            .get_mut(&key)
-            .filter(|queue| !queue.is_empty())
+        // A write's body follows the path's first space after the method.
+        let any = key
+            .match_indices(' ')
+            .nth(1)
+            .map(|(at, _)| format!("{} *", &key[..at]));
+        let found = if responses.get(&key).is_some_and(|q| !q.is_empty()) {
+            Some(key.clone())
+        } else {
+            any.filter(|any| responses.get(any).is_some_and(|q| !q.is_empty()))
+        };
+        let queue = found
+            .and_then(|found| responses.get_mut(&found))
             .ok_or_else(|| ViewError::unavailable(&format!("unscripted:{key}")))?;
         // The last scripted response keeps answering.
         Ok(if queue.len() > 1 {

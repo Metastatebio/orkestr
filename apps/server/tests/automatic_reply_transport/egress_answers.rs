@@ -1,0 +1,536 @@
+//! Accepted answers decide like the pinned adapter, and a Core-owned
+//! binding queues them once while an adapter-served binding queues nothing.
+use super::fixture::Case;
+use orkestr_v2_application::IntakeStore;
+use orkestr_v2_contracts::{ConversationSettings, MessageInput};
+use orkestr_v2_server::whatsapp_egress::{
+    adapter_exports::{scrub, ExportIdentity},
+    identity,
+    observer::{
+        self,
+        answers::{self, Emit},
+        replay::{key, ReplayView},
+        store_view::StoreView,
+        BindingPolicy, CoreAction, EgressLedger, ObserverError, ObserverState, Pass,
+    },
+    sources::{self, RelaySettings},
+};
+use orkestr_v2_server::whatsapp_rendering::DebugFooter;
+use orkestr_v2_store_sqlite::whatsapp_egress::SendScope;
+use serde_json::{json, Value};
+use sqlx::{sqlite::SqliteConnectOptions, Connection, SqliteConnection};
+
+const FIXTURE: &str = include_str!("../../../../tests/contracts/whatsapp/v1/egress/answers.json");
+
+fn relay() -> RelaySettings {
+    RelaySettings {
+        reply_prefix: "fixture:".into(),
+        limit: 40_000,
+        append_debug_footer: false,
+        footer_suppressed: false,
+    }
+}
+
+fn send_scope(scope: &orkestr_v2_contracts::whatsapp_transport::Scope) -> SendScope {
+    SendScope {
+        binding_id: scope.binding_id.as_str().into(),
+        account_id: scope.account_id.as_str().into(),
+        chat_id: scope.chat_id.as_str().into(),
+        chat_kind: "group".into(),
+    }
+}
+
+fn binding<'a>(
+    c: &'a Case,
+    scope: SendScope,
+    policy: BindingPolicy,
+    goals: Option<&str>,
+) -> observer::Binding<'a> {
+    let audience = policy.audience();
+    observer::Binding {
+        sources: sources::Binding {
+            store: &c.store,
+            producer_store: &c.bound,
+            credential: &c.token,
+            producer: &c.producer,
+            scope,
+            owner: c.owner.clone(),
+            conversation: c.conversation.clone(),
+            audience,
+            routine: goals.is_some(),
+            goals_line: goals.map(|line| scrub(line, audience)),
+            settings: ConversationSettings::defaults(c.conversation.clone()),
+            agent: ExportIdentity::default(),
+            relay: policy.relay.clone(),
+            footer: DebugFooter::default(),
+        },
+        policy,
+        export_root: None,
+    }
+}
+
+fn identity_json(identity: &ExportIdentity) -> Value {
+    let mut map = serde_json::Map::new();
+    for (key, value) in [
+        ("provider", &identity.provider),
+        ("model", &identity.model),
+        (
+            "observedReasoningEffort",
+            &identity.observed_reasoning_effort,
+        ),
+        ("layer", &identity.layer),
+        ("identitySource", &identity.identity_source),
+    ] {
+        if let Some(value) = value {
+            map.insert(key.into(), value.clone().into());
+        }
+    }
+    Value::Object(map)
+}
+
+/// The fixture's export record of one emit.
+fn export_json(emit: &Emit) -> Option<Value> {
+    match emit {
+        Emit::Pseudo { export, .. } => Some(json!({
+            "attachments": [],
+            "id": export.id.to_string(),
+            "identity": identity_json(&export.identity),
+            "kind": if export.notice { json!("notice") } else { Value::Null },
+            "parent": {
+                "label": export.parent.label,
+                "post_author": export.parent.post_author,
+                "remote_id": export.parent.remote_id.to_string(),
+                "timer": true,
+                "timer_source_id": export.parent.timer_source_id,
+            },
+            "source": export.source,
+            "text": export.text,
+        })),
+        Emit::Route {
+            text,
+            identity,
+            files,
+            ..
+        } => Some(json!({
+            "attachments": files.iter().map(|f| f.reference.clone()).collect::<Vec<_>>(),
+            "identity": identity_json(identity),
+            "kind": Value::Null,
+            "parent": {"label": null, "post_author": null, "remote_id": null, "timer": false,
+                       "timer_source_id": null},
+            "source": "rust-v2-pilot",
+            "text": text,
+        })),
+        _ => None,
+    }
+}
+
+fn sorted(mut values: Vec<Value>) -> Vec<Value> {
+    values.sort_by_key(|value| value.to_string());
+    values
+}
+
+async fn run_op<V: observer::CoreView>(
+    op: &str,
+    pass: &Pass<'_, V>,
+    state: &mut answers::State,
+) -> Result<Vec<Emit>, ObserverError> {
+    match op {
+        "inputs" => answers::inputs::drive_inputs(pass, state).await,
+        "timers" => answers::timers::discover(pass, state).await,
+        "web" => answers::web::discover(pass, state).await,
+        "thread_ask" => answers::thread_ask::discover(pass, state).await,
+        "drive_web" => answers::web::drive(pass, state).await,
+        "drive_timers" => answers::timers::drive(pass, state).await,
+        other => panic!("unknown op {other}"),
+    }
+}
+
+#[tokio::test]
+async fn answers_match_the_pinned_adapter() {
+    let fixture: Value = serde_json::from_str(FIXTURE).unwrap();
+    let c = Case::new(true).await;
+    let scope = send_scope(&c.provision_whatsapp().await);
+    let goals = fixture["goals_line"].as_str().unwrap();
+    let mut checked = 0;
+    for case in fixture["cases"].as_array().unwrap() {
+        let name = case["name"].as_str().unwrap();
+        let policy_doc = &case["policy"];
+        let mut policy =
+            BindingPolicy::new(relay(), policy_doc["switched_sequence"].as_i64().unwrap());
+        policy.attachments = policy_doc["attachments"].as_bool().unwrap();
+        policy.owner_only_verified = !policy_doc["scrub_paths"].as_bool().unwrap();
+        let routine = policy_doc["routine"].as_bool().unwrap();
+        let binding = binding(&c, scope.clone(), policy, routine.then_some(goals));
+        let ledger = EgressLedger::default();
+        let mut state = answers::State::default();
+        for (index, step) in case["steps"].as_array().unwrap().iter().enumerate() {
+            let view = ReplayView::from_script(&step["script"]);
+            let now_ms = step["now_ms"].as_i64().unwrap();
+            let pass = Pass {
+                binding: &binding,
+                view: &view,
+                ledger: &ledger,
+                now_ms,
+                monotonic_ms: now_ms,
+            };
+            let mut emits = Vec::new();
+            let mut decisions = Vec::new();
+            for op in step["ops"].as_array().unwrap() {
+                let op = op.as_str().unwrap();
+                match run_op(op, &pass, &mut state).await {
+                    Ok(out) => emits.extend(out),
+                    Err(ObserverError::Refused(_)) => {
+                        decisions.push(json!({"op": op, "error": "Refused"}))
+                    }
+                    Err(_) => decisions.push(json!({"op": op, "error": "ClientError"})),
+                }
+            }
+            let mut accepts = Vec::new();
+            for emit in &emits {
+                match emit {
+                    Emit::Decide {
+                        subject, reason, ..
+                    } => decisions.push(json!({"subject": subject, "reason": reason})),
+                    Emit::Core(CoreAction::Accept {
+                        run_id,
+                        completion_event_id,
+                        expected_revision,
+                    }) => accepts.push(json!({"run_id": run_id,
+                        "completion_event_id": completion_event_id,
+                        "expected_revision": expected_revision})),
+                    _ => {}
+                }
+            }
+            let exports: Vec<Value> = emits.iter().filter_map(export_json).collect();
+            let expected: Vec<Value> = step["exports"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .map(|export| {
+                    let mut export = export.clone();
+                    if export["parent"]["timer"] == false {
+                        // Core keys a person's answer by the Core message.
+                        export.as_object_mut().unwrap().remove("id");
+                    } else {
+                        // The relay's timer path sends no files.
+                        export["attachments"] = json!([]);
+                    }
+                    export
+                })
+                .collect();
+            let context = format!("{name} step {index}");
+            assert_eq!(sorted(exports), sorted(expected), "{context}: exports");
+            assert_eq!(
+                sorted(decisions),
+                sorted(step["decisions"].as_array().unwrap().clone()),
+                "{context}: decisions"
+            );
+            assert_eq!(
+                accepts,
+                step["accepts"].as_array().unwrap().clone(),
+                "{context}: accepts"
+            );
+            checked += 1;
+        }
+    }
+    assert!(checked > 60, "{checked} steps replayed");
+    c.cleanup().await;
+}
+
+async fn sends(c: &Case) -> Vec<(String, String)> {
+    let mut db = SqliteConnection::connect_with(
+        &SqliteConnectOptions::new().filename(c.root.join("core.sqlite3")),
+    )
+    .await
+    .unwrap();
+    let rows = sqlx::query_as(
+        "SELECT source_effect_id,json_extract(action_json,'$.text') FROM whatsapp_sends ORDER BY sequence",
+    )
+    .fetch_all(&mut db)
+    .await
+    .unwrap();
+    db.close().await.unwrap();
+    rows
+}
+
+/// Core's reads for one person's WhatsApp input whose Deep run was accepted.
+fn accepted_input(view: &ReplayView, message: &str, answer: &str) {
+    let event = "e0e0e0e0-0000-4000-8000-000000000011";
+    let run = "a4a4a4a4-0000-4000-8000-000000000001";
+    let payload = "b4b4b4b4-0000-4000-8000-000000000001";
+    view.push(
+        key(
+            "GET",
+            "/whatsapp-inputs",
+            &[("after_sequence", "0".into()), ("limit", "50".into())],
+            None,
+        ),
+        200,
+        json!({"inputs": [{"message_id": message, "event_id": event, "sequence": 11,
+                           "observed_at_ms": 1_800_000_000_000_i64}]}),
+    );
+    view.push(
+        key(
+            "GET",
+            "/whatsapp-inputs",
+            &[("after_sequence", "11".into()), ("limit", "50".into())],
+            None,
+        ),
+        200,
+        json!({"inputs": []}),
+    );
+    let journal = [
+        json!({"sequence": 12, "source_message_id": message, "source_event_id": event,
+        "schema_version": 8, "payload_ref_or_safe_payload": {"kind": "provider_observed", "run_id": run}}),
+    ];
+    for after in [10, 12] {
+        let events: Vec<Value> = journal
+            .iter()
+            .filter(|e| e["sequence"].as_i64() > Some(after))
+            .cloned()
+            .collect();
+        view.push(
+            key(
+                "GET",
+                "/events",
+                &[("after", after.to_string()), ("limit", "100".into())],
+                None,
+            ),
+            200,
+            Value::Array(events),
+        );
+    }
+    view.push(
+        key("GET", "/execution", &[("run_id", run.into())], None),
+        200,
+        json!({"run_id": run, "phase": "completed",
+               "models": {"provider": "codex", "actual_model": "gpt-6.1-sol"}}),
+    );
+    view.push(
+        key(
+            "GET",
+            "/accepted-results",
+            &[("after_sequence", "11".into()), ("limit", "50".into())],
+            None,
+        ),
+        200,
+        json!({"results": [{"run_id": run, "payload_id": payload, "payload_removed": false,
+            "acceptance_event_id": "acce0000-0000-4000-8000-000000000001",
+            "completion_event_id": "c0de0000-0000-4000-8000-000000000001"}],
+            "next_after_sequence": null}),
+    );
+    view.push(
+        key("GET", &format!("/payloads/{payload}"), &[], None),
+        200,
+        json!({"run_id": run, "payload_id": payload, "text": answer}),
+    );
+    view.push(
+        "POST /settings/render *".into(),
+        200,
+        json!({"outcome": "deliver", "text": answer, "settings_revision": 1}),
+    );
+    view.push(
+        "POST /ledger/whatsapp-footer *".into(),
+        200,
+        json!({"footer": null}),
+    );
+    for after in [0, 11] {
+        view.push(
+            key(
+                "GET",
+                "/timer-inputs",
+                &[
+                    ("after_sequence", after.to_string()),
+                    ("include", "ledger".into()),
+                    ("limit", "50".into()),
+                ],
+                None,
+            ),
+            200,
+            json!({"inputs": []}),
+        );
+    }
+    view.push(
+        key(
+            "GET",
+            "",
+            &[("after", "0".into()), ("limit", "50".into())],
+            None,
+        ),
+        200,
+        json!({"messages": [], "last_sequence": 0, "next_cursor": null}),
+    );
+    view.push(
+        key(
+            "GET",
+            "/thread-ask-inputs",
+            &[("after_sequence", "0".into()), ("limit", "20".into())],
+            None,
+        ),
+        200,
+        json!({"inputs": [], "last_sequence": 0}),
+    );
+}
+
+#[tokio::test]
+async fn core_owned_binding_queues_an_accepted_answer_once() {
+    let c = Case::new(true).await;
+    let scope = send_scope(&c.provision_whatsapp().await);
+    let driver = binding(&c, scope, BindingPolicy::new(relay(), 0), None);
+    let message = "6a0e0c1a-0000-4000-8000-000000000001";
+    let view = ReplayView::default();
+    accepted_input(&view, message, "The answer is 42.");
+    let mut state = ObserverState::default();
+    let now = 1_800_000_010_000;
+    let report = observer::drive_binding(&driver, &view, &mut state, now, now)
+        .await
+        .unwrap();
+    assert!(!report.fenced, "{report:?}");
+    let export = identity::uuid5(identity::CORE_FINAL, message);
+    assert_eq!(report.queued, vec![("reply_final", export)]);
+    assert_eq!(
+        sends(&c).await,
+        vec![(
+            format!("whatsapp-egress:reply_final:{export}"),
+            "fixture: The answer is 42.".to_owned()
+        )]
+    );
+    // A restarted observer rebuilds from the egress ledger and queues nothing twice.
+    let mut fresh = ObserverState::default();
+    let report = observer::drive_binding(&driver, &view, &mut fresh, now + 1_000, now + 1_000)
+        .await
+        .unwrap();
+    assert!(report.queued.is_empty(), "{report:?}");
+    assert_eq!(sends(&c).await.len(), 1);
+    c.cleanup().await;
+}
+
+#[tokio::test]
+async fn adapter_served_binding_queues_nothing() {
+    let c = Case::new(true).await;
+    let scope = send_scope(&c.provision_whatsapp().await);
+    let mut db = SqliteConnection::connect_with(
+        &SqliteConnectOptions::new().filename(c.root.join("core.sqlite3")),
+    )
+    .await
+    .unwrap();
+    sqlx::query("UPDATE whatsapp_sender_accounts SET owner_kind='legacy'")
+        .execute(&mut db)
+        .await
+        .unwrap();
+    db.close().await.unwrap();
+    let driver = binding(&c, scope, BindingPolicy::new(relay(), 0), None);
+    let view = ReplayView::default();
+    accepted_input(&view, "6a0e0c1a-0000-4000-8000-000000000002", "Kept.");
+    let mut state = ObserverState::default();
+    let report = observer::drive_binding(&driver, &view, &mut state, 1, 1)
+        .await
+        .unwrap();
+    assert!(report.fenced && report.queued.is_empty());
+    assert!(view.log().is_empty(), "a fenced binding reads nothing");
+    assert!(sends(&c).await.is_empty());
+    c.cleanup().await;
+}
+
+#[tokio::test]
+async fn store_view_mirrors_a_real_web_message_once() {
+    let c = Case::new(true).await;
+    let scope = send_scope(&c.provision_whatsapp().await);
+    let message_id = uuid::Uuid::new_v4().to_string();
+    let admitted = IntakeStore::admit(
+        &c.store,
+        &c.owner,
+        &c.conversation,
+        &MessageInput {
+            client_message_id: message_id,
+            text: "Please check the deploy.".into(),
+        },
+    )
+    .await
+    .unwrap();
+    let view = StoreView {
+        store: &c.store,
+        credential: &c.token,
+        owner: c.owner.clone(),
+        conversation: c.conversation.clone(),
+        binding_id: Some(scope.binding_id.clone()),
+    };
+    let driver = binding(&c, scope, BindingPolicy::new(relay(), 0), None);
+    let mut state = ObserverState::default();
+    // The egress store stamps sends with the wall clock; a rebuilt watch
+    // takes its age from the queued mirror.
+    let now = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap()
+        .as_millis() as i64;
+    observer::drive_binding(&driver, &view, &mut state, now, now)
+        .await
+        .unwrap();
+    let mirror = identity::uuid5(
+        identity::WEB,
+        &format!("mirror-reply:{}", admitted.receipt.message_id),
+    );
+    let queued = sends(&c).await;
+    assert_eq!(
+        queued,
+        vec![(
+            format!("whatsapp-egress:web_mirror:{mirror}"),
+            "fixture: Please check the deploy.".to_owned()
+        )],
+        "{:?}",
+        state.answers.errors
+    );
+    assert_eq!(state.answers.watches.len(), 1);
+    // Later passes and a fresh observer queue the mirror only once.
+    observer::drive_binding(&driver, &view, &mut state, now + 3_000, now + 3_000)
+        .await
+        .unwrap();
+    let mut fresh = ObserverState::default();
+    observer::drive_binding(&driver, &view, &mut fresh, now + 6_000, now + 6_000)
+        .await
+        .unwrap();
+    assert_eq!(sends(&c).await.len(), 1);
+    assert_eq!(fresh.answers.watches.len(), 1);
+    c.cleanup().await;
+}
+
+#[tokio::test]
+async fn reply_files_follow_the_text_in_the_same_output() {
+    let c = Case::new(true).await;
+    let scope = send_scope(&c.provision_whatsapp().await);
+    let marker = c.export_attachment().await;
+    let mut policy = BindingPolicy::new(relay(), 0);
+    policy.attachments = true;
+    let mut driver = binding(&c, scope, policy, None);
+    driver.export_root = Some(&c.root);
+    let message = "6a0e0c1a-0000-4000-8000-000000000003";
+    let view = ReplayView::default();
+    accepted_input(&view, message, &format!("Here is the file.\n{marker}"));
+    let mut state = ObserverState::default();
+    let now = 1_800_000_010_000;
+    let report = observer::drive_binding(&driver, &view, &mut state, now, now)
+        .await
+        .unwrap();
+    assert!(report.errors.is_empty(), "{report:?}");
+    let export = identity::uuid5(identity::CORE_FINAL, message);
+    let effect = format!("whatsapp-egress:reply_final:{export}");
+    assert_eq!(
+        sends(&c).await,
+        vec![
+            (effect.clone(), "fixture: Here is the file.".to_owned()),
+            (effect, String::new()),
+        ]
+    );
+    let mut db = SqliteConnection::connect_with(
+        &SqliteConnectOptions::new().filename(c.root.join("core.sqlite3")),
+    )
+    .await
+    .unwrap();
+    let files: i64 = sqlx::query_scalar("SELECT count(*) FROM whatsapp_send_files")
+        .fetch_one(&mut db)
+        .await
+        .unwrap();
+    db.close().await.unwrap();
+    assert_eq!(files, 1);
+    c.cleanup().await;
+}

@@ -50,7 +50,14 @@ Core reproduces stages 1 and 3 in `apps/server/src/whatsapp/egress/`:
 an accepted answer for the route path (`rendering::render` without the debug
 footer, then the relay stage with the agent footer on the last part).
 `producer` queues the parts into the egress store and `sources` drives the
-outputs whose source is Core-native. Stage 2's layer derivation becomes the
+outputs whose source is Core-native. `observer` drives the rest for a
+Core-owned binding: it reads Core through `CoreView` (the same documents
+the adapter reads over HTTP, served in process by `StoreView`), reads what
+the binding already queued from the egress store by output identity, and
+runs one step per slice; queue and withdraw actions go to the store and
+Core-side actions (acceptance, retirement) are returned as data. Per-binding
+presentation settings come in as a `BindingPolicy`, and nothing older than
+the binding's switch sequence is adopted. Stage 2's layer derivation becomes the
 `ObservedAgent` passed to the footer; that mapping follows V1's import table
 and is unit-tested, not fixture-tested, because V1's import code is not part
 of the pinned relay subset.
@@ -189,6 +196,7 @@ adapter, to prove the pin.
 | `tests/contracts/whatsapp/v1/egress/adapter_exports.json` | `gen_adapter_exports.py` | Real `Ledger.enqueue_post`, `enqueue_digest` + `Worker.finish_digest`, `enqueue_web`, `web_progress`, `complete_web`, `thread_ask_relay._adopt`, `await_internal_context`, read back through `Ledger.listing()` | `egress::adapter_exports` |
 | `tests/contracts/whatsapp/v1/egress/notices.json` | `gen_notices.py` | `notices.py` tables, detection and rendering, real `Ledger.refuse` and `Ledger.continue_notice` | `egress::notices` |
 | `tests/contracts/whatsapp/v1/egress/commands.json` | `gen_commands.py` | Real command handlers with stub clients and a stub switch tool | `egress::commands` |
+| `tests/contracts/whatsapp/v1/egress/answers.json` | `gen_answers.py` | Real `Worker.discover_web`, `drive_web`, `web_answer`, `thread_ask_relay.discover`, `discover_timers` and the accepted-final path of `Worker.observe`, over a scripted stub Core and an injected clock | `egress::observer::answers` |
 | `tests/contracts/whatsapp/v1/egress/relay.json` | `gen_relay.mjs <legacy connectors>` | `whatsapp-scoped-group-formatting.js` and the timer header composition | `egress::relay` |
 | `tests/contracts/whatsapp/v1/rendering-baseline.json` | existing | Footers, Needs you, goals, NO_REPLY | `rendering` |
 
@@ -196,6 +204,7 @@ adapter, to prove the pin.
 PYTHONDONTWRITEBYTECODE=1 python3 -I -S -B tests/contracts/whatsapp/v1/egress/gen_adapter_exports.py --check
 PYTHONDONTWRITEBYTECODE=1 python3 -I -S -B tests/contracts/whatsapp/v1/egress/gen_notices.py --check
 PYTHONDONTWRITEBYTECODE=1 python3 -I -S -B tests/contracts/whatsapp/v1/egress/gen_commands.py --check
+PYTHONDONTWRITEBYTECODE=1 python3 -I -S -B tests/contracts/whatsapp/v1/egress/gen_answers.py --check
 node tests/contracts/whatsapp/v1/egress/gen_relay.mjs /path/to/legacy/connectors --check
 cargo test --locked -p orkestr-v2-server --lib whatsapp::egress
 cargo test --locked -p orkestr-v2-store-sqlite --lib whatsapp::egress

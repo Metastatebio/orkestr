@@ -173,7 +173,15 @@ pub async fn drive_binding<V: CoreView>(
         monotonic_ms,
     };
     match answers::step(&pass, &mut state.answers).await {
-        Ok(actions) => apply(binding, actions, &mut report).await?,
+        Ok(actions) => {
+            let applied = apply(binding, actions, &mut report).await;
+            if applied.is_err() || report.fenced {
+                // Its cursors moved past outputs that were not queued: scan
+                // again from the switch point; queued outputs are skipped.
+                state.answers = answers::State::default();
+            }
+            applied?;
+        }
         Err(error) => report.errors.push(("answers", error)),
     }
     Ok(report)

@@ -1,0 +1,465 @@
+//! Owner messages typed in the web UI or sent through the owner API, and the
+//! answers awaited for them (`Worker.discover_web`, `drive_web`,
+//! `drive_web_one`, `web_answer`).
+//!
+//! Only snapshot rows marked `origin` `web` or `api` by an owner qualify,
+//! never a message Core admitted from WhatsApp. Each is mirrored once under
+//! a pseudo parent and its accepted Deep answer follows; an answer is
+//! awaited at most five hours, a failed or silent run drops the watch, and
+//! an operator note's silent answer is acknowledged with `Noted.`. Message
+//! corrections and Root-registered internal context are awaited as task
+//! updates without a mirror.
+
+use super::super::super::adapter_exports::{self, web_excerpt, web_text};
+use super::super::super::notices;
+use super::super::super::text::py_strip;
+use super::super::{CoreView, ObserverError, Pass};
+use super::accepted::{self, phase, refused, run_id, DEEP_TERMINAL_PHASES};
+use super::inputs::{reply_files, ANSWER_MAX_MS};
+use super::{kind_of, Emit, State, Watch};
+use fancy_regex::Regex;
+use serde_json::Value;
+use std::collections::BTreeSet;
+use std::sync::LazyLock;
+
+/// `worker.WEB_PAGE`, `WEB_PAGES`, `WEB_WATCHES_PER_PASS`.
+pub const WEB_PAGE: u16 = 50;
+pub const WEB_PAGES: usize = 4;
+pub const WEB_WATCHES_PER_PASS: usize = 8;
+/// `worker.WEB_NO_RUN_GRACE_S`.
+pub const WEB_NO_RUN_GRACE_MS: i64 = 120 * 1000;
+/// `ledger.OPERATOR_NOTE_PATTERN`.
+static OPERATOR_NOTE: LazyLock<Regex> = LazyLock::new(|| {
+    Regex::new(r"\[Operator note \(not typed by [^)\]\r\n]+\)[^\]\r\n]*\]").expect("note pattern")
+});
+
+fn operator_note(text: &str) -> bool {
+    let head: String = text.chars().take(400).collect();
+    OPERATOR_NOTE.is_match(&head).unwrap_or(false)
+}
+
+fn has_watch(state: &State, message_id: &str) -> bool {
+    state.watches.iter().any(|w| w.message_id == message_id)
+}
+
+/// `Ledger.await_internal_context`: idempotent by message ID.
+fn await_internal(state: &mut State, row: &Value, excerpt: &str, since_ms: i64) {
+    let message_id = row["message_id"].as_str().unwrap_or_default();
+    if has_watch(state, message_id) {
+        return;
+    }
+    let sequence = row["sequence"].as_i64().unwrap_or_default();
+    state.watches.push(Watch {
+        message_id: message_id.to_owned(),
+        sequence,
+        event_id: None,
+        cursor: sequence - 1,
+        since_ms,
+        runs: Vec::new(),
+        excerpt: excerpt.to_owned(),
+        operator_note: None,
+        thread_ask: None,
+        thread_name: None,
+        internal_context: true,
+    });
+}
+
+/// Whether an answer of `watch` is already queued (after a restart).
+pub fn answered<V>(pass: &Pass<'_, V>, watch: &Watch) -> bool {
+    let answer = adapter_exports::web_answer(
+        &watch.labels(),
+        "",
+        None,
+        pass.binding.audience,
+        false,
+        None,
+        Default::default(),
+    )
+    .id
+    .to_string();
+    [
+        "web_answer",
+        "web_answer_noted",
+        "thread_ask_answer",
+        "task_update",
+    ]
+    .iter()
+    .any(|kind| pass.ledger.contains(kind, &answer))
+}
+
+/// The WhatsApp messages Core admitted after `after` (never mirrored).
+async fn whatsapp_ids<V: CoreView>(
+    view: &V,
+    mut after: i64,
+) -> Result<BTreeSet<String>, ObserverError> {
+    let mut ids = BTreeSet::new();
+    loop {
+        let value = view.whatsapp_inputs(after, 500).await?;
+        let rows = value
+            .get("inputs")
+            .and_then(Value::as_array)
+            .cloned()
+            .unwrap_or_default();
+        for row in &rows {
+            if let Some(id) = row.get("message_id").and_then(Value::as_str) {
+                ids.insert(id.to_owned());
+            }
+            after = after.max(row.get("sequence").and_then(Value::as_i64).unwrap_or(after));
+        }
+        if rows.len() < 500 {
+            return Ok(ids);
+        }
+    }
+}
+
+/// `Worker.discover_web`: mirror new owner web and API messages and start
+/// awaiting their answers.
+pub async fn discover<V: CoreView>(
+    pass: &Pass<'_, V>,
+    state: &mut State,
+) -> Result<Vec<Emit>, ObserverError> {
+    let policy = &pass.binding.policy;
+    if !policy.web_mirror {
+        return Ok(Vec::new());
+    }
+    let mut cursor = state.start(state.web_cursor, policy.switched_sequence);
+    let mut own: Option<BTreeSet<String>> = None;
+    let mut out = Vec::new();
+    for _ in 0..WEB_PAGES {
+        let value = pass.view.snapshot(Some(cursor), WEB_PAGE).await?;
+        let rows = value
+            .get("messages")
+            .and_then(Value::as_array)
+            .filter(|rows| rows.len() <= usize::from(WEB_PAGE))
+            .ok_or_else(|| refused("snapshot_shape"))?
+            .clone();
+        for row in &rows {
+            let sequence = row.get("sequence").filter(|s| s.is_i64() || s.is_u64());
+            let (Some(sequence), Some(message_id), Some(text)) = (
+                sequence.and_then(Value::as_i64),
+                row.get("message_id").and_then(Value::as_str),
+                row.get("text").and_then(Value::as_str),
+            ) else {
+                return Err(refused("snapshot_shape"));
+            };
+            if sequence <= cursor {
+                return Err(refused("snapshot_shape"));
+            }
+            let origin = row.get("origin").and_then(Value::as_str);
+            let notified = origin == Some("revision")
+                && row.pointer("/revisions/notice_for/agent_notified") == Some(&Value::Bool(true));
+            if notified {
+                // A correction is never mirrored as chat text; the agent's
+                // answer to it still reaches the group.
+                uuid::Uuid::parse_str(message_id).map_err(|_| refused("snapshot_shape"))?;
+                await_internal(state, row, "Message correction", pass.now_ms);
+            }
+            let owner_web = matches!(origin, Some("web" | "api"))
+                && row.get("actor_kind").and_then(Value::as_str) == Some("owner")
+                && !py_strip(text).is_empty();
+            if owner_web {
+                if own.is_none() {
+                    own = Some(whatsapp_ids(pass.view, policy.switched_sequence).await?);
+                }
+                if !own.as_ref().is_some_and(|ids| ids.contains(message_id)) {
+                    uuid::Uuid::parse_str(message_id).map_err(|_| refused("snapshot_shape"))?;
+                    let conversation = pass.binding.conversation.to_string();
+                    let internal = super::internal_context::registered(
+                        policy.internal_context_dir.as_deref(),
+                        &conversation,
+                        text,
+                    )
+                    .map_err(|error| refused(&format!("internal_context:{error:?}")))?;
+                    if internal {
+                        await_internal(state, row, "Task update", pass.now_ms);
+                        cursor = sequence;
+                        state.web_cursor = Some(cursor);
+                        continue;
+                    }
+                    let body = web_text(text, policy.attachments);
+                    if !body.is_empty() {
+                        out.extend(mirror(pass, state, row, message_id, sequence, &body));
+                    }
+                }
+            }
+            cursor = sequence;
+            state.web_cursor = Some(cursor);
+        }
+        state.web_cursor = Some(cursor);
+        if value.get("next_cursor").is_none_or(Value::is_null) {
+            break;
+        }
+    }
+    Ok(out)
+}
+
+/// `Ledger.enqueue_web`: the mirror and its watch, once per message.
+fn mirror<V>(
+    pass: &Pass<'_, V>,
+    state: &mut State,
+    row: &Value,
+    message_id: &str,
+    sequence: i64,
+    body: &str,
+) -> Vec<Emit> {
+    let identity = adapter_exports::ExportIdentity {
+        model: Some("unreported".to_owned()),
+        ..Default::default()
+    };
+    let export = adapter_exports::web_mirror(message_id, body, pass.binding.audience, identity);
+    let mirrored = pass
+        .ledger
+        .output(&format!("whatsapp-egress:web_mirror:{}", export.id));
+    let watch = Watch {
+        message_id: message_id.to_owned(),
+        sequence,
+        event_id: None,
+        cursor: sequence - 1,
+        since_ms: mirrored.as_ref().map_or(pass.now_ms, |m| m.created_ms),
+        runs: Vec::new(),
+        excerpt: web_excerpt(body),
+        operator_note: Some(operator_note(row["text"].as_str().unwrap_or_default())),
+        thread_ask: None,
+        thread_name: None,
+        internal_context: false,
+    };
+    if has_watch(state, message_id) || answered(pass, &watch) {
+        return Vec::new();
+    }
+    state.watches.push(watch);
+    if mirrored.is_some() {
+        return Vec::new();
+    }
+    vec![Emit::Pseudo {
+        kind: kind_of("web_mirror"),
+        export,
+    }]
+}
+
+fn dropped(watch: &Watch, reason: &str) -> Emit {
+    Emit::decide(watch.answer_kind(false).id, &watch.message_id, reason)
+}
+
+/// `Worker.drive_web`: deliver the accepted answer of each awaited message.
+pub async fn drive<V: CoreView>(
+    pass: &Pass<'_, V>,
+    state: &mut State,
+) -> Result<Vec<Emit>, ObserverError> {
+    let mut out = Vec::new();
+    // The first watches in adoption order; timed-out ones among them leave.
+    let mut active = Vec::new();
+    let mut index = 0;
+    for _ in 0..WEB_WATCHES_PER_PASS.min(state.watches.len()) {
+        if pass.now_ms - state.watches[index].since_ms > ANSWER_MAX_MS {
+            let watch = state.watches.remove(index);
+            out.push(dropped(&watch, "answer_timeout"));
+        } else {
+            active.push(index);
+            index += 1;
+        }
+    }
+    if active.is_empty() {
+        return Ok(out);
+    }
+    let cursor = active
+        .iter()
+        .map(|&i| state.watches[i].cursor)
+        .min()
+        .unwrap_or_default();
+    let shared = accepted::page(pass.view, cursor).await?;
+    let mut finished = BTreeSet::new();
+    for &i in &active {
+        let watch = &mut state.watches[i];
+        match drive_one(pass, watch, &shared).await {
+            Ok(Some(emits)) => {
+                out.extend(emits);
+                finished.insert(i);
+            }
+            Ok(None) => {}
+            Err(ObserverError::Refused(reason)) => {
+                out.push(dropped(watch, &reason));
+                finished.insert(i);
+            }
+            Err(_) if pass.now_ms - watch.since_ms > ANSWER_MAX_MS => {
+                out.push(dropped(watch, "answer_timeout"));
+                finished.insert(i);
+            }
+            // Transient: retried at the next pass.
+            Err(_) => {}
+        }
+    }
+    let mut index = 0;
+    state.watches.retain(|_| {
+        let keep = !finished.contains(&index);
+        index += 1;
+        keep
+    });
+    Ok(out)
+}
+
+/// `Worker.drive_web_one`: `Some` when the watch is finished.
+async fn drive_one<V: CoreView>(
+    pass: &Pass<'_, V>,
+    watch: &mut Watch,
+    (scanned, caught_up): &(Vec<Value>, bool),
+) -> Result<Option<Vec<Emit>>, ObserverError> {
+    let view = pass.view;
+    if watch.event_id.is_none() {
+        let first = view.events(watch.sequence - 1, 1).await?;
+        let event = first.first();
+        let matches = event.is_some_and(|event| {
+            accepted::sequence(event) == watch.sequence
+                && event.pointer("/payload_ref_or_safe_payload/message_id")
+                    == Some(&Value::String(watch.message_id.clone()))
+        });
+        let Some(event_id) = event
+            .filter(|_| matches)
+            .and_then(|event| event.get("event_id"))
+            .and_then(Value::as_str)
+        else {
+            return Err(refused("web_event_mismatch"));
+        };
+        watch.event_id = Some(event_id.to_owned());
+        watch.cursor = watch.sequence;
+    }
+    let events: Vec<Value> = scanned
+        .iter()
+        .filter(|event| accepted::sequence(event) > watch.cursor)
+        .cloned()
+        .collect();
+    let event_id = watch.event_id.clone().unwrap_or_default();
+    accepted::note_runs(
+        &events,
+        (&watch.message_id, &event_id),
+        &mut watch.runs,
+        &mut watch.cursor,
+    )?;
+    let deep = accepted::deep_statuses(view, &watch.runs).await?;
+    if let Some(done) = deep.iter().rev().find(|d| phase(d) == Some("completed")) {
+        let run = run_id(done).to_owned();
+        return web_answer(pass, watch, &run).await.map(Some);
+    }
+    let live = deep
+        .iter()
+        .any(|d| !phase(d).is_some_and(|p| DEEP_TERMINAL_PHASES.contains(&p)));
+    if live {
+        // Progress notes of a live run belong to the in-run slice.
+        return Ok(None);
+    }
+    if let Some(last) = deep.last() {
+        if let Some(text) = policy_notice(last, &watch.runs) {
+            let identity = policy_identity(last);
+            return Ok(Some(vec![answer(
+                pass, watch, &text, None, identity, false,
+            )]));
+        }
+        let phase = phase(last).map_or("None".to_owned(), str::to_owned);
+        return Ok(Some(vec![dropped(watch, &format!("deep_{phase}"))]));
+    }
+    if !caught_up || pass.now_ms - watch.since_ms < WEB_NO_RUN_GRACE_MS {
+        return Ok(None);
+    }
+    let current = view.window().await?;
+    if current
+        .as_ref()
+        .is_some_and(|w| w.get("state").and_then(Value::as_str) != Some("closed"))
+    {
+        return Ok(None);
+    }
+    Ok(Some(vec![dropped(watch, "no_run")]))
+}
+
+fn model_token(status: &Value, key: &str) -> Option<String> {
+    status
+        .get("models")
+        .and_then(|m| m.get(key))
+        .and_then(Value::as_str)
+        .filter(|v| {
+            (1..=64).contains(&v.len())
+                && v.bytes()
+                    .all(|b| b.is_ascii_alphanumeric() || b".-_:".contains(&b))
+        })
+        .map(str::to_owned)
+}
+
+fn refused_model(status: &Value) -> String {
+    model_token(status, "refused_model")
+        .or_else(|| model_token(status, "resolved_model"))
+        .unwrap_or_else(|| "unreported".to_owned())
+}
+
+/// `policy_refusal.notice`: the English text a web answer carries when the
+/// provider refused the run under its content policy.
+fn policy_notice(status: &Value, runs: &[String]) -> Option<String> {
+    let own = runs.iter().any(|run| run == run_id(status));
+    let policy = status.pointer("/failure/class").and_then(Value::as_str) == Some("policy");
+    if !own || !matches!(phase(status), Some("failed" | "cancelled")) || !policy {
+        return None;
+    }
+    let model = refused_model(status);
+    let shown = if model == "unreported" {
+        "unreported model"
+    } else {
+        model.as_str()
+    };
+    Some(notices::render(
+        notices::Lang::En,
+        notices::Template::Policy,
+        &[("model", notices::Value::Str(shown))],
+    ))
+}
+
+/// The identity a policy notice carries.
+fn policy_identity(status: &Value) -> adapter_exports::ExportIdentity {
+    adapter_exports::ExportIdentity {
+        provider: model_token(status, "provider"),
+        model: Some(refused_model(status)),
+        ..Default::default()
+    }
+}
+
+/// `Worker.web_answer`.
+async fn web_answer<V: CoreView>(
+    pass: &Pass<'_, V>,
+    watch: &Watch,
+    run: &str,
+) -> Result<Vec<Emit>, ObserverError> {
+    let raw = accepted::accepted_text(pass.view, watch.sequence, run).await?;
+    let identity = accepted::provider_identity(pass.view, Some(run), None).await;
+    let Some(text) = accepted::render_final(pass.view, &raw).await? else {
+        if watch.operator_note != Some(true) {
+            return Ok(vec![dropped(watch, "no_reply")]);
+        }
+        let noted = notices::SILENT_FINAL_ACKNOWLEDGEMENT;
+        return Ok(vec![answer(pass, watch, noted, None, identity, true)]);
+    };
+    // Files go with a route-path reply only; the markers still leave the text.
+    let (text, _files) = reply_files(pass, &text);
+    let footer = accepted::needs_you(pass.view, &text).await;
+    Ok(vec![answer(pass, watch, &text, footer, identity, false)])
+}
+
+/// `Ledger.complete_web`.
+fn answer<V>(
+    pass: &Pass<'_, V>,
+    watch: &Watch,
+    text: &str,
+    footer: Option<adapter_exports::NeedsYouFooter>,
+    identity: adapter_exports::ExportIdentity,
+    noted: bool,
+) -> Emit {
+    let binding = pass.binding;
+    let export = adapter_exports::web_answer(
+        &watch.labels(),
+        text,
+        footer.as_ref(),
+        binding.audience,
+        binding.routine,
+        binding.goals_line.as_deref(),
+        identity,
+    );
+    Emit::Pseudo {
+        kind: watch.answer_kind(noted),
+        export,
+    }
+}

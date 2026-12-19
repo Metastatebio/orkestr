@@ -42,8 +42,23 @@ pub fn reply_final(
     let footer =
         (footer_enabled && relay_settings.append_debug_footer && !relay_settings.footer_suppressed)
             .then(|| footer.block(Some((agent, FooterDelivery::Final))));
+    let kind = kinds::kind("reply_final").expect("registered reply kind");
+    let export_id = super::identity::uuid5(super::identity::CORE_FINAL, &input_message.to_string());
+    route_output(kind, export_id, &text, footer.as_deref(), relay_settings)
+}
+
+/// The relay's route path for a final body already rendered by the export
+/// stage: trimmed, prefixed, split into numbered parts, with `footer` on the
+/// last part. `None` when nothing is left to send.
+pub fn route_output(
+    kind: &'static kinds::Kind,
+    export_id: Uuid,
+    text: &str,
+    footer: Option<&str>,
+    relay_settings: &RelaySettings,
+) -> Result<Option<Output>, SourceError> {
     // The route path trims the answer before splitting it.
-    let text = relay::trim_js(&text);
+    let text = relay::trim_js(text);
     if text.is_empty() {
         return Ok(None);
     }
@@ -53,7 +68,7 @@ pub fn reply_final(
         reply_prefix: &relay_settings.reply_prefix,
         limit: relay_settings.limit,
         strip_footer: true,
-        footer: footer.as_deref(),
+        footer,
         message_id: None,
     })
     .map_err(|_| SourceError::Unsupported("group_footer_too_large"))?;
@@ -67,10 +82,9 @@ pub fn reply_final(
     if parts.is_empty() {
         return Ok(None);
     }
-    let kind = kinds::kind("reply_final").expect("registered reply kind");
     Ok(Some(Output {
         kind,
-        export_id: super::identity::uuid5(super::identity::CORE_FINAL, &input_message.to_string()),
+        export_id,
         parts,
         quote: None,
     }))

@@ -1,0 +1,414 @@
+//! The accepted Deep answer of a person's WhatsApp input, and the shared
+//! final path of timer and ledger continuation inputs.
+//!
+//! The adapter matched the input's runs by its exact source tuple, took the
+//! first run (in ID order) that Core reports as a Deep run, adopted that
+//! run's canonical acceptance, rendered the payload through the reply
+//! settings, took reply-file markers out, added the Needs-you footer and
+//! exported the final (`Worker.observe`, `adopt_acceptance`, `timer_final`,
+//! `Ledger.complete`). This module does the same for one awaited input.
+//! An input whose Deep run waits for acceptance asks Core to accept it
+//! (`CoreAction::Accept`); one that ends without an accepted answer is left
+//! to the notice slice.
+
+use super::super::super::adapter_exports::{
+    self, append_goals, append_needs_you, scrub_twice, ExportIdentity, Parent, PseudoExport,
+};
+use super::super::super::identity::{self, uuid5};
+use super::super::super::text::{py_strip, take_chars};
+use super::super::{CoreAction, CoreView, ObserverError, Pass};
+use super::accepted::{self, phase, refused, run_id, DEEP_TERMINAL_PHASES};
+use super::{kind_of, Emit, State};
+use serde_json::Value;
+use uuid::Uuid;
+
+/// Inputs read per page of `/whatsapp-inputs`.
+pub const INPUT_PAGE: u16 = 50;
+/// How long an answer is awaited (`worker.WEB_ANSWER_MAX_S`, above the
+/// four-hour window ceiling).
+pub const ANSWER_MAX_MS: i64 = 5 * 3600 * 1000;
+
+/// What the awaited input is.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub enum Origin {
+    /// A person's WhatsApp message.
+    Person,
+    /// A timer occurrence (`origin: timer`) with its claim.
+    Timer {
+        claim_id: String,
+        source_timer_id: String,
+        label: String,
+    },
+    /// A task ledger system continuation (`origin: ledger`).
+    Ledger { label: String },
+}
+
+/// One input whose accepted answer is awaited.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct InputWatch {
+    pub message_id: String,
+    pub event_id: String,
+    pub sequence: i64,
+    pub cursor: i64,
+    pub since_ms: i64,
+    pub runs: Vec<String>,
+    pub origin: Origin,
+    /// The acceptance Core was asked for, once.
+    pub accept_requested: Option<String>,
+}
+
+impl InputWatch {
+    pub fn new(
+        message_id: &str,
+        event_id: &str,
+        sequence: i64,
+        since_ms: i64,
+        origin: Origin,
+    ) -> Self {
+        Self {
+            message_id: message_id.to_owned(),
+            event_id: event_id.to_owned(),
+            sequence,
+            cursor: sequence - 1,
+            since_ms,
+            runs: Vec::new(),
+            origin,
+            accept_requested: None,
+        }
+    }
+
+    fn kind(&self) -> &'static str {
+        match self.origin {
+            Origin::Person => "reply_final",
+            Origin::Timer { .. } => "timer_final",
+            Origin::Ledger { .. } => "ledger_continuation_final",
+        }
+    }
+
+    /// The pseudo timer parent the adapter lists for a timer-shaped input
+    /// (`Ledger.enqueue_timer`).
+    pub fn parent(&self) -> Option<Parent> {
+        let (label, source) = match &self.origin {
+            Origin::Person => return None,
+            Origin::Timer {
+                label,
+                source_timer_id,
+                ..
+            } => (
+                take_chars(
+                    &format!("Scheduled timer: {label}"),
+                    adapter_exports::TIMER_TEXT_LIMIT,
+                ),
+                source_timer_id.clone(),
+            ),
+            Origin::Ledger { label } => (label.clone(), "ledger".to_owned()),
+        };
+        Some(Parent {
+            remote_id: uuid5(identity::TIMER, &self.message_id),
+            label,
+            timer_source_id: source,
+            post_author: None,
+        })
+    }
+}
+
+/// Where an awaited input stands after one pass.
+pub enum Progress {
+    /// Keep awaiting.
+    Wait,
+    /// Done: emit these and stop awaiting.
+    Done(Vec<Emit>),
+}
+
+/// Drive one awaited input once.
+pub async fn drive_one<V: CoreView>(
+    pass: &Pass<'_, V>,
+    watch: &mut InputWatch,
+) -> Result<Progress, ObserverError> {
+    let view = pass.view;
+    let kind = watch.kind();
+    if pass.now_ms - watch.since_ms > ANSWER_MAX_MS {
+        return Ok(Progress::Done(vec![Emit::decide(
+            kind,
+            &watch.message_id,
+            "answer_timeout",
+        )]));
+    }
+    let (events, _caught_up) = accepted::page(view, watch.cursor).await?;
+    accepted::note_runs(
+        &events,
+        (&watch.message_id, &watch.event_id),
+        &mut watch.runs,
+        &mut watch.cursor,
+    )?;
+    // `own_statuses`: the first run in ID order Core reports as Deep.
+    let mut deep = None;
+    for run in &watch.runs {
+        if let Some(status) = view.execution(run, false).await? {
+            if run_id(&status) == run {
+                deep = Some(status);
+                break;
+            }
+        }
+    }
+    let Some(deep) = deep else {
+        return Ok(Progress::Wait);
+    };
+    let run = run_id(&deep).to_owned();
+    match phase(&deep) {
+        Some("completed") => {}
+        Some("awaiting_acceptance") => {
+            if watch.accept_requested.as_deref() == Some(run.as_str()) {
+                return Ok(Progress::Wait);
+            }
+            let candidate = deep.get("acceptance_candidate");
+            let completion = candidate
+                .filter(|c| c.get("run_id").and_then(Value::as_str) == Some(run.as_str()))
+                .and_then(|c| c.get("completion_event_id"))
+                .and_then(Value::as_str);
+            let revision = deep.get("revision").and_then(Value::as_i64);
+            let (Some(completion), Some(revision)) = (completion, revision) else {
+                return Err(refused("proposal_shape"));
+            };
+            watch.accept_requested = Some(run.clone());
+            // The input stays awaited until the acceptance is observed.
+            return Ok(Progress::Done(vec![Emit::Core(CoreAction::Accept {
+                run_id: run,
+                completion_event_id: completion.to_owned(),
+                expected_revision: revision,
+            })]));
+        }
+        Some(phase) if DEEP_TERMINAL_PHASES.contains(&phase) => {
+            // Refused or continued by the notice slice.
+            return Ok(Progress::Done(vec![Emit::decide(
+                kind,
+                &watch.message_id,
+                format!("deep_{phase}"),
+            )]));
+        }
+        _ => return Ok(Progress::Wait),
+    }
+    // `adopt_acceptance`: exactly one canonical acceptance of this run.
+    let rows = accepted::accepted_rows(view, watch.sequence, &run).await?;
+    let row = match rows.as_slice() {
+        [] => return Err(refused("execution_requires_review")),
+        [row] => row,
+        _ => return Err(refused("acceptance_receipt")),
+    };
+    let field = |key: &str| {
+        row.get(key)
+            .and_then(Value::as_str)
+            .filter(|v| !v.is_empty())
+    };
+    let (Some(acceptance), Some(_completion)) =
+        (field("acceptance_event_id"), field("completion_event_id"))
+    else {
+        return Err(refused("acceptance_receipt"));
+    };
+    let payload_id = field("payload_id");
+    let (Some(payload_id), Some(Value::Bool(false))) = (payload_id, row.get("payload_removed"))
+    else {
+        return Err(refused("payload_mismatch"));
+    };
+    let payload = view.payload(payload_id).await?;
+    let raw = match (
+        payload.get("run_id").and_then(Value::as_str),
+        payload.get("payload_id").and_then(Value::as_str),
+        payload.get("text").and_then(Value::as_str),
+    ) {
+        (Some(r), Some(p), Some(text))
+            if r == run && p == payload_id && !py_strip(text).is_empty() =>
+        {
+            text.to_owned()
+        }
+        _ => return Err(refused("payload_mismatch")),
+    };
+    let acceptance = acceptance.to_owned();
+    let text = final_text(pass, watch, &raw).await?;
+    let identity = accepted::provider_identity(view, Some(&run), Some(&deep)).await;
+    let Some(text) = text else {
+        // V1 never transports an exact NO_REPLY; nothing reaches the chat.
+        return Ok(Progress::Done(vec![Emit::decide(
+            kind,
+            &watch.message_id,
+            "no_reply",
+        )]));
+    };
+    Ok(Progress::Done(vec![
+        compose(pass, watch, &acceptance, &text, identity).await?,
+    ]))
+}
+
+/// `Worker.timer_final` (timer outcome, then reply settings) or
+/// `render_final` for any other input.
+pub async fn final_text<V: CoreView>(
+    pass: &Pass<'_, V>,
+    watch: &InputWatch,
+    raw: &str,
+) -> Result<Option<String>, ObserverError> {
+    if let Origin::Timer { claim_id, .. } = &watch.origin {
+        if !claim_id.is_empty() {
+            match pass.view.timer_outcome(claim_id, raw).await {
+                Ok(value) => match value.get("deliver") {
+                    Some(Value::Bool(true)) => {}
+                    Some(Value::Bool(false)) => return Ok(None),
+                    _ => return Err(refused("outcome_shape")),
+                },
+                Err(error) if error.status == Some(404) => {}
+                Err(error) => return Err(error.into()),
+            }
+        }
+    }
+    accepted::render_final(pass.view, raw).await
+}
+
+/// The final export: reply files out of the text, Needs you, the export
+/// scrub and the goal footer; the route path for a person's input, the timer
+/// path for a timer or ledger continuation.
+async fn compose<V: CoreView>(
+    pass: &Pass<'_, V>,
+    watch: &InputWatch,
+    acceptance: &str,
+    text: &str,
+    identity: ExportIdentity,
+) -> Result<Emit, ObserverError> {
+    let binding = pass.binding;
+    let (mut body, files) = reply_files(pass, text);
+    let footer = accepted::needs_you(pass.view, &body).await;
+    append_needs_you(&mut body, footer.as_ref(), binding.routine);
+    let mut body = scrub_twice(&body, binding.audience);
+    if binding.routine {
+        append_goals(&mut body, binding.goals_line.as_deref());
+    }
+    let kind = kind_of(watch.kind());
+    match watch.parent() {
+        None => Ok(Emit::Route {
+            kind,
+            export_id: uuid5(identity::CORE_FINAL, &watch.message_id),
+            text: body,
+            identity,
+            files,
+        }),
+        Some(parent) => Ok(Emit::Pseudo {
+            kind,
+            export: PseudoExport {
+                id: Uuid::parse_str(acceptance).map_err(|_| refused("acceptance_receipt"))?,
+                parent,
+                text: body,
+                notice: false,
+                source: "rust-v2-pilot",
+                identity,
+            },
+        }),
+    }
+}
+
+/// `reply_files.prepare`: marked files leave the text; files this chat
+/// cannot take are named in a not-sent line instead.
+pub fn reply_files<V>(pass: &Pass<'_, V>, text: &str) -> (String, Vec<accepted::Marked>) {
+    let (clean, found) = accepted::split_markers(text);
+    if found.is_empty() {
+        return (clean, found);
+    }
+    if pass.binding.policy.attachments {
+        return (clean, found.into_iter().take(8).collect());
+    }
+    let lines: Vec<String> = found
+        .iter()
+        .map(|file| accepted::not_sent(file.name.as_deref(), "this chat takes no files"))
+        .collect();
+    let mut clean = clean;
+    clean = if clean.is_empty() {
+        lines.join("\n")
+    } else {
+        format!("{clean}\n\n{}", lines.join("\n"))
+    };
+    (clean, Vec::new())
+}
+
+/// Adopt new WhatsApp inputs and drive every awaited one.
+pub async fn drive_inputs<V: CoreView>(
+    pass: &Pass<'_, V>,
+    state: &mut State,
+) -> Result<Vec<Emit>, ObserverError> {
+    let switch = pass.binding.policy.switched_sequence;
+    let mut cursor = state.start(state.input_cursor, switch);
+    loop {
+        let value = pass.view.whatsapp_inputs(cursor, INPUT_PAGE).await?;
+        let rows = value
+            .get("inputs")
+            .and_then(Value::as_array)
+            .ok_or_else(|| refused("inputs_shape"))?;
+        for row in rows {
+            let text = |key: &str| row.get(key).and_then(Value::as_str);
+            let (Some(message), Some(event), Some(sequence)) = (
+                text("message_id"),
+                text("event_id"),
+                row.get("sequence").and_then(Value::as_i64),
+            ) else {
+                return Err(refused("inputs_shape"));
+            };
+            if sequence <= cursor {
+                return Err(refused("inputs_shape"));
+            }
+            cursor = sequence;
+            let observed = row
+                .get("observed_at_ms")
+                .and_then(Value::as_i64)
+                .unwrap_or(pass.now_ms);
+            let answered = pass.ledger.contains(
+                "reply_final",
+                &uuid5(identity::CORE_FINAL, message).to_string(),
+            );
+            if !answered && pass.now_ms - observed <= ANSWER_MAX_MS {
+                state.inputs.push(InputWatch::new(
+                    message,
+                    event,
+                    sequence,
+                    observed.min(pass.now_ms),
+                    Origin::Person,
+                ));
+            }
+        }
+        state.input_cursor = Some(cursor);
+        if rows.len() < usize::from(INPUT_PAGE) {
+            break;
+        }
+    }
+    drive_all(pass, &mut state.inputs).await
+}
+
+/// Drive awaited inputs in order; a refused input is dropped with its
+/// reason, a failed read is retried next pass.
+pub async fn drive_all<V: CoreView>(
+    pass: &Pass<'_, V>,
+    watches: &mut Vec<InputWatch>,
+) -> Result<Vec<Emit>, ObserverError> {
+    let mut out = Vec::new();
+    let mut keep = Vec::with_capacity(watches.len());
+    for mut watch in std::mem::take(watches) {
+        match drive_one(pass, &mut watch).await {
+            Ok(Progress::Wait) => keep.push(watch),
+            Ok(Progress::Done(emits)) => {
+                let accept = emits.iter().any(|e| matches!(e, Emit::Core(_)));
+                out.extend(emits);
+                if accept {
+                    keep.push(watch);
+                }
+            }
+            Err(ObserverError::Refused(reason)) => {
+                out.push(Emit::decide(watch.kind(), &watch.message_id, reason));
+            }
+            Err(_) if pass.now_ms - watch.since_ms > ANSWER_MAX_MS => {
+                out.push(Emit::decide(
+                    watch.kind(),
+                    &watch.message_id,
+                    "answer_timeout",
+                ));
+            }
+            Err(_) => keep.push(watch),
+        }
+    }
+    *watches = keep;
+    Ok(out)
+}
