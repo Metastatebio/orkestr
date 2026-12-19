@@ -15,6 +15,7 @@
 
 pub mod action;
 pub mod answers;
+pub mod inrun;
 pub mod ledger;
 pub mod policy;
 pub mod replay;
@@ -92,6 +93,7 @@ impl From<SourceError> for ObserverError {
 pub struct ObserverState {
     pub ledger: EgressLedger,
     pub answers: answers::State,
+    pub inrun: inrun::State,
 }
 
 /// What one pass did.
@@ -183,6 +185,10 @@ pub async fn drive_binding<V: CoreView>(
             applied?;
         }
         Err(error) => report.errors.push(("answers", error)),
+    }
+    match inrun::step(&pass, &mut state.inrun).await {
+        Ok(actions) => apply(binding, actions, &mut report).await?,
+        Err(error) => report.errors.push(("inrun", error)),
     }
     Ok(report)
 }
