@@ -7,14 +7,17 @@ chunks and timer receipts under `/areas/delivery-evidence`. A Fast receipt
 candidate still needs Core attribution to the originating Fast run. The
 coverage counts summarize the external receipt join.
 
-The runner supplies the paired Core executable's Store reader. It serves
-bounded queries against the runner's exact file paths and inode identities.
-An immutable SQLite view combines the main file with committed pages from
-the mounted WAL while holding SQLite-compatible read locks. The reader
-never needs to create SQLite sidecars or copy the database. Core's
-capability read API supplies intake and run attribution. The external receipt
-databases remain under their existing Host custody, and the same mounts serve
-both scheduled delivery watchers.
+The runner supplies the paired Core executable's Store reader. Core's
+capability read API supplies intake and run attribution. The Store reader
+provides the external receipts from the same exact Host mounts for both
+watchers. It checks mounted paths and inode identities and combines the main
+file with committed WAL pages in an immutable SQLite view.
+
+Each read spawns the paired executable with anonymous request and result
+files in the runner's private tmpfs. The runner's syscall policy permits
+file descriptors and process creation. The Store closes its connection and
+releases the SQLite read locks before the watcher consumes the result, so
+live checkpoints can run between reads.
 
 Core access requires the attested local socket and invocation read credential. The package is proposed and defaults to deny.
 

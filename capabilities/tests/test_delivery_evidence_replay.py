@@ -11,7 +11,7 @@ import sqlite3
 import subprocess
 import sys
 import tempfile
-from types import ModuleType, SimpleNamespace
+from types import ModuleType
 import unittest
 from unittest.mock import patch
 
@@ -38,6 +38,13 @@ def database(path, schema):
         db.executescript(schema)
 
 
+def copy_dependency(source, target):
+    target.parent.mkdir(parents=True, exist_ok=True)
+    shutil.copyfile(source, target)
+    target.chmod(0o555 if os.access(source, os.X_OK) else 0o444)
+    return target
+
+
 class DeliveryEvidenceReplay(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
@@ -51,20 +58,38 @@ class DeliveryEvidenceReplay(unittest.TestCase):
         cls.addClassCleanup(sandbox.cleanup)
         cls.sandbox = Path(sandbox.name)
         cls.sandbox.chmod(0o755)
-        server = Path(READER).resolve()
+        dependencies = tempfile.TemporaryDirectory(prefix='orkestr-delivery-replay-', dir='/var/lib')
+        cls.addClassCleanup(dependencies.cleanup)
+        sources = Path(dependencies.name)
+        server = copy_dependency(Path(READER), sources / 'server')
         with server.open('rb') as binary:
             digest = hashlib.file_digest(binary, 'sha256').hexdigest()
         with patch.object(sys, 'path', [str(ROOT.parent / 'provider-broker'), *sys.path]):
             from codex_service.capability_gateway import DELIVERY_MOUNTS, DELIVERY_READER, SystemdRunner, _root_custody
+            from codex_service.contract import Refused
 
-            def custody(path):
-                if path != server:
-                    _root_custody(path)
+            class FixtureRunner(SystemdRunner):
+                def delivery_runtime_files(self):
+                    paths = super().delivery_runtime_files()
+                    # Preserve the old image failure in the CI log while
+                    # running the replay against controlled fixture sources.
+                    for source in paths.values():
+                        host = interpreter if source == self.delivery_python else source.resolve(strict=True)
+                        try:
+                            _root_custody(host)
+                        except Refused:
+                            info = host.stat()
+                            print(f'Host runtime custody refused {host} (uid={info.st_uid}, '
+                                  f'mode={info.st_mode & 0o777:o}, links={info.st_nlink})', flush=True)
+                    return {target: copy_dependency(source, sources / target.relative_to('/'))
+                            for target, source in paths.items()}
 
             cls.manifest = cls.sandbox / DELIVERY_MOUNTS
             cls.reader = '/' + DELIVERY_READER
-            runner = SystemdRunner({'systemd_run': '/usr/bin/systemd-run', 'systemctl': '/usr/bin/systemctl'},
-                                   custody=custody, delivery_reader=(server, digest))
+            runner = FixtureRunner({'systemd_run': '/usr/bin/systemd-run', 'systemctl': '/usr/bin/systemctl'},
+                                   delivery_reader=(server, digest))
+            interpreter = runner.delivery_python.resolve(strict=True)
+            runner.delivery_python = copy_dependency(interpreter, sources / interpreter.name)
             runner.delivery_runtime(cls.sandbox, [])
 
     def setUp(self):
@@ -74,8 +99,7 @@ class DeliveryEvidenceReplay(unittest.TestCase):
         self.root.mkdir(parents=True)
         self.addCleanup(shutil.rmtree, self.root)
         delivery = load('platform.delivery-slo')
-        reader = patch.dict(delivery.collect.__globals__, READER=self.reader, subprocess=SimpleNamespace(
-            Popen=self.open_evidence, PIPE=subprocess.PIPE, DEVNULL=subprocess.DEVNULL))
+        reader = patch.dict(delivery.collect.__globals__, spawn_reader=self.spawn_evidence)
         reader.start()
         self.addCleanup(reader.stop)
         self.slo = Path(temp.name) / 'slo'
@@ -122,13 +146,13 @@ class DeliveryEvidenceReplay(unittest.TestCase):
         os.setgid(65534)
         os.setuid(65534)
 
-    def open_evidence(self, argv, **kwargs):
+    def spawn_evidence(self, path, actions):
         self.mount_identities()
-        reader, mode, path = argv
-        return subprocess.Popen([reader, mode, '/' + str(path.relative_to(self.sandbox))],
-                                preexec_fn=self.enter_sandbox, **kwargs)
+        argv = ['/usr/sbin/chroot', '--userspec=65534:65534', '--groups=65534', str(self.sandbox),
+                self.reader, '--read-delivery-evidence', '/' + str(path.relative_to(self.sandbox))]
+        return os.posix_spawn(argv[0], argv, {}, file_actions=actions)
 
-    def run_reader(self, path, requests=b''):
+    def run_reader(self, path, requests=b'{"query":"probe"}\n'):
         return subprocess.run([self.reader, '--read-delivery-evidence', path], input=requests,
                               capture_output=True, timeout=15, preexec_fn=self.enter_sandbox)
 
@@ -312,20 +336,33 @@ class DeliveryEvidenceReplay(unittest.TestCase):
             writer.commit()
             self.assertTrue(wal.exists())
             before = [file.read_bytes() for file in (self.relay, wal, shm)]
-            with closing(EvidenceReader(self.relay)) as db:
-                self.assertEqual(db.rows('routes', 'fixture-thread'), [first])
-                with self.assertRaises(OperationalError):
-                    db.rows('inputs')
-                self.assertEqual([file.read_bytes() for file in (self.relay, wal, shm)], before)
-                writer.execute("INSERT INTO routed VALUES('later-route','later-message','fixture-thread')")
+            db = EvidenceReader(self.relay)
+            self.assertEqual(db.rows('routes', 'fixture-thread'), [first])
+            with self.assertRaises(OperationalError):
+                db.rows('inputs')
+            self.assertEqual([file.read_bytes() for file in (self.relay, wal, shm)], before)
+        self.assertFalse(wal.exists())
+        self.assertFalse(shm.exists())
+        self.assertEqual(db.rows('routes', 'fixture-thread'), [first])
+        self.assertFalse(wal.exists())
+        self.assertFalse(shm.exists())
+
+    def test_checkpoint_can_complete_between_reads(self):
+        from delivery_input import EvidenceReader
+
+        with closing(sqlite3.connect(self.relay, timeout=0)) as writer:
+            writer.execute('PRAGMA journal_mode=WAL')
+            writer.execute("INSERT INTO routed VALUES('first','one','fixture-thread')")
+            writer.commit()
+            reader = EvidenceReader(self.relay)
+            with closing(reader.stream('routes', 'fixture-thread')) as rows:
+                self.assertEqual(next(rows), ['first', 'one'])
+                with closing(sqlite3.connect(self.relay, timeout=0)) as checkpointer:
+                    self.assertEqual(checkpointer.execute('PRAGMA wal_checkpoint(TRUNCATE)').fetchone(), (0, 0, 0))
+                writer.execute("INSERT INTO routed VALUES('second','two','fixture-thread')")
                 writer.commit()
-                self.assertEqual(db.rows('routes', 'fixture-thread'), [first])
-        self.assertFalse(wal.exists())
-        self.assertFalse(shm.exists())
-        with closing(EvidenceReader(self.relay)) as db:
-            self.assertEqual(db.rows('routes', 'fixture-thread'), [first, ['later-route', 'later-message']])
-        self.assertFalse(wal.exists())
-        self.assertFalse(shm.exists())
+                self.assertEqual(list(rows), [])
+            self.assertEqual(reader.rows('routes', 'fixture-thread'), [['first', 'one'], ['second', 'two']])
 
     def test_outside_wal_database_is_refused_without_writes(self):
         outside = self.sandbox / 'outside'
@@ -364,6 +401,13 @@ class DeliveryEvidenceReplay(unittest.TestCase):
         result = self.run_reader(MOUNT + '/relay.sqlite3')
         self.assertNotEqual(result.returncode, 0)
         self.assertEqual(result.stdout, b'')
+        ledgers = self.ledger.parent
+        moved_ledgers = self.root / 'moved-ledgers'
+        ledgers.rename(moved_ledgers)
+        ledgers.symlink_to(moved_ledgers.name, target_is_directory=True)
+        result = self.run_reader(MOUNT + '/ledgers/fixture.sqlite3')
+        self.assertNotEqual(result.returncode, 0)
+        self.assertEqual(result.stdout, b'')
 
     def test_oversized_requests_and_results_fail_closed(self):
         self.mount_identities()
@@ -372,12 +416,15 @@ class DeliveryEvidenceReplay(unittest.TestCase):
         request = b'{"query":"routes","args":"' + b'x' * 131_072 + b'"}\n'
         result = self.run_reader(path, request + query)
         self.assertNotEqual(result.returncode, 0)
-        self.assertEqual(result.stdout.splitlines(), [b'{"ready":true}'])
+        self.assertEqual(result.stdout, b'')
+        result = self.run_reader(path, query + query)
+        self.assertNotEqual(result.returncode, 0)
+        self.assertEqual(result.stdout, b'')
         with closing(sqlite3.connect(self.relay)) as writer, writer:
             writer.execute("INSERT INTO routed VALUES(zeroblob(2097153), 'message','fixture-thread')")
         result = self.run_reader(path, query)
         self.assertEqual([json.loads(line) for line in result.stdout.splitlines()],
-                         [{'ready': True}, {'error': 'OperationalError'}])
+                         [{'error': 'OperationalError'}])
         with closing(sqlite3.connect(self.relay)) as writer, writer:
             writer.execute('DELETE FROM routed')
             writer.execute("""WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i+1 FROM n WHERE i<=100000)
@@ -385,7 +432,7 @@ class DeliveryEvidenceReplay(unittest.TestCase):
         result = self.run_reader(path, query)
         self.assertNotEqual(result.returncode, 0)
         self.assertNotIn(b'\nnull\n', result.stdout)
-        self.assertLessEqual(len(result.stdout.splitlines()), 100_001)
+        self.assertLessEqual(len(result.stdout.splitlines()), 100_000)
 
     def test_runner_supplies_only_the_required_python_files(self):
         for package in ('platform.delivery-slo', 'platform.latency-report'):
@@ -467,8 +514,9 @@ class DeliveryEvidenceReplay(unittest.TestCase):
         exec(compile(source, COORDINATOR_ORACLE, 'exec'), namespace.__dict__)
         from delivery_input import EvidenceReader, source_rows, timestamp
 
-        with closing(sqlite3.connect(':memory:')) as core, closing(EvidenceReader(self.v1)) as v1, \
-                closing(EvidenceReader(self.ledger)) as ledger, \
+        v1 = EvidenceReader(self.v1)
+        ledger = EvidenceReader(self.ledger)
+        with closing(sqlite3.connect(':memory:')) as core, \
                 closing(sqlite3.connect(self.root / 'timer-proofs.sqlite3')) as receipts:
             receipts.row_factory = sqlite3.Row
             core.row_factory = sqlite3.Row

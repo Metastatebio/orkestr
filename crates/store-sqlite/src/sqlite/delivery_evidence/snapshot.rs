@@ -1,5 +1,5 @@
 //! A stable SQLite view backed only by the runner's pinned evidence files.
-use rustix::fs::{openat2, Mode, OFlags, ResolveFlags, CWD};
+use rustix::fs::{openat, Mode, OFlags, CWD};
 use serde::Deserialize;
 use std::{
     collections::{BTreeMap, HashMap},
@@ -9,7 +9,7 @@ use std::{
         fd::AsRawFd,
         unix::fs::{FileExt, MetadataExt},
     },
-    path::Path,
+    path::{Component, Path},
 };
 
 const ROOT: &str = "/areas/delivery-evidence";
@@ -35,13 +35,23 @@ impl From<&Metadata> for Identity {
 }
 
 fn open(path: &Path) -> io::Result<File> {
-    let fd = openat2(
-        CWD,
-        path,
-        OFlags::RDONLY | OFlags::CLOEXEC | OFlags::NONBLOCK,
-        Mode::empty(),
-        ResolveFlags::NO_SYMLINKS,
-    )?;
+    // The runner's namespace restriction can refuse openat2. Walk pinned
+    // directory descriptors with O_NOFOLLOW on every component.
+    let parents = path
+        .parent()
+        .and_then(|parent| parent.strip_prefix("/").ok())
+        .ok_or_else(scope)?;
+    let dirs = OFlags::PATH | OFlags::DIRECTORY | OFlags::NOFOLLOW | OFlags::CLOEXEC;
+    let mut parent = openat(CWD, "/", dirs, Mode::empty())?;
+    for component in parents.components() {
+        let Component::Normal(name) = component else {
+            return Err(scope());
+        };
+        parent = openat(&parent, name, dirs, Mode::empty())?;
+    }
+    let name = path.file_name().ok_or_else(scope)?;
+    let flags = OFlags::RDONLY | OFlags::CLOEXEC | OFlags::NONBLOCK | OFlags::NOFOLLOW;
+    let fd = openat(&parent, name, flags, Mode::empty())?;
     let file = File::from(fd);
     if !file.metadata()?.is_file() {
         return Err(scope());

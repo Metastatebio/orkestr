@@ -1,4 +1,4 @@
-//! Read a sealed delivery evidence file for one watcher invocation.
+//! Read one bounded query from a sealed delivery evidence file.
 mod immutable_vfs;
 mod snapshot;
 
@@ -10,17 +10,15 @@ use sqlx::{
 };
 use std::{
     future::poll_fn,
-    io::{self, BufRead, BufWriter, Read, Write},
+    io::{self, BufWriter, Read, Write},
     path::Path,
     sync::Arc,
 };
 
 const MAX_REQUEST_BYTES: u64 = 4096;
-const MAX_REQUESTS: usize = 250_000;
 const MAX_ROW_BYTES: usize = 8 * 1024 * 1024;
 const MAX_ROWS: usize = 100_000;
 const MAX_QUERY_BYTES: usize = 256 * 1024 * 1024;
-const MAX_SESSION_BYTES: usize = 512 * 1024 * 1024;
 
 #[derive(Deserialize)]
 #[serde(
@@ -30,6 +28,7 @@ const MAX_SESSION_BYTES: usize = 512 * 1024 * 1024;
     deny_unknown_fields
 )]
 enum Query {
+    Probe,
     Bindings,
     Messages(String, String),
     Inputs,
@@ -138,10 +137,11 @@ async fn write_rows(
     query: Query,
     name: &str,
     connection: &mut SqliteConnection,
-    snapshot: &snapshot::Snapshot,
     output: &mut impl Write,
-    session_bytes: &mut usize,
-) -> io::Result<()> {
+) -> io::Result<Value> {
+    if matches!(query, Query::Probe) {
+        return Ok(Value::Null);
+    }
     let mut response_bytes = 0;
     let mut row_count = 0;
     let mut encoded = BoundedRow(Vec::new());
@@ -159,8 +159,7 @@ async fn write_rows(
             serde_json::to_writer(&mut encoded, &row_values(row?)?).map_err(io::Error::other)?;
             let size = encoded.0.len() + 1;
             response_bytes += size;
-            *session_bytes += size;
-            if response_bytes > MAX_QUERY_BYTES || *session_bytes > MAX_SESSION_BYTES {
+            if response_bytes > MAX_QUERY_BYTES {
                 return Err(bound().into());
             }
             output.write_all(&encoded.0)?;
@@ -169,7 +168,6 @@ async fn write_rows(
         Ok::<(), sqlx::Error>(())
     }
     .await;
-    snapshot.unchanged()?;
     let response = match result {
         Ok(()) => Value::Null,
         Err(sqlx::Error::Io(error)) => return Err(error),
@@ -186,8 +184,7 @@ async fn write_rows(
             json!({"error": kind})
         }
     };
-    write_response(output, &response)?;
-    output.flush()
+    Ok(response)
 }
 
 fn write_response(output: &mut impl Write, response: &Value) -> io::Result<()> {
@@ -214,46 +211,26 @@ impl Write for BoundedRow {
     }
 }
 
-/// Serve bounded queries over one immutable view of an exact runner mount.
-pub async fn serve(path: &Path) -> io::Result<()> {
+/// Read a single request before acquiring any live database locks.
+pub async fn read_one(path: &Path) -> io::Result<()> {
     let name = snapshot::query_scope(path)?;
-    let snapshot = Arc::new(snapshot::Snapshot::open(path)?);
-    let opened = open(snapshot.clone()).await;
-    let mut output = BufWriter::new(io::stdout().lock());
-    let mut connection = match opened {
-        Ok(connection) => connection,
-        Err(error) => {
-            writeln!(output, "{{\"open_error\":true}}")?;
-            output.flush()?;
-            return Err(error);
-        }
-    };
-    writeln!(output, "{{\"ready\":true}}")?;
-    output.flush()?;
-    let mut input = io::stdin().lock();
     let mut line = Vec::new();
-    let mut session_bytes = 0;
-    for request in 0..=MAX_REQUESTS {
-        line.clear();
-        let len = (&mut input)
-            .take(MAX_REQUEST_BYTES + 1)
-            .read_until(b'\n', &mut line)?;
-        if len == 0 {
-            break;
-        }
-        if len as u64 > MAX_REQUEST_BYTES || !line.ends_with(b"\n") || request == MAX_REQUESTS {
-            return Err(bound());
-        }
-        let query = serde_json::from_slice(&line)?;
-        write_rows(
-            query,
-            name,
-            &mut connection,
-            &snapshot,
-            &mut output,
-            &mut session_bytes,
-        )
-        .await?;
+    let len = io::stdin()
+        .lock()
+        .take(MAX_REQUEST_BYTES + 1)
+        .read_to_end(&mut line)?;
+    if len as u64 > MAX_REQUEST_BYTES || line.pop() != Some(b'\n') || line.contains(&b'\n') {
+        return Err(bound());
     }
-    connection.close().await.map_err(io::Error::other)
+    let query = serde_json::from_slice(&line)?;
+    let snapshot = Arc::new(snapshot::Snapshot::open(path)?);
+    let mut connection = open(snapshot.clone()).await?;
+    let mut output = BufWriter::new(io::stdout().lock());
+    let response = write_rows(query, name, &mut connection, &mut output).await;
+    let close = connection.close().await;
+    snapshot.unchanged()?;
+    drop(snapshot);
+    close.map_err(io::Error::other)?;
+    write_response(&mut output, &response?)?;
+    output.flush()
 }

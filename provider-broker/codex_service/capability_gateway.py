@@ -84,7 +84,7 @@ DELIVERY_READER = 'usr/libexec/orkestr-delivery-evidence'
 DELIVERY_MOUNTS = 'usr/libexec/orkestr-delivery-mounts.json'
 DELIVERY_PYTHON_IMPORTS = """
 import argparse, ast, fcntl, hashlib, http.client, json, pathlib, re
-import socket, struct, subprocess, sys, sysconfig, uuid, zoneinfo
+import socket, struct, sys, sysconfig, tempfile, uuid, zoneinfo
 import encodings.ascii, encodings.idna, encodings.latin_1
 
 parser = argparse.ArgumentParser(description='Delivery watcher')
@@ -849,6 +849,7 @@ class SystemdRunner:
     FIELDS = frozenset({'systemd_run', 'systemctl', 'areas', 'read_only_files', 'egress', 'identities',
                         'credential_socket', 'core_read_peer', 'owner_notice_peer'})
     environment = RUNNER_ENV
+    delivery_python = Path('/usr/bin/python3')
     unit_name = staticmethod(lambda invocation: unit_name(invocation))
 
     def __init__(self, config, custody=_root_custody, delivery_reader=None):
@@ -961,13 +962,23 @@ class SystemdRunner:
             manifest.write(canonical(identities))
         (root / DELIVERY_MOUNTS).chmod(0o444)
 
+        for target, path in self.delivery_runtime_files().items():
+            path = path.resolve(strict=True)
+            self.custody(path)
+            staged = root / target.relative_to('/')
+            staged.parent.mkdir(parents=True, exist_ok=True)
+            with staged.open('xb') as output, path.open('rb') as source_file:
+                shutil.copyfileobj(source_file, output)
+            staged.chmod(0o555 if os.access(path, os.X_OK) else 0o444)
+
+    def delivery_runtime_files(self):
         arch = os.uname().machine
         loaders = {'x86_64': '/lib64/ld-linux-x86-64.so.2',
                    'aarch64': '/lib/ld-linux-aarch64.so.1'}
         require(arch in loaders, 'capability_runner_unavailable')
         libraries = ('libc.so.6', 'libm.so.6', 'libgcc_s.so.1', 'libz.so.1', 'libexpat.so.1',
                      'libbz2.so.1.0', 'liblzma.so.5', 'libssl.so.3', 'libcrypto.so.3', 'libuuid.so.1')
-        interpreter = Path('/usr/bin/python3').resolve(strict=True)
+        interpreter = self.delivery_python.resolve(strict=True)
         self.custody(interpreter)
         try:
             raw = subprocess.check_output([interpreter, '-I', '-S', '-B', '-c', DELIVERY_PYTHON_IMPORTS],
@@ -987,14 +998,7 @@ class SystemdRunner:
             path = Path(stdlib) / module
             require(path.suffix in ('.py', '.so'), 'capability_runner_unavailable')
             paths[path] = path
-        for target, path in paths.items():
-            path = path.resolve(strict=True)
-            self.custody(path)
-            staged = root / target.relative_to('/')
-            staged.parent.mkdir(parents=True, exist_ok=True)
-            with staged.open('xb') as output, path.open('rb') as source_file:
-                shutil.copyfileobj(source_file, output)
-            staged.chmod(0o555 if os.access(path, os.X_OK) else 0o444)
+        return paths
 
     def command(self, plan, snapshot, mounts, invocation, conversation, deadline_ms, remaining_ms, delivery=None):
         unit = unit_name(invocation)

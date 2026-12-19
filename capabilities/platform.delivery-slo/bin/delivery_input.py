@@ -1,10 +1,10 @@
 """Join message intake and independently confirmed provider receipts."""
 from collections import defaultdict
-from contextlib import closing, ExitStack
 from datetime import datetime, timezone
 import json
+import os
 import re
-import subprocess
+import tempfile
 import time
 
 from core_read import ReadRefused, request
@@ -21,7 +21,10 @@ COORDINATOR_REPLY = re.compile(
 
 
 READER = '/usr/libexec/orkestr-delivery-evidence'
+MAX_READER_REQUEST = 4096
 MAX_READER_ROW = 8 * 1024 * 1024
+MAX_READER_QUERIES = 250_000
+MAX_READER_BYTES = 512 * 1024 * 1024
 
 
 class DatabaseError(ValueError):
@@ -32,67 +35,72 @@ class OperationalError(DatabaseError):
     pass
 
 
+def spawn_reader(path, actions):
+    return os.posix_spawn(READER, [READER, '--read-delivery-evidence', path], {},
+                          file_actions=actions)
+
+
 class EvidenceReader:
-    """One read transaction against an exact mounted file."""
+    """Issue one bounded Store read at a time against an exact mounted file."""
 
     def __init__(self, path):
-        self.process = subprocess.Popen([READER, '--read-delivery-evidence', path],
-                                        stdin=subprocess.PIPE, stdout=subprocess.PIPE,
-                                        stderr=subprocess.DEVNULL)
-        try:
-            if self.response() != {'ready': True}:
-                raise OperationalError('delivery_evidence_open')
-        except BaseException:
-            self.close()
-            raise
-
-    def response(self):
-        try:
-            raw = self.process.stdout.readline(MAX_READER_ROW + 1)
-            if len(raw) > MAX_READER_ROW or not raw.endswith(b'\n'):
-                raise OperationalError('delivery_evidence_reader_unavailable')
-            return json.loads(raw)
-        except ValueError:
-            raise OperationalError('delivery_evidence_reader_unavailable') from None
+        self.path = path
+        self.remaining_queries = MAX_READER_QUERIES
+        self.remaining_bytes = MAX_READER_BYTES
+        self.rows('probe')
 
     def rows(self, query, *args):
         return list(self.stream(query, *args))
 
     def stream(self, query, *args):
-        message = {'query': query}
+        request = {'query': query}
         if args:
-            message['args'] = args if len(args) > 1 else args[0]
-        try:
-            self.process.stdin.write(json.dumps(message).encode() + b'\n')
-            self.process.stdin.flush()
-        except BrokenPipeError:
-            raise OperationalError('delivery_evidence_reader_unavailable') from None
-        yield from self.responses()
+            request['args'] = args if len(args) > 1 else args[0]
+        message = json.dumps(request).encode() + b'\n'
+        if len(message) > MAX_READER_REQUEST or self.remaining_queries == 0:
+            raise OperationalError('delivery_evidence_bound')
+        self.remaining_queries -= 1
+        # The runner denies pipe and socketpair. Give the child regular file
+        # descriptors in its private tmpfs and reap it before decoding rows.
+        with tempfile.TemporaryFile(dir='/tmp') as request_file, tempfile.TemporaryFile(dir='/tmp') as result:
+            request_file.write(message)
+            request_file.seek(0)
+            actions = [(os.POSIX_SPAWN_DUP2, request_file.fileno(), 0),
+                       (os.POSIX_SPAWN_DUP2, result.fileno(), 1),
+                       (os.POSIX_SPAWN_OPEN, 2, '/dev/null', os.O_WRONLY, 0)]
+            try:
+                pid = spawn_reader(self.path, actions)
+                _, status = os.waitpid(pid, 0)
+            except OSError:
+                raise OperationalError('delivery_evidence_reader_unavailable') from None
+            if status != 0:
+                raise OperationalError('delivery_evidence_open')
+            self.remaining_bytes -= os.fstat(result.fileno()).st_size
+            if self.remaining_bytes < 0:
+                raise OperationalError('delivery_evidence_bound')
+            result.seek(0)
+            while True:
+                raw = result.readline(MAX_READER_ROW + 1)
+                if len(raw) > MAX_READER_ROW or not raw.endswith(b'\n'):
+                    raise OperationalError('delivery_evidence_reader_unavailable')
+                try:
+                    row = json.loads(raw)
+                except ValueError:
+                    raise OperationalError('delivery_evidence_reader_unavailable') from None
+                if row is None:
+                    return
+                if not isinstance(row, list):
+                    error = DatabaseError if row.get('error') == 'DatabaseError' else OperationalError
+                    raise error('delivery_evidence_query')
+                yield [bytes(value['blob']) if isinstance(value, dict) else value for value in row]
 
-    def responses(self):
-        while (result := self.response()) is not None:
-            if isinstance(result, list):
-                yield [bytes(value['blob']) if isinstance(value, dict) else value for value in result]
-            else:
-                error = DatabaseError if result.get('error') == 'DatabaseError' else OperationalError
-                raise error('delivery_evidence_query')
 
-    def close(self):
-        try:
-            self.process.stdin.close()
-        except BrokenPipeError:
-            pass
-        finally:
-            self.process.stdout.close()
-            self.process.wait()
-
-
-def binding_sources(root, stack):
+def binding_sources(root):
     published = root / ADAPTER_EVIDENCE
     if published.exists():
         if time.time() - published.stat().st_mtime > MAX_EVIDENCE_AGE_SECONDS:
             raise ValueError('adapter_evidence_stale')
-        bundle = stack.enter_context(closing(EvidenceReader(published)))
+        bundle = EvidenceReader(published)
         return bundle, bundle.rows('bindings')
     return None, [(path.stem, path.stat().st_mtime, path, True)
                   for path in sorted((root / 'bindings').glob('*.json'))]
@@ -111,8 +119,8 @@ def binding_rows(root, v1, bundle, binding, since, available):
         if not available:
             raise ReadRefused('adapter_evidence_pending')
         return source_rows(v1, bundle, binding['public_thread_id'], since, identity)
-    with closing(EvidenceReader(root / 'ledgers' / (identity + '.sqlite3'))) as ledger:
-        return source_rows(v1, ledger, binding['public_thread_id'], since)
+    ledger = EvidenceReader(root / 'ledgers' / (identity + '.sqlite3'))
+    return source_rows(v1, ledger, binding['public_thread_id'], since)
 
 
 
@@ -212,23 +220,22 @@ def receipt_counts(root, since, now):
 
 def _receipt_counts(root, since, now):
     counts = dict(inputs=0, verified_finals=0, verified_progress=0, fast_receipt_candidates=0)
-    with ExitStack() as stack:
-        v1 = stack.enter_context(closing(EvidenceReader(root / 'v1.sqlite3')))
-        relay = stack.enter_context(closing(EvidenceReader(root / 'relay.sqlite3')))
-        timer_proofs = stack.enter_context(closing(EvidenceReader(root / 'timer-proofs.sqlite3')))
-        bundle, bindings = binding_sources(root, stack)
-        if not bindings:
-            raise ValueError('delivery_bindings_missing')
-        for identity, _, entry, available in bindings:
-            binding = binding_data(identity, entry)
-            if binding.get('revoked'):
-                continue
-            rows = binding_rows(root, v1, bundle, binding, since, available)
-            for row in joined_receipts(relay, timer_proofs, binding, rows, since, now):
-                counts['inputs'] += 1
-                counts['verified_finals'] += row['final']['verified']
-                counts['verified_progress'] += sum(item['verified'] for item in row['progress'])
-                counts['fast_receipt_candidates'] += bool(row['fast'] and row['fast']['verified'])
+    v1 = EvidenceReader(root / 'v1.sqlite3')
+    relay = EvidenceReader(root / 'relay.sqlite3')
+    timer_proofs = EvidenceReader(root / 'timer-proofs.sqlite3')
+    bundle, bindings = binding_sources(root)
+    if not bindings:
+        raise ValueError('delivery_bindings_missing')
+    for identity, _, entry, available in bindings:
+        binding = binding_data(identity, entry)
+        if binding.get('revoked'):
+            continue
+        rows = binding_rows(root, v1, bundle, binding, since, available)
+        for row in joined_receipts(relay, timer_proofs, binding, rows, since, now):
+            counts['inputs'] += 1
+            counts['verified_finals'] += row['final']['verified']
+            counts['verified_progress'] += sum(item['verified'] for item in row['progress'])
+            counts['fast_receipt_candidates'] += bool(row['fast'] and row['fast']['verified'])
     return counts
 
 def intakes(conversation, since_ms, fetch=request):
@@ -397,51 +404,47 @@ def collect(root, since, now, pages, config, *, fetch=request):
         posts[row['conversation_id']].append(row)
     records, errors, pending, quick, names, local = [], [], [], {}, {}, {}
     totals = dict(bindings=0, inbound=0, excluded=0, pseudo_inputs=0)
-    with ExitStack() as stack:
-        def opened(name):
-            return stack.enter_context(closing(EvidenceReader(root / name)))
-
-        v1 = opened('v1.sqlite3')
-        relay = opened('relay.sqlite3')
-        transport = opened('transport.sqlite3')
-        timer_proofs = opened('timer-proofs.sqlite3')
-        bundle, bindings = binding_sources(root, stack)
-        if not bindings:
-            raise ReadRefused('delivery_bindings_missing')
-        core = {}
-        for identity, modified_at, entry, available in bindings:
-            try:
-                binding = binding_data(identity, entry)
-                if binding.get('revoked'):
-                    continue
-                conversation = binding['conversation_id']
-                view = views[conversation]
-                totals['bindings'] += 1
-                if conversation not in core:
-                    core[conversation] = intakes(conversation, int(since * 1000), fetch)
-                # The optional Host projection contains only scoped handoff/wake
-                # decisions keyed by existing Core intake IDs.
-                coordination = config.get('coordination', {}).get(conversation, {})
-                settings = dict(honor_no_reply=view['settings']['honor_no_reply'],
-                                window=windows.get(conversation), coordination=coordination)
-                rows = binding_rows(root, v1, bundle, binding, since, available)
-                found, fast, replies = audit_binding(relay, transport, timer_proofs, binding, rows,
-                    core[conversation], posts[conversation], settings, config, since, now)
-                records.extend(found)
-                totals['inbound'] += len(found)
-                totals['excluded'] += sum(item['id'] in binding['excluded_public_ids'] for item in rows[4])
-                totals['pseudo_inputs'] += sum(bool((rows[0].get(item['id']) or {}).get('origin')) for item in rows[4])
-                quick.update(fast)
-                names[identity] = view['name'] or 'unnamed chat'
-                local[identity] = replies
-            except (OSError, ReadRefused, ValueError, KeyError, TypeError) as error:
-                item = dict(binding=identity, kind=type(error).__name__, reason='source_evidence_unavailable')
-                grace = config.get('source_grace_seconds', 120)
-                if now - modified_at < grace:
-                    item.update(status='source_pending', grace_seconds=grace, cause='new_binding')
-                    pending.append(item)
-                else:
-                    errors.append(item)
+    v1 = EvidenceReader(root / 'v1.sqlite3')
+    relay = EvidenceReader(root / 'relay.sqlite3')
+    transport = EvidenceReader(root / 'transport.sqlite3')
+    timer_proofs = EvidenceReader(root / 'timer-proofs.sqlite3')
+    bundle, bindings = binding_sources(root)
+    if not bindings:
+        raise ReadRefused('delivery_bindings_missing')
+    core = {}
+    for identity, modified_at, entry, available in bindings:
+        try:
+            binding = binding_data(identity, entry)
+            if binding.get('revoked'):
+                continue
+            conversation = binding['conversation_id']
+            view = views[conversation]
+            totals['bindings'] += 1
+            if conversation not in core:
+                core[conversation] = intakes(conversation, int(since * 1000), fetch)
+            # The optional Host projection contains only scoped handoff/wake
+            # decisions keyed by existing Core intake IDs.
+            coordination = config.get('coordination', {}).get(conversation, {})
+            settings = dict(honor_no_reply=view['settings']['honor_no_reply'],
+                            window=windows.get(conversation), coordination=coordination)
+            rows = binding_rows(root, v1, bundle, binding, since, available)
+            found, fast, replies = audit_binding(relay, transport, timer_proofs, binding, rows,
+                core[conversation], posts[conversation], settings, config, since, now)
+            records.extend(found)
+            totals['inbound'] += len(found)
+            totals['excluded'] += sum(item['id'] in binding['excluded_public_ids'] for item in rows[4])
+            totals['pseudo_inputs'] += sum(bool((rows[0].get(item['id']) or {}).get('origin')) for item in rows[4])
+            quick.update(fast)
+            names[identity] = view['name'] or 'unnamed chat'
+            local[identity] = replies
+        except (OSError, ReadRefused, ValueError, KeyError, TypeError) as error:
+            item = dict(binding=identity, kind=type(error).__name__, reason='source_evidence_unavailable')
+            grace = config.get('source_grace_seconds', 120)
+            if now - modified_at < grace:
+                item.update(status='source_pending', grace_seconds=grace, cause='new_binding')
+                pending.append(item)
+            else:
+                errors.append(item)
     iso = lambda at: datetime.fromtimestamp(at, timezone.utc).isoformat()
     return dict(records=records, source_errors=errors, source_pending=pending, totals=totals,
                 local_replies=local, at=iso(now), since=iso(since)), quick, names
