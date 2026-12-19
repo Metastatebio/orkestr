@@ -231,6 +231,36 @@ class DeliveryEvidenceReplay(unittest.TestCase):
         os.utime(bundle, None)
         self.assertEqual(load('platform.latency-report').receipt_counts(self.root, NOW - 600, NOW), expected)
 
+    def test_read_only_evidence_opens_with_or_without_wal_sidecars(self):
+        for package in ('platform.delivery-slo', 'platform.latency-report'):
+            folder = self.root / package
+            folder.mkdir()
+            self.addCleanup(folder.chmod, 0o755)
+            path = folder / 'relay.sqlite3'
+            reader = [str(ROOT / 'compat'), str(ROOT / 'capabilities' / package / 'bin'), *sys.path]
+            with closing(sqlite3.connect(path)) as writer, patch.object(sys, 'path', reader):
+                writer.execute('PRAGMA journal_mode=WAL')
+                writer.execute('CREATE TABLE receipts(id)')
+                writer.execute("INSERT INTO receipts VALUES('fixture-receipt')")
+                writer.commit()
+                monitor = load(package, 'delivery_input.py')
+                # The open writer still holds the committed row in its WAL.
+                self.assertTrue(path.with_name('relay.sqlite3-wal').exists())
+                with closing(monitor.read_only(path)) as db:
+                    self.assertEqual([tuple(row) for row in db.execute('SELECT id FROM receipts')],
+                                     [('fixture-receipt',)])
+            # The last close checkpoints the WAL and removes both sidecars.
+            self.assertEqual([item.name for item in folder.iterdir()], ['relay.sqlite3'])
+            folder.chmod(0o555)
+            with patch.object(sys, 'path', [str(ROOT / 'compat'), *sys.path]):
+                with closing(monitor.read_only(path)) as db:
+                    self.assertEqual([tuple(row) for row in db.execute('SELECT id FROM receipts')],
+                                     [('fixture-receipt',)])
+                if os.geteuid() != 0:
+                    from v1_runtime.read_receipt_proofs import readonly
+                    with closing(readonly(path)) as db, self.assertRaises(sqlite3.OperationalError):
+                        db.execute('SELECT id FROM receipts').fetchall()
+
     def test_explicit_coordinator_reply_follows_scoped_input_and_provider_proof(self):
         public = '00000000-0000-0000-0000-000000000003'
         post_key = 'coordinator-input:' + public + ':answer'

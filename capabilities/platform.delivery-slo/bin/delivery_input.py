@@ -20,10 +20,23 @@ COORDINATOR_REPLY = re.compile(
 )
 
 
+def wal_without_sidecar(path):
+    """A WAL database whose last writer closed it and removed the sidecars."""
+    with path.open('rb') as stream:
+        header = stream.read(20)
+    return header[18:20] == b'\x02\x02' and not path.with_name(path.name + '-wal').exists()
+
+
 def read_only(path):
     from v1_runtime.read_receipt_proofs import readonly
 
-    connection = readonly(path.resolve(strict=True))
+    path = path.resolve(strict=True)
+    if wal_without_sidecar(path):
+        # The closed file is complete. Without immutable=1, SQLite would need
+        # to create the -shm file beside a read-only mount.
+        connection = sqlite3.connect(path.as_uri() + '?mode=ro&immutable=1', uri=True, timeout=1)
+    else:
+        connection = readonly(path)
     try:
         connection.row_factory = sqlite3.Row
         connection.execute('PRAGMA query_only=ON')
