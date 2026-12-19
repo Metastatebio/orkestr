@@ -200,7 +200,6 @@
   ["web-placement", "scripts/deploy-detached-runner.mjs"],
   ["web-placement", "scripts/deploy-detached-summary.mjs"],
   ["web-placement", "scripts/deployment-split-plan.mjs"],
-  ["web-placement", "scripts/diagnose-interruptions.mjs"],
   ["web-placement", "scripts/jobs-fit-agent-codex.mjs"],
   ["web-placement", "scripts/launch-check.mjs"],
   ["web-placement", "scripts/llm-sanitizer-codex.mjs"],
