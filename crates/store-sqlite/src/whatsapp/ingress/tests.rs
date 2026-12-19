@@ -946,3 +946,5 @@ mod review_regressions {
         assert_eq!(bodies, [edit_body]);
     }
 }
+
+mod commands;

@@ -1,0 +1,509 @@
+//! Chat commands and refusals that start at Core WhatsApp ingress: a
+//! captured command never gets a queue intent and is answered once through
+//! the egress producer; Core's refusal points answer the relay's text.
+use super::fixture::Case;
+use orkestr_v2_application::StoreError;
+use orkestr_v2_contracts::whatsapp_transport::ingress::IngressDisposition;
+use orkestr_v2_contracts::whatsapp_transport::{InboundChange, WireId};
+use orkestr_v2_contracts::MessageId;
+use orkestr_v2_server::whatsapp_egress::{
+    adapter_exports::Audience,
+    command_answers::{AnswerState, CommandAnswers},
+    commands::{self, capture},
+    identity,
+    refusals::{CoreRefusal, ObservedRefusal, RefusalAnswers},
+    sources::RelaySettings,
+};
+use orkestr_v2_server::whatsapp_rendering::DebugFooter;
+use orkestr_v2_store_sqlite::whatsapp_egress::SendScope;
+use orkestr_v2_store_sqlite::whatsapp_ingress::{
+    AliasGrant, AuthorRole, BindingScope, ChatKind, Completion, EventKind, Observation, Session,
+};
+use serde_json::Value;
+use sqlx::{sqlite::SqliteConnectOptions, Connection, SqliteConnection};
+
+const ACCOUNT: &str = "synthetic-account";
+const PEER: &str = "synthetic-peer";
+const OWNER: &str = "owner-sender";
+const MEMBER: &str = "member-sender";
+const FIXTURE: &str = include_str!("../../../../tests/contracts/whatsapp/v1/egress/ingress.json");
+
+fn relay() -> RelaySettings {
+    RelaySettings {
+        reply_prefix: "fixture:".into(),
+        limit: 40_000,
+        append_debug_footer: false,
+        footer_suppressed: false,
+    }
+}
+
+fn send_scope(scope: &orkestr_v2_contracts::whatsapp_transport::Scope) -> SendScope {
+    SendScope {
+        binding_id: scope.binding_id.as_str().into(),
+        account_id: scope.account_id.as_str().into(),
+        chat_id: scope.chat_id.as_str().into(),
+        chat_kind: "group".into(),
+    }
+}
+
+struct Ingress {
+    scope: SendScope,
+    epoch: u64,
+    next: u64,
+}
+
+impl Ingress {
+    async fn new(c: &Case) -> Self {
+        let scope = send_scope(&c.provision_whatsapp().await);
+        for (sender, role, label) in [
+            (OWNER, AuthorRole::Owner, "Owner"),
+            (MEMBER, AuthorRole::Member, "Member"),
+        ] {
+            c.store
+                .grant_whatsapp_alias(
+                    &c.owner,
+                    &scope.binding_id,
+                    &AliasGrant {
+                        sender_id: sender,
+                        participant_id: sender,
+                        role,
+                        label,
+                    },
+                )
+                .await
+                .unwrap();
+        }
+        // The intake cases compare against a binding that accepts attachments.
+        let mut db = db(c).await;
+        sqlx::query("UPDATE whatsapp_ingress_bindings SET attachments_enabled=1")
+            .execute(&mut db)
+            .await
+            .unwrap();
+        db.close().await.unwrap();
+        let epoch = c.store.begin_whatsapp_session(PEER, ACCOUNT).await.unwrap();
+        Self {
+            scope,
+            epoch,
+            next: 0,
+        }
+    }
+
+    fn binding(&self) -> BindingScope<'_> {
+        BindingScope {
+            binding_id: &self.scope.binding_id,
+            chat_id: &self.scope.chat_id,
+            chat_kind: ChatKind::Group,
+        }
+    }
+
+    /// Reserve and complete one text message; `Err` when no sequence exists.
+    async fn send(
+        &mut self,
+        c: &Case,
+        sender: &str,
+        text: &str,
+    ) -> Result<IngressDisposition, StoreError> {
+        self.next += 1;
+        let event = format!("event-{}", self.next);
+        let session = Session {
+            peer_id: PEER,
+            account_id: ACCOUNT,
+            epoch: self.epoch,
+        };
+        let reserved = c
+            .store
+            .reserve_whatsapp_ingress(
+                &session,
+                &self.binding(),
+                &Observation {
+                    event_id: &event,
+                    provider_message_id: &event,
+                    sender_id: sender,
+                    from_me: false,
+                    expects_media: false,
+                    kind: EventKind::Message,
+                    observed_at_ms: 1,
+                    replay_only: false,
+                },
+            )
+            .await?
+            .expect("capacity");
+        let wire = |value: &str| WireId::try_from(value.to_owned()).unwrap();
+        let (event_id, sender_id) = (wire(&event), wire(sender));
+        Ok(c.store
+            .complete_whatsapp_ingress(
+                &session,
+                &self.binding(),
+                Completion {
+                    event_id: &event_id,
+                    provider_message_id: &event_id,
+                    sender_id: &sender_id,
+                    from_me: false,
+                    sequence: reserved.sequence,
+                    change: InboundChange::Message {
+                        text: text.into(),
+                        attachments: vec![],
+                        quote: None,
+                    },
+                },
+            )
+            .await?
+            .disposition)
+    }
+}
+
+fn admitted(disposition: &IngressDisposition) -> MessageId {
+    match disposition {
+        IngressDisposition::Admitted { message_id, .. } => message_id.clone(),
+        other => panic!("not admitted: {other:?}"),
+    }
+}
+
+async fn db(c: &Case) -> SqliteConnection {
+    SqliteConnection::connect_with(
+        &SqliteConnectOptions::new().filename(c.root.join("core.sqlite3")),
+    )
+    .await
+    .unwrap()
+}
+
+async fn sends(c: &Case) -> Vec<(String, String)> {
+    let mut db = db(c).await;
+    let rows = sqlx::query_as(
+        "SELECT source_effect_id,json_extract(action_json,'$.text') FROM whatsapp_sends ORDER BY sequence",
+    )
+    .fetch_all(&mut db)
+    .await
+    .unwrap();
+    db.close().await.unwrap();
+    rows
+}
+
+async fn has_queue_intent(c: &Case, message: &MessageId) -> bool {
+    let mut db = db(c).await;
+    let found = sqlx::query_scalar(
+        "SELECT EXISTS(SELECT 1 FROM execution_window_queue WHERE message_id=?)",
+    )
+    .bind(message.to_string())
+    .fetch_one(&mut db)
+    .await
+    .unwrap();
+    db.close().await.unwrap();
+    found
+}
+
+fn answers<'a>(c: &'a Case, ingress: &Ingress) -> CommandAnswers<'a> {
+    CommandAnswers {
+        store: &c.store,
+        producer_store: &c.bound,
+        credential: &c.token,
+        producer: &c.producer,
+        scope: ingress.scope.clone(),
+        owner: c.owner.clone(),
+        conversation: c.conversation.clone(),
+        audience: Audience { scrub_paths: true },
+        relay: relay(),
+        footer: DebugFooter::default(),
+    }
+}
+
+fn effect(kind: &str, command: &str, message: &MessageId) -> String {
+    let command = capture(command, false, true).unwrap();
+    format!(
+        "whatsapp-egress:{kind}:{}",
+        commands::reply_export_id(command.kind, &message.to_string())
+    )
+}
+
+const UTC: fn(i64) -> i64 = |_| 0;
+
+#[tokio::test]
+async fn captured_commands_get_one_reply_and_no_queue_intent() {
+    let c = Case::new(true).await;
+    let mut ingress = Ingress::new(&c).await;
+    let help = admitted(&ingress.send(&c, OWNER, "/help").await.unwrap());
+    let caps = admitted(&ingress.send(&c, MEMBER, "/caps").await.unwrap());
+    let owner_caps = admitted(&ingress.send(&c, OWNER, "/caps").await.unwrap());
+    let tasks = admitted(&ingress.send(&c, OWNER, "/tasks").await.unwrap());
+    let goals = admitted(&ingress.send(&c, OWNER, "/goal").await.unwrap());
+    let task = admitted(&ingress.send(&c, OWNER, "/task 4 done").await.unwrap());
+    let model = admitted(&ingress.send(&c, OWNER, "/model").await.unwrap());
+    let text = admitted(&ingress.send(&c, OWNER, "What is open?").await.unwrap());
+    for message in [&help, &caps, &owner_caps, &tasks, &goals, &task, &model] {
+        assert!(!has_queue_intent(&c, message).await);
+    }
+    assert!(has_queue_intent(&c, &text).await);
+
+    let driver = answers(&c, &ingress);
+    let mut state = AnswerState::default();
+    assert_eq!(driver.drive(&mut state, None, 0.0, &UTC).await.unwrap(), 7);
+    let footer = |verb: &str| {
+        format!("\n\n\u{2699}\u{fe0f} {verb} \u{b7} handled by the adapter, no model turn")
+    };
+    assert_eq!(
+        sends(&c).await,
+        vec![
+            (
+                effect("cmd_help", "/help", &help),
+                format!("fixture: {}{}", commands::whatsapp_help(), commands::SWITCH_FOOTER)
+            ),
+            (
+                effect("cmd_caps", "/caps", &caps),
+                "fixture: Only the verified WhatsApp owner of this chat can use /caps.".into()
+            ),
+            (
+                effect("cmd_caps", "/caps", &owner_caps),
+                "fixture: No capabilities are granted to this chat.".into()
+            ),
+            (
+                effect("cmd_tasks", "/tasks", &tasks),
+                format!("fixture: Open tasks (0){}", footer("/tasks"))
+            ),
+            (
+                effect("cmd_goal", "/goal", &goals),
+                "fixture: Goals are off for this chat.".into()
+            ),
+            (
+                effect("cmd_tasks", "/task 4 done", &task),
+                "fixture: Task T-4 wasn't found in this chat. Check /tasks.".into()
+            ),
+            (
+                effect("cmd_model", "/model", &model),
+                format!(
+                    "fixture: \u{274c} Could not read the model settings: model switching is not configured on this host (ORKESTR_V2_ADAPTER_MODEL_SWITCH){}",
+                    commands::SWITCH_FOOTER
+                )
+            ),
+        ]
+    );
+    // A later pass, or one after a restart, queues nothing twice.
+    assert_eq!(driver.drive(&mut state, None, 0.0, &UTC).await.unwrap(), 0);
+    let mut fresh = AnswerState::default();
+    assert_eq!(driver.drive(&mut fresh, None, 0.0, &UTC).await.unwrap(), 0);
+    assert_eq!(sends(&c).await.len(), 7);
+    c.cleanup().await;
+}
+
+#[tokio::test]
+async fn a_started_switch_answers_that_it_may_have_applied() {
+    let c = Case::new(true).await;
+    let mut ingress = Ingress::new(&c).await;
+    let switch = admitted(&ingress.send(&c, OWNER, "/switch back").await.unwrap());
+    let status = admitted(&ingress.send(&c, OWNER, "/status").await.unwrap());
+    // The answerer stopped after it marked both started.
+    for (message, text) in [(&switch, "/switch back"), (&status, "/status")] {
+        let command = capture(text, false, false).unwrap();
+        c.bound
+            .register_automatic_reply_input(
+                &c.token,
+                &c.producer,
+                command.kind.namespace(),
+                &commands::reply_export_id(command.kind, &message.to_string()).to_string(),
+            )
+            .await
+            .unwrap();
+    }
+    let driver = answers(&c, &ingress);
+    assert_eq!(
+        driver
+            .drive(&mut AnswerState::default(), None, 0.0, &UTC)
+            .await
+            .unwrap(),
+        2
+    );
+    let texts: Vec<String> = sends(&c).await.into_iter().map(|(_, text)| text).collect();
+    assert_eq!(
+        texts,
+        vec![
+            format!(
+                "fixture: {}{}",
+                commands::SWITCH_RECOVERY,
+                commands::SWITCH_FOOTER
+            ),
+            format!(
+                "fixture: I couldn't verify this thread\u{2019}s status. No work was started.{}",
+                commands::SWITCH_FOOTER
+            ),
+        ]
+    );
+    c.cleanup().await;
+}
+
+#[tokio::test]
+async fn adapter_served_binding_answers_no_command_yet() {
+    let c = Case::new(true).await;
+    let mut ingress = Ingress::new(&c).await;
+    admitted(&ingress.send(&c, OWNER, "/help").await.unwrap());
+    let mut db = db(&c).await;
+    sqlx::query("UPDATE whatsapp_sender_accounts SET owner_kind='legacy'")
+        .execute(&mut db)
+        .await
+        .unwrap();
+    db.close().await.unwrap();
+    let driver = answers(&c, &ingress);
+    let mut state = AnswerState::default();
+    assert_eq!(driver.drive(&mut state, None, 0.0, &UTC).await.unwrap(), 0);
+    assert_eq!(state.answered_through, 0);
+    assert!(sends(&c).await.is_empty());
+    c.cleanup().await;
+}
+
+#[tokio::test]
+async fn refused_member_access_change_answers_the_relay_text() {
+    let c = Case::new(true).await;
+    let mut ingress = Ingress::new(&c).await;
+    let refused = ingress
+        .send(&c, MEMBER, "please add Bob to the group")
+        .await
+        .unwrap();
+    assert!(matches!(refused, IngressDisposition::Refused { .. }));
+    let driver = RefusalAnswers {
+        store: &c.store,
+        producer_store: &c.bound,
+        credential: &c.token,
+        producer: &c.producer,
+        scope: ingress.scope.clone(),
+        owner: c.owner.clone(),
+        conversation: c.conversation.clone(),
+        relay: relay(),
+        answer_unknown_senders: false,
+    };
+    let mut cursor = 0;
+    assert_eq!(driver.drive(&mut cursor).await.unwrap(), 1);
+    assert_eq!(driver.drive(&mut 0).await.unwrap(), 1);
+    // A sender refused before a sequence: unknown senders stay silent
+    // unless the binding asks, a revoked alias is answered.
+    let observed = |provider: &str, refusal| ObservedRefusal {
+        binding_id: ingress.scope.binding_id.clone(),
+        provider_message_id: provider.into(),
+        refusal,
+    };
+    assert!(!driver
+        .answer_observed(&observed("stranger", CoreRefusal::UnknownSender))
+        .await
+        .unwrap());
+    assert!(driver
+        .answer_observed(&observed("revoked", CoreRefusal::RevokedSender))
+        .await
+        .unwrap());
+    let export = |provider: &str| {
+        identity::uuid5(
+            identity::NOTICE,
+            &format!("remote-refusal:{}:{provider}", ingress.scope.binding_id),
+        )
+    };
+    let text = |reason: &str| {
+        format!("fixture: The Rust runtime did not accept this message ({reason}). It was not run.")
+    };
+    assert_eq!(
+        sends(&c).await,
+        vec![
+            (
+                format!("whatsapp-egress:relay_input_refusal:{}", export("event-1")),
+                text("member_not_permitted")
+            ),
+            (
+                format!("whatsapp-egress:relay_input_refusal:{}", export("revoked")),
+                text("participant_not_allowed")
+            ),
+        ]
+    );
+    c.cleanup().await;
+}
+
+/// Every intake case of the pinned adapter that Core ingress can receive.
+#[tokio::test]
+async fn core_ingress_decides_like_the_adapter_intake() {
+    let fixture: Value = serde_json::from_str(FIXTURE).unwrap();
+    let c = Case::new(true).await;
+    let mut ingress = Ingress::new(&c).await;
+    let mut failures = Vec::new();
+    let mut compared = 0;
+    for case in fixture["intake"].as_array().unwrap() {
+        let name = case["name"].as_str().unwrap();
+        let body = case["body"].as_str().unwrap();
+        let attachments = case["attachments"].as_bool().unwrap();
+        let want_error = case["error"].as_str();
+        let want_command = &case["command"];
+        // Decided before a sequence exists, in the transport peer.
+        if attachments {
+            let got = if !case["binding_attachments"].as_bool().unwrap() {
+                Some(CoreRefusal::AttachmentsOff.reason())
+            } else {
+                None
+            };
+            if got.as_deref() != want_error
+                || commands::capture(&format!("x{body}"), true, true).is_some()
+                || !want_command.is_null()
+            {
+                failures.push(format!("{name}: attachments"));
+            }
+            compared += 1;
+            continue;
+        }
+        // Core has no excluded-input list, needs the lane grant for
+        // `/lanes`, and the relay never forwards an empty body.
+        if case["excluded"].as_bool().unwrap()
+            || case["lanes"].as_bool().unwrap()
+            || body.trim().is_empty()
+            || !case["binding_attachments"].as_bool().unwrap()
+        {
+            continue;
+        }
+        let sender = match case["role"].as_str().unwrap() {
+            "owner" => OWNER,
+            "member" => MEMBER,
+            _ => "unlisted-sender",
+        };
+        let got: Result<Option<Value>, String> = match ingress.send(&c, sender, body).await {
+            Err(StoreError::NotFound) => {
+                let known = c
+                    .store
+                    .whatsapp_ingress_sender(&ingress.scope.binding_id, sender)
+                    .await
+                    .unwrap();
+                assert!(known.is_none(), "{name}");
+                Err(CoreRefusal::UnknownSender.reason())
+            }
+            Err(error) => panic!("{name}: {error:?}"),
+            Ok(IngressDisposition::Refused { .. }) => {
+                let refusal = c
+                    .store
+                    .whatsapp_ingress_refusals(&c.owner, &ingress.scope.binding_id, 0, 256)
+                    .await
+                    .unwrap()
+                    .pop()
+                    .unwrap();
+                Err(CoreRefusal::from_receipt(&refusal).unwrap().reason())
+            }
+            Ok(disposition) => {
+                let message = admitted(&disposition);
+                let listed = c
+                    .store
+                    .whatsapp_ingress_commands(&c.owner, &ingress.scope.binding_id, 0, 256)
+                    .await
+                    .unwrap()
+                    .into_iter()
+                    .find(|command| command.message_id == message);
+                if listed.is_none() != has_queue_intent(&c, &message).await {
+                    failures.push(format!("{name}: queue intent"));
+                }
+                Ok(listed.map(|listed| {
+                    let command = commands::Command::from(listed.command);
+                    serde_json::json!({"kind": command.kind.as_str(), "text": command.text})
+                }))
+            }
+        };
+        let want = match want_error {
+            Some(error) => Err(error.to_owned()),
+            None => Ok(Some(want_command.clone()).filter(|command| !command.is_null())),
+        };
+        if got != want {
+            failures.push(format!("{name}: got {got:?}, want {want:?}"));
+        }
+        compared += 1;
+    }
+    assert!(compared >= 35, "compared {compared}");
+    assert!(failures.is_empty(), "{}", failures.join("\n"));
+    c.cleanup().await;
+}

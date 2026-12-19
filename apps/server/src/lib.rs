@@ -84,7 +84,9 @@ use tracker::{
     tracker_actions_http, tracker_automation_http, tracker_http, tracker_mail_runtime,
     tracker_mail_sources,
 };
-pub use whatsapp::ingress_peer::serve_whatsapp_ingress_peer;
+pub use whatsapp::ingress_peer::{
+    serve_whatsapp_ingress_peer, serve_whatsapp_ingress_peer_reporting, RefusalReports,
+};
 use whatsapp::whatsapp_chats_http;
 pub use whatsapp::{egress as whatsapp_egress, rendering as whatsapp_rendering, whatsapp_chats};
 

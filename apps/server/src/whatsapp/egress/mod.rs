@@ -8,8 +8,10 @@
 
 pub mod acknowledgement;
 pub mod adapter_exports;
+pub mod command_answers;
 pub mod commands;
 pub mod documents;
+pub mod host_tools;
 pub mod identity;
 pub mod inrun;
 pub mod kinds;
@@ -18,6 +20,7 @@ pub mod notices;
 pub mod observer;
 pub mod producer;
 pub mod recovery;
+pub mod refusals;
 pub mod relay;
 pub mod replies;
 pub mod reply_files;

@@ -106,6 +106,7 @@ async fn whatsapp_ingress_peer_handles_unverified_authors_and_replays_held_media
         store: store.clone(),
         peer: peer.into(),
         session: None,
+        refusals: None,
     };
     let wrong = peer("other-authenticated-peer");
     let (mut denied_client, denied_server) = tokio::io::duplex(1024);
@@ -272,6 +273,7 @@ async fn whatsapp_ingress_peer_settles_68391_byte_completion_and_drains_fifo() {
             store: store.clone(),
             peer: "fixture-peer".into(),
             session: None,
+            refusals: None,
         },
     ));
     let session = send(
@@ -348,6 +350,7 @@ async fn whatsapp_ingress_peer_retries_a_full_binding_on_the_same_session() {
             store: store.clone(),
             peer: "fixture-peer".into(),
             session: None,
+            refusals: None,
         },
     ));
     let session = send(
@@ -443,6 +446,7 @@ async fn whatsapp_ingress_peer_keeps_the_grant_after_unmatched_provider_acks() {
             store: store.clone(),
             peer: "fixture-peer".into(),
             session: None,
+            refusals: None,
         },
     ));
     let session = send(
@@ -503,6 +507,7 @@ async fn whatsapp_ingress_peer_fences_provider_acks_to_the_granted_account_and_e
                 store: store.clone(),
                 peer: "fixture-peer".into(),
                 session: None,
+                refusals: None,
             },
         ));
         let session = send(
@@ -537,6 +542,7 @@ async fn whatsapp_ingress_peer_rejects_an_oversized_frame_before_receiving_paylo
             store,
             peer: "fixture".into(),
             session: None,
+            refusals: None,
         },
     ));
     client

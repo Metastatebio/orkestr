@@ -24,14 +24,12 @@ use serde_json::{json, Value};
 use uuid::Uuid;
 
 use super::identity;
+use orkestr_v2_store_sqlite::whatsapp_ingress::{self, CommandKind};
 
 /// Python exception class name for an input the adapter would fail on.
 type PyResult<T> = Result<T, &'static str>;
 
 // ------------------------------------------------------------------ capture
-
-/// Stored text limit of a switch-family command.
-const MAX_SWITCH_TEXT: usize = 1000;
 
 /// The adapter's capture kind; also the reply export's `command` field.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -116,75 +114,27 @@ pub fn reply_export_id(kind: Kind, remote_id: &str) -> Uuid {
 ///
 /// A message with attachments is never a command. The relay's
 /// `[WhatsApp: <group>]` header is removed and the body stripped; then the
-/// switch family, `/lanes` (only when `lanes_enabled`, i.e.
-/// `ORKESTR_LANES_CONVERSATION` names this conversation), `/caps` and goals
+/// switch family, `/lanes` (only when `lanes_enabled`), `/caps` and goals
 /// and tasks are tried in that order. Every verified author is captured: the
-/// handlers gate the role.
+/// handlers gate the role. Core ingress applies the same rule
+/// ([`whatsapp_ingress::capture_command`]).
 pub fn capture(text: &str, has_attachments: bool, lanes_enabled: bool) -> Option<Command> {
-    if has_attachments {
-        return None;
-    }
-    let body = py_strip(split_header(text));
-    let (kind, stored) = if switch_matches(body) {
-        (Kind::Switch, chars_prefix(body, MAX_SWITCH_TEXT))
-    } else if lanes_enabled && body.eq_ignore_ascii_case("/lanes") {
-        (Kind::Lanes, "/lanes")
-    } else if body.eq_ignore_ascii_case("/caps") {
-        (Kind::Caps, "/caps")
-    } else if goals_matches(body) {
-        (
-            Kind::GoalsTasks,
-            chars_prefix(body, MAX_GOALS_COMMAND_CHARS + 1),
-        )
-    } else {
-        return None;
-    };
-    Some(Command {
-        kind,
-        text: stored.to_owned(),
-    })
+    whatsapp_ingress::capture_command(text, has_attachments, lanes_enabled).map(Command::from)
 }
 
-/// The text after a `[WhatsApp: <up to 256 chars>]` header and blank line.
-fn split_header(text: &str) -> &str {
-    let Some(rest) = text.strip_prefix("[WhatsApp: ") else {
-        return text;
-    };
-    for (count, (i, c)) in rest.char_indices().enumerate() {
-        if c == ']' {
-            return match rest[i + 1..].strip_prefix("\n\n") {
-                Some(body) if count <= 256 => body,
-                _ => text,
-            };
-        }
-        if c == '\n' || count == 256 {
-            return text;
+impl From<whatsapp_ingress::CapturedCommand> for Command {
+    fn from(command: whatsapp_ingress::CapturedCommand) -> Self {
+        let kind = match command.kind {
+            CommandKind::Switch => Kind::Switch,
+            CommandKind::Lanes => Kind::Lanes,
+            CommandKind::Caps => Kind::Caps,
+            CommandKind::GoalsTasks => Kind::GoalsTasks,
+        };
+        Command {
+            kind,
+            text: command.text,
         }
     }
-    text
-}
-
-/// `^/(?:status$|help$|(?:switch|model)(?:\s|$))` with Python's Unicode
-/// case folding.
-fn switch_matches(body: &str) -> bool {
-    let Some(rest) = body.strip_prefix('/') else {
-        return false;
-    };
-    if py_ci_prefix(rest, "status") == Some("") || py_ci_prefix(rest, "help") == Some("") {
-        return true;
-    }
-    ["switch", "model"].iter().any(|word| {
-        py_ci_prefix(rest, word).is_some_and(|tail| tail.chars().next().is_none_or(py_space))
-    })
-}
-
-/// `^(?ai:/(?:goal|tasks?))(?:\s|$)`.
-fn goals_matches(body: &str) -> bool {
-    ["/goal", "/tasks", "/task"].iter().any(|word| {
-        body.len() >= word.len()
-            && body.as_bytes()[..word.len()].eq_ignore_ascii_case(word.as_bytes())
-            && body[word.len()..].chars().next().is_none_or(py_space)
-    })
 }
 
 /// The rest of `text` after `word` (lowercase ASCII letters), matched like
