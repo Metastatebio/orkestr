@@ -32,6 +32,19 @@ Snapshot taken on 2026-12-18 UTC. [The architecture inventory](inventory.md) lis
 
 - **V1 WhatsApp sender selection.** The V1 UI selects `/run/orkestr-wa/sender.sock`. That socket was absent and had no listener. The live V1 send path uses `/run/orkestr-wa/sender-recovery.sock`. Connector MCP and the primary group relay select that socket, and `orkestr-wa-worker@sender` owns the listener. Before retiring V1, identify any enabled direct UI callers of the absent socket and verify their replacement routes.
 
+## Desk host tools after W4-05 (2026-12-19)
+
+W4-05 checked the desk host tools again with a transitive import walk: static, dynamic and constant module paths, followed into every file they load. Host PR [Metastatebio/orkestr-personal#552](https://github.com/Metastatebio/orkestr-personal/pull/552) carries the changes, the checker (`deployments/desk-login/v1_import_check.py`) and a hard-switch install plan with rollback. Nothing is installed yet.
+
+| Tool | V1 vault/store imports | Disposition |
+| --- | --- | --- |
+| `desk_form` | None, installed or in source. The `desktop-operator.js` mention is a comment on an inlined copy. Credentials come from OpenBao references (`openbao_vault.mjs`, `cred_create.mjs`). | The tool does not change. A non-owner file-root fixture records its behaviour. |
+| `desk_login`, `desk_login_auto` | Installed: `vault-store.js`, `vault-access.js` (the V1 read behind the V2 vault) and `store.js` (the `desk_login` event). | Removed in #552. Credentials come from OpenBao, then Core's scoped stored-login route only as the configured fallback, and every refusal is final. Events go to the Root-only, value-free `/var/log/orkestr-desk-login/desk-login-events.jsonl`. Non-owner fixtures match the earlier helpers: stored password, rejected login, denied credential, expired lease. |
+| `vault_v1_import.mjs` | Installed: `vault-store.js`. | Retired in #552. Its V2 session helpers move to `v2_session.mjs`. |
+| `desk_elster` | Installed: `vault-access.js` and `vault-store.js` in the `elster-google-save-vault` op. That op already refuses, because the installed `v1_fallback` is false. | Handled in #552, not installed yet. The host-only adapter is now in the private host repository at `host/supervision/desk-form/taraftech/desk-elster.mjs`. Its owner-specific values (Google account, ELSTER user name, certificate, assessment documents) moved to the Root-only `/etc/orkestr/desk-elster.json`. Its V1 vault branch returns the refusal production already gave. `desk_elster_config.py` checks the installed bytes, writes the config from them, installs the adapter and can roll it back. |
+
+The desk share link (V1 share API) and V1 desktop grant administration stay with W4-04.
+
 ## SLO and handoff evidence
 
 The installed WhatsApp delivery observer runs every 60 seconds. Its final-delivery code counts elapsed time above 600 seconds as a breach and at least 3,600 seconds as an alert. The latest inspected run exited successfully. These are observer thresholds and a service result. Current attainment, pending receipts and zero legacy traffic require an observation window. For Postfix, Google, desks, MCP, files, UI and CLI, the inspected evidence gave no numeric per-function production SLO. Record baseline and reversal evidence for queue age/tempfail and dedupe, callback completion, lease continuity, tool outcomes, download expiry, and route/CLI success respectively.
