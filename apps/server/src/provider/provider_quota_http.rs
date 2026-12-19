@@ -38,7 +38,17 @@ impl Source {
         if owner != self.owner.to_string() {
             return None;
         }
-        serde_json::to_value(self.snapshot().await.ok()?).ok()
+        let snapshot = self.snapshot().await.ok()?;
+        let mut projection = serde_json::to_value(&snapshot).ok()?;
+        projection["generatedAt"] = serde_json::to_value(snapshot.quota.generated_at).ok()?;
+        if let Some(stale_after_ms) = snapshot.quota.stale_after_ms {
+            projection["staleAfterMs"] = stale_after_ms.into();
+        }
+        projection["quota"]["codex"]["source"] =
+            serde_json::to_value(snapshot.quota.codex.source).ok()?;
+        projection["quota"]["claude"]["source"] =
+            serde_json::to_value(snapshot.quota.claude.source).ok()?;
+        Some(projection)
     }
 
     pub fn load(path: &Path) -> Result<Self, &'static str> {
@@ -79,6 +89,14 @@ enum WindowStatus {
     AllowedWarning,
     Rejected,
 }
+#[derive(Clone, Copy, Deserialize, Serialize)]
+#[serde(rename_all = "kebab-case")]
+enum ObservationSource {
+    Telemetry,
+    ThreadActivity,
+    #[serde(other)]
+    Unknown,
+}
 #[derive(Clone, Default, Deserialize, Serialize)]
 #[serde(rename_all = "camelCase")]
 struct Provider {
@@ -89,6 +107,8 @@ struct Provider {
     observed_at: Option<String>,
     five_hour_status: Option<WindowStatus>,
     weekly_status: Option<WindowStatus>,
+    #[serde(default, skip_serializing)]
+    source: Option<ObservationSource>,
     #[serde(default)]
     stale: bool,
     #[serde(default)]
@@ -116,9 +136,14 @@ impl Provider {
     }
 }
 #[derive(Clone, Default, Deserialize, Serialize)]
+#[serde(rename_all = "camelCase")]
 struct Quotas {
     codex: Provider,
     claude: Provider,
+    #[serde(default, skip_serializing)]
+    generated_at: Option<String>,
+    #[serde(default, skip_serializing)]
+    stale_after_ms: Option<u64>,
 }
 #[derive(Clone, Deserialize, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -131,6 +156,12 @@ impl Snapshot {
         self.quota.codex.valid()
             && self.quota.claude.valid()
             && self.stale_after_ms.is_none_or(|ms| ms <= 604_800_000)
+            && self.quota.stale_after_ms.is_none_or(|ms| ms <= 604_800_000)
+            && self
+                .quota
+                .generated_at
+                .as_ref()
+                .is_none_or(|time| time.len() <= 40 && time.parse::<jiff::Timestamp>().is_ok())
     }
 }
 fn unavailable() -> Error {

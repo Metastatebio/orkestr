@@ -256,9 +256,9 @@ async fn status(cx: &Call, principal: &Principal, thread: &str) -> Result<Value,
         .mcp_thread_history(principal, thread, "", 100)
         .await?;
     let last=history.messages.into_iter().rev().find(|msg| msg.role=="assistant" && msg.actor["kind"]=="assistant").map(|msg| {
-        let utf16:Vec<_>=msg.text.encode_utf16().take(500).collect();
+        let utf16:Vec<_>=msg.text.encode_utf16().take(600).collect();
         json!({"messageId":msg.id,"createdAt":msg.created_at,"text":String::from_utf16_lossy(&utf16),
-            "truncated":msg.text.encode_utf16().count()>500})
+            "truncated":msg.text.encode_utf16().count()>600})
     });
     current_target(cx, Access::Observe, thread).await?;
     Ok(

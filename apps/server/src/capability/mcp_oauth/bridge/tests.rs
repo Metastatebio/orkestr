@@ -36,6 +36,11 @@ async fn fixture() -> (TempDir, AppState, Grant, String) {
     store.save_session(&credential, &owner).await.unwrap();
     let source_instance = "fixture-v1";
     let thread = "thread-fixture";
+    let raw: Vec<Value> = serde_json::from_str(include_str!("operations.json")).unwrap();
+    let updated = raw[0]["expected"]["threads"][0]["updatedAt"]
+        .as_str()
+        .unwrap();
+    let final_message = raw[1]["expected"]["messages"][0]["id"].as_str().unwrap();
     use orkestr_v2_contracts::{ArchivedImportRequest, ArchivedMessage, ConversationLineage};
     let messages = [
         (
@@ -46,7 +51,7 @@ async fn fixture() -> (TempDir, AppState, Grant, String) {
             "2026-01-01T00:00:00.000Z",
         ),
         (
-            "f03d68af-e0a8-4fcb-bf50-b94f9cb19b1c",
+            final_message,
             "assistant",
             "codex",
             "Synthetic result",
@@ -64,7 +69,7 @@ async fn fixture() -> (TempDir, AppState, Grant, String) {
         state: Some("completed".into()),
         source_kind: Some(source.into()),
         created_at: Some(time.into()),
-        updated_at: None,
+        updated_at: Some(updated.into()),
         text: text.into(),
         attachments: Vec::new(),
     })
@@ -96,7 +101,6 @@ async fn fixture() -> (TempDir, AppState, Grant, String) {
         )
         .await
         .unwrap();
-    let raw: Vec<Value> = serde_json::from_str(include_str!("operations.json")).unwrap();
     let cursor = raw[0]["expected"]["changesCursor"].as_str().unwrap();
     let (epoch, _) = cursor.split_once(':').unwrap();
     store
@@ -321,11 +325,23 @@ async fn absent_grant_revoked_expired_and_disabled_cannot_list_or_call() {
 #[tokio::test]
 async fn pinned_fixture_operation_errors_and_core_writes() {
     let (dir, state, grant, token) = fixture().await;
-    let app = crate::router(state.clone().with_mcp_oauth(dir.path()));
     let cases: Vec<Value> = serde_json::from_str(include_str!("operations.json")).unwrap();
+    let quota_case = cases
+        .iter()
+        .find(|case| case["tool"] == "get_provider_quotas")
+        .unwrap();
+    let snapshot = json!({"quota":{"codex":{},"claude":{},"staleAfterMs":21600000,
+        "generatedAt":quota_case["expected"]["snapshotGeneratedAt"]}});
+    let (state, quota) = quota_fixture(dir.path(), state, &grant.owner_id, snapshot).await;
+    let app = crate::router(state.clone().with_mcp_oauth(dir.path()));
+    let mut ids = std::collections::HashMap::<String, String>::new();
+    let mut sent = None;
     for case in cases {
         let tool = case["tool"].as_str().unwrap();
-        let input = case["input"].clone();
+        let mut input = case["input"].clone();
+        if let Some(actual) = input["message_id"].as_str().and_then(|id| ids.get(id)) {
+            input["message_id"] = actual.clone().into();
+        }
         let deny_files = case["expected"]["error"] == "bridge_files_not_granted";
         if deny_files {
             state
@@ -349,47 +365,42 @@ async fn pinned_fixture_operation_errors_and_core_writes() {
         }
         assert_eq!(status, 200, "{tool}: {result}");
         let result = serde_json::from_str::<Value>(&result).unwrap();
+        let result = &result["result"];
+        let output =
+            serde_json::from_str::<Value>(result["content"][0]["text"].as_str().unwrap()).unwrap();
+        let mut expected = case["expected"].clone();
         if case["isError"] == true {
-            let got = serde_json::from_str::<Value>(
-                result["result"]["content"][0]["text"].as_str().unwrap(),
-            )
-            .unwrap();
-            assert_eq!(got, case["expected"], "{tool}");
-        } else if tool == "read_thread" {
-            assert_eq!(result["result"]["structuredContent"], case["expected"]);
+            assert_eq!(result["isError"], true, "{tool}");
         } else {
-            assert_ne!(result["result"]["isError"], true, "{tool}: {result}");
+            assert_ne!(result["isError"], true, "{tool}: {result}");
+            assert_eq!(result["structuredContent"], output, "{tool}");
+            if matches!(tool, "comment_on_thread" | "send_message") {
+                let expected_id = expected["messageId"].as_str().unwrap();
+                let actual = output["messageId"].as_str().unwrap();
+                uuid::Uuid::parse_str(actual).unwrap();
+                let mapped = ids
+                    .entry(expected_id.into())
+                    .or_insert_with(|| actual.into());
+                assert_eq!(mapped.as_str(), actual, "{tool} retry");
+                expected["messageId"] = mapped.clone().into();
+                if tool == "send_message" {
+                    sent = Some(actual.to_owned());
+                }
+            }
+            if tool == "get_provider_quotas" {
+                let generated = output["generatedAt"]
+                    .as_str()
+                    .unwrap()
+                    .parse::<jiff::Timestamp>()
+                    .unwrap()
+                    .as_millisecond();
+                assert!((now_ms() - generated).abs() < 5_000);
+                expected["generatedAt"] = output["generatedAt"].clone();
+            }
         }
+        assert_eq!(output, expected, "{tool}");
     }
-    let input = json!({"thread_id":"thread-fixture","text":"Synthetic delegated input","request_id":"send-fixture","deliver_to_whatsapp":false});
-    let (_, response) = request(
-        &app,
-        &token,
-        &modern("tools/call", "send_message"),
-        &modern_body("tools/call", "send_message", input.clone()),
-    )
-    .await;
-    let first =
-        serde_json::from_str::<Value>(&response).unwrap()["result"]["structuredContent"].clone();
-    assert_eq!(first["duplicate"], false, "{response}");
-    let (_, response) = request(
-        &app,
-        &token,
-        &modern("tools/call", "send_message"),
-        &modern_body("tools/call", "send_message", input),
-    )
-    .await;
-    let replay =
-        serde_json::from_str::<Value>(&response).unwrap()["result"]["structuredContent"].clone();
-    assert_eq!(replay["duplicate"], true, "{response}");
-    assert_eq!(first["messageId"], replay["messageId"]);
-    let (_,response)=request(&app,&token,&modern("tools/call","wait_for_reply"),&modern_body("tools/call","wait_for_reply",
-        json!({"thread_id":"thread-fixture","message_id":first["messageId"],"timeout_seconds":1}))).await;
-    assert_eq!(
-        serde_json::from_str::<Value>(&response).unwrap()["result"]["structuredContent"]["status"],
-        "still_working",
-        "{response}"
-    );
+    quota.abort();
     let page = state
         .store
         .mcp_bridge_journal(&grant.owner_id, "", 100)
@@ -398,5 +409,27 @@ async fn pinned_fixture_operation_errors_and_core_writes() {
     assert!(page
         .events
         .iter()
-        .any(|e| Some(e.message_id.as_str()) == first["messageId"].as_str()));
+        .any(|e| Some(e.message_id.as_str()) == sent.as_deref()));
+}
+
+async fn quota_fixture(
+    dir: &std::path::Path,
+    state: AppState,
+    owner: &str,
+    snapshot: Value,
+) -> (AppState, tokio::task::JoinHandle<()>) {
+    use std::os::unix::fs::OpenOptionsExt as _;
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let path = dir.join("quota.json");
+    serde_json::to_writer(
+        std::fs::OpenOptions::new().write(true).create_new(true).mode(0o600).open(&path).unwrap(),
+        &json!({"v1_url":format!("http://{}", listener.local_addr().unwrap()), "bearer_token":"a".repeat(24),
+            "owner_id":owner,"legacy_owner_id":"fixture-owner"}),
+    ).unwrap();
+    let mock = Router::new().route(
+        "/api/quota/providers",
+        get(move || async { axum::Json(snapshot) }),
+    );
+    let task = tokio::spawn(async move { axum::serve(listener, mock).await.unwrap() });
+    (state.with_provider_quota_file(&path).unwrap(), task)
 }

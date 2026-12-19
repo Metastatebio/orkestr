@@ -18,7 +18,8 @@ const { createThreadBridgeMcpServer, threadBridgeToolDefinitions } =
     await source("packages/core/src/thread-bridge-mcp.js");
 const env = { ORKESTR_CONNECTOR_FILES_CLI: new URL(import.meta.url).pathname };
 async function compare(file, value) {
-    const expected = await readFile(new URL(file, import.meta.url), "utf8");
+    const fixtures = new URL("../apps/server/src/capability/mcp_oauth/bridge/", import.meta.url);
+    const expected = await readFile(new URL(file, fixtures), "utf8");
     assert.equal(value.length, 12);
     assert.equal(JSON.stringify(value) + "\n", expected);
 }

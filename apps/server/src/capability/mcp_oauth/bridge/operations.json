@@ -9,10 +9,10 @@
           "name": "Fixture",
           "kind": "thread",
           "parentThreadId": null,
-          "updatedAt": "2026-12-19T12:08:18.325Z"
+          "updatedAt": "2026-12-19T13:09:34.388Z"
         }
       ],
-      "changesCursor": "e22cee546b95a196f2264bc69dc5672940ba02e6085af47df74b16b887dbc87b:2"
+      "changesCursor": "ee654d12424634dd3621f1d2198a0675289bb588cd6e1da0e14fa2f35a65c9de:2"
     },
     "isError": false
   },
@@ -26,7 +26,7 @@
       "threadId": "thread-fixture",
       "messages": [
         {
-          "id": "f03d68af-e0a8-4fcb-bf50-b94f9cb19b1c",
+          "id": "fefd2e3c-567f-4e71-85af-088c07fc4b00",
           "role": "assistant",
           "text": "Synthetic result",
           "createdAt": "2026-01-01T00:01:00.000Z",
@@ -36,7 +36,7 @@
           "contextOnly": true
         }
       ],
-      "after": "f03d68af-e0a8-4fcb-bf50-b94f9cb19b1c",
+      "after": "fefd2e3c-567f-4e71-85af-088c07fc4b00",
       "hasMore": false
     },
     "isError": false
@@ -65,12 +65,12 @@
   {
     "tool": "read_changes",
     "input": {
-      "cursor": "e22cee546b95a196f2264bc69dc5672940ba02e6085af47df74b16b887dbc87b:2"
+      "cursor": "ee654d12424634dd3621f1d2198a0675289bb588cd6e1da0e14fa2f35a65c9de:2"
     },
     "expected": {
       "events": [],
-      "cursor": "e22cee546b95a196f2264bc69dc5672940ba02e6085af47df74b16b887dbc87b:2",
-      "currentCursor": "e22cee546b95a196f2264bc69dc5672940ba02e6085af47df74b16b887dbc87b:2",
+      "cursor": "ee654d12424634dd3621f1d2198a0675289bb588cd6e1da0e14fa2f35a65c9de:2",
+      "currentCursor": "ee654d12424634dd3621f1d2198a0675289bb588cd6e1da0e14fa2f35a65c9de:2",
       "hasMore": false,
       "lastDeliveredCursor": null,
       "threadIds": [
@@ -88,6 +88,29 @@
       "error": "bridge_thread_not_found"
     },
     "isError": true
+  },
+  {
+    "tool": "get_thread_status",
+    "input": {
+      "thread_id": "thread-fixture"
+    },
+    "expected": {
+      "threadId": "thread-fixture",
+      "name": "Fixture",
+      "state": "idle",
+      "queuedMessages": 0,
+      "dispatchPaused": false,
+      "runtime": null,
+      "model": null,
+      "lastError": null,
+      "lastAnswer": {
+        "messageId": "fefd2e3c-567f-4e71-85af-088c07fc4b00",
+        "createdAt": "2026-01-01T00:01:00.000Z",
+        "text": "Synthetic result",
+        "truncated": false
+      }
+    },
+    "isError": false
   },
   {
     "tool": "wait_for_reply",
@@ -188,7 +211,7 @@
     },
     "expected": {
       "format": "orkestr-provider-quotas-v1",
-      "generatedAt": "2026-12-19T12:08:18.440Z",
+      "generatedAt": "2026-12-19T13:09:34.482Z",
       "timezone": {
         "name": "UTC",
         "source": "default"
@@ -211,7 +234,7 @@
       ],
       "available": true,
       "reason": null,
-      "snapshotGeneratedAt": "2026-12-19T12:08:18.424Z",
+      "snapshotGeneratedAt": "2026-12-19T13:09:34.469Z",
       "providers": [
         {
           "provider": "codex",
@@ -311,7 +334,7 @@
       "request_id": "long-comment"
     },
     "expected": {
-      "messageId": "e869fe92-0eae-4a2a-95d5-7f7e95ee2c95",
+      "messageId": "c6545194-418c-4822-95ae-ec8d5a8535ef",
       "duplicate": false
     },
     "isError": false
@@ -324,7 +347,7 @@
       "request_id": "long-comment"
     },
     "expected": {
-      "messageId": "e869fe92-0eae-4a2a-95d5-7f7e95ee2c95",
+      "messageId": "c6545194-418c-4822-95ae-ec8d5a8535ef",
       "duplicate": true
     },
     "isError": false
@@ -340,5 +363,51 @@
       "error": "bridge_idempotency_conflict"
     },
     "isError": true
+  },
+  {
+    "tool": "send_message",
+    "input": {
+      "thread_id": "thread-fixture",
+      "text": "Synthetic delegated input",
+      "request_id": "send-fixture",
+      "deliver_to_whatsapp": false
+    },
+    "expected": {
+      "threadId": "thread-fixture",
+      "messageId": "c582c244-b5af-402c-8e6f-c33af4850d06",
+      "state": "queued",
+      "duplicate": false
+    },
+    "isError": false
+  },
+  {
+    "tool": "send_message",
+    "input": {
+      "thread_id": "thread-fixture",
+      "text": "Synthetic delegated input",
+      "request_id": "send-fixture",
+      "deliver_to_whatsapp": false
+    },
+    "expected": {
+      "threadId": "thread-fixture",
+      "messageId": "c582c244-b5af-402c-8e6f-c33af4850d06",
+      "state": "pending_delivery",
+      "duplicate": true
+    },
+    "isError": false
+  },
+  {
+    "tool": "wait_for_reply",
+    "input": {
+      "thread_id": "thread-fixture",
+      "message_id": "c582c244-b5af-402c-8e6f-c33af4850d06",
+      "timeout_seconds": 1
+    },
+    "expected": {
+      "status": "still_working",
+      "inputState": "queued",
+      "hint": "Call wait_for_reply again, or subscribe to thread.message.created."
+    },
+    "isError": false
   }
 ]

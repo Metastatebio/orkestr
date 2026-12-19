@@ -33,6 +33,6 @@ include the requested account. The bridge health response must confirm the
 expected identity and read-only operation.
 
 To compare both complete discovery arrays again, run
-`node apps/server/src/capability/mcp_oauth/bridge/check_v1_schemas.mjs /path/to/legacy-checkout`
+`node tests/check_v1_mcp_schemas.mjs /path/to/legacy-checkout`
 with dependencies installed from that checkout's lockfile. Tests use synthetic
 bearers and do not require a Legacy service, vault, provider or WhatsApp login.

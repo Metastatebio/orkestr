@@ -50,12 +50,17 @@ fn window(
         "not_reported"
     } else if reset > 0 && reset <= now {
         "expired"
-    } else if known.is_some() && now - observed <= stale && entry["stale"] != true {
+    } else if known.is_some()
+        && now - observed <= stale
+        && entry["source"] == "telemetry"
+        && entry["stale"] != true
+    {
         "current"
     } else {
         "stale"
     };
-    let source = matches!(state, "expired" | "current" | "stale").then_some("account_projection");
+    let measured_state = matches!(state, "expired" | "current" | "stale");
+    let source = measured_state.then(|| observation_kind(entry)).flatten();
     let reset_local = iso(reset).and_then(|value| {
         value
             .strip_suffix(".000Z")
@@ -68,7 +73,7 @@ fn window(
     });
     let mut result = json!({"window":key,"durationMinutes":duration,"state":state,"usedPercent":null,"remainingPercent":null,
         "unit":"percent_of_window_allowance","providerStatus":null,"resetsAt":null,"resetsAtLocal":null,"resetsInSeconds":null,
-        "observedAt":source.and_then(|_|iso(observed)),"ageSeconds":source.and(known),"source":source,"lastObserved":null});
+        "observedAt":measured_state.then(||iso(observed)).flatten(),"ageSeconds":measured_state.then_some(known).flatten(),"source":source,"lastObserved":null});
     let measured = json!({
         "usedPercent":(state!="expired").then(||remaining.map(|value|100-value)).flatten(),
         "remainingPercent":(state!="expired").then_some(remaining).flatten(),
@@ -84,6 +89,14 @@ fn window(
         result["lastObserved"] = measured;
     }
     result
+}
+
+fn observation_kind(entry: &Value) -> Option<&'static str> {
+    match entry["source"].as_str() {
+        Some("telemetry") => Some("thread_telemetry"),
+        Some("thread-activity") => Some("thread_activity_estimate"),
+        _ => None,
+    }
 }
 
 fn provider(entry: &Value, key: &str, stale: i64, now: i64, available: bool) -> Value {
@@ -121,7 +134,7 @@ fn provider(entry: &Value, key: &str, stale: i64, now: i64, available: bool) -> 
             warnings.push(json!({"code":"window_expired","window":key,"message":format!("The last {label} reading belongs to a window that has since reset; current usage is unknown.")}));
         }
     }
-    let source = windows.iter().find_map(|value| value["source"].as_str());
+    let source = observation_kind(entry);
     let state = if available {
         ["current", "stale", "expired"]
             .into_iter()
@@ -187,6 +200,6 @@ pub(super) async fn read(cx: &Call, p: &Principal, filter: &str) -> Result<Value
     Ok(
         json!({"format":"orkestr-provider-quotas-v1","generatedAt":iso(now),"timezone":{"name":"UTC","source":"default"},
         "staleAfterSeconds":seconds(stale),"source":{"kind":"passive_telemetry","providerContacted":false,"sharedWith":["whatsapp_footer","web_quota_display","GET /api/quota/providers"]},
-        "notes":NOTES,"available":available,"reason":(!available).then_some(reason),"snapshotGeneratedAt":snapshot["generatedAt"],"providers":providers}),
+        "notes":NOTES,"available":available,"reason":(!available).then_some(reason),"snapshotGeneratedAt":iso(time(&snapshot["generatedAt"])),"providers":providers}),
     )
 }

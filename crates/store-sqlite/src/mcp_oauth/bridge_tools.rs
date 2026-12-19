@@ -154,13 +154,15 @@ const RUN_FOR_INPUT: &str = "
  LEFT JOIN reasoning_inbox i ON i.message_id=m.id";
 
 fn duplicate(row: &sqlx::sqlite::SqliteRow, thread: &str) -> Sent {
+    let state = input_state(row.get("queue"), row.get("run"));
     Sent {
         thread_id: thread.into(),
         message_id: row.get("id"),
-        state: input_state(
-            row.get::<Option<&str>, _>("queue"),
-            row.get::<Option<&str>, _>("run"),
-        )
+        state: if state == "queued" {
+            "pending_delivery"
+        } else {
+            state
+        }
         .into(),
         duplicate: true,
     }
