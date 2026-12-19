@@ -482,6 +482,75 @@ impl OpenBao {
         self.reread(slug).await
     }
 
+    /// A connector grant Core writes itself (Google connect). `custom` is the
+    /// complete metadata Core owns on the entry. A new entry gets metadata first
+    /// (a value never exists without its type and an empty chat list); an existing
+    /// one is replaced only when `owns` accepts its metadata, with check-and-set
+    /// on its current version. Answers the written version.
+    pub(crate) async fn put_connector_grant(
+        &self,
+        slug: &str,
+        custom: Map<String, Value>,
+        fields: &[(&str, &str)],
+        owns: impl Fn(&Map<String, Value>) -> bool,
+    ) -> Result<i64, BaoError> {
+        if !model::slug_valid(slug)
+            || custom.contains_key("allowed")
+            || custom.values().any(|v| {
+                v.as_str()
+                    .is_none_or(|s| s.is_empty() || s.len() > MAX_META_VALUE)
+            })
+        {
+            return Err(BaoError::Invalid("credential_label_invalid"));
+        }
+        let existing = self.meta(slug).await?;
+        let cas = match &existing {
+            None => 0,
+            Some(meta) if owns(&meta.custom) => meta.version,
+            Some(_) => return Err(BaoError::Changed),
+        };
+        if existing.is_none() {
+            self.write_meta(slug, custom.clone()).await?;
+        }
+        let data: Map<String, Value> = fields
+            .iter()
+            .map(|(k, v)| ((*k).to_owned(), json!(v)))
+            .collect();
+        let written = self
+            .call(
+                "POST",
+                &self.data_path(slug),
+                Some(json!({"options": {"cas": cas}, "data": data})),
+                false,
+            )
+            .await;
+        match written {
+            Ok((200 | 204, body)) => {
+                if existing.is_some() {
+                    self.write_meta(slug, custom).await?;
+                }
+                Ok(body["data"]["version"].as_i64().unwrap_or(cas + 1))
+            }
+            other => {
+                if existing.is_none() {
+                    let _ = self
+                        .call("DELETE", &self.metadata_path(slug), None, false)
+                        .await;
+                }
+                match other {
+                    Ok((400, _)) => Err(BaoError::Changed),
+                    Ok(_) => Err(BaoError::Unavailable),
+                    Err(error) => Err(error),
+                }
+            }
+        }
+    }
+
+    /// The private reference to one entry: where it is, never what it holds.
+    pub(crate) fn reference(&self, slug: &str) -> String {
+        format!("openbao:{}/{}/{slug}", self.mount, self.prefix)
+    }
+
     pub(crate) async fn delete(&self, slug: &str, expected: &str) -> Result<(), BaoError> {
         let meta = self.live(slug, expected).await?;
         let mut custom = meta.custom.clone();

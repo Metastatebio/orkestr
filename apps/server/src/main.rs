@@ -260,6 +260,10 @@ async fn serve() -> Result<(), Box<dyn std::error::Error>> {
         ),
         None => eprintln!("credentials: store {}", state.credentials_backend()),
     }
+    // Optional: Google connect (start, callback and vault grant); off without
+    // its file. Grants go to the credentials store selected above.
+    state = state.with_google_connect(&home);
+    eprintln!("google connect: {}", state.google_connect_status());
     // Optional: the host's sites catalog (ORK-834), read per request; a
     // missing file lists no sites.
     state = state.with_sites_catalog(&home);
