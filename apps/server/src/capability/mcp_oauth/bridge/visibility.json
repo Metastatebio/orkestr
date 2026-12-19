@@ -233,7 +233,7 @@
       "role": "user",
       "phase": null,
       "state": "completed",
-      "source_kind": "v1:0:webui",
+      "source_kind": "v1:0s:webui",
       "created_at": "2026-01-01T00:00:00.000Z",
       "updated_at": null,
       "text": "Visible user",
@@ -246,7 +246,7 @@
       "role": "user",
       "phase": null,
       "state": null,
-      "source_kind": "v1:4:webui",
+      "source_kind": "v1:4s:webui",
       "created_at": "2026-01-01T00:00:01.000Z",
       "updated_at": null,
       "text": "Internal user",
@@ -259,7 +259,7 @@
       "role": "user",
       "phase": null,
       "state": null,
-      "source_kind": "v1:1:webui",
+      "source_kind": "v1:1s:webui",
       "created_at": "2026-01-01T00:00:02.000Z",
       "updated_at": null,
       "text": "Deleted user",
@@ -272,7 +272,7 @@
       "role": "assistant",
       "phase": "final_answer",
       "state": "completed",
-      "source_kind": "v1:2:codex",
+      "source_kind": "v1:2s:codex",
       "created_at": "2026-01-01T00:00:03.000Z",
       "updated_at": null,
       "text": "Superseded final",
@@ -285,7 +285,7 @@
       "role": "assistant",
       "phase": "final_answer",
       "state": "completed",
-      "source_kind": "v1:4:codex",
+      "source_kind": "v1:4s:codex",
       "created_at": "2026-01-01T00:00:04.000Z",
       "updated_at": null,
       "text": "Internal final",
@@ -298,7 +298,7 @@
       "role": "assistant",
       "phase": "final_answer",
       "state": "completed",
-      "source_kind": "v1:8:codex",
+      "source_kind": "v1:8s:codex",
       "created_at": "2026-01-01T00:00:05.000Z",
       "updated_at": null,
       "text": "\ufeff NO_REPLY \u00a0",
@@ -311,7 +311,7 @@
       "role": "assistant",
       "phase": "final_answer",
       "state": "running",
-      "source_kind": "v1:8:codex",
+      "source_kind": "v1:8s:codex",
       "created_at": "2026-01-01T00:00:06.000Z",
       "updated_at": null,
       "text": "Working final",
@@ -324,13 +324,156 @@
       "role": "assistant",
       "phase": "final_answer",
       "state": "completed",
-      "source_kind": "v1:0:codex",
+      "source_kind": "v1:0s:codex",
       "created_at": "2026-01-01T00:00:07.000Z",
       "updated_at": null,
       "text": "Visible final",
       "attachments": []
     }
   ],
+  "actor_messages": {
+    "actors": [
+      {
+        "id": "owner-input",
+        "role": "user",
+        "source": " \ufeffWeBuI\u00a0",
+        "text": "Owner input",
+        "createdAt": "2026-01-01T00:02:00.000Z"
+      },
+      {
+        "id": "core-agent",
+        "role": "assistant",
+        "source": "codex",
+        "phase": "final_answer",
+        "state": "completed",
+        "text": "Agent reply",
+        "createdAt": "2026-01-01T00:02:01.000Z"
+      },
+      {
+        "id": "delegated-agent",
+        "role": "assistant",
+        "source": " THREAD_BRIDGE_AGENT ",
+        "bridgeAgentId": "fixture-delegated",
+        "phase": "delegated_comment",
+        "state": "completed",
+        "text": "Delegated comment",
+        "createdAt": "2026-01-01T00:02:02.000Z"
+      },
+      {
+        "id": "timer-input",
+        "role": "user",
+        "source": " TIMER ",
+        "text": "Automation input",
+        "createdAt": "2026-01-01T00:02:03.000Z"
+      },
+      {
+        "id": "system-input",
+        "role": "user",
+        "source": "system",
+        "text": "System-origin input",
+        "createdAt": "2026-01-01T00:02:04.000Z"
+      },
+      {
+        "id": "system-message",
+        "role": "system",
+        "source": "system",
+        "text": "Hidden system message",
+        "createdAt": "2026-01-01T00:02:05.000Z"
+      },
+      {
+        "id": "owner-source",
+        "role": "user",
+        "source": "owner",
+        "text": "Automation with an owner-shaped source",
+        "createdAt": "2026-01-01T00:02:06.000Z"
+      },
+      {
+        "id": "legacy-input",
+        "role": "user",
+        "source": "thread_bridge_message:",
+        "text": "Legacy automation input",
+        "createdAt": "2026-01-01T00:02:07.000Z"
+      },
+      {
+        "id": "legacy-label",
+        "role": "user",
+        "source": "thread_bridge_message:fixture-label",
+        "text": "Legacy automation label",
+        "createdAt": "2026-01-01T00:02:08.000Z"
+      }
+    ],
+    "delegated": [
+      {
+        "id": "owner-input",
+        "role": "user",
+        "source": " \ufeffWeBuI\u00a0",
+        "text": "Owner input",
+        "createdAt": "2026-01-01T00:02:00.000Z"
+      },
+      {
+        "id": "core-agent",
+        "role": "assistant",
+        "source": "codex",
+        "phase": "final_answer",
+        "state": "completed",
+        "text": "Agent reply",
+        "createdAt": "2026-01-01T00:02:01.000Z"
+      },
+      {
+        "id": "delegated-agent",
+        "role": "assistant",
+        "source": " THREAD_BRIDGE_AGENT ",
+        "bridgeAgentId": "fixture-delegated",
+        "phase": "delegated_comment",
+        "state": "completed",
+        "text": "Delegated comment",
+        "createdAt": "2026-01-01T00:02:02.000Z"
+      },
+      {
+        "id": "timer-input",
+        "role": "user",
+        "source": " TIMER ",
+        "text": "Automation input",
+        "createdAt": "2026-01-01T00:02:03.000Z"
+      },
+      {
+        "id": "system-input",
+        "role": "user",
+        "source": "system",
+        "text": "System-origin input",
+        "createdAt": "2026-01-01T00:02:04.000Z"
+      },
+      {
+        "id": "system-message",
+        "role": "system",
+        "source": "system",
+        "text": "Hidden system message",
+        "createdAt": "2026-01-01T00:02:05.000Z"
+      },
+      {
+        "id": "owner-source",
+        "role": "user",
+        "source": "owner",
+        "text": "Automation with an owner-shaped source",
+        "createdAt": "2026-01-01T00:02:06.000Z"
+      },
+      {
+        "id": "legacy-input",
+        "role": "user",
+        "source": "thread_bridge_message",
+        "text": "Legacy automation input",
+        "createdAt": "2026-01-01T00:02:07.000Z"
+      },
+      {
+        "id": "legacy-label",
+        "role": "user",
+        "source": "thread_bridge_message",
+        "text": "Legacy automation label",
+        "createdAt": "2026-01-01T00:02:08.000Z",
+        "bridgeAgentId": "fixture-label"
+      }
+    ]
+  },
   "refreshes": [
     {
       "snapshot": "visible",
@@ -710,6 +853,234 @@
           "isError": true
         }
       ]
+    },
+    {
+      "snapshot": "actors",
+      "cases": [
+        {
+          "tool": "read_thread",
+          "input": {
+            "thread_id": "thread-fixture",
+            "limit": 10
+          },
+          "expected": {
+            "threadId": "thread-fixture",
+            "messages": [
+              {
+                "id": "owner-input",
+                "role": "user",
+                "text": "Owner input",
+                "createdAt": "2026-01-01T00:02:00.000Z",
+                "actor": {
+                  "kind": "human"
+                },
+                "contextOnly": true
+              },
+              {
+                "id": "core-agent",
+                "role": "assistant",
+                "text": "Agent reply",
+                "createdAt": "2026-01-01T00:02:01.000Z",
+                "actor": {
+                  "kind": "assistant"
+                },
+                "contextOnly": true
+              },
+              {
+                "id": "delegated-agent",
+                "role": "assistant",
+                "text": "Delegated comment",
+                "createdAt": "2026-01-01T00:02:02.000Z",
+                "actor": {
+                  "kind": "delegated-agent",
+                  "agentId": "fixture-delegated"
+                },
+                "contextOnly": true
+              },
+              {
+                "id": "timer-input",
+                "role": "user",
+                "text": "Automation input",
+                "createdAt": "2026-01-01T00:02:03.000Z",
+                "actor": {
+                  "kind": "automation",
+                  "source": "timer"
+                },
+                "contextOnly": true
+              },
+              {
+                "id": "system-input",
+                "role": "user",
+                "text": "System-origin input",
+                "createdAt": "2026-01-01T00:02:04.000Z",
+                "actor": {
+                  "kind": "automation",
+                  "source": "system"
+                },
+                "contextOnly": true
+              },
+              {
+                "id": "owner-source",
+                "role": "user",
+                "text": "Automation with an owner-shaped source",
+                "createdAt": "2026-01-01T00:02:06.000Z",
+                "actor": {
+                  "kind": "automation",
+                  "source": "owner"
+                },
+                "contextOnly": true
+              },
+              {
+                "id": "legacy-input",
+                "role": "user",
+                "text": "Legacy automation input",
+                "createdAt": "2026-01-01T00:02:07.000Z",
+                "actor": {
+                  "kind": "automation",
+                  "source": "thread_bridge_message:"
+                },
+                "contextOnly": true
+              },
+              {
+                "id": "legacy-label",
+                "role": "user",
+                "text": "Legacy automation label",
+                "createdAt": "2026-01-01T00:02:08.000Z",
+                "actor": {
+                  "kind": "automation",
+                  "source": "thread_bridge_message:fixture-label"
+                },
+                "contextOnly": true
+              }
+            ],
+            "after": "legacy-label",
+            "hasMore": false
+          },
+          "isError": false
+        },
+        {
+          "tool": "read_thread",
+          "input": {
+            "thread_id": "thread-fixture",
+            "after": "system-message"
+          },
+          "expected": {
+            "error": "bridge_history_reset_required"
+          },
+          "isError": true
+        },
+        {
+          "tool": "read_thread",
+          "input": {
+            "thread_id": "thread-fixture",
+            "after": "system-input",
+            "limit": 1
+          },
+          "expected": {
+            "threadId": "thread-fixture",
+            "messages": [
+              {
+                "id": "owner-source",
+                "role": "user",
+                "text": "Automation with an owner-shaped source",
+                "createdAt": "2026-01-01T00:02:06.000Z",
+                "actor": {
+                  "kind": "automation",
+                  "source": "owner"
+                },
+                "contextOnly": true
+              }
+            ],
+            "after": "owner-source",
+            "hasMore": true
+          },
+          "isError": false
+        }
+      ]
+    },
+    {
+      "snapshot": "delegated",
+      "cases": [
+        {
+          "tool": "read_thread",
+          "input": {
+            "thread_id": "thread-fixture",
+            "limit": 2
+          },
+          "expected": {
+            "threadId": "thread-fixture",
+            "messages": [
+              {
+                "id": "legacy-input",
+                "role": "user",
+                "text": "Legacy automation input",
+                "createdAt": "2026-01-01T00:02:07.000Z",
+                "actor": {
+                  "kind": "delegated-agent",
+                  "agentId": ""
+                },
+                "contextOnly": true
+              },
+              {
+                "id": "legacy-label",
+                "role": "user",
+                "text": "Legacy automation label",
+                "createdAt": "2026-01-01T00:02:08.000Z",
+                "actor": {
+                  "kind": "delegated-agent",
+                  "agentId": "fixture-label"
+                },
+                "contextOnly": true
+              }
+            ],
+            "after": "legacy-label",
+            "hasMore": false
+          },
+          "isError": false
+        }
+      ]
+    },
+    {
+      "snapshot": "actors",
+      "cases": [
+        {
+          "tool": "read_thread",
+          "input": {
+            "thread_id": "thread-fixture",
+            "limit": 2
+          },
+          "expected": {
+            "threadId": "thread-fixture",
+            "messages": [
+              {
+                "id": "legacy-input",
+                "role": "user",
+                "text": "Legacy automation input",
+                "createdAt": "2026-01-01T00:02:07.000Z",
+                "actor": {
+                  "kind": "automation",
+                  "source": "thread_bridge_message:"
+                },
+                "contextOnly": true
+              },
+              {
+                "id": "legacy-label",
+                "role": "user",
+                "text": "Legacy automation label",
+                "createdAt": "2026-01-01T00:02:08.000Z",
+                "actor": {
+                  "kind": "automation",
+                  "source": "thread_bridge_message:fixture-label"
+                },
+                "contextOnly": true
+              }
+            ],
+            "after": "legacy-label",
+            "hasMore": false
+          },
+          "isError": false
+        }
+      ]
     }
   ],
   "refresh_rows": {
@@ -721,7 +1092,7 @@
         "role": "user",
         "phase": null,
         "state": "completed",
-        "source_kind": "v1:4:webui",
+        "source_kind": "v1:4s:webui",
         "created_at": "2026-01-01T00:00:00.000Z",
         "updated_at": null,
         "text": "Visible user",
@@ -734,7 +1105,7 @@
         "role": "user",
         "phase": null,
         "state": null,
-        "source_kind": "v1:4:webui",
+        "source_kind": "v1:4s:webui",
         "created_at": "2026-01-01T00:00:01.000Z",
         "updated_at": null,
         "text": "Internal user",
@@ -747,7 +1118,7 @@
         "role": "user",
         "phase": null,
         "state": null,
-        "source_kind": "v1:1:webui",
+        "source_kind": "v1:1s:webui",
         "created_at": "2026-01-01T00:00:02.000Z",
         "updated_at": null,
         "text": "Deleted user",
@@ -760,7 +1131,7 @@
         "role": "assistant",
         "phase": "final_answer",
         "state": "completed",
-        "source_kind": "v1:2:codex",
+        "source_kind": "v1:2s:codex",
         "created_at": "2026-01-01T00:00:03.000Z",
         "updated_at": null,
         "text": "Superseded final",
@@ -773,7 +1144,7 @@
         "role": "assistant",
         "phase": "final_answer",
         "state": "completed",
-        "source_kind": "v1:4:codex",
+        "source_kind": "v1:4s:codex",
         "created_at": "2026-01-01T00:00:04.000Z",
         "updated_at": null,
         "text": "Internal final",
@@ -786,7 +1157,7 @@
         "role": "assistant",
         "phase": "final_answer",
         "state": "completed",
-        "source_kind": "v1:8:codex",
+        "source_kind": "v1:8s:codex",
         "created_at": "2026-01-01T00:00:05.000Z",
         "updated_at": null,
         "text": "\ufeff NO_REPLY \u00a0",
@@ -799,7 +1170,7 @@
         "role": "assistant",
         "phase": "final_answer",
         "state": "running",
-        "source_kind": "v1:8:codex",
+        "source_kind": "v1:8s:codex",
         "created_at": "2026-01-01T00:00:06.000Z",
         "updated_at": null,
         "text": "Working final",
@@ -812,14 +1183,13 @@
         "role": "assistant",
         "phase": "final_answer",
         "state": "completed",
-        "source_kind": "v1:4:codex",
+        "source_kind": "v1:4s:codex",
         "created_at": "2026-01-01T00:00:07.000Z",
         "updated_at": null,
         "text": "Visible final",
         "attachments": []
       }
     ],
-    "empty": [],
     "attributed": [
       {
         "source_message_id": "delegated-input",
@@ -828,7 +1198,7 @@
         "role": "user",
         "phase": null,
         "state": "queued",
-        "source_kind": "v1:0:thread_bridge_message:fixture-origin.sender-1",
+        "source_kind": "v1:0d:thread_bridge_message:fixture-origin.sender-1",
         "created_at": "2026-01-01T00:01:00.000Z",
         "updated_at": null,
         "text": "Delegated input",
@@ -841,7 +1211,7 @@
         "role": "assistant",
         "phase": "delegated_comment",
         "state": "completed",
-        "source_kind": "v1:0:thread_bridge_agent:fixture-origin.reviewer-2",
+        "source_kind": "v1:0d:thread_bridge_agent:fixture-origin.reviewer-2",
         "created_at": "2026-01-01T00:01:01.000Z",
         "updated_at": null,
         "text": "Delegated comment",
@@ -856,7 +1226,7 @@
         "role": "user",
         "phase": null,
         "state": "queued",
-        "source_kind": "v1:0:thread_bridge_message:fixture-other-agent",
+        "source_kind": "v1:0d:thread_bridge_message:fixture-other-agent",
         "created_at": "2026-01-01T00:01:00.000Z",
         "updated_at": null,
         "text": "Delegated input",
@@ -869,10 +1239,248 @@
         "role": "assistant",
         "phase": "delegated_comment",
         "state": "completed",
-        "source_kind": "v1:0:thread_bridge_agent:fixture-other-agent",
+        "source_kind": "v1:0d:thread_bridge_agent:fixture-other-agent",
         "created_at": "2026-01-01T00:01:01.000Z",
         "updated_at": null,
         "text": "Delegated comment",
+        "attachments": []
+      }
+    ],
+    "actors": [
+      {
+        "source_message_id": "owner-input",
+        "source_position": 1,
+        "source_cursor": 1,
+        "role": "user",
+        "phase": null,
+        "state": null,
+        "source_kind": "v1:0s:webui",
+        "created_at": "2026-01-01T00:02:00.000Z",
+        "updated_at": null,
+        "text": "Owner input",
+        "attachments": []
+      },
+      {
+        "source_message_id": "core-agent",
+        "source_position": 2,
+        "source_cursor": 2,
+        "role": "assistant",
+        "phase": "final_answer",
+        "state": "completed",
+        "source_kind": "v1:0s:codex",
+        "created_at": "2026-01-01T00:02:01.000Z",
+        "updated_at": null,
+        "text": "Agent reply",
+        "attachments": []
+      },
+      {
+        "source_message_id": "delegated-agent",
+        "source_position": 3,
+        "source_cursor": 3,
+        "role": "assistant",
+        "phase": "delegated_comment",
+        "state": "completed",
+        "source_kind": "v1:0d:thread_bridge_agent:fixture-delegated",
+        "created_at": "2026-01-01T00:02:02.000Z",
+        "updated_at": null,
+        "text": "Delegated comment",
+        "attachments": []
+      },
+      {
+        "source_message_id": "timer-input",
+        "source_position": 4,
+        "source_cursor": 4,
+        "role": "user",
+        "phase": null,
+        "state": null,
+        "source_kind": "v1:0s:timer",
+        "created_at": "2026-01-01T00:02:03.000Z",
+        "updated_at": null,
+        "text": "Automation input",
+        "attachments": []
+      },
+      {
+        "source_message_id": "system-input",
+        "source_position": 5,
+        "source_cursor": 5,
+        "role": "user",
+        "phase": null,
+        "state": null,
+        "source_kind": "v1:0s:system",
+        "created_at": "2026-01-01T00:02:04.000Z",
+        "updated_at": null,
+        "text": "System-origin input",
+        "attachments": []
+      },
+      {
+        "source_message_id": "system-message",
+        "source_position": 6,
+        "source_cursor": 6,
+        "role": "system",
+        "phase": null,
+        "state": null,
+        "source_kind": "v1:8s:system",
+        "created_at": "2026-01-01T00:02:05.000Z",
+        "updated_at": null,
+        "text": "Hidden system message",
+        "attachments": []
+      },
+      {
+        "source_message_id": "owner-source",
+        "source_position": 7,
+        "source_cursor": 7,
+        "role": "user",
+        "phase": null,
+        "state": null,
+        "source_kind": "v1:0s:owner",
+        "created_at": "2026-01-01T00:02:06.000Z",
+        "updated_at": null,
+        "text": "Automation with an owner-shaped source",
+        "attachments": []
+      },
+      {
+        "source_message_id": "legacy-input",
+        "source_position": 8,
+        "source_cursor": 8,
+        "role": "user",
+        "phase": null,
+        "state": null,
+        "source_kind": "v1:0s:thread_bridge_message:",
+        "created_at": "2026-01-01T00:02:07.000Z",
+        "updated_at": null,
+        "text": "Legacy automation input",
+        "attachments": []
+      },
+      {
+        "source_message_id": "legacy-label",
+        "source_position": 9,
+        "source_cursor": 9,
+        "role": "user",
+        "phase": null,
+        "state": null,
+        "source_kind": "v1:0s:thread_bridge_message:fixture-label",
+        "created_at": "2026-01-01T00:02:08.000Z",
+        "updated_at": null,
+        "text": "Legacy automation label",
+        "attachments": []
+      }
+    ],
+    "delegated": [
+      {
+        "source_message_id": "owner-input",
+        "source_position": 1,
+        "source_cursor": 1,
+        "role": "user",
+        "phase": null,
+        "state": null,
+        "source_kind": "v1:0s:webui",
+        "created_at": "2026-01-01T00:02:00.000Z",
+        "updated_at": null,
+        "text": "Owner input",
+        "attachments": []
+      },
+      {
+        "source_message_id": "core-agent",
+        "source_position": 2,
+        "source_cursor": 2,
+        "role": "assistant",
+        "phase": "final_answer",
+        "state": "completed",
+        "source_kind": "v1:0s:codex",
+        "created_at": "2026-01-01T00:02:01.000Z",
+        "updated_at": null,
+        "text": "Agent reply",
+        "attachments": []
+      },
+      {
+        "source_message_id": "delegated-agent",
+        "source_position": 3,
+        "source_cursor": 3,
+        "role": "assistant",
+        "phase": "delegated_comment",
+        "state": "completed",
+        "source_kind": "v1:0d:thread_bridge_agent:fixture-delegated",
+        "created_at": "2026-01-01T00:02:02.000Z",
+        "updated_at": null,
+        "text": "Delegated comment",
+        "attachments": []
+      },
+      {
+        "source_message_id": "timer-input",
+        "source_position": 4,
+        "source_cursor": 4,
+        "role": "user",
+        "phase": null,
+        "state": null,
+        "source_kind": "v1:0s:timer",
+        "created_at": "2026-01-01T00:02:03.000Z",
+        "updated_at": null,
+        "text": "Automation input",
+        "attachments": []
+      },
+      {
+        "source_message_id": "system-input",
+        "source_position": 5,
+        "source_cursor": 5,
+        "role": "user",
+        "phase": null,
+        "state": null,
+        "source_kind": "v1:0s:system",
+        "created_at": "2026-01-01T00:02:04.000Z",
+        "updated_at": null,
+        "text": "System-origin input",
+        "attachments": []
+      },
+      {
+        "source_message_id": "system-message",
+        "source_position": 6,
+        "source_cursor": 6,
+        "role": "system",
+        "phase": null,
+        "state": null,
+        "source_kind": "v1:8s:system",
+        "created_at": "2026-01-01T00:02:05.000Z",
+        "updated_at": null,
+        "text": "Hidden system message",
+        "attachments": []
+      },
+      {
+        "source_message_id": "owner-source",
+        "source_position": 7,
+        "source_cursor": 7,
+        "role": "user",
+        "phase": null,
+        "state": null,
+        "source_kind": "v1:0s:owner",
+        "created_at": "2026-01-01T00:02:06.000Z",
+        "updated_at": null,
+        "text": "Automation with an owner-shaped source",
+        "attachments": []
+      },
+      {
+        "source_message_id": "legacy-input",
+        "source_position": 8,
+        "source_cursor": 8,
+        "role": "user",
+        "phase": null,
+        "state": null,
+        "source_kind": "v1:0d:thread_bridge_message:",
+        "created_at": "2026-01-01T00:02:07.000Z",
+        "updated_at": null,
+        "text": "Legacy automation input",
+        "attachments": []
+      },
+      {
+        "source_message_id": "legacy-label",
+        "source_position": 9,
+        "source_cursor": 9,
+        "role": "user",
+        "phase": null,
+        "state": null,
+        "source_kind": "v1:0d:thread_bridge_message:fixture-label",
+        "created_at": "2026-01-01T00:02:08.000Z",
+        "updated_at": null,
+        "text": "Legacy automation label",
         "attachments": []
       }
     ]
@@ -882,7 +1490,7 @@
       "message_count": 8,
       "checksum": "ba6bbdcac5fadc38b128dcbbcfd204df5212b760b260939a7a15fe0db1d78459",
       "visible_count": 2,
-      "visible_checksum": "91d95f3bd519d47d8282d0b983bdb2dcc1b5b9abb7f656443626bc6c3229efa9"
+      "visible_checksum": "2813d2c8322b17fe106d412c33c306938c82a5d1e0dbaefadf50b26aba677931"
     },
     "hidden": {
       "message_count": 8,
@@ -900,13 +1508,25 @@
       "message_count": 2,
       "checksum": "b0637bf56b98f9367d983689d2490b2add9756e95a917219556b6e7fd8f054a1",
       "visible_count": 2,
-      "visible_checksum": "20e325eb4bca964cdf494891ed4a940da3156253b5f9a6bd0dce60b7d3acb050"
+      "visible_checksum": "7681cd7b5e4a0f45626f167ae4df69f2a7f67f5d7fbfe0ec5ea472e76987d1f5"
     },
     "reattributed": {
       "message_count": 2,
       "checksum": "b0637bf56b98f9367d983689d2490b2add9756e95a917219556b6e7fd8f054a1",
       "visible_count": 2,
-      "visible_checksum": "a9487e5fb3a9f50463e02e536894ae0466f249e1924d917bd37c32ee24abab43"
+      "visible_checksum": "00f7ce25a15bc910c152a69454ac1a3f03222db853e07290083b222e1d8bb277"
+    },
+    "actors": {
+      "message_count": 9,
+      "checksum": "cc0ba791d8539c0c0155788cb69aa0d4cd346b511a9e04a91410fec904ce0226",
+      "visible_count": 8,
+      "visible_checksum": "33cbab8eb206580099ea74b6aaf8e81313bb9b81c5ab95cefa446e51f8a76bf8"
+    },
+    "delegated": {
+      "message_count": 9,
+      "checksum": "cc0ba791d8539c0c0155788cb69aa0d4cd346b511a9e04a91410fec904ce0226",
+      "visible_count": 8,
+      "visible_checksum": "c75b182dc466f041268c29eb41ee94e509085ebe466d0e487ec88e10add3e3cb"
     }
   }
 }

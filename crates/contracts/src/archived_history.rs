@@ -76,6 +76,14 @@ impl ArchivedMessage {
         parse_v1_source_kind(self.source_kind.as_deref()?)
     }
 
+    pub fn has_v1_actor_metadata(&self) -> bool {
+        self.source_kind
+            .as_deref()
+            .and_then(|kind| kind.as_bytes().get(4))
+            .is_some_and(|tag| matches!(tag, b's' | b'd'))
+            && self.v1_source_kind().is_some()
+    }
+
     pub fn is_valid(&self) -> bool {
         label(&self.source_message_id, 256)
             && self.source_position > 0
@@ -85,9 +93,9 @@ impl ArchivedMessage {
             && optional(
                 &self.source_kind,
                 match self.v1_source_kind() {
-                    Some((_, source, Some(agent))) => 6 + source.len() + agent.len(),
-                    Some(_) => 69,
-                    None => 64,
+                    Some((_, source, Some(agent))) => 7 + source.len() + agent.len(),
+                    Some((_, source, None)) if source.len() <= 64 => 70,
+                    _ => 64,
                 },
             )
             && optional(&self.created_at, 64)
@@ -98,24 +106,25 @@ impl ArchivedMessage {
     }
 }
 
-/// V1 visibility, message source and the captured actor for a delegated row.
-/// An explicit empty actor matches a V1 record without a bridgeAgentId.
+/// V1 visibility and source. Only the delegated tag can carry an agent ID.
+/// An explicit empty ID matches a delegated V1 record without a bridgeAgentId.
 pub fn parse_v1_source_kind(value: &str) -> Option<(u8, &str, Option<&str>)> {
-    let (flags, source) = value.strip_prefix("v1:")?.split_once(':')?;
-    let flags = (flags.len() == 1)
-        .then(|| u8::from_str_radix(flags, 16).ok())
-        .flatten()?;
-    if let Some((kind, agent)) = source.split_once(':') {
-        if matches!(kind, "thread_bridge_agent" | "thread_bridge_message")
-            && agent.len() <= 128
-            && agent
-                .bytes()
-                .all(|b| b.is_ascii_alphanumeric() || b"_.-".contains(&b))
-        {
-            return Some((flags, kind, Some(agent)));
+    let (marker, source) = value.strip_prefix("v1:")?.split_once(':')?;
+    let (flag, tag) = marker.split_at_checked(1)?;
+    let flags = u8::from_str_radix(flag, 16).ok()?;
+    match tag {
+        "" | "s" => Some((flags, source, None)),
+        "d" => {
+            let (kind, agent) = source.split_once(':')?;
+            (matches!(kind, "thread_bridge_agent" | "thread_bridge_message")
+                && agent.len() <= 128
+                && agent
+                    .bytes()
+                    .all(|b| b.is_ascii_alphanumeric() || b"_.-".contains(&b)))
+            .then_some((flags, kind, Some(agent)))
         }
+        _ => None,
     }
-    Some((flags, source, None))
 }
 
 /// One ordered batch from a single source thread and snapshot.

@@ -93,8 +93,8 @@ def js_string(value):
     return str(value)
 
 
-def bridge_source(data, source):
-    """Encode V1 visibility and delegated authorship in archive source metadata."""
+def bridge_source(data):
+    """Encode visibility and use distinct tags for sources and delegated IDs."""
     flags = sum(bit for bit, field in ((1, 'deletedAt'), (2, 'supersededBy'))
                 if js_truthy(data.get(field)))
     if js_string(data.get('visibility')).strip(JS_SPACE).lower() == 'internal':
@@ -111,8 +111,9 @@ def bridge_source(data, source):
         agent = data.get('bridgeAgentId') or ''
         if agent and (not isinstance(agent, str) or not BRIDGE_AGENT_ID.fullmatch(agent)):
             raise Skip('invalid_bridge_agent_id')
-        return f'v1:{flags:x}:{actor_source}:{agent}'
-    return f'v1:{flags:x}:{source or ""}'
+        return f'v1:{flags:x}d:{actor_source}:{agent}'
+    source = _clean(actor_source, 64, 'invalid_source') or ''
+    return f'v1:{flags:x}s:{source}'
 
 
 # V1 marks a non-owner group participant's input with its verified sender and
@@ -227,7 +228,7 @@ def message_of(row, home, thread_id, store):
         'role': role_of(row, data),
         'phase': _clean(row.get('phase') or data.get('phase'), 64, 'invalid_phase'),
         'state': _clean(row.get('state') or data.get('state'), 64, 'invalid_state'),
-        'source_kind': bridge_source(data, _clean(row.get('source') or data.get('source'), 64, 'invalid_source')),
+        'source_kind': bridge_source(data),
         'created_at': _clean(row.get('created_at') or data.get('createdAt') or data.get('timestamp'), 64, 'invalid_time'),
         'updated_at': _clean(row.get('updated_at') or data.get('updatedAt'), 64, 'invalid_time'),
         'text': authored_text(text_of(data), participant_label(data) if role_of(row, data) == 'user' else None),

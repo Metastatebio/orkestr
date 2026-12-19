@@ -7,15 +7,16 @@ Retires: W4-09 (history migration tooling)
 # The report holds counts, identifiers and checksums.
 import hashlib
 import json
+import re
 
 import archive_digest
 from v1_export import ExportError
-from v1_records import BRIDGE_AGENT_SOURCES, JS_SPACE
 import lineage
 
 BATCH_MESSAGES = 500
 BATCH_BYTES = 4 * 1024 * 1024
 TRANSPORT_MAX = 7 * 1024 * 1024
+MCP_SOURCE = re.compile(r'v1:([0-9a-f])[sd]:')
 
 
 def request_key(source_instance, thread_id):
@@ -56,10 +57,11 @@ def _path(conversation):
 def mcp_visibility(messages):
     count, checksum = 0, ''
     for message in messages:
-        source = message['source_kind']
-        if source.startswith('v1:0:'):
-            if source[5:].strip(JS_SPACE).lower() in BRIDGE_AGENT_SOURCES:
-                raise ExportError('mcp_visibility_refresh_requires_delegated_actor_export')
+        source = message.get('source_kind') or ''
+        marker = MCP_SOURCE.match(source)
+        if marker is None:
+            raise ExportError('mcp_visibility_refresh_requires_new_export_and_existing_conversation')
+        if marker[1] == '0':
             checksum = archive_digest.chain_next(checksum, f'{archive_digest.digest(message)}:{source}')
             count += 1
     return {'visible_count': count, 'visible_checksum': checksum}
@@ -75,9 +77,7 @@ def import_thread(client, manifest, messages_by_thread, thread_id, conversation=
     instance, snapshot = manifest['source_instance'], manifest['snapshot_id']
     messages = messages_by_thread[thread_id]
     if refresh_mcp_visibility:
-        if conversation is None or any(
-            not (message.get('source_kind') or '').startswith('v1:') for message in messages
-        ):
+        if conversation is None:
             raise ExportError('mcp_visibility_refresh_requires_new_export_and_existing_conversation')
         # A separate archive preserves the original append-only owner history.
         instance = f'mcp-visibility-v1:staged/{snapshot}'

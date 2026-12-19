@@ -353,6 +353,23 @@ async fn pinned_read_thread_visibility_and_old_archive_refresh() {
         snapshot_id: "fixture-visibility-snapshot".into(),
         messages,
     };
+    let mut ambiguous = messages[0].clone();
+    ambiguous.source_kind = Some("v1:0:thread_bridge_message:".into());
+    assert!(matches!(
+        state
+            .store
+            .import_archived_history(
+                &credential,
+                &owner,
+                &conversation,
+                &import(
+                    "mcp-visibility-v1:staged/fixture-visibility-snapshot",
+                    vec![ambiguous]
+                ),
+            )
+            .await,
+        Err(orkestr_v2_store_sqlite::history_import::HistoryError::Invalid)
+    ));
     state
         .store
         .import_archived_history(
@@ -412,6 +429,8 @@ async fn pinned_read_thread_visibility_and_old_archive_refresh() {
         ("visible", messages),
         ("attributed", rows("attributed")),
         ("reattributed", rows("reattributed")),
+        ("actors", rows("actors")),
+        ("delegated", rows("delegated")),
     ] {
         state
             .store
@@ -453,8 +472,13 @@ async fn pinned_read_thread_visibility_and_old_archive_refresh() {
                 StatusCode::CONFLICT,
             );
         }
-        if name == "reattributed" {
-            let original = &data["refresh_checks"]["attributed"];
+        let same_content = match name {
+            "reattributed" => Some("attributed"),
+            "delegated" => Some("actors"),
+            _ => None,
+        };
+        if let Some(original) = same_content {
+            let original = &data["refresh_checks"][original];
             assert_eq!(original["checksum"], expected["checksum"]);
             assert_ne!(original["visible_checksum"], expected["visible_checksum"]);
             assert_eq!(

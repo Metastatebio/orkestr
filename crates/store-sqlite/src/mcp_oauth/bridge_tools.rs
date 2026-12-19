@@ -349,19 +349,26 @@ impl Store {
         let messages: Vec<HistoryMessage> = rows.into_iter().map(|row| {
             let role = if row.get::<&str,_>("role") == "assistant" { "assistant" } else { "user" };
             let raw_source = row.get::<Option<&str>,_>("source").unwrap_or_default();
-            let (source, agent) = if row.get::<i64, _>("lane") == 0 {
+            let archived = row.get::<i64, _>("lane") == 0;
+            let (source, agent) = if archived {
                 let (_, source, agent) = parse_v1_source_kind(raw_source).unwrap_or_default();
                 (source, agent)
             } else {
                 (raw_source, row.get::<Option<&str>, _>("agent"))
             };
+            let source = if archived {
+                std::borrow::Cow::Owned(js_trim(source).to_lowercase())
+            } else {
+                std::borrow::Cow::Borrowed(source)
+            };
             let request_key = row.get::<Option<&str>,_>("request_key").unwrap_or_default();
             let actor = if let Some(agent) = send_agent(request_key).or(agent) {
                 json!({"kind":"delegated-agent","agentId":agent})
             } else if role == "assistant" { json!({"kind":"assistant"}) }
-            else if matches!(source,"whatsapp_inbound"|"whatsapp"|"ui"|"webui"|"web"|"manual"|"mobile"|"telegram_inbound"|"owner"|"v1_owner") {
+            else if matches!(source.as_ref(),"whatsapp_inbound"|"whatsapp"|"ui"|"webui"|"web"|"manual"|"mobile"|"telegram_inbound")
+                || (!archived && matches!(source.as_ref(), "owner" | "v1_owner")) {
                 json!({"kind":"human"})
-            } else { json!({"kind":"automation","source":if source.is_empty() { "unknown" } else {source}}) };
+            } else { json!({"kind":"automation","source":if source.is_empty() { "unknown" } else {source.as_ref()}}) };
             HistoryMessage { id:row.get("id"),role,text:row.get("text"),created_at:row.get("stamp"),actor,context_only:true }
         }).collect();
         Ok(History {

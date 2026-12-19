@@ -4,8 +4,9 @@ use super::*;
 
 const SOURCES_MAX: i64 = 1000;
 // Older exports cannot establish the actor of a delegated row.
-pub(crate) const MCP_VISIBLE_ARCHIVE: &str = "substr(a.source_kind,1,5)='v1:0:'
-    AND lower(trim(substr(a.source_kind,6))) NOT IN ('thread_bridge_agent','thread_bridge_message')";
+pub(crate) const MCP_VISIBLE_ARCHIVE: &str = "(substr(a.source_kind,1,6) IN ('v1:0s:','v1:0d:')
+    OR (substr(a.source_kind,1,5)='v1:0:'
+        AND lower(trim(substr(a.source_kind,6))) NOT IN ('thread_bridge_agent','thread_bridge_message')))";
 
 pub(crate) async fn selected_mcp_source(
     conn: &mut sqlx::SqliteConnection,

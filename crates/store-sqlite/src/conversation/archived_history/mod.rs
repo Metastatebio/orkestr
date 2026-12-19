@@ -91,10 +91,7 @@ impl Store {
             || staged.is_some_and(|snapshot| {
                 snapshot != request.snapshot_id
                     || snapshot.len() > 160
-                    || request
-                        .messages
-                        .iter()
-                        .any(|m| m.v1_source_kind().is_none())
+                    || request.messages.iter().any(|m| !m.has_v1_actor_metadata())
             })
         {
             return Err(HistoryError::Invalid);

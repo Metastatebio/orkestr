@@ -12,6 +12,7 @@ import unittest
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import archive_digest
+import history_import
 import v1_export
 from v1_records import message_of
 from v1_fixture import OTHER_TEXT, SECRET_MARKER, V1Home, private, source_fingerprint
@@ -63,16 +64,32 @@ class V1ExportTests(unittest.TestCase):
         self.assertEqual(thread['checksum'], archive_digest.checksum(messages['alpha']))
         self.assertEqual(loaded['consistency']['method'], 'sqlite_online_backup_readonly')
 
-    def test_pinned_mcp_visibility_flags_survive_archive_mapping(self):
+    def test_pinned_mcp_visibility_and_actors_survive_archive_mapping(self):
         repository = CLI.parent.parent
         path = repository / 'apps/server/src/capability/mcp_oauth/bridge/visibility.json'
         fixture = json.loads(path.read_text())
-        actual = [
-            message_of({'id': message['id'], 'position': position, 'cursor': position,
-                        'data': json.dumps(message)}, self.home.root, 'thread-fixture', None)[0]
-            for position, message in enumerate(fixture['messages'], 1)
-        ]
-        self.assertEqual(actual, fixture['archived'])
+
+        def mapped(messages):
+            return [
+                message_of({'id': message['id'], 'position': position, 'cursor': position,
+                            'data': json.dumps(message)}, self.home.root, 'thread-fixture', None)[0]
+                for position, message in enumerate(messages, 1)
+            ]
+
+        self.assertEqual(mapped(fixture['messages']), fixture['archived'])
+        for snapshot, messages in fixture['actor_messages'].items():
+            with self.subTest(snapshot=snapshot):
+                actual = mapped(messages)
+                self.assertEqual(actual, fixture['refresh_rows'][snapshot])
+                self.assertEqual(
+                    {'message_count': len(actual), 'checksum': archive_digest.checksum(actual),
+                     **history_import.mcp_visibility(actual)},
+                    fixture['refresh_checks'][snapshot],
+                )
+
+    def test_mcp_refresh_requires_unambiguous_actor_metadata(self):
+        with self.assertRaisesRegex(v1_export.ExportError, 'requires_new_export'):
+            history_import.mcp_visibility([{'source_kind': 'v1:0:thread_bridge_message:'}])
 
     def test_snapshot_identity_is_deterministic_and_changes_with_content(self):
         first = self.export('one')
