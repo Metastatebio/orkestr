@@ -8,6 +8,7 @@ mod runtime_support;
 mod source;
 mod sqlite;
 mod whatsapp;
+pub use whatsapp::ingress as whatsapp_ingress;
 
 pub use access::{browser_devices, owner_password, service_credentials};
 use access::{coordinator_attachment, restricted};
