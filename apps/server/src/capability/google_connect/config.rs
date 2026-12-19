@@ -72,6 +72,8 @@ pub(crate) fn normalize_scope(scope: &str) -> &str {
 pub(crate) enum SecretRef {
     /// `$CREDENTIALS_DIRECTORY/<name>` (systemd `LoadCredential=`).
     SystemdCredential(String),
+    /// A private file (mode 0600 or 0400, owned by root or this service's user).
+    PrivateFile(std::path::PathBuf),
 }
 
 /// One validated configuration file: `<home>/google-connect.json`, or the file named by
@@ -87,8 +89,9 @@ pub(crate) enum SecretRef {
 ///  "state_ttl_seconds": 1800}
 /// ```
 ///
-/// The file holds no value: `client_secret_ref` names a systemd credential
-/// (`credential:<name>`, read from `$CREDENTIALS_DIRECTORY` at exchange time). A file that
+/// The file holds no value: `client_secret_ref` names where the secret is read at exchange
+/// time, a systemd credential (`credential:<name>` in `$CREDENTIALS_DIRECTORY`) or a private
+/// file (`file:<absolute path>`, custody checked on every read). A file that
 /// carries any other key, an inline secret or a capability outside the catalog is refused.
 #[derive(Clone, Debug)]
 pub struct Config {
@@ -140,16 +143,30 @@ impl Config {
         {
             return Err("invalid_client_id");
         }
-        let client_secret = match file.client_secret_ref.strip_prefix("credential:") {
-            Some(name)
-                if (1..=64).contains(&name.len())
-                    && name
-                        .bytes()
-                        .all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_') =>
+        let reference = file.client_secret_ref.as_str();
+        let client_secret = if let Some(name) = reference.strip_prefix("credential:") {
+            if !(1..=64).contains(&name.len())
+                || !name
+                    .bytes()
+                    .all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_')
             {
-                SecretRef::SystemdCredential(name.to_owned())
+                return Err("invalid_client_secret_ref");
             }
-            _ => return Err("invalid_client_secret_ref"),
+            SecretRef::SystemdCredential(name.to_owned())
+        } else if let Some(path) = reference.strip_prefix("file:") {
+            let path = std::path::PathBuf::from(path);
+            if path.as_os_str().len() > 512
+                || !path.is_absolute()
+                || path
+                    .components()
+                    .skip(1)
+                    .any(|c| !matches!(c, std::path::Component::Normal(_)))
+            {
+                return Err("invalid_client_secret_ref");
+            }
+            SecretRef::PrivateFile(path)
+        } else {
+            return Err("invalid_client_secret_ref");
         };
         let redirect_uri = file.redirect_uri;
         match redirect_uri.strip_suffix(CALLBACK_PATH) {
@@ -256,6 +273,14 @@ pub(crate) mod tests {
             SecretRef::SystemdCredential("google-oauth-client-secret".into())
         );
         assert_eq!(config.state_ttl, Duration::from_secs(30 * 60));
+        let file_ref = Config::parse(&file(
+            json!({"client_secret_ref": "file:/srv/synthetic/google-oauth-client-secret"}),
+        ))
+        .unwrap();
+        assert_eq!(
+            file_ref.client_secret,
+            SecretRef::PrivateFile("/srv/synthetic/google-oauth-client-secret".into())
+        );
         assert_eq!(config.allowed, vec!["gmail_send", "gmail_read"]);
     }
 
@@ -269,6 +294,14 @@ pub(crate) mod tests {
             ),
             (
                 json!({"client_secret_ref": "credential:../x"}),
+                "invalid_client_secret_ref",
+            ),
+            (
+                json!({"client_secret_ref": "file:relative/secret"}),
+                "invalid_client_secret_ref",
+            ),
+            (
+                json!({"client_secret_ref": "file:/srv/synthetic/../secret"}),
                 "invalid_client_secret_ref",
             ),
             (

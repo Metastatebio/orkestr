@@ -68,14 +68,19 @@ pub(crate) trait SecretSource: Send + Sync {
     fn client_secret(&self, reference: &SecretRef) -> Result<Secret, &'static str>;
 }
 
-/// systemd credentials: `$CREDENTIALS_DIRECTORY/<name>`, a private file.
-pub(crate) struct SystemdCredentials;
-impl SecretSource for SystemdCredentials {
+/// A systemd credential (`$CREDENTIALS_DIRECTORY/<name>`) or a private file, read with its
+/// custody checked each time.
+pub(crate) struct PrivateFiles;
+impl SecretSource for PrivateFiles {
     fn client_secret(&self, reference: &SecretRef) -> Result<Secret, &'static str> {
-        let SecretRef::SystemdCredential(name) = reference;
-        let directory = std::env::var_os("CREDENTIALS_DIRECTORY")
-            .ok_or("google_connect_client_secret_unavailable")?;
-        let path = std::path::Path::new(&directory).join(name);
+        let path = match reference {
+            SecretRef::SystemdCredential(name) => std::path::Path::new(
+                &std::env::var_os("CREDENTIALS_DIRECTORY")
+                    .ok_or("google_connect_client_secret_unavailable")?,
+            )
+            .join(name),
+            SecretRef::PrivateFile(path) => path.clone(),
+        };
         match crate::private_file::read(&path, MAX_SECRET, true) {
             Ok(Some(text)) => {
                 let value = text.trim_end_matches(['\n', '\r']);
@@ -250,6 +255,29 @@ mod tests {
             );
         }
         assert_eq!(verified_account("a.b", CLIENT, 1000), None);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn the_client_secret_is_read_from_a_private_file_only() {
+        use std::os::unix::fs::PermissionsExt;
+        let dir =
+            std::env::temp_dir().join(format!("google-connect-secret-{}", uuid::Uuid::new_v4()));
+        std::fs::create_dir(&dir).unwrap();
+        let path = dir.join("client-secret");
+        std::fs::write(&path, "synthetic-Client-Secret-1\n").unwrap();
+        std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o600)).unwrap();
+        let reference = SecretRef::PrivateFile(path.clone());
+        assert_eq!(
+            PrivateFiles.client_secret(&reference).unwrap().expose(),
+            "synthetic-Client-Secret-1"
+        );
+        std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o644)).unwrap();
+        assert!(PrivateFiles.client_secret(&reference).is_err());
+        assert!(PrivateFiles
+            .client_secret(&SecretRef::PrivateFile(dir.join("absent")))
+            .is_err());
+        std::fs::remove_dir_all(&dir).unwrap();
     }
 
     #[test]
