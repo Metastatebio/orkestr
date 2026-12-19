@@ -1,6 +1,7 @@
 //! SQLite path validation, change feeds, snapshots and diagnostics.
 
 pub(crate) mod change_feed;
+pub mod delivery_evidence;
 pub(crate) mod paths;
 #[cfg(test)]
 pub(crate) mod query_plan_tests;

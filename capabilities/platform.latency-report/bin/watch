@@ -6,7 +6,6 @@ import sys
 from collections import defaultdict
 import fcntl
 import json
-import sqlite3
 import time
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
@@ -74,7 +73,7 @@ def main():
         return emit(lambda: observe(int(now * 1000)))
     try:
         publish(now)
-    except (OSError, sqlite3.Error, ReadRefused, KeyError, TypeError, ValueError):
+    except (OSError, ReadRefused, KeyError, TypeError, ValueError):
         return 1
     print('{"status":"published"}')
     return 0

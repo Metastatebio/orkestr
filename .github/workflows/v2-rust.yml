@@ -177,6 +177,8 @@ jobs:
           sudo env PYTHONDONTWRITEBYTECODE=1 /usr/bin/python3 -I -S -B -m unittest discover -s "$PWD/provider-broker" -p test_resource_native_workspaces.py -v
       - name: Moved capability provenance and privacy checks
         run: |
+          cargo +1.99.1 build --locked -p orkestr-v2-server
+          export ORKESTR_DELIVERY_EVIDENCE_SERVER="$CARGO_TARGET_DIR/debug/orkestr-v2-server"
           python3 -I -S -B -m unittest discover -s capabilities/tests -v
       - name: Service packager and passive quota inventory
         run: |

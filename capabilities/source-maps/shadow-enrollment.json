@@ -29,7 +29,7 @@
         },
         "platform.chat-session-health": {
           "manifest": "capabilities/platform.chat-session-health/orkestr.yaml",
-          "sha256": "21e128d9dbcaec9ba7e4d81d7a852a265f66f098e746d47b7f734dbc2447f8d5",
+          "sha256": "5eeb09b57015871348c7c229bfc7f6b380660386bf7dda4c3d6f7fce5bcfff4d",
           "status": "review_pending"
         }
       }
@@ -92,12 +92,12 @@
       "packages": {
         "platform.delivery-slo": {
           "manifest": "capabilities/platform.delivery-slo/orkestr.yaml",
-          "sha256": "3913d238c4fee35dd979bf1f64c6619a2c6aff6ca240866776324c8d3b20b9ae",
+          "sha256": "c8f0b072ffe36b8c23e256649e77695b2581b52c1a30ee08d655023c1c539dff",
           "status": "review_pending"
         },
         "platform.latency-report": {
           "manifest": "capabilities/platform.latency-report/orkestr.yaml",
-          "sha256": "8d6e8563680de2f472ca591aa9e8725738af9f3013684770c09069e1af327a35",
+          "sha256": "f34d8dcb5ddaeeb6edb8c45cc608f73d353b1abceb6e9434eec9b1a3d02507fd",
           "status": "review_pending"
         }
       }
@@ -218,7 +218,7 @@
       "packages": {
         "orkestr.app-links": {
           "manifest": "capabilities/orkestr.app-links/orkestr.yaml",
-          "sha256": "c7b42dea0302765780f5900b2fd9d5a3226bce04f7a7ad40495fbb529b6b50a6",
+          "sha256": "19c712ef76d6bf22dfd2d1ea027282cfb0507577ebc4b43a812a3efd5fe4f9ee",
           "status": "review_pending"
         }
       }
@@ -245,7 +245,7 @@
       "packages": {
         "platform.alert-class-report": {
           "manifest": "capabilities/platform.alert-class-report/orkestr.yaml",
-          "sha256": "962294ae83834e31f3741ebe9cebe13b5eac2aaf9f84538c83c69fe3725b683e",
+          "sha256": "d23273b60390a148f86f6d52d23817bf2a1fb874bad72b3f33f9df313eaed03f",
           "status": "review_pending"
         },
         "platform.owner-notify": {

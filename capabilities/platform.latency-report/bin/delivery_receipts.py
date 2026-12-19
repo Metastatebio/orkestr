@@ -73,17 +73,16 @@ def visible_receipt(final, imports, head, binding, relay, routes, progress=False
         return dict(verified=False, reason='missing_or_duplicate_relay_parent')
     relay_input = routed[0]
     payload = sha(relay_input + ':' + local['id'])
-    row = relay.execute('SELECT json_array_length(chunks) FROM reply_payloads WHERE id=?', (payload,)).fetchone()
-    chunks = row[0] if row else 0
+    rows = relay.rows('chunks', payload)
+    chunks = rows[0][0] if rows else 0
     if not isinstance(chunks, int) or not 1 <= chunks <= 64:
         return dict(verified=False, reason='missing_relay_chunk_inventory')
     request_ids, providers = [], []
     for index in range(chunks):
         request = 'reply:' + sha(relay_input + ':' + local['id'] + ':' + str(index))
         request_ids.append(request)
-        row = relay.execute("SELECT p.provider_ids FROM reply_receipts p JOIN replies r ON r.id=p.id "
-                            "WHERE p.id=? AND r.state='sent'", (request,)).fetchone()
-        ids = json.loads(row[0]) if row else []
+        rows = relay.rows('relay_receipt', request)
+        ids = json.loads(rows[0][0]) if rows else []
         if not ids or not all(isinstance(value, str) and value for value in ids):
             return dict(verified=False, reason='missing_confirmed_provider_receipt')
         providers.extend(ids)
@@ -121,21 +120,20 @@ def post_receipt(final, imports, pseudo, binding, parents, proofs, timestamp, pu
             or final['message'].get('noReply') or final['message'].get('refusal')):
         return None
     base = 'timer:' + sha(json.dumps([binding['public_thread_id'], pseudo['public_id']], separators=(',', ':')))
-    rows = proofs.execute('SELECT id,thread_id,chat_id,parent_id,answer_id,state FROM timer_notification_proofs '
-                          'WHERE id LIKE ? ORDER BY CAST(substr(id,?) AS INTEGER)', (base + ':%', len(base) + 2)).fetchall()
+    rows = proofs.rows('timer_proofs', base + ':%', len(base) + 2)
     if not 1 <= len(rows) <= 64:
         return None
     requests, providers = [], []
-    for index, row in enumerate(rows):
-        if (row['id'] != base + ':' + str(index) or row['state'] != 'sent'
-                or row['thread_id'] != binding['public_thread_id'] or row['chat_id'] != binding['chat_id']
-                or row['parent_id'] != pseudo['public_id'] or row['answer_id'] != local['id']):
+    for index, (request, thread, chat, parent_id, answer, state) in enumerate(rows):
+        if (request != base + ':' + str(index) or state != 'sent'
+                or thread != binding['public_thread_id'] or chat != binding['chat_id']
+                or parent_id != pseudo['public_id'] or answer != local['id']):
             return None
-        receipt = proofs.execute('SELECT provider_ids FROM timer_notification_receipts WHERE id=?', (row['id'],)).fetchone()
-        ids = json.loads(receipt['provider_ids']) if receipt else []
+        receipts = proofs.rows('timer_receipt', request)
+        ids = json.loads(receipts[0][0]) if receipts else []
         if not ids or not all(isinstance(value, str) and value for value in ids):
             return None
-        requests.append(row['id'])
+        requests.append(request)
         providers.extend(value for value in ids if value not in providers)
     outbox = 'scoped-relay:' + sha('\n'.join(requests))[:40]
     if (local.get('deliveryState') != 'delivered' or local.get('mirrorOutboxJobId') != outbox

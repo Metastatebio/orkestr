@@ -79,6 +79,8 @@ MAX_RESULT = 6000
 OPERATOR_ALERT_PERMISSION = 'core:deliver:operator-alert'
 OWNER_NOTICE_PERMISSION = 'host:deliver:owner-notice'
 OWNER_NOTICE_SOCKET = '/run/orkestr/owner-notice.sock'
+DELIVERY_READERS = {'platform.delivery-slo', 'platform.latency-report'}
+DELIVERY_READER = 'usr/libexec/orkestr-delivery-evidence'
 OWNER_DELIVERY_WATCHER = 'platform.owner-notify-delivery'
 OWNER_ENQUEUE = 'platform.owner-notify'
 # One 16 KiB managed HTTP frame carries the value as escaped text and, when
@@ -830,7 +832,7 @@ class SystemdRunner:
     environment = RUNNER_ENV
     unit_name = staticmethod(lambda invocation: unit_name(invocation))
 
-    def __init__(self, config, custody=_root_custody):
+    def __init__(self, config, custody=_root_custody, delivery_reader=None):
         validate_runner(config)
         self.systemd_run, self.systemctl = config['systemd_run'], config['systemctl']
         self.nft, self.custody = NFT, custody
@@ -842,6 +844,7 @@ class SystemdRunner:
         self.credential_socket = config.get('credential_socket')
         self.core_read_peer = config.get('core_read_peer')
         self.owner_notice_peer = config.get('owner_notice_peer')
+        self.delivery_reader = delivery_reader
         self.unconfirmed = {}
 
     def prepare(self, package, name, watcher=False):
@@ -915,6 +918,47 @@ class SystemdRunner:
                 'capability_runner_identity')
         return account.pw_uid, account.pw_gid
 
+    def delivery_runtime(self, root):
+        """Place the paired Store executable and OS runtime in the private root."""
+        require(self.delivery_reader is not None, 'capability_runner_unavailable')
+        source, digest = self.delivery_reader
+        self.custody(source)
+        destination = root / DELIVERY_READER
+        require(not destination.exists(), 'capability_package_custody')
+        destination.parent.mkdir(parents=True, exist_ok=True)
+        shutil.copyfile(source, destination)
+        with destination.open('rb') as binary:
+            require(hashlib.file_digest(binary, 'sha256').hexdigest() == digest,
+                    'capability_package_changed')
+        destination.chmod(0o555)
+
+        arch = os.uname().machine
+        loaders = {'x86_64': '/lib64/ld-linux-x86-64.so.2',
+                   'aarch64': '/lib/ld-linux-aarch64.so.1'}
+        require(arch in loaders, 'capability_runner_unavailable')
+        libraries = ('libc.so.6', 'libm.so.6', 'libgcc_s.so.1', 'libz.so.1', 'libexpat.so.1')
+        interpreter = Path('/usr/bin/python3').resolve(strict=True)
+        stdlib = Path('/usr/lib') / interpreter.name
+        paths = {Path(path): Path(path) for path in (
+            loaders[arch], '/usr/share/zoneinfo/Europe/Berlin',
+            *('/lib/' + arch + '-linux-gnu/' + lib for lib in libraries),
+        )}
+        paths[Path('/usr/bin/python3')] = interpreter
+        paths[stdlib] = stdlib
+        from codex_bounded import trust
+        binds = []
+        for target, path in paths.items():
+            path = path.resolve(strict=True)
+            if path == stdlib:
+                try:
+                    trust.protected(path, directory=True)
+                except trust.Refused:
+                    raise Refused('capability_package_custody') from None
+            else:
+                self.custody(path)
+            binds.append('BindReadOnlyPaths=%s:%s:norbind' % (path, target))
+        return binds
+
     def command(self, plan, snapshot, mounts, invocation, conversation, deadline_ms, remaining_ms, delivery=None):
         unit = unit_name(invocation)
         gate = _literal_path(str(snapshot.gate), 'capability_runner_configuration')
@@ -925,6 +969,8 @@ class SystemdRunner:
                       'TemporaryFileSystem=/tmp:mode=1777,nosuid,nodev,noexec /var/tmp:mode=1777,nosuid,nodev,noexec',
                       'InaccessiblePaths=-+/proc -+/sys', 'NoExecPaths=-+/areas -+/state',
                       'ConditionPathExists=' + gate, 'ExecCondition=%s %d %s' % (ADMISSION, deadline_ms, gate)]
+        if plan.watcher and plan.package.id in DELIVERY_READERS:
+            properties.extend(self.delivery_runtime(snapshot.root))
         if plan.identity is None:
             properties.append('DynamicUser=yes')
         else:
@@ -1816,7 +1862,8 @@ def configured(package):
     value = validate_configuration(runtime['capability_gateway'], runtime)
     core = CoreHttp(package.data / CORE_SOCKET, runtime['agent_timer_grants']['source'], package.authority_uid)
     core.selected = value.get('dispatch_version')
-    runner = SystemdRunner(value['runner'])
+    runner = SystemdRunner(value['runner'], delivery_reader=(package.root / 'server',
+                                                           package.manifest['files']['server']))
     journal_path = package.ledger_directory / 'capability-dispatch'
     journal = dispatch.Journal(journal_path, core, runner) \
         if core.selected is not None or journal_path.exists() else None

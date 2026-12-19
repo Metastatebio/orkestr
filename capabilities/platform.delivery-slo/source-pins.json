@@ -25,7 +25,7 @@
     },
     {
       "path": "bin/watch",
-      "payload_sha256": "1c7de52264560bf13d2b85e42a76f6a0c5051bc98235130ba1e52705820ef2f6",
+      "payload_sha256": "d5ba7b17e10d8162f3d85c19a71af3b31440019c8ba800652c5aff42db6683dc",
       "source_path": "ops/delivery-slo/delivery_slo.py",
       "source_commit": "be0785413c81a102cb2ff9bd7d3b9dc65479234d",
       "source_sha256": "510b0f7a88a1038635c9e5b4e5477addcaed1b0797c8010c6c2e708901a81c1f",
@@ -76,7 +76,7 @@
       "source_path": "ops/delivery-slo/delivery_evidence.py",
       "source_commit": "be0785413c81a102cb2ff9bd7d3b9dc65479234d",
       "source_sha256": "76071ea64fdbce6e8ec89779e321083e0e729c598ef9a3e3e49158c0fee557e8",
-      "payload_sha256": "f665d7761a2c5e2800be81c9d711cb50537701dd2fc4b92a2da6b383162baa04",
+      "payload_sha256": "09119dffa13134916745d63e9f205c8bdacdd9344573d4c269ae75bd05f88404",
       "patched": true
     },
     {
@@ -84,7 +84,7 @@
       "source_path": "ops/delivery-slo/delivery_evidence.py",
       "source_commit": "be0785413c81a102cb2ff9bd7d3b9dc65479234d",
       "source_sha256": "76071ea64fdbce6e8ec89779e321083e0e729c598ef9a3e3e49158c0fee557e8",
-      "payload_sha256": "e0bb4c0ce13ccfe2ecb4369b561067704c383b0d0451c2593963a47f75f7ac22",
+      "payload_sha256": "8ea02b36e4553d86b24ff6d25e3cda3e915c42498e4ecd82ae2db557c499f6ae",
       "patched": true
     },
     {
@@ -112,22 +112,5 @@
       }
     ],
     "source_interval_seconds": 300
-  },
-  "runtime_sources": [
-    {
-      "source_path": "compat/v1_runtime/__init__.py",
-      "path": "bin/v1_runtime/__init__.py",
-      "sha256": "5fe4fef3b80bb9011e12e8be1f272bf01cdabc21685ee678108780a3af851bda"
-    },
-    {
-      "source_path": "compat/v1_runtime/read_receipt_proofs.py",
-      "path": "bin/v1_runtime/read_receipt_proofs.py",
-      "sha256": "5eb79126c85f4ad748278cd287a45202cac4aa03316af6ea668ed9adcbcfa1a2"
-    },
-    {
-      "source_path": "compat/v1_runtime/read_receipt_transport.py",
-      "path": "bin/v1_runtime/read_receipt_transport.py",
-      "sha256": "c1903f6e4d725a6a5cfc238c58b94948754e30512ca57b1815d96904540eef1a"
-    }
-  ]
+  }
 }

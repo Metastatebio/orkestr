@@ -4,7 +4,7 @@ from contextlib import closing, ExitStack
 from datetime import datetime, timezone
 import json
 import re
-import sqlite3
+import subprocess
 import time
 
 from core_read import ReadRefused, request
@@ -20,31 +20,68 @@ COORDINATOR_REPLY = re.compile(
 )
 
 
-def wal_without_sidecar(path):
-    """A WAL database whose last writer closed it and removed the sidecars."""
-    with path.open('rb') as stream:
-        header = stream.read(20)
-    return header[18:20] == b'\x02\x02' and not path.with_name(path.name + '-wal').exists()
+READER = '/usr/libexec/orkestr-delivery-evidence'
 
 
-def read_only(path):
-    from v1_runtime.read_receipt_proofs import readonly
+class DatabaseError(ValueError):
+    pass
 
-    path = path.resolve(strict=True)
-    if wal_without_sidecar(path):
-        # The closed file is complete. Without immutable=1, SQLite would need
-        # to create the -shm file beside a read-only mount.
-        connection = sqlite3.connect(path.as_uri() + '?mode=ro&immutable=1', uri=True, timeout=1)
-    else:
-        connection = readonly(path)
-    try:
-        connection.row_factory = sqlite3.Row
-        connection.execute('PRAGMA query_only=ON')
-        connection.execute('BEGIN')
-    except BaseException:
-        connection.close()
-        raise
-    return connection
+
+class OperationalError(DatabaseError):
+    pass
+
+
+class EvidenceReader:
+    """One read transaction against an exact mounted file."""
+
+    def __init__(self, path):
+        path = path.resolve(strict=True)
+        self.process = subprocess.Popen([READER, '--read-delivery-evidence', path],
+                                        stdin=subprocess.PIPE, stdout=subprocess.PIPE,
+                                        stderr=subprocess.DEVNULL)
+        try:
+            if self.response() != {'ready': True}:
+                raise OperationalError('delivery_evidence_open')
+        except BaseException:
+            self.close()
+            raise
+
+    def response(self):
+        try:
+            return json.loads(self.process.stdout.readline())
+        except ValueError:
+            raise OperationalError('delivery_evidence_reader_unavailable') from None
+
+    def rows(self, query, *args):
+        return list(self.stream(query, *args))
+
+    def stream(self, query, *args):
+        message = {'query': query}
+        if args:
+            message['args'] = args if len(args) > 1 else args[0]
+        try:
+            self.process.stdin.write(json.dumps(message).encode() + b'\n')
+            self.process.stdin.flush()
+        except BrokenPipeError:
+            raise OperationalError('delivery_evidence_reader_unavailable') from None
+        yield from self.responses()
+
+    def responses(self):
+        while (result := self.response()) is not None:
+            if isinstance(result, list):
+                yield [bytes(value['blob']) if isinstance(value, dict) else value for value in result]
+            else:
+                error = DatabaseError if result.get('error') == 'DatabaseError' else OperationalError
+                raise error('delivery_evidence_query')
+
+    def close(self):
+        try:
+            self.process.stdin.close()
+        except BrokenPipeError:
+            pass
+        finally:
+            self.process.stdout.close()
+            self.process.wait()
 
 
 def binding_sources(root, stack):
@@ -52,9 +89,8 @@ def binding_sources(root, stack):
     if published.exists():
         if time.time() - published.stat().st_mtime > MAX_EVIDENCE_AGE_SECONDS:
             raise ValueError('adapter_evidence_stale')
-        bundle = stack.enter_context(closing(read_only(published)))
-        return bundle, [(row['binding_id'], row['modified_at'], row['data'], row['available'])
-                        for row in bundle.execute('SELECT * FROM bindings ORDER BY binding_id')]
+        bundle = stack.enter_context(closing(EvidenceReader(published)))
+        return bundle, bundle.rows('bindings')
     return None, [(path.stem, path.stat().st_mtime, path, True)
                   for path in sorted((root / 'bindings').glob('*.json'))]
 
@@ -72,7 +108,7 @@ def binding_rows(root, v1, bundle, binding, since, available):
         if not available:
             raise ReadRefused('adapter_evidence_pending')
         return source_rows(v1, bundle, binding['public_thread_id'], since, identity)
-    with closing(read_only(root / 'ledgers' / (identity + '.sqlite3'))) as ledger:
+    with closing(EvidenceReader(root / 'ledgers' / (identity + '.sqlite3'))) as ledger:
         return source_rows(v1, ledger, binding['public_thread_id'], since)
 
 
@@ -80,24 +116,30 @@ def binding_rows(root, v1, bundle, binding, since, available):
 def source_rows(v1, ledger, thread, since, binding_id=None):
     cutoff = datetime.fromtimestamp(since, timezone.utc).isoformat().replace('+00:00', 'Z')
     parents, imports, incoming = {}, {}, []
-    for value in v1.execute('SELECT role,source,data FROM orkestr_thread_messages '
-                            'WHERE thread_id=? AND created_at>=? ORDER BY position', (thread, cutoff)):
-        data = json.loads(value['data'])
-        parents[data['id']] = data
-        if value['role'] == 'assistant' and data.get('remoteMessageId'):
-            imports.setdefault(data['remoteMessageId'], []).append(data)
-        elif value['role'] == 'user' and 'whatsapp' in str(value['source']).lower():
-            incoming.append(data)
-            if len(incoming) > MAX_INPUTS_PER_BINDING:
-                raise ValueError('delivery_input_audit_bound')
-    predicate, params = (' WHERE binding_id=?', (binding_id,)) if binding_id is not None else ('', ())
-    inputs = {row['public_id']: json.loads(row['data']) for row in ledger.execute(
-        'SELECT public_id,data FROM inputs' + predicate, params)}
+    rows = v1.stream('messages', thread, cutoff)
+    try:
+        for role, source, raw in rows:
+            data = json.loads(raw)
+            parents[data['id']] = data
+            if role == 'assistant' and data.get('remoteMessageId'):
+                imports.setdefault(data['remoteMessageId'], []).append(data)
+            elif role == 'user' and 'whatsapp' in str(source).lower():
+                incoming.append(data)
+                if len(incoming) > MAX_INPUTS_PER_BINDING:
+                    raise ValueError('delivery_input_audit_bound')
+    finally:
+        for _ in rows:
+            pass
+    if binding_id is None:
+        input_rows, export_rows = ledger.rows('inputs'), ledger.rows('exports')
+    else:
+        input_rows = ledger.rows('bundle_inputs', binding_id)
+        export_rows = ledger.rows('bundle_exports', binding_id)
+    inputs = {public_id: json.loads(data) for public_id, data in input_rows}
     exports = {}
-    for value in ledger.execute(
-            'SELECT export_id,input_id,message,outcome,ack,kind,source_key FROM exports' + predicate
-            + (' AND ' if predicate else ' WHERE ') + "kind IN ('final','progress')", params):
-        item = dict(value)
+    fields = ('export_id', 'input_id', 'message', 'outcome', 'ack', 'kind', 'source_key')
+    for value in export_rows:
+        item = dict(zip(fields, value))
         item['message'] = json.loads(item['message'])
         item['ack'] = json.loads(item['ack']) if item['ack'] else None
         exports.setdefault((item['input_id'], item['kind']), []).append(item)
@@ -128,8 +170,8 @@ def joined_receipts(connection, timer_proofs, binding, rows, since, now, *, cont
     inputs, exports, parents, imports, incoming = rows
     thread = binding['public_thread_id']
     routes = {}
-    for routed in connection.execute('SELECT id,message_id FROM routed WHERE thread_id=?', (thread,)):
-        routes.setdefault((thread, routed['message_id']), []).append(routed['id'])
+    for route_id, message_id in connection.rows('routes', thread):
+        routes.setdefault((thread, message_id), []).append(route_id)
     by_remote = {value['remote_id']: value for value in inputs.values()}
     for public, arrived, data, head in inbound(inputs, incoming, set(binding['excluded_public_ids']), since, now):
         remote = head['remote_id']
@@ -161,16 +203,16 @@ def receipt_counts(root, since, now):
     """Open exact mounted files only and report transport proof coverage."""
     try:
         return _receipt_counts(root, since, now)
-    except sqlite3.Error:
+    except DatabaseError:
         raise ValueError('delivery_sqlite_unavailable') from None
 
 
 def _receipt_counts(root, since, now):
     counts = dict(inputs=0, verified_finals=0, verified_progress=0, fast_receipt_candidates=0)
     with ExitStack() as stack:
-        v1 = stack.enter_context(closing(read_only(root / 'v1.sqlite3')))
-        relay = stack.enter_context(closing(read_only(root / 'relay.sqlite3')))
-        timer_proofs = stack.enter_context(closing(read_only(root / 'timer-proofs.sqlite3')))
+        v1 = stack.enter_context(closing(EvidenceReader(root / 'v1.sqlite3')))
+        relay = stack.enter_context(closing(EvidenceReader(root / 'relay.sqlite3')))
+        timer_proofs = stack.enter_context(closing(EvidenceReader(root / 'timer-proofs.sqlite3')))
         bundle, bindings = binding_sources(root, stack)
         if not bindings:
             raise ValueError('delivery_bindings_missing')
@@ -311,8 +353,8 @@ def audit_binding(relay, transport, timer_proofs, binding, rows, core, posts, se
             elif (head.get('activity') or {}).get('problem') == 'no_running_task' and not live:
                 terminal = 'no_running_task'
         route_ids = row['relay_input']
-        quote = (transport.execute('SELECT from_me,resolved FROM group_input_quote WHERE id=?',
-                                   (route_ids[0],)).fetchone() if len(route_ids) == 1 else None)
+        quotes = transport.rows('quote', route_ids[0]) if len(route_ids) == 1 else []
+        quote = quotes[0] if quotes else None
         body = input_text[public]
         mentions = config.get('bot_mentions', {}).get(binding.get('account_id'), [])
         mentioned = any(re.search(r'(?<!\w)@' + re.escape(value) + r'(?!\w)', body, re.IGNORECASE)
@@ -323,7 +365,7 @@ def audit_binding(relay, transport, timer_proofs, binding, rows, core, posts, se
         records.append(dict(key=bid + ':' + public, binding=bid, public_id=public, remote_id=data.get('remote_id'),
             arrived_at=arrived, author_key=sha(str(author)) if author else None,
             honor_no_reply=settings['honor_no_reply'], same_author_followup=False,
-            addressed_to_bot=bool((mentioned or quote and quote['from_me'] and quote['resolved']) and re.search(r'[?？]', body)),
+            addressed_to_bot=bool((mentioned or quote and quote[0] and quote[1]) and re.search(r'[?？]', body)),
             proof=proof, terminal_problem=terminal, last_verified_work_progress_at=max(progress, default=None),
             last_deep_progress_signal_at=max(signals, default=None), deep_run_live=live,
             awaiting_coordinator=coordinator.get('awaiting') is True,
@@ -354,7 +396,7 @@ def collect(root, since, now, pages, config, *, fetch=request):
     totals = dict(bindings=0, inbound=0, excluded=0, pseudo_inputs=0)
     with ExitStack() as stack:
         def opened(name):
-            return stack.enter_context(closing(read_only(root / name)))
+            return stack.enter_context(closing(EvidenceReader(root / name)))
 
         v1 = opened('v1.sqlite3')
         relay = opened('relay.sqlite3')
@@ -389,7 +431,7 @@ def collect(root, since, now, pages, config, *, fetch=request):
                 quick.update(fast)
                 names[identity] = view['name'] or 'unnamed chat'
                 local[identity] = replies
-            except (OSError, sqlite3.Error, ReadRefused, ValueError, KeyError, TypeError) as error:
+            except (OSError, ReadRefused, ValueError, KeyError, TypeError) as error:
                 item = dict(binding=identity, kind=type(error).__name__, reason='source_evidence_unavailable')
                 grace = config.get('source_grace_seconds', 120)
                 if now - modified_at < grace:

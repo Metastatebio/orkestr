@@ -1,6 +1,6 @@
 {
   "format": "orkestr-capability-hard-switch-decision-v1",
-  "catalog_sha256": "13ac869ecc45ffc7df637f0a4408fc240eafd21cf645285b50ae91634e0625a6",
+  "catalog_sha256": "af3c99f39db9ee3e0f0e77f112e19297e795efa6403c678169f3abbe33d4db0d",
   "rows": {
     "chat-file": {
       "decision": "keep-legacy",

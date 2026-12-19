@@ -14,6 +14,17 @@ mod password_recovery;
 mod shutdown_signal;
 fn main() -> Result<(), Box<dyn std::error::Error>> {
     let arguments = std::env::args().skip(1).collect::<Vec<_>>();
+    if let [mode, path] = arguments.as_slice() {
+        if mode == "--read-delivery-evidence" {
+            let runtime = tokio::runtime::Builder::new_current_thread()
+                .enable_all()
+                .build()?;
+            runtime.block_on(orkestr_v2_store_sqlite::delivery_evidence::serve(
+                std::path::Path::new(path),
+            ))?;
+            return Ok(());
+        }
+    }
     if arguments == ["--recover-owner-password"] {
         #[cfg(target_os = "linux")]
         {

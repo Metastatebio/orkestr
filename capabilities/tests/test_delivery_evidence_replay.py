@@ -16,9 +16,9 @@ from unittest.mock import patch
 
 from test_w1_11e_rewrites import CHAT, OTHER, load, projected
 
-ROOT = Path(__file__).resolve().parents[2]
 NOW = 1_800_000_000
 HOST = os.environ.get('ORKESTR_PARITY_HOST_CHECKOUT')
+READER = os.environ.get('ORKESTR_DELIVERY_EVIDENCE_SERVER')
 COORDINATOR_ORACLE = ('d26411482e6b4e33c2c7b9b255f25b103109a300:'
                       'host/capabilities/delivery-slo/coordinator_receipts.py')
 
@@ -37,10 +37,21 @@ def database(path, schema):
 
 
 class DeliveryEvidenceReplay(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        if READER is None:
+            raise unittest.SkipTest('build orkestr-v2-server and set ORKESTR_DELIVERY_EVIDENCE_SERVER')
+        if not Path(READER).is_file():
+            raise ValueError('ORKESTR_DELIVERY_EVIDENCE_SERVER must name the built server')
+
     def setUp(self):
         temp = tempfile.TemporaryDirectory()
         self.addCleanup(temp.cleanup)
         self.root = Path(temp.name)
+        delivery = load('platform.delivery-slo')
+        reader = patch.dict(delivery.collect.__globals__, READER=READER)
+        reader.start()
+        self.addCleanup(reader.stop)
         self.slo = self.root / 'slo'
         self.report = self.root / 'report'
         for path in (self.slo, self.report, self.root / 'bindings', self.root / 'ledgers'):
@@ -168,8 +179,7 @@ class DeliveryEvidenceReplay(unittest.TestCase):
         latency = load('platform.latency-report')
         pages = projected(self.projections)
         deltas = []
-        with patch.object(sys, 'path', [str(ROOT / 'compat'), *sys.path]), \
-                patch.object(product, 'pages', pages), \
+        with patch.object(product, 'pages', pages), \
                 patch.object(product, 'collect', partial(product.collect, fetch=self.fetch)), \
                 patch.object(latency, 'pages', pages), \
                 patch.object(latency, 'collect', partial(latency.collect, fetch=self.fetch)):
@@ -179,7 +189,13 @@ class DeliveryEvidenceReplay(unittest.TestCase):
             first = product.reconcile(NOW, self.root, self.slo, lambda msg, wake: deltas.append((msg, wake)))
             self.assertEqual(first['counts'], {'missing_final_over_10min': 1, 'delivered_on_time': 2})
             self.assertEqual(len([wake for _, wake in deltas if wake]), 1)
-            latest = json.loads((self.slo / 'latest.json').read_bytes())['records']
+            latest_bytes = (self.slo / 'latest.json').read_bytes()
+            # Golden bytes captured by running the same fixture on the reviewed watcher.
+            self.assertEqual(hashlib.sha256(latest_bytes).hexdigest(),
+                             '24a370bdf456fb73205878081dd4087c095e06691dde3fc828854673d4b8a1be')
+            self.assertEqual(hashlib.sha256(json.dumps(deltas).encode()).hexdigest(),
+                             '0fe2523b572c5d43087f5428c05980bff3956f26c0c6cbe4d95cfbdecf60a3e0')
+            latest = json.loads(latest_bytes)['records']
             self.assertEqual(latest[0]['last_verified_work_progress_at'], NOW - 700)
             self.assertEqual(latest[2]['evidence']['coordinator_post'], OTHER)
             product.reconcile(NOW + 1, self.root, self.slo, lambda msg, wake: deltas.append((msg, wake)))
@@ -197,6 +213,8 @@ class DeliveryEvidenceReplay(unittest.TestCase):
             notices = []
             latency.publish(NOW + 6, self.root, self.report, lambda args: notices.append(args))
             [report] = self.report.glob('*.md')
+            self.assertEqual(hashlib.sha256(report.read_bytes()).hexdigest(),
+                             'f0496cc187e911a6c489a364a668c75f25cebdb34779ac9cff91d7a8a41de360')
             markdown = report.read_text()
             self.assertIn('inputs=3 quick=1 finals=3 finals>10min=1', markdown)
             self.assertEqual(notices[0][notices[0].index('--body') + 1], markdown)
@@ -237,29 +255,27 @@ class DeliveryEvidenceReplay(unittest.TestCase):
             folder.mkdir()
             self.addCleanup(folder.chmod, 0o755)
             path = folder / 'relay.sqlite3'
-            reader = [str(ROOT / 'compat'), str(ROOT / 'capabilities' / package / 'bin'), *sys.path]
-            with closing(sqlite3.connect(path)) as writer, patch.object(sys, 'path', reader):
+            with patch.dict(sys.modules):
+                sys.modules.pop('delivery_input', None)
+                reader = load(package).collect.__globals__
+            reader['READER'] = READER
+            with closing(sqlite3.connect(path)) as writer:
                 writer.execute('PRAGMA journal_mode=WAL')
-                writer.execute('CREATE TABLE receipts(id)')
-                writer.execute("INSERT INTO receipts VALUES('fixture-receipt')")
+                writer.execute('CREATE TABLE routed(id, message_id, thread_id)')
+                writer.execute("INSERT INTO routed VALUES('fixture-route','fixture-message','fixture-thread')")
                 writer.commit()
-                monitor = load(package, 'delivery_input.py')
                 # The open writer still holds the committed row in its WAL.
                 self.assertTrue(path.with_name('relay.sqlite3-wal').exists())
-                with closing(monitor.read_only(path)) as db:
-                    self.assertEqual([tuple(row) for row in db.execute('SELECT id FROM receipts')],
-                                     [('fixture-receipt',)])
+                with closing(reader['EvidenceReader'](path)) as db:
+                    self.assertEqual(db.rows('routes', 'fixture-thread'), [['fixture-route', 'fixture-message']])
+                    with self.assertRaises(reader['OperationalError']):
+                        db.rows('inputs')
             # The last close checkpoints the WAL and removes both sidecars.
             self.assertEqual([item.name for item in folder.iterdir()], ['relay.sqlite3'])
             folder.chmod(0o555)
-            with patch.object(sys, 'path', [str(ROOT / 'compat'), *sys.path]):
-                with closing(monitor.read_only(path)) as db:
-                    self.assertEqual([tuple(row) for row in db.execute('SELECT id FROM receipts')],
-                                     [('fixture-receipt',)])
-                if os.geteuid() != 0:
-                    from v1_runtime.read_receipt_proofs import readonly
-                    with closing(readonly(path)) as db, self.assertRaises(sqlite3.OperationalError):
-                        db.execute('SELECT id FROM receipts').fetchall()
+            with closing(reader['EvidenceReader'](path)) as db:
+                self.assertEqual(db.rows('routes', 'fixture-thread'), [['fixture-route', 'fixture-message']])
+            self.assertEqual([item.name for item in folder.iterdir()], ['relay.sqlite3'])
 
     def test_explicit_coordinator_reply_follows_scoped_input_and_provider_proof(self):
         public = '00000000-0000-0000-0000-000000000003'
@@ -277,8 +293,7 @@ class DeliveryEvidenceReplay(unittest.TestCase):
         latency = load('platform.latency-report')
         pages = projected(self.projections)
         deltas = []
-        with patch.object(sys, 'path', [str(ROOT / 'compat'), *sys.path]), \
-                patch.object(product, 'pages', pages), \
+        with patch.object(product, 'pages', pages), \
                 patch.object(product, 'collect', partial(product.collect, fetch=self.fetch)), \
                 patch.object(latency, 'pages', pages), \
                 patch.object(latency, 'collect', partial(latency.collect, fetch=self.fetch)):
@@ -325,11 +340,12 @@ class DeliveryEvidenceReplay(unittest.TestCase):
         namespace = ModuleType('pinned_coordinator_receipts')
         source = subprocess.check_output(['git', '-C', HOST, 'show', COORDINATOR_ORACLE])
         exec(compile(source, COORDINATOR_ORACLE, 'exec'), namespace.__dict__)
-        from delivery_input import read_only, source_rows, timestamp
+        from delivery_input import EvidenceReader, source_rows, timestamp
 
-        with closing(sqlite3.connect(':memory:')) as core, closing(read_only(self.v1)) as v1, \
-                closing(read_only(self.ledger)) as ledger, \
-                closing(read_only(self.root / 'timer-proofs.sqlite3')) as receipts:
+        with closing(sqlite3.connect(':memory:')) as core, closing(EvidenceReader(self.v1)) as v1, \
+                closing(EvidenceReader(self.ledger)) as ledger, \
+                closing(sqlite3.connect(self.root / 'timer-proofs.sqlite3')) as receipts:
+            receipts.row_factory = sqlite3.Row
             core.row_factory = sqlite3.Row
             core.executescript('''CREATE TABLE conversation_posts(conversation_id,author,id,after_sequence,request_key);
                                   CREATE TABLE reasoning_inbox(conversation_id,message_id,sequence);''')
