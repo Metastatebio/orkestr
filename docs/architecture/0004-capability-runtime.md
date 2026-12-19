@@ -123,6 +123,29 @@ executable capabilities and reactivates the predecessor with chat grants
 closed. Reapplying the displaced version requires the same reviewed package
 bytes under the accepted lock and fresh health evidence before activation.
 
+Every Product release installs its own capability packages. The release
+producer stamps each package as `<major>.<minor>.<patch * 1000000 + sequence>`,
+where the sequence counts the commits reachable from the release source. Core's
+semantic-version ordering therefore sees each release as strictly newer. For
+each settled capability the train proposes the candidate package's
+`orkestr.json` and reviews it with the release commit as `source_commit`. It then
+installs the candidate lock's package evidence, reports a fresh healthy probe,
+activates the version and issues its chat grants again. Install replaces a
+running predecessor without a prior disable. Core drains the predecessor, keeps
+it disabled as the rollback target and answers
+`409 capability_invocations_pending` while one of its invocations settles; the
+train retries. A lower version is refused with
+`409 capability_version_downgrade`. To roll a release back, the train disables
+the new version and restores the predecessor with the signed rollback action.
+
+Core stores `approved_permissions_sha256` with each owner approval. It is the
+SHA-256 of compact JSON with sorted keys and sorted unique values:
+`{"grants":[chat scopes],"operations":{name:[permissions]},"permissions":[...],"secrets":[...]}`.
+A T2 review without an owner approval keeps the installed predecessor's
+approval when the new manifest has the same digest. It still needs the
+coordinator review. Any change to permissions, secrets or grant scopes needs a
+new owner signature.
+
 For retirement, the train publishes the exact capability version's verified
 teardown and state custody record. Core compares the signed retirement against
 the published archive, restore and registration-release digests before

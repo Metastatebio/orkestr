@@ -99,6 +99,11 @@ pub struct ReviewEvidence {
     pub independent_review: u64,
     pub coordinator_review: Option<u64>,
     pub owner_approval: Option<Uuid>,
+    /// Core's canonical digest of the permissions, operation permissions,
+    /// secrets and grant scopes that `owner_approval` covers. Core records it
+    /// with the review; a later version with the same digest keeps the approval.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub approved_permissions_sha256: Option<EvidenceDigest>,
 }
 
 #[derive(Clone, Debug, Eq, PartialEq, Deserialize, Serialize)]

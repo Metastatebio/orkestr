@@ -367,6 +367,25 @@ class DiscoveryTests(unittest.TestCase):
         self.assertEqual((row['version'], row['callable'], row['operations'], row['reason']),
                          ('1.3.0', False, [], 'capability_installed_version_mismatch'))
 
+    def test_release_upgrade_admits_the_current_lock_and_refuses_the_predecessor(self):
+        lab = Lab(self)
+        lab.grant(LOOKUP)
+        self.assertEqual(lab.serve(gateway.CALL, call(), request_key='mcp:first-release')['outcome'], 'succeeded')
+        # The next release installs the same capability at a higher release version.
+        upgraded = '1.2.3000007'
+        with patch.object(sys.modules[__name__], 'VERSION', upgraded):
+            lab.add_package(LOOKUP, {'lookup': {'permissions': ['fs:read:fixture-data'],
+                                                'input_schema': 'schemas/lookup.json'}},
+                            permissions=['fs:read:fixture-data'], schemas={'schemas/lookup.json': LOOKUP_SCHEMA})
+        lab.entries[LOOKUP]['package']['version'] = upgraded
+        lab.write_inventory()
+        lab.core.register(LOOKUP, version=upgraded, package=lab.entries[LOOKUP]['package'])
+        result = lab.serve(gateway.CALL, call(version=upgraded), request_key='mcp:second-release')
+        self.assertEqual(result['outcome'], 'succeeded')
+        with self.assertRaisesRegex(Refused, 'capability_version_mismatch'):
+            lab.serve(gateway.CALL, call(), request_key='mcp:previous-release')
+        self.assertEqual(len(lab.launched()), 2)
+
     def test_helper_drift_marks_discovery_not_callable_even_with_a_dispatch_route(self):
         lab = Lab(self)
         lab.grant(LOOKUP)
