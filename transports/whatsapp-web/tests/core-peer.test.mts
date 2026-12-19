@@ -85,6 +85,39 @@ test('local mutual TLS binds the service identity and carries bounded frames on 
   assert.equal(dispatches, 0);
 });
 
+test('a valid group command is routed and an invalid one closes the connection', async t => {
+  const { endpoint, identity } = await coreEndpoint(t);
+  const valid = {
+    schema_version: 1, kind: 'group_command', account_id: 'synthetic-account', session_epoch: '7', command_id: 'command-1',
+    command: {
+      type: 'create_group', request_id: 'request-1', title: 'Synthetic new chat',
+      participants: ['10000000001@c.us', '10000000002@c.us'], admins: ['10000000001@c.us'],
+    },
+  };
+  const invalid = [
+    { ...valid, command: { ...valid.command, title: 'Synthetic new chat ' } },
+    { ...valid, command: { ...valid.command, admins: ['10000000009@c.us'] } },
+    { ...valid, command: { ...valid.command, participants: ['10000000001@c.us', '10000000001@c.us'] } },
+    { ...valid, command: { type: 'group_metadata', chat_id: '120000000000000001@g.us', unexpected: true } },
+    { ...valid, session_epoch: 7 },
+  ];
+  let next: unknown;
+  endpoint.on('secureConnection', socket => {
+    socket.write(frame(valid));
+    socket.write(frame({ ...valid, command_id: 'command-2', command: { type: 'group_metadata', chat_id: '120000000000000001@g.us' } }));
+    socket.write(frame(next));
+  });
+  for (const wire of invalid) {
+    next = wire;
+    const routed: unknown[] = [];
+    const peer = await connectCore(identity, 1000);
+    const closed = once(peer.signal, 'abort');
+    peer.start(async command => { routed.push(command); });
+    await closed;
+    assert.deepEqual(routed.map(command => (command as { command_id: string }).command_id), ['command-1', 'command-2'], JSON.stringify(wire));
+  }
+});
+
 for (const terminalState of ['disconnected', 'authentication_required']) {
   test(`public handle signals ${terminalState} while Core still holds the old grant`, { timeout: 5000 }, async t => {
     const { dir, endpoint, identity } = await coreEndpoint(t);
@@ -120,7 +153,8 @@ for (const terminalState of ['disconnected', 'authentication_required']) {
     });
     const destroy = t.mock.method(whatsapp.Client.prototype, 'destroy', async () => {});
     const handle = await openWhatsAppWeb({
-      core: identity, ackCorrelationDirectory: dir, accountId, ownId: '123@c.us', timeoutMs: 2000,
+      core: identity, ackCorrelationDirectory: dir, groupJournalDirectory: join(dir, 'group-journal'),
+      accountId, ownId: '123@c.us', timeoutMs: 2000,
       profile: { directory: dir, clientId: 'fixture', chromeExecutable: join(dir, 'missing-browser') },
     });
     t.after(() => handle.close());

@@ -1,5 +1,7 @@
+import { join } from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
 import { LEAF_CONFIG_ENV, LeafConfigError, loadLeafConfig } from './config.mjs';
+import { GROUP_JOURNAL_DIRECTORY, GroupJournal } from './group-journal.mjs';
 import { openWhatsAppWeb, type SessionObserver } from './index.mjs';
 import { InboundRecovery } from './recovery.mjs';
 import { failureCode, supervise } from './supervisor.mjs';
@@ -26,6 +28,7 @@ export async function runLeaf({ env, signal, log, backoffMs }: LeafRun): Promise
   try {
     config = await loadLeafConfig(env[LEAF_CONFIG_ENV]);
     recovery = await InboundRecovery.open({ ...config.recovery, accountId: config.accountId, log });
+    await GroupJournal.open(join(config.recovery.stateDirectory, GROUP_JOURNAL_DIRECTORY));
   } catch (error) {
     const detail = error instanceof LeafConfigError
       ? `field=${error.field} reason=${error.reason}` : `reason=${failureCode(error)}`;
@@ -46,7 +49,9 @@ export async function runLeaf({ env, signal, log, backoffMs }: LeafRun): Promise
   const flush = () => Promise.race([inbound.flush(), delay(config.timeoutMs, undefined, { ref: false })]);
   try {
     const outcome = await supervise({
-      open: () => openWhatsAppWeb({ ...session, observer }),
+      open: () => openWhatsAppWeb({
+        ...session, observer, groupJournalDirectory: join(config.recovery.stateDirectory, GROUP_JOURNAL_DIRECTORY),
+      }),
       signal, log, ...(backoffMs && { backoffMs }),
       // The session waits up to one deadline for an in-flight send, then closes the browser.
       closeTimeoutMs: 2 * config.timeoutMs + 10_000,

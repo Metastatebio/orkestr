@@ -11,6 +11,7 @@ import exchange from '../../../tests/contracts/whatsapp/v1/exchange.json' with {
 import backpressure from '../../../tests/contracts/whatsapp/v1/ingress-backpressure.json' with { type: 'json' };
 import type { EnvelopeV1, EnvelopeV1Send, Scope } from '../../../tests/contracts/whatsapp/v1/bindings.mjs';
 import { AckCorrelations } from '../src/ack-correlations.mjs';
+import { GroupJournal } from '../src/group-journal.mjs';
 import type { CorePort, Frame } from '../src/core-peer.mjs';
 import { createProvider, type Provider, type ProviderEvents, type ProviderMessage } from '../src/provider.mjs';
 import { WhatsAppTransport } from '../src/transport.mjs';
@@ -54,6 +55,12 @@ class MockProvider extends EventEmitter<ProviderEvents> implements Provider {
   async fetchRecent() { return []; }
   acks = new Map<string, number>();
   async currentAck(id: string) { return this.acks.get(id); }
+  groupCalls: string[] = [];
+  async createGroup() { this.groupCalls.push('createGroup'); return { ok: false, stage: 'prepared' }; }
+  async listGroups() { this.groupCalls.push('listGroups'); return []; }
+  async getGroup() { this.groupCalls.push('getGroup'); return undefined; }
+  async promoteParticipants() { this.groupCalls.push('promoteParticipants'); }
+  async setMessagesAdminsOnly() { this.groupCalls.push('setMessagesAdminsOnly'); return true; }
 }
 
 class MockCore extends EventEmitter implements CorePort {
@@ -95,9 +102,12 @@ async function setup(core = new MockCore(), sessionEpoch = epoch, directory?: st
     temporaryDirectories.push(directory);
   }
   const correlations = await AckCorrelations.open(directory);
+  const groupDirectory = await mkdtemp(join(tmpdir(), 'orkestr-wa-groups-'));
+  temporaryDirectories.push(groupDirectory);
+  const groupJournal = await GroupJournal.open(groupDirectory);
   const provider = new MockProvider();
   const transport = new WhatsAppTransport(core, provider, { accountId: scope.account_id, epoch: sessionEpoch, ownId },
-    timeoutMs, () => {}, correlations);
+    timeoutMs, () => {}, correlations, groupJournal);
   return { core, provider, transport, directory };
 }
 

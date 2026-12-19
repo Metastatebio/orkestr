@@ -4,10 +4,15 @@ import type {
   Attachment, DispatchState, EnvelopeV1Failure, EnvelopeV1InboundEvent, EnvelopeV1Receipt,
   EnvelopeV1Send, EnvelopeV1Session, FailureCode, MediaKind, Quote, Scope, SessionState,
 } from '../../../tests/contracts/whatsapp/v1/bindings.mjs';
+import type {
+  GroupEnvelopeV1GroupCommand, GroupEnvelopeV1GroupResult, GroupResult,
+} from '../../../tests/contracts/whatsapp/v1/group-bindings.mjs';
 import type { AckCorrelations, SendCorrelation } from './ack-correlations.mjs';
 import type { CorePort } from './core-peer.mjs';
+import type { GroupJournal } from './group-journal.mjs';
+import { GroupCommands } from './groups.mjs';
 import { ACK_PLAYED, ACK_SERVER, createMessageMedia, type Provider, type ProviderMessage } from './provider.mjs';
-import { MAX_CONTROL_BYTES, MAX_MEDIA_BYTES, record, sameChat, sequence, sha256, stableId, wireId } from './wire.mjs';
+import { MAX_CONTROL_BYTES, MAX_MEDIA_BYTES, record, sameChat, sequence, sha256, stableId, timed, wireId } from './wire.mjs';
 
 const MEDIA_CLASS = new Map<string, MediaKind>([
   ['image', 'image'], ['document', 'document'], ['audio', 'audio'], ['ptt', 'voice_note'],
@@ -61,19 +66,6 @@ export function chatKind(chatId: string): Scope['chat_kind'] | undefined {
   return undefined;
 }
 
-function timed<T>(operation: () => Promise<T>, session: AbortSignal, timeoutMs: number): Promise<T> {
-  const signal = AbortSignal.any([session, AbortSignal.timeout(timeoutMs)]);
-  return new Promise((resolve, reject) => {
-    signal.throwIfAborted();
-    const abort = () => reject(signal.reason);
-    signal.addEventListener('abort', abort, { once: true });
-    void Promise.resolve().then(() => {
-      signal.throwIfAborted();
-      return operation();
-    }).then(resolve, reject).finally(() => signal.removeEventListener('abort', abort));
-  });
-}
-
 function boundScope(value: unknown): value is Scope {
   return record(value) && Object.keys(value).length === 4 && wireId(value.binding_id) &&
     wireId(value.account_id) && wireId(value.chat_id) && chatKind(value.chat_id) === value.chat_kind &&
@@ -97,6 +89,7 @@ export class WhatsAppTransport implements ReplaySession {
   readonly #earlyAcks = new Map<string, Map<number, string>>();
   readonly #observations = new Map<string, ChatObservations>();
   readonly #held = new Map<string, (() => void)[]>();
+  readonly #groups: GroupCommands;
   #providerSends = 0;
   #state: SessionState | undefined;
   #sessionSequence = 0n;
@@ -110,8 +103,17 @@ export class WhatsAppTransport implements ReplaySession {
     private readonly timeoutMs: number,
     private readonly cancelBrowser: () => void,
     private readonly correlations: AckCorrelations,
+    groupJournal: GroupJournal,
     private readonly observer: SessionObserver = {},
   ) {
+    this.#groups = new GroupCommands({
+      provider, journal: groupJournal, accountId: physical.accountId, ownId: physical.ownId, timeoutMs,
+      track: call => {
+        this.#providerCalls.add(call);
+        const forget = () => { this.#providerCalls.delete(call); };
+        void call.then(forget, forget);
+      },
+    });
     core.signal.addEventListener('abort', () => { void this.close().catch(() => {}); }, { once: true });
     provider.on('ready', () => this.#observe(() => {
       if (provider.ownId() === physical.ownId) this.#status('ready');
@@ -254,7 +256,8 @@ export class WhatsAppTransport implements ReplaySession {
   }
 
   // An in-flight provider send gets one deadline to return its message ID, so
-  // its ACK correlation is stored before the browser closes.
+  // its ACK correlation is stored before the browser closes. An in-flight
+  // group create gets the same deadline.
   async #settleProviderCalls() {
     if (!this.#providerCalls.size) return;
     let timer: NodeJS.Timeout | undefined;
@@ -451,6 +454,24 @@ export class WhatsAppTransport implements ReplaySession {
     if (!result || !Number.isSafeInteger(result.ack)) return fail('transport_unavailable', 'unknown');
     this.#reportAck(chat, send.scope.chat_kind, result.providerId, result.ack, String(Date.now()), correlation);
     if (result.ack < 0) return fail('provider_rejected', 'unknown');
+  }
+
+  /** Answers one `group_command` with exactly one `group_result` under the command's account and epoch. */
+  async dispatchGroup(envelope: GroupEnvelopeV1GroupCommand) {
+    const answer = (result: GroupResult) => {
+      if (this.core.signal.aborted) return;
+      this.core.report({
+        schema_version: 1, kind: 'group_result', account_id: envelope.account_id, session_epoch: envelope.session_epoch,
+        command_id: envelope.command_id, observed_at_ms: String(Date.now()), result,
+      } satisfies GroupEnvelopeV1GroupResult);
+    };
+    if (envelope.account_id !== this.physical.accountId || envelope.session_epoch !== this.physical.epoch) {
+      return answer({ state: 'failed', code: 'session_fence_mismatch', dispatch: 'not_attempted' });
+    }
+    if (this.#state !== 'ready' || this.#session.signal.aborted) {
+      return answer({ state: 'failed', code: 'session_unavailable', dispatch: 'not_attempted' });
+    }
+    answer(await this.#groups.handle(envelope.command, this.signal));
   }
 
   // Resolves true when Core's result is final: no route, a final receipt, or

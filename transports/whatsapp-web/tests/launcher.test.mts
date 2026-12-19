@@ -1,11 +1,12 @@
 import assert from 'node:assert/strict';
 import { EventEmitter, once } from 'node:events';
-import { mkdir, readFile, rm, stat, writeFile } from 'node:fs/promises';
+import { chmod, lstat, mkdir, readdir, readFile, rm, stat, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
 import { test, type TestContext } from 'node:test';
 import whatsapp from 'whatsapp-web.js';
 import type { Chat } from 'whatsapp-web.js';
+import { browserGroupCreate, browserPhoneNumberIds } from '../src/group-page.mjs';
 import { EXIT_CONFIG, EXIT_OK, runLeaf } from '../src/launcher.mjs';
 import type { ProviderMessage } from '../src/provider.mjs';
 import { CUT_CURSOR_FORMAT, RECOVERY_STATE_FILE } from '../src/recovery.mjs';
@@ -265,6 +266,85 @@ test('live traffic advances the cursor, so a reconnect after many live messages 
   assert.equal(await leafRun.exit, EXIT_OK);
 });
 
+test('group commands reach the session and each gets one result with its command ID', { timeout: 20_000 }, async t => {
+  const fixture = await leaf(t);
+  const chatId = '120000000000000001@g.us';
+  const member = '10000000001@c.us';
+  const title = 'Synthetic new chat';
+  const creates: unknown[] = [];
+  const participants = [
+    { id: { _serialized: ownId }, isAdmin: false, isSuperAdmin: true },
+    { id: { _serialized: member }, isAdmin: false, isSuperAdmin: false },
+  ];
+  const groupChat = {
+    isGroup: true, id: { _serialized: chatId }, name: title, owner: { _serialized: ownId }, createdAt: new Date(T * 1000), participants,
+    promoteParticipants: async (ids: string[]) => {
+      for (const entry of participants) if (ids.includes(entry.id._serialized)) entry.isAdmin = true;
+      return { status: 200 };
+    },
+    setMessagesAdminsOnly: async () => true,
+  };
+  mockBrowser(t, fixture.events, client => {
+    Object.assign(client, {
+      pupPage: {
+        evaluate: async (page: unknown, argument: unknown) => {
+          if (page === browserPhoneNumberIds) return argument;
+          assert.equal(page, browserGroupCreate);
+          creates.push(argument);
+          return { ok: true, gid: chatId, protocol: {} };
+        },
+      },
+    });
+    ready(client);
+  });
+  t.mock.method(whatsapp.Client.prototype, 'getChatById', async (id: string) =>
+    (id === chatId ? groupChat : { isGroup: false }) as unknown as Chat);
+  const leafRun = run(t, fixture.configPath);
+  await leafRun.line(/^whatsapp_leaf state=ready epoch=1$/);
+  const connection = fixture.core.connections[0]!;
+  const result = async (commandId: string, command: unknown, epoch = connection.epoch) => {
+    const answered = new Promise<Record<string, unknown>>(resolve => {
+      const check = (value: Record<string, unknown>) => {
+        if (value.kind !== 'group_result' || value.command_id !== commandId) return;
+        fixture.core.off('report', check);
+        resolve(value);
+      };
+      fixture.core.on('report', check);
+    });
+    fixture.core.send(connection, {
+      schema_version: 1, kind: 'group_command', account_id: accountId, session_epoch: epoch, command_id: commandId, command,
+    });
+    const { observed_at_ms: observed, ...rest } = await answered;
+    assert.match(String(observed), /^[1-9][0-9]*$/);
+    return rest;
+  };
+  const create = { type: 'create_group', request_id: 'synthetic-request', title, participants: [member], admins: [member] };
+  const members = [{ participant_id: ownId, admin: true }, { participant_id: member, admin: true }];
+  const envelope = { schema_version: 1, kind: 'group_result', account_id: accountId, session_epoch: connection.epoch };
+  assert.deepEqual(await result('group-1', create), {
+    ...envelope, command_id: 'group-1', result: { state: 'created', request_id: 'synthetic-request', chat_id: chatId, source: 'provider', members },
+  });
+  assert.deepEqual(await result('group-2', create), {
+    ...envelope, command_id: 'group-2', result: { state: 'created', request_id: 'synthetic-request', chat_id: chatId, source: 'journal', members },
+  });
+  assert.deepEqual(await result('group-3', { type: 'group_metadata', chat_id: chatId }), {
+    ...envelope, command_id: 'group-3', result: { state: 'metadata', chat_id: chatId, creator_id: ownId, members },
+  });
+  assert.deepEqual(await result('group-4', create, '999'), {
+    ...envelope, session_epoch: '999', command_id: 'group-4',
+    result: { state: 'failed', code: 'session_fence_mismatch', dispatch: 'not_attempted' },
+  });
+  assert.deepEqual(creates, [{ title, participantIds: [member] }]);
+  const journal = join(fixture.dir, 'state', 'group-journal');
+  assert.equal((await lstat(journal)).mode & 0o777, 0o700);
+  const files = await readdir(journal);
+  assert.equal(files.length, 1);
+  assert.equal((await lstat(join(journal, files[0]!))).mode & 0o777, 0o600);
+  assert(!leafRun.lines.some(line => line.includes(chatId) || line.includes(member) || line.includes(title)));
+  leafRun.shutdown.abort();
+  assert.equal(await leafRun.exit, EXIT_OK);
+});
+
 for (const [name, start] of [
   ['auth_failure', (client: Client) => { setImmediate(() => client.emit('auth_failure', 'existing_whatsapp_authentication_required')); }],
   ['qr', (client: Client) => { setImmediate(() => client.emit('qr', 'synthetic-qr')); }],
@@ -283,6 +363,17 @@ for (const [name, start] of [
     assert.deepEqual(sessions, ['connecting', 'authentication_required']);
   });
 }
+
+test('a group journal directory that others can access exits 78 before Core is asked', { timeout: 20_000 }, async t => {
+  const fixture = await leaf(t);
+  await mkdir(join(fixture.dir, 'state', 'group-journal'), { mode: 0o700 });
+  await chmod(join(fixture.dir, 'state', 'group-journal'), 0o750);
+  mockBrowser(t, fixture.events);
+  const leafRun = run(t, fixture.configPath);
+  assert.equal(await leafRun.exit, EXIT_CONFIG);
+  assert(leafRun.lines.includes('ALERT whatsapp_leaf config_invalid reason=invalid_group_journal_directory'));
+  assert.deepEqual(fixture.events, []);
+});
 
 test('a missing LocalAuth profile exits 78 before Chrome starts and without reopening', { timeout: 20_000 }, async t => {
   const fixture = await leaf(t);
