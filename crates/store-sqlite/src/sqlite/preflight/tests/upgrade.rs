@@ -209,6 +209,11 @@ async fn populated_payload_prefix_upgrade_preserves_all_rows_and_foreign_links()
         "whatsapp_send_files",
         "whatsapp_send_attempts",
         "whatsapp_send_evidence",
+        "mcp_oauth_clients",
+        "delegated_agent_grants",
+        "mcp_oauth_codes",
+        "mcp_oauth_tokens",
+        "mcp_oauth_consents",
     ] {
         expected.insert(table.into(), vec![]);
     }

@@ -36,6 +36,7 @@ use sqlx::{
 };
 use std::{path::Path, time::Duration};
 use uuid::Uuid;
+pub mod mcp_oauth;
 pub mod postfix_mail;
 pub mod tracker;
 pub use tracker::{ScanRecord, ScannedMessage, TrackerCaller, TrackerConfig};

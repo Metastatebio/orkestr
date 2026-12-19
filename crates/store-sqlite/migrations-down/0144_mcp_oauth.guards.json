@@ -1,0 +1,9 @@
+{
+  "must_be_empty": [
+    "mcp_oauth_consents",
+    "mcp_oauth_tokens",
+    "mcp_oauth_codes",
+    "delegated_agent_grants",
+    "mcp_oauth_clients"
+  ]
+}

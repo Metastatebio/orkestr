@@ -1,0 +1,825 @@
+//! Core-owned OAuth 2.1 state for remote MCP clients: registered clients,
+//! delegated-agent grants, single-use authorization codes, access and refresh
+//! tokens, and owner consents. Codes, tokens, consent ids, client secrets and
+//! owner sessions are stored only as lowercase SHA-256 hex. A token is valid
+//! only while its grant is enabled, unrevoked and unexpired, and never past
+//! the grant's expiry.
+
+mod import;
+#[cfg(test)]
+pub(crate) mod tests;
+
+use crate::{db, Store};
+use base64::{engine::general_purpose::URL_SAFE_NO_PAD, Engine as _};
+use orkestr_v2_application::{Result, StoreError};
+use ring::rand::{SecureRandom, SystemRandom};
+use sha2::{Digest, Sha256};
+use sqlx::{sqlite::SqliteRow, Row};
+
+pub use import::{ImportReport, V1Client, V1Grant, V1OAuthState, V1Permission, V1Token};
+
+/// Scopes a remote MCP client can hold, in the order they are offered.
+pub const SCOPES: [&str; 3] = ["threads:read", "threads:comment", "threads:message"];
+pub const CODE_TTL_MS: i64 = 5 * 60 * 1000;
+pub const ACCESS_TTL_MS: i64 = 60 * 60 * 1000;
+pub const REFRESH_TTL_MS: i64 = 30 * 24 * 60 * 60 * 1000;
+pub const GRANT_TTL_MS: i64 = 90 * 24 * 60 * 60 * 1000;
+pub const CONSENT_TTL_MS: i64 = 10 * 60 * 1000;
+/// Registered clients beyond this count are evicted oldest first.
+pub const MAX_CLIENTS: i64 = 200;
+/// Issuer and auth method every delegated-agent grant carries, as in V1.
+pub const ISSUER: &str = "orkestr";
+pub const AUTH_METHOD: &str = "orkestr-oauth";
+
+/// Lowercase SHA-256 hex, the only stored form of a secret value.
+pub fn secret_hash(value: &str) -> String {
+    format!("{:x}", Sha256::digest(value.as_bytes()))
+}
+
+/// The PKCE S256 challenge of a code verifier (RFC 7636).
+pub fn pkce_s256(verifier: &str) -> String {
+    URL_SAFE_NO_PAD.encode(Sha256::digest(verifier.as_bytes()))
+}
+
+/// Client id and secret of an HTTP Basic `Authorization` value. Both parts are
+/// form-encoded (RFC 6749 section 2.3.1).
+pub fn basic_credentials(value: &str) -> Option<(String, String)> {
+    use base64::engine::general_purpose::STANDARD;
+    let encoded = value
+        .strip_prefix("Basic ")
+        .or_else(|| value.strip_prefix("basic "))?;
+    let decoded = String::from_utf8(STANDARD.decode(encoded.trim()).ok()?).ok()?;
+    let (id, secret) = decoded.split_once(':').unwrap_or((&decoded, ""));
+    let form = |text: &str| -> Option<String> {
+        let text = text.replace('+', " ");
+        let bytes = text.as_bytes();
+        let mut out = Vec::with_capacity(bytes.len());
+        let mut index = 0;
+        while index < bytes.len() {
+            if bytes[index] == b'%' {
+                let hex = std::str::from_utf8(bytes.get(index + 1..index + 3)?).ok()?;
+                out.push(u8::from_str_radix(hex, 16).ok()?);
+                index += 3;
+            } else {
+                out.push(bytes[index]);
+                index += 1;
+            }
+        }
+        String::from_utf8(out).ok()
+    };
+    Some((form(id)?, form(secret)?))
+}
+
+fn is_hash(value: &str) -> bool {
+    value.len() == 64
+        && value
+            .bytes()
+            .all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f'))
+}
+
+/// `<prefix>_<43 base64url characters>` from 32 random bytes.
+pub fn random_secret(prefix: &str) -> Result<String> {
+    let mut bytes = [0u8; 32];
+    SystemRandom::new()
+        .fill(&mut bytes)
+        .map_err(|_| StoreError::Unavailable)?;
+    Ok(format!("{prefix}_{}", URL_SAFE_NO_PAD.encode(bytes)))
+}
+
+fn bounded(value: &str, max: usize) -> bool {
+    !value.is_empty() && value.len() <= max && !value.chars().any(char::is_control)
+}
+
+fn scopes_json(scopes: &[String]) -> Result<String> {
+    let mut seen = Vec::new();
+    for scope in scopes {
+        if !SCOPES.contains(&scope.as_str()) || seen.contains(scope) {
+            return Err(StoreError::Invalid);
+        }
+        seen.push(scope.clone());
+    }
+    if seen.is_empty() {
+        return Err(StoreError::Invalid);
+    }
+    serde_json::to_string(&seen).map_err(|_| StoreError::Invalid)
+}
+
+fn json_strings(raw: &str) -> Vec<String> {
+    serde_json::from_str(raw).unwrap_or_default()
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum AuthMethod {
+    None,
+    ClientSecretBasic,
+    ClientSecretPost,
+}
+
+impl AuthMethod {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::None => "none",
+            Self::ClientSecretBasic => "client_secret_basic",
+            Self::ClientSecretPost => "client_secret_post",
+        }
+    }
+
+    pub fn parse(value: &str) -> Option<Self> {
+        match value {
+            "none" => Some(Self::None),
+            "client_secret_basic" => Some(Self::ClientSecretBasic),
+            "client_secret_post" => Some(Self::ClientSecretPost),
+            _ => None,
+        }
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Client {
+    pub client_id: String,
+    pub client_name: String,
+    pub redirect_uris: Vec<String>,
+    pub auth_method: AuthMethod,
+    /// SHA-256 of the client secret; `None` for public clients.
+    pub secret_hash: Option<String>,
+}
+
+/// A thread permission of a grant: every thread of the owner, or named ones.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Permission {
+    All,
+    Threads(Vec<String>),
+}
+
+impl Permission {
+    fn to_json(&self) -> Result<String> {
+        match self {
+            Self::All => Ok("\"all\"".into()),
+            Self::Threads(ids) if ids.iter().all(|id| bounded(id, 128)) => {
+                serde_json::to_string(ids).map_err(|_| StoreError::Invalid)
+            }
+            Self::Threads(_) => Err(StoreError::Invalid),
+        }
+    }
+
+    fn from_json(raw: &str) -> Self {
+        if raw == "\"all\"" {
+            Self::All
+        } else {
+            Self::Threads(json_strings(raw))
+        }
+    }
+
+    pub fn allows(&self, thread: &str) -> bool {
+        match self {
+            Self::All => true,
+            Self::Threads(ids) => ids.iter().any(|id| id == thread),
+        }
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Grant {
+    pub grant_id: String,
+    pub owner_id: String,
+    pub agent_id: String,
+    pub client_id: String,
+    pub client_name: String,
+    pub observe: Permission,
+    pub reply: Permission,
+    pub message: Permission,
+    pub whatsapp_read: Vec<String>,
+    pub created_at_ms: i64,
+    pub expires_at_ms: i64,
+}
+
+impl Grant {
+    fn valid(&self) -> bool {
+        self.agent_id == agent_id_for_client(&self.client_id)
+            && self.grant_id == grant_id_for_agent(&self.agent_id)
+            && bounded(&self.grant_id, 160)
+            && bounded(&self.owner_id, 256)
+            && bounded(&self.agent_id, 100)
+            && bounded(&self.client_id, 2048)
+            && bounded(&self.client_name, 80)
+            && self.whatsapp_read.iter().all(|a| bounded(a, 64))
+            && self.expires_at_ms > self.created_at_ms
+    }
+}
+
+/// Grant ids and agent ids follow the client id; a metadata-document client
+/// (an HTTPS URL) maps to a stable hash.
+pub fn agent_id_for_client(client_id: &str) -> String {
+    let plain = (1..=100).contains(&client_id.len())
+        && client_id
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'_' | b'.' | b'-'));
+    if plain {
+        client_id.to_owned()
+    } else {
+        format!("mcpdoc_{}", &secret_hash(client_id)[..24])
+    }
+}
+
+pub fn grant_id_for_agent(agent_id: &str) -> String {
+    format!("grant_{agent_id}")
+}
+
+/// What an authorization code was issued for.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct CodeRecord {
+    pub client_id: String,
+    pub grant_id: String,
+    pub redirect_uri: String,
+    pub code_challenge: String,
+    pub resource: String,
+    pub scopes: Vec<String>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ConsentRecord {
+    pub request: String,
+    pub whatsapp_read: Vec<String>,
+}
+
+/// Raw token values returned once to the client; only their hashes persist.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct TokenPair {
+    pub access_token: String,
+    pub refresh_token: String,
+    pub expires_in_s: i64,
+    pub scopes: Vec<String>,
+}
+
+/// The delegated-agent identity behind a valid access token.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Principal {
+    pub client_id: String,
+    pub scopes: Vec<String>,
+    pub grant: Grant,
+}
+
+/// Which grant permission a thread operation uses.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Access {
+    Observe,
+    Reply,
+    Message,
+}
+
+/// A conversation a grant reaches, with the V1 thread it came from.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct BridgeConversation {
+    pub conversation_id: String,
+    pub v1_thread_id: String,
+    pub name: String,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Connection {
+    pub grant_id: String,
+    pub agent_id: String,
+    pub client_name: String,
+    pub created_at_ms: i64,
+    pub expires_at_ms: i64,
+}
+
+fn grant_row(row: &SqliteRow) -> Grant {
+    Grant {
+        grant_id: row.get("grant_id"),
+        owner_id: row.get("owner_id"),
+        agent_id: row.get("agent_id"),
+        client_id: row.get("client_id"),
+        client_name: row.get("client_name"),
+        observe: Permission::from_json(row.get("observe")),
+        reply: Permission::from_json(row.get("reply")),
+        message: Permission::from_json(row.get("message")),
+        whatsapp_read: json_strings(row.get("whatsapp_read")),
+        created_at_ms: row.get("created_at_ms"),
+        expires_at_ms: row.get("expires_at_ms"),
+    }
+}
+
+const GRANT_COLUMNS: &str = "g.grant_id, g.owner_id, g.agent_id, g.client_id, g.client_name,
+    g.observe, g.reply, g.message, g.whatsapp_read, g.created_at_ms, g.expires_at_ms";
+
+impl Store {
+    /// The installation's owner; `owners` holds at most one row.
+    pub async fn mcp_single_owner(&self) -> Result<Option<String>> {
+        sqlx::query_scalar("SELECT id FROM owners LIMIT 1")
+            .fetch_optional(&self.pool)
+            .await
+            .map_err(db)
+    }
+
+    /// Register a dynamic client. Evicts the oldest registered clients beyond
+    /// [`MAX_CLIENTS`].
+    pub async fn mcp_register_client(&self, client: &Client, now_ms: i64) -> Result<()> {
+        let uris = &client.redirect_uris;
+        if !bounded(&client.client_id, 100)
+            || !bounded(&client.client_name, 80)
+            || !(1..=5).contains(&uris.len())
+            || !uris.iter().all(|uri| bounded(uri, 2048))
+            || (client.auth_method == AuthMethod::None) != client.secret_hash.is_none()
+            || !client.secret_hash.as_deref().is_none_or(is_hash)
+        {
+            return Err(StoreError::Invalid);
+        }
+        let mut tx = self.pool.begin_with("BEGIN IMMEDIATE").await.map_err(db)?;
+        sqlx::query(
+            "INSERT INTO mcp_oauth_clients
+                (client_id, client_name, redirect_uris, auth_method, secret_hash, origin, created_at_ms)
+             VALUES (?, ?, ?, ?, ?, 'registered', ?)",
+        )
+        .bind(&client.client_id)
+        .bind(&client.client_name)
+        .bind(serde_json::to_string(uris).map_err(|_| StoreError::Invalid)?)
+        .bind(client.auth_method.as_str())
+        .bind(&client.secret_hash)
+        .bind(now_ms)
+        .execute(&mut *tx)
+        .await
+        .map_err(|_| StoreError::Conflict)?;
+        sqlx::query(
+            "DELETE FROM mcp_oauth_clients WHERE client_id IN (
+                SELECT client_id FROM mcp_oauth_clients
+                 ORDER BY created_at_ms DESC, rowid DESC LIMIT -1 OFFSET ?)",
+        )
+        .bind(MAX_CLIENTS)
+        .execute(&mut *tx)
+        .await
+        .map_err(db)?;
+        tx.commit().await.map_err(db)
+    }
+
+    pub async fn mcp_client(&self, client_id: &str) -> Result<Option<Client>> {
+        let row = sqlx::query(
+            "SELECT client_id, client_name, redirect_uris, auth_method, secret_hash
+               FROM mcp_oauth_clients WHERE client_id = ?",
+        )
+        .bind(client_id)
+        .fetch_optional(&self.pool)
+        .await
+        .map_err(db)?;
+        Ok(row.map(|row| Client {
+            client_id: row.get("client_id"),
+            client_name: row.get("client_name"),
+            redirect_uris: json_strings(row.get("redirect_uris")),
+            auth_method: AuthMethod::parse(row.get("auth_method")).unwrap_or(AuthMethod::None),
+            secret_hash: row.get("secret_hash"),
+        }))
+    }
+
+    /// Store a consent shown to the signed-in owner; the id is single use and
+    /// bound to that owner session.
+    pub async fn mcp_save_consent(
+        &self,
+        consent_id: &str,
+        owner_id: &str,
+        session: &str,
+        request: &str,
+        whatsapp_read: &[String],
+        now_ms: i64,
+    ) -> Result<()> {
+        if consent_id.is_empty() || session.is_empty() || request.len() > 8192 {
+            return Err(StoreError::Invalid);
+        }
+        sqlx::query("DELETE FROM mcp_oauth_consents WHERE expires_at_ms <= ?")
+            .bind(now_ms)
+            .execute(&self.pool)
+            .await
+            .map_err(db)?;
+        sqlx::query(
+            "INSERT INTO mcp_oauth_consents
+                (consent_hash, owner_id, session_hash, request, whatsapp_read, expires_at_ms)
+             VALUES (?, ?, ?, ?, ?, ?)",
+        )
+        .bind(secret_hash(consent_id))
+        .bind(owner_id)
+        .bind(secret_hash(session))
+        .bind(request)
+        .bind(serde_json::to_string(whatsapp_read).map_err(|_| StoreError::Invalid)?)
+        .bind(now_ms + CONSENT_TTL_MS)
+        .execute(&self.pool)
+        .await
+        .map_err(|_| StoreError::Invalid)?;
+        Ok(())
+    }
+
+    /// Consume a consent id. It is removed whether or not it matches, so it
+    /// can be decided once only.
+    pub async fn mcp_take_consent(
+        &self,
+        consent_id: &str,
+        owner_id: &str,
+        session: &str,
+        now_ms: i64,
+    ) -> Result<Option<ConsentRecord>> {
+        let row = sqlx::query(
+            "DELETE FROM mcp_oauth_consents WHERE consent_hash = ?
+             RETURNING owner_id, session_hash, request, whatsapp_read, expires_at_ms",
+        )
+        .bind(secret_hash(consent_id))
+        .fetch_optional(&self.pool)
+        .await
+        .map_err(db)?;
+        Ok(row
+            .filter(|row| {
+                row.get::<&str, _>("owner_id") == owner_id
+                    && row.get::<&str, _>("session_hash") == secret_hash(session)
+                    && row.get::<i64, _>("expires_at_ms") > now_ms
+            })
+            .map(|row| ConsentRecord {
+                request: row.get("request"),
+                whatsapp_read: json_strings(row.get("whatsapp_read")),
+            }))
+    }
+
+    /// Create or replace the owner's grant for one agent after consent. The
+    /// grant id is stable per agent, so earlier tokens follow the new expiry.
+    pub async fn mcp_upsert_grant(&self, grant: &Grant) -> Result<()> {
+        if !grant.valid() {
+            return Err(StoreError::Invalid);
+        }
+        sqlx::query(
+            "INSERT INTO delegated_agent_grants
+                (grant_id, owner_id, agent_id, client_id, client_name, issuer, auth_method,
+                 observe, reply, message, whatsapp_read, origin, created_at_ms, expires_at_ms,
+                 revoked_at_ms)
+             VALUES (?, ?, ?, ?, ?, 'orkestr', 'orkestr-oauth', ?, ?, ?, ?, 'consent', ?, ?, NULL)
+             ON CONFLICT (grant_id) DO UPDATE SET
+                owner_id = excluded.owner_id, agent_id = excluded.agent_id,
+                client_id = excluded.client_id, client_name = excluded.client_name,
+                observe = excluded.observe, reply = excluded.reply, message = excluded.message,
+                whatsapp_read = excluded.whatsapp_read, origin = 'consent',
+                created_at_ms = excluded.created_at_ms, expires_at_ms = excluded.expires_at_ms,
+                revoked_at_ms = NULL",
+        )
+        .bind(&grant.grant_id)
+        .bind(&grant.owner_id)
+        .bind(&grant.agent_id)
+        .bind(&grant.client_id)
+        .bind(&grant.client_name)
+        .bind(grant.observe.to_json()?)
+        .bind(grant.reply.to_json()?)
+        .bind(grant.message.to_json()?)
+        .bind(serde_json::to_string(&grant.whatsapp_read).map_err(|_| StoreError::Invalid)?)
+        .bind(grant.created_at_ms)
+        .bind(grant.expires_at_ms)
+        .execute(&self.pool)
+        .await
+        .map_err(|_| StoreError::Conflict)?;
+        Ok(())
+    }
+
+    /// Store an authorization code for a live grant. Returns the raw code.
+    pub async fn mcp_issue_code(&self, record: &CodeRecord, now_ms: i64) -> Result<String> {
+        let scopes = scopes_json(&record.scopes)?;
+        if !bounded(&record.redirect_uri, 2048)
+            || !(43..=128).contains(&record.code_challenge.len())
+            || !bounded(&record.resource, 2048)
+        {
+            return Err(StoreError::Invalid);
+        }
+        let code = random_secret("mca")?;
+        sqlx::query("DELETE FROM mcp_oauth_codes WHERE expires_at_ms <= ?")
+            .bind(now_ms)
+            .execute(&self.pool)
+            .await
+            .map_err(db)?;
+        let inserted = sqlx::query(
+            "INSERT INTO mcp_oauth_codes
+                (code_hash, client_id, grant_id, redirect_uri, code_challenge, resource, scopes, expires_at_ms)
+             SELECT ?, ?, g.grant_id, ?, ?, ?, ?, ?
+               FROM delegated_agent_grants g
+              WHERE g.grant_id = ? AND g.client_id = ? AND g.revoked_at_ms IS NULL
+                AND g.expires_at_ms > ?",
+        )
+        .bind(secret_hash(&code))
+        .bind(&record.client_id)
+        .bind(&record.redirect_uri)
+        .bind(&record.code_challenge)
+        .bind(&record.resource)
+        .bind(scopes)
+        .bind(now_ms + CODE_TTL_MS)
+        .bind(&record.grant_id)
+        .bind(&record.client_id)
+        .bind(now_ms)
+        .execute(&self.pool)
+        .await
+        .map_err(db)?;
+        if inserted.rows_affected() != 1 {
+            return Err(StoreError::NotFound);
+        }
+        Ok(code)
+    }
+
+    /// Consume an authorization code. It is removed on first presentation;
+    /// an expired code returns nothing.
+    pub async fn mcp_take_code(&self, code: &str, now_ms: i64) -> Result<Option<CodeRecord>> {
+        let row = sqlx::query(
+            "DELETE FROM mcp_oauth_codes WHERE code_hash = ?
+             RETURNING client_id, grant_id, redirect_uri, code_challenge, resource, scopes, expires_at_ms",
+        )
+        .bind(secret_hash(code))
+        .fetch_optional(&self.pool)
+        .await
+        .map_err(db)?;
+        Ok(row
+            .filter(|row| row.get::<i64, _>("expires_at_ms") > now_ms)
+            .map(|row| CodeRecord {
+                client_id: row.get("client_id"),
+                grant_id: row.get("grant_id"),
+                redirect_uri: row.get("redirect_uri"),
+                code_challenge: row.get("code_challenge"),
+                resource: row.get("resource"),
+                scopes: json_strings(row.get("scopes")),
+            }))
+    }
+
+    /// Issue an access and refresh token for a live grant. Both expire no
+    /// later than the grant.
+    pub async fn mcp_issue_tokens(
+        &self,
+        client_id: &str,
+        grant_id: &str,
+        resource: &str,
+        scopes: &[String],
+        now_ms: i64,
+    ) -> Result<TokenPair> {
+        let mut tx = self.pool.begin_with("BEGIN IMMEDIATE").await.map_err(db)?;
+        let pair = issue_pair(&mut *tx, client_id, grant_id, resource, scopes, now_ms).await?;
+        tx.commit().await.map_err(db)?;
+        Ok(pair)
+    }
+
+    /// Rotate a refresh token: the presented token is removed and a new pair
+    /// with the same grant, resource and scopes is issued. A token of another
+    /// client is left in place and refused.
+    pub async fn mcp_refresh(
+        &self,
+        refresh_token: &str,
+        client_id: &str,
+        now_ms: i64,
+    ) -> Result<Option<TokenPair>> {
+        let mut tx = self.pool.begin_with("BEGIN IMMEDIATE").await.map_err(db)?;
+        let row = sqlx::query(
+            "SELECT client_id, grant_id, resource, scopes FROM mcp_oauth_tokens
+              WHERE token_hash = ? AND kind = 'refresh' AND expires_at_ms > ?",
+        )
+        .bind(secret_hash(refresh_token))
+        .bind(now_ms)
+        .fetch_optional(&mut *tx)
+        .await
+        .map_err(db)?;
+        let Some(row) = row.filter(|row| row.get::<&str, _>("client_id") == client_id) else {
+            return Ok(None);
+        };
+        sqlx::query("DELETE FROM mcp_oauth_tokens WHERE token_hash = ?")
+            .bind(secret_hash(refresh_token))
+            .execute(&mut *tx)
+            .await
+            .map_err(db)?;
+        let scopes = json_strings(row.get("scopes"));
+        let pair = match issue_pair(
+            &mut *tx,
+            client_id,
+            row.get("grant_id"),
+            row.get("resource"),
+            &scopes,
+            now_ms,
+        )
+        .await
+        {
+            Ok(pair) => pair,
+            Err(StoreError::NotFound) => {
+                // The grant is gone: the presented token stays consumed.
+                tx.commit().await.map_err(db)?;
+                return Ok(None);
+            }
+            Err(error) => return Err(error),
+        };
+        tx.commit().await.map_err(db)?;
+        Ok(Some(pair))
+    }
+
+    /// RFC 7009 revocation: remove the token if it exists.
+    pub async fn mcp_revoke_token(&self, token: &str) -> Result<()> {
+        sqlx::query("DELETE FROM mcp_oauth_tokens WHERE token_hash = ?")
+            .bind(secret_hash(token))
+            .execute(&self.pool)
+            .await
+            .map_err(db)?;
+        Ok(())
+    }
+
+    /// Resolve a bearer for `resource`. Nothing is cached: a revoked, expired
+    /// or replaced grant takes effect on the next request.
+    pub async fn mcp_principal(
+        &self,
+        access_token: &str,
+        resource: &str,
+        now_ms: i64,
+    ) -> Result<Option<Principal>> {
+        let row = sqlx::query(&format!(
+            "SELECT t.client_id AS token_client, t.scopes, {GRANT_COLUMNS}
+               FROM mcp_oauth_tokens t
+               JOIN delegated_agent_grants g ON g.grant_id = t.grant_id
+               JOIN owners o ON o.id = g.owner_id
+              WHERE t.token_hash = ? AND t.kind = 'access' AND t.resource = ?
+                AND t.expires_at_ms > ? AND g.revoked_at_ms IS NULL AND g.expires_at_ms > ?
+                AND g.client_id = t.client_id AND g.issuer = 'orkestr'
+                AND g.auth_method = 'orkestr-oauth'"
+        ))
+        .bind(secret_hash(access_token))
+        .bind(resource)
+        .bind(now_ms)
+        .bind(now_ms)
+        .fetch_optional(&self.pool)
+        .await
+        .map_err(db)?;
+        // As in V1, the principal's agent id must be the grant's.
+        Ok(row
+            .map(|row| Principal {
+                client_id: row.get("token_client"),
+                scopes: json_strings(row.get("scopes")),
+                grant: grant_row(&row),
+            })
+            .filter(|p| p.grant.agent_id == agent_id_for_client(&p.client_id)))
+    }
+
+    /// The conversations a grant reaches for one permission: only the grant
+    /// owner's conversations that came from a V1 thread and are neither hidden
+    /// nor archived. A V2-only conversation is never included; `all` means
+    /// all of that set, a list means the listed threads within it.
+    pub async fn mcp_bridge_conversations(
+        &self,
+        grant: &Grant,
+        access: Access,
+    ) -> Result<Vec<BridgeConversation>> {
+        let rows = sqlx::query(
+            "SELECT d.conversation_id, l.source_thread_id, d.name
+               FROM conversation_directory d
+               JOIN conversation_lineage l
+                 ON l.owner_id = d.owner_id AND l.conversation_id = d.conversation_id
+              WHERE d.owner_id = ?
+                AND NOT EXISTS (SELECT 1 FROM sidebar_hidden_entries h
+                                 WHERE h.owner_id = d.owner_id
+                                   AND h.entry_key IN ('v2:' || d.conversation_id,
+                                                       'v1:' || l.source_thread_id))
+              ORDER BY d.row_sequence",
+        )
+        .bind(&grant.owner_id)
+        .fetch_all(&self.pool)
+        .await
+        .map_err(db)?;
+        let permission = match access {
+            Access::Observe => &grant.observe,
+            Access::Reply => &grant.reply,
+            Access::Message => &grant.message,
+        };
+        Ok(rows
+            .iter()
+            .map(|row| BridgeConversation {
+                conversation_id: row.get("conversation_id"),
+                v1_thread_id: row.get("source_thread_id"),
+                name: row.get("name"),
+            })
+            .filter(|c| permission.allows(&c.v1_thread_id) || permission.allows(&c.conversation_id))
+            .collect())
+    }
+
+    /// One conversation of [`Store::mcp_bridge_conversations`], named by its
+    /// V1 thread id or its conversation id.
+    pub async fn mcp_bridge_conversation(
+        &self,
+        grant: &Grant,
+        access: Access,
+        thread: &str,
+    ) -> Result<Option<BridgeConversation>> {
+        Ok(self
+            .mcp_bridge_conversations(grant, access)
+            .await?
+            .into_iter()
+            .find(|c| c.v1_thread_id == thread || c.conversation_id == thread))
+    }
+
+    /// The owner's live connections, newest first.
+    pub async fn mcp_connections(&self, owner_id: &str, now_ms: i64) -> Result<Vec<Connection>> {
+        let rows = sqlx::query(
+            "SELECT grant_id, agent_id, client_name, created_at_ms, expires_at_ms
+               FROM delegated_agent_grants
+              WHERE owner_id = ? AND revoked_at_ms IS NULL AND expires_at_ms > ?
+              ORDER BY created_at_ms DESC, grant_id",
+        )
+        .bind(owner_id)
+        .bind(now_ms)
+        .fetch_all(&self.pool)
+        .await
+        .map_err(db)?;
+        Ok(rows
+            .iter()
+            .map(|row| Connection {
+                grant_id: row.get("grant_id"),
+                agent_id: row.get("agent_id"),
+                client_name: row.get("client_name"),
+                created_at_ms: row.get("created_at_ms"),
+                expires_at_ms: row.get("expires_at_ms"),
+            })
+            .collect())
+    }
+
+    /// Revoke one of the owner's connections: the grant is marked revoked and
+    /// every code and token of it is removed in the same transaction.
+    pub async fn mcp_revoke_connection(
+        &self,
+        owner_id: &str,
+        grant_id: &str,
+        now_ms: i64,
+    ) -> Result<bool> {
+        let mut tx = self.pool.begin_with("BEGIN IMMEDIATE").await.map_err(db)?;
+        let revoked = sqlx::query(
+            "UPDATE delegated_agent_grants SET revoked_at_ms = ?
+              WHERE grant_id = ? AND owner_id = ? AND revoked_at_ms IS NULL",
+        )
+        .bind(now_ms)
+        .bind(grant_id)
+        .bind(owner_id)
+        .execute(&mut *tx)
+        .await
+        .map_err(db)?
+        .rows_affected()
+            == 1;
+        if revoked {
+            for table in ["mcp_oauth_tokens", "mcp_oauth_codes"] {
+                sqlx::query(&format!("DELETE FROM {table} WHERE grant_id = ?"))
+                    .bind(grant_id)
+                    .execute(&mut *tx)
+                    .await
+                    .map_err(db)?;
+            }
+        }
+        tx.commit().await.map_err(db)?;
+        Ok(revoked)
+    }
+}
+
+async fn issue_pair(
+    tx: &mut sqlx::SqliteConnection,
+    client_id: &str,
+    grant_id: &str,
+    resource: &str,
+    scopes: &[String],
+    now_ms: i64,
+) -> Result<TokenPair> {
+    let scopes_value = scopes_json(scopes)?;
+    if !bounded(client_id, 2048) || !bounded(resource, 2048) {
+        return Err(StoreError::Invalid);
+    }
+    let grant_expiry: Option<i64> = sqlx::query_scalar(
+        "SELECT expires_at_ms FROM delegated_agent_grants
+          WHERE grant_id = ? AND client_id = ? AND revoked_at_ms IS NULL AND expires_at_ms > ?",
+    )
+    .bind(grant_id)
+    .bind(client_id)
+    .bind(now_ms)
+    .fetch_optional(&mut *tx)
+    .await
+    .map_err(db)?;
+    let Some(grant_expiry) = grant_expiry else {
+        return Err(StoreError::NotFound);
+    };
+    let access = random_secret("mat")?;
+    let refresh = random_secret("mrt")?;
+    let access_expiry = (now_ms + ACCESS_TTL_MS).min(grant_expiry);
+    for (kind, token, expiry) in [
+        ("access", &access, access_expiry),
+        (
+            "refresh",
+            &refresh,
+            (now_ms + REFRESH_TTL_MS).min(grant_expiry),
+        ),
+    ] {
+        sqlx::query(
+            "INSERT INTO mcp_oauth_tokens
+                (token_hash, kind, client_id, grant_id, resource, scopes, origin, expires_at_ms)
+             VALUES (?, ?, ?, ?, ?, ?, 'issued', ?)",
+        )
+        .bind(secret_hash(token))
+        .bind(kind)
+        .bind(client_id)
+        .bind(grant_id)
+        .bind(resource)
+        .bind(&scopes_value)
+        .bind(expiry)
+        .execute(&mut *tx)
+        .await
+        .map_err(db)?;
+    }
+    Ok(TokenPair {
+        access_token: access,
+        refresh_token: refresh,
+        expires_in_s: (access_expiry - now_ms) / 1000,
+        scopes: scopes.to_vec(),
+    })
+}
