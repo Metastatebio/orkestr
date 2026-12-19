@@ -1,6 +1,6 @@
 use super::*;
 use orkestr_v2_contracts::ledger::whatsapp_goals::{
-    WhatsappGoalCommandRequest, WhatsappGoals, WhatsappGoalsFooter,
+    WhatsappGoalCommandRequest, WhatsappGoalSource, WhatsappGoals, WhatsappGoalsFooter,
 };
 
 #[derive(serde::Serialize)]
@@ -20,6 +20,10 @@ pub(super) fn router() -> Router<AppState> {
             "/api/v2/conversations/{id}/ledger/whatsapp/goals/commands",
             post(command),
         )
+        .route(
+            "/api/v2/conversations/{id}/ledger/whatsapp/goals/sources",
+            post(source),
+        )
 }
 
 async fn goals(
@@ -38,6 +42,33 @@ async fn goals(
         summary: &page.footer,
     };
     Ok(([(header::CACHE_CONTROL, "no-store")], Json(response)).into_response())
+}
+
+/// Register the owner's goal action as a retired Core message. The returned
+/// `message_id` is the `source_message_id` of the matching `/commands` call.
+async fn source(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    Path(id): Path<String>,
+    request: Result<Json<WhatsappGoalSource>, JsonRejection>,
+) -> Result<Response, Error> {
+    let (owner, credential) = owner_credential(&state, &headers).await?;
+    let (message_id, duplicate) = state
+        .store
+        .ledger_whatsapp_goal_source(&credential, &owner, &conversation(&id)?, &body(request)?)
+        .await
+        .map_err(adapter_failure)?;
+    let status = if duplicate {
+        StatusCode::OK
+    } else {
+        StatusCode::CREATED
+    };
+    Ok((
+        status,
+        [(header::CACHE_CONTROL, "no-store")],
+        Json(serde_json::json!({"message_id": message_id})),
+    )
+        .into_response())
 }
 
 async fn command(

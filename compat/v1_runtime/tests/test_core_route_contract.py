@@ -1,0 +1,71 @@
+"""Keep the adapter's Core route allowlist equal to the shared route contract.
+
+Core's `adapter_routes_tests.rs` checks that Core routes every entry of the
+same contract, so a route the adapter calls cannot go missing in Core.
+"""
+import ast
+import json
+from pathlib import Path
+from types import SimpleNamespace
+import unittest
+
+from v2.compat.v1_runtime import goals_tasks_client, rust_client
+from v2.compat.v1_runtime.rust_client import ClientError, RustClient
+
+CONTRACT = json.loads((Path(__file__).resolve().parents[3] / "tests/contracts/whatsapp/v1/adapter-core-routes.json")
+                      .read_text(encoding="utf-8"))
+SAMPLE = "00000000-0000-4000-8000-000000000009"
+
+
+def contract_routes(name):
+    return {(route["method"], route["path"]) for route in CONTRACT[name]}
+
+
+def allowlisted_routes():
+    """The fixed routes `RustClient._path` accepts, read from its source."""
+    tree = ast.parse(Path(rust_client.__file__).read_text(encoding="utf-8"))
+    method = next(node for node in ast.walk(tree) if isinstance(node, ast.FunctionDef) and node.name == "_path")
+    routes = set()
+
+    def is_path(node):
+        return isinstance(node, ast.Attribute) and node.attr == "path" and \
+            isinstance(node.value, ast.Name) and node.value.id == "path"
+
+    for node in ast.walk(method):
+        if isinstance(node, ast.Assign) and any(isinstance(t, ast.Name) and t.id == "read" for t in node.targets):
+            routes |= {("GET", key) for key in ast.literal_eval(node.value).keys()}
+        elif isinstance(node, ast.Compare) and is_path(node.left) and len(node.ops) == 1:
+            comparator = node.comparators[0]
+            if isinstance(node.ops[0], ast.In) and isinstance(comparator, ast.Tuple):
+                routes |= {("POST", value) for value in ast.literal_eval(comparator)}
+            elif isinstance(node.ops[0], ast.Eq) and isinstance(comparator, ast.Constant):
+                routes.add(("POST", comparator.value))
+    return routes
+
+
+class CoreRouteContractTests(unittest.TestCase):
+    def test_fixed_routes_equal_the_allowlist(self):
+        found = allowlisted_routes()
+        self.assertGreater(len(found), 25)
+        self.assertEqual(found, contract_routes("routes"))
+
+    def test_the_allowlist_accepts_every_contract_route(self):
+        client = SimpleNamespace(prefix=CONTRACT["prefix"].replace("{id}", SAMPLE))
+        for method, path in contract_routes("routes") | contract_routes("dynamic_routes"):
+            suffix = path.replace("{uuid}", SAMPLE).replace("{key}", "sample-key")
+            with self.subTest(method=method, path=path):
+                self.assertEqual(RustClient._path(client, method, suffix), client.prefix + suffix)
+        for method, suffix in (("POST", "/ledger/whatsapp/goals"), ("GET", "/ledger/whatsapp/goals/sources")):
+            with self.assertRaises(ClientError):
+                RustClient._path(client, method, suffix)
+
+    def test_goals_and_tasks_calls_are_in_the_contract(self):
+        routes = contract_routes("routes")
+        for resource in (goals_tasks_client.GOALS, goals_tasks_client.TASKS):
+            self.assertIn(("GET", resource), routes)
+            for action in ("/sources", "/commands"):
+                self.assertIn(("POST", resource + action), routes)
+
+
+if __name__ == "__main__":
+    unittest.main()
