@@ -9,8 +9,13 @@ use std::sync::{OnceLock, RwLock};
 
 #[derive(Default)]
 pub(crate) struct ChatRules {
-    manifest: RwLock<Option<BTreeMap<String, Option<String>>>>,
+    manifest: RwLock<Option<BTreeMap<String, ReviewedBinding>>>,
     new_chat_dir: OnceLock<PathBuf>,
+}
+
+struct ReviewedBinding {
+    instructions_path: Option<String>,
+    label_owner: bool,
 }
 
 pub(super) fn valid_path(path: &str) -> bool {
@@ -37,16 +42,24 @@ impl Store {
     /// before granting the route to Core. All supervisor handles share it.
     pub fn configure_whatsapp_route_rules(&self, manifest: &RouteManifest) -> Result<()> {
         manifest.validate()?;
-        let paths = manifest
+        let bindings = manifest
             .bindings
             .iter()
-            .map(|b| (b.binding_id.clone(), b.instructions_path.clone()))
+            .map(|binding| {
+                (
+                    binding.binding_id.clone(),
+                    ReviewedBinding {
+                        instructions_path: binding.instructions_path.clone(),
+                        label_owner: binding.label_owner,
+                    },
+                )
+            })
             .collect();
         *self
             .whatsapp_chat_rules
             .manifest
             .write()
-            .map_err(|_| StoreError::Unavailable)? = Some(paths);
+            .map_err(|_| StoreError::Unavailable)? = Some(bindings);
         Ok(())
     }
 
@@ -60,6 +73,14 @@ impl Store {
 }
 
 impl ChatRules {
+    pub(super) fn labels_owner(&self, binding: &str) -> Result<bool> {
+        let manifest = self.manifest.read().map_err(|_| StoreError::Unavailable)?;
+        Ok(manifest
+            .as_ref()
+            .and_then(|bindings| bindings.get(binding))
+            .is_some_and(|binding| binding.label_owner))
+    }
+
     fn configured(&self) -> Result<bool> {
         Ok(self
             .manifest
@@ -78,10 +99,12 @@ impl ChatRules {
     ) -> Result<Option<String>> {
         let reviewed = {
             let manifest = self.manifest.read().map_err(|_| StoreError::Unavailable)?;
-            let Some(paths) = manifest.as_ref() else {
+            let Some(bindings) = manifest.as_ref() else {
                 return Ok(None);
             };
-            paths.get(binding).cloned()
+            bindings
+                .get(binding)
+                .map(|entry| entry.instructions_path.clone())
         };
         let path = match (reviewed, self.new_chat_dir.get()) {
             (Some(path), _) => path,

@@ -51,6 +51,9 @@ pub struct ManifestBinding {
     pub attachments_enabled: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub instructions_path: Option<String>,
+    /// Keep the owner's Legacy intake label when the policy lists denied participants.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub label_owner: bool,
     pub aliases: Vec<ManifestAlias>,
 }
 

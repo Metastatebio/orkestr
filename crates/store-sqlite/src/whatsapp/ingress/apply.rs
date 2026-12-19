@@ -63,6 +63,7 @@ pub(super) async fn commit_input(
     }
     let reply = resolve_quote(tx, binding_id, quote.as_ref()).await?;
     let labelled = author == InputAuthor::Member
+        || rules.labels_owner(binding_id)?
         || sqlx::query_scalar::<_, bool>(
             "SELECT EXISTS(SELECT 1 FROM whatsapp_ingress_aliases
                            WHERE binding_id=? AND active=1 AND role='member')",

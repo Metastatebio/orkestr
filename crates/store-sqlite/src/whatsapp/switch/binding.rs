@@ -146,6 +146,7 @@ impl Store {
                     .map_err(|_| StoreError::Unavailable)?,
                 attachments_enabled: row.get("attachments_enabled"),
                 instructions_path: None,
+                label_owner: false,
                 aliases: aliases
                     .into_iter()
                     .map(|(sender_id, participant_id, role, label)| ManifestAlias {
@@ -191,6 +192,7 @@ mod tests {
             pending_limit: 24,
             attachments_enabled: true,
             instructions_path: None,
+            label_owner: false,
             aliases: vec![owner_alias("10000000001@c.us")],
         }
     }

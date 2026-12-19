@@ -84,6 +84,7 @@ impl Rehearsal {
                     pending_limit: 8,
                     attachments_enabled: true,
                     instructions_path: None,
+                    label_owner: false,
                     aliases: vec![
                         alias("owner@c.us", "owner", ManifestRole::Owner, "Owner"),
                         alias("owner@lid", "owner", ManifestRole::Owner, "Owner"),
