@@ -213,10 +213,12 @@ class LocalInstaller(unittest.TestCase):
         self.assertNotIn('Setup page answered', result.stdout)
 
     def test_page_failure_keeps_installation_and_does_not_claim_readiness(self):
-        result, state = self.run_install({'fail': 'page'}, '--timeout', '1')
+        # This also sets the deadline for each fake Docker command before curl.
+        result, state = self.run_install({'fail': 'page'}, '--timeout', '5', timeout=20)
         self.assertEqual(result.returncode, 2)
         self.assertIn('Keep the container and volumes', result.stderr)
         self.assertEqual([c[1] for c in self.mutations(state)], ['pull', 'run'])
+        self.assertTrue(any(c[0] == 'curl' for c in state['calls']))
         self.assertNotIn('Setup page answered', result.stdout)
 
     def test_hung_context_engine_pull_and_start_are_bounded_and_reaped(self):
