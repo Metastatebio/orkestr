@@ -353,6 +353,10 @@ impl Store {
                     Some(InputAuthor::V1Owner | InputAuthor::V1Agent | InputAuthor::V1External)
                 )
                 || !origin.valid()
+                || origin
+                    .request_spans
+                    .as_ref()
+                    .is_some_and(|spans| spans.slices(&input.text).is_none())
             {
                 return Err(StoreError::Invalid);
             }

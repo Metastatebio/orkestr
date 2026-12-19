@@ -2,6 +2,10 @@ use super::{
     fixture::Case,
     ingress_commands::{admitted, Ingress, OWNER},
 };
+use axum::{
+    body::{to_bytes, Body},
+    http::{Request, StatusCode},
+};
 use orkestr_v2_contracts::capability::registry::InvocationOutcome;
 use orkestr_v2_store_sqlite::capability_registry::{
     core_calls::{CallSource, CoreCallRequest, CoreCallSettlement, CoreCallStatus},
@@ -11,7 +15,9 @@ use orkestr_v2_store_sqlite::whatsapp_egress::{
     enroll_whatsapp_egress_policy_in, EgressSettings, NativeHoldInterval,
 };
 use serde_json::json;
+use sha2::{Digest, Sha256};
 use sqlx::{sqlite::SqliteConnectOptions, Connection, SqliteConnection};
+use tower::ServiceExt;
 use uuid::Uuid;
 
 const LANES: &str = "orkestr.coordinator-lanes";
@@ -48,7 +54,8 @@ async fn locally_admitted_origin_is_scoped_and_pinned_with_its_author() {
 
     let secret = "b".repeat(64);
     let owner_session = "browser:owner-fixture";
-    let adapter_session = "browser:adapter-fixture";
+    let adapter_cookie = "c".repeat(64);
+    let adapter_session = format!("browser:{adapter_cookie}");
     c.store.save_session(owner_session, &c.owner).await.unwrap();
     c.store
         .create_service_credential(owner_session, "synthetic-hash", "fixture", &secret)
@@ -56,33 +63,72 @@ async fn locally_admitted_origin_is_scoped_and_pinned_with_its_author() {
         .unwrap()
         .unwrap();
     c.store
-        .exchange_service_session(&secret, adapter_session)
+        .exchange_service_session(&secret, &adapter_session)
         .await
         .unwrap()
         .unwrap();
-    let request: orkestr_v2_contracts::MessageRequest = serde_json::from_value(json!({
-        "client_message_id": "local-request", "text": "Composed intake with source label",
+    let prefix = "[Orkestr V1: Ä]\n\n";
+    let original = "x".repeat(22_000);
+    let request = json!({
+        "client_message_id": "local-request", "text": format!("{prefix}{original}\n\n[Origin note]"),
         "author": "v1_agent",
         "local_origin": {"label":"Fixture label","source":"thread_bridge_message","sender_ref":"fixture:helper",
-                         "group_reply":true,"request_text":"Original request"},
-    })).unwrap();
+                         "group_reply":true,"request_spans":[[prefix.len(), prefix.len()+original.len()]]},
+    });
     assert!(c
         .store
         .admit_message_request(
             owner_session,
             &c.owner,
             &c.conversation,
-            request.clone(),
+            serde_json::from_value(request.clone()).unwrap(),
             None
         )
         .await
         .is_err());
-    let receipt = c
-        .store
-        .admit_message_request(adapter_session, &c.owner, &c.conversation, request, None)
-        .await
-        .unwrap()
-        .receipt;
+    let app = orkestr_v2_server::router(
+        orkestr_v2_server::AppState::new(
+            c.store.clone(),
+            "synthetic-bootstrap-token-at-least-32-bytes".into(),
+            "http://localhost".into(),
+        )
+        .unwrap(),
+    );
+    let send = |body: String| {
+        app.clone().oneshot(
+            Request::post(format!("/api/v2/conversations/{}/messages", c.conversation))
+                .header("content-type", "application/json")
+                .header("host", "localhost")
+                .header("origin", "http://localhost")
+                .header("cookie", format!("orkestr_v2_session={adapter_cookie}"))
+                .header(
+                    "x-orkestr-csrf",
+                    format!(
+                        "{:x}",
+                        Sha256::digest(format!("orkestr-v2-browser-csrf-v1:{adapter_cookie}"))
+                    ),
+                )
+                .body(Body::from(body))
+                .unwrap(),
+        )
+    };
+    let mut invalid_span = request.clone();
+    invalid_span["local_origin"]["request_spans"][0][0] = json!(prefix.find('Ä').unwrap() + 1);
+    assert_eq!(
+        send(invalid_span.to_string()).await.unwrap().status(),
+        StatusCode::BAD_REQUEST
+    );
+    let mut body = request.to_string();
+    assert!(body.len() < 23_000);
+    body.push_str(&" ".repeat(40 * 1024 - body.len()));
+    assert_eq!(
+        send(body.clone() + " ").await.unwrap().status(),
+        StatusCode::BAD_REQUEST
+    );
+    let response = send(body).await.unwrap();
+    assert_eq!(response.status(), StatusCode::ACCEPTED);
+    let receipt: orkestr_v2_contracts::Receipt =
+        serde_json::from_slice(&to_bytes(response.into_body(), 4096).await.unwrap()).unwrap();
     let local = c
         .store
         .whatsapp_local_inputs(&c.owner, &c.conversation, &ingress.scope.binding_id, 0, 32)
@@ -90,7 +136,7 @@ async fn locally_admitted_origin_is_scoped_and_pinned_with_its_author() {
         .unwrap();
     assert_eq!(local.len(), 1);
     assert_eq!(local[0].message_id, receipt.message_id.to_string());
-    assert_eq!(local[0].text, "Original request");
+    assert_eq!(local[0].text, original);
     assert_eq!(
         local[0].connected_assistant_label.as_deref(),
         Some("Fixture helper")

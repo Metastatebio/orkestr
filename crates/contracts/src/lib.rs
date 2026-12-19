@@ -252,7 +252,26 @@ pub struct LocalMessageOrigin {
     pub source: String,
     pub sender_ref: Option<String>,
     pub group_reply: bool,
-    pub request_text: Option<String>,
+    pub request_spans: Option<LocalRequestSpans>,
+}
+
+/// One or two ordered UTF-8 byte ranges in the immutable admitted text. A
+/// second range lets the adapter omit an inserted quote ID from the request.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(transparent)]
+pub struct LocalRequestSpans(pub Vec<[u32; 2]>);
+
+impl LocalRequestSpans {
+    pub fn slices<'a>(&self, text: &'a str) -> Option<[&'a str; 2]> {
+        let slice = |start: u32, end: u32| text.get(start as usize..end as usize);
+        match self.0.as_slice() {
+            [[start, end]] => Some([slice(*start, *end)?, ""]),
+            [[start, first_end], [second_start, end]] if first_end < second_start => {
+                Some([slice(*start, *first_end)?, slice(*second_start, *end)?])
+            }
+            _ => None,
+        }
+    }
 }
 
 impl LocalMessageOrigin {
@@ -283,10 +302,6 @@ impl LocalMessageOrigin {
                         .bytes()
                         .all(|c| c.is_ascii_alphanumeric() || b"_.:@-".contains(&c))
             })
-            && self
-                .request_text
-                .as_ref()
-                .is_none_or(|value| value.len() <= 65536)
     }
 }
 

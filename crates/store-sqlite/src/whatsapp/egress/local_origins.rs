@@ -1,6 +1,8 @@
 use super::*;
 use orkestr_v2_application::StoreError;
-use orkestr_v2_contracts::{ConversationId, LocalMessageOrigin, MessageId, OwnerId};
+use orkestr_v2_contracts::{
+    ConversationId, LocalMessageOrigin, LocalRequestSpans, MessageId, OwnerId,
+};
 
 /// A local input's retained origin and admission evidence for the group copy.
 #[derive(Clone, Debug, Eq, PartialEq, sqlx::FromRow)]
@@ -17,6 +19,13 @@ pub struct LocalInput {
     pub connected_assistant_label: Option<String>,
 }
 
+#[derive(sqlx::FromRow)]
+struct LocalInputRow {
+    #[sqlx(flatten)]
+    input: LocalInput,
+    request_spans: Option<String>,
+}
+
 pub(crate) async fn record_local_origin(
     tx: &mut SqliteConnection,
     owner: &OwnerId,
@@ -24,9 +33,15 @@ pub(crate) async fn record_local_origin(
     message: &MessageId,
     origin: &LocalMessageOrigin,
 ) -> std::result::Result<(), StoreError> {
+    let request_spans = origin
+        .request_spans
+        .as_ref()
+        .map(serde_json::to_string)
+        .transpose()
+        .map_err(|_| StoreError::Invalid)?;
     let count = sqlx::query(
         "INSERT INTO message_local_origins
-         (message_id,binding_id,label,source,sender_ref,request_text,group_mirror,connected_assistant_label)
+         (message_id,binding_id,label,source,sender_ref,request_spans,group_mirror,connected_assistant_label)
          SELECT s.message_id,p.binding_id,?1,?2,?3,?8,
                 ?4 AND coalesce(p.local_reply_mirror,0),
                 CASE WHEN a.author='v1_agent' AND ?2='thread_bridge_message'
@@ -47,7 +62,7 @@ pub(crate) async fn record_local_origin(
     .bind(owner.to_string())
     .bind(conversation.to_string())
     .bind(message.to_string())
-    .bind(&origin.request_text)
+    .bind(request_spans)
     .execute(tx)
     .await
     .map_err(|_| StoreError::Unavailable)?
@@ -70,8 +85,8 @@ impl Store {
         if after < 0 || !(1..=MAX_LEDGER_PAGE).contains(&limit) {
             return Err(RuntimeStoreError::InvalidInput);
         }
-        sqlx::query_as(
-            "SELECT m.id AS message_id,e.id AS event_id,m.sequence,coalesce(o.request_text,m.text) AS text,a.author AS role,
+        let rows: Vec<LocalInputRow> = sqlx::query_as(
+            "SELECT m.id AS message_id,e.id AS event_id,m.sequence,m.text,o.request_spans,a.author AS role,
                     o.label,o.source,o.group_mirror,o.connected_assistant_label,
                     CAST(round(unixepoch(e.occurred_at,'subsec')*1000) AS INTEGER) AS admitted_ms
              FROM messages m JOIN message_authors a ON a.message_id=m.id
@@ -87,6 +102,24 @@ impl Store {
         .bind(limit)
         .fetch_all(&self.pool)
         .await
-        .map_err(db)
+        .map_err(db)?;
+        rows.into_iter()
+            .map(
+                |LocalInputRow {
+                     mut input,
+                     request_spans,
+                 }| {
+                    input.text = match request_spans {
+                        Some(spans) => serde_json::from_str::<LocalRequestSpans>(&spans)
+                            .map_err(|error| db(sqlx::Error::Decode(Box::new(error))))?
+                            .slices(&input.text)
+                            .ok_or(RuntimeStoreError::InvalidInput)?
+                            .concat(),
+                        None => String::new(),
+                    };
+                    Ok(input)
+                },
+            )
+            .collect()
     }
 }

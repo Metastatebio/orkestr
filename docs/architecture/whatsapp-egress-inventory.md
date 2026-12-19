@@ -289,8 +289,8 @@ R-J uses migration **0145** for every W3 schema change. It applies after
 - `whatsapp_egress_policies` holds the reviewed audience, presentation
   flags, relay settings and switch point for a binding generation. Owner
   policy updates advance the revision.
-- `message_local_origins` pins the V1-local origin and original request
-  with admission, including whether the binding mirrors its reply.
+- `message_local_origins` records the V1-local origin and mirror decision at
+  admission. UTF-8 byte ranges reference the original request in the admitted text.
 - `capability_core_calls` and `capability_core_call_results` keep the
   owner-message authority, claim and bounded result for Core-initiated
   host calls. The Root broker uses the private capability socket and

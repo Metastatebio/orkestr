@@ -11,7 +11,7 @@ from .participants import compose
 # Stored author role -> Core's verified input author. Only "owner" may command
 # a thread ask; a burst only ever merges inputs of one author.
 AUTHOR_FEATURE = "message_author"
-LOCAL_ORIGIN_FEATURE = "message_local_origin_v1"
+LOCAL_ORIGIN_FEATURE = "message_local_origin_spans_v1"
 # The server links a re-admitted input to its retired attempt (ORK-780).
 RETRY_FEATURE = "message_retries_v1"
 AUTHORS = {"owner": "owner", "member": "member", "v1_owner": "v1_owner", "v1_agent": "v1_agent",
@@ -49,15 +49,19 @@ def verified_author(data):
     return AUTHORS.get((data.get("author") or {}).get("role"))
 
 
+def quoted_id_marker(reply_to):
+    message_id = (reply_to or {}).get("message_id")
+    return "[quoted message id: %s]" % message_id if message_id else ""
+
+
 def with_quoted_id(text, reply_to):
     """Add the quoted message's id to the visible `[Replying to …]` line, so the
     model can look up a quoted message by id (e.g. `orkestr-provenance <id>`
     when the owner asks where a system message came from). Same line, so the
     UI still hides it with the quote; nothing changes without a reply line."""
-    message_id = (reply_to or {}).get("message_id")
-    if not message_id or not isinstance(text, str):
+    marker = quoted_id_marker(reply_to)
+    if not marker or not isinstance(text, str):
         return text
-    marker = "[quoted message id: %s]" % message_id
     if marker in text:
         return text
     lines = text.split("\n")
@@ -66,6 +70,24 @@ def with_quoted_id(text, reply_to):
             lines[index] = line + " " + marker
             return "\n".join(lines)
     return text
+
+
+def local_request_spans(text, raw, reply_to):
+    """Reference the original request in the UTF-8 prompt sent to Core."""
+    prompt, raw = text.encode(), raw.encode()
+    start = prompt.find(raw)
+    if start >= 0:
+        return [[start, start + len(raw)]]
+    marker = quoted_id_marker(reply_to)
+    if marker:
+        inserted = (" " + marker).encode()
+        gap = prompt.find(inserted)
+        if gap >= 0:
+            start = (prompt[:gap] + prompt[gap + len(inserted):]).find(raw)
+            end = start + len(raw)
+            if 0 <= start < gap < end:
+                return [[start, gap], [gap + len(inserted), end + len(inserted)]]
+    return None
 
 
 def admit(worker, data, merge_burst=True):
@@ -98,7 +120,7 @@ def admit(worker, data, merge_burst=True):
                         "label": local["label"], "source": local["source"],
                         "sender_ref": None if ref == "-" else ref,
                         "group_reply": data.get("local_group_reply", local.get("group_mirror")) is True,
-                        "request_text": data["text"],
+                        "request_spans": local_request_spans(text, data["text"], data.get("reply_to")),
                     }
         if data.get("reply_to"):
             request["reply_to"] = data["reply_to"]
