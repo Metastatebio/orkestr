@@ -548,7 +548,7 @@ impl Store {
         now_ms: i64,
     ) -> Result<TokenPair> {
         let mut tx = self.pool.begin_with("BEGIN IMMEDIATE").await.map_err(db)?;
-        let pair = issue_pair(&mut *tx, client_id, grant_id, resource, scopes, now_ms).await?;
+        let pair = issue_pair(&mut tx, client_id, grant_id, resource, scopes, now_ms).await?;
         tx.commit().await.map_err(db)?;
         Ok(pair)
     }
@@ -582,7 +582,7 @@ impl Store {
             .map_err(db)?;
         let scopes = json_strings(row.get("scopes"));
         let pair = match issue_pair(
-            &mut *tx,
+            &mut tx,
             client_id,
             row.get("grant_id"),
             row.get("resource"),
