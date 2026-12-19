@@ -31,7 +31,7 @@ pub(crate) enum Hold {
 
 /// `recovery.queued_for`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) enum Queued {
+pub(crate) enum WindowRequest {
     Queued,
     NotQueued,
     Unknown,
@@ -135,7 +135,7 @@ impl<C: CoreView> Pass<'_, C> {
         };
         if let Hold::Held(boundary) = hold {
             if self.released(boundary.as_deref()).await {
-                if self.queued_for(data).await? != Queued::NotQueued {
+                if self.queued_for(data).await? != WindowRequest::NotQueued {
                     return self.wait_or_close(data, reason, "release_hold_queued");
                 }
                 if let Some(message) = data.intake_message().map(str::to_owned) {
@@ -263,16 +263,16 @@ impl<C: CoreView> Pass<'_, C> {
 
     /// `recovery.queued_for`: a window request for the input's own event
     /// waits in Core's window queue.
-    pub(crate) async fn queued_for(&mut self, data: &InputState) -> Flow<Queued> {
+    pub(crate) async fn queued_for(&mut self, data: &InputState) -> Flow<WindowRequest> {
         let Some(event) = data.intake_event().filter(|e| !e.is_empty()) else {
-            return Ok(Queued::NotQueued);
+            return Ok(WindowRequest::NotQueued);
         };
         match self.core.queued_events().await {
-            Ok(events) if events.iter().any(|e| e == event) => Ok(Queued::Queued),
-            Ok(_) => Ok(Queued::NotQueued),
+            Ok(events) if events.iter().any(|e| e == event) => Ok(WindowRequest::Queued),
+            Ok(_) => Ok(WindowRequest::NotQueued),
             Err(error) if error.transient() => Err(Stop::Core(error)),
-            Err(error) if error.status == Some(404) => Ok(Queued::NotQueued),
-            Err(_) => Ok(Queued::Unknown),
+            Err(error) if error.status == Some(404) => Ok(WindowRequest::NotQueued),
+            Err(_) => Ok(WindowRequest::Unknown),
         }
     }
 
@@ -297,7 +297,7 @@ impl<C: CoreView> Pass<'_, C> {
                 return Ok(WindowState::SuccessorOpen);
             }
         }
-        if self.queued_for(data).await? != Queued::NotQueued {
+        if self.queued_for(data).await? != WindowRequest::NotQueued {
             return Ok(WindowState::SuccessorQueued);
         }
         Ok(WindowState::Ended)
@@ -310,7 +310,7 @@ impl<C: CoreView> Pass<'_, C> {
         {
             return Ok(false);
         }
-        if self.queued_for(data).await? != Queued::NotQueued {
+        if self.queued_for(data).await? != WindowRequest::NotQueued {
             return Ok(false);
         }
         self.retire_original(data).await

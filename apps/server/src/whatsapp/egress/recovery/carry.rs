@@ -4,7 +4,7 @@
 //! behind the stopped turn, each held at the Stop boundary of exactly the
 //! Root-recorded run, are retired in Core and answered in the continuation.
 
-use super::recover::{Hold, Queued};
+use super::recover::{Hold, WindowRequest};
 use super::state::InputState;
 use super::{field, CoreView, Flow, Pass};
 use serde_json::{json, Value};
@@ -106,7 +106,7 @@ impl<C: CoreView> Pass<'_, C> {
             }
             let message = row.intake_message().unwrap_or_default().to_owned();
             let Some(receipt) = self.retire(&message, CARRY_KEY, CARRY_REASON).await? else {
-                if self.queued_for(&row).await? != Queued::NotQueued {
+                if self.queued_for(&row).await? != WindowRequest::NotQueued {
                     break;
                 }
                 if !self.core.fast_watch_open(&row.remote_id).await {
