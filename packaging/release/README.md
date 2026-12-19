@@ -51,8 +51,11 @@ Each release stamps the packaged `orkestr.yaml` and `orkestr.json` with
 higher version, so Core installs each release over its predecessor. The source
 manifest keeps its reviewed version, and the enrollment's `manifest_sha256`
 pins those source bytes. The release producer refuses a shallow checkout.
-`approved_permissions_sha256()` reproduces Core's digest of the permissions,
-secrets and grant scopes that an owner approval covers.
+The enrollment `payload_sha256` therefore changes with every release even when
+the capability code does not. `approved_permissions_sha256()` reproduces Core's
+digest of the scope an owner approval covers: permissions, operation
+permissions, secrets, grant scopes, owner thread, kind, hook subscriptions and
+state presence.
 
 Every package is then installed into a staged layout from its exact bytes and
 probed read-only, as the train runs it. The staged files must match the package
