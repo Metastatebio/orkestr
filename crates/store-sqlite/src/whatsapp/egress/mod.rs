@@ -13,7 +13,7 @@ use sqlx::{sqlite::SqliteRow, Row, SqliteConnection};
 use uuid::Uuid;
 
 pub use attachment::AttachmentClaim;
-pub use evidence::{CorrelatedOutcome, DeliveryState, ProviderAck};
+pub use evidence::{AckCorrelation, CorrelatedOutcome, DeliveryState, ProviderAck};
 pub use queue::{FileCustody, ReplyPart};
 pub use sender::{Dispatch, PendingDispatch, SenderPeer, SenderStatus};
 
