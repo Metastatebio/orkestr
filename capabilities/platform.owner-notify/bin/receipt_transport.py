@@ -133,22 +133,33 @@ class DeliveryQueue:
         return receipt
 
     def spool_item(self, name, raw):
-        """Create the item once in the legacy router's private spool directory."""
+        """Publish the complete item in the legacy router's private spool directory.
+
+        The legacy flush reads `*.json` files, so the item is written and synced
+        under a temporary name first. A retry replaces an unclaimed item with
+        the same name instead of adding a second one.
+        """
         self.legacy_spool.mkdir(mode=0o700, exist_ok=True)
         folder = os.open(self.legacy_spool, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW | os.O_CLOEXEC)
         try:
             info = os.fstat(folder)
             if info.st_uid != os.geteuid() or info.st_mode & 0o022:
                 raise PermissionError('owner_notice_legacy_spool_custody')
+            temporary = '.%s.%s.tmp' % (name, uuid.uuid4().hex)
+            fd = os.open(temporary, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW | os.O_CLOEXEC,
+                         0o600, dir_fd=folder)
             try:
-                fd = os.open(name, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW | os.O_CLOEXEC,
-                             0o600, dir_fd=folder)
-            except FileExistsError:
-                return  # A retry after a crash finds the same unclaimed item.
-            with os.fdopen(fd, 'wb') as stream:
-                stream.write(raw)
-                stream.flush()
-                os.fsync(stream.fileno())
+                with os.fdopen(fd, 'wb') as stream:
+                    stream.write(raw)
+                    stream.flush()
+                    os.fsync(stream.fileno())
+                os.rename(temporary, name, src_dir_fd=folder, dst_dir_fd=folder)
+            except BaseException:
+                try:
+                    os.unlink(temporary, dir_fd=folder)
+                except FileNotFoundError:
+                    pass
+                raise
             os.fsync(folder)
         finally:
             os.close(folder)

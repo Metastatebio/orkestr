@@ -72,7 +72,7 @@
     },
     {
       "path": "bin/receipt_transport.py",
-      "payload_sha256": "25cc0fb6561b556bb1b0947f2b3219c059f0de5fc388421a9991dc21d5caefb7"
+      "payload_sha256": "089094dd5631354f51161360213666f04b3bde9a0092bc90899ca85df7dea143"
     },
     {
       "path": "schemas/enqueue.json",
