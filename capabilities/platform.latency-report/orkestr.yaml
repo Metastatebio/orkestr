@@ -8,7 +8,7 @@ owner:
 grants:
   default: deny
   chats: []
-# The Store reader uses the exact delivery-evidence files mounted by the runner.
+# The Store reader serves bounded immutable views of the runner's exact evidence mounts.
 permissions: [core:read:all-conversations, core:read:all-windows, core:read:all-posts, core:read:all-post-parents, core:read:delivery-intakes, fs:read:delivery-evidence, host:deliver:owner-notice]
 state:
   path: /var/lib/orkestr/cap/platform.latency-report

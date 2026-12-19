@@ -1,6 +1,7 @@
 //! SQLite path validation, change feeds, snapshots and diagnostics.
 
 pub(crate) mod change_feed;
+#[cfg(target_os = "linux")]
 pub mod delivery_evidence;
 pub(crate) mod paths;
 #[cfg(test)]

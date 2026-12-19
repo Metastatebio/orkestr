@@ -14,6 +14,7 @@ mod password_recovery;
 mod shutdown_signal;
 fn main() -> Result<(), Box<dyn std::error::Error>> {
     let arguments = std::env::args().skip(1).collect::<Vec<_>>();
+    #[cfg(target_os = "linux")]
     if let [mode, path] = arguments.as_slice() {
         if mode == "--read-delivery-evidence" {
             let runtime = tokio::runtime::Builder::new_current_thread()

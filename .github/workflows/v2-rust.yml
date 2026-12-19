@@ -178,8 +178,8 @@ jobs:
       - name: Moved capability provenance and privacy checks
         run: |
           cargo +1.99.1 build --locked -p orkestr-v2-server
-          export ORKESTR_DELIVERY_EVIDENCE_SERVER="$CARGO_TARGET_DIR/debug/orkestr-v2-server"
           python3 -I -S -B -m unittest discover -s capabilities/tests -v
+          sudo env ORKESTR_DELIVERY_EVIDENCE_SERVER="$CARGO_TARGET_DIR/debug/orkestr-v2-server" /usr/bin/python3 -I -S -B -m unittest discover -s capabilities/tests -p test_delivery_evidence_replay.py -v
       - name: Service packager and passive quota inventory
         run: |
           python3 -I -S -B -m unittest discover -s packaging/service/tests -v

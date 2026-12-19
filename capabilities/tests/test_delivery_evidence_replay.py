@@ -6,21 +6,23 @@ import hashlib
 import json
 import os
 from pathlib import Path
+import shutil
 import sqlite3
 import subprocess
 import sys
 import tempfile
-from types import ModuleType
+from types import ModuleType, SimpleNamespace
 import unittest
 from unittest.mock import patch
 
-from test_w1_11e_rewrites import CHAT, OTHER, load, projected
+from test_w1_11e_rewrites import CHAT, OTHER, ROOT, load, projected
 
 NOW = 1_800_000_000
 HOST = os.environ.get('ORKESTR_PARITY_HOST_CHECKOUT')
 READER = os.environ.get('ORKESTR_DELIVERY_EVIDENCE_SERVER')
 COORDINATOR_ORACLE = ('d26411482e6b4e33c2c7b9b255f25b103109a300:'
                       'host/capabilities/delivery-slo/coordinator_receipts.py')
+MOUNT = '/areas/delivery-evidence'
 
 
 def stamp(at):
@@ -43,17 +45,41 @@ class DeliveryEvidenceReplay(unittest.TestCase):
             raise unittest.SkipTest('build orkestr-v2-server and set ORKESTR_DELIVERY_EVIDENCE_SERVER')
         if not Path(READER).is_file():
             raise ValueError('ORKESTR_DELIVERY_EVIDENCE_SERVER must name the built server')
+        if os.getuid() != 0:
+            raise unittest.SkipTest('the delivery evidence replay requires an isolated chroot')
+        sandbox = tempfile.TemporaryDirectory()
+        cls.addClassCleanup(sandbox.cleanup)
+        cls.sandbox = Path(sandbox.name)
+        cls.sandbox.chmod(0o755)
+        server = Path(READER).resolve()
+        with server.open('rb') as binary:
+            digest = hashlib.file_digest(binary, 'sha256').hexdigest()
+        with patch.object(sys, 'path', [str(ROOT.parent / 'provider-broker'), *sys.path]):
+            from codex_service.capability_gateway import DELIVERY_MOUNTS, DELIVERY_READER, SystemdRunner, _root_custody
+
+            def custody(path):
+                if path != server:
+                    _root_custody(path)
+
+            cls.manifest = cls.sandbox / DELIVERY_MOUNTS
+            cls.reader = '/' + DELIVERY_READER
+            runner = SystemdRunner({'systemd_run': '/usr/bin/systemd-run', 'systemctl': '/usr/bin/systemctl'},
+                                   custody=custody, delivery_reader=(server, digest))
+            runner.delivery_runtime(cls.sandbox, [])
 
     def setUp(self):
         temp = tempfile.TemporaryDirectory()
         self.addCleanup(temp.cleanup)
-        self.root = Path(temp.name)
+        self.root = self.sandbox / MOUNT.lstrip('/')
+        self.root.mkdir(parents=True)
+        self.addCleanup(shutil.rmtree, self.root)
         delivery = load('platform.delivery-slo')
-        reader = patch.dict(delivery.collect.__globals__, READER=READER)
+        reader = patch.dict(delivery.collect.__globals__, READER=self.reader, subprocess=SimpleNamespace(
+            Popen=self.open_evidence, PIPE=subprocess.PIPE, DEVNULL=subprocess.DEVNULL))
         reader.start()
         self.addCleanup(reader.stop)
-        self.slo = self.root / 'slo'
-        self.report = self.root / 'report'
+        self.slo = Path(temp.name) / 'slo'
+        self.report = Path(temp.name) / 'report'
         for path in (self.slo, self.report, self.root / 'bindings', self.root / 'ledgers'):
             path.mkdir()
         (self.root / 'monitor.json').write_text(json.dumps({'activation_at': stamp(NOW - 3600)}))
@@ -80,6 +106,31 @@ class DeliveryEvidenceReplay(unittest.TestCase):
             'posts': [],
             'windows': [dict(conversation_id=CHAT, state='active')],
         }
+
+    def mount_identities(self):
+        mounts = {}
+        for path in self.root.rglob('*'):
+            if path.is_file() and not path.is_symlink():
+                info = path.stat()
+                mounts['/' + str(path.relative_to(self.sandbox))] = [info.st_dev, info.st_ino]
+        self.manifest.write_text(json.dumps(mounts))
+
+    def enter_sandbox(self):
+        os.chroot(self.sandbox)
+        os.chdir('/')
+        os.setgroups([])
+        os.setgid(65534)
+        os.setuid(65534)
+
+    def open_evidence(self, argv, **kwargs):
+        self.mount_identities()
+        reader, mode, path = argv
+        return subprocess.Popen([reader, mode, '/' + str(path.relative_to(self.sandbox))],
+                                preexec_fn=self.enter_sandbox, **kwargs)
+
+    def run_reader(self, path, requests=b''):
+        return subprocess.run([self.reader, '--read-delivery-evidence', path], input=requests,
+                              capture_output=True, timeout=15, preexec_fn=self.enter_sandbox)
 
     def insert(self, public, at, index):
         event, message = f'event-{index}', f'message-{index}'
@@ -250,32 +301,106 @@ class DeliveryEvidenceReplay(unittest.TestCase):
         self.assertEqual(load('platform.latency-report').receipt_counts(self.root, NOW - 600, NOW), expected)
 
     def test_read_only_evidence_opens_with_or_without_wal_sidecars(self):
-        for package in ('platform.delivery-slo', 'platform.latency-report'):
-            folder = self.root / package
-            folder.mkdir()
-            self.addCleanup(folder.chmod, 0o755)
-            path = folder / 'relay.sqlite3'
-            with patch.dict(sys.modules):
-                sys.modules.pop('delivery_input', None)
-                reader = load(package).collect.__globals__
-            reader['READER'] = READER
-            with closing(sqlite3.connect(path)) as writer:
-                writer.execute('PRAGMA journal_mode=WAL')
-                writer.execute('CREATE TABLE routed(id, message_id, thread_id)')
-                writer.execute("INSERT INTO routed VALUES('fixture-route','fixture-message','fixture-thread')")
+        from delivery_input import EvidenceReader, OperationalError
+
+        wal = self.relay.with_name('relay.sqlite3-wal')
+        shm = self.relay.with_name('relay.sqlite3-shm')
+        first = ['fixture-route', 'fixture-message']
+        with closing(sqlite3.connect(self.relay)) as writer:
+            writer.execute('PRAGMA journal_mode=WAL')
+            writer.execute("INSERT INTO routed VALUES('fixture-route','fixture-message','fixture-thread')")
+            writer.commit()
+            self.assertTrue(wal.exists())
+            before = [file.read_bytes() for file in (self.relay, wal, shm)]
+            with closing(EvidenceReader(self.relay)) as db:
+                self.assertEqual(db.rows('routes', 'fixture-thread'), [first])
+                with self.assertRaises(OperationalError):
+                    db.rows('inputs')
+                self.assertEqual([file.read_bytes() for file in (self.relay, wal, shm)], before)
+                writer.execute("INSERT INTO routed VALUES('later-route','later-message','fixture-thread')")
                 writer.commit()
-                # The open writer still holds the committed row in its WAL.
-                self.assertTrue(path.with_name('relay.sqlite3-wal').exists())
-                with closing(reader['EvidenceReader'](path)) as db:
-                    self.assertEqual(db.rows('routes', 'fixture-thread'), [['fixture-route', 'fixture-message']])
-                    with self.assertRaises(reader['OperationalError']):
-                        db.rows('inputs')
-            # The last close checkpoints the WAL and removes both sidecars.
-            self.assertEqual([item.name for item in folder.iterdir()], ['relay.sqlite3'])
-            folder.chmod(0o555)
-            with closing(reader['EvidenceReader'](path)) as db:
-                self.assertEqual(db.rows('routes', 'fixture-thread'), [['fixture-route', 'fixture-message']])
-            self.assertEqual([item.name for item in folder.iterdir()], ['relay.sqlite3'])
+                self.assertEqual(db.rows('routes', 'fixture-thread'), [first])
+        self.assertFalse(wal.exists())
+        self.assertFalse(shm.exists())
+        with closing(EvidenceReader(self.relay)) as db:
+            self.assertEqual(db.rows('routes', 'fixture-thread'), [first, ['later-route', 'later-message']])
+        self.assertFalse(wal.exists())
+        self.assertFalse(shm.exists())
+
+    def test_outside_wal_database_is_refused_without_writes(self):
+        outside = self.sandbox / 'outside'
+        outside.mkdir(mode=0o777)
+        outside.chmod(0o777)
+        self.addCleanup(shutil.rmtree, outside)
+        with closing(sqlite3.connect(self.relay)) as writer:
+            writer.execute('PRAGMA journal_mode=WAL')
+            writer.execute("INSERT INTO routed VALUES('fixture-route','fixture-message','fixture-thread')")
+            writer.commit()
+            for name in ('relay.sqlite3', 'relay.sqlite3-wal'):
+                shutil.copyfile(self.root / name, outside / name)
+                (outside / name).chmod(0o666)
+            self.mount_identities()
+            before = {path.name: path.read_bytes() for path in outside.iterdir()}
+            result = self.run_reader('/outside/relay.sqlite3', b'{"query":"routes","args":"fixture-thread"}\n')
+            self.assertNotEqual(result.returncode, 0)
+            self.assertEqual(result.stdout, b'')
+            self.assertEqual({path.name: path.read_bytes() for path in outside.iterdir()}, before)
+
+    def test_mounted_identity_and_path_must_match(self):
+        self.mount_identities()
+        paths = ('/areas/delivery-evidence/./relay.sqlite3', '/areas/delivery-evidence//relay.sqlite3')
+        for path in paths:
+            result = self.run_reader(path)
+            self.assertNotEqual(result.returncode, 0)
+            self.assertEqual(result.stdout, b'')
+        moved = self.root / 'moved.sqlite3'
+        self.relay.rename(moved)
+        self.relay.symlink_to(moved.name)
+        result = self.run_reader(MOUNT + '/relay.sqlite3')
+        self.assertNotEqual(result.returncode, 0)
+        self.assertEqual(result.stdout, b'')
+        self.relay.unlink()
+        shutil.copyfile(moved, self.relay)
+        result = self.run_reader(MOUNT + '/relay.sqlite3')
+        self.assertNotEqual(result.returncode, 0)
+        self.assertEqual(result.stdout, b'')
+
+    def test_oversized_requests_and_results_fail_closed(self):
+        self.mount_identities()
+        query = b'{"query":"routes","args":"fixture-thread"}\n'
+        path = MOUNT + '/relay.sqlite3'
+        request = b'{"query":"routes","args":"' + b'x' * 131_072 + b'"}\n'
+        result = self.run_reader(path, request + query)
+        self.assertNotEqual(result.returncode, 0)
+        self.assertEqual(result.stdout.splitlines(), [b'{"ready":true}'])
+        with closing(sqlite3.connect(self.relay)) as writer, writer:
+            writer.execute("INSERT INTO routed VALUES(zeroblob(2097153), 'message','fixture-thread')")
+        result = self.run_reader(path, query)
+        self.assertEqual([json.loads(line) for line in result.stdout.splitlines()],
+                         [{'ready': True}, {'error': 'OperationalError'}])
+        with closing(sqlite3.connect(self.relay)) as writer, writer:
+            writer.execute('DELETE FROM routed')
+            writer.execute("""WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i+1 FROM n WHERE i<=100000)
+                              INSERT INTO routed SELECT i, 'message', 'fixture-thread' FROM n""")
+        result = self.run_reader(path, query)
+        self.assertNotEqual(result.returncode, 0)
+        self.assertNotIn(b'\nnull\n', result.stdout)
+        self.assertLessEqual(len(result.stdout.splitlines()), 100_001)
+
+    def test_runner_supplies_only_the_required_python_files(self):
+        for package in ('platform.delivery-slo', 'platform.latency-report'):
+            destination = self.sandbox / 'bin'
+            shutil.copytree(ROOT / package / 'bin', destination)
+            try:
+                for args in (['/bin/health'], ['/bin/watch', '--help']):
+                    result = subprocess.run(args, capture_output=True, timeout=15, preexec_fn=self.enter_sandbox)
+                    self.assertEqual(result.returncode, 0, result.stderr.decode())
+            finally:
+                shutil.rmtree(destination)
+        result = subprocess.run(['/usr/bin/python3', '-I', '-S', '-B', '-c', 'import sqlite3'],
+                                capture_output=True, timeout=15, preexec_fn=self.enter_sandbox)
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn(b"No module named 'sqlite3'", result.stderr)
 
     def test_explicit_coordinator_reply_follows_scoped_input_and_provider_proof(self):
         public = '00000000-0000-0000-0000-000000000003'

@@ -8,8 +8,10 @@ candidate still needs Core attribution to the originating Fast run. The
 coverage counts summarize the external receipt join.
 
 The runner supplies the paired Core executable's Store reader. It serves
-fixed read queries against the existing exact-file mounts, using one
-read-only transaction per file and the mounted WAL when present. Core's
+bounded queries against the runner's exact file paths and inode identities.
+An immutable SQLite view combines the main file with committed pages from
+the mounted WAL while holding SQLite-compatible read locks. The reader
+never needs to create SQLite sidecars or copy the database. Core's
 capability read API supplies intake and run attribution. The external receipt
 databases remain under their existing Host custody, and the same mounts serve
 both scheduled delivery watchers.
@@ -29,8 +31,10 @@ It can include bot mentions, source grace and derived coordinator custody by
 conversation and Core intake ID.
 
 Build `orkestr-v2-server` and point `ORKESTR_DELIVERY_EVIDENCE_SERVER` at the
-built executable to run the replay suite.
+built executable. The replay runs the reader unprivileged in a disposable
+chroot.
 
 ```sh
-python3 -I -S -B -m unittest discover -s capabilities/tests -p test_delivery_evidence_replay.py
+sudo env ORKESTR_DELIVERY_EVIDENCE_SERVER="$ORKESTR_DELIVERY_EVIDENCE_SERVER" \
+  python3 -I -S -B -m unittest discover -s capabilities/tests -p test_delivery_evidence_replay.py
 ```

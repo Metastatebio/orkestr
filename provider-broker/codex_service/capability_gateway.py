@@ -81,6 +81,25 @@ OWNER_NOTICE_PERMISSION = 'host:deliver:owner-notice'
 OWNER_NOTICE_SOCKET = '/run/orkestr/owner-notice.sock'
 DELIVERY_READERS = {'platform.delivery-slo', 'platform.latency-report'}
 DELIVERY_READER = 'usr/libexec/orkestr-delivery-evidence'
+DELIVERY_MOUNTS = 'usr/libexec/orkestr-delivery-mounts.json'
+DELIVERY_PYTHON_IMPORTS = """
+import argparse, ast, fcntl, hashlib, http.client, json, pathlib, re
+import socket, struct, subprocess, sys, sysconfig, uuid, zoneinfo
+import encodings.ascii, encodings.idna, encodings.latin_1
+
+parser = argparse.ArgumentParser(description='Delivery watcher')
+parser.add_argument('fixture', help='probe the scoped runtime')
+parser.parse_args(['fixture'])
+parser.format_help()
+zoneinfo.ZoneInfo('Europe/Berlin')
+stdlib = pathlib.Path(sysconfig.get_path('stdlib'))
+files = sorted({
+    str(pathlib.Path(module.__file__).relative_to(stdlib))
+    for module in list(sys.modules.values())
+    if getattr(module, '__file__', None) and pathlib.Path(module.__file__).is_relative_to(stdlib)
+})
+print(json.dumps([str(stdlib), files]))
+"""
 OWNER_DELIVERY_WATCHER = 'platform.owner-notify-delivery'
 OWNER_ENQUEUE = 'platform.owner-notify'
 # One 16 KiB managed HTTP frame carries the value as escaped text and, when
@@ -918,8 +937,8 @@ class SystemdRunner:
                 'capability_runner_identity')
         return account.pw_uid, account.pw_gid
 
-    def delivery_runtime(self, root):
-        """Place the paired Store executable and OS runtime in the private root."""
+    def delivery_runtime(self, root, mounts):
+        """Stage the paired Store reader, its mount identities and its Python runtime."""
         require(self.delivery_reader is not None, 'capability_runner_unavailable')
         source, digest = self.delivery_reader
         self.custody(source)
@@ -932,32 +951,50 @@ class SystemdRunner:
                     'capability_package_changed')
         destination.chmod(0o555)
 
+        identities = {}
+        for target, (fd, writable) in mounts:
+            if target.startswith('delivery-evidence/'):
+                info = os.fstat(fd)
+                require(not writable and stat.S_ISREG(info.st_mode), 'capability_runner_area_custody')
+                identities['/areas/' + target] = [info.st_dev, info.st_ino]
+        with (root / DELIVERY_MOUNTS).open('xb') as manifest:
+            manifest.write(canonical(identities))
+        (root / DELIVERY_MOUNTS).chmod(0o444)
+
         arch = os.uname().machine
         loaders = {'x86_64': '/lib64/ld-linux-x86-64.so.2',
                    'aarch64': '/lib/ld-linux-aarch64.so.1'}
         require(arch in loaders, 'capability_runner_unavailable')
-        libraries = ('libc.so.6', 'libm.so.6', 'libgcc_s.so.1', 'libz.so.1', 'libexpat.so.1')
+        libraries = ('libc.so.6', 'libm.so.6', 'libgcc_s.so.1', 'libz.so.1', 'libexpat.so.1',
+                     'libbz2.so.1.0', 'liblzma.so.5', 'libssl.so.3', 'libcrypto.so.3', 'libuuid.so.1')
         interpreter = Path('/usr/bin/python3').resolve(strict=True)
-        stdlib = Path('/usr/lib') / interpreter.name
+        self.custody(interpreter)
+        try:
+            raw = subprocess.check_output([interpreter, '-I', '-S', '-B', '-c', DELIVERY_PYTHON_IMPORTS],
+                                          env=RUNNER_ENV, timeout=5, stderr=subprocess.DEVNULL)
+            stdlib, modules = _json(raw, 'capability_runner_unavailable')
+        except (OSError, ValueError, subprocess.SubprocessError):
+            raise Refused('capability_runner_unavailable') from None
+        require(stdlib == '/usr/lib/' + interpreter.name and type(modules) is list and len(modules) <= 128,
+                'capability_runner_unavailable')
         paths = {Path(path): Path(path) for path in (
             loaders[arch], '/usr/share/zoneinfo/Europe/Berlin',
             *('/lib/' + arch + '-linux-gnu/' + lib for lib in libraries),
         )}
         paths[Path('/usr/bin/python3')] = interpreter
-        paths[stdlib] = stdlib
-        from codex_bounded import trust
-        binds = []
+        for module in modules:
+            _match(PACKAGE_PATH, module, 256, 'capability_runner_unavailable')
+            path = Path(stdlib) / module
+            require(path.suffix in ('.py', '.so'), 'capability_runner_unavailable')
+            paths[path] = path
         for target, path in paths.items():
             path = path.resolve(strict=True)
-            if path == stdlib:
-                try:
-                    trust.protected(path, directory=True)
-                except trust.Refused:
-                    raise Refused('capability_package_custody') from None
-            else:
-                self.custody(path)
-            binds.append('BindReadOnlyPaths=%s:%s:norbind' % (path, target))
-        return binds
+            self.custody(path)
+            staged = root / target.relative_to('/')
+            staged.parent.mkdir(parents=True, exist_ok=True)
+            with staged.open('xb') as output, path.open('rb') as source_file:
+                shutil.copyfileobj(source_file, output)
+            staged.chmod(0o555 if os.access(path, os.X_OK) else 0o444)
 
     def command(self, plan, snapshot, mounts, invocation, conversation, deadline_ms, remaining_ms, delivery=None):
         unit = unit_name(invocation)
@@ -970,7 +1007,7 @@ class SystemdRunner:
                       'InaccessiblePaths=-+/proc -+/sys', 'NoExecPaths=-+/areas -+/state',
                       'ConditionPathExists=' + gate, 'ExecCondition=%s %d %s' % (ADMISSION, deadline_ms, gate)]
         if plan.watcher and plan.package.id in DELIVERY_READERS:
-            properties.extend(self.delivery_runtime(snapshot.root))
+            self.delivery_runtime(snapshot.root, mounts)
         if plan.identity is None:
             properties.append('DynamicUser=yes')
         else:

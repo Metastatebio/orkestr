@@ -1,4 +1,7 @@
 //! Read a sealed delivery evidence file for one watcher invocation.
+mod immutable_vfs;
+mod snapshot;
+
 use serde::Deserialize;
 use serde_json::{json, Value};
 use sqlx::{
@@ -6,15 +9,26 @@ use sqlx::{
     TypeInfo, ValueRef,
 };
 use std::{
-    fs::File,
     future::poll_fn,
     io::{self, BufRead, BufWriter, Read, Write},
     path::Path,
-    time::Duration,
+    sync::Arc,
 };
 
+const MAX_REQUEST_BYTES: u64 = 4096;
+const MAX_REQUESTS: usize = 250_000;
+const MAX_ROW_BYTES: usize = 8 * 1024 * 1024;
+const MAX_ROWS: usize = 100_000;
+const MAX_QUERY_BYTES: usize = 256 * 1024 * 1024;
+const MAX_SESSION_BYTES: usize = 512 * 1024 * 1024;
+
 #[derive(Deserialize)]
-#[serde(tag = "query", content = "args", rename_all = "snake_case")]
+#[serde(
+    tag = "query",
+    content = "args",
+    rename_all = "snake_case",
+    deny_unknown_fields
+)]
 enum Query {
     Bindings,
     Messages(String, String),
@@ -69,22 +83,33 @@ impl Query {
     }
 }
 
-async fn open(path: &Path) -> io::Result<SqliteConnection> {
-    let mut header = Vec::new();
-    File::open(path)?.take(20).read_to_end(&mut header)?;
-    let mut wal = path.as_os_str().to_owned();
-    wal.push("-wal");
-    let immutable = header.get(18..20) == Some(&[2, 2]) && !Path::new(&wal).try_exists()?;
+async fn open(snapshot: Arc<snapshot::Snapshot>) -> io::Result<SqliteConnection> {
+    let registration = immutable_vfs::Registration::prepare(snapshot)?;
     let mut connection = SqliteConnectOptions::new()
-        .filename(path)
+        .filename(immutable_vfs::FILE)
+        .vfs(immutable_vfs::NAME)
         .read_only(true)
-        .immutable(immutable)
-        .busy_timeout(Duration::from_secs(1))
+        .immutable(true)
+        .row_buffer_size(1)
         .pragma("query_only", "ON")
+        .pragma("trusted_schema", "OFF")
+        .pragma("temp_store", "MEMORY")
         .disable_statement_logging()
         .connect()
         .await
         .map_err(io::Error::other)?;
+    drop(registration);
+    {
+        let mut handle = connection.lock_handle().await.map_err(io::Error::other)?;
+        // SAFETY: SQLx parks the connection's worker for this exclusive handle.
+        unsafe {
+            libsqlite3_sys::sqlite3_limit(
+                handle.as_raw_handle().as_ptr(),
+                libsqlite3_sys::SQLITE_LIMIT_LENGTH,
+                2 * 1024 * 1024,
+            );
+        }
+    }
     connection
         .execute("BEGIN")
         .await
@@ -113,19 +138,38 @@ async fn write_rows(
     query: Query,
     name: &str,
     connection: &mut SqliteConnection,
+    snapshot: &snapshot::Snapshot,
     output: &mut impl Write,
+    session_bytes: &mut usize,
 ) -> io::Result<()> {
+    let mut response_bytes = 0;
+    let mut row_count = 0;
+    let mut encoded = BoundedRow(Vec::new());
     let result = async {
         let statement = query
             .statement(name)
             .ok_or(sqlx::Error::InvalidArgument("delivery query scope".into()))?;
         let mut rows = statement.fetch(connection);
         while let Some(row) = poll_fn(|cx| rows.as_mut().poll_next(cx)).await {
-            write_response(output, &json!(row_values(row?)?))?;
+            row_count += 1;
+            if row_count > MAX_ROWS {
+                return Err(bound().into());
+            }
+            encoded.0.clear();
+            serde_json::to_writer(&mut encoded, &row_values(row?)?).map_err(io::Error::other)?;
+            let size = encoded.0.len() + 1;
+            response_bytes += size;
+            *session_bytes += size;
+            if response_bytes > MAX_QUERY_BYTES || *session_bytes > MAX_SESSION_BYTES {
+                return Err(bound().into());
+            }
+            output.write_all(&encoded.0)?;
+            output.write_all(b"\n")?;
         }
         Ok::<(), sqlx::Error>(())
     }
     .await;
+    snapshot.unchanged()?;
     let response = match result {
         Ok(()) => Value::Null,
         Err(sqlx::Error::Io(error)) => return Err(error),
@@ -151,31 +195,30 @@ fn write_response(output: &mut impl Write, response: &Value) -> io::Result<()> {
     writeln!(output)
 }
 
-/// The runner passes an exact mounted file. Only the closed queries for that file are served.
-/// Each reader holds one read transaction until its input closes.
-pub async fn serve(path: &Path) -> io::Result<()> {
-    let name = path
-        .file_name()
-        .and_then(|part| part.to_str())
-        .unwrap_or_default();
-    let name = match name {
-        "adapter-evidence.sqlite3"
-        | "v1.sqlite3"
-        | "relay.sqlite3"
-        | "timer-proofs.sqlite3"
-        | "transport.sqlite3" => name,
-        other
-            if other.ends_with(".sqlite3")
-                && path
-                    .parent()
-                    .and_then(Path::file_name)
-                    .is_some_and(|part| part == "ledgers") =>
-        {
-            "ledger"
+fn bound() -> io::Error {
+    io::Error::new(io::ErrorKind::InvalidData, "delivery evidence bound")
+}
+
+struct BoundedRow(Vec<u8>);
+
+impl Write for BoundedRow {
+    fn write(&mut self, data: &[u8]) -> io::Result<usize> {
+        if self.0.len() + data.len() >= MAX_ROW_BYTES {
+            return Err(bound());
         }
-        _ => return Err(io::Error::from(io::ErrorKind::InvalidInput)),
-    };
-    let opened = open(path).await;
+        self.0.write(data)
+    }
+
+    fn flush(&mut self) -> io::Result<()> {
+        Ok(())
+    }
+}
+
+/// Serve bounded queries over one immutable view of an exact runner mount.
+pub async fn serve(path: &Path) -> io::Result<()> {
+    let name = snapshot::query_scope(path)?;
+    let snapshot = Arc::new(snapshot::Snapshot::open(path)?);
+    let opened = open(snapshot.clone()).await;
     let mut output = BufWriter::new(io::stdout().lock());
     let mut connection = match opened {
         Ok(connection) => connection,
@@ -187,12 +230,30 @@ pub async fn serve(path: &Path) -> io::Result<()> {
     };
     writeln!(output, "{{\"ready\":true}}")?;
     output.flush()?;
-    for line in io::stdin().lock().lines() {
-        let line = line?;
-        let Ok(query) = serde_json::from_str(&line) else {
+    let mut input = io::stdin().lock();
+    let mut line = Vec::new();
+    let mut session_bytes = 0;
+    for request in 0..=MAX_REQUESTS {
+        line.clear();
+        let len = (&mut input)
+            .take(MAX_REQUEST_BYTES + 1)
+            .read_until(b'\n', &mut line)?;
+        if len == 0 {
             break;
-        };
-        write_rows(query, name, &mut connection, &mut output).await?;
+        }
+        if len as u64 > MAX_REQUEST_BYTES || !line.ends_with(b"\n") || request == MAX_REQUESTS {
+            return Err(bound());
+        }
+        let query = serde_json::from_slice(&line)?;
+        write_rows(
+            query,
+            name,
+            &mut connection,
+            &snapshot,
+            &mut output,
+            &mut session_bytes,
+        )
+        .await?;
     }
     connection.close().await.map_err(io::Error::other)
 }

@@ -21,6 +21,7 @@ COORDINATOR_REPLY = re.compile(
 
 
 READER = '/usr/libexec/orkestr-delivery-evidence'
+MAX_READER_ROW = 8 * 1024 * 1024
 
 
 class DatabaseError(ValueError):
@@ -35,7 +36,6 @@ class EvidenceReader:
     """One read transaction against an exact mounted file."""
 
     def __init__(self, path):
-        path = path.resolve(strict=True)
         self.process = subprocess.Popen([READER, '--read-delivery-evidence', path],
                                         stdin=subprocess.PIPE, stdout=subprocess.PIPE,
                                         stderr=subprocess.DEVNULL)
@@ -48,7 +48,10 @@ class EvidenceReader:
 
     def response(self):
         try:
-            return json.loads(self.process.stdout.readline())
+            raw = self.process.stdout.readline(MAX_READER_ROW + 1)
+            if len(raw) > MAX_READER_ROW or not raw.endswith(b'\n'):
+                raise OperationalError('delivery_evidence_reader_unavailable')
+            return json.loads(raw)
         except ValueError:
             raise OperationalError('delivery_evidence_reader_unavailable') from None
 

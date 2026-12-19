@@ -39,3 +39,6 @@ libsqlite3-sys = { version = "=0.39.1", default-features = false }
 url = "=2.5.9"
 # Open installation-local coordinator files without following symlinks.
 rustix = { version = "=1.1.6", features = ["fs"] }
+
+[target.'cfg(target_os = "linux")'.dependencies]
+libc = "=0.2.191"
