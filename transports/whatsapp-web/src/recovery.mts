@@ -1,6 +1,6 @@
-import { randomUUID } from 'node:crypto';
-import { lstat, open, readFile, rename, unlink } from 'node:fs/promises';
+import { lstat, readFile } from 'node:fs/promises';
 import { isAbsolute, join } from 'node:path';
+import { countChanges, editTime, writeGapReport, writePrivateFile, type GapChange, type GapChangeCounts } from './gap-changes.mjs';
 import type { ProviderMessage } from './provider.mjs';
 import { chatKind, type ReplaySession, type SessionObserver } from './transport.mjs';
 import { record, wireId } from './wire.mjs';
@@ -9,10 +9,13 @@ export const RECOVERY_STATE_FORMAT = 'orkestr-whatsapp-recovery-v1';
 export const CUT_CURSOR_FORMAT = 'orkestr-whatsapp-cut-cursor-v1';
 export const RECOVERY_STATE_FILE = 'inbound-cursor.json';
 const FETCH_CONCURRENCY = 4;
+export const MAX_RECENT_IDS = 200;
 
 // Messages at or before `after` are settled. Of the messages carrying exactly
-// `after`, only those in `boundary` are settled.
-type Cursor = { after: number; boundary: Set<string> };
+// `after`, only those in `boundary` are settled. `recent` holds the previous
+// transport's last provider IDs, so a later revoke of one is a gap deletion.
+// Edits up to `editsChecked` were already reported.
+type Cursor = { after: number; boundary: Set<string>; recent: Set<string>; editsChecked: number };
 // One session's unconfirmed messages in a chat, oldest first.
 type Tracked = { id: string; time: number; final?: boolean };
 
@@ -30,6 +33,7 @@ export interface RecoveryPass {
   settled: number;
   failed: number;
   windowExceeded: number;
+  changes: GapChangeCounts;
 }
 
 function providerTime(message: ProviderMessage) {
@@ -45,15 +49,20 @@ function fresh(cursor: Cursor, time: number, id: string) {
   return time > cursor.after || (time === cursor.after && !cursor.boundary.has(id));
 }
 
-function parseChats(value: unknown): Map<string, Cursor> | undefined {
+const millis = (value: unknown): value is number => typeof value === 'number' && Number.isSafeInteger(value) && value >= 0;
+
+// `recent_ids` is optional in both files. `edits_checked_ms` only appears in the leaf's state.
+function parseChats(value: unknown, state: boolean): Map<string, Cursor> | undefined {
   if (!record(value)) return;
+  const allowed = new Set(['after_ms', 'boundary_ids', 'recent_ids', ...(state ? ['edits_checked_ms'] : [])]);
   const chats = new Map<string, Cursor>();
   for (const [chat, cursor] of Object.entries(value)) {
-    if (!wireId(chat) || !chatKind(chat) || !record(cursor) || Object.keys(cursor).length !== 2) return;
-    const { after_ms: after, boundary_ids: boundary } = cursor;
-    if (typeof after !== 'number' || !Number.isSafeInteger(after) || after < 0 ||
-        !Array.isArray(boundary) || !boundary.every(wireId)) return;
-    chats.set(chat, { after, boundary: new Set(boundary) });
+    if (!wireId(chat) || !chatKind(chat) || !record(cursor) || !('after_ms' in cursor) || !('boundary_ids' in cursor) ||
+        !Object.keys(cursor).every(key => allowed.has(key))) return;
+    const { after_ms: after, boundary_ids: boundary, recent_ids: recent = [], edits_checked_ms: checked = 0 } = cursor;
+    if (!millis(after) || !Array.isArray(boundary) || !boundary.every(wireId) || !millis(checked) ||
+        !Array.isArray(recent) || recent.length > MAX_RECENT_IDS || !recent.every(wireId)) return;
+    chats.set(chat, { after, boundary: new Set(boundary), recent: new Set(recent), editsChecked: checked });
   }
   return chats;
 }
@@ -67,14 +76,14 @@ function parseCut(value: unknown) {
   if (!record(value) || value.format !== CUT_CURSOR_FORMAT ||
       !Object.keys(value).every(key => ['format', 'generation', 'chats'].includes(key)) ||
       ('generation' in value && !generation(value.generation))) return;
-  const chats = parseChats(value.chats);
+  const chats = parseChats(value.chats, false);
   return chats && { generation: generation(value.generation) ? value.generation : null, chats };
 }
 
 function parseState(value: unknown, accountId: string) {
   if (!record(value) || Object.keys(value).length !== 4 || value.format !== RECOVERY_STATE_FORMAT ||
       value.account_id !== accountId || (value.generation !== null && !generation(value.generation))) return;
-  const chats = parseChats(value.chats);
+  const chats = parseChats(value.chats, true);
   return chats && { generation: value.generation as number | null, chats };
 }
 
@@ -150,7 +159,11 @@ export class InboundRecovery implements SessionObserver {
 
   /** A copy of the persisted cursors. */
   cursors() {
-    return new Map([...this.#chats].map(([chat, { after, boundary }]) => [chat, { after_ms: after, boundary_ids: [...boundary].sort() }]));
+    return new Map([...this.#chats].map(([chat, { after, boundary, recent, editsChecked }]) => [chat, {
+      after_ms: after, boundary_ids: [...boundary].sort(),
+      ...(recent.size && { recent_ids: [...recent].sort() }),
+      ...(editsChecked && { edits_checked_ms: editsChecked }),
+    }]));
   }
 
   get generation() { return this.#generation; }
@@ -160,7 +173,7 @@ export class InboundRecovery implements SessionObserver {
     const time = providerTime(message);
     if (this.#chats.has(chatId) || time === undefined) return;
     // Earlier history in a new chat is not synthesized.
-    this.#chats.set(chatId, { after: time - 1, boundary: new Set() });
+    this.#chats.set(chatId, { after: time - 1, boundary: new Set(), recent: new Set(), editsChecked: 0 });
     await this.#persist().catch(() => this.options.log('ALERT whatsapp_leaf recovery_state_write_failed'));
   }
 
@@ -179,6 +192,9 @@ export class InboundRecovery implements SessionObserver {
       this.options.log(`whatsapp_leaf recovery chats=${result.chats} replayed=${result.replayed} ` +
         `settled=${result.settled} failed=${result.failed} window_exceeded=${result.windowExceeded}`);
       if (result.windowExceeded) this.options.log(`ALERT whatsapp_leaf recovery_window_exceeded chats=${result.windowExceeded}`);
+      const { chats: changed, edited, deleted, editedBeforeReplay } = result.changes;
+      this.options.log(`whatsapp_leaf recovery_changes chats=${changed} edited=${edited} deleted=${deleted} ` +
+        `edited_before_replay=${editedBeforeReplay}`);
     }, () => this.options.log('ALERT whatsapp_leaf recovery_state_write_failed'));
   }
 
@@ -190,10 +206,12 @@ export class InboundRecovery implements SessionObserver {
 
   async #replay(session: ReplaySession, chats: string[], tracked: Map<string, Tracked[]>): Promise<RecoveryPass> {
     const limit = this.options.maxMessagesPerChat;
-    const pass: RecoveryPass = { chats: 0, replayed: 0, settled: 0, failed: 0, windowExceeded: 0 };
+    const pass = { chats: 0, replayed: 0, settled: 0, failed: 0, windowExceeded: 0 };
     const outcomes: Promise<boolean>[] = [];
+    const changes = new Map<string, GapChange[]>();
     const replayChat = async (chat: string) => {
       const cursor = this.#chats.get(chat)!;
+      const { after, recent, editsChecked } = cursor;
       let messages: ProviderMessage[];
       try {
         messages = await session.fetchRecent(chat, limit);
@@ -203,12 +221,16 @@ export class InboundRecovery implements SessionObserver {
       }
       pass.chats += 1;
       const seen = new Set<string>();
-      const items = messages
+      const window = messages
         .map((message, index) => ({ message, index, time: providerTime(message), id: message.id?._serialized }))
         .filter((item): item is typeof item & { time: number; id: string } => item.time !== undefined &&
           wireId(item.id) && chatOf(item.message) === chat && !seen.has(item.id) && !!seen.add(item.id))
-        .sort((a, b) => a.time - b.time || a.index - b.index)
-        .filter(({ time, id }) => fresh(cursor, time, id));
+        .sort((a, b) => a.time - b.time || a.index - b.index);
+      const items = window.filter(({ time, id }) => fresh(cursor, time, id));
+      changes.set(chat, window.flatMap(({ message, id, time }) => {
+        const change = classify(message, id, time, fresh(cursor, time, id), recent, Math.max(after, editsChecked));
+        return change ? [change] : [];
+      }));
       // A full window that starts after the cursor may have missed older messages.
       if (messages.length >= limit && items.length && items.length === seen.size && items[0]!.time > cursor.after) {
         pass.windowExceeded += 1;
@@ -235,8 +257,29 @@ export class InboundRecovery implements SessionObserver {
     };
     await Promise.all(Array.from({ length: Math.min(FETCH_CONCURRENCY, queue.length) }, worker));
     for (const final of await Promise.all(outcomes)) if (final) pass.settled += 1;
+    const counts = countChanges(changes);
+    if (counts.chats) await this.#report(session.epoch, changes);
     await this.#persist();
-    return pass;
+    return { ...pass, changes: counts };
+  }
+
+  // Each change is reported once: a reported deletion leaves `recent`, and
+  // later passes only report edits newer than the newest reported edit.
+  async #report(epoch: string, changes: Map<string, GapChange[]>) {
+    try {
+      await writeGapReport(this.options.stateDirectory, this.options.accountId, epoch, changes);
+    } catch {
+      this.options.log('ALERT whatsapp_leaf recovery_report_write_failed');
+      return;
+    }
+    for (const [chat, list] of changes) {
+      const cursor = this.#chats.get(chat);
+      if (!cursor) continue;
+      for (const change of list) {
+        if (change.kind === 'deleted') cursor.recent.delete(change.provider_message_id);
+        else cursor.editsChecked = Math.max(cursor.editsChecked, change.edited_at_ms ?? 0);
+      }
+    }
   }
 
   // A message in a chat without a cursor stays listed until its result, so the
@@ -295,29 +338,21 @@ export class InboundRecovery implements SessionObserver {
     return this.#queued;
   }
 
-  async #write() {
-    const directory = this.options.stateDirectory;
+  #write() {
     const chats = Object.fromEntries([...this.cursors()].sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0)));
     const body = JSON.stringify({ format: RECOVERY_STATE_FORMAT, account_id: this.options.accountId, generation: this.#generation, chats });
-    const temporary = join(directory, `.${RECOVERY_STATE_FILE}.${randomUUID()}`);
-    const file = await open(temporary, 'wx', 0o600);
-    try {
-      try {
-        await file.writeFile(body);
-        await file.sync();
-      } finally {
-        await file.close();
-      }
-      await rename(temporary, join(directory, RECOVERY_STATE_FILE));
-    } catch (error) {
-      await unlink(temporary).catch(() => {});
-      throw error;
-    }
-    const handle = await open(directory, 'r');
-    try {
-      await handle.sync();
-    } finally {
-      await handle.close();
-    }
+    return writePrivateFile(this.options.stateDirectory, RECOVERY_STATE_FILE, body);
   }
+}
+
+// Changes found in a fetched window. Edits count once their sender time is
+// newer than `edited`, the larger of the cursor and the last reported edit.
+function classify(message: ProviderMessage, id: string, time: number, isFresh: boolean, recent: Set<string>, edited: number): GapChange | undefined {
+  const base = { provider_message_id: id, from_me: message.fromMe, sent_at_ms: time };
+  if (message.type === 'revoked') return recent.has(id) ? { ...base, kind: 'deleted' } : undefined;
+  const at = editTime(message);
+  if (at === undefined || at <= edited) return;
+  // A fresh self-sent message is not replayed, so its edit loses nothing.
+  if (isFresh) return message.fromMe ? undefined : { ...base, kind: 'edited_before_replay', edited_at_ms: at };
+  return { ...base, kind: 'edited', edited_at_ms: at };
 }

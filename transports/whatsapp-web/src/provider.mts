@@ -8,7 +8,7 @@ export const { ACK_SERVER, ACK_PLAYED } = whatsapp.MessageAck;
 
 export interface ProviderMessage extends Pick<Message,
   'id' | 'from' | 'to' | 'author' | 'fromMe' | 'body' | 'type' | 'ack' | 'hasMedia' | 'hasQuotedMsg' |
-  'latestEditMsgKey' | 'protocolMessageKey' | 'rawData' | 'downloadMedia' | 'timestamp'> {
+  'latestEditMsgKey' | 'latestEditSenderTimestampMs' | 'protocolMessageKey' | 'rawData' | 'downloadMedia' | 'timestamp'> {
   getQuotedMessage(): Promise<ProviderMessage | undefined>;
 }
 
