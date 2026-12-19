@@ -38,7 +38,7 @@ const HANDOFF_STATUS: &str = "core:read:handoff-status";
 
 // Matches CoreHttp.DISPATCH_VERSION in the gateway. W1-04b supplies the
 // attested socket handler and selects a version on both sides.
-pub const DISPATCH_VERSION: Option<u32> = None;
+pub const DISPATCH_VERSION: Option<u32> = Some(1);
 pub const TOKEN_HEADER: &str = "x-orkestr-capability-token";
 const MAX_AGE_MS: i64 = 30 * 24 * 60 * 60 * 1000;
 const BODY_AGE_MS: i64 = 7 * 24 * 60 * 60 * 1000;

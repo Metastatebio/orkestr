@@ -1,0 +1,44 @@
+#!/usr/bin/python3 -ISB
+"""Read withdrawn queue entries and Core's handback evidence verdicts."""
+import argparse
+from pathlib import Path
+import sys
+from uuid import UUID
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from core_read import ReadRefused, pages, request, emit
+
+
+def classify(row):
+    verdict = row["stale_handback"]
+    if verdict["verdict"] not in ("ordinary", "warning"):
+        raise ReadRefused("unknown_handback_verdict")
+    kind = row["input_kind"]
+    return {"kind": "withdrawn", "conversation": row["conversation_id"], "event": row["event_id"],
+            "cause": row["withdrawal"], "input_kind": kind,
+            "source_run": row["source_run"],
+            "handback_verdict": verdict["verdict"], "handback_reason": verdict["reason"]}
+
+
+def observe(event=None):
+    if event is None:
+        rows = pages("window-queue", state="withdrawn")
+    else:
+        event = str(UUID(event))
+        row = request(f"window-queue/{event}")
+        if row["event_id"] != event:
+            raise ReadRefused("window_queue_event")
+        rows = [row] if row["state"] == "withdrawn" else []
+    return {"withdrawals": [classify(row) for row in rows],
+            "scope": "core_queue_withdrawals"}
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--event")
+    args = parser.parse_args()
+    return emit(lambda: observe(args.event))
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

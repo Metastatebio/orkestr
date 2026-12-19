@@ -245,7 +245,7 @@ def discovery_status(reason=None):
 class CoreHttp:
     """Private Core transport. Authenticate Core before writing any header."""
 
-    DISPATCH_VERSION = None
+    DISPATCH_VERSION = 1
 
     def __init__(self, path, grants, authority_uid, timeout=CORE_TIMEOUT_S, selected=None):
         self.path, self.grants = Path(path), grants
@@ -1590,6 +1590,23 @@ def validate_configuration(value, runtime):
     timeout = value.get('timeout_ms', DEFAULT_TIMEOUT_MS)
     require(type(timeout) is int and 1000 <= timeout <= 25000, reason)
     return value
+
+
+def validate_dispatch_selection(gateway, registry):
+    reason = 'capability_dispatch_registry_mismatch'
+    require(type(registry) is dict, reason)
+    runners = registry.get('live_runners', {})
+    require(type(runners) is dict, reason)
+    if 'dispatch_version' not in gateway:
+        require(not runners, reason)
+        return
+    require(registry.get('lock_operations') is True, reason)
+    watchers = gateway.get('watchers', [])
+    require(set(runners) == {row['id'] for row in watchers}, reason)
+    for row in watchers:
+        pin = runners[row['id']]
+        require(type(pin) is dict and set(pin) == {'target', 'package_sha256'} and pin['target'] == row['target'], reason)
+        _hex(pin['package_sha256'], 64, reason)
 
 
 def configured(package):
