@@ -1,11 +1,13 @@
 """Render the daily delivery latency report from verified evidence."""
 from datetime import datetime
+import json
 import os
 from zoneinfo import ZoneInfo
 
 import lost_inputs
 
 NOTIFY = 'orkestr-notify'
+STATE_FORMAT = 'orkestr-latency-report-state-v1'
 BERLIN = ZoneInfo('Europe/Berlin')
 SLOW_FINAL = 600
 DELIVERED = ('delivered_on_time', 'delivered_late')
@@ -215,13 +217,41 @@ def render_report(audit, fast, alias, names, now, since, coordinator):
     return report, title, text
 
 
+def report_date(now):
+    return datetime.fromtimestamp(now, BERLIN).date().isoformat()
+
+
+def already_reported(root, now):
+    """True when the report for this Berlin date is recorded. A missing or unreadable record publishes."""
+    try:
+        value = json.loads((root / 'state.json').read_bytes())
+    except (OSError, ValueError):
+        return False
+    return (isinstance(value, dict) and value.get('format') == STATE_FORMAT
+            and value.get('last_report_date') == report_date(now))
+
+
+def record_report(root, now):
+    """Atomically record the published Berlin date, which the next scheduled run compares."""
+    path = root / 'state.json'
+    temporary = path.with_name('.state.json.tmp')
+    with open(temporary, 'w') as stream:
+        json.dump({'format': STATE_FORMAT, 'last_report_date': report_date(now), 'last_report_at': now},
+                  stream, sort_keys=True)
+        stream.write('\n')
+        stream.flush()
+        os.fchmod(stream.fileno(), 0o600)
+        os.fsync(stream.fileno())
+    os.replace(temporary, path)
+
+
 def publish_report(root, now, report, title, text, notify=None):
     """Store the rendered report in capability state and pass its notice to the caller."""
     if notify is None:
         from report_notice import submit
         notify = submit
     root.mkdir(mode=0o750, exist_ok=True)
-    path = root / (datetime.fromtimestamp(now, BERLIN).date().isoformat() + '.md')
+    path = root / (report_date(now) + '.md')
     temporary = path.with_name('.' + path.name + '.tmp')
     temporary.write_text(report)
     os.chmod(temporary, 0o640)

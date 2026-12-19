@@ -12,7 +12,7 @@ import time
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from core_read import ReadRefused, pages, emit
 from delivery_input import collect, receipt_counts
-from latency_policy import publish_report, render_report
+from latency_policy import already_reported, publish_report, record_report, render_report
 
 
 def answer_times(rows):
@@ -56,9 +56,14 @@ def publish(now, root=EVIDENCE, state=STATE, send=None):
     config = json.loads((root / "monitor.json").read_bytes())
     with (state / "watch.lock").open("a") as lock:
         fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        # One report per Berlin date, including a date the legacy report already covered.
+        if already_reported(state, now):
+            return None
         audit, fast, names = collect(root, since, now, pages, config)
         report, title, summary = render_report(audit, fast, {}, names, now, since, {})
-        return publish_report(state, now, report, title, summary, send)
+        result = publish_report(state, now, report, title, summary, send)
+        record_report(state, now)
+        return result
 
 
 def main():
