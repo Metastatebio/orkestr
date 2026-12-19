@@ -145,6 +145,9 @@ Core's MCP history serves only rows the V1 read predicate accepted. Existing
 archives without visibility evidence stay in the owner history. Before moving a
 previously archived thread to Core MCP, take a fresh, quiesced V1 export with
 `--include-unsettled` and import it into the existing conversation with
-`v2-import --refresh-mcp-visibility`. Verify the import's checksum and counts
-before switching the edge. The refreshed archive serves the delegated history
-and does not duplicate entries in the owner transcript.
+`v2-import --refresh-mcp-visibility`. Core stages the batches privately and
+selects the snapshot only after the archive and the delegated projection both
+match the export's checksums and counts. Each successful import becomes the
+selected snapshot, including repeated, wholly hidden and empty exports. Verify
+the reported delegated checksum and count before switching the edge. These
+refreshes leave the owner's append-only transcript intact.

@@ -224,7 +224,7 @@ async fn execute(
     } else {
         Access::Observe
     };
-    let target = cx.target(p, access, thread).await.map_err(failure)?;
+    cx.target(p, access, thread).await.map_err(failure)?;
     if !p.grant.files.allows(thread) {
         return Err(failure("bridge_files_not_granted"));
     }
@@ -257,15 +257,6 @@ async fn execute(
     let listed = async |args: &[String]| command(socket, args, None, 105).await;
     if operation == Operation::SendFile {
         let request = format!("f.{}", request_id(input));
-        if let Some(receipt) = cx
-            .state
-            .store
-            .mcp_sent_duplicate(p, thread, &request)
-            .await
-            .map_err(failure)?
-        {
-            return Ok(tools::success(receipt));
-        }
         let name = safe_name(string(file, "file_name"));
         let name = if name.is_empty() { "file" } else { &name };
         args[0] = "ingest".into();
@@ -290,112 +281,92 @@ async fn execute(
         );
         let file_id = &file_id[..16];
         args.extend(["--stage-id".into(), file_id.into()]);
-        let file_command = |verb: &str| {
-            vec![
-                verb.into(),
-                "--thread".into(),
-                thread.into(),
-                "--actor".into(),
-                actor.clone(),
-                "--stage-id".into(),
-                file_id.into(),
-            ]
+        let commit = vec![
+            "commit-ingest".into(),
+            "--thread".into(),
+            thread.into(),
+            "--actor".into(),
+            actor.clone(),
+            "--stage-id".into(),
+            file_id.into(),
+        ];
+        let send = |text| {
+            cx.state.store.mcp_send_file(
+                &cx.token,
+                &cx.resource,
+                SendRequest {
+                    thread_id: thread,
+                    request_id: &request,
+                    text,
+                    deliver_to_whatsapp: true,
+                },
+                now_ms(),
+                || async {
+                    command(socket, &commit, None, 10)
+                        .await
+                        .map_err(|_| "connector_files_failed")?;
+                    Ok(())
+                },
+            )
         };
-        let mut publication_attempted = false;
-        let result = async {
-            let stored = command(socket, &args, Some(&format!("{url}\n")), 135).await?;
-            let path = string(&stored, "chat_path");
-            if stored["id"] != file_id
-                || !path.starts_with('/')
-                || path.starts_with("/srv/orkestr-vault/")
-                || path.chars().any(char::is_control)
-            {
-                return Err((
-                    "connector_files_internal_error",
-                    Some("The file store returned no usable chat-readable path.".into()),
-                ));
-            }
-            let size = stored["size"]
-                .as_u64()
-                .map(|n| {
-                    if n < 1024 {
-                        format!("{n} B")
-                    } else if n < 1024 * 1024 {
-                        format!("{:.1} KiB", n as f64 / 1024.0)
-                    } else {
-                        format!("{:.1} MiB", n as f64 / (1024.0 * 1024.0))
-                    }
-                })
-                .unwrap_or_else(|| "unknown size".into());
-            let hash = string(&stored, "sha256")
-                .chars()
-                .take(12)
-                .collect::<String>();
-            let shown = safe_name(string(&stored, "name"));
-            let shown = if shown.is_empty() { name } else { &shown };
-            let note = string(input, "note").trim();
-            let description = format!(
-                "Connected assistant sent file {shown} ({size}, sha256 {hash})\n{}File: {path}",
-                if note.is_empty() {
-                    String::new()
+        if cx
+            .state
+            .store
+            .mcp_has_file_admission(p, thread, &request)
+            .await
+            .map_err(failure)?
+        {
+            return Ok(send_outcome(send("").await));
+        }
+        let stored = command(socket, &args, Some(&format!("{url}\n")), 135).await?;
+        let path = string(&stored, "chat_path");
+        if stored["id"] != file_id
+            || !path.starts_with('/')
+            || path.starts_with("/srv/orkestr-vault/")
+            || path.chars().any(char::is_control)
+        {
+            return Err((
+                "connector_files_internal_error",
+                Some("The file store returned no usable chat-readable path.".into()),
+            ));
+        }
+        let size = stored["size"]
+            .as_u64()
+            .map(|n| {
+                if n < 1024 {
+                    format!("{n} B")
+                } else if n < 1024 * 1024 {
+                    format!("{:.1} KiB", n as f64 / 1024.0)
                 } else {
-                    format!("{note}\n")
+                    format!("{:.1} MiB", n as f64 / (1024.0 * 1024.0))
                 }
-            );
-            let commit = file_command("commit-ingest");
-            let receipt = cx
-                .state
-                .store
-                .mcp_send_file(
-                    &cx.token,
-                    &cx.resource,
-                    SendRequest {
-                        thread_id: thread,
-                        request_id: &request,
-                        text: &description,
-                        deliver_to_whatsapp: true,
-                    },
-                    now_ms(),
-                    || async {
-                        publication_attempted = true;
-                        command(socket, &commit, None, 10)
-                            .await
-                            .map_err(|_| "connector_files_failed")?;
-                        Ok(())
-                    },
-                )
-                .await;
-            match receipt {
-                Ok(receipt) if !receipt.duplicate => {
-                    let file = pick(
-                        &stored,
-                        &["id", "name", "mime", "size", "sha256", "zip_members", "av"],
-                    );
-                    let output = tools::success(receipt).with_field("file", Value::Object(file));
-                    Ok((output, true))
-                }
-                receipt => Ok((send_outcome(receipt), false)),
-            }
-        }
-        .await;
-        if !matches!(result, Ok((_, true))) {
-            if publication_attempted {
-                let rollback = file_command("rollback-ingest");
-                cx.state
-                    .store
-                    .mcp_rollback_unadmitted_file(p, &target, &request, || async {
-                        command(socket, &rollback, None, 10)
-                            .await
-                            .map_err(|_| "connector_files_failed")?;
-                        Ok(())
-                    })
-                    .await
-                    .map_err(failure)?;
+            })
+            .unwrap_or_else(|| "unknown size".into());
+        let hash = string(&stored, "sha256")
+            .chars()
+            .take(12)
+            .collect::<String>();
+        let shown = safe_name(string(&stored, "name"));
+        let shown = if shown.is_empty() { name } else { &shown };
+        let note = string(input, "note").trim();
+        let description = format!(
+            "Connected assistant sent file {shown} ({size}, sha256 {hash})\n{}File: {path}",
+            if note.is_empty() {
+                String::new()
             } else {
-                command(socket, &file_command("discard-ingest"), None, 10).await?;
+                format!("{note}\n")
             }
-        }
-        return result.map(|(output, _)| output);
+        );
+        return Ok(match send(&description).await {
+            Ok(receipt) if !receipt.duplicate => {
+                let file = pick(
+                    &stored,
+                    &["id", "name", "mime", "size", "sha256", "zip_members", "av"],
+                );
+                tools::success(receipt).with_field("file", Value::Object(file))
+            }
+            receipt => send_outcome(receipt),
+        });
     }
     let mode = if operation == Operation::ListFiles {
         "list"

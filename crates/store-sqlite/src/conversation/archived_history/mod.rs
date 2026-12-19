@@ -9,9 +9,13 @@ mod tests;
 use crate::{history_import::HistoryError, Store};
 pub use digest::{archived_checksum_next, archived_message_canonical, archived_message_digest};
 use orkestr_v2_contracts::*;
+pub(crate) use read::{selected_mcp_source, MCP_VISIBLE_ARCHIVE};
 use sqlx::{Row, Sqlite, Transaction};
 
 type Result<T> = std::result::Result<T, HistoryError>;
+const MCP_ACTIVE: &str = "mcp-visibility-v1:active";
+const MCP_STAGED: &str = "mcp-visibility-v1:staged/";
+const MCP_SEALED: &str = "mcp-visibility-v1:sealed";
 fn unavailable(error: impl std::any::Any) -> HistoryError {
     crate::store_diagnostics::unavailable(&error, concat!(module_path!(), "::unavailable"));
     HistoryError::Unavailable
@@ -22,6 +26,7 @@ struct Source {
     cursor: i64,
     count: i64,
     checksum: String,
+    sealed: bool,
 }
 
 impl Store {
@@ -81,6 +86,19 @@ impl Store {
         if !request.is_valid() {
             return Err(HistoryError::Invalid);
         }
+        let staged = request.source_instance.strip_prefix(MCP_STAGED);
+        if request.source_instance == MCP_ACTIVE
+            || staged.is_some_and(|snapshot| {
+                snapshot != request.snapshot_id
+                    || snapshot.len() > 160
+                    || request
+                        .messages
+                        .iter()
+                        .any(|m| m.v1_source_kind().is_none())
+            })
+        {
+            return Err(HistoryError::Invalid);
+        }
         let mut tx = self
             .archived_transaction(credential, owner, conversation, true)
             .await?;
@@ -96,6 +114,7 @@ impl Store {
                     duplicates += 1;
                     continue;
                 }
+                _ if staged.is_some() && source.sealed => return Err(HistoryError::Conflict),
                 Some(_) => "content_changed",
                 None => {
                     let taken: i64 = sqlx::query_scalar("SELECT count(*) FROM archived_history_messages WHERE source_row=? AND source_position=?")
@@ -126,10 +145,12 @@ impl Store {
                 reason: reason.into(),
             });
         }
-        sqlx::query("UPDATE archived_history_sources SET cursor=?,message_count=?,checksum=?,last_snapshot_id=? WHERE row_sequence=?")
-            .bind(source.cursor).bind(source.count).bind(&source.checksum)
-            .bind(&request.snapshot_id).bind(source.row)
-            .execute(&mut *tx).await.map_err(unavailable)?;
+        if !source.sealed {
+            sqlx::query("UPDATE archived_history_sources SET cursor=?,message_count=?,checksum=?,last_snapshot_id=? WHERE row_sequence=?")
+                .bind(source.cursor).bind(source.count).bind(&source.checksum)
+                .bind(&request.snapshot_id).bind(source.row)
+                .execute(&mut *tx).await.map_err(unavailable)?;
+        }
         let status = read::source_status(&mut tx, source.row).await?;
         tx.commit().await.map_err(unavailable)?;
         Ok(ArchivedImportReceipt {
@@ -138,6 +159,79 @@ impl Store {
             duplicates,
             quarantined,
             source: status,
+        })
+    }
+
+    /// Activate a complete snapshot, including an empty one, in the same
+    /// transaction that verifies the archive projection used by MCP.
+    pub async fn select_archived_mcp_refresh(
+        &self,
+        credential: &str,
+        owner: &OwnerId,
+        conversation: &ConversationId,
+        request: &ArchivedMcpRefresh,
+    ) -> Result<ArchivedMcpSelection> {
+        if !request.is_valid() {
+            return Err(HistoryError::Invalid);
+        }
+        let mut tx = self
+            .archived_transaction(credential, owner, conversation, true)
+            .await?;
+        let owner_id = owner.to_string();
+        let conversation_id = conversation.to_string();
+        let thread = &request.source_thread_id;
+        let linked: bool = sqlx::query_scalar(
+            "SELECT EXISTS(SELECT 1 FROM conversation_lineage WHERE owner_id=? AND conversation_id=? AND source_thread_id=?)",
+        )
+        .bind(&owner_id).bind(&conversation_id).bind(thread)
+        .fetch_one(&mut *tx).await.map_err(unavailable)?;
+        if !linked {
+            return Err(HistoryError::NotFound);
+        }
+        let archived = source(
+            &mut tx,
+            owner,
+            conversation,
+            &ArchivedImportRequest {
+                source_instance: format!("{MCP_STAGED}{}", request.snapshot_id),
+                source_thread_id: thread.clone(),
+                snapshot_id: request.snapshot_id.clone(),
+                messages: Vec::new(),
+            },
+        )
+        .await?;
+        let status = read::source_status(&mut tx, archived.row).await?;
+        if status.message_count != request.message_count || status.checksum != request.checksum {
+            return Err(HistoryError::Conflict);
+        }
+        // The reserved metadata row is owner/conversation/thread scoped. A
+        // replay can reselect a sealed snapshot independent of insertion order.
+        sqlx::query(
+            "INSERT INTO archived_history_sources(owner_id,conversation_id,source_instance,source_thread_id,last_snapshot_id)
+             VALUES(?,?,?,?,?) ON CONFLICT(owner_id,conversation_id,source_instance,source_thread_id)
+             DO UPDATE SET last_snapshot_id=excluded.last_snapshot_id",
+        )
+        .bind(&owner_id).bind(&conversation_id).bind(MCP_ACTIVE).bind(thread).bind(&status.source_instance)
+        .execute(&mut *tx).await.map_err(unavailable)?;
+        let selected = selected_mcp_source(&mut tx, &owner_id, &conversation_id, thread).await?;
+        if selected != Some(archived.row) {
+            return Err(HistoryError::Conflict);
+        }
+        let (visible_count, visible_checksum) = read::mcp_checksum(&mut tx, archived.row).await?;
+        if visible_count != request.visible_count || visible_checksum != request.visible_checksum {
+            return Err(HistoryError::Conflict);
+        }
+        sqlx::query("UPDATE archived_history_sources SET last_snapshot_id=? WHERE row_sequence=?")
+            .bind(MCP_SEALED)
+            .bind(archived.row)
+            .execute(&mut *tx)
+            .await
+            .map_err(unavailable)?;
+        tx.commit().await.map_err(unavailable)?;
+        Ok(ArchivedMcpSelection {
+            source: status,
+            visible_count,
+            visible_checksum,
         })
     }
 }
@@ -152,7 +246,7 @@ async fn source(
         .bind(owner.to_string()).bind(conversation.to_string())
         .bind(&request.source_instance).bind(&request.source_thread_id).bind(&request.snapshot_id)
         .execute(&mut **tx).await.map_err(unavailable)?;
-    let row = sqlx::query("SELECT row_sequence,cursor,message_count,checksum FROM archived_history_sources WHERE owner_id=? AND conversation_id=? AND source_instance=? AND source_thread_id=?")
+    let row = sqlx::query("SELECT row_sequence,cursor,message_count,checksum,last_snapshot_id FROM archived_history_sources WHERE owner_id=? AND conversation_id=? AND source_instance=? AND source_thread_id=?")
         .bind(owner.to_string()).bind(conversation.to_string())
         .bind(&request.source_instance).bind(&request.source_thread_id)
         .fetch_one(&mut **tx).await.map_err(unavailable)?;
@@ -161,6 +255,8 @@ async fn source(
         cursor: row.get("cursor"),
         count: row.get("message_count"),
         checksum: row.get("checksum"),
+        sealed: request.source_instance.starts_with(MCP_STAGED)
+            && row.get::<&str, _>("last_snapshot_id") == MCP_SEALED,
     })
 }
 

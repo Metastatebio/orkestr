@@ -66,6 +66,41 @@ class ImportTests(unittest.TestCase):
                          (2, 2, 0))
         self.assertEqual((delta['target_after']['message_count'], delta['verified']), (7, 'exact_match'))
 
+    def test_mcp_refresh_finalizes_replays_and_empty_exports(self):
+        manifest, messages = self.bundle()
+        conversation = self.server.conversation()
+        route = f'/api/v2/conversations/{conversation}/archived-history/mcp-visibility'
+        snapshot = manifest['snapshot_id']
+        expected_visible = history_import.mcp_visibility(messages['alpha'])
+        receipt = {'source': {'cursor': 5, 'message_count': 5, 'quarantined': 0,
+                              'checksum': manifest['threads'][0]['checksum']},
+                   **expected_visible}
+        with mock.patch.object(self.server, 'put', return_value=(200, receipt)) as select:
+            for expected_delta in (5, 0):
+                result = history_import.import_thread(self.server, manifest, messages, 'alpha',
+                                                       conversation=conversation, apply=True,
+                                                       refresh_mcp_visibility=True)
+                self.assertEqual(result['verified'], 'exact_match')
+                self.assertEqual(result['delta']['messages'], expected_delta)
+                self.assertEqual(result['target_visible'], expected_visible)
+            self.assertEqual(select.call_count, 2)
+            select.assert_called_with(route, {'source_thread_id': 'alpha', 'snapshot_id': snapshot,
+                                              'message_count': 5, 'checksum': receipt['source']['checksum'],
+                                              **expected_visible})
+        manifest['snapshot_id'] = 'empty'
+        empty = dict(source=dict(cursor=0, message_count=0, quarantined=0, checksum=''),
+                     visible_count=0, visible_checksum='')
+        calls = len(self.server.calls)
+        with mock.patch.object(self.server, 'put', return_value=(200, empty)) as select:
+            result = history_import.import_thread(self.server, manifest, {'alpha': []}, 'alpha',
+                                                   conversation=conversation, apply=True,
+                                                   refresh_mcp_visibility=True)
+            select.assert_called_once_with(route, dict(source_thread_id='alpha', snapshot_id='empty',
+                                                       message_count=0, checksum='',
+                                                       visible_count=0, visible_checksum=''))
+        self.assertEqual(result['verified'], 'exact_match')
+        self.assertFalse(any(call[0] == 'POST' for call in self.server.calls[calls:]))
+
     def test_full_resend_is_duplicate_only_and_batches_are_bounded(self):
         conversation = self.server.conversation()
         with mock.patch.object(history_import, 'BATCH_MESSAGES', 2):

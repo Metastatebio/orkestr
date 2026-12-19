@@ -404,33 +404,88 @@ async fn pinned_read_thread_visibility_and_old_archive_refresh() {
             serde_json::from_str(result["content"][0]["text"].as_str().unwrap()).unwrap();
         assert_eq!(actual, case["expected"], "{}", case["input"]);
     }
-    let mut renamed = messages;
-    renamed.last_mut().unwrap().source_kind = Some("v1:4:codex".into());
-    state
-        .store
-        .import_archived_history(
-            &credential,
-            &owner,
-            &conversation,
-            &import("mcp-visibility-v1:new-snapshot", renamed),
+    // Insert the hidden snapshot first. The legacy archive digest is
+    // identical, so an import receipt alone cannot establish MCP visibility.
+    for (name, rows) in [
+        (
+            "hidden",
+            serde_json::from_value(data["refresh_rows"]["hidden"].clone()).unwrap(),
+        ),
+        ("visible", messages),
+    ] {
+        state
+            .store
+            .import_archived_history(
+                &credential,
+                &owner,
+                &conversation,
+                &ArchivedImportRequest {
+                    source_instance: format!("mcp-visibility-v1:staged/{name}"),
+                    source_thread_id: "thread-fixture".into(),
+                    snapshot_id: name.into(),
+                    messages: rows,
+                },
+            )
+            .await
+            .unwrap();
+    }
+    let publish = |name: &str, checks: &Value| {
+        let mut body = checks.clone();
+        body["source_thread_id"] = "thread-fixture".into();
+        body["snapshot_id"] = name.into();
+        app.clone().oneshot(
+            Request::put(format!(
+                "/api/v2/conversations/{conversation}/archived-history/mcp-visibility"
+            ))
+            .header("host", "localhost")
+            .header(header::AUTHORIZATION, format!("Bearer {credential}"))
+            .header(header::CONTENT_TYPE, "application/json")
+            .body(Body::from(body.to_string()))
+            .unwrap(),
         )
-        .await
-        .unwrap();
-    let (_, wire) = request(
-        &app,
-        &token,
-        &modern("tools/call", tool),
-        &modern_body("tools/call", tool, json!({"thread_id":"thread-fixture"})),
-    )
-    .await;
-    assert!(wire.contains("Visible user"));
-    assert!(!wire.contains("Visible final"));
+    };
+    for case in data["refreshes"].as_array().unwrap() {
+        let name = case["snapshot"].as_str().unwrap();
+        let expected = &data["refresh_checks"][name];
+        if name == "visible" {
+            assert_eq!(
+                publish("hidden", expected).await.unwrap().status(),
+                StatusCode::CONFLICT,
+            );
+        }
+        let response = publish(name, expected).await.unwrap();
+        assert_eq!(response.status(), StatusCode::OK);
+        let receipt: Value =
+            serde_json::from_slice(&to_bytes(response.into_body(), 16_384).await.unwrap()).unwrap();
+        assert_eq!(receipt["source"]["last_snapshot_id"], name);
+        assert_eq!(receipt["visible_count"], expected["visible_count"]);
+        assert_eq!(receipt["visible_checksum"], expected["visible_checksum"]);
+        for expected in case["cases"].as_array().unwrap() {
+            let (_, wire) = request(
+                &app,
+                &token,
+                &modern("tools/call", tool),
+                &modern_body("tools/call", tool, expected["input"].clone()),
+            )
+            .await;
+            let result = &serde_json::from_str::<Value>(&wire).unwrap()["result"];
+            let actual: Value =
+                serde_json::from_str(result["content"][0]["text"].as_str().unwrap()).unwrap();
+            assert_eq!(
+                actual, expected["expected"],
+                "{name}, {}",
+                expected["input"]
+            );
+            assert_eq!(result["isError"] == true, expected["isError"] == true);
+        }
+    }
 }
 
 #[tokio::test]
-async fn file_publication_is_after_admission_and_skipped_on_replay() {
-    use orkestr_v2_store_sqlite::mcp_oauth::{Access, SendError, SendRequest};
-    let (_dir, state, _, token, _) = fixture().await;
+async fn file_admission_recovers_before_and_after_publication() {
+    use orkestr_v2_store_sqlite::mcp_oauth::{SendError, SendRequest};
+    use sqlx::{sqlite::SqliteConnectOptions, Connection, SqliteConnection};
+    let (dir, state, grant, token, _) = fixture().await;
     let resource = "http://localhost/mcp";
     let thread = "thread-fixture";
     let id = "f.synthetic-file";
@@ -450,71 +505,126 @@ async fn file_publication_is_after_admission_and_skipped_on_replay() {
         denied,
         Err(SendError::Code("bridge_message_invalid"))
     ));
-    let failed = state
-        .store
-        .mcp_send_file(
-            &token,
-            resource,
-            request("Synthetic file notice"),
-            now_ms(),
-            || async { Err("connector_files_failed") },
-        )
-        .await;
-    assert!(matches!(
-        failed,
-        Err(SendError::Code("connector_files_failed"))
-    ));
     let principal = state
         .store
         .mcp_principal(&token, resource, now_ms())
         .await
         .unwrap()
         .unwrap();
-    assert!(state
+    assert!(!state
         .store
-        .mcp_sent_duplicate(&principal, thread, id)
+        .mcp_has_file_admission(&principal, thread, id)
         .await
-        .unwrap()
-        .is_none());
-    let first = state
-        .store
-        .mcp_send_file(
+        .unwrap());
+    let mut db = SqliteConnection::connect_with(
+        &SqliteConnectOptions::new()
+            .filename(dir.path().join("core.sqlite3"))
+            .read_only(true),
+    )
+    .await
+    .unwrap();
+    let chat_file = dir.path().join("chat-file.txt");
+    for after_publish in [false, true] {
+        let (interrupted, interruption) = tokio::sync::oneshot::channel();
+        let upload = state.store.mcp_send_file(
             &token,
             resource,
             request("Synthetic file notice"),
             now_ms(),
-            || async { Ok(()) },
-        )
+            || async {
+                // This independent connection cannot see an uncommitted admission.
+                assert_eq!(file_delivery_state(&mut db).await, (1, 0));
+                if after_publish {
+                    std::fs::write(&chat_file, "fixture file").unwrap();
+                }
+                interrupted.send(()).unwrap();
+                std::future::pending::<Result<(), &'static str>>().await
+            },
+        );
+        tokio::select! {
+            outcome = upload => panic!("upload completed before interruption: {outcome:?}"),
+            result = interruption => result.unwrap(),
+        }
+        assert_eq!(chat_file.exists(), after_publish);
+        assert_eq!(file_delivery_state(&mut db).await, (1, 0));
+        state
+            .store
+            .mcp_upsert_grant(&Grant {
+                files: FilePermission::None,
+                ..grant.clone()
+            })
+            .await
+            .unwrap();
+        assert!(matches!(
+            state
+                .store
+                .mcp_send_file(&token, resource, request(""), now_ms(), || async {
+                    panic!("a denied replay cannot publish or change the file");
+                })
+                .await,
+            Err(SendError::Code("bridge_files_not_granted"))
+        ));
+        assert_eq!(chat_file.exists(), after_publish);
+        assert_eq!(file_delivery_state(&mut db).await, (1, 0));
+        state.store.mcp_upsert_grant(&grant).await.unwrap();
+    }
+    let completed = state
+        .store
+        .mcp_send_file(&token, resource, request(""), now_ms(), || async {
+            assert_eq!(std::fs::read_to_string(&chat_file).unwrap(), "fixture file");
+            Ok(())
+        })
         .await
         .unwrap();
     let retry = state
         .store
-        .mcp_send_file(
-            &token,
-            resource,
-            request("Synthetic file notice"),
-            now_ms(),
-            || async { panic!("a replay must use the original file") },
-        )
-        .await
-        .unwrap();
-    assert!(!first.duplicate);
-    assert!(retry.duplicate);
-    assert_eq!(retry.message_id, first.message_id);
-    let target = state
-        .store
-        .mcp_bridge_conversations(&principal.grant, Access::Message)
-        .await
-        .unwrap()
-        .pop()
-        .unwrap();
-    state
-        .store
-        .mcp_rollback_unadmitted_file(&principal, &target, id, || async {
-            panic!("compensation cannot delete a committed file")
+        .mcp_send_file(&token, resource, request(""), now_ms(), || async {
+            panic!("a replay must use the original file")
         })
         .await
         .unwrap();
+    assert!(completed.duplicate);
+    assert!(retry.duplicate);
+    assert_eq!(retry.message_id, completed.message_id);
+    assert_eq!(file_delivery_state(&mut db).await, (1, 1));
+}
+
+async fn file_delivery_state(db: &mut sqlx::SqliteConnection) -> (i64, i64) {
+    sqlx::query_as(
+        "SELECT count(m.id),count(i.message_id) FROM messages m
+         LEFT JOIN reasoning_inbox i ON i.message_id=m.id WHERE m.text='Synthetic file notice'",
+    )
+    .fetch_one(db)
+    .await
+    .unwrap()
+}
+
+#[tokio::test]
+async fn wait_deadline_runs_while_the_request_body_is_arriving() {
+    let (dir, state, _, token, _) = fixture().await;
+    let app = crate::router(state.with_mcp_oauth(dir.path()));
+    tokio::time::pause();
+    let received_at = Instant::now();
+    let body = Body::from_stream(async_stream::stream! {
+        tokio::time::sleep(Duration::from_secs(60)).await;
+        yield Ok::<_, Infallible>(modern_body("tools/call", "wait_for_reply",
+            json!({"thread_id":"thread-fixture","message_id":"fixture-message","timeout_seconds":45})).to_string());
+    });
+    let response = app
+        .oneshot(
+            Request::post(PATH)
+                .header("host", "localhost")
+                .header(header::AUTHORIZATION, format!("Bearer {token}"))
+                .header(header::CONTENT_TYPE, "application/json")
+                .body(body)
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(response.status(), StatusCode::REQUEST_TIMEOUT);
+    assert!(
+        (Duration::from_millis(44_999)..=Duration::from_secs(45)).contains(&received_at.elapsed())
+    );
 }
 
 #[tokio::test]

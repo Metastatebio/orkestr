@@ -1346,6 +1346,21 @@ def ingest_paths(cfg, a, conv):
     return staged, committed
 
 
+def ingest_lock(cfg, stage_id):
+    # One bounded set of locks shared by stagers and publishers.
+    locks = os.path.join(cfg['store_root'], 'ingest-locks')
+    mkdir_private(locks)
+    return open(os.path.join(locks, stage_id[:2]), 'ab')
+
+
+def sync_ingest_directory(path):
+    fd = os.open(path, DIR_FLAGS)
+    try:
+        os.fsync(fd)
+    finally:
+        os.close(fd)
+
+
 def ingest_manifest(path, conv, a):
     try:
         manifest = load_manifest(path)
@@ -1398,14 +1413,17 @@ def cmd_ingest(cfg, a):
             try:
                 os.rename(blob, os.path.join(entry, 'blob'))
                 write_atomic(os.path.join(entry, 'manifest.json'), json.dumps(m, sort_keys=True).encode())
-                try:
-                    os.rename(entry, staged)
-                except OSError as error:
-                    if error.errno not in (errno.EEXIST, errno.ENOTEMPTY):
-                        raise
-                    m = ingest_manifest(staged, conv, a)
-                    inbox = m['inbox']
-                    chat_path = os.path.join(inbox['root'], *inbox['parts'], inbox['name'])
+                with ingest_lock(cfg, a.stage_id) as lock:
+                    fcntl.flock(lock, fcntl.LOCK_EX)
+                    prior = ingest_manifest(committed, conv, a) or ingest_manifest(staged, conv, a)
+                    if prior:
+                        m = prior
+                        inbox = m['inbox']
+                        chat_path = os.path.join(inbox['root'], *inbox['parts'], inbox['name'])
+                    else:
+                        sync_ingest_directory(entry)
+                        os.rename(entry, staged)
+                        sync_ingest_directory(os.path.dirname(staged))
             finally:
                 shutil.rmtree(entry, ignore_errors=True)
         else:
@@ -1425,10 +1443,7 @@ def cmd_ingest(cfg, a):
 def finish_ingest(cfg, a):
     conv = conv_for_thread(cfg, a.thread)
     staged, committed = ingest_paths(cfg, a, conv)
-    # A bounded set of locks protects the same receipt across caller processes.
-    locks = os.path.join(cfg['store_root'], 'ingest-locks')
-    mkdir_private(locks)
-    with open(os.path.join(locks, a.stage_id[:2]), 'ab') as lock:
+    with ingest_lock(cfg, a.stage_id) as lock:
         fcntl.flock(lock, fcntl.LOCK_EX)
         pending = ingest_manifest(staged, conv, a)
         if a.cmd == 'discard-ingest':
@@ -1455,9 +1470,13 @@ def finish_ingest(cfg, a):
             # copy, so rollback and vault GC can both find it.
             audit(cfg, 'ingest', actor_of(a), conv=conv, thread=a.thread,
                   entry=manifest, verdicts=manifest['verdicts'])
-            for directory in (os.path.dirname(side_dir(cfg, 'in', conv)), side_dir(cfg, 'in', conv)):
+            parent = side_dir(cfg, 'in', conv)
+            for directory in (os.path.dirname(parent), parent):
                 mkdir_private(directory)
+                sync_ingest_directory(os.path.dirname(directory))
             os.rename(staged, committed)
+            sync_ingest_directory(parent)
+            sync_ingest_directory(os.path.dirname(staged))
         elif not remove_inbox(inbox):
             raise Refuse('inbox_unsafe', 'the chat inbox copy could not be removed safely')
         with open(os.path.join(committed, 'blob'), 'rb') as blob:
@@ -1466,6 +1485,7 @@ def finish_ingest(cfg, a):
             raise Refuse('ingest_conflict', 'the staged file has changed')
         write_inbox(inbox, data, cfg)
         write_atomic(os.path.join(committed, 'ready'), b'')
+        sync_ingest_directory(committed)
         return {'ok': True}
 
 
@@ -1506,6 +1526,8 @@ def write_inbox(rec, data, cfg):
                 fresh = True
             except FileExistsError:
                 fresh = False
+            if fresh:
+                os.fsync(fd)
             nfd = os.open(p, DIR_FLAGS, dir_fd=fd)
             os.close(fd)
             fd = nfd
@@ -1513,14 +1535,20 @@ def write_inbox(rec, data, cfg):
                 if ids:
                     os.fchown(fd, ids[0], gid)
                 os.fchmod(fd, dmode)
-        leaf = os.open(rec['name'], os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o600, dir_fd=fd)
+        pending = f'.ingest-{secrets.token_hex(8)}'
+        leaf = os.open(pending, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o600, dir_fd=fd)
         try:
-            os.write(leaf, data)
-            if ids:
-                os.fchown(leaf, ids[0], gid)
-            os.fchmod(leaf, fmode)
+            with os.fdopen(leaf, 'wb') as output:
+                output.write(data)
+                output.flush()
+                if ids:
+                    os.fchown(output.fileno(), ids[0], gid)
+                os.fchmod(output.fileno(), fmode)
+                os.fsync(output.fileno())
+            os.link(pending, rec['name'], src_dir_fd=fd, dst_dir_fd=fd, follow_symlinks=False)
         finally:
-            os.close(leaf)
+            os.unlink(pending, dir_fd=fd)
+        os.fsync(fd)
     except OSError:
         raise Refuse('inbox_unsafe', 'the chat inbox could not be written safely')
     finally:

@@ -10,7 +10,8 @@ bytes and include replies from the pinned server using synthetic inputs.
 The OAuth store validates bearer and grant lifetime. Calls recheck the current
 grant, and native admission checks the same bearer and thread in the write
 transaction. An authorized send creates a Core input with delegated authorship.
-The wait operation follows that input's own run for at most 45 seconds. The
+The wait operation follows that input's own run within 45 seconds of receiving
+the request, including body extraction and OAuth checks. The
 WhatsApp reply goes through the thread's eligible native binding, if present.
 The Core metrics listener exposes cumulative operation and error counts.
 The MCP Events subscriptions are retired as recorded in the W4-06 inventory.
@@ -25,9 +26,10 @@ unprivileged Core configure `connector_files_socket` to the host-owned Unix peer
 provided by `tools/connector_files_mcp_peer.py`. The peer verifies Core's
 UID and permits delegated file reads and staged inbox writes. Signed upload
 URLs go through the peer's request body and the vault tool's stdin. The vault
-holds the scanned file privately until Core admits the message and publishes
-the inbox copy before the executor can see the queued work. Reuse the
-`request_id` after a retry to identify the original message and file.
+holds the scanned file privately until Core commits the message receipt. Core
+queues the input after the vault publishes the inbox copy. Retry with the same
+`request_id` to finish an interrupted upload within the vault's retention
+window. The retry uses the original message and staged file.
 
 For WhatsApp, enroll the native Orkestr account with `whatsapp_account_id` and
 the original 64-hex-character `whatsapp_ref_key` to preserve opaque references.

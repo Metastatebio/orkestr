@@ -330,5 +330,356 @@
       "text": "Visible final",
       "attachments": []
     }
-  ]
+  ],
+  "refreshes": [
+    {
+      "snapshot": "visible",
+      "cases": [
+        {
+          "tool": "read_thread",
+          "input": {
+            "thread_id": "thread-fixture",
+            "limit": 10
+          },
+          "expected": {
+            "threadId": "thread-fixture",
+            "messages": [
+              {
+                "id": "visible-user",
+                "role": "user",
+                "text": "Visible user",
+                "createdAt": "2026-01-01T00:00:00.000Z",
+                "actor": {
+                  "kind": "human"
+                },
+                "contextOnly": true
+              },
+              {
+                "id": "visible-final",
+                "role": "assistant",
+                "text": "Visible final",
+                "createdAt": "2026-01-01T00:00:07.000Z",
+                "actor": {
+                  "kind": "assistant"
+                },
+                "contextOnly": true
+              }
+            ],
+            "after": "visible-final",
+            "hasMore": false
+          },
+          "isError": false
+        },
+        {
+          "tool": "read_thread",
+          "input": {
+            "thread_id": "thread-fixture",
+            "after": "visible-user"
+          },
+          "expected": {
+            "threadId": "thread-fixture",
+            "messages": [
+              {
+                "id": "visible-final",
+                "role": "assistant",
+                "text": "Visible final",
+                "createdAt": "2026-01-01T00:00:07.000Z",
+                "actor": {
+                  "kind": "assistant"
+                },
+                "contextOnly": true
+              }
+            ],
+            "after": "visible-final",
+            "hasMore": false
+          },
+          "isError": false
+        }
+      ]
+    },
+    {
+      "snapshot": "hidden",
+      "cases": [
+        {
+          "tool": "read_thread",
+          "input": {
+            "thread_id": "thread-fixture",
+            "limit": 10
+          },
+          "expected": {
+            "threadId": "thread-fixture",
+            "messages": [],
+            "after": "",
+            "hasMore": false
+          },
+          "isError": false
+        },
+        {
+          "tool": "read_thread",
+          "input": {
+            "thread_id": "thread-fixture",
+            "after": "visible-user"
+          },
+          "expected": {
+            "error": "bridge_history_reset_required"
+          },
+          "isError": true
+        }
+      ]
+    },
+    {
+      "snapshot": "visible",
+      "cases": [
+        {
+          "tool": "read_thread",
+          "input": {
+            "thread_id": "thread-fixture",
+            "limit": 10
+          },
+          "expected": {
+            "threadId": "thread-fixture",
+            "messages": [
+              {
+                "id": "visible-user",
+                "role": "user",
+                "text": "Visible user",
+                "createdAt": "2026-01-01T00:00:00.000Z",
+                "actor": {
+                  "kind": "human"
+                },
+                "contextOnly": true
+              },
+              {
+                "id": "visible-final",
+                "role": "assistant",
+                "text": "Visible final",
+                "createdAt": "2026-01-01T00:00:07.000Z",
+                "actor": {
+                  "kind": "assistant"
+                },
+                "contextOnly": true
+              }
+            ],
+            "after": "visible-final",
+            "hasMore": false
+          },
+          "isError": false
+        },
+        {
+          "tool": "read_thread",
+          "input": {
+            "thread_id": "thread-fixture",
+            "after": "visible-user"
+          },
+          "expected": {
+            "threadId": "thread-fixture",
+            "messages": [
+              {
+                "id": "visible-final",
+                "role": "assistant",
+                "text": "Visible final",
+                "createdAt": "2026-01-01T00:00:07.000Z",
+                "actor": {
+                  "kind": "assistant"
+                },
+                "contextOnly": true
+              }
+            ],
+            "after": "visible-final",
+            "hasMore": false
+          },
+          "isError": false
+        }
+      ]
+    },
+    {
+      "snapshot": "hidden",
+      "cases": [
+        {
+          "tool": "read_thread",
+          "input": {
+            "thread_id": "thread-fixture",
+            "limit": 10
+          },
+          "expected": {
+            "threadId": "thread-fixture",
+            "messages": [],
+            "after": "",
+            "hasMore": false
+          },
+          "isError": false
+        },
+        {
+          "tool": "read_thread",
+          "input": {
+            "thread_id": "thread-fixture",
+            "after": "visible-user"
+          },
+          "expected": {
+            "error": "bridge_history_reset_required"
+          },
+          "isError": true
+        }
+      ]
+    },
+    {
+      "snapshot": "empty",
+      "cases": [
+        {
+          "tool": "read_thread",
+          "input": {
+            "thread_id": "thread-fixture",
+            "limit": 10
+          },
+          "expected": {
+            "threadId": "thread-fixture",
+            "messages": [],
+            "after": "",
+            "hasMore": false
+          },
+          "isError": false
+        },
+        {
+          "tool": "read_thread",
+          "input": {
+            "thread_id": "thread-fixture",
+            "after": "visible-user"
+          },
+          "expected": {
+            "error": "bridge_history_reset_required"
+          },
+          "isError": true
+        }
+      ]
+    }
+  ],
+  "refresh_rows": {
+    "hidden": [
+      {
+        "source_message_id": "visible-user",
+        "source_position": 1,
+        "source_cursor": 1,
+        "role": "user",
+        "phase": null,
+        "state": "completed",
+        "source_kind": "v1:4:webui",
+        "created_at": "2026-01-01T00:00:00.000Z",
+        "updated_at": null,
+        "text": "Visible user",
+        "attachments": []
+      },
+      {
+        "source_message_id": "internal-user",
+        "source_position": 2,
+        "source_cursor": 2,
+        "role": "user",
+        "phase": null,
+        "state": null,
+        "source_kind": "v1:4:webui",
+        "created_at": "2026-01-01T00:00:01.000Z",
+        "updated_at": null,
+        "text": "Internal user",
+        "attachments": []
+      },
+      {
+        "source_message_id": "deleted-user",
+        "source_position": 3,
+        "source_cursor": 3,
+        "role": "user",
+        "phase": null,
+        "state": null,
+        "source_kind": "v1:1:webui",
+        "created_at": "2026-01-01T00:00:02.000Z",
+        "updated_at": null,
+        "text": "Deleted user",
+        "attachments": []
+      },
+      {
+        "source_message_id": "superseded-final",
+        "source_position": 4,
+        "source_cursor": 4,
+        "role": "assistant",
+        "phase": "final_answer",
+        "state": "completed",
+        "source_kind": "v1:2:codex",
+        "created_at": "2026-01-01T00:00:03.000Z",
+        "updated_at": null,
+        "text": "Superseded final",
+        "attachments": []
+      },
+      {
+        "source_message_id": "internal-final",
+        "source_position": 5,
+        "source_cursor": 5,
+        "role": "assistant",
+        "phase": "final_answer",
+        "state": "completed",
+        "source_kind": "v1:4:codex",
+        "created_at": "2026-01-01T00:00:04.000Z",
+        "updated_at": null,
+        "text": "Internal final",
+        "attachments": []
+      },
+      {
+        "source_message_id": "no-reply",
+        "source_position": 6,
+        "source_cursor": 6,
+        "role": "assistant",
+        "phase": "final_answer",
+        "state": "completed",
+        "source_kind": "v1:8:codex",
+        "created_at": "2026-01-01T00:00:05.000Z",
+        "updated_at": null,
+        "text": "\ufeff NO_REPLY \u00a0",
+        "attachments": []
+      },
+      {
+        "source_message_id": "working-final",
+        "source_position": 7,
+        "source_cursor": 7,
+        "role": "assistant",
+        "phase": "final_answer",
+        "state": "running",
+        "source_kind": "v1:8:codex",
+        "created_at": "2026-01-01T00:00:06.000Z",
+        "updated_at": null,
+        "text": "Working final",
+        "attachments": []
+      },
+      {
+        "source_message_id": "visible-final",
+        "source_position": 8,
+        "source_cursor": 8,
+        "role": "assistant",
+        "phase": "final_answer",
+        "state": "completed",
+        "source_kind": "v1:4:codex",
+        "created_at": "2026-01-01T00:00:07.000Z",
+        "updated_at": null,
+        "text": "Visible final",
+        "attachments": []
+      }
+    ],
+    "empty": []
+  },
+  "refresh_checks": {
+    "visible": {
+      "message_count": 8,
+      "checksum": "ba6bbdcac5fadc38b128dcbbcfd204df5212b760b260939a7a15fe0db1d78459",
+      "visible_count": 2,
+      "visible_checksum": "91d95f3bd519d47d8282d0b983bdb2dcc1b5b9abb7f656443626bc6c3229efa9"
+    },
+    "hidden": {
+      "message_count": 8,
+      "checksum": "ba6bbdcac5fadc38b128dcbbcfd204df5212b760b260939a7a15fe0db1d78459",
+      "visible_count": 0,
+      "visible_checksum": ""
+    },
+    "empty": {
+      "message_count": 0,
+      "checksum": "",
+      "visible_count": 0,
+      "visible_checksum": ""
+    }
+  }
 }

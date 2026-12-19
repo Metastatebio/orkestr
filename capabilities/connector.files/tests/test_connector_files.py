@@ -816,6 +816,58 @@ class Hardening(Base):
         self.assertFalse(committed.exists())
         self.assertFalse(staged.exists())
 
+    def test_ingest_commit_replays_after_process_exit_at_each_publication_step(self):
+        for index, point in enumerate(('before_copy', 'before_link', 'after_copy', 'after_ready')):
+            with self.subTest(point=point):
+                fid = f'{index:016x}'
+                args = ('--thread', THREAD, '--actor', 'assistant:fixture-grant', '--stage-id', fid)
+                store = Path(self.cfg['store_root'])
+                committed = store / 'in' / CONV / fid
+                with mock.patch.object(ocf, 'fetch_url', return_value=b'synthetic attachment\n'):
+                    code, receipt = self.ocf('ingest', *args, '--url', 'https://files.openai.com/fixture', '--name', 'a.txt')
+                self.assertEqual(code, 0)
+                chat_path = Path(receipt['chat_path'])
+                self.assertFalse(chat_path.exists())
+                child = os.fork()
+                if child == 0:
+                    copy = ocf.write_inbox
+                    link = ocf.os.link
+                    write = ocf.write_atomic
+
+                    def interrupt_copy(*argv):
+                        if point == 'before_copy':
+                            os._exit(75)
+                        copy(*argv)
+                        if point == 'after_copy':
+                            os._exit(75)
+
+                    def interrupt_ready(path, *argv):
+                        write(path, *argv)
+                        if Path(path).name == 'ready':
+                            os._exit(75)
+
+                    def interrupt_link(*args, **kwargs):
+                        if point == 'before_link':
+                            os._exit(75)
+                        return link(*args, **kwargs)
+
+                    with mock.patch.object(ocf, 'write_inbox', interrupt_copy), mock.patch.object(
+                        ocf, 'write_atomic', interrupt_ready,
+                    ), mock.patch.object(
+                        ocf.os, 'link', interrupt_link,
+                    ):
+                        self.ocf('commit-ingest', *args)
+                    os._exit(1)
+                _, status = os.waitpid(child, 0)
+                self.assertEqual(os.waitstatus_to_exitcode(status), 75)
+                self.assertTrue(committed.exists())
+                self.assertEqual(chat_path.exists(), point in ('after_copy', 'after_ready'))
+                self.assertEqual((committed / 'ready').exists(), point == 'after_ready')
+                self.assertEqual(self.ocf('commit-ingest', *args)[0], 0)
+                self.assertEqual(self.ocf('commit-ingest', *args)[0], 0)
+                self.assertEqual(chat_path.read_bytes(), b'synthetic attachment\n')
+                self.assertEqual(list(chat_path.parent.iterdir()), [chat_path])
+
     @unittest.skipIf(os.geteuid() == 0, 'permission-based; run unprivileged')
     def test_gc_keeps_entry_while_inbox_copy_cannot_be_removed(self):
         real = ocf.fetch_url

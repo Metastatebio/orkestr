@@ -21,6 +21,7 @@ pub(super) struct Call {
     pub(super) token: String,
     pub(super) resource: String,
     pub(super) principal: Principal,
+    pub(super) deadline: Instant,
 }
 
 impl Call {
@@ -273,7 +274,8 @@ async fn status(cx: &Call, principal: &Principal, thread: &str) -> Result<Value,
 }
 
 async fn wait(cx: &Call, thread: &str, message: &str, seconds: u32) -> Result<Value, &'static str> {
-    let deadline = Instant::now() + Duration::from_secs(u64::from(seconds.clamp(1, 45)));
+    let deadline =
+        (Instant::now() + Duration::from_secs(u64::from(seconds.clamp(1, 45)))).min(cx.deadline);
     wait_until(deadline, || async {
         let current = cx.current().await.ok_or("bridge_grant_revoked")?;
         let answer = cx
@@ -292,6 +294,9 @@ async fn wait_until<F: std::future::Future<Output = Result<Value, &'static str>>
     mut poll: impl FnMut() -> F,
 ) -> Result<Value, &'static str> {
     loop {
+        if Instant::now() >= deadline {
+            return Err("bridge_error");
+        }
         let answer = tokio::time::timeout_at(deadline, poll())
             .await
             .map_err(|_| "bridge_error")??;
@@ -324,6 +329,21 @@ async fn slow_final_poll_or_authorization_cannot_exceed_wait_deadline() {
     assert_eq!(polls, 45);
     assert_eq!(result, Err("bridge_error"));
     assert_eq!(start.elapsed(), Duration::from_secs(45));
+}
+
+#[cfg(test)]
+#[tokio::test(start_paused = true)]
+async fn time_spent_before_polling_counts_toward_the_request_deadline() {
+    let start = Instant::now();
+    let deadline = super::ReceivedAt(start).deadline();
+    tokio::time::sleep(Duration::from_secs(44)).await;
+    let result = wait_until(deadline, || async {
+        tokio::time::sleep(Duration::from_secs(2)).await;
+        Ok(json!({"status":"answered"}))
+    })
+    .await;
+    assert_eq!(result, Err("bridge_error"));
+    assert!(start.elapsed() <= Duration::from_secs(45));
 }
 
 fn all_observation(principal: &Principal) -> bool {

@@ -612,9 +612,14 @@ pub(crate) async fn owner(state: &AppState, headers: &HeaderMap) -> Result<Owner
 }
 async fn guard(
     State(state): State<AppState>,
-    request: axum::extract::Request,
+    mut request: axum::extract::Request,
     next: middleware::Next,
 ) -> Response {
+    let mcp_received = (request.uri().path() == mcp_oauth::bridge::PATH)
+        .then(|| mcp_oauth::bridge::ReceivedAt(tokio::time::Instant::now()));
+    if let Some(received) = mcp_received {
+        request.extensions_mut().insert(received);
+    }
     if mcp_oauth::disabled_route(&state, &request) {
         return StatusCode::NOT_FOUND.into_response();
     }
@@ -624,14 +629,21 @@ async fn guard(
                 .into_response();
         }
     }
-    if let Err(error) = browser::guard(
+    let browser_guard = browser::guard(
         &state,
         request.method(),
         request.uri().path(),
         request.headers(),
-    )
-    .await
-    {
+    );
+    let checked = if let Some(received) = mcp_received {
+        match tokio::time::timeout_at(received.deadline(), browser_guard).await {
+            Ok(result) => result,
+            Err(_) => return mcp_oauth::bridge::request_timeout(),
+        }
+    } else {
+        browser_guard.await
+    };
+    if let Err(error) = checked {
         return error.into_response();
     }
     // V1 desktop acquire (and a renewing heartbeat) can take 8-20 s while V1

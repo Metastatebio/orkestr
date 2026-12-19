@@ -3,6 +3,70 @@
 use super::*;
 
 const SOURCES_MAX: i64 = 1000;
+pub(crate) const MCP_VISIBLE_ARCHIVE: &str = "substr(a.source_kind,1,5)='v1:0:'";
+
+pub(crate) async fn selected_mcp_source(
+    conn: &mut sqlx::SqliteConnection,
+    owner: &str,
+    conversation: &str,
+    thread: &str,
+) -> Result<Option<i64>> {
+    sqlx::query_scalar(
+        "WITH candidates AS (
+            SELECT row_sequence,source_instance,last_snapshot_id FROM archived_history_sources
+             WHERE owner_id=?1 AND conversation_id=?2 AND source_thread_id=?3
+         ), selected AS (
+            SELECT last_snapshot_id FROM candidates WHERE source_instance=?4
+         )
+         SELECT row_sequence FROM candidates WHERE
+            source_instance=(SELECT last_snapshot_id FROM selected)
+            OR (NOT EXISTS(SELECT 1 FROM selected) AND instr(source_instance,?5)<>1)
+           ORDER BY CASE WHEN source_instance GLOB 'mcp-visibility-v1:*'
+                         THEN -row_sequence ELSE row_sequence END LIMIT 1",
+    )
+    .bind(owner)
+    .bind(conversation)
+    .bind(thread)
+    .bind(MCP_ACTIVE)
+    .bind(MCP_STAGED)
+    .fetch_optional(conn)
+    .await
+    .map_err(unavailable)
+}
+
+pub(super) async fn mcp_checksum(
+    tx: &mut Transaction<'_, Sqlite>,
+    source: i64,
+) -> Result<(u64, String)> {
+    let query = format!(
+        "SELECT a.*,s.source_instance,s.source_thread_id FROM archived_history_messages a
+         JOIN archived_history_sources s ON s.row_sequence=a.source_row
+         WHERE a.source_row=? AND a.source_position>? AND {MCP_VISIBLE_ARCHIVE}
+         ORDER BY a.source_position LIMIT 32"
+    );
+    let (mut cursor, mut count, mut checksum) = (0, 0, String::new());
+    loop {
+        let rows = sqlx::query(&query)
+            .bind(source)
+            .bind(cursor)
+            .fetch_all(&mut **tx)
+            .await
+            .map_err(unavailable)?;
+        if rows.is_empty() {
+            return Ok((count, checksum));
+        }
+        for row in rows {
+            let message = entry(&row)?.message;
+            // The archive checksum predates visibility metadata. Include the
+            // actual source label as delegated reads use it to identify actors.
+            let digest = archived_message_digest(&message);
+            let source_kind: &str = row.get("source_kind");
+            checksum = archived_checksum_next(&checksum, &format!("{digest}:{source_kind}"));
+            cursor = message.source_position;
+            count += 1;
+        }
+    }
+}
 
 pub(super) async fn source_status(
     tx: &mut Transaction<'_, Sqlite>,
@@ -14,10 +78,17 @@ pub(super) async fn source_status(
     if count != source.get::<i64, _>("stored") {
         return Err(HistoryError::Conflict);
     }
+    let source_instance: String = source.get("source_instance");
+    let mut last_snapshot_id: String = source.get("last_snapshot_id");
+    if last_snapshot_id == MCP_SEALED {
+        if let Some(snapshot) = source_instance.strip_prefix(MCP_STAGED) {
+            last_snapshot_id = snapshot.into();
+        }
+    }
     Ok(ArchivedSourceStatus {
-        source_instance: source.get("source_instance"),
+        source_instance,
         source_thread_id: source.get("source_thread_id"),
-        last_snapshot_id: source.get("last_snapshot_id"),
+        last_snapshot_id,
         cursor: source.get("cursor"),
         message_count: count as u64,
         quarantined: source.get::<i64, _>("quarantined") as u64,
@@ -35,8 +106,8 @@ impl Store {
         let mut tx = self
             .archived_transaction(credential, owner, conversation, false)
             .await?;
-        let rows: Vec<i64> = sqlx::query_scalar("SELECT row_sequence FROM archived_history_sources WHERE owner_id=? AND conversation_id=? ORDER BY row_sequence LIMIT ?")
-            .bind(owner.to_string()).bind(conversation.to_string()).bind(SOURCES_MAX)
+        let rows: Vec<i64> = sqlx::query_scalar("SELECT row_sequence FROM archived_history_sources WHERE owner_id=? AND conversation_id=? AND source_instance<>? ORDER BY row_sequence LIMIT ?")
+            .bind(owner.to_string()).bind(conversation.to_string()).bind(MCP_ACTIVE).bind(SOURCES_MAX)
             .fetch_all(&mut *tx).await.map_err(unavailable)?;
         let mut sources = Vec::with_capacity(rows.len());
         for row in rows {

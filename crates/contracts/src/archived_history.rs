@@ -136,6 +136,45 @@ impl ArchivedImportRequest {
     }
 }
 
+/// Publish a completed V1 archive refresh for delegated reads.
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ArchivedMcpRefresh {
+    pub source_thread_id: String,
+    pub snapshot_id: String,
+    pub message_count: u64,
+    pub checksum: String,
+    pub visible_count: u64,
+    pub visible_checksum: String,
+}
+
+impl ArchivedMcpRefresh {
+    pub fn is_valid(&self) -> bool {
+        let valid_checksum = |count, digest: &str| {
+            if count == 0 {
+                digest.is_empty()
+            } else {
+                digest.len() == 64
+                    && digest
+                        .bytes()
+                        .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
+            }
+        };
+        label(&self.source_thread_id, 200)
+            && label(&self.snapshot_id, 160)
+            && self.visible_count <= self.message_count
+            && valid_checksum(self.message_count, &self.checksum)
+            && valid_checksum(self.visible_count, &self.visible_checksum)
+    }
+}
+
+#[derive(Debug, Serialize)]
+pub struct ArchivedMcpSelection {
+    pub source: ArchivedSourceStatus,
+    pub visible_count: u64,
+    pub visible_checksum: String,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct ArchivedQuarantine {

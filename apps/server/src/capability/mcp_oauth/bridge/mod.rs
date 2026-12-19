@@ -7,7 +7,7 @@ use super::{now_ms, resource_url, runtime};
 use crate::AppState;
 use axum::{
     body::Bytes,
-    extract::{DefaultBodyLimit, State},
+    extract::{DefaultBodyLimit, FromRequest, Request, State},
     http::{header, HeaderMap, HeaderValue, StatusCode},
     response::{
         sse::{Event, KeepAlive, Sse},
@@ -20,9 +20,21 @@ use base64::{engine::general_purpose::STANDARD, Engine};
 use serde::Serialize;
 use serde_json::{json, value::RawValue, Value};
 use std::{convert::Infallible, time::Duration};
+use tokio::time::{timeout_at, Instant};
 use tools::{Operation, Tool};
 
 pub(crate) const PATH: &str = "/mcp";
+const MAX_WAIT: Duration = Duration::from_secs(45);
+#[derive(Clone, Copy)]
+pub(crate) struct ReceivedAt(pub(crate) Instant);
+
+impl ReceivedAt {
+    pub(crate) fn deadline(self) -> Instant {
+        // Tokio's timer can round a deadline up to the next millisecond.
+        self.0 + MAX_WAIT - Duration::from_millis(1)
+    }
+}
+
 const MODERN: &str = "2026-07-28";
 const META_VERSION: &str = "io.modelcontextprotocol/protocolVersion";
 const LEGACY: [&str; 5] = [
@@ -307,12 +319,24 @@ fn legacy_preflight(body: &Value, headers: &HeaderMap) -> Option<Response> {
         .then(|| StatusCode::ACCEPTED.into_response())
 }
 
-async fn post_mcp(State(state): State<AppState>, headers: HeaderMap, bytes: Bytes) -> Response {
+async fn post_mcp(State(state): State<AppState>, request: Request) -> Response {
     let Some(_) = runtime(&state) else {
         return super::not_found();
     };
+    let deadline = request
+        .extensions()
+        .get::<ReceivedAt>()
+        .copied()
+        .unwrap_or_else(|| ReceivedAt(Instant::now()))
+        .deadline();
+    let headers = request.headers().clone();
     let token = bearer(&headers).to_owned();
     let resource = resource_url(&state);
+    let bytes = match timeout_at(deadline, Bytes::from_request(request, &state)).await {
+        Ok(Ok(bytes)) => bytes,
+        Ok(Err(rejection)) => return rejection.into_response(),
+        Err(_) => return request_timeout(),
+    };
     let body: Value = match serde_json::from_slice(&bytes) {
         Ok(value) => value,
         Err(_) => {
@@ -327,10 +351,27 @@ async fn post_mcp(State(state): State<AppState>, headers: HeaderMap, bytes: Byte
         && (!version(&body).is_null()
             || method(&body) == "server/discover"
             || get_header(&headers, "mcp-protocol-version") == MODERN);
+    let has_wait = |item: &Value| is_wait(item, modern);
+    let waits = has_wait(&body)
+        || body
+            .as_array()
+            .is_some_and(|items| items.iter().any(has_wait));
     let principal = if token.is_empty() {
         None
     } else {
-        match state.store.mcp_principal(&token, &resource, now_ms()).await {
+        let principal = state.store.mcp_principal(&token, &resource, now_ms());
+        let result = if waits {
+            if Instant::now() >= deadline {
+                return request_timeout();
+            }
+            match timeout_at(deadline, principal).await {
+                Ok(result) => result,
+                Err(_) => return request_timeout(),
+            }
+        } else {
+            principal.await
+        };
+        match result {
             Ok(principal) => principal,
             Err(_) => return super::store_unavailable(),
         }
@@ -346,15 +387,13 @@ async fn post_mcp(State(state): State<AppState>, headers: HeaderMap, bytes: Byte
         token,
         resource,
         principal,
+        deadline,
     };
     if modern {
         if let Some(response) = modern_preflight(&body, &headers) {
             return response;
         }
-        if method(&body) == "tools/call"
-            && body["params"]["name"] == "wait_for_reply"
-            && get_header(&headers, "accept").contains("text/event-stream")
-        {
+        if is_wait(&body, true) && get_header(&headers, "accept").contains("text/event-stream") {
             return stream(cx, vec![body], true);
         }
         let status = if matches!(
@@ -383,12 +422,30 @@ async fn post_mcp(State(state): State<AppState>, headers: HeaderMap, bytes: Byte
     }
 }
 
+pub(crate) fn request_timeout() -> Response {
+    crate::Error(
+        StatusCode::REQUEST_TIMEOUT,
+        "request_timeout",
+        "Request deadline exceeded",
+    )
+    .into_response()
+}
+
 fn stream(cx: operations::Call, items: Vec<Value>, modern: bool) -> Response {
     let events = async_stream::stream! {
         yield Ok::<_, Infallible>(Event::default().comment("stream open"));
+        let bounded = items.iter().any(|item| is_wait(item, modern));
+        let deadline = cx.deadline;
         for item in items {
             if item["id"].is_null() || method(&item).is_empty() { continue; }
-            let result = execute(&cx, &item, modern).await;
+            let result = if bounded && Instant::now() >= deadline {
+                rpc_error(&item["id"], -32000, "Request deadline exceeded")
+            } else if bounded && !is_wait(&item, modern) {
+                timeout_at(deadline, execute(&cx, &item, modern)).await
+                    .unwrap_or_else(|_| rpc_error(&item["id"], -32000, "Request deadline exceeded"))
+            } else {
+                execute(&cx, &item, modern).await
+            };
             yield Ok(Event::default().event("message").data(result.get()));
         }
     };
@@ -407,6 +464,13 @@ fn stream(cx: operations::Call, items: Vec<Value>, modern: bool) -> Response {
         .headers_mut()
         .insert("x-accel-buffering", HeaderValue::from_static("no"));
     response
+}
+
+fn is_wait(item: &Value, modern: bool) -> bool {
+    method(item) == "tools/call"
+        && item["params"]["name"]
+            .as_str()
+            .is_some_and(|name| (if modern { name.trim() } else { name }) == "wait_for_reply")
 }
 
 async fn execute(cx: &operations::Call, body: &Value, modern: bool) -> Box<RawValue> {
@@ -459,7 +523,19 @@ async fn call(cx: &operations::Call, body: &Value, modern: bool) -> Box<RawValue
             )
         };
     };
-    let Some(current) = cx.current().await else {
+    let current = if operation == Operation::Wait {
+        let deadline = cx.deadline;
+        if Instant::now() >= deadline {
+            return rpc_result(id, tools::error_code("bridge_error"), modern);
+        }
+        match timeout_at(deadline, cx.current()).await {
+            Ok(current) => current,
+            Err(_) => return rpc_result(id, tools::error_code("bridge_error"), modern),
+        }
+    } else {
+        cx.current().await
+    };
+    let Some(current) = current else {
         return rpc_error(id, -32000, "Invalid token");
     };
     let args = &params["arguments"];

@@ -4,11 +4,15 @@ use super::{
     Principal,
 };
 use crate::{
-    source::intake::{admit_with_request_source_in, IntakeRoute},
+    archived_history::{selected_mcp_source, MCP_VISIBLE_ARCHIVE},
+    source::intake::{admit_with_request_source_in, queue_admitted_input, IntakeRoute},
     Store,
 };
 use base64::{engine::general_purpose::URL_SAFE_NO_PAD, Engine as _};
-use orkestr_v2_contracts::{ConversationId, InputAuthor, MessageInput, OwnerId};
+use orkestr_v2_contracts::{
+    AcceptanceStatus, ConversationId, EventId, InputAuthor, MessageId, MessageInput, OwnerId,
+    Receipt,
+};
 use serde::Serialize;
 use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
@@ -123,6 +127,10 @@ fn send_key(agent: &str, request_id: &str, whatsapp: bool) -> String {
         URL_SAFE_NO_PAD.encode(&digest[..15]),
         u8::from(whatsapp)
     )
+}
+
+fn file_send_key(agent: &str, request_id: &str) -> String {
+    format!("{}f", send_key(agent, request_id, true))
 }
 
 fn send_agent(request_key: &str) -> Option<&str> {
@@ -259,6 +267,9 @@ impl Store {
         let target = target(&mut tx, principal, Access::Observe, thread).await?;
         let owner = &principal.grant.owner_id;
         let conversation = &target.conversation_id;
+        let archive = selected_mcp_source(&mut tx, owner, conversation, thread)
+            .await
+            .map_err(|_| FAILED)?;
         let ordered = format!(
             "WITH timeline AS (
                SELECT a.source_message_id AS id, a.text, coalesce(a.created_at,'') AS stamp,
@@ -267,13 +278,8 @@ impl Store {
                         WHERE c.owner_id=?1 AND c.thread_id=?3 AND c.message_id=a.source_message_id
                           AND c.origin_agent_id IS NOT NULL ORDER BY c.cursor DESC LIMIT 1) AS agent,
                       0 AS lane, a.source_position AS position
-                 FROM archived_history_sources s JOIN archived_history_messages a ON a.source_row=s.row_sequence
-                WHERE s.owner_id=?1 AND s.conversation_id=?2 AND s.source_thread_id=?3
-                  AND s.row_sequence=(SELECT x.row_sequence FROM archived_history_sources x
-                       WHERE x.owner_id=?1 AND x.conversation_id=?2 AND x.source_thread_id=?3
-                       ORDER BY CASE WHEN x.source_instance GLOB 'mcp-visibility-v1:*'
-                            THEN -x.row_sequence ELSE x.row_sequence END LIMIT 1)
-                  AND substr(a.source_kind,1,5)='v1:0:'
+                 FROM archived_history_messages a
+                WHERE a.source_row=?6 AND {MCP_VISIBLE_ARCHIVE}
                UNION ALL
                SELECT m.id, coalesce(v.text,m.text), e.occurred_at, 'user', coalesce(a.author,'api'), m.request_key,
                       NULL, 1, e.sequence
@@ -282,6 +288,8 @@ impl Store {
                  LEFT JOIN message_revisions v ON v.id=(SELECT edit.id FROM message_revisions edit
                        WHERE edit.target_message_id=m.id AND edit.part=0 ORDER BY edit.revision DESC LIMIT 1)
                 WHERE m.owner_id=?1 AND m.conversation_id=?2 AND coalesce(v.kind,'')<>'delete'
+                  AND (m.request_key NOT GLOB 'mcp:*f' OR EXISTS(
+                        SELECT 1 FROM reasoning_inbox i WHERE i.message_id=m.id))
                   AND NOT EXISTS(SELECT 1 FROM message_retries retry WHERE retry.retry_of=m.id)
                UNION ALL
                SELECT a.completion_event_id, p.text, e.occurred_at, 'assistant', NULL, NULL, NULL, 1, e.sequence
@@ -302,7 +310,7 @@ impl Store {
              ), ordered AS (
                SELECT *,row_number() OVER (ORDER BY lane,CASE WHEN lane=0 THEN position END,
                       CASE WHEN lane=1 THEN stamp END,position,id) AS slot
-                 FROM timeline WHERE role<>'assistant' OR trim(text,char(32,9,10,13))<>'NO_REPLY'
+                 FROM timeline WHERE lane=0 OR role<>'assistant' OR trim(text,char(32,9,10,13))<>'NO_REPLY'
              )",
             evidence=crate::production_runtime::ACCEPTED_RESULT_EVIDENCE
         );
@@ -317,6 +325,7 @@ impl Store {
             .bind(thread)
             .bind(after)
             .bind(limit + 1)
+            .bind(archive)
             .fetch_all(&mut *tx)
             .await
             .map_err(|_| FAILED)?;
@@ -328,6 +337,8 @@ impl Store {
             .bind(conversation)
             .bind(thread)
             .bind(after)
+            .bind(limit + 1)
+            .bind(archive)
             .fetch_one(&mut *tx)
             .await
             .map_err(|_| FAILED)?;
@@ -367,27 +378,23 @@ impl Store {
         })
     }
 
-    pub async fn mcp_sent_duplicate(
+    pub async fn mcp_has_file_admission(
         &self,
         principal: &Principal,
         thread: &str,
         request: &str,
-    ) -> ToolResult<Option<Sent>> {
+    ) -> ToolResult<bool> {
         let mut tx = self.pool.begin().await.map_err(|_| FAILED)?;
         let target = target(&mut tx, principal, Access::Message, thread).await?;
-        let query = format!(
-            "SELECT m.id,i.state AS queue,r.state AS run FROM messages m {RUN_FOR_INPUT}
-            WHERE m.owner_id=? AND m.conversation_id=? AND m.request_key IN (?,?)"
-        );
-        let row = sqlx::query(&query)
+        sqlx::query_scalar(
+            "SELECT EXISTS(SELECT 1 FROM messages WHERE owner_id=? AND conversation_id=? AND request_key=?)",
+        )
             .bind(&principal.grant.owner_id)
             .bind(&target.conversation_id)
-            .bind(send_key(&principal.grant.agent_id, request, true))
-            .bind(send_key(&principal.grant.agent_id, request, false))
-            .fetch_optional(&mut *tx)
+            .bind(file_send_key(&principal.grant.agent_id, request))
+            .fetch_one(&mut *tx)
             .await
-            .map_err(|_| FAILED)?;
-        Ok(row.as_ref().map(|row| duplicate(row, thread)))
+            .map_err(|_| FAILED)
     }
 
     pub async fn mcp_send(
@@ -423,36 +430,6 @@ impl Store {
             .await
     }
 
-    /// Serialize compensation with a concurrent retry. A committed request
-    /// owns its file even if the caller received an ambiguous commit error.
-    pub async fn mcp_rollback_unadmitted_file<F: std::future::Future<Output = ToolResult<()>>>(
-        &self,
-        principal: &Principal,
-        conversation: &BridgeConversation,
-        request_id: &str,
-        rollback: impl FnOnce() -> F,
-    ) -> ToolResult<()> {
-        let mut tx = self
-            .pool
-            .begin_with("BEGIN IMMEDIATE")
-            .await
-            .map_err(|_| FAILED)?;
-        let committed: bool = sqlx::query_scalar(
-            "SELECT EXISTS(SELECT 1 FROM messages
-                WHERE owner_id=? AND conversation_id=? AND request_key=?)",
-        )
-        .bind(&principal.grant.owner_id)
-        .bind(&conversation.conversation_id)
-        .bind(send_key(&principal.grant.agent_id, request_id, true))
-        .fetch_one(&mut *tx)
-        .await
-        .map_err(|_| FAILED)?;
-        if !committed {
-            rollback().await?;
-        }
-        tx.rollback().await.map_err(|_| FAILED)
-    }
-
     async fn mcp_admit_send<F, Commit>(
         &self,
         bearer: &str,
@@ -486,48 +463,49 @@ impl Store {
             return Err("bridge_files_not_granted".into());
         }
         let text = js_trim(request.text);
-        if text.is_empty()
-            || text.encode_utf16().count() > 16_000
-            || !identifier(request.request_id)
-        {
+        if !identifier(request.request_id) {
             return Err("bridge_message_invalid".into());
         }
         let grant = principal.grant;
-        let key = send_key(
-            &grant.agent_id,
-            request.request_id,
-            request.deliver_to_whatsapp,
-        );
+        let (key, alternate) = if commit_file.is_some() {
+            let key = file_send_key(&grant.agent_id, request.request_id);
+            (key.clone(), key)
+        } else {
+            if text.is_empty() || text.encode_utf16().count() > 16_000 {
+                return Err("bridge_message_invalid".into());
+            }
+            (
+                send_key(
+                    &grant.agent_id,
+                    request.request_id,
+                    request.deliver_to_whatsapp,
+                ),
+                send_key(
+                    &grant.agent_id,
+                    request.request_id,
+                    !request.deliver_to_whatsapp,
+                ),
+            )
+        };
         let duplicate_sql = format!(
-            "SELECT m.id,i.state AS queue,r.state AS run FROM messages m {RUN_FOR_INPUT}
+            "SELECT m.id,m.sequence,e.id AS event_id,i.state AS queue,r.state AS run
+             FROM messages m JOIN events e ON e.message_id=m.id {RUN_FOR_INPUT}
              WHERE m.owner_id=? AND m.conversation_id=? AND m.request_key IN (?,?)"
         );
-        if let Some(row) = sqlx::query(&duplicate_sql)
+        let existing = sqlx::query(&duplicate_sql)
             .bind(&grant.owner_id)
             .bind(&thread.conversation_id)
             .bind(&key)
-            .bind(send_key(
-                &grant.agent_id,
-                request.request_id,
-                !request.deliver_to_whatsapp,
-            ))
+            .bind(&alternate)
             .fetch_optional(&mut *tx)
             .await
-            .map_err(|_| FAILED)?
-        {
-            return Ok(duplicate(&row, request.thread_id));
-        }
-        let prefix = format!("{SEND_KEY}{}:", grant.agent_id);
-        let (count, oldest): (i64, Option<i64>) = sqlx::query_as(
-            "SELECT count(*),min(unixepoch(e.occurred_at)) FROM messages m JOIN events e ON e.message_id=m.id
-             WHERE m.owner_id=? AND substr(m.request_key,1,?)=? AND e.occurred_at>?",
-        ).bind(&grant.owner_id).bind(prefix.len() as i64).bind(prefix)
-          .bind(timestamp(now - 3_600_000)).fetch_one(&mut *tx).await.map_err(|_| FAILED)?;
-        if count >= HOURLY_LIMIT {
-            return Err(SendError::RateLimited {
-                retry_after_seconds: (oldest.unwrap_or(now / 1000) + 3600 - now / 1000).max(1),
-                limit_per_hour: HOURLY_LIMIT,
-            });
+            .map_err(|_| FAILED)?;
+        if let Some(row) = existing.as_ref() {
+            if commit_file.is_none() || row.get::<Option<&str>, _>("queue").is_some() {
+                return Ok(duplicate(row, request.thread_id));
+            }
+        } else if text.is_empty() || text.encode_utf16().count() > 16_000 {
+            return Err("bridge_message_invalid".into());
         }
         let owner = OwnerId(Uuid::parse_str(&grant.owner_id).map_err(|_| FAILED)?);
         let conversation =
@@ -542,28 +520,85 @@ impl Store {
         if restricted {
             return Err(THREAD_MISSING.into());
         }
-        let input = MessageInput {
-            client_message_id: key,
-            text: text.into(),
+        let receipt = if let Some(row) = existing.as_ref() {
+            Receipt {
+                message_id: MessageId(Uuid::parse_str(row.get("id")).map_err(|_| FAILED)?),
+                event_id: EventId(Uuid::parse_str(row.get("event_id")).map_err(|_| FAILED)?),
+                sequence: row.get("sequence"),
+                status: AcceptanceStatus::Accepted,
+                disposition: None,
+            }
+        } else {
+            let prefix = format!("{SEND_KEY}{}:", grant.agent_id);
+            let (count, oldest): (i64, Option<i64>) = sqlx::query_as(
+                "SELECT count(*),min(unixepoch(e.occurred_at)) FROM messages m JOIN events e ON e.message_id=m.id
+                 WHERE m.owner_id=? AND substr(m.request_key,1,?)=? AND e.occurred_at>?",
+            ).bind(&grant.owner_id).bind(prefix.len() as i64).bind(prefix)
+              .bind(timestamp(now - 3_600_000)).fetch_one(&mut *tx).await.map_err(|_| FAILED)?;
+            if count >= HOURLY_LIMIT {
+                return Err(SendError::RateLimited {
+                    retry_after_seconds: (oldest.unwrap_or(now / 1000) + 3600 - now / 1000).max(1),
+                    limit_per_hour: HOURLY_LIMIT,
+                });
+            }
+            let input = MessageInput {
+                client_message_id: key.clone(),
+                text: text.into(),
+            };
+            let admitted = admit_with_request_source_in(
+                &mut tx,
+                &owner,
+                &conversation,
+                &input,
+                None,
+                None,
+                None,
+                Some(InputAuthor::V1Agent),
+                None,
+                None,
+                false,
+                if commit_file.is_some() {
+                    IntakeRoute::McpFile
+                } else {
+                    IntakeRoute::Mcp
+                },
+                None,
+            )
+            .await
+            .map_err(|_| FAILED)?;
+            admitted.receipt
         };
-        let admitted = admit_with_request_source_in(
-            &mut tx,
-            &owner,
-            &conversation,
-            &input,
-            None,
-            None,
-            None,
-            Some(InputAuthor::V1Agent),
-            None,
-            None,
-            false,
-            IntakeRoute::Mcp,
-            None,
-        )
-        .await
-        .map_err(|_| FAILED)?;
-        let id = admitted.receipt.message_id.to_string();
+        let id = receipt.message_id.to_string();
+        if let Some(commit) = commit_file {
+            // The durable receipt owns the file before the vault can publish
+            // it. The absent inbox row records that delivery still needs to
+            // finish, including after process death or a lost vault response.
+            tx.commit().await.map_err(|_| FAILED)?;
+            commit().await?;
+            tx = self
+                .pool
+                .begin_with("BEGIN IMMEDIATE")
+                .await
+                .map_err(|_| FAILED)?;
+            let queued: bool = sqlx::query_scalar(
+                "SELECT EXISTS(SELECT 1 FROM reasoning_inbox WHERE message_id=?)",
+            )
+            .bind(&id)
+            .fetch_one(&mut *tx)
+            .await
+            .map_err(|_| FAILED)?;
+            if queued {
+                return Ok(Sent {
+                    thread_id: request.thread_id.into(),
+                    message_id: id,
+                    state: "pending_delivery".into(),
+                    duplicate: true,
+                });
+            }
+            queue_admitted_input(&mut tx, &conversation, &receipt)
+                .await
+                .map_err(|_| FAILED)?;
+        }
         journal::record(
             &mut tx,
             &grant.owner_id,
@@ -589,18 +624,13 @@ impl Store {
             &mut tx,
             &owner,
             &conversation,
-            admitted.receipt.message_id,
-            admitted.receipt.event_id,
-            &input.client_message_id,
+            receipt.message_id,
+            receipt.event_id,
+            &key,
             format!("mcp-window:{id}"),
         )
         .await
         .map_err(|_| FAILED)?;
-        // Admission and all dependent writes have succeeded. Publish the
-        // staged file before committing and waking the executor.
-        if let Some(commit) = commit_file {
-            commit().await?;
-        }
         self.commit_inbox(tx, &conversation)
             .await
             .map_err(|_| FAILED)?;
@@ -608,8 +638,13 @@ impl Store {
         Ok(Sent {
             thread_id: request.thread_id.into(),
             message_id: id,
-            state: "queued".into(),
-            duplicate: false,
+            state: if existing.is_some() {
+                "pending_delivery"
+            } else {
+                "queued"
+            }
+            .into(),
+            duplicate: existing.is_some(),
         })
     }
 
