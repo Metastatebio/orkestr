@@ -821,11 +821,25 @@ async fn the_openbao_grant_is_written_by_reference_and_never_over_a_foreign_entr
         );
         assert!(custom.values().all(|v| v != REFRESH));
     }
-    // Connecting the same account again writes a new version of the same entry.
+    // The owner allows a chat on the credentials page (which rewrites `source`); connecting
+    // the same account again writes a new version of the same entry and keeps that chat.
+    {
+        let mut entries = fake.entries.lock().unwrap();
+        let custom = &mut entries.get_mut(&slug).unwrap().0;
+        custom.insert("source".into(), json!("orkestr-page"));
+        custom.insert(
+            "allowed".into(),
+            json!("00000000-0000-4000-8000-00000000000a"),
+        );
+    }
     vault
         .store(write(&["gmail_send", "gmail_read"]))
         .await
         .unwrap();
+    assert_eq!(
+        fake.entries.lock().unwrap()[&slug].0["allowed"],
+        "00000000-0000-4000-8000-00000000000a"
+    );
     assert_eq!(fake.entries.lock().unwrap()[&slug].1, 2);
     assert_eq!(
         fake.entries.lock().unwrap()[&slug].0["capabilities"],
