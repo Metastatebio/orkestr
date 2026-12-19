@@ -86,8 +86,16 @@ pub(crate) enum SecretRef {
 ///  "redirect_uri": "https://connect.example.invalid/oauth/gmail/callback",
 ///  "app_origin": "https://app.example.invalid",
 ///  "allowed_capabilities": ["gmail_send", "gmail_read"],
-///  "state_ttl_seconds": 1800}
+///  "state_ttl_seconds": 1800,
+///  "refused_tokens": "discard"}
 /// ```
+///
+/// `refused_tokens` says what happens to the tokens Google issued for an attempt Core
+/// refuses (a scope left unticked, a wrong account, a vault failure). `discard` (the default)
+/// drops them unstored; they are never stored anywhere and the access token expires within
+/// the hour. `revoke` also revokes them at Google. Google's revocation most likely ends the
+/// whole grant of that account to this OAuth client, including tokens another flow holds
+/// for the same client, so `revoke` suits only a client no other flow uses.
 ///
 /// The file holds no value: `client_secret_ref` names where the secret is read at exchange
 /// time, a systemd credential (`credential:<name>` in `$CREDENTIALS_DIRECTORY`) or a private
@@ -101,6 +109,16 @@ pub struct Config {
     pub(crate) app_origin: String,
     pub(crate) allowed: Vec<&'static str>,
     pub(crate) state_ttl: Duration,
+    pub(crate) refused_tokens: RefusedTokens,
+}
+
+/// What happens to the tokens of a refused attempt.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum RefusedTokens {
+    /// Dropped unstored; the grant at Google stays as it was.
+    Discard,
+    /// Also revoked at Google.
+    Revoke,
 }
 
 fn https_origin(text: &str) -> bool {
@@ -129,6 +147,8 @@ impl Config {
             allowed_capabilities: Vec<String>,
             #[serde(default)]
             state_ttl_seconds: Option<u64>,
+            #[serde(default)]
+            refused_tokens: Option<String>,
         }
         let file: File = serde_json::from_str(text).map_err(|_| "invalid_json")?;
         if file.format != FORMAT {
@@ -191,6 +211,11 @@ impl Config {
         if !(STATE_TTL_MIN..=STATE_TTL_MAX).contains(&ttl) {
             return Err("invalid_state_ttl");
         }
+        let refused_tokens = match file.refused_tokens.as_deref() {
+            None | Some("discard") => RefusedTokens::Discard,
+            Some("revoke") => RefusedTokens::Revoke,
+            Some(_) => return Err("invalid_refused_tokens"),
+        };
         Ok(Config {
             client_id,
             client_secret,
@@ -198,6 +223,7 @@ impl Config {
             app_origin: file.app_origin,
             allowed,
             state_ttl: Duration::from_secs(ttl),
+            refused_tokens,
         })
     }
 
@@ -273,6 +299,13 @@ pub(crate) mod tests {
             SecretRef::SystemdCredential("google-oauth-client-secret".into())
         );
         assert_eq!(config.state_ttl, Duration::from_secs(30 * 60));
+        assert_eq!(config.refused_tokens, RefusedTokens::Discard);
+        assert_eq!(
+            Config::parse(&file(json!({"refused_tokens": "revoke"})))
+                .unwrap()
+                .refused_tokens,
+            RefusedTokens::Revoke
+        );
         let file_ref = Config::parse(&file(
             json!({"client_secret_ref": "file:/srv/synthetic/google-oauth-client-secret"}),
         ))
@@ -326,6 +359,7 @@ pub(crate) mod tests {
             ),
             (json!({"allowed_capabilities": []}), "no_capability"),
             (json!({"state_ttl_seconds": 3600}), "invalid_state_ttl"),
+            (json!({"refused_tokens": "keep"}), "invalid_refused_tokens"),
             (json!({"client_id": "someone"}), "invalid_client_id"),
             (json!({"format": "v0"}), "unknown_format"),
         ] {

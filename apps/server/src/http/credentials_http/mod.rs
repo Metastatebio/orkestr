@@ -29,7 +29,7 @@ mod usage;
 mod v2_vault;
 
 pub(crate) use backend::Backend;
-pub(crate) use openbao::BaoError;
+pub(crate) use openbao::{BaoError, GrantReuse};
 
 pub(crate) fn router() -> Router<AppState> {
     Router::new()

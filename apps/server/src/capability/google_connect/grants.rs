@@ -2,12 +2,14 @@
 //!
 //! A grant is one OpenBao credential `<mount>/<prefix>/google-connect-<digest>` (the digest
 //! of owner and account, so connecting the same account again writes a new version of the
-//! same entry): type `token`, site `google.com`, no chat allowed, the refresh token in
-//! `token` and the account in `username`, and metadata naming the connector, the account
-//! and the granted capabilities. An entry with that name that Core did not write is never
-//! overwritten.
+//! same entry): type `token`, site `google.com`, the refresh token in `token` and the
+//! account in `username`, and metadata naming the connector, the account and the granted
+//! capabilities. A new entry allows no chat. Connecting again keeps the chats the owner
+//! allowed only when the entry is live and the new capabilities are no wider than the old
+//! ones; otherwise the owner allows them again. An entry with that name that is not the
+//! same owner's Google grant is never overwritten.
 use super::provider::{BoxFuture, Secret};
-use crate::credentials_http::Backend;
+use crate::credentials_http::{Backend, GrantReuse};
 use orkestr_v2_contracts::OwnerId;
 use serde_json::{json, Map, Value};
 
@@ -69,6 +71,31 @@ pub(crate) fn owned_by_core(custom: &Map<String, Value>, owner: &OwnerId, accoun
         && text("account") == Some(account)
 }
 
+/// Whether a grant may go over an existing entry, and whether its chats keep it.
+pub(crate) fn reuse(
+    custom: &Map<String, Value>,
+    deleted: bool,
+    owner: &OwnerId,
+    account: &str,
+    capabilities: &[&str],
+) -> GrantReuse {
+    if !owned_by_core(custom, owner, account) {
+        return GrantReuse::Refuse;
+    }
+    let before: Vec<&str> = custom
+        .get("capabilities")
+        .and_then(Value::as_str)
+        .unwrap_or_default()
+        .split(',')
+        .filter(|c| !c.is_empty())
+        .collect();
+    if deleted || capabilities.iter().any(|c| !before.contains(c)) {
+        GrantReuse::DropChats
+    } else {
+        GrantReuse::KeepChats
+    }
+}
+
 /// The OpenBao store selected for the credentials page.
 pub(crate) struct BaoGrants {
     backend: Backend,
@@ -98,7 +125,9 @@ impl GrantVault for BaoGrants {
                         ("token", grant.refresh_token.expose()),
                         ("username", grant.account),
                     ],
-                    |custom| owned_by_core(custom, &owner, grant.account),
+                    |custom, deleted| {
+                        reuse(custom, deleted, &owner, grant.account, grant.capabilities)
+                    },
                 )
                 .await
                 .map_err(|error| match error {
