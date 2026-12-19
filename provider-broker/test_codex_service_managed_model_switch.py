@@ -79,7 +79,7 @@ class ModelSwitchRunner(unittest.TestCase):
 
         with tempfile.TemporaryDirectory() as directory:
             audit = gateway.Audit(Path(directory) / 'audit')
-            schema = json.loads((ROOT / 'capabilities/orkestr.model-switch/schemas/run.json').read_text())
+            schema = json.loads((ROOT / 'capabilities/orkestr.whatsapp-model-switch/schemas/run.json').read_text())
             evidence = {'version': '0.1.0'}
             package = SimpleNamespace(
                 id=runner.CAPABILITY, state=None, secrets=(), version='0.1.0', evidence=evidence,

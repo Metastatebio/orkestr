@@ -9,7 +9,7 @@ import subprocess
 import sys
 import time
 
-CAPABILITY = 'orkestr.model-switch'
+CAPABILITY = 'orkestr.whatsapp-model-switch'
 TOOL = Path('/usr/local/sbin/orkestr-model-switch')
 RECORDS = Path('/var/lib/orkestr-coordinator/model-switch')
 PERMISSIONS = {'run': 'host:root:model-switch', 'history': 'fs:read:model-switch-records'}

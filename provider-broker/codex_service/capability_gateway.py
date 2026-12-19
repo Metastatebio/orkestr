@@ -1284,8 +1284,8 @@ class Gateway:
             conversation = identifier(claim['conversation'])
             claim_id = identifier(claim['claim'])
             require((claim['capability'], claim['operation']) in (
-                ('orkestr.coordinator-lanes', 'read'), ('orkestr.model-switch', 'run'),
-                ('orkestr.model-switch', 'history'),
+                ('orkestr.coordinator-lanes', 'read'), ('orkestr.whatsapp-model-switch', 'run'),
+                ('orkestr.whatsapp-model-switch', 'history'),
             ) and type(claim['deadline_ms']) is int and type(claim['package']) is dict,
                 'capability_authorization_reply')
             deadline = claim['deadline_ms']

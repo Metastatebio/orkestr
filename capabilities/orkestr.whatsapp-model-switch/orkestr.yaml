@@ -1,5 +1,5 @@
 schema_version: 1
-id: orkestr.model-switch
+id: orkestr.whatsapp-model-switch
 kind: host_tool
 version: 0.1.0
 lifecycle: proposed

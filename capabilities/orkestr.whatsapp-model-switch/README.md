@@ -1,4 +1,4 @@
-# orkestr.model-switch
+# orkestr.whatsapp-model-switch
 
 Host tool behind the WhatsApp `/model` and `/switch` commands. Core calls it
 for an owner command it captured at ingress (`whatsapp::egress::host_tools`).

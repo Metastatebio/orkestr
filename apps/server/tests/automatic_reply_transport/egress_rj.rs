@@ -290,7 +290,7 @@ async fn model_command_queues_argv_and_resumes_with_the_scoped_root_result() {
     use super::ingress_commands::{answers, sends};
     use orkestr_v2_server::whatsapp_egress::command_answers::{AnswerState, CommandAnswers};
 
-    const MODEL: &str = "orkestr.model-switch";
+    const MODEL: &str = "orkestr.whatsapp-model-switch";
     let c = Case::new(true).await;
     let mut ingress = Ingress::new(&c).await;
     let mut db = connection(&c).await;

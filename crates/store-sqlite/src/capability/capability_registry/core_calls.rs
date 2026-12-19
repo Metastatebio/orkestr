@@ -7,7 +7,7 @@ use serde_json::Value;
 use uuid::Uuid;
 
 pub const MAX_RESULT: usize = 4 * 1024 * 1024;
-pub(super) const MODEL: &str = "orkestr.model-switch";
+pub(super) const MODEL: &str = "orkestr.whatsapp-model-switch";
 pub(super) const LANES: &str = "orkestr.coordinator-lanes";
 const CALL_NAMESPACE: Uuid = Uuid::from_u128(0xb22b07d1fa2a4d5fb779ead54f6a8f67);
 

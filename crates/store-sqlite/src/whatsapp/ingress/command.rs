@@ -138,7 +138,7 @@ pub(crate) fn host_call_kind(text: &str) -> Option<&'static str> {
                     py_ci_prefix(body, name)
                         .is_some_and(|tail| tail.chars().next().is_none_or(py_space))
                 })
-                .then_some("orkestr.model-switch")
+                .then_some("orkestr.whatsapp-model-switch")
         }
         _ => None,
     }

@@ -7,7 +7,7 @@
 //! `{code, stdout, stderr}`) and `history` (`{records: [...]}`, newest first),
 //! and [`COORDINATOR_LANES`] with `read` (`{file: <lowercase hex> | null}`,
 //! `null` for a missing or untrusted file). The manifests live under
-//! `capabilities/orkestr.model-switch` and `capabilities/orkestr.coordinator-lanes`.
+//! `capabilities/orkestr.whatsapp-model-switch` and `capabilities/orkestr.coordinator-lanes`.
 //!
 //! [`HostToolGateway`] is Core's side of one call; [`GatewaySwitchTool`] and
 //! [`lanes_file`] adapt it to the handlers in [`super::commands`], whose
@@ -19,7 +19,7 @@ use orkestr_v2_contracts::ConversationId;
 use serde_json::{json, Value};
 
 /// The model-switch host tool.
-pub const MODEL_SWITCH: &str = "orkestr.model-switch";
+pub const MODEL_SWITCH: &str = "orkestr.whatsapp-model-switch";
 /// The coordinator lane reader; its chat grant also enables `/lanes` capture.
 pub const COORDINATOR_LANES: &str = orkestr_v2_store_sqlite::whatsapp_ingress::LANES_CAPABILITY;
 /// The adapter's answer when the tool is not configured on the host.
