@@ -1,0 +1,10 @@
+{
+  "title": "Post one prerendered batch to the reviewed operator conversation",
+  "type": "object",
+  "required": ["event_id", "text"],
+  "additionalProperties": false,
+  "properties": {
+    "event_id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[A-Za-z0-9._:-]+$" },
+    "text": { "type": "string", "minLength": 1, "maxLength": 6000 }
+  }
+}

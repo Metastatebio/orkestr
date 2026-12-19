@@ -1,0 +1,24 @@
+schema_version: 1
+id: platform.delivery-slo
+kind: watcher
+version: 1.0.0
+lifecycle: proposed
+owner:
+  thread: thread:orkestr-rust
+grants:
+  default: deny
+  chats: []
+permissions: [core:read:all-activity, core:read:all-windows, core:read:all-posts, core:read:all-post-parents]
+trigger:
+  schedule: "*:0/5"
+  overlap: skip
+  deadline: 60s
+subscribes: []
+alert_route:
+  default: info
+  to: owner_thread
+  escalate: owner_digest
+health:
+  probe: bin/health
+  interval: 10m
+  stale_after: 30m

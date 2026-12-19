@@ -1,0 +1,48 @@
+#!/usr/bin/env python3
+"""Check enabled Core timers and produce an effect-free diagnostic report."""
+import json
+from pathlib import Path
+import sys
+import time
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from core_read import ReadRefused, pages
+
+from timer_policy import evaluate as evaluate_legacy
+
+
+def evaluate(timers, now_ms):
+    rows = (
+        (row["namespace"], row["generation"], row.get("conversation_id"),
+         json.dumps(row["schedule"]), row["next_due_ms"], row["controller_armed"],
+         row["pause_until_ms"], row["policy_pause_until_ms"], json.dumps(row["skip_dates"] or []),
+         row["skip_timezone"])
+        for row in timers
+    )
+    stalled, counts = evaluate_legacy(rows, now_ms)
+    return [{"namespace": ns, "generation": gen, "reason": reason} for ns, gen, reason in stalled], counts
+
+
+def report(now_ms):
+    stalled, counts = evaluate(pages("timers", state="enabled"), now_ms)
+    pauses = [row for row in pages("timer-pauses", min_days=30) if row["enabled_timers"]]
+    if pauses:
+        names = {row["conversation_id"]: row["name"] for row in pages("conversations")}
+        for row in pauses:
+            chat = row["conversation_id"]
+            row["name"] = names.get(chat) or chat[:8]
+    return {"stalled": stalled, "counts": counts, "long_pauses": pauses}
+
+
+def main():
+    try:
+        outcome = report(time.time_ns() // 1_000_000)
+    except (ReadRefused, KeyError, TypeError, ValueError):
+        print('{"status":"timer_read_refused"}')
+        return 1
+    print(json.dumps(outcome, sort_keys=True))
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

@@ -1,0 +1,24 @@
+schema_version: 1
+id: platform.window-queue-watch
+kind: watcher
+version: 1.0.0
+lifecycle: proposed
+owner:
+  thread: thread:orkestr-rust
+grants:
+  default: deny
+  chats: []
+permissions: [core:read:all-windows]
+trigger:
+  schedule: "*:0/1"
+  overlap: skip
+  deadline: 2m
+subscribes: []
+alert_route:
+  default: info
+  to: owner_thread
+  escalate: owner_digest
+health:
+  probe: bin/health
+  interval: 10m
+  stale_after: 30m
