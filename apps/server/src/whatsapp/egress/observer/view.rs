@@ -6,6 +6,7 @@
 //! production view ([`super::store_view::StoreView`]) and a scripted replay
 //! ([`super::replay::ReplayView`]) are interchangeable.
 
+use orkestr_v2_store_sqlite::whatsapp_egress::RecoveryEvidence;
 use serde_json::Value;
 use std::future::Future;
 
@@ -127,6 +128,15 @@ pub trait CoreView: Sync {
         after_sequence: i64,
         limit: u16,
     ) -> impl Future<Output = ViewResult<Value>> + Send;
+
+    /// Durable attempts of an admitted WhatsApp input. Scripted views can
+    /// provide their complete input in the observation instead.
+    fn whatsapp_recovery(
+        &self,
+        _input: &str,
+    ) -> impl Future<Output = ViewResult<Option<RecoveryEvidence>>> + Send {
+        std::future::ready(Ok(None))
+    }
 }
 
 /// `model_identity.token`.

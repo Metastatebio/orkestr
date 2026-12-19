@@ -8,24 +8,25 @@
 //! only while Core sends for the binding; a re-admission or continuation is
 //! returned as a [`CoreAction::Readmit`] with its full request in
 //! [`State::admissions`], and the caller reports Core's receipt back with
-//! [`State::admitted`]. Rows, alert cooldowns and recovery reservations are
-//! an in-memory cache: after a restart the inputs are listed again and
-//! their clocks start over.
+//! [`State::admitted`]. Attempt lineage and recovery clocks come from
+//! durable Core evidence. Alert cooldowns and model reservations are cached.
 
 mod bridge;
 pub mod effects;
+pub(in crate::whatsapp::egress) mod restore;
 
-use super::{Action, CoreAction, CoreView, ObserverError, Pass};
+use super::{Action, CoreAction, CoreView, EgressLedger, ObserverError, Pass};
 use crate::whatsapp::egress::identity::{uuid5, CORE_FINAL, NOTICE};
 use crate::whatsapp::egress::kinds;
 use crate::whatsapp::egress::notices::{self, Lang};
 use crate::whatsapp::egress::producer::Output;
-use crate::whatsapp::egress::recovery::export::NoticeExport;
+use crate::whatsapp::egress::recovery::export::{NoticeExport, Refuse};
 use crate::whatsapp::egress::recovery::observe::{Observation, Outcome};
 use crate::whatsapp::egress::recovery::{self, InputState};
 use crate::whatsapp::egress::relay::{self, ChunkInput, Delivery, Entry};
 pub use effects::{Effects, StoreEffects};
 use orkestr_v2_contracts::InputAuthor;
+use orkestr_v2_store_sqlite::whatsapp_egress::EXPIRED_RETIREMENT;
 use serde_json::json;
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -132,7 +133,57 @@ pub async fn step_with<V: CoreView, E: Effects>(
         return Ok(vec![readmit_action(admission)]);
     }
     let mut head = state.rows[index].clone();
-    let seen = observe(pass, &mut head).await?;
+    let evidence = pass.view.whatsapp_recovery(&head.remote_id).await?;
+    let mut expired = false;
+    if let Some(evidence) = &evidence {
+        restore::apply(&mut head, evidence, pass.ledger);
+        let latest = evidence.attempts.last().expect("ingress root");
+        if head.phase == "completed" {
+            state.rows[index] = head;
+            prune(state);
+            return Ok(Vec::new());
+        }
+        if let Some(admission) = restore::unfinished_retry(&head, latest) {
+            let action = readmit_action(&admission);
+            state.admissions.push(admission);
+            state.rows[index] = head;
+            return Ok(vec![action]);
+        }
+        if head.phase == "waiting_for_window" {
+            expired = latest.retirement.as_deref() == Some(EXPIRED_RETIREMENT);
+            let cutoff_ms = pass.now_ms - (pass.binding.policy.max_input_age_s * 1000.0) as i64;
+            if !expired && restore::pending_expired(evidence, cutoff_ms) {
+                expired = effects.expire(&latest.message_id, cutoff_ms).await?;
+            }
+            if !expired {
+                state.rows[index] = head;
+                return Ok(Vec::new());
+            }
+        }
+    }
+    let seen = if expired {
+        Observation {
+            deep: None,
+            ids: BTreeSet::new(),
+            caught_up: true,
+        }
+    } else {
+        let seen = observe(pass, &mut head).await?;
+        if let Some(deep) = &seen.deep {
+            let payload = deep["progress"]["payload_id"].as_str();
+            if let Some(output) = payload.and_then(|payload| {
+                pass.ledger
+                    .progress_output(head.intake_message().unwrap_or(&head.remote_id), payload)
+            }) {
+                head.progress_report_wait_since = Some(restore::seconds(
+                    head.deep_stop_seen_ms
+                        .unwrap_or_default()
+                        .max(output.created_ms),
+                ));
+            }
+        }
+        seen
+    };
     if seen
         .deep
         .as_ref()
@@ -154,7 +205,14 @@ pub async fn step_with<V: CoreView, E: Effects>(
     let (outcome, exports) = {
         let mut core = bridge::Bridge::new(pass, state, effects);
         let mut recovery_pass = recovery::Pass::new(&mut core, &binding, now);
-        let outcome = recovery_pass.drive(&mut head, &seen).await;
+        let outcome = if expired {
+            recovery_pass
+                .refuse(&mut head, "input_expired", Refuse::default())
+                .await;
+            Outcome::Refused("input_expired".into())
+        } else {
+            recovery_pass.drive(&mut head, &seen).await
+        };
         (outcome, std::mem::take(&mut recovery_pass.exports))
     };
     let mut actions = Vec::new();
@@ -180,7 +238,7 @@ pub async fn step_with<V: CoreView, E: Effects>(
     Ok(actions)
 }
 
-fn final_export(ledger: &super::EgressLedger, input: &str) -> bool {
+pub(in crate::whatsapp::egress) fn final_export(ledger: &EgressLedger, input: &str) -> bool {
     ledger.contains("reply_final", &uuid5(CORE_FINAL, input).to_string())
         || ledger.contains("refusal_notice", &uuid5(NOTICE, input).to_string())
 }
@@ -201,21 +259,26 @@ async fn discover<V: CoreView>(pass: &Pass<'_, V>, state: &mut State) -> Result<
         ) else {
             continue;
         };
-        state.after_sequence = state.after_sequence.max(sequence);
         if sequence <= pass.binding.policy.switched_sequence
             || state.rows.iter().any(|r| r.remote_id == message)
         {
+            state.after_sequence = state.after_sequence.max(sequence);
             continue;
         }
-        let snapshot = pass.view.snapshot(Some(sequence - 1), 1).await?;
-        let text = snapshot["messages"]
-            .as_array()
-            .into_iter()
-            .flatten()
-            .find(|m| m["message_id"] == message)
-            .and_then(|m| m["text"].as_str())
-            .unwrap_or_default()
-            .to_owned();
+        let evidence = pass.view.whatsapp_recovery(message).await?;
+        let text = if let Some(evidence) = &evidence {
+            evidence.attempts[0].text.clone()
+        } else {
+            let snapshot = pass.view.snapshot(Some(sequence - 1), 1).await?;
+            snapshot["messages"]
+                .as_array()
+                .into_iter()
+                .flatten()
+                .find(|m| m["message_id"] == message)
+                .and_then(|m| m["text"].as_str())
+                .unwrap_or_default()
+                .to_owned()
+        };
         let role = input["author_role"].as_str().map(str::to_owned);
         if notices::chat_role(role.as_deref()) {
             notices::remember(&mut state.recent, &text);
@@ -228,7 +291,7 @@ async fn discover<V: CoreView>(pass: &Pass<'_, V>, state: &mut State) -> Result<
             .filter(|w| matches!(w["state"].as_str(), Some("opening" | "active")))
             .and_then(|w| w["window_id"].as_str())
             .map_or_else(|| json!({}), |id| json!({"window_id": id}));
-        state.rows.push(InputState {
+        let mut row = InputState {
             remote_id: message.to_owned(),
             phase: "running".into(),
             text: Some(text.clone()),
@@ -243,7 +306,12 @@ async fn discover<V: CoreView>(pass: &Pass<'_, V>, state: &mut State) -> Result<
             cursor: Some(sequence - 1),
             window: Some(window),
             ..InputState::default()
-        });
+        };
+        if let Some(evidence) = &evidence {
+            restore::apply(&mut row, evidence, pass.ledger);
+        }
+        state.rows.push(row);
+        state.after_sequence = state.after_sequence.max(sequence);
     }
     Ok(())
 }

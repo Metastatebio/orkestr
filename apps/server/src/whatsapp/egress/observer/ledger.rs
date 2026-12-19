@@ -145,9 +145,7 @@ impl EgressLedger {
         input: &str,
         payload: &str,
     ) -> Option<Option<&'static str>> {
-        let key = progress::input_source_key(input, payload);
-        let id = identity::uuid5(identity::NOTICE, &key);
-        let output = self.output(&format!("whatsapp-egress:progress_note:{id}"))?;
+        let output = self.progress_output(input, payload)?;
         Some(if output.accepted_ms.or(output.delivered_ms).is_some() {
             Some("delivered")
         } else if output.withdrawn {
@@ -163,6 +161,12 @@ impl EgressLedger {
         } else {
             None
         })
+    }
+
+    pub(super) fn progress_output(&self, input: &str, payload: &str) -> Option<EgressOutput> {
+        let key = progress::input_source_key(input, payload);
+        let id = identity::uuid5(identity::NOTICE, &key);
+        self.output(&format!("whatsapp-egress:progress_note:{id}"))
     }
 
     /// Whether an output of `kind` with `identity` was queued.

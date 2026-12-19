@@ -481,3 +481,6 @@ fn constants_match_the_pinned_adapter() {
         .unwrap()
         .starts_with("[%d owner messages were answered together"));
 }
+
+#[path = "restart_tests.rs"]
+mod restart_tests;

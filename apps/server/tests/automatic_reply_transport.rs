@@ -7,6 +7,8 @@ mod egress_answers;
 mod egress_apply;
 #[path = "automatic_reply_transport/egress_observer_extras.rs"]
 mod egress_observer_extras;
+#[path = "automatic_reply_transport/egress_restart.rs"]
+mod egress_restart;
 #[path = "automatic_reply_transport/egress_sources.rs"]
 mod egress_sources;
 #[path = "automatic_reply_transport/fixture.rs"]
