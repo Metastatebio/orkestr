@@ -222,15 +222,17 @@ pub(crate) async fn record(
     Ok(())
 }
 
-pub(crate) async fn has_native(
-    tx: &mut SqliteConnection,
-    owner: &str,
-    conversation: &str,
-) -> Result<bool> {
-    Ok(native_source(tx, owner, conversation).await?.is_some())
+pub(crate) async fn installed(tx: &mut SqliteConnection) -> Result<bool> {
+    // Historical stores can admit inputs before migration 0144 creates the journal.
+    sqlx::query_scalar(
+        "SELECT EXISTS(SELECT 1 FROM sqlite_schema WHERE type='table' AND name='mcp_bridge_journal')",
+    )
+    .fetch_one(tx)
+    .await
+    .map_err(db)
 }
 
-async fn native_source(
+pub(crate) async fn native_source(
     tx: &mut SqliteConnection,
     owner: &str,
     conversation: &str,
@@ -255,6 +257,9 @@ pub(crate) async fn record_native(
     message: &str,
     kind: ChangeKind,
 ) -> Result<()> {
+    if !installed(tx).await? {
+        return Ok(());
+    }
     let source = native_source(tx, owner, conversation).await?;
     if let Some(thread) = source {
         record(tx, owner, &thread, message, kind, None).await?;
