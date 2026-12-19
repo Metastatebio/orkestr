@@ -10,3 +10,6 @@ pub mod rendering;
 pub mod route;
 pub mod whatsapp_chats;
 pub(crate) mod whatsapp_chats_http;
+
+#[cfg(test)]
+mod adapter_routes_tests;

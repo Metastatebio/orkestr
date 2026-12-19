@@ -667,7 +667,8 @@ def validate_arguments(schema, value, depth=0):
     if type(value) is str:
         require(len(value) >= schema.get('minLength', 0), reason)
         require('maxLength' not in schema or len(value) <= schema['maxLength'], reason)
-        require('pattern' not in schema or re.search(schema['pattern'], value) is not None, reason)
+        # The whole string must match: `$` alone would also accept a trailing newline.
+        require('pattern' not in schema or re.fullmatch(schema['pattern'], value) is not None, reason)
     if type(value) in (int, float):
         require('minimum' not in schema or value >= schema['minimum'], reason)
         require('maximum' not in schema or value <= schema['maximum'], reason)
