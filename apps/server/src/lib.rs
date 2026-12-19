@@ -19,6 +19,8 @@ mod task;
 mod timer;
 mod tracker;
 mod whatsapp;
+#[cfg(unix)]
+pub use whatsapp::automatic_reply_transport;
 
 pub use capability::google_registry_metadata;
 use capability::{
