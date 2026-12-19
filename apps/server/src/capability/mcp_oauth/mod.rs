@@ -944,27 +944,48 @@ fn equal(a: &str, b: &str) -> bool {
             == 0
 }
 
+enum ClientError {
+    Invalid(&'static str),
+    Unavailable,
+}
+
+impl ClientError {
+    fn response(self, headers: &HeaderMap) -> Response {
+        match self {
+            Self::Unavailable => store_unavailable(),
+            Self::Invalid(text) => {
+                let mut response = oauth_error(StatusCode::UNAUTHORIZED, "invalid_client", text);
+                if headers.contains_key(header::AUTHORIZATION) {
+                    response
+                        .headers_mut()
+                        .insert(header::WWW_AUTHENTICATE, HeaderValue::from_static("Basic"));
+                }
+                response
+            }
+        }
+    }
+}
+
 async fn authenticate(
     state: &AppState,
     runtime: &McpOAuth,
     headers: &HeaderMap,
     fields: &HashMap<String, String>,
-) -> Result<Client, Response> {
-    let invalid = |text| oauth_error(StatusCode::UNAUTHORIZED, "invalid_client", text);
-    let given =
-        credentials(headers, fields).ok_or_else(|| invalid("Client authentication failed."))?;
+) -> Result<Client, ClientError> {
+    let given = credentials(headers, fields)
+        .ok_or(ClientError::Invalid("Client authentication failed."))?;
     let client = match resolve_client(state, runtime, &given.client_id).await {
         Ok(Some(client)) => client,
-        Ok(None) => return Err(invalid("Unknown client.")),
-        Err("store_unavailable") => return Err(store_unavailable()),
-        Err(_) => return Err(invalid("The client could not be verified.")),
+        Ok(None) => return Err(ClientError::Invalid("Unknown client.")),
+        Err("store_unavailable") => return Err(ClientError::Unavailable),
+        Err(_) => return Err(ClientError::Invalid("The client could not be verified.")),
     };
     if client.auth_method != given.method
         || client.secret_hash.as_deref().is_some_and(|hash| {
             given.secret.is_empty() || !equal(&oauth::secret_hash(&given.secret), hash)
         })
     {
-        return Err(invalid("Client authentication failed."));
+        return Err(ClientError::Invalid("Client authentication failed."));
     }
     Ok(client)
 }
@@ -1005,7 +1026,7 @@ async fn token(State(state): State<AppState>, headers: HeaderMap, body: Bytes) -
     };
     let client = match authenticate(&state, &runtime, &headers, &fields).await {
         Ok(client) => client,
-        Err(response) => return response,
+        Err(error) => return error.response(&headers),
     };
     let now = now_ms();
     let invalid_grant = |text: &str| oauth_error(StatusCode::BAD_REQUEST, "invalid_grant", text);
@@ -1089,7 +1110,7 @@ async fn revoke(State(state): State<AppState>, headers: HeaderMap, body: Bytes) 
     };
     let client = match authenticate(&state, &runtime, &headers, &fields).await {
         Ok(client) => client,
-        Err(response) => return response,
+        Err(error) => return error.response(&headers),
     };
     let token = field(&fields, "token");
     if token.is_empty() {

@@ -442,6 +442,20 @@ async fn registered_client_completes_code_exchange_refresh_and_revocation() {
         .await
         .unwrap()
         .is_empty());
+    lab.store.close().await;
+    let (status, _, _) = lab
+        .call(
+            "POST",
+            super::REVOKE,
+            None,
+            Some((
+                "application/x-www-form-urlencoded",
+                format!("token={}", enc(fresh)),
+            )),
+            Some(&basic(&id, &secret)),
+        )
+        .await;
+    assert_eq!(status, 503, "an unavailable revocation store is an error");
     lab.finish().await;
 }
 
