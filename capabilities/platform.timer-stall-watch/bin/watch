@@ -12,6 +12,8 @@ from core_read import ReadRefused, pages
 from owner_notice import submit
 from timer_policy import evaluate as evaluate_legacy, reconcile
 
+STATE = Path("/state/state.json")
+
 
 def evaluate(timers, now_ms):
     rows = (
@@ -58,7 +60,7 @@ def main():
     args = parser.parse_args()
     try:
         outcome = (report(time.time_ns() // 1_000_000) if args.observe else
-                   run(Path('/state/timer-episodes.json')))
+                   run(STATE))
     except (ReadRefused, KeyError, OSError, TypeError, ValueError):
         print('{"status":"timer_read_refused"}')
         return 1

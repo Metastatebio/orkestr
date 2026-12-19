@@ -1,5 +1,6 @@
 """Queue, batch and route owner notices using caller-provided delivery and provenance."""
 import argparse
+from bisect import bisect_left
 from contextlib import contextmanager
 import fcntl
 import hashlib
@@ -11,6 +12,7 @@ import time
 import uuid
 from datetime import datetime, timezone
 
+DELIVERY_RESULT_LIMIT = 6000
 RANK = {"ok": 0, "info": 0, "warn": 1, "crit": 2}
 EMOJI = {"warn": "⚠️", "crit": "\U0001f6a8", "ok": "✅", "info": "\u2139\ufe0f"}
 POLICY_FLAGS = ("impact", "action", "evidence", "route", "case", "case_new", "case_owner", "case_title", "correction_of", "report")
@@ -149,6 +151,43 @@ def render_batch(items):
     if len(items) == 1:
         return render_item(items[0])
     return "\U0001f514 %d alerts\n\n" % len(items) + "\n\n".join(render_item(i) for i in items)
+
+
+def delivery_result(effect, conversation):
+    return json.dumps(dict(operator_alerts=[effect], owner_delivery_target=conversation),
+                      ensure_ascii=False, separators=(',', ':')).encode()
+
+
+def delivery_size(text):
+    # The attempt hash and canonical conversation UUID occupy fixed-width fields.
+    effect = dict(event_id='owner:' + '0' * 64, text=text)
+    return len(delivery_result(effect, '00000000-0000-0000-0000-000000000000'))
+
+
+def route_fallback(target):
+    return '' if target == 'platform' else (
+        "(meant for the %s thread; its route could not be used, so it came here)\n" % target
+    )
+
+
+def bounded_batch(items, target):
+    prefix = route_fallback(target)
+    result = []
+    for item in sorted(items, key=lambda row: row['severity'] != 'crit'):
+        if delivery_size(prefix + render_batch([*result, item])) >= DELIVERY_RESULT_LIMIT:
+            if not result:
+                text = render_item(item)
+                suffix = '…'
+                end = bisect_left(range(len(text)), DELIVERY_RESULT_LIMIT,
+                                  key=lambda size: delivery_size(prefix + text[:size] + suffix))
+                result.append(dict(item, rendered=text[:end - 1] + suffix))
+            break
+        result.append(item)
+    return result
+
+
+def notice_slot(item):
+    return item['key'], item.get('target', 'platform')
 
 
 def email_message(items):
@@ -494,7 +533,7 @@ class Router:
                 self.log(event="router_target_failed", target=target, n=len(items), detail=why)
             else:
                 self.log(event="router_target_unverified", target=target, n=len(items))
-            text = "(meant for the %s thread; its route could not be used, so it came here)\n" % target + text
+            text = route_fallback(target) + text
         try:
             ok, why = self.transport.core(text, conf, items)
         except DeliveryPending:
@@ -564,7 +603,7 @@ class Router:
             return 0
         latest, dropped = {}, set()
         for f, item in sorted(items, key=lambda x: x[1]["at"]):
-            slot = item["key"] + "|" + item.get("target", "platform")
+            slot = notice_slot(item)
             old = latest.get(slot)
             if old and item["severity"] == "ok" and old["severity"] != "ok":
                 dropped.add(slot)  # raised and cleared inside one window: nothing to report
@@ -574,9 +613,21 @@ class Router:
         for item in batch:
             groups.setdefault(item.get("target", "platform"), []).append(item)
         if confirmed:
-            plan = {"groups": groups, "files": [path.name for path, _ in items],
-                    "delivered": [], "attempts": {}}
-            store_json(frozen, plan)
+            groups = {target: bounded_batch(group, target) for target, group in groups.items()}
+            selected = dropped | {notice_slot(item) for group in groups.values() for item in group}
+            files = []
+            with self.enqueue_lock():
+                for path, item in items:
+                    if notice_slot(item) in selected:
+                        files.append(path.name)
+                    else:
+                        self.retry.mkdir(mode=0o700, exist_ok=True)
+                        os.replace(path, self.retry / path.name)
+                if self.retry.exists():
+                    sync_directory(self.retry)
+                sync_directory(INFLIGHT)
+                plan = {"groups": groups, "files": files, "delivered": [], "attempts": {}}
+                store_json(frozen, plan)
             return self.flush_frozen(frozen, INFLIGHT, conf, plan)
         delivered = {target: self.deliver(group, conf, target) for target, group in groups.items()}
         with Lock(self.state_dir):
