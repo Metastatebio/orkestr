@@ -208,6 +208,7 @@ adapter, to prove the pin.
 | --- | --- | --- | --- |
 | `tests/contracts/whatsapp/v1/egress/adapter_exports.json` | `gen_adapter_exports.py` | Real `Ledger.enqueue_post`, `enqueue_digest` + `Worker.finish_digest`, `enqueue_web`, `web_progress`, `complete_web`, `thread_ask_relay._adopt`, `await_internal_context`, read back through `Ledger.listing()` | `egress::adapter_exports` |
 | `tests/contracts/whatsapp/v1/egress/notices.json` | `gen_notices.py` | `notices.py` tables, detection and rendering, real `Ledger.refuse` and `Ledger.continue_notice` | `egress::notices` |
+| `tests/contracts/whatsapp/v1/egress/inrun.json` | `gen_inrun.py` | Real `activity.observe`/`waiting`, `deep_updates.capture`, `Worker.capture_progress`/`capture_questions`/`web_progress` over multi-step timelines with a stub client and clock | `egress::inrun`, `observer::inrun` |
 | `tests/contracts/whatsapp/v1/egress/recovery.json` | `gen_recovery.py` | Real `Worker` observe tail under `foreground.drive`, `recovery.recover`, `model_recovery`, `held_carry`, `auto_steer.resolve`/`hold_expired`, `Ledger.refuse`/`continue_notice`/`expire_stale` over multi-step timelines with a stub client and clock | `egress::recovery` |
 | `tests/contracts/whatsapp/v1/egress/commands.json` | `gen_commands.py` | Real command handlers with stub clients and a stub switch tool | `egress::commands` |
 | `tests/contracts/whatsapp/v1/egress/answers.json` | `gen_answers.py` | Real `Worker.discover_web`, `drive_web`, `web_answer`, `thread_ask_relay.discover`, `discover_timers` and the accepted-final path of `Worker.observe`, over a scripted stub Core and an injected clock | `egress::observer::answers` |
@@ -226,6 +227,7 @@ PYTHONDONTWRITEBYTECODE=1 python3 -I -S -B tests/contracts/whatsapp/v1/egress/ge
 PYTHONDONTWRITEBYTECODE=1 python3 -I -S -B tests/contracts/whatsapp/v1/egress/gen_notices.py --check
 PYTHONDONTWRITEBYTECODE=1 python3 -I -S -B tests/contracts/whatsapp/v1/egress/gen_commands.py --check
 PYTHONDONTWRITEBYTECODE=1 python3 -I -S -B tests/contracts/whatsapp/v1/egress/gen_answers.py --check
+PYTHONDONTWRITEBYTECODE=1 python3 -I -S -B tests/contracts/whatsapp/v1/egress/gen_inrun.py --check
 PYTHONDONTWRITEBYTECODE=1 python3 -I -S -B tests/contracts/whatsapp/v1/egress/gen_recovery.py --check
 PYTHONDONTWRITEBYTECODE=1 python3 -I -S -B tests/contracts/whatsapp/v1/egress/gen_reply_files.py --check
 PYTHONDONTWRITEBYTECODE=1 python3 -I -S -B tests/contracts/whatsapp/v1/egress/gen_work_notices.py --check
@@ -235,8 +237,9 @@ node tests/contracts/whatsapp/v1/egress/gen_relay_reply_files.mjs /path/to/legac
 node tests/contracts/whatsapp/v1/egress/gen_acknowledgement.mjs /path/to/legacy/connectors --check
 PYTHONDONTWRITEBYTECODE=1 python3 -I -S -B tests/contracts/whatsapp/v1/egress/gen_ingress.py --check
 node tests/contracts/whatsapp/v1/egress/gen_relay_refusals.mjs /path/to/legacy/connectors --check
-cargo test --locked -p orkestr-v2-server --lib whatsapp::egress
-cargo test --locked -p orkestr-v2-store-sqlite --lib whatsapp::egress
+cargo test --locked -p orkestr-v2-server --lib whatsapp::
+cargo test --locked -p orkestr-v2-server --test automatic_reply_transport
+cargo test --locked -p orkestr-v2-store-sqlite --lib whatsapp::
 ```
 
 `rendering` strips debug footers with `egress::relay::strip_debug_footer`,
@@ -245,12 +248,79 @@ that is the whole text, the backtracking start of a footer at the first
 line); the relay fixture's strip cases also run through every `render` path
 that strips.
 
+## Observer
+
+`whatsapp::egress::observer` is the in-process port of the adapter's binding
+worker. `drive_binding` runs one pass for a Core-owned binding (it first
+checks `Store::whatsapp_core_route` and does nothing otherwise) and calls each
+slice: `answers` (accepted finals, timers, ledger continuations, web mirror
+and answers, thread-ask answers, task updates), `inrun` (progress notes,
+`Update:` lines, questions, heartbeats, activity notices), `notices`
+(refusal and continuation decisions), `work` (thread work notices and
+work-status posts), `acknowledge` (the relay's working acknowledgement) and
+`extras`. Slices read Core through the `CoreView` trait (`StoreView` in
+production, `ReplayView` in the fixture tests) and return actions: queue an
+output, withdraw unsent outputs (queued sends without an attempt become
+`refused`), or a Core-side action (accept a proposal, re-admit, retire).
+Command answers and intake refusals start at ingress instead: a captured
+command is committed with its inbox row retired and no queue intent, and its
+reply goes through the producer.
+
+There is no adapter ledger. What the adapter remembered is either derived
+from durable Core evidence (Core messages, runs, payloads, and the egress
+store keyed by each output's deterministic identity) or kept as an in-memory
+cache. After a restart, cached clocks start again: a `deep_update` can come
+sooner than 30 minutes and a heartbeat's "N min so far" can restart; no output
+is duplicated. The runner starts only with
+`ORKESTR_V2_WHATSAPP_EGRESS_OBSERVER=1` (default off). Per-binding settings
+come in as a `BindingPolicy`, built from the adapter's binding file at the
+switch until the policy table below exists.
+
+## Required releases
+
+These designs are specified only. Each migration ships in its own release
+before the bindings that need it switch.
+
+- **0145 `whatsapp_egress_policies`** (switch prerequisite for every
+  binding): one row per egress binding with `progress_updates`,
+  `deep_updates` (NULL = on without member aliases), `deep_heartbeat`,
+  `owner_only_verified`, `local_reply_mirror`, `connected_assistant_label`,
+  `goal_footer_default`, `work_notices`, the relay settings (`reply_prefix`,
+  `max_reply_chars`, `append_debug_footer`, `footer_suppressed`),
+  `acknowledgement_json`, and the switch point (`switched_sequence`,
+  `switched_ms`) from which observers adopt sources. Written once by the
+  switch from the adapter binding file and relay config, then only by owner
+  policy updates that bump `revision`.
+- **0145 `message_local_origins`** (for `local_reply_mirror`): origin label,
+  source, sender reference, pinned `group_mirror` and connected-assistant
+  label of a V1-local input, written in the intake transaction that records
+  its `message_authors` role.
+- **0146 `capability_core_calls` and `capability_core_call_results`** (for
+  `cmd_model`, `cmd_switch`, `cmd_lanes`): a run-less, Core-initiated host
+  capability call authorized by the chat grant plus the owner command
+  message, claimed and settled by the Root broker over the private registry
+  socket with a result body up to 4 MiB (runner ABI v2). The manifests
+  (lifecycle `proposed`), the Core-side calls and fake-gateway tests are
+  already in place; until the tables exist these commands answer like an
+  adapter host without the tool.
+
+## Sender obligations (W3-06)
+
+The Core sender that dispatches `whatsapp_sends` must call two checks Core
+already provides: `observer::work::admit` / `admit_background_post` before
+sending a work notice or work-status post (deadline at most 300 s ahead,
+evidence unchanged; otherwise withdraw), and `reply_files::relay_skip` on a
+file send's terminal failure after its retry budget (queues the not-sent line
+once). Core's sender retries the not-sent line under the store's retry rules,
+where the relay sent it once.
+
 ## Parity
 
 `core`: Core triggers, renders and queues the output. `trigger on adapter`:
 Core renders the text byte for byte, but only the adapter detects the event.
-`keep on adapter`: neither is in Core. `not produced live`: the live adapter
-configuration never emits it. The test
+`keep on adapter`: neither is in Core. `needs migration`: Core produces it
+once a migration from "Required releases" ships. `not produced live`: the
+live adapter configuration never emits it. The test
 `whatsapp::egress::kinds::tests::inventory_document_matches_the_registry`
 keeps this table equal to the registry.
 
@@ -259,98 +329,56 @@ keeps this table equal to the registry.
 | --- | --- | --- |
 | `reply_final` | reply | trigger on adapter |
 | `reply_files` | reply | trigger on adapter |
-| `reply_files_not_sent` | reply | keep on adapter |
-| `reply_long_document` | reply | keep on adapter |
-| `timer_final` | reply | trigger on adapter |
-| `ledger_continuation_final` | reply | trigger on adapter |
+| `reply_files_not_sent` | reply | trigger on adapter |
+| `reply_long_document` | reply | core |
+| `timer_final` | reply | core |
+| `ledger_continuation_final` | reply | core |
 | `digest` | reply | core |
 | `post_coordinator` | mirror | core |
 | `post_operator` | mirror | core |
 | `post_agent` | mirror | core |
-| `post_work_status` | mirror | keep on adapter |
-| `web_mirror` | mirror | trigger on adapter |
-| `web_answer` | mirror | trigger on adapter |
-| `web_answer_noted` | mirror | trigger on adapter |
+| `post_work_status` | mirror | core |
+| `web_mirror` | mirror | core |
+| `web_answer` | mirror | core |
+| `web_answer_noted` | mirror | core |
 | `web_progress` | mirror | trigger on adapter |
-| `thread_ask_answer` | mirror | trigger on adapter |
-| `task_update` | mirror | trigger on adapter |
-| `local_reply_mirror` | mirror | keep on adapter |
-| `progress_note` | in-run | trigger on adapter |
-| `deep_update` | in-run | keep on adapter |
-| `run_question` | in-run | keep on adapter |
-| `heartbeat` | in-run | trigger on adapter |
-| `heartbeat_waiting` | in-run | trigger on adapter |
-| `activity_running` | in-run | trigger on adapter |
-| `activity_missing` | in-run | trigger on adapter |
-| `work_notice` | in-run | keep on adapter |
+| `thread_ask_answer` | mirror | core |
+| `task_update` | mirror | core |
+| `local_reply_mirror` | mirror | needs migration |
+| `progress_note` | in-run | core |
+| `deep_update` | in-run | core |
+| `run_question` | in-run | core |
+| `heartbeat` | in-run | core |
+| `heartbeat_waiting` | in-run | core |
+| `activity_running` | in-run | core |
+| `activity_missing` | in-run | core |
+| `work_notice` | in-run | core |
 | `first_response` | in-run | not produced live |
 | `grouped_deep_quote` | in-run | not produced live |
 | `refusal_notice` | notice | trigger on adapter |
 | `continuation_notice` | notice | trigger on adapter |
-| `cmd_help` | command | trigger on adapter |
-| `cmd_status` | command | trigger on adapter |
-| `cmd_model` | command | keep on adapter |
-| `cmd_switch` | command | keep on adapter |
-| `cmd_goal` | command | trigger on adapter |
-| `cmd_tasks` | command | trigger on adapter |
-| `cmd_caps` | command | trigger on adapter |
-| `cmd_lanes` | command | keep on adapter |
-| `relay_working_ack` | relay | keep on adapter |
-| `relay_input_refusal` | relay | keep on adapter |
+| `cmd_help` | command | core |
+| `cmd_status` | command | core |
+| `cmd_model` | command | needs migration |
+| `cmd_switch` | command | needs migration |
+| `cmd_goal` | command | core |
+| `cmd_tasks` | command | core |
+| `cmd_caps` | command | core |
+| `cmd_lanes` | command | needs migration |
+| `relay_working_ack` | relay | core |
+| `relay_input_refusal` | relay | core |
 | `mark_read` | relay | not produced live |
 <!-- parity:end -->
 
-## Keep on adapter: reasons and plans
+## Switch blockers
 
-Every kind marked `trigger on adapter` or `keep on adapter` blocks the
-switch. The reasons and plans below are the ones in
-`whatsapp::egress::kinds`.
+`whatsapp::egress::kinds::switch_blockers()` returns every kind marked
+`trigger on adapter`, `keep on adapter` or `needs migration`; the registry
+carries each reason and plan. A binding switches only when it is empty and
+the 0145 policy table exists.
 
-- **Accepted finals** (`reply_final`, `reply_files`, `timer_final`,
-  `ledger_continuation_final`, `web_answer`, `web_answer_noted`,
-  `thread_ask_answer`, `task_update`). Core has no producer on its
-  accepted-result path; the adapter matches the run, applies
-  `render_final` and exports. Plan: call the egress producer from the
-  accepted-final transaction of a WhatsApp-sourced input in the W3-06
-  sender owner, reusing `rendering::render`, `adapter_exports` and `relay`.
-- **Run cadence** (`progress_note`, `web_progress`, `heartbeat`,
-  `heartbeat_waiting`, `activity_running`, `activity_missing`,
-  `deep_update`). The rules read adapter ledger state (quiet spells, chat
-  slots, withdrawals). Plan: port `activity.py` and `deep_updates.py`
-  scheduling as pure functions over Core run events, with fixtures that
-  replay the adapter's clock decisions. Heartbeat and activity texts are
-  already in `egress::notices`.
-- **Notices** (`refusal_notice`, `continuation_notice`). The adapter's
-  recovery state machine decides when an input is refused or continued.
-  Plan: emit from Core's own terminal-run and continuation decisions; the
-  texts are in `egress::notices`.
-- **Commands** (`cmd_help`, `cmd_status`, `cmd_goal`, `cmd_tasks`,
-  `cmd_caps`). Core ingress admits these as model messages. Plan: run
-  `egress::commands::capture` in Core ingress before queue admission and
-  answer through the producer. Route goal changes without the adapter's
-  `goals/sources` call.
-- **Root tools** (`cmd_model`, `cmd_switch`, `cmd_lanes`). They run the
-  root-owned model-switch tool or read a root-owned lane file. Plan: expose
-  them as Core host-tool or read capabilities (ADR 0003) and keep
-  `egress::commands` for parsing and text.
-- **`web_mirror`**. Core does not yet scan owner web and API messages per
-  binding. Plan: scan the snapshot after the binding's switch sequence and
-  call `adapter_exports::web_mirror`.
-- **`post_work_status`, `work_notice`**. Delivery needs the relay's work
-  admission and `ORKESTR_V2_WORK_RELAY_V1`. Plan: port `work_delivery.admit`
-  and `work_notices._line` into the Core dispatcher.
-- **`run_question`**. Questions are matched from the run journal. Plan: emit
-  from Core's question event as an assistant-question pseudo post.
-- **`local_reply_mirror`**. V1-local input exists only while V1 forwards it.
-  Plan: retire with V1 (W3-10, W4), or port `local_reply_mirror.compose`
-  if Core admits V1-local input before then.
-- **`reply_files_not_sent`, `reply_long_document`**. Plan: port the not-sent
-  line and retry ladder next to reply-file staging, and store the generated
-  Markdown document as a Core attachment object before enqueue.
-- **`relay_working_ack`, `relay_input_refusal`**. Plan: port
-  `acknowledgement-language.js` and its timing over Core run state, and emit
-  the refusal text from Core ingress refusals with no footer.
-
-`first_response`, `grouped_deep_quote` and `mark_read` are not produced by the
-live configuration (`legacy_companions` absent; mark-read off). A binding
-whose adapter enables either must not switch.
+- **Needs migration:** `local_reply_mirror` (0145 `message_local_origins`),
+  `cmd_model`, `cmd_switch` and `cmd_lanes` (0146 capability core calls).
+- `first_response`, `grouped_deep_quote` and `mark_read` are not produced by
+  the live configuration (`legacy_companions` absent; mark-read off). A
+  binding whose adapter enables either must not switch.
