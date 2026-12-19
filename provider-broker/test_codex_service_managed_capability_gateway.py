@@ -973,6 +973,58 @@ class ConfigurationTests(unittest.TestCase):
     VALUE = {'installed': '/var/lib/orkestr/capabilities/installed.json',
              'runner': {'systemd_run': '/usr/bin/systemd-run', 'systemctl': '/usr/bin/systemctl'}}
 
+    def test_exact_file_map_rejects_conflicting_or_unsafe_paths(self):
+        runner = self.VALUE['runner']
+        invalid = [
+            {'read_only_files': {'evidence': {}}},
+            {'read_only_files': {'state': {'db': '/srv/receipt'}}},
+            {'read_only_files': {'evidence': {'../db': '/srv/receipt'}}},
+            {'read_only_files': {'evidence': {'db': '/srv/receipt:%n'}}},
+            {'read_only_files': {'evidence': {'db': '/srv/receipt', 'db/wal': '/srv/wal'}}},
+            {'read_only_files': {'evidence': {'db': '/srv/receipt'}}, 'areas': {'evidence': '/srv'}},
+        ]
+        for update in invalid:
+            with self.subTest(update=update), self.assertRaisesRegex(Refused, 'capability_runner_configuration'):
+                gateway.validate_runner({**runner, **update})
+
+    def test_exact_file_descriptor_refuses_symlinks_and_special_files(self):
+        with tempfile.TemporaryDirectory() as root:
+            folder = Path(root)
+            source = folder / 'receipt'
+            source.write_bytes(b'first inode')
+            link = folder / 'link'
+            link.symlink_to(source)
+            parent_link = folder / 'parent-link'
+            parent_link.symlink_to(folder)
+            fifo = folder / 'fifo'
+            os.mkfifo(fifo)
+            for path in (link, folder, parent_link / 'receipt', fifo, folder / 'missing'):
+                with self.subTest(path=path.name), self.assertRaises(OSError):
+                    gateway._pin_regular_file(path)
+            fd = gateway._pin_regular_file(source)
+            try:
+                source.unlink()
+                source.write_bytes(b'replacement inode')
+                self.assertEqual(Path(f'/proc/self/fd/{fd}').read_bytes(), b'first inode')
+            finally:
+                os.close(fd)
+
+    def test_core_read_keeps_existing_credential_only_binding(self):
+        runner = gateway.SystemdRunner({
+            **self.VALUE['runner'], 'credential_socket': '/run/fixture-credentials.sock',
+            'core_read_peer': {'socket': '/run/fixture-read.sock', 'uid': 100, 'gid': 100},
+            'read_only_files': {'receipts': {'db': '/srv/fixture.sqlite3'}},
+        })
+        permissions = ['core:read:conversation', 'credential:read:granted']
+        package = SimpleNamespace(id=LOOKUP, secrets=('fixture-credential',), state=None,
+                                  operation=lambda *_args, **_kwargs: {'permissions': permissions})
+        plan = runner.prepare(package, 'lookup')
+        self.assertTrue(plan.core_read)
+        self.assertEqual(plan.credentials, package.secrets)
+        permissions.append('fs:read:receipts')
+        with self.assertRaisesRegex(Refused, 'capability_read_runner_isolation'):
+            runner.prepare(package, 'lookup')
+
     def test_closed_configuration(self):
         gateway.validate_configuration(self.VALUE, self.RUNTIME)
         for runtime in ({}, {'managed_operations': True}, {'agent_timer_grants': self.RUNTIME['agent_timer_grants']}):
@@ -988,19 +1040,29 @@ class ConfigurationTests(unittest.TestCase):
         self.assertIsNone(gateway.configured(SimpleNamespace(runtime={})))
 
     def test_dispatch_configuration_requires_a_supported_code_version(self):
-        for version in (1, True, None, '1'):
-            value = {**self.VALUE, 'dispatch_version': version}
-            runtime = {**self.RUNTIME, 'capability_gateway': value}
+        value = {**self.VALUE, 'dispatch_version': 1}
+        self.assertEqual(gateway.validate_configuration(value, self.RUNTIME), value)
+        for version in (2, True, None, '1'):
             with self.subTest(version=version), self.assertRaisesRegex(Refused, 'capability_dispatch_unavailable'):
-                gateway.configured(SimpleNamespace(runtime=runtime))
+                gateway.validate_configuration({**self.VALUE, 'dispatch_version': version}, self.RUNTIME)
 
-        # A future version must explicitly match the version compiled into the adapter.
-        with patch.object(gateway.CoreHttp, 'DISPATCH_VERSION', 1):
-            value = {**self.VALUE, 'dispatch_version': 1}
-            self.assertEqual(gateway.validate_configuration(value, self.RUNTIME), value)
-            for version in (2, True, None, '1'):
-                with self.subTest(version=version), self.assertRaisesRegex(Refused, 'capability_dispatch_unavailable'):
-                    gateway.validate_configuration({**self.VALUE, 'dispatch_version': version}, self.RUNTIME)
+    def test_sealed_registry_must_match_every_dispatch_watcher(self):
+        binding = {'id': LOOKUP, 'target': CONVERSATION}
+        value = {**self.VALUE, 'dispatch_version': 1, 'watchers': [binding]}
+        registry = {'lock_operations': True, 'live_runners': {
+            LOOKUP: {'target': CONVERSATION, 'package_sha256': digest(b'fixture')},
+        }}
+        gateway.validate_dispatch_selection(value, registry)
+        gateway.validate_dispatch_selection(self.VALUE, {})
+        gateway.validate_dispatch_selection({}, {'lock_operations': True, 'live_runners': {}})
+        for unversioned in ({}, self.VALUE):
+            with self.subTest(unversioned=unversioned), self.assertRaisesRegex(
+                    Refused, 'capability_dispatch_registry_mismatch'):
+                gateway.validate_dispatch_selection(unversioned, registry)
+        for invalid in ({}, {'lock_operations': True}, {**registry, 'lock_operations': False},
+                        {**registry, 'live_runners': {LOOKUP: {'target': FOREIGN}}}):
+            with self.subTest(invalid=invalid), self.assertRaisesRegex(Refused, 'capability_dispatch_registry_mismatch'):
+                gateway.validate_dispatch_selection(value, invalid)
 
 
 @unittest.skipUnless(os.geteuid() == 0, 'Root-owned installed inventory custody')

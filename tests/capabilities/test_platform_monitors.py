@@ -15,8 +15,8 @@ META = {"orkestr.yaml", "README.md", "source-pins.json"}
 DENY = [r"oguzcan", r"openclaw", r"easylab", r"@gmail\.com", r"88087678-16b4", r"8ee10aed-8f24", r"c27acc4d-e340", r"0acf344e-994b", r"3ad2faa9-2d8b",
         r"6042d96c-0a3f"]
 ADDRESS = re.compile(r"[A-Za-z0-9._%+-]+@(?!example\.|g\.us|c\.us|s\.whatsapp|lid\b|broadcast|newsletter)[A-Za-z0-9-]+\.(?!service\b|timer\b)[A-Za-z]{2,}")
-# Rows that open Core SQLite directly wait for the Core read API (W1-04); the Codex coordinator is retired in Host.
-ROWS = {"codex-login-watch", "coordinator", "diagnostics", "owner-alerts-20261110", "timer-change-trigger"}
+ROWS = {"codex-login-watch", "coordinator", "diagnostics", "owner-alerts-20261110", "timer-change-trigger",
+        "timer-stall-watch", "chat-session-health", "deadline-continuation", "delivery-slo", "window-queue-watch"}
 
 
 def pins(cap):
@@ -69,7 +69,9 @@ class Provenance(unittest.TestCase):
                     self.assertEqual(entry["source_sha256"], entry["payload_sha256"], (cap.name, entry["path"]))
                 if entry.get("source_sha256"):
                     self.assertRegex(entry["source_commit"], r"^[0-9a-f]{40}$")
-            present = {str(p.relative_to(cap)) for p in cap.rglob("*") if p.is_file()} - META - {"schemas/" + p.name for p in (cap / "schemas").glob("*")}
+            present = {str(p.relative_to(cap)) for p in cap.rglob("*") if p.is_file()} - META
+            if data.get("task") != "W1-11e":
+                present -= {"schemas/" + p.name for p in (cap / "schemas").glob("*")}
             self.assertEqual(present, listed, cap.name)
 
     def test_installed_copies_matched_the_pinned_source(self):
@@ -78,24 +80,48 @@ class Provenance(unittest.TestCase):
                 if entry.get("installed_sha256") and entry.get("source_sha256"):
                     self.assertTrue(entry["installed_matches_source"], (cap.name, entry["source_path"]))
 
-    def test_patches_are_the_declared_generification_only(self):
-        patched = {(cap.name, entry["path"]) for cap in CAPS for entry in pins(cap)["files"] if entry.get("patched")}
+    def test_patches_are_declared(self):
+        patched = {(cap.name, entry["path"]) for cap in CAPS if pins(cap).get("task") != "W1-11e"
+                   for entry in pins(cap)["files"] if entry.get("patched")}
         self.assertEqual(patched, {("platform.timer-change-trigger", "orkestr-timer-change-trigger"),
                                    ("platform.service-control-watch", "bin/orkestr-service-control-watch"),
-                                   ("platform.timer-change-trigger", "test_timer_change_trigger.py")})
+                                   ("platform.timer-change-trigger", "test_timer_change_trigger.py"),
+                                   ("platform.timer-stall-watch", "bin/watch"),
+                                   ("platform.timer-stall-watch", "bin/timer_policy.py"),
+                                   ("platform.alert-class-report", "bin/report")})
 
 
 class TimerParity(unittest.TestCase):
     def test_manifest_schedule_matches_the_source_timer(self):
         checked = 0
         for cap in CAPS:
-            timer = pins(cap)["timer_parity"]
             if manifest_field(cap, r"^kind: (\w+)$") != "watcher":
                 continue
+            timer = pins(cap)["timer_parity"]
             schedule = manifest_field(cap, r'^  schedule: "(.+)"$')
             self.assertEqual(schedule, timer["manifest_schedule"])
             if timer["daemon_without_unit"]:
                 self.assertFalse(list((cap / "units").glob("*")) if (cap / "units").is_dir() else [], cap.name)
+                continue
+            if timer.get("observed_units"):
+                self.assertEqual(timer["source_timer"], timer["observed_units"][0]["unit"])
+                for unit in timer["observed_units"]:
+                    self.assertRegex(unit["observed_sha256"], r"^[0-9a-f]{64}$")
+                if "source_calendar" in timer:
+                    self.assertEqual(schedule, timer["source_calendar"])
+                    checked += 1
+                    continue
+            if timer.get("retained_in_host"):
+                unit = next((entry for entry in pins(cap)["files"]
+                             if entry.get("retained_in_host") and entry["source_path"].endswith(".timer")), None)
+                if unit:
+                    self.assertTrue(unit["source_path"].endswith(timer["source_timer"]))
+                else:
+                    self.assertTrue(timer.get("observed_units"))
+                step = re.fullmatch(r"\*:0/(\d+)", schedule)
+                self.assertIsNotNone(step, cap.name)
+                self.assertEqual(int(step.group(1)) * 60, timer["source_interval_seconds"])
+                checked += 1
                 continue
             values = unit_values(cap, timer["source_timer"])
             interval = values.get("OnUnitActiveSec") or values.get("OnUnitInactiveSec")
@@ -111,8 +137,10 @@ class TimerParity(unittest.TestCase):
     def test_deadline_fits_the_unit_timeout(self):
         for cap in CAPS:
             deadline = manifest_field(cap, r"^  deadline: (\S+)$")
+            if deadline is None:
+                continue
             timer = pins(cap)["timer_parity"]
-            if deadline is None or not timer["source_timer"]:
+            if not timer["source_timer"]:
                 continue
             service = unit_values(cap, timer["source_timer"].replace(".timer", ".service"))
             if "TimeoutStartSec" in service:

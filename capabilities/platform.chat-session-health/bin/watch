@@ -1,0 +1,94 @@
+#!/usr/bin/python3 -ISB
+"""Report failed-run streaks for chats with retained sessions."""
+from collections import defaultdict
+import os
+from pathlib import Path
+import re
+import stat
+import sys
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from core_read import pages, emit
+
+SESSION_FILES = Path("/areas/chat-session-files")
+PROVIDERS = ("codex", "claude")
+CODEX_PATH = re.compile(
+    r"\d{4}/\d{2}/\d{2}/rollout-.*-([a-fA-F0-9]{8}(?:-[a-fA-F0-9]{4}){3}-[a-fA-F0-9]{12})\.jsonl"
+)
+
+
+def session_sizes(root, wanted):
+    """Stat the individual native session files projected by the runner."""
+    def walk_error(error):
+        if not isinstance(error, FileNotFoundError):
+            raise error
+
+    sizes = {}
+    for provider in PROVIDERS:
+        directory = root / provider
+        for parent, _, names in os.walk(directory, onerror=walk_error):
+            for name in names:
+                path = Path(parent) / name
+                if path.suffix != ".jsonl":
+                    continue
+                if provider == "codex":
+                    match = CODEX_PATH.fullmatch(path.relative_to(directory).as_posix())
+                    if not match:
+                        continue
+                    native = match[1]
+                else:
+                    native = path.stem
+                identity = (provider, native)
+                if identity not in wanted:
+                    continue
+                try:
+                    info = path.stat(follow_symlinks=False)
+                except FileNotFoundError:
+                    continue
+                if stat.S_ISREG(info.st_mode):
+                    sizes[identity] = max(info.st_size, sizes.get(identity, 0))
+    return sizes
+
+
+def observe(session_files=SESSION_FILES):
+    names = {row["conversation_id"]: row["name"] for row in pages("conversations")}
+    retained = defaultdict(set)
+    for row in pages("bindings"):
+        if row["state"] == "retired" or row["conversation_id"] not in names:
+            continue
+        identities = retained[row["conversation_id"]]
+        if row.get("provider_kind") in PROVIDERS and row.get("native_session_id"):
+            identities.add((row["provider_kind"], row["native_session_id"]))
+    wanted = {identity for identities in retained.values() for identity in identities}
+    sizes = session_sizes(session_files, wanted)
+    health = {row["conversation_id"]: row for row in pages("run-health")}
+    rows = []
+    failure_evidence = []
+    truncated = 0
+    for conversation, identities in sorted(retained.items()):
+        row = health[conversation]
+        truncated += row["streak_truncated"]
+        rows.append({
+            "name": " ".join((names[conversation] or "").split()) or conversation[:8],
+            "largest_session_bytes": max((sizes[key] for key in identities if key in sizes), default=None),
+            "failed_run_streak": row["failure_streak"],
+        })
+        if row["latest_failure"] is not None:
+            failure_evidence.append({
+                "conversation_id": conversation,
+                "last_success_run_id": row["last_success_run_id"],
+                "latest_failure": row["latest_failure"],
+                "streak_truncated": row["streak_truncated"],
+            })
+    rows.sort(key=lambda row: row["name"].casefold())
+    return {"rows": rows, "session_sizes_available": session_files.is_dir() and wanted <= sizes.keys(),
+            "truncated_streaks": truncated,
+            "failure_evidence": failure_evidence}
+
+
+def main():
+    return emit(observe)
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

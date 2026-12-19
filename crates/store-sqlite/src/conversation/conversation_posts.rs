@@ -32,6 +32,8 @@ pub struct PostReceipt {
     pub created: bool,
 }
 
+pub(crate) const CAPABILITY_NOTIFY_PREFIX: &str = "cap-notify:";
+
 const COLUMNS: &str = "id,conversation_id,request_key,author,label,provider,model,reasoning_effort,text,after_sequence,created_ms,include_needs_you_footer,delivered_ms";
 
 fn post(row: &SqliteRow) -> Result<ConversationPost> {
@@ -116,88 +118,18 @@ impl Store {
         conversation: &ConversationId,
         request: &ConversationPostRequest,
     ) -> Result<PostReceipt> {
+        if request.request_key.starts_with(CAPABILITY_NOTIFY_PREFIX) {
+            return Err(ResourceError::Invalid);
+        }
         let request = normalized(request)?;
         let mut tx = self
             .owner_scope(credential, owner, conversation, true)
             .await?;
-        let existing = sqlx::query(&format!(
-            "SELECT {COLUMNS} FROM conversation_posts WHERE owner_id=? AND conversation_id=? AND request_key=?"
-        ))
-        .bind(owner.to_string())
-        .bind(conversation.to_string())
-        .bind(&request.request_key)
-        .fetch_optional(&mut *tx)
-        .await
-        .map_err(unavailable)?;
-        if let Some(row) = existing {
-            let existing = post(&row)?;
-            tx.commit().await.map_err(unavailable)?;
-            return if same(&existing, &request) {
-                Ok(PostReceipt {
-                    post: existing,
-                    created: false,
-                })
-            } else {
-                Err(ResourceError::Conflict("conversation_post_conflict"))
-            };
-        }
-        let archived: i64 = sqlx::query_scalar(
-            "SELECT count(*) FROM whatsapp_chat_provisions WHERE owner_id=? AND conversation_id=? AND archived=1",
-        )
-        .bind(owner.to_string())
-        .bind(conversation.to_string())
-        .fetch_one(&mut *tx)
-        .await
-        .map_err(unavailable)?;
-        if archived != 0 {
-            return Err(ResourceError::Conflict("conversation_archived"));
-        }
-        let after_sequence: i64 =
-            sqlx::query_scalar("SELECT sequence FROM conversations WHERE id=? AND owner_id=?")
-                .bind(conversation.to_string())
-                .bind(owner.to_string())
-                .fetch_one(&mut *tx)
-                .await
-                .map_err(unavailable)?;
-        let value = ConversationPost {
-            id: Uuid::new_v4(),
-            conversation_id: conversation.clone(),
-            request_key: request.request_key.clone(),
-            author: request.author,
-            label: request.label.clone().unwrap_or_default(),
-            provider: request.provider.clone(),
-            model: request.model.clone(),
-            reasoning_effort: request.reasoning_effort.clone(),
-            include_needs_you_footer: request.include_needs_you_footer,
-            text: request.text.clone(),
-            after_sequence,
-            created_ms: now_ms().max(1),
-            delivered_ms: None,
-        };
-        sqlx::query(&format!(
-            "INSERT INTO conversation_posts(owner_id,{COLUMNS}) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,NULL)"
-        ))
-        .bind(owner.to_string())
-        .bind(value.id.to_string())
-        .bind(conversation.to_string())
-        .bind(&value.request_key)
-        .bind(value.author.as_str())
-        .bind(&value.label)
-        .bind(&value.provider)
-        .bind(&value.model)
-        .bind(&value.reasoning_effort)
-        .bind(&value.text)
-        .bind(value.after_sequence)
-        .bind(value.created_ms)
-        .bind(value.include_needs_you_footer.then_some(true))
-        .execute(&mut *tx)
-        .await
-        .map_err(unavailable)?;
+        let receipt =
+            insert_operator_or_coordinator_post(&mut tx, owner, conversation, &request, now_ms())
+                .await?;
         tx.commit().await.map_err(unavailable)?;
-        Ok(PostReceipt {
-            post: value,
-            created: true,
-        })
+        Ok(receipt)
     }
 
     pub async fn conversation_posts(
@@ -278,6 +210,92 @@ impl Store {
         tx.commit().await.map_err(unavailable)?;
         Ok(value)
     }
+}
+
+/// Insert an already validated post inside the caller's writer transaction.
+pub(crate) async fn insert_operator_or_coordinator_post(
+    tx: &mut sqlx::Transaction<'_, sqlx::Sqlite>,
+    owner: &orkestr_v2_contracts::OwnerId,
+    conversation: &ConversationId,
+    request: &ConversationPostRequest,
+    now: i64,
+) -> Result<PostReceipt> {
+    let existing = sqlx::query(&format!(
+        "SELECT {COLUMNS} FROM conversation_posts WHERE owner_id=? AND conversation_id=? AND request_key=?"
+    ))
+    .bind(owner.to_string())
+    .bind(conversation.to_string())
+    .bind(&request.request_key)
+    .fetch_optional(&mut **tx)
+    .await
+    .map_err(unavailable)?;
+    if let Some(row) = existing {
+        let existing = post(&row)?;
+        return if same(&existing, request) {
+            Ok(PostReceipt {
+                post: existing,
+                created: false,
+            })
+        } else {
+            Err(ResourceError::Conflict("conversation_post_conflict"))
+        };
+    }
+    let archived: i64 = sqlx::query_scalar(
+        "SELECT count(*) FROM whatsapp_chat_provisions WHERE owner_id=? AND conversation_id=? AND archived=1",
+    )
+    .bind(owner.to_string())
+    .bind(conversation.to_string())
+    .fetch_one(&mut **tx)
+    .await
+    .map_err(unavailable)?;
+    if archived != 0 {
+        return Err(ResourceError::Conflict("conversation_archived"));
+    }
+    let after_sequence: i64 =
+        sqlx::query_scalar("SELECT sequence FROM conversations WHERE id=? AND owner_id=?")
+            .bind(conversation.to_string())
+            .bind(owner.to_string())
+            .fetch_one(&mut **tx)
+            .await
+            .map_err(unavailable)?;
+    let value = ConversationPost {
+        id: Uuid::new_v4(),
+        conversation_id: conversation.clone(),
+        request_key: request.request_key.clone(),
+        author: request.author,
+        label: request.label.clone().unwrap_or_default(),
+        provider: request.provider.clone(),
+        model: request.model.clone(),
+        reasoning_effort: request.reasoning_effort.clone(),
+        include_needs_you_footer: request.include_needs_you_footer,
+        text: request.text.clone(),
+        after_sequence,
+        created_ms: now.max(1),
+        delivered_ms: None,
+    };
+    sqlx::query(&format!(
+        "INSERT INTO conversation_posts(owner_id,{COLUMNS}) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,NULL)"
+    ))
+    .bind(owner.to_string())
+    .bind(value.id.to_string())
+    .bind(conversation.to_string())
+    .bind(&value.request_key)
+    .bind(value.author.as_str())
+    .bind(&value.label)
+    .bind(&value.provider)
+    .bind(&value.model)
+    .bind(&value.reasoning_effort)
+    .bind(&value.text)
+    .bind(value.after_sequence)
+    .bind(value.created_ms)
+    .bind(value.include_needs_you_footer.then_some(true))
+    .execute(&mut **tx)
+    .await
+    .map_err(unavailable)?;
+    Ok(PostReceipt {
+        post: value,
+        created: true,
+    })
 }
 
 /// Record the visible post and return whether this delivery is new.
