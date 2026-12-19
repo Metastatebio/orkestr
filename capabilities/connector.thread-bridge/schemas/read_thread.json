@@ -1,0 +1,23 @@
+{
+  "additionalProperties": false,
+  "properties": {
+    "after": {
+      "maxLength": 128,
+      "type": "string"
+    },
+    "limit": {
+      "maximum": 100,
+      "minimum": 1,
+      "type": "integer"
+    },
+    "thread_id": {
+      "maxLength": 128,
+      "minLength": 1,
+      "type": "string"
+    }
+  },
+  "required": [
+    "thread_id"
+  ],
+  "type": "object"
+}

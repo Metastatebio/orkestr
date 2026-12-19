@@ -1,0 +1,38 @@
+{
+  "principal": {
+    "kind": "delegated-agent",
+    "note": "Synthetic non-owner principal and chat. No real account, chat, grant or token."
+  },
+  "authorized": [
+    {"id": "probe-list-threads", "operation": "list_threads", "arguments": {}},
+    {"id": "probe-read-thread", "operation": "read_thread", "arguments": {"thread_id": "fixture-thread-1", "limit": 5}},
+    {"id": "probe-thread-status", "operation": "get_thread_status", "arguments": {"thread_id": "fixture-thread-1"}}
+  ],
+  "valid": [
+    {"operation": "read_changes", "arguments": {"cursor": "fixture-cursor", "limit": 100}},
+    {"operation": "wait_for_reply", "arguments": {"thread_id": "fixture-thread-1", "message_id": "fixture-message-1", "timeout_seconds": 45}},
+    {"operation": "get_provider_quotas", "arguments": {"provider": "claude"}},
+    {"operation": "list_incoming_whatsapp_messages", "arguments": {"account": "orkestr", "chat": "wa-0123456789abcdef0123", "limit": 50}},
+    {"operation": "comment_on_thread", "arguments": {"thread_id": "fixture-thread-1", "text": "Synthetic comment.", "request_id": "fixture-comment-1"}},
+    {"operation": "send_message", "arguments": {"thread_id": "fixture-thread-1", "text": "Synthetic probe.", "request_id": "fixture-probe-1", "deliver_to_whatsapp": false}},
+    {"operation": "send_file_to_thread", "arguments": {"thread_id": "fixture-thread-1", "file": {"download_url": "https://files.example.invalid/f", "file_name": "probe.txt"}, "note": "Synthetic."}},
+    {"operation": "list_thread_files", "arguments": {"thread_id": "fixture-thread-1"}},
+    {"operation": "get_thread_file", "arguments": {"thread_id": "fixture-thread-1", "file_id": "fixture-file-1", "offset": 0, "as_link": false}}
+  ],
+  "invalid": [
+    {"operation": "list_threads", "arguments": {"conversation_id": "fixture-thread-2"}},
+    {"operation": "read_thread", "arguments": {"thread_id": "", "limit": 5}},
+    {"operation": "read_thread", "arguments": {"thread_id": "fixture-thread-1", "limit": 101}},
+    {"operation": "read_changes", "arguments": {"limit": 0}},
+    {"operation": "get_thread_status", "arguments": {}},
+    {"operation": "wait_for_reply", "arguments": {"thread_id": "fixture-thread-1", "message_id": "fixture-message-1", "timeout_seconds": 46}},
+    {"operation": "get_provider_quotas", "arguments": {"provider": "other"}},
+    {"operation": "list_incoming_whatsapp_messages", "arguments": {"account": "other"}},
+    {"operation": "list_incoming_whatsapp_messages", "arguments": {"account": "orkestr", "chat": "wa-XYZ"}},
+    {"operation": "comment_on_thread", "arguments": {"thread_id": "fixture-thread-1", "text": ""}},
+    {"operation": "send_message", "arguments": {"thread_id": "fixture-thread-1"}},
+    {"operation": "send_message", "arguments": {"thread_id": "fixture-thread-1", "text": "x", "request_id": "not allowed!"}},
+    {"operation": "send_file_to_thread", "arguments": {"thread_id": "fixture-thread-1", "file": {"path": "/etc/hostname"}}},
+    {"operation": "get_thread_file", "arguments": {"thread_id": "fixture-thread-1", "file_id": "fixture-file-1", "offset": -1}}
+  ]
+}
