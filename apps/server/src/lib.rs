@@ -386,7 +386,13 @@ impl AppState {
         mut self,
         path: &std::path::Path,
     ) -> Result<Self, &'static str> {
-        self.whatsapp_chats = Some(Arc::new(whatsapp_chats::WhatsAppChats::load(path)?));
+        let chats = whatsapp_chats::WhatsAppChats::load(path)?;
+        if let Some(dir) = chats.rules_dir() {
+            self.store
+                .configure_whatsapp_new_chat_rules(dir.into())
+                .map_err(|_| "whatsapp_rules_already_configured")?;
+        }
+        self.whatsapp_chats = Some(Arc::new(chats));
         Ok(self)
     }
     /// Trusted startup only: the Core WhatsApp route's shared leaf handle.

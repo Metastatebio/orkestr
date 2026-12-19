@@ -125,7 +125,18 @@ impl Store {
         // app, a timer, accepted results) reads the chat's rules like a
         // WhatsApp-typed one: the line of the latest earlier adapter intake
         // (ORK-804). Placed where the adapter's own line sits.
-        let text = if claim.provider.run.role == orkestr_v2_contracts::runtime::Role::Deep
+        let (core_routed, rules) = store
+            .whatsapp_chat_rules
+            .for_dispatch(
+                &mut tx,
+                row.get("owner_id"),
+                row.get("conversation_id"),
+                &message_id,
+            )
+            .await
+            .map_err(db)?;
+        let text = if !core_routed
+            && claim.provider.run.role == orkestr_v2_contracts::runtime::Role::Deep
             && !super::web_rules::carries(&text)
         {
             let line = super::web_rules::earlier_line(
@@ -161,6 +172,10 @@ impl Store {
         } else {
             text
         };
+        let rules = rules
+            .as_deref()
+            .filter(|line| !text.lines().any(|existing| existing == *line));
+        let text = crate::whatsapp::chat_rules::prefix(rules, text);
         let parent_run = match row.get::<Option<String>, _>("worker_delegation_id") {
             Some(delegation) => {
                 let parent: String = sqlx::query_scalar(

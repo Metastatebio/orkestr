@@ -180,6 +180,7 @@ pub struct Store {
     /// connection; shared by every handle of the same pool).
     changes: ChangeFeed,
     capability_registry: std::sync::Arc<CapabilityRegistryControls>,
+    whatsapp_chat_rules: std::sync::Arc<whatsapp::chat_rules::ChatRules>,
 }
 fn db(error: impl std::any::Any) -> StoreError {
     crate::store_diagnostics::unavailable(&error, concat!(module_path!(), "::db"));
@@ -310,6 +311,7 @@ impl Store {
             goal_completion_pilot: None,
             changes,
             capability_registry: Default::default(),
+            whatsapp_chat_rules: Default::default(),
         })
     }
 

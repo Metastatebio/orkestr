@@ -2,6 +2,7 @@ use super::completion::{Binding, Event};
 use super::*;
 use crate::intake::{admit_with_request_source_in, IntakeRoute};
 use crate::message_revisions::{revise_in, MessageRevisionError};
+use crate::whatsapp::chat_rules::{self, ChatRules};
 use orkestr_v2_application::runtime::RuntimeStoreError;
 use orkestr_v2_contracts::whatsapp_transport::ingress::{
     HoldReason, IngressDisposition, RefusalReason,
@@ -25,6 +26,7 @@ pub(super) async fn commit_input(
     binding: &Binding,
     item: &Event,
     change: &InboundChange,
+    rules: &ChatRules,
 ) -> Result<IngressDisposition> {
     let (owner, conversation) = binding.destination()?;
     let restricted: bool = sqlx::query_scalar(
@@ -67,9 +69,19 @@ pub(super) async fn commit_input(
         reply.as_ref(),
         attachments,
     );
+    // Compose once at admission. A committed replay returns the receipt and
+    // both Fast and Deep see the same version even if the file is edited in between.
+    let line = rules
+        .line_for_binding(
+            tx,
+            binding_id,
+            &owner.to_string(),
+            &conversation.to_string(),
+        )
+        .await?;
     let input = MessageInput {
         client_message_id: key,
-        text: rendered,
+        text: chat_rules::prefix(line.as_deref(), rendered),
     };
     if orkestr_v2_domain::message(&input.client_message_id, &input.text).is_err() {
         return refuse(RefusalReason::UnsupportedInput);
@@ -221,7 +233,12 @@ async fn resolve_quote(
                 message_id: Some(message_id),
                 author: Some(author),
                 sent_at: None,
-                text: text.chars().take(ReplyTo::TEXT_MAX).collect(),
+                text: crate::production_runtime::fast_rules::leading_line(&text)
+                    .and_then(|line| text.get(line.len() + 2..))
+                    .unwrap_or(&text)
+                    .chars()
+                    .take(ReplyTo::TEXT_MAX)
+                    .collect(),
                 is_own_reply: false,
                 unavailable: false,
             }));

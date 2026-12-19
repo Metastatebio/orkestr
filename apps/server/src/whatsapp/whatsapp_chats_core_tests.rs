@@ -216,6 +216,7 @@ async fn core_fixture() -> CoreFixture {
             conversation_id: existing.conversation_id.to_string(),
             pending_limit: 24,
             attachments_enabled: true,
+            instructions_path: None,
             aliases: vec![ManifestAlias {
                 sender_id: "synthetic-owner".into(),
                 participant_id: OWNER_PARTICIPANT.into(),
