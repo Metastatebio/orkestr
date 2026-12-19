@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
 import { readFileSync } from "node:fs";
 import type { EnvelopeV1 } from "./bindings.mts";
+import type { GroupCommand, GroupEnvelopeV1, GroupResult } from "./group-bindings.mts";
 
 type Schema = {
   $ref?: string;
@@ -21,10 +22,10 @@ const load = (path: string) => JSON.parse(readFileSync(new URL(path, import.meta
 const schema: Schema & { $defs: Record<string, Schema> } =
   load("../../../../crates/contracts/schema/whatsapp-transport-v1.json");
 
-function matches(rule: Schema, wire: unknown): boolean {
-  if (rule.$ref) return matches(schema.$defs[rule.$ref.replace("#/$defs/", "")], wire);
-  if (rule.oneOf) return rule.oneOf.filter(choice => matches(choice, wire)).length === 1;
-  if (rule.anyOf) return rule.anyOf.some(choice => matches(choice, wire));
+function matches(rule: Schema, wire: unknown, defs = schema.$defs): boolean {
+  if (rule.$ref) return matches(defs[rule.$ref.replace("#/$defs/", "")], wire, defs);
+  if (rule.oneOf) return rule.oneOf.filter(choice => matches(choice, wire, defs)).length === 1;
+  if (rule.anyOf) return rule.anyOf.some(choice => matches(choice, wire, defs));
   if ("const" in rule) return wire === rule.const;
   if (rule.enum) return rule.enum.includes(wire);
   switch (rule.type) {
@@ -34,11 +35,11 @@ function matches(rule: Schema, wire: unknown): boolean {
       return rule.required!.every(key => Object.hasOwn(fields, key))
         && Object.entries(fields).every(([key, value]) =>
           Object.hasOwn(rule.properties!, key)
-          ? matches(rule.properties![key], value)
+          ? matches(rule.properties![key], value, defs)
           : rule.additionalProperties !== false);
     }
     case "array":
-      return Array.isArray(wire) && wire.every(entry => matches(rule.items!, entry));
+      return Array.isArray(wire) && wire.every(entry => matches(rule.items!, entry, defs));
     case "string":
       return typeof wire === "string" && (!rule.pattern || new RegExp(rule.pattern).test(wire));
     case "boolean":
@@ -99,3 +100,34 @@ for (const [name, wire] of Object.entries<Record<string, unknown>>(load("./unkno
   assert(matches(schema.$defs[name], valid), name);
   assert(!matches(schema.$defs[name], wire), name);
 }
+
+// Group commands: one result per command ID, and a retried request keeps its group.
+const groupSchema: Schema & { $defs: Record<string, Schema> } =
+  load("../../../../crates/contracts/schema/whatsapp-group-v1.json");
+function decodeGroup(wire: unknown): GroupEnvelopeV1 {
+  assert(matches(groupSchema, wire, groupSchema.$defs));
+  return wire as GroupEnvelopeV1;
+}
+const groupRows: GroupEnvelopeV1[] = load("./group-exchange.json").map(decodeGroup);
+const commands = new Map<string, GroupCommand>();
+const results = new Map<string, GroupResult>();
+for (const row of groupRows) {
+  if (row.kind === "group_command") commands.set(row.command_id, row.command);
+  else results.set(row.command_id, row.result);
+}
+assert.deepEqual([...results.keys()].sort(), [...commands.keys()].sort());
+const groups = new Map<string, string>();
+for (const [id, command] of commands) {
+  const result = results.get(id)!;
+  if (command.type === "create_group" && result.state === "created") {
+    assert.equal(result.request_id, command.request_id);
+    assert.equal(groups.get(command.request_id) ?? result.chat_id, result.chat_id);
+    groups.set(command.request_id, result.chat_id);
+  }
+}
+assert.deepEqual([...results.values()].flatMap(r => r.state === "created" ? [r.source] : []), ["provider", "journal"]);
+for (const row of groupRows) assert.throws(() => decodeGroup({ ...row, schema_version: 2 }));
+const [create] = groupRows;
+assert(create.kind === "group_command" && create.command.type === "create_group");
+assert.throws(() => decodeGroup({ ...create, command: { ...create.command, unexpected: true } }));
+assert.throws(() => decodeGroup({ ...create, command: { type: "set_group_picture", chat_id: "1-2@g.us" } }));

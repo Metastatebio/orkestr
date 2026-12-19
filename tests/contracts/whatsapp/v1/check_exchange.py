@@ -1,4 +1,4 @@
-"""Check the legacy observation mapping and closed variant fields against the wire fixtures."""
+"""Check the legacy observation mapping, closed variant fields and group commands against the wire fixtures."""
 
 import hashlib
 import json
@@ -8,6 +8,8 @@ import runpy
 HERE = Path(__file__).resolve().parent
 BINDINGS = runpy.run_path(str(HERE / "bindings.py"))
 EnvelopeV1 = BINDINGS["EnvelopeV1"]
+GROUP_BINDINGS = runpy.run_path(str(HERE / "group-bindings.py"))
+GroupEnvelopeV1 = GROUP_BINDINGS["GroupEnvelopeV1"]
 
 
 def load(name):
@@ -96,6 +98,45 @@ def check_unknown_fields():
         assert required <= wire.keys() <= allowed, name
 
 
+def closed(binding_name, wire):
+    binding = GROUP_BINDINGS[binding_name]
+    return binding.__required_keys__ <= wire.keys() <= binding.__annotations__.keys()
+
+
+def check_group_exchange(rows: list[GroupEnvelopeV1]):
+    """Every command gets one result with its command ID; a retried request keeps its group."""
+    assert all(type(row["schema_version"]) is int and row["schema_version"] == 1 for row in rows)
+    commands, results = {}, {}
+    for row in rows:
+        suffix = "".join(word.capitalize() for word in row["kind"].split("_"))
+        assert closed("GroupEnvelopeV1" + suffix, row), row["kind"]
+        if row["kind"] == "group_command":
+            command = row["command"]
+            assert closed("GroupCommand" + "".join(w.capitalize() for w in command["type"].split("_")), command)
+            assert row["command_id"] not in commands
+            commands[row["command_id"]] = command
+        else:
+            result = row["result"]
+            assert closed("GroupResult" + result["state"].capitalize(), result)
+            assert row["command_id"] in commands and row["command_id"] not in results
+            results[row["command_id"]] = result
+    assert results.keys() == commands.keys()
+    groups = {}
+    for command_id, command in commands.items():
+        result = results[command_id]
+        if command["type"] == "create_group":
+            assert 1 <= len(command["title"]) <= 100 and set(command["admins"]) <= set(command["participants"])
+            if result["state"] == "created":
+                assert result["request_id"] == command["request_id"] and result["chat_id"].endswith("@g.us")
+                assert groups.setdefault(command["request_id"], result["chat_id"]) == result["chat_id"]
+        elif result["state"] == "metadata":
+            assert result["chat_id"] == command["chat_id"]
+    sources = [r["source"] for r in results.values() if r["state"] == "created"]
+    assert sources == ["provider", "journal"]
+    assert any(r["state"] == "failed" and r["dispatch"] == "unknown" for r in results.values())
+
+
 if __name__ == "__main__":
     check_exchange(load("exchange.json"))
     check_unknown_fields()
+    check_group_exchange(load("group-exchange.json"))
