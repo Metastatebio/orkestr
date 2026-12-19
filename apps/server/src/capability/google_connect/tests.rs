@@ -146,7 +146,10 @@ struct Case {
 }
 
 fn config(ttl: Option<std::time::Duration>) -> Config {
-    let mut config = Config::parse(&file(json!({}))).unwrap();
+    config_with(json!({}), ttl)
+}
+fn config_with(extra: Value, ttl: Option<std::time::Duration>) -> Config {
+    let mut config = Config::parse(&file(extra)).unwrap();
     if let Some(ttl) = ttl {
         config.state_ttl = ttl;
     }
@@ -399,22 +402,32 @@ async fn denied_consent_and_denied_scope_store_nothing() {
     assert_eq!(case.google.exchanges(), 0);
     let flow = case.flow(&id).await;
     assert_eq!(
-        (flow["status"].as_str(), flow["error"].as_str()),
-        (Some("denied"), Some("google_connect_consent_denied"))
+        (
+            flow["status"].as_str(),
+            flow["error"].as_str(),
+            flow["tokens"].as_str()
+        ),
+        (
+            Some("denied"),
+            Some("google_connect_consent_denied"),
+            Some("not_issued")
+        )
     );
 
-    // Granular consent: the owner unticked one requested scope. The partial grant is
-    // revoked and nothing is stored.
+    // Granular consent: the owner unticked one requested scope. Nothing is stored and the
+    // tokens are discarded, not revoked: revocation would end the account's whole grant to
+    // this client, including tokens another flow holds.
     let (id, state, _) = case.start(json!(["gmail_send", "gmail_read"])).await;
     *case.google.scope.lock().unwrap() = format!("{IDENTITY} {READ}");
     let (status, page) = case.callback(&answer(&state, "")).await;
     assert_eq!(status, 403, "{page}");
-    assert_eq!(case.google.revoked(), vec![REFRESH.to_owned()]);
+    assert!(page.contains("discarded without being stored"));
+    assert!(case.google.revoked().is_empty());
     let flow = case.flow(&id).await;
     assert_eq!(flow["status"], "denied");
     assert_eq!(flow["error"], "google_connect_scope_denied");
     assert_eq!(flow["denied_capabilities"], json!(["gmail_send"]));
-    assert_eq!(flow["revoked"], true);
+    assert_eq!(flow["tokens"], "discarded");
     assert_eq!(case.grants(), 0);
     case.finish().await;
 }
@@ -479,26 +492,26 @@ async fn mismatched_and_foreign_states_never_reach_google() {
 }
 
 #[tokio::test]
-async fn rollback_mid_flow_revokes_and_leaves_no_grant() {
-    // The vault refuses after Google issued tokens: the grant is revoked, nothing is stored,
-    // and the flow cannot be retried with the same answer.
+async fn rollback_mid_flow_discards_and_leaves_no_grant() {
+    // The vault refuses after Google issued tokens: the tokens are discarded (revoked only
+    // when configured), nothing is stored, and the flow cannot be retried with the same answer.
     let case = Case::new().await;
     let (id, state, _) = case.start(json!(["gmail_send"])).await;
     *case.vault.fail.lock().unwrap() = Some(VaultFailure::Unavailable);
     let (status, page) = case.callback(&answer(&state, "")).await;
     assert_eq!(status, 503, "{page}");
-    assert_eq!(case.google.revoked(), vec![REFRESH.to_owned()]);
+    assert!(case.google.revoked().is_empty());
     let flow = case.flow(&id).await;
     assert_eq!(
         (
             flow["status"].as_str(),
             flow["error"].as_str(),
-            flow["revoked"].as_bool()
+            flow["tokens"].as_str()
         ),
         (
             Some("failed"),
             Some("google_connect_vault_write_failed"),
-            Some(true)
+            Some("discarded")
         )
     );
     assert_eq!(case.callback(&answer(&state, "")).await.0, 409);
@@ -517,8 +530,19 @@ async fn rollback_mid_flow_revokes_and_leaves_no_grant() {
 }
 
 #[tokio::test]
-async fn widened_scope_wrong_account_and_missing_offline_access_are_revoked() {
-    let case = Case::new().await;
+async fn refused_tokens_are_discarded_by_default_and_revoked_only_when_configured() {
+    for revoke in [false, true] {
+        refusals(revoke).await;
+    }
+}
+
+async fn refusals(revoke: bool) {
+    let extra = if revoke {
+        json!({"refused_tokens": "revoke"})
+    } else {
+        json!({})
+    };
+    let case = Case::with(config_with(extra, None), true).await;
     for (setup, expected, code) in [
         ("widened", 502, "google_connect_scope_widened"),
         ("unverified", 502, "google_connect_account_unverified"),
@@ -541,11 +565,18 @@ async fn widened_scope_wrong_account_and_missing_offline_access_are_revoked() {
         let (id, state, _) = case.start(json!(["gmail_send"])).await;
         let (status, page) = case.callback(&answer(&state, "")).await;
         assert_eq!(status, expected, "{setup}: {page}");
-        assert_eq!(case.flow(&id).await["error"], code);
+        let flow = case.flow(&id).await;
+        assert_eq!(flow["error"], code);
         let revoked = case.google.revoked();
-        assert_eq!(revoked.len(), before + 1, "{setup}");
-        let expected_token = if setup == "offline" { ACCESS } else { REFRESH };
-        assert_eq!(revoked.last().unwrap(), expected_token);
+        if revoke {
+            assert_eq!(flow["tokens"], "revoked", "{setup}");
+            assert_eq!(revoked.len(), before + 1, "{setup}");
+            let expected_token = if setup == "offline" { ACCESS } else { REFRESH };
+            assert_eq!(revoked.last().unwrap(), expected_token);
+        } else {
+            assert_eq!(flow["tokens"], "discarded", "{setup}");
+            assert!(revoked.is_empty(), "{setup}: revoked by default");
+        }
         case.google.claims.lock().unwrap()["email_verified"] = json!(true);
     }
     // A named account must be the one Google signed in.
@@ -708,21 +739,33 @@ async fn entry_addresses_lead_to_the_versioned_start_page() {
     let _ = std::fs::remove_dir_all(&root);
 }
 
-/// A synthetic OpenBao with the admin AppRole's rights: it can write values and
-/// metadata, never read a value.
-/// One entry: custom metadata, current version and the last written value fields.
-type Entry = (Map<String, Value>, i64, Map<String, Value>);
+/// One entry of the synthetic store: custom metadata, current version, the last written
+/// value fields and whether the current version is (soft-)deleted.
+#[derive(Clone, Default)]
+struct Entry {
+    custom: Map<String, Value>,
+    version: i64,
+    data: Map<String, Value>,
+    deleted: bool,
+}
 
+/// A synthetic OpenBao with the admin AppRole's rights: it can write values and
+/// metadata, never read a value. `fail` makes the next value write answer
+/// "unavailable" (503), "conflict" (400), or "steal" (another writer replaces the
+/// metadata, then 503); `fail_meta` makes metadata writes answer 503.
 #[derive(Default)]
 struct Bao {
     entries: Mutex<BTreeMap<String, Entry>>,
     log: Mutex<Vec<String>>,
+    fail: Mutex<Option<&'static str>>,
+    fail_meta: Mutex<bool>,
 }
 
 async fn bao(
     axum::extract::State(bao): axum::extract::State<Arc<Bao>>,
     request: axum::extract::Request,
 ) -> axum::response::Response {
+    use axum::http::StatusCode as S;
     use axum::response::IntoResponse;
     let method = request.method().as_str().to_owned();
     let path = request.uri().path().to_owned();
@@ -731,7 +774,7 @@ async fn bao(
         .unwrap_or_default();
     let body: Value = serde_json::from_slice(&bytes).unwrap_or(Value::Null);
     bao.log.lock().unwrap().push(format!("{method} {path}"));
-    let ok = |value: Value| (axum::http::StatusCode::OK, axum::Json(value)).into_response();
+    let ok = |value: Value| (S::OK, axum::Json(value)).into_response();
     if path == "/v1/auth/approle/login" {
         return ok(json!({"auth": {"client_token": "synthetic-bao-token", "lease_duration": 120}}));
     }
@@ -739,28 +782,27 @@ async fn bao(
     if let Some(slug) = path.strip_prefix("/v1/orkestr/metadata/creds/") {
         return match method.as_str() {
             "GET" => match entries.get(slug) {
-                Some((custom, version, _)) => ok(
-                    json!({"data": {"custom_metadata": custom, "current_version": version,
-                    "updated_time": "2026-01-01T00:00:00Z", "versions": {version.to_string(): {"destroyed": false, "deletion_time": ""}}}}),
+                Some(e) => ok(
+                    json!({"data": {"custom_metadata": e.custom, "current_version": e.version,
+                    "updated_time": "2026-01-01T00:00:00Z", "versions": {e.version.to_string(): {"destroyed": false,
+                    "deletion_time": if e.deleted { "2026-01-01T00:00:01Z" } else { "" }}}}}),
                 ),
-                None => axum::http::StatusCode::NOT_FOUND.into_response(),
+                None => S::NOT_FOUND.into_response(),
             },
+            "POST" if *bao.fail_meta.lock().unwrap() => S::SERVICE_UNAVAILABLE.into_response(),
             "POST" => {
                 let custom = body["custom_metadata"]
                     .as_object()
                     .cloned()
                     .unwrap_or_default();
-                entries
-                    .entry(slug.to_owned())
-                    .or_insert_with(|| (Map::new(), 0, Map::new()))
-                    .0 = custom;
-                axum::http::StatusCode::NO_CONTENT.into_response()
+                entries.entry(slug.to_owned()).or_default().custom = custom;
+                S::NO_CONTENT.into_response()
             }
             "DELETE" => {
                 entries.remove(slug);
-                axum::http::StatusCode::NO_CONTENT.into_response()
+                S::NO_CONTENT.into_response()
             }
-            _ => axum::http::StatusCode::FORBIDDEN.into_response(),
+            _ => S::FORBIDDEN.into_response(),
         };
     }
     if let (Some(slug), "POST") = (
@@ -768,112 +810,247 @@ async fn bao(
         method.as_str(),
     ) {
         let Some(entry) = entries.get_mut(slug) else {
-            return axum::http::StatusCode::BAD_REQUEST.into_response();
+            return S::BAD_REQUEST.into_response();
         };
-        if body["options"]["cas"].as_i64() != Some(entry.1) {
-            return axum::http::StatusCode::BAD_REQUEST.into_response();
+        match bao.fail.lock().unwrap().take() {
+            Some("unavailable") => return S::SERVICE_UNAVAILABLE.into_response(),
+            Some("conflict") => return S::BAD_REQUEST.into_response(),
+            Some(_) => {
+                entry
+                    .custom
+                    .insert("grant_write".into(), json!("another-writer"));
+                return S::SERVICE_UNAVAILABLE.into_response();
+            }
+            None => {}
         }
-        entry.1 += 1;
-        entry.2 = body["data"].as_object().cloned().unwrap_or_default();
-        return ok(json!({"data": {"version": entry.1}}));
+        if body["options"]["cas"].as_i64() != Some(entry.version) {
+            return S::BAD_REQUEST.into_response();
+        }
+        entry.version += 1;
+        entry.deleted = false;
+        entry.data = body["data"].as_object().cloned().unwrap_or_default();
+        return ok(json!({"data": {"version": entry.version}}));
     }
     // Reading a value is outside the admin AppRole's rights.
-    axum::http::StatusCode::FORBIDDEN.into_response()
+    S::FORBIDDEN.into_response()
 }
+
+struct BaoCase {
+    fake: Arc<Bao>,
+    vault: BaoGrants,
+    task: tokio::task::JoinHandle<()>,
+}
+impl BaoCase {
+    async fn new() -> Self {
+        let fake = Arc::new(Bao::default());
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let address = listener.local_addr().unwrap();
+        let server = axum::Router::new().fallback(bao).with_state(fake.clone());
+        let task = tokio::spawn(async move { axum::serve(listener, server).await.unwrap() });
+        let root = std::env::temp_dir().join(format!("google-connect-bao-{}", Uuid::new_v4()));
+        let backend = crate::credentials_http::Backend::parse(
+            &json!({"format": "orkestr-v2-credentials-backend-v1", "backend": "openbao", "address": format!("http://{address}"),
+                "role_id": "00000000-0000-4000-8000-0000000000r1", "secret_id": "00000000-0000-4000-8000-0000000000s1"}).to_string(),
+            &root,
+        );
+        let vault = BaoGrants::from_backend(&backend).expect("openbao backend");
+        Self { fake, vault, task }
+    }
+    async fn store(
+        &self,
+        owner: &OwnerId,
+        token: &str,
+        capabilities: &[&'static str],
+    ) -> Result<String, VaultFailure> {
+        let token = Secret::new(token.into());
+        self.vault
+            .store(GrantWrite {
+                owner,
+                account: ACCOUNT,
+                capabilities,
+                refresh_token: &token,
+            })
+            .await
+    }
+    fn entry(&self, slug: &str) -> Option<Entry> {
+        self.fake.entries.lock().unwrap().get(slug).cloned()
+    }
+    fn allow_chat(&self, slug: &str) {
+        let mut entries = self.fake.entries.lock().unwrap();
+        let custom = &mut entries.get_mut(slug).unwrap().custom;
+        // The credentials page rewrites `source` when the owner allows a chat.
+        custom.insert("source".into(), json!("orkestr-page"));
+        custom.insert("allowed".into(), json!(CHAT));
+    }
+}
+impl Drop for BaoCase {
+    fn drop(&mut self) {
+        self.task.abort();
+    }
+}
+
+const CHAT: &str = "00000000-0000-4000-8000-00000000000a";
 
 #[tokio::test]
 async fn the_openbao_grant_is_written_by_reference_and_never_over_a_foreign_entry() {
-    let fake = Arc::new(Bao::default());
-    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
-    let address = listener.local_addr().unwrap();
-    let server = axum::Router::new().fallback(bao).with_state(fake.clone());
-    let task = tokio::spawn(async move { axum::serve(listener, server).await.unwrap() });
-    let root = std::env::temp_dir().join(format!("google-connect-bao-{}", Uuid::new_v4()));
-    let backend = crate::credentials_http::Backend::parse(
-        &json!({"format": "orkestr-v2-credentials-backend-v1", "backend": "openbao", "address": format!("http://{address}"),
-            "role_id": "00000000-0000-4000-8000-0000000000r1", "secret_id": "00000000-0000-4000-8000-0000000000s1"}).to_string(),
-        &root,
-    );
-    let vault = BaoGrants::from_backend(&backend).expect("openbao backend");
+    let case = BaoCase::new().await;
     let owner = OwnerId(Uuid::from_u128(42));
-    let token = Secret::new(REFRESH.into());
-    let write = |capabilities: &'static [&'static str]| GrantWrite {
-        owner: &owner,
-        account: ACCOUNT,
-        capabilities,
-        refresh_token: &token,
-    };
-    let reference = vault.store(write(&["gmail_send"])).await.unwrap();
     let slug = super::grants::slug(&owner, ACCOUNT);
+    let reference = case.store(&owner, REFRESH, &["gmail_send"]).await.unwrap();
     assert_eq!(reference, format!("openbao:orkestr/creds/{slug}"));
     assert!(!reference.contains(REFRESH));
-    {
-        let entries = fake.entries.lock().unwrap();
-        let (custom, version, data) = &entries[&slug];
-        assert_eq!(*version, 1);
-        assert_eq!(data["token"], REFRESH);
-        assert_eq!(custom["source"], "google-connect");
-        assert_eq!(custom["type"], "token");
-        assert_eq!(custom["capabilities"], "gmail_send");
-        assert!(
-            !custom.contains_key("allowed"),
-            "no chat may use a new grant"
-        );
-        assert!(custom.values().all(|v| v != REFRESH));
-    }
-    // The owner allows a chat on the credentials page (which rewrites `source`); connecting
-    // the same account again writes a new version of the same entry and keeps that chat.
-    {
-        let mut entries = fake.entries.lock().unwrap();
-        let custom = &mut entries.get_mut(&slug).unwrap().0;
-        custom.insert("source".into(), json!("orkestr-page"));
-        custom.insert(
-            "allowed".into(),
-            json!("00000000-0000-4000-8000-00000000000a"),
-        );
-    }
-    vault
-        .store(write(&["gmail_send", "gmail_read"]))
-        .await
-        .unwrap();
-    assert_eq!(
-        fake.entries.lock().unwrap()[&slug].0["allowed"],
-        "00000000-0000-4000-8000-00000000000a"
+    let entry = case.entry(&slug).unwrap();
+    assert_eq!(entry.version, 1);
+    assert_eq!(entry.data["token"], REFRESH);
+    assert_eq!(entry.custom["source"], "google-connect");
+    assert_eq!(entry.custom["type"], "token");
+    assert_eq!(entry.custom["capabilities"], "gmail_send");
+    assert!(
+        !entry.custom.contains_key("allowed"),
+        "no chat may use a new grant"
     );
-    assert_eq!(fake.entries.lock().unwrap()[&slug].1, 2);
-    assert_eq!(
-        fake.entries.lock().unwrap()[&slug].0["capabilities"],
-        "gmail_send,gmail_read"
-    );
-    // An entry with that name the owner made on the credentials page stays untouched.
+    assert!(entry.custom.values().all(|v| v != REFRESH));
+    // An entry with that name that is not this owner's Google grant stays untouched.
     let other = OwnerId(Uuid::from_u128(43));
     let foreign = super::grants::slug(&other, ACCOUNT);
-    fake.entries.lock().unwrap().insert(
+    case.fake.entries.lock().unwrap().insert(
         foreign.clone(),
-        (
-            json!({"type": "token", "source": "orkestr-page"})
+        Entry {
+            custom: json!({"type": "token", "source": "orkestr-page"})
                 .as_object()
                 .cloned()
                 .unwrap(),
-            1,
-            Map::new(),
-        ),
+            version: 1,
+            ..Entry::default()
+        },
     );
-    let result = vault
-        .store(GrantWrite {
-            owner: &other,
-            account: ACCOUNT,
-            capabilities: &["gmail_send"],
-            refresh_token: &token,
-        })
-        .await;
-    assert_eq!(result, Err(VaultFailure::Conflict));
-    assert_eq!(fake.entries.lock().unwrap()[&foreign].1, 1);
-    assert!(fake
+    assert_eq!(
+        case.store(&other, REFRESH, &["gmail_send"]).await,
+        Err(VaultFailure::Conflict)
+    );
+    assert_eq!(case.entry(&foreign).unwrap().version, 1);
+    assert!(case
+        .fake
         .log
         .lock()
         .unwrap()
         .iter()
         .all(|line| !line.starts_with("GET /v1/orkestr/data/")));
-    task.abort();
+}
+
+#[tokio::test]
+async fn a_reconnect_keeps_allowed_chats_only_for_a_live_grant_no_wider_than_before() {
+    let case = BaoCase::new().await;
+    let owner = OwnerId(Uuid::from_u128(42));
+    let slug = super::grants::slug(&owner, ACCOUNT);
+    case.store(&owner, REFRESH, &["gmail_send", "gmail_read"])
+        .await
+        .unwrap();
+    case.allow_chat(&slug);
+    // The same or fewer capabilities: the chat keeps the grant.
+    case.store(&owner, "synthetic-Refresh-2", &["gmail_send"])
+        .await
+        .unwrap();
+    let entry = case.entry(&slug).unwrap();
+    assert_eq!(
+        (entry.version, entry.custom["allowed"].as_str()),
+        (2, Some(CHAT))
+    );
+    assert_eq!(entry.custom["capabilities"], "gmail_send");
+    // Wider than what the chat was allowed for: the owner allows it again.
+    case.store(&owner, "synthetic-Refresh-3", &["gmail_send", "gmail_read"])
+        .await
+        .unwrap();
+    let entry = case.entry(&slug).unwrap();
+    assert_eq!(entry.version, 3);
+    assert!(
+        !entry.custom.contains_key("allowed"),
+        "a wider grant kept its chats"
+    );
+    // Deleted on the credentials page: reconnecting gives a fresh grant without chats.
+    case.allow_chat(&slug);
+    case.fake
+        .entries
+        .lock()
+        .unwrap()
+        .get_mut(&slug)
+        .unwrap()
+        .deleted = true;
+    case.store(&owner, "synthetic-Refresh-4", &["gmail_send"])
+        .await
+        .unwrap();
+    let entry = case.entry(&slug).unwrap();
+    assert_eq!((entry.version, entry.deleted), (4, false));
+    assert!(
+        !entry.custom.contains_key("allowed"),
+        "a deleted grant came back with its chats"
+    );
+}
+
+#[tokio::test]
+async fn a_failed_reconnect_write_leaves_the_previous_grant_current() {
+    let case = BaoCase::new().await;
+    let owner = OwnerId(Uuid::from_u128(42));
+    let slug = super::grants::slug(&owner, ACCOUNT);
+    case.store(&owner, REFRESH, &["gmail_send"]).await.unwrap();
+    case.allow_chat(&slug);
+    let before = case.entry(&slug).unwrap();
+    // The value write fails after the metadata went first: the metadata is restored and
+    // the previous value stays current, so the new token (refused by the caller) never is.
+    *case.fake.fail.lock().unwrap() = Some("unavailable");
+    let wider = case
+        .store(
+            &owner,
+            "synthetic-Refresh-new",
+            &["gmail_send", "gmail_read"],
+        )
+        .await;
+    assert_eq!(wider, Err(VaultFailure::Unavailable));
+    let after = case.entry(&slug).unwrap();
+    assert_eq!(
+        (after.version, after.data["token"].as_str()),
+        (1, Some(REFRESH))
+    );
+    assert_eq!(after.custom, before.custom, "metadata was not restored");
+    // The metadata write fails first: nothing changes at all.
+    *case.fake.fail_meta.lock().unwrap() = true;
+    assert_eq!(
+        case.store(&owner, "synthetic-Refresh-new", &["gmail_send"])
+            .await,
+        Err(VaultFailure::Unavailable)
+    );
+    let after = case.entry(&slug).unwrap();
+    assert_eq!((after.version, after.custom == before.custom), (1, true));
+}
+
+#[tokio::test]
+async fn a_failed_first_write_never_removes_an_entry_written_meanwhile() {
+    let case = BaoCase::new().await;
+    let owner = OwnerId(Uuid::from_u128(42));
+    let slug = super::grants::slug(&owner, ACCOUNT);
+    // Unavailable while the metadata is still this write's and no value exists: removed.
+    *case.fake.fail.lock().unwrap() = Some("unavailable");
+    assert_eq!(
+        case.store(&owner, REFRESH, &["gmail_send"]).await,
+        Err(VaultFailure::Unavailable)
+    );
+    assert!(case.entry(&slug).is_none());
+    // A check-and-set conflict: another writer's value is current, nothing is removed.
+    *case.fake.fail.lock().unwrap() = Some("conflict");
+    assert_eq!(
+        case.store(&owner, REFRESH, &["gmail_send"]).await,
+        Err(VaultFailure::Conflict)
+    );
+    assert!(case.entry(&slug).is_some());
+    case.fake.entries.lock().unwrap().clear();
+    // Another writer replaced the metadata before the value write failed: kept.
+    *case.fake.fail.lock().unwrap() = Some("steal");
+    assert_eq!(
+        case.store(&owner, REFRESH, &["gmail_send"]).await,
+        Err(VaultFailure::Unavailable)
+    );
+    assert_eq!(
+        case.entry(&slug).unwrap().custom["grant_write"],
+        "another-writer"
+    );
 }

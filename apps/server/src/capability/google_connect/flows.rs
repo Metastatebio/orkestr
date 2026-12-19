@@ -32,6 +32,27 @@ fn well_formed(id: &str) -> bool {
             .all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_')
 }
 
+/// What became of the tokens Google issued for an attempt Core refused.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum TokenFate {
+    /// Google issued none (denied on its screen, or the exchange failed).
+    NotIssued,
+    /// Dropped unstored; the grant at Google stays as it was.
+    Discarded,
+    Revoked,
+    RevokeFailed,
+}
+impl TokenFate {
+    pub(crate) fn as_str(self) -> &'static str {
+        match self {
+            TokenFate::NotIssued => "not_issued",
+            TokenFate::Discarded => "discarded",
+            TokenFate::Revoked => "revoked",
+            TokenFate::RevokeFailed => "revoke_failed",
+        }
+    }
+}
+
 /// What a settled flow ended with. Never a value: an account, capabilities
 /// and a vault reference at most.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -44,11 +65,11 @@ pub(crate) enum Outcome {
     Denied {
         code: &'static str,
         capabilities: Vec<&'static str>,
-        revoked: bool,
+        tokens: TokenFate,
     },
     Failed {
         code: &'static str,
-        revoked: bool,
+        tokens: TokenFate,
     },
 }
 
@@ -198,7 +219,7 @@ impl Flows {
         if flow.expires <= now {
             flow.phase = Phase::Settled(Outcome::Failed {
                 code: Rejection::Expired.code(),
-                revoked: false,
+                tokens: TokenFate::NotIssued,
             });
             return Err(Rejection::Expired);
         }

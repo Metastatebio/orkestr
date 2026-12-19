@@ -15,8 +15,8 @@
 //! A flow asks Google for exactly the selected capabilities (plus the account identity), with
 //! PKCE and offline access. The callback claims the flow once, exchanges the code, and stores
 //! the refresh token in the private vault only when the granted scopes equal the requested
-//! ones and the account is verified. Every other ending revokes what Google issued and stores
-//! nothing.
+//! ones and the account is verified. Every other ending stores nothing; the tokens Google issued
+//! for it are dropped, and revoked at Google only when the configuration asks for it.
 pub(crate) mod config;
 mod flows;
 mod grants;
@@ -34,7 +34,7 @@ use axum::{
     Json, Router,
 };
 use config::Config;
-use flows::{Flows, Outcome, Rejection};
+use flows::{Flows, Outcome, Rejection, TokenFate};
 use grants::{BaoGrants, GrantVault, GrantWrite, VaultFailure};
 use orkestr_v2_contracts::OwnerId;
 use percent_encoding::{percent_decode_str, utf8_percent_encode, NON_ALPHANUMERIC};
@@ -207,7 +207,7 @@ impl GoogleConnect {
                 status,
                 Outcome::Failed {
                     code,
-                    revoked: false,
+                    tokens: TokenFate::NotIssued,
                 },
             )
         };
@@ -218,7 +218,7 @@ impl GoogleConnect {
                     Outcome::Denied {
                         code: "google_connect_consent_denied",
                         capabilities: claimed.capabilities.clone(),
-                        revoked: false,
+                        tokens: TokenFate::NotIssued,
                     },
                 )
             } else {
@@ -265,15 +265,26 @@ impl GoogleConnect {
             }
         };
         drop(secret);
-        // What to revoke on any refusal from here on: the refresh token ends the
-        // whole grant; without one, the access token.
+        // On any refusal from here on the tokens are dropped unstored, and revoked at
+        // Google only when the configuration says so: revocation ends the whole grant of
+        // the account to this client, including tokens another flow holds. The refresh
+        // token is the one that ends the grant; without one, the access token.
         let grant_token = tokens
             .refresh_token
             .as_ref()
             .unwrap_or(&tokens.access_token);
+        let refused_tokens = || async move {
+            match self.config.refused_tokens {
+                config::RefusedTokens::Discard => TokenFate::Discarded,
+                config::RefusedTokens::Revoke if self.provider.revoke(grant_token).await => {
+                    TokenFate::Revoked
+                }
+                config::RefusedTokens::Revoke => TokenFate::RevokeFailed,
+            }
+        };
         let refuse = |status, code| async move {
-            let revoked = self.provider.revoke(grant_token).await;
-            (status, Outcome::Failed { code, revoked })
+            let tokens = refused_tokens().await;
+            (status, Outcome::Failed { code, tokens })
         };
         let granted: Vec<&str> = tokens
             .scope
@@ -290,7 +301,7 @@ impl GoogleConnect {
             .filter(|scope| !granted.contains(scope))
             .collect();
         if !missing.is_empty() {
-            let revoked = self.provider.revoke(grant_token).await;
+            let tokens = refused_tokens().await;
             let mut denied: Vec<&'static str> = claimed
                 .capabilities
                 .iter()
@@ -305,7 +316,7 @@ impl GoogleConnect {
                 Outcome::Denied {
                     code: "google_connect_scope_denied",
                     capabilities: denied,
-                    revoked,
+                    tokens,
                 },
             );
         }
@@ -671,15 +682,15 @@ async fn flow(
         Some(Outcome::Denied {
             code,
             capabilities,
-            revoked,
+            tokens,
         }) => {
             body["error"] = json!(code);
             body["denied_capabilities"] = json!(capabilities);
-            body["revoked"] = json!(revoked);
+            body["tokens"] = json!(tokens.as_str());
         }
-        Some(Outcome::Failed { code, revoked }) => {
+        Some(Outcome::Failed { code, tokens }) => {
             body["error"] = json!(code);
-            body["revoked"] = json!(revoked);
+            body["tokens"] = json!(tokens.as_str());
         }
         None => {}
     }
@@ -778,9 +789,15 @@ async fn callback(State(state): State<AppState>, RawQuery(query): RawQuery) -> R
                 page::escape(&back),
             ),
         ),
-        (status, Outcome::Denied { code, .. } | Outcome::Failed { code, .. }) => {
-            page::message(status, "Google connect", page::explain(code), &back)
-        }
+        (
+            status,
+            Outcome::Denied { code, tokens, .. } | Outcome::Failed { code, tokens },
+        ) => page::message(
+            status,
+            "Google connect",
+            &format!("{}{}", page::explain(code), page::token_fate(tokens)),
+            &back,
+        ),
     }
 }
 

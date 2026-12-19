@@ -78,15 +78,26 @@ pub(crate) fn explain(code: &str) -> &'static str {
         "google_connect_state_expired" => "This connection request expired. Start again from Orkestr.",
         "google_connect_state_required" | "google_connect_callback_invalid" => "This address is missing its connection details. Start again from Orkestr.",
         "google_connect_consent_denied" => "Google access was not granted. Nothing was saved.",
-        "google_connect_scope_denied" => "Google did not grant all requested access, so nothing was saved and the partial grant was revoked. Start again and allow the access you selected.",
-        "google_connect_scope_widened" => "Google returned more access than was requested, so nothing was saved and the grant was revoked.",
-        "google_connect_account_mismatch" => "You signed in with a different Google account than requested. Nothing was saved and the grant was revoked.",
-        "google_connect_account_unverified" => "Google did not confirm the account's address. Nothing was saved and the grant was revoked.",
-        "google_connect_offline_access_missing" => "Google did not grant lasting access. Nothing was saved and the grant was revoked.",
-        "google_connect_vault_write_failed" | "google_connect_vault_conflict" => "The grant could not be stored in the vault, so it was revoked and nothing was saved. Try again later.",
+        "google_connect_scope_denied" => "Google did not grant all requested access, so nothing was saved. Start again and allow the access you selected.",
+        "google_connect_scope_widened" => "Google returned more access than was requested, so nothing was saved.",
+        "google_connect_account_mismatch" => "You signed in with a different Google account than requested. Nothing was saved.",
+        "google_connect_account_unverified" => "Google did not confirm the account's address. Nothing was saved.",
+        "google_connect_offline_access_missing" => "Google did not grant lasting access. Nothing was saved.",
+        "google_connect_vault_write_failed" | "google_connect_vault_conflict" => "The grant could not be stored in the vault, so nothing was saved. Try again later.",
         "google_connect_exchange_rejected" => "Google refused this sign-in answer. Start again from Orkestr.",
         "google_connect_provider_unavailable" | "google_connect_provider_error" => "Google could not be reached or reported an error. Nothing was saved.",
         "google_connect_client_secret_unavailable" | "google_connect_unconfigured" | "google_connect_vault_unavailable" => "Google connect is not set up on this server. Nothing was saved.",
         _ => "The connection could not be completed. Nothing was saved.",
+    }
+}
+
+/// What the owner reads about the tokens of a refused attempt.
+pub(crate) fn token_fate(fate: super::flows::TokenFate) -> &'static str {
+    use super::flows::TokenFate;
+    match fate {
+        TokenFate::NotIssued => "",
+        TokenFate::Discarded => " The tokens Google issued for this attempt were discarded without being stored.",
+        TokenFate::Revoked => " The grant was revoked at Google.",
+        TokenFate::RevokeFailed => " Revoking the grant at Google failed; remove Orkestr's access in your Google account if you do not want it.",
     }
 }
