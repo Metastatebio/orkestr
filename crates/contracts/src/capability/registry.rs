@@ -115,6 +115,15 @@ pub struct ReviewEvidence {
     /// then requires the statement's release lock.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub release_statement: Option<ReleaseReview>,
+    /// The packaged `orkestr.json` exactly as shipped, when the proposed
+    /// manifest adds the approved grant scope to it. Core checks that the grant
+    /// scope is the only difference and keeps only its digest.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub package_manifest: Option<String>,
+    /// SHA-256 of the packaged `orkestr.json`, which install evidence must
+    /// name. Core records it; without `package_manifest` it is `manifest_sha256`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub package_manifest_sha256: Option<EvidenceDigest>,
 }
 
 #[derive(Clone, Debug, Eq, PartialEq, Deserialize, Serialize)]
@@ -229,6 +238,8 @@ pub struct ReleaseCapability {
     pub version: PackageVersion,
     /// Core's SHA-256 of the full proposed manifest, with the grant overlay applied.
     pub manifest_sha256: EvidenceDigest,
+    /// SHA-256 of the packaged `orkestr.json` file, before the overlay.
+    pub package_manifest_sha256: EvidenceDigest,
     pub approved_permissions_sha256: EvidenceDigest,
 }
 

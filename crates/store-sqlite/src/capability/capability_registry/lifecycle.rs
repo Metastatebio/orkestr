@@ -171,9 +171,11 @@ impl Store {
                     || evidence.owner_approval_key_id.is_some()
                     || evidence.owner_approval_carried_from.is_some()
                     || evidence.release_statement.is_some()
+                    || evidence.package_manifest_sha256.is_some()
                 {
                     return Err(EVIDENCE);
                 }
+                let package_manifest_sha256 = package_manifest(&row, manifest, evidence)?;
                 let (issuers, signed, receipt) =
                     authority.as_mut().ok_or(ResourceError::Unauthorized)?;
                 let carried =
@@ -192,6 +194,7 @@ impl Store {
                         || statement.source_commit != evidence.source_commit
                         || !matches!(listed[..], [entry] if entry.version == *revision
                             && entry.manifest_sha256.as_str() == row.manifest_sha256
+                            && entry.package_manifest_sha256 == package_manifest_sha256
                             && entry.approved_permissions_sha256 == scope)
                     {
                         return Err(EVIDENCE);
@@ -214,6 +217,8 @@ impl Store {
                         Some(key.to_owned().try_into().map_err(unavailable)?);
                 }
                 recorded.approved_permissions_sha256 = recorded.owner_approval.map(|_| scope);
+                recorded.package_manifest = None;
+                recorded.package_manifest_sha256 = Some(package_manifest_sha256);
                 recorded.release_statement =
                     release.map(|(statement, statement_sha256)| ReleaseReview {
                         statement_sha256,
@@ -511,6 +516,32 @@ pub(super) fn approved_permissions(manifest: &ManifestV1) -> Result<EvidenceDige
         .map_err(unavailable)
 }
 
+/// The digest of the packaged manifest that install evidence must name.
+///
+/// When the train proposes the packaged `orkestr.json` with the approved grant
+/// scope added, Core applies that scope to the packaged file itself and
+/// requires the result to be exactly the proposed manifest.
+fn package_manifest(
+    row: &VersionRow,
+    manifest: &ManifestV1,
+    evidence: &ReviewEvidence,
+) -> Result<EvidenceDigest> {
+    let Some(packaged) = &evidence.package_manifest else {
+        return row.manifest_sha256.clone().try_into().map_err(unavailable);
+    };
+    if packaged.len() > REGISTRY_BODY_MAX {
+        return Err(EVIDENCE);
+    }
+    let mut overlaid: serde_json::Value = serde_json::from_str(packaged).map_err(|_| EVIDENCE)?;
+    serde_json::from_value::<CapabilityManifest>(overlaid.clone()).map_err(|_| EVIDENCE)?;
+    overlaid["grants"] = serde_json::to_value(&manifest.grants).map_err(unavailable)?;
+    let overlaid: CapabilityManifest = serde_json::from_value(overlaid).map_err(|_| EVIDENCE)?;
+    if crate::digest(&json(&overlaid)?) != row.manifest_sha256 {
+        return Err(EVIDENCE);
+    }
+    crate::digest(packaged).try_into().map_err(unavailable)
+}
+
 /// The running predecessor's owner approval and its origin, when it covers
 /// exactly this scope and the current owner key signed the original review.
 async fn carried_approval(
@@ -609,7 +640,11 @@ async fn install(
         || !matches_review(&review, row, tier)
         || evidence.version != manifest.version
         || evidence.source_commit != review.source_commit
-        || evidence.manifest_sha256 != review.manifest_sha256
+        || evidence.manifest_sha256
+            != *review
+                .package_manifest_sha256
+                .as_ref()
+                .unwrap_or(&review.manifest_sha256)
         || review
             .release_statement
             .as_ref()

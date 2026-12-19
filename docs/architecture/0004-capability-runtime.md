@@ -158,7 +158,7 @@ is JSON with `audience`, `issuer_policy_revision`, `source_commit` (the Product
 release commit), `ops_head` (the Host operations commit), `release_lock_sha256`,
 `signed_at_ms` (within the last 24 hours, at most one minute ahead),
 `expires_at_ms` (at most 24 hours after signing) and `capabilities`:
-`[{id, version, manifest_sha256, approved_permissions_sha256}]`. Core verifies
+`[{id, version, manifest_sha256, package_manifest_sha256, approved_permissions_sha256}]`. Core verifies
 both signatures with the issuer keys and requires an unexpired statement for
 the issuer policy's audience and revision. It must list this capability's ID
 and version exactly once, with Core's SHA-256 of the full proposed manifest
@@ -168,7 +168,11 @@ the statement text in the review, and requires its release lock at install. Revi
 that need a fresh owner approval keep the online signatures. The train
 overlays the predecessor's approved grant scope onto the packaged manifest
 before it proposes the version. Core computes the digest from the proposed
-manifest, so the overlay keeps the scope unchanged.
+manifest, so the overlay keeps the scope unchanged. The review then carries the
+packaged `orkestr.json` as `package_manifest`. Core applies the proposed grant
+scope to that file, requires the result to equal the proposed manifest and
+records the file's SHA-256 as `package_manifest_sha256`, which install evidence
+must name.
 
 For retirement, the train publishes the exact capability version's verified
 teardown and state custody record. Core compares the signed retirement against
