@@ -56,6 +56,7 @@ fn question_body(text: Option<&str>) -> Option<&str> {
 
 /// `questions.export_question`: `Ok(true)` when `text` is a question (newly
 /// exported or already known), `Ok(false)` for any other text.
+#[allow(clippy::too_many_arguments)]
 pub fn export_question(
     policy: Policy,
     input: &mut InputState,

@@ -233,10 +233,9 @@ pub fn observe(
         Some(INTERVAL_S)
     };
     let quiet = times.iter().copied().fold(f64::NEG_INFINITY, f64::max);
-    let Some(due) = due.filter(|due| now - quiet >= *due) else {
+    if !due.is_some_and(|due| now - quiet >= due) {
         return;
-    };
-    let _ = due;
+    }
     if running {
         let count = activity.healthy_notices;
         if !heartbeat
