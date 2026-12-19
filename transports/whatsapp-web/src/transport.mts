@@ -14,8 +14,47 @@ const MEDIA_CLASS = new Map<string, MediaKind>([
   ['video', 'video'], ['ptv', 'video'], ['sticker', 'sticker'],
 ]);
 const MAX_EARLY_ACK_IDS = 256;
+const FINAL_RECEIPTS = new Set(['admitted', 'revised', 'refused']);
+const CORRELATION_RETENTION_MS = 7 * 24 * 60 * 60 * 1000;
 
-function chatKind(chatId: string): Scope['chat_kind'] | undefined {
+/** The ready session's entry points for replaying provider history. */
+export interface ReplaySession {
+  readonly signal: AbortSignal;
+  /** Feeds a message through the live inbound path. Resolves true once Core's result for it is final. */
+  replay(message: ProviderMessage): Promise<boolean>;
+  fetchRecent(chatId: string, limit: number): Promise<ProviderMessage[]>;
+  /** Queues live callbacks for these chats until `release`, so replayed history keeps its place before them. */
+  hold(chatIds: Iterable<string>): void;
+  release(chatId: string): void;
+}
+
+/** Optional launcher hooks. They must not throw. */
+export interface SessionObserver {
+  state?(state: SessionState, epoch: string): void;
+  ready?(session: ReplaySession): void;
+  /** Core returned a binding scope for an initial message in this chat. */
+  bound?(chatId: string, message: ProviderMessage): void;
+  /** A live initial message. `final` resolves true once Core's result for it is final. */
+  inbound?(chatId: string, message: ProviderMessage, final: Promise<boolean>): void;
+}
+
+/**
+ * Core holds this event's outcome: admitted, revised or refused, or held with
+ * its completed payload. An event held for media still needs the leaf.
+ */
+function finalReceipt(receipt: unknown, eventId: string, sequenceValue: string) {
+  if (!record(receipt) || receipt.event_id !== eventId || receipt.sequence !== sequenceValue || !record(receipt.disposition)) {
+    return false;
+  }
+  const { state, reason } = receipt.disposition;
+  return FINAL_RECEIPTS.has(String(state)) || (state === 'held' && typeof reason === 'string' && reason !== 'media_pending');
+}
+
+function chatOf(message: ProviderMessage) {
+  return message.fromMe ? message.to : message.from;
+}
+
+export function chatKind(chatId: string): Scope['chat_kind'] | undefined {
   if (chatId.endsWith('@g.us')) return 'group';
   if (chatId.endsWith('@c.us') || chatId.endsWith('@lid')) return 'direct';
   return undefined;
@@ -46,15 +85,17 @@ type InboundObservation = {
   sender_id: string | null; from_me: boolean; observed_at_ms: string;
   change: 'message' | 'edit' | 'delete'; provider_class: string; media_kind: MediaKind | null;
 };
-type InboundRoute = { scope: Scope; sequence: string; media_limits: unknown };
+type InboundRoute = { scope: Scope; sequence: string; media_limits: unknown; settled: boolean };
 type Backpressure = { state: 'backpressure'; scope: Scope; retry_after_ms: number };
 type ChatObservations = { probing?: Promise<unknown>; tail?: Promise<InboundRoute | null> };
 
-export class WhatsAppTransport {
+export class WhatsAppTransport implements ReplaySession {
   readonly #session = new AbortController();
   readonly #pendingSends = new Map<string, Set<Promise<unknown>>>();
+  readonly #providerCalls = new Set<Promise<unknown>>();
   readonly #earlyAcks = new Map<string, Map<number, string>>();
   readonly #observations = new Map<string, ChatObservations>();
+  readonly #held = new Map<string, (() => void)[]>();
   #providerSends = 0;
   #state: SessionState | undefined;
   #sessionSequence = 0n;
@@ -68,6 +109,7 @@ export class WhatsAppTransport {
     private readonly timeoutMs: number,
     private readonly cancelBrowser: () => void,
     private readonly correlations: AckCorrelations,
+    private readonly observer: SessionObserver = {},
   ) {
     core.signal.addEventListener('abort', () => { void this.close().catch(() => {}); }, { once: true });
     provider.on('ready', () => this.#observe(() => {
@@ -80,15 +122,23 @@ export class WhatsAppTransport {
     provider.on('disconnected', (reason) => this.#observe(() => {
       this.#terminal(reason === 'LOGOUT' ? 'authentication_required' : 'disconnected');
     }));
-    provider.on('message_create', message => this.#observe(() => this.#inbound(message, 'message')));
-    provider.on('message_edit', (message, text) => this.#observe(() => this.#inbound(message, 'edit', text)));
-    provider.on('message_revoke_everyone', (message, previous) => this.#observe(() => this.#inbound(previous ?? message, 'delete', undefined, message)));
+    provider.on('message_create', message => this.#observe(() => this.#gated(chatOf(message), () => {
+      const final = this.#inbound(message, 'message');
+      this.observer.inbound?.(chatOf(message), message, final.catch(() => false));
+      return final;
+    })));
+    provider.on('message_edit', (message, text) => this.#observe(() => this.#gated(chatOf(message), () => this.#inbound(message, 'edit', text))));
+    provider.on('message_revoke_everyone', (message, previous) => this.#observe(() => this.#gated(chatOf(previous ?? message),
+      () => this.#inbound(previous ?? message, 'delete', undefined, message))));
     provider.on('message_ack', (message, ack) => this.#observe(() => this.#ack(message, ack)));
   }
 
   get signal() { return this.#session.signal; }
 
-  #observe(observe: () => void | Promise<void>) {
+  /** The last reported session state. */
+  get state() { return this.#state; }
+
+  #observe(observe: () => unknown) {
     if (this.#session.signal.aborted || this.core.signal.aborted) return;
     void Promise.resolve().then(() => {
       if (!this.#session.signal.aborted && !this.core.signal.aborted) return observe();
@@ -106,6 +156,56 @@ export class WhatsAppTransport {
       session_epoch: this.physical.epoch, sequence: String(++this.#sessionSequence),
       observed_at_ms: String(Date.now()), state,
     } satisfies EnvelopeV1Session);
+    this.observer.state?.(state, this.physical.epoch);
+    if (state === 'ready') {
+      this.observer.ready?.(this);
+      this.#observe(() => this.#reportStoredAcks());
+    }
+  }
+
+  #gated(chatId: string, observe: () => Promise<unknown>) {
+    const queued = this.#held.get(chatId);
+    if (!queued) return observe();
+    queued.push(() => this.#observe(observe));
+  }
+
+  hold(chatIds: Iterable<string>) {
+    for (const chat of chatIds) if (!this.#held.has(chat)) this.#held.set(chat, []);
+  }
+
+  release(chatId: string) {
+    const queued = this.#held.get(chatId) ?? [];
+    this.#held.delete(chatId);
+    for (const observe of queued) observe();
+  }
+
+  // A provider ACK lost with an earlier connection would leave Core's attempt
+  // unresolved. Each ready session re-reports the provider's current ACK with
+  // the original Core IDs. A server-accepted ACK reported by two sessions, or
+  // a record older than the retention, is removed.
+  async #reportStoredAcks() {
+    for (const stored of await this.correlations.list()) {
+      if (this.signal.aborted || this.core.signal.aborted) return;
+      if (stored.ageMs > CORRELATION_RETENTION_MS) {
+        await this.correlations.forget(stored.identity ?? stored.path);
+        continue;
+      }
+      if (!stored.identity) continue;
+      const { identity, correlation, reportedEpoch } = stored;
+      const kind = chatKind(identity.chat_id);
+      if (identity.account_id !== this.physical.accountId || !kind || correlation.dispatchEpoch === this.physical.epoch) continue;
+      let ack: number | undefined;
+      try {
+        ack = await timed(() => this.provider.currentAck(identity.provider_message_id), this.signal, this.timeoutMs);
+      } catch {
+        continue;
+      }
+      if (ack === undefined || !Number.isSafeInteger(ack) || this.signal.aborted || this.core.signal.aborted) continue;
+      this.#reportAck(identity.chat_id, kind, identity.provider_message_id, ack, String(Date.now()), correlation);
+      if (ack < ACK_SERVER) continue;
+      if (reportedEpoch && reportedEpoch !== this.physical.epoch) await this.correlations.forget(identity);
+      else await this.correlations.markReported(identity, this.physical.epoch);
+    }
   }
 
   #terminal(state: 'disconnected' | 'authentication_required') {
@@ -128,20 +228,54 @@ export class WhatsAppTransport {
     try {
       await this.provider.initialize();
     } catch (error) {
-      if (!this.#session.signal.aborted) {
-        this.#failure({ operation: 'session' }, error instanceof Error && error.name === 'TimeoutError'
-          ? 'transport_timeout' : 'session_unavailable');
-        this.#terminal('disconnected');
+      if (this.#session.signal.aborted) return;
+      // A missing LocalAuth session needs pairing, which this leaf never performs.
+      if (error instanceof Error && error.message === 'existing_whatsapp_profile_required') {
+        this.#failure({ operation: 'session' }, 'authentication_required');
+        this.#terminal('authentication_required');
+        return;
       }
+      this.#failure({ operation: 'session' }, error instanceof Error && error.name === 'TimeoutError'
+        ? 'transport_timeout' : 'session_unavailable');
+      this.#terminal('disconnected');
     }
   }
 
   close(): Promise<void> {
     clearTimeout(this.#startupTimer);
     this.#earlyAcks.clear();
-    this.#closing ??= Promise.resolve().then(() => this.provider.destroy()).finally(this.cancelBrowser);
+    this.#closing ??= Promise.resolve()
+      .then(() => this.#settleProviderCalls())
+      .then(() => this.provider.destroy())
+      .finally(this.cancelBrowser);
     this.#session.abort();
     return this.#closing;
+  }
+
+  // An in-flight provider send gets one deadline to return its message ID, so
+  // its ACK correlation is stored before the browser closes.
+  async #settleProviderCalls() {
+    if (!this.#providerCalls.size) return;
+    let timer: NodeJS.Timeout | undefined;
+    await Promise.race([
+      Promise.allSettled(this.#providerCalls),
+      new Promise(resolve => { timer = setTimeout(resolve, this.timeoutMs); }),
+    ]);
+    clearTimeout(timer);
+  }
+
+  async replay(message: ProviderMessage) {
+    if (this.signal.aborted || this.core.signal.aborted) return false;
+    try {
+      return await this.#inbound(message, 'message');
+    } catch {
+      if (!this.signal.aborted) this.core.close();
+      return false;
+    }
+  }
+
+  fetchRecent(chatId: string, limit: number) {
+    return timed(() => this.provider.fetchRecent(chatId, limit), this.signal, this.timeoutMs);
   }
 
   #failure(failed: EnvelopeV1Failure['failed'], code: FailureCode) {
@@ -271,7 +405,13 @@ export class WhatsAppTransport {
       }
     };
     let providerResult: ReturnType<typeof invokeProvider> | undefined;
-    const dispatch = timed(() => providerResult = invokeProvider(), this.signal, this.timeoutMs);
+    const dispatch = timed(() => {
+      const call = providerResult = invokeProvider();
+      this.#providerCalls.add(call);
+      const forget = () => { this.#providerCalls.delete(call); };
+      void call.then(forget, forget);
+      return call;
+    }, this.signal, this.timeoutMs);
     const pending = this.#pendingSends.get(chat) ?? new Set();
     this.#pendingSends.set(chat, pending);
     pending.add(dispatch);
@@ -308,13 +448,15 @@ export class WhatsAppTransport {
     if (result.ack < 0) return fail('provider_rejected', 'unknown');
   }
 
+  // Resolves true when Core's result is final: no route, a final receipt, or
+  // a provider message that has no forwardable identity.
   async #inbound(message: ProviderMessage, type: 'message' | 'edit' | 'delete', editText?: string, revoked?: ProviderMessage) {
-    if (this.#state !== 'ready') return;
+    if (this.#state !== 'ready') return false;
     const chatId = message.fromMe ? message.to : message.from;
     const kind = chatKind(chatId);
     const senderId = message.fromMe ? this.physical.ownId : kind === 'group' ? message.author : message.from;
     const providerId = revoked?.protocolMessageKey?._serialized ?? message.id._serialized;
-    if (!wireId(chatId) || !kind || !wireId(providerId)) return;
+    if (!wireId(chatId) || !kind || !wireId(providerId)) return true;
     const editKey = message.latestEditMsgKey?._serialized ?? message.latestEditMsgKey?.id;
     const missingMutationKey = type === 'edit' && !wireId(editKey);
     const eventId = stableId(this.physical.accountId, chatId, providerId, type, type === 'edit' ? editKey ?? '' : '');
@@ -322,16 +464,22 @@ export class WhatsAppTransport {
     const mediaKind = MEDIA_CLASS.get(message.type);
     const chat = { account_id: this.physical.accountId, chat_id: chatId, chat_kind: kind };
     const text = editText ?? message.body;
-    const route = await this.#routeInbound({
+    const observation: InboundObservation = {
       ...chat, session_epoch: this.physical.epoch, event_id: eventId, provider_message_id: providerId,
       sender_id: wireId(senderId) ? senderId : null, from_me: message.fromMe, observed_at_ms: observed, change: type,
       provider_class: message.type, media_kind: mediaKind ?? null,
-    });
-    if (!route || this.signal.aborted) return;
+    };
+    const route = await this.#routeInbound(observation, () => { if (type === 'message') this.observer.bound?.(chatId, message); });
+    // An aborted session yields null without asking Core, so check it first.
+    if (this.signal.aborted) return false;
+    if (!route) return true;
+    // Core already holds this event's outcome. A held event can still need its media.
+    if (route.settled) return true;
     const { scope } = route;
-    const fail = (code: FailureCode) => this.#failure({ operation: 'inbound', scope, event_id: eventId }, code);
+    const fail = (code: FailureCode) => { this.#failure({ operation: 'inbound', scope, event_id: eventId }, code); };
     if (!wireId(senderId) || missingMutationKey || (type !== 'delete' && message.type !== 'chat' && !mediaKind)) {
-      return fail('unsupported_message_class');
+      fail('unsupported_message_class');
+      return this.#confirmed(observation);
     }
     const envelope = {
       schema_version: 1, kind: 'inbound_event', scope, session_epoch: this.physical.epoch,
@@ -340,23 +488,37 @@ export class WhatsAppTransport {
     } as const;
     if (type === 'delete') {
       this.core.report({ ...envelope, change: { type } } satisfies EnvelopeV1InboundEvent);
-      return;
+      return false;
     }
     const [attachment, quote] = await Promise.all([
       mediaKind ? this.#inboundMedia(scope, eventId, message, mediaKind, route.media_limits, fail) : undefined,
       type === 'message' && message.hasQuotedMsg ? this.#quote(message, chatId) : undefined,
     ]);
-    if (this.#session.signal.aborted) return;
+    if (this.#session.signal.aborted) return false;
     const attachments = attachment ? [attachment] : [];
     const completion = {
       ...envelope,
       change: type === 'edit' ? { type, attachments, text } : { type, attachments, text, ...(quote && { quote }) },
     } satisfies EnvelopeV1InboundEvent;
-    if (Buffer.byteLength(JSON.stringify(completion)) > MAX_CONTROL_BYTES) return fail('unsupported_message_class');
-    this.core.report(completion);
+    if (Buffer.byteLength(JSON.stringify(completion)) > MAX_CONTROL_BYTES) fail('unsupported_message_class');
+    else this.core.report(completion);
+    return this.#confirmed(observation);
   }
 
-  async #routeInbound(observation: InboundObservation): Promise<InboundRoute | null> {
+  // When a launcher tracks inbound cursors, look up the initial message's
+  // receipt after its report. Core reads frames in order, so the lookup sees
+  // the completion. Without a final receipt the message stays unconfirmed.
+  async #confirmed(observation: InboundObservation) {
+    if (observation.change !== 'message' || !this.observer.inbound || this.signal.aborted || this.core.signal.aborted) return false;
+    try {
+      const route = await this.#requestInboundRoute(observation, true, () => {});
+      return !this.signal.aborted && !!route && 'sequence' in route && route.settled;
+    } catch {
+      return false;
+    }
+  }
+
+  async #routeInbound(observation: InboundObservation, bound: () => void): Promise<InboundRoute | null> {
     const chat = observation.chat_id;
     const lane = this.#observations.get(chat) ?? {};
     this.#observations.set(chat, lane);
@@ -370,11 +532,11 @@ export class WhatsAppTransport {
       const previous = lane.tail;
       // While a new observation waits, let existing reservations resume
       // immediately so they can free capacity for the deferred observations.
-      const result = await this.#requestInboundRoute(observation, !!previous);
+      const result = await this.#requestInboundRoute(observation, !!previous, bound);
       if (result && 'sequence' in result) return { route: result };
       if (!result && !previous) return { route: null };
 
-      const retry = this.#retryInbound(observation, previous, result);
+      const retry = this.#retryInbound(observation, previous, result, bound);
       lane.tail = retry;
       const release = () => {
         if (lane.tail === retry) delete lane.tail;
@@ -392,7 +554,7 @@ export class WhatsAppTransport {
     return await (await probe).route;
   }
 
-  async #retryInbound(observation: InboundObservation, previous: ChatObservations['tail'], first: Backpressure | null) {
+  async #retryInbound(observation: InboundObservation, previous: ChatObservations['tail'], first: Backpressure | null, bound: () => void) {
     await previous;
     let result: InboundRoute | Backpressure | null = first;
     do {
@@ -400,25 +562,27 @@ export class WhatsAppTransport {
         await delay(result.retry_after_ms, undefined, { signal: this.signal });
       }
       if (this.signal.aborted) return null;
-      result = await this.#requestInboundRoute(observation, false);
+      result = await this.#requestInboundRoute(observation, false, bound);
     } while (result && 'retry_after_ms' in result);
     return result;
   }
 
-  async #requestInboundRoute(observation: InboundObservation, replayOnly: boolean): Promise<InboundRoute | Backpressure | null> {
+  async #requestInboundRoute(observation: InboundObservation, replayOnly: boolean, bound: () => void): Promise<InboundRoute | Backpressure | null> {
     const { value, bytes } = await this.core.request('observe_inbound',
       replayOnly ? { ...observation, replay_only: true } : observation);
     if (bytes.length === 0 && value === null) return null;
     if (bytes.length || !record(value) || !boundScope(value.scope) || !sameChat(value.scope, observation)) {
       throw new Error('invalid_core_inbound_scope');
     }
+    bound();
     if (value.state === 'backpressure' && !replayOnly && Object.keys(value).length === 3 &&
         typeof value.retry_after_ms === 'number' && Number.isInteger(value.retry_after_ms) &&
         value.retry_after_ms >= 1 && value.retry_after_ms <= 65_535) {
       return { state: value.state, scope: value.scope, retry_after_ms: value.retry_after_ms };
     }
     if ('state' in value || !sequence(value.sequence)) throw new Error('invalid_core_inbound_route');
-    return { scope: value.scope, sequence: value.sequence, media_limits: value.media_limits };
+    const settled = finalReceipt(value.receipt, observation.event_id, value.sequence);
+    return { scope: value.scope, sequence: value.sequence, media_limits: value.media_limits, settled };
   }
 
   async #quote(message: ProviderMessage, chat: string): Promise<Quote> {
