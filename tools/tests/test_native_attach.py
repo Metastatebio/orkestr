@@ -10,6 +10,7 @@ import signal
 import subprocess
 import tempfile
 import threading
+import time
 import unittest
 from unittest import mock
 
@@ -728,6 +729,37 @@ class SessionCleanupTests(Base):
         self.assertEqual((audit['reason'], audit['opened']), ('v2_attach_signalled', False))
         self.assertEqual(self.keys()[-1], 'DELETE /api/v2/browser/session')
         self.assertIs(signal.getsignal(signal.SIGTERM), before)
+
+
+    def test_sigterm_inside_a_server_call_is_not_swallowed(self):
+        # The signal lands while the drain waits on a server reply, inside the broad
+        # `except Exception` of the HTTP helper; it must still end the run (a takeover
+        # from another terminal sends exactly this).
+        FakeV2.routes[f'GET {CONV}/native-attach'] = held(False)
+
+        def window(body):
+            os.kill(os.getpid(), signal.SIGTERM)
+            time.sleep(0.2)
+            return {'json': {'state': 'active'}}
+        FakeV2.routes[f'GET {CONV}/window'] = window
+        clock = [1_000_000]
+        code, out, err = self.attach('--conversation', CONVERSATION, '--timeout', '10', now=lambda: clock[0],
+                                     sleep=lambda ms: clock.__setitem__(0, clock[0] + ms))
+        self.assertEqual(code, 128 + signal.SIGTERM, err)
+        self.assertTrue(err.endswith('v2_attach_signalled: received SIGTERM; the hold, if any, is released\n'), err)
+        self.assertEqual(self.spawned, [])
+        self.assertFalse(self.hold_file().exists())
+        [audit] = self.audit_lines()
+        self.assertEqual((audit['reason'], audit['opened']), ('v2_attach_signalled', False))
+        self.assertEqual(self.keys()[-1], 'DELETE /api/v2/browser/session')
+
+    def test_abbreviated_flags_are_refused(self):
+        for argv in (['--conv', CONVERSATION], ['--conversation', CONVERSATION, '--p'],
+                     ['--conversation', CONVERSATION, '--take']):
+            code, out, err = self.attach(*argv)
+            self.assertEqual(code, 1, argv)
+            self.assertIn('v2_attach_usage', err)
+            self.assertEqual(self.spawned, [])
 
 
 class HoldRecordTests(Base):

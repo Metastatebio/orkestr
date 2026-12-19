@@ -13,9 +13,10 @@ The manifest is JSON with two lists:
 
 HTTP probes go to --base-url (a loopback edge, for example a staged Caddy on a
 spare port) with the probe's Host header, so one edge answers for every site.
-Redirects are not followed. `upstream` is checked only with --check-upstream,
-against the `X-Probe-Upstream` header that the stand-in upstreams of a staged
-test set; a real edge never sends it. CLI probes run --cli with the probe's
+Redirects are not followed. Every HTTP probe must name the statuses it
+accepts, so it asserts something on a real edge too. `upstream` is checked
+only with --check-upstream, against the `X-Probe-Upstream` header that the
+stand-in upstreams of a staged test set; a real edge never sends it. CLI probes run --cli with the probe's
 argv and compare the exit code and the `code` field of the one JSON line on
 stderr. Output is one JSON object per probe on stdout and a summary on
 stderr; exit 1 when any probe fails. No probe sends credentials.
@@ -36,6 +37,10 @@ def load_manifest(path):
     ids = [p['id'] for p in manifest.get('http', []) + manifest.get('cli', [])]
     if len(ids) != len(set(ids)):
         raise ValueError('duplicate probe id')
+    # A probe that only names an upstream would assert nothing on a real edge.
+    unasserted = [p['id'] for p in manifest.get('http', []) if not p.get('expect', {}).get('status')]
+    if unasserted:
+        raise ValueError(f'http probes without a status expectation: {", ".join(unasserted)}')
     return manifest
 
 
@@ -141,7 +146,8 @@ def run(manifest, base_url=None, cli=None, only=None, timeout=10, check_upstream
 
 
 def main(argv=None):
-    parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter,
+                                     allow_abbrev=False)
     parser.add_argument('--manifest', required=True)
     parser.add_argument('--base-url')
     parser.add_argument('--cli', help='CLI executable; for a Python file pass "python3 -I -S -B PATH" via --cli-python')

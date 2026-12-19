@@ -85,9 +85,14 @@ CHAT_TTY = 'sending as the owner needs an interactive terminal; use --read-only 
 DURATION = re.compile(r'(\d+(?:\.\d+)?)(ms|s|sec|secs|second|seconds|m|min|mins|minute|minutes|h|hr|hrs|hour|hours)')
 
 
-class AttachSignal(AttachError):
+class AttachSignal(BaseException):
+    """SIGTERM/SIGHUP/SIGINT ending the run. A BaseException, so no `except Exception` around a
+    server call or a file read can swallow it: the run always unwinds through its finally paths."""
+
+    code = 'v2_attach_signalled'
+
     def __init__(self, signum):
-        super().__init__('v2_attach_signalled', f'received {signal.Signals(signum).name}; the hold, if any, is released')
+        super().__init__(f'v2_attach_signalled: received {signal.Signals(signum).name}; the hold, if any, is released')
         self.signum = signum
 
 
@@ -227,7 +232,7 @@ def guarded_stop(session, target, activity, emit):
 
 
 def _failure_reason(error):
-    if isinstance(error, AttachError):
+    if isinstance(error, (AttachError, AttachSignal)):
         return error.code
     if isinstance(error, OSError) and error.errno in errno.errorcode:
         return errno.errorcode[error.errno]
@@ -534,8 +539,8 @@ class _Parser(argparse.ArgumentParser):
 
 
 def build_parser():
-    parser = _Parser(prog='native_attach.py', add_help=False, description=__doc__.split('\n', 1)[0],
-                     formatter_class=argparse.RawDescriptionHelpFormatter)
+    parser = _Parser(prog='native_attach.py', add_help=False, allow_abbrev=False,
+                     description=__doc__.split('\n', 1)[0], formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument('-h', '--help', action='store_true')
     parser.add_argument('--conversation', default='', metavar='UUID')
     parser.add_argument('--print', action='store_true')

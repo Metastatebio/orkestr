@@ -80,7 +80,7 @@ class ProbeRunnerTests(unittest.TestCase):
         wrong = {'http': [
             {'id': 'w1', 'host': 'site.example', 'path': '/api/health',
              'expect': {'status': [503], 'json': {'ok': False}, 'upstream': 'v1-public'}},
-            {'id': 'w2', 'host': 'app.example', 'path': '/desktop-share/a/b', 'expect': {'header': {'X-Missing': 'x'}}},
+            {'id': 'w2', 'host': 'app.example', 'path': '/desktop-share/a/b', 'expect': {'status': [200], 'header': {'X-Missing': 'x'}}},
         ]}
         results = {r['id']: r for r in PROBE.run(wrong, base_url=self.url, check_upstream=True)}
         self.assertEqual(results['w1']['problems'], ['status', 'json.ok', 'upstream'])
@@ -102,6 +102,18 @@ class ProbeRunnerTests(unittest.TestCase):
         self.addCleanup(os.unlink, handle.name)
         with self.assertRaises(ValueError):
             PROBE.load_manifest(handle.name)
+
+    def test_probes_without_a_status_are_refused(self):
+        with tempfile.NamedTemporaryFile('w', suffix='.json', delete=False) as handle:
+            json.dump({'http': [{'id': 'upstream-only', 'host': 'app.example', 'path': '/mcp',
+                                 'expect': {'upstream': 'v1-ui'}}]}, handle)
+        self.addCleanup(os.unlink, handle.name)
+        with self.assertRaisesRegex(ValueError, 'upstream-only'):
+            PROBE.load_manifest(handle.name)
+
+    def test_abbreviated_options_are_refused(self):
+        with contextlib.redirect_stderr(io.StringIO()), self.assertRaises(SystemExit):
+            PROBE.main(['--manifest', 'x.json', '--check'])
 
     def test_main_exit_codes(self):
         with tempfile.NamedTemporaryFile('w', suffix='.json', delete=False) as handle:
