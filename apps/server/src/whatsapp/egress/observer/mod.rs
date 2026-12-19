@@ -1,0 +1,223 @@
+//! Observe Core state for a Core-owned binding and produce the WhatsApp
+//! outputs the adapter would have exported.
+//!
+//! A binding pass reads Core through a [`CoreView`], reads what the binding
+//! already queued through the [`EgressLedger`], and runs each slice's step.
+//! Slices return [`Action`]s; [`drive_binding`] applies queue and withdraw
+//! actions to the egress store in order and returns the rest as data. A
+//! binding whose sender Core does not own is left alone. Nothing runs unless
+//! a caller drives it; [`run_binding`] loops only when [`ObserverConfig`]
+//! enables it.
+//!
+//! Adding a slice: give it a `State` field in [`ObserverState`] and one step
+//! call in [`drive_binding`] with the signature
+//! `async fn step<V: CoreView>(pass: &Pass<'_, V>, state: &mut State) -> Result<Vec<Action>, ObserverError>`.
+
+pub mod action;
+pub mod answers;
+pub mod ledger;
+pub mod policy;
+pub mod replay;
+pub mod store_view;
+pub mod view;
+
+pub use action::{Action, CoreAction, Decision, FileRef};
+pub use ledger::{EgressLedger, EgressOutput};
+pub use policy::{BindingPolicy, PolicyError};
+pub use view::{CoreView, GoalFooter, ViewError, ViewResult};
+
+use super::sources::{self, SourceError};
+use orkestr_v2_application::runtime::RuntimeStoreError;
+use std::path::Path;
+use std::time::Duration;
+
+/// One Core-owned binding: the post and digest context plus the binding's
+/// presentation policy.
+pub struct Binding<'a> {
+    pub sources: sources::Binding<'a>,
+    pub policy: BindingPolicy,
+    /// Core's agent export root, for reply files.
+    pub export_root: Option<&'a Path>,
+}
+
+impl<'a> std::ops::Deref for Binding<'a> {
+    type Target = sources::Binding<'a>;
+
+    fn deref(&self) -> &Self::Target {
+        &self.sources
+    }
+}
+
+/// One step's inputs: the binding, Core, what was queued, and the clocks.
+pub struct Pass<'a, V> {
+    pub binding: &'a Binding<'a>,
+    pub view: &'a V,
+    pub ledger: &'a EgressLedger,
+    /// Wall clock in milliseconds (`time.time()`).
+    pub now_ms: i64,
+    /// Monotonic clock in milliseconds (`time.monotonic()`).
+    pub monotonic_ms: i64,
+}
+
+#[derive(Debug)]
+pub enum ObserverError {
+    /// A Core read failed; the step is retried next pass.
+    View(ViewError),
+    /// A document broke the adapter's shape checks (`Refused`).
+    Refused(String),
+    Store(RuntimeStoreError),
+    Source(SourceError),
+}
+
+impl From<ViewError> for ObserverError {
+    fn from(error: ViewError) -> Self {
+        Self::View(error)
+    }
+}
+
+impl From<RuntimeStoreError> for ObserverError {
+    fn from(error: RuntimeStoreError) -> Self {
+        Self::Store(error)
+    }
+}
+
+impl From<SourceError> for ObserverError {
+    fn from(error: SourceError) -> Self {
+        Self::Source(error)
+    }
+}
+
+/// Every slice's rebuildable state for one binding.
+#[derive(Debug, Default)]
+pub struct ObserverState {
+    pub ledger: EgressLedger,
+    pub answers: answers::State,
+}
+
+/// What one pass did.
+#[derive(Debug, Default)]
+pub struct DriveReport {
+    /// Core does not send for this binding; nothing was read or queued.
+    pub fenced: bool,
+    /// `(kind, export ID)` of every output queued (replays included).
+    pub queued: Vec<(&'static str, uuid::Uuid)>,
+    pub withdrawn: Vec<String>,
+    pub core: Vec<CoreAction>,
+    pub decisions: Vec<Decision>,
+    /// Slices whose step failed, with the error; other slices still ran.
+    pub errors: Vec<(&'static str, ObserverError)>,
+}
+
+/// Apply actions in order. A fenced enqueue stops the pass: the binding was
+/// handed back to the adapter between the route check and the write.
+pub async fn apply(
+    binding: &Binding<'_>,
+    actions: Vec<Action>,
+    report: &mut DriveReport,
+) -> Result<(), ObserverError> {
+    for action in actions {
+        match action {
+            Action::Queue { output, files } => {
+                match action::enqueue_with_files(binding, &output, &files).await {
+                    Ok(_) => report.queued.push((output.kind.id, output.export_id)),
+                    Err(RuntimeStoreError::Fenced) => {
+                        report.fenced = true;
+                        return Ok(());
+                    }
+                    Err(error) => return Err(error.into()),
+                }
+            }
+            Action::Withdraw { effects, .. } => {
+                for chunk in effects.chunks(orkestr_v2_store_sqlite::whatsapp_egress::MAX_EFFECTS) {
+                    let withdrawn = binding
+                        .producer_store
+                        .withdraw_whatsapp_outputs(
+                            binding.credential,
+                            binding.producer,
+                            &binding.scope,
+                            chunk,
+                        )
+                        .await?;
+                    report.withdrawn.extend(withdrawn);
+                }
+            }
+            Action::Core(action) => report.core.push(action),
+            Action::Decide(decision) => report.decisions.push(decision),
+        }
+    }
+    Ok(())
+}
+
+/// Run every slice's step once for one Core-owned binding and apply the
+/// actions. Returns a fenced report, reading nothing, when Core does not
+/// send for the binding.
+pub async fn drive_binding<V: CoreView>(
+    binding: &Binding<'_>,
+    view: &V,
+    state: &mut ObserverState,
+    now_ms: i64,
+    monotonic_ms: i64,
+) -> Result<DriveReport, ObserverError> {
+    let mut report = DriveReport::default();
+    if !binding.core_sends().await? {
+        report.fenced = true;
+        return Ok(report);
+    }
+    state.ledger.refresh(binding).await?;
+    let ledger = state.ledger.clone();
+    let pass = Pass {
+        binding,
+        view,
+        ledger: &ledger,
+        now_ms,
+        monotonic_ms,
+    };
+    match answers::step(&pass, &mut state.answers).await {
+        Ok(actions) => apply(binding, actions, &mut report).await?,
+        Err(error) => report.errors.push(("answers", error)),
+    }
+    Ok(report)
+}
+
+/// Whether the observer loop may run (`ORKESTR_V2_WHATSAPP_EGRESS_OBSERVER=1`).
+/// Off by default.
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+pub struct ObserverConfig {
+    pub enabled: bool,
+    pub pass: Duration,
+}
+
+impl ObserverConfig {
+    pub const ENV: &'static str = "ORKESTR_V2_WHATSAPP_EGRESS_OBSERVER";
+
+    pub fn from_env() -> Self {
+        Self {
+            enabled: std::env::var(Self::ENV).is_ok_and(|value| value == "1"),
+            pass: Duration::from_secs(1),
+        }
+    }
+}
+
+/// Drive one binding every pass until `stop` turns true. Returns at once
+/// when the config does not enable the observer.
+pub async fn run_binding<V: CoreView>(
+    config: ObserverConfig,
+    binding: &Binding<'_>,
+    view: &V,
+    state: &mut ObserverState,
+    mut stop: tokio::sync::watch::Receiver<bool>,
+) {
+    if !config.enabled {
+        return;
+    }
+    let started = std::time::Instant::now();
+    while !*stop.borrow() {
+        let now_ms = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map_or(0, |elapsed| elapsed.as_millis() as i64);
+        let monotonic_ms = started.elapsed().as_millis() as i64;
+        // A failed pass is retried at the next one.
+        let _ = drive_binding(binding, view, state, now_ms, monotonic_ms).await;
+        let _ = tokio::time::timeout(config.pass, stop.changed()).await;
+    }
+}

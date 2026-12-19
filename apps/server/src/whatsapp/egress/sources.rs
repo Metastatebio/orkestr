@@ -159,7 +159,7 @@ impl Binding<'_> {
     }
 
     /// Core sends for this binding; otherwise every source stays pending.
-    async fn core_sends(&self) -> Result<bool, SourceError> {
+    pub async fn core_sends(&self) -> Result<bool, SourceError> {
         match self
             .producer_store
             .whatsapp_core_route(self.credential, self.producer, &self.scope)

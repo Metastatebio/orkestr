@@ -10,6 +10,7 @@ pub struct FileCustody {
     pub sha256: String,
 }
 
+#[derive(Clone, Debug, Eq, PartialEq)]
 pub struct ReplyPart {
     pub action_json: String,
     pub file: Option<FileCustody>,

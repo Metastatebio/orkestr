@@ -1,17 +1,17 @@
 use super::*;
 
-struct Case {
-    store: Store,
-    handle: Store,
-    db_path: std::path::PathBuf,
-    credential: String,
-    producer: AutomaticReplyProducer,
-    input: Uuid,
-    route: SendScope,
-    peer: SenderPeer,
+pub(crate) struct Case {
+    pub(crate) store: Store,
+    pub(crate) handle: Store,
+    pub(crate) db_path: std::path::PathBuf,
+    pub(crate) credential: String,
+    pub(crate) producer: AutomaticReplyProducer,
+    pub(crate) input: Uuid,
+    pub(crate) route: SendScope,
+    pub(crate) peer: SenderPeer,
 }
 impl Case {
-    async fn new() -> Self {
+    pub(crate) async fn new() -> Self {
         use orkestr_v2_application::runtime::{
             ProductionSupervisorConfig, ProductionTakeover, ProviderKind,
         };
@@ -129,7 +129,7 @@ impl Case {
         }
     }
 
-    async fn queue(&self, effect: &str, text: &str) -> Result<Vec<String>> {
+    pub(crate) async fn queue(&self, effect: &str, text: &str) -> Result<Vec<String>> {
         self.handle
             .queue_whatsapp_reply(
                 &self.credential,
@@ -145,13 +145,21 @@ impl Case {
             .await
     }
 
-    async fn begin(&self, send: &str, provider: Option<&str>) -> Result<PendingDispatch> {
+    pub(crate) async fn begin(
+        &self,
+        send: &str,
+        provider: Option<&str>,
+    ) -> Result<PendingDispatch> {
         self.handle
             .begin_whatsapp_attempt(&self.credential, &self.producer, &self.peer, send, provider)
             .await
     }
 
-    async fn send(&self, pending: PendingDispatch, observed: &mut Vec<Dispatch>) -> Result<()> {
+    pub(crate) async fn send(
+        &self,
+        pending: PendingDispatch,
+        observed: &mut Vec<Dispatch>,
+    ) -> Result<()> {
         self.handle
             .transmit_whatsapp(
                 &self.credential,
@@ -168,7 +176,7 @@ impl Case {
         Ok(())
     }
 
-    async fn replace_peer(&mut self) {
+    pub(crate) async fn replace_peer(&mut self) {
         self.store.retire_whatsapp_sender(&self.peer).await.unwrap();
         sqlx::query("UPDATE whatsapp_transport_accounts SET session_epoch='0000000000000000003'")
             .execute(&self.store.pool)
@@ -185,7 +193,7 @@ impl Case {
             .unwrap();
     }
 
-    async fn state(&self, send: &str) -> String {
+    pub(crate) async fn state(&self, send: &str) -> String {
         sqlx::query_scalar("SELECT state FROM whatsapp_sends WHERE send_id=?")
             .bind(send)
             .fetch_one(&self.store.pool)

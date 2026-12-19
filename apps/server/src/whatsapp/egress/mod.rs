@@ -12,6 +12,7 @@ pub mod identity;
 pub mod inrun;
 pub mod kinds;
 pub mod notices;
+pub mod observer;
 pub mod producer;
 pub mod relay;
 pub mod replies;
