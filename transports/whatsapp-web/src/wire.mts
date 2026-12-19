@@ -29,6 +29,7 @@ export function groupCommand(value: unknown): value is GroupEnvelopeV1GroupComma
   if (command.type !== 'create_group') return true;
   const participants = new Set(command.participants);
   return validGroupTitle(command.title) && participants.size === command.participants.length &&
+    command.participants.every(id => /^[0-9]{5,24}@(c\.us|lid|s\.whatsapp\.net)$(?![\s\S])/.test(id)) &&
     participants.size >= 1 && participants.size <= MAX_GROUP_PARTICIPANTS &&
     new Set(command.admins).size === command.admins.length && command.admins.every(id => participants.has(id));
 }

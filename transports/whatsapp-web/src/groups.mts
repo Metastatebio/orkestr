@@ -87,11 +87,17 @@ export class GroupCommands {
 
   async #create(command: GroupCommandCreateGroup, signal: AbortSignal): Promise<GroupResult> {
     const { journal, accountId } = this.options;
-    const material = sha256(JSON.stringify([command.title, [...command.participants].sort()]));
+    const participants = [...command.participants].sort();
+    const admins = [...command.admins].sort();
+    const material = sha256(JSON.stringify([command.title, participants, admins]));
     // An unreadable record can belong to an earlier attempt, so it never leads to a create.
     const previous = await journal.get(accountId, command.request_id);
     if (previous) {
-      if (previous.material !== material) return failed('provider_rejected', 'not_attempted');
+      // Older records included admins separately. Preserve retry compatibility
+      // only when the older record also proves the requested admin set.
+      const legacyMatch = previous.material === sha256(JSON.stringify([command.title, participants])) &&
+        JSON.stringify([...previous.admins].sort()) === JSON.stringify(admins);
+      if (previous.material !== material && !legacyMatch) return failed('provider_rejected', 'not_attempted');
       if (previous.state === 'created') {
         return this.#created(command, previous.chat_id!, 'journal', previous.members ?? this.#requested(command, previous.setup));
       }

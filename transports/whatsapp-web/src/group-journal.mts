@@ -21,7 +21,7 @@ export interface GroupSetup {
 export interface GroupRecord {
   account_id: string;
   request_id: string;
-  /** SHA-256 of `[title, sorted participants]`. */
+  /** SHA-256 of `[title, sorted participants, sorted admins]`. */
   material: string;
   admins: string[];
   state: 'creating' | 'created';

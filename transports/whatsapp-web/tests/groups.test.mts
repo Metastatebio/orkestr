@@ -146,10 +146,10 @@ test('a repeated request is answered from the journal without another provider c
   assert.equal(provider.creates.length, 1);
 });
 
-test('the same request ID with another title or participants is refused without a create', async t => {
+test('the same request ID with another title, participants or admins is refused without a create', async t => {
   const { provider, run } = await fixture(t);
   await run();
-  for (const changed of [{ ...create, title: 'Synthetic other chat' }, { ...create, participants: [first], admins: [] }]) {
+  for (const changed of [{ ...create, title: 'Synthetic other chat' }, { ...create, participants: [first], admins: [] }, { ...create, admins: [second] }]) {
     assert.deepEqual(await run(changed), { state: 'failed', code: 'provider_rejected', dispatch: 'not_attempted' });
   }
   assert.equal(provider.creates.length, 1);
@@ -397,7 +397,9 @@ test('the frame check enforces the command rules beyond the schema', () => {
   for (const command of [
     { ...create, title: '' }, { ...create, title: ' Synthetic' }, { ...create, title: 'Synthetic ' },
     { ...create, title: 'Synthetic\u0007chat' }, { ...create, title: 'x'.repeat(101) },
-    { ...create, participants: [] , admins: [] }, { ...create, participants: [first, first] },
+    { ...create, participants: [] , admins: [] },
+    { ...create, participants: ['custom:participant'], admins: [] },
+    { ...create, participants: ['12345@g.us'], admins: [] }, { ...create, participants: [first, first] },
     { ...create, participants: Array.from({ length: 17 }, (_, i) => `1000000010${String(i).padStart(2, '0')}@c.us`), admins: [] },
     { ...create, admins: [ownId] }, { ...create, admins: [first, first] }, { ...create, unexpected: true },
   ]) assert(!groupCommand({ ...frame, command }), JSON.stringify(command));
