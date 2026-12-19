@@ -463,6 +463,7 @@ class DispatchGatewayTests(unittest.TestCase):
         with patch.object(sys, 'path', [str(package), *sys.path]):
             from custody import open_router
             from receipt_transport import DeliveryQueue, ReceiptTransport
+            from router import delivery_result
             from importlib.machinery import SourceFileLoader
             from importlib.util import module_from_spec, spec_from_loader
             loader = SourceFileLoader('fixture_owner_ingress', str(package / 'notice-ingress'))
@@ -476,13 +477,17 @@ class DispatchGatewayTests(unittest.TestCase):
         conf = {'threadId': 'fixture-thread'}
         queue = DeliveryQueue(state / 'delivery', conf['threadId'], target)
         transport = ReceiptTransport(queue.submit, queue.lookup)
-        args = Namespace(key='fixture:gateway', title='Fixture outage', severity='warn',
-                         body='', summary='Can reproduce', link='', email_subject='')
         router = open_router(state, [], {}, {}, transport)
-        self.assertTrue(router.enqueue(args, conf).startswith('queued'))
+        for index in range(32):
+            args = Namespace(key=f'fixture:gateway:{index}', title=f'Fixture outage {index:02}',
+                             severity='warn', body='', summary='⚠' * 200, link='', email_subject='')
+            self.assertTrue(router.enqueue(args, conf).startswith('queued'))
         self.assertEqual(router.flush(conf, wait=0, retry_only=False), 1)
         batch = queue.claim()
         event = batch['effect']['event_id']
+        urgent = Namespace(key='fixture:gateway:urgent', title='Critical owner notice', severity='crit',
+                           body='', summary='Review the observation.', link='', email_subject='')
+        self.assertTrue(router.enqueue(urgent, conf).startswith('queued'))
 
         capability = gateway.OWNER_DELIVERY_WATCHER
         permissions = [gateway.OPERATOR_ALERT_PERMISSION, gateway.OWNER_NOTICE_PERMISSION]
@@ -527,22 +532,50 @@ class DispatchGatewayTests(unittest.TestCase):
                 with peer:
                     ingress.handle(peer, {}, router.enqueue, queue)
 
-            worker = threading.Thread(target=confirm)
-            worker.start()
-            try:
-                replay = self.gateway.run_watcher(binding)
-            finally:
-                worker.join()
+            def run_with_confirmation():
+                worker = threading.Thread(target=confirm)
+                worker.start()
+                try:
+                    return self.gateway.run_watcher(binding)
+                finally:
+                    worker.join()
+
+            replay = run_with_confirmation()
             self.assertTrue(replay['replayed'])
             self.assertEqual(replay['alert_post_ids'], {event: first['alert_post_ids'][event]})
+            self.assertEqual(len(self.settle_calls), 1)
 
-        reopened = open_router(state, [], {}, {}, transport)
-        self.assertEqual(reopened.flush(conf, wait=0, retry_only=False), 0)
-        self.assertIsNone(queue.claim())
+            posted = [batch['effect']]
+            for _ in range(32):
+                reopened = open_router(state, [], {}, {}, transport)
+                self.assertEqual(reopened.flush(conf, wait=0, retry_only=False), 0)
+                self.assertIsNone(queue.claim())
+                if reopened.flush(conf, wait=0, retry_only=False) == 0:
+                    break
+                waiting = queue.claim()
+                self.assertIsNotNone(waiting)
+                effect = waiting['effect']
+                self.assertLess(len(delivery_result(effect, target)), gateway.MAX_RESULT)
+                self.watcher_scope['run'] = str(uuid.uuid4())
+                result = ('succeeded', {'operator_alerts': [effect], 'owner_delivery_target': target})
+                with patch.object(self.gateway.runner, 'run', return_value=result):
+                    settled = run_with_confirmation()
+                self.assertEqual(settled['alert_status'], 'committed')
+                self.assertEqual(queue.lookup('core', effect['event_id'].removeprefix('owner:'))['provider_id'],
+                                 settled['alert_post_ids'][effect['event_id']])
+                posted.append(effect)
+            else:
+                self.fail('owner notice backlog did not drain through the gateway')
+
+        self.assertGreater(len(posted), 2)
+        self.assertIn(urgent.title, posted[1]['text'])
         self.assertIn('carried', reopened.load_state())
-        self.assertEqual(len(self.settle_calls), 1)
-        self.assertEqual(self.settle_calls[0]['operator_alerts'], [batch['effect']])
-
+        self.assertEqual([call['operator_alerts'] for call in self.settle_calls], [[effect] for effect in posted])
+        self.assertEqual(len({effect['event_id'] for effect in posted}), len(posted))
+        combined = '\n'.join(effect['text'] for effect in posted)
+        for index in range(32):
+            self.assertEqual(combined.count(f'Fixture outage {index:02}'), 1)
+        self.assertEqual(combined.count(urgent.title), 1)
 
 
 class DispatchReadinessTests(unittest.TestCase):
