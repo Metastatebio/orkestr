@@ -384,19 +384,21 @@ class Handler(BaseHTTPRequestHandler):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--config", required=True)
-    parser.add_argument("--install-reversal-inventory", action="store_true")
+    parser.add_argument("--check-reversal-inventory", action="store_true")
     args = parser.parse_args()
-    config, static = load(args.config)
-    if args.install_reversal_inventory:
+    if args.check_reversal_inventory:
+        import sqlite3
         import sys
-        from .reversal_receipts import install_from_registry
-        registry = Registry(config, None, static)
+        from .reversal_receipts import MAX_JSON_BYTES, read_json, review_from_registry
         try:
-            result = install_from_registry(registry, json.load(sys.stdin))
-        except (ValueError, KeyError, TypeError, OSError):
-            raise SystemExit("reversal_inventory_install_refused") from None
+            request = read_json(sys.stdin.buffer)
+            config, static = load(args.config, max_bytes=MAX_JSON_BYTES)
+            result, _ = review_from_registry(Registry(config, None, static), request)
+        except (ValueError, KeyError, TypeError, OSError, sqlite3.Error, RecursionError):
+            raise SystemExit("reversal_inventory_check_refused") from None
         print(json.dumps(result, separators=(",", ":")))
         return
+    config, static = load(args.config)
     session = RustSession(**{key: config[key] for key in
                              ("origin", "loopback_url", "credentials_path", "expected_owner", "expected_source")},
                           peer_descriptor_path=config.get("peer_descriptor_path"), outbound_gate=OutboundGate())

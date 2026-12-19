@@ -141,17 +141,22 @@ Legacy rediscovery, zero-part suppression, repeated seed and cut recurrence.
 
 ## Adapter receipt reader
 
-The stopped adapter installs a validated inventory before it serves export
-listings. It stores the scoped receipts and applied generation in an atomic
-private ledger sidecar. Present exports reconcile through the standard ACK
-transaction. Later listings apply receipts to matching exports before
-returning them. A delivered receipt retains the ordered provider ID list in
-full, including exports larger than the public delivery API's list limit.
-An unsent export may reuse its existing pending row or adopt the exact
-content-addressed original under its original export key.
+The stopped adapter's `--check-reversal-inventory` command validates the
+inventory and computes the required changes using read-only Legacy access.
+It caps JSON input at 16 MiB and record groups at 10,000 entries. The Host
+rollback applies receipts and binding projections in a separate explicit
+step while Legacy is stopped. It retains scoped receipts by generation in an
+atomic private ledger sidecar. Present exports reconcile through the standard
+ACK transaction. A later export reconciles in the transaction that creates
+it, before a listing can return it. Sent receipts retain the full ordered
+provider ID list.
 
-The Host handback requires the Core seal under its current reversal fence,
-the installed adapter reader and a successful readback. Delivery proof
-depends on the egress producers enrolling the reviewed cut and freezing all
-source enumerators. Those producers must include the Legacy journals and
-potential rediscovery before they ask the Store to seal.
+An unsent approval binds the SHA-256 reference to the complete canonical
+adoption payload, including the message, scope, parent, kind, source key and
+input ID. The reader checks a pending row against that reference even when
+the export ID already exists. Materializing a missing export additionally
+requires the original payload. A mismatch refuses handback.
+
+The Host requires the current Core reversal fence and independently verified
+producer coverage before applying anything. It verifies the applied inventory
+digest before starting Legacy.

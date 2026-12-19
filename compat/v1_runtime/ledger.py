@@ -3,6 +3,7 @@ Exported replies stay visible to the older runtime until it acknowledges their t
 only then is the input settled and its text pruned. Nothing here sends or replays a message.
 Retires: W3-09/W3-10 (older-runtime compat adapter)
 """
+from contextlib import contextmanager
 import hashlib
 import json
 import os
@@ -159,7 +160,9 @@ class Ledger:
         self.on_export = on_export
         self.scope = dict(scope)
         from .reversal_receipts import load_ledger
-        self.reversal_receipts = load_ledger(self.path, self.scope)
+        reversal = load_ledger(self.path, self.scope)
+        self.reversal_receipts = {entry["source"]["key"]["export_id"]: entry
+                                  for entry in reversal["receipts"]} if reversal else {}
         self.max_outstanding = max_outstanding
         # Set by the registry from `fast_reply_policy`: the verified owner of an
         # owner-only chat gets technical notices, everyone else plain ones.
@@ -213,6 +216,7 @@ class Ledger:
                     if reply:
                         db.execute("INSERT INTO exports(export_id,input_id,kind,source_key,message) VALUES (?,?,?,?,?)",
                                    (reply["id"], remote_id, "final", "final:" + remote_id, json.dumps(reply)))
+                        self._track_reversal_export(db, reply["id"])
                 db.execute("INSERT INTO ledger_meta VALUES ('schema',?)", (SCHEMA,))
             elif version[0] != SCHEMA:
                 raise ValueError("ledger_schema_unsupported")
@@ -238,7 +242,24 @@ class Ledger:
         each pass would leak a file descriptor until garbage collection; 91
         bindings starting at once then exhausted the soft RLIMIT_NOFILE and
         killed binding workers (2026-10-29)."""
-        return self._connections.connect(self.on_export)
+        connection = self._connections.connect(self.on_export)
+        return self._connect_with_reversal(connection) if self.reversal_receipts else connection
+
+    @contextmanager
+    def _connect_with_reversal(self, connection):
+        from .reversal_receipts import reconcile
+
+        with connection as db:
+            db.reversal_exports = []
+            yield db
+            # Reconcile rediscovered exports in the transaction that creates
+            # them, after the producer has saved its final input state.
+            reconcile(db, self.scope, db.reversal_exports, writer=self)
+
+    def _track_reversal_export(self, db, export_id):
+        entry = self.reversal_receipts.get(export_id)
+        if entry:
+            db.reversal_exports.append(entry)
 
     def keep_connection(self):
         """`with ledger.keep_connection():` this thread's blocks reuse one
@@ -890,6 +911,7 @@ class Ledger:
         inserted = db.execute("INSERT OR IGNORE INTO exports(export_id,input_id,kind,source_key,message) VALUES (?,?,?,?,?)",
                               (message["id"], data["remote_id"], kind, source_key, json.dumps(message)))
         if inserted.rowcount:
+            self._track_reversal_export(db, message["id"])
             db.exported = True
             if kind == "final" and data.get("origin") is None and not data.get("activity_notice"):
                 from .activity import withdraw_heartbeats
@@ -984,14 +1006,18 @@ class Ledger:
             return pending - 1
         return db.execute("SELECT coalesce(max(seq),0) FROM exports").fetchone()[0]
 
+    def _listed_export(self, db, export_id, raw, seq):
+        entry = self.reversal_receipts.get(export_id)
+        if entry:
+            from .reversal_receipts import reconcile, require
+            require(entry["disposition"]["kind"] == "unsent", "ledger_terminal_receipt_pending")
+            reconcile(db, self.scope, [entry])
+        return listed_export(raw, seq)
+
     def listing(self, limit=100):
         """Oldest unsettled rows first, so an unseen reply never leaves V1's window."""
         rows = []
         with self.connect() as db:
-            if self.reversal_receipts:
-                db.execute("BEGIN IMMEDIATE")
-                from .reversal_receipts import reconcile
-                reconcile(self, db, self.reversal_receipts["receipts"])
             inputs = db.execute("SELECT data FROM inputs WHERE json_extract(data,'$.settled') IS NULL ORDER BY rowid").fetchall()
             for (raw,) in inputs:
                 data = json.loads(raw)
@@ -1012,9 +1038,9 @@ class Ledger:
                     if (data.get("post") or {}).get("author"):
                         # V1 labels a post by its author (coordinator/operator/question), not as a timer.
                         rows[-1]["postAuthor"] = data["post"]["author"]
-                    for seq, message in db.execute("SELECT seq,message FROM exports WHERE input_id=? AND (outcome IS NULL OR outcome='uncertain') "
+                    for seq, export_id, message in db.execute("SELECT seq,export_id,message FROM exports WHERE input_id=? AND (outcome IS NULL OR outcome='uncertain') "
                                                    "ORDER BY seq", (data["remote_id"],)).fetchall():
-                        rows.append(listed_export(message, seq))
+                        rows.append(self._listed_export(db, export_id, message, seq))
                     continue
                 author = data.get("author")
                 local = bool(author) and author.get("role") in LOCAL_ROLES
@@ -1032,9 +1058,9 @@ class Ledger:
                 if author:
                     row.update(authorId=author["id"], authorLabel=author["label"], authorRole=author["role"])
                 rows.append(row)
-                for seq, message in db.execute("SELECT seq,message FROM exports WHERE input_id=? AND (outcome IS NULL OR outcome='uncertain') "
+                for seq, export_id, message in db.execute("SELECT seq,export_id,message FROM exports WHERE input_id=? AND (outcome IS NULL OR outcome='uncertain') "
                                                "ORDER BY seq", (data["remote_id"],)).fetchall():
-                    rows.append(listed_export(message, seq))
+                    rows.append(self._listed_export(db, export_id, message, seq))
             cursor = self._acked_through(db)
         return {"messages": rows[:limit], "truncated": len(rows) > limit,
                 "mirrorAck": {"version": 1, "ackedThrough": cursor, "outstandingInputs": len(inputs)}}
@@ -1048,7 +1074,8 @@ class Ledger:
             db.execute("BEGIN IMMEDIATE")
             return self._acknowledge_in(db, export_id, ack)
 
-    def _acknowledge_in(self, db, export_id, ack, *, reversal=False):
+    @staticmethod
+    def _check_acknowledgement(db, export_id, ack, *, reversal=False):
         outcome = ack["outcome"]
         row = db.execute("SELECT seq,input_id,kind,message,outcome,ack FROM exports WHERE export_id=?", (export_id,)).fetchone()
         if not row:
@@ -1083,11 +1110,15 @@ class Ledger:
                             "reversal_ack_conflict")
                 elif current != outcome:
                     require(existing.get("outcome") == outcome, "reversal_ack_conflict")
+        # Late reports for progress retired by its final are recorded, not refused.
+        if current != outcome and current is not None and current not in ("uncertain", "superseded"):
+            raise Conflict("ack_conflict")
+        return seq, kind, current, data, outcome, ack
+
+    def _acknowledge_in(self, db, export_id, ack, *, reversal=False):
+        seq, kind, current, data, outcome, ack = self._check_acknowledgement(db, export_id, ack, reversal=reversal)
         if current == outcome:
             return {"duplicate": True, "sequence": seq, "ackedThrough": self._acked_through(db)}
-        # Late reports for progress retired by its final are recorded, not refused.
-        if current is not None and current not in ("uncertain", "superseded"):
-            raise Conflict("ack_conflict")
         record = dict(ack, ackedAtMs=int(time.time() * 1000))
         if (data.get("activity_notice") or {}).get("thread_work"):
             from .work_delivery import receipt

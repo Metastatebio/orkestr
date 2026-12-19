@@ -1,7 +1,15 @@
 """Validate the generation-scoped export proof consumed during route reversal."""
+from contextlib import closing, nullcontext
 from datetime import datetime, timezone
 import hashlib
 import json
+import os
+from pathlib import Path
+import sqlite3
+import stat
+
+MAX_JSON_BYTES = 16 * 1024 * 1024
+MAX_RECORDS = 10_000
 
 
 def canonical(value):
@@ -29,12 +37,24 @@ def number(value, lower=0):
     return type(value) is int and value >= lower
 
 
+def read_json(stream):
+    raw = stream.read(MAX_JSON_BYTES + 1)
+    require(len(raw) <= MAX_JSON_BYTES, "reversal_json_size")
+    return json.loads(raw)
+
+
+def count_records(*groups):
+    require(all(type(group) in (dict, list) for group in groups), "reversal_record_shape")
+    require(sum(map(len, groups)) <= MAX_RECORDS, "reversal_record_count")
+
+
 def inventory(bundle, account, generation, manifest, fenced_epoch):
     """The authenticated Core command supplies this object from its sealed row."""
     require(type(bundle) is dict and set(bundle) == {"digest", "inventory"}, "delivery_proof_shape")
     proof = bundle["inventory"]
-    require(type(proof) is dict and hex_digest(bundle["digest"]) and digest(proof) == bundle["digest"],
-            "delivery_proof_digest")
+    require(type(proof) is dict, "delivery_proof_shape")
+    count_records(*(proof[key] for key in ("producer_fences", "coverage", "policies", "receipts")))
+    require(hex_digest(bundle["digest"]) and digest(proof) == bundle["digest"], "delivery_proof_digest")
     require(proof.get("version") == 1 and proof.get("account_id") == account
             and proof.get("cut_generation") == generation and proof.get("manifest_digest") == manifest
             and proof.get("fenced_epoch") == fenced_epoch, "delivery_proof_scope")
@@ -51,6 +71,7 @@ def inventory(bundle, account, generation, manifest, fenced_epoch):
                 and type(exports) is list and all(map(wire_id, exports))
                 and len(set(exports)) == len(exports), "delivery_proof_coverage")
         windows[key] = set(exports)
+    count_records(*(row["exports"] for row in proof["coverage"]))
     require(fences.keys() == windows.keys(), "delivery_proof_coverage")
     policies = {}
     for policy in proof["policies"]:
@@ -89,7 +110,8 @@ def inventory(bundle, account, generation, manifest, fenced_epoch):
         disposition = entry["disposition"]
         if disposition["kind"] == "unsent":
             ref = disposition["adoption_ref"]
-            require(wire_id(ref) and ref == source["adoption_ref"], "delivery_proof_adoption")
+            require(isinstance(ref, str) and ref.startswith("sha256:") and hex_digest(ref[7:])
+                    and ref == source["adoption_ref"], "delivery_proof_adoption")
         else:
             acknowledgement(entry)
     require(not any(windows.values()), "delivery_proof_missing_export")
@@ -101,6 +123,7 @@ def acknowledgement(entry):
     ack = {"parentPublicMessageId": source["parent_public_message_id"]}
     if result["kind"] == "sent":
         ids = result["provider_ids"]
+        count_records(ids)
         require(type(ids) is list and ids and all(map(wire_id, ids))
                 and len(ids) == len(set(ids)) and number(result["confirmed_ms"]), "delivery_proof_acceptance")
         seconds, millis = divmod(result["confirmed_ms"], 1000)
@@ -116,67 +139,45 @@ def acknowledgement(entry):
 
 
 def ledger_path(path):
-    from pathlib import Path
     return Path(str(path) + ".core-reversal.json")
 
 
 def load_ledger(path, scope):
     from .config import private_json
     try:
-        record = private_json(ledger_path(path))
+        record = private_json(ledger_path(path), max_bytes=MAX_JSON_BYTES)
     except FileNotFoundError:
         return None
     require(record.get("version") == 1 and record.get("scope") == scope, "ledger_receipt_scope")
     payload = record["payload"]
-    require(hex_digest(record["digest"]) and digest(payload) == record["digest"], "ledger_receipt_digest")
+    count_records(payload["receipts"], payload["applications"])
     require(type(payload["receipts"]) is list and type(payload["applications"]) is dict,
             "ledger_receipt_shape")
+    require(hex_digest(record["digest"]) and digest(payload) == record["digest"], "ledger_receipt_digest")
     return payload
 
 
-def persist_ledger(path, scope, handback, receipts):
-    """Called under the stopped Legacy custody lock. Retain prior generations."""
-    import os
-    from tempfile import NamedTemporaryFile
-
-    target = ledger_path(path)
-    existing = load_ledger(path, scope) or {"applications": {}, "receipts": []}
+def ledger_record(scope, existing, handback, receipts):
+    existing = existing or {"applications": {}, "receipts": []}
     applications = dict(existing["applications"])
     generation = str(handback["cut_generation"])
     previous = applications.get(generation)
     if previous is not None:
         require(previous == handback, "ledger_receipt_application_conflict")
-    if applications:
-        require(previous is not None or int(generation) > max(map(int, applications)),
-                "ledger_receipt_stale_generation")
+    elif applications:
+        require(int(generation) > max(map(int, applications)), "ledger_receipt_stale_generation")
     applications[generation] = handback
     merged = {}
     for entry in [*existing["receipts"], *receipts]:
-        key = entry["source"]["key"]
-        identity = key["export_id"]
+        identity = entry["source"]["key"]["export_id"]
         old = merged.setdefault(identity, entry)
         require(old == entry, "ledger_receipt_export_conflict")
     payload = {"applications": applications, "receipts": list(merged.values())}
+    count_records(payload["applications"], payload["receipts"])
     value = {"version": 1, "scope": scope, "payload": payload, "digest": digest(payload)}
-    with NamedTemporaryFile(dir=target.parent, prefix=".core-reversal-", delete=False) as file:
-        temporary = file.name
-        try:
-            file.write(canonical(value) + b"\n")
-            file.flush()
-            os.fsync(file.fileno())
-            os.replace(temporary, target)
-            fd = os.open(target.parent, os.O_RDONLY | os.O_DIRECTORY)
-            try:
-                os.fsync(fd)
-            finally:
-                os.close(fd)
-        finally:
-            try:
-                os.unlink(temporary)
-            except FileNotFoundError:
-                pass
-    require(load_ledger(path, scope) == payload, "ledger_receipt_readback")
-    return payload
+    raw = canonical(value) + b"\n"
+    require(len(raw) <= MAX_JSON_BYTES, "reversal_json_size")
+    return raw
 
 
 def entry_matches_ledger(entry, scope):
@@ -185,125 +186,103 @@ def entry_matches_ledger(entry, scope):
     )
 
 
-def ledger_export(db, export):
-    return db.execute(
-        "SELECT e.source_key,e.outcome,e.ack,i.data FROM exports e JOIN inputs i ON e.input_id=i.remote_id "
-        "WHERE e.export_id=?", (export,)
-    ).fetchone()
+def reconcile(db, scope, receipts, adoptions=None, *, writer=None):
+    """Check receipts and, under explicit rollback custody, apply their effects."""
+    from .ledger import Ledger
 
-
-def reconcile(ledger, db, receipts, adopt=None):
-    """Match receipts before any export can enter a listing or be rediscovered."""
     for entry in receipts:
-        require(entry_matches_ledger(entry, ledger.scope), "ledger_receipt_scope")
+        require(entry_matches_ledger(entry, scope), "ledger_receipt_scope")
         source = entry["source"]
         export = source["key"]["export_id"]
         parent = source["parent_public_message_id"]
-        row = ledger_export(db, export)
+        row = db.execute(
+            "SELECT e.source_key,e.outcome,e.ack,i.data,e.input_id,e.kind,e.message "
+            "FROM exports e LEFT JOIN inputs i ON e.input_id=i.remote_id WHERE e.export_id=?", (export,)
+        ).fetchone() if db is not None else None
         if row:
-            data = json.loads(row[3])
-            require(data.get("public_id") == parent and data.get("account_id") == ledger.scope["account_id"]
-                    and data.get("chat_id") == ledger.scope["chat_id"]
-                    and data.get("public_thread_id") == ledger.scope["public_thread_id"], "ledger_receipt_parent")
+            source_key, outcome, ack, raw, input_id, kind, message = row
+            require(raw is not None, "ledger_receipt_parent")
+            data = json.loads(raw)
+            check_parent(data, parent, scope, "ledger_receipt_parent")
         if entry["disposition"]["kind"] == "unsent":
-            if adopt is not None:
-                if row is None:
-                    adopt_export(ledger, db, entry, adopt.get(source["adoption_ref"]))
-                else:
-                    require(row[1] is None and row[2] is None and not data.get("settled"),
+            if row:
+                if adoptions is not None:
+                    require(outcome is None and ack is None and not data.get("settled"),
                             "ledger_adoption_not_unsent")
-            elif row is None:
-                raise ValueError("ledger_adoption_missing")
-        elif row is not None:
-            ledger._acknowledge_in(db, export, acknowledgement(entry), reversal=True)
+                if outcome is None or outcome == "uncertain":
+                    require_adoption(source, scope, parent, kind, source_key, input_id, json.loads(message))
+            else:
+                check_adoption(db, scope, entry, adoptions, writer is not None)
+        elif row:
+            ack = acknowledgement(entry)
+            if writer is None:
+                Ledger._check_acknowledgement(db, export, ack, reversal=True)
+            else:
+                writer._acknowledge_in(db, export, ack, reversal=True)
 
 
-def adopt_export(ledger, db, entry, payload):
-    """Materialize the reviewed original under its one existing export key."""
-    require(type(payload) is dict, "ledger_adoption_missing")
-    source = entry["source"]
+def check_parent(data, parent, scope, reason):
+    require(data.get("public_id") == parent and all(
+        data.get(key) == scope[key] for key in ("account_id", "chat_id", "public_thread_id")
+    ), reason)
+
+
+def require_adoption(source, scope, parent, kind, source_key, input_id, message):
+    payload = {"scope": scope, "parent_public_message_id": parent, "kind": kind,
+               "source_key": source_key, "input_id": input_id, "message": message}
     require(source["adoption_ref"] == "sha256:" + digest(payload), "ledger_adoption_digest")
-    export = source["key"]["export_id"]
-    parent = source["parent_public_message_id"]
-    message = payload.get("message")
+    return payload
+
+
+def check_adoption(db, scope, entry, adoptions, apply):
+    source = entry["source"]
+    ref = source["adoption_ref"]
+    payload = adoptions.get(ref) if adoptions is not None else None
+    require(db is not None and type(payload) is dict, "ledger_adoption_missing")
+    export, parent = source["key"]["export_id"], source["parent_public_message_id"]
+    message, kind = payload.get("message"), payload.get("kind")
+    source_key, input_id = payload.get("source_key"), payload.get("input_id")
     require(type(message) is dict and message.get("id") == export
-            and payload.get("parent_public_message_id") == parent
-            and payload.get("scope") == ledger.scope and payload.get("kind") in {"final", "progress"}
-            and wire_id(payload.get("source_key")) and wire_id(payload.get("input_id")),
+            and payload.get("parent_public_message_id") == parent and payload.get("scope") == scope
+            and kind in {"final", "progress"} and wire_id(source_key) and wire_id(input_id),
             "ledger_adoption_scope")
-    row = db.execute("SELECT data FROM inputs WHERE remote_id=? AND public_id=?",
-                     (payload["input_id"], parent)).fetchone()
+    require(require_adoption(source, scope, parent, kind, source_key, input_id, message) == payload,
+            "ledger_adoption_scope")
+    row = db.execute("SELECT data FROM inputs WHERE remote_id=? AND public_id=?", (input_id, parent)).fetchone()
     require(row is not None, "ledger_adoption_parent")
     data = json.loads(row[0])
-    require(not data.get("settled") and data.get("account_id") == ledger.scope["account_id"]
-            and data.get("chat_id") == ledger.scope["chat_id"]
-            and data.get("public_thread_id") == ledger.scope["public_thread_id"], "ledger_adoption_parent")
-    db.execute("INSERT INTO exports(export_id,input_id,kind,source_key,message) VALUES(?,?,?,?,?)",
-               (export, payload["input_id"], payload["kind"], payload["source_key"], canonical(message).decode()))
+    check_parent(data, parent, scope, "ledger_adoption_parent")
+    require(not data.get("settled"), "ledger_adoption_parent")
+    require(not db.execute("SELECT 1 FROM exports WHERE source_key=?", (source_key,)).fetchone(),
+            "ledger_adoption_source_conflict")
+    if apply:
+        db.execute("INSERT INTO exports(export_id,input_id,kind,source_key,message) VALUES(?,?,?,?,?)",
+                   (export, input_id, kind, source_key, canonical(message).decode()))
 
 
-def install_inventory(bundle, account, generation, manifest, fenced_epoch, bindings, adoptions):
-    """Import under stopped custody using adapter-ledger scopes from the reviewed manifest."""
-    from .ledger import Ledger
-
-    proof = inventory(bundle, account, generation, manifest, fenced_epoch)
-    policies = {row["scope"]["binding_id"]: row for row in proof["policies"]}
-    require(policies.keys() == bindings.keys(), "ledger_inventory_binding_set")
-    by_binding = {binding: [] for binding in bindings}
-    for entry in proof["receipts"]:
-        by_binding[entry["scope"]["binding_id"]].append(entry)
-    handback = {"cut_generation": generation, "inventory_digest": bundle["digest"], "fenced_epoch": fenced_epoch}
-    check = []
-    for binding, target in bindings.items():
-        scope, path = target["scope"], target["path"]
-        row = policies[binding]
-        require(scope["account_id"] == row["scope"]["account_id"]
-                and scope["chat_id"] == row["scope"]["chat_id"]
-                and target["binding_generation"] == row["binding_generation"],
-                "ledger_inventory_policy_scope")
-        receipts = by_binding[binding]
-        require(all(entry_matches_ledger(entry, scope) for entry in receipts), "ledger_inventory_receipt_scope")
-        ledger = Ledger(path, scope)
-        installed = ledger.reversal_receipts
-        previous = installed and installed["applications"].get(str(generation))
-        if previous:
-            require(previous == handback and all(entry in installed["receipts"] for entry in receipts),
-                    "ledger_inventory_readback")
-        check.append((ledger, receipts, bool(previous)))
-    # Preview every target before persisting any. A retry in the stopped route
-    # resumes imports after a crash between individual ledgers.
-    for ledger, receipts, already_applied in check:
-        if already_applied:
-            continue
-        with ledger.connect() as db:
-            db.execute("BEGIN IMMEDIATE")
-            admitted = {entry["source"]["key"]["export_id"] for entry in receipts}
-            pending = {export for export, in db.execute(
-                "SELECT export_id FROM exports WHERE outcome IS NULL OR outcome='uncertain'"
-            )}
-            require(pending <= admitted, "ledger_inventory_unaccounted_exports")
-            reconcile(ledger, db, receipts, adoptions)
-            db.rollback()
-    for ledger, receipts, already_applied in check:
-        if already_applied:
-            continue
-        with ledger.connect() as db:
-            db.execute("BEGIN IMMEDIATE")
-            reconcile(ledger, db, receipts, adoptions)
-        persist_ledger(ledger.path, ledger.scope, handback, receipts)
-    for ledger, _, _ in check:
-        installed = load_ledger(ledger.path, ledger.scope)
-        require(installed["applications"].get(str(generation)) == handback, "ledger_inventory_readback")
-    return dict(handback, version=1, account_id=account, bindings=sorted(bindings))
+def stopped_ledger(path):
+    try:
+        info = path.lstat()
+    except FileNotFoundError:
+        return nullcontext(None)
+    require(stat.S_ISREG(info.st_mode) and info.st_uid == os.geteuid() and not info.st_mode & 0o077,
+            "ledger_permissions")
+    # Stopped adapter ledgers use a rollback journal. Refuse recovery or a
+    # WAL snapshot here; immutable SQLite never writes database side files.
+    for suffix in ("-journal", "-wal"):
+        require(not os.path.lexists(str(path) + suffix), "ledger_recovery_required")
+    return closing(sqlite3.connect(path.resolve().as_uri() + "?mode=ro&immutable=1", uri=True))
 
 
-def install_from_registry(registry, request):
-    """Resolve the actual reader's ledger paths from its private binding files."""
+def review_from_registry(registry, request):
+    """Return a checked rollback plan without creating or changing Legacy files."""
     proof = inventory(request["bundle"], request["account_id"], request["cut_generation"],
                       request["manifest_digest"], request["fenced_epoch"])
-    expected = request["bindings"]
+    expected, adoptions = request["bindings"], request["adoptions"]
+    count_records(expected, adoptions)
+    require(type(expected) is dict and type(adoptions) is dict, "ledger_inventory_shape")
     actual = {}
-    for location, document in registry._documents():
+    for location, document in registry._documents(max_bytes=MAX_JSON_BYTES):
         require(isinstance(document, dict), "ledger_binding_invalid")
         scope = document["scope"]
         if scope["account_id"] != request["account_id"]:
@@ -311,8 +290,15 @@ def install_from_registry(registry, request):
         physical = scope["chat_id"], scope["public_thread_id"]
         require(physical not in actual, "ledger_duplicate_binding")
         actual[physical] = (location, document)
-    bindings = {}
-    projections = {}
+
+    by_binding = {binding: [] for binding in expected}
+    for entry in proof["receipts"]:
+        binding = entry["scope"]["binding_id"]
+        require(binding in by_binding, "ledger_inventory_binding_set")
+        by_binding[binding].append(entry)
+    handback = {"cut_generation": request["cut_generation"], "inventory_digest": request["bundle"]["digest"],
+                "fenced_epoch": request["fenced_epoch"]}
+    targets = {}
     for row in proof["policies"]:
         binding = row["scope"]["binding_id"]
         review = expected.get(binding)
@@ -321,60 +307,34 @@ def install_from_registry(registry, request):
         physical = review["chat_id"], review["public_thread_id"]
         require(physical in actual, "ledger_binding_missing")
         location, doc = actual.pop(physical)
-        bindings[binding] = {"scope": doc["scope"], "path": registry._ledger_path(doc),
-                             "binding_generation": row["binding_generation"]}
         policy = row["policy"]
         settings = policy["settings"]
         verified = (policy["revision"] > 0 and settings["owner_only_verified"]
                     and settings["has_listed_participants"] == bool(doc["participants"])
                     and review["participant_digest"] == participant_digest(location, doc))
-        # The installed reader uses its own immutable file scope. The host
-        # applies this projection to the reviewed binding before starting it.
-        projections[binding] = {"scope": physical, "location": location,
-                                "owner_only_verified": verified, "revision": policy["revision"]}
-    require(bindings.keys() == expected.keys(), "ledger_inventory_binding_set")
-    readback = install_inventory(
-        request["bundle"], request["account_id"], request["cut_generation"],
-        request["manifest_digest"], request["fenced_epoch"], bindings, request["adoptions"],
-    )
-    for projection in projections.values():
-        location = projection.pop("location")
-        if location.startswith("static:"):
-            require(not projection["owner_only_verified"], "ledger_static_policy_projection")
-            continue
-        write_policy(location, projection["owner_only_verified"])
-    return dict(readback, policy_projections=projections)
-
-
-def write_policy(location, verified):
-    import os
-    from pathlib import Path
-    from tempfile import NamedTemporaryFile
-    from .config import private_json
-
-    path = Path(location)
-    binding = private_json(path)
-    if binding.get("owner_only_verified", False) == verified:
-        return
-    binding["owner_only_verified"] = verified
-    with NamedTemporaryFile(dir=path.parent, prefix=".reversal-policy-", delete=False) as file:
-        temporary = Path(file.name)
-        try:
-            file.write(canonical(binding) + b"\n")
-            file.flush()
-            os.fsync(file.fileno())
-            os.replace(temporary, path)
-            fd = os.open(path.parent, os.O_RDONLY | os.O_DIRECTORY)
-            try:
-                os.fsync(fd)
-            finally:
-                os.close(fd)
-        finally:
-            temporary.unlink(missing_ok=True)
-    require(private_json(path).get("owner_only_verified") == verified, "ledger_policy_readback")
+        require(not location.startswith("static:") or not verified, "ledger_static_policy_projection")
+        scope, path = doc["scope"], Path(registry._ledger_path(doc))
+        require(str(path) == review["ledger_path"] and location == review["binding_path"],
+                "ledger_inventory_target_path")
+        receipts = by_binding[binding]
+        installed = load_ledger(path, scope)
+        record = ledger_record(scope, installed, handback, receipts)
+        admitted = {entry["source"]["key"]["export_id"] for entry in receipts}
+        with stopped_ledger(path) as db:
+            if db is not None:
+                identity = json.dumps({"schema": 1, "scope": scope}, sort_keys=True, separators=(",", ":"))
+                require(db.execute("SELECT identity FROM ledger_scope WHERE singleton=1").fetchone() == (identity,),
+                        "ledger_scope_changed")
+                pending = db.execute("SELECT export_id FROM exports WHERE outcome IS NULL OR outcome='uncertain'")
+                require(all(export in admitted for export, in pending), "ledger_inventory_unaccounted_exports")
+            reconcile(db, scope, receipts, adoptions)
+        targets[binding] = dict(scope=scope, path=path, receipts=receipts, record=record, location=location,
+                                owner_only_verified=verified)
+    require(targets.keys() == expected.keys(), "ledger_inventory_binding_set")
+    return dict(handback, version=1, account_id=request["account_id"], bindings=sorted(targets)), targets
 
 
 def participant_digest(location, document):
     from .config import private_json
-    participants = document["participants"] if location.startswith("static:") else private_json(location).get("participants", [])
+    participants = document["participants"] if location.startswith("static:") else private_json(location, max_bytes=MAX_JSON_BYTES).get("participants", [])
     return digest(participants)

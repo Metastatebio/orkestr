@@ -1,10 +1,14 @@
+from io import BytesIO
 import json
 from pathlib import Path
 import tempfile
+from types import SimpleNamespace
 import unittest
+from unittest.mock import patch
 
 from v2.compat.v1_runtime.ledger import Ledger
-from v2.compat.v1_runtime.reversal_receipts import digest, inventory, persist_ledger, reconcile
+from v2.compat.v1_runtime import reversal_receipts as receipts
+from v2.compat.v1_runtime.reversal_receipts import digest, inventory, reconcile
 
 
 ACCOUNT = "fixture-account"
@@ -52,13 +56,39 @@ class ReversalReceipts(unittest.TestCase):
         self.path = Path(directory.name) / "ledger.sqlite3"
         self.ledger = Ledger(self.path, SCOPE)
 
-    def put(self, parent, export=None):
+    def put(self, parent, export=None, *, text="fixture reply", ledger=None):
+        ledger = ledger or self.ledger
         data = dict(SCOPE, public_id=parent, remote_id="input-" + parent, text="fixture")
-        with self.ledger.connect() as db:
+        with ledger.connect() as db:
             db.execute("INSERT INTO inputs VALUES(?,?,?,?)", (parent, "fixture", data["remote_id"], json.dumps(data)))
             if export:
-                self.ledger._export(db, data, "final", "final:" + data["remote_id"],
-                                    {"id": export, "role": "assistant", "text": "fixture reply"})
+                ledger._export(db, data, "final", "final:" + data["remote_id"],
+                                    {"id": export, "role": "assistant", "text": text})
+
+    def record(self, entries):
+        sidecar = receipts.ledger_path(self.path)
+        sidecar.write_bytes(receipts.ledger_record(SCOPE, receipts.load_ledger(self.path, SCOPE), HANDOFF, entries))
+        sidecar.chmod(0o600)
+
+    def registry_request(self, entries):
+        binding_path = self.path.with_name("fixture-binding.json")
+        binding_path.write_text('{"participants":[],"owner_only_verified":true}')
+        binding_path.chmod(0o600)
+        registry = SimpleNamespace(
+            _documents=lambda **_: [(str(binding_path), {"scope": SCOPE, "participants": []})],
+            _ledger_path=lambda _: self.path,
+        )
+        request = {
+            "bundle": package(entries), "account_id": ACCOUNT, "cut_generation": 7,
+            "manifest_digest": MANIFEST, "fenced_epoch": 2, "adoptions": {},
+            "bindings": {BINDING: {"binding_generation": 1, "chat_id": CHAT,
+                                   "public_thread_id": THREAD, "participant_digest": digest([]),
+                                   "binding_path": str(binding_path), "ledger_path": str(self.path)}},
+        }
+        return registry, request
+
+    def snapshot(self):
+        return {path.name: (path.read_bytes(), path.stat().st_mtime_ns) for path in self.path.parent.iterdir()}
 
     def test_terminal_receipt_applies_to_present_and_later_exports(self):
         ids = ["provider-" + str(i) for i in range(35)]
@@ -67,16 +97,20 @@ class ReversalReceipts(unittest.TestCase):
         self.put("a", "export-now")
         bundle = package([now, later])
         validated = inventory(bundle, ACCOUNT, 7, MANIFEST, 2)
-        persist_ledger(self.path, SCOPE, HANDOFF, validated["receipts"])
+        with self.ledger.connect() as db:
+            db.execute("BEGIN IMMEDIATE")
+            reconcile(db, SCOPE, validated["receipts"], writer=self.ledger)
+        self.record(validated["receipts"])
         restored = Ledger(self.path, SCOPE)
         self.assertEqual(restored.messages(), [])
-        self.put("b", "export-later")
+        self.put("b", "export-later", ledger=restored)
+        before = self.snapshot()
         self.assertEqual(restored.messages(), [])
+        self.assertEqual(self.snapshot(), before)
         with restored.connect() as db:
             for outcome, ack in db.execute("SELECT outcome,ack FROM exports"):
                 self.assertEqual(outcome, "delivered")
                 self.assertEqual(json.loads(ack)["connectorMessageIds"], ids)
-        persist_ledger(self.path, SCOPE, HANDOFF, validated["receipts"])
         self.assertEqual(Ledger(self.path, SCOPE).messages(), [])
 
     def test_stale_epoch_hole_and_wrong_parent_refuse(self):
@@ -89,9 +123,9 @@ class ReversalReceipts(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "delivery_proof_missing_export"):
             inventory({"digest": digest(proof), "inventory": proof}, ACCOUNT, 7, MANIFEST, 2)
         self.put("different", "export")
-        persist_ledger(self.path, SCOPE, HANDOFF, [receipt])
+        registry, request = self.registry_request([receipt])
         with self.assertRaisesRegex(ValueError, "ledger_receipt_parent"):
-            Ledger(self.path, SCOPE).messages()
+            receipts.review_from_registry(registry, request)
 
     def test_adoption_is_once_and_uses_original_export_id(self):
         self.put("a")
@@ -100,43 +134,87 @@ class ReversalReceipts(unittest.TestCase):
                     "message": {"id": "export", "role": "assistant", "text": "original"}}
         ref = "sha256:" + digest(original)
         receipt = entry("export", "a", {"kind": "unsent", "adoption_ref": ref})
-        persist_ledger(self.path, SCOPE, HANDOFF, [receipt])
-        ledger = Ledger(self.path, SCOPE)
-        with ledger.connect() as db:
+        registry, request = self.registry_request([receipt])
+        request["adoptions"][ref] = original
+        before = self.snapshot()
+        receipts.review_from_registry(registry, request)
+        self.assertEqual(self.snapshot(), before)
+        with self.ledger.connect() as db:
             db.execute("BEGIN IMMEDIATE")
-            reconcile(ledger, db, [receipt], {ref: original})
-            reconcile(ledger, db, [receipt], {ref: original})
-        messages = ledger.messages()
+            reconcile(db, SCOPE, [receipt], request["adoptions"], writer=self.ledger)
+            reconcile(db, SCOPE, [receipt], request["adoptions"], writer=self.ledger)
+        self.record([receipt])
+        messages = Ledger(self.path, SCOPE).messages()
         self.assertEqual([msg["id"] for msg in messages], ["input-a", "export"])
+        self.assertEqual(messages[-1]["text"], "original")
 
-    def test_installer_reads_back_authoritative_binding_and_retries(self):
-        from types import SimpleNamespace
-        from v2.compat.v1_runtime.reversal_receipts import install_from_registry
+    def test_existing_unsent_export_requires_exact_approved_body(self):
+        self.put("a", "export", text="different body")
+        with self.ledger.connect() as db:
+            message = json.loads(db.execute("SELECT message FROM exports").fetchone()[0])
+        original = {"scope": SCOPE, "parent_public_message_id": "a", "kind": "final",
+                    "source_key": "final:input-a", "input_id": "input-a",
+                    "message": dict(message, text="approved original")}
+        ref = "sha256:" + digest(original)
+        receipt = entry("export", "a", {"kind": "unsent", "adoption_ref": ref})
+        registry, request = self.registry_request([receipt])
+        request["adoptions"][ref] = original
+        before = self.snapshot()
+        with self.assertRaisesRegex(ValueError, "ledger_adoption_digest"):
+            receipts.review_from_registry(registry, request)
+        self.assertEqual(self.snapshot(), before)
+        with self.ledger.connect() as db:
+            db.execute("UPDATE exports SET message=?", (json.dumps(original["message"]),))
+        receipts.review_from_registry(registry, request)
+        self.record([receipt])
+        reader = Ledger(self.path, SCOPE)
+        self.assertEqual(reader.messages()[-1]["text"], "approved original")
+        with self.ledger.connect() as db:
+            db.execute("UPDATE exports SET message=?", (json.dumps(message),))
+        with self.assertRaisesRegex(ValueError, "ledger_adoption_digest"):
+            reader.messages()
 
+    def test_reader_previews_terminal_ack_and_policy_projection_without_writes(self):
         receipt = entry("export", "a", {"kind": "silent", "terminal": "suppressed", "cause": "policy"})
         self.put("a", "export")
-        binding_path = self.path.with_name("fixture-binding.json")
-        binding_path.write_text('{"participants":[],"owner_only_verified":true}')
-        binding_path.chmod(0o600)
-        registry = SimpleNamespace(
-            _documents=lambda: [(str(binding_path), {"scope": SCOPE, "participants": []})],
-            _ledger_path=lambda _: self.path,
-        )
-        request = {
-            "bundle": package([receipt]), "account_id": ACCOUNT, "cut_generation": 7,
-            "manifest_digest": MANIFEST, "fenced_epoch": 2, "adoptions": {},
-            "bindings": {BINDING: {"binding_generation": 1, "chat_id": CHAT,
-                                   "public_thread_id": THREAD, "participant_digest": digest([])}},
-        }
-        result = install_from_registry(registry, request)
+        registry, request = self.registry_request([receipt])
+        before = self.snapshot()
+        result, targets = receipts.review_from_registry(registry, request)
         self.assertEqual(result["inventory_digest"], request["bundle"]["digest"])
-        self.assertEqual(result, install_from_registry(registry, request))
-        self.assertFalse(result["policy_projections"][BINDING]["owner_only_verified"])
-        self.assertFalse(json.loads(binding_path.read_bytes())["owner_only_verified"])
-        self.assertEqual(Ledger(self.path, SCOPE).messages(), [])
+        self.assertEqual(result, receipts.review_from_registry(registry, request)[0])
+        self.assertFalse(targets[BINDING]["owner_only_verified"])
+        self.assertEqual(self.snapshot(), before)
+        with self.ledger.connect() as db:
+            self.assertEqual(db.execute("SELECT outcome,ack FROM exports").fetchone(), (None, None))
+        self.path.unlink()
+        before = self.snapshot()
+        receipts.review_from_registry(registry, request)
+        self.assertEqual(self.snapshot(), before)
         request["bindings"][BINDING]["binding_generation"] = 2
         with self.assertRaisesRegex(ValueError, "ledger_binding_generation"):
-            install_from_registry(registry, request)
+            receipts.review_from_registry(registry, request)
+
+    def test_rejects_oversized_input_before_json_parsing(self):
+        with patch.object(receipts, "MAX_JSON_BYTES", 32):
+            stream = BytesIO(b" " * 64 + b"{}")
+            with self.assertRaisesRegex(ValueError, "reversal_json_size"):
+                receipts.read_json(stream)
+            self.assertEqual(stream.tell(), 33)
+            self.assertEqual(receipts.read_json(BytesIO(b" " * 30 + b"{}")), {})
+            sidecar = receipts.ledger_path(self.path)
+            sidecar.write_bytes(b" " * 64 + b"{}")
+            sidecar.chmod(0o600)
+            with self.assertRaisesRegex(ValueError, "private_file_size"):
+                receipts.load_ledger(self.path, SCOPE)
+
+    def test_small_input_with_too_many_records_is_refused(self):
+        rows = [entry(f"export-{i}", f"parent-{i}",
+                      {"kind": "silent", "terminal": "suppressed", "cause": "policy"}) for i in range(10)]
+        bundle = package(rows)
+        self.assertLess(len(receipts.canonical(bundle)), receipts.MAX_JSON_BYTES)
+        with patch.object(receipts, "MAX_RECORDS", 16):
+            with self.assertRaisesRegex(ValueError, "reversal_record_count"):
+                inventory(bundle, ACCOUNT, 7, MANIFEST, 2)
 
     def test_existing_acceptance_must_match_the_ordered_ids(self):
         self.put("a", "export")
@@ -146,11 +224,11 @@ class ReversalReceipts(unittest.TestCase):
         with self.ledger.connect() as db:
             db.execute("BEGIN IMMEDIATE")
             with self.assertRaisesRegex(ValueError, "reversal_ack_conflict"):
-                reconcile(self.ledger, db, [conflict])
+                reconcile(db, SCOPE, [conflict], writer=self.ledger)
         equivalent = entry("export", "a", {"kind": "sent", "provider_ids": ["one", "two"], "confirmed_ms": 14})
         with self.ledger.connect() as db:
             db.execute("BEGIN IMMEDIATE")
-            reconcile(self.ledger, db, [equivalent])
+            reconcile(db, SCOPE, [equivalent], writer=self.ledger)
             outcome, ack = db.execute("SELECT outcome,ack FROM exports").fetchone()
             self.assertEqual(outcome, "delivered")
             self.assertEqual(json.loads(ack)["outboxJobId"], "native-job")
