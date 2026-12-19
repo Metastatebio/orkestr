@@ -69,7 +69,14 @@ pub(crate) fn arrival(data: &InputState) -> Option<f64> {
         .into_iter()
         .flatten()
         .reduce(f64::min)?;
-    Some(earliest - if data.continued() { LEGACY_CONTINUED_MARGIN_S } else { 0.0 })
+    Some(
+        earliest
+            - if data.continued() {
+                LEGACY_CONTINUED_MARGIN_S
+            } else {
+                0.0
+            },
+    )
 }
 
 /// `recovery.too_old`.
@@ -132,8 +139,12 @@ impl<C: CoreView> Pass<'_, C> {
                     return self.wait_or_close(data, reason, "release_hold_queued");
                 }
                 if let Some(message) = data.intake_message().map(str::to_owned) {
-                    self.retire(&message, "adapter-release-close:", "adapter_closed_release_hold")
-                        .await?;
+                    self.retire(
+                        &message,
+                        "adapter-release-close:",
+                        "adapter_closed_release_hold",
+                    )
+                    .await?;
                 }
                 self.finish_silently(data, "held").await;
                 return Ok(true);
@@ -307,11 +318,17 @@ impl<C: CoreView> Pass<'_, C> {
 
     /// `recovery.retire_original`: True when Core retired the original.
     async fn retire_original(&mut self, data: &mut InputState) -> Flow<bool> {
-        let Some(message) = data.intake_message().filter(|m| !m.is_empty()).map(str::to_owned)
+        let Some(message) = data
+            .intake_message()
+            .filter(|m| !m.is_empty())
+            .map(str::to_owned)
         else {
             return Ok(data.intake.is_none() && data.window.is_none());
         };
-        match self.retire(&message, "adapter-readmit:", "adapter_readmit").await? {
+        match self
+            .retire(&message, "adapter-readmit:", "adapter_readmit")
+            .await?
+        {
             Some(receipt) => {
                 data.retired_original = Some(receipt);
                 Ok(true)

@@ -127,7 +127,11 @@ impl<C: CoreView> Pass<'_, C> {
     }
 
     /// `auto_steer.adopt`: record Core's receipt, then decide.
-    async fn adopt_steer(&mut self, row: &mut InputState, receipt: Value) -> Result<(), SteerError> {
+    async fn adopt_steer(
+        &mut self,
+        row: &mut InputState,
+        receipt: Value,
+    ) -> Result<(), SteerError> {
         if let Some(Value::Object(steer)) = &mut row.steer {
             steer.insert("receipt".into(), receipt.clone());
             steer.insert("receipt_at".into(), json!(self.now));
@@ -143,12 +147,7 @@ impl<C: CoreView> Pass<'_, C> {
         let key = text(field(steer_field(row, "request"), "control"), "request_key")
             .unwrap_or_default()
             .to_owned();
-        let Some(value) = self
-            .core
-            .steering(&key)
-            .await
-            .map_err(SteerError::Core)?
-        else {
+        let Some(value) = self.core.steering(&key).await.map_err(SteerError::Core)? else {
             return Ok(None);
         };
         if text(field(Some(&value), "receipt"), "request_key") != Some(key.as_str())
@@ -162,8 +161,14 @@ impl<C: CoreView> Pass<'_, C> {
 
     /// `auto_steer.run_running`.
     async fn run_running(&mut self, row: &InputState) -> Result<bool, SteerError> {
-        let run = text(row.steer.as_ref(), "run_id").unwrap_or_default().to_owned();
-        let deep = self.core.deep_status(&run).await.map_err(SteerError::Core)?;
+        let run = text(row.steer.as_ref(), "run_id")
+            .unwrap_or_default()
+            .to_owned();
+        let deep = self
+            .core
+            .deep_status(&run)
+            .await
+            .map_err(SteerError::Core)?;
         Ok(deep.is_some_and(|d| {
             text(Some(&d), "run_id") == Some(run.as_str())
                 && !TERMINAL_RUN_PHASES.contains(&text(Some(&d), "phase").unwrap_or_default())
@@ -183,7 +188,9 @@ impl<C: CoreView> Pass<'_, C> {
                 steer.insert("retire".into(), retire);
             }
         }
-        let message = text(Some(&receipt), "message_id").unwrap_or_default().to_owned();
+        let message = text(Some(&receipt), "message_id")
+            .unwrap_or_default()
+            .to_owned();
         let body = steer_field(row, "retire").cloned().unwrap_or(Value::Null);
         let value = match self.core.retire(&message, &body).await {
             Ok(value) => value,
@@ -267,7 +274,9 @@ impl<C: CoreView> Pass<'_, C> {
 
     /// `auto_steer_store.steered`: the running turn acknowledged it.
     async fn steered(&mut self, row: &mut InputState, audit: Value) {
-        let head_id = text(row.steer.as_ref(), "head").unwrap_or_default().to_owned();
+        let head_id = text(row.steer.as_ref(), "head")
+            .unwrap_or_default()
+            .to_owned();
         let mut record = match row.steer.take() {
             Some(Value::Object(steer)) => steer,
             _ => Map::new(),
@@ -279,9 +288,11 @@ impl<C: CoreView> Pass<'_, C> {
         row.absorbed_into = Some(head_id.clone());
         row.steered = Some(Value::Object(record));
         if let Some(mut head) = self.core.row(&head_id).await {
-            if let Some(outcome) = head.settled.as_ref().map(|s| {
-                text(Some(s), "outcome").unwrap_or("delivered").to_owned()
-            }) {
+            if let Some(outcome) = head
+                .settled
+                .as_ref()
+                .map(|s| text(Some(s), "outcome").unwrap_or("delivered").to_owned())
+            {
                 self.settle(row, &outcome).await;
             } else {
                 let mut steered = match head.steered.take() {

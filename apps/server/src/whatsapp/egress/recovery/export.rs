@@ -9,8 +9,8 @@ use super::{canonical_uuid, field, int, text, token, truthy, CoreView, Pass};
 use crate::whatsapp::egress::adapter_exports::{scrub, Audience};
 use crate::whatsapp::egress::identity::{uuid5, NOTICE};
 use crate::whatsapp::egress::notices::{
-    self, language_for, refusal_code, technical_audience, Continuation, Lang,
-    NoticeOverride, Refusal, SetupExhausted, Template, Value as Fmt,
+    self, language_for, refusal_code, technical_audience, Continuation, Lang, NoticeOverride,
+    Refusal, SetupExhausted, Template, Value as Fmt,
 };
 use serde_json::{json, Value};
 use uuid::Uuid;
@@ -71,7 +71,11 @@ pub struct Refuse {
 
 /// `notices.language_for` of the input.
 pub fn language<C>(pass: &Pass<'_, C>, data: &InputState) -> Lang {
-    language_for(data.text.as_deref(), data.origin.is_none(), &pass.binding.recent)
+    language_for(
+        data.text.as_deref(),
+        data.origin.is_none(),
+        &pass.binding.recent,
+    )
 }
 
 impl<C: CoreView> Pass<'_, C> {
@@ -121,11 +125,14 @@ impl<C: CoreView> Pass<'_, C> {
                 )
             })
             .collect();
-        let notice = how.notice.as_ref().and_then(|n| match (&n.template, &n.text) {
-            (Some((template, _)), _) => Some(NoticeOverride::Template(*template, &formatted)),
-            (None, Some(text)) => Some(NoticeOverride::Text(text)),
-            (None, None) => None,
-        });
+        let notice = how
+            .notice
+            .as_ref()
+            .and_then(|n| match (&n.template, &n.text) {
+                (Some((template, _)), _) => Some(NoticeOverride::Template(*template, &formatted)),
+                (None, Some(text)) => Some(NoticeOverride::Text(text)),
+                (None, None) => None,
+            });
         let capacity = text(data.deep_failure_cause.as_ref(), "cause") == Some("model_capacity");
         let input = Refusal {
             reason: &reason,
@@ -133,7 +140,10 @@ impl<C: CoreView> Pass<'_, C> {
             post: truthy(data.post.as_ref()),
             digest: truthy(data.digest.as_ref()),
             timer_label: label.as_deref(),
-            retry_withheld: data.retry_withheld.as_deref().is_some_and(|w| !w.is_empty()),
+            retry_withheld: data
+                .retry_withheld
+                .as_deref()
+                .is_some_and(|w| !w.is_empty()),
             continued: data.continued(),
             steered: data.steered_ids().len(),
             carried: data.carried_ids().len(),

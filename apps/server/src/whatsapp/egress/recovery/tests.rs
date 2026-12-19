@@ -194,7 +194,11 @@ impl CoreView for Stub {
     }
 
     async fn steering(&mut self, _request_key: &str) -> Result<Option<Value>, CoreError> {
-        Ok(self.snapshot.get("steering").filter(|v| !v.is_null()).cloned())
+        Ok(self
+            .snapshot
+            .get("steering")
+            .filter(|v| !v.is_null())
+            .cloned())
     }
 
     async fn claim_model_alert(&mut self, model: &str, now: f64) -> bool {
@@ -286,8 +290,7 @@ async fn replay(timeline: &Value, t0: f64, conversation: &str) -> Result<(), Str
         ..Stub::default()
     };
     for (model, at) in config["model_alerts"].as_object().unwrap() {
-        stub.alerts
-            .insert(model.clone(), t0 + at.as_f64().unwrap());
+        stub.alerts.insert(model.clone(), t0 + at.as_f64().unwrap());
     }
     for (index, step) in timeline["steps"].as_array().unwrap().iter().enumerate() {
         let label = format!("{name} step {index} at {}", step["at"]);
@@ -363,7 +366,9 @@ async fn replay(timeline: &Value, t0: f64, conversation: &str) -> Result<(), Str
             }
         }
         let mismatch = |what: &str, found: &Value, expected: &Value| {
-            Err(format!("{label}: {what}\n  rust:   {found}\n  python: {expected}"))
+            Err(format!(
+                "{label}: {what}\n  rust:   {found}\n  python: {expected}"
+            ))
         };
         if result != step["result"] {
             return mismatch("outcome", &result, &step["result"]);
@@ -398,7 +403,12 @@ async fn timelines_match_the_pinned_adapter() {
             failures.push(failure);
         }
     }
-    assert!(failures.is_empty(), "{} timelines differ:\n{}", failures.len(), failures.join("\n"));
+    assert!(
+        failures.is_empty(),
+        "{} timelines differ:\n{}",
+        failures.len(),
+        failures.join("\n")
+    );
 }
 
 #[test]
@@ -447,8 +457,14 @@ fn constants_match_the_pinned_adapter() {
         c["waiting_behind_stamp_s"].as_f64(),
         Some(expiry::WAITING_BEHIND_STAMP_S)
     );
-    assert_eq!(c["steer_max_hold_s"].as_f64(), Some(steer::STEER_MAX_HOLD_S));
-    assert_eq!(c["reserved_grace_s"].as_f64(), Some(steer::RESERVED_GRACE_S));
+    assert_eq!(
+        c["steer_max_hold_s"].as_f64(),
+        Some(steer::STEER_MAX_HOLD_S)
+    );
+    assert_eq!(
+        c["reserved_grace_s"].as_f64(),
+        Some(steer::RESERVED_GRACE_S)
+    );
     // The model-facing carry notes are composed in place; pin their text.
     let carried = carry::text("x".into(), &[]);
     assert_eq!(carried, "x");

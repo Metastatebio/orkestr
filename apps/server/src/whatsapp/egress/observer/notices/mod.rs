@@ -1,0 +1,418 @@
+//! Refusal and continuation notices of a Core-owned binding.
+//!
+//! The slice follows each WhatsApp input Core admitted for the binding and
+//! runs the decisions of [`crate::whatsapp::egress::recovery`] on the
+//! serial head every pass: wait, retry, continue in a new turn, close with
+//! one notice, or settle silently. Notices become queue actions (route path,
+//! compact footer). Input retirements run in process through [`Effects`]
+//! only while Core sends for the binding; a re-admission or continuation is
+//! returned as a [`CoreAction::Readmit`] with its full request in
+//! [`State::admissions`], and the caller reports Core's receipt back with
+//! [`State::admitted`]. Rows, alert cooldowns and recovery reservations are
+//! an in-memory cache: after a restart the inputs are listed again and
+//! their clocks start over.
+
+mod bridge;
+pub mod effects;
+
+use super::{Action, CoreAction, CoreView, ObserverError, Pass};
+use crate::whatsapp::egress::kinds;
+use crate::whatsapp::egress::notices::{self, Lang};
+use crate::whatsapp::egress::producer::Output;
+use crate::whatsapp::egress::recovery::export::NoticeExport;
+use crate::whatsapp::egress::recovery::observe::{Observation, Outcome};
+use crate::whatsapp::egress::recovery::{self, InputState};
+use crate::whatsapp::egress::relay::{self, ChunkInput, Delivery, Entry};
+pub use effects::{Effects, StoreEffects};
+use serde_json::json;
+use std::collections::{BTreeMap, BTreeSet};
+
+/// Journal pages one observation reads (`worker.OBSERVE_PAGES`).
+const OBSERVE_PAGES: usize = 20;
+/// Completed rows kept for steered and grouped lookups.
+const KEPT_COMPLETED: usize = 64;
+
+/// A re-admission or continuation the caller submits as an owner message
+/// (`intake.admit`: `POST /messages`).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Admission {
+    /// The Core message of the input's first attempt (the row identity).
+    pub input: String,
+    pub text: String,
+    /// The retired earlier attempt (`retry_of`).
+    pub retry_of: Option<String>,
+    /// `expected_provider_generation` of a continuation.
+    pub expected_provider_generation: Option<i64>,
+    /// `continuation_source_run_id` of a deadline, release or server continuation.
+    pub continuation_source_run_id: Option<String>,
+}
+
+/// The slice's rebuildable state for one binding.
+#[derive(Debug, Default)]
+pub struct State {
+    /// Followed inputs in Core sequence order.
+    pub rows: Vec<InputState>,
+    /// The last listed input sequence.
+    pub after_sequence: i64,
+    /// The chat language memory (`notices.remember`).
+    pub recent: Vec<Lang>,
+    /// Model alert cooldowns by model.
+    pub alerts: BTreeMap<String, f64>,
+    /// Windows whose one model recovery is reserved.
+    pub reserved: BTreeSet<String>,
+    /// Admissions waiting for the caller.
+    pub admissions: Vec<Admission>,
+}
+
+impl State {
+    /// The caller admitted `input` again: Core's receipt and, when known,
+    /// the window it was admitted to.
+    pub fn admitted(
+        &mut self,
+        input: &str,
+        message_id: &str,
+        event_id: &str,
+        sequence: i64,
+        window_id: Option<&str>,
+        now_ms: i64,
+    ) {
+        self.admissions.retain(|a| a.input != input);
+        if let Some(row) = self.rows.iter_mut().find(|r| r.remote_id == input) {
+            row.intake = Some(json!({
+                "message_id": message_id, "event_id": event_id, "sequence": sequence,
+            }));
+            row.cursor = Some(sequence - 1);
+            row.phase = "admitted".into();
+            row.admitted_at = Some(now_ms as f64 / 1000.0);
+            row.window = Some(match window_id {
+                Some(id) => json!({"window_id": id}),
+                None => json!({}),
+            });
+        }
+    }
+}
+
+fn view_error(error: super::ViewError) -> recovery::CoreError {
+    let code = if error.status == Some(409) {
+        "window_reconciling".to_owned()
+    } else if error.status.is_some() {
+        "unexpected_status".to_owned()
+    } else {
+        error.code
+    };
+    recovery::CoreError {
+        code,
+        status: error.status,
+    }
+}
+
+/// One pass of the notice slice with the production effects.
+pub async fn step<V: CoreView>(
+    pass: &Pass<'_, V>,
+    state: &mut State,
+) -> Result<Vec<Action>, ObserverError> {
+    let mut effects = StoreEffects::new(pass.binding);
+    step_with(pass, state, &mut effects).await
+}
+
+/// One pass of the notice slice.
+pub async fn step_with<V: CoreView, E: Effects>(
+    pass: &Pass<'_, V>,
+    state: &mut State,
+    effects: &mut E,
+) -> Result<Vec<Action>, ObserverError> {
+    discover(pass, state).await?;
+    let Some(index) = state.rows.iter().position(|r| r.phase != "completed") else {
+        return Ok(Vec::new());
+    };
+    let mut head = state.rows[index].clone();
+    let seen = observe(pass, &mut head).await?;
+    let binding = recovery::Binding {
+        conversation: pass.binding.conversation.to_string(),
+        owner_only: false,
+        scrub_paths: pass.binding.audience.scrub_paths,
+        release_interruptions: effects.release_interruptions(),
+        recent: state.recent.clone(),
+    };
+    let now = pass.now_ms as f64 / 1000.0;
+    let (outcome, exports) = {
+        let mut core = bridge::Bridge::new(pass, state, effects);
+        let mut recovery_pass = recovery::Pass::new(&mut core, &binding, now);
+        let outcome = recovery_pass.drive(&mut head, &seen).await;
+        (outcome, std::mem::take(&mut recovery_pass.exports))
+    };
+    let mut actions = Vec::new();
+    for export in &exports {
+        if let Some(output) = output(pass, export) {
+            actions.push(Action::queue(output));
+        }
+    }
+    let waiting = state.admissions.iter().any(|a| a.input == head.remote_id);
+    if head.phase == "queued" && head.intake.is_none() && !waiting {
+        let admission = admission(&head);
+        actions.push(Action::Core(CoreAction::Readmit {
+            message_id: head.remote_id.clone(),
+            text: admission.text.clone(),
+        }));
+        state.admissions.push(admission);
+    }
+    if let Outcome::Refused(reason) | Outcome::Upstream(reason) = &outcome {
+        let kind = kinds::kind("refusal_notice").expect("registered notice kind");
+        actions.push(Action::decide(kind, head.remote_id.clone(), reason.clone()));
+    }
+    state.rows[index] = head;
+    prune(state);
+    Ok(actions)
+}
+
+/// New WhatsApp inputs Core admitted for the binding become rows.
+async fn discover<V: CoreView>(pass: &Pass<'_, V>, state: &mut State) -> Result<(), ObserverError> {
+    let after = state
+        .after_sequence
+        .max(pass.binding.policy.switched_sequence);
+    let page = pass.view.whatsapp_inputs(after, 50).await?;
+    let inputs = page["inputs"].as_array().cloned().unwrap_or_default();
+    let current = pass.view.window().await.ok().flatten();
+    for input in inputs {
+        let (Some(message), Some(event), Some(sequence)) = (
+            input["message_id"].as_str(),
+            input["event_id"].as_str(),
+            input["sequence"].as_i64(),
+        ) else {
+            continue;
+        };
+        state.after_sequence = state.after_sequence.max(sequence);
+        if sequence <= pass.binding.policy.switched_sequence
+            || state.rows.iter().any(|r| r.remote_id == message)
+        {
+            continue;
+        }
+        let snapshot = pass.view.snapshot(Some(sequence - 1), 1).await?;
+        let text = snapshot["messages"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .find(|m| m["message_id"] == message)
+            .and_then(|m| m["text"].as_str())
+            .unwrap_or_default()
+            .to_owned();
+        let role = input["author_role"].as_str().map(str::to_owned);
+        if notices::chat_role(role.as_deref()) {
+            notices::remember(&mut state.recent, &text);
+        }
+        let arrived = input["observed_at_ms"]
+            .as_i64()
+            .map_or(pass.now_ms as f64 / 1000.0, |ms| ms as f64 / 1000.0);
+        let window = current
+            .as_ref()
+            .filter(|w| matches!(w["state"].as_str(), Some("opening" | "active")))
+            .and_then(|w| w["window_id"].as_str())
+            .map_or_else(|| json!({}), |id| json!({"window_id": id}));
+        state.rows.push(InputState {
+            remote_id: message.to_owned(),
+            phase: "running".into(),
+            text: Some(text.clone()),
+            intake_text: Some(text),
+            author: role.map(|role| json!({"role": role, "id": input["participant_id"]})),
+            chat_id: Some(json!(pass.binding.scope.chat_id.as_str())),
+            account_id: Some(json!(pass.binding.scope.account_id.as_str())),
+            public_thread_id: Some(json!(pass.binding.scope.binding_id.as_str())),
+            arrived_at: Some(arrived),
+            queued_at: Some(arrived),
+            intake: Some(json!({"message_id": message, "event_id": event, "sequence": sequence})),
+            cursor: Some(sequence - 1),
+            window: Some(window),
+            ..InputState::default()
+        });
+    }
+    Ok(())
+}
+
+/// `Worker.observe` before its tail: read the journal from the input's
+/// cursor, match its own runs and read its own Deep status.
+async fn observe<V: CoreView>(
+    pass: &Pass<'_, V>,
+    row: &mut InputState,
+) -> Result<Observation, ObserverError> {
+    let mut ids: BTreeSet<String> = row
+        .matched_runs
+        .clone()
+        .unwrap_or_default()
+        .into_iter()
+        .collect();
+    let (Some(message), Some(event)) = (
+        row.intake_message().map(str::to_owned),
+        row.intake_event().map(str::to_owned),
+    ) else {
+        return Ok(Observation {
+            deep: None,
+            ids,
+            caught_up: true,
+        });
+    };
+    let mut cursor = row.cursor.unwrap_or(0);
+    let mut caught_up = false;
+    for _ in 0..OBSERVE_PAGES {
+        let events = pass.view.events(cursor, 100).await?;
+        if events.is_empty() {
+            caught_up = true;
+            break;
+        }
+        ids.extend(super::view::matching_run_ids(&events, &message, &event));
+        cursor = events
+            .iter()
+            .filter_map(|e| e["sequence"].as_i64())
+            .fold(cursor, i64::max);
+    }
+    row.cursor = Some(cursor);
+    let mut deep = None;
+    for run in &ids {
+        if let Some(status) = pass.view.execution(run, false).await? {
+            if status["run_id"] == run.as_str() {
+                deep = Some(status);
+                break;
+            }
+        }
+    }
+    Ok(Observation {
+        deep,
+        ids,
+        caught_up,
+    })
+}
+
+/// The request `intake.admit` sends for a re-queued input.
+fn admission(row: &InputState) -> Admission {
+    let guard = row.continuation_guard.as_ref();
+    let model_retry =
+        row.continued.as_ref().and_then(|c| c["cause"].as_str()) == Some("model_unavailable");
+    Admission {
+        input: row.remote_id.clone(),
+        text: row.intake_text.clone().unwrap_or_default(),
+        retry_of: row
+            .readmitted
+            .as_ref()
+            .and_then(|r| r["previous"]["message_id"].as_str())
+            .map(str::to_owned),
+        expected_provider_generation: row
+            .continued()
+            .then(|| guard.and_then(|g| g["provider_generation"].as_i64()))
+            .flatten(),
+        continuation_source_run_id: (row.continued() && !model_retry)
+            .then(|| {
+                guard
+                    .and_then(|g| g["source_run_id"].as_str())
+                    .map(str::to_owned)
+            })
+            .flatten(),
+    }
+}
+
+/// The relay's route path for one notice export: prefix, numbered parts and
+/// the compact footer (quota and queue lines).
+fn output<V>(pass: &Pass<'_, V>, export: &NoticeExport) -> Option<Output> {
+    let (kind, delivery) = match export.kind {
+        "final" => ("refusal_notice", Delivery::Final),
+        _ => ("continuation_notice", Delivery::Progress),
+    };
+    let text = relay::trim_js(export.message["text"].as_str()?);
+    if text.is_empty() {
+        return None;
+    }
+    let settings = &pass.binding.relay;
+    let footer = (settings.append_debug_footer && !settings.footer_suppressed)
+        .then(|| pass.binding.footer.block(None));
+    let entries = relay::chunks(&ChunkInput {
+        text,
+        delivery,
+        reply_prefix: &settings.reply_prefix,
+        limit: settings.limit,
+        strip_footer: true,
+        footer: footer.as_deref(),
+        message_id: None,
+    })
+    .ok()?;
+    let parts: Vec<String> = entries
+        .into_iter()
+        .filter_map(|entry| match entry {
+            Entry::Text(text) => Some(text),
+            Entry::Document { .. } => None,
+        })
+        .collect();
+    (!parts.is_empty()).then(|| Output {
+        kind: kinds::kind(kind).expect("registered notice kind"),
+        export_id: export.export_id,
+        parts,
+        quote: None,
+    })
+}
+
+/// Drop the oldest completed rows beyond [`KEPT_COMPLETED`].
+fn prune(state: &mut State) {
+    let completed = state.rows.iter().filter(|r| r.phase == "completed").count();
+    let mut excess = completed.saturating_sub(KEPT_COMPLETED);
+    state.rows.retain(|row| {
+        if excess > 0 && row.phase == "completed" {
+            excess -= 1;
+            return false;
+        }
+        true
+    });
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::Value;
+
+    fn row(changes: Value) -> InputState {
+        let mut value = json!({"remote_id": "11111111-0000-4000-8000-000000000001",
+                               "phase": "queued", "intake_text": "again"});
+        for (key, change) in changes.as_object().unwrap() {
+            value[key] = change.clone();
+        }
+        serde_json::from_value(value).unwrap()
+    }
+
+    #[test]
+    fn admissions_carry_the_intake_fields() {
+        let readmitted = row(json!({"readmitted": {"attempt": 1,
+            "previous": {"message_id": "22222222-0000-4000-8000-000000000001"}}}));
+        let retry = admission(&readmitted);
+        assert_eq!(
+            retry.retry_of.as_deref(),
+            Some("22222222-0000-4000-8000-000000000001")
+        );
+        assert_eq!(retry.continuation_source_run_id, None);
+        assert_eq!(retry.expected_provider_generation, None);
+        let guard = json!({"provider": "codex", "provider_generation": 3, "source_run_id": "run"});
+        let continued =
+            row(json!({"continued": {"cause": "release"}, "continuation_guard": guard}));
+        let release = admission(&continued);
+        assert_eq!(release.continuation_source_run_id.as_deref(), Some("run"));
+        assert_eq!(release.expected_provider_generation, Some(3));
+        let model = row(json!({"continued": {"cause": "model_unavailable"},
+            "continuation_guard": guard}));
+        let switched = admission(&model);
+        assert_eq!(switched.continuation_source_run_id, None);
+        assert_eq!(switched.expected_provider_generation, Some(3));
+        assert_eq!(switched.text, "again");
+    }
+
+    #[test]
+    fn a_reported_admission_reopens_the_row() {
+        let mut state = State {
+            rows: vec![row(json!({}))],
+            ..State::default()
+        };
+        state.admissions.push(admission(&state.rows[0]));
+        let input = state.rows[0].remote_id.clone();
+        state.admitted(&input, "m2", "e2", 41, Some("w2"), 1_800_000_000_000);
+        assert!(state.admissions.is_empty());
+        let row = &state.rows[0];
+        assert_eq!(row.phase, "admitted");
+        assert_eq!(row.cursor, Some(40));
+        assert_eq!(row.intake_message(), Some("m2"));
+        assert_eq!(row.own_window(), Some("w2"));
+    }
+}

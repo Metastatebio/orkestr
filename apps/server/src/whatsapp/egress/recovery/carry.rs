@@ -91,7 +91,9 @@ impl<C: CoreView> Pass<'_, C> {
         if state.as_deref().is_some_and(|s| OPEN_WINDOW.contains(&s)) && waited < CARRY_WAIT_S {
             return Ok(self.carry_wait(head));
         }
-        let cut = field(Some(deep), "run_id").and_then(Value::as_str).map(str::to_owned);
+        let cut = field(Some(deep), "run_id")
+            .and_then(Value::as_str)
+            .map(str::to_owned);
         let (mut carried, mut size) = (Vec::new(), 0usize);
         for mut row in rows {
             match self.hold_row(&row).await? {

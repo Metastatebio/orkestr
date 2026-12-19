@@ -16,6 +16,7 @@
 pub mod action;
 pub mod answers;
 pub mod ledger;
+pub mod notices;
 pub mod policy;
 pub mod replay;
 pub mod store_view;
@@ -92,6 +93,7 @@ impl From<SourceError> for ObserverError {
 pub struct ObserverState {
     pub ledger: EgressLedger,
     pub answers: answers::State,
+    pub notices: notices::State,
 }
 
 /// What one pass did.
@@ -175,6 +177,10 @@ pub async fn drive_binding<V: CoreView>(
     match answers::step(&pass, &mut state.answers).await {
         Ok(actions) => apply(binding, actions, &mut report).await?,
         Err(error) => report.errors.push(("answers", error)),
+    }
+    match notices::step(&pass, &mut state.notices).await {
+        Ok(actions) => apply(binding, actions, &mut report).await?,
+        Err(error) => report.errors.push(("notices", error)),
     }
     Ok(report)
 }

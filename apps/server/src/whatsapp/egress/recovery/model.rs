@@ -27,8 +27,7 @@ fn model_name(value: Option<&str>) -> Option<&str> {
         *v != "default"
             && v.chars().count() <= 120
             && v.chars().next().is_some_and(|c| c.is_ascii_alphanumeric())
-            && v
-                .chars()
+            && v.chars()
                 .all(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | '_' | ':' | '-'))
             && !v.to_lowercase().contains("fable")
     })
@@ -161,13 +160,19 @@ impl<C: CoreView> Pass<'_, C> {
         {
             let args: Vec<String> = field(Some(&plan), "args")
                 .and_then(Value::as_array)
-                .map(|a| a.iter().filter_map(|v| v.as_str().map(str::to_owned)).collect())
+                .map(|a| {
+                    a.iter()
+                        .filter_map(|v| v.as_str().map(str::to_owned))
+                        .collect()
+                })
                 .unwrap_or_default();
             self.core.switch_model(&args).await;
             settings = self.core.settings().await?;
         }
         let target = field(Some(&plan), "target").cloned().unwrap_or(Value::Null);
-        let generation = field(Some(&plan), "generation").cloned().unwrap_or(Value::Null);
+        let generation = field(Some(&plan), "generation")
+            .cloned()
+            .unwrap_or(Value::Null);
         let next = field(Some(&plan), "revision")
             .and_then(Value::as_i64)
             .map(|r| json!(r + 1));
@@ -250,7 +255,12 @@ impl<C: CoreView> Pass<'_, C> {
             args.extend(["--effort".to_owned(), effort.to_owned()]);
         }
         Some(object([
-            ("revision", field(Some(settings), "revision").cloned().unwrap_or(Value::Null)),
+            (
+                "revision",
+                field(Some(settings), "revision")
+                    .cloned()
+                    .unwrap_or(Value::Null),
+            ),
             (
                 "generation",
                 field(Some(settings), "provider_generation")
@@ -275,7 +285,8 @@ fn previous_override(records: &[Value], conversation: &str, settings: &Value) ->
         "effort": field(Some(settings), "reasoning_effort").cloned().unwrap_or(Value::Null),
     });
     for record in records {
-        if text(Some(record), "kind") != Some("switch") || text(Some(record), "layer") != Some("deep")
+        if text(Some(record), "kind") != Some("switch")
+            || text(Some(record), "layer") != Some("deep")
         {
             continue;
         }

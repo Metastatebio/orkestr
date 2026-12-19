@@ -264,7 +264,11 @@ impl<'a, C: CoreView> Pass<'a, C> {
     }
 
     /// `data.setdefault(key, now)` with the adapter's save of a new value.
-    fn since(&mut self, data: &mut InputState, slot: fn(&mut InputState) -> &mut Option<f64>) -> f64 {
+    fn since(
+        &mut self,
+        data: &mut InputState,
+        slot: fn(&mut InputState) -> &mut Option<f64>,
+    ) -> f64 {
         if let Some(since) = *slot(data) {
             return since;
         }
@@ -302,15 +306,16 @@ pub(crate) fn text<'v>(value: Option<&'v Value>, key: &str) -> Option<&'v str> {
 
 /// Python `type(x) is int` for a JSON value.
 pub(crate) fn int(value: Option<&Value>) -> Option<i64> {
-    value.filter(|v| v.is_i64() || v.is_u64()).and_then(Value::as_i64)
+    value
+        .filter(|v| v.is_i64() || v.is_u64())
+        .and_then(Value::as_i64)
 }
 
 /// `model_identity.token`.
 pub(crate) fn token(value: Option<&Value>) -> Option<&str> {
     value.and_then(Value::as_str).filter(|v| {
         (1..=64).contains(&v.chars().count())
-            && v
-                .chars()
+            && v.chars()
                 .all(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | '_' | ':' | '-'))
     })
 }

@@ -127,7 +127,10 @@ impl<C: CoreView> Pass<'_, C> {
         if data.timer() && self.timer_without_deep(data, deep, seen.caught_up).await? {
             return Ok(true);
         }
-        if self.model_recovery(data, deep, &seen.ids, seen.caught_up).await? {
+        if self
+            .model_recovery(data, deep, &seen.ids, seen.caught_up)
+            .await?
+        {
             return Ok(true);
         }
         if let Some(notice) = policy_notice(deep, &seen.ids) {
@@ -230,7 +233,8 @@ impl<C: CoreView> Pass<'_, C> {
             }
             let mut reason = format!("deep_run_{phase}");
             if let Some(class) = text(field(Some(deep), "failure"), "class").filter(|c| {
-                (1..=32).contains(&c.len()) && c.bytes().all(|b| b.is_ascii_lowercase() || b == b'_')
+                (1..=32).contains(&c.len())
+                    && c.bytes().all(|b| b.is_ascii_lowercase() || b == b'_')
             }) {
                 reason = format!("{reason}:{class}");
             }
@@ -265,7 +269,8 @@ impl<C: CoreView> Pass<'_, C> {
         if data.timer() {
             return Ok(false);
         }
-        let Some(payload) = text(field(Some(deep), "progress"), "payload_id").filter(|p| !p.is_empty())
+        let Some(payload) =
+            text(field(Some(deep), "progress"), "payload_id").filter(|p| !p.is_empty())
         else {
             return Ok(false);
         };
@@ -343,13 +348,13 @@ impl<C: CoreView> Pass<'_, C> {
         if own.is_some() && current.window_id != own {
             return Ok(false);
         }
-        Ok(
-            matches!(current.state.as_deref(), Some("active" | "retiring" | "closed"))
-                && match (current.work_deadline_ms, data.deep_stop_seen_ms) {
-                    (Some(deadline), Some(seen)) => deadline <= seen + DEADLINE_SLACK_MS,
-                    _ => false,
-                },
-        )
+        Ok(matches!(
+            current.state.as_deref(),
+            Some("active" | "retiring" | "closed")
+        ) && match (current.work_deadline_ms, data.deep_stop_seen_ms) {
+            (Some(deadline), Some(seen)) => deadline <= seen + DEADLINE_SLACK_MS,
+            _ => false,
+        })
     }
 
     /// `Worker.own_window_state_now`: the state of the input's own window
@@ -522,10 +527,13 @@ pub(crate) fn own<'v>(deep: Option<&'v Value>, ids: &BTreeSet<String>) -> Option
 
 /// `failure_cause.note`: keep the capacity cause of this exact run.
 fn note_cause(data: &mut InputState, status: &Value) {
-    let run = field(Some(status), "run_id").cloned().unwrap_or(Value::Null);
+    let run = field(Some(status), "run_id")
+        .cloned()
+        .unwrap_or(Value::Null);
     let class = text(field(Some(status), "failure"), "class");
     let provider = text(field(Some(status), "models"), "provider");
-    let capacity = class == Some("capacity") || (class == Some("provider") && provider == Some("codex"));
+    let capacity =
+        class == Some("capacity") || (class == Some("provider") && provider == Some("codex"));
     if capacity {
         data.deep_failure_cause = Some(json!({"cause": "model_capacity", "run_id": run}));
     } else if super::truthy(data.deep_failure_cause.as_ref())
@@ -567,4 +575,3 @@ pub fn policy_notice(status: Option<&Value>, ids: &BTreeSet<String>) -> Option<N
         provider: token(field(models, "provider")).map(str::to_owned),
     })
 }
-
