@@ -275,6 +275,21 @@ pub(super) async fn dispatch_authority(
                =(b.owner_id,b.conversation_id,b.account_id,b.chat_id,b.chat_kind)
            AND (s.owner_id,s.conversation_id,s.account_id,s.chat_id,s.chat_kind)
                =(i.owner_id,i.conversation_id,i.account_id,i.chat_id,i.chat_kind)
+           AND EXISTS(
+               SELECT 1 WHERE COALESCE((
+                   SELECT p.policy_revision FROM whatsapp_export_parts m
+                   JOIN whatsapp_export_plans p USING(plan_id)
+                   WHERE (m.send_id,m.account_id,m.chat_id)=(s.send_id,s.account_id,s.chat_id)
+                     AND (p.binding_id,p.binding_generation,p.account_id)=(s.binding_id,s.binding_generation,s.account_id)
+               ),-1) = COALESCE((
+                   SELECT policy.revision FROM whatsapp_egress_policies policy
+                   WHERE policy.binding_id=s.binding_id AND policy.owner_id=s.owner_id
+                     AND policy.conversation_id=s.conversation_id
+                     AND policy.binding_generation=s.binding_generation
+               ), CASE WHEN EXISTS(
+                   SELECT 1 FROM whatsapp_export_parts m WHERE m.send_id=s.send_id
+               ) THEN 0 ELSE -1 END)
+           )
            AND NOT EXISTS(SELECT 1 FROM whatsapp_sends predecessor
                WHERE predecessor.binding_id=s.binding_id AND predecessor.sequence<s.sequence
                  AND predecessor.state IN ('queued','in_flight','retry_wait','terminal_unknown'))",

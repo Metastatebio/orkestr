@@ -1,0 +1,9 @@
+{
+  "must_be_empty": [
+    "whatsapp_reversal_inventories",
+    "whatsapp_export_parts",
+    "whatsapp_export_plans",
+    "whatsapp_export_cuts",
+    "whatsapp_egress_policies"
+  ]
+}
