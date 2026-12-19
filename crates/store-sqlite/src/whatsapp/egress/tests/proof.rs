@@ -49,41 +49,6 @@ async fn verify_upgrade_and_downgrade(with_0144: bool) {
     let migrations = sqlx::migrate!("./migrations");
     for migration in migrations.iter().filter(|row| row.version < 144) {
         conn.apply(migration).await.unwrap();
-        let guarded: serde_json::Value = serde_json::from_str(GUARDS).unwrap();
-        let added: Vec<String> =
-            sqlx::query_scalar("SELECT name FROM sqlite_schema WHERE type='table' ORDER BY name")
-                .fetch_all(&mut conn)
-                .await
-                .unwrap()
-                .into_iter()
-                .filter(|table| {
-                    !before
-                        .iter()
-                        .any(|(kind, name, _)| kind == "table" && name == table)
-                })
-                .collect();
-        let mut expected: Vec<_> = guarded["must_be_empty"]
-            .as_array()
-            .unwrap()
-            .iter()
-            .map(|name| name.as_str().unwrap())
-            .collect();
-        expected.sort_unstable();
-        assert_eq!(added, expected);
-        for table in added {
-            assert_eq!(
-                sqlx::query_scalar::<_, i64>(&format!("SELECT count(*) FROM {table}"))
-                    .fetch_one(&mut conn)
-                    .await
-                    .unwrap(),
-                0
-            );
-        }
-        assert!(sqlx::query("PRAGMA foreign_key_check")
-            .fetch_all(&mut conn)
-            .await
-            .unwrap()
-            .is_empty());
     }
     if with_0144 {
         // The pinned sibling PR supplies 0144 until it lands on integration.
@@ -117,6 +82,41 @@ async fn verify_upgrade_and_downgrade(with_0144: bool) {
         include_str!("../../../../migrations-down/0145_whatsapp_delivery_proof.sha384").trim()
     );
     conn.apply(migration).await.unwrap();
+    let guarded: serde_json::Value = serde_json::from_str(GUARDS).unwrap();
+    let added: Vec<String> =
+        sqlx::query_scalar("SELECT name FROM sqlite_schema WHERE type='table' ORDER BY name")
+            .fetch_all(&mut conn)
+            .await
+            .unwrap()
+            .into_iter()
+            .filter(|table| {
+                !before
+                    .iter()
+                    .any(|(kind, name, _)| kind == "table" && name == table)
+            })
+            .collect();
+    let mut expected: Vec<_> = guarded["must_be_empty"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|name| name.as_str().unwrap())
+        .collect();
+    expected.sort_unstable();
+    assert_eq!(added, expected);
+    for table in added {
+        assert_eq!(
+            sqlx::query_scalar::<_, i64>(&format!("SELECT count(*) FROM {table}"))
+                .fetch_one(&mut conn)
+                .await
+                .unwrap(),
+            0
+        );
+    }
+    assert!(sqlx::query("PRAGMA foreign_key_check")
+        .fetch_all(&mut conn)
+        .await
+        .unwrap()
+        .is_empty());
     sqlx::raw_sql(
         "INSERT INTO whatsapp_transport_accounts(account_id,peer_id) VALUES('fixture-account','fixture-peer');
          INSERT INTO whatsapp_sender_accounts(account_id,epoch,owner_kind,state)
