@@ -68,7 +68,7 @@
       "source_path": "ops/delivery-slo/delivery_evidence.py",
       "source_commit": "be0785413c81a102cb2ff9bd7d3b9dc65479234d",
       "source_sha256": "76071ea64fdbce6e8ec89779e321083e0e729c598ef9a3e3e49158c0fee557e8",
-      "payload_sha256": "e4b4aebbe6b88244b7c5023f3a2f06f946f03222a3a447b8f875a1c7f2051705",
+      "payload_sha256": "a075d830749a479d9266bce452ff42fa4919afce11f54c678802c722d5e0ef2c",
       "patched": true
     },
     {
