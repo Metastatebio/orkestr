@@ -45,7 +45,15 @@ pub struct V1LeaseGrant {
 #[derive(Clone, Copy)]
 pub(super) enum LeaseSource<'a> {
     V1(&'a V1LeaseGrant),
-    Core { lease_id: &'a str, token: &'a str },
+    Core(CoreLease<'a>),
+}
+/// A lease Core issues for a desk the host routes to Core: its `core:` id, its token and the
+/// fence floor from the host's routing file (the other authority's highest version).
+#[derive(Debug, Clone, Copy)]
+pub struct CoreLease<'a> {
+    pub lease_id: &'a str,
+    pub fencing_token: &'a str,
+    pub fence_floor: i64,
 }
 #[derive(Debug, Clone)]
 pub struct DesktopFence {
@@ -410,7 +418,7 @@ impl Store {
     ) -> Result<DesktopLeaseGranted> {
         let (lease_id, token) = match source {
             LeaseSource::V1(grant) => (grant.lease_id.as_str(), grant.fencing_token.as_str()),
-            LeaseSource::Core { lease_id, token } => (lease_id, token),
+            LeaseSource::Core(core) => (core.lease_id, core.fencing_token),
         };
         if !fencing_token_valid(token) || lease_id.is_empty() || lease_id.len() > 512 {
             return Err(ResourceError::Invalid);
@@ -428,8 +436,9 @@ impl Store {
         let (fencing_version, expires_at) = match source {
             LeaseSource::V1(grant) => (grant.fencing_version, grant.expires_at.clone()),
             // Core's fence for this desk moves past every version recorded for it, whichever
-            // authority issued that version, inside the transaction that inserts the row.
-            LeaseSource::Core { .. } => {
+            // authority issued that version, and past the host's fence floor, inside the
+            // transaction that inserts the row.
+            LeaseSource::Core(core) => {
                 let highest: Option<i64> = sqlx::query_scalar(
                     "SELECT max(fencing_version) FROM desktop_leases WHERE desktop_slug=?",
                 )
@@ -439,6 +448,7 @@ impl Store {
                 .map_err(unavailable)?;
                 let next = highest
                     .unwrap_or(0)
+                    .max(core.fence_floor)
                     .checked_add(1)
                     .ok_or(ResourceError::Conflict("desktop_fence_exhausted"))?;
                 let text: String = sqlx::query_scalar(

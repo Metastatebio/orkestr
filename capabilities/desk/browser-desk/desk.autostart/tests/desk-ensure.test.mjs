@@ -270,3 +270,67 @@ test("the deny-list and lease file come from host configuration; the packaged de
   assert.equal(m.startable(session("example-c"), fromFile.exclude).reason, "excluded");
   assert.equal(m.startable(session("example-x"), fromFile.exclude).reason === "excluded", false);
 });
+
+test("a desk routed to Core starts under the hold's Core lease, confirmed by Core's lease check", async () => {
+  const none = { desktopLeases: [] };
+  const TOKEN = "a".repeat(64);
+  const checks = [];
+  const core = (answer) => async (input) => { checks.push(input); return answer; };
+  // Core confirms the hold's token and version: started; the token is never logged.
+  let h = fakeHost({ leases: none });
+  h.deps.checkCoreLease = core({ ok: true });
+  let r = await ensure(h, { token: TOKEN });
+  assert.deepEqual([r.ok, r.started], [true, true]);
+  assert.deepEqual(checks.at(-1), { slug: "pa-4", token: TOKEN, version: "3090" });
+  assert.equal(h.logs.at(-1).lease_authority, "core");
+  assert.ok(!JSON.stringify(h.logs).includes(TOKEN));
+  // Core says no (another holder, ended, idle or expired): refused, nothing started.
+  h = fakeHost({ leases: none });
+  h.deps.checkCoreLease = core({ ok: false, reason: "no_active_lease_for_caller" });
+  r = await ensure(h, { token: TOKEN });
+  assert.deepEqual([r.ok, r.error, r.reason], [false, "desk_start_refused", "no_active_lease_for_caller"]);
+  assert.ok(!h.calls.some((c) => c.startsWith("start")));
+  // V1's file is gone (V1 retired) but Core confirms: started; Core unreachable: refused.
+  h = fakeHost({ leases: none });
+  h.deps.readLeases = () => { throw new Error("ENOENT"); };
+  h.deps.checkCoreLease = core({ ok: true });
+  assert.equal((await ensure(h, { token: TOKEN })).ok, true);
+  h = fakeHost({ leases: none });
+  h.deps.readLeases = () => { throw new Error("ENOENT"); };
+  h.deps.checkCoreLease = core({ ok: false, reason: "core_lease_check_unavailable" });
+  assert.deepEqual([(r = await ensure(h, { token: TOKEN })).ok, r.reason], [false, "core_lease_check_unavailable"]);
+  // Without the hold's token, Core is not asked.
+  const before = checks.length;
+  h = fakeHost({ leases: none });
+  h.deps.checkCoreLease = core({ ok: true });
+  assert.equal((await ensure(h)).ok, false);
+  assert.equal(checks.length, before);
+});
+
+test("the real Core lease check posts only the token to Core's loopback lease-check route", async () => {
+  const http = await import("node:http");
+  const seen = [];
+  const server = http.createServer((req, res) => {
+    let body = "";
+    req.on("data", (c) => { body += c; });
+    req.on("end", () => {
+      seen.push({ method: req.method, url: req.url, headers: req.headers, body: JSON.parse(body) });
+      const live = JSON.parse(body).fencing_token === "b".repeat(64);
+      res.writeHead(live ? 200 : 404, { "Content-Type": "application/json" });
+      res.end(JSON.stringify(live ? { live: true } : { code: "desktop_lease_not_live" }));
+    });
+  });
+  await new Promise((r) => server.listen(0, "127.0.0.1", r));
+  const cfg = { ...m.DEFAULTS, coreUrl: `http://127.0.0.1:${server.address().port}` };
+  const deps = m.realDeps(cfg);
+  assert.deepEqual(await deps.checkCoreLease({ slug: "pa-4", token: "b".repeat(64), version: "7" }), { ok: true });
+  assert.deepEqual(await deps.checkCoreLease({ slug: "pa-4", token: "c".repeat(64), version: "" }), { ok: false, reason: "no_active_lease_for_caller" });
+  assert.equal(seen[0].url, "/api/v2/desktops/pa-4/lease-check");
+  assert.deepEqual(seen[0].body, { fencing_token: "b".repeat(64), fencing_version: 7 });
+  for (const h of ["authorization", "cookie", "origin", "x-orkestr-desktop-grant"]) assert.equal(seen[0].headers[h], undefined);
+  // Only a loopback Core URL is used.
+  const remote = m.realDeps({ ...m.DEFAULTS, coreUrl: "http://10.0.0.1:19822" });
+  assert.deepEqual(await remote.checkCoreLease({ slug: "pa-4", token: "b".repeat(64) }), { ok: false, reason: "core_lease_check_unconfigured" });
+  server.close();
+  assert.equal(m.autostartConfig({ ORKESTR_DESK_AUTOSTART_CORE_URL: "http://127.0.0.1:1" }).coreUrl, "http://127.0.0.1:1");
+});

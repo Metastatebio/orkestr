@@ -9,11 +9,12 @@
 // - a chat holding the desk's live Core lease: `x-orkestr-desktop-grant`, the conversation in
 //   `x-orkestr-conversation-id` and the lease's token in `x-orkestr-desktop-fencing-token`, with
 //   no cookie, bearer or Origin.
-// Anything else is refused before the desk is contacted. The upstream is always the desk's
+// Credentials are checked before the switch, so a refused caller cannot tell how a desk is
+// routed. Anything else is refused before the desk is contacted. The upstream is always the desk's
 // loopback web port from the host's routing file; no client header chooses it, and no credential
 // header is forwarded. An open WebSocket is checked again every few seconds and closed when its
-// authorization ends: the owner's session ends, or the chat's lease is released, lost, idle,
-// expired or taken over.
+// authorization ends: the desk leaves Core or changes port, the owner's session ends, or the
+// chat's lease is released, lost, idle, expired or taken over.
 use crate::conversation_resources_http::conversation;
 use crate::desktop_authority::{Authority, IDLE_RELEASE_MS};
 use crate::desktop_http::{caller, idle_cutoff, Caller};
@@ -129,15 +130,16 @@ async fn authorize(
     headers: &HeaderMap,
     websocket: bool,
 ) -> Result<(Viewer, u16), Error> {
-    let Authority::Core {
-        web_port,
-        idle_release_ms,
-        ..
-    } = state.desk_routing.authority(slug).map_err(|e| e.error())?
-    else {
-        return Err(not_found());
+    // Credentials first: a refused caller gets the same answer for a Core desk, a V1 desk and
+    // an unknown one, so the switch is never revealed to it.
+    let routing = state.desk_routing.authority(slug);
+    let idle = match routing {
+        Ok(Authority::Core {
+            idle_release_ms, ..
+        }) => idle_release_ms,
+        _ => IDLE_RELEASE_MS,
     };
-    if headers.contains_key(DESKTOP_GRANT_HEADER) {
+    let viewer = if headers.contains_key(DESKTOP_GRANT_HEADER) {
         let Caller::Grant(grant) = caller(state, headers).await? else {
             return Err(unauthorized());
         };
@@ -150,57 +152,63 @@ async fn authorize(
                 &conversation,
                 slug,
                 &token,
-                idle_cutoff(idle_release_ms),
+                idle_cutoff(idle),
             )
             .await
             .map_err(|_| denied())?;
-        return Ok((
-            Viewer::Holder {
-                grant,
-                conversation,
-                token,
-            },
-            web_port,
-        ));
+        Viewer::Holder {
+            grant,
+            conversation,
+            token,
+        }
+    } else {
+        if websocket
+            && headers.contains_key(header::COOKIE)
+            && !headers.contains_key(header::ORIGIN)
+        {
+            return Err(Error(
+                StatusCode::FORBIDDEN,
+                "origin_required",
+                "A browser desk view needs its Origin",
+            ));
+        }
+        crate::owner(state, headers).await?;
+        Viewer::Owner(headers.clone())
+    };
+    match routing.map_err(|e| e.error())? {
+        Authority::Core { web_port, .. } => Ok((viewer, web_port)),
+        Authority::V1 => Err(not_found()),
     }
-    if websocket && headers.contains_key(header::COOKIE) && !headers.contains_key(header::ORIGIN) {
-        return Err(Error(
-            StatusCode::FORBIDDEN,
-            "origin_required",
-            "A browser desk view needs its Origin",
-        ));
-    }
-    crate::owner(state, headers).await?;
-    Ok((Viewer::Owner(headers.clone()), web_port))
 }
 
-async fn still_allowed(state: &AppState, slug: &str, viewer: &Viewer) -> bool {
+/// An open view stays only while the desk is still a Core desk on the same port and the
+/// viewer's own authorization holds; a switch-back hands the desk's view to V1.
+async fn still_allowed(state: &AppState, slug: &str, viewer: &Viewer, port: u16) -> bool {
+    let idle = match state.desk_routing.authority(slug) {
+        Ok(Authority::Core {
+            web_port,
+            idle_release_ms,
+            ..
+        }) if web_port == port => idle_release_ms,
+        _ => return false,
+    };
     match viewer {
         Viewer::Owner(headers) => crate::owner(state, headers).await.is_ok(),
         Viewer::Holder {
             grant,
             conversation,
             token,
-        } => {
-            let idle = match state.desk_routing.authority(slug) {
-                Ok(Authority::Core {
-                    idle_release_ms, ..
-                }) => idle_release_ms,
-                Ok(Authority::V1) => IDLE_RELEASE_MS,
-                Err(_) => return false,
-            };
-            state
-                .store
-                .core_desktop_lease_live(
-                    DesktopCaller::Grant(grant),
-                    conversation,
-                    slug,
-                    token,
-                    idle_cutoff(idle),
-                )
-                .await
-                .is_ok()
-        }
+        } => state
+            .store
+            .core_desktop_lease_live(
+                DesktopCaller::Grant(grant),
+                conversation,
+                slug,
+                token,
+                idle_cutoff(idle),
+            )
+            .await
+            .is_ok(),
     }
 }
 
@@ -517,7 +525,7 @@ async fn websocket_proxy(
         let watch = async {
             loop {
                 tokio::time::sleep(REVALIDATE).await;
-                if !still_allowed(&state, &slug, &viewer).await {
+                if !still_allowed(&state, &slug, &viewer, port).await {
                     return;
                 }
             }
