@@ -713,6 +713,21 @@ class DispatchTests(unittest.TestCase):
             lab.serve(gateway.CALL, call())
         self.assertEqual(lab.core.authorize_calls, [])
 
+    def test_qualification_checks_the_accepted_predecessor_without_changing_it(self):
+        lab = Lab(self)
+        lab.grant(LOOKUP)
+        candidate = json.loads(lab.accepted.read_bytes())['current']
+        previous = {'lock_sha256': '3' * 64, 'packages': []}
+        accepted = json.dumps({'current': previous, 'previous': previous})
+        lab.accepted.write_text(accepted)
+        pending = lab.accepted.with_name('qualifying-releases.json')
+        pending.write_text(json.dumps({'current': candidate, 'previous': candidate}))
+        with self.assertRaisesRegex(Refused, 'capability_package_changed'):
+            lab.serve(gateway.CALL, call())
+        pending.write_text(json.dumps({'current': candidate, 'previous': previous}))
+        self.assertEqual(lab.serve(gateway.CALL, call())['outcome'], 'succeeded')
+        self.assertEqual(lab.accepted.read_text(), accepted)
+
     def test_inventory_permissions_cannot_change_independently_of_the_lock(self):
         lab = Lab(self)
         lab.grant(LOOKUP)

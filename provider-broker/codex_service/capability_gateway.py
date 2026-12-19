@@ -643,6 +643,16 @@ class Installed:
         raw, _ = _read_protected(self.accepted, MAX_INVENTORY, self.custody)
         record = _json(raw, 'capability_package_changed')
         selected = record.get('current') if type(record) is dict else None
+        qualifying = self.accepted.with_name('qualifying-releases.json')
+        if os.path.lexists(qualifying):
+            pending_raw, _ = _read_protected(qualifying, MAX_INVENTORY, self.custody)
+            pending = _json(pending_raw, 'capability_package_changed')
+            require(type(selected) is dict and type(selected.get('lock_sha256')) is str
+                    and type(pending) is dict and set(pending) == {'current', 'previous'}
+                    and all(type(value) is dict for value in pending.values())
+                    and selected.get('lock_sha256') in {value.get('lock_sha256') for value in pending.values()},
+                    'capability_package_changed')
+            selected = pending['current']
         require(type(selected) is dict and selected.get('lock_sha256') == package.evidence['release_lock_sha256']
                 and type(selected.get('packages')) is list and any(
                     type(item) is dict and item.get('sha256') == package.evidence['package_sha256']
