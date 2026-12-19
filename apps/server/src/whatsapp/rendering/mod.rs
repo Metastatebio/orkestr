@@ -7,8 +7,8 @@ mod work_notice;
 pub use debug_footer::{DebugFooter, ObservedAgent, ProviderQuota, QuotaStatus, QuotaWindow};
 pub use work_notice::{WorkNotice, WorkNoticeSettings};
 
-pub use debug_footer::Delivery as FooterDelivery;
 use crate::whatsapp::egress::relay::{strip_debug_footer, trim_js};
+pub use debug_footer::Delivery as FooterDelivery;
 use debug_footer::Delivery;
 use orkestr_v2_contracts::{
     is_no_reply,

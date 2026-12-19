@@ -25,9 +25,9 @@ pub mod view;
 pub mod work;
 
 pub use action::{Action, CoreAction, Decision, FileRef};
+pub use extras::ExtrasView;
 pub use ledger::{EgressLedger, EgressOutput};
 pub use policy::{BindingPolicy, PolicyError};
-pub use extras::ExtrasView;
 pub use view::{CoreView, GoalFooter, ViewError, ViewResult};
 
 use super::sources::{self, SourceError};
