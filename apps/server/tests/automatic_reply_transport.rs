@@ -1,10 +1,10 @@
 //! Real ordinary Store capabilities and fake owned Unix sockets; no registration.
 #[path = "../src/runtime/automatic_reply_transport.rs"]
 mod automatic_reply_transport;
-#[path = "automatic_reply_transport/fixture.rs"]
-mod fixture;
 #[path = "automatic_reply_transport/egress_sources.rs"]
 mod egress_sources;
+#[path = "automatic_reply_transport/fixture.rs"]
+mod fixture;
 use automatic_reply_transport::*;
 use fixture::{Case, MEDIA};
 use orkestr_v2_application::runtime::RuntimeStoreError;
