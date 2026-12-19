@@ -400,6 +400,10 @@ async fn serve() -> Result<(), Box<dyn std::error::Error>> {
         .map(|(supervisor, bootstrap)| timer_state.start_timers(supervisor, bootstrap));
     #[cfg(target_os = "linux")]
     let postfix = orkestr_v2_server::postfix::PostfixService::from_env(store.clone(), &home)?;
+    // Optional host selector for the Core WhatsApp route; a refusal never stops startup.
+    #[cfg(unix)]
+    let whatsapp_route =
+        orkestr_v2_server::whatsapp_route::WhatsAppRoute::from_env(store.clone()).await;
     let (shutdown, mut requested) = tokio::sync::watch::channel(false);
     let mut serving = tokio::spawn(async move {
         // Peer addresses key the authentication limits per source.
@@ -423,6 +427,10 @@ async fn serve() -> Result<(), Box<dyn std::error::Error>> {
     #[cfg(target_os = "linux")]
     if let Some(postfix) = postfix {
         postfix.shutdown().await;
+    }
+    #[cfg(unix)]
+    if let Some(route) = whatsapp_route {
+        route.shutdown().await;
     }
     registry_sweep.abort();
     #[cfg(target_os = "linux")]

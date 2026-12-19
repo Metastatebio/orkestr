@@ -1,0 +1,130 @@
+# Core WhatsApp route switch
+
+One physical WhatsApp account serves every bound chat. Either Legacy (the
+Python adapter and the V1 sender) or Core (the
+[Web leaf](../../transports/whatsapp-web/README.md) behind the Core listener)
+owns the account and all its bindings.
+
+## Selector
+
+`ORKESTR_V2_WHATSAPP_ROUTE` names a private JSON file that Core reads once at
+startup. The selector is active only when this variable is set.
+
+```json
+{"format":"orkestr-whatsapp-route-v1","mode":"legacy",
+ "manifest":"/abs/route-manifest.json",
+ "listener":{"socket":"/abs/leaf.sock","certificate_chain":"/abs/core.pem",
+   "private_key":"/abs/core.key","client_ca":"/abs/leaf-ca.pem"}}
+```
+
+The manifest lists every enabled binding of the account, with its chat, chat
+kind, Core conversation, pending limit, attachment grant and reviewed sender
+aliases. Each binding names exactly one owner participant. The manifest's
+`peer_id` is the lowercase SHA-256 of the leaf client certificate's DER. The
+manifest is private host data. The
+[route switch Store module](../../crates/store-sqlite/src/whatsapp/switch.rs)
+defines its schema.
+
+- **Core startup.** Enroll the manifest in one transaction. Replays preserve
+  matching rows. A differing row refuses enrollment unless it qualifies for
+  leaf pin rotation. Enrollment disables the transport under a Legacy owner,
+  including an already enabled row. Retire the previous process's sender grant
+  and bind the listener. Then move ownership to Core and drain held inputs.
+- **Legacy startup.** Read the selector's mode and reverse every
+  Core-owned account in one transaction, retiring previous sender grants first.
+  This step runs before Core reads the manifest and works without listener
+  configuration or certificates. Core then enrolls the manifest if readable.
+  An enrollment alert after a successful reversal leaves Legacy in charge.
+
+Core retries a Store unavailable error up to three times, with waits of 1, 2
+and 4 seconds. It logs the switch and enrollment results on this line:
+
+```text
+whatsapp_route owner=… bindings=… created=… unchanged=… drained=… manifest=… listener=on|off cancelled_sends=… unsettled_ingress=…
+```
+
+The switch receipt counts cancelled sends and unsettled ingress at the time
+ownership moved. `unsettled_ingress` counts reserved and held events before
+any drain. A reversal without successful enrollment logs `manifest=none` and
+zero enrollment counts. A refusal emits `ALERT whatsapp_route_refused
+reason=<code>`. Codes include `config_invalid`, `manifest_invalid`,
+`manifest_conflict`, `listener_failed`, `legacy_in_flight`,
+`bindings_incomplete`, `peer_connected`, `attempts_in_flight`,
+`concurrent_switch`, `disabled` and `store_unavailable`. A drain error emits
+`ALERT whatsapp_route_drain_failed binding=<id8>` and the listener stays up.
+A failure to list bindings emits the same alert with `binding=unknown`.
+
+## Fences and recovery
+
+- **Legacy owner.** The transport is disabled and the Legacy automatic-reply
+  reservation path is open.
+- **Core owner.** The transport is enabled under a fresh epoch. Legacy
+  automatic-reply reservations are fenced for the account.
+- **Per input.** Each input keeps the path that reserved its reply first,
+  including a Core input whose send is later cancelled.
+- **Switch to Core.** The Store waits for any Legacy reservation that can
+  still write bytes. Every enabled binding needs an owner alias and matching
+  egress binding.
+- **Switch to Legacy.** The Store requires the sender peer to retire and
+  in-flight attempts to settle or become `terminal_unknown`. It marks
+  `queued` and `retry_wait` sends `refused`, so a later cut leaves them
+  cancelled. A send with a prior attempt gets `failure` evidence with
+  outcome `not_attempted` and observation `{"reason":"route_reversed"}`.
+  The switch receipt counts all cancellations, including sends without an
+  attempt to link to evidence. Reserved and held ingress events stay in Core
+  custody and replay under their original identities after the next cut.
+- Concurrent switch attempts serialize on the Store writer. Exactly one
+  performs a move. The others return `Unchanged` or `Conflict`.
+- **Lost ACKs.** A `terminal_unknown` send holds later sends in the same
+  binding for 15 minutes after its last update. When a later attempt can
+  proceed, Core durably records the release and posts one notice in the
+  binding's conversation. The account's `RouteReport.unknown_released` counts
+  these releases. The unresolved send stays
+  `terminal_unknown` and is ineligible for dispatch. A late provider ACK
+  with the durable binding, send and attempt correlation can still settle it
+  under a later authenticated epoch, including a replay from the leaf at
+  readiness. A different provider ID for the same attempt is contradictory
+  evidence.
+
+## Listener and certificates
+
+The listener accepts TLS 1.3 over a Unix socket with mode 0660. It requires a
+client certificate from the configured client CA and a private key readable
+only by its owner. A stale socket is replaced, and any other file at that
+path refuses the bind. At most four leaf connections are served at once. Each
+connection runs the [ingress peer](whatsapp-ingress.md) under the client
+certificate's fingerprint. The listener serves ingress. Core egress is
+separately gated, as described in the [egress guide](whatsapp-egress.md).
+
+CA certificates are valid for 10 years. Leaf client certificates and Core
+server certificates are valid for 397 days. Rotate 30 days before expiry:
+
+1. Issue replacement leaf and Core certificates and stage the corresponding
+   keys, certificate chains and CA trust in their private locations.
+2. In the reviewed manifest, set `peer_id` to the new leaf certificate's
+   lowercase DER SHA-256 and `peer_rotation_from` to the currently enrolled
+   leaf pin. A changed pin without its enrolled predecessor refuses enrollment.
+3. Restart the Core pilot once with the staged files and rotation manifest.
+   Enrollment replaces the pin, retires the sender grant and advances the
+   transport epoch in one transaction. The leaf reconnects with its new
+   certificate and receives a fresh session. The rotation manifest can be
+   replayed after the replacement has been enrolled.
+
+A reversal uses the Legacy selector without any working certificate. The
+optional rotation field contributes to the manifest digest only when present.
+
+## Rehearsal
+
+The Store rehearsal uses a synthetic Store with 76 bindings. It covers atomic
+enrollment, concurrent switches, ingress replay, the Legacy reservation
+hold, certificate rotation, cancellation at reversal, and a lost ACK that
+releases later replies before it settles. The listener rehearsal cuts to
+Core, reverses and repeats the cut over mutual TLS. Text and a staged document
+replay with identical receipts.
+
+```sh
+cargo test -p orkestr-v2-store-sqlite --lib whatsapp::switch
+cargo test -p orkestr-v2-server --lib -- whatsapp::listener whatsapp::route
+```
+
+The listener tests use `openssl` to issue short-lived synthetic certificates.
