@@ -277,19 +277,13 @@ pub const KINDS: &[Kind] = &[
         "refusal_notice",
         Family::Notice,
         identity::NOTICE,
-        Status::TriggerOnAdapter {
-            reason: "Model-unavailable recovery requires the qualified Root model-switch capability.",
-            plan: "Verify refusal and retry with the reviewed model-switch runner.",
-        },
+        Status::Core,
     ),
     entry(
         "continuation_notice",
         Family::Notice,
         identity::NOTICE,
-        Status::TriggerOnAdapter {
-            reason: "A model-unavailable continuation requires the qualified Root model-switch capability.",
-            plan: "Verify re-admission after the approved model-switch runner settles.",
-        },
+        Status::Core,
     ),
     // Commands
     entry(
@@ -308,19 +302,13 @@ pub const KINDS: &[Kind] = &[
         "cmd_model",
         Family::Command,
         identity::SWITCH_COMMAND,
-        Status::TriggerOnAdapter {
-            reason: "The broker has no reviewed Root runner for the model-switch capability.",
-            plan: "Qualify the fixed model-switch host tool for Core-initiated calls.",
-        },
+        Status::Core,
     ),
     entry(
         "cmd_switch",
         Family::Command,
         identity::SWITCH_COMMAND,
-        Status::TriggerOnAdapter {
-            reason: "The broker has no reviewed Root runner for model changes and their history.",
-            plan: "Qualify the fixed model-switch host tool for Core-initiated calls.",
-        },
+        Status::Core,
     ),
     entry(
         "cmd_goal",
@@ -382,6 +370,11 @@ pub fn switch_blockers() -> impl Iterator<Item = &'static Kind> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn hard_switch_registry_has_no_egress_blockers() {
+        assert_eq!(switch_blockers().count(), 0);
+    }
 
     #[test]
     fn ids_are_unique() {

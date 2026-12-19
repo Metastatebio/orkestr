@@ -7,7 +7,7 @@ owner:
   thread: thread:orkestr-platform
 grants:
   default: deny
-  chats: []
+  chats: [chat:whatsapp-owner]
 permissions: [host:root:model-switch, fs:read:model-switch-records]
 trigger: null
 subscribes: []

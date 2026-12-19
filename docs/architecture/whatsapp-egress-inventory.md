@@ -276,6 +276,11 @@ is duplicated. The runner starts only with
 come in as a `BindingPolicy`, built from the adapter's binding file at the
 switch until the policy table below exists.
 
+The hard-switch prep reads the compiled registry via
+`orkestr-v2-server --whatsapp-egress-blockers`. The route also needs a
+binding observer at startup and producer coverage for policy-enrolled
+bindings' export cuts.
+
 ## Required releases
 
 R-J uses migration **0145** for every W3 schema change. It applies after
@@ -289,8 +294,10 @@ R-J uses migration **0145** for every W3 schema change. It applies after
 - `capability_core_calls` and `capability_core_call_results` keep the
   owner-message authority, claim and bounded result for Core-initiated
   host calls. The Root broker uses the private capability socket and
-  checks the exact installed package. The model-switch package still
-  needs a qualified Root runner.
+  checks the exact installed package. The model-switch runner accepts Core
+  calls from the configured owner, validates the adapter's argument shape,
+  and runs the pinned Host tool under the same deadline. Deployment needs
+  the reviewed capability packages and explicit owner grants.
 - `native_attach_hold_intervals` imports the Root attach receipts.
   `production_held_input_releases` records a Stop release in the writer
   transaction that returns the input to the queue. The latest hold or
@@ -347,12 +354,12 @@ keeps this table equal to the registry.
 | `work_notice` | in-run | core |
 | `first_response` | in-run | not produced live |
 | `grouped_deep_quote` | in-run | not produced live |
-| `refusal_notice` | notice | trigger on adapter |
-| `continuation_notice` | notice | trigger on adapter |
+| `refusal_notice` | notice | core |
+| `continuation_notice` | notice | core |
 | `cmd_help` | command | core |
 | `cmd_status` | command | core |
-| `cmd_model` | command | trigger on adapter |
-| `cmd_switch` | command | trigger on adapter |
+| `cmd_model` | command | core |
+| `cmd_switch` | command | core |
 | `cmd_goal` | command | core |
 | `cmd_tasks` | command | core |
 | `cmd_caps` | command | core |

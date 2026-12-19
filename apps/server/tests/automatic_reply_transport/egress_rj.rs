@@ -105,6 +105,70 @@ async fn locally_admitted_origin_is_scoped_and_pinned_with_its_author() {
     c.cleanup().await;
 }
 
+async fn install_host_tool(
+    c: &Case,
+    db: &mut SqliteConnection,
+    id: &str,
+    operations: serde_json::Value,
+    tier: i64,
+) -> orkestr_v2_store_sqlite::Store {
+    let digest = "a".repeat(64);
+    let permissions: Vec<_> = operations
+        .as_array()
+        .unwrap()
+        .iter()
+        .flat_map(|op| op["permissions"].as_array().unwrap())
+        .collect();
+    let capability = json!({
+        "schema_version":1,"id":id,"version":"0.1.0","kind":"host_tool","lifecycle":"active",
+        "owner":{"thread":"thread:fixture"},"grants":{"default":"deny","chats":["chat:whatsapp-owner"]},
+        "permissions":permissions,"operations":operations,
+        "alert_route":{"default":"warn","to":"owner_thread","escalate":"owner_digest"},
+        "health":{"probe":"bin/health","interval":"10m","stale_after":"30m"}
+    });
+    let package = json!({
+        "version":"0.1.0","manifest_sha256":digest,"source_commit":"b".repeat(40),
+        "package_sha256":digest,"release_lock_sha256":digest
+    });
+    sqlx::query(
+        "INSERT INTO capability_versions(owner_id,capability_id,version,manifest,manifest_sha256,
+         required_tier,lifecycle,package,current_install,health_observed_at_ms,health_valid_until_ms,health_ok)
+         VALUES(?,?,'0.1.0',?,?,?,'active',?,1,unixepoch()*1000,unixepoch()*1000+600000,1)",
+    )
+    .bind(c.owner.to_string()).bind(id).bind(capability.to_string())
+    .bind(&digest).bind(tier).bind(package.to_string()).execute(db).await.unwrap();
+    c.store
+        .clone()
+        .with_capability_lock_operations(true)
+        .with_live_capability_runners(
+            [(
+                serde_json::from_value(json!(id)).unwrap(),
+                LiveRunner {
+                    target: Uuid::new_v4(),
+                    package_sha256: serde_json::from_value(json!(digest)).unwrap(),
+                },
+            )]
+            .into(),
+        )
+}
+
+async fn grant_host_tool(c: &Case, store: &orkestr_v2_store_sqlite::Store, id: &str) {
+    use orkestr_v2_contracts::capability::registry::CapabilityGrantChange;
+
+    let owner_session = "browser:root-capability-fixture";
+    c.store.save_session(owner_session, &c.owner).await.unwrap();
+    store
+        .change_capability_grant(
+            owner_session,
+            &serde_json::from_value(json!(id)).unwrap(),
+            &serde_json::from_value(json!("0.1.0")).unwrap(),
+            &c.conversation,
+            CapabilityGrantChange { enabled: true },
+        )
+        .await
+        .unwrap();
+}
+
 #[tokio::test]
 async fn root_call_claims_once_and_replays_its_exact_result() {
     let c = Case::new(true).await;
@@ -116,42 +180,12 @@ async fn root_call_claims_once_and_replays_its_exact_result() {
             .unwrap(),
     );
     let mut db = connection(&c).await;
-    let digest = "a".repeat(64);
-    let capability = json!({
-        "schema_version":1,"id":LANES,"version":"0.1.0","kind":"host_tool","lifecycle":"active",
-        "owner":{"thread":"thread:fixture"},"grants":{"default":"deny","chats":[]},
-        "permissions":["fs:read:coordinator-lanes"],
-        "operations":[{"name":"read","permissions":["fs:read:coordinator-lanes"],"input_schema":"schemas/read.json"}],
-        "alert_route":{"default":"warn","to":"owner_thread","escalate":"owner_digest"},
-        "health":{"probe":"bin/health","interval":"10m","stale_after":"30m"}
-    });
-    let package = json!({
-        "version":"0.1.0","manifest_sha256":digest,"source_commit":"b".repeat(40),
-        "package_sha256":digest,"release_lock_sha256":digest
-    });
-    sqlx::query(
-        "INSERT INTO capability_versions(owner_id,capability_id,version,manifest,manifest_sha256,
-         required_tier,lifecycle,package,current_install,health_observed_at_ms,health_valid_until_ms,health_ok)
-         VALUES(?,?,'0.1.0',?,?,1,'active',?,1,unixepoch()*1000,unixepoch()*1000+600000,1)",
-    )
-    .bind(c.owner.to_string()).bind(LANES).bind(capability.to_string())
-    .bind(&digest).bind(package.to_string()).execute(&mut db).await.unwrap();
-    sqlx::query("INSERT INTO capability_chat_grants SELECT seq,?,1 FROM capability_versions WHERE capability_id=?")
-        .bind(c.conversation.to_string()).bind(LANES).execute(&mut db).await.unwrap();
-    let store = c
-        .store
-        .clone()
-        .with_capability_lock_operations(true)
-        .with_live_capability_runners(
-            [(
-                serde_json::from_value(json!(LANES)).unwrap(),
-                LiveRunner {
-                    target: Uuid::new_v4(),
-                    package_sha256: serde_json::from_value(json!(digest)).unwrap(),
-                },
-            )]
-            .into(),
-        );
+    let store = install_host_tool(
+        &c, &mut db, LANES,
+        json!([{"name":"read","permissions":["fs:read:coordinator-lanes"],"input_schema":"schemas/read.json"}]),
+        1,
+    ).await;
+    grant_host_tool(&c, &store, LANES).await;
     let command = admitted(&ingress.send(&c, OWNER, "/lanes").await.unwrap());
     let arguments = json!({});
     let request = |message| CoreCallRequest {
@@ -201,6 +235,96 @@ async fn root_call_claims_once_and_replays_its_exact_result() {
         store.request_core_call(request(&command)).await.unwrap(),
         CoreCallStatus::Finished(InvocationOutcome::Succeeded, Some(value)) if value == result
     ));
+    db.close().await.unwrap();
+    c.cleanup().await;
+}
+
+#[tokio::test]
+async fn model_command_queues_argv_and_resumes_with_the_scoped_root_result() {
+    use super::ingress_commands::{answers, sends};
+    use orkestr_v2_server::whatsapp_egress::command_answers::{AnswerState, CommandAnswers};
+
+    const MODEL: &str = "orkestr.model-switch";
+    let c = Case::new(true).await;
+    let mut ingress = Ingress::new(&c).await;
+    let mut db = connection(&c).await;
+    let store = install_host_tool(&c, &mut db, MODEL, json!([
+        {"name":"run", "permissions":["host:root:model-switch"], "input_schema":"schemas/run.json"},
+        {"name":"history", "permissions":["fs:read:model-switch-records"], "input_schema":"schemas/history.json"}
+    ]), 2).await;
+    let input = admitted(&ingress.send(&c, OWNER, "/model").await.unwrap());
+    let args = json!({"args": ["--status", "--json"]});
+    let request = || CoreCallRequest {
+        owner: &c.owner,
+        conversation: &c.conversation,
+        binding_id: &ingress.scope.binding_id,
+        message: &input,
+        source: CallSource::Command,
+        capability: MODEL,
+        operation: "run",
+        arguments: &args,
+        timeout_seconds: 45,
+    };
+    assert!(matches!(
+        store.request_core_call(request()).await.unwrap(),
+        CoreCallStatus::Unavailable
+    ));
+    grant_host_tool(&c, &store, MODEL).await;
+    let driver = CommandAnswers {
+        store: &store,
+        ..answers(&c, &ingress)
+    };
+    let mut state = AnswerState::default();
+    let offset = |_| 0;
+    assert_eq!(
+        driver
+            .drive(&mut state, None, 100.0, &offset)
+            .await
+            .unwrap(),
+        0
+    );
+    assert!(sends(&c).await.is_empty());
+    let other = orkestr_v2_contracts::OwnerId(Uuid::new_v4());
+    assert!(store.claim_core_call(&other).await.unwrap().is_none());
+    let claim = store.claim_core_call(&c.owner).await.unwrap().unwrap();
+    assert_eq!(claim.owner, c.owner);
+    assert_eq!(claim.conversation, c.conversation);
+    assert_eq!(claim.arguments, args);
+    assert_eq!(claim.operation, "run");
+    let status = json!({"chats": [{
+        "conversation": c.conversation, "name": "Fixture", "provider": "codex",
+        "model": "gpt-6.1-sol", "effort": "high"
+    }]});
+    store
+        .settle_core_call(
+            &c.owner,
+            CoreCallSettlement {
+                id: claim.id,
+                claim: claim.claim,
+                outcome: InvocationOutcome::Succeeded,
+                result: Some(json!({"code": 0, "stdout": status.to_string(), "stderr": ""})),
+            },
+        )
+        .await
+        .unwrap();
+    assert_eq!(
+        driver
+            .drive(&mut state, None, 101.0, &offset)
+            .await
+            .unwrap(),
+        1
+    );
+    let queued = sends(&c).await;
+    assert_eq!(queued.len(), 1);
+    assert!(queued[0].0.starts_with("whatsapp-egress:cmd_model:"));
+    assert_eq!(
+        queued[0].1,
+        format!(
+            "fixture: This chat (Fixture):
+Agent: codex gpt-6.1-sol, effort high{}",
+            orkestr_v2_server::whatsapp_egress::commands::SWITCH_FOOTER
+        )
+    );
     db.close().await.unwrap();
     c.cleanup().await;
 }

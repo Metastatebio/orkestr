@@ -260,7 +260,7 @@ impl Effects for StoreEffects<'_> {
         self.switch_call(
             "run",
             serde_json::json!({"args":args,"recovery_plan": self.plan}),
-            180,
+            45,
         )
         .await;
     }

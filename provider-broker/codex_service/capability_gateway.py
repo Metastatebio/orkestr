@@ -43,7 +43,7 @@ import threading
 import time
 import uuid
 
-from . import capability_dispatch as dispatch
+from . import capability_dispatch as dispatch, model_switch_runner
 from .contract import Refused, canonical, identifier, require, unique
 
 FAMILY = 'orkestr_capability'
@@ -752,7 +752,7 @@ class SystemdRunner:
     """One bounded, isolated transient unit per invocation (runner ABI v1)."""
 
     FIELDS = frozenset({'systemd_run', 'systemctl', 'areas', 'egress', 'identities',
-                        'credential_socket', 'core_read_peer'})
+                        'credential_socket', 'core_read_peer', 'model_switch'})
     environment = RUNNER_ENV
     unit_name = staticmethod(lambda invocation: unit_name(invocation))
 
@@ -766,6 +766,7 @@ class SystemdRunner:
         self.identities = dict(config.get('identities', {}))
         self.credential_socket = config.get('credential_socket')
         self.core_read_peer = config.get('core_read_peer')
+        self.model_switch = config.get('model_switch')
         self.unconfirmed = {}
 
     def prepare(self, package, name, watcher=False):
@@ -800,6 +801,23 @@ class SystemdRunner:
         plan.result_limit = MAX_RESULT
         return plan
 
+    def prepare_model_switch(self, package, name, arguments, conversation, owner):
+        reason = 'capability_model_switch_unavailable'
+        require(self.model_switch is not None and self.model_switch['owner'] == owner
+                and package.id == model_switch_runner.CAPABILITY
+                and package.operation(name)['permissions'] == [model_switch_runner.PERMISSIONS[name]]
+                and not package.secrets and package.state is None, reason)
+        if name == 'run':
+            try:
+                model_switch_runner.timeout(arguments, conversation)
+            except ValueError:
+                raise Refused('capability_schema_invalid') from None
+        else:
+            require(arguments == {}, 'capability_schema_invalid')
+        plan = Plan(package, name, (), (), (), None)
+        plan.model_switch = True
+        return plan
+
     def dedicated_identity(self, user):
         try:
             account = pwd.getpwnam(user)
@@ -815,6 +833,20 @@ class SystemdRunner:
     def command(self, plan, snapshot, mounts, invocation, conversation, deadline_ms, remaining_ms, delivery=None):
         unit = unit_name(invocation)
         gate = _literal_path(str(snapshot.gate), 'capability_runner_configuration')
+        if getattr(plan, 'model_switch', False):
+            # Use only the broker's fixed launcher, never an executable from
+            # the capability payload. The tool needs the host namespaces.
+            launcher = str(Path(model_switch_runner.__file__).resolve())
+            self.custody(launcher)
+            properties = ['Slice=' + SLICE, 'KillMode=control-group', 'SendSIGKILL=yes',
+                          'TimeoutStopSec=2s', 'TimeoutStartSec=%dms' % remaining_ms,
+                          'RuntimeMaxSec=%dms' % remaining_ms, 'WorkingDirectory=/',
+                          'LimitCORE=0', 'NoNewPrivileges=yes',
+                          'ConditionPathExists=' + gate, 'ExecCondition=%s %d %s' % (ADMISSION, deadline_ms, gate)]
+            return unit, [self.systemd_run, '--quiet', '--wait', '--pipe', '--service-type=exec',
+                          '--unit=' + unit, *('--property=' + p for p in properties),
+                          '--', '/usr/bin/python3', '-I', '-S', '-B', launcher,
+                          plan.operation, conversation, str(deadline_ms), self.model_switch['tool_sha256']]
         properties = [*HARDENING, 'Slice=' + SLICE, 'KillMode=control-group', 'SendSIGKILL=yes',
                       'TimeoutStopSec=2s', 'TimeoutStartSec=%dms' % remaining_ms,
                       'RuntimeMaxSec=%dms' % remaining_ms,
@@ -1244,10 +1276,11 @@ class Gateway:
             if claim is None:
                 return
             require(type(claim) is dict and set(claim) == {
-                'id', 'conversation', 'capability', 'operation', 'arguments', 'package',
+                'id', 'owner', 'conversation', 'capability', 'operation', 'arguments', 'package',
                 'deadline_ms', 'claim'
             }, 'capability_authorization_reply')
             invocation = identifier(claim['id'])
+            owner = identifier(claim['owner'])
             conversation = identifier(claim['conversation'])
             claim_id = identifier(claim['claim'])
             require((claim['capability'], claim['operation']) in (
@@ -1263,7 +1296,10 @@ class Gateway:
                 require(package.evidence == claim['package'], 'capability_package_custody')
                 operation = package.operation(claim['operation'])['name']
                 validate_in_subprocess(package.schema(operation), claim['arguments'], deadline)
-                plan = self.runner.prepare(package, operation)
+                if package.id == model_switch_runner.CAPABILITY:
+                    plan = self.runner.prepare_model_switch(package, operation, claim['arguments'], conversation, owner)
+                else:
+                    plan = self.runner.prepare(package, operation)
                 plan.result_limit = MAX_CORE_CALL_RESULT
                 snapshot = package.snapshot(operation, invocation, self.audit.directory)
                 self.audit.record(provider='core', conversation_id=conversation, capability=package.id,
@@ -1360,7 +1396,8 @@ class Gateway:
         return self.call(scope, arguments, request_key, job)
 
     def granted(self, conversation):
-        return [row for row in self.core.granted(conversation) if registry_eligible(row)]
+        return [row for row in self.core.granted(conversation)
+                if registry_eligible(row) and row['id'] != model_switch_runner.CAPABILITY]
 
     def entry(self, conversation, capability, version=None):
         """Ungranted, revoked, inactive, unhealthy and unknown look identical."""
@@ -1641,6 +1678,11 @@ def validate_runner(value):
     require(len(set(identities.values())) == len(identities), reason)
     if 'credential_socket' in value:
         _literal_path(value['credential_socket'], reason)
+    if 'model_switch' in value:
+        model_switch = value['model_switch']
+        require(type(model_switch) is dict and set(model_switch) == {'owner', 'tool_sha256'}, reason)
+        identifier(model_switch['owner'])
+        _hex(model_switch['tool_sha256'], 64, reason)
     if 'core_read_peer' in value:
         peer = value['core_read_peer']
         require(type(peer) is dict and set(peer) == {'socket', 'uid', 'gid'}

@@ -1,5 +1,4 @@
 #!/bin/sh
-# Health probe: the package has no runner entry points until Core can dispatch
-# a run-less host-tool call and keep its result (see README.md).
-echo "not installable: model-switch Root runner is unqualified" >&2
-exit 1
+# Readiness of the fixed Host tool and its history directory.
+test -x /usr/local/sbin/orkestr-model-switch &&
+    test -d /var/lib/orkestr-coordinator/model-switch

@@ -7,8 +7,8 @@ use serde_json::Value;
 use uuid::Uuid;
 
 pub const MAX_RESULT: usize = 4 * 1024 * 1024;
-const MODEL: &str = "orkestr.model-switch";
-const LANES: &str = "orkestr.coordinator-lanes";
+pub(super) const MODEL: &str = "orkestr.model-switch";
+pub(super) const LANES: &str = "orkestr.coordinator-lanes";
 const CALL_NAMESPACE: Uuid = Uuid::from_u128(0xb22b07d1fa2a4d5fb779ead54f6a8f67);
 
 #[derive(Clone, Copy)]
@@ -64,6 +64,7 @@ pub enum CoreCallStatus {
 #[derive(Serialize)]
 pub struct ClaimedCoreCall {
     pub id: Uuid,
+    pub owner: OwnerId,
     pub conversation: ConversationId,
     pub capability: String,
     pub operation: String,
@@ -91,7 +92,8 @@ fn allowed(request: &CoreCallRequest<'_>) -> bool {
                 .is_some_and(|args| args.is_empty())
                 && request.timeout_seconds == if request.capability == LANES { 10 } else { 45 }
         }
-        (MODEL, "run", _) => matches!(request.timeout_seconds, 45 | 90 | 180),
+        (MODEL, "run", CallSource::ModelRecovery) => request.timeout_seconds == 45,
+        (MODEL, "run", CallSource::Command) => matches!(request.timeout_seconds, 45 | 90 | 180),
         _ => false,
     }
 }
@@ -306,6 +308,7 @@ impl Store {
         }
         let result = ClaimedCoreCall {
             id: id.parse().map_err(unavailable)?,
+            owner: owner.clone(),
             conversation: ConversationId(conversation.parse().map_err(unavailable)?),
             capability,
             operation,

@@ -834,7 +834,7 @@ class CoreCallTests(unittest.TestCase):
                 )
                 settles = []
                 started = []
-                claim = {'id': invocation, 'conversation': CONVERSATION, 'capability': capability,
+                claim = {'id': invocation, 'owner': OWNER, 'conversation': CONVERSATION, 'capability': capability,
                          'operation': 'read', 'arguments': {}, 'package': evidence(seed='1' if matches else '2'),
                          'deadline_ms': int(time.time() * 1000) + 10_000, 'claim': claim_id}
 
