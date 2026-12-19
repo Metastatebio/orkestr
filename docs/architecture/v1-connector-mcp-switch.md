@@ -95,9 +95,11 @@ connections keep working after an edge route flip.
 
 - **Endpoints.** `GET /.well-known/oauth-protected-resource` and
   `.../mcp`, `GET /.well-known/oauth-authorization-server`,
-  `POST /mcp-oauth/register`, `GET` and `POST /mcp-oauth/authorize`,
+  `POST /mcp-oauth/register`, `GET /mcp-oauth/authorize`,
   `POST /mcp-oauth/token`, `POST /mcp-oauth/revoke`,
-  `POST /mcp-oauth/connections/revoke`, and the pending `/mcp` endpoint (`POST` tools,
+  `GET /api/v2/mcp-oauth/authorize`, `POST /api/v2/mcp-oauth/decide`,
+  `GET /api/v2/mcp-oauth/connections`,
+  `POST /api/v2/mcp-oauth/connections/{grant}/revoke`, and the pending `/mcp` endpoint (`POST` tools,
   `GET` setup page with connections and revoke, `DELETE` 405).
 - **Rules carried over.** PKCE S256 only. Codes are single use for 5 minutes,
   access tokens last 1 hour, refresh tokens 30 days and rotate on use, grants
@@ -111,9 +113,10 @@ connections keep working after an edge route flip.
   does. Authorization responses carry `iss`; a `resource` must equal the
   resource URL. Only SHA-256 hashes of codes, tokens and secrets are stored;
   at most 200 registered clients.
-- **Identity.** Authorize requires Core's existing owner session (Core owner
-  login replaces the V1 `/auth/login` leg). The consent page names the client,
-  the scopes and the WhatsApp accounts offered for reading.
+- **Identity.** The public authorize route serves a same-site continuation.
+  The consent page and decision POST require Core's existing owner session.
+  The consent page names the client and the requested access. Its form carries
+  a single-use CSRF token bound to the owner session.
 - **Principal and grant.** A bearer resolves to a delegated-agent principal:
   owner, agent id (client id, or `mcpdoc_` plus 24 hex of the SHA-256 of a
   metadata-document client id), grant id and scopes. As in V1, the grant must
@@ -138,16 +141,20 @@ connections keep working after an edge route flip.
   V1's idempotency (`request_id`), the 30 per hour message budget, passive
   source labelling and no command parsing. Each request records operation,
   outcome class, era and duration, never arguments.
-- **Storage: migration 0144, shipped alone as release R-I.** Five tables:
+- **Storage: migration 0144, shipped alone as release R-I.** The reviewed
+  down step requires eight empty tables:
   `mcp_oauth_clients` (client id, name, redirect URIs, auth method, secret
   hash, origin, created), `delegated_agent_grants` (id, owner, agent, client,
-  name, issuer, auth method, observe, reply, message, WhatsApp read
+  name, issuer, auth method, observe, reply, message, files, WhatsApp read
   accounts, origin, created, expiry, revoked), `mcp_oauth_codes` (code hash,
   client, grant, redirect URI, code challenge, resource, scopes, expiry),
   `mcp_oauth_tokens` (token hash, kind, client, grant, resource, scopes,
-  origin, expiry) and `mcp_oauth_consents` (consent hash, owner, session
-  hash, request, offered WhatsApp accounts, expiry), with a reviewed down step
-  and an empty-table guard on all five. Per-capability grants stay in the
+  origin, expiry, family, status), `mcp_oauth_consents` (consent hash, owner,
+  session hash, request, offered WhatsApp accounts, expiry),
+  `mcp_bridge_journal` (owner, epoch, cursor, retention floor, import digest),
+  `mcp_bridge_changes` (bounded invalidations, including deletion records and
+  originating agents), and `mcp_bridge_comments` (passive delegated comments
+  and retry receipts). Per-capability grants stay in the
   existing registry tables. The OAuth handlers ship in a later release on top
   of R-I.
 - **Handlers Core lacks today.** Visible history of a conversation paged by
@@ -170,7 +177,7 @@ One switch, no shadow or observation window. Order:
 
 0. **Release R-I.** Ship migration 0144 alone with its Host rollback pin.
    It adds empty tables only; no route, handler or behaviour changes. Its
-   rollback is the reviewed down step, refused once any of the five tables
+   rollback is the reviewed down step, refused once any of the eight tables
    holds a row.
 1. **Parity and rehearsal.** Core route merged on top of R-I. The
    gateway tests in this PR plus Core tests run the same probe fixtures
@@ -210,7 +217,7 @@ rotated works on V1 again. A client whose refresh token Core rotated holds
 only Core-issued tokens, which V1 does not know: that client must reconnect.
 Before the route reversal, remove from V1's OAuth state every imported token
 hash that Core no longer holds (rotated or revoked in Core), so a consumed
-token never becomes valid again on V1. Rolling back R-I itself needs the five
+token never becomes valid again on V1. Rolling back R-I itself needs the eight
 tables empty.
 
 ## Open gates
