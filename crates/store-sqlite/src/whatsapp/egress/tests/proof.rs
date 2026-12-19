@@ -251,7 +251,9 @@ fn coverage(case: &Case) -> Vec<ProducerCoverage> {
             source_digest: String::new(),
             exports,
         };
-        row.source_digest = row.export_digest(0).unwrap();
+        row.source_digest = row
+            .export_digest(i64::from(row.producer != "reply"))
+            .unwrap();
         row
     })
     .collect()
@@ -595,7 +597,9 @@ async fn empty_binding_is_sealed_with_explicit_coverage_and_policy_projection() 
     let frozen: Vec<_> = empty
         .iter_mut()
         .map(|row| {
-            row.source_digest = row.export_digest(0).unwrap();
+            row.source_digest = row
+                .export_digest(i64::from(row.producer != "reply"))
+                .unwrap();
             ProducerFence {
                 binding_id: row.binding_id.clone(),
                 producer: row.producer.clone(),
