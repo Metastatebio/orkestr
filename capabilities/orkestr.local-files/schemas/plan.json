@@ -1,0 +1,30 @@
+{
+  "type": "object",
+  "properties": {
+    "conversation": {
+      "type": "string",
+      "pattern": "^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$"
+    },
+    "kind": {
+      "enum": [
+        "local-files",
+        "agent-timer"
+      ]
+    },
+    "dry_run": {
+      "const": true
+    },
+    "rotate": {
+      "type": "boolean"
+    },
+    "revoke": {
+      "type": "boolean"
+    }
+  },
+  "required": [
+    "conversation",
+    "dry_run"
+  ],
+  "additionalProperties": false,
+  "description": "Read-only plan. Rotate and revoke cannot both be true."
+}

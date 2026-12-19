@@ -294,7 +294,7 @@ R-J uses migration **0145** for every W3 schema change. It applies after
 - `capability_core_calls` and `capability_core_call_results` keep the
   owner-message authority, claim and bounded result for Core-initiated
   host calls. The Root broker uses the private capability socket and
-  checks the exact installed package. The model-switch runner accepts Core
+  checks the installed `orkestr.whatsapp-model-switch` package. Its runner accepts Core
   calls from the configured owner, validates the adapter's argument shape,
   and runs the pinned Host tool under the same deadline. Deployment needs
   the reviewed capability packages and explicit owner grants.

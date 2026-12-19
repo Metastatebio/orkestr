@@ -69,9 +69,10 @@ scope. Link failures to their alert cases so the owning thread can investigate.
 ## Consequences
 
 Callers use a stable capability ID and operation as package versions change.
-Hook authors must tolerate replay. During migration, compare alerts and
-effects in shadow before turning on a new watcher or hook. Keep compatibility
-wrappers until generated grants and skills cover existing callers.
+Hook authors must tolerate replay. Compare alerts and effects on isolated
+fixtures before replacing legacy capabilities. For the host capability cut,
+replace the qualified wrappers and activate the generated grants and schedules
+in one release for all eligible chats.
 
 ## How we check it
 
@@ -81,9 +82,9 @@ wrappers until generated grants and skills cover existing callers.
 - Restart Core in an isolated test with a pending watcher and hook. Verify
   timer recovery, hook replay without duplicate effects, and an alert on
   exhausted delivery. Verify health and last run in both read surfaces.
-- During cutover, measure business host-tool calls through the gateway.
-  Target at least 95% for seven days with no increase in failed or refused
-  calls. Compare old and shadow alert sets over the same period.
+- In the cut rehearsal, exercise the same synthetic inputs across both routes
+  and check effect uniqueness before and after route reversal. Accept the live
+  release with one check in the dedicated test chat.
 
 ## Registry lifecycle authority
 
@@ -175,6 +176,6 @@ root when a stop is unconfirmed. Settlement requires a completed stop and an
 empty invocation cgroup. The Root audit records an unknown outcome when the
 broker cannot establish those facts.
 
-The production broker currently refuses dispatch. Core invocation authorization,
-scoped settlement, credential delivery and recovery of unconfirmed units are
-part of the dispatch binding.
+The sealed release selects dispatch version 1 explicitly alongside registry
+lock operations. Core invocation authorization, scoped settlement, credential
+delivery and recovery of unconfirmed units are part of the dispatch binding.

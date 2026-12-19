@@ -1,0 +1,146 @@
+{
+  "format": "orkestr-capability-hard-switch-decision-v1",
+  "catalog_sha256": "b07b3040d4cee66ca50cc02f925c5e35cbc74716dacc4f01cf207340bb3e5858",
+  "rows": {
+    "chat-file": {
+      "decision": "keep-legacy",
+      "reason": "The package validates a local file. Scoped transport binding and attachment delivery with a durable receipt are missing."
+    },
+    "chat-rules": {
+      "decision": "keep-legacy",
+      "reason": "The package is a skill. Legacy rule discovery and existing chat grants have no qualified release replacement."
+    },
+    "chat-session-health": {
+      "decision": "keep-legacy",
+      "reason": "The runner can stat individually projected native sessions. Complete Host file enrollment, durable alert episodes, and fresh-session repin and first-turn handoff remain required."
+    },
+    "codex-coordinator": {
+      "decision": "drop-retired",
+      "reason": "The catalog records the retired coordinator row without a replacement payload."
+    },
+    "codex-login-watch": {
+      "decision": "keep-legacy",
+      "reason": "Host login probe and deduplicated alert delivery lack a qualified broker binding."
+    },
+    "connector-files": {
+      "decision": "keep-legacy",
+      "reason": "The live file store, download service, and scheduled cleanup lack one qualified gateway route."
+    },
+    "coordinator": {
+      "decision": "keep-legacy",
+      "reason": "Mirroring needs the real delivery receipt and a shared replay key across reversal."
+    },
+    "coordinator-tools": {
+      "decision": "keep-legacy",
+      "reason": "The observed views lack revision-checked stop, rearm, retirement, posts, and window operations."
+    },
+    "deadline-continuation": {
+      "decision": "keep-legacy",
+      "reason": "Per-chat excerpt authority, durable pending state, and replay-safe continuation admission are missing."
+    },
+    "delivery-slo": {
+      "decision": "keep-legacy",
+      "reason": "Core can admit an immediate operator post. Delivery SLO and latency reporting still need joined adapter, V1 and relay receipts, verified intake and durable suppression."
+    },
+    "desk-attest": {
+      "decision": "keep-legacy",
+      "reason": "Attestation refresh and reporting use local process and network permissions not served by broker dispatch."
+    },
+    "desk-autostart": {
+      "decision": "keep-legacy",
+      "reason": "The catalog holds provenance. Starting the desk also requires a lease-scoped process operation."
+    },
+    "desk-idle-stop": {
+      "decision": "keep-legacy",
+      "reason": "The catalog holds provenance. Stopping a desk needs lease-aware admission and a confirmed stop receipt."
+    },
+    "desk-login": {
+      "decision": "keep-legacy",
+      "reason": "Credential-authority row without a Product payload."
+    },
+    "desk-reserve": {
+      "decision": "keep-legacy",
+      "reason": "The proxy calls host process and loopback authorities without a broker binding."
+    },
+    "desktop-control": {
+      "decision": "keep-legacy",
+      "reason": "The event-triggered framebuffer connection has no live broker hook dispatcher."
+    },
+    "diagnostics": {
+      "decision": "keep-legacy",
+      "reason": "Host process evidence and the sampler's durable output need a qualified runner binding."
+    },
+    "git-tool": {
+      "decision": "keep-legacy",
+      "reason": "Managed Git grant and mutation gates are absent from the packaged skill."
+    },
+    "linkedin-connect-claim": {
+      "decision": "keep-legacy",
+      "reason": "Claim persistence and its audit are mediated by an existing private database and process authority."
+    },
+    "local-files": {
+      "decision": "keep-legacy",
+      "reason": "The dry-run planner lacks per-chat credential projection and replay-safe grant issue, rotation and revocation."
+    },
+    "model-switch": {
+      "decision": "keep-legacy",
+      "reason": "Missing revision-checked settings and handoff writes and V1 Legacy handoff custody."
+    },
+    "native-assets": {
+      "decision": "keep-legacy",
+      "reason": "Release staging requires a reviewed privileged route and must stay under train custody."
+    },
+    "new-chat": {
+      "decision": "keep-legacy",
+      "reason": "Chat creation remains an existing host workflow. The skill does not preserve its admission."
+    },
+    "orkestr-app-links": {
+      "decision": "keep-legacy",
+      "reason": "The broker's dedicated UID cannot publish a Core-owned catalog. A scoped writer and compatible reader custody are missing."
+    },
+    "orkestr-facts": {
+      "decision": "keep-legacy",
+      "reason": "The chat label matches. Facts access control, querying, ingest and proposal mutations are unimplemented."
+    },
+    "orkestr-sites": {
+      "decision": "keep-legacy",
+      "reason": "The skill does not carry the existing Sites publication workflow or its owner authority."
+    },
+    "owner-alerts-20261110": {
+      "decision": "keep-legacy",
+      "reason": "Core can admit one prerendered batch with a dispatch receipt. The capability still needs durable router custody, digest scheduling, confirmed fallback receipts and service-control wiring."
+    },
+    "page-qa": {
+      "decision": "keep-legacy",
+      "reason": "The nested browser sandbox has no qualified broker process and workspace binding."
+    },
+    "peer-notes": {
+      "decision": "keep-legacy",
+      "reason": "The skill does not preserve the old peer-note routing and durable mutation path."
+    },
+    "supervision/desk-form": {
+      "decision": "keep-legacy",
+      "reason": "Customer overlay row without a Product payload."
+    },
+    "timer-change-trigger": {
+      "decision": "keep-legacy",
+      "reason": "Config-change watching and durable deduplicated trigger delivery lack a qualified Core producer."
+    },
+    "timer-stall-watch": {
+      "decision": "keep-legacy",
+      "reason": "Core exposes timer observations and an immediate post effect. The diagnostic still needs durable episode state, legacy routing and a paired release rehearsal."
+    },
+    "wa-group-icons": {
+      "decision": "keep-legacy",
+      "reason": "V1 Legacy connector row without a Product payload."
+    },
+    "window-queue-watch": {
+      "decision": "keep-legacy",
+      "reason": "Core can admit an immediate operator post. Deferred-event backfill, callback and successor evidence and durable alert episode settlement remain required."
+    },
+    "workspace-reader": {
+      "decision": "keep-legacy",
+      "reason": "The partial package lacks a qualified per-chat mount and the existing extraction workflow."
+    }
+  }
+}

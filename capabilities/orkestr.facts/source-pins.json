@@ -1,0 +1,47 @@
+{
+  "schema": 1,
+  "id": "orkestr.facts",
+  "version": "1.0.0",
+  "task": "W1-11e",
+  "epic": "ORK-921",
+  "host_row": "ops/orkestr-facts",
+  "source_repo": "Metastatebio/orkestr-personal",
+  "source_commit": "be0785413c81a102cb2ff9bd7d3b9dc65479234d",
+  "source_tree": "4afb3ebd5775ee1df4d58f9f2cac1402281cbeb4",
+  "disposition": "proposed",
+  "files": [
+    {
+      "path": "bin/chat-label",
+      "payload_sha256": "92482003946759b8dfbfe90c9458b6ead912d04dbaacafa2c30dbf17fcb4e520",
+      "source_path": "ops/orkestr-facts/usr/local/sbin/orkestr-facts",
+      "source_commit": "be0785413c81a102cb2ff9bd7d3b9dc65479234d",
+      "source_sha256": "a7310d289ef2645eadc1d67a9111f6ff04960b826c03857bd85c6c391b9684e4",
+      "patched": true
+    },
+    {
+      "path": "bin/core_read.py",
+      "payload_sha256": "57503863cc89be7768dee53148147306ab05208946449f8b30e0818084195de0",
+      "client_source": {
+        "commit": "7afeaf35275000037e56868824148c628e4ff527",
+        "path": "capabilities/platform.timer-stall-watch/bin/core_read.py",
+        "sha256": "1e7c0ec27bcc278f70c2a2fd88a919c358a5c0a636e54276381fc88f7fa2f1a0"
+      }
+    },
+    {
+      "path": "bin/health",
+      "payload_sha256": "dcd0f7ffc67e7104be26f87b51bbde3cd5041d60371516962aee549e1ca62743"
+    },
+    {
+      "path": "schemas/chat-label.json",
+      "payload_sha256": "5cd78bef3583f2b522be4930a70f12cd141cbb655dcb8054847a16c1d7177c37"
+    },
+    {
+      "path": null,
+      "source_path": "ops/orkestr-facts/usr/local/sbin/orkestr-facts-ingest",
+      "source_commit": "be0785413c81a102cb2ff9bd7d3b9dc65479234d",
+      "source_sha256": "a58b6919e6bc169905e55f7127e502b897e9991cb2797a434f0778ebe676b828",
+      "payload_sha256": null,
+      "retained_in_host": true
+    }
+  ]
+}
