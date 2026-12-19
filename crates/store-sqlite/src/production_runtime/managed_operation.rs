@@ -172,7 +172,7 @@ impl ManagedOperationParent {
 
     /// Metadata sent only through the authenticated authority->Root port.
     /// The opaque parent's live writer fence must surround that bounded write.
-    pub fn root_run_request(&self) -> Value {
+    pub fn root_run_request(&self, dispatch_enabled: bool) -> Value {
         let s = &self.setup;
         let b = &s.binding;
         let mut request = json!({"run_id":self.parent.run.run_id.to_string(),"source_message_id":self.source_message_id,
@@ -182,7 +182,7 @@ impl ManagedOperationParent {
             "incarnation":s.incarnation,"native_session_id":b.native_session_id,"resume_setup_id":s.resume_setup_id}});
         // Older Root managers accept a closed field set. Preserve that wire
         // contract until the corresponding dispatch protocol is selected.
-        if crate::capability_registry::read::DISPATCH_VERSION.is_some() {
+        if dispatch_enabled {
             request["dispatch_fence"] = json!(self.parent.run.dispatch_fence);
         }
         request

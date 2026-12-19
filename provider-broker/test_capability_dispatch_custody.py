@@ -160,6 +160,8 @@ class DispatchGatewayTests(unittest.TestCase):
         self.settle_calls, self.admissions, self.claims, self.events = [], [], [], []
         self.receipts, self.misses = {}, set()
         self.watcher_scope = None
+        self.operator_alerts = False
+        self.alert_status = "committed"
         self.gateway = self.lab.gateway
         test = self
 
@@ -218,6 +220,15 @@ class DispatchGatewayTests(unittest.TestCase):
             if headers[dispatch.SETTLE_TOKEN_HEADER] != '7' * 64:
                 return 401, {}
             receipt['outcome'] = call['outcome']
+            if 'operator_alerts' in call:
+                receipt['alert_status'] = self.alert_status
+                if self.alert_status == 'refused':
+                    receipt['outcome'] = 'failed'
+                else:
+                    receipt['alert_post_ids'] = {
+                        alert['event_id']: str(uuid.uuid5(uuid.NAMESPACE_URL, alert['event_id']))
+                        for alert in call['operator_alerts']
+                    }
             return 200, receipt
         if path != dispatch.START or not headers.get(gateway.GRANT_HEADER) or not headers.get(dispatch.BROKER_HEADER):
             return 401, {}
@@ -241,7 +252,8 @@ class DispatchGatewayTests(unittest.TestCase):
         self.receipts[call['invocation']] = {'deadline_at_ms': call['deadline_at_ms'], 'outcome': 'running'}
         return 200, {**reply, 'state': 'start', 'id': call['invocation'], 'operation': call['operation'],
                      'package': call['package'], 'deadline_at_ms': call['deadline_at_ms'], 'credentials': [],
-                     'settle_token': '7' * 64, 'core_read': '9' * 64 if self.watcher_scope else None}
+                     'settle_token': '7' * 64, 'core_read': '9' * 64 if self.watcher_scope else None,
+                     'operator_alerts': self.operator_alerts}
 
     def invoke(self):
         caller = {**fixtures.scope(), 'run_id': fixtures.FOREIGN, 'dispatch_fence': 7}
@@ -322,11 +334,49 @@ class DispatchGatewayTests(unittest.TestCase):
             restarted.reconcile()
             self.assertEqual(self.pending(), [])
 
+    def test_operator_alert_payload_is_retried_verbatim_without_rerunning(self):
+        self.operator_alerts = True
+        notice = {'event_id': 'fixture:batch', 'text': '🔔 2 alerts\n\nSample queue\n\nNext notice'}
+        runner = self.gateway.runner
+        prepare = runner.prepare
+
+        def alert_plan(*args, **kwargs):
+            plan = prepare(*args, **kwargs)
+            plan.operator_alerts = True
+            return plan
+
+        self.settle_status = 503
+        with patch.object(runner, 'prepare', side_effect=alert_plan), patch.object(
+                runner, 'run', return_value=('succeeded', {'operator_alerts': [notice]})) as run:
+            first = self.invoke()
+            self.assertFalse(first['settled'])
+            self.assertEqual(first['result'], {})
+            [pending] = self.pending()
+            self.assertEqual((pending / 'record.json').stat().st_mode & 0o777, 0o600)
+            self.settle_status = 200
+            self.journal.reconcile()
+            self.assertEqual(self.settle_calls[0], self.settle_calls[1])
+            self.assertEqual(self.settle_calls[1]['operator_alerts'], [notice])
+            self.assertEqual(self.pending(), [])
+            replay = self.invoke()
+            self.assertEqual(replay['alert_status'], 'committed')
+            self.assertEqual(replay['alert_post_ids'], {
+                notice['event_id']: str(uuid.uuid5(uuid.NAMESPACE_URL, notice['event_id'])),
+            })
+            run.assert_called_once()
+        self.assertNotIn('Sample queue', json.dumps(self.lab.audit()))
+
+    def test_operator_alert_rejects_mixed_plain_and_prerendered_fields(self):
+        batch = {'event_id': 'fixture:batch', 'text': 'Sample queue'}
+        self.assertTrue(dispatch.valid_operator_alerts([batch]))
+        self.assertFalse(dispatch.valid_operator_alerts([{**batch, 'severity': 'warn', 'title': 'Also plain'}]))
+
     def test_watcher_claim_starts_and_settles_same_attempt(self):
         capability = 'example.watcher'
-        self.lab.add_package(capability, {'check': {'permissions': ['core:read:conversation'],
+        permissions = ['core:read:conversation', 'fs:read:receipts']
+        self.lab.add_package(capability, {'check': {'permissions': permissions,
                                                    'input_schema': 'unused.json'}},
-                             ['core:read:conversation'], {'unused.json': {}})
+                             permissions, {'unused.json': {}})
         entry = self.lab.entries[capability]
         entry['operations'] = {}
         root = Path(entry['root'])
@@ -336,6 +386,14 @@ class DispatchGatewayTests(unittest.TestCase):
         manifest.write_text(json.dumps(reviewed))
         entry['files'][gateway.MANIFEST]['sha256'] = fixtures.digest(manifest.read_bytes())
         self.lab.write_inventory()
+        receipts = self.root / 'receipts.sqlite3'
+        receipts.touch()
+        unrelated = self.root / 'unrelated.txt'
+        unrelated.touch()
+        self.gateway.runner.read_only_files = {
+            'receipts': {'db.sqlite3': str(receipts)},
+            'unrelated': {'other.txt': str(unrelated)},
+        }
         with socket.socket(socket.AF_UNIX) as read_peer:
             path = self.root / 'core-read.sock'
             read_peer.bind(str(path))
@@ -360,6 +418,10 @@ class DispatchGatewayTests(unittest.TestCase):
         self.assertEqual(self.settle_calls[0]['outcome'], 'succeeded')
         [unit] = self.lab.launched()
         self.assertTrue(any(argument.startswith('--property=LoadCredential=core-read:') for argument in unit))
+        evidence_mounts = [argument for argument in unit if ':/areas/' in argument]
+        self.assertEqual(len(evidence_mounts), 1)
+        self.assertRegex(evidence_mounts[0],
+                         r'^--property=BindReadOnlyPaths=/proc/\d+/fd/\d+:/areas/receipts/db\.sqlite3:norbind$')
         self.assertEqual(self.pending(), [])
 
 
