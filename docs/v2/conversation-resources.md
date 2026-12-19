@@ -237,47 +237,61 @@ request:
 
 ```json
 {"schema_version":1,"revision":2,"core_authority":"listed",
- "desks":{"probe-desk":{"web_port":16199,"core":true},"pa":{"web_port":16087}}}
+ "desks":{"probe-desk":{"web_port":16199,"core":true,"fence_floor":10374},"pa":{"web_port":16087}}}
 ```
 
 `core_authority` is `none`, `listed` (desks with `"core":true`) or `all`
 (every desk in `desks`). A desk outside `desks` stays with V1. `revision`
 only increases. If a file has a lower revision than Core has already read,
 or is invalid, Core answers 503 for acquires and views instead of guessing.
-If the file is missing, every desk stays with V1.
+If the file is missing, every desk stays with V1. `fence_floor` (optional) is
+the highest fencing version the other authority issued for the desk. The host
+writes it when the desk changes authority, and the next lease on the desk
+fences above it.
 
 For a Core desk:
 
 - **Acquire.** Core issues the lease itself. The lease id starts with
   `core:r<revision>:`. The token is 64 random hex characters, stored as a
   hash. The fencing version is one higher than any version recorded for the
-  desk, from either authority. Binding, sharing and desk reservations apply
+  desk, from either authority, and higher than the desk's `fence_floor`. Binding, sharing and desk reservations apply
   as above. While V1 runs, Core first checks that V1 holds no lease on the
   desk. It answers `409 desktop_leased_by_v1` if V1 has one, or
   `503 desktop_authority_unverified` if V1 cannot be asked.
 - **Heartbeat and release.** These follow the lease row, not the current
-  switch. A lease issued by V1 keeps working through V1 after its desk moves
+  switch, and do not depend on the routing file being usable. A lease issued by V1 keeps working through V1 after its desk moves
   to Core. A Core lease keeps working after its desk moves back. Switching
   never ends or moves a held lease.
 - **Expiry and idle release.** A Core lease ends as `lost` when its expiry
   passes (`expired`). It also ends when nobody heartbeats it for 15 minutes
   (`idle_released`), at the holder's next heartbeat or the next acquire of
-  the desk. The silent chat keeps its task reservation for the usual grace
+  the desk by a chat whose binding reaches it. The silent chat keeps its task reservation for the usual grace
   after a step. Another chat then gets a higher fencing version, and the old
   token opens nothing.
-- **Reset.** `POST .../reset` refuses a Core lease
-  (`409 desktop_reset_unavailable`). V1 restarts a desk only under its own
-  lease.
+- **Reset.** `POST .../reset` with a Core lease checks that lease in Core
+  (live, not expired, not idle; else `409 desktop_lease_lost`). Core then asks
+  V1 for the fixed restart with its operator credential and without the token.
 - **View.** `GET /api/v2/desktops/{slug}/view/...` proxies the desk's web
   client over HTTP and WebSocket to its loopback `web_port`. The owner may
   view with the browser session, which must send the configured Origin on a
   WebSocket, or with a machine bearer. A chat may view while it holds the
   desk's live Core lease, using `x-orkestr-desktop-grant`,
   `x-orkestr-conversation-id` and `x-orkestr-desktop-fencing-token`, and no
-  cookie, bearer or Origin. Core never forwards credential headers. It closes
-  an open WebSocket within seconds after the session ends or the lease is
-  released, lost, idle, expired or taken over. Owner `open` and `link`
-  return this view path instead of a V1 share link.
+  cookie, bearer or Origin. Credentials are checked before the switch, so a
+  refused caller gets the same 401 or 403 for a Core, V1 or unknown desk. Only
+  an authorized caller gets 404 for a desk that is not routed to Core. Core
+  never forwards credential headers. It closes an open WebSocket within seconds
+  after any of these: the desk leaves Core or changes port, the session ends,
+  or the lease is released, lost, idle, expired or taken over. Owner `open`
+  and `link` return this view path instead of a V1 share link.
+- **Fences.** `GET /api/v2/desktop-fences` (owner) lists the highest fencing
+  version per desk and whether a Core lease is active on it. The host writes
+  it as the `fence_floor` of desks that leave Core.
+- **Lease check.** `POST /api/v2/desktops/{slug}/lease-check
+  {"fencing_token":"…","fencing_version":N}` answers 200 `{"live":true}`
+  while a live Core lease on the desk holds that token, else 404. The token
+  is the only credential; cookie, bearer, grant or Origin are refused. A held
+  desk tool's child uses it, for example to start a stopped desk.
 
 ## V1 worker sub-threads
 

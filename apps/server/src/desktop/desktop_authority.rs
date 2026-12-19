@@ -4,7 +4,7 @@
 // File (`ORKESTR_V2_DESK_ROUTING`, root-owned, not writable by group or others):
 //
 // {"schema_version":1,"revision":2,"core_authority":"listed",
-//  "desks":{"probe-desk":{"web_port":16199,"core":true},"pa":{"web_port":16087}}}
+//  "desks":{"probe-desk":{"web_port":16199,"core":true,"fence_floor":10374},"pa":{"web_port":16087}}}
 //
 // `core_authority` is the switch: `none` (every desk stays with the older runtime), `listed`
 // (only desks with `"core":true`) or `all` (every desk in `desks`). A desk outside `desks` is
@@ -12,6 +12,10 @@
 // revision than this process has already read is refused, so a stale file cannot silently undo
 // a switch. A missing file means the switch was never configured. An unreadable or invalid file
 // fails closed: lease acquires and the view proxy answer 503 until it is fixed.
+//
+// `fence_floor` (optional, default 0) is the highest fencing version the other authority issued
+// for the desk; the host writes it when the desk changes authority, and whichever authority
+// issues the desk's next lease fences above it, so versions never go backwards across a switch.
 //
 // The switch decides who answers a new acquire and who proxies a view. A lease keeps its
 // authority for its whole life: heartbeat and release follow the lease row (Core-minted lease ids
@@ -56,6 +60,10 @@ struct Desk {
     web_port: u16,
     #[serde(default)]
     core: bool,
+    /// The highest fencing version the other authority issued for this desk, written by the
+    /// host when the desk changes authority. Leases issued from then on fence above it.
+    #[serde(default)]
+    fence_floor: i64,
 }
 
 /// Who answers for one desk.
@@ -66,6 +74,7 @@ pub(crate) enum Authority {
         revision: i64,
         web_port: u16,
         idle_release_ms: i64,
+        fence_floor: i64,
     },
 }
 
@@ -131,6 +140,7 @@ impl DeskRouting {
                 revision: file.revision,
                 web_port: desk.web_port,
                 idle_release_ms: file.idle_release_ms.unwrap_or(IDLE_RELEASE_MS),
+                fence_floor: desk.fence_floor,
             }
         } else {
             Authority::V1
@@ -172,7 +182,10 @@ fn read(path: &Path) -> Result<Option<File>, RoutingError> {
             .idle_release_ms
             .is_none_or(|ms| (1_000..=24 * 60 * 60 * 1000).contains(&ms))
         && file.desks.iter().all(|(slug, desk)| {
-            desktop_slug_valid(slug) && desk.web_port >= 1024 && ports.insert(desk.web_port)
+            desktop_slug_valid(slug)
+                && desk.web_port >= 1024
+                && desk.fence_floor >= 0
+                && ports.insert(desk.web_port)
         });
     if !valid {
         return Err(RoutingError::Invalid);
@@ -226,7 +239,8 @@ pub(crate) mod tests {
             Ok(Authority::Core {
                 revision: 1,
                 web_port: 16199,
-                idle_release_ms: IDLE_RELEASE_MS
+                idle_release_ms: IDLE_RELEASE_MS,
+                fence_floor: 0,
             })
         );
         assert_eq!(routing.authority("pa"), Ok(Authority::V1));
@@ -264,6 +278,8 @@ pub(crate) mod tests {
                 "desks":{"a":{"web_port":16199,"host":"10.0.0.1"}}}),
             serde_json::json!({"schema_version":1,"revision":4,"core_authority":"all",
                 "desks":{},"idle_release_ms":10}),
+            serde_json::json!({"schema_version":1,"revision":4,"core_authority":"all",
+                "desks":{"a":{"web_port":16199,"fence_floor":-1}}}),
         ] {
             write(&dir, &invalid);
             assert_eq!(
@@ -282,6 +298,25 @@ pub(crate) mod tests {
             std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o664)).unwrap();
         }
         assert_eq!(routing.authority("a"), Err(RoutingError::Invalid));
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn the_fence_floor_of_a_core_desk_is_carried() {
+        let dir = dir();
+        let routing = DeskRouting::at(dir.join("desk-routing.json"));
+        write(
+            &dir,
+            &serde_json::json!({"schema_version":1,"revision":1,"core_authority":"listed",
+                "desks":{"probe":{"web_port":16199,"core":true,"fence_floor":10374}}}),
+        );
+        assert!(matches!(
+            routing.authority("probe"),
+            Ok(Authority::Core {
+                fence_floor: 10374,
+                ..
+            })
+        ));
         let _ = std::fs::remove_dir_all(dir);
     }
 

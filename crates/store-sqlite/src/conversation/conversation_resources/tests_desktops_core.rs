@@ -69,7 +69,18 @@ async fn core_leases_fence_past_every_recorded_version_and_take_over_only_idle_d
     // Only Core-minted ids are accepted here.
     assert_eq!(
         case.store
-            .record_core_desktop_acquired(owner, c, &prepared, "probe", ("v1:1", TOKEN_A), 600_000)
+            .record_core_desktop_acquired(
+                owner,
+                c,
+                &prepared,
+                "probe",
+                CoreLease {
+                    lease_id: "v1:1",
+                    fencing_token: TOKEN_A,
+                    fence_floor: 0
+                },
+                600_000
+            )
             .await
             .unwrap_err(),
         ResourceError::Invalid
@@ -81,7 +92,11 @@ async fn core_leases_fence_past_every_recorded_version_and_take_over_only_idle_d
             c,
             &prepared,
             "probe",
-            ("core:r1:a", TOKEN_A),
+            CoreLease {
+                lease_id: "core:r1:a",
+                fencing_token: TOKEN_A,
+                fence_floor: 0,
+            },
             600_000,
         )
         .await
@@ -124,7 +139,11 @@ async fn core_leases_fence_past_every_recorded_version_and_take_over_only_idle_d
                 &other,
                 &prepared,
                 "probe",
-                ("core:r1:b", TOKEN_B),
+                CoreLease {
+                    lease_id: "core:r1:b",
+                    fencing_token: TOKEN_B,
+                    fence_floor: 0
+                },
                 600_000
             )
             .await
@@ -147,7 +166,11 @@ async fn core_leases_fence_past_every_recorded_version_and_take_over_only_idle_d
             &other,
             &prepared,
             "probe",
-            ("core:r1:b", TOKEN_B),
+            CoreLease {
+                lease_id: "core:r1:b",
+                fencing_token: TOKEN_B,
+                fence_floor: 0,
+            },
             600_000,
         )
         .await
@@ -213,7 +236,18 @@ async fn core_heartbeat_extends_and_ends_expired_or_idle_leases() {
                 .await
                 .unwrap();
             store
-                .record_core_desktop_acquired(owner, &c, &prepared, "probe", (id, token), 60_000)
+                .record_core_desktop_acquired(
+                    owner,
+                    &c,
+                    &prepared,
+                    "probe",
+                    CoreLease {
+                        lease_id: id,
+                        fencing_token: token,
+                        fence_floor: 0,
+                    },
+                    60_000,
+                )
                 .await
                 .unwrap()
         }
@@ -274,6 +308,157 @@ async fn core_heartbeat_extends_and_ends_expired_or_idle_leases() {
         )
         .await,
         2
+    );
+    case.finish().await;
+}
+
+/// The host's fence floor (the other authority's highest version) lifts Core's first version on
+/// the desk; the fences listing reports the highest version so the host can lift V1 in turn.
+#[tokio::test]
+async fn the_fence_floor_lifts_core_and_the_fences_listing_reports_the_top() {
+    let case = Case::new().await;
+    let (t, o, c) = (&case.token, &case.owner, &case.conversation);
+    let owner = DesktopCaller::Owner {
+        credential: t,
+        owner: o,
+    };
+    case.store
+        .bind_desktops(t, o, c, &bind("thread-a", &["probe"]))
+        .await
+        .unwrap();
+    let prepared = case
+        .store
+        .prepare_desktop_acquire(owner, c, "probe")
+        .await
+        .unwrap();
+    let lease = |id, token, fence_floor| CoreLease {
+        lease_id: id,
+        fencing_token: token,
+        fence_floor,
+    };
+    assert_eq!(
+        case.store
+            .record_core_desktop_acquired(
+                owner,
+                c,
+                &prepared,
+                "probe",
+                lease("core:r1:x", TOKEN_A, -1),
+                60_000
+            )
+            .await
+            .unwrap_err(),
+        ResourceError::Invalid
+    );
+    let first = case
+        .store
+        .record_core_desktop_acquired(
+            owner,
+            c,
+            &prepared,
+            "probe",
+            lease("core:r1:a", TOKEN_A, 10_374),
+            60_000,
+        )
+        .await
+        .unwrap();
+    assert_eq!(first.lease.fencing_version, 10_375);
+    assert_eq!(
+        case.store.desktop_fences(t, o).await.unwrap(),
+        vec![("probe".to_owned(), 10_375, true)]
+    );
+    assert_eq!(
+        case.store.desktop_fences("wrong", o).await.unwrap_err(),
+        ResourceError::Unauthorized
+    );
+    // The token alone finds the live lease; a wrong token, an ended or another desk's does not.
+    let found = case
+        .store
+        .core_desktop_lease_by_token("probe", TOKEN_A, LONG_AGO)
+        .await
+        .unwrap();
+    assert_eq!(found.fencing_version, 10_375);
+    for (slug, token) in [("probe", TOKEN_B), ("other", TOKEN_A)] {
+        assert_eq!(
+            case.store
+                .core_desktop_lease_by_token(slug, token, LONG_AGO)
+                .await
+                .unwrap_err(),
+            ResourceError::Conflict("desktop_lease_not_live")
+        );
+    }
+    let fence = case
+        .store
+        .desktop_fence(owner, c, "probe", TOKEN_A)
+        .await
+        .unwrap();
+    case.store
+        .end_desktop_lease(owner, c, &fence, DesktopLeaseState::Released, "released")
+        .await
+        .unwrap();
+    assert!(case
+        .store
+        .core_desktop_lease_by_token("probe", TOKEN_A, LONG_AGO)
+        .await
+        .is_err());
+    assert_eq!(
+        case.store.desktop_fences(t, o).await.unwrap(),
+        vec![("probe".to_owned(), 10_375, false)]
+    );
+    case.finish().await;
+}
+
+/// A chat whose binding does not reach the desk cannot end another chat's idle lease.
+#[tokio::test]
+async fn idle_release_needs_a_binding_that_reaches_the_desk() {
+    let case = Case::new().await;
+    let (t, o, c) = (&case.token, &case.owner, &case.conversation);
+    let unbound = case.conversation("probe-unbound").await;
+    let elsewhere = case.conversation("probe-elsewhere").await;
+    let owner = DesktopCaller::Owner {
+        credential: t,
+        owner: o,
+    };
+    case.store
+        .bind_desktops(t, o, c, &bind("thread-a", &["probe"]))
+        .await
+        .unwrap();
+    case.store
+        .bind_desktops(t, o, &elsewhere, &bind("thread-e", &["other"]))
+        .await
+        .unwrap();
+    let prepared = case
+        .store
+        .prepare_desktop_acquire(owner, c, "probe")
+        .await
+        .unwrap();
+    let lease = CoreLease {
+        lease_id: "core:r1:a",
+        fencing_token: TOKEN_A,
+        fence_floor: 0,
+    };
+    case.store
+        .record_core_desktop_acquired(owner, c, &prepared, "probe", lease, 600_000)
+        .await
+        .unwrap();
+    assert_eq!(
+        case.store
+            .release_idle_core_desktop_lease(owner, &unbound, "probe", far_future())
+            .await
+            .unwrap_err(),
+        ResourceError::Conflict("desktop_binding_required")
+    );
+    assert_eq!(
+        case.store
+            .release_idle_core_desktop_lease(owner, &elsewhere, "probe", far_future())
+            .await
+            .unwrap_err(),
+        ResourceError::Conflict("desktop_not_granted")
+    );
+    assert_eq!(
+        case.count("SELECT count(*) FROM desktop_leases WHERE state='active'")
+            .await,
+        1
     );
     case.finish().await;
 }
