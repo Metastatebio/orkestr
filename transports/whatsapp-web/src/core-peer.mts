@@ -2,8 +2,12 @@ import { randomUUID } from 'node:crypto';
 import { isAbsolute } from 'node:path';
 import { connect, type ConnectionOptions, type TLSSocket } from 'node:tls';
 import { TextDecoder } from 'node:util';
-import { MAX_CONTROL_BYTES, MAX_MEDIA_BYTES, record, validateEnvelope } from './wire.mjs';
+import { groupCommand, MAX_CONTROL_BYTES, MAX_MEDIA_BYTES, record, validateEnvelope } from './wire.mjs';
 import type { EnvelopeV1Send } from '../../../tests/contracts/whatsapp/v1/bindings.mjs';
+import type { GroupEnvelopeV1GroupCommand } from '../../../tests/contracts/whatsapp/v1/group-bindings.mjs';
+
+/** A frame Core writes without expecting a response: a v1 `send` or a `group_command`. */
+export type CoreCommand = EnvelopeV1Send | GroupEnvelopeV1GroupCommand;
 
 export interface CoreIdentity {
   socketPath: string;
@@ -73,19 +77,19 @@ class LocalCore implements CorePort {
 
   get signal() { return this.#closed.signal; }
 
-  start(dispatch: (send: EnvelopeV1Send) => Promise<void>) {
+  start(dispatch: (command: CoreCommand) => Promise<void>) {
     if (this.#started) throw new Error('core_peer_already_started');
     this.#started = true;
     void this.#read(dispatch).catch(() => this.close());
   }
 
-  async #read(dispatch: (send: EnvelopeV1Send) => Promise<void>) {
+  async #read(dispatch: (command: CoreCommand) => Promise<void>) {
     for await (const frame of readFrames(this.socket)) {
       if (this.signal.aborted) return;
       const { value, bytes } = frame;
       if (record(value) && value.kind === 'response' && typeof value.id === 'string' && typeof value.ok === 'boolean') {
         this.#pending.get(value.id)?.(value.ok ? { value: value.value, bytes } : undefined);
-      } else if (bytes.length === 0 && validateEnvelope(value) && value.kind === 'send') {
+      } else if (bytes.length === 0 && ((validateEnvelope(value) && value.kind === 'send') || groupCommand(value))) {
         void dispatch(value).catch(() => this.close());
       } else {
         throw new Error('invalid_core_frame');
