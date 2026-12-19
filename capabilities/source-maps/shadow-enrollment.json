@@ -92,12 +92,12 @@
       "packages": {
         "platform.delivery-slo": {
           "manifest": "capabilities/platform.delivery-slo/orkestr.yaml",
-          "sha256": "a2d4e5f06240e43d77ee00fd117332bb7e20df853a2d1ec69994e1a5dc81b059",
+          "sha256": "3913d238c4fee35dd979bf1f64c6619a2c6aff6ca240866776324c8d3b20b9ae",
           "status": "review_pending"
         },
         "platform.latency-report": {
           "manifest": "capabilities/platform.latency-report/orkestr.yaml",
-          "sha256": "427f3fbdf907d70062f7c6e7566ac1b94fc0fea5513d9658f762c812b915398f",
+          "sha256": "8d6e8563680de2f472ca591aa9e8725738af9f3013684770c09069e1af327a35",
           "status": "review_pending"
         }
       }
