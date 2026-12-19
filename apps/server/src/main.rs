@@ -4,6 +4,7 @@ use orkestr_v2_server::{
     router_with_google_catalog, AppState,
 };
 use orkestr_v2_store_sqlite::{store_diagnostics::Operation as StoreOperation, Store};
+use std::io::Read;
 use std::path::PathBuf;
 #[path = "deploy/bind_config.rs"]
 mod bind_config;
@@ -48,17 +49,32 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     result
 }
 
-/// Imports the previous runtime's MCP OAuth state (hashes only) from stdin
+// A 10,000-event window uses at most 10,000 * (488 + 5 * (128 + 160 + 100) + 1)
+// = 24,290,000 bytes for compact records, including six-byte JSON escapes for
+// every identifier character and a comma per record. 32 MiB also leaves the
+// legacy 4 MiB allowance for OAuth and grant rows, plus envelope and formatting.
+const V1_MCP_IMPORT_MAX_BYTES: u64 = 32 << 20;
+
+fn read_v1_mcp_import(reader: impl Read) -> std::io::Result<Vec<u8>> {
+    let mut input = Vec::new();
+    reader
+        .take(V1_MCP_IMPORT_MAX_BYTES + 1)
+        .read_to_end(&mut input)?;
+    if input.len() as u64 > V1_MCP_IMPORT_MAX_BYTES {
+        return Err(std::io::Error::other("mcp_oauth_import_input_too_large"));
+    }
+    Ok(input)
+}
+
+/// Imports the previous runtime's MCP OAuth hashes and journal from stdin
 /// into `$ORKESTR_V2_HOME/core.sqlite3` and prints counts.
 async fn import_v1_mcp_oauth() -> Result<(), Box<dyn std::error::Error>> {
-    use std::io::Read;
     let home =
         PathBuf::from(std::env::var("ORKESTR_V2_HOME").map_err(|_| "ORKESTR_V2_HOME is required")?);
     if !home.is_absolute() {
         return Err("ORKESTR_V2_HOME must be absolute".into());
     }
-    let mut input = Vec::new();
-    std::io::stdin().take(4 << 20).read_to_end(&mut input)?;
+    let input = read_v1_mcp_import(std::io::stdin().lock())?;
     let line = orkestr_v2_server::import_v1_mcp_oauth(&home.join("core.sqlite3"), &input).await?;
     println!("{line}");
     Ok(())
@@ -499,7 +515,57 @@ async fn serve() -> Result<(), Box<dyn std::error::Error>> {
 
 #[cfg(test)]
 mod tests {
-    use super::{agent_timer_daily_caps, coordinator_config_path, deep_burst_quiet_ms, PathBuf};
+    use super::{
+        agent_timer_daily_caps, coordinator_config_path, deep_burst_quiet_ms, read_v1_mcp_import,
+        PathBuf, Store, V1_MCP_IMPORT_MAX_BYTES,
+    };
+    use std::{fmt::Write, io::Read};
+
+    #[tokio::test]
+    async fn v1_mcp_import_accepts_a_maximum_journal_window() {
+        let current = 9_007_199_254_740_991_i64;
+        let after = current - 10_000;
+        let mut input = format!(
+            "{{\"oauth\":{{}},\"grants\":[],\"v1_owner\":\"fixture\",\"resource\":\"https://example.test/mcp\",\"journal\":{{\"epoch\":\"{}\",\"after\":{after},\"current\":{current},\"changes\":[",
+            "a".repeat(64)
+        );
+        let thread = r"\u0061".repeat(128);
+        let message = r"\u003a".repeat(160);
+        let agent = r"\u0062".repeat(100);
+        for cursor in after + 1..=current {
+            write!(
+                input,
+                "{{\"cursor\":{cursor},\"threadId\":\"{thread}\",\"messageId\":\"{message}\",\"type\":\"message.deleted\",\"originAgentId\":\"{agent}\"}},"
+            )
+            .unwrap();
+        }
+        input.pop();
+        input.push_str("]}}");
+        assert!(input.len() > 24_290_000);
+        let input = read_v1_mcp_import(input.as_bytes()).unwrap();
+
+        let home = std::env::temp_dir().join(format!("v1-mcp-import-{}", uuid::Uuid::new_v4()));
+        std::fs::create_dir(&home).unwrap();
+        let database = home.join("core.sqlite3");
+        let store = Store::open(&database).await.unwrap();
+        store
+            .setup("synthetic-owner", "fixture-hash")
+            .await
+            .unwrap();
+        store.close().await;
+        let report = orkestr_v2_server::import_v1_mcp_oauth(&database, &input).await;
+        std::fs::remove_dir_all(home).unwrap();
+        assert!(report.unwrap().ends_with("journal_changes=10000"));
+    }
+
+    #[test]
+    fn v1_mcp_import_rejects_input_past_the_cap() {
+        let input = std::io::repeat(b' ').take(V1_MCP_IMPORT_MAX_BYTES + 1);
+        assert_eq!(
+            read_v1_mcp_import(input).unwrap_err().to_string(),
+            "mcp_oauth_import_input_too_large"
+        );
+    }
 
     #[test]
     fn coordinator_config_file_override() {

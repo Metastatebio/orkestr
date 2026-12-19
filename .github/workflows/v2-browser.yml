@@ -83,6 +83,8 @@ jobs:
         run: node --test apps/ui/tests/tracker_client.test.mjs apps/ui/tests/accepted_payload_request.test.mjs apps/ui/tests/selected_conversation.test.mjs apps/ui/tests/request.test.mjs apps/ui/tests/vault_reveal.test.mjs apps/ui/tests/local_setup.test.mjs apps/ui/tests/provider_quota.test.mjs apps/ui/tests/sidebar_resize.test.mjs apps/ui/tests/live_channel.test.mjs apps/ui/tests/execution_poll.test.mjs ci/headless-login.test.mjs ci/headless-logout.test.mjs
       - name: Local account first-run form and existing-owner sign-in
         run: node ci/headless-local-account.mjs
+      - name: MCP OAuth consent and callback in Chromium
+        run: node ci/headless-mcp-oauth.mjs
       - name: Bounded encrypted upload and composer tests
         run: node --test apps/ui/src/attachments/encrypted_upload.test.mjs apps/ui/src/attachments/encrypted_composer.test.mjs apps/ui/src/attachments/message_files.test.mjs apps/ui/tests/composer_tools.test.mjs apps/ui/tests/pasted_text.test.mjs ci/headless-encrypted-uploads.test.mjs
       - name: Local folder worker with a synthetic directory handle

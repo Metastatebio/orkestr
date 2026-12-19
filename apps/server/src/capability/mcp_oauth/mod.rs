@@ -80,7 +80,8 @@ const CONFIG_FILE: &str = "mcp-oauth.json";
 const MAX_QUERY: usize = 8 * 1024;
 const METADATA_TTL: Duration = Duration::from_secs(60 * 60);
 const SUPPORTED_AUTH: [&str; 3] = ["none", "client_secret_basic", "client_secret_post"];
-const POLICY: &str = "default-src 'none'; style-src 'unsafe-inline'; form-action 'self'; frame-ancestors 'none'; base-uri 'none'";
+const PAGE_POLICY: &str =
+    "default-src 'none'; style-src 'unsafe-inline'; frame-ancestors 'none'; base-uri 'none'";
 
 pub(crate) fn router() -> Router<AppState> {
     Router::new()
@@ -218,7 +219,7 @@ fn escape(text: &str) -> String {
         .collect()
 }
 
-fn page(status: StatusCode, title: &str, body: &str) -> Response {
+fn page(status: StatusCode, title: &str, body: &str, form_action: &str) -> Response {
     let text = format!(
         "<!doctype html><html lang=\"en\"><head><meta charset=\"utf-8\"><meta name=\"viewport\" content=\"width=device-width,initial-scale=1\"><title>{title}</title><style>body{{font:16px/1.5 system-ui,sans-serif;max-width:34rem;margin:3rem auto;padding:0 1rem}}button{{font:inherit;padding:.6rem 1.2rem;margin-right:.6rem}}li{{margin:.3rem 0}}</style></head><body><h1>{title}</h1>{body}</body></html>",
         title = escape(title),
@@ -231,7 +232,8 @@ fn page(status: StatusCode, title: &str, body: &str) -> Response {
     );
     headers.insert(
         header::CONTENT_SECURITY_POLICY,
-        HeaderValue::from_static(POLICY),
+        HeaderValue::from_str(&format!("{PAGE_POLICY}; form-action {form_action}"))
+            .expect("form-action sources are static keywords or serialized HTTP origins"),
     );
     headers.insert(
         header::REFERRER_POLICY,
@@ -242,7 +244,7 @@ fn page(status: StatusCode, title: &str, body: &str) -> Response {
 }
 
 fn message(status: StatusCode, title: &str, text: &str) -> Response {
-    page(status, title, &format!("<p>{}</p>", escape(text)))
+    page(status, title, &format!("<p>{}</p>", escape(text)), "'none'")
 }
 
 fn redirect(location: &str) -> Response {
@@ -651,6 +653,7 @@ async fn authorize(State(state): State<AppState>, RawQuery(query): RawQuery) -> 
             "<p><a href=\"{}\">Continue to Orkestr</a></p>",
             escape(&format!("{CONSENT}?{query}"))
         ),
+        "'none'",
     )
 }
 
@@ -768,10 +771,8 @@ async fn consent(
             "Try again.",
         );
     }
-    let host = reqwest::Url::parse(&pending.redirect_uri)
-        .ok()
-        .and_then(|u| u.host_str().map(str::to_owned))
-        .unwrap_or_default();
+    let redirect = reqwest::Url::parse(&pending.redirect_uri).expect("validated redirect URI");
+    let host = redirect.host_str().unwrap_or_default();
     let name = escape(&pending.client_name);
     let body = format!(
         "<p><strong>{name}</strong> (returns to {host}) asks to:</p><ul>\
@@ -783,13 +784,17 @@ async fn consent(
 <p>Conversations created only in this Orkestr, and hidden or archived ones, are not included. Nothing is ever sent as you. Access lasts 90 days; you can revoke it at any time.</p>\
 <form method=\"post\" action=\"{DECIDE}\"><input type=\"hidden\" name=\"csrf_token\" value=\"{consent}\">\
 <button type=\"submit\" name=\"decision\" value=\"approve\">Allow</button><button type=\"submit\" name=\"decision\" value=\"deny\">Deny</button></form>",
-        host = escape(&host),
+        host = escape(host),
         consent = escape(&consent_id),
     );
+    // Chromium applies the form's policy to the callback after the POST's 303.
+    // Use the origin of the exact redirect URI validated for this client.
+    let callback_origin = redirect.origin().ascii_serialization();
     let mut response = page(
         StatusCode::OK,
         &format!("Connect {}", pending.client_name),
         &body,
+        &format!("'self' {callback_origin}"),
     );
     response.headers_mut().insert(
         header::REFERRER_POLICY,
@@ -1200,7 +1205,8 @@ impl AppState {
 
 /// Operator import of the previous runtime's OAuth state, read as one JSON
 /// object from stdin: `{"oauth": <mcp-oauth.json>, "grants":
-/// <thread-bridge-grants.json>, "v1_owner": "...", "resource": "..."}`.
+/// <thread-bridge-grants.json>, "v1_owner": "...", "resource": "...",
+/// "journal": <optional V1 journal window>}`.
 /// Hashes only; prints counts.
 pub async fn import_v1(database: &std::path::Path, input: &[u8]) -> Result<String, String> {
     #[derive(Deserialize)]

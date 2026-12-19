@@ -139,7 +139,7 @@ impl Lab {
             oauth::pkce_s256(VERIFIER),
             enc("http://localhost/mcp")
         );
-        let (status, _, continuation) = self
+        let (status, headers, continuation) = self
             .call(
                 "GET",
                 &format!("{}?{query}", super::AUTHORIZE),
@@ -149,6 +149,10 @@ impl Lab {
             )
             .await;
         assert_eq!(status, 200);
+        assert!(headers["content-security-policy"]
+            .to_str()
+            .unwrap()
+            .ends_with("form-action 'none'"));
         let consent_url = format!("{}?{query}", super::CONSENT);
         assert!(continuation.contains(&super::escape(&consent_url)));
         let (status, _, text) = self.call("GET", &consent_url, None, None, None).await;
@@ -158,6 +162,8 @@ impl Lab {
             .await;
         assert_eq!(status, 200, "{page}");
         assert_eq!(headers["x-frame-options"], "DENY");
+        assert_eq!(headers["content-security-policy"],
+            "default-src 'none'; style-src 'unsafe-inline'; frame-ancestors 'none'; base-uri 'none'; form-action 'self' https://chatgpt.com");
         assert!(page.contains("came from your earlier Orkestr threads"));
         assert!(!text.contains("mcc_"));
         let consent = page
