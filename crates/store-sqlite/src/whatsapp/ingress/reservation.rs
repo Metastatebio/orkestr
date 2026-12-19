@@ -1,0 +1,160 @@
+use super::*;
+
+pub struct Observation<'a> {
+    pub event_id: &'a str,
+    pub provider_message_id: &'a str,
+    pub sender_id: &'a str,
+    pub from_me: bool,
+    /// The provider reports a media-bearing event even when downloading failed.
+    pub expects_media: bool,
+    pub kind: EventKind,
+    pub observed_at_ms: u64,
+}
+
+#[derive(Debug, PartialEq, Eq)]
+pub struct Reservation {
+    pub sequence: u64,
+    pub receipt_json: Option<String>,
+}
+
+impl Store {
+    /// Authorize before allocating a sequence. Reconnecting to an account
+    /// fences superseded sessions while a retry keeps its original reservation.
+    pub async fn reserve_whatsapp_ingress(
+        &self,
+        session: &Session<'_>,
+        scope: &BindingScope<'_>,
+        observation: &Observation<'_>,
+    ) -> Result<Reservation> {
+        if ![
+            scope.binding_id,
+            scope.chat_id,
+            observation.event_id,
+            observation.provider_message_id,
+            observation.sender_id,
+        ]
+        .into_iter()
+        .all(wire_id)
+            || (observation.kind == EventKind::Delete && observation.expects_media)
+        {
+            return Err(StoreError::Invalid);
+        }
+        let observed_at = encode(observation.observed_at_ms)?;
+        let metadata = serde_json::to_string(&(
+            observation.provider_message_id,
+            observation.sender_id,
+            observation.from_me,
+            observation.kind,
+            observation.expects_media,
+        ))
+        .map_err(|_| StoreError::Invalid)?;
+        let hash = crate::digest(&metadata);
+
+        let mut tx = self.pool.begin_with("BEGIN IMMEDIATE").await.map_err(db)?;
+        let epoch = verify_session(&mut tx, session).await?;
+        let grant =
+            reservation_grant(&mut tx, session.account_id, scope, observation.sender_id).await?;
+        if observation.kind != EventKind::Message && grant.role != "owner" {
+            return Err(StoreError::NotFound);
+        }
+        let previous: Option<(String, Option<String>, String)> = sqlx::query_as(
+            "SELECT sequence,receipt_json,metadata_sha256
+             FROM whatsapp_ingress_events WHERE binding_id=? AND event_id=?",
+        )
+        .bind(scope.binding_id)
+        .bind(observation.event_id)
+        .fetch_optional(&mut *tx)
+        .await
+        .map_err(db)?;
+        if let Some((sequence, receipt_json, old_hash)) = previous {
+            if old_hash != hash {
+                return Err(StoreError::Conflict);
+            }
+            return Ok(Reservation {
+                sequence: counter(&sequence)?,
+                receipt_json,
+            });
+        }
+        if counter(&grant.allocated)? - counter(&grant.settled)? >= grant.pending_limit as u64 {
+            return Err(StoreError::Conflict);
+        }
+        let sequence = next(&grant.allocated)?;
+        let inserted = sqlx::query(
+            "INSERT INTO whatsapp_ingress_events(
+                binding_id,event_id,provider_message_id,sequence,kind,sender_id,participant_id,
+                author_role,author_label,from_me,expects_media,accepted_epoch,grant_generation,
+                observed_at_ms,metadata_sha256
+             ) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
+             ON CONFLICT DO NOTHING",
+        )
+        .bind(scope.binding_id)
+        .bind(observation.event_id)
+        .bind(observation.provider_message_id)
+        .bind(&sequence)
+        .bind(observation.kind.as_str())
+        .bind(observation.sender_id)
+        .bind(grant.participant)
+        .bind(grant.role)
+        .bind(grant.label)
+        .bind(observation.from_me)
+        .bind(observation.expects_media)
+        .bind(epoch)
+        .bind(grant.generation)
+        .bind(observed_at)
+        .bind(hash)
+        .execute(&mut *tx)
+        .await
+        .map_err(db)?;
+        if inserted.rows_affected() != 1 {
+            return Err(StoreError::Conflict);
+        }
+        sqlx::query("UPDATE whatsapp_ingress_bindings SET allocated_sequence=? WHERE binding_id=?")
+            .bind(&sequence)
+            .bind(scope.binding_id)
+            .execute(&mut *tx)
+            .await
+            .map_err(db)?;
+        tx.commit().await.map_err(db)?;
+        Ok(Reservation {
+            sequence: counter(&sequence)?,
+            receipt_json: None,
+        })
+    }
+}
+
+#[derive(sqlx::FromRow)]
+struct ReservationGrant {
+    participant: String,
+    role: String,
+    label: String,
+    generation: i64,
+    allocated: String,
+    settled: String,
+    pending_limit: i64,
+}
+
+async fn reservation_grant(
+    tx: &mut sqlx::SqliteConnection,
+    account_id: &str,
+    scope: &BindingScope<'_>,
+    sender: &str,
+) -> Result<ReservationGrant> {
+    sqlx::query_as(
+        "SELECT a.participant_id AS participant,a.role,a.label,b.grant_generation AS generation,
+                b.allocated_sequence AS allocated,b.settled_through AS settled,b.pending_limit
+         FROM whatsapp_ingress_bindings b
+         JOIN whatsapp_ingress_aliases a ON a.binding_id=b.binding_id AND a.sender_id=? AND a.active=1
+         WHERE b.binding_id=? AND b.account_id=? AND b.chat_id=? AND b.chat_kind=? AND b.state='enabled'
+         AND EXISTS (SELECT 1 FROM whatsapp_ingress_aliases o
+                     WHERE o.binding_id=b.binding_id AND o.role='owner' AND o.active=1)",
+    )
+    .bind(sender)
+    .bind(scope.binding_id)
+    .bind(account_id)
+    .bind(scope.chat_id)
+    .bind(scope.chat_kind.as_str())
+    .fetch_optional(tx)
+    .await
+    .map_err(db)?
+    .ok_or(StoreError::NotFound)
+}
