@@ -439,6 +439,43 @@ async fn pinned_fixture_operation_errors_and_core_writes() {
     assert_eq!(answer["status"], "answered", "{reply}");
     assert_eq!(answer["reply"]["messageId"], completed);
     assert_eq!(answer["reply"]["text"], "Synthetic accepted reply");
+    let payload = state
+        .store
+        .accepted_results_authenticated(&"ab".repeat(32), &conversation, 0, 1)
+        .await
+        .unwrap()
+        .results[0]
+        .payload_id
+        .clone()
+        .unwrap();
+    let cursor = state
+        .store
+        .mcp_bridge_journal(&grant.owner_id, "", 1)
+        .await
+        .unwrap()
+        .current_cursor;
+    let owner = orkestr_v2_contracts::OwnerId(grant.owner_id.parse().unwrap());
+    for _ in 0..2 {
+        state
+            .store
+            .remove_provider_payload(&owner, &conversation, &payload)
+            .await
+            .unwrap();
+    }
+    let (_, reply) = request(
+        &app,
+        &token,
+        &modern("tools/call", "read_changes"),
+        &modern_body("tools/call", "read_changes", json!({"cursor":cursor})),
+    )
+    .await;
+    let response: Value = serde_json::from_str(&reply).unwrap();
+    let changes = response["result"]["structuredContent"]["events"]
+        .as_array()
+        .unwrap();
+    assert_eq!(changes.len(), 1, "{reply}");
+    assert_eq!(changes[0]["type"], "message.deleted");
+    assert_eq!(changes[0]["messageId"], completed);
 }
 
 async fn accept_synthetic_reply(

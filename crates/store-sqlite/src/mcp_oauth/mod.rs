@@ -20,6 +20,7 @@ use sha2::{Digest, Sha256};
 use sqlx::{sqlite::SqliteRow, Row};
 use subtle::ConstantTimeEq;
 
+pub(crate) use bridge_tools::js_trim;
 pub use bridge_tools::{
     identifier as valid_bridge_id, History, SendError, SendRequest, ThreadSummary,
 };

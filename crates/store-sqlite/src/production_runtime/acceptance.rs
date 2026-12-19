@@ -232,8 +232,10 @@ async fn record_bridge_effects(
         .await
         .map_err(db)?
         .flatten();
-    let Some(text) = reply.filter(|text| !text.trim().is_empty() && text.trim() != "NO_REPLY")
-    else {
+    let Some(text) = reply.filter(|text| {
+        let visible = crate::mcp_oauth::js_trim(text);
+        !visible.is_empty() && visible != "NO_REPLY"
+    }) else {
         return Ok(());
     };
 
