@@ -1,0 +1,1136 @@
+//! Core-owned OAuth 2.1 authorization server for remote MCP clients.
+//!
+//! Off until `mcp-oauth.json` exists in the Core home; every route answers 404
+//! while off. Routes:
+//!
+//! - [`AS_METADATA`] and [`RESOURCE_METADATA`]: RFC 8414 and RFC 9728 metadata.
+//! - [`REGISTER`]: dynamic client registration (RFC 7591).
+//! - [`AUTHORIZE`]: sends the browser to [`CONSENT`], where the owner session
+//!   cookie applies. The consent page carries a one-time consent id bound to
+//!   that session; [`DECIDE`] uses it, creates or renews the grant and answers
+//!   the client's redirect with a single-use code and `iss`.
+//! - [`TOKEN`]: PKCE (S256) code exchange and refresh-token rotation.
+//! - [`REVOKE`]: RFC 7009 revocation.
+//! - [`CONNECTIONS`]: the owner's connections and their revocation.
+//!
+//! Clients are registered ones or Client ID Metadata Documents (public PKCE
+//! clients only). Redirect URIs must be HTTPS on the configured hosts. Codes,
+//! tokens, secrets, consent ids and sessions are stored only as hashes, and
+//! every token ends with its grant.
+mod client_metadata;
+#[cfg(test)]
+mod tests;
+
+use crate::{AppState, Error};
+use axum::{
+    body::Bytes,
+    extract::{Path, RawQuery, State},
+    http::{header, HeaderMap, HeaderValue, StatusCode},
+    response::{IntoResponse, Response},
+    routing::{get, post},
+    Json, Router,
+};
+use client_metadata::{ClientMetadata, PublicFetch};
+use orkestr_v2_store_sqlite::mcp_oauth::{
+    self as oauth, agent_id_for_client, grant_id_for_agent, AuthMethod, Client, CodeRecord, Grant,
+    Permission,
+};
+use percent_encoding::{percent_decode_str, utf8_percent_encode, NON_ALPHANUMERIC};
+use serde::Deserialize;
+use serde_json::{json, Value};
+use std::collections::HashMap;
+use std::sync::{Arc, Mutex};
+use std::time::{Duration, Instant};
+
+pub(crate) const AS_METADATA: &str = "/.well-known/oauth-authorization-server";
+pub(crate) const RESOURCE_METADATA: &str = "/.well-known/oauth-protected-resource";
+pub(crate) const RESOURCE_METADATA_MCP: &str = "/.well-known/oauth-protected-resource/mcp";
+pub(crate) const REGISTER: &str = "/mcp-oauth/register";
+pub(crate) const AUTHORIZE: &str = "/mcp-oauth/authorize";
+pub(crate) const CONSENT: &str = "/api/v2/mcp-oauth/authorize";
+pub(crate) const DECIDE: &str = "/api/v2/mcp-oauth/decide";
+pub(crate) const TOKEN: &str = "/mcp-oauth/token";
+pub(crate) const REVOKE: &str = "/mcp-oauth/revoke";
+pub(crate) const CONNECTIONS: &str = "/api/v2/mcp-oauth/connections";
+const CONFIG_FILE: &str = "mcp-oauth.json";
+const MAX_QUERY: usize = 8 * 1024;
+const METADATA_TTL: Duration = Duration::from_secs(60 * 60);
+const SUPPORTED_AUTH: [&str; 3] = ["none", "client_secret_basic", "client_secret_post"];
+const POLICY: &str = "default-src 'none'; style-src 'unsafe-inline'; form-action 'self'; frame-ancestors 'none'; base-uri 'none'";
+
+pub(crate) fn router() -> Router<AppState> {
+    Router::new()
+        .route(AS_METADATA, get(as_metadata))
+        .route(RESOURCE_METADATA, get(resource_metadata))
+        .route(RESOURCE_METADATA_MCP, get(resource_metadata))
+        .route(REGISTER, post(register))
+        .route(AUTHORIZE, get(authorize))
+        .route(CONSENT, get(consent))
+        .route(DECIDE, get(decide))
+        .route(TOKEN, post(token))
+        .route(REVOKE, post(revoke))
+        .route(CONNECTIONS, get(connections))
+        .route(
+            "/api/v2/mcp-oauth/connections/{grant}/revoke",
+            post(revoke_connection),
+        )
+}
+
+#[derive(Clone, Debug, Deserialize, PartialEq, Eq)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct Config {
+    /// Hosts (and their subdomains) redirect URIs may use over HTTPS.
+    #[serde(default = "default_hosts")]
+    pub redirect_hosts: Vec<String>,
+    /// Admit `http://127.0.0.1` and `http://localhost` redirects (any port).
+    #[serde(default)]
+    pub allow_loopback: bool,
+}
+
+fn default_hosts() -> Vec<String> {
+    vec!["chatgpt.com".into(), "chat.openai.com".into()]
+}
+
+pub struct McpOAuth {
+    config: Config,
+    metadata: Arc<dyn ClientMetadata>,
+    documents: Mutex<HashMap<String, (Client, Instant)>>,
+}
+
+impl McpOAuth {
+    pub(crate) fn new(config: Config, metadata: Arc<dyn ClientMetadata>) -> Self {
+        Self {
+            config,
+            metadata,
+            documents: Mutex::default(),
+        }
+    }
+}
+
+#[derive(Clone, Default)]
+pub enum Slot {
+    #[default]
+    Off,
+    On(Arc<McpOAuth>),
+    Refused(&'static str),
+}
+
+impl Slot {
+    pub(crate) fn load(home: &std::path::Path) -> Self {
+        let path = home.join(CONFIG_FILE);
+        let Ok(raw) = std::fs::read(&path) else {
+            return Self::Off;
+        };
+        match serde_json::from_slice::<Config>(&raw) {
+            Ok(config) if config.redirect_hosts.iter().all(|h| valid_host(h)) => {
+                Self::On(Arc::new(McpOAuth::new(config, Arc::new(PublicFetch))))
+            }
+            _ => Self::Refused("mcp_oauth_config_invalid"),
+        }
+    }
+
+    pub(crate) fn status(&self) -> &'static str {
+        match self {
+            Self::Off => "off",
+            Self::On(_) => "on",
+            Self::Refused(reason) => reason,
+        }
+    }
+}
+
+fn valid_host(host: &str) -> bool {
+    !host.is_empty()
+        && host.len() <= 253
+        && host
+            .bytes()
+            .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'.' || b == b'-')
+}
+
+fn now_ms() -> i64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_millis() as i64)
+        .unwrap_or(0)
+}
+
+fn runtime(state: &AppState) -> Option<Arc<McpOAuth>> {
+    match &state.mcp_oauth {
+        Slot::On(runtime) => Some(runtime.clone()),
+        _ => None,
+    }
+}
+
+fn base(state: &AppState) -> String {
+    state.origin.trim_end_matches('/').to_owned()
+}
+
+pub(crate) fn resource_url(state: &AppState) -> String {
+    format!("{}/mcp", base(state))
+}
+
+fn not_found() -> Response {
+    Error(StatusCode::NOT_FOUND, "not_found", "Endpoint not found").into_response()
+}
+
+fn oauth_error(status: StatusCode, error: &str, description: &str) -> Response {
+    let mut response = (
+        status,
+        Json(json!({"error": error, "error_description": description})),
+    )
+        .into_response();
+    response
+        .headers_mut()
+        .insert(header::PRAGMA, HeaderValue::from_static("no-cache"));
+    response
+}
+
+fn escape(text: &str) -> String {
+    text.chars()
+        .map(|c| match c {
+            '&' => "&amp;".into(),
+            '<' => "&lt;".into(),
+            '>' => "&gt;".into(),
+            '"' => "&quot;".into(),
+            '\'' => "&#39;".into(),
+            c => c.to_string(),
+        })
+        .collect()
+}
+
+fn page(status: StatusCode, title: &str, body: &str) -> Response {
+    let text = format!(
+        "<!doctype html><html lang=\"en\"><head><meta charset=\"utf-8\"><meta name=\"viewport\" content=\"width=device-width,initial-scale=1\"><title>{title}</title><style>body{{font:16px/1.5 system-ui,sans-serif;max-width:34rem;margin:3rem auto;padding:0 1rem}}button{{font:inherit;padding:.6rem 1.2rem;margin-right:.6rem}}li{{margin:.3rem 0}}</style></head><body><h1>{title}</h1>{body}</body></html>",
+        title = escape(title),
+    );
+    let mut response = (status, text).into_response();
+    let headers = response.headers_mut();
+    headers.insert(
+        header::CONTENT_TYPE,
+        HeaderValue::from_static("text/html; charset=utf-8"),
+    );
+    headers.insert(
+        header::CONTENT_SECURITY_POLICY,
+        HeaderValue::from_static(POLICY),
+    );
+    headers.insert(
+        header::REFERRER_POLICY,
+        HeaderValue::from_static("no-referrer"),
+    );
+    headers.insert(header::X_FRAME_OPTIONS, HeaderValue::from_static("DENY"));
+    response
+}
+
+fn message(status: StatusCode, title: &str, text: &str) -> Response {
+    page(status, title, &format!("<p>{}</p>", escape(text)))
+}
+
+fn redirect(location: &str) -> Response {
+    let mut response = StatusCode::FOUND.into_response();
+    let headers = response.headers_mut();
+    if let Ok(value) = HeaderValue::from_str(location) {
+        headers.insert(header::LOCATION, value);
+    }
+    headers.insert(
+        header::REFERRER_POLICY,
+        HeaderValue::from_static("no-referrer"),
+    );
+    response
+}
+
+fn encode(value: &str) -> String {
+    utf8_percent_encode(value, NON_ALPHANUMERIC).to_string()
+}
+
+/// `uri` with query parameters added; empty values are left out.
+fn with_params(uri: &str, params: &[(&str, &str)]) -> String {
+    let mut out = uri.to_owned();
+    for (key, value) in params.iter().filter(|(_, v)| !v.is_empty()) {
+        out.push(if out.contains('?') { '&' } else { '?' });
+        out.push_str(&format!("{key}={}", encode(value)));
+    }
+    out
+}
+
+/// Percent-decoded `key=value` pairs; `None` for an oversized or undecodable input.
+fn pairs(raw: &str) -> Option<HashMap<String, String>> {
+    if raw.len() > MAX_QUERY {
+        return None;
+    }
+    let mut out = HashMap::new();
+    for part in raw.split('&').filter(|p| !p.is_empty()) {
+        let (key, value) = part.split_once('=').unwrap_or((part, ""));
+        let decode = |text: &str| {
+            percent_decode_str(&text.replace('+', " "))
+                .decode_utf8()
+                .ok()
+                .map(|v| v.into_owned())
+        };
+        out.insert(decode(key)?, decode(value)?);
+    }
+    Some(out)
+}
+
+/// Form or JSON body fields as strings.
+fn body_fields(headers: &HeaderMap, body: &[u8]) -> Option<HashMap<String, String>> {
+    let json = headers
+        .get(header::CONTENT_TYPE)
+        .and_then(|v| v.to_str().ok())
+        .is_some_and(|v| v.starts_with("application/json"));
+    if json {
+        let value: Value = serde_json::from_slice(body).ok()?;
+        return Some(
+            value
+                .as_object()?
+                .iter()
+                .filter_map(|(k, v)| v.as_str().map(|s| (k.clone(), s.to_owned())))
+                .collect(),
+        );
+    }
+    pairs(std::str::from_utf8(body).ok()?)
+}
+
+fn field<'a>(fields: &'a HashMap<String, String>, key: &str) -> &'a str {
+    fields.get(key).map(|v| v.trim()).unwrap_or("")
+}
+
+fn redirect_allowed(uri: &str, config: &Config) -> bool {
+    let Ok(parsed) = reqwest::Url::parse(uri) else {
+        return false;
+    };
+    if parsed.fragment().is_some() || !parsed.username().is_empty() || parsed.password().is_some() {
+        return false;
+    }
+    let host = parsed.host_str().unwrap_or("");
+    if parsed.scheme() == "http" && matches!(host, "127.0.0.1" | "localhost") {
+        return config.allow_loopback;
+    }
+    parsed.scheme() == "https"
+        && config
+            .redirect_hosts
+            .iter()
+            .any(|allowed| host == allowed || host.ends_with(&format!(".{allowed}")))
+}
+
+/// RFC 8252: a native client picks its loopback port at runtime, so only the
+/// port may differ, and only when loopback redirects are enabled.
+fn redirect_matches(registered: &str, requested: &str, config: &Config) -> bool {
+    if registered == requested {
+        return true;
+    }
+    if !config.allow_loopback || !redirect_allowed(requested, config) {
+        return false;
+    }
+    let strip = |uri: &str| -> Option<String> {
+        for origin in ["http://localhost", "http://127.0.0.1"] {
+            if let Some(rest) = uri.strip_prefix(origin) {
+                let rest = match rest.strip_prefix(':') {
+                    Some(port) => {
+                        &port[port
+                            .find(|c: char| !c.is_ascii_digit())
+                            .unwrap_or(port.len())..]
+                    }
+                    None => rest,
+                };
+                if rest.is_empty() || rest.starts_with(['/', '?', '#']) {
+                    return Some(format!("{origin}{rest}"));
+                }
+            }
+        }
+        None
+    };
+    matches!((strip(registered), strip(requested)), (Some(a), Some(b)) if a == b)
+}
+
+/// The method both sides support: the listed methods win over a single
+/// preference, as clients such as ChatGPT publish both.
+fn negotiate_auth_method(
+    listed: Option<&Vec<Value>>,
+    preferred: &str,
+    allowed: &[&str],
+) -> Option<String> {
+    let listed: Vec<String> = listed
+        .map(|items| {
+            items
+                .iter()
+                .filter_map(|v| v.as_str())
+                .map(|s| s.trim().to_owned())
+                .filter(|s| !s.is_empty())
+                .collect()
+        })
+        .unwrap_or_default();
+    let offered = if listed.is_empty() {
+        vec![if preferred.is_empty() {
+            "none".to_owned()
+        } else {
+            preferred.to_owned()
+        }]
+    } else {
+        listed
+    };
+    if !preferred.is_empty()
+        && offered.iter().any(|m| m == preferred)
+        && allowed.contains(&preferred)
+    {
+        return Some(preferred.to_owned());
+    }
+    allowed
+        .iter()
+        .find(|m| offered.iter().any(|o| o == *m))
+        .map(|m| m.to_string())
+}
+
+fn metadata_client_id(value: &str) -> bool {
+    reqwest::Url::parse(value).is_ok_and(|url| url.scheme() == "https" && url.path().len() > 1)
+}
+
+async fn resolve_client(
+    state: &AppState,
+    runtime: &McpOAuth,
+    client_id: &str,
+) -> Result<Option<Client>, &'static str> {
+    if !metadata_client_id(client_id) {
+        return state
+            .store
+            .mcp_client(client_id)
+            .await
+            .map_err(|_| "store_unavailable");
+    }
+    if let Some((client, at)) = runtime.documents.lock().unwrap().get(client_id) {
+        if at.elapsed() < METADATA_TTL {
+            return Ok(Some(client.clone()));
+        }
+    }
+    let document = runtime.metadata.fetch(client_id).await?;
+    let uris: Vec<String> = document["redirect_uris"]
+        .as_array()
+        .map(|items| {
+            items
+                .iter()
+                .filter_map(|v| v.as_str())
+                .map(str::to_owned)
+                .collect()
+        })
+        .unwrap_or_default();
+    let name = document["client_name"].as_str().unwrap_or("").trim();
+    if document["client_id"].as_str() != Some(client_id) || uris.is_empty() || name.is_empty() {
+        return Err("client_metadata_invalid");
+    }
+    let method = negotiate_auth_method(
+        document["token_endpoint_auth_methods_supported"].as_array(),
+        document["token_endpoint_auth_method"]
+            .as_str()
+            .unwrap_or("")
+            .trim(),
+        &["none"],
+    );
+    if method.as_deref() != Some("none") {
+        return Err("client_metadata_auth_method");
+    }
+    let redirect_uris: Vec<String> = uris
+        .into_iter()
+        .filter(|u| redirect_allowed(u, &runtime.config))
+        .collect();
+    if redirect_uris.is_empty() {
+        return Err("client_metadata_redirect");
+    }
+    let client = Client {
+        client_id: client_id.to_owned(),
+        client_name: name.chars().take(80).collect(),
+        redirect_uris,
+        auth_method: AuthMethod::None,
+        secret_hash: None,
+    };
+    runtime
+        .documents
+        .lock()
+        .unwrap()
+        .insert(client_id.to_owned(), (client.clone(), Instant::now()));
+    Ok(Some(client))
+}
+
+async fn as_metadata(State(state): State<AppState>) -> Response {
+    if runtime(&state).is_none() {
+        return not_found();
+    }
+    let base = base(&state);
+    Json(json!({
+        "issuer": base,
+        "authorization_endpoint": format!("{base}{AUTHORIZE}"),
+        "token_endpoint": format!("{base}{TOKEN}"),
+        "registration_endpoint": format!("{base}{REGISTER}"),
+        "revocation_endpoint": format!("{base}{REVOKE}"),
+        "response_types_supported": ["code"],
+        "grant_types_supported": ["authorization_code", "refresh_token"],
+        "code_challenge_methods_supported": ["S256"],
+        "token_endpoint_auth_methods_supported": SUPPORTED_AUTH,
+        "scopes_supported": oauth::SCOPES,
+        "client_id_metadata_document_supported": true,
+        "authorization_response_iss_parameter_supported": true,
+    }))
+    .into_response()
+}
+
+async fn resource_metadata(State(state): State<AppState>) -> Response {
+    if runtime(&state).is_none() {
+        return not_found();
+    }
+    Json(json!({
+        "resource": resource_url(&state),
+        "authorization_servers": [base(&state)],
+        "scopes_supported": oauth::SCOPES,
+        "bearer_methods_supported": ["header"],
+        "resource_name": "Orkestr threads",
+    }))
+    .into_response()
+}
+
+async fn register(State(state): State<AppState>, body: Bytes) -> Response {
+    let Some(runtime) = runtime(&state) else {
+        return not_found();
+    };
+    let Ok(body) = serde_json::from_slice::<Value>(&body) else {
+        return oauth_error(
+            StatusCode::BAD_REQUEST,
+            "invalid_client_metadata",
+            "Send a JSON object.",
+        );
+    };
+    let uris: Vec<String> = body["redirect_uris"]
+        .as_array()
+        .map(|items| {
+            items
+                .iter()
+                .filter_map(|v| v.as_str())
+                .map(|s| s.trim().to_owned())
+                .filter(|s| !s.is_empty())
+                .collect()
+        })
+        .unwrap_or_default();
+    if uris.is_empty() || uris.len() > 5 {
+        return oauth_error(
+            StatusCode::BAD_REQUEST,
+            "invalid_redirect_uri",
+            "Provide 1-5 redirect_uris.",
+        );
+    }
+    if uris
+        .iter()
+        .any(|uri| !redirect_allowed(uri, &runtime.config))
+    {
+        return oauth_error(
+            StatusCode::BAD_REQUEST,
+            "invalid_redirect_uri",
+            "Redirect URI not allowed.",
+        );
+    }
+    let listed = body["token_endpoint_auth_methods_supported"].as_array();
+    let preferred = match body["token_endpoint_auth_method"].as_str().map(str::trim) {
+        Some(method) if !method.is_empty() => method.to_owned(),
+        _ if listed.is_some() => String::new(),
+        _ => "client_secret_basic".to_owned(),
+    };
+    let Some(method) = negotiate_auth_method(listed, &preferred, &SUPPORTED_AUTH)
+        .and_then(|m| AuthMethod::parse(&m))
+    else {
+        return oauth_error(
+            StatusCode::BAD_REQUEST,
+            "invalid_client_metadata",
+            "Unsupported token_endpoint_auth_method; use one of none, client_secret_basic, client_secret_post.",
+        );
+    };
+    let Ok(id) = oauth::random_secret("mcp") else {
+        return oauth_error(
+            StatusCode::SERVICE_UNAVAILABLE,
+            "temporarily_unavailable",
+            "Try again.",
+        );
+    };
+    let client_id = format!("mcp_{}", &oauth::secret_hash(&id)[..24]);
+    let secret = match method {
+        AuthMethod::None => None,
+        _ => match oauth::random_secret("mcs") {
+            Ok(secret) => Some(secret),
+            Err(_) => {
+                return oauth_error(
+                    StatusCode::SERVICE_UNAVAILABLE,
+                    "temporarily_unavailable",
+                    "Try again.",
+                )
+            }
+        },
+    };
+    let name: String = body["client_name"]
+        .as_str()
+        .unwrap_or("")
+        .trim()
+        .chars()
+        .take(80)
+        .collect();
+    let client = Client {
+        client_id: client_id.clone(),
+        client_name: if name.is_empty() {
+            "MCP client".into()
+        } else {
+            name
+        },
+        redirect_uris: uris.clone(),
+        auth_method: method,
+        secret_hash: secret.as_deref().map(oauth::secret_hash),
+    };
+    if state
+        .store
+        .mcp_register_client(&client, now_ms())
+        .await
+        .is_err()
+    {
+        return oauth_error(
+            StatusCode::SERVICE_UNAVAILABLE,
+            "temporarily_unavailable",
+            "Try again.",
+        );
+    }
+    let mut answer = json!({
+        "client_id": client_id,
+        "client_id_issued_at": now_ms() / 1000,
+        "client_name": client.client_name,
+        "redirect_uris": uris,
+        "token_endpoint_auth_method": method.as_str(),
+        "grant_types": ["authorization_code", "refresh_token"],
+        "response_types": ["code"],
+    });
+    if let Some(secret) = secret {
+        answer["client_secret"] = json!(secret);
+        answer["client_secret_expires_at"] = json!(0);
+    }
+    (StatusCode::CREATED, Json(answer)).into_response()
+}
+
+/// The authorize request moves under `/api/v2`, where the owner session applies.
+async fn authorize(State(state): State<AppState>, RawQuery(query): RawQuery) -> Response {
+    if runtime(&state).is_none() {
+        return not_found();
+    }
+    let query = query.unwrap_or_default();
+    if query.len() > MAX_QUERY {
+        return message(
+            StatusCode::BAD_REQUEST,
+            "Cannot connect",
+            "The request is too large.",
+        );
+    }
+    redirect(&format!("{CONSENT}?{query}"))
+}
+
+#[derive(serde::Serialize, Deserialize)]
+struct Pending {
+    client_id: String,
+    client_name: String,
+    redirect_uri: String,
+    state: String,
+    code_challenge: String,
+    resource: String,
+}
+
+async fn validate(
+    state: &AppState,
+    runtime: &McpOAuth,
+    query: &HashMap<String, String>,
+) -> Result<Pending, String> {
+    let client_id = field(query, "client_id");
+    let client = match resolve_client(state, runtime, client_id).await {
+        Ok(Some(client)) => client,
+        Ok(None) => return Err("Unknown client_id.".into()),
+        Err(reason) => return Err(format!("The client could not be verified ({reason}).")),
+    };
+    let redirect_uri = field(query, "redirect_uri");
+    if !client
+        .redirect_uris
+        .iter()
+        .any(|r| redirect_matches(r, redirect_uri, &runtime.config))
+    {
+        return Err("redirect_uri is not registered for this client.".into());
+    }
+    if field(query, "response_type") != "code" {
+        return Err("Only response_type=code is supported.".into());
+    }
+    let challenge = field(query, "code_challenge");
+    let challenge_ok = (43..=128).contains(&challenge.len())
+        && challenge
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_');
+    if field(query, "code_challenge_method") != "S256" || !challenge_ok {
+        return Err("PKCE with S256 is required.".into());
+    }
+    let resource = field(query, "resource");
+    if !resource.is_empty() && resource != resource_url(state) {
+        return Err("Unknown resource.".into());
+    }
+    Ok(Pending {
+        client_id: client.client_id,
+        client_name: client.client_name,
+        redirect_uri: redirect_uri.to_owned(),
+        state: field(query, "state").chars().take(512).collect(),
+        code_challenge: challenge.to_owned(),
+        resource: resource_url(state),
+    })
+}
+
+async fn owner_session(state: &AppState, headers: &HeaderMap) -> Option<(String, String)> {
+    let owner = crate::browser::owner(state, headers).await.ok()?;
+    let session = crate::browser::password_session(state, headers)
+        .await
+        .ok()?;
+    Some((owner.to_string(), session))
+}
+
+async fn consent(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    RawQuery(query): RawQuery,
+) -> Response {
+    let Some(runtime) = runtime(&state) else {
+        return not_found();
+    };
+    let Some(query) = pairs(&query.unwrap_or_default()) else {
+        return message(
+            StatusCode::BAD_REQUEST,
+            "Cannot connect",
+            "The request is too large.",
+        );
+    };
+    let pending = match validate(&state, &runtime, &query).await {
+        Ok(pending) => pending,
+        Err(reason) => return message(StatusCode::BAD_REQUEST, "Cannot connect", &reason),
+    };
+    let Some((owner, session)) = owner_session(&state, &headers).await else {
+        return message(
+            StatusCode::UNAUTHORIZED,
+            "Connect an assistant",
+            "Sign in to Orkestr with your password in this browser first, then start the connection again.",
+        );
+    };
+    let Ok(consent_id) = oauth::random_secret("mcc") else {
+        return message(
+            StatusCode::SERVICE_UNAVAILABLE,
+            "Connect an assistant",
+            "Try again.",
+        );
+    };
+    let Ok(request) = serde_json::to_string(&pending) else {
+        return message(
+            StatusCode::BAD_REQUEST,
+            "Cannot connect",
+            "The request is too large.",
+        );
+    };
+    if state
+        .store
+        .mcp_save_consent(&consent_id, &owner, &session, &request, &[], now_ms())
+        .await
+        .is_err()
+    {
+        return message(
+            StatusCode::SERVICE_UNAVAILABLE,
+            "Connect an assistant",
+            "Try again.",
+        );
+    }
+    let host = reqwest::Url::parse(&pending.redirect_uri)
+        .ok()
+        .and_then(|u| u.host_str().map(str::to_owned))
+        .unwrap_or_default();
+    let name = escape(&pending.client_name);
+    let body = format!(
+        "<p><strong>{name}</strong> (returns to {host}) asks to:</p><ul>\
+<li>read the visible messages of <strong>your conversations that came from your earlier Orkestr threads</strong>, including later messages in them;</li>\
+<li>see the Codex and Claude quota readings Orkestr already shows you;</li>\
+<li>add comments to those conversations, labelled as coming from this assistant;</li>\
+<li><strong>send messages to those conversations' agents</strong>, which then start work as if asked, labelled as coming from this assistant.</li></ul>\
+<p>Conversations created only in this Orkestr, and hidden or archived ones, are not included. Nothing is ever sent as you. Access lasts 90 days; you can revoke it at any time.</p>\
+<form method=\"get\" action=\"{DECIDE}\"><input type=\"hidden\" name=\"consent\" value=\"{consent}\">\
+<button type=\"submit\" name=\"decision\" value=\"approve\">Allow</button><button type=\"submit\" name=\"decision\" value=\"deny\">Deny</button></form>",
+        host = escape(&host),
+        consent = escape(&consent_id),
+    );
+    page(
+        StatusCode::OK,
+        &format!("Connect {}", pending.client_name),
+        &body,
+    )
+}
+
+async fn decide(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    RawQuery(query): RawQuery,
+) -> Response {
+    if runtime(&state).is_none() {
+        return not_found();
+    }
+    let Some(query) = pairs(&query.unwrap_or_default()) else {
+        return message(
+            StatusCode::BAD_REQUEST,
+            "Connect an assistant",
+            "The request is too large.",
+        );
+    };
+    let Some((owner, session)) = owner_session(&state, &headers).await else {
+        return message(
+            StatusCode::UNAUTHORIZED,
+            "Connect an assistant",
+            "Sign in to Orkestr first.",
+        );
+    };
+    let now = now_ms();
+    let expired = || {
+        message(
+            StatusCode::BAD_REQUEST,
+            "Connect an assistant",
+            "This approval link expired. Start the connection again.",
+        )
+    };
+    let record = match state
+        .store
+        .mcp_take_consent(field(&query, "consent"), &owner, &session, now)
+        .await
+    {
+        Ok(Some(record)) => record,
+        _ => return expired(),
+    };
+    let Ok(pending) = serde_json::from_str::<Pending>(&record.request) else {
+        return expired();
+    };
+    if field(&query, "decision") != "approve" {
+        return redirect(&with_params(
+            &pending.redirect_uri,
+            &[("error", "access_denied"), ("state", &pending.state)],
+        ));
+    }
+    let agent_id = agent_id_for_client(&pending.client_id);
+    let grant = Grant {
+        grant_id: grant_id_for_agent(&agent_id),
+        owner_id: owner,
+        agent_id,
+        client_id: pending.client_id.clone(),
+        client_name: pending.client_name.clone(),
+        observe: Permission::All,
+        reply: Permission::All,
+        message: Permission::All,
+        whatsapp_read: record.whatsapp_read,
+        created_at_ms: now,
+        expires_at_ms: now + oauth::GRANT_TTL_MS,
+    };
+    if state.store.mcp_upsert_grant(&grant).await.is_err() {
+        return message(
+            StatusCode::SERVICE_UNAVAILABLE,
+            "Connect an assistant",
+            "Approval failed. Try again.",
+        );
+    }
+    let code = state
+        .store
+        .mcp_issue_code(
+            &CodeRecord {
+                client_id: pending.client_id,
+                grant_id: grant.grant_id,
+                redirect_uri: pending.redirect_uri.clone(),
+                code_challenge: pending.code_challenge,
+                resource: pending.resource,
+                scopes: oauth::SCOPES.iter().map(|s| s.to_string()).collect(),
+            },
+            now,
+        )
+        .await;
+    let Ok(code) = code else {
+        return message(
+            StatusCode::SERVICE_UNAVAILABLE,
+            "Connect an assistant",
+            "Approval failed. Try again.",
+        );
+    };
+    redirect(&with_params(
+        &pending.redirect_uri,
+        &[
+            ("code", &code),
+            ("state", &pending.state),
+            ("iss", &base(&state)),
+        ],
+    ))
+}
+
+struct Credentials {
+    client_id: String,
+    secret: String,
+    assertion: String,
+}
+
+fn credentials(headers: &HeaderMap, fields: &HashMap<String, String>) -> Credentials {
+    let basic = headers
+        .get(header::AUTHORIZATION)
+        .and_then(|v| v.to_str().ok())
+        .and_then(oauth::basic_credentials);
+    if let Some((client_id, secret)) = basic {
+        return Credentials {
+            client_id,
+            secret,
+            assertion: String::new(),
+        };
+    }
+    Credentials {
+        client_id: field(fields, "client_id").to_owned(),
+        secret: field(fields, "client_secret").to_owned(),
+        assertion: field(fields, "client_assertion").to_owned(),
+    }
+}
+
+fn equal(a: &str, b: &str) -> bool {
+    a.len() == b.len()
+        && a.bytes()
+            .zip(b.bytes())
+            .fold(0u8, |acc, (x, y)| acc | (x ^ y))
+            == 0
+}
+
+/// The authenticated client, or the `invalid_client` description.
+async fn authenticate(
+    state: &AppState,
+    runtime: &McpOAuth,
+    given: &Credentials,
+) -> Result<Client, &'static str> {
+    let client = match resolve_client(state, runtime, &given.client_id).await {
+        Ok(Some(client)) => client,
+        Ok(None) => return Err("Unknown client."),
+        Err(_) => return Err("The client could not be verified."),
+    };
+    match (&client.auth_method, &client.secret_hash) {
+        (AuthMethod::None, _) if !given.secret.is_empty() || !given.assertion.is_empty() => {
+            Err("This client is registered as a public client; send no client secret or assertion.")
+        }
+        (AuthMethod::None, _) => Ok(client),
+        (_, Some(hash))
+            if !given.secret.is_empty() && equal(&oauth::secret_hash(&given.secret), hash) =>
+        {
+            Ok(client)
+        }
+        _ => Err("Client authentication failed."),
+    }
+}
+
+fn token_answer(pair: oauth::TokenPair) -> Response {
+    let mut response = Json(json!({
+        "access_token": pair.access_token,
+        "token_type": "Bearer",
+        "expires_in": pair.expires_in_s,
+        "refresh_token": pair.refresh_token,
+        "scope": pair.scopes.join(" "),
+    }))
+    .into_response();
+    response
+        .headers_mut()
+        .insert(header::PRAGMA, HeaderValue::from_static("no-cache"));
+    response
+}
+
+async fn token(State(state): State<AppState>, headers: HeaderMap, body: Bytes) -> Response {
+    let Some(runtime) = runtime(&state) else {
+        return not_found();
+    };
+    let Some(fields) = body_fields(&headers, &body) else {
+        return oauth_error(
+            StatusCode::BAD_REQUEST,
+            "invalid_request",
+            "Unreadable request body.",
+        );
+    };
+    let client = match authenticate(&state, &runtime, &credentials(&headers, &fields)).await {
+        Ok(client) => client,
+        Err(text) => return oauth_error(StatusCode::UNAUTHORIZED, "invalid_client", text),
+    };
+    let now = now_ms();
+    let invalid_grant = |text: &str| oauth_error(StatusCode::BAD_REQUEST, "invalid_grant", text);
+    match field(&fields, "grant_type") {
+        "authorization_code" => {
+            let Ok(Some(code)) = state.store.mcp_take_code(field(&fields, "code"), now).await
+            else {
+                return invalid_grant("Invalid or expired code.");
+            };
+            if code.client_id != client.client_id
+                || code.redirect_uri != field(&fields, "redirect_uri")
+            {
+                return invalid_grant("Invalid or expired code.");
+            }
+            let verifier = field(&fields, "code_verifier");
+            let challenge = oauth::pkce_s256(verifier);
+            if verifier.is_empty() || !equal(&challenge, &code.code_challenge) {
+                return invalid_grant("PKCE verification failed.");
+            }
+            let resource = field(&fields, "resource");
+            if !resource.is_empty() && resource != code.resource {
+                return oauth_error(
+                    StatusCode::BAD_REQUEST,
+                    "invalid_target",
+                    "Resource mismatch.",
+                );
+            }
+            match state
+                .store
+                .mcp_issue_tokens(
+                    &client.client_id,
+                    &code.grant_id,
+                    &code.resource,
+                    &code.scopes,
+                    now,
+                )
+                .await
+            {
+                Ok(pair) => token_answer(pair),
+                Err(_) => invalid_grant("Invalid or expired code."),
+            }
+        }
+        "refresh_token" => match state
+            .store
+            .mcp_refresh(field(&fields, "refresh_token"), &client.client_id, now)
+            .await
+        {
+            Ok(Some(pair)) => token_answer(pair),
+            Ok(None) => invalid_grant("Invalid or expired refresh token."),
+            Err(_) => oauth_error(
+                StatusCode::SERVICE_UNAVAILABLE,
+                "temporarily_unavailable",
+                "Try again.",
+            ),
+        },
+        _ => oauth_error(
+            StatusCode::BAD_REQUEST,
+            "unsupported_grant_type",
+            "Use authorization_code or refresh_token.",
+        ),
+    }
+}
+
+async fn revoke(State(state): State<AppState>, headers: HeaderMap, body: Bytes) -> Response {
+    if runtime(&state).is_none() {
+        return not_found();
+    }
+    if let Some(fields) = body_fields(&headers, &body) {
+        let token = field(&fields, "token");
+        if !token.is_empty() {
+            let _ = state.store.mcp_revoke_token(token).await;
+        }
+    }
+    Json(json!({})).into_response()
+}
+
+async fn connections(State(state): State<AppState>, headers: HeaderMap) -> Result<Response, Error> {
+    if runtime(&state).is_none() {
+        return Ok(not_found());
+    }
+    let owner = crate::owner(&state, &headers).await?;
+    let rows = state
+        .store
+        .mcp_connections(&owner.to_string(), now_ms())
+        .await
+        .map_err(|_| {
+            Error(
+                StatusCode::SERVICE_UNAVAILABLE,
+                "store_unavailable",
+                "Store unavailable",
+            )
+        })?;
+    let list: Vec<Value> = rows
+        .into_iter()
+        .map(|c| {
+            json!({"grant_id": c.grant_id, "agent_id": c.agent_id, "client_name": c.client_name,
+                        "created_at_ms": c.created_at_ms, "expires_at_ms": c.expires_at_ms})
+        })
+        .collect();
+    Ok(Json(json!({"connections": list})).into_response())
+}
+
+async fn revoke_connection(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    Path(grant): Path<String>,
+) -> Result<Response, Error> {
+    if runtime(&state).is_none() {
+        return Ok(not_found());
+    }
+    let owner = crate::owner(&state, &headers).await?;
+    match state
+        .store
+        .mcp_revoke_connection(&owner.to_string(), &grant, now_ms())
+        .await
+    {
+        Ok(true) => Ok(Json(json!({"revoked": true})).into_response()),
+        Ok(false) => Ok(Error(
+            StatusCode::NOT_FOUND,
+            "connection_not_found",
+            "Unknown connection",
+        )
+        .into_response()),
+        Err(_) => Err(Error(
+            StatusCode::SERVICE_UNAVAILABLE,
+            "store_unavailable",
+            "Store unavailable",
+        )),
+    }
+}
+
+impl AppState {
+    /// Reads `mcp-oauth.json` from the Core home; without it every route answers 404.
+    pub fn with_mcp_oauth(mut self, home: &std::path::Path) -> Self {
+        self.mcp_oauth = Slot::load(home);
+        self
+    }
+    /// `off`, `on` or why the configuration was refused.
+    pub fn mcp_oauth_status(&self) -> &'static str {
+        self.mcp_oauth.status()
+    }
+    #[cfg(test)]
+    pub(crate) fn with_mcp_oauth_runtime(mut self, runtime: McpOAuth) -> Self {
+        self.mcp_oauth = Slot::On(Arc::new(runtime));
+        self
+    }
+}
+
+/// Operator import of the previous runtime's OAuth state, read as one JSON
+/// object from stdin: `{"oauth": <mcp-oauth.json>, "grants":
+/// <thread-bridge-grants.json>, "v1_owner": "...", "resource": "..."}`.
+/// Hashes only; prints counts.
+pub async fn import_v1(database: &std::path::Path, input: &[u8]) -> Result<String, String> {
+    #[derive(Deserialize)]
+    #[serde(deny_unknown_fields)]
+    struct Input {
+        oauth: oauth::V1OAuthState,
+        grants: Vec<oauth::V1Grant>,
+        v1_owner: String,
+        resource: String,
+    }
+    let input: Input =
+        serde_json::from_slice(input).map_err(|_| "mcp_oauth_import_input".to_owned())?;
+    let store = orkestr_v2_store_sqlite::Store::open(database)
+        .await
+        .map_err(|_| "mcp_oauth_import_store".to_owned())?;
+    let owner: Option<String> = store
+        .mcp_single_owner()
+        .await
+        .map_err(|_| "mcp_oauth_import_store".to_owned())?;
+    let owner = owner.ok_or_else(|| "mcp_oauth_import_owner".to_owned())?;
+    let report = store
+        .mcp_import_v1(
+            &input.oauth,
+            &input.grants,
+            &owner,
+            &input.v1_owner,
+            &input.resource,
+            now_ms(),
+        )
+        .await
+        .map_err(|error| format!("mcp_oauth_import_refused: {error:?}"));
+    store.close().await;
+    let report = report?;
+    Ok(format!(
+        "clients={} grants={} tokens={} skipped_grants={} skipped_tokens={}",
+        report.clients, report.grants, report.tokens, report.skipped_grants, report.skipped_tokens
+    ))
+}

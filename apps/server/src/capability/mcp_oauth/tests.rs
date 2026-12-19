@@ -1,0 +1,598 @@
+//! The OAuth flow through the canonical router and guard: a synthetic Core
+//! owner, a fake metadata-document fetcher and synthetic clients only.
+use super::client_metadata::{public_address, BoxFuture, ClientMetadata};
+use super::{Config, McpOAuth};
+use crate::AppState;
+use axum::{body::Body, http::Request, Router};
+use orkestr_v2_store_sqlite::{mcp_oauth as oauth, Store};
+use serde_json::{json, Value};
+use sha2::{Digest, Sha256};
+use std::sync::Arc;
+use tower::ServiceExt;
+use uuid::Uuid;
+
+const COOKIE: &str = "1111111111111111111111111111111111111111111111111111111111111111";
+const OTHER_COOKIE: &str = "4444444444444444444444444444444444444444444444444444444444444444";
+const REDIRECT: &str = "https://chatgpt.com/connector/oauth/fixture";
+const DOC: &str = "https://client.example.test/oauth/metadata.json";
+const VERIFIER: &str = "synthetic-verifier-0123456789-abcdefghijklmnopqrstuvwxyz";
+
+struct FakeDocuments(Value);
+impl ClientMetadata for FakeDocuments {
+    fn fetch<'a>(&'a self, url: &'a str) -> BoxFuture<'a, Result<Value, &'static str>> {
+        let value = self.0.clone();
+        Box::pin(async move {
+            if url == DOC {
+                Ok(value)
+            } else {
+                Err("client_metadata_unavailable")
+            }
+        })
+    }
+}
+
+struct Lab {
+    root: std::path::PathBuf,
+    store: Store,
+    app: Router,
+    owner: String,
+}
+
+impl Lab {
+    async fn new(enabled: bool, document: Value) -> Self {
+        let root = std::env::temp_dir().join(format!("mcp-oauth-http-{}", Uuid::new_v4()));
+        std::fs::create_dir(&root).unwrap();
+        let store = Store::open(&root.join("core.sqlite3")).await.unwrap();
+        store.setup("synthetic", "hash").await.unwrap();
+        let owner = store.credentials("synthetic").await.unwrap().unwrap().0;
+        for cookie in [COOKIE, OTHER_COOKIE] {
+            store
+                .save_session(&format!("browser:{cookie}"), &owner)
+                .await
+                .unwrap();
+        }
+        let mut state =
+            AppState::new(store.clone(), "ef".repeat(32), "http://localhost".into()).unwrap();
+        if enabled {
+            state = state.with_mcp_oauth_runtime(McpOAuth::new(
+                Config {
+                    redirect_hosts: vec!["chatgpt.com".into()],
+                    allow_loopback: false,
+                },
+                Arc::new(FakeDocuments(document)),
+            ));
+        }
+        Self {
+            root,
+            store,
+            app: crate::router(state),
+            owner: owner.to_string(),
+        }
+    }
+
+    async fn call(
+        &self,
+        method: &str,
+        uri: &str,
+        cookie: Option<&str>,
+        body: Option<(&str, String)>,
+        auth: Option<&str>,
+    ) -> (u16, axum::http::HeaderMap, String) {
+        let mut request = Request::builder()
+            .method(method)
+            .uri(uri)
+            .header("host", "localhost");
+        if let Some(cookie) = cookie {
+            request = request.header("cookie", format!("orkestr_v2_session={cookie}"));
+            if method != "GET" {
+                let csrf = format!(
+                    "{:x}",
+                    Sha256::digest(format!("orkestr-v2-browser-csrf-v1:{cookie}").as_bytes())
+                );
+                request = request
+                    .header("origin", "http://localhost")
+                    .header("x-orkestr-csrf", csrf);
+            }
+        }
+        if let Some(auth) = auth {
+            request = request.header("authorization", auth);
+        }
+        let request = match body {
+            Some((kind, text)) => request.header("content-type", kind).body(Body::from(text)),
+            None => request.body(Body::empty()),
+        }
+        .unwrap();
+        let response = self.app.clone().oneshot(request).await.unwrap();
+        let status = response.status().as_u16();
+        let headers = response.headers().clone();
+        let bytes = axum::body::to_bytes(response.into_body(), 1 << 20)
+            .await
+            .unwrap();
+        (status, headers, String::from_utf8(bytes.to_vec()).unwrap())
+    }
+
+    async fn register(&self, body: Value) -> (u16, Value) {
+        let (status, _, text) = self
+            .call(
+                "POST",
+                super::REGISTER,
+                None,
+                Some(("application/json", body.to_string())),
+                None,
+            )
+            .await;
+        (status, serde_json::from_str(&text).unwrap_or(Value::Null))
+    }
+
+    /// Runs authorize and consent; answers the redirect the owner's decision produced.
+    async fn authorize(
+        &self,
+        client_id: &str,
+        decision: &str,
+        cookie_for_decision: &str,
+    ) -> String {
+        let query = format!(
+            "response_type=code&client_id={}&redirect_uri={}&state=fixture-state&code_challenge={}&code_challenge_method=S256&resource={}",
+            enc(client_id),
+            enc(REDIRECT),
+            oauth::pkce_s256(VERIFIER),
+            enc("http://localhost/mcp")
+        );
+        let (status, headers, _) = self
+            .call(
+                "GET",
+                &format!("{}?{query}", super::AUTHORIZE),
+                None,
+                None,
+                None,
+            )
+            .await;
+        assert_eq!(status, 302);
+        let consent_url = headers["location"].to_str().unwrap().to_owned();
+        assert!(consent_url.starts_with(super::CONSENT));
+        let (status, _, text) = self.call("GET", &consent_url, None, None, None).await;
+        assert_eq!(status, 401, "consent needs the owner session");
+        let (status, headers, page) = self
+            .call("GET", &consent_url, Some(COOKIE), None, None)
+            .await;
+        assert_eq!(status, 200, "{page}");
+        assert_eq!(headers["x-frame-options"], "DENY");
+        assert!(page.contains("came from your earlier Orkestr threads"));
+        assert!(!text.contains("mcc_"));
+        let consent = page
+            .split("name=\"consent\" value=\"")
+            .nth(1)
+            .unwrap()
+            .split('"')
+            .next()
+            .unwrap()
+            .to_owned();
+        let (status, headers, _) = self
+            .call(
+                "GET",
+                &format!(
+                    "{}?consent={}&decision={decision}",
+                    super::DECIDE,
+                    enc(&consent)
+                ),
+                Some(cookie_for_decision),
+                None,
+                None,
+            )
+            .await;
+        if status != 302 {
+            return format!("status:{status}");
+        }
+        headers["location"].to_str().unwrap().to_owned()
+    }
+
+    async fn token(&self, form: &str, auth: Option<&str>) -> (u16, Value) {
+        let (status, headers, text) = self
+            .call(
+                "POST",
+                super::TOKEN,
+                None,
+                Some(("application/x-www-form-urlencoded", form.to_owned())),
+                auth,
+            )
+            .await;
+        if status == 200 {
+            assert_eq!(headers["pragma"], "no-cache");
+        }
+        (status, serde_json::from_str(&text).unwrap())
+    }
+
+    async fn finish(self) {
+        self.store.close().await;
+        let _ = std::fs::remove_dir_all(&self.root);
+    }
+}
+
+fn enc(value: &str) -> String {
+    percent_encoding::utf8_percent_encode(value, percent_encoding::NON_ALPHANUMERIC).to_string()
+}
+
+fn param(url: &str, key: &str) -> Option<String> {
+    super::pairs(url.split_once('?')?.1)?.get(key).cloned()
+}
+
+fn basic(id: &str, secret: &str) -> String {
+    const ALPHABET: &[u8] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+    let raw = format!("{}:{}", enc(id), enc(secret));
+    let mut out = String::new();
+    for chunk in raw.as_bytes().chunks(3) {
+        let bytes = [
+            chunk[0],
+            *chunk.get(1).unwrap_or(&0),
+            *chunk.get(2).unwrap_or(&0),
+        ];
+        let n = u32::from(bytes[0]) << 16 | u32::from(bytes[1]) << 8 | u32::from(bytes[2]);
+        for index in 0..4 {
+            if index <= chunk.len() {
+                out.push(ALPHABET[(n >> (18 - 6 * index) & 63) as usize] as char);
+            } else {
+                out.push('=');
+            }
+        }
+    }
+    format!("Basic {out}")
+}
+
+#[tokio::test]
+async fn every_route_is_off_without_configuration() {
+    let lab = Lab::new(false, Value::Null).await;
+    for (method, uri) in [
+        ("GET", super::AS_METADATA),
+        ("GET", super::RESOURCE_METADATA_MCP),
+        ("POST", super::TOKEN),
+        ("GET", super::AUTHORIZE),
+    ] {
+        let (status, _, _) = lab.call(method, uri, None, None, None).await;
+        assert_eq!(status, 404, "{uri}");
+    }
+    lab.finish().await;
+}
+
+#[tokio::test]
+async fn registered_client_completes_code_exchange_refresh_and_revocation() {
+    let lab = Lab::new(true, Value::Null).await;
+    let (status, _, text) = lab.call("GET", super::AS_METADATA, None, None, None).await;
+    assert_eq!(status, 200);
+    let metadata: Value = serde_json::from_str(&text).unwrap();
+    assert_eq!(metadata["issuer"], "http://localhost");
+    assert_eq!(
+        metadata["authorization_endpoint"],
+        "http://localhost/mcp-oauth/authorize"
+    );
+    assert_eq!(
+        metadata["code_challenge_methods_supported"],
+        json!(["S256"])
+    );
+    let (_, _, text) = lab
+        .call("GET", super::RESOURCE_METADATA_MCP, None, None, None)
+        .await;
+    assert_eq!(
+        serde_json::from_str::<Value>(&text).unwrap()["resource"],
+        "http://localhost/mcp"
+    );
+
+    let (status, refused) = lab
+        .register(json!({"redirect_uris": ["https://evil.example.test/cb"]}))
+        .await;
+    assert_eq!(
+        (status, refused["error"].as_str()),
+        (400, Some("invalid_redirect_uri"))
+    );
+    let (status, client) = lab
+        .register(json!({"redirect_uris": [REDIRECT], "client_name": "Fixture assistant"}))
+        .await;
+    assert_eq!(status, 201);
+    assert_eq!(client["token_endpoint_auth_method"], "client_secret_basic");
+    let id = client["client_id"].as_str().unwrap().to_owned();
+    let secret = client["client_secret"].as_str().unwrap().to_owned();
+
+    let location = lab.authorize(&id, "approve", COOKIE).await;
+    assert!(location.starts_with(REDIRECT), "{location}");
+    assert_eq!(param(&location, "state").as_deref(), Some("fixture-state"));
+    assert_eq!(param(&location, "iss").as_deref(), Some("http://localhost"));
+    let code = param(&location, "code").unwrap();
+
+    // Wrong client secret, then a wrong verifier, which also uses up the code.
+    let form = format!(
+        "grant_type=authorization_code&code={}&redirect_uri={}&code_verifier={}",
+        enc(&code),
+        enc(REDIRECT),
+        VERIFIER
+    );
+    let (status, body) = lab.token(&form, Some(&basic(&id, "wrong"))).await;
+    assert_eq!(
+        (status, body["error"].as_str()),
+        (401, Some("invalid_client"))
+    );
+    let (status, body) = lab.token(&form, Some(&basic(&id, &secret))).await;
+    assert_eq!(status, 200, "{body}");
+    assert_eq!(
+        body["scope"],
+        "threads:read threads:comment threads:message"
+    );
+    let access = body["access_token"].as_str().unwrap().to_owned();
+    let refresh = body["refresh_token"].as_str().unwrap().to_owned();
+    let (status, body) = lab.token(&form, Some(&basic(&id, &secret))).await;
+    assert_eq!(
+        (status, body["error"].as_str()),
+        (400, Some("invalid_grant")),
+        "code is single use"
+    );
+    assert!(lab
+        .store
+        .mcp_principal(&access, "http://localhost/mcp", super::now_ms())
+        .await
+        .unwrap()
+        .is_some());
+
+    let refresh_form = format!("grant_type=refresh_token&refresh_token={}", enc(&refresh));
+    let (status, rotated) = lab.token(&refresh_form, Some(&basic(&id, &secret))).await;
+    assert_eq!(status, 200);
+    let (status, _) = lab.token(&refresh_form, Some(&basic(&id, &secret))).await;
+    assert_eq!(status, 400, "a rotated refresh token is spent");
+
+    let (status, _, _) = lab
+        .call(
+            "POST",
+            super::REVOKE,
+            None,
+            Some((
+                "application/x-www-form-urlencoded",
+                format!("token={}", enc(rotated["access_token"].as_str().unwrap())),
+            )),
+            None,
+        )
+        .await;
+    assert_eq!(status, 200);
+    assert!(lab
+        .store
+        .mcp_principal(
+            rotated["access_token"].as_str().unwrap(),
+            "http://localhost/mcp",
+            super::now_ms()
+        )
+        .await
+        .unwrap()
+        .is_none());
+
+    // The owner sees and revokes the connection; its tokens stop at once.
+    let (status, _, text) = lab
+        .call("GET", super::CONNECTIONS, Some(COOKIE), None, None)
+        .await;
+    assert_eq!(status, 200);
+    let listed: Value = serde_json::from_str(&text).unwrap();
+    let grant = listed["connections"][0]["grant_id"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    let (status, _, _) = lab
+        .call(
+            "POST",
+            &format!("{}/{}/revoke", super::CONNECTIONS, grant),
+            Some(COOKIE),
+            Some(("application/json", "{}".into())),
+            None,
+        )
+        .await;
+    assert_eq!(status, 200);
+    assert!(lab
+        .store
+        .mcp_principal(&access, "http://localhost/mcp", super::now_ms())
+        .await
+        .unwrap()
+        .is_none());
+    assert!(lab
+        .store
+        .mcp_connections(&lab.owner, super::now_ms())
+        .await
+        .unwrap()
+        .is_empty());
+    lab.finish().await;
+}
+
+#[tokio::test]
+async fn denial_other_sessions_and_bad_requests_issue_nothing() {
+    let lab = Lab::new(true, Value::Null).await;
+    let (_, client) = lab
+        .register(
+            json!({"redirect_uris": [REDIRECT], "token_endpoint_auth_methods_supported": ["none"]}),
+        )
+        .await;
+    assert_eq!(client["token_endpoint_auth_method"], "none");
+    assert!(client.get("client_secret").is_none());
+    let id = client["client_id"].as_str().unwrap().to_owned();
+
+    let denied = lab.authorize(&id, "deny", COOKIE).await;
+    assert_eq!(param(&denied, "error").as_deref(), Some("access_denied"));
+    assert!(param(&denied, "code").is_none());
+    assert_eq!(
+        lab.authorize(&id, "approve", OTHER_COOKIE).await,
+        "status:400",
+        "consent is bound to its session"
+    );
+    assert!(lab
+        .store
+        .mcp_connections(&lab.owner, super::now_ms())
+        .await
+        .unwrap()
+        .is_empty());
+
+    for (query, reason) in [
+        (format!("response_type=code&client_id=mcp_unknown&redirect_uri={}&code_challenge={}&code_challenge_method=S256", enc(REDIRECT), "a".repeat(43)), "Unknown client_id"),
+        (format!("response_type=code&client_id={id}&redirect_uri={}&code_challenge={}&code_challenge_method=S256", enc("https://chatgpt.com/other"), "a".repeat(43)), "not registered"),
+        (format!("response_type=code&client_id={id}&redirect_uri={}&code_challenge={}&code_challenge_method=plain", enc(REDIRECT), "a".repeat(43)), "PKCE"),
+        (format!("response_type=code&client_id={id}&redirect_uri={}&code_challenge={}&code_challenge_method=S256&resource={}", enc(REDIRECT), "a".repeat(43), enc("https://other.example.test/mcp")), "Unknown resource"),
+    ] {
+        let (status, _, text) = lab.call("GET", &format!("{}?{query}", super::CONSENT), Some(COOKIE), None, None).await;
+        assert_eq!(status, 400, "{reason}");
+        assert!(text.contains(reason), "{text}");
+    }
+    // A public client must not send a secret.
+    let location = lab.authorize(&id, "approve", COOKIE).await;
+    let code = param(&location, "code").unwrap();
+    let form = format!("grant_type=authorization_code&client_id={id}&client_secret=x&code={}&redirect_uri={}&code_verifier={VERIFIER}", enc(&code), enc(REDIRECT));
+    let (status, _) = lab.token(&form, None).await;
+    assert_eq!(status, 401);
+    let (status, body) = lab.token("grant_type=password&client_id=x", None).await;
+    assert_eq!(
+        (status, body["error"].as_str()),
+        (401, Some("invalid_client"))
+    );
+    lab.finish().await;
+}
+
+#[tokio::test]
+async fn metadata_document_clients_are_public_pkce_clients() {
+    let document = json!({"client_id": DOC, "client_name": "Fixture document client",
+        "redirect_uris": [REDIRECT, "https://evil.example.test/cb"],
+        "token_endpoint_auth_methods_supported": ["none", "private_key_jwt"],
+        "token_endpoint_auth_method": "private_key_jwt"});
+    let lab = Lab::new(true, document).await;
+    let location = lab.authorize(DOC, "approve", COOKIE).await;
+    let code = param(&location, "code").unwrap();
+    let form = format!("grant_type=authorization_code&client_id={}&code={}&redirect_uri={}&code_verifier={VERIFIER}", enc(DOC), enc(&code), enc(REDIRECT));
+    let (status, body) = lab.token(&form, None).await;
+    assert_eq!(status, 200, "{body}");
+    let connections = lab
+        .store
+        .mcp_connections(&lab.owner, super::now_ms())
+        .await
+        .unwrap();
+    assert_eq!(connections[0].agent_id, oauth::agent_id_for_client(DOC));
+    assert!(connections[0].agent_id.starts_with("mcpdoc_"));
+    lab.finish().await;
+
+    let lab = Lab::new(
+        true,
+        json!({"client_id": DOC, "client_name": "Fixture", "redirect_uris": [REDIRECT],
+        "token_endpoint_auth_methods_supported": ["private_key_jwt"]}),
+    )
+    .await;
+    let query = format!("response_type=code&client_id={}&redirect_uri={}&code_challenge={}&code_challenge_method=S256", enc(DOC), enc(REDIRECT), "a".repeat(43));
+    let (status, _, text) = lab
+        .call(
+            "GET",
+            &format!("{}?{query}", super::CONSENT),
+            Some(COOKIE),
+            None,
+            None,
+        )
+        .await;
+    assert_eq!(status, 400);
+    assert!(text.contains("client_metadata_auth_method"));
+    lab.finish().await;
+}
+
+#[test]
+fn metadata_fetches_reach_public_addresses_only() {
+    for private in [
+        "127.0.0.1",
+        "10.1.2.3",
+        "172.16.0.1",
+        "192.168.1.1",
+        "169.254.1.1",
+        "100.64.0.1",
+        "0.0.0.0",
+        "::1",
+        "fd00::1",
+        "fe80::1",
+        "::ffff:10.0.0.1",
+    ] {
+        assert!(!public_address(private.parse().unwrap()), "{private}");
+    }
+    for public in ["93.184.216.34", "2606:4700::1111"] {
+        assert!(public_address(public.parse().unwrap()), "{public}");
+    }
+}
+
+#[test]
+fn redirect_rules_follow_v1() {
+    let config = Config {
+        redirect_hosts: vec!["chatgpt.com".into()],
+        allow_loopback: false,
+    };
+    assert!(super::redirect_allowed("https://chatgpt.com/cb", &config));
+    assert!(super::redirect_allowed(
+        "https://eu.chatgpt.com/cb",
+        &config
+    ));
+    for refused in [
+        "http://chatgpt.com/cb",
+        "https://chatgpt.com.evil.test/cb",
+        "https://chatgpt.com/cb#x",
+        "https://u@chatgpt.com/cb",
+        "http://127.0.0.1:9/cb",
+    ] {
+        assert!(!super::redirect_allowed(refused, &config), "{refused}");
+    }
+    let loopback = Config {
+        allow_loopback: true,
+        ..config
+    };
+    assert!(super::redirect_matches(
+        "http://127.0.0.1/cb",
+        "http://127.0.0.1:43210/cb",
+        &loopback
+    ));
+    assert!(!super::redirect_matches(
+        "http://127.0.0.1/cb",
+        "http://127.0.0.1:43210/other",
+        &loopback
+    ));
+    assert_eq!(
+        super::negotiate_auth_method(
+            Some(&vec![json!("none"), json!("private_key_jwt")]),
+            "private_key_jwt",
+            &super::SUPPORTED_AUTH
+        )
+        .as_deref(),
+        Some("none")
+    );
+    assert_eq!(
+        super::negotiate_auth_method(None, "", &super::SUPPORTED_AUTH).as_deref(),
+        Some("none")
+    );
+}
+
+#[tokio::test]
+async fn operator_import_reads_one_json_object_and_prints_counts() {
+    let root = std::env::temp_dir().join(format!("mcp-oauth-import-{}", Uuid::new_v4()));
+    std::fs::create_dir(&root).unwrap();
+    let database = root.join("core.sqlite3");
+    let store = Store::open(&database).await.unwrap();
+    store.setup("synthetic", "hash").await.unwrap();
+    store.close().await;
+    let hash = oauth::secret_hash("mrt_fixture");
+    let input = json!({
+        "oauth": {"clients": [], "codes": [], "consents": [], "tokens": [{
+            "clientId": "mcp_fixture", "userId": "v1-owner", "grantId": "grant_mcp_fixture",
+            "resource": "http://localhost/mcp", "scopes": ["threads:read"], "kind": "refresh",
+            "hash": hash, "expiresAt": "2099-01-01T00:00:00.000Z"}]},
+        "grants": [{"id": "grant_mcp_fixture", "enabled": true, "ownerUserId": "v1-owner",
+            "agentId": "mcp_fixture", "clientId": "mcp_fixture", "agentName": "Fixture",
+            "issuer": "orkestr", "authMethod": "orkestr-oauth", "observe": "all", "reply": "all",
+            "message": "all", "createdAt": "2026-12-01T00:00:00.000Z", "expiresAt": "2099-01-01T00:00:00.000Z"}],
+        "v1_owner": "v1-owner",
+        "resource": "http://localhost/mcp",
+    });
+    let line = super::import_v1(&database, input.to_string().as_bytes())
+        .await
+        .unwrap();
+    assert_eq!(
+        line,
+        "clients=0 grants=1 tokens=1 skipped_grants=0 skipped_tokens=0"
+    );
+    assert!(!line.contains(&hash));
+    assert_eq!(
+        super::import_v1(&database, b"{\"oauth\": {}}")
+            .await
+            .unwrap_err(),
+        "mcp_oauth_import_input"
+    );
+    let _ = std::fs::remove_dir_all(&root);
+}
