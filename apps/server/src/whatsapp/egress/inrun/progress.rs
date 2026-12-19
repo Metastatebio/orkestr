@@ -165,7 +165,7 @@ pub fn capture_progress(
     if ledger::progress_notes(&chat.records, &input.id) >= PROGRESS_LIMIT {
         return Ok(());
     }
-    let source_key = format!("progress:{}:{payload_id}", input.id);
+    let source_key = input_source_key(&input.id, payload_id);
     let mut identity = provider_identity(run, Some(status));
     identity.attach_scope(&input.id);
     let emit = Emit {
@@ -186,6 +186,32 @@ pub fn capture_progress(
     Ok(())
 }
 
+/// The source key shared by progress exports and their delivery lookup.
+pub fn input_source_key(input: &str, payload: &str) -> String {
+    format!("progress:{input}:{payload}")
+}
+
+/// The payload to read once the watch's spacing and hold permit it.
+pub fn web_progress_payload<'a>(
+    policy: Policy,
+    watch: &WebWatchState,
+    status: &'a RunStatus,
+    now: f64,
+) -> Option<&'a str> {
+    if !policy.progress_updates || !status.phase_is("running") {
+        return None;
+    }
+    let payload_id = status.payload_id.as_deref()?;
+    if watch.seen.iter().any(|seen| seen == payload_id)
+        || watch.seen.len() >= PROGRESS_LIMIT
+        || now - watch.progress_at.unwrap_or(watch.since) < PROGRESS_INTERVAL_S
+        || still_held(watch.hold.as_ref(), payload_id, now)
+    {
+        return None;
+    }
+    Some(payload_id)
+}
+
 /// `Worker.web_progress` and `Ledger.web_progress`: one progress note of an
 /// awaited web, thread-ask or internal answer's running run.
 pub fn web_progress(
@@ -196,19 +222,9 @@ pub fn web_progress(
     chat: &mut Chat,
     now: f64,
 ) -> Result<(), PassError> {
-    if !policy.progress_updates || !status.phase_is("running") {
-        return Ok(());
-    }
-    let Some(payload_id) = status.payload_id.as_deref() else {
+    let Some(payload_id) = web_progress_payload(policy, watch, status, now) else {
         return Ok(());
     };
-    if watch.seen.iter().any(|seen| seen == payload_id)
-        || watch.seen.len() >= PROGRESS_LIMIT
-        || now - watch.progress_at.unwrap_or(watch.since) < PROGRESS_INTERVAL_S
-        || still_held(watch.hold.as_ref(), payload_id, now)
-    {
-        return Ok(());
-    }
     let payload = read(reads, payload_id)?;
     if payload.run_id != status.run_id || payload.payload_id.as_deref() != Some(payload_id) {
         return Err(PassError::Refused("progress_payload_mismatch"));

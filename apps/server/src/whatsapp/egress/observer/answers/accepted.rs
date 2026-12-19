@@ -3,12 +3,11 @@
 //! reply settings, the Needs-you footer and reply-file markers.
 
 use super::super::super::adapter_exports::{ExportIdentity, NeedsYouFooter};
+use super::super::super::reply_files::{self, CoreStaging, FilePolicy, Prepared};
 use super::super::super::text::py_strip;
 use super::super::view::{identity_of, matching_run_ids};
-use super::super::{CoreView, ObserverError};
-use fancy_regex::Regex;
+use super::super::{Binding, CoreView, ObserverError};
 use serde_json::{Map, Value};
-use std::sync::LazyLock;
 
 /// `worker.OBSERVE_PAGES` of `journal.PAGE` events.
 pub const OBSERVE_PAGES: usize = 20;
@@ -243,103 +242,23 @@ pub async fn provider_identity<V: CoreView>(
     export_identity(&map)
 }
 
-static MARKER: LazyLock<Regex> = LazyLock::new(|| {
-    let id = "[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}";
-    Regex::new(&format!(
-        r"^[ \t]*\[orkestr-attachment manifest=({id}) reference=({id})( [^\]\n]*)?\][ \t\r]*$"
-    ))
-    .expect("marker pattern")
-});
-static NAME: LazyLock<Regex> =
-    LazyLock::new(|| Regex::new(r#"name="([^"\n]{1,120})""#).expect("name pattern"));
-const NIL: &str = "00000000-0000-0000-0000-000000000000";
-
-/// One marked file: manifest, reference and the marker's name.
-#[derive(Clone, Debug, Eq, PartialEq)]
-pub struct Marked {
-    pub manifest: String,
-    pub reference: String,
-    pub name: Option<String>,
-}
-
-/// `reply_files.split`: the text without marker lines (blank runs folded,
-/// stripped) and the marked files in order without repeats. A text without
-/// markers comes back unchanged.
-pub fn split_markers(text: &str) -> (String, Vec<Marked>) {
-    if !text.contains("[orkestr-attachment ") {
-        return (text.to_owned(), Vec::new());
-    }
-    let mut kept = Vec::new();
-    let mut found: Vec<Marked> = Vec::new();
-    for line in text.split('\n') {
-        let Ok(Some(captures)) = MARKER.captures(line) else {
-            kept.push(line);
-            continue;
-        };
-        let manifest = captures[1].to_lowercase();
-        let reference = captures[2].to_lowercase();
-        let name = captures
-            .get(3)
-            .and_then(|rest| NAME.captures(rest.as_str()).ok().flatten())
-            .map(|c| c[1].to_owned());
-        if manifest != NIL
-            && reference != NIL
-            && !found
-                .iter()
-                .any(|f| f.manifest == manifest && f.reference == reference)
-        {
-            found.push(Marked {
-                manifest,
-                reference,
-                name,
-            });
-        }
-    }
-    if found.is_empty() {
-        return (text.to_owned(), Vec::new());
-    }
-    let joined = kept.join("\n");
-    let mut folded = String::with_capacity(joined.len());
-    let mut newlines = 0;
-    for c in joined.chars() {
-        if c == '\n' {
-            newlines += 1;
-            if newlines <= 2 {
-                folded.push(c);
-            }
-        } else {
-            newlines = 0;
-            folded.push(c);
-        }
-    }
-    (py_strip(&folded).to_owned(), found)
-}
-
-/// `reply_files.NOT_SENT`.
-pub fn not_sent(name: Option<&str>, reason: &str) -> String {
-    let name = name
-        .filter(|name| !py_strip(name).is_empty())
-        .unwrap_or("file");
-    format!("Not sent on WhatsApp: {name} ({reason}). It is in the Orkestr app.")
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn markers_split_like_reply_files() {
-        let text = "Here.\n\n\n[orkestr-attachment manifest=0B0B0B0B-0000-4000-8000-000000000001 \
-                    reference=0b0b0b0b-0000-4000-8000-000000000002 name=\"a b.txt\"]\n\n\nDone.  ";
-        let (clean, found) = split_markers(text);
-        assert_eq!(clean, "Here.\n\nDone.");
-        assert_eq!(found.len(), 1);
-        assert_eq!(found[0].manifest, "0b0b0b0b-0000-4000-8000-000000000001");
-        assert_eq!(found[0].name.as_deref(), Some("a b.txt"));
-        assert_eq!(split_markers("plain\n\n\n").0, "plain\n\n\n");
-        assert_eq!(
-            not_sent(None, "this chat takes no files"),
-            "Not sent on WhatsApp: file (this chat takes no files). It is in the Orkestr app."
-        );
-    }
+/// Prepare reply files after reply settings have rendered the final.
+pub async fn prepare_files(binding: &Binding<'_>, text: &str) -> Result<Prepared, ObserverError> {
+    let mut staging = CoreStaging {
+        store: binding.store,
+        credential: binding.credential,
+        owner: &binding.owner,
+        conversation: &binding.conversation,
+        export_root: binding.export_root,
+    };
+    Ok(reply_files::prepare(
+        text,
+        &binding.conversation,
+        FilePolicy {
+            enabled: binding.policy.reply_files_enabled,
+            attachments: binding.policy.attachments,
+        },
+        &mut staging,
+    )
+    .await?)
 }

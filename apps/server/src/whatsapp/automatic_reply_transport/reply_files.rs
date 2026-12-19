@@ -77,6 +77,26 @@ pub(crate) fn file_part(
     conversation: &ConversationId,
     item: &AttachmentReference,
 ) -> Result<ReplyPart> {
+    let (attachment, file) = file_envelope(effect, conversation, item)?;
+    verified_export(export_root, &file, &attachment, true)?;
+    message(String::new(), Some(attachment), Some(file))
+}
+
+/// Build the send part after the delivery copy was verified during rendering.
+pub(crate) fn prepared_file_part(
+    effect: &str,
+    conversation: &ConversationId,
+    item: &AttachmentReference,
+) -> Result<ReplyPart> {
+    let (attachment, file) = file_envelope(effect, conversation, item)?;
+    message(String::new(), Some(attachment), Some(file))
+}
+
+fn file_envelope(
+    effect: &str,
+    conversation: &ConversationId,
+    item: &AttachmentReference,
+) -> Result<(Attachment, FileCustody)> {
     let reference = item.reference_id;
     let token = format!(
         "{:x}",
@@ -111,8 +131,7 @@ pub(crate) fn file_part(
             .try_into()
             .map_err(|_| RuntimeStoreError::InvalidInput)?,
     };
-    verified_export(export_root, &file, &attachment, true)?;
-    message(String::new(), Some(attachment), Some(file))
+    Ok((attachment, file))
 }
 
 pub(super) fn markers(text: &str) -> Result<(String, Vec<(Uuid, Uuid)>)> {

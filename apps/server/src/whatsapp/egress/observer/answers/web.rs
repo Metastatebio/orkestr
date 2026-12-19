@@ -11,11 +11,13 @@
 //! updates without a mirror.
 
 use super::super::super::adapter_exports::{self, web_excerpt, web_text};
+use super::super::super::inrun::{self, progress, run::RunStatus, state::WebWatchState};
 use super::super::super::notices;
 use super::super::super::text::py_strip;
+use super::super::inrun::{policy, pseudo_export, Prefetched};
 use super::super::{CoreView, ObserverError, Pass};
 use super::accepted::{self, phase, refused, run_id, DEEP_TERMINAL_PHASES};
-use super::inputs::{reply_files, ANSWER_MAX_MS};
+use super::inputs::ANSWER_MAX_MS;
 use super::{kind_of, Emit, State, Watch};
 use fancy_regex::Regex;
 use serde_json::Value;
@@ -61,6 +63,7 @@ fn await_internal(state: &mut State, row: &Value, excerpt: &str, since_ms: i64) 
         thread_ask: None,
         thread_name: None,
         internal_context: true,
+        progress: None,
     });
 }
 
@@ -222,6 +225,7 @@ fn mirror<V>(
         thread_ask: None,
         thread_name: None,
         internal_context: false,
+        progress: None,
     };
     if has_watch(state, message_id) || answered(pass, &watch) {
         return Vec::new();
@@ -270,7 +274,7 @@ pub async fn drive<V: CoreView>(
     let mut finished = BTreeSet::new();
     for &i in &active {
         let watch = &mut state.watches[i];
-        match drive_one(pass, watch, &shared).await {
+        match drive_one(pass, watch, &shared, &mut out).await {
             Ok(Some(emits)) => {
                 out.extend(emits);
                 finished.insert(i);
@@ -302,6 +306,7 @@ async fn drive_one<V: CoreView>(
     pass: &Pass<'_, V>,
     watch: &mut Watch,
     (scanned, caught_up): &(Vec<Value>, bool),
+    out: &mut Vec<Emit>,
 ) -> Result<Option<Vec<Emit>>, ObserverError> {
     let view = pass.view;
     if watch.event_id.is_none() {
@@ -339,11 +344,15 @@ async fn drive_one<V: CoreView>(
         let run = run_id(done).to_owned();
         return web_answer(pass, watch, &run).await.map(Some);
     }
-    let live = deep
+    let mut live = false;
+    for status in deep
         .iter()
-        .any(|d| !phase(d).is_some_and(|p| DEEP_TERMINAL_PHASES.contains(&p)));
+        .filter(|d| !phase(d).is_some_and(|p| DEEP_TERMINAL_PHASES.contains(&p)))
+    {
+        live = true;
+        out.extend(web_progress(pass, watch, status).await?);
+    }
     if live {
-        // Progress notes of a live run belong to the in-run slice.
         return Ok(None);
     }
     if let Some(last) = deep.last() {
@@ -367,6 +376,48 @@ async fn drive_one<V: CoreView>(
         return Ok(None);
     }
     Ok(Some(vec![dropped(watch, "no_run")]))
+}
+
+async fn web_progress<V: CoreView>(
+    pass: &Pass<'_, V>,
+    watch: &mut Watch,
+    status: &Value,
+) -> Result<Option<Emit>, ObserverError> {
+    let policy = policy(&pass.binding.policy);
+    let status = RunStatus::from_json(status);
+    if !policy.progress_updates || !status.phase_is("running") {
+        return Ok(None);
+    }
+    let now = pass.now_ms as f64 / 1000.0;
+    let labels = watch.labels();
+    let progress = watch.progress.get_or_insert_with(|| WebWatchState {
+        watch: labels,
+        since: watch.since_ms as f64 / 1000.0,
+        seen: Vec::new(),
+        progress_at: None,
+        hold: None,
+    });
+    let Some(payload) = progress::web_progress_payload(policy, progress, &status, now) else {
+        return Ok(None);
+    };
+    let mut reads = Prefetched::default();
+    reads.read_payload(pass.view, payload).await;
+    let mut chat = inrun::Chat::default();
+    progress::web_progress(policy, progress, &status, &reads, &mut chat, now).map_err(|error| {
+        match error {
+            inrun::PassError::Refused(code) => refused(code),
+            inrun::PassError::Read => {
+                super::super::ViewError::unavailable("progress_payload").into()
+            }
+        }
+    })?;
+    Ok(chat.actions.into_iter().find_map(|action| match action {
+        inrun::Action::Emit(emit) => pseudo_export(&emit).map(|export| Emit::Pseudo {
+            kind: kind_of("web_progress"),
+            export,
+        }),
+        _ => None,
+    }))
 }
 
 fn model_token(status: &Value, key: &str) -> Option<String> {
@@ -434,7 +485,7 @@ async fn web_answer<V: CoreView>(
         return Ok(vec![answer(pass, watch, noted, None, identity, true)]);
     };
     // Files go with a route-path reply only; the markers still leave the text.
-    let (text, _files) = reply_files(pass, &text);
+    let text = accepted::prepare_files(pass.binding, &text).await?.text;
     let footer = accepted::needs_you(pass.view, &text).await;
     Ok(vec![answer(pass, watch, &text, footer, identity, false)])
 }

@@ -47,6 +47,8 @@ pub enum Origin {
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct InputWatch {
     pub message_id: String,
+    /// Original WhatsApp input whose final identity is stable across attempts.
+    pub original_input: Option<String>,
     pub event_id: String,
     pub sequence: i64,
     pub cursor: i64,
@@ -67,6 +69,7 @@ impl InputWatch {
     ) -> Self {
         Self {
             message_id: message_id.to_owned(),
+            original_input: None,
             event_id: event_id.to_owned(),
             sequence,
             cursor: sequence - 1,
@@ -273,7 +276,8 @@ async fn compose<V: CoreView>(
     identity: ExportIdentity,
 ) -> Result<Emit, ObserverError> {
     let binding = pass.binding;
-    let (mut body, files) = reply_files(pass, text);
+    let prepared = accepted::prepare_files(binding, text).await?;
+    let mut body = prepared.text;
     let footer = accepted::needs_you(pass.view, &body).await;
     append_needs_you(&mut body, footer.as_ref(), binding.routine);
     let mut body = scrub_twice(&body, binding.audience);
@@ -284,10 +288,17 @@ async fn compose<V: CoreView>(
     match watch.parent() {
         None => Ok(Emit::Route {
             kind,
-            export_id: uuid5(identity::CORE_FINAL, &watch.message_id),
+            export_id: uuid5(
+                identity::CORE_FINAL,
+                watch.original_input.as_deref().unwrap_or(&watch.message_id),
+            ),
             text: body,
             identity,
-            files,
+            files: prepared
+                .files
+                .into_iter()
+                .map(|file| file.reference)
+                .collect(),
         }),
         Some(parent) => Ok(Emit::Pseudo {
             kind,
@@ -301,29 +312,6 @@ async fn compose<V: CoreView>(
             },
         }),
     }
-}
-
-/// `reply_files.prepare`: marked files leave the text; files this chat
-/// cannot take are named in a not-sent line instead.
-pub fn reply_files<V>(pass: &Pass<'_, V>, text: &str) -> (String, Vec<accepted::Marked>) {
-    let (clean, found) = accepted::split_markers(text);
-    if found.is_empty() {
-        return (clean, found);
-    }
-    if pass.binding.policy.attachments {
-        return (clean, found.into_iter().take(8).collect());
-    }
-    let lines: Vec<String> = found
-        .iter()
-        .map(|file| accepted::not_sent(file.name.as_deref(), "this chat takes no files"))
-        .collect();
-    let mut clean = clean;
-    clean = if clean.is_empty() {
-        lines.join("\n")
-    } else {
-        format!("{clean}\n\n{}", lines.join("\n"))
-    };
-    (clean, Vec::new())
 }
 
 /// Adopt new WhatsApp inputs and drive every awaited one.

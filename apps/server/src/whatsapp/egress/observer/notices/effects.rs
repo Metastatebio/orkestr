@@ -8,10 +8,10 @@
 //! effects record no history and switch nothing, so a model recovery closes
 //! with its notice (`reset_unconfirmed`) instead of retrying.
 
-use super::super::Binding;
+use super::super::{apply_core, Binding};
 use crate::whatsapp::egress::recovery::CoreError;
 use orkestr_v2_application::runtime::RuntimeStoreError;
-use orkestr_v2_contracts::{ConversationProvider, MessageId, OwnerInputRetirementRequest};
+use orkestr_v2_contracts::{ConversationProvider, MessageId, OwnerInputRetirementRequest, RunId};
 use orkestr_v2_store_sqlite::ResourceError;
 use serde_json::Value;
 use uuid::Uuid;
@@ -40,11 +40,12 @@ pub trait Effects {
 /// The production effects of one Core-owned binding.
 pub struct StoreEffects<'a> {
     binding: &'a Binding<'a>,
+    core: &'a apply_core::CoreEffects<'a>,
 }
 
 impl<'a> StoreEffects<'a> {
-    pub fn new(binding: &'a Binding<'a>) -> Self {
-        Self { binding }
+    pub fn new(binding: &'a Binding<'a>, core: &'a apply_core::CoreEffects<'a>) -> Self {
+        Self { binding, core }
     }
 }
 
@@ -68,11 +69,18 @@ fn message_id(message: &str) -> Result<MessageId, CoreError> {
 
 impl Effects for StoreEffects<'_> {
     fn release_interruptions(&self) -> bool {
-        false
+        self.core.releases.is_some()
     }
 
-    async fn release_recorded(&mut self, _run: &str) -> bool {
-        false
+    async fn release_recorded(&mut self, run: &str) -> bool {
+        self.core
+            .releases
+            .zip(Uuid::parse_str(run).ok())
+            .is_some_and(|(records, id)| {
+                records
+                    .recorded(&self.binding.conversation, &RunId(id))
+                    .is_some()
+            })
     }
 
     async fn hold(&mut self, message: &str) -> Result<Option<Option<String>>, CoreError> {
@@ -93,9 +101,16 @@ impl Effects for StoreEffects<'_> {
     }
 
     async fn queued_events(&mut self) -> Result<Vec<String>, CoreError> {
-        // The window queue lives in the window controller, which the
-        // observer does not hold: read as a server without a queue.
-        Err(CoreError::status(404))
+        let controller = self.core.window.ok_or(CoreError::status(404))?;
+        let queue = controller
+            .queue_status(self.binding.credential, &self.binding.conversation)
+            .await
+            .map_err(store_error)?;
+        Ok(queue
+            .entries
+            .into_iter()
+            .map(|entry| entry.input_event_id.to_string())
+            .collect())
     }
 
     async fn settings(&mut self) -> Result<Value, CoreError> {
@@ -121,27 +136,11 @@ impl Effects for StoreEffects<'_> {
     }
 
     async fn retire(&mut self, message: &str, body: &Value) -> Result<Value, CoreError> {
-        let binding = self.binding;
-        let id = message_id(message)?;
         let request = OwnerInputRetirementRequest {
             request_key: body["request_key"].as_str().unwrap_or_default().to_owned(),
             reason: body["reason"].as_str().unwrap_or_default().to_owned(),
         };
-        // Core must still send for this binding at the moment it changes
-        // execution state.
-        binding
-            .producer_store
-            .whatsapp_core_route(binding.credential, binding.producer, &binding.scope)
-            .await
-            .map_err(store_error)?;
-        let receipt = binding
-            .store
-            .retire_owner_input_for_browser(
-                binding.credential,
-                &binding.conversation,
-                &id,
-                &request,
-            )
+        let receipt = apply_core::retire(self.core, self.binding, message, &request)
             .await
             .map_err(store_error)?;
         serde_json::to_value(receipt).map_err(|_| CoreError::status(503))

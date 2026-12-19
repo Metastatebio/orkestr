@@ -29,6 +29,11 @@ impl AutomaticReplyProducer {
     pub fn route_generation(&self) -> i64 {
         self.generation
     }
+    /// Whether this producer can act for the given owner and conversation.
+    pub fn is_for(&self, owner: &OwnerId, conversation: &ConversationId) -> bool {
+        &self.context.owner == owner && &self.conversation == conversation
+    }
+
     pub fn account_scope(&self) -> &str {
         &self.account_scope
     }

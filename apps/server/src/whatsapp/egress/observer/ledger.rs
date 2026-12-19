@@ -7,6 +7,7 @@
 //! sends and parts whose state may still change, and a fresh view rebuilds
 //! everything after a restart.
 
+use super::super::{identity, inrun::progress};
 use super::Binding;
 use orkestr_v2_application::runtime::Result;
 use orkestr_v2_store_sqlite::whatsapp_egress::{EgressRecord, MAX_EFFECTS, MAX_LEDGER_PAGE};
@@ -137,6 +138,33 @@ impl EgressLedger {
         })
     }
 
+    /// The relay outcome of an input's progress payload. The outer option
+    /// distinguishes a payload that never exported from an outstanding send.
+    pub(super) fn progress_outcome(
+        &self,
+        input: &str,
+        payload: &str,
+    ) -> Option<Option<&'static str>> {
+        let key = progress::input_source_key(input, payload);
+        let id = identity::uuid5(identity::NOTICE, &key);
+        let output = self.output(&format!("whatsapp-egress:progress_note:{id}"))?;
+        Some(if output.accepted_ms.or(output.delivered_ms).is_some() {
+            Some("delivered")
+        } else if output.withdrawn {
+            Some("superseded")
+        } else if output
+            .states
+            .iter()
+            .any(|state| state == "terminal_unknown")
+        {
+            Some("uncertain")
+        } else if output.settled() {
+            Some("failed")
+        } else {
+            None
+        })
+    }
+
     /// Whether an output of `kind` with `identity` was queued.
     pub fn contains(&self, kind: &str, identity: &str) -> bool {
         self.records
@@ -185,6 +213,39 @@ mod tests {
             accepted_ms: None,
             delivered_ms: (state == "delivered").then_some(500),
         }
+    }
+
+    #[test]
+    fn progress_receipts_distinguish_delivered_outstanding_and_unexported() {
+        let effect = |payload| {
+            let key = progress::input_source_key("input", payload);
+            format!(
+                "whatsapp-egress:progress_note:{}",
+                identity::uuid5(identity::NOTICE, &key)
+            )
+        };
+        let mut accepted = record("a", &effect("accepted"), 0, 1, "provider_accepted");
+        accepted.accepted_ms = Some(500);
+        let ledger = EgressLedger::from_records([
+            accepted,
+            record("b", &effect("delivered"), 0, 2, "delivered"),
+            record("c", &effect("waiting"), 0, 3, "queued"),
+            record("d", &effect("uncertain"), 0, 4, "terminal_unknown"),
+        ]);
+        assert_eq!(
+            ledger.progress_outcome("input", "accepted"),
+            Some(Some("delivered"))
+        );
+        assert_eq!(
+            ledger.progress_outcome("input", "delivered"),
+            Some(Some("delivered"))
+        );
+        assert_eq!(ledger.progress_outcome("input", "waiting"), Some(None));
+        assert_eq!(
+            ledger.progress_outcome("input", "uncertain"),
+            Some(Some("uncertain"))
+        );
+        assert_eq!(ledger.progress_outcome("input", "unknown"), None);
     }
 
     #[test]

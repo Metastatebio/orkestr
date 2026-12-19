@@ -22,7 +22,7 @@ use sqlx::{sqlite::SqliteConnectOptions, Connection, SqliteConnection};
 
 const FIXTURE: &str = include_str!("../../../../tests/contracts/whatsapp/v1/egress/answers.json");
 
-fn relay() -> RelaySettings {
+pub(super) fn relay() -> RelaySettings {
     RelaySettings {
         reply_prefix: "fixture:".into(),
         limit: 40_000,
@@ -31,7 +31,7 @@ fn relay() -> RelaySettings {
     }
 }
 
-fn send_scope(scope: &orkestr_v2_contracts::whatsapp_transport::Scope) -> SendScope {
+pub(super) fn send_scope(scope: &orkestr_v2_contracts::whatsapp_transport::Scope) -> SendScope {
     SendScope {
         binding_id: scope.binding_id.as_str().into(),
         account_id: scope.account_id.as_str().into(),
@@ -40,7 +40,7 @@ fn send_scope(scope: &orkestr_v2_contracts::whatsapp_transport::Scope) -> SendSc
     }
 }
 
-fn binding<'a>(
+pub(super) fn binding<'a>(
     c: &'a Case,
     scope: SendScope,
     policy: BindingPolicy,
@@ -114,7 +114,7 @@ fn export_json(emit: &Emit) -> Option<Value> {
             files,
             ..
         } => Some(json!({
-            "attachments": files.iter().map(|f| f.reference.clone()).collect::<Vec<_>>(),
+            "attachments": files.iter().map(|f| f.reference_id.to_string()).collect::<Vec<_>>(),
             "identity": identity_json(identity),
             "kind": Value::Null,
             "parent": {"label": null, "post_author": null, "remote_id": null, "timer": false,
@@ -152,6 +152,11 @@ async fn answers_match_the_pinned_adapter() {
     let fixture: Value = serde_json::from_str(FIXTURE).unwrap();
     let c = Case::new(true).await;
     let scope = send_scope(&c.provision_whatsapp().await);
+    c.export_attachment_with_ids(
+        "0b0b0b0b-0000-4000-8000-000000000001".parse().unwrap(),
+        "0b0b0b0b-0000-4000-8000-000000000002".parse().unwrap(),
+    )
+    .await;
     let goals = fixture["goals_line"].as_str().unwrap();
     let mut checked = 0;
     for case in fixture["cases"].as_array().unwrap() {
@@ -160,9 +165,11 @@ async fn answers_match_the_pinned_adapter() {
         let mut policy =
             BindingPolicy::new(relay(), policy_doc["switched_sequence"].as_i64().unwrap());
         policy.attachments = policy_doc["attachments"].as_bool().unwrap();
+        policy.progress_updates = policy_doc["progress_updates"] == true;
         policy.owner_only_verified = !policy_doc["scrub_paths"].as_bool().unwrap();
         let routine = policy_doc["routine"].as_bool().unwrap();
-        let binding = binding(&c, scope.clone(), policy, routine.then_some(goals));
+        let mut binding = binding(&c, scope.clone(), policy, routine.then_some(goals));
+        binding.export_root = Some(&c.root);
         let ledger = EgressLedger::default();
         let mut state = answers::State::default();
         for (index, step) in case["steps"].as_array().unwrap().iter().enumerate() {
@@ -239,7 +246,7 @@ async fn answers_match_the_pinned_adapter() {
     c.cleanup().await;
 }
 
-async fn sends(c: &Case) -> Vec<(String, String)> {
+pub(super) async fn sends(c: &Case) -> Vec<(String, String)> {
     let mut db = SqliteConnection::connect_with(
         &SqliteConnectOptions::new().filename(c.root.join("core.sqlite3")),
     )
@@ -260,27 +267,46 @@ fn accepted_input(view: &ReplayView, message: &str, answer: &str) {
     let event = "e0e0e0e0-0000-4000-8000-000000000011";
     let run = "a4a4a4a4-0000-4000-8000-000000000001";
     let payload = "b4b4b4b4-0000-4000-8000-000000000001";
+    for limit in [50, 100] {
+        for after in [0, 11] {
+            let inputs = if after == 0 {
+                json!([{"message_id": message, "event_id": event, "sequence": 11,
+                    "author_role": "owner", "observed_at_ms": 1_800_000_000_000_i64}])
+            } else {
+                json!([])
+            };
+            view.push(
+                key(
+                    "GET",
+                    "/whatsapp-inputs",
+                    &[
+                        ("after_sequence", after.to_string()),
+                        ("limit", limit.to_string()),
+                    ],
+                    None,
+                ),
+                200,
+                json!({"inputs": inputs}),
+            );
+        }
+    }
     view.push(
         key(
             "GET",
-            "/whatsapp-inputs",
+            "/timer-inputs",
             &[("after_sequence", "0".into()), ("limit", "50".into())],
-            None,
-        ),
-        200,
-        json!({"inputs": [{"message_id": message, "event_id": event, "sequence": 11,
-                           "observed_at_ms": 1_800_000_000_000_i64}]}),
-    );
-    view.push(
-        key(
-            "GET",
-            "/whatsapp-inputs",
-            &[("after_sequence", "11".into()), ("limit", "50".into())],
             None,
         ),
         200,
         json!({"inputs": []}),
     );
+    view.push(
+        key("GET", "", &[("after", "10".into()), ("limit", "1".into())], None),
+        200,
+        json!({"messages": [{"message_id": message, "sequence": 11, "text": "Question from WhatsApp"}],
+               "last_sequence": 12}),
+    );
+    view.push(key("GET", "/window", &[], None), 204, Value::Null);
     let journal = [
         json!({"sequence": 12, "source_message_id": message, "source_event_id": event,
         "schema_version": 8, "payload_ref_or_safe_payload": {"kind": "provider_observed", "run_id": run}}),
@@ -435,7 +461,7 @@ async fn adapter_served_binding_queues_nothing() {
 }
 
 #[tokio::test]
-async fn store_view_mirrors_a_real_web_message_once() {
+async fn store_view_mirrors_a_real_web_message_once_and_skips_a_readmission() {
     let c = Case::new(true).await;
     let scope = send_scope(&c.provision_whatsapp().await);
     let message_id = uuid::Uuid::new_v4().to_string();
@@ -446,6 +472,23 @@ async fn store_view_mirrors_a_real_web_message_once() {
         &MessageInput {
             client_message_id: message_id,
             text: "Please check the deploy.".into(),
+        },
+    )
+    .await
+    .unwrap();
+    let retry_key = format!(
+        "{}{}:{}",
+        orkestr_v2_store_sqlite::whatsapp_ingress::READMIT_REQUEST_PREFIX,
+        admitted.receipt.message_id,
+        uuid::Uuid::new_v4(),
+    );
+    IntakeStore::admit(
+        &c.store,
+        &c.owner,
+        &c.conversation,
+        &MessageInput {
+            client_message_id: retry_key,
+            text: "Continue the WhatsApp input.".into(),
         },
     )
     .await
