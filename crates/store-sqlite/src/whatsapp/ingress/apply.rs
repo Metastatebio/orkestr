@@ -62,9 +62,19 @@ pub(super) async fn commit_input(
         return refuse(RefusalReason::UnsupportedInput);
     }
     let reply = resolve_quote(tx, binding_id, quote.as_ref()).await?;
+    let labelled = author == InputAuthor::Member
+        || sqlx::query_scalar::<_, bool>(
+            "SELECT EXISTS(SELECT 1 FROM whatsapp_ingress_aliases
+                           WHERE binding_id=? AND active=1 AND role='member')",
+        )
+        .bind(binding_id)
+        .fetch_one(&mut *tx)
+        .await
+        .map_err(db)?;
     let rendered = render(
         &item.author_label,
         author,
+        labelled,
         text,
         reply.as_ref(),
         attachments,
@@ -257,12 +267,17 @@ async fn resolve_quote(
 fn render(
     label: &str,
     author: InputAuthor,
+    labelled: bool,
     text: &str,
     reply: Option<&ReplyTo>,
     attachments: &[orkestr_v2_contracts::whatsapp_transport::Attachment],
 ) -> String {
     let label = label.replace(['[', ']'], "");
     let mut rendered = format!("[WhatsApp: {label}]\n\n");
+    if labelled {
+        rendered.push_str(&label);
+        rendered.push_str(": ");
+    }
     if let Some(reply) = reply {
         if let (false, Some(message_id)) = (reply.unavailable, &reply.message_id) {
             let from = reply

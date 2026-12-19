@@ -587,6 +587,9 @@ mod review_regressions {
     use orkestr_v2_contracts::whatsapp_transport::{FailureCode, InboundChange};
     use orkestr_v2_contracts::MAX_QUEUED_WINDOW_REQUESTS;
 
+    #[cfg(unix)]
+    mod adapter_intake;
+
     async fn start_session(store: &Store) -> Session<'static> {
         Session {
             peer_id: "peer-a",
@@ -677,7 +680,7 @@ mod review_regressions {
             .unwrap();
         assert!(saved.starts_with("[Chat rules vba7816bf8f01: "), "{saved}");
         assert!(
-            saved.ends_with("\n\n[WhatsApp: Owner]\n\nsynthetic question"),
+            saved.ends_with("\n\n[WhatsApp: Owner]\n\nOwner: synthetic question"),
             "{saved}"
         );
     }
