@@ -38,7 +38,7 @@ use flows::{Flows, Outcome, Rejection};
 use grants::{BaoGrants, GrantVault, GrantWrite, VaultFailure};
 use orkestr_v2_contracts::OwnerId;
 use percent_encoding::{percent_decode_str, utf8_percent_encode, NON_ALPHANUMERIC};
-use provider::{Exchange, Google, Provider, ProviderError, SecretSource, SystemdCredentials};
+use provider::{Exchange, Google, PrivateFiles, Provider, ProviderError, SecretSource};
 use serde_json::json;
 use std::sync::Arc;
 
@@ -115,7 +115,7 @@ impl Slot {
         Slot::On(Arc::new(GoogleConnect::new(
             config,
             provider,
-            Arc::new(SystemdCredentials),
+            Arc::new(PrivateFiles),
             vault,
         )))
     }
