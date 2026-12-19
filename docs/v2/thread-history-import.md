@@ -142,7 +142,9 @@ keep them 0700/0600 and delete them after verification.
 
 The archive records V1 visibility and tags delegated actor IDs separately from
 ordinary message sources. A colon in an automation source remains part of that
-source. The delegated checksum covers the tagged metadata so attribution
+source. The export keeps V1's stringified source and applies the archive's
+64-byte source limit before MCP trims and lowercases it for display. The
+delegated checksum covers the tagged metadata so attribution
 survives journal retention. Re-export bundles that lack these tags before
 refreshing delegated history.
 Core's MCP history serves only rows the V1 read predicate accepted. Existing

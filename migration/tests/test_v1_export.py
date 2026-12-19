@@ -1,7 +1,6 @@
 from datetime import datetime, timedelta, timezone
 import hashlib
 import json
-import json
 import os
 from pathlib import Path
 import subprocess
@@ -90,6 +89,31 @@ class V1ExportTests(unittest.TestCase):
     def test_mcp_refresh_requires_unambiguous_actor_metadata(self):
         with self.assertRaisesRegex(v1_export.ExportError, 'requires_new_export'):
             history_import.mcp_visibility([{'source_kind': 'v1:0:thread_bridge_message:'}])
+
+    def test_pinned_mcp_sources_export_from_sqlite_without_quarantine(self):
+        repository = CLI.parent.parent
+        path = repository / 'apps/server/src/capability/mcp_oauth/bridge/visibility.json'
+        fixture = json.loads(path.read_text())
+        self.home.thread('thread-fixture')
+        self.home.db.executemany(
+            """INSERT INTO orkestr_thread_messages
+               (thread_id, id, position, cursor, source, role, state, created_at, updated_at, data)
+               VALUES ('thread-fixture', :id, :position, :cursor, :source, :role, :state,
+                       :created_at, :updated_at, :data)""",
+            fixture['source_rows'],
+        )
+        manifest = self.export(threads=('thread-fixture',), include_unsettled=True)
+        _, messages = v1_export.load(self.root / 'bundle')
+        rows = messages['thread-fixture']
+        self.assertEqual(manifest['threads'][0]['quarantined'], {})
+        self.assertEqual(rows, fixture['refresh_rows']['sources'])
+        self.assertEqual([row['source_kind'] for row in rows],
+                         ['v1:0s:' + row['source'] for row in fixture['source_rows']])
+        self.assertEqual(
+            {'message_count': len(rows), 'checksum': manifest['threads'][0]['checksum'],
+             **history_import.mcp_visibility(rows)},
+            fixture['refresh_checks']['sources'],
+        )
 
     def test_snapshot_identity_is_deterministic_and_changes_with_content(self):
         first = self.export('one')

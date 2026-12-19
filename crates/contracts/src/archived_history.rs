@@ -85,19 +85,30 @@ impl ArchivedMessage {
     }
 
     pub fn is_valid(&self) -> bool {
+        let valid_source = match self.v1_source_kind() {
+            Some((_, source, Some(agent))) => {
+                optional(&self.source_kind, 7 + source.len() + agent.len())
+            }
+            Some((_, source, None)) => {
+                // V1 stores the source verbatim and trims it for MCP reads.
+                // Count the original UTF-8 bytes and permit whitespace that
+                // its projection strips from the edges.
+                source.len() <= 64
+                    && !source
+                        .trim_matches(|c: char| {
+                            (c.is_whitespace() && c != '\u{0085}') || c == '\u{feff}'
+                        })
+                        .chars()
+                        .any(char::is_control)
+            }
+            None => optional(&self.source_kind, 64),
+        };
         label(&self.source_message_id, 256)
             && self.source_position > 0
             && self.source_cursor >= 0
             && role(&self.role)
             && [&self.phase, &self.state].iter().all(|v| optional(v, 64))
-            && optional(
-                &self.source_kind,
-                match self.v1_source_kind() {
-                    Some((_, source, Some(agent))) => 7 + source.len() + agent.len(),
-                    Some((_, source, None)) if source.len() <= 64 => 70,
-                    _ => 64,
-                },
-            )
+            && valid_source
             && optional(&self.created_at, 64)
             && optional(&self.updated_at, 64)
             && self.text.len() <= ARCHIVED_TEXT_MAX

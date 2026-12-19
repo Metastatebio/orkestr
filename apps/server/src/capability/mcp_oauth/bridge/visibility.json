@@ -1081,6 +1081,157 @@
           "isError": false
         }
       ]
+    },
+    {
+      "snapshot": "sources",
+      "cases": [
+        {
+          "tool": "read_thread",
+          "input": {
+            "thread_id": "thread-fixture",
+            "after": "object-source",
+            "limit": 1
+          },
+          "expected": {
+            "threadId": "thread-fixture",
+            "messages": [
+              {
+                "id": "empty-object-source",
+                "role": "user",
+                "text": "Fixture empty-object-source",
+                "createdAt": "2026-01-01T00:03:01.000Z",
+                "actor": {
+                  "kind": "automation",
+                  "source": "[object object]"
+                },
+                "contextOnly": true
+              }
+            ],
+            "after": "empty-object-source",
+            "hasMore": true
+          },
+          "isError": false
+        },
+        {
+          "tool": "read_thread",
+          "input": {
+            "thread_id": "thread-fixture",
+            "after": "empty-object-source",
+            "limit": 1
+          },
+          "expected": {
+            "threadId": "thread-fixture",
+            "messages": [
+              {
+                "id": "expanded-source",
+                "role": "user",
+                "text": "Fixture expanded-source",
+                "createdAt": "2026-01-01T00:03:02.000Z",
+                "actor": {
+                  "kind": "automation",
+                  "source": "worker:i\u0307i\u0307i\u0307i\u0307i\u0307i\u0307i\u0307i\u0307i\u0307i\u0307i\u0307i\u0307i\u0307i\u0307i\u0307i\u0307i\u0307i\u0307i\u0307i\u0307i\u0307i\u0307i\u0307i\u0307i\u0307i\u0307i\u0307i\u0307"
+                },
+                "contextOnly": true
+              }
+            ],
+            "after": "expanded-source",
+            "hasMore": true
+          },
+          "isError": false
+        },
+        {
+          "tool": "read_thread",
+          "input": {
+            "thread_id": "thread-fixture",
+            "limit": 10
+          },
+          "expected": {
+            "threadId": "thread-fixture",
+            "messages": [
+              {
+                "id": "object-source",
+                "role": "user",
+                "text": "Fixture object-source",
+                "createdAt": "2026-01-01T00:03:00.000Z",
+                "actor": {
+                  "kind": "automation",
+                  "source": "[object object]"
+                },
+                "contextOnly": true
+              },
+              {
+                "id": "empty-object-source",
+                "role": "user",
+                "text": "Fixture empty-object-source",
+                "createdAt": "2026-01-01T00:03:01.000Z",
+                "actor": {
+                  "kind": "automation",
+                  "source": "[object object]"
+                },
+                "contextOnly": true
+              },
+              {
+                "id": "expanded-source",
+                "role": "user",
+                "text": "Fixture expanded-source",
+                "createdAt": "2026-01-01T00:03:02.000Z",
+                "actor": {
+                  "kind": "automation",
+                  "source": "worker:i\u0307i\u0307i\u0307i\u0307i\u0307i\u0307i\u0307i\u0307i\u0307i\u0307i\u0307i\u0307i\u0307i\u0307i\u0307i\u0307i\u0307i\u0307i\u0307i\u0307i\u0307i\u0307i\u0307i\u0307i\u0307i\u0307i\u0307i\u0307"
+                },
+                "contextOnly": true
+              },
+              {
+                "id": "array-source",
+                "role": "user",
+                "text": "Fixture array-source",
+                "createdAt": "2026-01-01T00:03:03.000Z",
+                "actor": {
+                  "kind": "automation",
+                  "source": "true,,timer,[object object]"
+                },
+                "contextOnly": true
+              },
+              {
+                "id": "numeric-source",
+                "role": "user",
+                "text": "Fixture numeric-source",
+                "createdAt": "2026-01-01T00:03:04.000Z",
+                "actor": {
+                  "kind": "automation",
+                  "source": "1e-7"
+                },
+                "contextOnly": true
+              },
+              {
+                "id": "false-source",
+                "role": "user",
+                "text": "Fixture false-source",
+                "createdAt": "2026-01-01T00:03:05.000Z",
+                "actor": {
+                  "kind": "automation",
+                  "source": "unknown"
+                },
+                "contextOnly": true
+              },
+              {
+                "id": "padded-source",
+                "role": "user",
+                "text": "Fixture padded-source",
+                "createdAt": "2026-01-01T00:03:06.000Z",
+                "actor": {
+                  "kind": "automation",
+                  "source": "timer"
+                },
+                "contextOnly": true
+              }
+            ],
+            "after": "padded-source",
+            "hasMore": false
+          },
+          "isError": false
+        }
+      ]
     }
   ],
   "refresh_rows": {
@@ -1254,7 +1405,7 @@
         "role": "user",
         "phase": null,
         "state": null,
-        "source_kind": "v1:0s:webui",
+        "source_kind": "v1:0s: \ufeffWeBuI\u00a0",
         "created_at": "2026-01-01T00:02:00.000Z",
         "updated_at": null,
         "text": "Owner input",
@@ -1293,7 +1444,7 @@
         "role": "user",
         "phase": null,
         "state": null,
-        "source_kind": "v1:0s:timer",
+        "source_kind": "v1:0s: TIMER ",
         "created_at": "2026-01-01T00:02:03.000Z",
         "updated_at": null,
         "text": "Automation input",
@@ -1373,7 +1524,7 @@
         "role": "user",
         "phase": null,
         "state": null,
-        "source_kind": "v1:0s:webui",
+        "source_kind": "v1:0s: \ufeffWeBuI\u00a0",
         "created_at": "2026-01-01T00:02:00.000Z",
         "updated_at": null,
         "text": "Owner input",
@@ -1412,7 +1563,7 @@
         "role": "user",
         "phase": null,
         "state": null,
-        "source_kind": "v1:0s:timer",
+        "source_kind": "v1:0s: TIMER ",
         "created_at": "2026-01-01T00:02:03.000Z",
         "updated_at": null,
         "text": "Automation input",
@@ -1483,6 +1634,99 @@
         "text": "Legacy automation label",
         "attachments": []
       }
+    ],
+    "sources": [
+      {
+        "source_message_id": "object-source",
+        "source_position": 1,
+        "source_cursor": 1,
+        "role": "user",
+        "phase": null,
+        "state": "completed",
+        "source_kind": "v1:0s:[object Object]",
+        "created_at": "2026-01-01T00:03:00.000Z",
+        "updated_at": "2026-01-01T00:03:00.000Z",
+        "text": "Fixture object-source",
+        "attachments": []
+      },
+      {
+        "source_message_id": "empty-object-source",
+        "source_position": 2,
+        "source_cursor": 2,
+        "role": "user",
+        "phase": null,
+        "state": "completed",
+        "source_kind": "v1:0s:[object Object]",
+        "created_at": "2026-01-01T00:03:01.000Z",
+        "updated_at": "2026-01-01T00:03:01.000Z",
+        "text": "Fixture empty-object-source",
+        "attachments": []
+      },
+      {
+        "source_message_id": "expanded-source",
+        "source_position": 3,
+        "source_cursor": 3,
+        "role": "user",
+        "phase": null,
+        "state": "completed",
+        "source_kind": "v1:0s:worker:\u0130\u0130\u0130\u0130\u0130\u0130\u0130\u0130\u0130\u0130\u0130\u0130\u0130\u0130\u0130\u0130\u0130\u0130\u0130\u0130\u0130\u0130\u0130\u0130\u0130\u0130\u0130\u0130",
+        "created_at": "2026-01-01T00:03:02.000Z",
+        "updated_at": "2026-01-01T00:03:02.000Z",
+        "text": "Fixture expanded-source",
+        "attachments": []
+      },
+      {
+        "source_message_id": "array-source",
+        "source_position": 4,
+        "source_cursor": 4,
+        "role": "user",
+        "phase": null,
+        "state": "completed",
+        "source_kind": "v1:0s:true,,TIMER,[object Object]",
+        "created_at": "2026-01-01T00:03:03.000Z",
+        "updated_at": "2026-01-01T00:03:03.000Z",
+        "text": "Fixture array-source",
+        "attachments": []
+      },
+      {
+        "source_message_id": "numeric-source",
+        "source_position": 5,
+        "source_cursor": 5,
+        "role": "user",
+        "phase": null,
+        "state": "completed",
+        "source_kind": "v1:0s:1e-7",
+        "created_at": "2026-01-01T00:03:04.000Z",
+        "updated_at": "2026-01-01T00:03:04.000Z",
+        "text": "Fixture numeric-source",
+        "attachments": []
+      },
+      {
+        "source_message_id": "false-source",
+        "source_position": 6,
+        "source_cursor": 6,
+        "role": "user",
+        "phase": null,
+        "state": "completed",
+        "source_kind": "v1:0s:",
+        "created_at": "2026-01-01T00:03:05.000Z",
+        "updated_at": "2026-01-01T00:03:05.000Z",
+        "text": "Fixture false-source",
+        "attachments": []
+      },
+      {
+        "source_message_id": "padded-source",
+        "source_position": 7,
+        "source_cursor": 7,
+        "role": "user",
+        "phase": null,
+        "state": "completed",
+        "source_kind": "v1:0s:\t\ufeffTIMER\n",
+        "created_at": "2026-01-01T00:03:06.000Z",
+        "updated_at": "2026-01-01T00:03:06.000Z",
+        "text": "Fixture padded-source",
+        "attachments": []
+      }
     ]
   },
   "refresh_checks": {
@@ -1520,13 +1764,99 @@
       "message_count": 9,
       "checksum": "cc0ba791d8539c0c0155788cb69aa0d4cd346b511a9e04a91410fec904ce0226",
       "visible_count": 8,
-      "visible_checksum": "33cbab8eb206580099ea74b6aaf8e81313bb9b81c5ab95cefa446e51f8a76bf8"
+      "visible_checksum": "7c0a2ed0706d11865d49f7bd24cc73da3b82ddf5c20d2ddbe1f0ad241461457f"
     },
     "delegated": {
       "message_count": 9,
       "checksum": "cc0ba791d8539c0c0155788cb69aa0d4cd346b511a9e04a91410fec904ce0226",
       "visible_count": 8,
-      "visible_checksum": "c75b182dc466f041268c29eb41ee94e509085ebe466d0e487ec88e10add3e3cb"
+      "visible_checksum": "7dd19ec698b3ac883f59dca5221130b149f268b4aff1b1323b6e0a0d41aa7352"
+    },
+    "sources": {
+      "message_count": 7,
+      "checksum": "a05df293b94e51ee2dbef9f0d3c2d0f86ec04fa7627fd3fb23d52a4d2b825c98",
+      "visible_count": 7,
+      "visible_checksum": "6e509ede2b4c644784990498f4008642e8c053e654776e596855a3e38a9d9b4e"
     }
-  }
+  },
+  "v1_commit": "72c390410cb35586a467bf7618a9abebec970ba9",
+  "source_rows": [
+    {
+      "id": "object-source",
+      "position": 1,
+      "cursor": 1,
+      "source": "[object Object]",
+      "role": "user",
+      "state": "completed",
+      "created_at": "2026-01-01T00:03:00.000Z",
+      "updated_at": "2026-01-01T00:03:00.000Z",
+      "data": "{\"id\":\"object-source\",\"source\":{\"kind\":\"timer\"},\"role\":\"user\",\"text\":\"Fixture object-source\",\"state\":\"completed\",\"createdAt\":\"2026-01-01T00:03:00.000Z\"}"
+    },
+    {
+      "id": "empty-object-source",
+      "position": 2,
+      "cursor": 2,
+      "source": "[object Object]",
+      "role": "user",
+      "state": "completed",
+      "created_at": "2026-01-01T00:03:01.000Z",
+      "updated_at": "2026-01-01T00:03:01.000Z",
+      "data": "{\"id\":\"empty-object-source\",\"source\":{},\"role\":\"user\",\"text\":\"Fixture empty-object-source\",\"state\":\"completed\",\"createdAt\":\"2026-01-01T00:03:01.000Z\"}"
+    },
+    {
+      "id": "expanded-source",
+      "position": 3,
+      "cursor": 3,
+      "source": "worker:\u0130\u0130\u0130\u0130\u0130\u0130\u0130\u0130\u0130\u0130\u0130\u0130\u0130\u0130\u0130\u0130\u0130\u0130\u0130\u0130\u0130\u0130\u0130\u0130\u0130\u0130\u0130\u0130",
+      "role": "user",
+      "state": "completed",
+      "created_at": "2026-01-01T00:03:02.000Z",
+      "updated_at": "2026-01-01T00:03:02.000Z",
+      "data": "{\"id\":\"expanded-source\",\"source\":\"worker:\u0130\u0130\u0130\u0130\u0130\u0130\u0130\u0130\u0130\u0130\u0130\u0130\u0130\u0130\u0130\u0130\u0130\u0130\u0130\u0130\u0130\u0130\u0130\u0130\u0130\u0130\u0130\u0130\",\"role\":\"user\",\"text\":\"Fixture expanded-source\",\"state\":\"completed\",\"createdAt\":\"2026-01-01T00:03:02.000Z\"}"
+    },
+    {
+      "id": "array-source",
+      "position": 4,
+      "cursor": 4,
+      "source": "true,,TIMER,[object Object]",
+      "role": "user",
+      "state": "completed",
+      "created_at": "2026-01-01T00:03:03.000Z",
+      "updated_at": "2026-01-01T00:03:03.000Z",
+      "data": "{\"id\":\"array-source\",\"source\":[true,null,[\"TIMER\",{\"kind\":\"worker\"}]],\"role\":\"user\",\"text\":\"Fixture array-source\",\"state\":\"completed\",\"createdAt\":\"2026-01-01T00:03:03.000Z\"}"
+    },
+    {
+      "id": "numeric-source",
+      "position": 5,
+      "cursor": 5,
+      "source": "1e-7",
+      "role": "user",
+      "state": "completed",
+      "created_at": "2026-01-01T00:03:04.000Z",
+      "updated_at": "2026-01-01T00:03:04.000Z",
+      "data": "{\"id\":\"numeric-source\",\"source\":1e-7,\"role\":\"user\",\"text\":\"Fixture numeric-source\",\"state\":\"completed\",\"createdAt\":\"2026-01-01T00:03:04.000Z\"}"
+    },
+    {
+      "id": "false-source",
+      "position": 6,
+      "cursor": 6,
+      "source": "",
+      "role": "user",
+      "state": "completed",
+      "created_at": "2026-01-01T00:03:05.000Z",
+      "updated_at": "2026-01-01T00:03:05.000Z",
+      "data": "{\"id\":\"false-source\",\"source\":false,\"role\":\"user\",\"text\":\"Fixture false-source\",\"state\":\"completed\",\"createdAt\":\"2026-01-01T00:03:05.000Z\"}"
+    },
+    {
+      "id": "padded-source",
+      "position": 7,
+      "cursor": 7,
+      "source": "\t\ufeffTIMER\n",
+      "role": "user",
+      "state": "completed",
+      "created_at": "2026-01-01T00:03:06.000Z",
+      "updated_at": "2026-01-01T00:03:06.000Z",
+      "data": "{\"id\":\"padded-source\",\"source\":\"\\t\ufeffTIMER\\n\",\"role\":\"user\",\"text\":\"Fixture padded-source\",\"state\":\"completed\",\"createdAt\":\"2026-01-01T00:03:06.000Z\"}"
+    }
+  ]
 }

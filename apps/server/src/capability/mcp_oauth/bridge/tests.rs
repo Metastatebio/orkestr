@@ -431,6 +431,7 @@ async fn pinned_read_thread_visibility_and_old_archive_refresh() {
         ("reattributed", rows("reattributed")),
         ("actors", rows("actors")),
         ("delegated", rows("delegated")),
+        ("sources", rows("sources")),
     ] {
         state
             .store

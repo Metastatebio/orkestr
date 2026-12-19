@@ -5,6 +5,7 @@ Performs no I/O besides uploads.
 Retires: W4-09 (older-runtime record mapping)
 """
 from datetime import datetime, timezone
+from decimal import Decimal
 import hashlib
 import json
 import os
@@ -88,9 +89,33 @@ def js_truthy(value):
 
 
 def js_string(value):
+    """JavaScript String() for values decoded from V1 message JSON."""
+    if value is None:
+        return 'null'
+    if isinstance(value, bool):
+        return 'true' if value else 'false'
+    if isinstance(value, dict):
+        if 'toString' in value:
+            raise Skip('invalid_js_string')
+        return '[object Object]'
     if isinstance(value, list):
         return ','.join(js_string(item) if item is not None else '' for item in value)
-    return str(value)
+    if isinstance(value, str):
+        return value
+    try:
+        number = float(value)
+    except OverflowError:
+        return '-Infinity' if value < 0 else 'Infinity'
+    if number == 0:
+        return '0'
+    digits = repr(number)
+    if digits in ('inf', '-inf', 'nan'):
+        return {'inf': 'Infinity', '-inf': '-Infinity', 'nan': 'NaN'}[digits]
+    if 1e-6 <= abs(number) < 1e21:
+        fixed = format(Decimal(digits), 'f')
+        return fixed.rstrip('0').rstrip('.') if '.' in fixed else fixed
+    mantissa, exponent = digits.split('e')
+    return f'{mantissa}e{int(exponent):+d}'
 
 
 def bridge_source(data):
@@ -106,13 +131,20 @@ def bridge_source(data):
         and js_string(data.get('text')).strip(JS_SPACE) != 'NO_REPLY'
     ):
         flags |= 8
-    actor_source = js_string(data.get('source') or '').strip(JS_SPACE).lower()
+    value = data.get('source')
+    # V1's registry stores String(source || "") verbatim. Its MCP projection
+    # then trims and lowercases that string to classify the actor.
+    source = js_string(value) if js_truthy(value) else ''
+    trimmed = source.strip(JS_SPACE)
+    actor_source = trimmed.lower()
     if actor_source in BRIDGE_AGENT_SOURCES:
         agent = data.get('bridgeAgentId') or ''
         if agent and (not isinstance(agent, str) or not BRIDGE_AGENT_ID.fullmatch(agent)):
             raise Skip('invalid_bridge_agent_id')
         return f'v1:{flags:x}d:{actor_source}:{agent}'
-    source = _clean(actor_source, 64, 'invalid_source') or ''
+    if len(_utf8(source, 'invalid_source').encode('utf-8')) > 64:
+        raise Skip('invalid_source')
+    _clean(trimmed, 64, 'invalid_source')
     return f'v1:{flags:x}s:{source}'
 
 
