@@ -184,6 +184,15 @@ async fn reset(
         )
         .await
         .map_err(failure)?;
+    // The older runtime restarts a desk only under its own lease; a Core lease cannot vouch
+    // for that restart, so it is refused rather than forwarded.
+    if crate::desktop_authority::core_lease(&fence.v1_lease_id) {
+        return Err(Error(
+            StatusCode::CONFLICT,
+            "desktop_reset_unavailable",
+            "Restarting a desk is not available while Core holds its lease",
+        ));
+    }
     let broker = state.desktop_broker.as_ref().ok_or_else(unavailable)?;
     let shared = state
         .store

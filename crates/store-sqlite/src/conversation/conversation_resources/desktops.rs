@@ -40,10 +40,17 @@ pub struct V1LeaseGrant {
     pub fencing_version: i64,
     pub expires_at: Option<String>,
 }
+/// Who issued a lease being recorded: the older runtime's grant, or Core itself for a desk
+/// the host routes to Core (lease id prefixed `core:`; Core picks the fencing version).
+#[derive(Clone, Copy)]
+pub(super) enum LeaseSource<'a> {
+    V1(&'a V1LeaseGrant),
+    Core { lease_id: &'a str, token: &'a str },
+}
 #[derive(Debug, Clone)]
 pub struct DesktopFence {
-    row: i64,
-    token_hash: String,
+    pub(super) row: i64,
+    pub(super) token_hash: String,
     pub v1_thread_id: String,
     pub v1_lease_id: String,
     pub fencing_version: i64,
@@ -84,7 +91,7 @@ pub(super) async fn binding(
         None => Ok(None),
     }
 }
-fn lease_of(row: &sqlx::sqlite::SqliteRow) -> Result<DesktopLeaseView> {
+pub(super) fn lease_of(row: &sqlx::sqlite::SqliteRow) -> Result<DesktopLeaseView> {
     let conversation = uuid::Uuid::parse_str(row.get::<String, _>("conversation_id").as_str())
         .map_err(unavailable)?;
     Ok(DesktopLeaseView {
@@ -102,7 +109,10 @@ fn lease_of(row: &sqlx::sqlite::SqliteRow) -> Result<DesktopLeaseView> {
         end_reason: row.get("end_reason"),
     })
 }
-async fn lease_row(tx: &mut Transaction<'_, Sqlite>, row: i64) -> Result<DesktopLeaseView> {
+pub(super) async fn lease_row(
+    tx: &mut Transaction<'_, Sqlite>,
+    row: i64,
+) -> Result<DesktopLeaseView> {
     let row = sqlx::query("SELECT * FROM desktop_leases WHERE row_sequence=?")
         .bind(row)
         .fetch_one(&mut **tx)
@@ -378,10 +388,31 @@ impl Store {
         grant: &V1LeaseGrant,
         ttl_ms: u64,
     ) -> Result<DesktopLeaseGranted> {
-        if !fencing_token_valid(&grant.fencing_token)
-            || grant.lease_id.is_empty()
-            || grant.lease_id.len() > 512
-        {
+        self.record_lease(
+            caller,
+            conversation,
+            prepared,
+            slug,
+            LeaseSource::V1(grant),
+            ttl_ms,
+        )
+        .await
+    }
+
+    pub(super) async fn record_lease(
+        &self,
+        caller: DesktopCaller<'_>,
+        conversation: &ConversationId,
+        prepared: &PreparedAcquire,
+        slug: &str,
+        source: LeaseSource<'_>,
+        ttl_ms: u64,
+    ) -> Result<DesktopLeaseGranted> {
+        let (lease_id, token) = match source {
+            LeaseSource::V1(grant) => (grant.lease_id.as_str(), grant.fencing_token.as_str()),
+            LeaseSource::Core { lease_id, token } => (lease_id, token),
+        };
+        if !fencing_token_valid(token) || lease_id.is_empty() || lease_id.len() > 512 {
             return Err(ResourceError::Invalid);
         }
         let (mut tx, owner) = self.desktop_scope(caller, conversation, true).await?;
@@ -394,13 +425,39 @@ impl Store {
         }
         let now = now_ms();
         let expires_ms = now.saturating_add(ttl_ms as i64);
+        let (fencing_version, expires_at) = match source {
+            LeaseSource::V1(grant) => (grant.fencing_version, grant.expires_at.clone()),
+            // Core's fence for this desk moves past every version recorded for it, whichever
+            // authority issued that version, inside the transaction that inserts the row.
+            LeaseSource::Core { .. } => {
+                let highest: Option<i64> = sqlx::query_scalar(
+                    "SELECT max(fencing_version) FROM desktop_leases WHERE desktop_slug=?",
+                )
+                .bind(slug)
+                .fetch_one(&mut *tx)
+                .await
+                .map_err(unavailable)?;
+                let next = highest
+                    .unwrap_or(0)
+                    .checked_add(1)
+                    .ok_or(ResourceError::Conflict("desktop_fence_exhausted"))?;
+                let text: String = sqlx::query_scalar(
+                    "SELECT strftime('%Y-%m-%dT%H:%M:%fZ',?/1000.0,'unixepoch')",
+                )
+                .bind(expires_ms)
+                .fetch_one(&mut *tx)
+                .await
+                .map_err(unavailable)?;
+                (next, Some(text))
+            }
+        };
         let inserted = sqlx::query(
             "INSERT INTO desktop_leases(owner_id,conversation_id,desktop_slug,v1_thread_id,v1_lease_id,fencing_version,token_hash,state,expires_at,expires_at_ms,acquired_at_ms,heartbeat_at_ms)
              VALUES(?,?,?,?,?,?,?,'active',?,?,?,?)",
         )
         .bind(owner.to_string()).bind(conversation.to_string()).bind(slug)
-        .bind(&prepared.v1_thread_id).bind(&grant.lease_id).bind(grant.fencing_version)
-        .bind(fence_hash(&grant.fencing_token)).bind(&grant.expires_at)
+        .bind(&prepared.v1_thread_id).bind(lease_id).bind(fencing_version)
+        .bind(fence_hash(token)).bind(&expires_at)
         .bind(expires_ms).bind(now).bind(now)
         .execute(&mut *tx)
         .await;
@@ -428,7 +485,7 @@ impl Store {
         tx.commit().await.map_err(unavailable)?;
         Ok(DesktopLeaseGranted {
             lease,
-            fencing_token: grant.fencing_token.clone(),
+            fencing_token: token.to_owned(),
         })
     }
 

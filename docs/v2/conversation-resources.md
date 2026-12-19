@@ -228,6 +228,57 @@ and reverts the checks, never an older binary on the migrated store.
 Callers that take V1's lease API directly, without V2, are not covered. V1
 stays the lease authority and knows nothing of reservations.
 
+### Desks routed to Core
+
+The host switches desks from V1 to Core one at a time with a routing file:
+`ORKESTR_V2_DESK_ROUTING`, else `<home>/desk-routing.json`. Root owns it and
+group or others cannot write it. Core reads it on every acquire and view
+request:
+
+```json
+{"schema_version":1,"revision":2,"core_authority":"listed",
+ "desks":{"probe-desk":{"web_port":16199,"core":true},"pa":{"web_port":16087}}}
+```
+
+`core_authority` is `none`, `listed` (desks with `"core":true`) or `all`
+(every desk in `desks`). A desk outside `desks` stays with V1. `revision`
+only increases. If a file has a lower revision than Core has already read,
+or is invalid, Core answers 503 for acquires and views instead of guessing.
+If the file is missing, every desk stays with V1.
+
+For a Core desk:
+
+- **Acquire.** Core issues the lease itself. The lease id starts with
+  `core:r<revision>:`. The token is 64 random hex characters, stored as a
+  hash. The fencing version is one higher than any version recorded for the
+  desk, from either authority. Binding, sharing and desk reservations apply
+  as above. While V1 runs, Core first checks that V1 holds no lease on the
+  desk. It answers `409 desktop_leased_by_v1` if V1 has one, or
+  `503 desktop_authority_unverified` if V1 cannot be asked.
+- **Heartbeat and release.** These follow the lease row, not the current
+  switch. A lease issued by V1 keeps working through V1 after its desk moves
+  to Core. A Core lease keeps working after its desk moves back. Switching
+  never ends or moves a held lease.
+- **Expiry and idle release.** A Core lease ends as `lost` when its expiry
+  passes (`expired`). It also ends when nobody heartbeats it for 15 minutes
+  (`idle_released`), at the holder's next heartbeat or the next acquire of
+  the desk. The silent chat keeps its task reservation for the usual grace
+  after a step. Another chat then gets a higher fencing version, and the old
+  token opens nothing.
+- **Reset.** `POST .../reset` refuses a Core lease
+  (`409 desktop_reset_unavailable`). V1 restarts a desk only under its own
+  lease.
+- **View.** `GET /api/v2/desktops/{slug}/view/...` proxies the desk's web
+  client over HTTP and WebSocket to its loopback `web_port`. The owner may
+  view with the browser session, which must send the configured Origin on a
+  WebSocket, or with a machine bearer. A chat may view while it holds the
+  desk's live Core lease, using `x-orkestr-desktop-grant`,
+  `x-orkestr-conversation-id` and `x-orkestr-desktop-fencing-token`, and no
+  cookie, bearer or Origin. Core never forwards credential headers. It closes
+  an open WebSocket within seconds after the session ends or the lease is
+  released, lost, idle, expired or taken over. Owner `open` and `link`
+  return this view path instead of a V1 share link.
+
 ## V1 worker sub-threads
 
 When a parent thread moves to V2, its V1 workers (`threadKind: worker`,

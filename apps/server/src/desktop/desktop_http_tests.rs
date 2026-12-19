@@ -4,19 +4,19 @@ use serde_json::{json, Value};
 use std::sync::{Arc as StdArc, Mutex as StdMutex};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 
-const V1_TOKEN: &str = "aaaaaaaaaaaaaaaaaaaaaaaa";
+pub(crate) const V1_TOKEN: &str = "aaaaaaaaaaaaaaaaaaaaaaaa";
 
 /// Synthetic V1 lease broker with V1's observable semantics: one lease per
 /// slug, same-thread acquire renews with the same token, stale token -> 404,
 /// other thread -> 409.
 #[derive(Default)]
-struct FakeV1 {
-    grants: Vec<String>,
-    lease: Option<(String, String, String, i64)>,
-    counter: i64,
-    calls: Vec<String>,
-    owner_open_status: u16,
-    owner_open_delay_ms: u64,
+pub(crate) struct FakeV1 {
+    pub(crate) grants: Vec<String>,
+    pub(crate) lease: Option<(String, String, String, i64)>,
+    pub(crate) counter: i64,
+    pub(crate) calls: Vec<String>,
+    pub(crate) owner_open_status: u16,
+    pub(crate) owner_open_delay_ms: u64,
 }
 fn reply(status: u16, body: Value) -> (u16, Value) {
     (status, body)
@@ -191,7 +191,7 @@ async fn owner_open_is_bound_owner_only_and_old_bridge_fails_closed() {
     .await;
     assert_eq!(status, 409);
 }
-async fn fake_v1(v1: StdArc<StdMutex<FakeV1>>) -> String {
+pub(crate) async fn fake_v1(v1: StdArc<StdMutex<FakeV1>>) -> String {
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
     let address = listener.local_addr().unwrap();
     tokio::spawn(async move {

@@ -8,6 +8,7 @@ pub(crate) mod desktop_reservations;
 mod desktop_reservations_owner;
 pub(crate) mod desktop_sharing;
 pub(crate) mod desktops;
+mod desktops_core;
 pub(crate) mod fast_settings;
 pub(crate) mod goal_footer;
 mod legacy_workers;
@@ -18,6 +19,8 @@ mod tests_desktop_reservations;
 mod tests_desktop_sharing;
 #[cfg(test)]
 mod tests_desktops;
+#[cfg(test)]
+mod tests_desktops_core;
 #[cfg(test)]
 mod tests_fast_settings;
 #[cfg(test)]

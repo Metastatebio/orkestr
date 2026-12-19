@@ -4201,6 +4201,8 @@ dependencies = [
  "axum",
  "fancy-regex",
  "flate2",
+ "hyper",
+ "hyper-util",
  "orkestr-runtime",
  "orkestr-v2-application",
  "orkestr-v2-contracts",
