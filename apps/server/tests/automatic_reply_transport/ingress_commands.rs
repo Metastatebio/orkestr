@@ -3,6 +3,7 @@
 //! the egress producer; Core's refusal points answer the relay's text.
 use super::fixture::Case;
 use orkestr_v2_application::StoreError;
+use orkestr_v2_contracts::ledger::whatsapp_goals::WhatsappGoalCommandRequest;
 use orkestr_v2_contracts::whatsapp_transport::ingress::IngressDisposition;
 use orkestr_v2_contracts::whatsapp_transport::{InboundChange, WireId};
 use orkestr_v2_contracts::MessageId;
@@ -281,6 +282,64 @@ async fn captured_commands_get_one_reply_and_no_queue_intent() {
     let mut fresh = AnswerState::default();
     assert_eq!(driver.drive(&mut fresh, None, 0.0, &UTC).await.unwrap(), 0);
     assert_eq!(sends(&c).await.len(), 7);
+    c.cleanup().await;
+}
+
+#[tokio::test]
+async fn captured_goal_change_replays_its_receipt() {
+    let c = Case::new(true).await;
+    let mut ingress = Ingress::new(&c).await;
+    let browser = format!("browser:{}", uuid::Uuid::new_v4().simple());
+    c.store.save_session(&browser, &c.owner).await.unwrap();
+    c.store
+        .ledger_enroll(&browser, &c.owner, &c.conversation, true)
+        .await
+        .unwrap();
+    c.store
+        .set_task_center_goals(&browser, &c.owner, &c.conversation, true)
+        .await
+        .unwrap();
+
+    let text = "/goal add Sample | done when Sample is complete";
+    let message = admitted(&ingress.send(&c, OWNER, text).await.unwrap());
+    assert!(!has_queue_intent(&c, &message).await);
+    let driver = answers(&c, &ingress);
+    assert_eq!(
+        driver
+            .drive(&mut AnswerState::default(), None, 0.0, &UTC)
+            .await
+            .unwrap(),
+        1
+    );
+    let queued = sends(&c).await;
+    assert_eq!(queued.len(), 1);
+    assert_eq!(queued[0].0, effect("cmd_goal", text, &message));
+    assert!(queued[0].1.starts_with("fixture: Added as goal 1."));
+
+    let commands::GoalsPlan::Change { mut body, .. } = commands::goals_tasks_plan(
+        text,
+        commands::Author::Owner,
+        &ingress.scope.binding_id,
+        &message.to_string(),
+    ) else {
+        panic!("expected a goal change");
+    };
+    body["source_message_id"] = serde_json::json!(message);
+    let request: WhatsappGoalCommandRequest = serde_json::from_value(body).unwrap();
+    let replay = c
+        .store
+        .whatsapp_command_goal_change(&c.owner, &c.conversation, message.0, &request.into())
+        .await
+        .unwrap();
+    assert!(replay.applied && replay.duplicate);
+    assert_eq!(replay.n, Some(1));
+    let page = c
+        .store
+        .whatsapp_command_goals(&c.owner, &c.conversation, message.0)
+        .await
+        .unwrap();
+    assert_eq!(page.goals.len(), 1);
+    assert_eq!(page.goals[0].title, "Sample");
     c.cleanup().await;
 }
 

@@ -18,7 +18,7 @@ use sqlx::Row;
 
 mod wait_text;
 
-async fn require_same_adapter(
+pub(super) async fn require_same_adapter(
     c: &mut Conn,
     owner: &str,
     message: Uuid,

@@ -1,11 +1,20 @@
 use super::{
     command::Ctx,
     source::{require_adapter_input, NOT_OWNER},
-    task_whatsapp::open_task_count,
+    task_whatsapp::{open_task_count, require_same_adapter},
     *,
 };
-use crate::service_credentials::adapter_service;
-use orkestr_v2_contracts::ledger::whatsapp_goals::*;
+use crate::{
+    intake::{admit_with_request_source_in, IntakeRoute},
+    production_runtime::retired_inputs::{
+        retire_if_unstarted, InputRetirement, WHATSAPP_GOAL_SOURCE, WHATSAPP_TASK_SOURCE,
+    },
+    service_credentials::adapter_service,
+};
+use orkestr_v2_contracts::{ledger::whatsapp_goals::*, InputAuthor, MessageId, MessageInput};
+
+/// A registered source proves one goal command: its own key and words.
+const NOT_GOAL_COMMAND: ResourceError = ResourceError::Conflict("ledger_source_not_goal_command");
 
 impl Store {
     async fn whatsapp_goals_scope(
@@ -82,6 +91,80 @@ impl Store {
         Ok(page)
     }
 
+    /// Record the canonical goal action as an owner-authored adapter message
+    /// and retire its inbox row in the same transaction, so `/commands` gets
+    /// a Core source and no provider turn ever receives it.
+    pub async fn ledger_whatsapp_goal_source(
+        &self,
+        credential: &str,
+        owner: &OwnerId,
+        conversation: &ConversationId,
+        source: &WhatsappGoalSource,
+    ) -> Result<(MessageId, bool)> {
+        if !source.is_valid() {
+            return Err(ResourceError::Invalid);
+        }
+        let (mut tx, service) = self
+            .whatsapp_goals_scope(credential, owner, conversation, true)
+            .await?;
+        let input = MessageInput {
+            client_message_id: goal_source_key(&source.command_id),
+            text: source_text(&source.command),
+        };
+        let admission = admit_with_request_source_in(
+            &mut tx,
+            owner,
+            conversation,
+            &input,
+            None,
+            None,
+            None,
+            Some(InputAuthor::Owner),
+            Some(credential),
+            None,
+            false,
+            IntakeRoute::Messages,
+            None,
+        )
+        .await
+        .map_err(|error| match error {
+            // Same key, different words: a changed registration.
+            orkestr_v2_application::StoreError::Conflict => {
+                ResourceError::Conflict("ledger_source_key_conflict")
+            }
+            other => unavailable(other),
+        })?;
+        let message = admission.receipt.message_id;
+        if admission.duplicate {
+            require_same_adapter(&mut tx, &owner.to_string(), message.0, &service).await?;
+            if retirement_reason(&mut tx, &owner.to_string(), message.0)
+                .await?
+                .as_deref()
+                != Some(WHATSAPP_GOAL_SOURCE)
+            {
+                return Err(ResourceError::Conflict("ledger_source_key_conflict"));
+            }
+        } else if retire_if_unstarted(
+            &mut tx,
+            owner,
+            conversation,
+            &message,
+            &input.client_message_id,
+            WHATSAPP_GOAL_SOURCE,
+        )
+        .await
+        .map_err(unavailable)?
+            != InputRetirement::Retired
+        {
+            return Err(ResourceError::Unavailable);
+        }
+        tx.commit().await.map_err(unavailable)?;
+        if !admission.duplicate {
+            self.changes.wake_inbox(conversation);
+        }
+        Ok((message, admission.duplicate))
+    }
+
     pub async fn ledger_whatsapp_goal_command(
         &self,
         credential: &str,
@@ -95,21 +178,14 @@ impl Store {
         let (mut tx, service) = self
             .whatsapp_goals_scope(credential, owner, conversation, true)
             .await?;
-        let here = conversation.to_string();
-        let found = owner_message(
+        let receipt = goal_command(
             &mut tx,
-            &owner.to_string(),
-            &here,
-            envelope.source_message_id,
+            owner,
+            &conversation.to_string(),
+            envelope,
+            GoalSource::Adapter(&service),
         )
         .await?;
-        require_adapter_input(&found)?;
-        found.require_adapter_credential(&service)?;
-        if found.accepted_ms.is_none() {
-            return Err(NOT_OWNER);
-        }
-        let receipt =
-            goal_command(&mut tx, owner, &here, envelope, GoalSource::Adapter(found)).await?;
         tx.commit().await.map_err(unavailable)?;
         Ok(receipt)
     }
@@ -189,9 +265,9 @@ async fn goals_page(
 }
 
 /// Where a goal change's source message came from.
-enum GoalSource {
-    /// An adapter input, checked like the request binder.
-    Adapter(super::source::OwnerMessage),
+enum GoalSource<'a> {
+    /// An adapter input, scoped to the adapter's service credential.
+    Adapter(&'a str),
     /// The owner's command message captured at ingress.
     Command,
 }
@@ -201,7 +277,7 @@ async fn goal_command(
     owner: &OwnerId,
     conversation: &str,
     envelope: &WhatsappGoalCommandEnvelope,
-    source: GoalSource,
+    source: GoalSource<'_>,
 ) -> Result<WhatsappGoalReceipt> {
     let caller = Caller::Owner {
         owner: owner.clone(),
@@ -216,6 +292,19 @@ async fn goal_command(
         now: now_ms(),
     };
     let message = envelope.source_message_id;
+    let adapter_input = match source {
+        GoalSource::Adapter(service) => {
+            let found = owner_message(tx, &ctx.owner, conversation, message).await?;
+            require_adapter_input(&found)?;
+            found.require_adapter_credential(service)?;
+            if found.accepted_ms.is_none() {
+                return Err(NOT_OWNER);
+            }
+            registered_proof(tx, &ctx.owner, message, envelope).await?;
+            Some(found)
+        }
+        GoalSource::Command => None,
+    };
     let source_id = message.to_string();
     let digest = crate::digest(
         &serde_json::to_string(&(conversation, &source_id, &envelope.command))
@@ -226,11 +315,11 @@ async fn goal_command(
     }
     // Like the request binder, refuse inputs superseded before apply.
     // Revision notices themselves are outside the goals command API.
-    let current = match source {
-        GoalSource::Adapter(found) => binding_input(tx, &ctx.owner, conversation, message, found)
+    let current = match adapter_input {
+        Some(found) => binding_input(tx, &ctx.owner, conversation, message, found)
             .await?
             .is_some_and(|input| input.edit_notice.is_none()),
-        GoalSource::Command => !sqlx::query_scalar::<_, bool>(
+        None => !sqlx::query_scalar::<_, bool>(
             "SELECT EXISTS(SELECT 1 FROM message_revisions WHERE target_message_id=?)",
         )
         .bind(&source_id)
@@ -257,6 +346,88 @@ async fn goal_command(
     .await
     .map_err(unavailable)?;
     Ok(receipt)
+}
+
+/// The canonical owner words of a registered goal source, for example
+/// `goal 2 edit title "New title"`. Text fields are JSON-quoted, so two
+/// different valid commands never share a text.
+pub(super) fn source_text(command: &WhatsappGoalCommand) -> String {
+    use WhatsappGoalCommandKind::*;
+    let target = match (command.goal_n, command.goal_id) {
+        (Some(n), _) => n.to_string(),
+        (None, Some(id)) => id.to_string(),
+        (None, None) => String::new(),
+    };
+    let mut text = match command.kind {
+        Add => "goal add".to_owned(),
+        Edit => format!("goal {target} edit"),
+        Pause => format!("goal {target} pause"),
+        Done => format!("goal {target} done"),
+        MakeMain => format!("goal {target} first"),
+        Reorder => "goal order".to_owned(),
+    };
+    let quoted = |value: &str| serde_json::Value::from(value).to_string();
+    if let Some(title) = &command.title {
+        text.push_str(" title ");
+        text.push_str(&quoted(title));
+    }
+    if let Some(done_when) = &command.done_when {
+        text.push_str(" done when ");
+        text.push_str(&quoted(done_when));
+    }
+    for selector in command.order.iter().flatten() {
+        text.push(' ');
+        text.push_str(&match selector {
+            WhatsappGoalSelector::Number(n) => n.to_string(),
+            WhatsappGoalSelector::Id(id) => id.to_string(),
+        });
+    }
+    text
+}
+
+fn goal_source_key(command_id: &uuid::Uuid) -> String {
+    format!("{WHATSAPP_GOAL_SOURCE}:{command_id}")
+}
+
+async fn retirement_reason(c: &mut Conn, owner: &str, message: Uuid) -> Result<Option<String>> {
+    sqlx::query_scalar(
+        "SELECT reason FROM owner_input_retirements WHERE owner_id=? AND message_id=?",
+    )
+    .bind(owner)
+    .bind(message.to_string())
+    .fetch_optional(c)
+    .await
+    .map_err(unavailable)
+}
+
+/// A registered goal source authorizes exactly the command it was registered
+/// for, and a task source never authorizes a goal change. Other admitted
+/// owner messages keep the general source rules.
+async fn registered_proof(
+    c: &mut Conn,
+    owner: &str,
+    message: Uuid,
+    envelope: &WhatsappGoalCommandEnvelope,
+) -> Result<()> {
+    match retirement_reason(&mut *c, owner, message).await?.as_deref() {
+        Some(WHATSAPP_GOAL_SOURCE) => {}
+        Some(WHATSAPP_TASK_SOURCE) => return Err(NOT_GOAL_COMMAND),
+        _ => return Ok(()),
+    }
+    let (key, text): (String, String) =
+        sqlx::query_as("SELECT request_key,text FROM messages WHERE id=? AND owner_id=?")
+            .bind(message.to_string())
+            .bind(owner)
+            .fetch_one(c)
+            .await
+            .map_err(unavailable)?;
+    let expected_key = Uuid::parse_str(&envelope.command_id)
+        .ok()
+        .map(|id| goal_source_key(&id));
+    if expected_key.as_deref() != Some(key.as_str()) || text != source_text(&envelope.command) {
+        return Err(NOT_GOAL_COMMAND);
+    }
+    Ok(())
 }
 
 async fn replay_goal(

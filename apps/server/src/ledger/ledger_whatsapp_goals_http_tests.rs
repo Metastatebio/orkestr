@@ -9,6 +9,8 @@ use uuid::Uuid;
 mod commands;
 #[path = "ledger_whatsapp_goals_footer_tests.rs"]
 mod footer;
+#[path = "ledger_whatsapp_goals_sources_tests.rs"]
+mod sources;
 
 const GOALS: &str = "/ledger/whatsapp/goals";
 const COMMANDS: &str = "/ledger/whatsapp/goals/commands";
