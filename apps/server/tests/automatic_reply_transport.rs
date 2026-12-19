@@ -7,6 +7,8 @@ mod fixture;
 mod egress_answers;
 #[path = "automatic_reply_transport/egress_sources.rs"]
 mod egress_sources;
+#[path = "automatic_reply_transport/egress_observer_extras.rs"]
+mod egress_observer_extras;
 use automatic_reply_transport::*;
 use fixture::{Case, MEDIA};
 use orkestr_v2_application::runtime::RuntimeStoreError;

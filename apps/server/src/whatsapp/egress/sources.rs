@@ -8,9 +8,11 @@
 //! pending for the adapter.
 
 use super::adapter_exports::{self, Audience, ExportIdentity, NeedsYouFooter, PseudoExport};
+use super::documents::DocumentStore;
 use super::kinds::{self, Kind};
-use super::producer::{self, Output};
+use super::producer::{self, Document, Output};
 use super::relay::{self, ChunkInput, Delivery, Entry};
+use crate::message_attachments::ExportDir;
 use crate::whatsapp::rendering::{DebugFooter, FooterDelivery, ObservedAgent};
 use orkestr_v2_application::runtime::RuntimeStoreError;
 use orkestr_v2_contracts::{
@@ -74,6 +76,27 @@ pub struct Binding<'a> {
     pub agent: ExportIdentity,
     pub relay: RelaySettings,
     pub footer: DebugFooter,
+    /// Where a reply document's delivery copy goes; without it an output that
+    /// needs a document fails `Unsupported("reply_document_export_unavailable")`.
+    pub attachment_export: Option<&'a ExportDir>,
+    /// The binding's work-notice gate (relay work notices on, verified
+    /// owner-only chat, `progress_updates` and `deep_heartbeat`). A
+    /// coordinator background post is queued only through it, and the sender
+    /// sends it only after [`super::work_notices::admit_background_post`].
+    pub work_notices: bool,
+}
+
+/// The relay entries as text parts and the trailing document, if any.
+pub fn split_entries(entries: Vec<Entry>) -> (Vec<String>, Option<Document>) {
+    let mut parts = Vec::with_capacity(entries.len());
+    let mut document = None;
+    for entry in entries {
+        match entry {
+            Entry::Text(text) => parts.push(text),
+            Entry::Document { filename, text, .. } => document = Some(Document { filename, text }),
+        }
+    }
+    (parts, document)
 }
 
 /// `postAuthor` as V1 keeps it on a materialized pseudo parent.
@@ -138,15 +161,7 @@ impl Binding<'_> {
             message_id: Some(&message_id),
         })
         .map_err(|_| SourceError::Unsupported("group_footer_too_large"))?;
-        let mut parts = Vec::with_capacity(entries.len());
-        for entry in entries {
-            match entry {
-                Entry::Text(text) => parts.push(text),
-                Entry::Document { .. } => {
-                    return Err(SourceError::Unsupported("reply_long_document"))
-                }
-            }
-        }
+        let (parts, document) = split_entries(entries);
         if parts.is_empty() {
             return Ok(None);
         }
@@ -155,6 +170,7 @@ impl Binding<'_> {
             export_id: export.id,
             parts,
             quote: None,
+            document,
         }))
     }
 
@@ -175,12 +191,36 @@ impl Binding<'_> {
         let Some(output) = output else {
             return Ok(true);
         };
-        match producer::enqueue(
+        let document = match (&output.document, self.attachment_export) {
+            (None, _) => None,
+            (Some(_), None) => {
+                return Err(SourceError::Unsupported(
+                    "reply_document_export_unavailable",
+                ))
+            }
+            (Some(_), Some(export)) => {
+                if !self.core_sends().await? {
+                    return Ok(false);
+                }
+                let documents = DocumentStore {
+                    store: self.store,
+                    credential: self.credential,
+                    owner: &self.owner,
+                    conversation: &self.conversation,
+                    export,
+                };
+                documents
+                    .file_part(&output, &output.document_effect())
+                    .await?
+            }
+        };
+        match producer::enqueue_with_document(
             self.producer_store,
             self.credential,
             self.producer,
             &self.scope,
             &output,
+            document,
         )
         .await
         {
@@ -226,8 +266,22 @@ impl Binding<'_> {
         let mut taken = 0;
         for post in posts {
             let kind = Self::post_kind(&post);
-            if kind.status.blocks_switch() {
-                // Work-status posts need the relay's work admission.
+            if kind.id == "post_work_status" && !self.work_notices {
+                // The adapter exports it but never lists it while work
+                // notices are off: it is never sent.
+                self.store
+                    .deliver_conversation_post(
+                        self.credential,
+                        &self.owner,
+                        &self.conversation,
+                        post.id,
+                    )
+                    .await
+                    .map_err(|_| SourceError::Source)?;
+                taken += 1;
+                continue;
+            }
+            if kind.status.blocks_switch() && kind.id != "post_work_status" {
                 return Ok(taken);
             }
             let footer_for = |text: &str| {

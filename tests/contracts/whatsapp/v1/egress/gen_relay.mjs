@@ -217,6 +217,21 @@ for (const [name, text] of [
   ['three_providers_header', 'Answer\ndbg: h\ncodex a\ncodex b\ncodex c\nq: 1'], ['crlf', 'Answer\r\n\r\ndbg: 1\r\n'],
   ['inline_not_stripped', 'Answer dbg: x'], ['blank_line_inside', 'Answer\n\ndbg: x\n\nq: 1'],
   ['coordinator_layer', 'Answer\n🧠 Coordinator: idle\nclaude 5h 1%'], ['arbitrary_line_kept', 'Answer\n\ndbg: m\nline two'],
+  // JS whitespace (U+FEFF trimmed, U+0085 kept), footer-only texts and the pass limit.
+  ['empty', ''], ['whitespace_only', ' \n\t\ufeff\u3000 '], ['footer_only_padded', ' \n\n\tdbg: x\n '],
+  ['footer_only_bom', '\ufeff\ndbg: x\ufeff'], ['footer_only_nel_before', '\u0085\ndbg: x'],
+  ['footer_only_nel_after', '\ndbg: x\n\u0085'], ['footer_only_ideographic_space', '\u3000\ndbg: x'],
+  ['footer_only_crlf', '\r\ndbg: x\r\n'], ['footer_only_indented', '  dbg: x'],
+  ['nbsp_before_footer', 'Answer\u00a0\ndbg: x'], ['nbsp_inside_footer_line', 'Answer\u00a0\n\u00a0dbg: x'],
+  ['line_separator_not_newline', 'Answer\u2028dbg: x'], ['eight_stacked', ['Answer', rep('\ndbg: x', 8)]],
+  ['only_stacked', rep('\ndbg: x', 3)], ['only_nine_stacked', rep('\ndbg: x', 9)],
+  ['only_quota_help', '\ncodex 5h\nclaude 1\nq: 0 help:/help'],
+  ['quota_help_provider_first_line', 'codex 5h\nq: 0 help:/help'],
+  ['quota_help_two_providers_first_line', 'codex a\nclaude b\nq: 1 help:/help'],
+  ['header_first_line_help', 'dbg: h\nq: 1 help:/help'],
+  ['header_first_line_provider_help', 'dbg: h\ncodex a\nq: 1 help:/help'],
+  ['header_first_line_no_help', 'dbg: h\ncodex a\nq: 1'],
+  ['bom_body_nel_footer', '\ufeffAnswer\u0085\n\ndbg: x\ufeff\n'],
 ]) add('strip', `strip_${name}`, { text });
 
 // Seeded random texts (stored literally) over boundary-relevant pieces.
@@ -238,6 +253,12 @@ const LINES = ['Answer', 'dbg: x', 'DBG: y', '🤖 c', '⚡ Quick: 1s', '🧠 De
 for (let i = 0; i < 20; i++) {
   const lines = Array.from({ length: 2 + Math.floor(random() * 7) }, () => pick(LINES));
   add('strip', `strip_random_${i}`, { text: lines.join(pick(['\n', '\n', '\n\n', '\r\n'])) });
+}
+// Footer lines at the text start and whitespace-only lines, joined the same way.
+const EDGE_LINES = ['dbg: a', 'codex 1', 'claude 2', 'q: 3 help:/help', 'queue: 4', '🤖 e', '\ufeff', '\u0085', ' ', '\u3000', '', 'Body'];
+for (let i = 0; i < 24; i++) {
+  const lines = Array.from({ length: 1 + Math.floor(random() * 5) }, () => pick(EDGE_LINES));
+  add('strip', `strip_edge_random_${i}`, { text: lines.join(pick(['\n', '\n', '\r\n', '\n \n'])) });
 }
 
 // scopedGroupReplyChunks.

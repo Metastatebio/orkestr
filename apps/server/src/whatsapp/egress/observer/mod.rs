@@ -13,17 +13,21 @@
 //! call in [`drive_binding`] with the signature
 //! `async fn step<V: CoreView>(pass: &Pass<'_, V>, state: &mut State) -> Result<Vec<Action>, ObserverError>`.
 
+pub mod acknowledge;
 pub mod action;
 pub mod answers;
 pub mod inrun;
+pub mod extras;
 pub mod ledger;
 pub mod notices;
 pub mod policy;
 pub mod replay;
 pub mod store_view;
 pub mod view;
+pub mod work;
 
 pub use action::{Action, CoreAction, Decision, FileRef};
+pub use extras::ExtrasView;
 pub use ledger::{EgressLedger, EgressOutput};
 pub use policy::{BindingPolicy, PolicyError};
 pub use view::{CoreView, GoalFooter, ViewError, ViewResult};
@@ -96,6 +100,8 @@ pub struct ObserverState {
     pub answers: answers::State,
     pub inrun: inrun::State,
     pub notices: notices::State,
+    pub work: work::State,
+    pub acknowledge: acknowledge::State,
 }
 
 /// What one pass did.
@@ -155,7 +161,7 @@ pub async fn apply(
 /// Run every slice's step once for one Core-owned binding and apply the
 /// actions. Returns a fenced report, reading nothing, when Core does not
 /// send for the binding.
-pub async fn drive_binding<V: CoreView>(
+pub async fn drive_binding<V: ExtrasView>(
     binding: &Binding<'_>,
     view: &V,
     state: &mut ObserverState,
@@ -196,6 +202,14 @@ pub async fn drive_binding<V: CoreView>(
         Ok(actions) => apply(binding, actions, &mut report).await?,
         Err(error) => report.errors.push(("notices", error)),
     }
+    match work::step(&pass, &mut state.work).await {
+        Ok(actions) => apply(binding, actions, &mut report).await?,
+        Err(error) => report.errors.push(("work", error)),
+    }
+    match acknowledge::step(&pass, &mut state.acknowledge).await {
+        Ok(actions) => apply(binding, actions, &mut report).await?,
+        Err(error) => report.errors.push(("acknowledge", error)),
+    }
     Ok(report)
 }
 
@@ -220,7 +234,7 @@ impl ObserverConfig {
 
 /// Drive one binding every pass until `stop` turns true. Returns at once
 /// when the config does not enable the observer.
-pub async fn run_binding<V: CoreView>(
+pub async fn run_binding<V: ExtrasView>(
     config: ObserverConfig,
     binding: &Binding<'_>,
     view: &V,

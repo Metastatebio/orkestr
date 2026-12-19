@@ -200,6 +200,11 @@ adapter, to prove the pin.
 | `tests/contracts/whatsapp/v1/egress/answers.json` | `gen_answers.py` | Real `Worker.discover_web`, `drive_web`, `web_answer`, `thread_ask_relay.discover`, `discover_timers` and the accepted-final path of `Worker.observe`, over a scripted stub Core and an injected clock | `egress::observer::answers` |
 | `tests/contracts/whatsapp/v1/egress/relay.json` | `gen_relay.mjs <legacy connectors>` | `whatsapp-scoped-group-formatting.js` and the timer header composition | `egress::relay` |
 | `tests/contracts/whatsapp/v1/rendering-baseline.json` | existing | Footers, Needs you, goals, NO_REPLY | `rendering` |
+| `tests/contracts/whatsapp/v1/egress/reply_files.json` | `gen_reply_files.py` | `reply_files.split` and `prepare` with real delivery copies | `egress::reply_files` |
+| `tests/contracts/whatsapp/v1/egress/relay_reply_files.json` | `gen_relay_reply_files.mjs <legacy connectors>` | `createRelayReplyFiles` poll timelines (skips, three attempts, not-sent lines) | `egress::reply_files` |
+| `tests/contracts/whatsapp/v1/egress/local_reply_mirror.json` | `gen_local_reply_mirror.py` | Real `Ledger._export` → `local_reply_mirror.copy` → `Ledger.listing()` | `egress::local_reply_mirror` |
+| `tests/contracts/whatsapp/v1/egress/work_notices.json` | `gen_work_notices.py` | Real `work_notices.observe`, `work_delivery.admit`, `Ledger.acknowledge`, background `Ledger.enqueue_post`, injected clock | `egress::work_notices` |
+| `tests/contracts/whatsapp/v1/egress/acknowledgement.json` | `gen_acknowledgement.mjs <legacy connectors>` | `acknowledgement-language.js`, `acknowledgementActivity`, `createScopedAcknowledgements` under fake timers | `egress::acknowledgement` |
 
 ```sh
 PYTHONDONTWRITEBYTECODE=1 python3 -I -S -B tests/contracts/whatsapp/v1/egress/gen_adapter_exports.py --check
@@ -207,15 +212,21 @@ PYTHONDONTWRITEBYTECODE=1 python3 -I -S -B tests/contracts/whatsapp/v1/egress/ge
 PYTHONDONTWRITEBYTECODE=1 python3 -I -S -B tests/contracts/whatsapp/v1/egress/gen_commands.py --check
 PYTHONDONTWRITEBYTECODE=1 python3 -I -S -B tests/contracts/whatsapp/v1/egress/gen_answers.py --check
 PYTHONDONTWRITEBYTECODE=1 python3 -I -S -B tests/contracts/whatsapp/v1/egress/gen_recovery.py --check
+PYTHONDONTWRITEBYTECODE=1 python3 -I -S -B tests/contracts/whatsapp/v1/egress/gen_reply_files.py --check
+PYTHONDONTWRITEBYTECODE=1 python3 -I -S -B tests/contracts/whatsapp/v1/egress/gen_work_notices.py --check
+PYTHONDONTWRITEBYTECODE=1 python3 -I -S -B tests/contracts/whatsapp/v1/egress/gen_local_reply_mirror.py --check
 node tests/contracts/whatsapp/v1/egress/gen_relay.mjs /path/to/legacy/connectors --check
+node tests/contracts/whatsapp/v1/egress/gen_relay_reply_files.mjs /path/to/legacy/connectors --check
+node tests/contracts/whatsapp/v1/egress/gen_acknowledgement.mjs /path/to/legacy/connectors --check
 cargo test --locked -p orkestr-v2-server --lib whatsapp::egress
 cargo test --locked -p orkestr-v2-store-sqlite --lib whatsapp::egress
 ```
 
-Known gap in an earlier port: `rendering`'s debug-footer strip trims Rust
-whitespace (removes U+0085, keeps U+FEFF) and keeps a footer that is the
-whole text, where V1's `stripWhatsAppDebugFooter` does the opposite.
-`egress::relay` carries its own exact port; the route path applies both.
+`rendering` strips debug footers with `egress::relay::strip_debug_footer`,
+the exact port of V1's `stripWhatsAppDebugFooter` (JS whitespace, a footer
+that is the whole text, the backtracking start of a footer at the first
+line); the relay fixture's strip cases also run through every `render` path
+that strips.
 
 ## Parity
 

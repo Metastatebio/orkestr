@@ -146,7 +146,7 @@ impl ReplayView {
         })
     }
 
-    fn ok(&self, key: String) -> ViewResult<Value> {
+    pub(super) fn ok(&self, key: String) -> ViewResult<Value> {
         let response = self.take(key)?;
         match response.status {
             200 => Ok(response.body),

@@ -4,6 +4,7 @@
 //! go to the egress store in order; Core-side actions and decisions are
 //! returned to the caller as data.
 
+use super::super::documents::DocumentStore;
 use super::super::kinds::Kind;
 use super::super::producer::{Output, PARTS_PER_INPUT};
 use super::Binding;
@@ -104,15 +105,16 @@ pub fn identities(export_id: Uuid, parts: usize) -> Vec<String> {
         .collect()
 }
 
-/// Register and queue `output` with its files for the binding. File parts
-/// are staged under the effect of the input group they land in, so a
-/// replay stages the same custody tokens.
+/// Register and queue `output` with its files for the binding: its texts,
+/// then its Markdown document (a reply over the relay budget), then the
+/// marked agent files. File parts are staged under the effect of the input
+/// group they land in, so a replay stages the same custody tokens.
 pub async fn enqueue_with_files(
     binding: &Binding<'_>,
     output: &Output,
     files: &[FileRef],
 ) -> Result<Vec<String>> {
-    if files.is_empty() {
+    if files.is_empty() && output.document.is_none() {
         return super::super::producer::enqueue(
             binding.producer_store,
             binding.credential,
@@ -122,9 +124,9 @@ pub async fn enqueue_with_files(
         )
         .await;
     }
-    let export_root = binding.export_root.ok_or(RuntimeStoreError::Fenced)?;
     let texts = output.actions()?;
-    let total = texts.len() + files.len();
+    let documents = usize::from(output.document.is_some());
+    let total = texts.len() + documents + files.len();
     let mut sends = Vec::with_capacity(total);
     let mut budget = 0u64;
     for (group, identity) in identities(output.export_id, total).iter().enumerate() {
@@ -133,29 +135,41 @@ pub async fn enqueue_with_files(
         let mut parts: Vec<ReplyPart> = Vec::with_capacity(range.len());
         let mut group_files = Vec::new();
         for index in range {
-            match texts.get(index) {
-                Some(action_json) => parts.push(ReplyPart {
+            if let Some(action_json) = texts.get(index) {
+                parts.push(ReplyPart {
                     action_json: action_json.clone(),
                     file: None,
-                }),
-                None => {
-                    let file = files[index - texts.len()];
-                    group_files.push((file.manifest, file.reference));
-                }
+                });
+            } else if index < texts.len() + documents {
+                let export = binding.attachment_export.ok_or(RuntimeStoreError::Fenced)?;
+                let documents = DocumentStore {
+                    store: binding.store,
+                    credential: binding.credential,
+                    owner: &binding.owner,
+                    conversation: &binding.conversation,
+                    export,
+                };
+                parts.extend(documents.file_part(output, &effect).await?);
+            } else {
+                let file = files[index - texts.len() - documents];
+                group_files.push((file.manifest, file.reference));
             }
         }
-        parts.extend(
-            stage_files(
-                binding.store,
-                binding.credential,
-                export_root,
-                (&binding.owner, &binding.conversation),
-                &effect,
-                &group_files,
-                &mut budget,
-            )
-            .await?,
-        );
+        if !group_files.is_empty() {
+            let export_root = binding.export_root.ok_or(RuntimeStoreError::Fenced)?;
+            parts.extend(
+                stage_files(
+                    binding.store,
+                    binding.credential,
+                    export_root,
+                    (&binding.owner, &binding.conversation),
+                    &effect,
+                    &group_files,
+                    &mut budget,
+                )
+                .await?,
+            );
+        }
         let input = binding
             .producer_store
             .register_automatic_reply_input(

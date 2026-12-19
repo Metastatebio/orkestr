@@ -9,7 +9,7 @@
 
 use super::kinds;
 use super::producer::Output;
-use super::relay::{self, ChunkInput, Delivery, Entry};
+use super::relay::{self, ChunkInput, Delivery};
 use super::sources::{RelaySettings, SourceError};
 use crate::whatsapp::rendering::{
     render, DebugFooter, Destination, FooterDelivery, Message, ObservedAgent,
@@ -62,6 +62,9 @@ pub fn route_output(
     if text.is_empty() {
         return Ok(None);
     }
+    // The relay names a long reply's document after the V1 message ID, which
+    // Core never sees; the export ID keeps the name reproducible instead.
+    let message_id = export_id.to_string();
     let entries = relay::chunks(&ChunkInput {
         text,
         delivery: Delivery::Final,
@@ -69,16 +72,10 @@ pub fn route_output(
         limit: relay_settings.limit,
         strip_footer: true,
         footer,
-        message_id: None,
+        message_id: Some(&message_id),
     })
     .map_err(|_| SourceError::Unsupported("group_footer_too_large"))?;
-    let mut parts = Vec::with_capacity(entries.len());
-    for entry in entries {
-        match entry {
-            Entry::Text(text) => parts.push(text),
-            Entry::Document { .. } => return Err(SourceError::Unsupported("reply_long_document")),
-        }
-    }
+    let (parts, document) = super::sources::split_entries(entries);
     if parts.is_empty() {
         return Ok(None);
     }
@@ -87,6 +84,7 @@ pub fn route_output(
         export_id,
         parts,
         quote: None,
+        document,
     }))
 }
 

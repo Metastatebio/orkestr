@@ -6,16 +6,21 @@
 //! `docs/architecture/whatsapp-egress-inventory.md` for the inventory and the
 //! kinds that still stay on the adapter.
 
+pub mod acknowledgement;
 pub mod adapter_exports;
 pub mod commands;
+pub mod documents;
 pub mod identity;
 pub mod inrun;
 pub mod kinds;
+pub mod local_reply_mirror;
 pub mod notices;
 pub mod observer;
 pub mod producer;
 pub mod recovery;
 pub mod relay;
 pub mod replies;
+pub mod reply_files;
 pub mod sources;
 pub mod text;
+pub mod work_notices;

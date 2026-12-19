@@ -7,6 +7,7 @@ mod work_notice;
 pub use debug_footer::{DebugFooter, ObservedAgent, ProviderQuota, QuotaStatus, QuotaWindow};
 pub use work_notice::{WorkNotice, WorkNoticeSettings};
 
+use crate::whatsapp::egress::relay::{strip_debug_footer, trim_js};
 pub use debug_footer::Delivery as FooterDelivery;
 use debug_footer::Delivery;
 use orkestr_v2_contracts::{
@@ -85,7 +86,7 @@ pub fn render(
             let shared =
                 destination.audience == Audience::Participants || !destination.owner_only_verified;
             let Some(mut text) =
-                ledger_footer::local_paths::rewrite(debug_footer::strip(&text), shared)
+                ledger_footer::local_paths::rewrite(&strip_debug_footer(&text), shared)
             else {
                 return silent(SilentReason::Empty);
             };
@@ -106,15 +107,11 @@ pub fn render(
                 Vec::new(),
             )
         }
-        Message::System(text) => (
-            debug_footer::strip(text).to_owned(),
-            None,
-            false,
-            Vec::new(),
-        ),
+        Message::System(text) => (strip_debug_footer(text), None, false, Vec::new()),
         Message::Operator(text) => (text.to_owned(), None, true, Vec::new()),
     };
-    if text.trim().is_empty() {
+    // The relay's whitespace: JS `trim()` (U+FEFF counts, U+0085 does not).
+    if trim_js(&text).is_empty() {
         return silent(SilentReason::Empty);
     }
     if destination.scope.chat_kind == ChatKind::Group
@@ -122,7 +119,7 @@ pub fn render(
         && !destination.tenant_isolated
     {
         if operator {
-            text = debug_footer::strip(&text).to_owned();
+            text = strip_debug_footer(&text);
         }
         append(&mut text, &debug.render(agent));
     }
