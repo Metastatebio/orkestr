@@ -5,7 +5,9 @@
 //! only while its grant is enabled, unrevoked and unexpired, and never past
 //! the grant's expiry.
 
+mod comments;
 mod import;
+mod journal;
 #[cfg(test)]
 pub(crate) mod tests;
 
@@ -17,7 +19,9 @@ use sha2::{Digest, Sha256};
 use sqlx::{sqlite::SqliteRow, Row};
 use subtle::ConstantTimeEq;
 
+pub use comments::{Comment, CommentError, CommentReceipt, CommentRequest};
 pub use import::{ImportReport, V1Client, V1Files, V1Grant, V1OAuthState, V1Permission, V1Token};
+pub use journal::{ChangeKind, JournalChange, JournalEvent, JournalPage, V1Journal};
 
 /// Scopes a remote MCP client can hold, in the order they are offered.
 pub const SCOPES: [&str; 3] = ["threads:read", "threads:comment", "threads:message"];
@@ -467,7 +471,9 @@ impl Store {
             .filter(|row| {
                 row.get::<&str, _>("owner_id") == owner_id
                     && bool::from(
-                        row.get::<&str, _>("session_hash").as_bytes().ct_eq(secret_hash(session).as_bytes()),
+                        row.get::<&str, _>("session_hash")
+                            .as_bytes()
+                            .ct_eq(secret_hash(session).as_bytes()),
                     )
                     && row.get::<i64, _>("expires_at_ms") > now_ms
             })
@@ -693,31 +699,8 @@ impl Store {
         resource: &str,
         now_ms: i64,
     ) -> Result<Option<Principal>> {
-        let row = sqlx::query(&format!(
-            "SELECT t.client_id AS token_client, t.scopes, {GRANT_COLUMNS}
-               FROM mcp_oauth_tokens t
-               JOIN delegated_agent_grants g ON g.grant_id = t.grant_id
-               JOIN owners o ON o.id = g.owner_id
-              WHERE t.token_hash = ? AND t.kind = 'access' AND t.resource = ?
-                AND t.status = 'active' AND t.expires_at_ms > ? AND g.revoked_at_ms IS NULL AND g.expires_at_ms > ?
-                AND g.client_id = t.client_id AND g.issuer = 'orkestr'
-                AND g.auth_method = 'orkestr-oauth'"
-        ))
-        .bind(secret_hash(access_token))
-        .bind(resource)
-        .bind(now_ms)
-        .bind(now_ms)
-        .fetch_optional(&self.pool)
-        .await
-        .map_err(db)?;
-        // As in V1, the principal's agent id must be the grant's.
-        Ok(row
-            .map(|row| Principal {
-                client_id: row.get("token_client"),
-                scopes: json_strings(row.get("scopes")),
-                grant: grant_row(&row),
-            })
-            .filter(|p| p.grant.agent_id == agent_id_for_client(&p.client_id)))
+        let mut conn = self.pool.acquire().await.map_err(db)?;
+        principal_on(&mut conn, access_token, resource, now_ms).await
     }
 
     /// The conversations a grant reaches for one permission: only the grant
@@ -729,34 +712,8 @@ impl Store {
         grant: &Grant,
         access: Access,
     ) -> Result<Vec<BridgeConversation>> {
-        let rows = sqlx::query(&format!(
-            "{UNLISTED_CONVERSATIONS}
-             SELECT d.conversation_id, l.source_thread_id, d.name
-               FROM conversation_directory d
-               JOIN conversation_lineage l
-                 ON l.owner_id = d.owner_id AND l.conversation_id = d.conversation_id
-              WHERE d.owner_id = ?1
-                AND NOT EXISTS (SELECT 1 FROM unlisted WHERE id = d.conversation_id)
-              ORDER BY d.row_sequence",
-        ))
-        .bind(&grant.owner_id)
-        .fetch_all(&self.pool)
-        .await
-        .map_err(db)?;
-        let permission = match access {
-            Access::Observe => &grant.observe,
-            Access::Reply => &grant.reply,
-            Access::Message => &grant.message,
-        };
-        Ok(rows
-            .iter()
-            .map(|row| BridgeConversation {
-                conversation_id: row.get("conversation_id"),
-                v1_thread_id: row.get("source_thread_id"),
-                name: row.get("name"),
-            })
-            .filter(|c| permission.allows(&c.v1_thread_id) || permission.allows(&c.conversation_id))
-            .collect())
+        let mut conn = self.pool.acquire().await.map_err(db)?;
+        bridge_conversations_on(&mut conn, grant, access).await
     }
 
     /// One conversation of [`Store::mcp_bridge_conversations`], named by its
@@ -835,6 +792,74 @@ impl Store {
         tx.commit().await.map_err(db)?;
         Ok(revoked)
     }
+}
+
+async fn principal_on(
+    conn: &mut sqlx::SqliteConnection,
+    access_token: &str,
+    resource: &str,
+    now_ms: i64,
+) -> Result<Option<Principal>> {
+    let row = sqlx::query(&format!(
+            "SELECT t.client_id AS token_client, t.scopes, {GRANT_COLUMNS}
+               FROM mcp_oauth_tokens t
+               JOIN delegated_agent_grants g ON g.grant_id = t.grant_id
+               JOIN owners o ON o.id = g.owner_id
+              WHERE t.token_hash = ? AND t.kind = 'access' AND t.resource = ?
+                AND t.status = 'active' AND t.expires_at_ms > ? AND g.revoked_at_ms IS NULL AND g.expires_at_ms > ?
+                AND g.client_id = t.client_id AND g.issuer = 'orkestr'
+                AND g.auth_method = 'orkestr-oauth'"
+        ))
+        .bind(secret_hash(access_token))
+        .bind(resource)
+        .bind(now_ms)
+        .bind(now_ms)
+        .fetch_optional(conn)
+        .await
+        .map_err(db)?;
+    // As in V1, the principal's agent id must be the grant's.
+    Ok(row
+        .map(|row| Principal {
+            client_id: row.get("token_client"),
+            scopes: json_strings(row.get("scopes")),
+            grant: grant_row(&row),
+        })
+        .filter(|p| p.grant.agent_id == agent_id_for_client(&p.client_id)))
+}
+
+async fn bridge_conversations_on(
+    conn: &mut sqlx::SqliteConnection,
+    grant: &Grant,
+    access: Access,
+) -> Result<Vec<BridgeConversation>> {
+    let rows = sqlx::query(&format!(
+        "{UNLISTED_CONVERSATIONS}
+             SELECT d.conversation_id, l.source_thread_id, d.name
+               FROM conversation_directory d
+               JOIN conversation_lineage l
+                 ON l.owner_id = d.owner_id AND l.conversation_id = d.conversation_id
+              WHERE d.owner_id = ?1
+                AND NOT EXISTS (SELECT 1 FROM unlisted WHERE id = d.conversation_id)
+              ORDER BY d.row_sequence",
+    ))
+    .bind(&grant.owner_id)
+    .fetch_all(conn)
+    .await
+    .map_err(db)?;
+    let permission = match access {
+        Access::Observe => &grant.observe,
+        Access::Reply => &grant.reply,
+        Access::Message => &grant.message,
+    };
+    Ok(rows
+        .iter()
+        .map(|row| BridgeConversation {
+            conversation_id: row.get("conversation_id"),
+            v1_thread_id: row.get("source_thread_id"),
+            name: row.get("name"),
+        })
+        .filter(|c| permission.allows(&c.v1_thread_id) || permission.allows(&c.conversation_id))
+        .collect())
 }
 
 async fn revoke_family(tx: &mut sqlx::SqliteConnection, family_id: &str) -> Result<()> {

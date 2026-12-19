@@ -214,6 +214,9 @@ async fn populated_payload_prefix_upgrade_preserves_all_rows_and_foreign_links()
         "mcp_oauth_codes",
         "mcp_oauth_tokens",
         "mcp_oauth_consents",
+        "mcp_bridge_journal",
+        "mcp_bridge_changes",
+        "mcp_bridge_comments",
     ] {
         expected.insert(table.into(), vec![]);
     }

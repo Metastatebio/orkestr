@@ -172,21 +172,51 @@ async fn authorization_code_flow_stores_only_hashes_and_rotates_refresh_tokens()
         .unwrap()
         .unwrap();
     assert_eq!(rotated.scopes, all);
-    assert!(store.mcp_principal(&rotated.access_token, RESOURCE, NOW + 11)
-        .await.unwrap().is_some());
-    let independent = store.mcp_issue_tokens("mcp_fixture", &grant.grant_id, RESOURCE, &all, NOW + 11)
-        .await.unwrap();
-    assert_eq!(store.mcp_refresh(&pair.refresh_token, "mcp_fixture", NOW + 12)
-        .await.unwrap(), None);
+    assert!(store
+        .mcp_principal(&rotated.access_token, RESOURCE, NOW + 11)
+        .await
+        .unwrap()
+        .is_some());
+    let independent = store
+        .mcp_issue_tokens("mcp_fixture", &grant.grant_id, RESOURCE, &all, NOW + 11)
+        .await
+        .unwrap();
+    assert_eq!(
+        store
+            .mcp_refresh(&pair.refresh_token, "mcp_fixture", NOW + 12)
+            .await
+            .unwrap(),
+        None
+    );
     for bearer in [&pair.access_token, &rotated.access_token] {
-        assert_eq!(store.mcp_principal(bearer, RESOURCE, NOW + 13).await.unwrap(), None);
+        assert_eq!(
+            store
+                .mcp_principal(bearer, RESOURCE, NOW + 13)
+                .await
+                .unwrap(),
+            None
+        );
     }
-    assert_eq!(store.mcp_refresh(&rotated.refresh_token, "mcp_fixture", NOW + 13)
-        .await.unwrap(), None);
+    assert_eq!(
+        store
+            .mcp_refresh(&rotated.refresh_token, "mcp_fixture", NOW + 13)
+            .await
+            .unwrap(),
+        None
+    );
     for (client, active) in [("mcp_other", true), ("mcp_fixture", false)] {
-        store.mcp_revoke_token(&independent.access_token, client).await.unwrap();
-        assert_eq!(store.mcp_principal(&independent.access_token, RESOURCE, NOW + 14)
-            .await.unwrap().is_some(), active);
+        store
+            .mcp_revoke_token(&independent.access_token, client)
+            .await
+            .unwrap();
+        assert_eq!(
+            store
+                .mcp_principal(&independent.access_token, RESOURCE, NOW + 14)
+                .await
+                .unwrap()
+                .is_some(),
+            active
+        );
     }
 
     let dump = stored_values(&store).await;
@@ -420,6 +450,7 @@ const DISABLED: &str = "https://disabled.example.test/meta.json";
 async fn v1_import_keeps_hashes_scopes_grants_and_expiry_without_widening() {
     let (store, owner) = store().await;
     let state = V1OAuthState {
+        journal: None,
         clients: vec![V1Client {
             client_id: "mcp_registered".into(),
             client_name: "Fixture assistant".into(),
@@ -562,27 +593,56 @@ async fn v1_import_keeps_hashes_scopes_grants_and_expiry_without_widening() {
 #[tokio::test]
 async fn v1_reimport_preserves_spent_and_revoked_token_tombstones() {
     let (store, owner) = store().await;
-    let expiry = "2026-02-01T00:00:00Z";
+    let expiry = "2027-02-01T00:00:00Z";
     let grants = [v1_grant("mcp_a", expiry)];
-    let scopes = scopes(&["threads:read"]);
+    let scopes = ["threads:read"];
     let state = V1OAuthState {
+        journal: None,
         clients: vec![],
         tokens: vec![
             v1_token("old-refresh", "refresh", "mcp_a", expiry, &scopes),
             v1_token("old-access", "access", "mcp_a", expiry, &scopes),
         ],
     };
-    store.mcp_import_v1(&state, &grants, &owner, "v1-owner", RESOURCE, NOW).await.unwrap();
-    let pair = store.mcp_refresh("old-refresh", "mcp_a", NOW + 1).await.unwrap().unwrap();
-    let repeated = store.mcp_import_v1(&state, &grants, &owner, "v1-owner", RESOURCE, NOW + 2).await.unwrap();
+    store
+        .mcp_import_v1(&state, &grants, &owner, "v1-owner", RESOURCE, NOW)
+        .await
+        .unwrap();
+    let pair = store
+        .mcp_refresh("old-refresh", "mcp_a", NOW + 1)
+        .await
+        .unwrap()
+        .unwrap();
+    let repeated = store
+        .mcp_import_v1(&state, &grants, &owner, "v1-owner", RESOURCE, NOW + 2)
+        .await
+        .unwrap();
     assert_eq!(repeated.tokens, 0);
-    assert_eq!(store.mcp_refresh("old-refresh", "mcp_a", NOW + 3).await.unwrap(), None);
-    let repeated = store.mcp_import_v1(&state, &grants, &owner, "v1-owner", RESOURCE, NOW + 4).await.unwrap();
+    assert_eq!(
+        store
+            .mcp_refresh("old-refresh", "mcp_a", NOW + 3)
+            .await
+            .unwrap(),
+        None
+    );
+    let repeated = store
+        .mcp_import_v1(&state, &grants, &owner, "v1-owner", RESOURCE, NOW + 4)
+        .await
+        .unwrap();
     assert_eq!(repeated.tokens, 0);
     for token in ["old-access", &pair.access_token] {
-        assert_eq!(store.mcp_principal(token, RESOURCE, NOW + 5).await.unwrap(), None);
+        assert_eq!(
+            store.mcp_principal(token, RESOURCE, NOW + 5).await.unwrap(),
+            None
+        );
     }
-    assert_eq!(store.mcp_refresh(&pair.refresh_token, "mcp_a", NOW + 5).await.unwrap(), None);
+    assert_eq!(
+        store
+            .mcp_refresh(&pair.refresh_token, "mcp_a", NOW + 5)
+            .await
+            .unwrap(),
+        None
+    );
 }
 
 #[tokio::test]
@@ -626,6 +686,7 @@ async fn v1_import_refuses_widened_or_mismatched_tokens_and_commits_nothing() {
         ("no scope", v1_token("t5", "access", "mcp_a", live, &[])),
     ] {
         let state = V1OAuthState {
+            journal: None,
             clients: vec![],
             tokens: vec![token],
         };
@@ -660,7 +721,12 @@ async fn conversation(store: &Store, owner: &str, v1_thread: Option<&str>) -> St
     linked_conversation(store, owner, v1_thread, None).await
 }
 
-async fn linked_conversation(store: &Store, owner: &str, v1_thread: Option<&str>, parent: Option<&str>) -> String {
+async fn linked_conversation(
+    store: &Store,
+    owner: &str,
+    v1_thread: Option<&str>,
+    parent: Option<&str>,
+) -> String {
     let id = Uuid::new_v4().to_string();
     sqlx::query("INSERT INTO conversations(id, owner_id, standalone) VALUES (?, ?, 1)")
         .bind(&id)
@@ -693,8 +759,20 @@ async fn all_covers_only_the_owners_visible_v1_lineage_conversations() {
     let native = conversation(&store, &owner, None).await;
     let archived = conversation(&store, &owner, Some("fixture-thread-3")).await;
     let hidden_v1 = conversation(&store, &owner, Some("fixture-thread-4")).await;
-    let child = linked_conversation(&store, &owner, Some("fixture-child"), Some("fixture-thread-3")).await;
-    let grandchild = linked_conversation(&store, &owner, Some("fixture-grandchild"), Some("fixture-child")).await;
+    let child = linked_conversation(
+        &store,
+        &owner,
+        Some("fixture-child"),
+        Some("fixture-thread-3"),
+    )
+    .await;
+    let grandchild = linked_conversation(
+        &store,
+        &owner,
+        Some("fixture-grandchild"),
+        Some("fixture-child"),
+    )
+    .await;
     let wa_archived = conversation(&store, &owner, Some("fixture-wa")).await;
     sqlx::query("INSERT INTO whatsapp_chat_provisions(owner_id,request_key,conversation_id,name,v1_thread_id,remote_thread_id,stage,archived,created_at_ms,updated_at_ms) VALUES(?, 'fixture-wa', ?, 'Fixture', 'fixture-wa', 'fixture-wa', 6, 1, 1, 1)")
         .bind(&owner).bind(&wa_archived).execute(&store.pool).await.unwrap();
@@ -718,7 +796,14 @@ async fn all_covers_only_the_owners_visible_v1_lineage_conversations() {
         .await
         .unwrap());
     assert_eq!(all, vec![linked.clone(), second.clone()]);
-    for excluded in [&native, &archived, &hidden_v1, &child, &grandchild, &wa_archived] {
+    for excluded in [
+        &native,
+        &archived,
+        &hidden_v1,
+        &child,
+        &grandchild,
+        &wa_archived,
+    ] {
         assert!(store
             .mcp_bridge_conversation(&grant, Access::Message, excluded)
             .await
@@ -751,6 +836,117 @@ async fn all_covers_only_the_owners_visible_v1_lineage_conversations() {
         .await
         .unwrap()
         .is_empty());
+}
+
+#[tokio::test]
+async fn v1_journal_handoff_keeps_tombstones_origin_and_bounded_cursors() {
+    let (store, owner) = store().await;
+    let epoch = secret_hash("synthetic-v1-owner-epoch");
+    let state = V1OAuthState {
+        journal: Some(V1Journal {
+            epoch: epoch.clone(),
+            after: 100,
+            current: 10_101,
+            changes: (101..=10_101)
+                .map(|cursor| JournalChange {
+                    cursor,
+                    thread_id: "fixture-thread".into(),
+                    message_id: format!("message-{cursor}"),
+                    kind: if cursor == 102 {
+                        ChangeKind::Deleted
+                    } else {
+                        ChangeKind::Created
+                    },
+                    origin_agent_id: Some("delegated-fixture".into()),
+                })
+                .collect(),
+        }),
+        ..Default::default()
+    };
+    let run = || store.mcp_import_v1(&state, &[], &owner, "v1-owner", RESOURCE, NOW);
+    assert_eq!(run().await.unwrap().journal_changes, 10_000);
+    assert_eq!(run().await.unwrap().journal_changes, 0);
+    assert!(matches!(
+        store
+            .mcp_bridge_journal(&owner, &format!("{epoch}:100"), 1)
+            .await,
+        Err(StoreError::Conflict)
+    ));
+    let page = store
+        .mcp_bridge_journal(&owner, &format!("{epoch}:101"), 1)
+        .await
+        .unwrap();
+    assert_eq!(page.current_cursor, format!("{epoch}:10101"));
+    assert_eq!(page.cursor, format!("{epoch}:102"));
+    assert!(page.has_more);
+    assert_eq!(page.events[0].kind, ChangeKind::Deleted);
+    assert_eq!(
+        page.events[0].origin_agent_id.as_deref(),
+        Some("delegated-fixture")
+    );
+}
+
+#[tokio::test]
+async fn passive_comment_keeps_v1_utf16_length_and_exactly_once_receipt() {
+    let (store, owner) = store().await;
+    let conversation = conversation(&store, &owner, Some("fixture-thread")).await;
+    let grant = grant(&owner, "mcp_fixture", NOW + GRANT_TTL_MS);
+    store.mcp_upsert_grant(&grant).await.unwrap();
+    let pair = store
+        .mcp_issue_tokens(
+            &grant.client_id,
+            &grant.grant_id,
+            RESOURCE,
+            &scopes(&SCOPES),
+            NOW,
+        )
+        .await
+        .unwrap();
+    let comment = |text| {
+        store.mcp_bridge_comment(
+            &pair.access_token,
+            RESOURCE,
+            CommentRequest {
+                thread_id: "fixture-thread",
+                request_id: "retry",
+                text,
+                caused_by_message_id: None,
+            },
+            NOW + 1,
+        )
+    };
+    let text = "é".repeat(8001);
+    let first = comment(&text).await.unwrap();
+    let retry = comment(&text).await.unwrap();
+    assert!(!first.duplicate);
+    assert!(retry.duplicate);
+    assert_eq!(first.message_id, retry.message_id);
+    assert!(matches!(
+        comment("different").await,
+        Err(CommentError::Conflict)
+    ));
+    let long = "💡".repeat(8001);
+    assert!(matches!(comment(&long).await, Err(CommentError::Invalid)));
+    let comments = store
+        .mcp_bridge_comments(&owner, &conversation)
+        .await
+        .unwrap();
+    assert_eq!(comments.len(), 1);
+    assert_eq!(comments[0].text, text);
+    let page = store.mcp_bridge_journal(&owner, "", 100).await.unwrap();
+    assert_eq!(page.events.len(), 1);
+    assert_eq!(page.events[0].message_id, first.message_id);
+    assert_eq!(
+        page.events[0].origin_agent_id.as_deref(),
+        Some(grant.agent_id.as_str())
+    );
+    let posts: i64 = sqlx::query_scalar(
+        "SELECT (SELECT count(*) FROM reasoning_inbox) + (SELECT count(*) FROM conversation_posts)",
+    )
+    .fetch_one(&store.pool)
+    .await
+    .unwrap();
+    assert_eq!(posts, 0);
 }
 
 #[tokio::test]
@@ -936,7 +1132,7 @@ async fn reviewed_down_step_restores_the_0143_schema() {
         .unwrap();
     downgrade_empty_mcp_oauth(&mut conn).await;
     let left: i64 = sqlx::query_scalar(
-        "SELECT count(*) FROM sqlite_schema WHERE name LIKE 'mcp_oauth%' OR name = 'delegated_agent_grants'",
+        "SELECT count(*) FROM sqlite_schema WHERE name LIKE 'mcp_oauth%' OR name LIKE 'mcp_bridge%' OR name = 'delegated_agent_grants'",
     )
     .fetch_one(&mut conn)
     .await

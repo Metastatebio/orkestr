@@ -6,8 +6,8 @@
 //! refused.
 
 use super::{
-    agent_id_for_client, is_hash, scopes_json, AuthMethod, FilePermission, Permission, ISSUER,
-    SCOPES,
+    agent_id_for_client, is_hash, scopes_json, AuthMethod, FilePermission, Permission, V1Journal,
+    ISSUER, SCOPES,
 };
 use crate::{db, Store};
 use orkestr_v2_application::{Result, StoreError};
@@ -53,6 +53,8 @@ pub struct V1OAuthState {
     pub clients: Vec<V1Client>,
     #[serde(default)]
     pub tokens: Vec<V1Token>,
+    #[serde(skip)]
+    pub journal: Option<V1Journal>,
 }
 
 #[derive(Clone, Debug, Deserialize)]
@@ -141,6 +143,7 @@ pub struct ImportReport {
     pub tokens: u32,
     pub skipped_grants: u32,
     pub skipped_tokens: u32,
+    pub journal_changes: u32,
 }
 
 fn millis(value: &str) -> Result<i64> {
@@ -397,6 +400,9 @@ impl Store {
             if !same {
                 return Err(StoreError::Conflict);
             }
+        }
+        if let Some(journal) = &state.journal {
+            report.journal_changes = super::journal::import(&mut tx, owner_id, journal).await?;
         }
         tx.commit().await.map_err(db)?;
         Ok(report)

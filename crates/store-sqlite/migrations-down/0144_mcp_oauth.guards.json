@@ -1,5 +1,8 @@
 {
   "must_be_empty": [
+    "mcp_bridge_comments",
+    "mcp_bridge_changes",
+    "mcp_bridge_journal",
     "mcp_oauth_consents",
     "mcp_oauth_tokens",
     "mcp_oauth_codes",
