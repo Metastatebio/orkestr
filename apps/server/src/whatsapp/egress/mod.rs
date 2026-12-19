@@ -9,6 +9,7 @@
 pub mod adapter_exports;
 pub mod commands;
 pub mod identity;
+pub mod inrun;
 pub mod kinds;
 pub mod notices;
 pub mod producer;
