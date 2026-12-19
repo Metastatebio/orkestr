@@ -482,11 +482,12 @@ impl OpenBao {
         self.reread(slug).await
     }
 
-    /// A connector grant Core writes itself (Google connect). `custom` is the
-    /// complete metadata Core owns on the entry. A new entry gets metadata first
-    /// (a value never exists without its type and an empty chat list); an existing
-    /// one is replaced only when `owns` accepts its metadata, with check-and-set
-    /// on its current version. Answers the written version.
+    /// A connector grant Core writes itself (Google connect). `custom` holds the
+    /// metadata keys Core owns on the entry. A new entry gets metadata first (a
+    /// value never exists without its type and an empty chat list); an existing
+    /// one gets a new value version only when `owns` accepts its metadata, with
+    /// check-and-set on its current version, and keeps every key Core does not
+    /// own. Answers the written version.
     pub(crate) async fn put_connector_grant(
         &self,
         slug: &str,
@@ -526,8 +527,12 @@ impl OpenBao {
             .await;
         match written {
             Ok((200 | 204, body)) => {
-                if existing.is_some() {
-                    self.write_meta(slug, custom).await?;
+                if let Some(meta) = existing {
+                    // Keys Core does not own (the chats the owner allowed on the
+                    // credentials page, import bookkeeping) stay as they are.
+                    let mut merged = meta.custom;
+                    merged.extend(custom);
+                    self.write_meta(slug, merged).await?;
                 }
                 Ok(body["data"]["version"].as_i64().unwrap_or(cas + 1))
             }

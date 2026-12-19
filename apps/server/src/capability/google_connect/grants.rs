@@ -59,10 +59,14 @@ pub(crate) fn metadata(grant: &GrantWrite<'_>) -> Map<String, Value> {
     custom
 }
 
-/// An entry Core may replace: one it wrote for the same owner.
-pub(crate) fn owned_by_core(custom: &Map<String, Value>, owner: &OwnerId) -> bool {
-    custom.get("source").and_then(Value::as_str) == Some(SOURCE)
-        && custom.get("owner").and_then(Value::as_str) == Some(owner.0.to_string().as_str())
+/// An entry Core may write a new version of: the Google grant of the same owner and
+/// account. These keys survive edits on the credentials page (which only rewrites
+/// `source` and the keys it shows), so a grant the owner allowed a chat to use stays ours.
+pub(crate) fn owned_by_core(custom: &Map<String, Value>, owner: &OwnerId, account: &str) -> bool {
+    let text = |key: &str| custom.get(key).and_then(Value::as_str);
+    text("connector") == Some("google")
+        && text("owner") == Some(owner.0.to_string().as_str())
+        && text("account") == Some(account)
 }
 
 /// The OpenBao store selected for the credentials page.
@@ -94,7 +98,7 @@ impl GrantVault for BaoGrants {
                         ("token", grant.refresh_token.expose()),
                         ("username", grant.account),
                     ],
-                    |custom| owned_by_core(custom, &owner),
+                    |custom| owned_by_core(custom, &owner, grant.account),
                 )
                 .await
                 .map_err(|error| match error {
