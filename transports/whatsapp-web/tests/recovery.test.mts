@@ -47,7 +47,7 @@ test('recovery seeds from the cut cursor, advances over final results in order a
   await writeFile(cutCursor, JSON.stringify({
     format: CUT_CURSOR_FORMAT,
     chats: {
-      [group]: { after_ms: T * 1000, boundary_ids: ['b1'], recent_ids: ['b1', 'legacy-older'] }, [busy]: { after_ms: T * 1000, boundary_ids: [] },
+      [group]: { after_ms: T * 1000, boundary_ids: ['b1'] }, [busy]: { after_ms: T * 1000, boundary_ids: [] },
       '777@c.us': { after_ms: 0, boundary_ids: [] },
     },
   }));

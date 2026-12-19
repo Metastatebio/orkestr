@@ -64,7 +64,7 @@ test('gap edits, deletions of recent IDs and edited replays are reported once an
   recovery.ready(first.replay);
   const pass = await recovery.lastPass;
   assert.deepEqual(pass?.changes, { chats: 1, edited: 1, deleted: 1, editedBeforeReplay: 1 });
-  assert.deepEqual(first.replayed, ['F1', 'F2']);
+  assert.deepEqual(first.replayed, ['F2']);
   assert(lines.includes('whatsapp_leaf recovery_changes chats=1 edited=1 deleted=1 edited_before_replay=1'));
   assert(lines.every(line => !line.includes('@') && !line.includes('L1')));
 
@@ -81,14 +81,14 @@ test('gap edits, deletions of recent IDs and edited replays are reported once an
     },
   });
   assert.deepEqual(recovery.cursors().get(group), {
-    after_ms: cut, boundary_ids: ['L3'], recent_ids: ['L2', 'L3'], edits_checked_ms: (T + 7) * 1000,
+    after_ms: (T + 6) * 1000, boundary_ids: ['S1'], recent_ids: ['L2', 'L3'], edits_checked_ms: (T + 7) * 1000,
   });
 
   // The same window again reports nothing and writes no report.
   const second = session(history, '8');
   recovery.ready(second.replay);
   assert.deepEqual((await recovery.lastPass)?.changes, { chats: 0, edited: 0, deleted: 0, editedBeforeReplay: 0 });
-  assert.deepEqual(second.replayed, ['F1', 'F2']);
+  assert.deepEqual(second.replayed, ['F2']);
   assert.equal(lines.filter(line => line === 'whatsapp_leaf recovery_changes chats=0 edited=0 deleted=0 edited_before_replay=0').length, 1);
   assert.deepEqual((await readdir(stateDirectory)).filter(name => name.startsWith('gap-changes-')), ['gap-changes-7.json']);
 

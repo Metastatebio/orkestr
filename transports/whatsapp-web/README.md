@@ -100,7 +100,7 @@ completion, the leaf looks up its receipt with `replay_only: true`, so long
 uptime keeps the cursor current. A reservation without a final receipt,
 including an event held for media, is fed again after the next ready. Recovery
 does not create history for chats without a cursor. It replays initial
-messages only, and a replayed message carries its current text.
+messages that still carry their original text.
 
 Edits and deletions made while the leaf was away are reported, not replayed.
 Core cannot apply an edit or deletion to a message it never admitted, so the
@@ -111,8 +111,8 @@ leaf never sends them. In each fetched window it reports these changes:
 - `deleted`: a revoked message listed in `recent_ids`. The previous transport
   saw it, so the revoke came later. A revoke of an older message has no known
   time and is not reported.
-- `edited_before_replay`: a replayed message that was already edited, so Core
-  receives only the edited text.
+- `edited_before_replay`: a new message whose original text was replaced
+  before replay. The leaf records it in the report.
 
 Each pass logs `whatsapp_leaf recovery_changes chats=<n> edited=<n> deleted=<n> edited_before_replay=<n>`.
 The counts carry no identifiers. When a pass finds a change, the leaf writes

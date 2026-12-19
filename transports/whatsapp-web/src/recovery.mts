@@ -219,6 +219,8 @@ export class InboundRecovery implements SessionObserver {
     const pass = { chats: 0, replayed: 0, settled: 0, failed: 0, windowExceeded: 0 };
     const outcomes: Promise<boolean>[] = [];
     const changes = new Map<string, GapChange[]>();
+    let resolveReport!: (written: boolean) => void;
+    const reportWritten = new Promise<boolean>(resolve => { resolveReport = resolve; });
     const replayChat = async (chat: string) => {
       const cursor = this.#chats.get(chat)!;
       const { after, recent, editsChecked } = cursor;
@@ -246,7 +248,8 @@ export class InboundRecovery implements SessionObserver {
         .sort((a, b) => a.time - b.time || a.index - b.index);
       const items = window.filter(({ time, id }) => fresh(cursor, time, id));
       changes.set(chat, window.flatMap(({ message, id, time }) => {
-        const change = classify(message, id, time, fresh(cursor, time, id), recent, Math.max(after, editsChecked));
+        const isFresh = fresh(cursor, time, id);
+        const change = classify(message, id, time, isFresh, recent, isFresh ? editsChecked : Math.max(after, editsChecked));
         return change ? [change] : [];
       }));
       // A full window that starts after the cursor may have missed older messages.
@@ -255,8 +258,9 @@ export class InboundRecovery implements SessionObserver {
       }
       for (const { message } of items) {
         // Self-sent messages are not owner input and are never replayed.
-        const final = message.fromMe ? Promise.resolve(true) : session.replay(message);
-        if (!message.fromMe) pass.replayed += 1;
+        const edited = editTime(message) !== undefined || !!message.latestEditMsgKey;
+        const final = message.fromMe ? Promise.resolve(true) : edited ? reportWritten : session.replay(message);
+        if (!message.fromMe && !edited) pass.replayed += 1;
         this.#track(tracked, chat, message, final);
         outcomes.push(final);
       }
@@ -274,9 +278,9 @@ export class InboundRecovery implements SessionObserver {
       }
     };
     await Promise.all(Array.from({ length: Math.min(FETCH_CONCURRENCY, queue.length) }, worker));
-    for (const final of await Promise.all(outcomes)) if (final) pass.settled += 1;
     const counts = countChanges(changes);
-    if (counts.chats) await this.#report(session.epoch, changes);
+    resolveReport(!counts.chats || await this.#report(session.epoch, changes));
+    for (const final of await Promise.all(outcomes)) if (final) pass.settled += 1;
     await this.#persist();
     return { ...pass, changes: counts };
   }
@@ -288,7 +292,7 @@ export class InboundRecovery implements SessionObserver {
       await writeGapReport(this.options.stateDirectory, this.options.accountId, epoch, changes);
     } catch {
       this.options.log('ALERT whatsapp_leaf recovery_report_write_failed');
-      return;
+      return false;
     }
     for (const [chat, list] of changes) {
       const cursor = this.#chats.get(chat);
@@ -298,6 +302,7 @@ export class InboundRecovery implements SessionObserver {
         else cursor.editsChecked = Math.max(cursor.editsChecked, change.edited_at_ms ?? 0);
       }
     }
+    return true;
   }
 
   // A message in a chat without a cursor stays listed until its result, so the
@@ -374,7 +379,10 @@ function classify(message: ProviderMessage, id: string, time: number, isFresh: b
   const base = { provider_message_id: id, from_me: message.fromMe, sent_at_ms: time };
   if (message.type === 'revoked') return recent.has(id) ? { ...base, kind: 'deleted' } : undefined;
   const at = editTime(message);
-  if (at === undefined || at <= edited) return;
+  if (at === undefined) {
+    return isFresh && !message.fromMe && message.latestEditMsgKey ? { ...base, kind: 'edited_before_replay' } : undefined;
+  }
+  if (at <= edited) return;
   // A fresh self-sent message is not replayed, so its edit loses nothing.
   if (isFresh) return message.fromMe ? undefined : { ...base, kind: 'edited_before_replay', edited_at_ms: at };
   return { ...base, kind: 'edited', edited_at_ms: at };
