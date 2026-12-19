@@ -1,12 +1,18 @@
 #!/usr/bin/python3 -ISB
-"""Report the coordinator answer timestamps used by the Host latency report."""
+"""Publish the scheduled report from Core-attributed intake and delivery evidence."""
+import argparse
 from pathlib import Path
 import sys
 from collections import defaultdict
+import fcntl
+import json
+import sqlite3
 import time
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from core_read import ReadRefused, pages, emit
+from delivery_input import collect, receipt_counts
+from latency_policy import publish_report, render_report
 
 
 def answer_times(rows):
@@ -18,9 +24,10 @@ def answer_times(rows):
     return {conversation: sorted(times) for conversation, times in by_chat.items()}
 
 
-def observe(now_ms):
+def observe(now_ms, evidence_root=None):
     names = {row["conversation_id"]: row["name"] for row in pages("conversations")}
-    posts = list(pages("posts", author="coordinator", since_ms=max(0, now_ms - 86_400_000),
+    since_ms = max(0, now_ms - 86_400_000)
+    posts = list(pages("posts", author="coordinator", since_ms=since_ms,
                        include_parent="true"))
     times = answer_times(posts)
     anchors = defaultdict(list)
@@ -31,14 +38,41 @@ def observe(now_ms):
                 "post_id": post["post_id"], "message_id": parent["message_id"],
                 "answer_ms": post["delivered_ms"] or post["created_ms"],
             })
-    return {"rows": [{"conversation_id": conversation, "name": names.get(conversation) or "unnamed chat",
-                      "coordinator_answer_times": values, "coordinator_sequence_anchors": anchors[conversation]}
-                     for conversation, values in sorted(times.items())],
-            "scope": "coordinator_answer_timestamps", "paired_latencies_available": False}
+    result = {"rows": [{"conversation_id": conversation, "name": names.get(conversation) or "unnamed chat",
+                       "coordinator_answer_times": values, "coordinator_sequence_anchors": anchors[conversation]}
+                      for conversation, values in sorted(times.items())],
+              "scope": "coordinator_answer_timestamps", "paired_latencies_available": False}
+    if evidence_root is not None:
+        result["external_receipts"] = receipt_counts(evidence_root, since_ms / 1000, now_ms / 1000)
+    return result
+
+
+EVIDENCE = Path("/areas/delivery-evidence")
+STATE = Path("/state")
+
+
+def publish(now, root=EVIDENCE, state=STATE, send=None):
+    since = now - 86_400
+    config = json.loads((root / "monitor.json").read_bytes())
+    with (state / "watch.lock").open("a") as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        audit, fast, names = collect(root, since, now, pages, config)
+        report, title, summary = render_report(audit, fast, {}, names, now, since, {})
+        return publish_report(state, now, report, title, summary, send)
 
 
 def main():
-    return emit(lambda: observe(time.time_ns() // 1_000_000))
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--observe", action="store_true", help="return the read-only projection")
+    now = time.time()
+    if parser.parse_args().observe:
+        return emit(lambda: observe(int(now * 1000)))
+    try:
+        publish(now)
+    except (OSError, sqlite3.Error, ReadRefused, KeyError, TypeError, ValueError):
+        return 1
+    print('{"status":"published"}')
+    return 0
 
 
 if __name__ == "__main__":

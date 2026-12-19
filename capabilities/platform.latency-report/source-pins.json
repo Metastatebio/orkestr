@@ -25,7 +25,7 @@
     },
     {
       "path": "bin/watch",
-      "payload_sha256": "2d7e9d3a5a04302113c71832164967132e1852ed32d9633c9e7a60b01270afba",
+      "payload_sha256": "82fea91d0040af9914fccbcc2a1057725d5bddb316ba6e989fb21df04e96b3ed",
       "source_path": "ops/delivery-slo/latency_report.py",
       "source_commit": "be0785413c81a102cb2ff9bd7d3b9dc65479234d",
       "source_sha256": "1f8de18bca1e31c194cd41bfd66175ac44aa2c8a7d9feab992fd1609e08d26be",
@@ -49,7 +49,7 @@
     },
     {
       "path": "bin/latency_policy.py",
-      "payload_sha256": "06eba4aa6e77ccb5fcd29d75859cd720ffb083a6e6b3802c0789954ed01df36b",
+      "payload_sha256": "ae8dabea4ac38ed00bef47c1524a0d5133fa57b413a1be332b89cd8da9fc3c6c",
       "source_path": "ops/delivery-slo/latency_report.py",
       "source_commit": "be0785413c81a102cb2ff9bd7d3b9dc65479234d",
       "source_sha256": "1f8de18bca1e31c194cd41bfd66175ac44aa2c8a7d9feab992fd1609e08d26be",
@@ -62,6 +62,30 @@
       "source_sha256": "1c38b2b2aaf467e1eb7bee49f444c8e20961b0eee8713ae64ce11b3e9a9d7e23",
       "payload_sha256": "2c751dfe6d718390bbd715c5c467217f30628df8d62260bad04bcb3b35c35a62",
       "patched": true
+    },
+    {
+      "path": "bin/delivery_input.py",
+      "source_path": "ops/delivery-slo/delivery_evidence.py",
+      "source_commit": "be0785413c81a102cb2ff9bd7d3b9dc65479234d",
+      "source_sha256": "76071ea64fdbce6e8ec89779e321083e0e729c598ef9a3e3e49158c0fee557e8",
+      "payload_sha256": "e4b4aebbe6b88244b7c5023f3a2f06f946f03222a3a447b8f875a1c7f2051705",
+      "patched": true
+    },
+    {
+      "path": "bin/delivery_receipts.py",
+      "source_path": "ops/delivery-slo/delivery_evidence.py",
+      "source_commit": "be0785413c81a102cb2ff9bd7d3b9dc65479234d",
+      "source_sha256": "76071ea64fdbce6e8ec89779e321083e0e729c598ef9a3e3e49158c0fee557e8",
+      "payload_sha256": "e0bb4c0ce13ccfe2ecb4369b561067704c383b0d0451c2593963a47f75f7ac22",
+      "patched": true
+    },
+    {
+      "path": "bin/report_notice.py",
+      "payload_sha256": "4cba96c2fbd704f5e4f446b1504c6bc565459ff65cb4f46127556b91c15b0d50"
+    },
+    {
+      "path": "bin/delivery_verdict.py",
+      "payload_sha256": "9a6dc021410affcefb092d4f3e4162c41fb1dfd1d536f8502adf4ac43dde0822"
     }
   ],
   "timer_parity": {
@@ -76,5 +100,22 @@
       }
     ],
     "source_calendar": "*-*-* 20:00:00 Europe/Berlin"
-  }
+  },
+  "runtime_sources": [
+    {
+      "source_path": "compat/v1_runtime/__init__.py",
+      "path": "bin/v1_runtime/__init__.py",
+      "sha256": "5fe4fef3b80bb9011e12e8be1f272bf01cdabc21685ee678108780a3af851bda"
+    },
+    {
+      "source_path": "compat/v1_runtime/read_receipt_proofs.py",
+      "path": "bin/v1_runtime/read_receipt_proofs.py",
+      "sha256": "5eb79126c85f4ad748278cd287a45202cac4aa03316af6ea668ed9adcbcfa1a2"
+    },
+    {
+      "source_path": "compat/v1_runtime/read_receipt_transport.py",
+      "path": "bin/v1_runtime/read_receipt_transport.py",
+      "sha256": "c1903f6e4d725a6a5cfc238c58b94948754e30512ca57b1815d96904540eef1a"
+    }
+  ]
 }

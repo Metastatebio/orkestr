@@ -1,5 +1,65 @@
 use super::*;
 
+pub(super) async fn session_health_streaks(
+    tx: &mut SqliteConnection,
+    owner: &str,
+    after: i64,
+    limit: i64,
+) -> std::result::Result<Rows, sqlx::Error> {
+    // The session monitor counts all eligible roles in input-event order.
+    // Other run-health callers use the order of the run scope.
+    sqlx::query_as(&format!(
+        "{DIRECTORY}, {DIRECTORY_PAGE}, health_chats AS MATERIALIZED (
+            SELECT d.* FROM directory_page d WHERE EXISTS (
+                SELECT 1 FROM session_bindings b
+                WHERE b.owner_id=?1 AND b.conversation_id=d.conversation_id AND b.state<>'retired')
+         ), terminal_runs AS MATERIALIZED (
+            SELECT d.conversation_id,r.id AS run_id,r.rowid AS run_cursor,r.state,
+                e.id AS event_id,e.occurred_at,e.sequence AS event_sequence
+            FROM health_chats d
+            CROSS JOIN production_runs r INDEXED BY capability_read_runs_history
+                ON r.owner_id=?1 AND r.conversation_id=d.conversation_id
+            JOIN events e ON e.id=r.event_id
+            WHERE r.state='succeeded' OR (
+                r.state IN ('failed','cancelled')
+                AND NOT EXISTS(SELECT 1 FROM production_cancellations WHERE run_id=r.id)
+                AND NOT EXISTS(SELECT 1 FROM production_run_failures WHERE run_id=r.id)
+                AND NOT EXISTS(SELECT 1 FROM production_run_abandonments WHERE run_id=r.id)
+                AND (r.state='failed'
+                    OR EXISTS(SELECT 1 FROM production_failure_classes WHERE run_id=r.id)
+                    OR EXISTS(SELECT 1 FROM production_run_lost_failures WHERE run_id=r.id)
+                    OR EXISTS(SELECT 1 FROM production_run_lapses l
+                        LEFT JOIN production_observations o ON o.event_id=l.evidence_event_id
+                        WHERE l.run_id=r.id AND (l.prior_state='failed' OR o.kind IN ('failed','lost')))))
+         ), ranked AS MATERIALIZED (
+            SELECT *,ROW_NUMBER() OVER (PARTITION BY conversation_id
+                ORDER BY occurred_at DESC,event_sequence DESC,run_cursor DESC) AS position
+            FROM terminal_runs
+         ), success AS MATERIALIZED (
+            SELECT conversation_id,MIN(position) AS position FROM ranked
+            WHERE state='succeeded' GROUP BY conversation_id
+         )
+         SELECT d.row_sequence,json_object('conversation_id',d.conversation_id,
+            'last_success_run_id',s.run_id,
+            'failure_streak',coalesce(start.position-1,(SELECT count(*) FROM ranked r
+                WHERE r.conversation_id=d.conversation_id)),
+            'latest_failure',json(CASE WHEN f.state IN ('failed','cancelled') THEN
+                json_object('event_id',f.event_id,'occurred_at',f.occurred_at,
+                    'accepted_at_ms',CAST(round(unixepoch(f.occurred_at,'subsec')*1000) AS INTEGER)) END),
+            'streak_truncated',json('false'))
+         FROM directory_page d
+         LEFT JOIN success start ON start.conversation_id=d.conversation_id
+         LEFT JOIN ranked s ON s.conversation_id=d.conversation_id AND s.position=start.position
+         LEFT JOIN ranked f ON f.conversation_id=d.conversation_id AND f.position=1
+         ORDER BY d.row_sequence"
+    ))
+    .bind(owner)
+    .bind(after)
+    .bind(limit)
+    .fetch_all(tx)
+    .await
+}
+
 pub(super) async fn run_health(
     tx: &mut SqliteConnection,
     owner: &str,

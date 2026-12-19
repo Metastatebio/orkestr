@@ -30,6 +30,43 @@ pub(super) async fn inputs(
     event_page(tx, owner, chat, request, since, &projection).await
 }
 
+pub(super) async fn delivery_intakes(
+    tx: &mut SqliteConnection,
+    owner: &str,
+    chat: &str,
+    request: &ReadRequest,
+    since: i64,
+) -> Result<Value> {
+    let visible: bool = sqlx::query_scalar(&format!(
+        "{DIRECTORY} SELECT EXISTS(SELECT 1 FROM visible WHERE conversation_id=?2 AND archived=0)"
+    ))
+    .bind(owner)
+    .bind(chat)
+    .fetch_one(&mut *tx)
+    .await
+    .map_err(unavailable)?;
+    if !visible {
+        return Err(ResourceError::NotFound);
+    }
+    let projection = "SELECT e.sequence AS sequence,json_object(
+             'message_id',e.message_id,'event_id',e.id,'sequence',e.sequence,'request_key',m.request_key,
+             'runs',json((SELECT json_group_array(json_object(
+                 'run_id',r.id,'role',r.role,'state',r.state,'lease_deadline_ms',r.lease_deadline_ms,
+                 'progress_at',(SELECT max(e2.occurred_at) FROM production_observations o
+                     JOIN events e2 ON e2.id=o.event_id
+                     WHERE o.run_id=r.id AND o.kind='progress')))
+                 FROM (SELECT id,role,state,lease_deadline_ms
+                     FROM production_runs
+                     WHERE owner_id=?1 AND conversation_id=?2 AND role IN ('deep','fast')
+                       AND (event_id=e.id OR id=i.admitted_run_id)
+                     ORDER BY scope_sequence DESC, rowid DESC LIMIT 32) r))) AS body
+         FROM candidates e
+         JOIN messages m ON m.id=e.message_id AND m.owner_id=?1 AND m.conversation_id=?2
+         LEFT JOIN reasoning_inbox i ON i.conversation_id=?2 AND i.message_id=e.message_id
+         WHERE m.actor_kind='owner' AND unixepoch(e.occurred_at,'subsec')>=?6/1000.0";
+    event_page(tx, owner, chat, request, since, projection).await
+}
+
 pub(super) async fn event_page(
     tx: &mut SqliteConnection,
     owner: &str,
@@ -39,7 +76,7 @@ pub(super) async fn event_page(
     projection: &str,
 ) -> Result<Value> {
     let newest = request.query.newest == Some(true);
-    let inputs = matches!(request.route, Route::Inputs);
+    let inputs = matches!(request.route, Route::Inputs | Route::DeliveryIntakes);
     let (comparison, order, reverse, default) = if newest {
         ("<", "DESC", "ASC", i64::MAX)
     } else {

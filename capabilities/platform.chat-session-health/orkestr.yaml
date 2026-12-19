@@ -8,7 +8,10 @@ owner:
 grants:
   default: deny
   chats: []
-permissions: [core:read:all-conversations, core:read:all-bindings, core:read:all-runs, fs:read:chat-session-files]
+permissions: [core:read:all-conversations, core:read:all-bindings, core:read:all-runs, fs:read:chat-session-metadata, host:deliver:owner-notice]
+state:
+  path: /var/lib/orkestr/cap/platform.chat-session-health
+  backup: true
 trigger:
   schedule: "*:0/30"
   overlap: skip
