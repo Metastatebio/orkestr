@@ -181,8 +181,14 @@ After the import is verified and the helper reads V2:
    `vault.json`). V1 and the helper's fallback can still read it; every V1
    write (UI, CLI, request and receive links) fails instead of creating an
    item V2 would not have. `chattr -i` undoes it.
-2. The helper's V1 fallback is switched off.
-3. After a quiet period with no `desk_login` event that used V1, the V1 vault
+2. The helper's V1 fallback is switched off. The installed helper config
+   carries `v1_fallback: false`. Since ORK-921 W4-05 the helpers have no V1
+   path in their code at all: a stored-login refusal from this vault is final,
+   and they load no V1 vault or storage module. They write their `desk_login`
+   events to the Root-only `/var/log/orkestr-desk-login/desk-login-events.jsonl`
+   instead of the V1 events log.
+3. After a quiet period with no `desk_login` event that used V1
+   (`vault_fallback_check.py`, which now reads that log), the V1 vault
    file and key are archived in the encrypted off-site backup and removed from
    the V1 home. That retires the V1 vault.
 
