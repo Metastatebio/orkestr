@@ -14,6 +14,7 @@ import shutil
 import socket
 import socketserver
 import stat
+import struct
 import sys
 import tempfile
 import threading
@@ -731,6 +732,46 @@ class DispatchTests(unittest.TestCase):
             lab.serve(gateway.CALL, call())
         self.assertEqual(lab.launched(), [])
 
+    def test_owner_delivery_returns_post_ids_and_core_refusals_to_ingress(self):
+        committed, refused = 'owner:' + 'a' * 64, 'owner:' + 'b' * 64
+        post = '44444444-4444-4444-8444-444444444444'
+        sent = []
+
+        class Peer:
+            def __init__(self, *_args):
+                pass
+
+            def __enter__(self):
+                return self
+
+            def __exit__(self, *_exc):
+                return False
+
+            def settimeout(self, _seconds):
+                pass
+
+            def connect(self, _path):
+                pass
+
+            def getsockopt(self, *_args):
+                return struct.pack('3i', 1, 0, 0)
+
+            def sendall(self, raw):
+                sent.append(json.loads(raw))
+
+            def recv(self, _limit):
+                return b'{"status":"accepted"}'
+
+        lab = Lab(self, {'owner_notice_peer': {'socket': '/run/fixture-notice.sock', 'gid': 200}})
+        with patch.object(gateway.socket, 'socket', Peer), \
+                patch.object(gateway.dispatch, 'protected_directories'):
+            lab.gateway.confirm_owner_delivery({'alert_post_ids': {committed: post}, 'alert_refused': [refused]})
+        self.assertEqual(sent, [{'event_id': committed, 'post_id': post},
+                                {'event_id': refused, 'status': 'rejected'}])
+        self.assertEqual(gateway.owner_delivery_events([{'event_id': refused, 'text': 'x'}]), [refused])
+        for malformed in ([{'event_id': 'fixture:batch', 'text': 'x'}], [{'text': 'x'}], {'event_id': refused}):
+            self.assertEqual(gateway.owner_delivery_events(malformed), [])
+
     def test_egress_enforcement_failure_prevents_launch(self):
         lab = Lab(self)
         lab.grant(PUBLISH)
@@ -1024,6 +1065,35 @@ class ConfigurationTests(unittest.TestCase):
         permissions.append('fs:read:receipts')
         with self.assertRaisesRegex(Refused, 'capability_read_runner_isolation'):
             runner.prepare(package, 'lookup')
+
+    def test_scoped_stateful_watcher_mounts_exact_evidence_and_owner_notice(self):
+        runner = gateway.SystemdRunner({
+            **self.VALUE['runner'], 'identities': {LOOKUP: 'orkestr-cap-fixture'},
+            'core_read_peer': {'socket': '/run/fixture-read.sock', 'uid': 100, 'gid': 100},
+            'owner_notice_peer': {'socket': '/run/fixture-notice.sock', 'gid': 200},
+            'read_only_files': {'receipts': {'db': '/srv/fixture.sqlite3'}},
+        })
+        permissions = ['core:read:conversation', 'fs:read:receipts', gateway.OWNER_NOTICE_PERMISSION]
+        package = SimpleNamespace(id=LOOKUP, version='1.0.0', secrets=(),
+                                  state='/var/lib/orkestr/cap/' + LOOKUP,
+                                  operation=lambda *_args, **_kwargs: {'permissions': permissions})
+        with patch.object(runner, 'dedicated_identity', return_value=(300, 400)):
+            plan = runner.prepare(package, 'watch', watcher=True)
+            self.assertTrue(plan.core_read and plan.owner_notice)
+            self.assertEqual([(name, write) for name, (_, write, _) in plan.mounts],
+                             [('receipts/db', False), ('state', True)])
+            snapshot = SimpleNamespace(root=Path('/srv/fixture/root'), gate=Path('/srv/fixture/admission'))
+            _, command = runner.command(plan, snapshot, [], FOREIGN, CONVERSATION, 1000, 100,
+                {'files': {}, 'core_read': True, 'socket': '/run/fixture-read.sock', 'uid': 100, 'gid': 100,
+                 'owner_notice': runner.owner_notice_peer})
+            self.assertIn('--property=SupplementaryGroups=100 200', command)
+            self.assertIn('--property=BindReadOnlyPaths=/run/fixture-notice.sock:' + gateway.OWNER_NOTICE_SOCKET,
+                          command)
+            with self.assertRaisesRegex(Refused, 'capability_permission_unsupported'):
+                runner.prepare(package, 'watch')
+        runner.identities.clear()
+        with self.assertRaisesRegex(Refused, 'capability_runner_identity'):
+            runner.prepare(package, 'watch', watcher=True)
 
     def test_closed_configuration(self):
         gateway.validate_configuration(self.VALUE, self.RUNTIME)

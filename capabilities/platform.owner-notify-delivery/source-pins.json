@@ -1,0 +1,27 @@
+{
+  "schema": 1,
+  "version": "1.0.0",
+  "epic": "ORK-921",
+  "host_row": "ops/owner-alerts-20261110",
+  "source_repo": "Metastatebio/orkestr-personal",
+  "source_commit": "be0785413c81a102cb2ff9bd7d3b9dc65479234d",
+  "source_tree": "4afb3ebd5775ee1df4d58f9f2cac1402281cbeb4",
+  "disposition": "proposed",
+  "id": "platform.owner-notify-delivery",
+  "task": "W1-11e",
+  "timer_parity": {
+    "daemon_without_unit": true,
+    "manifest_schedule": "*:0/1",
+    "source_timer": null
+  },
+  "files": [
+    {
+      "path": "bin/health",
+      "payload_sha256": "49aa8a548f8e885006518bcb114bb4957de13d2f56b38cf3a94c5fbf90f399dd"
+    },
+    {
+      "path": "bin/watch",
+      "payload_sha256": "7e4ddde6ae121abc331495dc960b313786a4fd1d3c3df7f77db47a87990bb756"
+    }
+  ]
+}

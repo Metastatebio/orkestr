@@ -194,7 +194,7 @@ impl Store {
         let (alert_status, alert_post_ids) = if let Some(digest) = effect_digest {
             let mut effect = tx.begin().await.map_err(unavailable)?;
             let (status, post_ids) =
-                match alerts::admit(&mut effect, &receipt, settlement, now_ms()).await {
+                match alerts::admit(self, &mut effect, &receipt, settlement, now_ms()).await {
                     Ok(post_ids) => {
                         effect.commit().await.map_err(unavailable)?;
                         ("committed", Some(post_ids))

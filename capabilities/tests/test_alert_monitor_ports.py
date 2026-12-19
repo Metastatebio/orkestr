@@ -482,6 +482,31 @@ class MonitorPorts(unittest.TestCase):
                 current = wire(replay(False, Path(work)))
                 self.assertEqual(hashlib.sha256(current).hexdigest(), RECORDED[name])
 
+    def test_scheduled_timer_uses_the_host_seeded_episode(self):
+        with TemporaryDirectory() as directory:
+            root = Path(directory)
+            now_ms = NOW * 1000
+            state = root / 'state.json'
+            carried = {'fixture-stall:1': now_ms - 1000}
+            state.write_text(json.dumps(carried))
+            calls = []
+            with patch.dict(sys.modules, {'core_read': SimpleNamespace(ReadRefused=ValueError, pages=None),
+                                          'owner_notice': SimpleNamespace(submit=notice_sink(calls)),
+                                          'timer_policy': load(local('timer-stall-watch', 'timer_policy'))}):
+                watch = load(CAPS / 'platform.timer-stall-watch/bin/watch')
+            observation = dict(stalled=[dict(namespace='fixture-stall', generation=1, reason='due')],
+                               counts={}, long_pauses=[])
+            run = watch.run
+            with patch.object(watch, 'STATE', root / watch.STATE.name), \
+                    patch.object(watch, 'report', return_value=observation), \
+                    patch.object(sys, 'argv', ['watch']), redirect_stdout(StringIO()) as output, \
+                    patch.object(watch, 'run', side_effect=lambda path: run(path, clock=lambda: now_ms * 1_000_000)):
+                self.assertEqual(watch.main(), 0)
+            self.assertEqual(json.loads(output.getvalue())['sent'], 0)
+            self.assertEqual(calls, [])
+            self.assertEqual(json.loads(state.read_bytes()), carried)
+            self.assertFalse((root / 'timer-episodes.json').exists())
+
     @unittest.skipUnless(HOST, "pinned private Host Git checkout required")
     def test_differential_against_pinned_legacy(self):
         for name, replay in TRACES.items():

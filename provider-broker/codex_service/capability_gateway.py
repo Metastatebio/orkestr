@@ -77,6 +77,10 @@ MAX_SCHEMA_DEPTH = 16
 MAX_ARGUMENTS = 8192
 MAX_RESULT = 6000
 OPERATOR_ALERT_PERMISSION = 'core:deliver:operator-alert'
+OWNER_NOTICE_PERMISSION = 'host:deliver:owner-notice'
+OWNER_NOTICE_SOCKET = '/run/orkestr/owner-notice.sock'
+OWNER_DELIVERY_WATCHER = 'platform.owner-notify-delivery'
+OWNER_ENQUEUE = 'platform.owner-notify'
 # One 16 KiB managed HTTP frame carries the value as escaped text and, when
 # it fits, again as structured content.
 MAX_REPLY = 6000
@@ -375,6 +379,15 @@ class CoreHttp:
         return True
 
 
+def owner_delivery_events(alerts):
+    """The owner delivery event IDs of an alert list, or none when any entry is malformed."""
+    if type(alerts) is not list or not all(
+            type(alert) is dict and type(alert.get('event_id')) is str
+            and re.fullmatch(r'owner:[a-f0-9]{64}', alert['event_id']) for alert in alerts):
+        return []
+    return [alert['event_id'] for alert in alerts]
+
+
 def alert_receipt(receipt):
     if type(receipt) is not dict or 'alert_status' not in receipt:
         return {}
@@ -543,9 +556,10 @@ class Package:
 
     def operation(self, name, watcher=False):
         if watcher:
-            require(not self.operations and not self.state and not self.secrets
+            require(not self.operations and not self.secrets
                     and self.files.get('bin/' + name, {}).get('executable') is True
-                    and all(p.startswith(('core:read:', 'fs:read:')) or p == OPERATOR_ALERT_PERMISSION
+                    and all(p.startswith(('core:read:', 'fs:read:'))
+                            or p in (OPERATOR_ALERT_PERMISSION, OWNER_NOTICE_PERMISSION)
                             for p in self.permissions), 'capability_operation_not_found')
             return {'name': name, 'permissions': self.permissions, 'input_schema': None}
         operation = self.operations.get(name)
@@ -780,13 +794,15 @@ class Plan:
         self.mounts, self.endpoints = tuple(mounts), tuple(endpoints)
         self.credentials, self.identity = tuple(credentials), identity
         self.operator_alerts = False
+        self.owner_notice = False
+        self.watcher = False
 
 
 class SystemdRunner:
     """One bounded, isolated transient unit per invocation (runner ABI v1)."""
 
     FIELDS = frozenset({'systemd_run', 'systemctl', 'areas', 'read_only_files', 'egress', 'identities',
-                        'credential_socket', 'core_read_peer'})
+                        'credential_socket', 'core_read_peer', 'owner_notice_peer'})
     environment = RUNNER_ENV
     unit_name = staticmethod(lambda invocation: unit_name(invocation))
 
@@ -801,11 +817,13 @@ class SystemdRunner:
         self.identities = dict(config.get('identities', {}))
         self.credential_socket = config.get('credential_socket')
         self.core_read_peer = config.get('core_read_peer')
+        self.owner_notice_peer = config.get('owner_notice_peer')
         self.unconfirmed = {}
 
     def prepare(self, package, name, watcher=False):
         mounts, endpoints, credentials, core_read = {}, set(), [], False
         permissions = package.operation(name, watcher=watcher)['permissions']
+        owner_enqueue = not watcher and package.id == OWNER_ENQUEUE and name == 'enqueue'
         for permission in permissions:
             kind, verb, target = permission.split(':')
             if kind == 'fs' and verb in ('read', 'write'):
@@ -824,6 +842,9 @@ class SystemdRunner:
             elif permission == OPERATOR_ALERT_PERMISSION:
                 # The sandbox gets no additional mounts or credential for this effect.
                 continue
+            elif permission == OWNER_NOTICE_PERMISSION:
+                require((watcher or owner_enqueue) and self.owner_notice_peer is not None,
+                        'capability_permission_unsupported')
             elif permission == 'credential:read:granted':
                 require(self.credential_socket is not None, 'capability_credentials_unavailable')
                 credentials = list(package.secrets)
@@ -831,18 +852,30 @@ class SystemdRunner:
                 raise Refused('capability_permission_unsupported')
         user = self.identities.get(package.id)
         identity = self.dedicated_identity(user) if user is not None else None
-        if package.state is not None:
+        if package.state is not None and not owner_enqueue:
             mounts['state'] = (package.state, True, _pin_directory)
         require(identity is not None or not endpoints and all(not writable for _, writable, _ in mounts.values()),
                 'capability_runner_identity')
         if core_read:
             exact_files_only = all(pin is _pin_regular_file for _, _, pin in mounts.values())
-            require(not endpoints and identity is None and (not mounts or exact_files_only and not credentials),
+            stateful_watcher = (watcher and identity is not None and package.state is not None
+                                and all(target == 'state' or pin is _pin_regular_file
+                                        for target, (_, _, pin) in mounts.items())
+                                and not credentials)
+            require(not endpoints and (stateful_watcher or
+                    identity is None and (not mounts or exact_files_only and not credentials)),
                     'capability_read_runner_isolation')
         plan = Plan(package, name, mounts.items(), sorted(endpoints, key=lambda x: (x[0].version, x[0], x[1])),
                     credentials, identity)
         plan.core_read = core_read
         plan.operator_alerts = OPERATOR_ALERT_PERMISSION in permissions
+        plan.owner_notice = OWNER_NOTICE_PERMISSION in permissions
+        if plan.owner_notice:
+            delivery_runner = watcher and package.id == OWNER_DELIVERY_WATCHER and plan.operator_alerts
+            producer = not plan.operator_alerts and (
+                owner_enqueue or watcher and package.state is not None)
+            require(identity is not None and not endpoints and not credentials and (delivery_runner or producer),
+                    'capability_owner_notice_isolation')
         plan.watcher = watcher
         return plan
 
@@ -875,10 +908,16 @@ class SystemdRunner:
         if delivery is not None:
             timer = dispatch.guard_name(unit) + '.timer'
             properties.extend(('BindsTo=' + timer, 'After=' + timer, 'KillSignal=SIGKILL'))
+        peers = []
         if delivery is not None and delivery.get('core_read'):
+            peers.append((delivery['socket'], dispatch.RUNNER_SOCKET, delivery['gid']))
+        if delivery is not None and delivery.get('owner_notice'):
+            peer = delivery['owner_notice']
+            peers.append((peer['socket'], OWNER_NOTICE_SOCKET, peer['gid']))
+        if peers:
             properties.extend(('PrivateNetwork=yes', 'RestrictAddressFamilies=AF_UNIX', 'IPAddressDeny=any',
-                               'BindReadOnlyPaths=' + delivery['socket'] + ':' + dispatch.RUNNER_SOCKET,
-                               'SupplementaryGroups=' + str(delivery['gid'])))
+                               'SupplementaryGroups=' + ' '.join(map(str, sorted({p[2] for p in peers})))))
+            properties.extend('BindReadOnlyPaths=' + source + ':' + destination for source, destination, _ in peers)
         elif plan.endpoints:
             properties.append('RestrictAddressFamilies=AF_INET AF_INET6')
         else:
@@ -951,10 +990,16 @@ class SystemdRunner:
                 self.custody(self.nft)
             for target, (path, writable, pin) in plan.mounts:
                 try:
+                    if plan.watcher and target == 'state':
+                        dispatch.protected_directories(Path(path).parent, 0)
                     fd = pin(path)
                 except OSError:
                     raise Refused('capability_runner_area_custody') from None
                 mounts.append((target, (fd, writable)))
+                if plan.watcher and target == 'state':
+                    info = os.fstat(fd)
+                    require((info.st_uid, info.st_gid) == plan.identity and stat.S_IMODE(info.st_mode) == 0o700,
+                            'capability_runner_area_custody')
             if plan.endpoints:
                 self.firewall(plan.identity[0], plan.endpoints, remaining / 1000,
                               invocation if delivery is not None else None)
@@ -1086,6 +1131,14 @@ class SystemdRunner:
         delivery = {'files': {}}
         token = authorization.get('core_read')
         require((token is not None) == plan.core_read, reason)
+        if plan.owner_notice:
+            peer = self.owner_notice_peer
+            path = Path(peer['socket'])
+            dispatch.protected_directories(path.parent, 0)
+            info = path.lstat()
+            require(stat.S_ISSOCK(info.st_mode) and info.st_uid == 0 and info.st_gid == peer['gid']
+                    and stat.S_IMODE(info.st_mode) == 0o660, 'capability_owner_notice_unavailable')
+            delivery['owner_notice'] = peer
         values = {}
         if token is not None:
             peer = self.core_read_peer
@@ -1309,12 +1362,33 @@ class Gateway:
                      'capability': package.id, 'version': package.version, 'operation': plan.operation,
                      'argument_sha256': hashlib.sha256(b'{}').hexdigest()}
             started = time.monotonic()
-            self.call_dispatch(scope, package, plan, snapshot, invocation, b'{}', audit, job,
-                               lambda: int((time.monotonic() - started) * 1000))
+            result = self.call_dispatch(scope, package, plan, snapshot, invocation, b'{}', audit, job,
+                                        lambda: int((time.monotonic() - started) * 1000))
+            if package.id == OWNER_DELIVERY_WATCHER:
+                self.confirm_owner_delivery(result)
+            return result
         finally:
             if snapshot is not None and not snapshot.retained:
                 shutil.rmtree(snapshot.directory)
             self.slots.release()
+
+    def confirm_owner_delivery(self, result):
+        """Return each committed post ID or Core refusal to the owner notice ingress."""
+        frames = [{'event_id': event, 'post_id': identifier(post)}
+                  for event, post in result.get('alert_post_ids', {}).items()]
+        frames += [{'event_id': event, 'status': 'rejected'} for event in result.get('alert_refused', ())]
+        for frame in frames:
+            require(re.fullmatch(r'owner:[a-f0-9]{64}', frame['event_id']) is not None,
+                    'capability_owner_delivery_event')
+            path = Path(self.runner.owner_notice_peer['socket'])
+            dispatch.protected_directories(path.parent, 0)
+            with socket.socket(socket.AF_UNIX, socket.SOCK_SEQPACKET) as peer:
+                peer.settimeout(4)
+                peer.connect(str(path))
+                _, uid, _ = struct.unpack('3i', peer.getsockopt(socket.SOL_SOCKET, socket.SO_PEERCRED, 12))
+                require(uid == 0, 'capability_owner_notice_unavailable')
+                peer.sendall(canonical(frame))
+                require(peer.recv(64) == b'{"status":"accepted"}', 'capability_owner_delivery_unconfirmed')
 
     def advertisements(self):
         return advertisements()
@@ -1541,10 +1615,15 @@ class Gateway:
                 if job.dispatched:
                     raise Refused('capability_runner_unknown') from None
                 raise error
-            operator_alerts = []
+            operator_alerts, refused = [], []
             if outcome == 'succeeded' and 'operator_alerts' in result:
                 operator_alerts = result.pop('operator_alerts')
-                if not plan.operator_alerts or not dispatch.valid_operator_alerts(operator_alerts):
+                target = result.pop('owner_delivery_target', None)
+                valid = dispatch.valid_operator_alerts(operator_alerts) and plan.operator_alerts
+                if package.id == OWNER_DELIVERY_WATCHER:
+                    valid = valid and target == scope.get('watcher_target') and len(operator_alerts) == 1
+                if not valid:
+                    refused = owner_delivery_events(operator_alerts)
                     outcome, result, operator_alerts = 'failed', {'kind': 'capability_alert_invalid'}, []
             snapshot.retained = True
             settled, effects = False, {}
@@ -1556,6 +1635,11 @@ class Gateway:
             reply = {'kind': 'capability_result', 'invocation': invocation, 'outcome': outcome,
                      'settled': settled, 'result': result}
             reply.update(effects)
+            if effects.get('alert_status') == 'refused':
+                refused = owner_delivery_events(operator_alerts)
+            if settled and refused and package.id == OWNER_DELIVERY_WATCHER:
+                # The owner notice ingress hands a refused batch to the legacy route.
+                reply['alert_refused'] = refused
             return reply
 
     def recorded(self, invocation, reply, audit, elapsed):
@@ -1646,6 +1730,12 @@ def validate_runner(value):
         require(type(peer) is dict and set(peer) == {'socket', 'uid', 'gid'}
                 and all(type(peer[key]) is int and 0 < peer[key] < 2**32 - 1 for key in ('uid', 'gid')), reason)
         _literal_path(peer['socket'], reason)
+    if 'owner_notice_peer' in value:
+        peer = value['owner_notice_peer']
+        require(type(peer) is dict and set(peer) == {'socket', 'gid'}
+                and type(peer['gid']) is int and 0 < peer['gid'] < 2**32 - 1, reason)
+        _literal_path(peer['socket'], reason)
+        require(peer['socket'] != value.get('core_read_peer', {}).get('socket'), reason)
     return value
 
 

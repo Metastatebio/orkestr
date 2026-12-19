@@ -1,0 +1,15 @@
+{
+  "title": "Queue an owner notice with case and digest custody",
+  "type": "object",
+  "required": ["key", "severity", "title"],
+  "additionalProperties": false,
+  "properties": {
+    "key": {"type": "string", "minLength": 1, "maxLength": 240, "pattern": "^[A-Za-z0-9._:-]+$"},
+    "severity": {"enum": ["ok", "info", "warn", "crit"]},
+    "title": {"type": "string", "minLength": 1, "maxLength": 200},
+    "body": {"type": "string", "maxLength": 4000},
+    "summary": {"type": "string", "maxLength": 1000},
+    "impact": {"type": "string", "maxLength": 300},
+    "action": {"type": "string", "maxLength": 300}
+  }
+}

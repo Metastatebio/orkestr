@@ -39,12 +39,12 @@
       "source_path": "ops/owner-alerts-20261110/usr/local/lib/orkestr-provenance/post_policy.py",
       "source_commit": "be0785413c81a102cb2ff9bd7d3b9dc65479234d",
       "source_sha256": "9f90696a7d7cb4565fc468d542a7373bc2f448c1c959ac30eb6e45a75fd8fa58",
-      "payload_sha256": "573dba25c8da99927056fe0601c76086dae58a6f1166ee5e8c2106f5cd405b4d",
+      "payload_sha256": "f872a910c322a1842890dd82579fc2d1e1f4511d837d361d2596378ed7c68a68",
       "patched": true
     },
     {
       "path": "bin/router.py",
-      "payload_sha256": "8e94074dd9e247fb11ce47061bc962a2203605be5d55d70abd93cf46b67b528c",
+      "payload_sha256": "0d72efe5263757dc427af36ba14d96a2fe444e2b0210b2e6c0ae51844fb1ee06",
       "source_path": "ops/owner-alerts-20261110/usr/local/bin/orkestr-notify",
       "source_commit": "be0785413c81a102cb2ff9bd7d3b9dc65479234d",
       "source_sha256": "9bf07b09ceb6783a8527738f2881327e52525f940dfb91c36e27036c4718bf15",
@@ -57,6 +57,26 @@
     {
       "path": "schemas/deliver-batch.json",
       "payload_sha256": "72ec620ac5866bc3e54faa57413e063a0e50376a44ed5b4a8fab84e865e43ed9"
+    },
+    {
+      "path": "bin/custody.py",
+      "payload_sha256": "fe494eb4b7ccdda3af1631cf9de110abe0b3ea172d2dfb7e620aee1601f4d760"
+    },
+    {
+      "path": "bin/enqueue",
+      "payload_sha256": "332d34619b3f1473a97b6f015147fe526e386e1094c271a5fa4430571ef5f65c"
+    },
+    {
+      "path": "bin/notice-ingress",
+      "payload_sha256": "3c87bdd49d15afd58a924894d667069c6589d2478de301a5b48b4f9eed2e9912"
+    },
+    {
+      "path": "bin/receipt_transport.py",
+      "payload_sha256": "089094dd5631354f51161360213666f04b3bde9a0092bc90899ca85df7dea143"
+    },
+    {
+      "path": "schemas/enqueue.json",
+      "payload_sha256": "d073f015b4de40cf1e87c1149cb0d01e37fce8351f5cb2d4d069b16244466090"
     }
   ]
 }

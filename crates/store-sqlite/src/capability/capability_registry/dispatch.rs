@@ -14,6 +14,7 @@ pub use alerts::DispatchAlert;
 pub use recovery::{AbandonEvidence, DispatchAbandon, DispatchSettlement};
 
 pub(super) const OPERATOR_ALERT_PERMISSION: &str = "core:deliver:operator-alert";
+const OWNER_NOTICE_PERMISSION: &str = "host:deliver:owner-notice";
 
 const MAX_DISPATCH_MS: i64 = 25_000;
 pub const BROKER_HEADER: &str = "x-orkestr-capability-broker";
@@ -359,6 +360,7 @@ impl Store {
                         p.as_str().starts_with("core:read:")
                             || p.as_str().starts_with("fs:read:")
                             || p.as_str() == OPERATOR_ALERT_PERMISSION
+                            || p.as_str() == OWNER_NOTICE_PERMISSION
                     }) =>
             {
                 (&manifest.v1().permissions, None)
