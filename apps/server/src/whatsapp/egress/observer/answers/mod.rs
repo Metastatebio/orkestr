@@ -32,6 +32,7 @@ pub enum Emit {
     Pseudo {
         kind: &'static Kind,
         export: PseudoExport,
+        files: Vec<AttachmentReference>,
     },
     /// An answer to a person's WhatsApp input (the relay's route path).
     Route {
@@ -117,24 +118,36 @@ pub struct State {
     pub thread_ask_cursor: Option<i64>,
     pub timer_cursor: Option<i64>,
     pub input_cursor: Option<i64>,
+    pub local_cursor: Option<i64>,
     /// Awaited web, thread-ask and task-update answers in adoption order.
     pub watches: Vec<Watch>,
     pub timers: Vec<inputs::InputWatch>,
     pub inputs: Vec<inputs::InputWatch>,
+    pub local: Vec<inputs::InputWatch>,
     /// Sub-steps that failed in the last pass, with the error.
     pub errors: Vec<(&'static str, String)>,
 }
 
 impl State {
     pub(super) fn clear_requested_accepts(&mut self) {
-        for watch in self.inputs.iter_mut().chain(&mut self.timers) {
+        for watch in self
+            .inputs
+            .iter_mut()
+            .chain(&mut self.timers)
+            .chain(&mut self.local)
+        {
             watch.accept_requested = None;
         }
     }
 
     pub(super) fn retry_accept(&mut self, action: &CoreAction) {
         if let CoreAction::Accept { run_id, .. } = action {
-            for watch in self.inputs.iter_mut().chain(&mut self.timers) {
+            for watch in self
+                .inputs
+                .iter_mut()
+                .chain(&mut self.timers)
+                .chain(&mut self.local)
+            {
                 if watch.accept_requested.as_deref() == Some(run_id) {
                     watch.accept_requested = None;
                 }
@@ -149,14 +162,21 @@ impl State {
         event: &str,
         sequence: i64,
         now_ms: i64,
+        local: Option<&orkestr_v2_store_sqlite::whatsapp_egress::LocalInput>,
     ) {
-        self.inputs.retain(|watch| {
+        let (watches, origin) = match local {
+            Some(input) => (
+                &mut self.local,
+                inputs::Origin::Local(Box::new(input.clone())),
+            ),
+            None => (&mut self.inputs, inputs::Origin::Person),
+        };
+        watches.retain(|watch| {
             watch.original_input.as_deref().unwrap_or(&watch.message_id) != original
         });
-        let mut watch =
-            inputs::InputWatch::new(message, event, sequence, now_ms, inputs::Origin::Person);
+        let mut watch = inputs::InputWatch::new(message, event, sequence, now_ms, origin);
         watch.original_input = Some(original.to_owned());
-        self.inputs.push(watch);
+        watches.push(watch);
     }
 
     fn start(&self, cursor: Option<i64>, pass_switch: i64) -> i64 {
@@ -168,8 +188,9 @@ impl State {
 pub async fn emits<V: CoreView>(pass: &Pass<'_, V>, state: &mut State) -> Vec<Emit> {
     let mut out = Vec::new();
     state.errors.clear();
-    let steps: [&'static str; 6] = [
+    let steps: [&'static str; 7] = [
         "inputs",
+        "local_inputs",
         "timers",
         "discover_web",
         "thread_ask",
@@ -179,6 +200,7 @@ pub async fn emits<V: CoreView>(pass: &Pass<'_, V>, state: &mut State) -> Vec<Em
     for name in steps {
         let result = match name {
             "inputs" => inputs::drive_inputs(pass, state).await,
+            "local_inputs" => inputs::drive_local(pass, state).await,
             "timers" => timers::discover(pass, state).await,
             "discover_web" => web::discover(pass, state).await,
             "thread_ask" => thread_ask::discover(pass, state).await,
@@ -213,12 +235,16 @@ pub async fn step<V: CoreView>(
 pub fn action<V>(pass: &Pass<'_, V>, emit: Emit) -> Result<Option<Action>, ObserverError> {
     let binding = pass.binding;
     match emit {
-        Emit::Pseudo { kind, export } => {
+        Emit::Pseudo {
+            kind,
+            export,
+            files,
+        } => {
             if pass.ledger.contains(kind.id, &export.id.to_string()) {
                 return Ok(None);
             }
             Ok(Some(match binding.pseudo_timer_output(kind, &export)? {
-                Some(output) => Action::queue(output),
+                Some(output) => Action::Queue { output, files },
                 None => Action::decide(kind, export.id.to_string(), "no_reply"),
             }))
         }

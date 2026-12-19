@@ -1,11 +1,8 @@
 //! Per-binding presentation settings the egress observers apply.
-//!
-//! Core keeps no table for these yet: the caller passes a [`BindingPolicy`],
-//! typically built from the adapter's binding document at the switch so the
-//! chat keeps behaving the same way.
 
 use super::super::adapter_exports::Audience;
 use super::super::sources::RelaySettings;
+use orkestr_v2_store_sqlite::whatsapp_egress::{EgressPresentation, EgressSettings};
 use serde_json::Value;
 use std::path::PathBuf;
 
@@ -139,6 +136,52 @@ impl BindingPolicy {
         policy.work_notices =
             work_relay && enabled && policy.progress_updates && !policy.scrubs_paths();
         Ok(policy)
+    }
+
+    pub fn reviewed_settings(&self, switched_ms: i64) -> EgressSettings {
+        EgressSettings {
+            owner_only_verified: self.owner_only_verified,
+            has_listed_participants: self.participants,
+            progress_updates: self.progress_updates,
+            deep_heartbeat: self.deep_heartbeat,
+            work_notices: self.work_notices,
+            presentation: EgressPresentation {
+                deep_updates: self.deep_updates,
+                local_reply_mirror: self.local_reply_mirror,
+                connected_assistant_label: self.connected_assistant_label.clone(),
+                goal_footer_default: self.goal_footer,
+                reply_prefix: Some(self.relay.reply_prefix.clone()),
+                max_reply_chars: i64::try_from(self.relay.limit).ok(),
+                append_debug_footer: self.relay.append_debug_footer,
+                footer_suppressed: self.relay.footer_suppressed,
+                acknowledgement: self.acknowledgement.clone(),
+                switched_sequence: self.switched_sequence,
+                switched_ms,
+            },
+        }
+    }
+
+    pub(super) fn apply_reviewed(&mut self, settings: EgressSettings) {
+        let work_notices = settings.admits_work_notice();
+        let presentation = settings.presentation;
+        self.owner_only_verified = settings.owner_only_verified;
+        self.participants = settings.has_listed_participants;
+        self.progress_updates = settings.progress_updates;
+        self.deep_heartbeat = settings.deep_heartbeat;
+        self.work_notices = work_notices;
+        self.deep_updates = presentation.deep_updates;
+        self.local_reply_mirror = presentation.local_reply_mirror;
+        self.connected_assistant_label = presentation.connected_assistant_label;
+        self.goal_footer = presentation.goal_footer_default;
+        self.relay.reply_prefix = presentation.reply_prefix.unwrap_or_default();
+        self.relay.limit = presentation
+            .max_reply_chars
+            .and_then(|limit| usize::try_from(limit).ok())
+            .unwrap_or(super::super::relay::reply_limit(None, None));
+        self.relay.append_debug_footer = presentation.append_debug_footer;
+        self.relay.footer_suppressed = presentation.footer_suppressed;
+        self.acknowledgement = presentation.acknowledgement;
+        self.switched_sequence = presentation.switched_sequence;
     }
 
     /// `deep_updates.enabled`.

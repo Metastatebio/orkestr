@@ -11,6 +11,7 @@ from .participants import compose
 # Stored author role -> Core's verified input author. Only "owner" may command
 # a thread ask; a burst only ever merges inputs of one author.
 AUTHOR_FEATURE = "message_author"
+LOCAL_ORIGIN_FEATURE = "message_local_origin_v1"
 # The server links a re-admitted input to its retired attempt (ORK-780).
 RETRY_FEATURE = "message_retries_v1"
 AUTHORS = {"owner": "owner", "member": "member", "v1_owner": "v1_owner", "v1_agent": "v1_agent",
@@ -89,6 +90,16 @@ def admit(worker, data, merge_burst=True):
         if author and author_supported(worker.client):
             # Only to a server that accepts it: its body refuses unknown fields.
             request["author"] = author
+            if author.startswith("v1_") and feature_supported(worker.client, LOCAL_ORIGIN_FEATURE):
+                local = data["author"]
+                if local.get("source") and local.get("label"):
+                    ref = local.get("sender_ref", local["id"].removeprefix("v1:" + local["source"] + ":"))
+                    request["local_origin"] = {
+                        "label": local["label"], "source": local["source"],
+                        "sender_ref": None if ref == "-" else ref,
+                        "group_reply": local.get("group_reply", local.get("group_mirror")) is True,
+                        "request_text": data["text"],
+                    }
         if data.get("reply_to"):
             request["reply_to"] = data["reply_to"]
         previous = retried_attempt(data)

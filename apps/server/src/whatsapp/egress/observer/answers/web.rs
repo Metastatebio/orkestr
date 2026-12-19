@@ -235,6 +235,7 @@ fn mirror<V>(
         return Vec::new();
     }
     vec![Emit::Pseudo {
+        files: Vec::new(),
         kind: kind_of("web_mirror"),
         export,
     }]
@@ -413,6 +414,7 @@ async fn web_progress<V: CoreView>(
     })?;
     Ok(chat.actions.into_iter().find_map(|action| match action {
         inrun::Action::Emit(emit) => pseudo_export(&emit).map(|export| Emit::Pseudo {
+            files: Vec::new(),
             kind: kind_of("web_progress"),
             export,
         }),
@@ -510,6 +512,7 @@ fn answer<V>(
         identity,
     );
     Emit::Pseudo {
+        files: Vec::new(),
         kind: watch.answer_kind(noted),
         export,
     }

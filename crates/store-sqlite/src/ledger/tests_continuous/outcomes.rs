@@ -275,6 +275,7 @@ pub(super) async fn owner_text(lab: &Lab, text: &str, native: bool) {
                 continuation_source_run_id: None,
                 author: Some(InputAuthor::Owner),
                 retry_of: None,
+                local_origin: None,
                 whatsapp_ledger_reply: None,
                 owner_input_source: native.then_some(OwnerInputSource::WebComposer),
             },

@@ -81,7 +81,7 @@ fn observed(value: &str) -> bool {
             .any(|entry| entry.eq_ignore_ascii_case(value))
 }
 
-#[derive(Default)]
+#[derive(Clone, Default)]
 pub struct DebugFooter {
     pub codex: ProviderQuota,
     pub claude: ProviderQuota,
@@ -105,7 +105,7 @@ impl DebugFooter {
     }
 }
 
-#[derive(Default)]
+#[derive(Clone, Default)]
 pub struct ProviderQuota {
     pub five_hour: QuotaWindow,
     pub weekly: QuotaWindow,
@@ -142,7 +142,7 @@ impl ProviderQuota {
     }
 }
 
-#[derive(Default)]
+#[derive(Clone, Default)]
 pub struct QuotaWindow {
     pub remaining_pct: Option<f64>,
     pub status: Option<QuotaStatus>,

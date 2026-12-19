@@ -119,12 +119,16 @@ impl Store {
     ) -> Result<RecoveryEvidence> {
         let mut tx = self.pool.begin().await.map_err(db)?;
         let admitted: bool = sqlx::query_scalar(
-            "SELECT EXISTS(SELECT 1 FROM whatsapp_ingress_events e
-                JOIN whatsapp_ingress_bindings b ON b.binding_id=e.binding_id
-                JOIN auth_sessions a ON a.owner_id=b.owner_id
-               WHERE e.kind='message' AND e.state='admitted' AND e.message_id=?1
-                 AND b.binding_id=?2 AND b.owner_id=?3 AND b.conversation_id=?4
-                 AND a.token_hash=?5 AND a.expires_at>unixepoch())",
+            "SELECT EXISTS(SELECT 1 FROM whatsapp_ingress_bindings b
+               JOIN auth_sessions a ON a.owner_id=b.owner_id
+               WHERE b.binding_id=?2 AND b.owner_id=?3 AND b.conversation_id=?4
+                 AND a.token_hash=?5 AND a.expires_at>unixepoch()
+                 AND (EXISTS(SELECT 1 FROM whatsapp_ingress_events e
+                             WHERE e.binding_id=b.binding_id AND e.kind='message'
+                               AND e.state='admitted' AND e.message_id=?1)
+                      OR EXISTS(SELECT 1 FROM messages m JOIN message_local_origins o ON o.message_id=m.id
+                                WHERE m.id=?1 AND (m.owner_id,m.conversation_id)=(b.owner_id,b.conversation_id)
+                                  AND o.group_mirror=1)))",
         )
         .bind(root)
         .bind(binding)
@@ -179,7 +183,7 @@ impl Store {
         .await
         .map_err(db)?;
         let (waiting_behind, waited_until_ms) = if latest.window_id.is_none() {
-            preceding_turns(&mut tx, owner, conversation, latest).await?
+            queue_pause(&mut tx, owner, conversation, latest).await?
         } else {
             (false, None)
         };
@@ -228,6 +232,38 @@ async fn attempt(
         source_provider: row.get("source_provider"),
         provider_generation: row.get("expected_provider_generation"),
     })
+}
+
+async fn queue_pause(
+    tx: &mut SqliteConnection,
+    owner: &str,
+    conversation: &str,
+    attempt: &RecoveryAttempt,
+) -> Result<(bool, Option<i64>)> {
+    let (running, terminal) = preceding_turns(tx, owner, conversation, attempt).await?;
+    let (native_active, native_end, stop_end): (bool, Option<i64>, Option<i64>) = sqlx::query_as(
+        "WITH intervals AS (
+             SELECT coalesce(released_ms,expires_ms) AS ended, released_ms IS NULL AS unreleased
+             FROM native_attach_hold_intervals
+             WHERE (owner_id,conversation_id)=(?1,?2)
+               AND coalesce(released_ms,expires_ms)>?3
+         )
+         SELECT EXISTS(SELECT 1 FROM intervals
+                      WHERE unreleased AND ended>unixepoch('now','subsec')*1000),
+                (SELECT max(ended) FROM intervals WHERE ended<=unixepoch('now','subsec')*1000),
+                (SELECT max(released_ms) FROM production_held_input_releases WHERE event_id=?4)",
+    )
+    .bind(owner)
+    .bind(conversation)
+    .bind(attempt.admitted_ms)
+    .bind(&attempt.event_id)
+    .fetch_one(tx)
+    .await
+    .map_err(db)?;
+    Ok((
+        running || native_active,
+        terminal.max(native_end).max(stop_end),
+    ))
 }
 
 async fn preceding_turns(
@@ -293,7 +329,7 @@ impl Store {
             return Ok(true);
         }
         let (waiting, waited_until) =
-            preceding_turns(&mut tx, &owner, &conversation.to_string(), &evidence).await?;
+            queue_pause(&mut tx, &owner, &conversation.to_string(), &evidence).await?;
         if evidence.inbox_state != "queued"
             || evidence.window_id.is_some()
             || evidence.hold_ms.is_some()

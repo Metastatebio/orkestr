@@ -168,6 +168,7 @@ async fn restarted_observer_adopts_a_committed_continuation() {
                 author: continuation.author,
                 owner_input_source: None,
                 retry_of: None,
+                local_origin: None,
                 whatsapp_ledger_reply: None,
             },
             Some(&grant),

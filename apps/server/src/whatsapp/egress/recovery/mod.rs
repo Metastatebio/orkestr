@@ -216,6 +216,13 @@ pub trait CoreView {
     async fn switch_history(&mut self) -> Vec<Value>;
     /// Run the model switch tool with `args`.
     async fn switch_model(&mut self, args: &[String]);
+    fn switch_pending(&self) -> bool {
+        false
+    }
+    fn save_switch_plan(&mut self, _plan: &Value) {}
+    async fn stored_switch_plan(&mut self) -> Option<Value> {
+        None
+    }
     /// `GET /execution?run_id=`: the Deep status of one run.
     async fn deep_status(&mut self, run_id: &str) -> Result<Option<Value>, CoreError>;
     /// `GET /steering/<key>`: Core's delivery state of one steer.

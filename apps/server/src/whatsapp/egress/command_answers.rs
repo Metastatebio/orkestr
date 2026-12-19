@@ -54,6 +54,7 @@ pub struct AnswerState {
     pub answered_through: u64,
     /// The waiting provider-switch confirmation.
     pub pending: Option<Value>,
+    active: Option<(Uuid, f64)>,
 }
 
 impl PendingStore for Option<Value> {
@@ -247,21 +248,42 @@ impl CommandAnswers<'_> {
                     .await
                     .map_err(|_| SourceError::Source)?;
                 if reply != CommandReply::Queued {
-                    let recovering = reply == CommandReply::Started;
-                    if !recovering && !self.start(&command, &identity).await? {
+                    let active = state
+                        .active
+                        .filter(|(message, _)| *message == ingress.message_id.0);
+                    let recovering = reply == CommandReply::Started && active.is_none();
+                    if reply == CommandReply::Pending && !self.start(&command, &identity).await? {
                         return Ok(queued);
                     }
-                    let text = self
-                        .answer(
+                    let started = active.map_or(now, |(_, started)| started);
+                    let text = if let Some(gateway) = gateway.as_deref_mut() {
+                        self.answer(
                             &ingress,
                             &command,
                             recovering,
                             &mut state.pending,
-                            gateway.as_deref_mut(),
-                            now,
+                            Some(gateway),
+                            started,
                             utc_offset,
                         )
-                        .await;
+                        .await
+                    } else {
+                        state.active = (!recovering).then_some((ingress.message_id.0, started));
+                        let Some(text) = self
+                            .answer_durably(
+                                &ingress,
+                                &command,
+                                recovering,
+                                &mut state.pending,
+                                started,
+                                utc_offset,
+                            )
+                            .await?
+                        else {
+                            return Ok(queued);
+                        };
+                        text
+                    };
                     let output = command_output(
                         &command,
                         ingress.message_id.0,
@@ -284,11 +306,59 @@ impl CommandAnswers<'_> {
                         Err(error) => return Err(error.into()),
                     }
                 }
+                state.active = None;
                 state.answered_through = ingress.sequence;
             }
             if !full {
                 return Ok(queued);
             }
+        }
+    }
+
+    async fn answer_durably(
+        &self,
+        ingress: &IngressCommand,
+        command: &Command,
+        recovering: bool,
+        pending: &mut Option<Value>,
+        now: f64,
+        utc_offset: &(dyn Fn(i64) -> i64 + Sync),
+    ) -> Result<Option<String>, SourceError> {
+        use orkestr_v2_store_sqlite::capability_registry::core_calls::CallSource;
+
+        let mut gateway = host_tools::DeferredGateway::default();
+        loop {
+            let mut candidate = pending.clone();
+            let text = self
+                .answer(
+                    ingress,
+                    command,
+                    recovering,
+                    &mut candidate,
+                    Some(&mut gateway),
+                    now,
+                    utc_offset,
+                )
+                .await;
+            let Some(call) = gateway.missing.take() else {
+                *pending = candidate;
+                return Ok(Some(text));
+            };
+            let result = host_tools::request(
+                self.store,
+                &self.owner,
+                &self.conversation,
+                &self.scope.binding_id,
+                &ingress.message_id,
+                CallSource::Command,
+                &call,
+            )
+            .await
+            .map_err(|_| SourceError::Source)?;
+            let Some(result) = result else {
+                return Ok(None);
+            };
+            gateway.results.push((call, result));
         }
     }
 

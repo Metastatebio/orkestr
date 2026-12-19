@@ -16,9 +16,11 @@ use super::super::super::adapter_exports::{
 };
 use super::super::super::identity::{self, uuid5};
 use super::super::super::text::{py_strip, take_chars};
+use super::super::super::{local_reply_mirror as local, notices};
 use super::super::{CoreAction, CoreView, ObserverError, Pass};
 use super::accepted::{self, phase, refused, run_id, DEEP_TERMINAL_PHASES};
 use super::{kind_of, Emit, State};
+use orkestr_v2_store_sqlite::whatsapp_egress::LocalInput;
 use serde_json::Value;
 use uuid::Uuid;
 
@@ -33,6 +35,7 @@ pub const ANSWER_MAX_MS: i64 = 5 * 3600 * 1000;
 pub enum Origin {
     /// A person's WhatsApp message.
     Person,
+    Local(Box<LocalInput>),
     /// A timer occurrence (`origin: timer`) with its claim.
     Timer {
         claim_id: String,
@@ -40,7 +43,9 @@ pub enum Origin {
         label: String,
     },
     /// A task ledger system continuation (`origin: ledger`).
-    Ledger { label: String },
+    Ledger {
+        label: String,
+    },
 }
 
 /// One input whose accepted answer is awaited.
@@ -83,6 +88,7 @@ impl InputWatch {
     fn kind(&self) -> &'static str {
         match self.origin {
             Origin::Person => "reply_final",
+            Origin::Local(_) => "local_reply_mirror",
             Origin::Timer { .. } => "timer_final",
             Origin::Ledger { .. } => "ledger_continuation_final",
         }
@@ -92,7 +98,7 @@ impl InputWatch {
     /// (`Ledger.enqueue_timer`).
     pub fn parent(&self) -> Option<Parent> {
         let (label, source) = match &self.origin {
-            Origin::Person => return None,
+            Origin::Person | Origin::Local(_) => return None,
             Origin::Timer {
                 label,
                 source_timer_id,
@@ -229,6 +235,10 @@ pub async fn drive_one<V: CoreView>(
     let acceptance = acceptance.to_owned();
     let text = final_text(pass, watch, &raw).await?;
     let identity = accepted::provider_identity(view, Some(&run), Some(&deep)).await;
+    if let Origin::Local(input) = &watch.origin {
+        let emit = local_final(pass, input, &acceptance, text.as_deref(), identity).await?;
+        return Ok(Progress::Done(emit.into_iter().collect()));
+    }
     let Some(text) = text else {
         // V1 never transports an exact NO_REPLY; nothing reaches the chat.
         return Ok(Progress::Done(vec![Emit::decide(
@@ -301,6 +311,7 @@ async fn compose<V: CoreView>(
                 .collect(),
         }),
         Some(parent) => Ok(Emit::Pseudo {
+            files: Vec::new(),
             kind,
             export: PseudoExport {
                 id: Uuid::parse_str(acceptance).map_err(|_| refused("acceptance_receipt"))?,
@@ -312,6 +323,107 @@ async fn compose<V: CoreView>(
             },
         }),
     }
+}
+
+async fn local_final<V: CoreView>(
+    pass: &Pass<'_, V>,
+    input: &LocalInput,
+    acceptance: &str,
+    text: Option<&str>,
+    identity: ExportIdentity,
+) -> Result<Option<Emit>, ObserverError> {
+    let binding = pass.binding;
+    let prepared = accepted::prepare_files(binding, text.unwrap_or_default()).await?;
+    let author = local::LocalAuthor {
+        role: &input.role,
+        label: Some(&input.label),
+        source: Some(&input.source),
+        group_mirror: input.group_mirror,
+        connected_assistant_label: input.connected_assistant_label.as_deref(),
+    };
+    let message = local::LocalFinal {
+        id: acceptance,
+        text: &prepared.text,
+        notice: false,
+        no_reply: text.is_none(),
+        files: prepared
+            .files
+            .iter()
+            .map(|file| file.reference.filename.as_str())
+            .collect(),
+        identity,
+    };
+    if !local::wanted(&author, &message) {
+        return Ok(None);
+    }
+    let footer = accepted::needs_you(pass.view, &prepared.text).await;
+    Ok(Some(Emit::Pseudo {
+        files: prepared
+            .files
+            .iter()
+            .map(|file| file.reference.clone())
+            .collect(),
+        kind: kind_of("local_reply_mirror"),
+        export: local::copy(&local::GroupCopy {
+            input: &input.message_id,
+            request: &input.text,
+            author,
+            message,
+            lang: notices::language_for(Some(&input.text), true, &[]),
+            audience: binding.audience,
+            routine: binding.routine,
+            footer: footer.as_ref(),
+            goals: binding.goals_line.as_deref(),
+        }),
+    }))
+}
+
+pub(super) async fn drive_local<V: CoreView>(
+    pass: &Pass<'_, V>,
+    state: &mut State,
+) -> Result<Vec<Emit>, ObserverError> {
+    let mut cursor = state.start(state.local_cursor, pass.binding.policy.switched_sequence);
+    loop {
+        let inputs = pass.view.local_inputs(cursor, INPUT_PAGE).await?;
+        let full = inputs.len() == usize::from(INPUT_PAGE);
+        for input in inputs {
+            if input.sequence <= cursor {
+                return Err(refused("local_inputs_shape"));
+            }
+            cursor = input.sequence;
+            if pass.now_ms.saturating_sub(input.admitted_ms) <= ANSWER_MAX_MS
+                && !super::super::notices::local::refusal_queued(pass.ledger, &input.message_id)
+            {
+                let evidence = pass.view.whatsapp_recovery(&input.message_id).await?;
+                let mut watch = match evidence.as_ref().and_then(|e| e.attempts.last()) {
+                    Some(attempt) if attempt.inbox_state == "retired" => continue,
+                    Some(attempt) => InputWatch::new(
+                        &attempt.message_id,
+                        &attempt.event_id,
+                        attempt.sequence,
+                        attempt.admitted_ms.min(pass.now_ms),
+                        Origin::Person,
+                    ),
+                    None => InputWatch::new(
+                        &input.message_id,
+                        &input.event_id,
+                        input.sequence,
+                        input.admitted_ms.min(pass.now_ms),
+                        Origin::Person,
+                    ),
+                };
+                watch.original_input =
+                    (watch.message_id != input.message_id).then(|| input.message_id.clone());
+                watch.origin = Origin::Local(Box::new(input));
+                state.local.push(watch);
+            }
+        }
+        state.local_cursor = Some(cursor);
+        if !full {
+            break;
+        }
+    }
+    drive_all(pass, &mut state.local).await
 }
 
 /// Adopt new WhatsApp inputs and drive every awaited one.

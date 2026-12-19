@@ -146,6 +146,18 @@ impl<V: View, E: Effects> CoreView for Bridge<'_, '_, V, E> {
         self.effects.switch_model(args).await;
     }
 
+    fn switch_pending(&self) -> bool {
+        self.effects.switch_pending()
+    }
+
+    fn save_switch_plan(&mut self, plan: &Value) {
+        self.effects.save_switch_plan(plan);
+    }
+
+    async fn stored_switch_plan(&mut self) -> Option<Value> {
+        self.effects.stored_switch_plan().await
+    }
+
     async fn deep_status(&mut self, run_id: &str) -> Result<Option<Value>, CoreError> {
         self.pass
             .view

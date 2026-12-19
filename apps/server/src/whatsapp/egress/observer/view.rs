@@ -62,6 +62,16 @@ pub trait CoreView: Sync {
         fast: bool,
     ) -> impl Future<Output = ViewResult<Option<Value>>> + Send;
 
+    /// V1-local inputs with a group reply pinned at admission.
+    fn local_inputs(
+        &self,
+        _after: i64,
+        _limit: u16,
+    ) -> impl Future<Output = ViewResult<Vec<orkestr_v2_store_sqlite::whatsapp_egress::LocalInput>>> + Send
+    {
+        async { Ok(Vec::new()) }
+    }
+
     /// `GET /accepted-results?after_sequence=&limit=`.
     fn accepted_results(
         &self,

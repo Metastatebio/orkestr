@@ -133,10 +133,18 @@ impl<C: CoreView> Pass<'_, C> {
     ) -> Flow<bool> {
         let mut settings = self.core.settings().await?;
         let run = text(Some(deep), "run_id").unwrap_or_default().to_owned();
-        let plan = match data.model_recovery_plan.clone().filter(|p| truthy(Some(p))) {
+        let prior = data.model_recovery_plan.clone().filter(|p| truthy(Some(p)));
+        let prior = match prior {
+            Some(plan) => Some(plan),
+            None => self.core.stored_switch_plan().await,
+        };
+        let plan = match prior {
             Some(plan) => plan,
             None => {
                 let Some(plan) = self.plan_reset(window, &run, rejected, &settings).await else {
+                    if self.core.switch_pending() {
+                        return Ok(true);
+                    }
                     return self.finish(data, rejected).await;
                 };
                 if !self.core.reserve_model_recovery(window).await {
@@ -166,7 +174,11 @@ impl<C: CoreView> Pass<'_, C> {
                         .collect()
                 })
                 .unwrap_or_default();
+            self.core.save_switch_plan(&plan);
             self.core.switch_model(&args).await;
+            if self.core.switch_pending() {
+                return Ok(true);
+            }
             settings = self.core.settings().await?;
         }
         let target = field(Some(&plan), "target").cloned().unwrap_or(Value::Null);
@@ -225,6 +237,9 @@ impl<C: CoreView> Pass<'_, C> {
             return None;
         }
         let history = self.core.switch_history().await;
+        if self.core.switch_pending() {
+            return None;
+        }
         let previous = previous_override(&history, &self.binding.conversation, settings);
         let override_model = model_name(text(Some(&previous), "model"))
             .filter(|m| m.to_lowercase() != rejected.to_lowercase())

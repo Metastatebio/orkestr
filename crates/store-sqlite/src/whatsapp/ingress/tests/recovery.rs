@@ -110,6 +110,7 @@ async fn retry_links_and_incomplete_readmission_are_visible_after_reopen() {
             author: Some(InputAuthor::Owner),
             owner_input_source: None,
             retry_of: Some(previous.clone()),
+            local_origin: None,
             whatsapp_ledger_reply: None,
         };
         let next = store

@@ -14,7 +14,7 @@ at the end is empty: switching earlier silently drops those outputs.
 
 | Stage | Pin | Live evidence |
 | --- | --- | --- |
-| Adapter export stage | `compat/v1_runtime/` at Product `eaeec07cd3e8` | `/opt/orkestr-v2-wa-adapter/current` is `eaeec07cd3e8`; its `v2/compat/v1_runtime` equals the repository tree file for file |
+| Adapter export stage | `compat/v1_runtime/` at Product `eaeec07cd3e8` | `/opt/orkestr-v2-wa-adapter/eaeec07cd3e8` provides the pinned adapter fixture source |
 | V1 import and relay text stage | Legacy tag `v1-live-connectors-20261217` | The running relay is `/opt/orkestr-connectors/current` (release `work-notice-84f529c7`, revision `01528c9a`), set by a drop-in over the base unit. Its 44 relay and connector files match the tag byte for byte. The `465fe1bc` release named in the base unit is an older minimal relay and is not used |
 | Relay configuration | Private host config | 71 groups, `replyPrefix` `otcanclaw:`, `appendDebugFooter` on, `maxReplyChars` unset (40,000), dynamic groups, acknowledgements and timer notifications on |
 
@@ -56,7 +56,7 @@ the adapter reads over HTTP, served in process by `StoreView`), reads what
 the binding already queued from the egress store by output identity, and
 runs one step per slice; queue and withdraw actions go to the store and
 Core-side actions (acceptance, retirement) are returned as data. Per-binding
-presentation settings come in as a `BindingPolicy`, and nothing older than
+presentation settings load from migration 0145 into `BindingPolicy`, and nothing older than
 the binding's switch sequence is adopted. Stage 2's layer derivation becomes the
 `ObservedAgent` passed to the footer; that mapping follows V1's import table
 and is unit-tested, not fixture-tested, because V1's import code is not part
@@ -64,7 +64,7 @@ of the pinned relay subset.
 
 ## Store input contract
 
-No migration is needed. Each output registers one `automatic_reply_inputs`
+Each output registers one `automatic_reply_inputs`
 row through `register_automatic_reply_input`:
 
 - `source_namespace` is the adapter's uuid5 namespace for the kind
@@ -278,47 +278,33 @@ switch until the policy table below exists.
 
 ## Required releases
 
-These designs are specified only. Each migration ships in its own release
-before the bindings that need it switch.
+R-J uses migration **0145** for every W3 schema change. It applies after
+0143 and after 0144. The down step requires every new table to be empty.
 
-- **0145 `whatsapp_egress_policies`** (switch prerequisite for every
-  binding): one row per egress binding with `progress_updates`,
-  `deep_updates` (NULL = on without member aliases), `deep_heartbeat`,
-  `owner_only_verified`, `local_reply_mirror`, `connected_assistant_label`,
-  `goal_footer_default`, `work_notices`, the relay settings (`reply_prefix`,
-  `max_reply_chars`, `append_debug_footer`, `footer_suppressed`),
-  `acknowledgement_json`, and the switch point (`switched_sequence`,
-  `switched_ms`) from which observers adopt sources. Written once by the
-  switch from the adapter binding file and relay config, then only by owner
-  policy updates that bump `revision`.
-- **0145 `message_local_origins`** (for `local_reply_mirror`): origin label,
-  source, sender reference, pinned `group_mirror` and connected-assistant
-  label of a V1-local input, written in the intake transaction that records
-  its `message_authors` role.
-- **0146 `capability_core_calls` and `capability_core_call_results`** (for
-  `cmd_model`, `cmd_switch`, `cmd_lanes`): a run-less, Core-initiated host
-  capability call authorized by the chat grant plus the owner command
-  message, claimed and settled by the Root broker over the private registry
-  socket with a result body up to 4 MiB (runner ABI v2). The manifests
-  (lifecycle `proposed`), the Core-side calls and fake-gateway tests are
-  already in place; until the tables exist these commands answer like an
-  adapter host without the tool. The same calls carry the model-unavailable
-  recovery retry of `refusal_notice` and `continuation_notice`.
-- **0147 `native_attach_hold_intervals` and `production_held_input_releases`**
-  (exact queue age for `refusal_notice`): the native-attach hold's start,
-  expiry and release, and the release time of a Core Stop hold, committed at
-  their authority boundaries. Without them Core pauses an input's age behind
-  a running Deep turn as the adapter does, but not behind those two holds.
+- `whatsapp_egress_policies` holds the reviewed audience, presentation
+  flags, relay settings and switch point for a binding generation. Owner
+  policy updates advance the revision.
+- `message_local_origins` pins the V1-local origin and original request
+  with admission, including whether the binding mirrors its reply.
+- `capability_core_calls` and `capability_core_call_results` keep the
+  owner-message authority, claim and bounded result for Core-initiated
+  host calls. The Root broker uses the private capability socket and
+  checks the exact installed package. The model-switch package still
+  needs a qualified Root runner.
+- `native_attach_hold_intervals` imports the Root attach receipts.
+  `production_held_input_releases` records a Stop release in the writer
+  transaction that returns the input to the queue. The latest hold or
+  preceding Deep turn supplies the queue-age boundary.
+- Export cuts, plans, parts and sealed inventories retain whole-output
+  custody for a handback.
 
 ## Sender obligations (W3-06)
 
-The Core sender that dispatches `whatsapp_sends` must call two checks Core
-already provides: `observer::work::admit` / `admit_background_post` before
-sending a work notice or work-status post (deadline at most 300 s ahead,
-evidence unchanged; otherwise withdraw), and `reply_files::relay_skip` on a
-file send's terminal failure after its retry budget (queues the not-sent line
-once). Core's sender retries the not-sent line under the store's retry rules,
-where the relay sent it once.
+Before a work send, `ReplyTransport` checks the current reviewed policy
+and activity. It withdraws the queued work output when the issue time,
+deadline or task signatures fail admission. On an authenticated terminal
+file failure, it queues the stable not-sent line. Uncertain delivery keeps
+its own receipt. The ordinary sender retry policy applies to the line.
 
 ## Parity
 
@@ -350,7 +336,7 @@ keeps this table equal to the registry.
 | `web_progress` | mirror | core |
 | `thread_ask_answer` | mirror | core |
 | `task_update` | mirror | core |
-| `local_reply_mirror` | mirror | needs migration |
+| `local_reply_mirror` | mirror | core |
 | `progress_note` | in-run | core |
 | `deep_update` | in-run | core |
 | `run_question` | in-run | core |
@@ -361,16 +347,16 @@ keeps this table equal to the registry.
 | `work_notice` | in-run | core |
 | `first_response` | in-run | not produced live |
 | `grouped_deep_quote` | in-run | not produced live |
-| `refusal_notice` | notice | needs migration |
-| `continuation_notice` | notice | needs migration |
+| `refusal_notice` | notice | trigger on adapter |
+| `continuation_notice` | notice | trigger on adapter |
 | `cmd_help` | command | core |
 | `cmd_status` | command | core |
-| `cmd_model` | command | needs migration |
-| `cmd_switch` | command | needs migration |
+| `cmd_model` | command | trigger on adapter |
+| `cmd_switch` | command | trigger on adapter |
 | `cmd_goal` | command | core |
 | `cmd_tasks` | command | core |
 | `cmd_caps` | command | core |
-| `cmd_lanes` | command | needs migration |
+| `cmd_lanes` | command | core |
 | `relay_working_ack` | relay | core |
 | `relay_input_refusal` | relay | core |
 | `mark_read` | relay | not produced live |
@@ -383,11 +369,12 @@ keeps this table equal to the registry.
 carries each reason and plan. A binding switches only when it is empty and
 the 0145 policy table exists.
 
-- **Needs migration:** `local_reply_mirror` (0145 `message_local_origins`);
-  `cmd_model`, `cmd_switch`, `cmd_lanes` and the model-recovery retry of
-  `continuation_notice` (0146 capability core calls); `refusal_notice` (0146,
-  plus 0147 native-hold receipts for exact queue age). Every other path of
-  these kinds already runs in Core.
+- `cmd_model`, `cmd_switch`, `continuation_notice` and `refusal_notice`
+  depend on the qualified Root model-switch runner. The durable call API
+  and model-recovery plan are in Core.
+- Policy-enrolled sends also require export plans under the frozen cut.
+  Core's observer must use the cut's producer mapping before the sender
+  can dispatch those outputs.
 - `first_response`, `grouped_deep_quote` and `mark_read` are not produced by
   the live configuration (`legacy_companions` absent; mark-read off). A
   binding whose adapter enables either must not switch.

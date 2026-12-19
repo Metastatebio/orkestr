@@ -2,8 +2,10 @@
 
 mod attachment;
 mod evidence;
-mod ledger;
+mod hold_receipts;
 mod inventory;
+mod ledger;
+mod local_origins;
 mod plan;
 mod policy;
 mod queue;
@@ -19,21 +21,26 @@ use uuid::Uuid;
 
 pub use attachment::AttachmentClaim;
 pub use evidence::{CorrelatedOutcome, DeliveryState, ProviderAck};
-pub use ledger::{parse_effect, EgressRecord, IngressInput, MAX_EFFECTS, MAX_LEDGER_PAGE};
+pub(crate) use hold_receipts::release_stop_hold;
+pub use hold_receipts::NativeHoldInterval;
 pub use inventory::{
     seal_whatsapp_reversal_in, ExportDisposition, ExportReceipt, ProducerCoverage, ProducerFence,
     ReversalInventory, ReversalPolicy, SealedReversal,
 };
+pub use ledger::{parse_effect, EgressRecord, IngressInput, MAX_EFFECTS, MAX_LEDGER_PAGE};
+pub(crate) use local_origins::record_local_origin;
+pub use local_origins::LocalInput;
 pub use plan::{
     open_whatsapp_export_cut_in, ExportBody, ExportCohort, ExportGroup, ExportKey, ExportSource,
     Silence,
 };
 pub use policy::{
-    enroll_whatsapp_egress_policy_in, EgressPolicy, EgressSettings, LeafMembership, PolicyUpdate,
+    enroll_whatsapp_egress_policy_in, EgressPolicy, EgressPresentation, EgressSettings,
+    LeafMembership, PolicyUpdate,
 };
 pub use queue::{FileCustody, ReplyPart};
 pub use recovery::{RecoveryAttempt, RecoveryEvidence, RecoveryRun, EXPIRED_RETIREMENT};
-pub use sender::{Dispatch, PendingDispatch, SenderPeer, SenderStatus};
+pub use sender::{Dispatch, PendingDispatch, SendMetadata, SenderPeer, SenderStatus};
 
 const MAX_FRAME: usize = 256 * 1024;
 const MAX_FILES: usize = 8;
@@ -85,4 +92,11 @@ fn valid_digest(value: &str) -> bool {
         && value
             .bytes()
             .all(|c| c.is_ascii_digit() || (b'a'..=b'f').contains(&c))
+}
+
+/// The same host-local offset used to display time in coordination exports.
+pub fn local_utc_offset(utc_seconds: i64) -> i64 {
+    jiff::Timestamp::from_second(utc_seconds).map_or(0, |time| {
+        i64::from(jiff::tz::TimeZone::system().to_offset(time).seconds())
+    })
 }

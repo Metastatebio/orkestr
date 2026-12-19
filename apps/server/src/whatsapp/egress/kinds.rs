@@ -203,10 +203,7 @@ pub const KINDS: &[Kind] = &[
         "local_reply_mirror",
         Family::Mirror,
         identity::LOCAL_REPLY,
-        Status::NeedsMigration {
-            migration: "0145 message_local_origins",
-            reason: "Core keeps only the role of a V1-local input; the copy needs its origin label, source and group-reply flag pinned at intake.",
-        },
+        Status::Core,
     ),
     // In-run lines
     entry(
@@ -280,18 +277,18 @@ pub const KINDS: &[Kind] = &[
         "refusal_notice",
         Family::Notice,
         identity::NOTICE,
-        Status::NeedsMigration {
-            migration: "0146 capability_core_calls; 0147 native-hold receipts",
-            reason: "Every refusal path runs in Core and survives restarts; the model-unavailable recovery retry needs the root switch tool, and exact queue age behind a native-attach or Stop hold needs durable hold receipts.",
+        Status::TriggerOnAdapter {
+            reason: "Model-unavailable recovery requires the qualified Root model-switch capability.",
+            plan: "Verify refusal and retry with the reviewed model-switch runner.",
         },
     ),
     entry(
         "continuation_notice",
         Family::Notice,
         identity::NOTICE,
-        Status::NeedsMigration {
-            migration: "0146 capability_core_calls",
-            reason: "Every refusal and continuation path runs in Core; the model-unavailable recovery retry needs the root switch tool.",
+        Status::TriggerOnAdapter {
+            reason: "A model-unavailable continuation requires the qualified Root model-switch capability.",
+            plan: "Verify re-admission after the approved model-switch runner settles.",
         },
     ),
     // Commands
@@ -311,18 +308,18 @@ pub const KINDS: &[Kind] = &[
         "cmd_model",
         Family::Command,
         identity::SWITCH_COMMAND,
-        Status::NeedsMigration {
-            migration: "0146 capability_core_calls",
-            reason: "The capability gateway runs host tools only inside a model turn, returns no result to Core and caps results at 6,000 bytes.",
+        Status::TriggerOnAdapter {
+            reason: "The broker has no reviewed Root runner for the model-switch capability.",
+            plan: "Qualify the fixed model-switch host tool for Core-initiated calls.",
         },
     ),
     entry(
         "cmd_switch",
         Family::Command,
         identity::SWITCH_COMMAND,
-        Status::NeedsMigration {
-            migration: "0146 capability_core_calls",
-            reason: "Same gateway limits as cmd_model; the switch also reads its root-owned record directory.",
+        Status::TriggerOnAdapter {
+            reason: "The broker has no reviewed Root runner for model changes and their history.",
+            plan: "Qualify the fixed model-switch host tool for Core-initiated calls.",
         },
     ),
     entry(
@@ -347,10 +344,7 @@ pub const KINDS: &[Kind] = &[
         "cmd_lanes",
         Family::Command,
         identity::LANES_COMMAND,
-        Status::NeedsMigration {
-            migration: "0146 capability_core_calls",
-            reason: "The root-owned lane file (up to 2 MB) needs a run-less host read with a result returned to Core.",
-        },
+        Status::Core,
     ),
     // Outputs the V1 relay and server wrote on the same route
     entry(

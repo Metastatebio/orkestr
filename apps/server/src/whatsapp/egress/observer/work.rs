@@ -14,7 +14,11 @@ use super::super::producer::Output;
 use super::super::work_notices::{self, Receipt, Row, Slot, WorkNotices};
 use super::extras::ExtrasView;
 use super::{Action, ObserverError, Pass};
+use std::sync::Arc;
+use tokio::sync::Mutex;
 use uuid::Uuid;
+
+pub type SharedNotices = Arc<Mutex<WorkNotices>>;
 
 /// Status outputs that share the chat's status slot.
 pub const STATUS_KINDS: [&str; 6] = [
@@ -31,7 +35,7 @@ pub const ANSWER_KINDS: [&str; 2] = ["reply_final", "refusal_notice"];
 /// The slice's rebuildable state.
 #[derive(Debug, Default)]
 pub struct State {
-    pub notices: WorkNotices,
+    pub notices: SharedNotices,
     next_poll_ms: i64,
 }
 
@@ -74,11 +78,12 @@ pub async fn step<V: ExtrasView>(
 ) -> Result<Vec<Action>, ObserverError> {
     let mut actions = Vec::new();
     let now = pass.now_ms as f64 / 1000.0;
+    let mut notices = state.notices.lock().await;
     if !pass.binding.policy.ledger_work_notices() {
         // Never listed while off: withdraw what is still queued.
-        let pass_result = state.notices.observe(now, None, Slot::default());
+        let pass_result = notices.observe(now, None, Slot::default());
         for export in pass_result.withdrawn {
-            if let Some(notice) = state.notices.notice(export) {
+            if let Some(notice) = notices.notice(export) {
                 actions.push(Action::withdraw(&notice_output(notice), "work_notices_off"));
             }
         }
@@ -94,7 +99,7 @@ pub async fn step<V: ExtrasView>(
         let Ok(export) = Uuid::parse_str(&output.identity) else {
             continue;
         };
-        if state.notices.notice(export).is_none() {
+        if notices.notice(export).is_none() {
             continue;
         }
         let receipt = if let Some(at) = output.delivered_ms {
@@ -112,7 +117,7 @@ pub async fn step<V: ExtrasView>(
         } else {
             continue;
         };
-        state.notices.receipt(export, receipt, output.attempted);
+        notices.receipt(export, receipt, output.attempted);
     }
     let page = pass.view.whatsapp_activity().await?;
     let conversation = pass.binding.conversation.to_string();
@@ -120,10 +125,10 @@ pub async fn step<V: ExtrasView>(
         // Never infer a transition from a bad read.
         return Ok(actions);
     };
-    let slot = slot(pass, &state.notices, pass.now_ms);
-    let observed = state.notices.observe(now, rows.as_deref(), slot);
+    let slot = slot(pass, &notices, pass.now_ms);
+    let observed = notices.observe(now, rows.as_deref(), slot);
     for export in &observed.withdrawn {
-        if let Some(notice) = state.notices.notice(*export) {
+        if let Some(notice) = notices.notice(*export) {
             actions.push(Action::withdraw(
                 &notice_output(notice),
                 "work_evidence_changed",
@@ -156,17 +161,21 @@ pub async fn step<V: ExtrasView>(
 
 /// The sender's admission of the work notice `export_id` just before its
 /// send: unchanged evidence (`rows` read now) within its deadline.
-pub fn admit(
-    state: &mut State,
+pub async fn admit(
+    notices: &SharedNotices,
     now_ms: i64,
     export_id: Uuid,
-    deadline_ms: i64,
     rows: Option<&[Row]>,
     gate: bool,
 ) -> bool {
-    state
-        .notices
-        .admit(now_ms as f64 / 1000.0, export_id, deadline_ms, rows, gate)
+    let mut notices = notices.lock().await;
+    let Some(deadline) = notices
+        .notice(export_id)
+        .map(work_notices::Notice::deadline_ms)
+    else {
+        return false;
+    };
+    notices.admit(now_ms as f64 / 1000.0, export_id, deadline, rows, gate)
 }
 
 /// The sender's admission of a coordinator background post.

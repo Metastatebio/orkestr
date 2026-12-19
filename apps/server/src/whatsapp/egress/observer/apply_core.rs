@@ -31,6 +31,18 @@ impl<'a> CoreEffects<'a> {
         }
     }
 
+    pub(super) async fn sync_native_holds(&self, binding: &Binding<'_>, now_ms: i64) -> Result<()> {
+        if let Some(holds) = self.app.and_then(|app| app.native_attach.as_deref()) {
+            let intervals = holds
+                .intervals(&binding.conversation, now_ms)
+                .map_err(|_| RuntimeStoreError::Unavailable)?;
+            self.store
+                .record_whatsapp_hold_intervals(&binding.owner, &binding.conversation, &intervals)
+                .await?;
+        }
+        Ok(())
+    }
+
     pub(super) fn store_only(store: &'a Store) -> Self {
         Self {
             store,
@@ -131,6 +143,7 @@ impl Effects for BoundEffects<'_, '_> {
             author: admission.author,
             owner_input_source: None,
             retry_of: retry.clone(),
+            local_origin: None,
             whatsapp_ledger_reply: None,
         };
         let released = self
@@ -441,6 +454,7 @@ async fn apply_one(
                     &event,
                     receipt.sequence,
                     now_ms,
+                    state.notices.local_inputs.get(message_id),
                 );
             }
             Ok(())

@@ -11,10 +11,8 @@
 //!
 //! [`HostToolGateway`] is Core's side of one call; [`GatewaySwitchTool`] and
 //! [`lanes_file`] adapt it to the handlers in [`super::commands`], whose
-//! reply texts stay byte-identical. The capability gateway dispatches host
-//! tools only for a running model turn and returns no result to Core, so no
-//! gateway implements this trait in production yet. Without one, every call
-//! answers like the adapter on a host where the tool is not configured.
+//! reply texts stay byte-identical. Core queues calls and consumes settled
+//! results through the private capability registry.
 
 use super::commands::{PyJson, SwitchTool, ToolOutput};
 use orkestr_v2_contracts::ConversationId;
@@ -58,6 +56,79 @@ pub trait HostToolGateway: Send {
 
 /// The gateway a pass may use; `None` on a host without one.
 pub type Gateway<'a> = Option<&'a mut (dyn HostToolGateway + 'static)>;
+
+#[derive(Clone, Debug, PartialEq)]
+pub(super) struct Operation {
+    pub capability: &'static str,
+    pub name: &'static str,
+    pub arguments: Value,
+    pub timeout_seconds: u64,
+}
+
+#[derive(Default)]
+pub(super) struct DeferredGateway {
+    pub results: Vec<(Operation, Result<Value, HostToolError>)>,
+    pub missing: Option<Operation>,
+}
+
+impl HostToolGateway for DeferredGateway {
+    fn call(&mut self, call: &HostToolCall<'_>) -> Result<Value, HostToolError> {
+        let operation = Operation {
+            capability: call.capability,
+            name: call.operation,
+            arguments: call.arguments.clone(),
+            timeout_seconds: call.timeout_s,
+        };
+        if let Some((_, result)) = self
+            .results
+            .iter()
+            .find(|(previous, _)| *previous == operation)
+        {
+            return result.clone();
+        }
+        self.missing.get_or_insert(operation);
+        Err(HostToolError::Unavailable)
+    }
+}
+
+#[allow(clippy::too_many_arguments)]
+pub(super) async fn request(
+    store: &orkestr_v2_store_sqlite::Store,
+    owner: &orkestr_v2_contracts::OwnerId,
+    conversation: &ConversationId,
+    binding_id: &str,
+    message: &orkestr_v2_contracts::MessageId,
+    source: orkestr_v2_store_sqlite::capability_registry::core_calls::CallSource,
+    operation: &Operation,
+) -> Result<Option<Result<Value, HostToolError>>, orkestr_v2_store_sqlite::ResourceError> {
+    use orkestr_v2_contracts::capability::registry::InvocationOutcome;
+    use orkestr_v2_store_sqlite::capability_registry::core_calls::{
+        CoreCallRequest, CoreCallStatus,
+    };
+
+    let status = store
+        .request_core_call(CoreCallRequest {
+            owner,
+            conversation,
+            binding_id,
+            message,
+            source,
+            capability: operation.capability,
+            operation: operation.name,
+            arguments: &operation.arguments,
+            timeout_seconds: operation.timeout_seconds,
+        })
+        .await?;
+    Ok(match status {
+        CoreCallStatus::Pending => None,
+        CoreCallStatus::Unavailable => Some(Err(HostToolError::Unavailable)),
+        CoreCallStatus::Finished(InvocationOutcome::TimedOut, _) => {
+            Some(Err(HostToolError::TimedOut))
+        }
+        CoreCallStatus::Finished(InvocationOutcome::Succeeded, Some(value)) => Some(Ok(value)),
+        CoreCallStatus::Finished(_, _) => Some(Err(HostToolError::Failed)),
+    })
+}
 
 /// The adapter's switch-tool timeout per call kind.
 fn timeout(kind: &str) -> u64 {

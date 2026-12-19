@@ -56,6 +56,7 @@ impl From<RuntimeStoreError> for SourceError {
 }
 
 /// One Core-owned binding and the snapshots its outputs render with.
+#[derive(Clone)]
 pub struct Binding<'a> {
     /// Owner-scoped reads and delivery marks.
     pub store: &'a Store,

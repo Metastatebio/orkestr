@@ -146,6 +146,40 @@ impl Store {
         finish_evidence(tx, Some(send), outcome).await
     }
 
+    /// The attachment of an exact, terminally unsent attempt. Uncertainty
+    /// and policy-withdrawn parts cannot produce a not-sent message.
+    pub async fn whatsapp_unsent_file_action(
+        &self,
+        peer: &SenderPeer,
+        route: &SendScope,
+        send: &str,
+        attempt: &str,
+    ) -> Result<Option<String>> {
+        let mut tx = self.pool.begin().await.map_err(db)?;
+        current_peer(&mut tx, peer, false).await?;
+        sqlx::query_scalar(
+            "SELECT s.action_json FROM whatsapp_sends s
+             JOIN whatsapp_send_files f USING(send_id)
+             JOIN whatsapp_send_attempts a USING(send_id)
+             JOIN whatsapp_egress_bindings b USING(binding_id)
+             WHERE (s.send_id,s.binding_id,s.account_id,s.chat_id,s.chat_kind)=(?1,?2,?3,?4,?5)
+               AND s.state='refused' AND b.enabled=1 AND b.generation=s.binding_generation
+               AND a.attempt_id=?6 AND a.sender_epoch=?7 AND a.state='not_attempted'
+               AND NOT EXISTS(SELECT 1 FROM whatsapp_send_attempts newer WHERE newer.send_id=s.send_id
+                              AND newer.attempt_number>a.attempt_number)",
+        )
+        .bind(send)
+        .bind(&route.binding_id)
+        .bind(&route.account_id)
+        .bind(&route.chat_id)
+        .bind(&route.chat_kind)
+        .bind(attempt)
+        .bind(peer.epoch)
+        .fetch_optional(&mut *tx)
+        .await
+        .map_err(db)
+    }
+
     /// Keep early observations and match only an exact account/chat/provider id.
     /// The current peer may reconcile a known ID previously sent by an older epoch.
     pub async fn record_whatsapp_provider_ack(

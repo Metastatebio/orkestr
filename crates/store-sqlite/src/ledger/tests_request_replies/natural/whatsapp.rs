@@ -21,6 +21,7 @@ fn delivered(key: &str, words: &str, number: i64, revision: i64) -> MessageReque
         expected_provider_generation: None,
         continuation_source_run_id: None,
         retry_of: None,
+        local_origin: None,
         whatsapp_ledger_reply: Some(WhatsappLedgerReply {
             text: words.into(),
             items: vec![WhatsappLedgerItem { number, revision }],

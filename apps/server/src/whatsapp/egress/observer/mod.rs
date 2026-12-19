@@ -41,6 +41,7 @@ use std::time::Duration;
 
 /// One Core-owned binding: the post and digest context plus the binding's
 /// presentation policy.
+#[derive(Clone)]
 pub struct Binding<'a> {
     pub sources: sources::Binding<'a>,
     pub policy: BindingPolicy,
@@ -99,6 +100,7 @@ impl From<SourceError> for ObserverError {
 #[derive(Debug, Default)]
 pub struct ObserverState {
     pub ledger: EgressLedger,
+    pub commands: super::command_answers::AnswerState,
     pub answers: answers::State,
     pub inrun: inrun::State,
     pub notices: notices::State,
@@ -208,6 +210,29 @@ async fn drive_with_effects<V: ExtrasView>(
         report.fenced = true;
         return Ok(report);
     }
+    let commands = super::command_answers::CommandAnswers {
+        store: binding.store,
+        producer_store: binding.producer_store,
+        credential: binding.credential,
+        producer: binding.producer,
+        scope: binding.scope.clone(),
+        owner: binding.owner.clone(),
+        conversation: binding.conversation.clone(),
+        audience: binding.audience,
+        relay: binding.relay.clone(),
+        footer: binding.footer.clone(),
+    };
+    if let Err(error) = commands
+        .drive(
+            &mut state.commands,
+            None,
+            now_ms as f64 / 1000.0,
+            &orkestr_v2_store_sqlite::whatsapp_egress::local_utc_offset,
+        )
+        .await
+    {
+        report.errors.push(("commands", error.into()));
+    }
     state.ledger.refresh(binding).await?;
     let ledger = state.ledger.clone();
     let pass = Pass {
@@ -241,7 +266,11 @@ async fn drive_with_effects<V: ExtrasView>(
     }
     let mut notice_effects = notices::StoreEffects::new(binding, effects);
     let mut notice_state = state.notices.clone();
-    match notices::step_with(&pass, &mut notice_state, &mut notice_effects).await {
+    let notice_actions = match effects.sync_native_holds(binding, now_ms).await {
+        Ok(()) => notices::step_with(&pass, &mut notice_state, &mut notice_effects).await,
+        Err(error) => Err(error.into()),
+    };
+    match notice_actions {
         Ok(actions) => {
             apply(binding, actions, &mut report).await?;
             if report.fenced {
@@ -298,13 +327,30 @@ pub async fn run_binding<V: ExtrasView>(
         return;
     }
     let started = std::time::Instant::now();
+    let mut revision = 0;
+    let mut binding = binding.clone();
     while !*stop.borrow() {
         let now_ms = std::time::SystemTime::now()
             .duration_since(std::time::UNIX_EPOCH)
             .map_or(0, |elapsed| elapsed.as_millis() as i64);
         let monotonic_ms = started.elapsed().as_millis() as i64;
-        // A failed pass is retried at the next one.
-        let _ = drive_and_apply(binding, view, state, effects, now_ms, monotonic_ms).await;
+        // A policy read or pass that fails is retried on the next tick.
+        if let Ok(stored) = binding.store.whatsapp_egress_policy(&binding.scope).await {
+            if stored.revision > 0 {
+                if stored.revision != revision {
+                    revision = stored.revision;
+                    binding.policy.apply_reviewed(stored.settings);
+                    binding.sources.audience = binding.policy.audience();
+                    binding.sources.relay = binding.policy.relay.clone();
+                    binding.sources.work_notices = binding.policy.ledger_work_notices();
+                    let shared = state.work.notices.clone();
+                    *shared.lock().await = Default::default();
+                    *state = ObserverState::default();
+                    state.work.notices = shared;
+                }
+                let _ = drive_and_apply(&binding, view, state, effects, now_ms, monotonic_ms).await;
+            }
+        }
         let _ = tokio::time::timeout(config.pass, stop.changed()).await;
     }
 }

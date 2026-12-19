@@ -364,7 +364,7 @@ class Ledger:
                 data["reply_to"] = quoted
             if author:
                 data["author"] = {k: author[k] for k in ("role", "id", "label", "labelled", "phone", "source",
-                                                        "group_mirror", "connected_assistant_label")
+                                                        "group_mirror", "connected_assistant_label", "sender_ref", "group_reply")
                                   if author.get(k) is not None}
             from . import needs_you
             needs_you.capture(db, data)

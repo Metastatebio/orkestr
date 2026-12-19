@@ -1,5 +1,5 @@
 #!/bin/sh
 # Health probe: the package has no runner entry points until Core can dispatch
 # a run-less host-tool call and keep its result (see README.md).
-echo "not installable: needs Core-initiated dispatch with result custody" >&2
+echo "not installable: model-switch Root runner is unqualified" >&2
 exit 1

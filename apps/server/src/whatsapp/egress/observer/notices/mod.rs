@@ -13,6 +13,7 @@
 
 mod bridge;
 pub mod effects;
+pub(super) mod local;
 pub(in crate::whatsapp::egress) mod restore;
 
 use super::{Action, CoreAction, CoreView, EgressLedger, ObserverError, Pass};
@@ -58,6 +59,8 @@ pub struct State {
     pub rows: Vec<InputState>,
     /// The last listed input sequence.
     pub after_sequence: i64,
+    pub local_after: i64,
+    pub local_inputs: BTreeMap<String, orkestr_v2_store_sqlite::whatsapp_egress::LocalInput>,
     /// The chat language memory (`notices.remember`).
     pub recent: Vec<Lang>,
     /// Model alert cooldowns by model.
@@ -117,8 +120,12 @@ pub async fn step_with<V: CoreView, E: Effects>(
     effects: &mut E,
 ) -> Result<Vec<Action>, ObserverError> {
     discover(pass, state).await?;
+    local::discover(pass, state).await?;
     for row in state.rows.iter_mut().filter(|row| row.phase != "completed") {
-        if final_export(pass.ledger, &row.remote_id) {
+        if final_export(pass.ledger, &row.remote_id)
+            || (state.local_inputs.contains_key(&row.remote_id)
+                && local::refusal_queued(pass.ledger, &row.remote_id))
+        {
             row.phase = "completed".into();
         }
     }
@@ -202,6 +209,7 @@ pub async fn step_with<V: CoreView, E: Effects>(
         recent: state.recent.clone(),
     };
     let now = pass.now_ms as f64 / 1000.0;
+    effects.recovery_source(&head.remote_id);
     let (outcome, exports) = {
         let mut core = bridge::Bridge::new(pass, state, effects);
         let mut recovery_pass = recovery::Pass::new(&mut core, &binding, now);
@@ -216,7 +224,14 @@ pub async fn step_with<V: CoreView, E: Effects>(
         (outcome, std::mem::take(&mut recovery_pass.exports))
     };
     let mut actions = Vec::new();
-    for output in exports.iter().filter_map(|export| output(pass, export)) {
+    for export in &exports {
+        let rendered = match state.local_inputs.get(&export.input_id) {
+            Some(input) => local::output(pass, input, export, &state.recent).await?,
+            None => output(pass, export),
+        };
+        let Some(output) = rendered else {
+            continue;
+        };
         if !pass
             .ledger
             .contains(output.kind.id, &output.export_id.to_string())
@@ -458,6 +473,7 @@ fn prune(state: &mut State) {
     state.rows.retain(|row| {
         if excess > 0 && row.phase == "completed" {
             excess -= 1;
+            state.local_inputs.remove(&row.remote_id);
             return false;
         }
         true

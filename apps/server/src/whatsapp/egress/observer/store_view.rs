@@ -60,6 +60,17 @@ fn intake(error: StoreError) -> ViewError {
 }
 
 impl CoreView for StoreView<'_> {
+    async fn local_inputs(
+        &self,
+        after: i64,
+        limit: u16,
+    ) -> ViewResult<Vec<orkestr_v2_store_sqlite::whatsapp_egress::LocalInput>> {
+        self.store
+            .whatsapp_local_inputs(&self.owner, &self.conversation, after, limit)
+            .await
+            .map_err(runtime)
+    }
+
     async fn whatsapp_recovery(
         &self,
         input: &str,
