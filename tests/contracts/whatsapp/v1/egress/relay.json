@@ -1347,6 +1347,150 @@
    "expect": "Answer\n\ndbg: m\nline two"
   },
   {
+   "name": "strip_empty",
+   "fn": "strip",
+   "text": "",
+   "expect": ""
+  },
+  {
+   "name": "strip_whitespace_only",
+   "fn": "strip",
+   "text": " \n\t﻿　 ",
+   "expect": ""
+  },
+  {
+   "name": "strip_footer_only_padded",
+   "fn": "strip",
+   "text": " \n\n\tdbg: x\n ",
+   "expect": "dbg: x"
+  },
+  {
+   "name": "strip_footer_only_bom",
+   "fn": "strip",
+   "text": "﻿\ndbg: x﻿",
+   "expect": ""
+  },
+  {
+   "name": "strip_footer_only_nel_before",
+   "fn": "strip",
+   "text": "\ndbg: x",
+   "expect": ""
+  },
+  {
+   "name": "strip_footer_only_nel_after",
+   "fn": "strip",
+   "text": "\ndbg: x\n",
+   "expect": "dbg: x\n"
+  },
+  {
+   "name": "strip_footer_only_ideographic_space",
+   "fn": "strip",
+   "text": "　\ndbg: x",
+   "expect": ""
+  },
+  {
+   "name": "strip_footer_only_crlf",
+   "fn": "strip",
+   "text": "\r\ndbg: x\r\n",
+   "expect": ""
+  },
+  {
+   "name": "strip_footer_only_indented",
+   "fn": "strip",
+   "text": "  dbg: x",
+   "expect": "dbg: x"
+  },
+  {
+   "name": "strip_nbsp_before_footer",
+   "fn": "strip",
+   "text": "Answer \ndbg: x",
+   "expect": "Answer"
+  },
+  {
+   "name": "strip_nbsp_inside_footer_line",
+   "fn": "strip",
+   "text": "Answer \n dbg: x",
+   "expect": "Answer \n dbg: x"
+  },
+  {
+   "name": "strip_line_separator_not_newline",
+   "fn": "strip",
+   "text": "Answer dbg: x",
+   "expect": "Answer dbg: x"
+  },
+  {
+   "name": "strip_eight_stacked",
+   "fn": "strip",
+   "text": [
+    "Answer",
+    {
+     "repeat": "\ndbg: x",
+     "times": 8
+    }
+   ],
+   "expect": "Answer"
+  },
+  {
+   "name": "strip_only_stacked",
+   "fn": "strip",
+   "text": {
+    "repeat": "\ndbg: x",
+    "times": 3
+   },
+   "expect": ""
+  },
+  {
+   "name": "strip_only_nine_stacked",
+   "fn": "strip",
+   "text": {
+    "repeat": "\ndbg: x",
+    "times": 9
+   },
+   "expect": "dbg: x"
+  },
+  {
+   "name": "strip_only_quota_help",
+   "fn": "strip",
+   "text": "\ncodex 5h\nclaude 1\nq: 0 help:/help",
+   "expect": ""
+  },
+  {
+   "name": "strip_quota_help_provider_first_line",
+   "fn": "strip",
+   "text": "codex 5h\nq: 0 help:/help",
+   "expect": "codex 5h"
+  },
+  {
+   "name": "strip_quota_help_two_providers_first_line",
+   "fn": "strip",
+   "text": "codex a\nclaude b\nq: 1 help:/help",
+   "expect": "codex a"
+  },
+  {
+   "name": "strip_header_first_line_help",
+   "fn": "strip",
+   "text": "dbg: h\nq: 1 help:/help",
+   "expect": "dbg: h"
+  },
+  {
+   "name": "strip_header_first_line_provider_help",
+   "fn": "strip",
+   "text": "dbg: h\ncodex a\nq: 1 help:/help",
+   "expect": "dbg: h"
+  },
+  {
+   "name": "strip_header_first_line_no_help",
+   "fn": "strip",
+   "text": "dbg: h\ncodex a\nq: 1",
+   "expect": "dbg: h\ncodex a\nq: 1"
+  },
+  {
+   "name": "strip_bom_body_nel_footer",
+   "fn": "strip",
+   "text": "﻿Answer\n\ndbg: x﻿\n",
+   "expect": "Answer"
+  },
+  {
    "name": "preview_random_0",
    "fn": "preview",
    "text": "́\n\n😀a🇩word🏽🇪?क\n\n…\n? \t\n\n　”्\t🇪?ष‍क 😀!word﻿‍🏽 👍!…)\"‍👩क”\"",
@@ -1870,6 +2014,150 @@
    "fn": "strip",
    "text": "codex 5h\r\n🤖 c",
    "expect": "codex 5h"
+  },
+  {
+   "name": "strip_edge_random_0",
+   "fn": "strip",
+   "text": "🤖 e",
+   "expect": "🤖 e"
+  },
+  {
+   "name": "strip_edge_random_1",
+   "fn": "strip",
+   "text": "q: 3 help:/help\nBody\ncodex 1\n🤖 e\n ",
+   "expect": "q: 3 help:/help\nBody\ncodex 1"
+  },
+  {
+   "name": "strip_edge_random_2",
+   "fn": "strip",
+   "text": "codex 1\n🤖 e\n\ndbg: a",
+   "expect": "codex 1"
+  },
+  {
+   "name": "strip_edge_random_3",
+   "fn": "strip",
+   "text": "queue: 4\r\nq: 3 help:/help\r\n",
+   "expect": "queue: 4"
+  },
+  {
+   "name": "strip_edge_random_4",
+   "fn": "strip",
+   "text": "\nBody\n\n🤖 e",
+   "expect": "\nBody\n"
+  },
+  {
+   "name": "strip_edge_random_5",
+   "fn": "strip",
+   "text": "\nclaude 2\ncodex 1\n　",
+   "expect": "claude 2\ncodex 1"
+  },
+  {
+   "name": "strip_edge_random_6",
+   "fn": "strip",
+   "text": "q: 3 help:/help\n \ndbg: a\n \n﻿\n \n　\n \n﻿",
+   "expect": "q: 3 help:/help"
+  },
+  {
+   "name": "strip_edge_random_7",
+   "fn": "strip",
+   "text": "　\n",
+   "expect": ""
+  },
+  {
+   "name": "strip_edge_random_8",
+   "fn": "strip",
+   "text": "dbg: a\ncodex 1\ndbg: a\n\n　",
+   "expect": "dbg: a\ncodex 1\ndbg: a\n"
+  },
+  {
+   "name": "strip_edge_random_9",
+   "fn": "strip",
+   "text": "",
+   "expect": ""
+  },
+  {
+   "name": "strip_edge_random_10",
+   "fn": "strip",
+   "text": "q: 3 help:/help",
+   "expect": "q: 3 help:/help"
+  },
+  {
+   "name": "strip_edge_random_11",
+   "fn": "strip",
+   "text": "🤖 e\r\ndbg: a\r\n　",
+   "expect": "🤖 e"
+  },
+  {
+   "name": "strip_edge_random_12",
+   "fn": "strip",
+   "text": "　\r\n　",
+   "expect": ""
+  },
+  {
+   "name": "strip_edge_random_13",
+   "fn": "strip",
+   "text": "\nBody\nBody",
+   "expect": "Body\nBody"
+  },
+  {
+   "name": "strip_edge_random_14",
+   "fn": "strip",
+   "text": "q: 3 help:/help\n \ncodex 1",
+   "expect": "q: 3 help:/help\n \ncodex 1"
+  },
+  {
+   "name": "strip_edge_random_15",
+   "fn": "strip",
+   "text": " \r\n﻿\r\n　",
+   "expect": ""
+  },
+  {
+   "name": "strip_edge_random_16",
+   "fn": "strip",
+   "text": "claude 2\nclaude 2\nq: 3 help:/help\n\n",
+   "expect": "claude 2\nclaude 2\nq: 3 help:/help\n"
+  },
+  {
+   "name": "strip_edge_random_17",
+   "fn": "strip",
+   "text": "dbg: a",
+   "expect": "dbg: a"
+  },
+  {
+   "name": "strip_edge_random_18",
+   "fn": "strip",
+   "text": "🤖 e\n\n🤖 e\n　",
+   "expect": "🤖 e\n"
+  },
+  {
+   "name": "strip_edge_random_19",
+   "fn": "strip",
+   "text": "🤖 e\n﻿",
+   "expect": "🤖 e"
+  },
+  {
+   "name": "strip_edge_random_20",
+   "fn": "strip",
+   "text": " \n \n🤖 e",
+   "expect": ""
+  },
+  {
+   "name": "strip_edge_random_21",
+   "fn": "strip",
+   "text": " \r\nq: 3 help:/help\r\ncodex 1",
+   "expect": "q: 3 help:/help\r\ncodex 1"
+  },
+  {
+   "name": "strip_edge_random_22",
+   "fn": "strip",
+   "text": " \r\nq: 3 help:/help\r\n　",
+   "expect": ""
+  },
+  {
+   "name": "strip_edge_random_23",
+   "fn": "strip",
+   "text": "q: 3 help:/help\nclaude 2\ncodex 1",
+   "expect": "q: 3 help:/help\nclaude 2\ncodex 1"
   },
   {
    "name": "chunks_short_plain",

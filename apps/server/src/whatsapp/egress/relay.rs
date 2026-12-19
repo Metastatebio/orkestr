@@ -533,6 +533,8 @@ fn strip16(text: &[u16]) -> Vec<u16> {
 /// Start of the trailing debug footer match: a layer or "dbg:" line, up to two
 /// provider lines and an optional queue line, or (without a header) provider
 /// lines over a queue line ending in "help:/help". Case-insensitive (ASCII).
+/// Either form starts at a line break, so its first line is never the text's
+/// first line; the header-less form then keeps one provider line fewer.
 fn strip_start(text: &[u16]) -> Option<usize> {
     let end = trim_end(text).len();
     if end == 0 {
@@ -546,29 +548,29 @@ fn strip_start(text: &[u16]) -> Option<usize> {
     let line = move |(start, end): (usize, usize)| &text[start..end];
     let last = line_at(end);
     let queue = queue_line(line(last), true);
-    let mut first = last.0;
+    // Line starts from the bottom: the queue line, then up to two provider lines.
+    let mut starts = if queue { vec![last.0] } else { Vec::new() };
     let mut next = if queue { above(last) } else { Some(last) };
-    let mut providers = 0;
-    while providers < 2 {
+    while starts.len() < usize::from(queue) + 2 {
         let Some(row) = next.filter(|row| provider_line(line(*row), true)) else {
             break;
         };
-        first = row.0;
+        starts.push(row.0);
         next = above(row);
-        providers += 1;
     }
-    if let Some(row) = next.filter(|row| {
-        STRIP_HEADERS
-            .iter()
-            .any(|header| starts_with_ascii(line(*row), header, true))
-    }) {
-        first = row.0;
-    } else if !(queue && ends_with_ascii(line(last), "help:/help", true)) {
-        return None;
-    }
-    if first == 0 {
-        return None;
-    }
+    let header = next.filter(|row| {
+        row.0 > 0
+            && STRIP_HEADERS
+                .iter()
+                .any(|header| starts_with_ascii(line(*row), header, true))
+    });
+    let first = match header {
+        Some(row) => row.0,
+        None if queue && ends_with_ascii(line(last), "help:/help", true) => {
+            starts.into_iter().rev().find(|start| *start > 0)?
+        }
+        None => return None,
+    };
     let mut start = first - 1;
     while start > 0 && is_space(text[start - 1]) {
         start -= 1;
