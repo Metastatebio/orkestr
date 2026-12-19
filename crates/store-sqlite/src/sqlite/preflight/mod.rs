@@ -1,7 +1,11 @@
 //! Inspect a consistent, expendable DB/WAL snapshot before opening an existing source.
 //! The caller controls the database directory.
 use super::{OpenError, OpenResult, StoreError};
-use sqlx::{migrate::Migrate, sqlite::SqliteConnectOptions, Connection, Row, SqliteConnection};
+use sqlx::{
+    migrate::{Migrate, Migration, MigrationType, Migrator},
+    sqlite::SqliteConnectOptions,
+    Connection, Row, SqliteConnection,
+};
 use std::{
     fs,
     io::ErrorKind,
@@ -11,6 +15,43 @@ use uuid::Uuid;
 
 #[cfg(unix)]
 mod snapshot;
+
+/// Exact R-I checkpoint SQL from Product #81 at 2709558b. It is recognized
+/// when already applied, while R-J can still upgrade directly from 0143.
+pub(crate) fn mcp_oauth_checkpoint() -> Migration {
+    Migration::new(
+        144,
+        "mcp oauth".into(),
+        MigrationType::Simple,
+        include_str!("0144_mcp_oauth.fixture.sql").into(),
+        false,
+    )
+}
+
+fn migrations(has_mcp_oauth_checkpoint: bool) -> Migrator {
+    let mut migrator = sqlx::migrate!("./migrations");
+    if has_mcp_oauth_checkpoint && !migrator.version_exists(144) {
+        let migrations = migrator.migrations.to_mut();
+        let index = migrations.partition_point(|migration| migration.version < 144);
+        migrations.insert(index, mcp_oauth_checkpoint());
+    }
+    migrator
+}
+
+pub(super) async fn apply(connection: &mut SqliteConnection) -> OpenResult<()> {
+    connection
+        .ensure_migrations_table()
+        .await
+        .map_err(OpenError::db)?;
+    let applied = connection
+        .list_applied_migrations()
+        .await
+        .map_err(OpenError::db)?;
+    migrations(applied.iter().any(|migration| migration.version == 144))
+        .run(connection)
+        .await
+        .map_err(OpenError::db)
+}
 
 async fn snapshot(path: &Path) -> OpenResult<Scratch> {
     #[cfg(unix)]
@@ -96,7 +137,6 @@ pub(super) async fn current(path: &Path) -> OpenResult<()> {
 /// it. Reads an expendable copy like `inspect`; never touches the source, its
 /// sidecars or any recovery state. Any doubt answers `None`.
 pub(super) async fn newer_schema(path: &Path) -> Option<(usize, usize)> {
-    let known = sqlx::migrate!("./migrations").iter().count();
     crate::paths::validate(path).ok()?;
     if !path.try_exists().ok()? || sidecar(path, "-journal").try_exists().ok()? {
         return None;
@@ -110,12 +150,13 @@ pub(super) async fn newer_schema(path: &Path) -> Option<(usize, usize)> {
     ))
     .await
     .ok()?;
-    let recorded: Option<i64> = sqlx::query_scalar("SELECT count(*) FROM _sqlx_migrations")
-        .fetch_one(&mut probe)
-        .await
-        .ok();
+    let applied = probe.list_applied_migrations().await.ok();
     let _ = probe.close().await;
-    let recorded = usize::try_from(recorded?).ok()?;
+    let applied = applied?;
+    let known = migrations(applied.iter().any(|migration| migration.version == 144))
+        .iter()
+        .count();
+    let recorded = applied.len();
     (recorded > known).then_some((recorded, known))
 }
 
@@ -139,23 +180,15 @@ async fn inspect(path: &Path, current_only: bool) -> OpenResult<()> {
     .await
     .map_err(OpenError::db)?;
     let result: OpenResult<()> = async {
-        identify(&mut probe).await?;
+        let (migrator, count) = identify(&mut probe).await?;
         if current_only {
-            let count: i64 = sqlx::query_scalar("SELECT count(*) FROM _sqlx_migrations")
-                .fetch_one(&mut probe)
-                .await
-                .map_err(OpenError::db)?;
-            if count as usize != sqlx::migrate!("./migrations").iter().count() {
+            if count != migrator.iter().count() {
                 return Err(StoreError::Invalid.into());
             }
-        }
-        // Rehearse all pending upgrades on the disposable copy, including data
-        // constraints and inbound foreign keys, before writable source open.
-        if !current_only {
-            sqlx::migrate!("./migrations")
-                .run(&mut probe)
-                .await
-                .map_err(OpenError::db)?;
+        } else {
+            // Rehearse all pending upgrades on the disposable copy, including
+            // data constraints and inbound foreign keys, before writable open.
+            migrator.run(&mut probe).await.map_err(OpenError::db)?;
         }
         let violations = sqlx::query("PRAGMA foreign_key_check")
             .fetch_all(&mut probe)
@@ -185,7 +218,7 @@ async fn schema(connection: &mut SqliteConnection) -> OpenResult<Vec<(String, St
         .map(|r| (r.get(0), r.get(1), r.get(2)))
         .collect())
 }
-async fn identify(probe: &mut SqliteConnection) -> OpenResult<()> {
+async fn identify(probe: &mut SqliteConnection) -> OpenResult<(Migrator, usize)> {
     let mode: String = sqlx::query_scalar("PRAGMA journal_mode")
         .fetch_one(&mut *probe)
         .await
@@ -199,7 +232,7 @@ async fn identify(probe: &mut SqliteConnection) -> OpenResult<()> {
     .fetch_all(&mut *probe)
     .await
     .map_err(OpenError::db)?;
-    let migrator = sqlx::migrate!("./migrations");
+    let migrator = migrations(rows.iter().any(|row| row.get::<i64, _>("version") == 144));
     if rows.is_empty() || rows.len() > migrator.iter().count() {
         return Err(StoreError::Invalid.into());
     }
@@ -228,7 +261,7 @@ async fn identify(probe: &mut SqliteConnection) -> OpenResult<()> {
     let matches = schema(probe).await? == schema(&mut expected).await?;
     expected.close().await.map_err(OpenError::db)?;
     if matches {
-        Ok(())
+        Ok((migrator, rows.len()))
     } else {
         Err(StoreError::Invalid.into())
     }

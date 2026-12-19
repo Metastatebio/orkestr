@@ -91,7 +91,7 @@ CREATE TABLE mcp_bridge_changes (
     owner_id TEXT NOT NULL REFERENCES mcp_bridge_journal(owner_id),
     cursor INTEGER NOT NULL CHECK (cursor BETWEEN 1 AND 9007199254740991),
     thread_id TEXT NOT NULL CHECK (length(thread_id) BETWEEN 1 AND 128),
-    message_id TEXT NOT NULL CHECK (length(message_id) BETWEEN 1 AND 128),
+    message_id TEXT NOT NULL CHECK (length(message_id) BETWEEN 1 AND 160),
     kind TEXT NOT NULL CHECK (kind IN ('message.created', 'message.updated', 'message.deleted')),
     origin_agent_id TEXT CHECK (origin_agent_id IS NULL OR length(origin_agent_id) BETWEEN 1 AND 100),
     PRIMARY KEY (owner_id, cursor)
