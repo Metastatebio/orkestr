@@ -243,12 +243,18 @@ fn coverage(case: &Case) -> Vec<ProducerCoverage> {
         ("legacy_rediscovery", Default::default()),
     ]
     .into_iter()
-    .map(|(producer, exports)| ProducerCoverage {
-        binding_id: case.route.binding_id.clone(),
-        producer: producer.to_owned(),
-        through: 1,
-        source_digest: MANIFEST.into(),
-        exports,
+    .map(|(producer, exports)| {
+        let mut row = ProducerCoverage {
+            binding_id: case.route.binding_id.clone(),
+            producer: producer.to_owned(),
+            through: 1,
+            source_digest: String::new(),
+            exports,
+        };
+        row.source_digest = row
+            .export_digest(i64::from(row.producer != "reply"))
+            .unwrap();
+        row
     })
     .collect()
 }
@@ -586,7 +592,33 @@ async fn empty_binding_is_sealed_with_explicit_coverage_and_policy_projection() 
     let mut empty = coverage(&case);
     empty[0].exports.clear();
     let mut tx = fence(&case).await;
-    let sealed = seal(&case, &mut tx, &empty).await.unwrap();
+    // A caller cannot turn a nonempty frozen window into an empty one.
+    assert!(seal(&case, &mut tx, &empty).await.is_err());
+    let frozen: Vec<_> = empty
+        .iter_mut()
+        .map(|row| {
+            row.source_digest = row
+                .export_digest(i64::from(row.producer != "reply"))
+                .unwrap();
+            ProducerFence {
+                binding_id: row.binding_id.clone(),
+                producer: row.producer.clone(),
+                through: row.through,
+                source_digest: row.source_digest.clone(),
+            }
+        })
+        .collect();
+    let sealed = seal_whatsapp_reversal_in(
+        &mut tx,
+        &case.route.account_id,
+        7,
+        MANIFEST,
+        2,
+        &frozen,
+        &empty,
+    )
+    .await
+    .unwrap();
     assert!(sealed.inventory.receipts.is_empty());
     let policy = &sealed.inventory.policies[0];
     assert_eq!(policy.scope, case.route);

@@ -79,6 +79,7 @@ CREATE TABLE message_local_origins (
     label TEXT NOT NULL CHECK(length(label) BETWEEN 1 AND 64),
     source TEXT NOT NULL CHECK(length(source) BETWEEN 1 AND 64),
     sender_ref TEXT CHECK(length(sender_ref) BETWEEN 1 AND 256),
+    request_text TEXT CHECK(length(CAST(request_text AS BLOB)) <= 65536),
     group_mirror INTEGER NOT NULL CHECK(group_mirror IN (0,1)),
     connected_assistant_label TEXT CHECK(length(connected_assistant_label) BETWEEN 1 AND 40)
 ) STRICT;

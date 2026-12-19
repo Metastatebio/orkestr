@@ -18,6 +18,21 @@ pub struct ProducerCoverage {
     pub exports: BTreeSet<String>,
 }
 
+impl ProducerCoverage {
+    /// Digest the authoritative export identities in this fenced source interval.
+    /// The frozen source enumerator computes this before filtering or adoption.
+    pub fn export_digest(&self, after: i64) -> Result<String> {
+        canonical_digest(&(
+            1,
+            &self.binding_id,
+            &self.producer,
+            after,
+            self.through,
+            &self.exports,
+        ))
+    }
+}
+
 /// End cursor and snapshot identity sampled from a frozen producer
 /// independently of the enumerator's replay progress.
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
@@ -256,7 +271,8 @@ fn checked_coverage<'a>(
     let mut actual = BTreeMap::new();
     for window in coverage {
         let key = (window.binding_id.clone(), window.producer.clone());
-        if !valid_digest(&window.source_digest)
+        let after = **expected.get(&key).ok_or(RuntimeStoreError::Conflict)?;
+        if window.source_digest != window.export_digest(after)?
             || frozen.get(&key).is_none_or(|fence| {
                 window.through != fence.through || window.source_digest != fence.source_digest
             })
