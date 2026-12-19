@@ -936,6 +936,18 @@ no access. The write also verifies that intake attributed the source to the
 owner in this conversation and recorded provenance for the same adapter
 credential. The source is Core’s admitted message ID.
 
+`POST /api/v2/conversations/{id}/ledger/whatsapp/goals/sources` gives the
+adapter that source without a provider turn. It takes the flat command without
+`source_message_id` and a non-nil UUID `command_id`, records the command's
+canonical words as an owner message with the adapter's provenance, and retires
+its inbox row in the same transaction (retirement reason
+`whatsapp_goal_source`, request key `whatsapp_goal_source:<command_id>`). It
+returns `{message_id}`, 201 on creation and 200 on exact replay; a changed
+body for the same key is `ledger_source_key_conflict`. The command route
+accepts a registered goal source only for its own command ID and words, never
+a Tasks source (`ledger_source_not_goal_command`), and the request binder
+skips goal sources.
+
 Owner mutations use the same goal authoring and history rules as Task Center.
 Enrollment is required and `goals_enabled` can be false. A goal number is
 resolved against the current order inside the write transaction. An exact goal

@@ -1,0 +1,95 @@
+{
+  "description": "Conversation-scoped Core routes the WhatsApp adapter's RustClient may call, and the adapter's goal command sequence. The adapter tests check that this list equals RustClient's route allowlist and that goals_command sends these bodies; the Core tests check that Core routes every entry and applies the sequence.",
+  "prefix": "/api/v2/conversations/{id}",
+  "routes": [
+    {"method": "GET", "path": ""},
+    {"method": "GET", "path": "/accepted-results"},
+    {"method": "GET", "path": "/capabilities/caps"},
+    {"method": "GET", "path": "/events"},
+    {"method": "GET", "path": "/execution"},
+    {"method": "GET", "path": "/fast/execution"},
+    {"method": "GET", "path": "/held-inputs"},
+    {"method": "GET", "path": "/intelligence"},
+    {"method": "GET", "path": "/ledger/whatsapp-activity"},
+    {"method": "GET", "path": "/ledger/whatsapp-status"},
+    {"method": "GET", "path": "/ledger/whatsapp/goals"},
+    {"method": "GET", "path": "/ledger/whatsapp/tasks"},
+    {"method": "GET", "path": "/posts"},
+    {"method": "GET", "path": "/settings"},
+    {"method": "GET", "path": "/thread-ask-inputs"},
+    {"method": "GET", "path": "/timer-digests"},
+    {"method": "GET", "path": "/timer-inputs"},
+    {"method": "GET", "path": "/window"},
+    {"method": "GET", "path": "/window/queue"},
+    {"method": "POST", "path": "/accept"},
+    {"method": "POST", "path": "/ledger/whatsapp-footer"},
+    {"method": "POST", "path": "/ledger/whatsapp/goals/commands"},
+    {"method": "POST", "path": "/ledger/whatsapp/goals/sources"},
+    {"method": "POST", "path": "/ledger/whatsapp/tasks/commands"},
+    {"method": "POST", "path": "/ledger/whatsapp/tasks/sources"},
+    {"method": "POST", "path": "/messages"},
+    {"method": "POST", "path": "/settings/render"},
+    {"method": "POST", "path": "/steer"},
+    {"method": "POST", "path": "/timer-outcomes"},
+    {"method": "POST", "path": "/timer-triggers"},
+    {"method": "POST", "path": "/window"}
+  ],
+  "dynamic_routes": [
+    {"method": "GET", "path": "/agent-attachments/{uuid}"},
+    {"method": "GET", "path": "/payloads/{uuid}"},
+    {"method": "GET", "path": "/steering/{key}"},
+    {"method": "POST", "path": "/inputs/{uuid}/retire"},
+    {"method": "POST", "path": "/messages/{uuid}/revisions"},
+    {"method": "POST", "path": "/posts/{uuid}/delivered"},
+    {"method": "POST", "path": "/timer-digests/{uuid}/delivered"}
+  ],
+  "goal_commands": [
+    {
+      "text": "/goal add Sample | done when Public sample",
+      "source": {"kind": "add", "goal_n": null, "fields": {"title": "Sample", "done_when": "Public sample"}},
+      "n": 1,
+      "reply": "Added as goal 1."
+    },
+    {
+      "text": "/goal add Second sample",
+      "source": {"kind": "add", "goal_n": null, "fields": {"title": "Second sample", "done_when": "Complete: Second sample"}},
+      "n": 2,
+      "reply": "Added as goal 2."
+    },
+    {
+      "text": "/goal add Third sample | done when Third result",
+      "source": {"kind": "add", "goal_n": null, "fields": {"title": "Third sample", "done_when": "Third result"}},
+      "n": 3,
+      "reply": "Added as goal 3."
+    },
+    {
+      "text": "/goal 1 edit Updated sample",
+      "source": {"kind": "edit", "goal_n": 1, "fields": {"title": "Updated sample"}},
+      "n": 1,
+      "reply": "Goal 1 updated."
+    },
+    {
+      "text": "/goal 2 pause",
+      "source": {"kind": "pause", "goal_n": 2, "fields": {}},
+      "n": 2,
+      "reply": "Goal 2 paused."
+    },
+    {
+      "text": "/goal 2 done",
+      "source": {"kind": "done", "goal_n": 2, "fields": {}},
+      "n": 2,
+      "reply": "Goal 2 done."
+    },
+    {
+      "text": "/goal 3 first",
+      "source": {"kind": "make_main", "goal_n": 3, "fields": {}},
+      "n": 1,
+      "reply": "Goal 3 is now Goal 1."
+    }
+  ],
+  "goals_after": [
+    {"title": "Third sample", "status": "active"},
+    {"title": "Updated sample", "status": "active"},
+    {"title": "Second sample", "status": "done"}
+  ]
+}

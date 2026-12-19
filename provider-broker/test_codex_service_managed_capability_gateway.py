@@ -490,6 +490,19 @@ class CallGateTests(unittest.TestCase):
         with self.assertRaisesRegex(Refused, 'capability_arguments_bound'):
             gateway.request(gateway.CALL, call(arguments=oversized))
 
+    def test_pattern_must_match_the_whole_argument(self):
+        schema = {'type': 'string', 'pattern': '^wa-[0-9a-f]{20}$'}
+        gateway.validate_arguments(schema, 'wa-' + '0' * 20)
+        for value in ('wa-' + '0' * 20 + '\n', 'x-wa-' + '0' * 20, 'wa-' + '0' * 21):
+            with self.subTest(value=value), self.assertRaisesRegex(Refused, 'capability_arguments_invalid'):
+                gateway.validate_arguments(schema, value)
+        # An unanchored pattern is held to the whole string too.
+        with self.assertRaisesRegex(Refused, 'capability_arguments_invalid'):
+            gateway.validate_arguments({'type': 'string', 'pattern': 'fixture'}, 'fixture-7')
+        lab = Lab(self)
+        lab.grant(LOOKUP)
+        self.assert_nothing_ran(lab, 'capability_arguments_invalid', call(arguments={'sample_id': 'fixture-7\n'}))
+
     def test_unmapped_permissions_and_missing_credentials_refuse_before_authorization(self):
         lab = Lab(self)
         lab.grant(PUBLISH)
