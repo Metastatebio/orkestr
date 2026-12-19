@@ -23,8 +23,11 @@ valid texts above the Core conversation-post limit of 16,000 UTF-8 bytes.
 File operations use the existing connector-files vault and scanners. For an
 unprivileged Core configure `connector_files_socket` to the host-owned Unix peer
 provided by `capabilities/connector.files/mcp_peer.py`. The peer verifies Core's
-UID and accepts only the four delegated file commands. Signed upload URLs go
-through the peer's request body and through the vault tool's stdin.
+UID and permits delegated file reads and staged inbox writes. Signed upload
+URLs go through the peer's request body and the vault tool's stdin. The vault
+holds the scanned file privately until Core admits the message and publishes
+the inbox copy before the executor can see the queued work. Reuse the
+`request_id` after a retry to identify the original message and file.
 
 For WhatsApp, enroll the native Orkestr account with `whatsapp_account_id` and
 the original 64-hex-character `whatsapp_ref_key` to preserve opaque references.

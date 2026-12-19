@@ -54,7 +54,7 @@ def _path(conversation):
 
 
 def import_thread(client, manifest, messages_by_thread, thread_id, conversation=None,
-                  create_name=None, apply=False):
+                  create_name=None, apply=False, refresh_mcp_visibility=False):
     if (conversation is None) == (create_name is None):
         raise ExportError('choose_conversation_or_create_name')
     thread = next((t for t in manifest['threads'] if t['thread_id'] == thread_id), None)
@@ -62,6 +62,13 @@ def import_thread(client, manifest, messages_by_thread, thread_id, conversation=
         raise ExportError('thread_not_in_bundle')
     instance, snapshot = manifest['source_instance'], manifest['snapshot_id']
     messages = messages_by_thread[thread_id]
+    if refresh_mcp_visibility:
+        if conversation is None or any(
+            not (message.get('source_kind') or '').startswith('v1:') for message in messages
+        ):
+            raise ExportError('mcp_visibility_refresh_requires_new_export_and_existing_conversation')
+        # A separate archive preserves the original append-only owner history.
+        instance = 'mcp-visibility-v1'
     oversized = [m['source_message_id'] for m in messages if _size(m) > TRANSPORT_MAX]
     sendable = [m for m in messages if _size(m) <= TRANSPORT_MAX]
     report = {
@@ -111,7 +118,7 @@ def import_thread(client, manifest, messages_by_thread, thread_id, conversation=
                         'quarantined': quarantined, 'quarantined_ids': quarantined_ids}
     report['target_after'] = {k: after[k] for k in ('cursor', 'message_count', 'quarantined', 'checksum')} if after else None
     report['verified'] = verify(after, sendable)
-    if after:
+    if after and not refresh_mcp_visibility:
         report['lineage']['state'] = lineage.record(client, conversation, planned_lineage)
     return report
 

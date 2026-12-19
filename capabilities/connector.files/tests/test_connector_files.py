@@ -35,10 +35,31 @@ def load(name, path):
 
 ocf = load('ocf_under_test', os.path.join(ROOT, 'ocf'))
 dl = load('download_app_under_test', os.path.join(ROOT, 'download_app.py'))
+mcp_peer = load('mcp_peer_under_test', os.path.join(ROOT, 'mcp_peer.py'))
 
 CONV = '11111111-2222-3333-4444-555555555555'
 OTHER = '99999999-2222-3333-4444-555555555555'
 THREAD = 'thread-a'
+
+
+class McpPeer(unittest.TestCase):
+    def test_only_staged_ingest_and_exact_finish_commands_are_allowed(self):
+        prefix = ['--thread', THREAD, '--actor', 'assistant:fixture-grant']
+        receipt = ['--stage-id', 'abc012def3456789']
+        args = ['ingest', *prefix, '--url-stdin', '--name', 'a.txt', '--mime', 'text/plain']
+        url = 'https://files.openai.com/fixture\n'
+        self.assertEqual(mcp_peer.validate({'argv': args + receipt, 'stdin': url})[1], url.encode())
+        with self.assertRaises(ValueError):
+            mcp_peer.validate({'argv': args, 'stdin': url})
+        for operation in ('commit-ingest', 'discard-ingest', 'rollback-ingest'):
+            cmd = [operation, *prefix, *receipt]
+            self.assertEqual(mcp_peer.validate({'argv': cmd, 'stdin': None}), (cmd, b'', 8))
+            with self.assertRaises(ValueError):
+                mcp_peer.validate({'argv': cmd + ['--id', 'fixture'], 'stdin': None})
+            with self.assertRaises(ValueError):
+                mcp_peer.validate({'argv': cmd, 'stdin': url})
+
+
 HAVE_FILE = os.path.exists('/usr/bin/file')
 
 FAKE_CLAM = '#!/bin/sh\nfor a in "$@"; do if [ -f "$a" ] && grep -q FAKEVIRUS "$a"; then exit 1; fi; if [ -d "$a" ] && grep -rq FAKEVIRUS "$a"; then exit 1; fi; done\nexit 0\n'

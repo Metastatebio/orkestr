@@ -77,6 +77,36 @@ def text_of(data):
     return ''
 
 
+# ECMAScript String.trim whitespace (including the BOM, excluding NEL).
+JS_SPACE = '\t\n\v\f\r \xa0\u1680\u2000\u2001\u2002\u2003\u2004\u2005\u2006\u2007\u2008\u2009\u200a\u2028\u2029\u202f\u205f\u3000\ufeff'
+
+
+def js_truthy(value):
+    return value is not None and value != 0 and value != ''
+
+
+def js_string(value):
+    if isinstance(value, list):
+        return ','.join(js_string(item) if item is not None else '' for item in value)
+    return str(value)
+
+
+def bridge_source(data, source):
+    """Encode V1 visibility in archive source metadata, alongside the source."""
+    flags = sum(bit for bit, field in ((1, 'deletedAt'), (2, 'supersededBy'))
+                if js_truthy(data.get(field)))
+    if js_string(data.get('visibility')).strip(JS_SPACE).lower() == 'internal':
+        flags |= 4
+    role, state, phase = (data.get(key) for key in ('role', 'state', 'phase'))
+    if role != 'user' and not (
+        role == 'assistant' and (not js_truthy(state) or state == 'completed')
+        and (not js_truthy(phase) or phase in ('final_answer', 'delegated_comment'))
+        and js_string(data.get('text')).strip(JS_SPACE) != 'NO_REPLY'
+    ):
+        flags |= 8
+    return f'v1:{flags:x}:{source or ""}'
+
+
 # V1 marks a non-owner group participant's input with its verified sender and
 # a non-owner trust level. Their author survives the import as `<label>: `.
 OWNER_ROLES = {'owner', ''}
@@ -189,7 +219,7 @@ def message_of(row, home, thread_id, store):
         'role': role_of(row, data),
         'phase': _clean(row.get('phase') or data.get('phase'), 64, 'invalid_phase'),
         'state': _clean(row.get('state') or data.get('state'), 64, 'invalid_state'),
-        'source_kind': _clean(row.get('source') or data.get('source'), 64, 'invalid_source'),
+        'source_kind': bridge_source(data, _clean(row.get('source') or data.get('source'), 64, 'invalid_source')),
         'created_at': _clean(row.get('created_at') or data.get('createdAt') or data.get('timestamp'), 64, 'invalid_time'),
         'updated_at': _clean(row.get('updated_at') or data.get('updatedAt'), 64, 'invalid_time'),
         'text': authored_text(text_of(data), participant_label(data) if role_of(row, data) == 'user' else None),

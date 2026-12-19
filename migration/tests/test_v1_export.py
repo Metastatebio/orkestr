@@ -1,6 +1,7 @@
 from datetime import datetime, timedelta, timezone
 import hashlib
 import json
+import json
 import os
 from pathlib import Path
 import subprocess
@@ -12,6 +13,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import archive_digest
 import v1_export
+from v1_records import message_of
 from v1_fixture import OTHER_TEXT, SECRET_MARKER, V1Home, private, source_fingerprint
 
 CLI = Path(__file__).resolve().parents[1] / 'thread_history.py'
@@ -60,6 +62,17 @@ class V1ExportTests(unittest.TestCase):
         self.assertEqual(messages['alpha'][0]['created_at'], '2026-01-01T00:00:01.000Z')
         self.assertEqual(thread['checksum'], archive_digest.checksum(messages['alpha']))
         self.assertEqual(loaded['consistency']['method'], 'sqlite_online_backup_readonly')
+
+    def test_pinned_mcp_visibility_flags_survive_archive_mapping(self):
+        repository = CLI.parent.parent
+        path = repository / 'apps/server/src/capability/mcp_oauth/bridge/visibility.json'
+        fixture = json.loads(path.read_text())
+        actual = [
+            message_of({'id': message['id'], 'position': position, 'cursor': position,
+                        'data': json.dumps(message)}, self.home.root, 'thread-fixture', None)[0]
+            for position, message in enumerate(fixture['messages'], 1)
+        ]
+        self.assertEqual(actual, fixture['archived'])
 
     def test_snapshot_identity_is_deterministic_and_changes_with_content(self):
         first = self.export('one')

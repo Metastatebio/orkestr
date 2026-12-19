@@ -40,6 +40,13 @@ pub fn archived_message_canonical(message: &ArchivedMessage) -> Vec<u8> {
         optional(&mut bytes, &attachment.media_type);
         bytes.push(u8::from(attachment.available));
     }
+    if let Some(source) = message
+        .source_kind
+        .as_deref()
+        .filter(|value| value.starts_with("v1:"))
+    {
+        string(&mut bytes, source);
+    }
     bytes
 }
 

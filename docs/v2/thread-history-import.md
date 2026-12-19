@@ -137,3 +137,14 @@ keep them 0700/0600 and delete them after verification.
   not shown, only names and availability.
 - Rollback restores text and roles, not V2 run/worker internals; it is a
   reconciliation archive, not a lossless reverse migration.
+
+## Delegated visibility
+
+The archive records V1's delegated visibility alongside each message's source.
+Core's MCP history serves only rows the V1 read predicate accepted. Existing
+archives without visibility evidence stay in the owner history. Before moving a
+previously archived thread to Core MCP, take a fresh, quiesced V1 export with
+`--include-unsettled` and import it into the existing conversation with
+`v2-import --refresh-mcp-visibility`. Verify the import's checksum and counts
+before switching the edge. The refreshed archive serves the delegated history
+and does not duplicate entries in the owner transcript.

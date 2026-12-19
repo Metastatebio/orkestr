@@ -79,7 +79,7 @@ async fn fixture() -> (TempDir, AppState, Grant, String, ConversationId) {
         role: role.into(),
         phase: None,
         state: Some("completed".into()),
-        source_kind: Some(source.into()),
+        source_kind: Some(format!("v1:0:{source}")),
         created_at: Some(time.into()),
         updated_at: Some(updated.into()),
         text: text.into(),
@@ -332,6 +332,168 @@ async fn absent_grant_revoked_expired_and_disabled_cannot_list_or_call() {
         .0,
         401
     );
+}
+
+#[tokio::test]
+async fn pinned_read_thread_visibility_and_old_archive_refresh() {
+    use orkestr_v2_contracts::{ArchivedImportRequest, ArchivedMessage, OwnerId};
+    let (dir, state, grant, token, conversation) = fixture().await;
+    let data: Value = serde_json::from_str(include_str!("visibility.json")).unwrap();
+    let owner = OwnerId(uuid::Uuid::parse_str(&grant.owner_id).unwrap());
+    let credential = "ab".repeat(32);
+    let messages: Vec<ArchivedMessage> = serde_json::from_value(data["archived"].clone()).unwrap();
+
+    // Older archives retained the source but did not prove visibility.
+    let mut unclassified = messages[1].clone();
+    unclassified.source_position = 3;
+    unclassified.source_kind = Some("webui".into());
+    let import = |source: &str, messages| ArchivedImportRequest {
+        source_instance: source.into(),
+        source_thread_id: "thread-fixture".into(),
+        snapshot_id: "fixture-visibility-snapshot".into(),
+        messages,
+    };
+    state
+        .store
+        .import_archived_history(
+            &credential,
+            &owner,
+            &conversation,
+            &import("fixture-v1", vec![unclassified]),
+        )
+        .await
+        .unwrap();
+    let app = crate::router(state.clone().with_mcp_oauth(dir.path()));
+    let tool = "read_thread";
+    let (_, wire) = request(
+        &app,
+        &token,
+        &modern("tools/call", tool),
+        &modern_body("tools/call", tool, json!({"thread_id":"thread-fixture"})),
+    )
+    .await;
+    assert!(!wire.contains("Internal user"));
+
+    state
+        .store
+        .import_archived_history(
+            &credential,
+            &owner,
+            &conversation,
+            &import("mcp-visibility-v1", messages),
+        )
+        .await
+        .unwrap();
+    let owner_page = state
+        .store
+        .archived_history_page(&credential, &owner, &conversation, 0, 100)
+        .await
+        .unwrap();
+    assert_eq!(owner_page.entries.len(), 3);
+    for case in data["cases"].as_array().unwrap() {
+        let (_, wire) = request(
+            &app,
+            &token,
+            &modern("tools/call", tool),
+            &modern_body("tools/call", tool, case["input"].clone()),
+        )
+        .await;
+        let result = &serde_json::from_str::<Value>(&wire).unwrap()["result"];
+        assert_eq!(result["isError"] == true, case["isError"] == true);
+        let actual: Value =
+            serde_json::from_str(result["content"][0]["text"].as_str().unwrap()).unwrap();
+        assert_eq!(actual, case["expected"], "{}", case["input"]);
+    }
+}
+
+#[tokio::test]
+async fn file_publication_is_after_admission_and_skipped_on_replay() {
+    use orkestr_v2_store_sqlite::mcp_oauth::{Access, SendError, SendRequest};
+    let (_dir, state, _, token, _) = fixture().await;
+    let resource = "http://localhost/mcp";
+    let thread = "thread-fixture";
+    let id = "f.synthetic-file";
+    let request = |text| SendRequest {
+        thread_id: thread,
+        request_id: id,
+        text,
+        deliver_to_whatsapp: true,
+    };
+    let denied = state
+        .store
+        .mcp_send_file(&token, resource, request(" "), now_ms(), || async {
+            panic!("failed admission must leave the file staged")
+        })
+        .await;
+    assert!(matches!(
+        denied,
+        Err(SendError::Code("bridge_message_invalid"))
+    ));
+    let failed = state
+        .store
+        .mcp_send_file(
+            &token,
+            resource,
+            request("Synthetic file notice"),
+            now_ms(),
+            || async { Err("connector_files_failed") },
+        )
+        .await;
+    assert!(matches!(
+        failed,
+        Err(SendError::Code("connector_files_failed"))
+    ));
+    let principal = state
+        .store
+        .mcp_principal(&token, resource, now_ms())
+        .await
+        .unwrap()
+        .unwrap();
+    assert!(state
+        .store
+        .mcp_sent_duplicate(&principal, thread, id)
+        .await
+        .unwrap()
+        .is_none());
+    let first = state
+        .store
+        .mcp_send_file(
+            &token,
+            resource,
+            request("Synthetic file notice"),
+            now_ms(),
+            || async { Ok(()) },
+        )
+        .await
+        .unwrap();
+    let retry = state
+        .store
+        .mcp_send_file(
+            &token,
+            resource,
+            request("Synthetic file notice"),
+            now_ms(),
+            || async { panic!("a replay must use the original file") },
+        )
+        .await
+        .unwrap();
+    assert!(!first.duplicate);
+    assert!(retry.duplicate);
+    assert_eq!(retry.message_id, first.message_id);
+    let target = state
+        .store
+        .mcp_bridge_conversations(&principal.grant, Access::Message)
+        .await
+        .unwrap()
+        .pop()
+        .unwrap();
+    state
+        .store
+        .mcp_rollback_unadmitted_file(&principal, &target, id, || async {
+            panic!("compensation cannot delete a committed file")
+        })
+        .await
+        .unwrap();
 }
 
 #[tokio::test]

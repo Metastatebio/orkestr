@@ -22,7 +22,7 @@ use subtle::ConstantTimeEq;
 
 pub(crate) use bridge_tools::js_trim;
 pub use bridge_tools::{
-    identifier as valid_bridge_id, History, SendError, SendRequest, ThreadSummary,
+    identifier as valid_bridge_id, History, SendError, SendRequest, Sent, ThreadSummary,
 };
 pub use comments::{Comment, CommentError, CommentReceipt, CommentRequest};
 pub use import::{ImportReport, V1Client, V1Files, V1Grant, V1OAuthState, V1Permission, V1Token};

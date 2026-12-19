@@ -72,14 +72,33 @@ pub struct ArchivedMessage {
     pub attachments: Vec<ArchivedAttachment>,
 }
 impl ArchivedMessage {
+    /// Archive metadata written by the V1 mapper, with a visibility bitmask.
+    pub fn v1_source_kind(&self) -> Option<(u8, &str)> {
+        let (flags, source) = self
+            .source_kind
+            .as_deref()?
+            .strip_prefix("v1:")?
+            .split_once(':')?;
+        (flags.len() == 1)
+            .then(|| u8::from_str_radix(flags, 16).ok())
+            .flatten()
+            .map(|flags| (flags, source))
+    }
+
     pub fn is_valid(&self) -> bool {
         label(&self.source_message_id, 256)
             && self.source_position > 0
             && self.source_cursor >= 0
             && role(&self.role)
-            && [&self.phase, &self.state, &self.source_kind]
-                .iter()
-                .all(|v| optional(v, 64))
+            && [&self.phase, &self.state].iter().all(|v| optional(v, 64))
+            && optional(
+                &self.source_kind,
+                if self.v1_source_kind().is_some() {
+                    69
+                } else {
+                    64
+                },
+            )
             && optional(&self.created_at, 64)
             && optional(&self.updated_at, 64)
             && self.text.len() <= ARCHIVED_TEXT_MAX

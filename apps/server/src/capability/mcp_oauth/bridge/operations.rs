@@ -15,6 +15,7 @@ use serde_json::{json, Value};
 use std::time::Duration;
 use tokio::time::Instant;
 
+#[derive(Clone)]
 pub(super) struct Call {
     pub(super) state: AppState,
     pub(super) token: String,
@@ -224,12 +225,16 @@ async fn changes(cx: &Call, principal: &Principal, input: &Value) -> Result<Valu
 }
 
 async fn send(cx: &Call, request: SendRequest<'_>) -> Output {
-    match cx
-        .state
-        .store
-        .mcp_send(&cx.token, &cx.resource, request, now_ms())
-        .await
-    {
+    send_outcome(
+        cx.state
+            .store
+            .mcp_send(&cx.token, &cx.resource, request, now_ms())
+            .await,
+    )
+}
+
+fn send_outcome(result: Result<mcp_oauth::Sent, SendError>) -> Output {
+    match result {
         Ok(receipt) => tools::success(receipt),
         Err(SendError::Code(code)) => tools::error_code(code),
         Err(SendError::RateLimited {
@@ -269,19 +274,56 @@ async fn status(cx: &Call, principal: &Principal, thread: &str) -> Result<Value,
 
 async fn wait(cx: &Call, thread: &str, message: &str, seconds: u32) -> Result<Value, &'static str> {
     let deadline = Instant::now() + Duration::from_secs(u64::from(seconds.clamp(1, 45)));
-    loop {
+    wait_until(deadline, || async {
         let current = cx.current().await.ok_or("bridge_grant_revoked")?;
         let answer = cx
             .state
             .store
             .mcp_sent_state(&current, thread, message)
             .await?;
-        if answer["status"] != "still_working" || Instant::now() >= deadline {
-            current_target(cx, Access::Observe, thread).await?;
+        current_target(cx, Access::Observe, thread).await?;
+        Ok(answer)
+    })
+    .await
+}
+
+async fn wait_until<F: std::future::Future<Output = Result<Value, &'static str>>>(
+    deadline: Instant,
+    mut poll: impl FnMut() -> F,
+) -> Result<Value, &'static str> {
+    loop {
+        let answer = tokio::time::timeout_at(deadline, poll())
+            .await
+            .map_err(|_| "bridge_error")??;
+        if answer["status"] != "still_working" {
             return Ok(answer);
         }
         tokio::time::sleep_until(deadline.min(Instant::now() + Duration::from_secs(1))).await;
+        if Instant::now() >= deadline {
+            return Ok(answer);
+        }
     }
+}
+
+#[cfg(test)]
+#[tokio::test(start_paused = true)]
+async fn slow_final_poll_or_authorization_cannot_exceed_wait_deadline() {
+    let start = Instant::now();
+    let mut polls = 0;
+    let result = wait_until(start + Duration::from_secs(45), || {
+        polls += 1;
+        let last = polls == 45;
+        async move {
+            if last {
+                tokio::time::sleep(Duration::from_secs(60)).await;
+            }
+            Ok(json!({"status":"still_working"}))
+        }
+    })
+    .await;
+    assert_eq!(polls, 45);
+    assert_eq!(result, Err("bridge_error"));
+    assert_eq!(start.elapsed(), Duration::from_secs(45));
 }
 
 fn all_observation(principal: &Principal) -> bool {

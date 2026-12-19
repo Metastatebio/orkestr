@@ -262,17 +262,17 @@ impl Store {
         let ordered = format!(
             "WITH timeline AS (
                SELECT a.source_message_id AS id, a.text, coalesce(a.created_at,'') AS stamp,
-                      a.role, a.source_kind AS source, NULL AS request_key,
+                      a.role, substr(a.source_kind,6) AS source, NULL AS request_key,
                       (SELECT c.origin_agent_id FROM mcp_bridge_changes c
                         WHERE c.owner_id=?1 AND c.thread_id=?3 AND c.message_id=a.source_message_id
                           AND c.origin_agent_id IS NOT NULL ORDER BY c.cursor DESC LIMIT 1) AS agent,
                       0 AS lane, a.source_position AS position
                  FROM archived_history_sources s JOIN archived_history_messages a ON a.source_row=s.row_sequence
                 WHERE s.owner_id=?1 AND s.conversation_id=?2 AND s.source_thread_id=?3
-                  AND s.row_sequence=(SELECT min(x.row_sequence) FROM archived_history_sources x
-                       WHERE x.owner_id=?1 AND x.conversation_id=?2 AND x.source_thread_id=?3)
-                  AND (a.role IN ('user','owner') OR (a.role='assistant' AND coalesce(nullif(a.state,''),'completed')='completed'
-                   AND coalesce(nullif(a.phase,''),'final_answer') IN ('final_answer','delegated_comment')))
+                  AND s.row_sequence=(SELECT x.row_sequence FROM archived_history_sources x
+                       WHERE x.owner_id=?1 AND x.conversation_id=?2 AND x.source_thread_id=?3
+                       ORDER BY x.source_instance='mcp-visibility-v1' DESC, x.row_sequence LIMIT 1)
+                  AND substr(a.source_kind,1,5)='v1:0:'
                UNION ALL
                SELECT m.id, coalesce(v.text,m.text), e.occurred_at, 'user', coalesce(a.author,'api'), m.request_key,
                       NULL, 1, e.sequence
@@ -396,6 +396,74 @@ impl Store {
         request: SendRequest<'_>,
         now: i64,
     ) -> Result<Sent, SendError> {
+        self.mcp_admit_send(
+            bearer,
+            resource,
+            request,
+            now,
+            None::<fn() -> std::future::Ready<_>>,
+        )
+        .await
+    }
+
+    pub async fn mcp_send_file<F, Commit>(
+        &self,
+        bearer: &str,
+        resource: &str,
+        request: SendRequest<'_>,
+        now: i64,
+        commit: Commit,
+    ) -> Result<Sent, SendError>
+    where
+        Commit: FnOnce() -> F,
+        F: std::future::Future<Output = Result<(), &'static str>>,
+    {
+        self.mcp_admit_send(bearer, resource, request, now, Some(commit))
+            .await
+    }
+
+    /// Serialize compensation with a concurrent retry. A committed request
+    /// owns its file even if the caller received an ambiguous commit error.
+    pub async fn mcp_rollback_unadmitted_file<F: std::future::Future<Output = ToolResult<()>>>(
+        &self,
+        principal: &Principal,
+        conversation: &BridgeConversation,
+        request_id: &str,
+        rollback: impl FnOnce() -> F,
+    ) -> ToolResult<()> {
+        let mut tx = self
+            .pool
+            .begin_with("BEGIN IMMEDIATE")
+            .await
+            .map_err(|_| FAILED)?;
+        let committed: bool = sqlx::query_scalar(
+            "SELECT EXISTS(SELECT 1 FROM messages
+                WHERE owner_id=? AND conversation_id=? AND request_key=?)",
+        )
+        .bind(&principal.grant.owner_id)
+        .bind(&conversation.conversation_id)
+        .bind(send_key(&principal.grant.agent_id, request_id, true))
+        .fetch_one(&mut *tx)
+        .await
+        .map_err(|_| FAILED)?;
+        if !committed {
+            rollback().await?;
+        }
+        tx.rollback().await.map_err(|_| FAILED)
+    }
+
+    async fn mcp_admit_send<F, Commit>(
+        &self,
+        bearer: &str,
+        resource: &str,
+        request: SendRequest<'_>,
+        now: i64,
+        commit_file: Option<Commit>,
+    ) -> Result<Sent, SendError>
+    where
+        Commit: FnOnce() -> F,
+        F: std::future::Future<Output = Result<(), &'static str>>,
+    {
         let mut tx = self
             .pool
             .begin_with("BEGIN IMMEDIATE")
@@ -413,6 +481,9 @@ impl Store {
             return Err("insufficient_scope".into());
         }
         let thread = target(&mut tx, &principal, Access::Message, request.thread_id).await?;
+        if commit_file.is_some() && !principal.grant.files.allows(request.thread_id) {
+            return Err("bridge_files_not_granted".into());
+        }
         let text = js_trim(request.text);
         if text.is_empty()
             || text.encode_utf16().count() > 16_000
@@ -524,6 +595,11 @@ impl Store {
         )
         .await
         .map_err(|_| FAILED)?;
+        // Admission and all dependent writes have succeeded. Publish the
+        // staged file before committing and waking the executor.
+        if let Some(commit) = commit_file {
+            commit().await?;
+        }
         self.commit_inbox(tx, &conversation)
             .await
             .map_err(|_| FAILED)?;

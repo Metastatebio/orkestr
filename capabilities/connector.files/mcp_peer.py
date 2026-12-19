@@ -1,4 +1,4 @@
-"""Private Core peer for the connector-file vault's four delegated operations."""
+"""Private Core peer for delegated file reads and staged inbox writes."""
 import argparse
 import concurrent.futures
 import json
@@ -18,6 +18,8 @@ MAX_OUTPUT = 1 << 20
 MAX_REQUEST = 8192
 ID = re.compile(r'[a-zA-Z0-9_.-]{1,160}')
 FILE_ID = re.compile(r'[a-zA-Z0-9][a-zA-Z0-9_.-]{0,127}')
+STAGE_ID = re.compile(r'[0-9a-f]{16}')
+FINISH_INGEST = {'commit-ingest', 'discard-ingest', 'rollback-ingest'}
 MIME = re.compile(r"[a-zA-Z0-9][a-zA-Z0-9!#$&^_.+-]{0,126}/[a-zA-Z0-9][a-zA-Z0-9!#$&^_.+-]{0,126}")
 
 
@@ -25,14 +27,21 @@ def validate(body):
     if not isinstance(body, dict) or set(body) != {'argv', 'stdin'}:
         raise ValueError('request')
     argv, data = body['argv'], body['stdin']
-    if not isinstance(argv, list) or not 5 <= len(argv) <= 11 or any(not isinstance(arg, str) for arg in argv):
+    if not isinstance(argv, list) or not 5 <= len(argv) <= 12 or any(not isinstance(arg, str) for arg in argv):
         raise ValueError('argv')
     cmd, thread_opt, thread, actor_opt, actor, *rest = argv
-    if cmd not in {'list', 'read', 'link', 'ingest'} or thread_opt != '--thread' or actor_opt != '--actor':
+    if cmd not in FINISH_INGEST | {'list', 'read', 'link', 'ingest'} or thread_opt != '--thread' or actor_opt != '--actor':
         raise ValueError('operation')
     if not ID.fullmatch(thread) or not actor.startswith('assistant:') or not ID.fullmatch(actor[10:]):
         raise ValueError('scope')
-    if cmd == 'ingest':
+    if cmd in FINISH_INGEST | {'ingest'}:
+        if len(rest) < 2 or rest[-2] != '--stage-id' or not STAGE_ID.fullmatch(rest[-1]):
+            raise ValueError('stage id')
+        rest = rest[:-2]
+        if cmd in FINISH_INGEST:
+            if rest or data is not None:
+                raise ValueError('finish ingest')
+            return argv, b'', 8
         if len(rest) not in {3, 5} or rest[:2] != ['--url-stdin', '--name']:
             raise ValueError('ingest')
         name = rest[2]
