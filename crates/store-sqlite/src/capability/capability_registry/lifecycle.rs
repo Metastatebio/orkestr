@@ -162,10 +162,28 @@ impl Store {
                     row.proposing_conversation_id.as_deref(),
                     previous.as_ref(),
                 )?;
+                let scope = approved_permissions(manifest)?;
+                if evidence
+                    .approved_permissions_sha256
+                    .as_ref()
+                    .is_some_and(|claimed| *claimed != scope)
+                {
+                    return Err(EVIDENCE);
+                }
+                let carried = carried_approval(previous.as_ref(), tier, evidence, &scope)?;
                 let (issuers, signed, receipt) =
                     authority.as_mut().ok_or(ResourceError::Unauthorized)?;
-                issuers.review(signed, evidence, tier, receipt)?;
-                review(tx, &row, evidence, tier).await?;
+                // A carried owner approval still needs the coordinator review.
+                let signing_tier = if carried.is_some() {
+                    ReviewTier::T1
+                } else {
+                    tier
+                };
+                issuers.review(signed, evidence, signing_tier, receipt)?;
+                let mut recorded = evidence.clone();
+                recorded.owner_approval = recorded.owner_approval.or(carried);
+                recorded.approved_permissions_sha256 = recorded.owner_approval.map(|_| scope);
+                review(tx, &row, &recorded, tier).await?;
                 "reviewed"
             }
             LifecycleAction::Install { evidence }
@@ -378,6 +396,76 @@ fn tier(
     }
 }
 
+/// Core's canonical digest of what an owner approval covers.
+///
+/// Compact JSON with sorted keys and sorted unique values:
+/// `{"grants":[chat scopes],"operations":{name:[permissions]},"permissions":[...],"secrets":[...]}`.
+pub(super) fn approved_permissions(manifest: &ManifestV1) -> Result<EvidenceDigest> {
+    use std::collections::{BTreeMap, BTreeSet};
+
+    #[derive(serde::Serialize)]
+    struct Scope<'a> {
+        grants: BTreeSet<&'a str>,
+        operations: BTreeMap<&'a str, BTreeSet<&'a str>>,
+        permissions: BTreeSet<&'a str>,
+        secrets: BTreeSet<&'a str>,
+    }
+
+    let operations = match &manifest.kind {
+        CapabilityKind::HostTool { operations, .. } => operations
+            .iter()
+            .map(|operation| {
+                let permissions = operation.permissions.iter().map(|p| p.as_str()).collect();
+                (operation.name.as_str(), permissions)
+            })
+            .collect(),
+        _ => BTreeMap::new(),
+    };
+    let scope = Scope {
+        grants: manifest
+            .grants
+            .chats
+            .iter()
+            .map(|chat| chat.as_str())
+            .collect(),
+        operations,
+        permissions: manifest.permissions.iter().map(|p| p.as_str()).collect(),
+        secrets: manifest
+            .secrets
+            .iter()
+            .map(|secret| secret.as_str())
+            .collect(),
+    };
+    crate::digest(&json(&scope)?)
+        .try_into()
+        .map_err(unavailable)
+}
+
+/// The predecessor's owner approval, when it covers exactly this scope.
+fn carried_approval(
+    previous: Option<&VersionRow>,
+    tier: ReviewTier,
+    evidence: &ReviewEvidence,
+    scope: &EvidenceDigest,
+) -> Result<Option<uuid::Uuid>> {
+    let Some(previous) = previous else {
+        return Ok(None);
+    };
+    if tier != ReviewTier::T2
+        || evidence.owner_approval.is_some()
+        || previous.lifecycle()? == CapabilityLifecycle::Retired
+    {
+        return Ok(None);
+    }
+    let Some(review) = previous.review.as_deref() else {
+        return Ok(None);
+    };
+    let review: ReviewEvidence = parse_json(review)?;
+    Ok(review
+        .owner_approval
+        .filter(|_| review.approved_permissions_sha256.as_ref() == Some(scope)))
+}
+
 fn matches_review(evidence: &ReviewEvidence, row: &VersionRow, tier: ReviewTier) -> bool {
     evidence.manifest_sha256.as_str() == row.manifest_sha256
         && (tier == ReviewTier::T0 || evidence.coordinator_review.is_some())
@@ -434,24 +522,36 @@ async fn install(
             return Err(ResourceError::Conflict("capability_version_downgrade"));
         }
         let old_lifecycle = previous.lifecycle()?;
-        if !matches!(
+        // A release installs its package over the running predecessor, which
+        // stays disabled so a later rollback can restore it.
+        let running = matches!(
             old_lifecycle,
-            CapabilityLifecycle::Disabled | CapabilityLifecycle::Retired
-        ) {
+            CapabilityLifecycle::Installed | CapabilityLifecycle::Active
+        );
+        if !running
+            && !matches!(
+                old_lifecycle,
+                CapabilityLifecycle::Disabled | CapabilityLifecycle::Retired
+            )
+        {
             return Err(TRANSITION);
         }
-        if old_lifecycle == CapabilityLifecycle::Disabled
+        if old_lifecycle != CapabilityLifecycle::Retired
             && old_manifest.v1().state.as_ref().map(|s| &s.path)
                 != manifest.state.as_ref().map(|s| &s.path)
         {
             return Err(ResourceError::Conflict("capability_state_custody"));
         }
         drained(tx, previous.seq).await?;
-        sqlx::query("UPDATE capability_versions SET current_install=0 WHERE seq=?")
-            .bind(previous.seq)
-            .execute(&mut **tx)
-            .await
-            .map_err(unavailable)?;
+        sqlx::query(if running {
+            "UPDATE capability_versions SET current_install=0, lifecycle='disabled' WHERE seq=?"
+        } else {
+            "UPDATE capability_versions SET current_install=0 WHERE seq=?"
+        })
+        .bind(previous.seq)
+        .execute(&mut **tx)
+        .await
+        .map_err(unavailable)?;
         event(tx, previous.seq, None, "superseded").await?;
     }
     sqlx::query("UPDATE capability_versions SET package=?, current_install=1, installed_at_ms=?, previous_install_seq=?, lifecycle='installed', rolled_back=0, health_observed_at_ms=NULL,

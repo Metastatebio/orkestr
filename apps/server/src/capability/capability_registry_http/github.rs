@@ -255,6 +255,7 @@ mod tests {
             independent_review: 3,
             coordinator_review: None,
             owner_approval: None,
+            approved_permissions_sha256: None,
         };
         let mut pull: PullRequest = from_value(json!({
             "merged": true, "merge_commit_sha": sha,
