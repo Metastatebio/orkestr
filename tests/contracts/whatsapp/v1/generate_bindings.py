@@ -106,7 +106,7 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--check", action="store_true")
     args = parser.parse_args()
-    for source, output in [("transport", "bindings"), ("ingress", "ingress-bindings")]:
+    for source, output in [("transport", "bindings"), ("ingress", "ingress-bindings"), ("group", "group-bindings")]:
         schema = json.loads((SCHEMAS / f"whatsapp-{source}-v1.json").read_text(encoding="utf-8"))
         for extension, python in [("mts", False), ("py", True)]:
             path = HERE / f"{output}.{extension}"

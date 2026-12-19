@@ -5,21 +5,21 @@ use sha2::{Digest, Sha256};
 use std::sync::{Arc as StdArc, Mutex as StdMutex};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 
-const V1_TOKEN: &str = "ffffffffffffffffffffffff";
-const ADAPTER_TOKEN: &str = "AdapterSyntheticToken0123456789abcdef";
+pub(super) const V1_TOKEN: &str = "ffffffffffffffffffffffff";
+pub(super) const ADAPTER_TOKEN: &str = "AdapterSyntheticToken0123456789abcdef";
 
 /// Synthetic V1 and adapter: records every call; knobs inject refusals.
 #[derive(Default)]
-struct Peer {
-    calls: Vec<(String, String, Value)>,
+pub(super) struct Peer {
+    pub(super) calls: Vec<(String, String, Value)>,
     /// V1 answers thread creation with another thread (a name match).
-    name_taken: bool,
+    pub(super) name_taken: bool,
     /// The adapter refuses the next binding creation.
-    adapter_refuses: bool,
-    threads: std::collections::HashMap<String, Value>,
-    bindings: std::collections::HashMap<String, Value>,
+    pub(super) adapter_refuses: bool,
+    pub(super) threads: std::collections::HashMap<String, Value>,
+    pub(super) bindings: std::collections::HashMap<String, Value>,
 }
-type Shared = StdArc<StdMutex<Peer>>;
+pub(super) type Shared = StdArc<StdMutex<Peer>>;
 
 fn v1(peer: &Shared, method: &str, path: &str, body: &Value) -> (u16, Value) {
     let mut peer = peer.lock().unwrap();
@@ -105,7 +105,7 @@ fn adapter(peer: &Shared, method: &str, path: &str, body: &Value) -> (u16, Value
     }
 }
 
-async fn serve(peer: Shared, token: &'static str, is_adapter: bool) -> String {
+pub(super) async fn serve(peer: Shared, token: &'static str, is_adapter: bool) -> String {
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
     let address = listener.local_addr().unwrap();
     tokio::spawn(async move {
@@ -161,7 +161,7 @@ async fn serve(peer: Shared, token: &'static str, is_adapter: bool) -> String {
     format!("http://{address}")
 }
 
-async fn fixture() -> (std::path::PathBuf, AppState, HeaderMap) {
+pub(super) async fn fixture() -> (std::path::PathBuf, AppState, HeaderMap) {
     let root = std::env::temp_dir().join(format!("whatsapp-chats-{}", Uuid::new_v4()));
     std::fs::create_dir(&root).unwrap();
     let store = Store::open(&root.join("core.sqlite3")).await.unwrap();
@@ -200,7 +200,7 @@ async fn fixture() -> (std::path::PathBuf, AppState, HeaderMap) {
     (root, state, headers)
 }
 
-fn request(id: u128, name: &str) -> WhatsAppChatRequest {
+pub(super) fn request(id: u128, name: &str) -> WhatsAppChatRequest {
     WhatsAppChatRequest {
         client_request_id: Uuid::from_u128(id).to_string(),
         name: name.into(),
@@ -211,7 +211,7 @@ fn request(id: u128, name: &str) -> WhatsAppChatRequest {
     }
 }
 
-async fn post(
+pub(super) async fn post(
     state: &AppState,
     headers: &HeaderMap,
     body: WhatsAppChatRequest,
@@ -225,7 +225,7 @@ async fn post(
     (status, value)
 }
 
-fn count(peer: &Shared, method: &str, prefix: &str) -> usize {
+pub(super) fn count(peer: &Shared, method: &str, prefix: &str) -> usize {
     peer.lock()
         .unwrap()
         .calls

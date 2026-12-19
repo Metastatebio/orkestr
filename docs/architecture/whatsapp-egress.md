@@ -33,14 +33,22 @@ file length and digest again before releasing the bytes.
 
 ## Activation gate
 
-The current leaf can lose its correlated send result after the provider has
-accepted a message. Its later asynchronous ACK contains only a provider
-message ID. An ACK can settle that send after reconnect only when Core
-already recorded the mapping or knew the exact provider ID before invocation.
-The synthetic sender exercises both paths. The current provider integration
-requires a qualified durable identity across that loss window and proof of
-exclusive Legacy handoff before a production connection can be registered.
+The leaf can lose its correlated send result after the provider has accepted
+a message. It records the provider message ID with the binding, send and
+attempt IDs before it reports the result. A later provider ACK carries those
+IDs, even under a new epoch. Core binds the provider ID to that exact attempt
+once and then settles the send by provider ID. A different provider ID for
+the same attempt is contradictory evidence and holds the send. Without the
+correlation, an ACK settles a send only when Core already recorded the mapping
+or knew the exact provider ID before invocation. An unresolved ambiguous send
+holds the binding's later sends for 15 minutes after its last update. When a
+later attempt proceeds, Core records the release and posts one notice in the
+binding's conversation. The original send stays
+ineligible for dispatch and can still settle through a correlated ACK.
+
+The [route switch](whatsapp-route-switch.md) gives the account to exactly one
+of Legacy and Core. No Core component dispatches sends or produces replies over
+the leaf listener yet.
 
 Apply 0141, 0142 and 0143 in separate release steps in order. The 0143 inverse
-requires all six egress tables to be empty. Neither the migration nor this
-server module enrolls a sender.
+requires all six egress tables to be empty. The migration enrolls no sender.

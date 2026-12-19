@@ -237,6 +237,12 @@ async fn serve() -> Result<(), Box<dyn std::error::Error>> {
     if let Some(path) = std::env::var_os(orkestr_v2_server::whatsapp_chats::CONFIG_ENV) {
         state = state.with_whatsapp_chats_file(&PathBuf::from(path))?;
     }
+    // Shared by the Core WhatsApp route and the new-chat routes.
+    let whatsapp_leaf = orkestr_v2_server::whatsapp_leaf_link::LeafHandle::default();
+    #[cfg(unix)]
+    if std::env::var_os(orkestr_v2_server::whatsapp_route::ROUTE_ENV).is_some() {
+        state = state.with_whatsapp_leaf(whatsapp_leaf.clone());
+    }
     // Deep turns without chat rules (web-created conversations) learn the
     // reply attachment command and never link host paths (ORK-794).
     if let Some(rules) = state.deep_house_rules() {
@@ -400,6 +406,11 @@ async fn serve() -> Result<(), Box<dyn std::error::Error>> {
         .map(|(supervisor, bootstrap)| timer_state.start_timers(supervisor, bootstrap));
     #[cfg(target_os = "linux")]
     let postfix = orkestr_v2_server::postfix::PostfixService::from_env(store.clone(), &home)?;
+    // Optional host selector for the Core WhatsApp route; a refusal never stops startup.
+    #[cfg(unix)]
+    let whatsapp_route =
+        orkestr_v2_server::whatsapp_route::WhatsAppRoute::from_env(store.clone(), whatsapp_leaf)
+            .await;
     let (shutdown, mut requested) = tokio::sync::watch::channel(false);
     let mut serving = tokio::spawn(async move {
         // Peer addresses key the authentication limits per source.
@@ -423,6 +434,10 @@ async fn serve() -> Result<(), Box<dyn std::error::Error>> {
     #[cfg(target_os = "linux")]
     if let Some(postfix) = postfix {
         postfix.shutdown().await;
+    }
+    #[cfg(unix)]
+    if let Some(route) = whatsapp_route {
+        route.shutdown().await;
     }
     registry_sweep.abort();
     #[cfg(target_os = "linux")]
