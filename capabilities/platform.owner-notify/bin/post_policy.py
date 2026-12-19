@@ -253,21 +253,32 @@ def berlin(iso, fmt="%H:%M"):
         return iso
 
 
-def render_digest(items, now=None):
+def digest_head(items, now=None, part=None):
+    """Digest heading; part is (index, total) when one digest spans several posts."""
     from zoneinfo import ZoneInfo
     day = datetime.fromtimestamp(now or time.time(), ZoneInfo("Europe/Berlin")).strftime("%d %b")
+    if part:
+        day += ", part %d of %d" % part
     cases = sorted({i["case_id"] for i in items})
-    head = "\U0001f5d2️ Daily digest %s · %d item%s in %d case%s · no impact on you, nothing to decide" % (
+    return "\U0001f5d2️ Daily digest %s · %d item%s in %d case%s · no impact on you, nothing to decide" % (
         day, len(items), "" if len(items) == 1 else "s", len(cases), "" if len(cases) == 1 else "s")
-    blocks = []
-    for i in items[:DIGEST_MAX_ITEMS]:
-        lines = json.loads(i["lines"])
-        rep = " (×%d, last %s)" % (i["count"], berlin(i["last_at"])) if i["count"] > 1 else " (%s)" % berlin(i["first_at"])
-        lines[0] = "%s · %s%s" % (i["case_id"], lines[0], rep)
-        blocks.append("\n".join(lines[:4]))
-    text = head + "\n\n" + "\n\n".join(blocks)
+
+
+def digest_block(i):
+    lines = json.loads(i["lines"])
+    rep = " (×%d, last %s)" % (i["count"], berlin(i["last_at"])) if i["count"] > 1 else " (%s)" % berlin(i["first_at"])
+    lines[0] = "%s · %s%s" % (i["case_id"], lines[0], rep)
+    return "\n".join(lines[:4])
+
+
+def digest_overflow(count):
+    return "+%d more: orkestr-case digest --show" % count
+
+
+def render_digest(items, now=None):
+    text = digest_head(items, now) + "\n\n" + "\n\n".join(digest_block(i) for i in items[:DIGEST_MAX_ITEMS])
     if len(items) > DIGEST_MAX_ITEMS:
-        text += "\n\n+%d more: orkestr-case digest --show" % (len(items) - DIGEST_MAX_ITEMS)
+        text += "\n\n" + digest_overflow(len(items) - DIGEST_MAX_ITEMS)
     return text[:15000]
 
 

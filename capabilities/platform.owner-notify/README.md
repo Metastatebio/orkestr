@@ -15,6 +15,8 @@ classes, owners, route, and the Core `delivery_conversation`. Enroll
 `platform.owner-notify-delivery` with that exact conversation as its qualified
 target and Core alert route. The Product gateway confirms the named post after
 Core commits. The router keeps frozen state through a missing reply and
-retires the batch on the matching receipt.
+retires the batch on the matching receipt. The scheduled digest is frozen as
+one or more posts within the same delivery limit as immediate batches. Parts
+go out in order, and each part retires its digest items on its own receipt.
 
 [Host parity and required interfaces](../source-maps/w1-11e.md)
