@@ -120,9 +120,10 @@ The counts carry no identifiers. When a pass finds a change, the leaf writes
 directory with mode 0600. For each chat, the file lists the provider message ID,
 kind, sender flag, provider time and edit time for operator reconciliation.
 A reported deletion leaves `recent_ids`. For messages already settled, later
-passes report only edits newer than `edits_checked_ms`. An unsettled inbound
-edit is reported regardless of that watermark and settles after the report is
-written. Edit times come from the sender's clock.
+passes report only edits newer than `edits_checked_ms`. The leaf tracks each
+unsettled message's reported edit version separately from that watermark. An
+earlier unconfirmed replay can hold the cursor while the leaf records a later
+edit as reported. Edit times come from the sender's clock.
 
 For the hard switch, set `max_messages_per_chat` to 100. This caps the first
 pass after the cut. Over two months and 68 chats, the sender journal shows at

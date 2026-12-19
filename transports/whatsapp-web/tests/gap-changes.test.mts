@@ -127,6 +127,25 @@ test('a late pending edit is reported even behind a newer edit watermark', async
   assert.equal(state.chats[group].pending_ids, undefined);
 });
 
+test('a later edit is reported once while an earlier replay remains unconfirmed', async t => {
+  const { stateDirectory, options } = await fixture(t, { after_ms: cut, boundary_ids: [] });
+  const waiting = message('waiting-for-body', T + 1);
+  const edited = message('edited-once', T + 2, { editedAt: cut + 3_000 });
+  const editedAgain = message('edited-once', T + 2, { editedAt: cut + 4_000 });
+  for (const [epoch, item, expected] of [
+    ['21', edited, 1], ['22', edited, 0], ['23', editedAgain, 1], ['24', editedAgain, 0],
+  ] as const) {
+    const recovery = await InboundRecovery.open(options);
+    const attempt = session([waiting, item], epoch);
+    recovery.ready(attempt.replay);
+    assert.equal((await recovery.lastPass)?.changes.editedBeforeReplay, expected);
+    assert.deepEqual(attempt.replayed, ['waiting-for-body']);
+    assert.equal(recovery.cursors().get(group)?.after_ms, cut);
+  }
+  assert.deepEqual((await readdir(stateDirectory)).filter(name => name.startsWith('gap-changes-')).sort(),
+    ['gap-changes-21.json', 'gap-changes-23.json']);
+});
+
 test('recent_ids stay optional, are bounded and the cut cursor cannot carry leaf state', async t => {
   const plain = await fixture(t, { after_ms: cut, boundary_ids: [] });
   assert.deepEqual((await InboundRecovery.open(plain.options)).cursors().get(group), { after_ms: cut, boundary_ids: [] });
