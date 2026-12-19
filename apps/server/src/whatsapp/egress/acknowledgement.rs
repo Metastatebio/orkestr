@@ -105,7 +105,7 @@ pub fn detect_language(text: &str) -> Option<&'static str> {
         scores.iter_mut().find(|(l, _)| *l == lang).unwrap().1 += marked;
     }
     // Stable, like `Array.prototype.sort`: ties keep en, tr, de.
-    scores.sort_by(|a, b| b.1.cmp(&a.1));
+    scores.sort_by_key(|entry| std::cmp::Reverse(entry.1));
     let (best, top) = scores[0];
     let second = scores[1].1;
     (top >= 2 && top >= 2 * second && top > second).then_some(best)

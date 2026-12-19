@@ -210,14 +210,16 @@ async fn long_post_queues_its_first_part_then_the_stored_document() {
     )
     .await
     .unwrap();
-    let rows: Vec<(
+    // Part, text, file name, media type, file length and digest.
+    type Part = (
         i64,
         String,
         Option<String>,
         Option<String>,
         Option<i64>,
         Option<String>,
-    )> = sqlx::query_as(
+    );
+    let rows: Vec<Part> = sqlx::query_as(
         "SELECT s.part_index, json_extract(s.action_json,'$.text'),
                     json_extract(s.action_json,'$.attachment.filename'),
                     json_extract(s.action_json,'$.attachment.media_type'),
