@@ -34,10 +34,10 @@ class Provenance:
     @contextmanager
     def enqueue_custody(self, recover):
         with Lock(self.path.parent, 'custody.lock'):
-            recover()
+            recovered = recover()
             self._enqueue_data = self.load()
             try:
-                yield
+                yield recovered
             finally:
                 self._enqueue_data = None
 

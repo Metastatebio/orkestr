@@ -2,6 +2,7 @@
 import argparse
 from contextlib import contextmanager
 import fcntl
+import hashlib
 import json
 import os
 import re
@@ -256,27 +257,29 @@ class Router:
         self.save_state(pending["state"])
         self.enqueue_journal.unlink()
         sync_directory(self.state_dir)
+        return pending
 
 
     @contextmanager
     def enqueue_lock(self):
         with Lock(self.state_dir):
             if hasattr(self.provenance, "enqueue_custody"):
-                with self.provenance.enqueue_custody(self.recover_enqueue):
-                    yield
+                with self.provenance.enqueue_custody(self.recover_enqueue) as recovered:
+                    yield recovered
             else:
-                self.recover_enqueue()
-                yield
+                yield self.recover_enqueue()
 
 
-    def commit_enqueue(self, state, queued, now):
+    def commit_enqueue(self, state, queued, now, request=None, status=None):
         batch = {f"{int(now * 1000):014d}-{uuid.uuid4().hex}.json": row for row in queued}
         store_json(self.enqueue_journal, {"state": state, "spool": batch,
-                   "custody": getattr(self.provenance, "_enqueue_data", None)})
+                   "custody": getattr(self.provenance, "_enqueue_data", None),
+                   "request": request, "status": status})
         self.recover_enqueue()
 
 
     def enqueue(self, args, conf):
+        request = hashlib.sha256(json.dumps(vars(args), sort_keys=True).encode()).hexdigest()
         now = time.time()
         cooldown = float(conf.get("cooldownHours", 6)) * 3600
         router, target, wake = self.routing, "platform", False
@@ -300,7 +303,10 @@ class Router:
             args.summary = mask_text(args.summary or "", klass)
             args.body = mask_text(args.body or "", klass)
             args.alert_class = klass["name"]
-        with self.enqueue_lock():
+        with self.enqueue_lock() as recovered:
+            if recovered and recovered.get("request") == request:
+                return {"queued": "queued (recovered)", "digest_queued": "digest (recovered)",
+                        "collapsed": "collapsed (recovered)"}[recovered["status"]]
             state = self.load_state()
             entry = state.get(args.key, {})
             was_wake, was_posted = False, False
@@ -408,7 +414,7 @@ class Router:
                     if wake and target != "platform":
                         queued.append(dict(item, target="platform"))
                 queued.insert(0, item)
-            self.commit_enqueue(state, queued, now)
+            self.commit_enqueue(state, queued, now, request, status)
         if escalation:
             try:
                 self.enqueue(escalation, conf)
