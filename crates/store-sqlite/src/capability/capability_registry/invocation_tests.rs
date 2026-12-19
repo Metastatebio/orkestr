@@ -372,6 +372,7 @@ async fn capability_registry_read_routes_obey_receipt_scope_and_revocation() {
         "core:read:result-text",
         "core:read:timer",
         "core:read:all-post-parents",
+        "core:read:delivery-intakes",
         "core:read:handoff-status"
     ]);
     manifest["permissions"] = reviewed.clone();
@@ -553,6 +554,7 @@ async fn capability_registry_read_routes_obey_receipt_scope_and_revocation() {
         Route::Conversation,
         Route::Bindings,
         Route::RunHealth,
+        Route::SessionHealthStreaks,
         Route::DeadlineCuts,
         Route::Windows,
         Route::WindowQueue,
@@ -592,7 +594,10 @@ async fn capability_registry_read_routes_obey_receipt_scope_and_revocation() {
             ));
         }
         match route {
-            Route::Conversations | Route::Bindings | Route::RunHealth => {
+            Route::Conversations
+            | Route::Bindings
+            | Route::RunHealth
+            | Route::SessionHealthStreaks => {
                 assert!(result["items"].as_array().unwrap().len() >= 2)
             }
             Route::Activity => {
@@ -778,6 +783,27 @@ async fn capability_registry_read_routes_obey_receipt_scope_and_revocation() {
     .fetch_one(&lab.store.pool)
     .await
     .unwrap();
+    let mut delivery = request(Route::DeliveryIntakes, false);
+    delivery.query.conversation = Some(chat.clone());
+    assert_eq!(
+        lab.store.capability_read(metadata_token, &delivery).await,
+        Err(ResourceError::NotFound)
+    );
+    let intakes = lab.store.capability_read(token, &delivery).await.unwrap();
+    let intake = intakes["items"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|row| row["message_id"] == parent_message)
+        .unwrap();
+    assert_eq!(intake["event_id"], parent_event);
+    assert_eq!(intake["sequence"], parent_sequence);
+    assert!(intake["runs"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .any(|run| run["run_id"] == turn.run.run_id.to_string() && run["role"] == "deep"));
+    assert!(intake.get("text").is_none());
     for key in [
         "legacy-coordinator-post",
         "coordinator-input:explicit:answer",
@@ -909,6 +935,23 @@ async fn capability_registry_read_routes_obey_receipt_scope_and_revocation() {
     assert_eq!(failed["failure_streak"], 1);
     assert!(failed["latest_failure"]["event_id"].is_string());
     assert_eq!(failed["streak_truncated"], false);
+    let session_health = lab
+        .store
+        .capability_read(token, &request(Route::SessionHealthStreaks, false))
+        .await
+        .unwrap();
+    let session_failure = session_health["items"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|row| row["conversation_id"] == other.to_string())
+        .unwrap();
+    assert_eq!(session_failure["failure_streak"], 1);
+    assert_eq!(
+        session_failure["latest_failure"]["event_id"],
+        failed["latest_failure"]["event_id"]
+    );
+    assert!(session_failure["latest_failure"]["occurred_at"].is_string());
     check_current_input(&lab.store, &lab.owner, &chat, token).await;
     let handoff = lab
         .store

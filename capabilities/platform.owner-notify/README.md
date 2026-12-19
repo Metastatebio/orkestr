@@ -19,6 +19,12 @@ retires the batch on the matching receipt. The scheduled digest is frozen as
 one or more posts within the same delivery limit as immediate batches. Parts
 go out in order, and each part retires its digest items on its own receipt.
 
+The private Host ingress accepts `notice_kind: digest-episode` for reviewed
+episode producers and `notice_kind: scheduled-report` for reviewed report
+producers. It requires the digest or immediate route respectively, and passes
+the original report Markdown and evidence reference to the router. A reply
+acknowledges router acceptance. Provider delivery uses the router's receipts.
+
 When Core refuses a batch or digest part, the gateway returns a rejected
 receipt. The router hands that text, with a refusal note, to the spool of the
 legacy owner router and continues with the next batch. Ingress and rendering

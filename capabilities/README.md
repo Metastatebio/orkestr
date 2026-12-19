@@ -148,8 +148,10 @@ source commits in the package pins to run the legacy code on the same inputs.
 PYTHONDONTWRITEBYTECODE=1 python3 -I -S -B capabilities/tests/test_alert_monitor_ports.py
 ```
 
-The replay adapters supply verified delivery and handback evidence, provider
-session sizes, provenance and transport outcomes. The current watcher entry
-points report the available Core observations. Cutover requires the production
-runner to supply those inputs, coordinate capability state with settlement
-and return the transport outcomes the router uses to drive retries.
+The replay covers verified delivery and handback evidence, provider session
+metadata, carried state and transport outcomes. Delivery SLO and latency use
+the scoped Core intake and post projections together with the mounted external
+receipts. Owner notice replay also exercises the private gateway settlement and
+the router's retry after losing a committed post acknowledgment. The Host pair
+must enroll the exact mounts, dedicated identities and reviewed routes before
+cutover.

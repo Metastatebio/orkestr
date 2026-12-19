@@ -25,7 +25,7 @@
     },
     {
       "path": "bin/watch",
-      "payload_sha256": "8b404d38cb55fd5e314b4bdac514e5cafa71285bc02c4a697910265c5847a3dc",
+      "payload_sha256": "1c7de52264560bf13d2b85e42a76f6a0c5051bc98235130ba1e52705820ef2f6",
       "source_path": "ops/delivery-slo/delivery_slo.py",
       "source_commit": "be0785413c81a102cb2ff9bd7d3b9dc65479234d",
       "source_sha256": "510b0f7a88a1038635c9e5b4e5477addcaed1b0797c8010c6c2e708901a81c1f",
@@ -57,7 +57,7 @@
     },
     {
       "path": "bin/slo_policy.py",
-      "payload_sha256": "f0d2f1218ec5ed6dd81aff16d34265f6957d4b789c17eb826457ba65e799e1d2",
+      "payload_sha256": "3fb393f76b63d7f86793b65f0b37fa2777264ec5feb41d138faea23232a48165",
       "source_path": "ops/delivery-slo/delivery_slo.py",
       "source_commit": "be0785413c81a102cb2ff9bd7d3b9dc65479234d",
       "source_sha256": "510b0f7a88a1038635c9e5b4e5477addcaed1b0797c8010c6c2e708901a81c1f",
@@ -70,6 +70,30 @@
       "source_sha256": "76071ea64fdbce6e8ec89779e321083e0e729c598ef9a3e3e49158c0fee557e8",
       "payload_sha256": "9a6dc021410affcefb092d4f3e4162c41fb1dfd1d536f8502adf4ac43dde0822",
       "patched": true
+    },
+    {
+      "path": "bin/delivery_input.py",
+      "source_path": "ops/delivery-slo/delivery_evidence.py",
+      "source_commit": "be0785413c81a102cb2ff9bd7d3b9dc65479234d",
+      "source_sha256": "76071ea64fdbce6e8ec89779e321083e0e729c598ef9a3e3e49158c0fee557e8",
+      "payload_sha256": "e4b4aebbe6b88244b7c5023f3a2f06f946f03222a3a447b8f875a1c7f2051705",
+      "patched": true
+    },
+    {
+      "path": "bin/delivery_receipts.py",
+      "source_path": "ops/delivery-slo/delivery_evidence.py",
+      "source_commit": "be0785413c81a102cb2ff9bd7d3b9dc65479234d",
+      "source_sha256": "76071ea64fdbce6e8ec89779e321083e0e729c598ef9a3e3e49158c0fee557e8",
+      "payload_sha256": "e0bb4c0ce13ccfe2ecb4369b561067704c383b0d0451c2593963a47f75f7ac22",
+      "patched": true
+    },
+    {
+      "path": "bin/lost_inputs.py",
+      "payload_sha256": "2c751dfe6d718390bbd715c5c467217f30628df8d62260bad04bcb3b35c35a62"
+    },
+    {
+      "path": "bin/slo_notice.py",
+      "payload_sha256": "2166b012d69702cbf480948c0207fbaffde22ece3d90e18e93cd4693e7c74ec0"
     }
   ],
   "timer_parity": {
@@ -88,5 +112,22 @@
       }
     ],
     "source_interval_seconds": 300
-  }
+  },
+  "runtime_sources": [
+    {
+      "source_path": "compat/v1_runtime/__init__.py",
+      "path": "bin/v1_runtime/__init__.py",
+      "sha256": "5fe4fef3b80bb9011e12e8be1f272bf01cdabc21685ee678108780a3af851bda"
+    },
+    {
+      "source_path": "compat/v1_runtime/read_receipt_proofs.py",
+      "path": "bin/v1_runtime/read_receipt_proofs.py",
+      "sha256": "5eb79126c85f4ad748278cd287a45202cac4aa03316af6ea668ed9adcbcfa1a2"
+    },
+    {
+      "source_path": "compat/v1_runtime/read_receipt_transport.py",
+      "path": "bin/v1_runtime/read_receipt_transport.py",
+      "sha256": "c1903f6e4d725a6a5cfc238c58b94948754e30512ca57b1815d96904540eef1a"
+    }
+  ]
 }
