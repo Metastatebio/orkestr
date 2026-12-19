@@ -1074,6 +1074,7 @@ fn statement(
         "release_lock_sha256": lock, "signed_at_ms": now_ms() - 1_000,
         "expires_at_ms": now_ms() + 3_600_000,
         "capabilities": [{"id": manifest.id, "version": manifest.version,
+                          "manifest_sha256": crate::digest(&json(&proposal.manifest).unwrap()),
                           "approved_permissions_sha256": scope}]
     });
     edit(&mut body);
@@ -1127,7 +1128,7 @@ async fn release_statement_co_signs_a_carried_upgrade() {
     approved_release(&store, &chat).await;
     let second = release(&chat, 6175, &[]);
     let lock = proof("release lock r6175");
-    let refused: [(&str, StatementEdit); 7] = [
+    let refused: [(&str, StatementEdit); 10] = [
         ("version", |body| {
             body["capabilities"][0]["version"] = json!("1.0.6176")
         }),
@@ -1148,6 +1149,16 @@ async fn release_statement_co_signs_a_carried_upgrade() {
         ("other capability", |body| {
             body["capabilities"][0]["id"] = json!("example.other")
         }),
+        ("other manifest", |body| {
+            body["capabilities"][0]["manifest_sha256"] = json!("d".repeat(64))
+        }),
+        // The validity window cannot overflow into an unbounded statement.
+        ("signed at the minimum", |body| {
+            body["signed_at_ms"] = json!(i64::MIN)
+        }),
+        ("signed in the future", |body| {
+            body["signed_at_ms"] = json!(now_ms() + 120_000)
+        }),
     ];
     for (name, edit) in refused {
         let release = statement(&second, 6175, &lock, (2, 3), edit);
@@ -1164,6 +1175,7 @@ async fn release_statement_co_signs_a_carried_upgrade() {
     }
 
     let release = statement(&second, 6175, &lock, (2, 3), |_| ());
+    let signed_statement = release.statement.clone();
     let reviewed = review_with_statement(&store, &second, 6175, release)
         .await
         .unwrap();
@@ -1173,6 +1185,11 @@ async fn release_statement_co_signs_a_carried_upgrade() {
     let accepted = review.release_statement.unwrap();
     assert_eq!(accepted.release_lock_sha256, lock);
     assert_eq!(accepted.ops_head.as_str(), "b".repeat(40));
+    assert_eq!(accepted.statement, signed_statement);
+    assert_eq!(
+        accepted.statement_sha256.as_str(),
+        crate::digest(&signed_statement)
+    );
 
     // Install needs the statement's release lock.
     let package = PackageEvidence {
@@ -1201,6 +1218,68 @@ async fn release_statement_co_signs_a_carried_upgrade() {
         .await
         .unwrap();
     assert_eq!(active.status.lifecycle, CapabilityLifecycle::Active);
+}
+
+#[tokio::test]
+async fn release_statement_binds_the_full_proposed_manifest() {
+    let (_scratch, store, chat, _) = fixture().await;
+    approved_release(&store, &chat).await;
+    let changes: [(u64, StatementEdit); 2] = [
+        (6177, |body| body["health"]["stale_after"] = json!("5m")),
+        (6178, |body| body["trigger"]["schedule"] = json!("*:0/5")),
+    ];
+    for (sequence, change) in changes {
+        // The statement signs the manifest as built; the train proposes a
+        // different health probe or schedule with the same approved scope.
+        let signed_for = release(&chat, sequence, &[]);
+        let proposed = edited(&signed_for, change);
+        assert_eq!(
+            lifecycle::approved_permissions(proposed.manifest.v1()).unwrap(),
+            lifecycle::approved_permissions(signed_for.manifest.v1()).unwrap()
+        );
+        let release = statement(&signed_for, sequence, &proof("lock"), (2, 3), |_| ());
+        assert!(matches!(
+            review_with_statement(&store, &proposed, sequence, release).await,
+            Err(EVIDENCE)
+        ));
+    }
+}
+
+#[tokio::test]
+async fn core_alone_records_approval_provenance() {
+    let (_scratch, store, chat, _) = fixture().await;
+    approved_release(&store, &chat).await;
+    let second = release(&chat, 6175, &[]);
+    let proposed = proposed(&store, &second).await;
+    let origin = CarriedApproval {
+        audit_sequence: 1,
+        owner_key_id: proof("owner key"),
+    };
+    let release = ReleaseReview {
+        statement_sha256: proof("statement"),
+        ops_head: "b".repeat(40).try_into().unwrap(),
+        release_lock_sha256: proof("lock"),
+        statement: "{}".into(),
+    };
+    for evidence in [
+        ReviewEvidence {
+            owner_approval_key_id: Some(proof("owner key")),
+            ..review_evidence(&proposed)
+        },
+        ReviewEvidence {
+            owner_approval_carried_from: Some(origin),
+            ..review_evidence(&proposed)
+        },
+        ReviewEvidence {
+            release_statement: Some(release),
+            ..review_evidence(&proposed)
+        },
+    ] {
+        assert!(matches!(
+            change(&store, &second, LifecycleAction::Review { evidence }).await,
+            Err(EVIDENCE)
+        ));
+    }
 }
 
 #[tokio::test]

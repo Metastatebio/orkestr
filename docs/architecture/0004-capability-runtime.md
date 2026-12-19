@@ -156,13 +156,15 @@ train still signs the action. The independent reviewer and the coordinator each
 sign `orkestr-capability-release-v1/<role>\n<statement>`, where the statement
 is JSON with `audience`, `issuer_policy_revision`, `source_commit` (the Product
 release commit), `ops_head` (the Host operations commit), `release_lock_sha256`,
-`signed_at_ms`, `expires_at_ms` (at most 24 hours after signing) and
-`capabilities`: `[{id, version, approved_permissions_sha256}]`. Core verifies
+`signed_at_ms` (within the last 24 hours, at most one minute ahead),
+`expires_at_ms` (at most 24 hours after signing) and `capabilities`:
+`[{id, version, manifest_sha256, approved_permissions_sha256}]`. Core verifies
 both signatures with the issuer keys and requires an unexpired statement for
 the issuer policy's audience and revision. It must list this capability's ID
-and version exactly once with the reviewed scope digest and match the review's
-source commit. Core accepts it only when the owner approval carries forward,
-records it in the review, and requires its release lock at install. Reviews
+and version exactly once, with Core's SHA-256 of the full proposed manifest
+(grant overlay applied) and its scope digest, and match the review's source
+commit. Core accepts it only when the owner approval carries forward, records
+the statement text in the review, and requires its release lock at install. Reviews
 that need a fresh owner approval keep the online signatures. The train
 overlays the predecessor's approved grant scope onto the packaged manifest
 before it proposes the version. Core computes the digest from the proposed
