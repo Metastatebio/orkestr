@@ -5,6 +5,7 @@ use super::*;
 use crate::whatsapp::listener::tests::{call, Pki};
 use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
+use std::path::PathBuf;
 
 const ACCOUNT: &str = "fixture-sender";
 const CHAT: &str = "fixture-group@g.us";
@@ -273,4 +274,77 @@ async fn route_refusals_leave_the_account_and_socket_untouched() {
     ));
     assert_eq!(f.owner().await.as_deref(), Some("legacy"));
     assert_eq!(f.events().await, 0);
+}
+
+#[tokio::test]
+async fn route_reverses_with_a_corrupt_manifest() {
+    let f = Fixture::new().await;
+    let route = f.start().await;
+    assert!(route.listening());
+    route.shutdown().await;
+    f.select("legacy");
+    std::fs::write(f.pki.path("manifest.json"), b"{").unwrap();
+
+    let (applied, listener) = apply(&f.store, &f.route).await.unwrap();
+    assert_eq!(applied.owner, RouteOwner::Legacy);
+    assert!(applied.enrollment.is_none());
+    assert!(listener.is_none());
+    assert_eq!(f.owner().await.as_deref(), Some("legacy"));
+}
+
+#[tokio::test]
+async fn route_reverses_with_an_unreadable_listener_key() {
+    let f = Fixture::new().await;
+    let route = f.start().await;
+    assert!(route.listening());
+    route.shutdown().await;
+    f.select("legacy");
+    std::fs::remove_file(f.pki.path("core.key")).unwrap();
+
+    let (applied, listener) = apply(&f.store, &f.route).await.unwrap();
+    assert_eq!(applied.owner, RouteOwner::Legacy);
+    assert!(applied.enrollment.is_some());
+    assert!(listener.is_none());
+    assert_eq!(f.owner().await.as_deref(), Some("legacy"));
+}
+
+#[tokio::test(start_paused = true)]
+async fn route_retries_transient_store_errors_with_backoff() {
+    let start = tokio::time::Instant::now();
+    let mut attempts = Vec::new();
+    retry_store(|| {
+        attempts.push(start.elapsed());
+        std::future::ready(if attempts.len() < 4 {
+            Err(StoreError::Unavailable)
+        } else {
+            Ok(())
+        })
+    })
+    .await
+    .unwrap();
+    assert_eq!(attempts, [0, 1, 3, 7].map(Duration::from_secs));
+
+    let mut attempts = 0;
+    let result = retry_store(|| {
+        attempts += 1;
+        std::future::ready(Err::<(), _>(StoreError::Conflict))
+    })
+    .await;
+    assert!(matches!(result, Err(StoreError::Conflict)));
+    assert_eq!(attempts, 1);
+}
+
+#[tokio::test]
+async fn route_reverses_with_only_legacy_mode() {
+    let f = Fixture::new().await;
+    let route = f.start().await;
+    assert!(route.listening());
+    route.shutdown().await;
+    std::fs::write(&f.route, br#"{"mode":"legacy"}"#).unwrap();
+
+    let (applied, listener) = apply(&f.store, &f.route).await.unwrap();
+    assert_eq!(applied.owner, RouteOwner::Legacy);
+    assert!(applied.enrollment.is_none());
+    assert!(listener.is_none());
+    assert_eq!(f.owner().await.as_deref(), Some("legacy"));
 }

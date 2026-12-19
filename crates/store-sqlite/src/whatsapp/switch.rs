@@ -2,12 +2,9 @@
 //! and Core.
 //!
 //! A reviewed manifest enrolls every binding of the account in one transaction.
-//! Enrollment leaves the adapter route in charge and keeps the transport account
-//! disabled, so no leaf session can observe or send. The switch then moves the
-//! account with a compare-and-swap on the sender owner. Switching to Core
-//! enables the transport account under a fresh epoch. Switching back disables
-//! it under a fresh epoch again, which fences any still-connected leaf session.
-//! Each step uses the existing 0142/0143 tables and adds no schema.
+//! An account owned by the adapter has its transport disabled, which fences
+//! leaf sessions. The switch moves the account with a compare-and-swap on the
+//! sender owner. Each move advances the epoch and fences earlier leaf sessions.
 use crate::{db, OwnerId, Store};
 use orkestr_v2_application::{Result, StoreError};
 use serde::{Deserialize, Serialize};
@@ -15,8 +12,11 @@ use sha2::{Digest, Sha256};
 use sqlx::{Row, SqliteConnection};
 use std::collections::{BTreeMap, BTreeSet};
 
+mod owner;
 #[cfg(test)]
 mod tests;
+
+pub use owner::ReversalOutcome;
 
 pub const MANIFEST_FORMAT: &str = "orkestr-whatsapp-route-manifest-v1";
 const MAX_BINDINGS: usize = 512;
@@ -31,6 +31,9 @@ pub struct RouteManifest {
     pub account_id: String,
     /// Lowercase hexadecimal SHA-256 of the leaf client certificate's DER.
     pub peer_id: String,
+    /// Currently enrolled pin authorizing a replacement leaf certificate.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub peer_rotation_from: Option<String>,
     pub owner_id: String,
     pub bindings: Vec<ManifestBinding>,
 }
@@ -121,6 +124,8 @@ pub enum SwitchOutcome {
     Switched {
         owner: RouteOwner,
         transport_epoch: u64,
+        cancelled_sends: u64,
+        unsettled_ingress: i64,
     },
     Unchanged {
         owner: RouteOwner,
@@ -147,6 +152,7 @@ pub struct RouteReport {
     pub sends: BTreeMap<String, i64>,
     pub unresolved_attempts: i64,
     pub unmatched_acks: i64,
+    pub unknown_released: i64,
     pub legacy_reserved: i64,
 }
 
@@ -173,6 +179,13 @@ fn wire_id(value: &str) -> bool {
     (1..=256).contains(&value.len()) && value.bytes().all(|byte| byte.is_ascii_graphic())
 }
 
+fn valid_peer_id(value: &str) -> bool {
+    value.len() == 64
+        && value
+            .bytes()
+            .all(|byte| matches!(byte, b'0'..=b'9' | b'a'..=b'f'))
+}
+
 fn valid_label(label: &str) -> bool {
     !label.is_empty()
         && label.chars().count() <= 64
@@ -193,14 +206,14 @@ fn epoch_after(value: &str) -> Result<String> {
 impl RouteManifest {
     /// Reject malformed or internally inconsistent manifests before any write.
     pub fn validate(&self) -> Result<OwnerId> {
-        let owner = OwnerId(crate::parse(self.owner_id.clone())?);
+        let owner = OwnerId(self.owner_id.parse().map_err(|_| StoreError::Invalid)?);
         if self.format != MANIFEST_FORMAT
             || !wire_id(&self.account_id)
-            || self.peer_id.len() != 64
-            || !self
-                .peer_id
-                .bytes()
-                .all(|byte| matches!(byte, b'0'..=b'9' | b'a'..=b'f'))
+            || !valid_peer_id(&self.peer_id)
+            || self
+                .peer_rotation_from
+                .as_deref()
+                .is_some_and(|pin| !valid_peer_id(pin))
             || self.bindings.is_empty()
             || self.bindings.len() > MAX_BINDINGS
         {
@@ -209,7 +222,10 @@ impl RouteManifest {
         let mut ids = BTreeSet::new();
         let mut chats = BTreeSet::new();
         for binding in &self.bindings {
-            crate::parse(binding.conversation_id.clone())?;
+            binding
+                .conversation_id
+                .parse::<uuid::Uuid>()
+                .map_err(|_| StoreError::Invalid)?;
             if !wire_id(&binding.binding_id)
                 || !wire_id(&binding.chat_id)
                 || !(1..=256).contains(&binding.pending_limit)
@@ -270,38 +286,29 @@ impl RouteManifest {
 
 impl Store {
     /// Enroll every binding of the manifest at once. A replay of the same rows
-    /// changes nothing; any difference to an existing row refuses the whole
-    /// manifest. A new account starts with Legacy as owner and transport disabled.
+    /// preserves enrolled bindings. A leaf pin change requires an explicit
+    /// rotation. An account owned by Legacy has its transport disabled.
     pub async fn enroll_whatsapp_route(&self, manifest: &RouteManifest) -> Result<EnrollReceipt> {
         let owner = manifest.validate()?;
         let owner = owner.to_string();
         let account = manifest.account_id.as_str();
         let mut tx = self.pool.begin_with("BEGIN IMMEDIATE").await.map_err(db)?;
-        let transport: Option<String> = sqlx::query_scalar(
-            "SELECT peer_id FROM whatsapp_transport_accounts WHERE account_id=?",
-        )
-        .bind(account)
-        .fetch_optional(&mut *tx)
-        .await
-        .map_err(db)?;
-        match transport {
-            Some(peer) if peer != manifest.peer_id => return Err(StoreError::Conflict),
-            Some(_) => {}
-            None => {
-                sqlx::query(
-                    "INSERT INTO whatsapp_transport_accounts(account_id,peer_id,enabled) VALUES(?,?,0)",
-                )
-                .bind(account)
-                .bind(&manifest.peer_id)
-                .execute(&mut *tx)
-                .await
-                .map_err(db)?;
-            }
-        }
+        enroll_transport(&mut tx, manifest).await?;
         sqlx::query(
             "INSERT INTO whatsapp_sender_accounts(account_id,epoch,owner_kind,state)
              VALUES(?,0,'legacy','inactive') ON CONFLICT(account_id) DO NOTHING",
         )
+        .bind(account)
+        .execute(&mut *tx)
+        .await
+        .map_err(db)?;
+        sqlx::query(
+            "UPDATE whatsapp_transport_accounts SET enabled=0,session_active=0
+             WHERE account_id=? AND enabled=1 AND EXISTS(
+                 SELECT 1 FROM whatsapp_sender_accounts WHERE account_id=? AND owner_kind='legacy'
+             )",
+        )
+        .bind(account)
         .bind(account)
         .execute(&mut *tx)
         .await
@@ -324,107 +331,6 @@ impl Store {
             unchanged,
             aliases_created,
         })
-    }
-
-    /// Move the account from `from` to `to` in one transaction. Exactly one of
-    /// several concurrent callers performs a given move; the others observe the
-    /// new owner and return `Unchanged` or `Conflict`.
-    pub async fn switch_whatsapp_route(
-        &self,
-        account_id: &str,
-        from: RouteOwner,
-        to: RouteOwner,
-    ) -> Result<SwitchOutcome> {
-        if !wire_id(account_id) {
-            return Err(StoreError::Invalid);
-        }
-        let mut tx = self.pool.begin_with("BEGIN IMMEDIATE").await.map_err(db)?;
-        let row = sqlx::query(
-            "SELECT s.owner_kind,s.peer_grant_id,t.session_epoch FROM whatsapp_sender_accounts s
-             JOIN whatsapp_transport_accounts t USING(account_id) WHERE s.account_id=?",
-        )
-        .bind(account_id)
-        .fetch_optional(&mut *tx)
-        .await
-        .map_err(db)?
-        .ok_or(StoreError::NotFound)?;
-        let current = match row.get::<&str, _>("owner_kind") {
-            "legacy" => RouteOwner::Legacy,
-            "core" => RouteOwner::Core,
-            _ => return Ok(SwitchOutcome::Refused { reason: "disabled" }),
-        };
-        if current == to {
-            return Ok(SwitchOutcome::Unchanged { owner: to });
-        }
-        if current != from || from == to {
-            return Err(StoreError::Conflict);
-        }
-        if row.get::<Option<String>, _>("peer_grant_id").is_some() {
-            return Ok(SwitchOutcome::Refused {
-                reason: "peer_connected",
-            });
-        }
-        if let Some(reason) = precondition(&mut tx, account_id, to).await? {
-            return Ok(SwitchOutcome::Refused { reason });
-        }
-        let epoch = epoch_after(row.get::<&str, _>("session_epoch"))?;
-        let moved = sqlx::query(
-            "UPDATE whatsapp_sender_accounts SET owner_kind=?,state='inactive'
-             WHERE account_id=? AND owner_kind=? AND peer_grant_id IS NULL",
-        )
-        .bind(to.as_str())
-        .bind(account_id)
-        .bind(from.as_str())
-        .execute(&mut *tx)
-        .await
-        .map_err(db)?
-        .rows_affected();
-        if moved != 1 {
-            return Err(StoreError::Conflict);
-        }
-        // A fresh epoch fences every earlier session in both directions.
-        sqlx::query(
-            "UPDATE whatsapp_transport_accounts SET enabled=?,session_active=0,session_epoch=?
-             WHERE account_id=?",
-        )
-        .bind(to == RouteOwner::Core)
-        .bind(&epoch)
-        .bind(account_id)
-        .execute(&mut *tx)
-        .await
-        .map_err(db)?;
-        tx.commit().await.map_err(db)?;
-        Ok(SwitchOutcome::Switched {
-            owner: to,
-            transport_epoch: epoch.parse().map_err(|_| StoreError::Unavailable)?,
-        })
-    }
-
-    /// A starting Core process cannot still own the previous process's sender
-    /// peer. Retire a persisted grant so its in-flight attempts become unknown.
-    pub async fn retire_stale_whatsapp_sender(&self, account_id: &str) -> Result<bool> {
-        let row: Option<(Option<String>, i64)> = sqlx::query_as(
-            "SELECT peer_grant_id,epoch FROM whatsapp_sender_accounts WHERE account_id=?",
-        )
-        .bind(account_id)
-        .fetch_optional(&self.pool)
-        .await
-        .map_err(db)?;
-        let Some((Some(grant_id), epoch)) = row else {
-            return Ok(false);
-        };
-        let peer = crate::whatsapp::egress::SenderPeer {
-            account_id: account_id.to_owned(),
-            grant_id,
-            epoch,
-        };
-        self.retire_whatsapp_sender(&peer)
-            .await
-            .map_err(|error| match error {
-                orkestr_v2_application::runtime::RuntimeStoreError::Fenced => StoreError::Conflict,
-                _ => StoreError::Unavailable,
-            })?;
-        Ok(true)
     }
 
     /// Owner and binding of every enabled ingress binding for the account,
@@ -510,6 +416,13 @@ impl Store {
             account_id,
         )
         .await?;
+        report.unknown_released = scalar(
+            &mut tx,
+            "SELECT count(*) FROM whatsapp_send_evidence
+             WHERE account_id=? AND evidence_id GLOB 'unknown-released:*'",
+            account_id,
+        )
+        .await?;
         report.legacy_reserved = scalar(
             &mut tx,
             "SELECT count(*) FROM automatic_reply_sends WHERE account_scope=? AND state='reserved'",
@@ -519,6 +432,47 @@ impl Store {
         tx.commit().await.map_err(db)?;
         Ok(report)
     }
+}
+
+async fn enroll_transport(tx: &mut SqliteConnection, manifest: &RouteManifest) -> Result<()> {
+    let account = manifest.account_id.as_str();
+    let transport: Option<(String, String)> = sqlx::query_as(
+        "SELECT peer_id,session_epoch FROM whatsapp_transport_accounts WHERE account_id=?",
+    )
+    .bind(account)
+    .fetch_optional(&mut *tx)
+    .await
+    .map_err(db)?;
+    match transport {
+        Some((peer, _)) if peer == manifest.peer_id => {}
+        Some((peer, epoch)) if manifest.peer_rotation_from.as_ref() == Some(&peer) => {
+            let renewed = epoch_after(&epoch)?;
+            owner::retire_stale_sender(tx, account).await?;
+            sqlx::query(
+                "UPDATE whatsapp_transport_accounts SET peer_id=?,session_epoch=?,session_active=0
+                 WHERE account_id=?",
+            )
+            .bind(&manifest.peer_id)
+            .bind(renewed)
+            .bind(account)
+            .execute(&mut *tx)
+            .await
+            .map_err(unique_conflict)?;
+        }
+        Some(_) => return Err(StoreError::Conflict),
+        None if manifest.peer_rotation_from.is_some() => return Err(StoreError::Conflict),
+        None => {
+            sqlx::query(
+                "INSERT INTO whatsapp_transport_accounts(account_id,peer_id,enabled) VALUES(?,?,0)",
+            )
+            .bind(account)
+            .bind(&manifest.peer_id)
+            .execute(&mut *tx)
+            .await
+            .map_err(db)?;
+        }
+    }
+    Ok(())
 }
 
 /// Returns `true` when the binding was created now.
@@ -680,65 +634,6 @@ async fn enroll_egress(
     .await
     .map_err(unique_conflict)?;
     Ok(())
-}
-
-/// The reason a move must not happen now, if any.
-async fn precondition(
-    tx: &mut SqliteConnection,
-    account: &str,
-    to: RouteOwner,
-) -> Result<Option<&'static str>> {
-    match to {
-        RouteOwner::Core => {
-            // Legacy may be about to write these bytes. Wait for its outcome.
-            if scalar(
-                tx,
-                "SELECT count(*) FROM automatic_reply_sends WHERE account_scope=? AND state='reserved'",
-                account,
-            )
-            .await?
-                > 0
-            {
-                return Ok(Some("legacy_in_flight"));
-            }
-            let routable = scalar(
-                tx,
-                "SELECT count(*) FROM whatsapp_ingress_bindings i
-                 JOIN whatsapp_egress_bindings e USING(binding_id)
-                 WHERE i.account_id=? AND i.state='enabled' AND e.enabled=1
-                   AND e.generation=i.grant_generation AND e.account_id=i.account_id
-                   AND e.chat_id=i.chat_id AND e.chat_kind=i.chat_kind
-                   AND e.owner_id=i.owner_id AND e.conversation_id=i.conversation_id
-                   AND EXISTS(SELECT 1 FROM whatsapp_ingress_aliases a
-                              WHERE a.binding_id=i.binding_id AND a.role='owner' AND a.active=1)",
-                account,
-            )
-            .await?;
-            let enabled = scalar(
-                tx,
-                "SELECT count(*) FROM whatsapp_ingress_bindings WHERE account_id=? AND state='enabled'",
-                account,
-            )
-            .await?;
-            if routable == 0 || routable != enabled {
-                return Ok(Some("bindings_incomplete"));
-            }
-        }
-        RouteOwner::Legacy => {
-            // Retiring the peer turns in-flight attempts into unknown ones.
-            if scalar(
-                tx,
-                "SELECT count(*) FROM whatsapp_send_attempts WHERE account_id=? AND state='in_flight'",
-                account,
-            )
-            .await?
-                > 0
-            {
-                return Ok(Some("attempts_in_flight"));
-            }
-        }
-    }
-    Ok(None)
 }
 
 async fn scalar(tx: &mut SqliteConnection, sql: &str, account: &str) -> Result<i64> {

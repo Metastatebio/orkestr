@@ -15,6 +15,9 @@ use uuid::Uuid;
 pub use attachment::AttachmentClaim;
 pub use evidence::{AckCorrelation, CorrelatedOutcome, DeliveryState, ProviderAck};
 pub use queue::{FileCustody, ReplyPart};
+pub(in crate::whatsapp) use sender::retire_sender;
+#[cfg(test)]
+pub(crate) use sender::TEST_UNKNOWN_RELEASE_TIMEOUT_MS;
 pub use sender::{Dispatch, PendingDispatch, SenderPeer, SenderStatus};
 
 const MAX_FRAME: usize = 256 * 1024;

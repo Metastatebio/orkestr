@@ -1,4 +1,4 @@
-//! W3-06 rehearsal on an isolated Store with synthetic sessions and accounts.
+//! Synthetic rehearsal of WhatsApp ownership handoff and session recovery.
 //! It covers enrolling every binding at once, the Legacy fence, the route
 //! switch to Core, a leaf reconnect, and the reversal and its repeat. Store
 //! reopens stand in for a Core restart. The single test transport records
@@ -71,6 +71,7 @@ impl Rehearsal {
             format: MANIFEST_FORMAT.into(),
             account_id: ACCOUNT.into(),
             peer_id: peer_id(),
+            peer_rotation_from: None,
             owner_id: owner.to_string(),
             bindings: conversations
                 .iter()
@@ -331,6 +332,98 @@ async fn rehearsal_enrolls_every_binding_at_once_and_leaves_legacy_in_charge() {
 }
 
 #[tokio::test]
+async fn enrollment_disables_preexisting_legacy_transport() {
+    let f = Rehearsal::new().await;
+    f.store.enroll_whatsapp_route(&f.manifest).await.unwrap();
+    sqlx::query(
+        "UPDATE whatsapp_transport_accounts SET enabled=1,session_active=1 WHERE account_id=?",
+    )
+    .bind(ACCOUNT)
+    .execute(&f.store.pool)
+    .await
+    .unwrap();
+    f.store.enroll_whatsapp_route(&f.manifest).await.unwrap();
+    let report = f.report().await;
+    assert_eq!(report.owner.as_deref(), Some("legacy"));
+    assert!(!report.transport_enabled && !report.session_active);
+    assert!(matches!(f.session().await, Err(StoreError::NotFound)));
+}
+
+#[tokio::test]
+async fn peer_rotation_accepts_the_new_pin_and_fences_old_sessions() {
+    let f = Rehearsal::new().await;
+    f.store.enroll_whatsapp_route(&f.manifest).await.unwrap();
+    f.switch(RouteOwner::Legacy, RouteOwner::Core).await;
+    let egress = Egress::new(&f).await;
+    let old = egress.connect(&f).await;
+    let old_epoch = old.epoch as u64;
+    let intake = Inbound::owner(0, 1);
+    let reserved = intake.reserve(&f.store, old_epoch).await.unwrap().unwrap();
+
+    let mut rotated = f.manifest.clone();
+    rotated.peer_id = "a".repeat(64);
+    let unqualified_digest = rotated.digest();
+    assert!(serde_json::to_value(&rotated)
+        .unwrap()
+        .get("peer_rotation_from")
+        .is_none());
+    rotated.peer_rotation_from = Some(f.manifest.peer_id.clone());
+    assert_ne!(rotated.digest(), unqualified_digest);
+    f.store.enroll_whatsapp_route(&rotated).await.unwrap();
+    let report = f.report().await;
+    assert_eq!(report.session_epoch.parse::<u64>().unwrap(), old_epoch + 1);
+    assert!(report.transport_enabled && !report.session_active && !report.peer_connected);
+    assert!(matches!(f.session().await, Err(StoreError::NotFound)));
+    assert!(matches!(
+        intake.complete(&f.store, old_epoch, reserved).await,
+        Err(StoreError::NotFound)
+    ));
+    assert_eq!(
+        f.store.retire_whatsapp_sender(&old).await,
+        Err(RuntimeStoreError::Fenced)
+    );
+
+    // Replaying the rotation manifest preserves a newly authenticated session.
+    let new_epoch = f
+        .store
+        .begin_whatsapp_session(&rotated.peer_id, ACCOUNT)
+        .await
+        .unwrap();
+    assert!(new_epoch > old_epoch + 1);
+    f.store.enroll_whatsapp_route(&rotated).await.unwrap();
+    let report = f.report().await;
+    assert!(report.session_active);
+    assert_eq!(report.session_epoch.parse::<u64>().unwrap(), new_epoch);
+}
+
+#[tokio::test]
+async fn peer_rotation_refuses_a_mismatched_or_missing_old_pin() {
+    let f = Rehearsal::new().await;
+    f.store.enroll_whatsapp_route(&f.manifest).await.unwrap();
+    f.switch(RouteOwner::Legacy, RouteOwner::Core).await;
+    let epoch = f.session().await.unwrap();
+
+    let mut rotated = f.manifest.clone();
+    rotated.peer_id = "a".repeat(64);
+    for old in [None, Some("b".repeat(64))] {
+        rotated.peer_rotation_from = old;
+        assert!(matches!(
+            f.store.enroll_whatsapp_route(&rotated).await,
+            Err(StoreError::Conflict)
+        ));
+    }
+    let report = f.report().await;
+    assert!(report.session_active);
+    assert_eq!(report.session_epoch.parse::<u64>().unwrap(), epoch);
+    assert!(matches!(
+        f.store
+            .begin_whatsapp_session(&rotated.peer_id, ACCOUNT)
+            .await,
+        Err(StoreError::NotFound)
+    ));
+}
+
+#[tokio::test]
 async fn rehearsal_concurrent_switch_attempts_select_one_writer() {
     let f = Rehearsal::new().await;
     f.store.enroll_whatsapp_route(&f.manifest).await.unwrap();
@@ -429,6 +522,8 @@ async fn rehearsal_inbound_crosses_cut_restart_and_reversal_without_loss_or_dupl
         f.switch(RouteOwner::Core, RouteOwner::Legacy).await,
         SwitchOutcome::Switched {
             owner: RouteOwner::Legacy,
+            unsettled_ingress: 1,
+            cancelled_sends: 0,
             ..
         }
     ));
@@ -724,28 +819,31 @@ async fn rehearsal_outbound_is_exactly_once_across_reconnect_cut_and_reversal() 
     assert_eq!(send_state(&f, &a).await, "delivered");
     assert!(egress.transmit(&second, &a, None, &mut wire).await.is_err());
 
-    // B: dispatched without a provider ID and lost. It holds the binding's
-    // later sends and is never re-sent.
+    // B: dispatched without a provider ID; retiring the peer on reversal
+    // keeps the uncertain attempt available for a late correlated ACK.
     let b_input = egress.input("reply-b").await;
     let b = egress.queue(b_input, "effect-b").await.unwrap().remove(0);
     egress.transmit(&second, &b, None, &mut wire).await.unwrap();
     let b_attempt = wire.last().unwrap().attempt_id.clone();
-    f.store.retire_whatsapp_sender(&second).await.unwrap();
-    assert_eq!(send_state(&f, &b).await, "terminal_unknown");
 
-    // C: queued, never attempted, when the route is reversed.
+    // C: queued, never attempted, when all Core-owned routes are reversed.
     let c_input = egress.input("reply-c").await;
     let c = egress.queue(c_input, "effect-c").await.unwrap().remove(0);
     assert_eq!(send_state(&f, &c).await, "queued");
-    assert!(matches!(
-        f.switch(RouteOwner::Core, RouteOwner::Legacy).await,
-        SwitchOutcome::Switched {
-            owner: RouteOwner::Legacy,
-            ..
+    assert_eq!(
+        f.store
+            .switch_all_whatsapp_routes_to_legacy()
+            .await
+            .unwrap(),
+        ReversalOutcome::Reversed {
+            cancelled_sends: 1,
+            unsettled_ingress: 0,
         }
-    ));
+    );
+    assert_eq!(send_state(&f, &b).await, "terminal_unknown");
+    assert_eq!(send_state(&f, &c).await, "refused");
     let reversed = f.report().await;
-    assert_eq!(reversed.sends_unsettled(), 2);
+    assert_eq!(reversed.sends_unsettled(), 1);
     assert_eq!(reversed.unresolved_attempts, 1);
     // Legacy cannot take over B or C, and Core cannot dispatch while Legacy owns the account.
     for input in [b_input, c_input] {
@@ -781,7 +879,7 @@ async fn rehearsal_outbound_is_exactly_once_across_reconnect_cut_and_reversal() 
         panic!("expected a Legacy reservation");
     };
 
-    // Legacy settles its write, then the cut repeats and C leaves exactly once.
+    // Legacy settles its write, then the cut repeats with C still refused.
     let unresolved: i64 = f
         .count("SELECT count(*) FROM automatic_reply_sends WHERE state='reserved'")
         .await;
@@ -805,7 +903,6 @@ async fn rehearsal_outbound_is_exactly_once_across_reconnect_cut_and_reversal() 
         SwitchOutcome::Switched { .. }
     ));
     let third = egress.connect(&f).await;
-    // B's ambiguous outcome still holds C.
     assert!(egress.transmit(&third, &c, None, &mut wire).await.is_err());
     // The leaf's durable correlation from B's epoch settles B under the new epoch.
     let correlation = AckCorrelation {
@@ -840,25 +937,7 @@ async fn rehearsal_outbound_is_exactly_once_across_reconnect_cut_and_reversal() 
         Err(RuntimeStoreError::Conflict)
     );
     assert_eq!(send_state(&f, &b).await, "delivered");
-    egress.transmit(&third, &c, None, &mut wire).await.unwrap();
-    let attempt = wire.last().unwrap().attempt_id.clone();
-    f.store
-        .record_whatsapp_outcome(
-            &third,
-            &egress.route,
-            &c,
-            &attempt,
-            40,
-            &CorrelatedOutcome::Receipt {
-                id: "receipt-c".into(),
-                state: DeliveryState::Accepted,
-                provider_message_id: Some("true_fixture-group-000@g.us_C".into()),
-            },
-        )
-        .await
-        .unwrap();
-    assert_eq!(send_state(&f, &c).await, "accepted");
-    // Force-start replay of C reuses its send ID and cannot write again.
+    // Force-start replay of C reuses the refused send ID.
     assert_eq!(
         egress.queue(c_input, "effect-c").await.unwrap(),
         vec![c.clone()]
@@ -874,13 +953,217 @@ async fn rehearsal_outbound_is_exactly_once_across_reconnect_cut_and_reversal() 
         .iter()
         .map(|dispatch| dispatch.send_id.as_str())
         .collect();
-    assert_eq!(sent, vec![a.as_str(), b.as_str(), c.as_str()]);
+    assert_eq!(sent, vec![a.as_str(), b.as_str()]);
     let report = f.report().await;
     assert_eq!(report.sends.get("delivered"), Some(&2));
-    assert_eq!(report.sends.get("accepted"), Some(&1));
+    assert_eq!(report.sends.get("refused"), Some(&1));
     assert_eq!(
         (report.sends_unsettled(), report.unresolved_attempts),
         (0, 0)
+    );
+}
+
+#[tokio::test]
+async fn reversal_cancels_retry_wait_and_records_evidence() {
+    let f = Rehearsal::new().await;
+    f.store.enroll_whatsapp_route(&f.manifest).await.unwrap();
+    f.switch(RouteOwner::Legacy, RouteOwner::Core).await;
+    let egress = Egress::new(&f).await;
+    let peer = egress.connect(&f).await;
+    let input = egress.input("retry-input").await;
+    let send = egress.queue(input, "retry-effect").await.unwrap().remove(0);
+    let mut wire = vec![];
+    egress
+        .transmit(&peer, &send, None, &mut wire)
+        .await
+        .unwrap();
+    let attempt = &wire[0].attempt_id;
+    f.store
+        .record_whatsapp_outcome(
+            &peer,
+            &egress.route,
+            &send,
+            attempt,
+            10,
+            &CorrelatedOutcome::Failure {
+                code: "fixture_unready".into(),
+                dispatch: "not_attempted".into(),
+                retryable_pre_invocation: true,
+            },
+        )
+        .await
+        .unwrap();
+    assert_eq!(send_state(&f, &send).await, "retry_wait");
+
+    // A second Core route has no bindings in this manifest.
+    sqlx::query(
+        "INSERT INTO whatsapp_transport_accounts(account_id,peer_id,enabled,session_active)
+         VALUES('another-fixture-account',?,1,1)",
+    )
+    .bind("b".repeat(64))
+    .execute(&f.store.pool)
+    .await
+    .unwrap();
+    sqlx::query(
+        "INSERT INTO whatsapp_sender_accounts(account_id,epoch,owner_kind,state)
+         VALUES('another-fixture-account',0,'core','inactive')",
+    )
+    .execute(&f.store.pool)
+    .await
+    .unwrap();
+
+    assert_eq!(
+        f.store
+            .switch_all_whatsapp_routes_to_legacy()
+            .await
+            .unwrap(),
+        ReversalOutcome::Reversed {
+            cancelled_sends: 1,
+            unsettled_ingress: 0
+        }
+    );
+    let other = f
+        .store
+        .whatsapp_route_report("another-fixture-account")
+        .await
+        .unwrap();
+    assert_eq!(other.owner.as_deref(), Some("legacy"));
+    assert_eq!(other.session_epoch.parse::<u64>().unwrap(), 1);
+    assert!(!other.transport_enabled && !other.session_active);
+    assert_eq!(send_state(&f, &send).await, "refused");
+    let evidence: (String, String, String, String) = sqlx::query_as(
+        "SELECT attempt_id,kind,outcome,observation_json FROM whatsapp_send_evidence WHERE evidence_id=?",
+    ).bind(format!("route-reversed:{send}")).fetch_one(&f.store.pool).await.unwrap();
+    assert_eq!(
+        evidence,
+        (
+            attempt.clone(),
+            "failure".into(),
+            "not_attempted".into(),
+            r#"{"reason":"route_reversed"}"#.into()
+        )
+    );
+    assert_eq!(
+        f.store
+            .switch_all_whatsapp_routes_to_legacy()
+            .await
+            .unwrap(),
+        ReversalOutcome::Reversed {
+            cancelled_sends: 0,
+            unsettled_ingress: 0
+        }
+    );
+}
+
+#[tokio::test]
+async fn unknown_releases_later_replies_once_and_accepts_a_late_ack() {
+    use crate::whatsapp::egress::TEST_UNKNOWN_RELEASE_TIMEOUT_MS;
+
+    let f = Rehearsal::new().await;
+    f.store.enroll_whatsapp_route(&f.manifest).await.unwrap();
+    f.switch(RouteOwner::Legacy, RouteOwner::Core).await;
+    let egress = Egress::new(&f).await;
+    let first = egress.connect(&f).await;
+    let mut wire = vec![];
+    let b_input = egress.input("reply-b").await;
+    let b = egress.queue(b_input, "effect-b").await.unwrap().remove(0);
+    egress.transmit(&first, &b, None, &mut wire).await.unwrap();
+    let b_attempt = wire[0].attempt_id.clone();
+    f.store.retire_whatsapp_sender(&first).await.unwrap();
+    let second = egress.connect(&f).await;
+
+    let c_input = egress.input("reply-c").await;
+    let c = egress.queue(c_input, "effect-c").await.unwrap().remove(0);
+    // Keep the synthetic send 14 minutes old and vary the release timeout.
+    sqlx::query(
+        "UPDATE whatsapp_sends SET updated_ms=unixepoch()*1000-840000,
+            created_ms=unixepoch()*1000-840000 WHERE send_id=?",
+    )
+    .bind(&b)
+    .execute(&f.store.pool)
+    .await
+    .unwrap();
+    assert_eq!(
+        egress.transmit(&second, &c, None, &mut wire).await,
+        Err(RuntimeStoreError::Fenced)
+    );
+    assert_eq!(f.report().await.unknown_released, 0);
+    TEST_UNKNOWN_RELEASE_TIMEOUT_MS
+        .scope(13 * 60 * 1000, async {
+            egress.transmit(&second, &c, None, &mut wire).await.unwrap();
+        })
+        .await;
+    assert_eq!(f.report().await.unknown_released, 1);
+    assert_eq!(send_state(&f, &b).await, "terminal_unknown");
+    assert_eq!(
+        egress.transmit(&second, &b, None, &mut wire).await,
+        Err(RuntimeStoreError::Fenced)
+    );
+    assert_eq!(
+        egress.transmit(&second, &c, None, &mut wire).await,
+        Err(RuntimeStoreError::Fenced)
+    );
+    f.store
+        .record_whatsapp_outcome(
+            &second,
+            &egress.route,
+            &c,
+            &wire[1].attempt_id,
+            20,
+            &CorrelatedOutcome::Receipt {
+                id: "receipt-c".into(),
+                state: DeliveryState::Accepted,
+                provider_message_id: Some("true_fixture-group-000@g.us_C".into()),
+            },
+        )
+        .await
+        .unwrap();
+    assert_eq!(send_state(&f, &c).await, "accepted");
+
+    // The durable marker keeps B from blocking newer replies again.
+    let d_input = egress.input("reply-d").await;
+    let d = egress.queue(d_input, "effect-d").await.unwrap().remove(0);
+    egress.transmit(&second, &d, None, &mut wire).await.unwrap();
+    assert_eq!(f.report().await.unknown_released, 1);
+    assert_eq!(
+        wire.iter().map(|frame| &frame.send_id).collect::<Vec<_>>(),
+        vec![&b, &c, &d]
+    );
+    f.store
+        .record_whatsapp_correlated_ack(
+            &second,
+            &AckCorrelation {
+                binding_id: binding(0),
+                send_id: b.clone(),
+                attempt_id: b_attempt,
+            },
+            &ProviderAck {
+                chat_id: chat(0),
+                provider_message_id: "true_fixture-group-000@g.us_B".into(),
+                observed_ms: 30,
+                ack: 2,
+            },
+        )
+        .await
+        .unwrap();
+    assert_eq!(send_state(&f, &b).await, "delivered");
+    assert_eq!(f.report().await.unknown_released, 1);
+    let posts = f
+        .store
+        .conversation_posts(
+            &egress.credential,
+            &f.owner,
+            &f.conversations[0],
+            crate::PostListing::Latest,
+            10,
+        )
+        .await
+        .unwrap();
+    assert_eq!(posts.len(), 1);
+    assert_eq!(posts[0].request_key, format!("unknown-released:{b}"));
+    assert_eq!(
+        posts[0].text,
+        "WhatsApp could not confirm one earlier reply. Later replies can continue."
     );
 }
 
