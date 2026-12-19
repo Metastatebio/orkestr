@@ -106,11 +106,16 @@ impl Store {
         let (mut inserted, mut duplicates, mut quarantined) = (0u32, 0u32, Vec::new());
         for message in &request.messages {
             let digest = archived_message_digest(message);
-            let by_id = sqlx::query("SELECT content_digest FROM archived_history_messages WHERE source_row=? AND source_message_id=?")
+            let by_id = sqlx::query("SELECT content_digest,source_kind FROM archived_history_messages WHERE source_row=? AND source_message_id=?")
                 .bind(source.row).bind(&message.source_message_id)
                 .fetch_optional(&mut *tx).await.map_err(unavailable)?;
             let reason = match by_id {
-                Some(row) if row.get::<String, _>("content_digest") == digest => {
+                Some(row)
+                    if row.get::<String, _>("content_digest") == digest
+                        && (staged.is_none()
+                            || row.get::<Option<&str>, _>("source_kind")
+                                == message.source_kind.as_deref()) =>
+                {
                     duplicates += 1;
                     continue;
                 }

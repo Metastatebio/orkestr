@@ -551,6 +551,165 @@
           "isError": true
         }
       ]
+    },
+    {
+      "snapshot": "attributed",
+      "cases": [
+        {
+          "tool": "read_thread",
+          "input": {
+            "thread_id": "thread-fixture",
+            "limit": 10
+          },
+          "expected": {
+            "threadId": "thread-fixture",
+            "messages": [
+              {
+                "id": "delegated-input",
+                "role": "user",
+                "text": "Delegated input",
+                "createdAt": "2026-01-01T00:01:00.000Z",
+                "actor": {
+                  "kind": "delegated-agent",
+                  "agentId": "fixture-origin.sender-1"
+                },
+                "contextOnly": true
+              },
+              {
+                "id": "delegated-comment",
+                "role": "assistant",
+                "text": "Delegated comment",
+                "createdAt": "2026-01-01T00:01:01.000Z",
+                "actor": {
+                  "kind": "delegated-agent",
+                  "agentId": "fixture-origin.reviewer-2"
+                },
+                "contextOnly": true
+              }
+            ],
+            "after": "delegated-comment",
+            "hasMore": false
+          },
+          "isError": false
+        },
+        {
+          "tool": "read_thread",
+          "input": {
+            "thread_id": "thread-fixture",
+            "after": "visible-user"
+          },
+          "expected": {
+            "error": "bridge_history_reset_required"
+          },
+          "isError": true
+        }
+      ]
+    },
+    {
+      "snapshot": "reattributed",
+      "cases": [
+        {
+          "tool": "read_thread",
+          "input": {
+            "thread_id": "thread-fixture",
+            "limit": 10
+          },
+          "expected": {
+            "threadId": "thread-fixture",
+            "messages": [
+              {
+                "id": "delegated-input",
+                "role": "user",
+                "text": "Delegated input",
+                "createdAt": "2026-01-01T00:01:00.000Z",
+                "actor": {
+                  "kind": "delegated-agent",
+                  "agentId": "fixture-other-agent"
+                },
+                "contextOnly": true
+              },
+              {
+                "id": "delegated-comment",
+                "role": "assistant",
+                "text": "Delegated comment",
+                "createdAt": "2026-01-01T00:01:01.000Z",
+                "actor": {
+                  "kind": "delegated-agent",
+                  "agentId": "fixture-other-agent"
+                },
+                "contextOnly": true
+              }
+            ],
+            "after": "delegated-comment",
+            "hasMore": false
+          },
+          "isError": false
+        },
+        {
+          "tool": "read_thread",
+          "input": {
+            "thread_id": "thread-fixture",
+            "after": "visible-user"
+          },
+          "expected": {
+            "error": "bridge_history_reset_required"
+          },
+          "isError": true
+        }
+      ]
+    },
+    {
+      "snapshot": "attributed",
+      "cases": [
+        {
+          "tool": "read_thread",
+          "input": {
+            "thread_id": "thread-fixture",
+            "limit": 10
+          },
+          "expected": {
+            "threadId": "thread-fixture",
+            "messages": [
+              {
+                "id": "delegated-input",
+                "role": "user",
+                "text": "Delegated input",
+                "createdAt": "2026-01-01T00:01:00.000Z",
+                "actor": {
+                  "kind": "delegated-agent",
+                  "agentId": "fixture-origin.sender-1"
+                },
+                "contextOnly": true
+              },
+              {
+                "id": "delegated-comment",
+                "role": "assistant",
+                "text": "Delegated comment",
+                "createdAt": "2026-01-01T00:01:01.000Z",
+                "actor": {
+                  "kind": "delegated-agent",
+                  "agentId": "fixture-origin.reviewer-2"
+                },
+                "contextOnly": true
+              }
+            ],
+            "after": "delegated-comment",
+            "hasMore": false
+          },
+          "isError": false
+        },
+        {
+          "tool": "read_thread",
+          "input": {
+            "thread_id": "thread-fixture",
+            "after": "visible-user"
+          },
+          "expected": {
+            "error": "bridge_history_reset_required"
+          },
+          "isError": true
+        }
+      ]
     }
   ],
   "refresh_rows": {
@@ -660,7 +819,63 @@
         "attachments": []
       }
     ],
-    "empty": []
+    "empty": [],
+    "attributed": [
+      {
+        "source_message_id": "delegated-input",
+        "source_position": 1,
+        "source_cursor": 1,
+        "role": "user",
+        "phase": null,
+        "state": "queued",
+        "source_kind": "v1:0:thread_bridge_message:fixture-origin.sender-1",
+        "created_at": "2026-01-01T00:01:00.000Z",
+        "updated_at": null,
+        "text": "Delegated input",
+        "attachments": []
+      },
+      {
+        "source_message_id": "delegated-comment",
+        "source_position": 2,
+        "source_cursor": 2,
+        "role": "assistant",
+        "phase": "delegated_comment",
+        "state": "completed",
+        "source_kind": "v1:0:thread_bridge_agent:fixture-origin.reviewer-2",
+        "created_at": "2026-01-01T00:01:01.000Z",
+        "updated_at": null,
+        "text": "Delegated comment",
+        "attachments": []
+      }
+    ],
+    "reattributed": [
+      {
+        "source_message_id": "delegated-input",
+        "source_position": 1,
+        "source_cursor": 1,
+        "role": "user",
+        "phase": null,
+        "state": "queued",
+        "source_kind": "v1:0:thread_bridge_message:fixture-other-agent",
+        "created_at": "2026-01-01T00:01:00.000Z",
+        "updated_at": null,
+        "text": "Delegated input",
+        "attachments": []
+      },
+      {
+        "source_message_id": "delegated-comment",
+        "source_position": 2,
+        "source_cursor": 2,
+        "role": "assistant",
+        "phase": "delegated_comment",
+        "state": "completed",
+        "source_kind": "v1:0:thread_bridge_agent:fixture-other-agent",
+        "created_at": "2026-01-01T00:01:01.000Z",
+        "updated_at": null,
+        "text": "Delegated comment",
+        "attachments": []
+      }
+    ]
   },
   "refresh_checks": {
     "visible": {
@@ -680,6 +895,18 @@
       "checksum": "",
       "visible_count": 0,
       "visible_checksum": ""
+    },
+    "attributed": {
+      "message_count": 2,
+      "checksum": "b0637bf56b98f9367d983689d2490b2add9756e95a917219556b6e7fd8f054a1",
+      "visible_count": 2,
+      "visible_checksum": "20e325eb4bca964cdf494891ed4a940da3156253b5f9a6bd0dce60b7d3acb050"
+    },
+    "reattributed": {
+      "message_count": 2,
+      "checksum": "b0637bf56b98f9367d983689d2490b2add9756e95a917219556b6e7fd8f054a1",
+      "visible_count": 2,
+      "visible_checksum": "a9487e5fb3a9f50463e02e536894ae0466f249e1924d917bd37c32ee24abab43"
     }
   }
 }

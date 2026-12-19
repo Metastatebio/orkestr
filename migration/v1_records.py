@@ -79,6 +79,8 @@ def text_of(data):
 
 # ECMAScript String.trim whitespace (including the BOM, excluding NEL).
 JS_SPACE = '\t\n\v\f\r \xa0\u1680\u2000\u2001\u2002\u2003\u2004\u2005\u2006\u2007\u2008\u2009\u200a\u2028\u2029\u202f\u205f\u3000\ufeff'
+BRIDGE_AGENT_SOURCES = {'thread_bridge_agent', 'thread_bridge_message'}
+BRIDGE_AGENT_ID = re.compile(r'[a-zA-Z0-9_.-]{1,128}')
 
 
 def js_truthy(value):
@@ -92,7 +94,7 @@ def js_string(value):
 
 
 def bridge_source(data, source):
-    """Encode V1 visibility in archive source metadata, alongside the source."""
+    """Encode V1 visibility and delegated authorship in archive source metadata."""
     flags = sum(bit for bit, field in ((1, 'deletedAt'), (2, 'supersededBy'))
                 if js_truthy(data.get(field)))
     if js_string(data.get('visibility')).strip(JS_SPACE).lower() == 'internal':
@@ -104,6 +106,12 @@ def bridge_source(data, source):
         and js_string(data.get('text')).strip(JS_SPACE) != 'NO_REPLY'
     ):
         flags |= 8
+    actor_source = js_string(data.get('source') or '').strip(JS_SPACE).lower()
+    if actor_source in BRIDGE_AGENT_SOURCES:
+        agent = data.get('bridgeAgentId') or ''
+        if agent and (not isinstance(agent, str) or not BRIDGE_AGENT_ID.fullmatch(agent)):
+            raise Skip('invalid_bridge_agent_id')
+        return f'v1:{flags:x}:{actor_source}:{agent}'
     return f'v1:{flags:x}:{source or ""}'
 
 

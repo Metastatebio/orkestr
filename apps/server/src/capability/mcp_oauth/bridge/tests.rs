@@ -8,9 +8,9 @@ use orkestr_v2_store_sqlite::{
 };
 use tower::ServiceExt;
 
-struct TempDir(std::path::PathBuf);
+pub(super) struct TempDir(std::path::PathBuf);
 impl TempDir {
-    fn path(&self) -> &std::path::Path {
+    pub(super) fn path(&self) -> &std::path::Path {
         &self.0
     }
 }
@@ -20,7 +20,7 @@ impl Drop for TempDir {
     }
 }
 
-async fn fixture() -> (TempDir, AppState, Grant, String, ConversationId) {
+pub(super) async fn fixture() -> (TempDir, AppState, Grant, String, ConversationId) {
     let dir =
         TempDir(std::env::temp_dir().join(format!("mcp-bridge-fixture-{}", uuid::Uuid::new_v4())));
     std::fs::create_dir(dir.path()).unwrap();
@@ -406,12 +406,12 @@ async fn pinned_read_thread_visibility_and_old_archive_refresh() {
     }
     // Insert the hidden snapshot first. The legacy archive digest is
     // identical, so an import receipt alone cannot establish MCP visibility.
+    let rows = |name| serde_json::from_value(data["refresh_rows"][name].clone()).unwrap();
     for (name, rows) in [
-        (
-            "hidden",
-            serde_json::from_value(data["refresh_rows"]["hidden"].clone()).unwrap(),
-        ),
+        ("hidden", rows("hidden")),
         ("visible", messages),
+        ("attributed", rows("attributed")),
+        ("reattributed", rows("reattributed")),
     ] {
         state
             .store
@@ -450,6 +450,15 @@ async fn pinned_read_thread_visibility_and_old_archive_refresh() {
         if name == "visible" {
             assert_eq!(
                 publish("hidden", expected).await.unwrap().status(),
+                StatusCode::CONFLICT,
+            );
+        }
+        if name == "reattributed" {
+            let original = &data["refresh_checks"]["attributed"];
+            assert_eq!(original["checksum"], expected["checksum"]);
+            assert_ne!(original["visible_checksum"], expected["visible_checksum"]);
+            assert_eq!(
+                publish(name, original).await.unwrap().status(),
                 StatusCode::CONFLICT,
             );
         }
@@ -497,7 +506,7 @@ async fn file_admission_recovers_before_and_after_publication() {
     };
     let denied = state
         .store
-        .mcp_send_file(&token, resource, request(" "), now_ms(), || async {
+        .mcp_send_file(&token, resource, request(" "), now_ms(), |_| async {
             panic!("failed admission must leave the file staged")
         })
         .await;
@@ -531,7 +540,7 @@ async fn file_admission_recovers_before_and_after_publication() {
             resource,
             request("Synthetic file notice"),
             now_ms(),
-            || async {
+            |_| async {
                 // This independent connection cannot see an uncommitted admission.
                 assert_eq!(file_delivery_state(&mut db).await, (1, 0));
                 if after_publish {
@@ -558,7 +567,7 @@ async fn file_admission_recovers_before_and_after_publication() {
         assert!(matches!(
             state
                 .store
-                .mcp_send_file(&token, resource, request(""), now_ms(), || async {
+                .mcp_send_file(&token, resource, request(""), now_ms(), |_| async {
                     panic!("a denied replay cannot publish or change the file");
                 })
                 .await,
@@ -570,7 +579,7 @@ async fn file_admission_recovers_before_and_after_publication() {
     }
     let completed = state
         .store
-        .mcp_send_file(&token, resource, request(""), now_ms(), || async {
+        .mcp_send_file(&token, resource, request(""), now_ms(), |_| async {
             assert_eq!(std::fs::read_to_string(&chat_file).unwrap(), "fixture file");
             Ok(())
         })
@@ -578,7 +587,7 @@ async fn file_admission_recovers_before_and_after_publication() {
         .unwrap();
     let retry = state
         .store
-        .mcp_send_file(&token, resource, request(""), now_ms(), || async {
+        .mcp_send_file(&token, resource, request(""), now_ms(), |_| async {
             panic!("a replay must use the original file")
         })
         .await

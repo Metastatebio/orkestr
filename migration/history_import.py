@@ -10,6 +10,7 @@ import json
 
 import archive_digest
 from v1_export import ExportError
+from v1_records import BRIDGE_AGENT_SOURCES, JS_SPACE
 import lineage
 
 BATCH_MESSAGES = 500
@@ -57,6 +58,8 @@ def mcp_visibility(messages):
     for message in messages:
         source = message['source_kind']
         if source.startswith('v1:0:'):
+            if source[5:].strip(JS_SPACE).lower() in BRIDGE_AGENT_SOURCES:
+                raise ExportError('mcp_visibility_refresh_requires_delegated_actor_export')
             checksum = archive_digest.chain_next(checksum, f'{archive_digest.digest(message)}:{source}')
             count += 1
     return {'visible_count': count, 'visible_checksum': checksum}

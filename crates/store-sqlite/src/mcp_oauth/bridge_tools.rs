@@ -10,8 +10,8 @@ use crate::{
 };
 use base64::{engine::general_purpose::URL_SAFE_NO_PAD, Engine as _};
 use orkestr_v2_contracts::{
-    AcceptanceStatus, ConversationId, EventId, InputAuthor, MessageId, MessageInput, OwnerId,
-    Receipt,
+    parse_v1_source_kind, AcceptanceStatus, ConversationId, EventId, InputAuthor, MessageId,
+    MessageInput, OwnerId, Receipt,
 };
 use serde::Serialize;
 use serde_json::{json, Value};
@@ -273,13 +273,10 @@ impl Store {
         let ordered = format!(
             "WITH timeline AS (
                SELECT a.source_message_id AS id, a.text, coalesce(a.created_at,'') AS stamp,
-                      a.role, substr(a.source_kind,6) AS source, NULL AS request_key,
-                      (SELECT c.origin_agent_id FROM mcp_bridge_changes c
-                        WHERE c.owner_id=?1 AND c.thread_id=?3 AND c.message_id=a.source_message_id
-                          AND c.origin_agent_id IS NOT NULL ORDER BY c.cursor DESC LIMIT 1) AS agent,
+                      a.role, a.source_kind AS source, NULL AS request_key, NULL AS agent,
                       0 AS lane, a.source_position AS position
                  FROM archived_history_messages a
-                WHERE a.source_row=?6 AND {MCP_VISIBLE_ARCHIVE}
+                WHERE a.source_row=?5 AND {MCP_VISIBLE_ARCHIVE}
                UNION ALL
                SELECT m.id, coalesce(v.text,m.text), e.occurred_at, 'user', coalesce(a.author,'api'), m.request_key,
                       NULL, 1, e.sequence
@@ -305,7 +302,7 @@ impl Store {
                 WHERE a.owner_id=?1 AND a.conversation_id=?2 AND p.text IS NOT NULL
                UNION ALL
                SELECT c.message_id,c.text,strftime('%Y-%m-%dT%H:%M:%fZ',c.created_at_ms/1000.0,'unixepoch'),
-                      'assistant','thread_bridge_agent',NULL,c.agent_id,1,c.rowid
+                      'assistant',NULL,NULL,c.agent_id,1,c.rowid
                  FROM mcp_bridge_comments c WHERE c.owner_id=?1 AND c.conversation_id=?2
              ), ordered AS (
                SELECT *,row_number() OVER (ORDER BY lane,CASE WHEN lane=0 THEN position END,
@@ -316,13 +313,12 @@ impl Store {
         );
         let query = format!(
             "{ordered}
-             SELECT * FROM ordered WHERE ?4='' OR slot>(SELECT min(slot) FROM ordered WHERE id=?4)
-             ORDER BY CASE WHEN ?4='' THEN -slot ELSE slot END LIMIT ?5"
+             SELECT * FROM ordered WHERE ?3='' OR slot>(SELECT min(slot) FROM ordered WHERE id=?3)
+             ORDER BY CASE WHEN ?3='' THEN -slot ELSE slot END LIMIT ?4"
         );
         let mut rows = sqlx::query(&query)
             .bind(owner)
             .bind(conversation)
-            .bind(thread)
             .bind(after)
             .bind(limit + 1)
             .bind(archive)
@@ -331,11 +327,10 @@ impl Store {
             .map_err(|_| FAILED)?;
         if rows.is_empty() && !after.is_empty() {
             let exists: bool = sqlx::query_scalar(&format!(
-                "{ordered} SELECT EXISTS(SELECT 1 FROM ordered WHERE id=?4)"
+                "{ordered} SELECT EXISTS(SELECT 1 FROM ordered WHERE id=?3)"
             ))
             .bind(owner)
             .bind(conversation)
-            .bind(thread)
             .bind(after)
             .bind(limit + 1)
             .bind(archive)
@@ -353,12 +348,15 @@ impl Store {
         }
         let messages: Vec<HistoryMessage> = rows.into_iter().map(|row| {
             let role = if row.get::<&str,_>("role") == "assistant" { "assistant" } else { "user" };
-            let source = row.get::<Option<&str>,_>("source").unwrap_or_default();
+            let raw_source = row.get::<Option<&str>,_>("source").unwrap_or_default();
+            let (source, agent) = if row.get::<i64, _>("lane") == 0 {
+                let (_, source, agent) = parse_v1_source_kind(raw_source).unwrap_or_default();
+                (source, agent)
+            } else {
+                (raw_source, row.get::<Option<&str>, _>("agent"))
+            };
             let request_key = row.get::<Option<&str>,_>("request_key").unwrap_or_default();
-            let actor = if let Some(agent) = send_agent(request_key).or_else(|| {
-                matches!(source, "thread_bridge_agent" | "thread_bridge_message")
-                    .then(|| row.get::<Option<&str>,_>("agent").unwrap_or_default())
-            }) {
+            let actor = if let Some(agent) = send_agent(request_key).or(agent) {
                 json!({"kind":"delegated-agent","agentId":agent})
             } else if role == "assistant" { json!({"kind":"assistant"}) }
             else if matches!(source,"whatsapp_inbound"|"whatsapp"|"ui"|"webui"|"web"|"manual"|"mobile"|"telegram_inbound"|"owner"|"v1_owner") {
@@ -409,7 +407,7 @@ impl Store {
             resource,
             request,
             now,
-            None::<fn() -> std::future::Ready<_>>,
+            None::<fn(String) -> std::future::Ready<_>>,
         )
         .await
     }
@@ -423,7 +421,7 @@ impl Store {
         commit: Commit,
     ) -> Result<Sent, SendError>
     where
-        Commit: FnOnce() -> F,
+        Commit: FnOnce(String) -> F,
         F: std::future::Future<Output = Result<(), &'static str>>,
     {
         self.mcp_admit_send(bearer, resource, request, now, Some(commit))
@@ -439,7 +437,7 @@ impl Store {
         commit_file: Option<Commit>,
     ) -> Result<Sent, SendError>
     where
-        Commit: FnOnce() -> F,
+        Commit: FnOnce(String) -> F,
         F: std::future::Future<Output = Result<(), &'static str>>,
     {
         let mut tx = self
@@ -488,7 +486,7 @@ impl Store {
             )
         };
         let duplicate_sql = format!(
-            "SELECT m.id,m.sequence,e.id AS event_id,i.state AS queue,r.state AS run
+            "SELECT m.id,m.sequence,m.text,e.id AS event_id,i.state AS queue,r.state AS run
              FROM messages m JOIN events e ON e.message_id=m.id {RUN_FOR_INPUT}
              WHERE m.owner_id=? AND m.conversation_id=? AND m.request_key IN (?,?)"
         );
@@ -574,7 +572,10 @@ impl Store {
             // it. The absent inbox row records that delivery still needs to
             // finish, including after process death or a lost vault response.
             tx.commit().await.map_err(|_| FAILED)?;
-            commit().await?;
+            let admitted_text = existing
+                .as_ref()
+                .map_or_else(|| text.to_owned(), |row| row.get("text"));
+            commit(admitted_text).await?;
             tx = self
                 .pool
                 .begin_with("BEGIN IMMEDIATE")

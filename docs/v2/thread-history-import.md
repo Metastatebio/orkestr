@@ -140,7 +140,10 @@ keep them 0700/0600 and delete them after verification.
 
 ## Delegated visibility
 
-The archive records V1's delegated visibility alongside each message's source.
+The archive records V1's delegated visibility and actor ID alongside each
+message's source. The delegated checksum includes the captured actor ID so
+history attribution survives journal retention. Re-export older bundles that
+lack this attribution before refreshing delegated history.
 Core's MCP history serves only rows the V1 read predicate accepted. Existing
 archives without visibility evidence stay in the owner history. Before moving a
 previously archived thread to Core MCP, take a fresh, quiesced V1 export with

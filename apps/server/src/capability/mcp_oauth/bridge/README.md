@@ -28,8 +28,10 @@ UID and permits delegated file reads and staged inbox writes. Signed upload
 URLs go through the peer's request body and the vault tool's stdin. The vault
 holds the scanned file privately until Core commits the message receipt. Core
 queues the input after the vault publishes the inbox copy. Retry with the same
-`request_id` to finish an interrupted upload within the vault's retention
-window. The retry uses the original message and staged file.
+`request_id` to finish an interrupted upload. If vault GC collected the stage,
+the retry needs a working download URL for the original file. Core reuses the
+receipt and file ID and verifies the restored file against the admitted notice
+before publishing it.
 
 For WhatsApp, enroll the native Orkestr account with `whatsapp_account_id` and
 the original 64-hex-character `whatsapp_ref_key` to preserve opaque references.

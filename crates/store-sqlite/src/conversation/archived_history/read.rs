@@ -3,7 +3,9 @@
 use super::*;
 
 const SOURCES_MAX: i64 = 1000;
-pub(crate) const MCP_VISIBLE_ARCHIVE: &str = "substr(a.source_kind,1,5)='v1:0:'";
+// Older exports cannot establish the actor of a delegated row.
+pub(crate) const MCP_VISIBLE_ARCHIVE: &str = "substr(a.source_kind,1,5)='v1:0:'
+    AND lower(trim(substr(a.source_kind,6))) NOT IN ('thread_bridge_agent','thread_bridge_message')";
 
 pub(crate) async fn selected_mcp_source(
     conn: &mut sqlx::SqliteConnection,
@@ -57,8 +59,8 @@ pub(super) async fn mcp_checksum(
         }
         for row in rows {
             let message = entry(&row)?.message;
-            // The archive checksum predates visibility metadata. Include the
-            // actual source label as delegated reads use it to identify actors.
+            // The archive digest predates visibility metadata. The encoded
+            // source also binds the actor read_thread uses for delegated rows.
             let digest = archived_message_digest(&message);
             let source_kind: &str = row.get("source_kind");
             checksum = archived_checksum_next(&checksum, &format!("{digest}:{source_kind}"));
@@ -173,7 +175,7 @@ fn entry(row: &sqlx::sqlite::SqliteRow) -> Result<ArchivedEntry> {
     {
         return Err(HistoryError::Conflict);
     }
-    if let Some((_, source)) = message.v1_source_kind() {
+    if let Some((_, source, _)) = message.v1_source_kind() {
         message.source_kind = (!source.is_empty()).then(|| source.to_owned());
     }
     Ok(ArchivedEntry {

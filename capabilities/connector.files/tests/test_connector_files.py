@@ -789,6 +789,28 @@ class Hardening(Base):
         self.assertIn('"actor": "assistant:grant-7"', open(self.cfg['audit_log']).read())
         self.assertEqual(self.ocf('read', '--thread', THREAD, '--id', r['id'], '--actor', 'chat:x')[1]['error'], 'bad_arguments')
 
+    def test_gc_allows_restaging_with_the_same_ingest_receipt(self):
+        fid = 'abc012def3456789'
+        args = ('--thread', THREAD, '--actor', 'assistant:fixture-grant', '--stage-id', fid)
+        staged = Path(self.cfg['store_root']) / 'tmp' / f'ingest-{fid}'
+        with mock.patch.object(ocf, 'fetch_url', return_value=b'synthetic attachment\n') as fetch:
+            ingest = (*args, '--url', 'https://files.openai.com/fixture', '--name', 'a.txt')
+            code, original = self.ocf('ingest', *ingest)
+            self.assertEqual(code, 0)
+            chat_path = Path(original['chat_path'])
+            self.assertFalse(chat_path.exists())
+            os.utime(staged, (1, 1))
+            self.assertEqual(self.ocf('gc')[1]['tmp'], 1)
+            self.assertEqual(self.ocf('commit-ingest', *args)[1]['error'], 'ingest_missing')
+            code, restored = self.ocf('ingest', *ingest)
+            self.assertEqual(code, 0)
+            self.assertEqual(restored, original)
+            self.assertEqual(fetch.call_count, 2)
+        self.assertEqual(self.ocf('commit-ingest', *args)[0], 0)
+        self.assertEqual(self.ocf('commit-ingest', *args)[0], 0)
+        self.assertEqual(chat_path.read_bytes(), b'synthetic attachment\n')
+        self.assertEqual(list(chat_path.parent.iterdir()), [chat_path])
+
     def test_staged_ingest_is_private_until_commit_and_retryable(self):
         fid = 'abc012def3456789'
         args = ('--thread', THREAD, '--actor', 'assistant:fixture-grant', '--stage-id', fid)

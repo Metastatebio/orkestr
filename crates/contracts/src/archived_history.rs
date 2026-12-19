@@ -72,17 +72,8 @@ pub struct ArchivedMessage {
     pub attachments: Vec<ArchivedAttachment>,
 }
 impl ArchivedMessage {
-    /// Archive metadata written by the V1 mapper, with a visibility bitmask.
-    pub fn v1_source_kind(&self) -> Option<(u8, &str)> {
-        let (flags, source) = self
-            .source_kind
-            .as_deref()?
-            .strip_prefix("v1:")?
-            .split_once(':')?;
-        (flags.len() == 1)
-            .then(|| u8::from_str_radix(flags, 16).ok())
-            .flatten()
-            .map(|flags| (flags, source))
+    pub fn v1_source_kind(&self) -> Option<(u8, &str, Option<&str>)> {
+        parse_v1_source_kind(self.source_kind.as_deref()?)
     }
 
     pub fn is_valid(&self) -> bool {
@@ -93,10 +84,10 @@ impl ArchivedMessage {
             && [&self.phase, &self.state].iter().all(|v| optional(v, 64))
             && optional(
                 &self.source_kind,
-                if self.v1_source_kind().is_some() {
-                    69
-                } else {
-                    64
+                match self.v1_source_kind() {
+                    Some((_, source, Some(agent))) => 6 + source.len() + agent.len(),
+                    Some(_) => 69,
+                    None => 64,
                 },
             )
             && optional(&self.created_at, 64)
@@ -105,6 +96,26 @@ impl ArchivedMessage {
             && self.attachments.len() <= ARCHIVED_ATTACHMENTS_MAX
             && self.attachments.iter().all(ArchivedAttachment::is_valid)
     }
+}
+
+/// V1 visibility, message source and the captured actor for a delegated row.
+/// An explicit empty actor matches a V1 record without a bridgeAgentId.
+pub fn parse_v1_source_kind(value: &str) -> Option<(u8, &str, Option<&str>)> {
+    let (flags, source) = value.strip_prefix("v1:")?.split_once(':')?;
+    let flags = (flags.len() == 1)
+        .then(|| u8::from_str_radix(flags, 16).ok())
+        .flatten()?;
+    if let Some((kind, agent)) = source.split_once(':') {
+        if matches!(kind, "thread_bridge_agent" | "thread_bridge_message")
+            && agent.len() <= 128
+            && agent
+                .bytes()
+                .all(|b| b.is_ascii_alphanumeric() || b"_.-".contains(&b))
+        {
+            return Some((flags, kind, Some(agent)));
+        }
+    }
+    Some((flags, source, None))
 }
 
 /// One ordered batch from a single source thread and snapshot.
