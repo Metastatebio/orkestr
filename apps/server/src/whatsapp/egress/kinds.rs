@@ -280,18 +280,18 @@ pub const KINDS: &[Kind] = &[
         "refusal_notice",
         Family::Notice,
         identity::NOTICE,
-        Status::TriggerOnAdapter {
-            reason: "Recovery state (attempts, continued marker, lineage, clocks) is an in-memory cache that a restart resets.",
-            plan: "Rebuild it from Core retry links, message/run timestamps and queued notice identities on first sight.",
+        Status::NeedsMigration {
+            migration: "0146 capability_core_calls; 0147 native-hold receipts",
+            reason: "Every refusal path runs in Core and survives restarts; the model-unavailable recovery retry needs the root switch tool, and exact queue age behind a native-attach or Stop hold needs durable hold receipts.",
         },
     ),
     entry(
         "continuation_notice",
         Family::Notice,
         identity::NOTICE,
-        Status::TriggerOnAdapter {
-            reason: "Recovery state (attempts, continued marker, lineage, clocks) is an in-memory cache that a restart resets.",
-            plan: "Rebuild it from Core retry links, message/run timestamps and queued notice identities on first sight.",
+        Status::NeedsMigration {
+            migration: "0146 capability_core_calls",
+            reason: "Every refusal and continuation path runs in Core; the model-unavailable recovery retry needs the root switch tool.",
         },
     ),
     // Commands

@@ -302,7 +302,13 @@ before the bindings that need it switch.
   socket with a result body up to 4 MiB (runner ABI v2). The manifests
   (lifecycle `proposed`), the Core-side calls and fake-gateway tests are
   already in place; until the tables exist these commands answer like an
-  adapter host without the tool.
+  adapter host without the tool. The same calls carry the model-unavailable
+  recovery retry of `refusal_notice` and `continuation_notice`.
+- **0147 `native_attach_hold_intervals` and `production_held_input_releases`**
+  (exact queue age for `refusal_notice`): the native-attach hold's start,
+  expiry and release, and the release time of a Core Stop hold, committed at
+  their authority boundaries. Without them Core pauses an input's age behind
+  a running Deep turn as the adapter does, but not behind those two holds.
 
 ## Sender obligations (W3-06)
 
@@ -355,8 +361,8 @@ keeps this table equal to the registry.
 | `work_notice` | in-run | core |
 | `first_response` | in-run | not produced live |
 | `grouped_deep_quote` | in-run | not produced live |
-| `refusal_notice` | notice | trigger on adapter |
-| `continuation_notice` | notice | trigger on adapter |
+| `refusal_notice` | notice | needs migration |
+| `continuation_notice` | notice | needs migration |
 | `cmd_help` | command | core |
 | `cmd_status` | command | core |
 | `cmd_model` | command | needs migration |
@@ -377,8 +383,11 @@ keeps this table equal to the registry.
 carries each reason and plan. A binding switches only when it is empty and
 the 0145 policy table exists.
 
-- **Needs migration:** `local_reply_mirror` (0145 `message_local_origins`),
-  `cmd_model`, `cmd_switch` and `cmd_lanes` (0146 capability core calls).
+- **Needs migration:** `local_reply_mirror` (0145 `message_local_origins`);
+  `cmd_model`, `cmd_switch`, `cmd_lanes` and the model-recovery retry of
+  `continuation_notice` (0146 capability core calls); `refusal_notice` (0146,
+  plus 0147 native-hold receipts for exact queue age). Every other path of
+  these kinds already runs in Core.
 - `first_response`, `grouped_deep_quote` and `mark_read` are not produced by
   the live configuration (`legacy_companions` absent; mark-read off). A
   binding whose adapter enables either must not switch.
