@@ -2,8 +2,7 @@
 //! and its cached rows.
 
 use super::effects::Effects;
-use super::{view_error, State};
-use crate::whatsapp::egress::identity::{uuid5, CORE_FINAL, NOTICE};
+use super::{final_export, view_error, State};
 use crate::whatsapp::egress::observer::{view, CoreView as View, Pass};
 use crate::whatsapp::egress::recovery::{
     CoreError, CoreView, InputState, Journal, TimerRow, Window,
@@ -91,20 +90,20 @@ impl<V: View, E: Effects> CoreView for Bridge<'_, '_, V, E> {
         self.effects.release_recorded(run_id).await
     }
 
-    async fn progress_outcome(&mut self, _: &InputState, _: &str) -> Option<Option<String>> {
-        // Progress outputs carry no payload identity yet: never exported.
-        None
+    async fn progress_outcome(
+        &mut self,
+        input: &InputState,
+        payload: &str,
+    ) -> Option<Option<String>> {
+        let message = input.intake_message().unwrap_or(&input.remote_id);
+        self.pass
+            .ledger
+            .progress_outcome(message, payload)
+            .map(|outcome| outcome.map(str::to_owned))
     }
 
     async fn blocking_export(&mut self, input: &InputState) -> bool {
-        let ledger = self.pass.ledger;
-        ledger.contains(
-            "reply_final",
-            &uuid5(CORE_FINAL, &input.remote_id).to_string(),
-        ) || ledger.contains(
-            "refusal_notice",
-            &uuid5(NOTICE, &input.remote_id).to_string(),
-        )
+        final_export(self.pass.ledger, &input.remote_id)
     }
 
     async fn timer_row(

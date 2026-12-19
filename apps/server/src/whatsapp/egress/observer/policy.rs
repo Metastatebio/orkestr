@@ -39,6 +39,8 @@ pub struct BindingPolicy {
     pub participants: bool,
     /// `attachments`: files are named and sent.
     pub attachments: bool,
+    /// Whether the operator allows staging reply files.
+    pub reply_files_enabled: bool,
     /// `owner_label` (default `Owner`).
     pub owner_label: String,
     /// The relay's prefix, limit and footer settings for this group.
@@ -68,6 +70,7 @@ impl BindingPolicy {
             work_notices: false,
             participants: false,
             attachments: false,
+            reply_files_enabled: true,
             owner_label: "Owner".to_owned(),
             relay,
             acknowledgement: None,

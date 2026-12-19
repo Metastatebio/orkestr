@@ -76,10 +76,21 @@ pub fn policy(binding: &BindingPolicy) -> Policy {
 
 /// The Core reads one observation needs, read before the pure pass runs.
 #[derive(Debug, Default)]
-struct Prefetched {
+pub(super) struct Prefetched {
     statuses: BTreeMap<String, RunStatus>,
     payloads: BTreeMap<String, PayloadRead>,
     head: Option<i64>,
+}
+
+impl Prefetched {
+    pub(super) async fn read_payload<V: CoreView>(&mut self, view: &V, id: &str) {
+        let payload = match view.payload(id).await {
+            Ok(value) => PayloadRead::Found(Payload::from_json(&value)),
+            Err(error) if matches!(error.status, Some(404 | 410)) => PayloadRead::Removed,
+            Err(_) => PayloadRead::Failed,
+        };
+        self.payloads.insert(id.to_owned(), payload);
+    }
 }
 
 impl RunReads for Prefetched {
@@ -419,12 +430,7 @@ async fn prefetch<V: CoreView>(
         if reads.payloads.contains_key(&id) {
             continue;
         }
-        let read = match view.payload(&id).await {
-            Ok(value) => PayloadRead::Found(Payload::from_json(&value)),
-            Err(error) if matches!(error.status, Some(404 | 410)) => PayloadRead::Removed,
-            Err(_) => PayloadRead::Failed,
-        };
-        reads.payloads.insert(id, read);
+        reads.read_payload(view, &id).await;
     }
     if !deep.as_ref().is_some_and(|deep| deep.phase_is("running")) {
         reads.head = view

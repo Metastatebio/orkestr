@@ -24,7 +24,7 @@ use sqlx::{sqlite::SqliteConnectOptions, Connection, SqliteConnection};
 
 const ACCOUNT: &str = "synthetic-account";
 const PEER: &str = "synthetic-peer";
-const OWNER: &str = "owner-sender";
+pub(super) const OWNER: &str = "owner-sender";
 const MEMBER: &str = "member-sender";
 const FIXTURE: &str = include_str!("../../../../tests/contracts/whatsapp/v1/egress/ingress.json");
 
@@ -46,14 +46,14 @@ fn send_scope(scope: &orkestr_v2_contracts::whatsapp_transport::Scope) -> SendSc
     }
 }
 
-struct Ingress {
-    scope: SendScope,
+pub(super) struct Ingress {
+    pub(super) scope: SendScope,
     epoch: u64,
     next: u64,
 }
 
 impl Ingress {
-    async fn new(c: &Case) -> Self {
+    pub(super) async fn new(c: &Case) -> Self {
         let scope = send_scope(&c.provision_whatsapp().await);
         for (sender, role, label) in [
             (OWNER, AuthorRole::Owner, "Owner"),
@@ -97,7 +97,7 @@ impl Ingress {
     }
 
     /// Reserve and complete one text message; `Err` when no sequence exists.
-    async fn send(
+    pub(super) async fn send(
         &mut self,
         c: &Case,
         sender: &str,
@@ -152,7 +152,7 @@ impl Ingress {
     }
 }
 
-fn admitted(disposition: &IngressDisposition) -> MessageId {
+pub(super) fn admitted(disposition: &IngressDisposition) -> MessageId {
     match disposition {
         IngressDisposition::Admitted { message_id, .. } => message_id.clone(),
         other => panic!("not admitted: {other:?}"),

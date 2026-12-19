@@ -8,17 +8,11 @@ use super::super::documents::DocumentStore;
 use super::super::kinds::Kind;
 use super::super::producer::{Output, PARTS_PER_INPUT};
 use super::Binding;
-use crate::whatsapp::automatic_reply_transport::stage_files;
+use crate::whatsapp::automatic_reply_transport::prepared_file_part;
 use orkestr_v2_application::runtime::{Result, RuntimeStoreError};
+use orkestr_v2_contracts::AttachmentReference;
 use orkestr_v2_store_sqlite::whatsapp_egress::ReplyPart;
 use uuid::Uuid;
-
-/// An agent file marked in an answer (`[orkestr-attachment …]`).
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub struct FileRef {
-    pub manifest: Uuid,
-    pub reference: Uuid,
-}
 
 /// A Core-side consequence the adapter would have requested over HTTP. The
 /// observer framework describes it; the caller decides whether to apply it.
@@ -51,7 +45,7 @@ pub enum Action {
     /// Queue `output`; `files` follow its text parts in the same output.
     Queue {
         output: Output,
-        files: Vec<FileRef>,
+        files: Vec<AttachmentReference>,
     },
     /// Withdraw unsent outputs by effect ID (`Output::effect`).
     Withdraw {
@@ -112,7 +106,7 @@ pub fn identities(export_id: Uuid, parts: usize) -> Vec<String> {
 pub async fn enqueue_with_files(
     binding: &Binding<'_>,
     output: &Output,
-    files: &[FileRef],
+    files: &[AttachmentReference],
 ) -> Result<Vec<String>> {
     if files.is_empty() && output.document.is_none() {
         return super::super::producer::enqueue(
@@ -128,12 +122,10 @@ pub async fn enqueue_with_files(
     let documents = usize::from(output.document.is_some());
     let total = texts.len() + documents + files.len();
     let mut sends = Vec::with_capacity(total);
-    let mut budget = 0u64;
     for (group, identity) in identities(output.export_id, total).iter().enumerate() {
         let effect = output.effect(identity);
         let range = group * PARTS_PER_INPUT..((group + 1) * PARTS_PER_INPUT).min(total);
         let mut parts: Vec<ReplyPart> = Vec::with_capacity(range.len());
-        let mut group_files = Vec::new();
         for index in range {
             if let Some(action_json) = texts.get(index) {
                 parts.push(ReplyPart {
@@ -151,24 +143,9 @@ pub async fn enqueue_with_files(
                 };
                 parts.extend(documents.file_part(output, &effect).await?);
             } else {
-                let file = files[index - texts.len() - documents];
-                group_files.push((file.manifest, file.reference));
+                let file = &files[index - texts.len() - documents];
+                parts.push(prepared_file_part(&effect, &binding.conversation, file)?);
             }
-        }
-        if !group_files.is_empty() {
-            let export_root = binding.export_root.ok_or(RuntimeStoreError::Fenced)?;
-            parts.extend(
-                stage_files(
-                    binding.store,
-                    binding.credential,
-                    export_root,
-                    (&binding.owner, &binding.conversation),
-                    &effect,
-                    &group_files,
-                    &mut budget,
-                )
-                .await?,
-            );
         }
         let input = binding
             .producer_store

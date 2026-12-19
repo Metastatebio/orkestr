@@ -20,8 +20,9 @@ pub mod web;
 use super::super::adapter_exports::{self, ExportIdentity, PseudoExport};
 use super::super::kinds::{self, Kind};
 use super::super::replies;
-use super::{Action, CoreAction, CoreView, FileRef, ObserverError, Pass};
+use super::{Action, CoreAction, CoreView, ObserverError, Pass};
 use crate::whatsapp::rendering::{FooterDelivery, ObservedAgent};
+use orkestr_v2_contracts::AttachmentReference;
 use uuid::Uuid;
 
 /// What a sub-step decided, before the relay stage.
@@ -38,7 +39,7 @@ pub enum Emit {
         export_id: Uuid,
         text: String,
         identity: ExportIdentity,
-        files: Vec<accepted::Marked>,
+        files: Vec<AttachmentReference>,
     },
     /// Nothing is sent: a silent answer, a skip or a dropped watch.
     Decide {
@@ -65,7 +66,7 @@ pub fn kind_of(id: &str) -> &'static Kind {
 
 /// An awaited answer of a web message, a returned thread-ask answer or an
 /// internal task update (the adapter's `web_watch` row).
-#[derive(Clone, Debug, Eq, PartialEq)]
+#[derive(Clone, Debug, PartialEq)]
 pub struct Watch {
     pub message_id: String,
     pub sequence: i64,
@@ -81,6 +82,7 @@ pub struct Watch {
     pub thread_ask: Option<String>,
     pub thread_name: Option<String>,
     pub internal_context: bool,
+    pub progress: Option<super::super::inrun::state::WebWatchState>,
 }
 
 impl Watch {
@@ -124,6 +126,39 @@ pub struct State {
 }
 
 impl State {
+    pub(super) fn clear_requested_accepts(&mut self) {
+        for watch in self.inputs.iter_mut().chain(&mut self.timers) {
+            watch.accept_requested = None;
+        }
+    }
+
+    pub(super) fn retry_accept(&mut self, action: &CoreAction) {
+        if let CoreAction::Accept { run_id, .. } = action {
+            for watch in self.inputs.iter_mut().chain(&mut self.timers) {
+                if watch.accept_requested.as_deref() == Some(run_id) {
+                    watch.accept_requested = None;
+                }
+            }
+        }
+    }
+
+    pub(super) fn follow_readmitted(
+        &mut self,
+        original: &str,
+        message: &str,
+        event: &str,
+        sequence: i64,
+        now_ms: i64,
+    ) {
+        self.inputs.retain(|watch| {
+            watch.original_input.as_deref().unwrap_or(&watch.message_id) != original
+        });
+        let mut watch =
+            inputs::InputWatch::new(message, event, sequence, now_ms, inputs::Origin::Person);
+        watch.original_input = Some(original.to_owned());
+        self.inputs.push(watch);
+    }
+
     fn start(&self, cursor: Option<i64>, pass_switch: i64) -> i64 {
         cursor.unwrap_or(pass_switch)
     }
@@ -209,18 +244,7 @@ pub fn action<V>(pass: &Pass<'_, V>, emit: Emit) -> Result<Option<Action>, Obser
             });
             let output = replies::route_output(kind, export_id, &text, footer.as_deref(), relay)?;
             Ok(Some(match output {
-                Some(output) => Action::Queue {
-                    output,
-                    files: files
-                        .iter()
-                        .filter_map(|file| {
-                            Some(FileRef {
-                                manifest: Uuid::parse_str(&file.manifest).ok()?,
-                                reference: Uuid::parse_str(&file.reference).ok()?,
-                            })
-                        })
-                        .collect(),
-                },
+                Some(output) => Action::Queue { output, files },
                 None => Action::decide(kind, export_id.to_string(), "no_reply"),
             }))
         }

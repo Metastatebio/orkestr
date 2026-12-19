@@ -16,6 +16,7 @@ mod bridge;
 pub mod effects;
 
 use super::{Action, CoreAction, CoreView, ObserverError, Pass};
+use crate::whatsapp::egress::identity::{uuid5, CORE_FINAL, NOTICE};
 use crate::whatsapp::egress::kinds;
 use crate::whatsapp::egress::notices::{self, Lang};
 use crate::whatsapp::egress::producer::Output;
@@ -24,6 +25,7 @@ use crate::whatsapp::egress::recovery::observe::{Observation, Outcome};
 use crate::whatsapp::egress::recovery::{self, InputState};
 use crate::whatsapp::egress::relay::{self, ChunkInput, Delivery, Entry};
 pub use effects::{Effects, StoreEffects};
+use orkestr_v2_contracts::InputAuthor;
 use serde_json::json;
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -39,6 +41,7 @@ pub struct Admission {
     /// The Core message of the input's first attempt (the row identity).
     pub input: String,
     pub text: String,
+    pub author: Option<InputAuthor>,
     /// The retired earlier attempt (`retry_of`).
     pub retry_of: Option<String>,
     /// `expected_provider_generation` of a continuation.
@@ -48,7 +51,7 @@ pub struct Admission {
 }
 
 /// The slice's rebuildable state for one binding.
-#[derive(Debug, Default)]
+#[derive(Clone, Debug, Default)]
 pub struct State {
     /// Followed inputs in Core sequence order.
     pub rows: Vec<InputState>,
@@ -106,15 +109,6 @@ fn view_error(error: super::ViewError) -> recovery::CoreError {
     }
 }
 
-/// One pass of the notice slice with the production effects.
-pub async fn step<V: CoreView>(
-    pass: &Pass<'_, V>,
-    state: &mut State,
-) -> Result<Vec<Action>, ObserverError> {
-    let mut effects = StoreEffects::new(pass.binding);
-    step_with(pass, state, &mut effects).await
-}
-
 /// One pass of the notice slice.
 pub async fn step_with<V: CoreView, E: Effects>(
     pass: &Pass<'_, V>,
@@ -122,14 +116,36 @@ pub async fn step_with<V: CoreView, E: Effects>(
     effects: &mut E,
 ) -> Result<Vec<Action>, ObserverError> {
     discover(pass, state).await?;
+    for row in state.rows.iter_mut().filter(|row| row.phase != "completed") {
+        if final_export(pass.ledger, &row.remote_id) {
+            row.phase = "completed".into();
+        }
+    }
     let Some(index) = state.rows.iter().position(|r| r.phase != "completed") else {
         return Ok(Vec::new());
     };
+    if let Some(admission) = state
+        .admissions
+        .iter()
+        .find(|a| a.input == state.rows[index].remote_id)
+    {
+        return Ok(vec![readmit_action(admission)]);
+    }
     let mut head = state.rows[index].clone();
     let seen = observe(pass, &mut head).await?;
+    if seen
+        .deep
+        .as_ref()
+        .is_some_and(|status| status["phase"] == "completed")
+    {
+        head.phase = "completed".into();
+        state.rows[index] = head;
+        prune(state);
+        return Ok(Vec::new());
+    }
     let binding = recovery::Binding {
         conversation: pass.binding.conversation.to_string(),
-        owner_only: false,
+        owner_only: pass.binding.policy.owner_only_verified && !pass.binding.policy.participants,
         scrub_paths: pass.binding.audience.scrub_paths,
         release_interruptions: effects.release_interruptions(),
         recent: state.recent.clone(),
@@ -142,18 +158,17 @@ pub async fn step_with<V: CoreView, E: Effects>(
         (outcome, std::mem::take(&mut recovery_pass.exports))
     };
     let mut actions = Vec::new();
-    for export in &exports {
-        if let Some(output) = output(pass, export) {
+    for output in exports.iter().filter_map(|export| output(pass, export)) {
+        if !pass
+            .ledger
+            .contains(output.kind.id, &output.export_id.to_string())
+        {
             actions.push(Action::queue(output));
         }
     }
-    let waiting = state.admissions.iter().any(|a| a.input == head.remote_id);
-    if head.phase == "queued" && head.intake.is_none() && !waiting {
+    if head.phase == "queued" && head.intake.is_none() {
         let admission = admission(&head);
-        actions.push(Action::Core(CoreAction::Readmit {
-            message_id: head.remote_id.clone(),
-            text: admission.text.clone(),
-        }));
+        actions.push(readmit_action(&admission));
         state.admissions.push(admission);
     }
     if let Outcome::Refused(reason) | Outcome::Upstream(reason) = &outcome {
@@ -163,6 +178,11 @@ pub async fn step_with<V: CoreView, E: Effects>(
     state.rows[index] = head;
     prune(state);
     Ok(actions)
+}
+
+fn final_export(ledger: &super::EgressLedger, input: &str) -> bool {
+    ledger.contains("reply_final", &uuid5(CORE_FINAL, input).to_string())
+        || ledger.contains("refusal_notice", &uuid5(NOTICE, input).to_string())
 }
 
 /// New WhatsApp inputs Core admitted for the binding become rows.
@@ -281,6 +301,13 @@ async fn observe<V: CoreView>(
     })
 }
 
+fn readmit_action(admission: &Admission) -> Action {
+    Action::Core(CoreAction::Readmit {
+        message_id: admission.input.clone(),
+        text: admission.text.clone(),
+    })
+}
+
 /// The request `intake.admit` sends for a re-queued input.
 fn admission(row: &InputState) -> Admission {
     let guard = row.continuation_guard.as_ref();
@@ -289,6 +316,14 @@ fn admission(row: &InputState) -> Admission {
     Admission {
         input: row.remote_id.clone(),
         text: row.intake_text.clone().unwrap_or_default(),
+        author: row
+            .author
+            .as_ref()
+            .and_then(|author| match author["role"].as_str()? {
+                "owner" => Some(InputAuthor::Owner),
+                "member" => Some(InputAuthor::Member),
+                _ => None,
+            }),
         retry_of: row
             .readmitted
             .as_ref()

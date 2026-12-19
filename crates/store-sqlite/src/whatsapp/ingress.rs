@@ -24,6 +24,9 @@ mod completion;
 mod media;
 mod refused;
 
+/// Request key of a retry or continuation admitted by the WhatsApp observer.
+pub const READMIT_REQUEST_PREFIX: &str = "whatsapp:readmit:";
+
 const ZERO: &str = "0000000000000000000";
 const COUNTER_MAX: u64 = 9_999_999_999_999_999_999;
 

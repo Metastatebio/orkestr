@@ -16,8 +16,9 @@
 pub mod acknowledge;
 pub mod action;
 pub mod answers;
-pub mod inrun;
+pub mod apply_core;
 pub mod extras;
+pub mod inrun;
 pub mod ledger;
 pub mod notices;
 pub mod policy;
@@ -26,13 +27,14 @@ pub mod store_view;
 pub mod view;
 pub mod work;
 
-pub use action::{Action, CoreAction, Decision, FileRef};
+pub use action::{Action, CoreAction, Decision};
 pub use extras::ExtrasView;
 pub use ledger::{EgressLedger, EgressOutput};
 pub use policy::{BindingPolicy, PolicyError};
 pub use view::{CoreView, GoalFooter, ViewError, ViewResult};
 
 use super::sources::{self, SourceError};
+use apply_core::CoreEffects;
 use orkestr_v2_application::runtime::RuntimeStoreError;
 use std::path::Path;
 use std::time::Duration;
@@ -168,6 +170,39 @@ pub async fn drive_binding<V: ExtrasView>(
     now_ms: i64,
     monotonic_ms: i64,
 ) -> Result<DriveReport, ObserverError> {
+    let effects = CoreEffects::store_only(binding.store);
+    drive_with_effects(binding, view, state, &effects, now_ms, monotonic_ms).await
+}
+
+/// Drive one pass and apply its Core actions after the egress writes.
+pub async fn drive_and_apply<V: ExtrasView>(
+    binding: &Binding<'_>,
+    view: &V,
+    state: &mut ObserverState,
+    effects: &CoreEffects<'_>,
+    now_ms: i64,
+    monotonic_ms: i64,
+) -> Result<DriveReport, ObserverError> {
+    let mut report =
+        match drive_with_effects(binding, view, state, effects, now_ms, monotonic_ms).await {
+            Ok(report) => report,
+            Err(error) => {
+                state.answers.clear_requested_accepts();
+                return Err(error);
+            }
+        };
+    apply_core::apply(effects, binding, state, &mut report, now_ms).await;
+    Ok(report)
+}
+
+async fn drive_with_effects<V: ExtrasView>(
+    binding: &Binding<'_>,
+    view: &V,
+    state: &mut ObserverState,
+    effects: &CoreEffects<'_>,
+    now_ms: i64,
+    monotonic_ms: i64,
+) -> Result<DriveReport, ObserverError> {
     let mut report = DriveReport::default();
     if !binding.core_sends().await? {
         report.fenced = true;
@@ -194,17 +229,34 @@ pub async fn drive_binding<V: ExtrasView>(
         }
         Err(error) => report.errors.push(("answers", error)),
     }
+    if report.fenced {
+        return Ok(report);
+    }
     match inrun::step(&pass, &mut state.inrun).await {
         Ok(actions) => apply(binding, actions, &mut report).await?,
         Err(error) => report.errors.push(("inrun", error)),
     }
-    match notices::step(&pass, &mut state.notices).await {
-        Ok(actions) => apply(binding, actions, &mut report).await?,
+    if report.fenced {
+        return Ok(report);
+    }
+    let mut notice_effects = notices::StoreEffects::new(binding, effects);
+    let mut notice_state = state.notices.clone();
+    match notices::step_with(&pass, &mut notice_state, &mut notice_effects).await {
+        Ok(actions) => {
+            apply(binding, actions, &mut report).await?;
+            if report.fenced {
+                return Ok(report);
+            }
+            state.notices = notice_state;
+        }
         Err(error) => report.errors.push(("notices", error)),
     }
     match work::step(&pass, &mut state.work).await {
         Ok(actions) => apply(binding, actions, &mut report).await?,
         Err(error) => report.errors.push(("work", error)),
+    }
+    if report.fenced {
+        return Ok(report);
     }
     match acknowledge::step(&pass, &mut state.acknowledge).await {
         Ok(actions) => apply(binding, actions, &mut report).await?,
@@ -239,6 +291,7 @@ pub async fn run_binding<V: ExtrasView>(
     binding: &Binding<'_>,
     view: &V,
     state: &mut ObserverState,
+    effects: &CoreEffects<'_>,
     mut stop: tokio::sync::watch::Receiver<bool>,
 ) {
     if !config.enabled {
@@ -251,7 +304,7 @@ pub async fn run_binding<V: ExtrasView>(
             .map_or(0, |elapsed| elapsed.as_millis() as i64);
         let monotonic_ms = started.elapsed().as_millis() as i64;
         // A failed pass is retried at the next one.
-        let _ = drive_binding(binding, view, state, now_ms, monotonic_ms).await;
+        let _ = drive_and_apply(binding, view, state, effects, now_ms, monotonic_ms).await;
         let _ = tokio::time::timeout(config.pass, stop.changed()).await;
     }
 }

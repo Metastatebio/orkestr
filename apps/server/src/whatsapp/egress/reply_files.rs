@@ -338,7 +338,7 @@ pub struct CoreStaging<'a> {
     pub credential: &'a str,
     pub owner: &'a OwnerId,
     pub conversation: &'a ConversationId,
-    pub export_root: &'a Path,
+    pub export_root: Option<&'a Path>,
 }
 
 impl Staging for CoreStaging<'_> {
@@ -369,7 +369,8 @@ impl Staging for CoreStaging<'_> {
     }
 
     async fn exported(&mut self, file: &AttachmentReference) -> bool {
-        file_part(self.export_root, "staging", self.conversation, file).is_ok()
+        self.export_root
+            .is_some_and(|root| file_part(root, "staging", self.conversation, file).is_ok())
     }
 }
 

@@ -183,7 +183,7 @@ NO_FOOTER = ("POST /ledger/whatsapp-footer *", {"status": 200, "body": {"footer"
 
 
 class Case:
-    def __init__(self, directory, name, attachments=False, scrub_paths=True, routine=False, switched=10):
+    def __init__(self, directory, name, attachments=False, scrub_paths=True, routine=False, switched=10, progress_updates=False):
         self.name = name
         self.policy = {"attachments": attachments, "scrub_paths": scrub_paths, "routine": routine,
                        "goals_line": GOALS if routine else None, "switched_sequence": switched}
@@ -195,6 +195,9 @@ class Case:
         self.client = Stub()
         self.worker = worker_module.Worker(self.client, self.ledger)
         self.worker.attachments = attachments
+        self.worker.progress_updates = progress_updates
+        if progress_updates:
+            self.policy["progress_updates"] = True
         self.ledger.set_web_cursor(switched)
         self.ledger.set_timer_cursor(switched)
         with self.ledger.connect() as db:
@@ -479,6 +482,28 @@ def web_cases(directory):
     c = Case(directory, "snapshot shape refused")
     c.step(T0, dict([snapshot(10, [{"sequence": 11, "message_id": 5, "text": "x"}])]), [], ["web"])
     cases.append(c.value())
+
+    c = Case(directory, "running web progress", progress_updates=True)
+    m, ev = uid("7c0e0c1a", 97), uid("e0e0e0e0", 11)
+    first, second = uid("b4b4b4b4", 97), uid("b4b4b4b4", 98)
+    c.step(T0, dict([snapshot(10, [snapshot_row(11, m, "Check the fixtures")])]),
+           [event(11, m)], ["web", "drive_web"])
+    journal = [event(11, m), event(12, None, "run", run, (m, ev))]
+    for elapsed, progress_id, text in [
+        (59, first, "First pass is complete."),
+        (60, first, "First pass is complete."),
+        (64, first, "First pass is complete."),
+        (65, first, "First pass is complete."),
+        (66, first, "First pass is complete."),
+        (124, second, "Checking the remaining rows:"),
+        (125, second, "Checking the remaining rows:"),
+        (144, second, "Checking the remaining rows:"),
+        (145, second, "Checking the remaining rows:"),
+    ]:
+        script = {"GET /execution?run_id=" + run: {"status": 200, "body": status(run, "running", progress_id)},
+                  "GET /payloads/" + progress_id: payload(run, progress_id, text)}
+        c.step(T0 + elapsed, script, journal, ["drive_web"])
+    cases.append(c.value())
     return cases
 
 
@@ -610,6 +635,10 @@ def input_cases(directory):
     person("reply awaiting acceptance", status(run, "awaiting_acceptance", payload=pid, completion=uid("c0de0000", 7)),
            dict([("GET /payloads/" + pid, payload(run, pid, "Proposal.")),
                  ("POST /accept *", {"status": 503})]))
+    missing = MARKER.replace("0b0b0b0b", "0c0c0c0c")
+    person("reply file unavailable", completed, dict(base("The plan.\n" + missing), **{
+        "GET /agent-attachments/0c0c0c0c-0000-4000-8000-000000000001": {"status": 404}
+    }), attachments=True)
     return cases
 
 

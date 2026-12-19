@@ -20,9 +20,8 @@ use orkestr_v2_store_sqlite::{
     },
     AutomaticReplyProducer, Store,
 };
-pub(crate) use reply_files::file_part;
 use reply_files::prepare_parts;
-pub(crate) use reply_files::stage_files;
+pub(crate) use reply_files::{file_part, prepared_file_part};
 use std::io;
 use uuid::Uuid;
 
