@@ -41,7 +41,7 @@ pub(super) async fn commit_input(
     }
     let identity = serde_json::to_string(&(binding_id, &item.provider_message_id, &item.event_id))
         .map_err(|_| StoreError::Unavailable)?;
-    let key = format!("whatsapp-ingress:{}", crate::digest(&identity));
+    let key = format!("{INGRESS_REQUEST_PREFIX}{}", crate::digest(&identity));
     let InboundChange::Message {
         text,
         quote,

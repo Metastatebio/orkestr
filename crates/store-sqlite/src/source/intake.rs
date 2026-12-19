@@ -359,7 +359,9 @@ mod reply_to_tests;
 /// admissions use fixed prefixes; the web composer sends a bare UUID; anything
 /// else came through the owner messages API (helpers, relays, scripts).
 pub(crate) fn message_origin(request_key: &str) -> &'static str {
-    const SYSTEM: [(&str, &str); 8] = [
+    const SYSTEM: [(&str, &str); 10] = [
+        (crate::whatsapp_ingress::INGRESS_REQUEST_PREFIX, "whatsapp"),
+        (crate::whatsapp_ingress::READMIT_REQUEST_PREFIX, "whatsapp"),
         (crate::message_revisions::NOTICE_KEY_PREFIX, "revision"),
         ("timer:", "timer"),
         ("timer-window:", "timer"),
@@ -404,6 +406,8 @@ mod message_origin_tests {
             message_origin("6F1C2D3E-4B5A-4C6D-8E7F-0A1B2C3D4E5F"),
             "api"
         );
+        assert_eq!(message_origin("whatsapp-ingress:fixture"), "whatsapp");
+        assert_eq!(message_origin("whatsapp:readmit:fixture"), "whatsapp");
         assert_eq!(message_origin("timer:claim"), "timer");
         assert_eq!(message_origin("timer-window:event:retry2"), "timer");
         assert_eq!(message_origin("steering:id"), "steering");

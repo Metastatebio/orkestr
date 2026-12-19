@@ -25,6 +25,8 @@ mod completion;
 mod media;
 mod refused;
 
+pub(crate) const INGRESS_REQUEST_PREFIX: &str = "whatsapp-ingress:";
+
 /// Request key of a retry or continuation admitted by the WhatsApp observer.
 pub const READMIT_REQUEST_PREFIX: &str = "whatsapp:readmit:";
 
