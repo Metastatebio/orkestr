@@ -119,9 +119,18 @@ impl FakeLeaf {
 
 /// Connect the fake leaf as a granted session of `ACCOUNT`.
 fn connect(handle: &LeafHandle, leaf: StdArc<FakeLeaf>, epoch: u64) -> Arc<LeafLink> {
+    connect_account(handle, ACCOUNT, leaf, epoch)
+}
+
+fn connect_account(
+    handle: &LeafHandle,
+    account: &str,
+    leaf: StdArc<FakeLeaf>,
+    epoch: u64,
+) -> Arc<LeafLink> {
     let (core, mut wire) = tokio::io::duplex(1 << 16);
     let link = Arc::new(LeafLink::new(
-        ACCOUNT.to_owned().try_into().unwrap(),
+        account.to_owned().try_into().unwrap(),
         Decimal::try_from(epoch.to_string()).unwrap(),
         FrameWriter::new(core),
     ));
@@ -531,7 +540,7 @@ async fn a_core_chat_is_never_continued_on_the_adapter_route() {
     let (_, chat) = legacy::post(&f.state, &f.headers, legacy::request(5, "Synthetic route")).await;
     assert_eq!(chat.stage, WhatsAppChatStage::Ready);
     // The finished chat's group holds only owner accounts.
-    let state = f.state.clone();
+    let mut state = f.state.clone();
     let found = members_of(&state, &f.headers, &chat.client_request_id)
         .await
         .unwrap();
@@ -547,6 +556,9 @@ async fn a_core_chat_is_never_continued_on_the_adapter_route() {
         .await
         .unwrap();
     assert!(!listing(&state, &f.headers).await.available);
+    state.desktop_broker = Some(Arc::new(
+        crate::desktop_broker::Broker::new("http://127.0.0.1:1", legacy::V1_TOKEN.into()).unwrap(),
+    ));
     let error = create(
         State(state.clone()),
         f.headers.clone(),
@@ -561,6 +573,7 @@ async fn a_core_chat_is_never_continued_on_the_adapter_route() {
         Err("whatsapp_route_not_core")
     );
     // A new chat on the adapter route without its client stays unconfigured.
+    state.desktop_broker = None;
     let error = create(
         State(state.clone()),
         f.headers.clone(),
@@ -825,4 +838,102 @@ async fn both_routes_produce_the_same_chat() {
     );
     assert!(adapter.chat.is_valid() && core.chat.is_valid());
     assert!(!is_core(&adapter.chat) && is_core(&core.chat));
+}
+
+#[tokio::test]
+async fn service_browser_cannot_start_a_core_group_provision() {
+    let f = core_fixture().await;
+    let leaf = FakeLeaf::new();
+    connect(&f.handle, leaf.clone(), 7);
+
+    let service = "d".repeat(64);
+    f.state
+        .store
+        .create_service_credential(&f.credential, "synthetic-hash", "fixture", &service)
+        .await
+        .unwrap();
+    let cookie = "e".repeat(64);
+    f.state
+        .store
+        .exchange_service_session(&service, &format!("browser:{cookie}"))
+        .await
+        .unwrap();
+    let mut service_headers = f.headers.clone();
+    service_headers.insert(
+        "cookie",
+        format!("orkestr_v2_session={cookie}").parse().unwrap(),
+    );
+    assert_eq!(
+        browser::owner(&f.state, &service_headers).await.ok(),
+        Some(f.owner.clone())
+    );
+    let response = create(
+        State(f.state.clone()),
+        service_headers,
+        Ok(Json(legacy::request(7, "Synthetic service"))),
+    )
+    .await;
+    assert!(response.is_err());
+    assert!(listing(&f.state, &f.headers).await.provisions.is_empty());
+    assert_eq!(leaf.create_commands(), 0);
+
+    f.state.store.close().await;
+    std::fs::remove_dir_all(&f.root).unwrap();
+}
+
+#[tokio::test]
+async fn group_metadata_uses_the_verified_binding_account() {
+    let f = core_fixture().await;
+    let leaf = FakeLeaf::new();
+    connect(&f.handle, leaf.clone(), 7);
+    let (_, chat) =
+        legacy::post(&f.state, &f.headers, legacy::request(8, "Synthetic scoped")).await;
+    assert_eq!(chat.stage, WhatsAppChatStage::Ready);
+
+    // Change the configured default and register another leaf. The provision
+    // remains bound to its original account.
+    let other_leaf = FakeLeaf::new();
+    let replacement = LeafHandle::default();
+    replacement.set_account("other-sender");
+    connect_account(&replacement, ACCOUNT, leaf.clone(), 8);
+    connect_account(&replacement, "other-sender", other_leaf.clone(), 9);
+    let mut state = f.state.clone();
+    state.whatsapp_leaf = Some(replacement);
+    assert!(
+        members_of(&state, &f.headers, &chat.client_request_id)
+            .await
+            .unwrap()
+            .owner_only
+    );
+    assert_eq!(leaf.commands.lock().unwrap().len(), 2);
+    assert!(other_leaf.commands.lock().unwrap().is_empty());
+
+    f.state.store.close().await;
+    std::fs::remove_dir_all(&f.root).unwrap();
+}
+
+#[tokio::test]
+async fn legacy_create_reaches_its_existing_configuration_gate_without_a_provision_read() {
+    use sqlx::sqlite::{SqliteConnectOptions, SqlitePoolOptions};
+    let (root, state, headers) = legacy::fixture().await;
+    let db = SqlitePoolOptions::new()
+        .connect_with(SqliteConnectOptions::new().filename(root.join("core.sqlite3")))
+        .await
+        .unwrap();
+    sqlx::query("DROP TABLE whatsapp_chat_provisions")
+        .execute(&db)
+        .await
+        .unwrap();
+    let error = create(
+        State(state.clone()),
+        headers,
+        Ok(Json(legacy::request(9, "Synthetic unconfigured"))),
+    )
+    .await
+    .err()
+    .unwrap();
+    assert_eq!(error.1, "whatsapp_chats_unconfigured");
+    db.close().await;
+    state.store.close().await;
+    std::fs::remove_dir_all(&root).unwrap();
 }

@@ -87,32 +87,6 @@ pub(crate) fn is_core(provision: &WhatsAppChatProvision) -> bool {
         .is_some_and(|binding| binding == provision.remote_thread_id)
 }
 
-/// Refuse to continue a Core provision on the adapter route: it has no thread
-/// there. Other provisions pass unchanged.
-pub(super) async fn refuse_on_adapter_route(
-    state: &AppState,
-    credential: &str,
-    owner: &OwnerId,
-    key: &str,
-) -> Result<(), Error> {
-    let provisions = state
-        .store
-        .whatsapp_chats(credential, owner)
-        .await
-        .map_err(failure)?;
-    if provisions
-        .iter()
-        .any(|p| p.client_request_id == key && is_core(p))
-    {
-        return Err(Error(
-            StatusCode::CONFLICT,
-            "whatsapp_route_changed",
-            "This chat was started while Core owned WhatsApp",
-        ));
-    }
-    Ok(())
-}
-
 /// The Core binding of a new chat: the manifest entry the route switch
 /// would write for its adapter binding document.
 pub(crate) fn binding(
@@ -451,6 +425,14 @@ pub(crate) fn chat_members(
     }
 }
 
+fn not_core() -> Error {
+    Error(
+        StatusCode::CONFLICT,
+        "whatsapp_route_not_core",
+        "Core does not own the WhatsApp route",
+    )
+}
+
 /// Read a new chat's group members through the leaf (finish helper step
 /// `members`). Only while Core owns the route.
 pub(super) async fn members(
@@ -471,13 +453,6 @@ pub(super) async fn members(
     let Some(config) = state.whatsapp_chats.clone() else {
         return Err(unconfigured());
     };
-    let Some(route) = route(&state).await? else {
-        return Err(Error(
-            StatusCode::CONFLICT,
-            "whatsapp_route_not_core",
-            "Core does not own the WhatsApp route",
-        ));
-    };
     let Some(chat_id) = provision.chat_id else {
         return Err(Error(
             StatusCode::CONFLICT,
@@ -485,6 +460,34 @@ pub(super) async fn members(
             "The chat has no WhatsApp group yet",
         ));
     };
+    let binding = state
+        .store
+        .enrolled_whatsapp_binding(&provision.remote_thread_id)
+        .await
+        .map_err(|_| store_unavailable())?
+        .filter(|binding| {
+            binding.owner_id == owner.to_string()
+                && binding.binding.conversation_id == provision.conversation_id.to_string()
+                && binding.binding.chat_id == chat_id
+                && binding.binding.chat_kind == ManifestChatKind::Group
+                && binding.state == "enabled"
+                && binding.egress_matches
+        })
+        .ok_or_else(|| failure(ResourceError::NotFound))?;
+    let Some(leaf) = state.whatsapp_leaf.as_ref() else {
+        return Err(not_core());
+    };
+    if state
+        .store
+        .whatsapp_route_report(&binding.account_id)
+        .await
+        .map_err(|_| store_unavailable())?
+        .owner
+        .as_deref()
+        != Some("core")
+    {
+        return Err(not_core());
+    }
     let command = GroupCommand::GroupMetadata {
         chat_id: WireId::try_from(chat_id.clone()).map_err(|_| invalid())?,
     };
@@ -495,9 +498,9 @@ pub(super) async fn members(
             "The WhatsApp group could not be read",
         )
     };
-    match route
-        .links
-        .group(&route.account, command, MEMBERS_DEADLINE)
+    match leaf
+        .links()
+        .group(&binding.account_id, command, MEMBERS_DEADLINE)
         .await
     {
         Ok(GroupResult::Metadata {

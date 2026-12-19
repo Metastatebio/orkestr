@@ -125,6 +125,8 @@ runtime, the relay or the adapter. The request, its idempotency key and the
 from the account's route report. Without the route selector, or while the
 adapter route owns the account, the stages above run unchanged.
 
+Creating a group on the Core route requires the owner's password-signed-in browser session.
+
 | Stage (stored) | On the Core route |
 | --- | --- |
 | `conversation` (0) | as above |
@@ -162,7 +164,7 @@ adapter route owns the account, the stages above run unchanged.
   reports `available` when the configuration exists and either the older
   runtime client is configured or Core owns the route.
 - `GET /api/v2/whatsapp-chats/{id}/members` reads the group's current members
-  through the leaf (`group_metadata`). Each member carries `admin` and `owner`.
+  through the leaf (`group_metadata`) for the account on the verified chat binding. Each member carries `admin` and `owner`.
   Owner accounts are the configured owner numbers and the group's creator,
   which is the account Core created the group with. `owner_only` is true when
   every member is an owner account. The route answers only while Core owns the

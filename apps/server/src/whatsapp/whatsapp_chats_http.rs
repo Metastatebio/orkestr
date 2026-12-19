@@ -115,10 +115,9 @@ async fn create(
         return Err(invalid());
     }
     if let Some(route) = core_route::route(&state).await? {
+        let credential = browser::password_session(&state, &headers).await?;
         return core_route::create(state, owner, credential, request, route).await;
     }
-    core_route::refuse_on_adapter_route(&state, &credential, &owner, &request.client_request_id)
-        .await?;
     let (Some(config), Some(v1)) = (state.whatsapp_chats.clone(), state.desktop_broker.clone())
     else {
         return Err(unconfigured());
@@ -167,6 +166,13 @@ async fn create(
         )
         .await
         .map_err(failure)?;
+    if core_route::is_core(&provision) {
+        return Err(Error(
+            StatusCode::CONFLICT,
+            "whatsapp_route_changed",
+            "This chat was started while Core owned WhatsApp",
+        ));
+    }
     let key = provision.client_request_id.clone();
     let advance = |stage: WhatsAppChatStage, chat: Option<String>, error: Option<&'static str>| {
         let (store, credential, owner, key) = (

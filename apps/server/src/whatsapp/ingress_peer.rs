@@ -3,8 +3,8 @@
 //! registers its writer in `LeafLinks`, and `group_result` frames answer them.
 
 use super::automatic_reply_transport::record_provider_ack;
-use orkestr_v2_application::{runtime::RuntimeStoreError, Result, StoreError};
 use crate::whatsapp::leaf_link::{FrameWriter, LeafLink, LeafLinks};
+use orkestr_v2_application::{runtime::RuntimeStoreError, Result, StoreError};
 use orkestr_v2_contracts::whatsapp_transport::group::GroupEnvelopeV1;
 use orkestr_v2_contracts::whatsapp_transport::ingress::{
     ChangeKind, GrantSession, InboundDeferred, InboundRoute, ObserveInbound, SessionGrant,
