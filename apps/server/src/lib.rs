@@ -657,6 +657,8 @@ async fn guard(
         Err(error) => return error.into_response(),
     } {
         Duration::from_secs(50)
+    } else if request.uri().path() == mcp_oauth::bridge::PATH {
+        Duration::from_secs(145)
     } else if desktop_slow_path(request.uri().path()) {
         Duration::from_secs(60)
     } else {
@@ -689,6 +691,9 @@ async fn guard(
 /// event stream (`no-transform` for buffering proxies). Every other API
 /// response is `no-store`.
 fn own_cache_control(path: &str) -> bool {
+    if path == mcp_oauth::bridge::PATH {
+        return true;
+    }
     path.starts_with("/api/v2/thread-icons/") || path == "/api/v2/live/events"
 }
 

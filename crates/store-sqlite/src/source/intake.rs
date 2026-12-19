@@ -289,8 +289,36 @@ pub(crate) async fn admit_in_transaction(
     conversation: &ConversationId,
     input: &MessageInput,
 ) -> Result<Admission> {
+    if input.client_message_id.starts_with("mcp:") {
+        return Err(StoreError::Invalid);
+    }
     orkestr_v2_domain::message(&input.client_message_id, &input.text)
         .map_err(|_| StoreError::Invalid)?;
+    insert_input(tx, owner, conversation, input).await
+}
+
+async fn admit_delegated_in_transaction(
+    tx: &mut sqlx::SqliteConnection,
+    owner: &OwnerId,
+    conversation: &ConversationId,
+    input: &MessageInput,
+) -> Result<Admission> {
+    orkestr_v2_domain::request_key(&input.client_message_id).map_err(|_| StoreError::Invalid)?;
+    if !input.client_message_id.starts_with("mcp:")
+        || input.text.is_empty()
+        || input.text.encode_utf16().count() > 16_000
+    {
+        return Err(StoreError::Invalid);
+    }
+    insert_input(tx, owner, conversation, input).await
+}
+
+async fn insert_input(
+    tx: &mut sqlx::SqliteConnection,
+    owner: &OwnerId,
+    conversation: &ConversationId,
+    input: &MessageInput,
+) -> Result<Admission> {
     let exists: i64 =
         sqlx::query_scalar("SELECT count(*) FROM conversations WHERE id=? AND owner_id=?")
             .bind(conversation.to_string())
@@ -337,6 +365,20 @@ pub(crate) async fn admit_in_transaction(
         .execute(&mut *tx)
         .await
         .map_err(db)?;
+    if !input.client_message_id.starts_with("mcp:")
+        && !input
+            .client_message_id
+            .starts_with(crate::message_revisions::NOTICE_KEY_PREFIX)
+    {
+        crate::mcp_oauth::journal::record_native(
+            &mut *tx,
+            &owner.to_string(),
+            &conversation.to_string(),
+            &message_id.to_string(),
+            crate::mcp_oauth::ChangeKind::Created,
+        )
+        .await?;
+    }
     Ok(Admission {
         duplicate: false,
         receipt: Receipt {

@@ -40,6 +40,14 @@ struct Lab {
 
 impl Lab {
     async fn new(enabled: bool, document: Value) -> Self {
+        Self::with_public_origin(enabled, document, None).await
+    }
+
+    async fn with_public_origin(
+        enabled: bool,
+        document: Value,
+        public_origin: Option<String>,
+    ) -> Self {
         let root = std::env::temp_dir().join(format!("mcp-oauth-http-{}", Uuid::new_v4()));
         std::fs::create_dir(&root).unwrap();
         let store = Store::open(&root.join("core.sqlite3")).await.unwrap();
@@ -56,8 +64,13 @@ impl Lab {
         if enabled {
             state = state.with_mcp_oauth_runtime(McpOAuth::new(
                 Config {
+                    public_origin,
                     redirect_hosts: vec!["chatgpt.com".into()],
                     allow_loopback: false,
+                    connector_files_socket: None,
+                    whatsapp_account_id: None,
+                    whatsapp_ref_key: None,
+                    german_whatsapp: None,
                 },
                 Arc::new(FakeDocuments(document)),
             ));
@@ -219,6 +232,49 @@ impl Lab {
     async fn finish(self) {
         self.store.close().await;
         let _ = std::fs::remove_dir_all(&self.root);
+    }
+}
+
+#[tokio::test]
+async fn public_origin_keeps_v1_resource_behind_the_edge() {
+    let public = "https://app.example.test";
+    let lab = Lab::with_public_origin(true, Value::Null, Some(public.into())).await;
+    for (path, field, expected) in [
+        (super::AS_METADATA, "issuer", public),
+        (
+            super::RESOURCE_METADATA_MCP,
+            "resource",
+            "https://app.example.test/mcp",
+        ),
+    ] {
+        let (status, _, body) = lab.call("GET", path, None, None, None).await;
+        assert_eq!(status, 200);
+        assert_eq!(
+            serde_json::from_str::<Value>(&body).unwrap()[field],
+            expected
+        );
+    }
+    let (status, headers, _) = lab
+        .call(
+            "POST",
+            "/mcp",
+            None,
+            Some((
+                "application/json",
+                json!({"jsonrpc":"2.0","id":1,"method":"tools/list"}).to_string(),
+            )),
+            None,
+        )
+        .await;
+    assert_eq!(status, 401);
+    assert_eq!(headers["www-authenticate"], "Bearer resource_metadata=\"https://app.example.test/.well-known/oauth-protected-resource/mcp\"");
+    for malformed in [
+        "http://app.example.test",
+        "https://app.example.test/",
+        "https://app.example.test?query",
+        "https://name@app.example.test",
+    ] {
+        assert!(!super::valid_public_origin(malformed));
     }
 }
 
@@ -612,8 +668,13 @@ fn pkce_verifier_syntax() {
 #[test]
 fn redirect_rules_follow_v1() {
     let config = Config {
+        public_origin: None,
         redirect_hosts: vec!["chatgpt.com".into()],
         allow_loopback: false,
+        connector_files_socket: None,
+        whatsapp_account_id: None,
+        whatsapp_ref_key: None,
+        german_whatsapp: None,
     };
     assert!(super::redirect_allowed("https://chatgpt.com/cb", &config));
     assert!(super::redirect_allowed(

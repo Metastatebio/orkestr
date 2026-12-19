@@ -161,6 +161,53 @@ impl Store {
         sqlx::query("INSERT INTO production_acceptances(run_id,owner_id,conversation_id,completion_event_id,event_id,request_key,requested_revision,receipt_revision) VALUES(?,?,?,?,?,?,?,?)")
             .bind(input.run_id.to_string()).bind(owner.to_string()).bind(conversation.to_string()).bind(input.completion_event_id.to_string())
             .bind(event.to_string()).bind(&input.request_key).bind(input.expected_revision).bind(revision).execute(&mut *tx).await.map_err(db)?;
+        let owner_id = owner.to_string();
+        let conversation_id = conversation.to_string();
+        let run_id = input.run_id.to_string();
+        let effect = input.completion_event_id.to_string();
+        let journal = crate::mcp_oauth::journal::has_native(&mut tx, &owner_id, &conversation_id)
+            .await
+            .map_err(db)?;
+        let whatsapp = crate::whatsapp_egress::delegated::registered(
+            &mut tx,
+            &owner_id,
+            &conversation_id,
+            &run_id,
+        )
+        .await?;
+        if journal || whatsapp {
+            let reply =
+                crate::production_runtime::accepted_quote(&mut tx, owner, conversation, &effect)
+                    .await
+                    .map_err(db)?
+                    .flatten();
+            if let Some(text) =
+                reply.filter(|text| !text.trim().is_empty() && text.trim() != "NO_REPLY")
+            {
+                if journal {
+                    crate::mcp_oauth::journal::record_native(
+                        &mut tx,
+                        &owner_id,
+                        &conversation_id,
+                        &effect,
+                        crate::mcp_oauth::ChangeKind::Created,
+                    )
+                    .await
+                    .map_err(db)?;
+                }
+                if whatsapp {
+                    crate::whatsapp_egress::delegated::accepted(
+                        &mut tx,
+                        &owner_id,
+                        &conversation_id,
+                        &run_id,
+                        &effect,
+                        &text,
+                    )
+                    .await?;
+                }
+            }
+        }
         if let Some(auto) = &auto {
             auto.record(&mut tx, &input.run_id).await?;
         }

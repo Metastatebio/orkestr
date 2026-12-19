@@ -31,6 +31,16 @@ pub(crate) struct Source {
     cache: cache::Cache,
 }
 impl Source {
+    pub(crate) async fn mcp_snapshot(
+        self: &std::sync::Arc<Self>,
+        owner: &str,
+    ) -> Option<serde_json::Value> {
+        if owner != self.owner.to_string() {
+            return None;
+        }
+        serde_json::to_value(self.snapshot().await.ok()?).ok()
+    }
+
     pub fn load(path: &Path) -> Result<Self, &'static str> {
         let meta = std::fs::symlink_metadata(path).map_err(|_| "quota config unreadable")?;
         if !meta.is_file()
