@@ -12,6 +12,7 @@ pub mod identity;
 pub mod kinds;
 pub mod notices;
 pub mod producer;
+pub mod recovery;
 pub mod relay;
 pub mod replies;
 pub mod sources;
