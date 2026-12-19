@@ -9,10 +9,11 @@ export const RECOVERY_STATE_FORMAT = 'orkestr-whatsapp-recovery-v1';
 export const CUT_CURSOR_FORMAT = 'orkestr-whatsapp-cut-cursor-v1';
 export const RECOVERY_STATE_FILE = 'inbound-cursor.json';
 const FETCH_CONCURRENCY = 4;
+export const MAX_RECENT_IDS = 200;
 
 // Messages at or before `after` are settled. Of the messages carrying exactly
 // `after`, only those in `boundary` are settled.
-type Cursor = { after: number; boundary: Set<string> };
+type Cursor = { after: number; boundary: Set<string>; pending: Set<string> };
 // One session's unconfirmed messages in a chat, oldest first.
 type Tracked = { id: string; time: number; final?: boolean };
 
@@ -42,18 +43,21 @@ function chatOf(message: ProviderMessage) {
 }
 
 function fresh(cursor: Cursor, time: number, id: string) {
-  return time > cursor.after || (time === cursor.after && !cursor.boundary.has(id));
+  return cursor.pending.has(id) || time > cursor.after || (time === cursor.after && !cursor.boundary.has(id));
 }
 
-function parseChats(value: unknown): Map<string, Cursor> | undefined {
+function parseChats(value: unknown, state: boolean): Map<string, Cursor> | undefined {
   if (!record(value)) return;
+  const allowed = new Set(['after_ms', 'boundary_ids', 'pending_ids', ...(!state ? ['recent_ids'] : [])]);
   const chats = new Map<string, Cursor>();
   for (const [chat, cursor] of Object.entries(value)) {
-    if (!wireId(chat) || !chatKind(chat) || !record(cursor) || Object.keys(cursor).length !== 2) return;
-    const { after_ms: after, boundary_ids: boundary } = cursor;
+    if (!wireId(chat) || !chatKind(chat) || !record(cursor) ||
+        !Object.keys(cursor).every(key => allowed.has(key))) return;
+    const { after_ms: after, boundary_ids: boundary, pending_ids: pending = [], recent_ids: recent = [] } = cursor;
     if (typeof after !== 'number' || !Number.isSafeInteger(after) || after < 0 ||
-        !Array.isArray(boundary) || !boundary.every(wireId)) return;
-    chats.set(chat, { after, boundary: new Set(boundary) });
+        !Array.isArray(boundary) || !boundary.every(wireId) || !Array.isArray(pending) || !pending.every(wireId) ||
+        !Array.isArray(recent) || recent.length > MAX_RECENT_IDS || !recent.every(wireId)) return;
+    chats.set(chat, { after, boundary: new Set(boundary), pending: new Set(pending) });
   }
   return chats;
 }
@@ -67,14 +71,14 @@ function parseCut(value: unknown) {
   if (!record(value) || value.format !== CUT_CURSOR_FORMAT ||
       !Object.keys(value).every(key => ['format', 'generation', 'chats'].includes(key)) ||
       ('generation' in value && !generation(value.generation))) return;
-  const chats = parseChats(value.chats);
+  const chats = parseChats(value.chats, false);
   return chats && { generation: generation(value.generation) ? value.generation : null, chats };
 }
 
 function parseState(value: unknown, accountId: string) {
   if (!record(value) || Object.keys(value).length !== 4 || value.format !== RECOVERY_STATE_FORMAT ||
       value.account_id !== accountId || (value.generation !== null && !generation(value.generation))) return;
-  const chats = parseChats(value.chats);
+  const chats = parseChats(value.chats, true);
   return chats && { generation: value.generation as number | null, chats };
 }
 
@@ -160,11 +164,20 @@ export class InboundRecovery implements SessionObserver {
     const time = providerTime(message);
     if (this.#chats.has(chatId) || time === undefined) return;
     // Earlier history in a new chat is not synthesized.
-    this.#chats.set(chatId, { after: time - 1, boundary: new Set() });
+    this.#chats.set(chatId, { after: time - 1, boundary: new Set(), pending: new Set() });
     await this.#persist().catch(() => this.options.log('ALERT whatsapp_leaf recovery_state_write_failed'));
   }
 
   inbound(chatId: string, message: ProviderMessage, final: Promise<boolean>) {
+    const cursor = this.#chats.get(chatId);
+    const time = providerTime(message);
+    const id = message.id?._serialized;
+    // Provider callbacks can arrive behind the cursor. Keep their exact IDs
+    // eligible for reconnect replay until Core confirms them.
+    if (cursor && time !== undefined && wireId(id) && !fresh(cursor, time, id)) {
+      cursor.pending.add(id);
+      this.#persist().catch(() => this.options.log('ALERT whatsapp_leaf recovery_state_write_failed'));
+    }
     this.#track(this.#tracked, chatId, message, final);
   }
 
@@ -202,6 +215,14 @@ export class InboundRecovery implements SessionObserver {
         return;
       }
       pass.chats += 1;
+      const windowSize = messages.length;
+      const fetched = new Set(messages.map(message => message.id?._serialized));
+      for (const id of cursor.pending) {
+        if (fetched.has(id) || !session.fetchById || session.signal.aborted) continue;
+        const message = await session.fetchById(id).catch(() => undefined);
+        if (message?.id?._serialized === id && chatOf(message) === chat) messages.push(message);
+        else if (!session.signal.aborted) pass.failed += 1;
+      }
       const seen = new Set<string>();
       const items = messages
         .map((message, index) => ({ message, index, time: providerTime(message), id: message.id?._serialized }))
@@ -210,7 +231,7 @@ export class InboundRecovery implements SessionObserver {
         .sort((a, b) => a.time - b.time || a.index - b.index)
         .filter(({ time, id }) => fresh(cursor, time, id));
       // A full window that starts after the cursor may have missed older messages.
-      if (messages.length >= limit && items.length && items.length === seen.size && items[0]!.time > cursor.after) {
+      if (windowSize >= limit && items.length && items.length === seen.size && items[0]!.time > cursor.after) {
         pass.windowExceeded += 1;
       }
       for (const { message } of items) {
@@ -276,9 +297,10 @@ export class InboundRecovery implements SessionObserver {
         if (first.time > cursor.after) {
           cursor.after = first.time;
           cursor.boundary = new Set([first.id]);
-        } else {
+        } else if (first.time === cursor.after) {
           cursor.boundary.add(first.id);
         }
+        cursor.pending.delete(first.id);
         moved = true;
       }
       list.shift();
@@ -297,7 +319,11 @@ export class InboundRecovery implements SessionObserver {
 
   async #write() {
     const directory = this.options.stateDirectory;
-    const chats = Object.fromEntries([...this.cursors()].sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0)));
+    const chats = Object.fromEntries([...this.cursors()].sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0))
+      .map(([chat, cursor]) => {
+        const pending = this.#chats.get(chat)!.pending;
+        return [chat, { ...cursor, ...(pending.size && { pending_ids: [...pending].sort() }) }];
+      }));
     const body = JSON.stringify({ format: RECOVERY_STATE_FORMAT, account_id: this.options.accountId, generation: this.#generation, chats });
     const temporary = join(directory, `.${RECOVERY_STATE_FILE}.${randomUUID()}`);
     const file = await open(temporary, 'wx', 0o600);

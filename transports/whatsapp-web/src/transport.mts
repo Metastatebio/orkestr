@@ -22,6 +22,7 @@ export interface ReplaySession {
   readonly signal: AbortSignal;
   /** Feeds a message through the live inbound path. Resolves true once Core's result for it is final. */
   replay(message: ProviderMessage): Promise<boolean>;
+  fetchById?(messageId: string): Promise<ProviderMessage | undefined>;
   fetchRecent(chatId: string, limit: number): Promise<ProviderMessage[]>;
   /** Queues live callbacks for these chats until `release`, so replayed history keeps its place before them. */
   hold(chatIds: Iterable<string>): void;
@@ -272,6 +273,10 @@ export class WhatsAppTransport implements ReplaySession {
       if (!this.signal.aborted) this.core.close();
       return false;
     }
+  }
+
+  fetchById(messageId: string) {
+    return timed(() => this.provider.fetchById?.(messageId) ?? Promise.resolve(undefined), this.signal, this.timeoutMs);
   }
 
   fetchRecent(chatId: string, limit: number) {

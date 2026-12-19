@@ -47,7 +47,7 @@ test('recovery seeds from the cut cursor, advances over final results in order a
   await writeFile(cutCursor, JSON.stringify({
     format: CUT_CURSOR_FORMAT,
     chats: {
-      [group]: { after_ms: T * 1000, boundary_ids: ['b1'] }, [busy]: { after_ms: T * 1000, boundary_ids: [] },
+      [group]: { after_ms: T * 1000, boundary_ids: ['b1'], recent_ids: ['b1', 'legacy-older'] }, [busy]: { after_ms: T * 1000, boundary_ids: [] },
       '777@c.us': { after_ms: 0, boundary_ids: [] },
     },
   }));
@@ -157,4 +157,31 @@ test('flush waits for the cursor of a newly bound chat to reach disk', async t =
   await recovery.flush();
   const state = JSON.parse(await readFile(join(stateDirectory, RECOVERY_STATE_FILE), 'utf8'));
   assert.deepEqual(state.chats, { [group]: { after_ms: T * 1000 - 1, boundary_ids: [] } });
+});
+
+test('a late unconfirmed live input behind the cursor is fetched by ID on reconnect', async t => {
+  const stateDirectory = await temporaryDirectory(t);
+  await chmod(stateDirectory, 0o700);
+  const options = { accountId: 'fixture', stateDirectory, cutCursor: null, maxMessagesPerChat: 1, log() {} };
+  const recovery = await InboundRecovery.open(options);
+  const current = message('current', T + 2);
+  const late = message('late', T + 1);
+  await recovery.bound(group, current);
+  recovery.inbound(group, current, Promise.resolve(true));
+  await recovery.flush();
+  recovery.inbound(group, late, Promise.resolve(false));
+  await recovery.flush();
+
+  const reopened = await InboundRecovery.open(options);
+  const fake = session(new Map([[group, [current]]]), new Set(['late']));
+  fake.replay.fetchById = async id => id === 'late' ? late : undefined;
+  reopened.ready(fake.replay);
+  await reopened.flush();
+  assert.deepEqual(fake.replayed, ['late']);
+  assert.deepEqual(reopened.cursors().get(group), { after_ms: (T + 2) * 1000, boundary_ids: ['current'] });
+  const clean = await InboundRecovery.open(options);
+  const next = session(new Map([[group, [late, current]]]), new Set());
+  clean.ready(next.replay);
+  await clean.flush();
+  assert.deepEqual(next.replayed, []);
 });

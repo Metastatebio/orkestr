@@ -32,6 +32,7 @@ export interface Provider {
   sendMessage(chat: string, content: string | MessageMedia, options: MessageSendOptions): Promise<ProviderMessage | undefined>;
   /** Returns up to `limit` of the chat's newest messages, oldest first. */
   fetchRecent(chat: string, limit: number): Promise<ProviderMessage[]>;
+  fetchById?(messageId: string): Promise<ProviderMessage | undefined>;
   /** The provider's current ACK for a message ID, or undefined when the browser cannot find it. */
   currentAck(messageId: string): Promise<number | undefined>;
 }
@@ -92,6 +93,7 @@ export function createProvider(profile: ExistingProfile, signal: AbortSignal): P
     destroy: () => client.destroy(),
     sendMessage: (chat, content, options) => client.sendMessage(chat, content, options),
     fetchRecent: async (chat, limit) => (await client.getChatById(chat)).fetchMessages({ limit }),
+    fetchById: messageId => client.getMessageById(messageId),
     currentAck: async messageId => (await client.getMessageById(messageId))?.ack,
   };
 }
