@@ -89,9 +89,10 @@ impl Lab {
                     "{:x}",
                     Sha256::digest(format!("orkestr-v2-browser-csrf-v1:{cookie}").as_bytes())
                 );
-                request = request
-                    .header("origin", "http://localhost")
-                    .header("x-orkestr-csrf", csrf);
+                request = request.header("origin", "http://localhost");
+                if uri != super::DECIDE {
+                    request = request.header("x-orkestr-csrf", csrf);
+                }
             }
         }
         if let Some(auth) = auth {
@@ -138,7 +139,7 @@ impl Lab {
             oauth::pkce_s256(VERIFIER),
             enc("http://localhost/mcp")
         );
-        let (status, headers, _) = self
+        let (status, _, continuation) = self
             .call(
                 "GET",
                 &format!("{}?{query}", super::AUTHORIZE),
@@ -147,9 +148,9 @@ impl Lab {
                 None,
             )
             .await;
-        assert_eq!(status, 302);
-        let consent_url = headers["location"].to_str().unwrap().to_owned();
-        assert!(consent_url.starts_with(super::CONSENT));
+        assert_eq!(status, 200);
+        let consent_url = format!("{}?{query}", super::CONSENT);
+        assert!(continuation.contains(&super::escape(&consent_url)));
         let (status, _, text) = self.call("GET", &consent_url, None, None, None).await;
         assert_eq!(status, 401, "consent needs the owner session");
         let (status, headers, page) = self
@@ -160,27 +161,28 @@ impl Lab {
         assert!(page.contains("came from your earlier Orkestr threads"));
         assert!(!text.contains("mcc_"));
         let consent = page
-            .split("name=\"consent\" value=\"")
+            .split("name=\"csrf_token\" value=\"")
             .nth(1)
             .unwrap()
             .split('"')
             .next()
             .unwrap()
             .to_owned();
+        let form = format!("csrf_token={}&decision={decision}", enc(&consent));
+        let (status, _, _) = self
+            .call("GET", &format!("{}?{form}", super::DECIDE), Some(COOKIE), None, None)
+            .await;
+        assert_eq!(status, 405);
         let (status, headers, _) = self
             .call(
-                "GET",
-                &format!(
-                    "{}?consent={}&decision={decision}",
-                    super::DECIDE,
-                    enc(&consent)
-                ),
+                "POST",
+                super::DECIDE,
                 Some(cookie_for_decision),
-                None,
+                Some(("application/x-www-form-urlencoded", form)),
                 None,
             )
             .await;
-        if status != 302 {
+        if status != 303 {
             return format!("status:{status}");
         }
         headers["location"].to_str().unwrap().to_owned()
@@ -243,12 +245,22 @@ async fn every_route_is_off_without_configuration() {
     let lab = Lab::new(false, Value::Null).await;
     for (method, uri) in [
         ("GET", super::AS_METADATA),
+        ("GET", super::RESOURCE_METADATA),
         ("GET", super::RESOURCE_METADATA_MCP),
+        ("POST", super::REGISTER),
         ("POST", super::TOKEN),
+        ("POST", super::REVOKE),
         ("GET", super::AUTHORIZE),
+        ("GET", super::CONSENT),
+        ("POST", super::DECIDE),
+        ("GET", super::CONNECTIONS),
+        ("POST", "/api/v2/mcp-oauth/connections/fixture/revoke"),
     ] {
-        let (status, _, _) = lab.call(method, uri, None, None, None).await;
-        assert_eq!(status, 404, "{uri}");
+        let request = Request::builder().method(method).uri(uri)
+            .header("origin", "https://other.example.test")
+            .header("cookie", "fixture=untrusted")
+            .body(Body::from("x".repeat(65_536))).unwrap();
+        assert_eq!(lab.app.clone().oneshot(request).await.unwrap().status(), 404, "{uri}");
     }
     lab.finish().await;
 }
@@ -336,29 +348,30 @@ async fn registered_client_completes_code_exchange_refresh_and_revocation() {
     let (status, _) = lab.token(&refresh_form, Some(&basic(&id, &secret))).await;
     assert_eq!(status, 400, "a rotated refresh token is spent");
 
-    let (status, _, _) = lab
-        .call(
-            "POST",
-            super::REVOKE,
-            None,
-            Some((
-                "application/x-www-form-urlencoded",
-                format!("token={}", enc(rotated["access_token"].as_str().unwrap())),
-            )),
-            None,
-        )
-        .await;
-    assert_eq!(status, 200);
-    assert!(lab
-        .store
-        .mcp_principal(
-            rotated["access_token"].as_str().unwrap(),
-            "http://localhost/mcp",
-            super::now_ms()
-        )
-        .await
-        .unwrap()
-        .is_none());
+    let rotated_access = rotated["access_token"].as_str().unwrap();
+    assert!(lab.store.mcp_principal(rotated_access, "http://localhost/mcp", super::now_ms())
+        .await.unwrap().is_none());
+
+    let code = param(&lab.authorize(&id, "approve", COOKIE).await, "code").unwrap();
+    let form = format!("grant_type=authorization_code&code={}&redirect_uri={}&code_verifier={VERIFIER}", enc(&code), enc(REDIRECT));
+    let (_, fresh) = lab.token(&form, Some(&basic(&id, &secret))).await;
+    let fresh = fresh["access_token"].as_str().unwrap();
+    let (_, other) = lab.register(json!({"redirect_uris": [REDIRECT]})).await;
+    let other = basic(other["client_id"].as_str().unwrap(), other["client_secret"].as_str().unwrap());
+    for (auth, status, active) in [
+        (None, 401, true),
+        (Some(other), 200, true),
+        (Some(basic(&id, &secret)), 200, false),
+    ] {
+        let response = lab.call(
+            "POST", super::REVOKE, None,
+            Some(("application/x-www-form-urlencoded", format!("token={}", enc(fresh)))),
+            auth.as_deref(),
+        ).await;
+        assert_eq!(response.0, status);
+        assert_eq!(lab.store.mcp_principal(fresh, "http://localhost/mcp", super::now_ms())
+            .await.unwrap().is_some(), active);
+    }
 
     // The owner sees and revokes the connection; its tokens stop at once.
     let (status, _, text) = lab
@@ -498,15 +511,41 @@ fn metadata_fetches_reach_public_addresses_only() {
         "169.254.1.1",
         "100.64.0.1",
         "0.0.0.0",
+        "::",
         "::1",
+        "::ffff:93.184.216.34",
+        "64:ff9b::a00:1",
+        "64:ff9b:1::1",
+        "100::1",
+        "100:0:0:1::1",
+        "2001::1",
+        "2001:2::1",
+        "2001:10::1",
+        "2001:db8::1",
+        "2002::1",
+        "3fff:fff::1",
+        "5f00::1",
+        "fc00::1",
         "fd00::1",
         "fe80::1",
-        "::ffff:10.0.0.1",
+        "ff02::1",
     ] {
         assert!(!public_address(private.parse().unwrap()), "{private}");
     }
     for public in ["93.184.216.34", "2606:4700::1111"] {
         assert!(public_address(public.parse().unwrap()), "{public}");
+    }
+}
+
+#[test]
+fn pkce_verifier_syntax() {
+    assert!(super::valid_verifier(&format!("{}-._~", "A".repeat(39))));
+    assert!(super::valid_verifier(&"z".repeat(128)));
+    for verifier in [
+        "a".repeat(42), "a".repeat(129), format!("{} ", "a".repeat(43)),
+        format!("{}=", "a".repeat(43)), format!("{}é", "a".repeat(43)),
+    ] {
+        assert!(!super::valid_verifier(&verifier));
     }
 }
 
@@ -522,6 +561,8 @@ fn redirect_rules_follow_v1() {
         &config
     ));
     for refused in [
+        " https://chatgpt.com/cb",
+        "https://chatgpt.com/cb ",
         "http://chatgpt.com/cb",
         "https://chatgpt.com.evil.test/cb",
         "https://chatgpt.com/cb#x",

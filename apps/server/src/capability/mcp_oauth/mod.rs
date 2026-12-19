@@ -52,6 +52,15 @@ pub(crate) const DECIDE: &str = "/api/v2/mcp-oauth/decide";
 pub(crate) const TOKEN: &str = "/mcp-oauth/token";
 pub(crate) const REVOKE: &str = "/mcp-oauth/revoke";
 pub(crate) const CONNECTIONS: &str = "/api/v2/mcp-oauth/connections";
+const REVOKE_CONNECTION: &str = "/api/v2/mcp-oauth/connections/{grant}/revoke";
+
+pub(crate) fn disabled_route(state: &AppState, request: &axum::extract::Request) -> bool {
+    runtime(state).is_none()
+        && request.extensions().get::<axum::extract::MatchedPath>().is_some_and(|path| {
+            matches!(path.as_str(), AS_METADATA | RESOURCE_METADATA | RESOURCE_METADATA_MCP |
+                REGISTER | AUTHORIZE | CONSENT | DECIDE | TOKEN | REVOKE | CONNECTIONS | REVOKE_CONNECTION)
+        })
+}
 const CONFIG_FILE: &str = "mcp-oauth.json";
 const MAX_QUERY: usize = 8 * 1024;
 const METADATA_TTL: Duration = Duration::from_secs(60 * 60);
@@ -66,12 +75,12 @@ pub(crate) fn router() -> Router<AppState> {
         .route(REGISTER, post(register))
         .route(AUTHORIZE, get(authorize))
         .route(CONSENT, get(consent))
-        .route(DECIDE, get(decide))
+        .route(DECIDE, post(decide))
         .route(TOKEN, post(token))
         .route(REVOKE, post(revoke))
         .route(CONNECTIONS, get(connections))
         .route(
-            "/api/v2/mcp-oauth/connections/{grant}/revoke",
+            REVOKE_CONNECTION,
             post(revoke_connection),
         )
 }
@@ -225,7 +234,7 @@ fn message(status: StatusCode, title: &str, text: &str) -> Response {
 }
 
 fn redirect(location: &str) -> Response {
-    let mut response = StatusCode::FOUND.into_response();
+    let mut response = StatusCode::SEE_OTHER.into_response();
     let headers = response.headers_mut();
     if let Ok(value) = HeaderValue::from_str(location) {
         headers.insert(header::LOCATION, value);
@@ -290,10 +299,13 @@ fn body_fields(headers: &HeaderMap, body: &[u8]) -> Option<HashMap<String, Strin
 }
 
 fn field<'a>(fields: &'a HashMap<String, String>, key: &str) -> &'a str {
-    fields.get(key).map(|v| v.trim()).unwrap_or("")
+    fields.get(key).map(String::as_str).unwrap_or("")
 }
 
 fn redirect_allowed(uri: &str, config: &Config) -> bool {
+    if uri.bytes().any(|b| b.is_ascii_whitespace() || b.is_ascii_control()) {
+        return false;
+    }
     let Ok(parsed) = reqwest::Url::parse(uri) else {
         return false;
     };
@@ -314,7 +326,7 @@ fn redirect_allowed(uri: &str, config: &Config) -> bool {
 /// RFC 8252: a native client picks its loopback port at runtime, so only the
 /// port may differ, and only when loopback redirects are enabled.
 fn redirect_matches(registered: &str, requested: &str, config: &Config) -> bool {
-    if registered == requested {
+    if registered == requested && redirect_allowed(requested, config) {
         return true;
     }
     if !config.allow_loopback || !redirect_allowed(requested, config) {
@@ -353,8 +365,7 @@ fn negotiate_auth_method(
             items
                 .iter()
                 .filter_map(|v| v.as_str())
-                .map(|s| s.trim().to_owned())
-                .filter(|s| !s.is_empty())
+                .map(str::to_owned)
                 .collect()
         })
         .unwrap_or_default();
@@ -501,8 +512,7 @@ async fn register(State(state): State<AppState>, body: Bytes) -> Response {
             items
                 .iter()
                 .filter_map(|v| v.as_str())
-                .map(|s| s.trim().to_owned())
-                .filter(|s| !s.is_empty())
+                .map(str::to_owned)
                 .collect()
         })
         .unwrap_or_default();
@@ -605,7 +615,8 @@ async fn register(State(state): State<AppState>, body: Bytes) -> Response {
     (StatusCode::CREATED, Json(answer)).into_response()
 }
 
-/// The authorize request moves under `/api/v2`, where the owner session applies.
+/// Commit a same-site document before proceeding to consent. A redirect
+/// from the client would keep the navigation cross-site for a Strict cookie.
 async fn authorize(State(state): State<AppState>, RawQuery(query): RawQuery) -> Response {
     if runtime(&state).is_none() {
         return not_found();
@@ -618,7 +629,11 @@ async fn authorize(State(state): State<AppState>, RawQuery(query): RawQuery) -> 
             "The request is too large.",
         );
     }
-    redirect(&format!("{CONSENT}?{query}"))
+    page(
+        StatusCode::OK,
+        "Connect an assistant",
+        &format!("<p><a href=\"{}\">Continue to Orkestr</a></p>", escape(&format!("{CONSENT}?{query}"))),
+    )
 }
 
 #[derive(serde::Serialize, Deserialize)]
@@ -748,27 +763,26 @@ async fn consent(
 <li>read files published by those conversations and send files to their agents;</li>\
 <li><strong>send messages to those conversations' agents</strong>, which then start work as if asked, labelled as coming from this assistant.</li></ul>\
 <p>Conversations created only in this Orkestr, and hidden or archived ones, are not included. Nothing is ever sent as you. Access lasts 90 days; you can revoke it at any time.</p>\
-<form method=\"get\" action=\"{DECIDE}\"><input type=\"hidden\" name=\"consent\" value=\"{consent}\">\
+<form method=\"post\" action=\"{DECIDE}\"><input type=\"hidden\" name=\"csrf_token\" value=\"{consent}\">\
 <button type=\"submit\" name=\"decision\" value=\"approve\">Allow</button><button type=\"submit\" name=\"decision\" value=\"deny\">Deny</button></form>",
         host = escape(&host),
         consent = escape(&consent_id),
     );
-    page(
+    let mut response = page(
         StatusCode::OK,
         &format!("Connect {}", pending.client_name),
         &body,
-    )
+    );
+    response.headers_mut().insert(header::REFERRER_POLICY, HeaderValue::from_static("same-origin"));
+    response
 }
 
 async fn decide(
     State(state): State<AppState>,
     headers: HeaderMap,
-    RawQuery(query): RawQuery,
+    body: Bytes,
 ) -> Response {
-    if runtime(&state).is_none() {
-        return not_found();
-    }
-    let Some(query) = pairs(&query.unwrap_or_default()) else {
+    let Some(form) = std::str::from_utf8(&body).ok().and_then(pairs) else {
         return message(
             StatusCode::BAD_REQUEST,
             "Connect an assistant",
@@ -782,6 +796,10 @@ async fn decide(
             "Sign in to Orkestr first.",
         );
     };
+    let decision = field(&form, "decision");
+    if !matches!(decision, "approve" | "deny") {
+        return message(StatusCode::BAD_REQUEST, "Connect an assistant", "Invalid decision.");
+    }
     let now = now_ms();
     let expired = || {
         message(
@@ -792,7 +810,7 @@ async fn decide(
     };
     let record = match state
         .store
-        .mcp_take_consent(field(&query, "consent"), &owner, &session, now)
+        .mcp_take_consent(field(&form, "csrf_token"), &owner, &session, now)
         .await
     {
         Ok(Some(record)) => record,
@@ -801,7 +819,7 @@ async fn decide(
     let Ok(pending) = serde_json::from_str::<Pending>(&record.request) else {
         return expired();
     };
-    if field(&query, "decision") != "approve" {
+    if decision == "deny" {
         return redirect(&with_params(
             &pending.redirect_uri,
             &[("error", "access_denied"), ("state", &pending.state)],
@@ -863,26 +881,34 @@ async fn decide(
 struct Credentials {
     client_id: String,
     secret: String,
-    assertion: String,
+    method: AuthMethod,
 }
 
-fn credentials(headers: &HeaderMap, fields: &HashMap<String, String>) -> Credentials {
-    let basic = headers
-        .get(header::AUTHORIZATION)
-        .and_then(|v| v.to_str().ok())
-        .and_then(oauth::basic_credentials);
-    if let Some((client_id, secret)) = basic {
-        return Credentials {
-            client_id,
-            secret,
-            assertion: String::new(),
-        };
+fn credentials(headers: &HeaderMap, fields: &HashMap<String, String>) -> Option<Credentials> {
+    let client_id = field(fields, "client_id");
+    let secret = field(fields, "client_secret");
+    if fields.contains_key("client_assertion") {
+        return None;
     }
-    Credentials {
-        client_id: field(fields, "client_id").to_owned(),
-        secret: field(fields, "client_secret").to_owned(),
-        assertion: field(fields, "client_assertion").to_owned(),
+    if let Some(value) = headers.get(header::AUTHORIZATION) {
+        if fields.contains_key("client_secret") {
+            return None;
+        }
+        let (id, secret) = oauth::basic_credentials(value.to_str().ok()?)?;
+        if !client_id.is_empty() && client_id != id {
+            return None;
+        }
+        return Some(Credentials { client_id: id, secret, method: AuthMethod::ClientSecretBasic });
     }
+    Some(Credentials {
+        client_id: client_id.to_owned(),
+        secret: secret.to_owned(),
+        method: if fields.contains_key("client_secret") {
+            AuthMethod::ClientSecretPost
+        } else {
+            AuthMethod::None
+        },
+    })
 }
 
 fn equal(a: &str, b: &str) -> bool {
@@ -893,29 +919,32 @@ fn equal(a: &str, b: &str) -> bool {
             == 0
 }
 
-/// The authenticated client, or the `invalid_client` description.
 async fn authenticate(
     state: &AppState,
     runtime: &McpOAuth,
-    given: &Credentials,
-) -> Result<Client, &'static str> {
+    headers: &HeaderMap,
+    fields: &HashMap<String, String>,
+) -> Result<Client, Response> {
+    let invalid = |text| oauth_error(StatusCode::UNAUTHORIZED, "invalid_client", text);
+    let given = credentials(headers, fields).ok_or_else(|| invalid("Client authentication failed."))?;
     let client = match resolve_client(state, runtime, &given.client_id).await {
         Ok(Some(client)) => client,
-        Ok(None) => return Err("Unknown client."),
-        Err(_) => return Err("The client could not be verified."),
+        Ok(None) => return Err(invalid("Unknown client.")),
+        Err("store_unavailable") => return Err(store_unavailable()),
+        Err(_) => return Err(invalid("The client could not be verified.")),
     };
-    match (&client.auth_method, &client.secret_hash) {
-        (AuthMethod::None, _) if !given.secret.is_empty() || !given.assertion.is_empty() => {
-            Err("This client is registered as a public client; send no client secret or assertion.")
-        }
-        (AuthMethod::None, _) => Ok(client),
-        (_, Some(hash))
-            if !given.secret.is_empty() && equal(&oauth::secret_hash(&given.secret), hash) =>
-        {
-            Ok(client)
-        }
-        _ => Err("Client authentication failed."),
+    if client.auth_method != given.method
+        || client.secret_hash.as_deref().is_some_and(|hash| {
+            given.secret.is_empty() || !equal(&oauth::secret_hash(&given.secret), hash)
+        })
+    {
+        return Err(invalid("Client authentication failed."));
     }
+    Ok(client)
+}
+
+fn store_unavailable() -> Response {
+    oauth_error(StatusCode::SERVICE_UNAVAILABLE, "temporarily_unavailable", "Try again.")
 }
 
 fn token_answer(pair: oauth::TokenPair) -> Response {
@@ -944,9 +973,9 @@ async fn token(State(state): State<AppState>, headers: HeaderMap, body: Bytes) -
             "Unreadable request body.",
         );
     };
-    let client = match authenticate(&state, &runtime, &credentials(&headers, &fields)).await {
+    let client = match authenticate(&state, &runtime, &headers, &fields).await {
         Ok(client) => client,
-        Err(text) => return oauth_error(StatusCode::UNAUTHORIZED, "invalid_client", text),
+        Err(response) => return response,
     };
     let now = now_ms();
     let invalid_grant = |text: &str| oauth_error(StatusCode::BAD_REQUEST, "invalid_grant", text);
@@ -963,7 +992,7 @@ async fn token(State(state): State<AppState>, headers: HeaderMap, body: Bytes) -
             }
             let verifier = field(&fields, "code_verifier");
             let challenge = oauth::pkce_s256(verifier);
-            if verifier.is_empty() || !equal(&challenge, &code.code_challenge) {
+            if !valid_verifier(verifier) || !equal(&challenge, &code.code_challenge) {
                 return invalid_grant("PKCE verification failed.");
             }
             let resource = field(&fields, "resource");
@@ -1010,17 +1039,30 @@ async fn token(State(state): State<AppState>, headers: HeaderMap, body: Bytes) -
     }
 }
 
+fn valid_verifier(verifier: &str) -> bool {
+    (43..=128).contains(&verifier.len())
+        && verifier.bytes().all(|b| b.is_ascii_alphanumeric() || b"-._~".contains(&b))
+}
+
 async fn revoke(State(state): State<AppState>, headers: HeaderMap, body: Bytes) -> Response {
-    if runtime(&state).is_none() {
+    let Some(runtime) = runtime(&state) else {
         return not_found();
+    };
+    let Some(fields) = body_fields(&headers, &body) else {
+        return oauth_error(StatusCode::BAD_REQUEST, "invalid_request", "Unreadable request body.");
+    };
+    let client = match authenticate(&state, &runtime, &headers, &fields).await {
+        Ok(client) => client,
+        Err(response) => return response,
+    };
+    let token = field(&fields, "token");
+    if token.is_empty() {
+        return oauth_error(StatusCode::BAD_REQUEST, "invalid_request", "A token is required.");
     }
-    if let Some(fields) = body_fields(&headers, &body) {
-        let token = field(&fields, "token");
-        if !token.is_empty() {
-            let _ = state.store.mcp_revoke_token(token).await;
-        }
+    match state.store.mcp_revoke_token(token, &client.client_id).await {
+        Ok(()) => StatusCode::OK.into_response(),
+        Err(_) => store_unavailable(),
     }
-    Json(json!({})).into_response()
 }
 
 async fn connections(State(state): State<AppState>, headers: HeaderMap) -> Result<Response, Error> {
