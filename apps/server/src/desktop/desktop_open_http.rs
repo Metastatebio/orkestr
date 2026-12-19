@@ -104,6 +104,33 @@ async fn open(
         )
         .await
         .map_err(failure)?;
+    // A desk the host routes to Core is viewed through Core's own proxy with the owner's
+    // session: no link is minted elsewhere.
+    if state
+        .desk_routing
+        .authority(&slug)
+        .map_err(|e| e.error())?
+        .is_core()
+    {
+        let watching = conversation(&id)?;
+        let viewer_until_ms = crate::desktop_reservation_http::record_owner_viewer(
+            &state,
+            &owner,
+            &credential,
+            &slug,
+            &json!({}),
+            Some(&watching),
+        )
+        .await;
+        let mut response = Json(json!({"url":crate::desktop_proxy_http::view_url(&slug),
+            "challenge_required":false,"viewer_until_ms":viewer_until_ms,
+            "viewer_recorded":viewer_until_ms.is_some()}))
+        .into_response();
+        response
+            .headers_mut()
+            .insert(header::CACHE_CONTROL, HeaderValue::from_static("no-store"));
+        return Ok(response);
+    }
     let broker = state.desktop_broker.as_ref().ok_or(Error(
         StatusCode::SERVICE_UNAVAILABLE,
         "desktop_broker_unconfigured",

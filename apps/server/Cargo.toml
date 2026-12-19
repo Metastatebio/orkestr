@@ -13,6 +13,10 @@ orkestr-v2-store-sqlite = { path = "../../crates/store-sqlite" }
 orkestr-v2-restricted = { path = "../../crates/restricted" }
 # `ws`: the browser live channel's WebSocket (tokio-tungstenite, no TLS).
 axum = { version = "=0.8.6", features = ["ws"] }
+# The desk view proxy passes a desk's WebSocket through unchanged after the upgrade
+# (both already in Cargo.lock through axum).
+hyper = { version = "=1.12.0", default-features = false }
+hyper-util = { version = "=0.1.21", default-features = false, features = ["tokio"] }
 # `ServiceExt::oneshot`: the live channel reads watched paths through the API router.
 tower = { version = "=0.5.3", default-features = false, features = ["util"] }
 tokio = { workspace = true, features = ["process"] }

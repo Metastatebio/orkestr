@@ -37,9 +37,9 @@ use deploy::{
 };
 pub use deploy::{build_identity, cut_release, deploy_drain};
 use desktop::{
-    browser, browser_devices, desktop_broker, desktop_http, desktop_inventory_cache,
-    desktop_inventory_http, desktop_open_http, desktop_owner_actions_http,
-    desktop_reservation_http, desktop_sharing_http,
+    browser, browser_devices, desktop_authority, desktop_broker, desktop_http,
+    desktop_inventory_cache, desktop_inventory_http, desktop_open_http, desktop_owner_actions_http,
+    desktop_proxy_http, desktop_reservation_http, desktop_sharing_http,
 };
 pub use http::restricted_http;
 use http::{
@@ -128,6 +128,8 @@ pub struct AppState {
     timers: timer_http::DurableOwnerController,
     live_map: Option<Arc<std::path::PathBuf>>,
     desktop_broker: Option<Arc<desktop_broker::Broker>>,
+    /// The host's per-desk switch between the older runtime and Core (leases and view proxy).
+    desk_routing: desktop_authority::DeskRouting,
     sidebar_v1: sidebar_v1::V1Cache,
     message_receipts: message_receipt_observer::Observer,
     v1_uploads: message_attachments::V1Uploads,
@@ -360,6 +362,13 @@ impl AppState {
         self.desktop_broker = Some(Arc::new(desktop_broker::Broker::load(path)?));
         Ok(self)
     }
+    /// Trusted startup only: the host's per-desk routing file (`ORKESTR_V2_DESK_ROUTING`, else
+    /// `<home>/desk-routing.json`), read on every desk lease acquire and view request. A
+    /// missing file routes no desk to Core.
+    pub fn with_desk_routing(mut self, path: std::path::PathBuf) -> Self {
+        self.desk_routing = desktop_authority::DeskRouting::at(path);
+        self
+    }
     /// Trusted startup only: the private "New WhatsApp chat" configuration
     /// (owner numbers, accounts, adapter URL and token).
     pub fn with_whatsapp_chats_file(
@@ -469,6 +478,7 @@ impl AppState {
             provider_sign_in: None,
             live_map: None,
             desktop_broker: None,
+            desk_routing: desktop_authority::DeskRouting::default(),
             sidebar_v1: sidebar_v1::V1Cache::default(),
             message_receipts: message_receipt_observer::Observer::default(),
             v1_uploads: Default::default(),
@@ -827,6 +837,7 @@ pub fn router_with_google_catalog(
         .merge(desktop_open_http::router())
         .merge(desktop_sharing_http::router())
         .merge(desktop_reservation_http::router())
+        .merge(desktop_proxy_http::router())
         .merge(sidebar_http::router())
         .merge(message_attachments::router())
         .merge(encrypted_upload_http::router())

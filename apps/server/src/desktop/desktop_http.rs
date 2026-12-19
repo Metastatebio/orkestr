@@ -1,8 +1,13 @@
-//! Conversation desktop leases brokered by the older runtime.
-//! The owner binds a conversation to a thread and issues a grant for its Workers.
-//! Retires: W4-04
+//! Conversation desktop leases, issued by Core for desks the host routes to Core and brokered by
+//! the older runtime for the others. The owner binds a conversation to a thread and issues a
+//! grant for its Workers.
 
-// Conversation desktop leases brokered by the older runtime. The owner binds a conversation to
+// Which authority answers an acquire is the host's per-desk switch
+// ([`crate::desktop_authority`]). Core issues the lease itself for a Core desk: its own fencing
+// version and token, expiry, and idle release of a lease nobody heartbeats. Heartbeat and
+// release follow the lease row, so a held lease keeps working while the switch moves.
+//
+// Brokered leases: the owner binds a conversation to
 // one older-runtime thread and slugs and issues a conversation desktop grant for that
 // conversation's Workers. Lease routes accept the owner or the grant (header
 // `x-orkestr-desktop-grant`, machine requests only). When the owner shares all desks with all
@@ -12,6 +17,7 @@
 // asked and again where the lease is recorded, so every grant caller honours them.
 use crate::archived_history_http::owner_credential;
 use crate::conversation_resources_http::{conversation, failure, invalid};
+use crate::desktop_authority::{core_lease, Authority, CORE_LEASE_PREFIX, IDLE_RELEASE_MS};
 use crate::desktop_broker::BrokerError;
 use crate::desktop_reservation_http::refusal;
 use crate::*;
@@ -204,6 +210,23 @@ async fn acquire(
     if !request.is_valid() || !desktop_slug_valid(&slug) {
         return Err(invalid());
     }
+    let authority = state.desk_routing.authority(&slug).map_err(|e| e.error())?;
+    if let Authority::Core {
+        revision,
+        idle_release_ms,
+        ..
+    } = authority
+    {
+        return core_acquire(
+            &state,
+            &caller,
+            &conversation,
+            &slug,
+            &request,
+            (revision, idle_release_ms),
+        )
+        .await;
+    }
     let broker = broker(&state)?;
     let store = &state.store;
     let mut prepared = match store
@@ -299,6 +322,117 @@ async fn acquire(
     }
 }
 
+/// Acquire of a desk the host routes to Core: Core issues the lease itself. A Core lease
+/// nobody heartbeats for the idle window is released first; the older runtime, while it still
+/// runs, must hold no lease on the desk, so one desk never has two authorities.
+async fn core_acquire(
+    state: &AppState,
+    caller: &Caller,
+    conversation: &ConversationId,
+    slug: &str,
+    request: &DesktopAcquireRequest,
+    (revision, idle_release_ms): (i64, i64),
+) -> Result<Response, Error> {
+    let store = &state.store;
+    store
+        .release_idle_core_desktop_lease(
+            caller.store(),
+            conversation,
+            slug,
+            idle_cutoff(idle_release_ms),
+        )
+        .await
+        .map_err(failure)?;
+    let mut prepared = store
+        .prepare_desktop_acquire(caller.store(), conversation, slug)
+        .await
+        .map_err(failure)?;
+    prepared.system_step = request.system_step;
+    let reservation = store
+        .desktop_reservation(caller.store(), conversation, slug)
+        .await
+        .map_err(failure)?;
+    if reservation.verdict != DeskVerdict::Allowed {
+        return Ok(refusal(state, caller.store(), conversation, reservation, &[]).await);
+    }
+    if let Some(broker) = state.desktop_broker.as_deref() {
+        match broker.active_lease(slug).await {
+            Ok(None) => {}
+            Ok(Some(_)) => {
+                return Err(Error(
+                    StatusCode::CONFLICT,
+                    "desktop_leased_by_v1",
+                    "The older runtime still holds a lease on this desk",
+                ))
+            }
+            Err(_) => {
+                return Err(Error(
+                    StatusCode::SERVICE_UNAVAILABLE,
+                    "desktop_authority_unverified",
+                    "Could not confirm that the older runtime holds no lease on this desk",
+                ))
+            }
+        }
+    }
+    let token = browser::session_token();
+    let lease_id = format!(
+        "{CORE_LEASE_PREFIX}r{revision}:{}",
+        uuid::Uuid::new_v4().simple()
+    );
+    match store
+        .record_core_desktop_acquired(
+            caller.store(),
+            conversation,
+            &prepared,
+            slug,
+            (&lease_id, &token),
+            request.ttl_ms,
+        )
+        .await
+    {
+        Ok(granted) => Ok((StatusCode::CREATED, Json(granted)).into_response()),
+        Err(ResourceError::Conflict(code @ ("desk_busy" | "desk_handed_to_owner"))) => {
+            match store
+                .desktop_reservation(caller.store(), conversation, slug)
+                .await
+            {
+                Ok(reservation) if reservation.verdict != DeskVerdict::Allowed => {
+                    Ok(refusal(state, caller.store(), conversation, reservation, &[]).await)
+                }
+                _ => Err(failure(ResourceError::Conflict(code))),
+            }
+        }
+        Err(error) => Err(failure(error)),
+    }
+}
+
+/// Heartbeats older than this make a Core lease idle.
+pub(crate) fn idle_cutoff(idle_release_ms: i64) -> i64 {
+    let now = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_millis() as i64)
+        .unwrap_or(0);
+    now.saturating_sub(idle_release_ms)
+}
+
+/// The idle window for a Core lease row, whatever the switch says now: a lease keeps its
+/// authority after the switch moves, and the default window applies once its desk left Core.
+fn row_idle_release_ms(state: &AppState, slug: &str) -> Result<i64, Error> {
+    match state.desk_routing.authority(slug).map_err(|e| e.error())? {
+        Authority::Core {
+            idle_release_ms, ..
+        } => Ok(idle_release_ms),
+        Authority::V1 => Ok(IDLE_RELEASE_MS),
+    }
+}
+
+fn core_lease_lost(error: ResourceError) -> Error {
+    match error {
+        ResourceError::Conflict("desktop_lease_lost") => broker_failure(BrokerError::Lost),
+        other => failure(other),
+    }
+}
+
 /// The conversation's own active row blocks its acquire (`desktop_lease_held`).
 /// That row may outlive its V1 lease: on 2026-11-26 V1 finished a release
 /// after V2 had stopped waiting, so V2 kept the row and refused the same
@@ -355,13 +489,28 @@ async fn heartbeat(
     if !request.is_valid() {
         return Err(invalid());
     }
-    let broker = broker(&state)?;
     let store = &state.store;
     let token = request.fencing_token.as_str();
     let fence = store
         .desktop_fence(caller.store(), &conversation, &slug, token)
         .await
         .map_err(failure)?;
+    // A lease keeps the authority that issued it, whatever the switch says now.
+    if core_lease(&fence.v1_lease_id) {
+        let idle = idle_cutoff(row_idle_release_ms(&state, &slug)?);
+        let view = store
+            .core_desktop_heartbeat(
+                caller.store(),
+                &conversation,
+                &fence,
+                idle,
+                request.extend_ttl_ms,
+            )
+            .await
+            .map_err(core_lease_lost)?;
+        return Ok(Json(view).into_response());
+    }
+    let broker = broker(&state)?;
     if let Err(error) = broker.heartbeat(&fence.v1_thread_id, &slug, token).await {
         return Err(lost(store, &caller, &conversation, &fence, error).await);
     }
@@ -438,7 +587,6 @@ async fn release(
     if !request.is_valid() {
         return Err(invalid());
     }
-    let broker = broker(&state)?;
     let store = &state.store;
     let token = request.fencing_token.as_str();
     let fence = store
@@ -446,6 +594,20 @@ async fn release(
         .await
         .map_err(failure)?;
     let reason = request.reason.as_deref().unwrap_or("released");
+    if core_lease(&fence.v1_lease_id) {
+        let view = store
+            .end_desktop_lease(
+                caller.store(),
+                &conversation,
+                &fence,
+                DesktopLeaseState::Released,
+                reason,
+            )
+            .await
+            .map_err(failure)?;
+        return Ok(Json(view).into_response());
+    }
+    let broker = broker(&state)?;
     let (state_after, reason) = match broker
         .release(&fence.v1_thread_id, &slug, token, reason)
         .await
@@ -464,4 +626,4 @@ async fn release(
 
 #[cfg(test)]
 #[path = "desktop_http_tests.rs"]
-mod tests;
+pub(crate) mod tests;
