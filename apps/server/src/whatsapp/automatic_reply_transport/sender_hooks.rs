@@ -49,11 +49,13 @@ impl ReplyTransport<'_> {
         if !gate {
             return Ok(false);
         }
-        let activity = self
+        let Ok(activity) = self
             .store
             .ledger_whatsapp_activity(self.credential, &meta.owner, &meta.conversation)
             .await
-            .map_err(|_| RuntimeStoreError::Unavailable)?;
+        else {
+            return Ok(false);
+        };
         let now_ms = crate::deploy_drain::now_ms();
         let activity = serde_json::json!({"conversation_id": meta.conversation, "rows": activity});
         let rows = work_notices::validate(
@@ -63,13 +65,16 @@ impl ReplyTransport<'_> {
         )
         .ok()
         .flatten();
+        if rows.is_none() {
+            return Ok(false);
+        }
         if kind == "work_notice" {
             return Ok(match self.work_notices.as_ref() {
                 Some(notices) => work::admit(notices, now_ms, export, rows.as_deref(), gate).await,
                 None => false,
             });
         }
-        let posts = self
+        let Ok(posts) = self
             .store
             .conversation_posts(
                 self.credential,
@@ -81,7 +86,9 @@ impl ReplyTransport<'_> {
                 CONVERSATION_POST_PAGE_MAX,
             )
             .await
-            .map_err(|_| RuntimeStoreError::Unavailable)?;
+        else {
+            return Ok(false);
+        };
         Ok(posts.into_iter().any(|post| {
             post.author.as_str() == "coordinator"
                 && uuid5(POST, &format!("reply:{}", post.id)) == export

@@ -46,6 +46,15 @@ struct FrozenCoreArguments {
     arguments: Value,
 }
 
+#[derive(FromRow)]
+struct StoredCoreCall {
+    state: String,
+    deadline_at_ms: i64,
+    argument_json: String,
+    outcome: Option<String>,
+    result_json: Option<String>,
+}
+
 pub enum CoreCallStatus {
     Pending,
     Unavailable,
@@ -178,7 +187,7 @@ impl Store {
         let id = uuid::Builder::from_custom_bytes(hash[..16].try_into().expect("SHA-256 size"))
             .into_uuid()
             .to_string();
-        let existing: Option<(String, i64, String, Option<String>, Option<String>)> = sqlx::query_as(
+        let existing: Option<StoredCoreCall> = sqlx::query_as(
             "SELECT c.state,c.deadline_at_ms,c.argument_json,r.outcome,r.result_json FROM capability_core_calls c
              LEFT JOIN capability_core_call_results r USING(call_id) WHERE c.call_id=?",
         )
@@ -186,16 +195,18 @@ impl Store {
         .fetch_optional(&mut *tx)
         .await
         .map_err(unavailable)?;
-        if let Some((state, deadline, prior, outcome, result)) = existing {
-            if prior != frozen {
+        if let Some(stored) = existing {
+            if stored.argument_json != frozen {
                 return Ok(CoreCallStatus::Unavailable);
             }
-            return match (state.as_str(), outcome) {
+            return match (stored.state.as_str(), stored.outcome) {
                 ("settled", Some(outcome)) => Ok(CoreCallStatus::Finished(
                     parse_text(&outcome)?,
-                    result.as_deref().map(parse_json).transpose()?,
+                    stored.result_json.as_deref().map(parse_json).transpose()?,
                 )),
-                ("requested" | "claimed", _) if now < deadline => Ok(CoreCallStatus::Pending),
+                ("requested" | "claimed", _) if now < stored.deadline_at_ms => {
+                    Ok(CoreCallStatus::Pending)
+                }
                 _ => Ok(CoreCallStatus::Finished(InvocationOutcome::TimedOut, None)),
             };
         }

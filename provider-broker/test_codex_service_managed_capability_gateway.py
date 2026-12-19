@@ -816,6 +816,56 @@ class DispatchTests(unittest.TestCase):
         self.assertEqual(lab.launched(), [])
 
 
+class CoreCallTests(unittest.TestCase):
+    def test_scoped_call_rechecks_package_and_returns_large_result(self):
+        capability = 'orkestr.coordinator-lanes'
+        invocation = '55555555-5555-4555-8555-555555555555'
+        claim_id = '66666666-6666-4666-8666-666666666666'
+        result = {'file': 'ab' * 4096}
+        for matches in (True, False):
+            with self.subTest(package_matches=matches), tempfile.TemporaryDirectory() as temporary:
+                snapshot = SimpleNamespace(directory=Path(temporary) / 'snapshot', retained=False)
+                snapshot.directory.mkdir()
+                package = SimpleNamespace(
+                    id=capability, version=VERSION, evidence=evidence(),
+                    operation=lambda name: {'name': name},
+                    schema=lambda _: {'type': 'object', 'additionalProperties': False},
+                    snapshot=lambda *_: snapshot,
+                )
+                settles = []
+                started = []
+                claim = {'id': invocation, 'conversation': CONVERSATION, 'capability': capability,
+                         'operation': 'read', 'arguments': {}, 'package': evidence(seed='1' if matches else '2'),
+                         'deadline_ms': int(time.time() * 1000) + 10_000, 'claim': claim_id}
+
+                def core_call(path, value):
+                    if path == gateway.CORE_CALL_CLAIM:
+                        self.assertEqual(value, {})
+                        return {'claim': claim}
+                    self.assertEqual(path, gateway.CORE_CALL_SETTLE)
+                    settles.append(value)
+                    return {'settled': True}
+
+                def run(plan, current_snapshot, call_id, conversation, arguments, *_):
+                    self.assertEqual(plan.result_limit, gateway.MAX_CORE_CALL_RESULT)
+                    self.assertIs(current_snapshot, snapshot)
+                    self.assertEqual((call_id, conversation, arguments), (invocation, CONVERSATION, b'{}'))
+                    started.append(call_id)
+                    return 'succeeded', result
+
+                runner = SimpleNamespace(prepare=lambda *_: SimpleNamespace(), run=run)
+                core = SimpleNamespace(core_call=core_call)
+                installed = SimpleNamespace(get=lambda *_: package)
+                audit = gateway.Audit(Path(temporary) / 'audit')
+                gateway.Gateway(core, installed, runner, audit).run_core_call()
+                self.assertEqual(started, [invocation] if matches else [])
+                self.assertEqual(settles, [{'id': invocation, 'claim': claim_id,
+                                            'outcome': 'succeeded' if matches else 'failed',
+                                            'result': result if matches else None}])
+                if matches:
+                    self.assertFalse(snapshot.directory.exists())
+
+
 class CoreHttpTests(unittest.TestCase):
     """The production Core client over a peer-authenticated Unix socket."""
 
