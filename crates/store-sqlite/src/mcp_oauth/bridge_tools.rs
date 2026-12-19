@@ -271,7 +271,8 @@ impl Store {
                 WHERE s.owner_id=?1 AND s.conversation_id=?2 AND s.source_thread_id=?3
                   AND s.row_sequence=(SELECT x.row_sequence FROM archived_history_sources x
                        WHERE x.owner_id=?1 AND x.conversation_id=?2 AND x.source_thread_id=?3
-                       ORDER BY x.source_instance='mcp-visibility-v1' DESC, x.row_sequence LIMIT 1)
+                       ORDER BY CASE WHEN x.source_instance GLOB 'mcp-visibility-v1:*'
+                            THEN -x.row_sequence ELSE x.row_sequence END LIMIT 1)
                   AND substr(a.source_kind,1,5)='v1:0:'
                UNION ALL
                SELECT m.id, coalesce(v.text,m.text), e.occurred_at, 'user', coalesce(a.author,'api'), m.request_key,

@@ -63,7 +63,7 @@ impl Store {
         let mut tx = self
             .archived_transaction(credential, owner, conversation, false)
             .await?;
-        let mut rows = sqlx::query("SELECT m.*,s.source_instance,s.source_thread_id FROM archived_history_messages m JOIN archived_history_sources s ON s.row_sequence=m.source_row WHERE s.owner_id=? AND s.conversation_id=? AND s.source_instance<>'mcp-visibility-v1' AND m.archive_sequence>? ORDER BY m.archive_sequence LIMIT ?")
+        let mut rows = sqlx::query("SELECT m.*,s.source_instance,s.source_thread_id FROM archived_history_messages m JOIN archived_history_sources s ON s.row_sequence=m.source_row WHERE s.owner_id=? AND s.conversation_id=? AND s.source_instance NOT GLOB 'mcp-visibility-v1:*' AND m.archive_sequence>? ORDER BY m.archive_sequence LIMIT ?")
             .bind(owner.to_string()).bind(conversation.to_string()).bind(after).bind(limit + 1)
             .fetch_all(&mut *tx).await.map_err(unavailable)?;
         tx.commit().await.map_err(unavailable)?;

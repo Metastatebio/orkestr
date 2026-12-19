@@ -35,7 +35,7 @@ def load(name, path):
 
 ocf = load('ocf_under_test', os.path.join(ROOT, 'ocf'))
 dl = load('download_app_under_test', os.path.join(ROOT, 'download_app.py'))
-mcp_peer = load('mcp_peer_under_test', os.path.join(ROOT, 'mcp_peer.py'))
+mcp_peer = load('mcp_peer_under_test', os.path.join(ROOT, '..', '..', 'tools', 'connector_files_mcp_peer.py'))
 
 CONV = '11111111-2222-3333-4444-555555555555'
 OTHER = '99999999-2222-3333-4444-555555555555'

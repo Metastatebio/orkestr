@@ -22,7 +22,7 @@ valid texts above the Core conversation-post limit of 16,000 UTF-8 bytes.
 
 File operations use the existing connector-files vault and scanners. For an
 unprivileged Core configure `connector_files_socket` to the host-owned Unix peer
-provided by `capabilities/connector.files/mcp_peer.py`. The peer verifies Core's
+provided by `tools/connector_files_mcp_peer.py`. The peer verifies Core's
 UID and permits delegated file reads and staged inbox writes. Signed upload
 URLs go through the peer's request body and the vault tool's stdin. The vault
 holds the scanned file privately until Core admits the message and publishes

@@ -68,7 +68,7 @@ def import_thread(client, manifest, messages_by_thread, thread_id, conversation=
         ):
             raise ExportError('mcp_visibility_refresh_requires_new_export_and_existing_conversation')
         # A separate archive preserves the original append-only owner history.
-        instance = 'mcp-visibility-v1'
+        instance = f'mcp-visibility-v1:{snapshot}'
     oversized = [m['source_message_id'] for m in messages if _size(m) > TRANSPORT_MAX]
     sendable = [m for m in messages if _size(m) <= TRANSPORT_MAX]
     report = {

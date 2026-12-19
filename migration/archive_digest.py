@@ -34,9 +34,6 @@ def canonical(message):
         out += int(attachment['bytes']).to_bytes(8, 'big')
         _optional(out, attachment.get('media_type'))
         out.append(1 if attachment['available'] else 0)
-    source = message.get('source_kind')
-    if source and source.startswith('v1:'):
-        _string(out, source)
     return bytes(out)
 
 

@@ -380,7 +380,7 @@ async fn pinned_read_thread_visibility_and_old_archive_refresh() {
             &credential,
             &owner,
             &conversation,
-            &import("mcp-visibility-v1", messages),
+            &import("mcp-visibility-v1:fixture-snapshot", messages.clone()),
         )
         .await
         .unwrap();
@@ -404,6 +404,27 @@ async fn pinned_read_thread_visibility_and_old_archive_refresh() {
             serde_json::from_str(result["content"][0]["text"].as_str().unwrap()).unwrap();
         assert_eq!(actual, case["expected"], "{}", case["input"]);
     }
+    let mut renamed = messages;
+    renamed.last_mut().unwrap().source_kind = Some("v1:4:codex".into());
+    state
+        .store
+        .import_archived_history(
+            &credential,
+            &owner,
+            &conversation,
+            &import("mcp-visibility-v1:new-snapshot", renamed),
+        )
+        .await
+        .unwrap();
+    let (_, wire) = request(
+        &app,
+        &token,
+        &modern("tools/call", tool),
+        &modern_body("tools/call", tool, json!({"thread_id":"thread-fixture"})),
+    )
+    .await;
+    assert!(wire.contains("Visible user"));
+    assert!(!wire.contains("Visible final"));
 }
 
 #[tokio::test]
