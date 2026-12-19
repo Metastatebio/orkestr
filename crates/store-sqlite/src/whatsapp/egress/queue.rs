@@ -38,25 +38,7 @@ impl Store {
         if producer.account_scope() != route.account_id.as_str() {
             return Err(RuntimeStoreError::Fenced);
         }
-        let binding = sqlx::query(
-            "SELECT b.* FROM whatsapp_egress_bindings b
-             JOIN whatsapp_sender_accounts a USING(account_id)
-             JOIN whatsapp_ingress_bindings i USING(binding_id)
-             WHERE b.binding_id=? AND b.owner_id=? AND b.conversation_id=? AND b.enabled=1
-               AND a.owner_kind='core' AND i.state='enabled' AND i.grant_generation=b.generation
-               AND (b.owner_id,b.conversation_id,b.account_id,b.chat_id,b.chat_kind)
-                   =(i.owner_id,i.conversation_id,i.account_id,i.chat_id,i.chat_kind)",
-        )
-        .bind(route.binding_id.as_str())
-        .bind(&owner)
-        .bind(&conversation)
-        .fetch_optional(&mut *tx)
-        .await
-        .map_err(db)?
-        .ok_or(RuntimeStoreError::Fenced)?;
-        if scope(&binding) != *route {
-            return Err(RuntimeStoreError::Fenced);
-        }
+        let binding = core_binding(&mut tx, route, &owner, &conversation).await?;
         let generation: i64 = binding.get("generation");
         let from: i64 = binding.get("last_send_sequence");
         let prior = sqlx::query(
@@ -161,13 +143,65 @@ impl Store {
     }
 }
 
+impl Store {
+    /// Whether Core currently sends for `route`: the same binding, sender and
+    /// route checks as a queued reply, without registering anything. A
+    /// producer that may emit nothing (a silent output) checks this before it
+    /// takes a source row away from the adapter.
+    pub async fn whatsapp_core_route(
+        &self,
+        credential: &str,
+        producer: &AutomaticReplyProducer,
+        route: &SendScope,
+    ) -> Result<()> {
+        let mut tx = self.begin_writer().await?;
+        self.whatsapp_route_producer_in(&mut tx, credential, producer)
+            .await?;
+        if producer.account_scope() != route.account_id.as_str() {
+            return Err(RuntimeStoreError::Fenced);
+        }
+        let (owner, conversation) = producer.owner_conversation();
+        core_binding(&mut tx, route, &owner, &conversation).await?;
+        tx.rollback().await.map_err(db)?;
+        Ok(())
+    }
+}
+
+async fn core_binding(
+    tx: &mut SqliteConnection,
+    route: &SendScope,
+    owner: &str,
+    conversation: &str,
+) -> Result<SqliteRow> {
+    let binding = sqlx::query(
+        "SELECT b.* FROM whatsapp_egress_bindings b
+         JOIN whatsapp_sender_accounts a USING(account_id)
+         JOIN whatsapp_ingress_bindings i USING(binding_id)
+         WHERE b.binding_id=? AND b.owner_id=? AND b.conversation_id=? AND b.enabled=1
+           AND a.owner_kind='core' AND i.state='enabled' AND i.grant_generation=b.generation
+           AND (b.owner_id,b.conversation_id,b.account_id,b.chat_id,b.chat_kind)
+               =(i.owner_id,i.conversation_id,i.account_id,i.chat_id,i.chat_kind)",
+    )
+    .bind(route.binding_id.as_str())
+    .bind(owner)
+    .bind(conversation)
+    .fetch_optional(&mut *tx)
+    .await
+    .map_err(db)?
+    .ok_or(RuntimeStoreError::Fenced)?;
+    if scope(&binding) != *route {
+        return Err(RuntimeStoreError::Fenced);
+    }
+    Ok(binding)
+}
+
 fn validate(parts: &[ReplyPart]) -> Result<()> {
     if parts.is_empty() || parts.len() > MAX_FILES + 1 {
         return Err(RuntimeStoreError::InvalidInput);
     }
     let mut files = 0;
     let mut total = 0;
-    for (index, part) in parts.iter().enumerate() {
+    for part in parts {
         // Leave room for the wire envelope and maximum-length scope identifiers.
         if part.action_json.len() > MAX_FRAME - 4096 {
             return Err(RuntimeStoreError::InvalidInput);
@@ -194,7 +228,8 @@ fn validate(parts: &[ReplyPart]) -> Result<()> {
                 files += 1;
                 total += file.byte_length;
             }
-            None if index == 0 && action.get("attachment").is_none() && action["text"] != "" => {}
+            // Text parts come first: a long output is numbered parts, then files.
+            None if files == 0 && action.get("attachment").is_none() && action["text"] != "" => {}
             None => return Err(RuntimeStoreError::InvalidInput),
         }
     }

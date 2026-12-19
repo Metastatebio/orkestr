@@ -1,0 +1,18 @@
+//! Core producers for every WhatsApp output the Python adapter exports.
+//!
+//! Each output kind renders its text exactly as the adapter export plus the
+//! scoped group relay would, registers one automatic reply input under the adapter's
+//! export identity and queues the parts into the Core egress store. See
+//! `docs/architecture/whatsapp-egress-inventory.md` for the inventory and the
+//! kinds that still stay on the adapter.
+
+pub mod adapter_exports;
+pub mod commands;
+pub mod identity;
+pub mod kinds;
+pub mod notices;
+pub mod producer;
+pub mod relay;
+pub mod replies;
+pub mod sources;
+pub mod text;

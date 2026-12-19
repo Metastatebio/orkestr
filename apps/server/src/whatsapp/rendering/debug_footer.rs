@@ -11,7 +11,7 @@ pub struct ObservedAgent<'a> {
 }
 
 #[derive(Clone, Copy)]
-pub(super) enum Delivery {
+pub enum Delivery {
     Final,
     Update,
 }

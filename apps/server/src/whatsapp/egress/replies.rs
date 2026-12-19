@@ -1,0 +1,182 @@
+//! The relay's route path for an answer to a person's WhatsApp input.
+//!
+//! Core's [`render`](crate::whatsapp::rendering::render) produces the final
+//! body with its work, Needs you and goals blocks; the relay stage then adds
+//! the reply prefix, splits long text into numbered parts and puts the agent
+//! footer on the last part. The accepted-final path of a WhatsApp-sourced
+//! input calls [`reply_final`] and queues the result with
+//! [`super::producer::enqueue`].
+
+use super::kinds;
+use super::producer::Output;
+use super::relay::{self, ChunkInput, Delivery, Entry};
+use super::sources::{RelaySettings, SourceError};
+use crate::whatsapp::rendering::{
+    render, DebugFooter, Destination, FooterDelivery, Message, ObservedAgent,
+};
+use orkestr_v2_contracts::{whatsapp_transport::rendering::RenderOutcome, ConversationSettings};
+use uuid::Uuid;
+
+/// The WhatsApp texts of one accepted answer, or `None` when it is silent.
+/// `input_message` is the Core message ID of the person's input and becomes
+/// the output identity; `message` must be [`Message::Final`].
+pub fn reply_final(
+    input_message: Uuid,
+    mut destination: Destination,
+    settings: &ConversationSettings,
+    message: Message<'_>,
+    agent: ObservedAgent<'_>,
+    footer: &DebugFooter,
+    relay_settings: &RelaySettings,
+) -> Result<Option<Output>, SourceError> {
+    if !matches!(message, Message::Final { .. }) {
+        return Err(SourceError::Unsupported("reply_final_requires_final"));
+    }
+    let footer_enabled = destination.debug_footer_enabled && !destination.tenant_isolated;
+    // The relay appends the footer after splitting; render the body alone.
+    destination.debug_footer_enabled = false;
+    let text = match render(destination, settings, message, footer) {
+        RenderOutcome::Deliver { text, .. } => text,
+        RenderOutcome::Silent { .. } => return Ok(None),
+    };
+    let footer =
+        (footer_enabled && relay_settings.append_debug_footer && !relay_settings.footer_suppressed)
+            .then(|| footer.block(Some((agent, FooterDelivery::Final))));
+    // The route path trims the answer before splitting it.
+    let text = relay::trim_js(&text);
+    if text.is_empty() {
+        return Ok(None);
+    }
+    let entries = relay::chunks(&ChunkInput {
+        text,
+        delivery: Delivery::Final,
+        reply_prefix: &relay_settings.reply_prefix,
+        limit: relay_settings.limit,
+        strip_footer: true,
+        footer: footer.as_deref(),
+        message_id: None,
+    })
+    .map_err(|_| SourceError::Unsupported("group_footer_too_large"))?;
+    let mut parts = Vec::with_capacity(entries.len());
+    for entry in entries {
+        match entry {
+            Entry::Text(text) => parts.push(text),
+            Entry::Document { .. } => return Err(SourceError::Unsupported("reply_long_document")),
+        }
+    }
+    if parts.is_empty() {
+        return Ok(None);
+    }
+    let kind = kinds::kind("reply_final").expect("registered reply kind");
+    Ok(Some(Output {
+        kind,
+        export_id: super::identity::uuid5(super::identity::CORE_FINAL, &input_message.to_string()),
+        parts,
+        quote: None,
+    }))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use orkestr_v2_contracts::whatsapp_transport::{rendering::Audience, ChatKind, Scope};
+
+    fn destination() -> Destination {
+        Destination {
+            scope: Scope {
+                binding_id: "binding-fixture".to_owned().try_into().unwrap(),
+                account_id: "account-fixture".to_owned().try_into().unwrap(),
+                chat_id: "owner-fixture@g.us".to_owned().try_into().unwrap(),
+                chat_kind: ChatKind::Group,
+            },
+            audience: Audience::Owner,
+            owner_only_verified: true,
+            debug_footer_enabled: true,
+            tenant_isolated: false,
+        }
+    }
+
+    fn relay_settings() -> RelaySettings {
+        RelaySettings {
+            reply_prefix: "otcanclaw:".into(),
+            limit: relay::DEFAULT_REPLY_CHARS,
+            append_debug_footer: true,
+            footer_suppressed: false,
+        }
+    }
+
+    fn final_message(text: &str) -> Message<'_> {
+        Message::Final {
+            text,
+            agent: ObservedAgent::default(),
+            binding_goal_footer: false,
+            ledger: None,
+            goals: None,
+        }
+    }
+
+    #[test]
+    fn short_answer_is_one_prefixed_part_with_the_footer() {
+        let footer = DebugFooter::default();
+        let agent = ObservedAgent {
+            provider: Some("codex"),
+            model: Some("gpt-6.1-sol"),
+            ..ObservedAgent::default()
+        };
+        let expected_footer = footer.block(Some((
+            ObservedAgent {
+                provider: Some("codex"),
+                model: Some("gpt-6.1-sol"),
+                ..ObservedAgent::default()
+            },
+            FooterDelivery::Final,
+        )));
+        let output = reply_final(
+            Uuid::nil(),
+            destination(),
+            &ConversationSettings::defaults(orkestr_v2_contracts::ConversationId(Uuid::nil())),
+            final_message("All done."),
+            agent,
+            &footer,
+            &relay_settings(),
+        )
+        .unwrap()
+        .unwrap();
+        assert_eq!(
+            output.parts,
+            vec![format!("otcanclaw: All done.\n\n{expected_footer}")]
+        );
+        assert_eq!(output.kind.id, "reply_final");
+    }
+
+    #[test]
+    fn long_answer_is_numbered_and_no_reply_is_silent() {
+        let footer = DebugFooter::default();
+        let body = "Sentence number one is here. ".repeat(400);
+        let output = reply_final(
+            Uuid::nil(),
+            destination(),
+            &ConversationSettings::defaults(orkestr_v2_contracts::ConversationId(Uuid::nil())),
+            final_message(&body),
+            ObservedAgent::default(),
+            &footer,
+            &relay_settings(),
+        )
+        .unwrap()
+        .unwrap();
+        assert!(output.parts.len() > 1);
+        assert!(output.parts[0].starts_with("otcanclaw: (1/"));
+        assert!(output.parts.last().unwrap().contains("help:/help"));
+        let silent = reply_final(
+            Uuid::nil(),
+            destination(),
+            &ConversationSettings::defaults(orkestr_v2_contracts::ConversationId(Uuid::nil())),
+            final_message(" NO_REPLY "),
+            ObservedAgent::default(),
+            &footer,
+            &relay_settings(),
+        )
+        .unwrap();
+        assert!(silent.is_none());
+    }
+}

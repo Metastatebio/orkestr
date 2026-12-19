@@ -421,6 +421,62 @@ async fn retry_after_reopen_requires_authoritative_pre_invocation_failure() {
 }
 
 #[tokio::test]
+async fn numbered_text_parts_queue_in_order_before_files() {
+    let f = Case::new().await;
+    let text = |body: &str| ReplyPart {
+        action_json: serde_json::json!({"type": "message", "text": body}).to_string(),
+        file: None,
+    };
+    let parts = [text("(1/2)\nfirst"), text("(2/2)\nsecond")];
+    let ids = f
+        .handle
+        .queue_whatsapp_reply(
+            &f.credential,
+            &f.producer,
+            f.input,
+            &f.route,
+            "parts",
+            &parts,
+        )
+        .await
+        .unwrap();
+    assert_eq!(ids.len(), 2);
+    let replay = f
+        .handle
+        .queue_whatsapp_reply(
+            &f.credential,
+            &f.producer,
+            f.input,
+            &f.route,
+            "parts",
+            &parts,
+        )
+        .await
+        .unwrap();
+    assert_eq!(replay, ids);
+    let order: Vec<(i64, i64)> =
+        sqlx::query_as("SELECT part_index,sequence FROM whatsapp_sends ORDER BY sequence")
+            .fetch_all(&f.store.pool)
+            .await
+            .unwrap();
+    assert_eq!(order, vec![(0, 1), (1, 2)]);
+    let empty = [text("first"), text("")];
+    assert_eq!(
+        f.handle
+            .queue_whatsapp_reply(
+                &f.credential,
+                &f.producer,
+                f.input,
+                &f.route,
+                "empty",
+                &empty
+            )
+            .await,
+        Err(RuntimeStoreError::InvalidInput)
+    );
+}
+
+#[tokio::test]
 async fn binding_generation_and_competing_legacy_reservation_are_fenced() {
     let f = Case::new().await;
     let send = f
