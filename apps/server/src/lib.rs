@@ -86,7 +86,7 @@ use tracker::{
 };
 pub use whatsapp::ingress_peer::serve_whatsapp_ingress_peer;
 use whatsapp::whatsapp_chats_http;
-pub use whatsapp::{rendering as whatsapp_rendering, whatsapp_chats};
+pub use whatsapp::{egress as whatsapp_egress, rendering as whatsapp_rendering, whatsapp_chats};
 
 use axum::{
     extract::{DefaultBodyLimit, State},

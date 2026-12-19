@@ -40,7 +40,7 @@ fn pattern(source: &str) -> Regex {
 }
 
 /// Return no text if the match budget is exhausted.
-pub(in super::super) fn rewrite(text: &str, shared: bool) -> Option<String> {
+pub(in crate::whatsapp) fn rewrite(text: &str, shared: bool) -> Option<String> {
     if !text.contains('/') {
         return Some(text.to_owned());
     }

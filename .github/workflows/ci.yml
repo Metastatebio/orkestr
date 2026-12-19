@@ -260,6 +260,9 @@ jobs:
           python3 -I -S -B tests/contracts/whatsapp/v1/generate_bindings.py --check
           python3 -I -S -B tests/contracts/whatsapp/v1/check_exchange.py
           python3 -I -S -B tests/contracts/whatsapp/v1/check_rendering_adapter.py
+          python3 -I -S -B tests/contracts/whatsapp/v1/egress/gen_adapter_exports.py --check
+          python3 -I -S -B tests/contracts/whatsapp/v1/egress/gen_notices.py --check
+          python3 -I -S -B tests/contracts/whatsapp/v1/egress/gen_commands.py --check
           node tests/contracts/whatsapp/v1/check_exchange.mts
       - name: Build and verify the WhatsApp Web transport
         working-directory: transports/whatsapp-web

@@ -7,6 +7,7 @@ mod work_notice;
 pub use debug_footer::{DebugFooter, ObservedAgent, ProviderQuota, QuotaStatus, QuotaWindow};
 pub use work_notice::{WorkNotice, WorkNoticeSettings};
 
+pub use debug_footer::Delivery as FooterDelivery;
 use debug_footer::Delivery;
 use orkestr_v2_contracts::{
     is_no_reply,
@@ -130,6 +131,19 @@ pub fn render(
         audience: destination.audience,
         text,
         needs_you,
+    }
+}
+
+/// The adapter's local file and folder rewrite: bare paths too in shared chats.
+pub fn rewrite_local_paths(text: &str, shared: bool) -> Option<String> {
+    ledger_footer::local_paths::rewrite(text, shared)
+}
+
+impl DebugFooter {
+    /// The footer block for an egress output: a layer line, the quota lines
+    /// and the queue/load line, or only the last two for a notice.
+    pub fn block(&self, agent: Option<(ObservedAgent<'_>, FooterDelivery)>) -> String {
+        self.render(agent)
     }
 }
 
