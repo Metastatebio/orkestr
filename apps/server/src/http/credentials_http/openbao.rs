@@ -24,6 +24,21 @@ const DIRECT_MAX: usize = 200;
 /// A write of this server stays on the page until a catalog this much newer.
 const OVERLAY_MARGIN_MS: i64 = 5_000;
 
+/// The metadata key naming the connector grant write that last set the metadata.
+const GRANT_WRITE: &str = "grant_write";
+
+/// Whether Core may write a connector grant over an existing entry.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum GrantReuse {
+    /// Not this connector's entry for this owner and account: never written over.
+    Refuse,
+    /// The same grant, no wider than before: the chats allowed on it keep it.
+    KeepChats,
+    /// Deleted, or wider than what its chats were allowed for: they are allowed again
+    /// only by the owner.
+    DropChats,
+}
+
 #[derive(Debug, PartialEq, Eq)]
 pub(crate) enum BaoError {
     Unavailable,
@@ -480,6 +495,118 @@ impl OpenBao {
         custom.insert("source".into(), json!(SOURCE));
         self.write_meta(slug, custom).await?;
         self.reread(slug).await
+    }
+
+    /// A connector grant Core writes itself (Google connect). `custom` holds the
+    /// metadata keys Core owns on the entry; `reuse` decides from an existing entry's
+    /// metadata (and whether its current version is deleted) whether Core may write
+    /// over it and whether the chats allowed on it keep the new value.
+    ///
+    /// Metadata is always written before the value, and the value write is the last
+    /// step: when it fails, the previous metadata is restored (unless someone changed
+    /// it meanwhile) and the previous value stays current, so a value the caller then
+    /// revokes or discards never becomes current. The value write uses check-and-set on
+    /// the version read; a failed first write removes the new metadata only while no
+    /// value exists and the metadata is still this write's (`grant_write` marker), so an
+    /// entry written at the same moment is never removed. Answers the written version.
+    pub(crate) async fn put_connector_grant(
+        &self,
+        slug: &str,
+        mut custom: Map<String, Value>,
+        fields: &[(&str, &str)],
+        reuse: impl Fn(&Map<String, Value>, bool) -> GrantReuse,
+    ) -> Result<i64, BaoError> {
+        if !model::slug_valid(slug)
+            || custom.contains_key("allowed")
+            || custom.contains_key(GRANT_WRITE)
+            || custom.values().any(|v| {
+                v.as_str()
+                    .is_none_or(|s| s.is_empty() || s.len() > MAX_META_VALUE)
+            })
+        {
+            return Err(BaoError::Invalid("credential_label_invalid"));
+        }
+        let marker = uuid::Uuid::new_v4().to_string();
+        custom.insert(GRANT_WRITE.into(), json!(marker));
+        let data: Map<String, Value> = fields
+            .iter()
+            .map(|(k, v)| ((*k).to_owned(), json!(v)))
+            .collect();
+        let Some(previous) = self.meta(slug).await? else {
+            return self.first_grant_write(slug, custom, data, &marker).await;
+        };
+        let mut merged = previous.custom.clone();
+        match reuse(&previous.custom, previous.deleted) {
+            GrantReuse::Refuse => return Err(BaoError::Changed),
+            GrantReuse::KeepChats => {}
+            GrantReuse::DropChats => {
+                merged.remove("allowed");
+            }
+        }
+        merged.extend(custom);
+        self.write_meta(slug, merged.clone()).await?;
+        let written = self.write_grant_value(slug, previous.version, data).await;
+        if written.is_err() {
+            if let Ok(Some(now)) = self.meta(slug).await {
+                if now.custom == merged && now.version == previous.version {
+                    let _ = self.write_meta(slug, previous.custom).await;
+                }
+            }
+        }
+        written
+    }
+
+    async fn first_grant_write(
+        &self,
+        slug: &str,
+        custom: Map<String, Value>,
+        data: Map<String, Value>,
+        marker: &str,
+    ) -> Result<i64, BaoError> {
+        self.write_meta(slug, custom).await?;
+        let written = self.write_grant_value(slug, 0, data).await;
+        if matches!(
+            written,
+            Err(BaoError::Unavailable | BaoError::RateLimited | BaoError::Refused)
+        ) {
+            if let Ok(Some(now)) = self.meta(slug).await {
+                if now.version == 0
+                    && now.custom.get(GRANT_WRITE).and_then(Value::as_str) == Some(marker)
+                {
+                    let _ = self
+                        .call("DELETE", &self.metadata_path(slug), None, false)
+                        .await;
+                }
+            }
+        }
+        written
+    }
+
+    /// One value version, check-and-set on `cas`; a conflict is `Changed`.
+    async fn write_grant_value(
+        &self,
+        slug: &str,
+        cas: i64,
+        data: Map<String, Value>,
+    ) -> Result<i64, BaoError> {
+        match self
+            .call(
+                "POST",
+                &self.data_path(slug),
+                Some(json!({"options": {"cas": cas}, "data": data})),
+                false,
+            )
+            .await?
+        {
+            (200 | 204, body) => Ok(body["data"]["version"].as_i64().unwrap_or(cas + 1)),
+            (400, _) => Err(BaoError::Changed),
+            _ => Err(BaoError::Unavailable),
+        }
+    }
+
+    /// The private reference to one entry: where it is, never what it holds.
+    pub(crate) fn reference(&self, slug: &str) -> String {
+        format!("openbao:{}/{}/{slug}", self.mount, self.prefix)
     }
 
     pub(crate) async fn delete(&self, slug: &str, expected: &str) -> Result<(), BaoError> {

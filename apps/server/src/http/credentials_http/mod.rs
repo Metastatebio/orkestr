@@ -16,7 +16,6 @@ use axum::{
     routing::{patch, put},
 };
 use model::{CreateRequest, CredentialView, DeleteQuery, Kind, UpdateRequest, ValueReplace};
-use openbao::BaoError;
 use usage::Summary;
 
 mod backend;
@@ -30,6 +29,7 @@ mod usage;
 mod v2_vault;
 
 pub(crate) use backend::Backend;
+pub(crate) use openbao::{BaoError, GrantReuse};
 
 pub(crate) fn router() -> Router<AppState> {
     Router::new()
