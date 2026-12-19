@@ -1,11 +1,12 @@
-//! Route switch for one physical WhatsApp account between Legacy and Core.
+//! Route switch for one physical WhatsApp account between the adapter route
+//! and Core.
 //!
 //! A reviewed manifest enrolls every binding of the account in one transaction.
-//! Enrollment leaves Legacy in charge and keeps the transport account disabled,
-//! so no leaf session can observe or send. The switch then moves the account
-//! with a compare-and-swap on the sender owner. Switching to Core enables the
-//! transport account under a fresh epoch. Switching back to Legacy disables it
-//! under a fresh epoch again, which fences any still-connected leaf session.
+//! Enrollment leaves the adapter route in charge and keeps the transport account
+//! disabled, so no leaf session can observe or send. The switch then moves the
+//! account with a compare-and-swap on the sender owner. Switching to Core
+//! enables the transport account under a fresh epoch. Switching back disables
+//! it under a fresh epoch again, which fences any still-connected leaf session.
 //! Each step uses the existing 0142/0143 tables and adds no schema.
 use crate::{db, OwnerId, Store};
 use orkestr_v2_application::{Result, StoreError};
