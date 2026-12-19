@@ -1,8 +1,10 @@
 # Private capability dispatch
 
-Production dispatch remains disabled. Core's dispatch marker and the broker's
-`CoreHttp.DISPATCH_VERSION` are unset. Tests explicitly select a version. The
-private registry socket's enable guard applies to discovery and new dispatch.
+Core and the broker support dispatch version 1. New dispatch requires both
+registry lock operations and an explicit matching `dispatch_version` in the
+sealed broker configuration. The broker supplies the version to Core at
+startup. The gateway flag also controls discovery on the private registry socket.
+With dispatch selected, the timer supervisor runs live maintenance only.
 Migration 0139 keeps the private settle and abandon routes available even
 when the dispatch marker or gateway flag is off. The regular HTTP listener
 never accepts dispatch requests or capability read credentials.

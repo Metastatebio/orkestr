@@ -975,19 +975,29 @@ class ConfigurationTests(unittest.TestCase):
         self.assertIsNone(gateway.configured(SimpleNamespace(runtime={})))
 
     def test_dispatch_configuration_requires_a_supported_code_version(self):
-        for version in (1, True, None, '1'):
-            value = {**self.VALUE, 'dispatch_version': version}
-            runtime = {**self.RUNTIME, 'capability_gateway': value}
+        value = {**self.VALUE, 'dispatch_version': 1}
+        self.assertEqual(gateway.validate_configuration(value, self.RUNTIME), value)
+        for version in (2, True, None, '1'):
             with self.subTest(version=version), self.assertRaisesRegex(Refused, 'capability_dispatch_unavailable'):
-                gateway.configured(SimpleNamespace(runtime=runtime))
+                gateway.validate_configuration({**self.VALUE, 'dispatch_version': version}, self.RUNTIME)
 
-        # A future version must explicitly match the version compiled into the adapter.
-        with patch.object(gateway.CoreHttp, 'DISPATCH_VERSION', 1):
-            value = {**self.VALUE, 'dispatch_version': 1}
-            self.assertEqual(gateway.validate_configuration(value, self.RUNTIME), value)
-            for version in (2, True, None, '1'):
-                with self.subTest(version=version), self.assertRaisesRegex(Refused, 'capability_dispatch_unavailable'):
-                    gateway.validate_configuration({**self.VALUE, 'dispatch_version': version}, self.RUNTIME)
+    def test_sealed_registry_must_match_every_dispatch_watcher(self):
+        binding = {'id': LOOKUP, 'target': CONVERSATION}
+        value = {**self.VALUE, 'dispatch_version': 1, 'watchers': [binding]}
+        registry = {'lock_operations': True, 'live_runners': {
+            LOOKUP: {'target': CONVERSATION, 'package_sha256': digest(b'fixture')},
+        }}
+        gateway.validate_dispatch_selection(value, registry)
+        gateway.validate_dispatch_selection(self.VALUE, {})
+        gateway.validate_dispatch_selection({}, {'lock_operations': True, 'live_runners': {}})
+        for unversioned in ({}, self.VALUE):
+            with self.subTest(unversioned=unversioned), self.assertRaisesRegex(
+                    Refused, 'capability_dispatch_registry_mismatch'):
+                gateway.validate_dispatch_selection(unversioned, registry)
+        for invalid in ({}, {'lock_operations': True}, {**registry, 'lock_operations': False},
+                        {**registry, 'live_runners': {LOOKUP: {'target': FOREIGN}}}):
+            with self.subTest(invalid=invalid), self.assertRaisesRegex(Refused, 'capability_dispatch_registry_mismatch'):
+                gateway.validate_dispatch_selection(value, invalid)
 
 
 @unittest.skipUnless(os.geteuid() == 0, 'Root-owned installed inventory custody')

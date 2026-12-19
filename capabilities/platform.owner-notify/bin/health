@@ -1,0 +1,6 @@
+#!/usr/bin/python3 -ISB
+import ast
+from pathlib import Path
+
+here = Path(__file__).resolve().parent
+ast.parse((here / "preview-class").read_text(encoding="utf-8"))

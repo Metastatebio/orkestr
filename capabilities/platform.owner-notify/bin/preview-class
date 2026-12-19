@@ -1,0 +1,58 @@
+#!/usr/bin/python3 -ISB
+"""Preview whether a Host alert class applies to an owner notification."""
+import json
+import os
+from pathlib import Path
+import re
+import sys
+
+MAX_INPUT = 65_536
+
+
+def match_class(alert, classes):
+    if alert.get("route") or alert.get("report") or alert.get("no_class"):
+        return None
+    if alert["title"].strip().endswith("?"):
+        return None
+    for rule in classes:
+        if (alert["severity"] in rule.get("severities", ["warn"])
+                and re.search(rule["title"], alert["title"])
+                and re.search(rule.get("key", ""), alert["key"])):
+            return rule
+
+
+def preview_class(alert, classes):
+    if (alert["severity"] not in ("info", "ok", "warn", "crit")
+            or alert.get("route") not in (None, "immediate", "digest")
+            or not alert["key"] or not alert["title"]):
+        raise ValueError("invalid_notice")
+    rule = match_class(alert, classes)
+    # This is the class override passed to Host policy. A null value leaves
+    # the final route to that policy, which also evaluates impact and action.
+    return {"alert_class": rule["name"] if rule else None,
+            "route_override": alert.get("route") or ("digest" if rule else "immediate" if alert.get("report") else None)}
+
+
+def read_json(stream):
+    raw = stream.read(MAX_INPUT + 1)
+    if len(raw) > MAX_INPUT:
+        raise ValueError("preview_input_bound")
+    return json.loads(raw)
+
+
+def main():
+    try:
+        alert = read_json(sys.stdin.buffer)
+        classes_path = ("/areas/alert-classes/alert-classes.json" if "ORKESTR_CAPABILITY_INVOCATION" in os.environ
+                        else os.environ["ORKESTR_ALERT_CLASSES"])
+        with Path(classes_path).open("rb") as stream:
+            classes = read_json(stream)["classes"]
+        print(json.dumps(preview_class(alert, classes), sort_keys=True))
+    except (KeyError, OSError, TypeError, ValueError, re.error):
+        print('{"status":"alert_preview_refused"}', file=sys.stderr)
+        return 1
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
