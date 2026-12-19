@@ -231,7 +231,7 @@ fn mirror<V>(
         return Vec::new();
     }
     state.watches.push(watch);
-    if mirrored.is_some() {
+    if pass.ledger.contains("web_mirror", &export.id.to_string()) {
         return Vec::new();
     }
     vec![Emit::Pseudo {

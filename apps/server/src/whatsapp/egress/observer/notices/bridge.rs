@@ -95,10 +95,9 @@ impl<V: View, E: Effects> CoreView for Bridge<'_, '_, V, E> {
         input: &InputState,
         payload: &str,
     ) -> Option<Option<String>> {
-        let message = input.intake_message().unwrap_or(&input.remote_id);
         self.pass
             .ledger
-            .progress_outcome(message, payload)
+            .progress_outcome(&input.remote_id, payload)
             .map(|outcome| outcome.map(str::to_owned))
     }
 

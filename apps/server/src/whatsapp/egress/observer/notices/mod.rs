@@ -178,10 +178,9 @@ pub async fn step_with<V: CoreView, E: Effects>(
         let seen = observe(pass, &mut head).await?;
         if let Some(deep) = &seen.deep {
             let payload = deep["progress"]["payload_id"].as_str();
-            if let Some(output) = payload.and_then(|payload| {
-                pass.ledger
-                    .progress_output(head.intake_message().unwrap_or(&head.remote_id), payload)
-            }) {
+            if let Some(output) =
+                payload.and_then(|payload| pass.ledger.progress_output(&head.remote_id, payload))
+            {
                 head.progress_report_wait_since = Some(restore::seconds(
                     head.deep_stop_seen_ms
                         .unwrap_or_default()
@@ -254,10 +253,8 @@ pub async fn step_with<V: CoreView, E: Effects>(
 }
 
 pub(in crate::whatsapp::egress) fn final_export(ledger: &EgressLedger, input: &str) -> bool {
-    ledger.complete(&format!(
-        "whatsapp-egress:reply_final:{}",
-        uuid5(CORE_FINAL, input)
-    )) || ledger.contains("refusal_notice", &uuid5(NOTICE, input).to_string())
+    ledger.contains("reply_final", &uuid5(CORE_FINAL, input).to_string())
+        || ledger.contains("refusal_notice", &uuid5(NOTICE, input).to_string())
 }
 
 /// New WhatsApp inputs Core admitted for the binding become rows.

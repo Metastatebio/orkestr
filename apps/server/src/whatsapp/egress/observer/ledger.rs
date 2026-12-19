@@ -173,10 +173,9 @@ impl EgressLedger {
         self.output(&format!("whatsapp-egress:progress_note:{id}"))
     }
 
-    /// Whether an output of `kind` with `identity` was queued.
+    /// Whether all parts of an output of `kind` and `identity` were queued.
     pub fn contains(&self, kind: &str, identity: &str) -> bool {
-        self.records
-            .contains_key(&format!("whatsapp-egress:{kind}:{identity}"))
+        self.complete(&format!("whatsapp-egress:{kind}:{identity}"))
     }
 
     /// All parts of a logical output were queued, including numbered groups.
@@ -307,7 +306,10 @@ mod tests {
             .collect::<Vec<_>>();
         for count in 0..=records.len() {
             let ledger = EgressLedger::from_records(records[..count].iter().cloned());
-            assert_eq!(ledger.complete(effect), count == records.len());
+            assert_eq!(
+                ledger.contains("reply_final", "fixture"),
+                count == records.len()
+            );
         }
     }
 
