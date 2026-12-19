@@ -4,7 +4,7 @@ import json
 import re
 import uuid
 
-from router import DeliveryPending, store_json
+from router import DELIVERY_RESULT_LIMIT, DeliveryPending, delivery_result, store_json
 
 
 class ReceiptTransport:
@@ -75,9 +75,7 @@ class DeliveryQueue:
             return dict(binding, status='rejected')
         text = payload['text']
         effect = dict(event_id='owner:' + attempt, text=text)
-        wire = json.dumps(dict(operator_alerts=[effect], owner_delivery_target=self.conversation),
-                          ensure_ascii=False, separators=(',', ':')).encode()
-        if len(wire) > 6000:
+        if len(delivery_result(effect, self.conversation)) > DELIVERY_RESULT_LIMIT:
             raise DeliveryPending
         row = dict(binding, text=text)
         existing = self.read(attempt)
