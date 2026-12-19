@@ -20,6 +20,7 @@ const CORRELATION_RETENTION_MS = 7 * 24 * 60 * 60 * 1000;
 /** The ready session's entry points for replaying provider history. */
 export interface ReplaySession {
   readonly signal: AbortSignal;
+  readonly epoch: string;
   /** Feeds a message through the live inbound path. Resolves true once Core's result for it is final. */
   replay(message: ProviderMessage): Promise<boolean>;
   fetchById?(messageId: string): Promise<ProviderMessage | undefined>;
@@ -138,6 +139,8 @@ export class WhatsAppTransport implements ReplaySession {
 
   /** The last reported session state. */
   get state() { return this.#state; }
+
+  get epoch() { return this.physical.epoch; }
 
   #observe(observe: () => unknown) {
     if (this.#session.signal.aborted || this.core.signal.aborted) return;

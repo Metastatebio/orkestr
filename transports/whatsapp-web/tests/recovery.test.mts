@@ -25,7 +25,7 @@ function session(history: Map<string, ProviderMessage[]>, settled: Set<string>) 
   const replayed: string[] = [];
   const fetched: [string, number][] = [];
   const replay: ReplaySession = {
-    signal: new AbortController().signal, hold() {}, release() {},
+    signal: new AbortController().signal, epoch: '1', hold() {}, release() {},
     async replay(item) {
       replayed.push(item.id._serialized);
       return settled.has(item.id._serialized);
@@ -71,7 +71,8 @@ test('recovery seeds from the cut cursor, advances over final results in order a
   ]);
   const fake = session(history, new Set(['a', 'c', 'x2', 'x3', 'x4', 'x5', 'x6']));
   recovery.ready(fake.replay);
-  assert.deepEqual(await recovery.lastPass, { chats: 2, replayed: 8, settled: 8, failed: 1, windowExceeded: 1 });
+  assert.deepEqual(await recovery.lastPass, { chats: 2, replayed: 8, settled: 8, failed: 1, windowExceeded: 1,
+    changes: { chats: 0, edited: 0, deleted: 0, editedBeforeReplay: 0 } });
   // b1 is in the boundary. The self-sent s is never fed, and the unfinished b holds the cursor before c.
   assert.deepEqual(fake.replayed, ['a', 'b', 'c', 'x2', 'x3', 'x4', 'x5', 'x6']);
   assert.deepEqual(fake.fetched, [[group, 5], [busy, 5], ['777@c.us', 5]]);

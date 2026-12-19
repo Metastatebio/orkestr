@@ -85,8 +85,10 @@ flushes pending writes before it exits.
 The cut cursor has format `orkestr-whatsapp-cut-cursor-v1`, the same `chats`
 shape and a `generation`, the host's cut time in milliseconds. Messages at or
 before `after_ms` belong to the previous transport unless they carry exactly
-`after_ms` and are missing from `boundary_ids`. Without stored state, the cut
-cursor seeds it. Over stored state, a cut with a higher generation replaces the
+`after_ms` and are missing from `boundary_ids`. A cut cursor can also list up
+to 200 `recent_ids`: the newest provider IDs the previous transport received.
+The state keeps them, and adds `edits_checked_ms` once an edit has been
+reported. Without stored state, the cut cursor seeds it. Over stored state, a cut with a higher generation replaces the
 chats it lists, for example after a rollback and a second cut. A lower or equal
 generation is ignored, and a cut without a generation is refused. A chat is
 tracked from the cut cursor or from the first message for which Core returns a
@@ -98,8 +100,28 @@ completion, the leaf looks up its receipt with `replay_only: true`, so long
 uptime keeps the cursor current. A reservation without a final receipt,
 including an event held for media, is fed again after the next ready. Recovery
 does not create history for chats without a cursor. It replays initial
-messages only. Edits and deletions made while the leaf was away are not
-replayed, and a replayed message carries its current text.
+messages only, and a replayed message carries its current text.
+
+Edits and deletions made while the leaf was away are reported, not replayed.
+Core cannot apply an edit or deletion to a message it never admitted, so the
+leaf never sends them. In each fetched window it reports these changes:
+
+- `edited`: a message at or before the cursor whose sender edit time,
+  `latestEditSenderTimestampMs` in whatsapp-web.js, is newer than the cursor.
+- `deleted`: a revoked message listed in `recent_ids`. The previous transport
+  saw it, so the revoke came later. A revoke of an older message has no known
+  time and is not reported.
+- `edited_before_replay`: a replayed message that was already edited, so Core
+  receives only the edited text.
+
+Each pass logs `whatsapp_leaf recovery_changes chats=<n> edited=<n> deleted=<n> edited_before_replay=<n>`.
+The counts carry no identifiers. When a pass finds a change, the leaf writes
+`gap-changes-<epoch>.json` (`orkestr-whatsapp-gap-changes-v1`) to the state
+directory with mode 0600. For each chat, the file lists the provider message ID,
+kind, sender flag, provider time and edit time for operator reconciliation.
+Each change is reported once. A reported deletion leaves `recent_ids`, and later
+passes report only edits newer than `edits_checked_ms`. Edit times come from the
+sender's clock. An edit that the leaf also received live can be reported once.
 
 For the hard switch, set `max_messages_per_chat` to 100. This caps the first
 pass after the cut. Over two months and 68 chats, the sender journal shows at
@@ -113,7 +135,7 @@ The leaf verifies attachment byte counts and SHA-256 digests and forwards the te
 
 ## How to test
 
-Use Node 22.23.1 and OpenSSL. Run the following in `transports/whatsapp-web`. The tests use a mock WhatsApp library and short-lived synthetic TLS identities. The launcher tests run a synthetic Core over mutual TLS. They cover reconnects, ACK correlation and re-reports across epochs, inbound recovery with live ordering and cut generations, exit codes and configuration validation.
+Use Node 22.23.1 and OpenSSL. Run the following in `transports/whatsapp-web`. The tests use a mock WhatsApp library and short-lived synthetic TLS identities. The launcher tests run a synthetic Core over mutual TLS. They cover reconnects, ACK correlation and re-reports across epochs, inbound recovery with live ordering and cut generations, gap change reports, exit codes and configuration validation.
 
 ```sh
 npm ci --no-audit
