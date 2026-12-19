@@ -188,6 +188,7 @@ pub fn output(
         ),
         parts,
         quote: None,
+        document: None,
     })
 }
 

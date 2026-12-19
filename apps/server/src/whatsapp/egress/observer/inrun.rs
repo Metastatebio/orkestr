@@ -483,6 +483,7 @@ pub fn route_progress(
         export_id: emit.export_id,
         parts,
         quote: None,
+        document: None,
     }))
 }
 

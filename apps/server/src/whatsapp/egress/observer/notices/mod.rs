@@ -344,6 +344,7 @@ fn output<V>(pass: &Pass<'_, V>, export: &NoticeExport) -> Option<Output> {
         export_id: export.export_id,
         parts,
         quote: None,
+        document: None,
     })
 }
 

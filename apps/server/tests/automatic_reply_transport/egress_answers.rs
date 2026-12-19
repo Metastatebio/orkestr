@@ -63,6 +63,8 @@ fn binding<'a>(
             agent: ExportIdentity::default(),
             relay: policy.relay.clone(),
             footer: DebugFooter::default(),
+            attachment_export: None,
+            work_notices: false,
         },
         policy,
         export_root: None,

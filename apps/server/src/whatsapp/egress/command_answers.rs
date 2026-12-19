@@ -147,6 +147,7 @@ pub fn command_output(
         export_id: commands::reply_export_id(command.kind, &message_id.to_string()),
         parts,
         quote: None,
+        document: None,
     })
 }
 
