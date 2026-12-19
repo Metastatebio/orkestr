@@ -1,0 +1,317 @@
+use super::*;
+
+/// Identity supplied by the Core connection owner after authenticating the leaf.
+/// The public identifiers here carry no credential or proof on their own.
+#[derive(Clone, Debug)]
+pub struct SenderPeer {
+    pub account_id: String,
+    pub grant_id: String,
+    pub epoch: i64,
+}
+
+/// Created after a committed attempt. Scope and payload come from the Store.
+pub struct PendingDispatch {
+    dispatch: Dispatch,
+}
+
+#[derive(Clone)]
+pub struct Dispatch {
+    pub scope: SendScope,
+    pub sender_epoch: i64,
+    pub send_id: String,
+    pub attempt_id: String,
+    pub sequence: i64,
+    pub action_json: String,
+}
+
+pub enum SenderStatus {
+    Connecting,
+    Ready,
+    Disconnected,
+    AuthenticationRequired,
+}
+
+impl SenderPeer {
+    fn valid(&self) -> bool {
+        self.epoch > 0 && valid_id(&self.account_id) && valid_id(&self.grant_id)
+    }
+}
+
+impl Store {
+    pub async fn record_whatsapp_sender_session(
+        &self,
+        peer: &SenderPeer,
+        sequence: i64,
+        state: SenderStatus,
+    ) -> Result<()> {
+        if sequence <= 0 {
+            return Err(RuntimeStoreError::InvalidInput);
+        }
+        let state = match state {
+            SenderStatus::Connecting => "connecting",
+            SenderStatus::Ready => "ready",
+            SenderStatus::Disconnected => "disconnected",
+            SenderStatus::AuthenticationRequired => "authentication_required",
+        };
+        let mut tx = self.begin_writer().await?;
+        current_peer(&mut tx, peer, false).await?;
+        let affected = sqlx::query(
+            "UPDATE whatsapp_sender_accounts SET state=?,last_session_sequence=?
+             WHERE account_id=? AND last_session_sequence<?
+               AND (state='connecting' OR (state='ready' AND ?!='connecting'))",
+        )
+        .bind(state)
+        .bind(sequence)
+        .bind(peer.account_id.as_str())
+        .bind(sequence)
+        .bind(state)
+        .execute(&mut *tx)
+        .await
+        .map_err(db)?
+        .rows_affected();
+        if affected == 0 {
+            return Err(RuntimeStoreError::Fenced);
+        }
+        if matches!(state, "disconnected" | "authentication_required") {
+            abandon_unresolved(&mut tx, peer).await?;
+        }
+        tx.commit().await.map_err(db)
+    }
+
+    /// Retire the local peer on disconnect before admitting another writer.
+    /// On process recovery call this for the persisted previous grant before replacement.
+    pub async fn retire_whatsapp_sender(&self, peer: &SenderPeer) -> Result<()> {
+        if !peer.valid() {
+            return Err(RuntimeStoreError::InvalidInput);
+        }
+        let mut tx = self.begin_writer().await?;
+        let affected = sqlx::query(
+            "UPDATE whatsapp_sender_accounts SET state='disconnected',peer_grant_id=NULL
+             WHERE account_id=? AND peer_grant_id=? AND epoch=? AND owner_kind='core'",
+        )
+        .bind(peer.account_id.as_str())
+        .bind(peer.grant_id.as_str())
+        .bind(peer.epoch)
+        .execute(&mut *tx)
+        .await
+        .map_err(db)?
+        .rows_affected();
+        if affected != 1 {
+            return Err(RuntimeStoreError::Fenced);
+        }
+        abandon_unresolved(&mut tx, peer).await?;
+        tx.commit().await.map_err(db)
+    }
+
+    /// Install a strictly newer authenticated peer for a provisioned Core account.
+    /// Retirement of the previous writer and Legacy handoff precede provisioning.
+    pub async fn install_whatsapp_sender(&self, peer: &SenderPeer) -> Result<()> {
+        if !peer.valid() {
+            return Err(RuntimeStoreError::InvalidInput);
+        }
+        let mut tx = self.begin_writer().await?;
+        let affected = sqlx::query(
+            "UPDATE whatsapp_sender_accounts SET epoch=?,peer_grant_id=?,state='connecting',
+                 last_session_sequence=0
+             WHERE account_id=? AND owner_kind='core' AND peer_grant_id IS NULL AND epoch<?
+               AND EXISTS(SELECT 1 FROM whatsapp_transport_accounts t
+                          WHERE t.account_id=whatsapp_sender_accounts.account_id
+                            AND t.peer_id=? AND t.session_epoch=? AND t.session_active=1)",
+        )
+        .bind(peer.epoch)
+        .bind(peer.grant_id.as_str())
+        .bind(peer.account_id.as_str())
+        .bind(peer.epoch)
+        .bind(peer.grant_id.as_str())
+        .bind(format!("{:019}", peer.epoch))
+        .execute(&mut *tx)
+        .await
+        .map_err(db)?
+        .rows_affected();
+        if affected != 1 {
+            return Err(RuntimeStoreError::Fenced);
+        }
+        tx.commit().await.map_err(db)
+    }
+
+    /// Record the physical attempt before permitting any bytes on the transport.
+    /// An optional provider ID is usable only with a qualified pre-dispatch provider identity.
+    pub async fn begin_whatsapp_attempt(
+        &self,
+        credential: &str,
+        producer: &AutomaticReplyProducer,
+        peer: &SenderPeer,
+        send_id: &str,
+        expected_provider_id: Option<&str>,
+    ) -> Result<PendingDispatch> {
+        let mut tx = self.begin_writer().await?;
+        let row = dispatch_authority(self, &mut tx, credential, producer, peer, send_id).await?;
+        let state: &str = row.get("state");
+        if state != "queued" && !(state == "retry_wait" && row.get::<bool, _>("due")) {
+            return Err(RuntimeStoreError::Fenced);
+        }
+        let sequence: i64 = row.get("sequence");
+        let attempt_id = Uuid::new_v4().simple().to_string();
+        let action_json: String = row.get("action_json");
+        if crate::digest(&action_json) != row.get::<&str, _>("action_sha256")
+            || expected_provider_id.is_some_and(|id| !valid_id(id))
+        {
+            return Err(RuntimeStoreError::Conflict);
+        }
+        sqlx::query(
+            "INSERT INTO whatsapp_send_attempts(attempt_id,send_id,attempt_number,account_id,
+                chat_id,sender_epoch,provider_message_id,state,created_ms,updated_ms)
+             VALUES(?,?,(SELECT coalesce(max(attempt_number),0)+1 FROM whatsapp_send_attempts WHERE send_id=?),
+                    ?,?,?,?,'in_flight',unixepoch()*1000,unixepoch()*1000)",
+        )
+        .bind(attempt_id.as_str()).bind(send_id).bind(send_id)
+        .bind(peer.account_id.as_str()).bind(row.get::<&str, _>("chat_id")).bind(peer.epoch)
+        .bind(expected_provider_id).execute(&mut *tx).await.map_err(db)?;
+        sqlx::query(
+            "UPDATE whatsapp_sends SET state='in_flight',retry_at_ms=NULL,
+                    updated_ms=max(updated_ms,unixepoch()*1000) WHERE send_id=?",
+        )
+        .bind(send_id)
+        .execute(&mut *tx)
+        .await
+        .map_err(db)?;
+        let dispatch = Dispatch {
+            scope: scope(&row),
+            sender_epoch: peer.epoch,
+            send_id: send_id.to_owned(),
+            attempt_id,
+            sequence,
+            action_json,
+        };
+        tx.commit().await.map_err(db)?;
+        Ok(PendingDispatch { dispatch })
+    }
+
+    /// Consume the one local dispatch capability. The callback may perform one
+    /// short, actual nonblocking write on the exclusively owned connection.
+    /// A partial write or error requires dropping the connection, with the
+    /// committed attempt retained for evidence even if this call is canceled.
+    pub async fn transmit_whatsapp<E>(
+        &self,
+        credential: &str,
+        producer: &AutomaticReplyProducer,
+        peer: &SenderPeer,
+        pending: PendingDispatch,
+        write: impl FnOnce(&Dispatch) -> std::result::Result<(), E>,
+    ) -> Result<std::result::Result<(), E>> {
+        let Dispatch {
+            send_id,
+            attempt_id,
+            ..
+        } = &pending.dispatch;
+        let mut tx = self.begin_writer().await?;
+        let row = dispatch_authority(self, &mut tx, credential, producer, peer, send_id).await?;
+        if row.get::<&str, _>("state") != "in_flight" {
+            return Err(RuntimeStoreError::Fenced);
+        }
+        let current: bool = sqlx::query_scalar(
+            "SELECT EXISTS(SELECT 1 FROM whatsapp_send_attempts
+               WHERE attempt_id=? AND send_id=? AND sender_epoch=? AND state='in_flight')",
+        )
+        .bind(attempt_id.as_str())
+        .bind(send_id)
+        .bind(peer.epoch)
+        .fetch_one(&mut *tx)
+        .await
+        .map_err(db)?;
+        if !current {
+            return Err(RuntimeStoreError::Fenced);
+        }
+        let outcome = write(&pending.dispatch);
+        tx.commit().await.map_err(db)?;
+        Ok(outcome)
+    }
+}
+
+pub(super) async fn current_peer(
+    tx: &mut SqliteConnection,
+    peer: &SenderPeer,
+    ready: bool,
+) -> Result<()> {
+    let current: bool = sqlx::query_scalar(
+        "SELECT EXISTS(SELECT 1 FROM whatsapp_sender_accounts a
+           JOIN whatsapp_transport_accounts t USING(account_id)
+           WHERE a.account_id=? AND a.epoch=? AND a.peer_grant_id=? AND a.owner_kind='core'
+             AND (NOT ? OR a.state='ready') AND t.peer_id=a.peer_grant_id
+             AND t.session_epoch=? AND t.session_active=1)",
+    )
+    .bind(peer.account_id.as_str())
+    .bind(peer.epoch)
+    .bind(peer.grant_id.as_str())
+    .bind(ready)
+    .bind(format!("{:019}", peer.epoch))
+    .fetch_one(tx)
+    .await
+    .map_err(db)?;
+    if current {
+        Ok(())
+    } else {
+        Err(RuntimeStoreError::Fenced)
+    }
+}
+
+pub(super) async fn dispatch_authority(
+    store: &Store,
+    tx: &mut SqliteConnection,
+    credential: &str,
+    producer: &AutomaticReplyProducer,
+    peer: &SenderPeer,
+    send_id: &str,
+) -> Result<SqliteRow> {
+    current_peer(tx, peer, true).await?;
+    let row = sqlx::query(
+        "SELECT s.*, coalesce(s.retry_at_ms<=unixepoch()*1000,0) AS due
+         FROM whatsapp_sends s
+         JOIN whatsapp_egress_bindings b ON b.binding_id=s.binding_id
+         JOIN whatsapp_ingress_bindings i ON i.binding_id=s.binding_id
+         WHERE s.send_id=? AND s.account_id=? AND b.enabled=1 AND b.generation=s.binding_generation
+           AND i.state='enabled' AND i.grant_generation=s.binding_generation
+           AND (s.owner_id,s.conversation_id,s.account_id,s.chat_id,s.chat_kind)
+               =(b.owner_id,b.conversation_id,b.account_id,b.chat_id,b.chat_kind)
+           AND (s.owner_id,s.conversation_id,s.account_id,s.chat_id,s.chat_kind)
+               =(i.owner_id,i.conversation_id,i.account_id,i.chat_id,i.chat_kind)
+           AND NOT EXISTS(SELECT 1 FROM whatsapp_sends predecessor
+               WHERE predecessor.binding_id=s.binding_id AND predecessor.sequence<s.sequence
+                 AND predecessor.state IN ('queued','in_flight','retry_wait','terminal_unknown'))",
+    )
+    .bind(send_id)
+    .bind(peer.account_id.as_str())
+    .fetch_optional(&mut *tx)
+    .await
+    .map_err(db)?
+    .ok_or(RuntimeStoreError::Fenced)?;
+    let input = Uuid::parse_str(row.get("automatic_reply_input_id"))
+        .map_err(|_| RuntimeStoreError::Unavailable)?;
+    let (owner, conversation, revision) = store
+        .whatsapp_reply_authority_in(tx, credential, producer, input)
+        .await?;
+    if row.get::<&str, _>("owner_id") != owner
+        || row.get::<&str, _>("conversation_id") != conversation
+        || row.get::<i64, _>("permission_revision") != revision
+        || producer.account_scope() != peer.account_id.as_str()
+    {
+        return Err(RuntimeStoreError::Fenced);
+    }
+    Ok(row)
+}
+
+async fn abandon_unresolved(tx: &mut SqliteConnection, peer: &SenderPeer) -> Result<()> {
+    sqlx::query(
+        "UPDATE whatsapp_sends SET state='terminal_unknown',updated_ms=max(updated_ms,unixepoch()*1000)
+         WHERE send_id IN (SELECT send_id FROM whatsapp_send_attempts
+                           WHERE account_id=? AND sender_epoch=? AND state='in_flight')
+           AND state='in_flight'",
+    )
+    .bind(peer.account_id.as_str()).bind(peer.epoch).execute(&mut *tx).await.map_err(db)?;
+    sqlx::query(
+        "UPDATE whatsapp_send_attempts SET state='unknown',updated_ms=max(updated_ms,unixepoch()*1000)
+         WHERE account_id=? AND sender_epoch=? AND state='in_flight'",
+    )
+    .bind(peer.account_id.as_str()).bind(peer.epoch).execute(tx).await.map_err(db)?;
+    Ok(())
+}

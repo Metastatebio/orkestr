@@ -1,0 +1,10 @@
+{
+  "must_be_empty": [
+    "whatsapp_send_evidence",
+    "whatsapp_send_attempts",
+    "whatsapp_send_files",
+    "whatsapp_sends",
+    "whatsapp_egress_bindings",
+    "whatsapp_sender_accounts"
+  ]
+}
