@@ -366,6 +366,37 @@ class DispatchGatewayTests(unittest.TestCase):
             run.assert_called_once()
         self.assertNotIn('Sample queue', json.dumps(self.lab.audit()))
 
+    def test_owner_delivery_reply_names_the_refused_effect(self):
+        self.operator_alerts = True
+        notice = {'event_id': 'owner:' + 'c' * 64, 'text': 'Notice for an archived route thread'}
+        runner = self.gateway.runner
+        prepare = runner.prepare
+
+        def alert_plan(*args, **kwargs):
+            plan = prepare(*args, **kwargs)
+            plan.operator_alerts = True
+            return plan
+
+        self.alert_status = 'refused'
+        with patch.object(gateway, 'OWNER_DELIVERY_WATCHER', fixtures.LOOKUP), \
+                patch.object(runner, 'prepare', side_effect=alert_plan), \
+                patch.object(runner, 'run', return_value=('succeeded', {'operator_alerts': [notice]})):
+            refused = self.invoke()
+        self.assertEqual((refused['outcome'], refused['alert_status']), ('failed', 'refused'))
+        self.assertEqual(refused['alert_refused'], [notice['event_id']])
+        self.assertNotIn('alert_post_ids', refused)
+
+        # A batch the gateway itself refuses is named for the ingress too.
+        self.receipts.clear()
+        mismatched = {'operator_alerts': [notice], 'owner_delivery_target': fixtures.FOREIGN}
+        with patch.object(gateway, 'OWNER_DELIVERY_WATCHER', fixtures.LOOKUP), \
+                patch.object(runner, 'prepare', side_effect=alert_plan), \
+                patch.object(runner, 'run', return_value=('succeeded', mismatched)):
+            invalid = self.lab.serve(gateway.CALL, fixtures.call(), request_key='mcp:mismatched',
+                                     caller={**fixtures.scope(), 'run_id': fixtures.FOREIGN, 'dispatch_fence': 7})
+        self.assertEqual(invalid['result'], {'kind': 'capability_alert_invalid'})
+        self.assertEqual(invalid['alert_refused'], [notice['event_id']])
+
     def test_operator_alert_rejects_mixed_plain_and_prerendered_fields(self):
         batch = {'event_id': 'fixture:batch', 'text': 'Sample queue'}
         self.assertTrue(dispatch.valid_operator_alerts([batch]))

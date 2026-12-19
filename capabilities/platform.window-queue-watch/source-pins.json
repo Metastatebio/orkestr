@@ -25,7 +25,7 @@
     },
     {
       "path": "bin/watch",
-      "payload_sha256": "5ec13097621792715ea1264ac5fb0e14d366d387b1c5a306091e11f4ea3bd6a7",
+      "payload_sha256": "4399f192c00253a0587f95d688511c13a2ce389b170440d0299aeca1745e4213",
       "source_path": "ops/window-queue-watch/usr/local/libexec/orkestr-v2-window-queue-watch.d/src/window_queue_watch.py",
       "source_commit": "be0785413c81a102cb2ff9bd7d3b9dc65479234d",
       "source_sha256": "5b38b84282c6c95c2847be7670bc0ce067483a6192bfc2b4cd3028f1854baded",
@@ -85,6 +85,14 @@
       "source_commit": "be0785413c81a102cb2ff9bd7d3b9dc65479234d",
       "source_sha256": "bdb6fbe72c1805cc569806a4087156492c9ffb9c520f5297d6f7e334c96018db",
       "payload_sha256": "bdb6fbe72c1805cc569806a4087156492c9ffb9c520f5297d6f7e334c96018db"
+    },
+    {
+      "path": "bin/evidence.py",
+      "payload_sha256": "6296a1a07ae4f1995726025b5f494d453db402520806c2bb22fce4ca1ddfdb92"
+    },
+    {
+      "path": "bin/owner_notice.py",
+      "payload_sha256": "c24ced3c0ce68eed5968abf00401047b5af9ed279f05503da7a70d5c18f1dcd9"
     }
   ],
   "timer_parity": {

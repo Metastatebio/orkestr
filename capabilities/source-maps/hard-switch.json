@@ -1,6 +1,6 @@
 {
   "format": "orkestr-capability-hard-switch-decision-v1",
-  "catalog_sha256": "b07b3040d4cee66ca50cc02f925c5e35cbc74716dacc4f01cf207340bb3e5858",
+  "catalog_sha256": "edb2389972a93d53398a0bc57bdcdc35af3d522347fdcc4955b0cdd5d8937703",
   "rows": {
     "chat-file": {
       "decision": "keep-legacy",
@@ -12,7 +12,7 @@
     },
     "chat-session-health": {
       "decision": "keep-legacy",
-      "reason": "The runner can stat individually projected native sessions. Complete Host file enrollment, durable alert episodes, and fresh-session repin and first-turn handoff remain required."
+      "reason": "Fresh-session repin and first-turn handoff have no Product replacement, so both legacy actors stay in this release."
     },
     "codex-coordinator": {
       "decision": "drop-retired",
@@ -39,8 +39,8 @@
       "reason": "Per-chat excerpt authority, durable pending state, and replay-safe continuation admission are missing."
     },
     "delivery-slo": {
-      "decision": "keep-legacy",
-      "reason": "Core can admit an immediate operator post. Delivery SLO and latency reporting still need joined adapter, V1 and relay receipts, verified intake and durable suppression."
+      "decision": "switch",
+      "reason": "Switches with the paired Host plan for delivery SLO and the latency report. Both read verified Core intake with the mounted adapter, V1 and relay receipts and post through the receipt-backed owner notice ingress."
     },
     "desk-attest": {
       "decision": "keep-legacy",
@@ -108,7 +108,7 @@
     },
     "owner-alerts-20261110": {
       "decision": "keep-legacy",
-      "reason": "Core can admit one prerendered batch with a dispatch receipt. The capability still needs durable router custody, digest scheduling, confirmed fallback receipts and service-control wiring."
+      "reason": "The row also carries alert-class-report, whose credential custody is unreviewed, and service-control-watch, so it cannot switch as one row. The owner notice ingress and delivery watcher serve switched monitors as Host-enrolled support assets. The production queue has no WhatsApp or email fallback receipts."
     },
     "page-qa": {
       "decision": "keep-legacy",
@@ -127,16 +127,16 @@
       "reason": "Config-change watching and durable deduplicated trigger delivery lack a qualified Core producer."
     },
     "timer-stall-watch": {
-      "decision": "keep-legacy",
-      "reason": "Core exposes timer observations and an immediate post effect. The diagnostic still needs durable episode state, legacy routing and a paired release rehearsal."
+      "decision": "switch",
+      "reason": "Switches with the paired Host plan. The watcher continues from the seeded legacy state and submits owner notices through the receipt-backed ingress."
     },
     "wa-group-icons": {
       "decision": "keep-legacy",
       "reason": "V1 Legacy connector row without a Product payload."
     },
     "window-queue-watch": {
-      "decision": "keep-legacy",
-      "reason": "Core can admit an immediate operator post. Deferred-event backfill, callback and successor evidence and durable alert episode settlement remain required."
+      "decision": "switch",
+      "reason": "Switches with the paired Host plan. The watcher reads the retained journal and callback evidence from the window mount, and reversal hands its cursor back to the legacy actor."
     },
     "workspace-reader": {
       "decision": "keep-legacy",

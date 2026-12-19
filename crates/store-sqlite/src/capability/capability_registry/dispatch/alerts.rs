@@ -132,6 +132,7 @@ pub(super) fn digest_alerts(alerts: &[DispatchAlert]) -> Result<String> {
 /// Returns a policy refusal before creating any effect. The caller rolls back
 /// the savepoint on refusal, including prior items from the same batch.
 pub(super) async fn admit(
+    store: &Store,
     tx: &mut Transaction<'_, Sqlite>,
     receipt: &StoredReceipt,
     settlement: &DispatchSettle,
@@ -207,6 +208,15 @@ pub(super) async fn admit(
     .map_err(unavailable)?
     .ok_or(ResourceError::NotFound)?;
     let conversation = ConversationId(Uuid::parse_str(&route).map_err(unavailable)?);
+    if receipt.capability_id == "platform.owner-notify-delivery"
+        && (receipt.watcher_activation.is_none()
+            || store
+                .live_runner(&row, manifest.v1())?
+                .map(|runner| runner.target)
+                != Some(conversation.0))
+    {
+        return Err(ResourceError::Unauthorized);
+    }
     let mut post_ids = AlertPostIds::new();
     for alert in &settlement.operator_alerts {
         let key = format!(

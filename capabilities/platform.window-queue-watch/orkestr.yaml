@@ -8,7 +8,10 @@ owner:
 grants:
   default: deny
   chats: []
-permissions: [core:read:all-windows]
+permissions: [core:read:all-windows, fs:read:window-evidence, host:deliver:owner-notice]
+state:
+  path: /var/lib/orkestr/cap/platform.window-queue-watch
+  backup: true
 trigger:
   schedule: "*:0/1"
   overlap: skip
