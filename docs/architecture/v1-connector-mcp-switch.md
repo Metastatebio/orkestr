@@ -97,8 +97,8 @@ connections keep working after an edge route flip.
   `.../mcp`, `GET /.well-known/oauth-authorization-server`,
   `POST /mcp-oauth/register`, `GET` and `POST /mcp-oauth/authorize`,
   `POST /mcp-oauth/token`, `POST /mcp-oauth/revoke`,
-  `POST /mcp-oauth/connections/revoke`, and `/mcp` (`POST` tools, `GET`
-  setup page with connections and revoke, `DELETE` 405).
+  `POST /mcp-oauth/connections/revoke`, and the pending `/mcp` endpoint (`POST` tools,
+  `GET` setup page with connections and revoke, `DELETE` 405).
 - **Rules carried over.** PKCE S256 only. Codes are single use for 5 minutes,
   access tokens last 1 hour, refresh tokens 30 days and rotate on use, grants
   last 90 days, consent ids 10 minutes and are bound to the owner session.
@@ -177,7 +177,7 @@ One switch, no shadow or observation window. Order:
    (`capabilities/connector.thread-bridge/fixtures/probes.json`). An isolated
    rehearsal imports a synthetic copy of V1 OAuth state into a scratch Core and
    refreshes a synthetic token.
-2. **Test chat check.** In the dedicated test chat 7380ab09, a synthetic
+2. **Test chat check.** In the dedicated test chat, a synthetic
    non-owner client registers, consents, refreshes and runs the three
    authorized probes and one `send_message` with `deliver_to_whatsapp=false`.
    An ungranted and a revoked client discover and execute nothing.
