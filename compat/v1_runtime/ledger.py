@@ -364,8 +364,11 @@ class Ledger:
                 data["reply_to"] = quoted
             if author:
                 data["author"] = {k: author[k] for k in ("role", "id", "label", "labelled", "phone", "source",
-                                                        "group_mirror", "connected_assistant_label", "sender_ref", "group_reply")
+                                                        "group_mirror", "connected_assistant_label")
                                   if author.get(k) is not None}
+                origin = body.get("origin")
+                if author["role"].startswith("v1_") and isinstance(origin, dict):
+                    data["local_group_reply"] = origin.get("groupReply", True)
             from . import needs_you
             needs_you.capture(db, data)
             if command:

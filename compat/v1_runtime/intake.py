@@ -93,11 +93,11 @@ def admit(worker, data, merge_burst=True):
             if author.startswith("v1_") and feature_supported(worker.client, LOCAL_ORIGIN_FEATURE):
                 local = data["author"]
                 if local.get("source") and local.get("label"):
-                    ref = local.get("sender_ref", local["id"].removeprefix("v1:" + local["source"] + ":"))
+                    ref = local["id"].removeprefix("v1:" + local["source"] + ":")
                     request["local_origin"] = {
                         "label": local["label"], "source": local["source"],
                         "sender_ref": None if ref == "-" else ref,
-                        "group_reply": local.get("group_reply", local.get("group_mirror")) is True,
+                        "group_reply": data.get("local_group_reply", local.get("group_mirror")) is True,
                         "request_text": data["text"],
                     }
         if data.get("reply_to"):

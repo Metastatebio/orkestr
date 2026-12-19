@@ -78,7 +78,7 @@ def author(config, body):
     if not isinstance(group_reply, bool):
         raise Refusal(422, "invalid_local_input")
     value = {"role": ROLES[origin["role"]], "id": "v1:%s:%s" % (source, sender or "-"), "label": origin["label"],
-             "labelled": True, "source": source, "sender_ref": sender, "group_reply": group_reply,
+             "labelled": True, "source": source,
              # Whether a real reply is also copied to the group (local_reply_mirror.py).
              "group_mirror": group_reply and config.get("local_reply_mirror", True) is True}
     assistant_label = config.get("connected_assistant_label")
