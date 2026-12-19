@@ -7,10 +7,17 @@ chunks and timer receipts under `/areas/delivery-evidence`. A Fast receipt
 candidate still needs Core attribution to the originating Fast run. The
 coverage counts summarize the external receipt join.
 
-The release closure includes the adapter read-only connection helper at
-`bin/v1_runtime/read_receipt_proofs.py` with its package initializer and
-`read_receipt_transport.py`. The helper opens the exact evidence mount in
-SQLite read-only mode.
+The runner supplies the paired Core executable's Store reader. Core's
+capability read API supplies intake and run attribution. The Store reader
+provides the external receipts from the same exact Host mounts for both
+watchers. It checks mounted paths and inode identities and combines the main
+file with committed WAL pages in an immutable SQLite view.
+
+Each read spawns the paired executable with anonymous request and result
+files in the runner's private tmpfs. The runner's syscall policy permits
+file descriptors and process creation. The Store closes its connection and
+releases the SQLite read locks before the watcher consumes the result, so
+live checkpoints can run between reads.
 
 Core access requires the attested local socket and invocation read credential. The package is proposed and defaults to deny.
 
@@ -25,3 +32,12 @@ delivery-evidence area along with the other evidence files. The monitor
 configuration supplies the retained activation timestamp and baseline digest.
 It can include bot mentions, source grace and derived coordinator custody by
 conversation and Core intake ID.
+
+Build `orkestr-v2-server` and point `ORKESTR_DELIVERY_EVIDENCE_SERVER` at the
+built executable. The replay runs the reader unprivileged in a disposable
+chroot.
+
+```sh
+sudo env ORKESTR_DELIVERY_EVIDENCE_SERVER="$ORKESTR_DELIVERY_EVIDENCE_SERVER" \
+  python3 -I -S -B -m unittest discover -s capabilities/tests -p test_delivery_evidence_replay.py
+```

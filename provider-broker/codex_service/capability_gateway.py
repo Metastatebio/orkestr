@@ -79,6 +79,27 @@ MAX_RESULT = 6000
 OPERATOR_ALERT_PERMISSION = 'core:deliver:operator-alert'
 OWNER_NOTICE_PERMISSION = 'host:deliver:owner-notice'
 OWNER_NOTICE_SOCKET = '/run/orkestr/owner-notice.sock'
+DELIVERY_READERS = {'platform.delivery-slo', 'platform.latency-report'}
+DELIVERY_READER = 'usr/libexec/orkestr-delivery-evidence'
+DELIVERY_MOUNTS = 'usr/libexec/orkestr-delivery-mounts.json'
+DELIVERY_PYTHON_IMPORTS = """
+import argparse, ast, fcntl, hashlib, http.client, json, pathlib, re
+import socket, struct, sys, sysconfig, tempfile, uuid, zoneinfo
+import encodings.ascii, encodings.idna, encodings.latin_1
+
+parser = argparse.ArgumentParser(description='Delivery watcher')
+parser.add_argument('fixture', help='probe the scoped runtime')
+parser.parse_args(['fixture'])
+parser.format_help()
+zoneinfo.ZoneInfo('Europe/Berlin')
+stdlib = pathlib.Path(sysconfig.get_path('stdlib'))
+files = sorted({
+    str(pathlib.Path(module.__file__).relative_to(stdlib))
+    for module in list(sys.modules.values())
+    if getattr(module, '__file__', None) and pathlib.Path(module.__file__).is_relative_to(stdlib)
+})
+print(json.dumps([str(stdlib), files]))
+"""
 OWNER_DELIVERY_WATCHER = 'platform.owner-notify-delivery'
 OWNER_ENQUEUE = 'platform.owner-notify'
 # One 16 KiB managed HTTP frame carries the value as escaped text and, when
@@ -435,6 +456,20 @@ def _pin_regular_file(path):
     return fd
 
 
+SQLITE_SIDECARS = ('-wal', '-shm')
+
+
+def _removed_sidecar(target, path, mounts):
+    """Whether an absent exact file is a SQLite sidecar of a mounted database.
+
+    SQLite removes both sidecars when the last writer closes the database. The
+    database itself must be mounted from the matching source path.
+    """
+    sources = {name: source for name, (source, _, pin) in mounts if pin is _pin_regular_file}
+    return any(target.endswith(suffix) and sources.get(target[:-len(suffix)]) is not None
+               and sources[target[:-len(suffix)]] + suffix == path for suffix in SQLITE_SIDECARS)
+
+
 def _read_protected(path, maximum, custody):
     path = Path(path)
     custody(path)
@@ -643,6 +678,16 @@ class Installed:
         raw, _ = _read_protected(self.accepted, MAX_INVENTORY, self.custody)
         record = _json(raw, 'capability_package_changed')
         selected = record.get('current') if type(record) is dict else None
+        qualifying = self.accepted.with_name('qualifying-releases.json')
+        if os.path.lexists(qualifying):
+            pending_raw, _ = _read_protected(qualifying, MAX_INVENTORY, self.custody)
+            pending = _json(pending_raw, 'capability_package_changed')
+            require(type(selected) is dict and type(selected.get('lock_sha256')) is str
+                    and type(pending) is dict and set(pending) == {'current', 'previous'}
+                    and all(type(value) is dict for value in pending.values())
+                    and selected.get('lock_sha256') in {value.get('lock_sha256') for value in pending.values()},
+                    'capability_package_changed')
+            selected = pending['current']
         require(type(selected) is dict and selected.get('lock_sha256') == package.evidence['release_lock_sha256']
                 and type(selected.get('packages')) is list and any(
                     type(item) is dict and item.get('sha256') == package.evidence['package_sha256']
@@ -804,9 +849,10 @@ class SystemdRunner:
     FIELDS = frozenset({'systemd_run', 'systemctl', 'areas', 'read_only_files', 'egress', 'identities',
                         'credential_socket', 'core_read_peer', 'owner_notice_peer'})
     environment = RUNNER_ENV
+    delivery_python = Path('/usr/bin/python3')
     unit_name = staticmethod(lambda invocation: unit_name(invocation))
 
-    def __init__(self, config, custody=_root_custody):
+    def __init__(self, config, custody=_root_custody, delivery_reader=None):
         validate_runner(config)
         self.systemd_run, self.systemctl = config['systemd_run'], config['systemctl']
         self.nft, self.custody = NFT, custody
@@ -818,6 +864,7 @@ class SystemdRunner:
         self.credential_socket = config.get('credential_socket')
         self.core_read_peer = config.get('core_read_peer')
         self.owner_notice_peer = config.get('owner_notice_peer')
+        self.delivery_reader = delivery_reader
         self.unconfirmed = {}
 
     def prepare(self, package, name, watcher=False):
@@ -891,6 +938,68 @@ class SystemdRunner:
                 'capability_runner_identity')
         return account.pw_uid, account.pw_gid
 
+    def delivery_runtime(self, root, mounts):
+        """Stage the paired Store reader, its mount identities and its Python runtime."""
+        require(self.delivery_reader is not None, 'capability_runner_unavailable')
+        source, digest = self.delivery_reader
+        self.custody(source)
+        destination = root / DELIVERY_READER
+        require(not destination.exists(), 'capability_package_custody')
+        destination.parent.mkdir(parents=True, exist_ok=True)
+        shutil.copyfile(source, destination)
+        with destination.open('rb') as binary:
+            require(hashlib.file_digest(binary, 'sha256').hexdigest() == digest,
+                    'capability_package_changed')
+        destination.chmod(0o555)
+
+        identities = {}
+        for target, (fd, writable) in mounts:
+            if target.startswith('delivery-evidence/'):
+                info = os.fstat(fd)
+                require(not writable and stat.S_ISREG(info.st_mode), 'capability_runner_area_custody')
+                identities['/areas/' + target] = [info.st_dev, info.st_ino]
+        with (root / DELIVERY_MOUNTS).open('xb') as manifest:
+            manifest.write(canonical(identities))
+        (root / DELIVERY_MOUNTS).chmod(0o444)
+
+        for target, path in self.delivery_runtime_files().items():
+            path = path.resolve(strict=True)
+            self.custody(path)
+            staged = root / target.relative_to('/')
+            staged.parent.mkdir(parents=True, exist_ok=True)
+            with staged.open('xb') as output, path.open('rb') as source_file:
+                shutil.copyfileobj(source_file, output)
+            staged.chmod(0o555 if os.access(path, os.X_OK) else 0o444)
+
+    def delivery_runtime_files(self):
+        arch = os.uname().machine
+        loaders = {'x86_64': '/lib64/ld-linux-x86-64.so.2',
+                   'aarch64': '/lib/ld-linux-aarch64.so.1'}
+        require(arch in loaders, 'capability_runner_unavailable')
+        libraries = ('libc.so.6', 'libm.so.6', 'libgcc_s.so.1', 'libz.so.1', 'libexpat.so.1',
+                     'libbz2.so.1.0', 'liblzma.so.5', 'libssl.so.3', 'libcrypto.so.3', 'libuuid.so.1')
+        interpreter = self.delivery_python.resolve(strict=True)
+        self.custody(interpreter)
+        try:
+            raw = subprocess.check_output([interpreter, '-I', '-S', '-B', '-c', DELIVERY_PYTHON_IMPORTS],
+                                          env=RUNNER_ENV, timeout=5, stderr=subprocess.DEVNULL)
+            stdlib, modules = _json(raw, 'capability_runner_unavailable')
+        except (OSError, ValueError, subprocess.SubprocessError):
+            raise Refused('capability_runner_unavailable') from None
+        require(stdlib == '/usr/lib/' + interpreter.name and type(modules) is list and len(modules) <= 128,
+                'capability_runner_unavailable')
+        paths = {Path(path): Path(path) for path in (
+            loaders[arch], '/usr/share/zoneinfo/Europe/Berlin',
+            *('/lib/' + arch + '-linux-gnu/' + lib for lib in libraries),
+        )}
+        paths[Path('/usr/bin/python3')] = interpreter
+        for module in modules:
+            _match(PACKAGE_PATH, module, 256, 'capability_runner_unavailable')
+            path = Path(stdlib) / module
+            require(path.suffix in ('.py', '.so'), 'capability_runner_unavailable')
+            paths[path] = path
+        return paths
+
     def command(self, plan, snapshot, mounts, invocation, conversation, deadline_ms, remaining_ms, delivery=None):
         unit = unit_name(invocation)
         gate = _literal_path(str(snapshot.gate), 'capability_runner_configuration')
@@ -901,6 +1010,8 @@ class SystemdRunner:
                       'TemporaryFileSystem=/tmp:mode=1777,nosuid,nodev,noexec /var/tmp:mode=1777,nosuid,nodev,noexec',
                       'InaccessiblePaths=-+/proc -+/sys', 'NoExecPaths=-+/areas -+/state',
                       'ConditionPathExists=' + gate, 'ExecCondition=%s %d %s' % (ADMISSION, deadline_ms, gate)]
+        if plan.watcher and plan.package.id in DELIVERY_READERS:
+            self.delivery_runtime(snapshot.root, mounts)
         if plan.identity is None:
             properties.append('DynamicUser=yes')
         else:
@@ -993,6 +1104,10 @@ class SystemdRunner:
                     if plan.watcher and target == 'state':
                         dispatch.protected_directories(Path(path).parent, 0)
                     fd = pin(path)
+                except FileNotFoundError:
+                    if pin is _pin_regular_file and _removed_sidecar(target, path, plan.mounts):
+                        continue
+                    raise Refused('capability_runner_area_custody') from None
                 except OSError:
                     raise Refused('capability_runner_area_custody') from None
                 mounts.append((target, (fd, writable)))
@@ -1788,7 +1903,8 @@ def configured(package):
     value = validate_configuration(runtime['capability_gateway'], runtime)
     core = CoreHttp(package.data / CORE_SOCKET, runtime['agent_timer_grants']['source'], package.authority_uid)
     core.selected = value.get('dispatch_version')
-    runner = SystemdRunner(value['runner'])
+    runner = SystemdRunner(value['runner'], delivery_reader=(package.root / 'server',
+                                                           package.manifest['files']['server']))
     journal_path = package.ledger_directory / 'capability-dispatch'
     journal = dispatch.Journal(journal_path, core, runner) \
         if core.selected is not None or journal_path.exists() else None

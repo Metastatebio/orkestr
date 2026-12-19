@@ -25,7 +25,7 @@
     },
     {
       "path": "bin/watch",
-      "payload_sha256": "82fea91d0040af9914fccbcc2a1057725d5bddb316ba6e989fb21df04e96b3ed",
+      "payload_sha256": "51ae4786441ed68a9d533ba9286c2ce60a8f6c3edeaa293d7c9ccf7c2527bfe5",
       "source_path": "ops/delivery-slo/latency_report.py",
       "source_commit": "be0785413c81a102cb2ff9bd7d3b9dc65479234d",
       "source_sha256": "1f8de18bca1e31c194cd41bfd66175ac44aa2c8a7d9feab992fd1609e08d26be",
@@ -49,7 +49,7 @@
     },
     {
       "path": "bin/latency_policy.py",
-      "payload_sha256": "ae8dabea4ac38ed00bef47c1524a0d5133fa57b413a1be332b89cd8da9fc3c6c",
+      "payload_sha256": "d63299974ebef0b5a8935db06d6cd356d4d706fa7e478ef16ba3627821fc0e28",
       "source_path": "ops/delivery-slo/latency_report.py",
       "source_commit": "be0785413c81a102cb2ff9bd7d3b9dc65479234d",
       "source_sha256": "1f8de18bca1e31c194cd41bfd66175ac44aa2c8a7d9feab992fd1609e08d26be",
@@ -68,7 +68,7 @@
       "source_path": "ops/delivery-slo/delivery_evidence.py",
       "source_commit": "be0785413c81a102cb2ff9bd7d3b9dc65479234d",
       "source_sha256": "76071ea64fdbce6e8ec89779e321083e0e729c598ef9a3e3e49158c0fee557e8",
-      "payload_sha256": "e4b4aebbe6b88244b7c5023f3a2f06f946f03222a3a447b8f875a1c7f2051705",
+      "payload_sha256": "37012b1dac3181f380d0122d0325c5694f090f2e79acf6cb2ef23298657efa5e",
       "patched": true
     },
     {
@@ -76,7 +76,7 @@
       "source_path": "ops/delivery-slo/delivery_evidence.py",
       "source_commit": "be0785413c81a102cb2ff9bd7d3b9dc65479234d",
       "source_sha256": "76071ea64fdbce6e8ec89779e321083e0e729c598ef9a3e3e49158c0fee557e8",
-      "payload_sha256": "e0bb4c0ce13ccfe2ecb4369b561067704c383b0d0451c2593963a47f75f7ac22",
+      "payload_sha256": "8ea02b36e4553d86b24ff6d25e3cda3e915c42498e4ecd82ae2db557c499f6ae",
       "patched": true
     },
     {
@@ -100,22 +100,5 @@
       }
     ],
     "source_calendar": "*-*-* 20:00:00 Europe/Berlin"
-  },
-  "runtime_sources": [
-    {
-      "source_path": "compat/v1_runtime/__init__.py",
-      "path": "bin/v1_runtime/__init__.py",
-      "sha256": "5fe4fef3b80bb9011e12e8be1f272bf01cdabc21685ee678108780a3af851bda"
-    },
-    {
-      "source_path": "compat/v1_runtime/read_receipt_proofs.py",
-      "path": "bin/v1_runtime/read_receipt_proofs.py",
-      "sha256": "5eb79126c85f4ad748278cd287a45202cac4aa03316af6ea668ed9adcbcfa1a2"
-    },
-    {
-      "source_path": "compat/v1_runtime/read_receipt_transport.py",
-      "path": "bin/v1_runtime/read_receipt_transport.py",
-      "sha256": "c1903f6e4d725a6a5cfc238c58b94948754e30512ca57b1815d96904540eef1a"
-    }
-  ]
+  }
 }

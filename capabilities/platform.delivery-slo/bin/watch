@@ -7,7 +7,6 @@ from collections import defaultdict
 from datetime import datetime, timezone
 import fcntl
 import json
-import sqlite3
 import time
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
@@ -56,7 +55,7 @@ def reconcile(now, root=EVIDENCE, state=STATE, send=None):
         fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
         try:
             audit, _, _ = collect(root, now - 86_400, now, pages, config)
-        except (OSError, sqlite3.Error, ReadRefused, KeyError, TypeError, ValueError):
+        except (OSError, ReadRefused, KeyError, TypeError, ValueError):
             iso = lambda at: datetime.fromtimestamp(at, timezone.utc).isoformat()
             audit = dict(records=[], totals={}, at=iso(now), since=iso(now - 86_400),
                          source_errors=[dict(binding="global", reason="source_evidence_unavailable")])
@@ -71,7 +70,7 @@ def main():
         return emit(lambda: observe(int(now * 1000)))
     try:
         summary = reconcile(now)
-    except (OSError, sqlite3.Error, ReadRefused, KeyError, TypeError, ValueError):
+    except (OSError, ReadRefused, KeyError, TypeError, ValueError):
         return 1
     print(json.dumps({"status": "checked", "breaches": summary["breaches"],
                       "source_errors": len(summary["source_errors"])}))

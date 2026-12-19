@@ -20,6 +20,9 @@ The authoritative SQLite adapter for Core state: conversations, posts, attachmen
 | `src/notification/`, `src/whatsapp/` | Alerts, push subscriptions and WhatsApp conversation identity |
 | `src/sqlite/`, `src/history_import/` | Database opening and diagnostics, change feeds and historical import |
 
+`src/sqlite/delivery_evidence.rs` serves fixed read-only queries for the two
+delivery watchers over their sealed external evidence mounts.
+
 ## Depends on / used by
 
 Depends on: `orkestr-v2-contracts`, `orkestr-v2-domain`, `orkestr-v2-application`, `sqlx` (patched copy in `vendor/`). Used by: `crates/orkestr-runtime`, `crates/restricted`, `apps/server`.

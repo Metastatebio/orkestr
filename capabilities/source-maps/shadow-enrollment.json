@@ -29,7 +29,7 @@
         },
         "platform.chat-session-health": {
           "manifest": "capabilities/platform.chat-session-health/orkestr.yaml",
-          "sha256": "21e128d9dbcaec9ba7e4d81d7a852a265f66f098e746d47b7f734dbc2447f8d5",
+          "sha256": "5eeb09b57015871348c7c229bfc7f6b380660386bf7dda4c3d6f7fce5bcfff4d",
           "status": "review_pending"
         }
       }
@@ -92,12 +92,12 @@
       "packages": {
         "platform.delivery-slo": {
           "manifest": "capabilities/platform.delivery-slo/orkestr.yaml",
-          "sha256": "3913d238c4fee35dd979bf1f64c6619a2c6aff6ca240866776324c8d3b20b9ae",
+          "sha256": "de6a59970467e74d358fd450628aba9b547c6a5953e9b7b2b035edb35003d61c",
           "status": "review_pending"
         },
         "platform.latency-report": {
           "manifest": "capabilities/platform.latency-report/orkestr.yaml",
-          "sha256": "8d6e8563680de2f472ca591aa9e8725738af9f3013684770c09069e1af327a35",
+          "sha256": "4f045afac0631b2b76831281c6c2d3077191d9dba79be186c3e59ce52aa44ec7",
           "status": "review_pending"
         }
       }
@@ -218,7 +218,7 @@
       "packages": {
         "orkestr.app-links": {
           "manifest": "capabilities/orkestr.app-links/orkestr.yaml",
-          "sha256": "c7b42dea0302765780f5900b2fd9d5a3226bce04f7a7ad40495fbb529b6b50a6",
+          "sha256": "19c712ef76d6bf22dfd2d1ea027282cfb0507577ebc4b43a812a3efd5fe4f9ee",
           "status": "review_pending"
         }
       }
@@ -245,12 +245,12 @@
       "packages": {
         "platform.alert-class-report": {
           "manifest": "capabilities/platform.alert-class-report/orkestr.yaml",
-          "sha256": "962294ae83834e31f3741ebe9cebe13b5eac2aaf9f84538c83c69fe3725b683e",
+          "sha256": "d23273b60390a148f86f6d52d23817bf2a1fb874bad72b3f33f9df313eaed03f",
           "status": "review_pending"
         },
         "platform.owner-notify": {
           "manifest": "capabilities/platform.owner-notify/orkestr.yaml",
-          "sha256": "2f79114328f775ff0b4299e4ccc02b06021588d13e911a4bb0db22c3a305e773",
+          "sha256": "0a2dba6d95347f58b00c54b931b288b44bc3d2687c0afa84f15f83424aa0746a",
           "status": "review_pending"
         },
         "platform.service-control-watch": {
