@@ -172,7 +172,8 @@ manifest, so the overlay keeps the scope unchanged. The review then carries the
 packaged `orkestr.json` as `package_manifest`. Core applies the proposed grant
 scope to that file, requires the result to equal the proposed manifest and
 records the file's SHA-256 as `package_manifest_sha256`, which install evidence
-must name.
+must name. Core refuses a repeated JSON key in a proposed or packaged manifest,
+as the broker does, instead of keeping its last value.
 
 For retirement, the train publishes the exact capability version's verified
 teardown and state custody record. Core compares the signed retirement against

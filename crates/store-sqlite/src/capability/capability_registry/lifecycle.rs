@@ -532,7 +532,9 @@ fn package_manifest(
     if packaged.len() > REGISTRY_BODY_MAX {
         return Err(EVIDENCE);
     }
-    let mut overlaid: serde_json::Value = serde_json::from_str(packaged).map_err(|_| EVIDENCE)?;
+    // Refuse a repeated key up front, as the broker does, instead of keeping its last value.
+    let orkestr_v2_contracts::capability::UniqueJson(mut overlaid) =
+        serde_json::from_str(packaged).map_err(|_| EVIDENCE)?;
     serde_json::from_value::<CapabilityManifest>(overlaid.clone()).map_err(|_| EVIDENCE)?;
     overlaid["grants"] = serde_json::to_value(&manifest.grants).map_err(unavailable)?;
     let overlaid: CapabilityManifest = serde_json::from_value(overlaid).map_err(|_| EVIDENCE)?;

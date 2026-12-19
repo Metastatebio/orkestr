@@ -1293,8 +1293,9 @@ async fn install_names_the_packaged_manifest_under_the_grant_overlay() {
         body.to_string()
     };
     let packaged = raw(|_| ());
-    // A packaged file that differs in anything but the grant scope is refused.
-    let refused: [(&str, String); 3] = [
+    // A packaged file that differs in anything but the grant scope is refused,
+    // and so is a repeated key even when its last copy would match.
+    let refused: [(&str, String); 5] = [
         (
             "health",
             raw(|body| body["health"]["stale_after"] = json!("5m")),
@@ -1304,6 +1305,22 @@ async fn install_names_the_packaged_manifest_under_the_grant_overlay() {
             raw(|body| body["permissions"] = json!(["core:read:fixture"])),
         ),
         ("not a manifest", "{\"grants\":{}}".into()),
+        (
+            "repeated permissions",
+            packaged.replacen(
+                "\"permissions\":[",
+                "\"permissions\":[\"root:write:fixture\"],\"permissions\":[",
+                1,
+            ),
+        ),
+        (
+            "repeated owner",
+            packaged.replacen(
+                "\"owner\":{",
+                "\"owner\":{\"thread\":\"thread:other\"},\"owner\":{",
+                1,
+            ),
+        ),
     ];
     for (name, packaged) in refused {
         let result = review_packaged(&store, &overlaid, 6175, &packaged).await;
