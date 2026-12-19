@@ -5,6 +5,7 @@ from datetime import datetime, timezone
 import json
 import re
 import sqlite3
+import time
 
 from core_read import ReadRefused, request
 from delivery_receipts import burst_head, post_receipt, sha, timestamp, visible_receipt
@@ -12,6 +13,8 @@ from delivery_verdict import evaluate
 from lost_inputs import local_reply_times, refusal_of
 
 MAX_INPUTS_PER_BINDING = 20_000
+ADAPTER_EVIDENCE = "adapter-evidence.sqlite3"
+MAX_EVIDENCE_AGE_SECONDS = 180
 COORDINATOR_REPLY = re.compile(
     r'coordinator-input:([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}):answer'
 )
@@ -31,7 +34,37 @@ def read_only(path):
     return connection
 
 
-def source_rows(v1, ledger, thread, since):
+def binding_sources(root, stack):
+    published = root / ADAPTER_EVIDENCE
+    if published.exists():
+        if time.time() - published.stat().st_mtime > MAX_EVIDENCE_AGE_SECONDS:
+            raise ValueError('adapter_evidence_stale')
+        bundle = stack.enter_context(closing(read_only(published)))
+        return bundle, [(row['binding_id'], row['modified_at'], row['data'], row['available'])
+                        for row in bundle.execute('SELECT * FROM bindings ORDER BY binding_id')]
+    return None, [(path.stem, path.stat().st_mtime, path, True)
+                  for path in sorted((root / 'bindings').glob('*.json'))]
+
+
+def binding_data(identity, entry):
+    binding = json.loads(entry.read_bytes() if hasattr(entry, 'read_bytes') else entry)
+    if identity != binding['remote_thread_id']:
+        raise ReadRefused('delivery_binding_scope')
+    return binding
+
+
+def binding_rows(root, v1, bundle, binding, since, available):
+    identity = binding['remote_thread_id']
+    if bundle is not None:
+        if not available:
+            raise ReadRefused('adapter_evidence_pending')
+        return source_rows(v1, bundle, binding['public_thread_id'], since, identity)
+    with closing(read_only(root / 'ledgers' / (identity + '.sqlite3'))) as ledger:
+        return source_rows(v1, ledger, binding['public_thread_id'], since)
+
+
+
+def source_rows(v1, ledger, thread, since, binding_id=None):
     cutoff = datetime.fromtimestamp(since, timezone.utc).isoformat().replace('+00:00', 'Z')
     parents, imports, incoming = {}, {}, []
     for value in v1.execute('SELECT role,source,data FROM orkestr_thread_messages '
@@ -44,10 +77,13 @@ def source_rows(v1, ledger, thread, since):
             incoming.append(data)
             if len(incoming) > MAX_INPUTS_PER_BINDING:
                 raise ValueError('delivery_input_audit_bound')
-    inputs = {row['public_id']: json.loads(row['data']) for row in ledger.execute('SELECT public_id,data FROM inputs')}
+    predicate, params = (' WHERE binding_id=?', (binding_id,)) if binding_id is not None else ('', ())
+    inputs = {row['public_id']: json.loads(row['data']) for row in ledger.execute(
+        'SELECT public_id,data FROM inputs' + predicate, params)}
     exports = {}
-    for value in ledger.execute("SELECT export_id,input_id,message,outcome,ack,kind,source_key FROM exports "
-                                "WHERE kind IN ('final','progress')"):
+    for value in ledger.execute(
+            'SELECT export_id,input_id,message,outcome,ack,kind,source_key FROM exports' + predicate
+            + (' AND ' if predicate else ' WHERE ') + "kind IN ('final','progress')", params):
         item = dict(value)
         item['message'] = json.loads(item['message'])
         item['ack'] = json.loads(item['ack']) if item['ack'] else None
@@ -122,17 +158,14 @@ def _receipt_counts(root, since, now):
         v1 = stack.enter_context(closing(read_only(root / 'v1.sqlite3')))
         relay = stack.enter_context(closing(read_only(root / 'relay.sqlite3')))
         timer_proofs = stack.enter_context(closing(read_only(root / 'timer-proofs.sqlite3')))
-        bindings = sorted((root / 'bindings').glob('*.json'))
+        bundle, bindings = binding_sources(root, stack)
         if not bindings:
             raise ValueError('delivery_bindings_missing')
-        for path in bindings:
-            binding = json.loads(path.read_text())
+        for identity, _, entry, available in bindings:
+            binding = binding_data(identity, entry)
             if binding.get('revoked'):
                 continue
-            if path.stem != binding['remote_thread_id']:
-                raise ValueError('delivery_binding_scope')
-            with closing(read_only(root / 'ledgers' / (path.stem + '.sqlite3'))) as ledger:
-                rows = source_rows(v1, ledger, binding['public_thread_id'], since)
+            rows = binding_rows(root, v1, bundle, binding, since, available)
             for row in joined_receipts(relay, timer_proofs, binding, rows, since, now):
                 counts['inputs'] += 1
                 counts['verified_finals'] += row['final']['verified']
@@ -314,19 +347,17 @@ def collect(root, since, now, pages, config, *, fetch=request):
         relay = opened('relay.sqlite3')
         transport = opened('transport.sqlite3')
         timer_proofs = opened('timer-proofs.sqlite3')
-        bindings = sorted((root / 'bindings').glob('*.json'))
+        bundle, bindings = binding_sources(root, stack)
         if not bindings:
             raise ReadRefused('delivery_bindings_missing')
         core = {}
-        for path in bindings:
+        for identity, modified_at, entry, available in bindings:
             try:
-                binding = json.loads(path.read_bytes())
+                binding = binding_data(identity, entry)
                 if binding.get('revoked'):
                     continue
                 conversation = binding['conversation_id']
                 view = views[conversation]
-                if path.stem != binding['remote_thread_id']:
-                    raise ReadRefused('delivery_binding_scope')
                 totals['bindings'] += 1
                 if conversation not in core:
                     core[conversation] = intakes(conversation, int(since * 1000), fetch)
@@ -335,8 +366,7 @@ def collect(root, since, now, pages, config, *, fetch=request):
                 coordination = config.get('coordination', {}).get(conversation, {})
                 settings = dict(honor_no_reply=view['settings']['honor_no_reply'],
                                 window=windows.get(conversation), coordination=coordination)
-                with closing(read_only(root / 'ledgers' / (path.stem + '.sqlite3'))) as ledger:
-                    rows = source_rows(v1, ledger, binding['public_thread_id'], since)
+                rows = binding_rows(root, v1, bundle, binding, since, available)
                 found, fast, replies = audit_binding(relay, transport, timer_proofs, binding, rows,
                     core[conversation], posts[conversation], settings, config, since, now)
                 records.extend(found)
@@ -344,12 +374,12 @@ def collect(root, since, now, pages, config, *, fetch=request):
                 totals['excluded'] += sum(item['id'] in binding['excluded_public_ids'] for item in rows[4])
                 totals['pseudo_inputs'] += sum(bool((rows[0].get(item['id']) or {}).get('origin')) for item in rows[4])
                 quick.update(fast)
-                names[path.stem] = view['name'] or 'unnamed chat'
-                local[path.stem] = replies
+                names[identity] = view['name'] or 'unnamed chat'
+                local[identity] = replies
             except (OSError, sqlite3.Error, ReadRefused, ValueError, KeyError, TypeError) as error:
-                item = dict(binding=path.stem, kind=type(error).__name__, reason='source_evidence_unavailable')
+                item = dict(binding=identity, kind=type(error).__name__, reason='source_evidence_unavailable')
                 grace = config.get('source_grace_seconds', 120)
-                if now - path.stat().st_mtime < grace:
+                if now - modified_at < grace:
                     item.update(status='source_pending', grace_seconds=grace, cause='new_binding')
                     pending.append(item)
                 else:
