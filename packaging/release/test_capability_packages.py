@@ -61,7 +61,7 @@ SCANNER = '#!/bin/sh\n[ "$1 $2 $3" = "dir --no-banner --redact" ]\n'
 MANIFEST = '''schema_version: 1
 id: example.watch
 kind: watcher
-version: 1.2.0-beta.1
+version: 1.2.0
 lifecycle: proposed
 owner:
   thread: thread:orkestr-rust
@@ -120,11 +120,13 @@ def scanner_file(directory):
 
 def head_pins(checkout, source, names, validator, scanner):
     tree = build_debs.source_tree(checkout, source)
+    sequence = capabilities.release_sequence(checkout, source)
     pins = {}
     for name in names:
         manifest = f'capabilities/{name}/orkestr.yaml'
-        _, evidence = capabilities.assemble(checkout, source, name, manifest, tree, validator, scanner)
-        pins[name] = {'manifest': manifest, 'manifest_sha256': evidence['capability_manifest_sha256'],
+        _, evidence = capabilities.assemble(checkout, source, name, manifest, tree, validator, scanner, sequence)
+        source_manifest = build_debs.from_tree(checkout, source, [manifest])[manifest][0]
+        pins[name] = {'manifest': manifest, 'manifest_sha256': deb.sha(source_manifest),
                       'payload_sha256': evidence['capability_dispatch']['payload_sha256']}
     return pins
 
@@ -167,6 +169,44 @@ class EnrollmentTest(unittest.TestCase):
             producer.verify_enrollment_policy(policy, {})
             with self.subTest(policy=policy), self.assertRaisesRegex(ValueError, 'push candidate'):
                 producer.verify_enrollment_policy(policy, pins)
+
+
+class ReleaseVersionTest(unittest.TestCase):
+    def test_release_component_is_part_of_the_patch_number(self):
+        self.assertEqual(capabilities.release_version('1.0.0', 6161), '1.0.6161')
+        self.assertEqual(capabilities.release_version('1.2.3', 5), '1.2.3000005')
+        for version, sequence in (('1.2.0-beta.1', 5), ('1.2.0+build', 5), ('1.0.0', 0), ('1.0.0', 1_000_000)):
+            with self.subTest(version=version, sequence=sequence), self.assertRaises(ValueError):
+                capabilities.release_version(version, sequence)
+        stamped = capabilities.stamp_release(MANIFEST.encode(), 7)
+        self.assertEqual(stamped, MANIFEST.replace('version: 1.2.0', 'version: 1.2.7').encode())
+        with self.assertRaises(ValueError):
+            capabilities.stamp_release(MANIFEST.replace('version: 1.2.0\n', '').encode(), 7)
+
+    def test_approved_permission_digest_matches_core(self):
+        manifest = {
+            'kind': 'host_tool', 'owner': {'thread': 'thread:sample-maintainer'},
+            'grants': {'default': 'deny', 'chats': ['chat:fixture-b', 'chat:fixture-a']},
+            'permissions': ['fs:read:fixture', 'credential:read:granted', 'core:read:fixture'],
+            'secrets': ['fixture-login'],
+            'operations': [{'name': 'lookup', 'permissions': ['core:read:fixture']},
+                           {'name': 'fetch', 'permissions': ['fs:read:fixture', 'credential:read:granted']}],
+        }
+        hook = {'kind': 'hook', 'owner': {'thread': 'thread:sample-maintainer'},
+                'grants': {'default': 'deny', 'chats': []}, 'permissions': ['core:read:fixture'],
+                'state': {'path': '/var/lib/orkestr/cap/example.hook', 'backup': True},
+                'subscribes': ['fixture.received']}
+        # Core's test `approved_permission_digest_is_canonical` pins the same values.
+        self.assertEqual(capabilities.approved_permissions_sha256(manifest),
+                         '6398418d3ec1d5cb9163319b8128812d531ee67b27d590961e113643502a665c')
+        self.assertEqual(capabilities.approved_permissions_sha256(hook),
+                         '00b42c5eb72c9bad1e89bf832a526741f17266b619d3daa80fd5cfcb8ebf7887')
+        base = capabilities.approved_permissions_sha256(hook)
+        for change in ({'owner': {'thread': 'thread:some-other-group'}}, {'kind': 'watcher'},
+                       {'subscribes': ['fixture.other']}, {'state': None},
+                       {'state': {'path': '/var/lib/orkestr/cap/example.hook', 'backup': False}}):
+            with self.subTest(change=change):
+                self.assertNotEqual(capabilities.approved_permissions_sha256({**hook, **change}), base)
 
 
 class ProducerTest(unittest.TestCase):
@@ -234,8 +274,9 @@ class FixturePackageTest(unittest.TestCase):
         self.assertEqual({path.removeprefix(stage) for path in row['files']},
                          {'orkestr.yaml', 'orkestr.json', 'bin/watch', 'bin/helper.py', 'bin/health',
                           'bin/vendored/__init__.py', 'bin/vendored/lib.py', 'copyright', 'dispatch-evidence.json'})
+        # The fixture source is the repository's first commit: release sequence 1.
         self.assertEqual((row['package'], row['version'], row['architecture']),
-                         ('orkestr-cap-example.watch', '1.2.0~beta.1-1', 'all'))
+                         ('orkestr-cap-example.watch', '1.2.1-1', 'all'))
         dispatch = row['provenance']['capability_dispatch']
         self.assertEqual(row['files'][stage + 'dispatch-evidence.json']['sha256'], deb.sha(deb.json_bytes(dispatch)))
         self.assertEqual(row['files'][stage + 'bin/vendored/lib.py']['sha256'], deb.sha(self.runtime))
@@ -287,6 +328,39 @@ class FixturePackageTest(unittest.TestCase):
         with patch.object(capabilities, 'build', drifting), self.assertRaisesRegex(ValueError, 'repeat build drift'):
             self.produce(source)
 
+    def test_consecutive_releases_get_strictly_higher_versions(self):
+        first = self.commit()
+        self.runtime = b'READER = "read-only, next release"\n'
+        second = self.commit()
+        rows = []
+        for source in (first, second):
+            _, (row,), _ = self.produce(source)
+            rows.append(row)
+        versions = [row['provenance']['capability_version'] for row in rows]
+        self.assertEqual(versions, ['1.2.1', '1.2.2'])
+        self.assertLess(*(tuple(int(part) for part in version.split('.')) for version in versions))
+        result = subprocess.run(['dpkg', '--compare-versions', rows[1]['version'], 'gt', rows[0]['version']])
+        self.assertEqual(result.returncode, 0)
+        pins = [head_pins(self.checkout, source, ['example.watch'], self.validator, self.scanner)['example.watch']
+                for source in (first, second)]
+        # The source manifest keeps its reviewed bytes; each release payload differs.
+        self.assertEqual(pins[0]['manifest_sha256'], pins[1]['manifest_sha256'])
+        self.assertNotEqual(pins[0]['payload_sha256'], pins[1]['payload_sha256'])
+        stage = '/' + str(deb.STAGE / 'capabilities/example.watch') + '/'
+        packaged = MANIFEST.replace('version: 1.2.0', 'version: 1.2.2').encode()
+        self.assertEqual(rows[1]['files'][stage + 'orkestr.yaml']['sha256'], deb.sha(packaged))
+
+    def test_release_versions_refuse_a_shallow_checkout(self):
+        self.commit()
+        self.runtime = b'READER = "second"\n'
+        self.commit()
+        capabilities.require_full_history(self.checkout)
+        shallow = self.root / 'shallow'
+        subprocess.run(['git', 'clone', '-q', '--depth', '1', self.checkout.as_uri(), shallow], check=True,
+                       stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        with self.assertRaisesRegex(ValueError, 'full source history'):
+            capabilities.require_full_history(shallow)
+
     def test_staged_dispatch_evidence_must_match_the_catalog(self):
         built, (row,), _ = self.produce(self.commit())
         row['provenance']['capability_dispatch'] = {**row['provenance']['capability_dispatch'], 'payload_sha256': SHA}
@@ -328,7 +402,9 @@ class HardSwitchPackagesTest(unittest.TestCase):
                 self.assertEqual((row['version'], row['architecture']), (version, 'all'))
                 self.assertEqual((provenance['source_commit'], provenance['repository'], provenance['apt_origin']),
                                  (self.source, build_debs.REPOSITORY, build_debs.ORIGIN))
-                self.assertEqual(provenance['capability_manifest_sha256'], deb.sha(manifest))
+                sequence = capabilities.release_sequence(ROOT, self.source)
+                self.assertEqual(provenance['capability_manifest_sha256'],
+                                 deb.sha(capabilities.stamp_release(manifest, sequence)))
                 self.assertEqual(provenance['capability_dispatch']['payload_sha256'], self.pins[name]['payload_sha256'])
                 self.assertEqual(row['files'][stage + 'dispatch-evidence.json']['sha256'],
                                  deb.sha(deb.json_bytes(provenance['capability_dispatch'])))

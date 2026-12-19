@@ -45,6 +45,18 @@ and emits `orkestr-cap-<id>` with the same emitter and dispatch evidence as the
 image job. The build runs twice and both runs must produce identical bytes. A
 different manifest or payload digest refuses the source.
 
+Each release stamps the packaged `orkestr.yaml` and `orkestr.json` with
+`<major>.<minor>.<patch * 1000000 + sequence>`, where the sequence is
+`git rev-list --count` of the release source. Later landed sources always get a
+higher version, so Core installs each release over its predecessor. The source
+manifest keeps its reviewed version, and the enrollment's `manifest_sha256`
+pins those source bytes. The release producer refuses a shallow checkout.
+The enrollment `payload_sha256` therefore changes with every release even when
+the capability code does not. `approved_permissions_sha256()` reproduces Core's
+digest of the scope an owner approval covers: permissions, operation
+permissions, secrets, grant scopes, owner thread, kind, hook subscriptions and
+state presence.
+
 Every package is then installed into a staged layout from its exact bytes and
 probed read-only, as the train runs it. The staged files must match the package
 inventory, and the installed payload descriptor must hash to
