@@ -187,10 +187,13 @@ After the import is verified and the helper reads V2:
    and they load no V1 vault or storage module. They write their `desk_login`
    events to the Root-only `/var/log/orkestr-desk-login/desk-login-events.jsonl`
    instead of the V1 events log.
-3. After a quiet period with no `desk_login` event that used V1
-   (`vault_fallback_check.py`, which now reads that log), the V1 vault
+3. After a quiet period with no `desk_login` event that used V1, the V1 vault
    file and key are archived in the encrypted off-site backup and removed from
-   the V1 home. That retires the V1 vault.
+   the V1 home. That retires the V1 vault. The quiet period is measured on the
+   V1 events log up to the W4-05 install. The helpers' own log cannot show it:
+   they have no V1 path, so it never holds a V1 lookup.
+   `vault_fallback_check.py` therefore answers only the V2 question
+   (`--retire v2`).
 
 ## 8. Rollout
 
