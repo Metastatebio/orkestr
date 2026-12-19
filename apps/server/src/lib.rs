@@ -20,8 +20,9 @@ mod whatsapp;
 
 pub use capability::google_registry_metadata;
 use capability::{
-    app_links_http, capability_read_http, capability_registry_http, intelligence_http,
-    local_files_http, local_files_waiting_http, memory_service, sites_http, workspace_files_http,
+    app_links_http, capability_read_http, capability_registry_http, google_connect,
+    intelligence_http, local_files_http, local_files_waiting_http, memory_service, sites_http,
+    workspace_files_http,
 };
 pub use conversation::thread_icons;
 use conversation::{
@@ -166,6 +167,8 @@ pub struct AppState {
     /// Web Push for remembered devices; none: `ORKESTR_PUSH=off` (or not
     /// configured by startup).
     push: Option<Arc<push_http::Push>>,
+    /// Google connect (start, callback, vault grant); off until startup reads its file.
+    google_connect: google_connect::Slot,
 }
 impl AppState {
     /// Asks every open browser live channel to close (server shutdown), so
@@ -489,6 +492,7 @@ impl AppState {
             native_attach: None,
             live: Arc::default(),
             push: None,
+            google_connect: Default::default(),
         })
     }
 }
@@ -853,6 +857,7 @@ pub fn router_with_google_catalog(
         .merge(google_registry_metadata::router(catalog))
         .merge(vault_http::router())
         .merge(credentials_http::router())
+        .merge(google_connect::router())
         .merge(sites_http::router())
         .merge(app_links_http::router())
         .merge(workspace_files_http::router())

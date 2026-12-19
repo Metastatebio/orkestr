@@ -18,7 +18,7 @@ Core: the local HTTP API (machine Bearer and browser cookie authentication), own
 | `src/owned_execution/`, `src/window_runtime/` | Owned process and execution window lifecycle |
 | `src/ledger/`, `src/task/` | Ledger routes, task center, thread asks and worker tasks |
 | `src/desktop/`, `src/provider/` | Browser and desktop sessions, provider routing and quota |
-| `src/capability/` | Capability reads, registration, catalogs and local file access |
+| `src/capability/` | Capability reads, registration, catalogs, local file access and Google connect (start, callback, vault grant) |
 | `src/timer/`, `src/tracker/` | Agent timers, scheduler lifecycle and mail tracker |
 | `src/push/`, `src/whatsapp/` | Browser push and WhatsApp chat integration |
 | `src/deploy/`, `src/status/`, `src/legacy/` | Startup, release control, live status and V1 links |
