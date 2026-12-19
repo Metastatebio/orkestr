@@ -1,6 +1,7 @@
 //! WhatsApp ingress over the transport's authenticated local framed stream.
 
-use orkestr_v2_application::{Result, StoreError};
+use super::automatic_reply_transport::record_provider_ack;
+use orkestr_v2_application::{runtime::RuntimeStoreError, Result, StoreError};
 use orkestr_v2_contracts::whatsapp_transport::ingress::{
     ChangeKind, GrantSession, InboundDeferred, InboundRoute, ObserveInbound, SessionGrant,
     StageInboundAttachment, MAX_CONTROL_BYTES, MAX_MEDIA_BYTES,
@@ -9,6 +10,7 @@ use orkestr_v2_contracts::whatsapp_transport::{
     ChatKind, Decimal, EnvelopeV1, FailedOperation, MediaKind, ProviderAckObservation, Scope,
     WireId,
 };
+use orkestr_v2_store_sqlite::whatsapp_egress::SenderPeer;
 use orkestr_v2_store_sqlite::whatsapp_ingress::{
     self as intake, BindingScope, EventKind, Observation, Session,
 };
@@ -85,7 +87,7 @@ impl Peer {
                 let request: GrantSession = decode(value)?;
                 let epoch = self
                     .store
-                    .begin_whatsapp_session(&self.peer, request.account_id.as_str())
+                    .begin_whatsapp_leaf_session(&self.peer, request.account_id.as_str())
                     .await?;
                 let session = SessionGrant {
                     account_id: request.account_id,
@@ -130,14 +132,25 @@ impl Peer {
         })
     }
 
-    fn accept_provider_ack(&self, ack: ProviderAckObservation) -> Result<()> {
+    async fn accept_provider_ack(&self, ack: ProviderAckObservation) -> Result<()> {
         self.session(&ack.account_id, &ack.session_epoch)?;
-        if !ack.has_valid_correlation() {
-            return Err(StoreError::Invalid);
+        let peer = self.sender_peer().ok_or(StoreError::Invalid)?;
+        match record_provider_ack(&self.store, &peer, ack).await {
+            // Correlations can outlive an attempt or a retired transport epoch.
+            // Conflicts are already held durably by the evidence writer.
+            Ok(()) | Err(RuntimeStoreError::Fenced | RuntimeStoreError::Conflict) => Ok(()),
+            Err(RuntimeStoreError::InvalidInput) => Err(StoreError::Invalid),
+            Err(_) => Err(StoreError::Unavailable),
         }
-        // This peer only owns ingress. Outbound settlement needs the egress
-        // attempt join, so consume these observations without creating state.
-        Ok(())
+    }
+
+    fn sender_peer(&self) -> Option<SenderPeer> {
+        let session = self.session.as_ref()?;
+        Some(SenderPeer {
+            account_id: session.account_id.as_str().to_owned(),
+            grant_id: self.peer.clone(),
+            epoch: session.session_epoch.as_str().parse().ok()?,
+        })
     }
 
     async fn observe(&self, event: ObserveInbound) -> Result<Value> {
@@ -337,6 +350,17 @@ async fn serve_frames<S: AsyncRead + AsyncWrite + Unpin>(
     mut stream: S,
     mut peer: Peer,
 ) -> io::Result<()> {
+    let result = read_frames(&mut stream, &mut peer).await;
+    if let Some(sender) = peer.sender_peer() {
+        peer.store.retire_whatsapp_sender(&sender).await.ok();
+    }
+    result
+}
+
+async fn read_frames<S: AsyncRead + AsyncWrite + Unpin>(
+    mut stream: S,
+    peer: &mut Peer,
+) -> io::Result<()> {
     loop {
         // An idle healthy browser session can stay connected. Once the first
         // byte arrives, cap the time to read the frame and write its response.
@@ -371,8 +395,9 @@ async fn serve_frames<S: AsyncRead + AsyncWrite + Unpin>(
             } else if media_len != 0 {
                 return Err(io::Error::from(ErrorKind::InvalidData));
             } else if kind == Some("provider_ack") {
-                decode(value)
-                    .and_then(|ack| peer.accept_provider_ack(ack))
+                let ack = decode(value).map_err(|_| io::Error::from(ErrorKind::InvalidData))?;
+                peer.accept_provider_ack(ack)
+                    .await
                     .map_err(|_| io::Error::from(ErrorKind::InvalidData))?;
             } else {
                 let report = decode(value).map_err(|_| io::Error::from(ErrorKind::InvalidData))?;

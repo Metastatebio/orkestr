@@ -12,7 +12,7 @@ use sha2::{Digest, Sha256};
 use sqlx::{Row, SqliteConnection};
 use std::collections::{BTreeMap, BTreeSet};
 
-mod owner;
+pub(super) mod owner;
 #[cfg(test)]
 mod tests;
 

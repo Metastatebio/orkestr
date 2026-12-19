@@ -23,6 +23,7 @@ use tokio_rustls::TlsAcceptor;
 pub(crate) mod tests;
 
 const MAX_CONNECTIONS: usize = 4;
+pub(crate) const UNKNOWN_RELEASE_TICK: Duration = Duration::from_secs(5);
 const HANDSHAKE_TIMEOUT: Duration = Duration::from_secs(10);
 const SOCKET_MODE: u32 = 0o660;
 
@@ -102,7 +103,12 @@ impl WhatsAppListener {
         let listener = UnixListener::bind(&config.socket)?;
         std::fs::set_permissions(&config.socket, std::fs::Permissions::from_mode(SOCKET_MODE))?;
         let (stop, stopped) = watch::channel(false);
-        let task = tokio::spawn(accept(listener, acceptor, store, stopped));
+        let task = tokio::spawn(async move {
+            tokio::join!(
+                accept(listener, acceptor, store.clone(), stopped.clone()),
+                release_unknowns(store, stopped),
+            );
+        });
         Ok(Self {
             socket: config.socket.clone(),
             stop,
@@ -124,6 +130,21 @@ fn remove_stale_socket(path: &Path) -> io::Result<()> {
         Ok(_) => Err(io::Error::from(ErrorKind::AlreadyExists)),
         Err(error) if error.kind() == ErrorKind::NotFound => Ok(()),
         Err(error) => Err(error),
+    }
+}
+
+async fn release_unknowns(store: Store, mut stopped: watch::Receiver<bool>) {
+    let mut timer = tokio::time::interval(UNKNOWN_RELEASE_TICK);
+    timer.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
+    loop {
+        tokio::select! {
+            _ = stopped.changed() => break,
+            _ = timer.tick() => {
+                if store.release_due_whatsapp_unknowns().await.is_err() {
+                    eprintln!("ALERT whatsapp_unknown_release_failed");
+                }
+            }
+        }
     }
 }
 

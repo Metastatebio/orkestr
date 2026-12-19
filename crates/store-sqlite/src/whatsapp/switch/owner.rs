@@ -77,7 +77,7 @@ impl Store {
     }
 }
 
-pub(super) async fn retire_stale_sender(
+pub(in crate::whatsapp) async fn retire_stale_sender(
     tx: &mut SqliteConnection,
     account_id: &str,
 ) -> Result<bool> {

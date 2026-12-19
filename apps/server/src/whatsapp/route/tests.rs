@@ -348,3 +348,124 @@ async fn route_reverses_with_only_legacy_mode() {
     assert!(listener.is_none());
     assert_eq!(f.owner().await.as_deref(), Some("legacy"));
 }
+
+async fn unknown_attempt(f: &Fixture, age_ms: i64) -> sqlx::SqlitePool {
+    use sqlx::sqlite::{SqliteConnectOptions, SqlitePoolOptions};
+    let db = SqlitePoolOptions::new()
+        .connect_with(SqliteConnectOptions::new().filename(f.pki.path("core.sqlite3")))
+        .await
+        .unwrap();
+    sqlx::query(
+        "INSERT INTO automatic_reply_inputs(id,owner_id,conversation_id,source_namespace,
+            source_identity,provenance_json,dormant,held)
+         SELECT 'fixture-input',owner_id,conversation_id,'fixture','source','{}',0,0
+         FROM whatsapp_ingress_bindings WHERE binding_id='fixture-binding'",
+    )
+    .execute(&db)
+    .await
+    .unwrap();
+    sqlx::query(
+        "INSERT INTO whatsapp_sends(send_id,binding_id,binding_generation,permission_revision,
+            automatic_reply_input_id,owner_id,conversation_id,account_id,chat_id,chat_kind,
+            source_effect_id,part_index,sequence,action_json,action_sha256,state,created_ms,updated_ms)
+         SELECT 'fixture-send',binding_id,grant_generation,0,'fixture-input',owner_id,conversation_id,
+            account_id,chat_id,chat_kind,'fixture-effect',0,1,'{}',hex(zeroblob(32)),
+            'terminal_unknown',0,unixepoch()*1000-?
+         FROM whatsapp_ingress_bindings WHERE binding_id='fixture-binding'",
+    ).bind(age_ms).execute(&db).await.unwrap();
+    sqlx::query(
+        "INSERT INTO whatsapp_send_attempts(attempt_id,send_id,attempt_number,account_id,chat_id,
+            sender_epoch,state,created_ms,updated_ms)
+         VALUES('fixture-attempt','fixture-send',1,?, ?,1,'unknown',0,0)",
+    )
+    .bind(ACCOUNT)
+    .bind(CHAT)
+    .execute(&db)
+    .await
+    .unwrap();
+    db
+}
+
+#[tokio::test]
+async fn route_listener_reconciles_a_correlated_provider_ack() {
+    use tokio::io::AsyncWriteExt;
+    let f = Fixture::new().await;
+    let route = f.start().await;
+    let db = unknown_attempt(&f, 0).await;
+    let mut leaf = f
+        .pki
+        .connect(&f.pki.path("leaf.sock"), Some("leaf"))
+        .await
+        .unwrap();
+    let grant = call(
+        &mut leaf,
+        "grant_session",
+        json!({"account_id":ACCOUNT}),
+        &[],
+    )
+    .await
+    .unwrap();
+    let epoch = &grant["value"]["session_epoch"];
+    for (ack, correlation) in [(2, true), (3, false)] {
+        let mut frame = json!({
+            "kind":"provider_ack", "account_id":ACCOUNT, "chat_id":CHAT, "session_epoch":epoch,
+            "provider_message_id":"fixture-provider", "observed_at_ms":"1234", "ack":ack,
+        });
+        if correlation {
+            frame["binding_id"] = json!("fixture-binding");
+            frame["send_id"] = json!("fixture-send");
+            frame["attempt_id"] = json!("fixture-attempt");
+        }
+        let bytes = serde_json::to_vec(&frame).unwrap();
+        leaf.write_u32(bytes.len() as u32).await.unwrap();
+        leaf.write_u32(0).await.unwrap();
+        leaf.write_all(&bytes).await.unwrap();
+        // Wait for Core to consume the preceding ACK on the same connection.
+        assert_eq!(
+            call(
+                &mut leaf,
+                "observe_inbound",
+                observation(epoch, "fixture", "chat", Value::Null),
+                &[]
+            )
+            .await
+            .unwrap()["ok"],
+            true
+        );
+        let state: String =
+            sqlx::query_scalar("SELECT state FROM whatsapp_sends WHERE send_id='fixture-send'")
+                .fetch_one(&db)
+                .await
+                .unwrap();
+        assert_eq!(state, if correlation { "delivered" } else { "read" });
+    }
+    route.shutdown().await;
+}
+
+#[tokio::test]
+async fn route_listener_posts_the_expired_unknown_without_a_later_send() {
+    let f = Fixture::new().await;
+    let route = f.start().await;
+    let db = unknown_attempt(&f, 14 * 60 * 1000).await;
+    let count = || {
+        sqlx::query_scalar::<_, i64>(
+        "SELECT count(*) FROM conversation_posts WHERE request_key='unknown-released:fixture-send'",
+    ).fetch_one(&db)
+    };
+    assert_eq!(count().await.unwrap(), 0);
+    sqlx::query("UPDATE whatsapp_sends SET updated_ms=unixepoch()*1000-900000")
+        .execute(&db)
+        .await
+        .unwrap();
+    let tick = crate::whatsapp::listener::UNKNOWN_RELEASE_TICK;
+    tokio::time::timeout(tick * 2, async {
+        while count().await.unwrap() == 0 {
+            tokio::time::sleep(Duration::from_millis(50)).await;
+        }
+    })
+    .await
+    .unwrap();
+    f.store.release_due_whatsapp_unknowns().await.unwrap();
+    assert_eq!(count().await.unwrap(), 1);
+    route.shutdown().await;
+}

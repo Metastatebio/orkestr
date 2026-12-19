@@ -41,10 +41,10 @@ once and then settles the send by provider ID. A different provider ID for
 the same attempt is contradictory evidence and holds the send. Without the
 correlation, an ACK settles a send only when Core already recorded the mapping
 or knew the exact provider ID before invocation. An unresolved ambiguous send
-holds the binding's later sends for 15 minutes after its last update. When a
-later attempt proceeds, Core records the release and posts one notice in the
-binding's conversation. The original send stays
-ineligible for dispatch and can still settle through a correlated ACK.
+holds the binding's later sends for 15 minutes after its last update. The
+listener checks expiry every five seconds and commits a release with a notice
+in the binding's conversation. The authenticated leaf can still settle the
+original send through a correlated ACK.
 
 The [route switch](whatsapp-route-switch.md) gives the account to exactly one
 of Legacy and Core. No Core component dispatches sends or produces replies over
