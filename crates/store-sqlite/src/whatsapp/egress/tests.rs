@@ -1,5 +1,8 @@
 use super::*;
 
+mod proof;
+pub(crate) use proof::downgrade_empty_delivery_proof;
+
 pub(crate) struct Case {
     pub(crate) store: Store,
     pub(crate) handle: Store,

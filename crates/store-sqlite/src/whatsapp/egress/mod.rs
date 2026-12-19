@@ -3,6 +3,9 @@
 mod attachment;
 mod evidence;
 mod ledger;
+mod inventory;
+mod plan;
+mod policy;
 mod queue;
 mod recovery;
 mod sender;
@@ -17,6 +20,17 @@ use uuid::Uuid;
 pub use attachment::AttachmentClaim;
 pub use evidence::{CorrelatedOutcome, DeliveryState, ProviderAck};
 pub use ledger::{parse_effect, EgressRecord, IngressInput, MAX_EFFECTS, MAX_LEDGER_PAGE};
+pub use inventory::{
+    seal_whatsapp_reversal_in, ExportDisposition, ExportReceipt, ProducerCoverage, ProducerFence,
+    ReversalInventory, ReversalPolicy, SealedReversal,
+};
+pub use plan::{
+    open_whatsapp_export_cut_in, ExportBody, ExportCohort, ExportGroup, ExportKey, ExportSource,
+    Silence,
+};
+pub use policy::{
+    enroll_whatsapp_egress_policy_in, EgressPolicy, EgressSettings, LeafMembership, PolicyUpdate,
+};
 pub use queue::{FileCustody, ReplyPart};
 pub use recovery::{RecoveryAttempt, RecoveryEvidence, RecoveryRun, EXPIRED_RETIREMENT};
 pub use sender::{Dispatch, PendingDispatch, SenderPeer, SenderStatus};
@@ -37,7 +51,7 @@ fn db(error: sqlx::Error) -> RuntimeStoreError {
 }
 
 /// The immutable physical audience stored with a send.
-#[derive(Clone, Debug, Eq, PartialEq)]
+#[derive(Clone, Debug, Eq, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct SendScope {
     pub binding_id: String,
     pub account_id: String,
@@ -56,4 +70,19 @@ fn scope(row: &SqliteRow) -> SendScope {
         chat_id: row.get("chat_id"),
         chat_kind: row.get("chat_kind"),
     }
+}
+
+fn canonical<T: serde::Serialize>(value: &T) -> Result<String> {
+    serde_json::to_string(value).map_err(|_| RuntimeStoreError::InvalidInput)
+}
+
+fn canonical_digest<T: serde::Serialize>(value: &T) -> Result<String> {
+    Ok(crate::digest(&canonical(value)?))
+}
+
+fn valid_digest(value: &str) -> bool {
+    value.len() == 64
+        && value
+            .bytes()
+            .all(|c| c.is_ascii_digit() || (b'a'..=b'f').contains(&c))
 }
