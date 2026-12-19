@@ -39,6 +39,7 @@ async fn populated_31_upgrade_preserves_legacy_output_without_inventing_native_c
         coordinator_config: None,
         changes: Default::default(),
         capability_registry: Default::default(),
+        whatsapp_chat_rules: Default::default(),
     };
     let historical_guard =
         crate::production_runtime::historical_guard_fixture::HistoricalGuardFixture::install(

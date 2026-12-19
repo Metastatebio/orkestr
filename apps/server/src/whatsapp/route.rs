@@ -141,6 +141,14 @@ async fn retry_store<T, F: Future<Output = StoreResult<T>>>(
 }
 
 async fn enroll(store: &Store, manifest: &RouteManifest) -> Result<EnrollReceipt, &'static str> {
+    manifest.validate().map_err(store_reason)?;
+    if !store
+        .check_whatsapp_route_rules(manifest)
+        .await
+        .map_err(store_reason)?
+    {
+        return Err("instructions_unreadable");
+    }
     retry_store(|| store.enroll_whatsapp_route(manifest))
         .await
         .map_err(store_reason)
@@ -225,6 +233,9 @@ async fn apply_core(
         .ok_or("config_invalid")?;
     let manifest: RouteManifest = read_json(path).ok_or("manifest_invalid")?;
     let enrollment = enroll(store, &manifest).await?;
+    store
+        .configure_whatsapp_route_rules(&manifest)
+        .map_err(store_reason)?;
     let account = manifest.account_id.as_str();
     leaf.set_account(account);
     retry_store(|| store.retire_stale_whatsapp_sender(account))

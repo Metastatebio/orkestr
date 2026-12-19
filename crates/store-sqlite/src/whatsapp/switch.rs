@@ -49,6 +49,8 @@ pub struct ManifestBinding {
     pub conversation_id: String,
     pub pending_limit: u16,
     pub attachments_enabled: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub instructions_path: Option<String>,
     pub aliases: Vec<ManifestAlias>,
 }
 
@@ -233,6 +235,10 @@ impl RouteManifest {
                 || !(1..=256).contains(&binding.pending_limit)
                 || !ids.insert(binding.binding_id.as_str())
                 || !chats.insert(binding.chat_id.as_str())
+                || binding
+                    .instructions_path
+                    .as_deref()
+                    .is_some_and(|path| !super::chat_rules::valid_path(path))
                 || binding.aliases.is_empty()
                 || binding.aliases.len() > MAX_ALIASES
             {

@@ -203,6 +203,10 @@ pub(crate) struct WhatsAppChats {
 }
 
 impl WhatsAppChats {
+    pub(crate) fn rules_dir(&self) -> Option<&str> {
+        self.rules_dir.as_deref()
+    }
+
     /// The agent grant and tool settings, when configured.
     pub(crate) fn agent_timers(&self) -> Option<&AgentTimers> {
         self.agent_timers.as_ref()
