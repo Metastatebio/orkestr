@@ -1,0 +1,60 @@
+import { LEAF_CONFIG_ENV, LeafConfigError, loadLeafConfig } from './config.mjs';
+import { openWhatsAppWeb, type SessionObserver } from './index.mjs';
+import { InboundRecovery } from './recovery.mjs';
+import { failureCode, supervise } from './supervisor.mjs';
+
+export const EXIT_OK = 0;
+/** EX_TEMPFAIL: the service manager restarts the leaf. */
+export const EXIT_TEMPFAIL = 75;
+/** EX_CONFIG: invalid configuration or pairing needed. The unit's RestartPreventExitStatus stops restarts. */
+export const EXIT_CONFIG = 78;
+
+export interface LeafRun {
+  env: Readonly<Record<string, string | undefined>>;
+  /** Aborts on SIGTERM or SIGINT. */
+  signal: AbortSignal;
+  /** Receives single log lines without message bodies, chat or phone identifiers, or key material. */
+  log(line: string): void;
+  backoffMs?: readonly number[];
+}
+
+/** Runs the leaf until shutdown or a permanent failure and returns the process exit code. */
+export async function runLeaf({ env, signal, log, backoffMs }: LeafRun): Promise<number> {
+  let config;
+  let recovery;
+  try {
+    config = await loadLeafConfig(env[LEAF_CONFIG_ENV]);
+    recovery = await InboundRecovery.open({ ...config.recovery, accountId: config.accountId, log });
+  } catch (error) {
+    const detail = error instanceof LeafConfigError
+      ? `field=${error.field} reason=${error.reason}` : `reason=${failureCode(error)}`;
+    log(`ALERT whatsapp_leaf config_invalid ${detail}`);
+    return EXIT_CONFIG;
+  }
+  const inbound = recovery;
+  const observer: SessionObserver = {
+    state: (state, epoch) => {
+      if (state !== 'authentication_required') log(`whatsapp_leaf state=${state} epoch=${epoch}`);
+    },
+    ready: session => inbound.ready(session),
+    bound: (chatId, message) => inbound.bound(chatId, message),
+  };
+  const { recovery: _, ...session } = config;
+  try {
+    const outcome = await supervise({
+      open: () => openWhatsAppWeb({ ...session, observer }),
+      signal, log, ...(backoffMs && { backoffMs }),
+      // The session waits up to one deadline for an in-flight send, then closes the browser.
+      closeTimeoutMs: 2 * config.timeoutMs + 10_000,
+    });
+    if (outcome === 'authentication_required') {
+      log('ALERT whatsapp_leaf authentication_required');
+      return EXIT_CONFIG;
+    }
+    log('whatsapp_leaf state=stopped');
+    return EXIT_OK;
+  } catch (error) {
+    log(`ALERT whatsapp_leaf exit reason=${failureCode(error)}`);
+    return EXIT_TEMPFAIL;
+  }
+}

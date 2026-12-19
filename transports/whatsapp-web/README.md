@@ -6,9 +6,32 @@ Forward WhatsApp Web observations to Core and dispatch Core's supplied text and 
 
 ## Entry points
 
-The package exports `openWhatsAppWeb` for the local service launcher. It connects to a configured Unix socket using mutual TLS, verifies the Core hostname and exact certificate fingerprint, and asks Core for a session epoch before opening Chrome. The launcher supplies the physical account and expected provider WID, the existing LocalAuth root and client ID, the Chrome executable, the I/O deadline, and the certificate material from outside the checkout. Core requires the corresponding leaf client certificate. Install and launch wiring belongs to the rollout work.
+The service runs `node dist/transports/whatsapp-web/src/main.mjs` (`npm start`). It takes no arguments and reads the configuration path from `ORKESTR_WA_LEAF_CONFIG`. The package also exports `openWhatsAppWeb`, which opens one session. It connects to a configured Unix socket using mutual TLS, verifies the Core hostname and exact certificate fingerprint, and asks Core for a session epoch before opening Chrome. Core requires the corresponding leaf client certificate.
 
-One connection carries one Core grant. The public handle's `signal` aborts when Core closes the socket, the browser disconnects or authentication fails. On termination, the supervisor awaits `handle.close()` to close the old grant and complete browser cleanup before opening a connection under Core's next epoch. The launcher must grant exclusive ownership of the physical account and its existing profile across Legacy and the leaf. The leaf uses Chromium's profile lock, keeps provider session takeover disabled and treats pairing as authentication failure. It checks the provider WID before reporting readiness and preserves the profile on logout.
+The configuration is a JSON file with `"format": "orkestr-whatsapp-leaf-v1"`. Every field is required, unknown fields are refused and paths must be absolute and normalized.
+
+| Field | Use |
+| --- | --- |
+| `account_id`, `own_id` | Physical account and expected provider WID, `<digits>@c.us` |
+| `timeout_ms` | I/O deadline from 1000 to 600000 |
+| `core.socket`, `core.server_name` | Core's Unix socket and TLS server name |
+| `core.server_certificate_sha256` | SHA-256 of Core's certificate as 64 hex digits or 32 colon-separated pairs, in either case. The launcher converts it to the uppercase colon form of `CoreIdentity.fingerprint256` |
+| `core.ca_certificate`, `core.client_certificate`, `core.client_private_key` | PEM files. The key must be a regular file, not a link, owned by the service user, with no group or other permissions. The certificate must match the key |
+| `profile.directory`, `profile.client_id`, `profile.chrome_executable` | Existing LocalAuth `dataPath`, client ID and Chrome executable |
+| `ack_correlation_directory` | Owner-only directory for ACK correlations |
+| `recovery.state_directory` | Owner-only directory for inbound cursors |
+| `recovery.cut_cursor` | Handover cursor file, or `null` |
+| `recovery.max_messages_per_chat` | Messages fetched per chat after each ready, from 1 to 500 |
+
+| Exit code | Meaning |
+| --- | --- |
+| 0 | Clean stop after SIGTERM or SIGINT |
+| 78 | Invalid configuration, or authentication required: the LocalAuth session is missing, the provider asks for pairing, reports an authentication failure or logout, or presents another WID. The unit sets `RestartPreventExitStatus=78`, so the leaf never restarts into pairing |
+| 75 | Any other failure, including a session that does not close within twice the deadline plus 10 seconds |
+
+Logs are single lines on standard error, such as `whatsapp_leaf state=ready epoch=7`, `whatsapp_leaf state=reconnecting delay_ms=1000 reason=core_closed` and `ALERT whatsapp_leaf authentication_required`. They carry no message bodies, chat or phone identifiers, or key material.
+
+One connection carries one Core grant. The public handle's `signal` aborts when Core closes the socket, the browser disconnects or authentication fails. The supervisor holds one session at a time. It awaits `handle.close()`, which closes the old grant, gives an in-flight provider send up to one deadline to return its message ID and then completes browser cleanup, before it opens a connection under Core's next epoch. It reconnects after 1, 2, 5 and 10 seconds and then every 30 seconds, and restarts that sequence after a session that stayed open for 5 minutes. The launcher must grant exclusive ownership of the physical account and its existing profile across Legacy and the leaf. The leaf uses Chromium's profile lock, keeps provider session takeover disabled and treats pairing as authentication failure. It checks the provider WID before reporting readiness and preserves the profile on logout.
 
 ## Depends on / used by
 
@@ -19,7 +42,7 @@ Core sends the v1 `send` envelope on that stream and receives the leaf's v1 repo
 | Method | Input | Successful response value |
 | --- | --- | --- |
 | `grant_session` | Physical `account_id` | `account_id` and positive decimal `session_epoch` |
-| `observe_inbound` | Session epoch, stable event ID, chat and sender facts, provider message ID, observation time, change and provider media class. Set `replay_only: true` to look up an existing reservation | `null` for no route, a reservation with the exact `scope`, stable decimal `sequence` and `media_limits`, or `{state: "backpressure", scope, retry_after_ms}` for a full binding. `media_limits` is `null` to decline media, or `{max_bytes, mime_types}` |
+| `observe_inbound` | Session epoch, stable event ID, chat and sender facts, provider message ID, observation time, change and provider media class. Set `replay_only: true` to look up an existing reservation | `null` for no route, a reservation with the exact `scope`, stable decimal `sequence`, `media_limits` and the event's `receipt` once Core recorded one, or `{state: "backpressure", scope, retry_after_ms}` for a full binding. `media_limits` is `null` to decline media, or `{max_bytes, mime_types}` |
 | `stage_attachment` | Scope, epoch, event ID, attachment metadata and a binary segment | Opaque content reference |
 | `read_attachment` | Scope, epoch, attempt ID and attachment metadata | Exact opaque content reference, with bytes in the binary segment |
 
@@ -36,19 +59,43 @@ provider call and remains subject to the live session fence.
 
 ## Invariants
 
-Core assigns ingress sequences and decides which messages or media to admit. Every duplicate is forwarded with the same provider-derived event ID and the sequence Core assigns to that ID. A completion that exceeds the JSON frame ceiling produces a bounded `unsupported_message_class` failure with the same scope and event ID. A provider edit without a stable revision key produces a structured unsupported result. Global deletions carry the original provider message ID. Unresolvable quotes carry `state: unavailable`.
+Core assigns ingress sequences and decides which messages or media to admit. Every duplicate is forwarded with the same provider-derived event ID and the sequence Core assigns to that ID. When Core's route carries an admitted, revised or refused receipt, the leaf skips the completion. A completion that exceeds the JSON frame ceiling produces a bounded `unsupported_message_class` failure with the same scope and event ID. A provider edit without a stable revision key produces a structured unsupported result. Global deletions carry the original provider message ID. Unresolvable quotes carry `state: unavailable`.
 
 The leaf keeps the session open on backpressure and retries the oldest deferred
 observation for that chat after the delay supplied by Core. Replay lookups and
 other chats continue while it waits. The leaf preserves the observation and its
 original timestamp across retries. Deferred observations live in the current
-session. Recovery across sessions requires provider replay.
+session. Recovery across sessions uses the provider replay below.
+
+After each ready session, the leaf fetches up to `max_messages_per_chat` recent
+messages for every tracked chat. It feeds the messages after the chat's cursor
+through the live inbound path in provider timestamp order, so each keeps its
+live event ID and Core deduplicates it. Self-sent messages are never replayed.
+The state directory holds `inbound-cursor.json` with format
+`orkestr-whatsapp-recovery-v1`. For each chat it stores `after_ms` and the
+`boundary_ids`, which are provider `id._serialized` values carrying exactly
+that timestamp. The leaf writes it to a temporary file, syncs and renames it
+with mode 0600. When the file is absent, the leaf seeds it from the cut cursor
+with format `orkestr-whatsapp-cut-cursor-v1` and the same `chats` shape.
+Messages at or before `after_ms` belong to the previous transport unless they
+carry exactly `after_ms` and are missing from `boundary_ids`. A chat is tracked
+from the cut cursor or from the first message for which Core returns a binding
+scope.
+
+The cursor advances only across consecutive messages with a final Core result:
+no route, or a route with an admitted, revised or refused receipt. A
+reservation without such a receipt, including an event held for media, is fed
+again after the next ready. Recovery does not create history for chats without
+a cursor. It replays initial messages only. Edits and deletions made while the
+leaf was away are not replayed, and a replayed message carries its current
+text. A full window that starts after the cursor logs
+`recovery_window_exceeded`. Messages before that window are not replayed.
 
 The leaf verifies attachment byte counts and SHA-256 digests and forwards the text or caption unchanged. Core supplies permitted MIME types and media limits. To preserve scoped Legacy ingress, its grants use the existing 10 MiB image and 16 MiB document limits and deny audio, video and voice notes. The leaf reports an attachment refusal separately from the original caption. It attempts each requested provider operation once. The browser library's read call marks an entire chat, so the leaf reports a scoped mark-read request as unsupported. Sticker egress requires byte conversion by the library and is also unsupported.
 
 ## How to test
 
-Use Node 22.23.1 and OpenSSL. Run the following in `transports/whatsapp-web`. The tests use a mock WhatsApp library and short-lived synthetic TLS identities.
+Use Node 22.23.1 and OpenSSL. Run the following in `transports/whatsapp-web`. The tests use a mock WhatsApp library and short-lived synthetic TLS identities. The launcher tests run a synthetic Core over mutual TLS. They cover reconnects, ACK correlation across epochs, inbound recovery, exit codes and configuration validation.
 
 ```sh
 npm ci --no-audit

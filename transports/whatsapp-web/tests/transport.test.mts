@@ -31,7 +31,7 @@ function message(overrides: Partial<ProviderMessage> = {}): ProviderMessage {
   return {
     id: { fromMe: false, remote: scope.chat_id, id: 'value', _serialized: 'original-message' },
     from: scope.chat_id, to: ownId, author: '456@lid', fromMe: false, ack: whatsapp.MessageAck.ACK_SERVER,
-    body: text, type: whatsapp.MessageTypes.TEXT, hasMedia: false, hasQuotedMsg: false, rawData: {},
+    body: text, type: whatsapp.MessageTypes.TEXT, hasMedia: false, hasQuotedMsg: false, rawData: {}, timestamp: 1_700_000_000,
     downloadMedia: async () => { throw new Error('unexpected_download'); },
     getQuotedMessage: async () => undefined,
     ...overrides,
@@ -51,6 +51,7 @@ class MockProvider extends EventEmitter<ProviderEvents> implements Provider {
     this.calls.push([chat, content, options]);
     return this.result();
   }
+  async fetchRecent() { return []; }
 }
 
 class MockCore extends EventEmitter implements CorePort {
@@ -507,7 +508,7 @@ test('the pinned provider refuses a missing profile before trying to start Chrom
   try {
     const provider = createProvider({ directory, clientId: 'fixture', chromeExecutable: join(directory, 'missing-browser') },
       new AbortController().signal);
-    await assert.rejects(provider.initialize(), { code: 'ENOENT', path: join(directory, 'session-fixture') });
+    await assert.rejects(provider.initialize(), { message: 'existing_whatsapp_profile_required' });
     assert.deepEqual(await readdir(directory), []);
   } finally {
     await rm(directory, { recursive: true });

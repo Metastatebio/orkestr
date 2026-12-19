@@ -8,7 +8,7 @@ export const { ACK_SERVER, ACK_PLAYED } = whatsapp.MessageAck;
 
 export interface ProviderMessage extends Pick<Message,
   'id' | 'from' | 'to' | 'author' | 'fromMe' | 'body' | 'type' | 'ack' | 'hasMedia' | 'hasQuotedMsg' |
-  'latestEditMsgKey' | 'protocolMessageKey' | 'rawData' | 'downloadMedia'> {
+  'latestEditMsgKey' | 'protocolMessageKey' | 'rawData' | 'downloadMedia' | 'timestamp'> {
   getQuotedMessage(): Promise<ProviderMessage | undefined>;
 }
 
@@ -30,6 +30,8 @@ export interface Provider {
   initialize(): Promise<void>;
   destroy(): Promise<void>;
   sendMessage(chat: string, content: string | MessageMedia, options: MessageSendOptions): Promise<ProviderMessage | undefined>;
+  /** Returns up to `limit` of the chat's newest messages, oldest first. */
+  fetchRecent(chat: string, limit: number): Promise<ProviderMessage[]>;
 }
 
 export interface ExistingProfile {
@@ -44,8 +46,8 @@ class ExistingProfileAuth extends whatsapp.LocalAuth {
     const initializeProfile = this.beforeBrowserInitialized.bind(this);
     this.beforeBrowserInitialized = async () => {
       this.signal.throwIfAborted();
-      const directory = await lstat(join(profile.directory, `session-${profile.clientId}`));
-      if (!directory.isDirectory()) throw new Error('existing_whatsapp_profile_required');
+      const directory = await lstat(join(profile.directory, `session-${profile.clientId}`)).catch(() => undefined);
+      if (!directory?.isDirectory()) throw new Error('existing_whatsapp_profile_required');
       await initializeProfile();
     };
   }
@@ -87,6 +89,7 @@ export function createProvider(profile: ExistingProfile, signal: AbortSignal): P
     },
     destroy: () => client.destroy(),
     sendMessage: (chat, content, options) => client.sendMessage(chat, content, options),
+    fetchRecent: async (chat, limit) => (await client.getChatById(chat)).fetchMessages({ limit }),
   };
 }
 
