@@ -12,7 +12,7 @@
     },
     "chat-session-health": {
       "decision": "keep-legacy",
-      "reason": "Provider session size, durable alert episodes, and the fresh-session repin and first-turn handoff lack broker effects."
+      "reason": "The runner can stat individually projected native sessions. Complete Host file enrollment, durable alert episodes, and fresh-session repin and first-turn handoff remain required."
     },
     "codex-coordinator": {
       "decision": "drop-retired",
@@ -40,7 +40,7 @@
     },
     "delivery-slo": {
       "decision": "keep-legacy",
-      "reason": "Both monitors need adapter, V1 and relay evidence plus durable suppression and alert effects."
+      "reason": "Core can admit an immediate operator post. Delivery SLO and latency reporting still need joined adapter, V1 and relay receipts, verified intake and durable suppression."
     },
     "desk-attest": {
       "decision": "keep-legacy",
@@ -108,7 +108,7 @@
     },
     "owner-alerts-20261110": {
       "decision": "keep-legacy",
-      "reason": "Preview and analysis are partial. Deduplicated delivery, case state, digest/fallback and service-control watcher wiring are missing."
+      "reason": "Core can admit one prerendered batch with a dispatch receipt. The capability still needs durable router custody, digest scheduling, confirmed fallback receipts and service-control wiring."
     },
     "page-qa": {
       "decision": "keep-legacy",
@@ -128,7 +128,7 @@
     },
     "timer-stall-watch": {
       "decision": "keep-legacy",
-      "reason": "Core observations lack the old owner's alert delivery and episode state."
+      "reason": "Core exposes timer observations and an immediate post effect. The diagnostic still needs durable episode state, legacy routing and a paired release rehearsal."
     },
     "wa-group-icons": {
       "decision": "keep-legacy",
@@ -136,7 +136,7 @@
     },
     "window-queue-watch": {
       "decision": "keep-legacy",
-      "reason": "Deferred event cursor, successor evidence and durable alert delivery are missing."
+      "reason": "Core can admit an immediate operator post. Deferred-event backfill, callback and successor evidence and durable alert episode settlement remain required."
     },
     "workspace-reader": {
       "decision": "keep-legacy",

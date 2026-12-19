@@ -259,11 +259,13 @@ async fn start(
             credentials,
             core_read,
             settle_token,
+            operator_alerts,
         } => serde_json::json!({
             "dispatch_version": version.0, "state": "start", "id": call.invocation,
             "deadline_at_ms": call.deadline_at_ms, "operation": call.operation,
             "package": call.package, "credentials": credentials, "settle_token": settle_token,
             "core_read": core_read.as_ref().map(|token| token.expose_to_trusted_gateway()),
+            "operator_alerts": operator_alerts,
         }),
         DispatchAuthorization::Recorded(receipt) => serde_json::json!({
             "dispatch_version": version.0, "state": "recorded", "receipt": receipt,

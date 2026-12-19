@@ -345,6 +345,7 @@ fn tier(
             p if p.starts_with("core:read:all-") || p == "core:read:operator-posts" => {
                 ReviewTier::T1
             }
+            dispatch::OPERATOR_ALERT_PERMISSION => ReviewTier::T1,
             p if p.starts_with("core:read:") => ReviewTier::T0,
             p if p.starts_with("net:egress:") || p.starts_with("credential:read:") => {
                 ReviewTier::T1

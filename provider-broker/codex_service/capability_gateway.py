@@ -76,6 +76,7 @@ MAX_SCHEMA = 65536
 MAX_SCHEMA_DEPTH = 16
 MAX_ARGUMENTS = 8192
 MAX_RESULT = 6000
+OPERATOR_ALERT_PERMISSION = 'core:deliver:operator-alert'
 # One 16 KiB managed HTTP frame carries the value as escaped text and, when
 # it fits, again as structured content.
 MAX_REPLY = 6000
@@ -353,16 +354,40 @@ class CoreHttp:
                 'capability_authorization_reply')
         return reply
 
-    def settle_dispatch(self, call, outcome, stop, token):
-        reply = self._request('POST', dispatch.SETTLE, settle_token=token,
-                              value={'scope': call['scope'], 'invocation': call['invocation'],
-                                     'outcome': outcome, 'stop': stop})
+    def settle_dispatch(self, call, outcome, stop, token, operator_alerts=None):
+        value = {'scope': call['scope'], 'invocation': call['invocation'], 'outcome': outcome, 'stop': stop}
+        if operator_alerts:
+            value['operator_alerts'] = operator_alerts
+        reply = self._request('POST', dispatch.SETTLE, settle_token=token, value=value)
         if reply in ({'state': 'no_receipt'}, {'state': 'abandoned'}):
             return False
+        if operator_alerts:
+            effects = alert_receipt(reply)
+            require(type(reply) is dict and reply.get('deadline_at_ms') == call['deadline_at_ms']
+                    and set(reply) == {'outcome', 'deadline_at_ms'} | effects.keys()
+                    and effects and ('alert_post_ids' not in effects
+                        or set(effects['alert_post_ids']) == {alert['event_id'] for alert in operator_alerts}),
+                    'capability_settlement_unknown')
+            return effects
         require(type(reply) is dict and set(reply) == {'outcome', 'deadline_at_ms'}
                 and reply['outcome'] == outcome and reply['deadline_at_ms'] == call['deadline_at_ms'],
                 'capability_settlement_unknown')
         return True
+
+
+def alert_receipt(receipt):
+    if type(receipt) is not dict or 'alert_status' not in receipt:
+        return {}
+    outcome, status = receipt.get('outcome'), receipt['alert_status']
+    require((outcome, status) in (('succeeded', 'committed'), ('failed', 'refused')),
+            'capability_settlement_unknown')
+    effects = {'alert_status': status}
+    if 'alert_post_ids' in receipt:
+        posts = receipt['alert_post_ids']
+        require(status == 'committed' and type(posts) is dict and 1 <= len(posts) <= 8,
+                'capability_settlement_unknown')
+        effects['alert_post_ids'] = {event: identifier(post) for event, post in posts.items()}
+    return effects
 
 
 # --- Installed packages --------------------------------------------------------
@@ -379,6 +404,22 @@ def _pin_directory(path):
     except BaseException:
         os.close(handle)
         raise
+
+
+def _pin_regular_file(path):
+    path = Path(path)
+    parent = _pin_directory(path.parent)
+    try:
+        fd = os.open(path.name, os.O_PATH | os.O_NOFOLLOW | os.O_CLOEXEC, dir_fd=parent)
+    finally:
+        os.close(parent)
+    try:
+        if not stat.S_ISREG(os.fstat(fd).st_mode):
+            raise OSError('capability file mount requires a regular file')
+    except BaseException:
+        os.close(fd)
+        raise
+    return fd
 
 
 def _read_protected(path, maximum, custody):
@@ -504,7 +545,8 @@ class Package:
         if watcher:
             require(not self.operations and not self.state and not self.secrets
                     and self.files.get('bin/' + name, {}).get('executable') is True
-                    and all(p.startswith('core:read:') for p in self.permissions), 'capability_operation_not_found')
+                    and all(p.startswith(('core:read:', 'fs:read:')) or p == OPERATOR_ALERT_PERMISSION
+                            for p in self.permissions), 'capability_operation_not_found')
             return {'name': name, 'permissions': self.permissions, 'input_schema': None}
         operation = self.operations.get(name)
         require(operation is not None, 'capability_operation_not_found')
@@ -737,12 +779,13 @@ class Plan:
         self.package, self.operation = package, operation
         self.mounts, self.endpoints = tuple(mounts), tuple(endpoints)
         self.credentials, self.identity = tuple(credentials), identity
+        self.operator_alerts = False
 
 
 class SystemdRunner:
     """One bounded, isolated transient unit per invocation (runner ABI v1)."""
 
-    FIELDS = frozenset({'systemd_run', 'systemctl', 'areas', 'egress', 'identities',
+    FIELDS = frozenset({'systemd_run', 'systemctl', 'areas', 'read_only_files', 'egress', 'identities',
                         'credential_socket', 'core_read_peer'})
     environment = RUNNER_ENV
     unit_name = staticmethod(lambda invocation: unit_name(invocation))
@@ -752,6 +795,7 @@ class SystemdRunner:
         self.systemd_run, self.systemctl = config['systemd_run'], config['systemctl']
         self.nft, self.custody = NFT, custody
         self.areas = dict(config.get('areas', {}))
+        self.read_only_files = {area: dict(files) for area, files in config.get('read_only_files', {}).items()}
         self.egress = {name: (ipaddress.ip_address(row['address']), row['port'])
                        for name, row in config.get('egress', {}).items()}
         self.identities = dict(config.get('identities', {}))
@@ -761,16 +805,25 @@ class SystemdRunner:
 
     def prepare(self, package, name, watcher=False):
         mounts, endpoints, credentials, core_read = {}, set(), [], False
-        for permission in package.operation(name, watcher=watcher)['permissions']:
+        permissions = package.operation(name, watcher=watcher)['permissions']
+        for permission in permissions:
             kind, verb, target = permission.split(':')
             if kind == 'fs' and verb in ('read', 'write'):
-                require(target in self.areas, 'capability_permission_unsupported')
-                mounts[target] = (self.areas[target], verb == 'write' or mounts.get(target, ('', False))[1])
+                if verb == 'read' and target in self.read_only_files:
+                    for relative, source in self.read_only_files[target].items():
+                        mounts[target + '/' + relative] = (source, False, _pin_regular_file)
+                else:
+                    require(not watcher and target in self.areas, 'capability_permission_unsupported')
+                    writable = verb == 'write' or mounts.get(target, ('', False))[1]
+                    mounts[target] = (self.areas[target], writable, _pin_directory)
             elif kind == 'net' and verb == 'egress':
                 require(target in self.egress, 'capability_permission_unsupported')
                 endpoints.add(self.egress[target])
             elif kind == 'core' and verb == 'read' and self.core_read_peer is not None:
                 core_read = True
+            elif permission == OPERATOR_ALERT_PERMISSION:
+                # The sandbox gets no additional mounts or credential for this effect.
+                continue
             elif permission == 'credential:read:granted':
                 require(self.credential_socket is not None, 'capability_credentials_unavailable')
                 credentials = list(package.secrets)
@@ -779,14 +832,17 @@ class SystemdRunner:
         user = self.identities.get(package.id)
         identity = self.dedicated_identity(user) if user is not None else None
         if package.state is not None:
-            mounts['state'] = (package.state, True)
-        require(identity is not None or not endpoints and all(not writable for _, writable in mounts.values()),
+            mounts['state'] = (package.state, True, _pin_directory)
+        require(identity is not None or not endpoints and all(not writable for _, writable, _ in mounts.values()),
                 'capability_runner_identity')
-        require(not core_read or not endpoints and not mounts and identity is None,
-                'capability_read_runner_isolation')
+        if core_read:
+            exact_files_only = all(pin is _pin_regular_file for _, _, pin in mounts.values())
+            require(not endpoints and identity is None and (not mounts or exact_files_only and not credentials),
+                    'capability_read_runner_isolation')
         plan = Plan(package, name, mounts.items(), sorted(endpoints, key=lambda x: (x[0].version, x[0], x[1])),
                     credentials, identity)
         plan.core_read = core_read
+        plan.operator_alerts = OPERATOR_ALERT_PERMISSION in permissions
         plan.watcher = watcher
         return plan
 
@@ -893,9 +949,9 @@ class SystemdRunner:
             self.custody(self.systemctl)
             if plan.endpoints:
                 self.custody(self.nft)
-            for target, (path, writable) in plan.mounts:
+            for target, (path, writable, pin) in plan.mounts:
                 try:
-                    fd = _pin_directory(path)
+                    fd = pin(path)
                 except OSError:
                     raise Refused('capability_runner_area_custody') from None
                 mounts.append((target, (fd, writable)))
@@ -1362,6 +1418,7 @@ class Gateway:
             snapshot = package.snapshot(operation, invocation, self.audit.directory)
             if self.journal is not None:
                 return self.call_dispatch(scope, package, plan, snapshot, invocation, raw, record, job, elapsed)
+            require(not plan.operator_alerts, 'capability_dispatch_unavailable')
             authorization = self.core.authorize(conversation, {
                 'request_id': invocation, 'timeout_ms': self.timeout_ms, 'id': package.id,
                 'version': package.version, 'operation': operation,
@@ -1464,7 +1521,9 @@ class Gateway:
                     return self.recorded(invocation, authorization, audit, elapsed)
                 require(authorization.get('state') == 'start' and authorization.get('id') == invocation
                         and authorization.get('operation') == plan.operation and authorization.get('package') == package.evidence
-                        and authorization.get('deadline_at_ms') == deadline, 'capability_authorization_reply')
+                        and authorization.get('deadline_at_ms') == deadline
+                        and authorization.get('operator_alerts', False) is plan.operator_alerts,
+                        'capability_authorization_reply')
                 record['settle_token'] = _hex(authorization.get('settle_token'), 64,
                                               'capability_authorization_reply')
                 entry.save(record)
@@ -1482,22 +1541,31 @@ class Gateway:
                 if job.dispatched:
                     raise Refused('capability_runner_unknown') from None
                 raise error
+            operator_alerts = []
+            if outcome == 'succeeded' and 'operator_alerts' in result:
+                operator_alerts = result.pop('operator_alerts')
+                if not plan.operator_alerts or not dispatch.valid_operator_alerts(operator_alerts):
+                    outcome, result, operator_alerts = 'failed', {'kind': 'capability_alert_invalid'}, []
             snapshot.retained = True
-            settled = True
+            settled, effects = False, {}
             try:
-                outcome, settled = entry.finish(record, outcome)
+                outcome, settled, effects = entry.finish(record, outcome, operator_alerts)
             except (OSError, Refused, subprocess.SubprocessError):
-                settled = False
+                pass
             self._audit(audit, invocation, outcome, None if settled else 'capability_settlement_unknown', elapsed())
-            return {'kind': 'capability_result', 'invocation': invocation, 'outcome': outcome,
-                    'settled': settled, 'result': result}
+            reply = {'kind': 'capability_result', 'invocation': invocation, 'outcome': outcome,
+                     'settled': settled, 'result': result}
+            reply.update(effects)
+            return reply
 
     def recorded(self, invocation, reply, audit, elapsed):
         receipt = reply.get('receipt')
         require(reply.get('state') == 'recorded' and type(receipt) is dict
                 and receipt.get('outcome') in (*OUTCOMES, 'running'), 'capability_authorization_reply')
         self._audit(audit, invocation, 'replayed', None, elapsed())
-        return {'kind': 'capability_receipt', 'invocation': invocation, 'outcome': receipt['outcome'], 'replayed': True}
+        result = {'kind': 'capability_receipt', 'invocation': invocation, 'outcome': receipt['outcome'], 'replayed': True}
+        result.update(alert_receipt(receipt))
+        return result
 
     def _audit_refusal(self, record, invocation, reason, duration, outcome='refused'):
         self._audit(record, invocation, outcome, reason, duration)
@@ -1537,6 +1605,19 @@ def validate_runner(value):
     for name, path in areas.items():
         _match(label, name, 64, reason)
         _literal_path(path, reason)
+    read_only_files = value.get('read_only_files', {})
+    require(type(read_only_files) is dict and len(read_only_files) <= 64
+            and 'state' not in read_only_files and not areas.keys() & read_only_files.keys(), reason)
+    file_count = 0
+    for name, files in read_only_files.items():
+        _match(label, name, 64, reason)
+        require(type(files) is dict and 0 < len(files) <= 256, reason)
+        file_count += len(files)
+        require(file_count <= 256, reason)
+        for target, source in files.items():
+            _match(PACKAGE_PATH, target, 256, reason)
+            require(not any(str(parent) in files for parent in Path(target).parents), reason)
+            _literal_path(source, reason)
     egress = value.get('egress', {})
     require(type(egress) is dict and len(egress) <= 64, reason)
     for name, target in egress.items():

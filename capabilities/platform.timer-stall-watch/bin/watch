@@ -1,93 +1,26 @@
 #!/usr/bin/env python3
 """Check enabled Core timers and produce an effect-free diagnostic report."""
-import datetime
 import json
 from pathlib import Path
 import sys
 import time
-import zoneinfo
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from core_read import ReadRefused, pages
 
-DAY_MS = 86_400_000
-LATE_PERIODS = 2
-
-
-def period_ms(schedule):
-    """Upper bound of the gap between two due times, or None if the schedule is not understood."""
-    kind = schedule[0]
-    if kind == 'once':
-        return DAY_MS
-    if kind == 'interval':
-        return int(schedule[1])
-    if kind == 'utc_clock':
-        return 7 * DAY_MS if schedule[1] else DAY_MS
-    if kind == 'zoned_clock':
-        return 7 * DAY_MS if schedule[2] is not None else DAY_MS
-    if kind == 'calendar':
-        days = sorted({int(d) % 7 for d in (schedule[2] or [])})
-        if len(days) in (0, 7):
-            return DAY_MS
-        gaps = [(days[(i + 1) % len(days)] - d) % 7 or 7 for i, d in enumerate(days)]
-        return max(gaps) * DAY_MS
-    return None
-
-
-def timezone_of(schedule, skip_tz):
-    name = skip_tz or (schedule[1] if len(schedule) > 1 and isinstance(schedule[1], str) else 'UTC')
-    try:
-        return zoneinfo.ZoneInfo(name)
-    except Exception:
-        return datetime.timezone.utc
-
-
-def skipped(ms, dates, tz):
-    return datetime.datetime.fromtimestamp(ms / 1000, tz).date().isoformat() in dates
-
-
-def end_of_day_ms(ms, tz):
-    d = datetime.datetime.fromtimestamp(ms / 1000, tz).date() + datetime.timedelta(days=1)
-    return int(datetime.datetime(d.year, d.month, d.day, tzinfo=tz).timestamp() * 1000)
+from timer_policy import evaluate as evaluate_legacy
 
 
 def evaluate(timers, now_ms):
-    counts = dict.fromkeys(("enabled", "paused", "skipped_date", "unknown_schedule", "stalled"), 0)
-    stalled = []
-    for row in timers:
-        counts["enabled"] += 1
-        pause = max(row["pause_until_ms"] or 0, row["policy_pause_until_ms"] or 0)
-        if pause > now_ms:
-            counts["paused"] += 1
-            continue
-        if not row["controller_armed"]:
-            reason = "controller_not_armed"
-        else:
-            schedule = row["schedule"]
-            dates = set(row["skip_dates"] or [])
-            try:
-                period = period_ms(schedule)
-            except (TypeError, ValueError, IndexError, KeyError):
-                period = None
-            if period is None:
-                counts["unknown_schedule"] += 1
-                continue
-            tz = timezone_of(schedule, row["skip_timezone"])
-            if dates and skipped(now_ms, dates, tz):
-                counts["skipped_date"] += 1
-                continue
-            due = row["next_due_ms"]
-            if due is None:
-                continue
-            effective = max(due, pause)
-            if dates and skipped(due, dates, tz):
-                effective = max(effective, end_of_day_ms(due, tz))
-            if now_ms - effective <= LATE_PERIODS * period:
-                continue
-            reason = "next_due_overdue"
-        stalled.append({"namespace": row["namespace"], "generation": row["generation"], "reason": reason})
-    counts["stalled"] = len(stalled)
-    return stalled, counts
+    rows = (
+        (row["namespace"], row["generation"], row.get("conversation_id"),
+         json.dumps(row["schedule"]), row["next_due_ms"], row["controller_armed"],
+         row["pause_until_ms"], row["policy_pause_until_ms"], json.dumps(row["skip_dates"] or []),
+         row["skip_timezone"])
+        for row in timers
+    )
+    stalled, counts = evaluate_legacy(rows, now_ms)
+    return [{"namespace": ns, "generation": gen, "reason": reason} for ns, gen, reason in stalled], counts
 
 
 def report(now_ms):

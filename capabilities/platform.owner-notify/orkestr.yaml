@@ -8,11 +8,17 @@ owner:
 grants:
   default: deny
   chats: []
-permissions: [fs:read:alert-classes]
+permissions: [fs:read:alert-classes, core:deliver:operator-alert]
 operations:
   - name: preview-class
     permissions: [fs:read:alert-classes]
     input_schema: schemas/preview-class.json
+  - name: deliver-immediate
+    permissions: [core:deliver:operator-alert]
+    input_schema: schemas/deliver-immediate.json
+  - name: deliver-batch
+    permissions: [core:deliver:operator-alert]
+    input_schema: schemas/deliver-batch.json
 trigger: null
 subscribes: []
 alert_route:

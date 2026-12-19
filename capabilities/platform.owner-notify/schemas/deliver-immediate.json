@@ -1,0 +1,14 @@
+{
+  "title": "Post one immediate notice to the reviewed operator conversation",
+  "type": "object",
+  "required": ["event_id", "severity", "title"],
+  "additionalProperties": false,
+  "properties": {
+    "event_id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[A-Za-z0-9._:-]+$" },
+    "severity": { "type": "string", "enum": ["info", "warn", "crit", "ok"] },
+    "title": { "type": "string", "minLength": 1, "maxLength": 256 },
+    "summary": { "type": "string", "maxLength": 800 },
+    "body": { "type": "string", "maxLength": 800 },
+    "link": { "type": "string", "maxLength": 512 }
+  }
+}
