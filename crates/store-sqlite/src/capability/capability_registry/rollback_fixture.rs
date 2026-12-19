@@ -93,6 +93,7 @@ async fn down_if_unused(conn: &mut SqliteConnection) -> bool {
 }
 
 async fn downgrade_read_unused(conn: &mut SqliteConnection) {
+    crate::whatsapp_ingress::tests::downgrade_empty_ingress(conn).await;
     let used: bool = sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM postfix_mail_acceptance)")
         .fetch_one(&mut *conn)
         .await
