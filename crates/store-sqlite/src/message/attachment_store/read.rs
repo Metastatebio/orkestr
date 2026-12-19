@@ -7,7 +7,7 @@ pub(super) async fn manifest_in(
     conversation: &ConversationId,
     id: Uuid,
 ) -> Result<AttachmentManifest> {
-    let json:Option<String>=sqlx::query_scalar("SELECT manifest_json FROM attachment_manifests WHERE id=? AND owner_id=? AND conversation_id=?")
+    let json:Option<String>=sqlx::query_scalar("SELECT manifest_json FROM attachment_manifests WHERE id=? AND owner_id=? AND conversation_id=? AND NOT EXISTS (SELECT 1 FROM attachment_objects o JOIN whatsapp_ingress_media w ON w.reference_id=o.reference_id AND w.state='staged' WHERE o.manifest_id=attachment_manifests.id)")
         .bind(id.to_string()).bind(owner.to_string()).bind(conversation.to_string()).fetch_optional(&mut **tx).await.map_err(db)?;
     let mut manifest: AttachmentManifest =
         serde_json::from_str(&json.ok_or(AttachmentError::NotFound)?).map_err(db)?;

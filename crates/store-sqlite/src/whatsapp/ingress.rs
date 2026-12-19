@@ -8,8 +8,14 @@ mod reservation;
 #[cfg(test)]
 pub(crate) mod tests;
 
+pub use completion::Completion;
 pub use grants::{AccountGrant, AliasGrant, BindingGrant, BindingState};
+pub use media::media_limits;
 pub use reservation::{Observation, Reservation};
+
+mod apply;
+mod completion;
+mod media;
 
 const ZERO: &str = "0000000000000000000";
 const COUNTER_MAX: u64 = 9_999_999_999_999_999_999;

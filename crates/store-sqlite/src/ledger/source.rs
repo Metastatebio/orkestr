@@ -16,6 +16,7 @@ pub(super) struct OwnerMessage {
     adapter_credential: Option<String>,
     web_composer: bool,
     adapter_input: bool,
+    native_whatsapp_input: bool,
     /// The input a web answer admitted (`continue_web.rs`, key `ledger:`).
     ledger_input: bool,
 }
@@ -26,7 +27,10 @@ pub(super) async fn owner_message(
     conversation: &str,
     message: Uuid,
 ) -> Result<OwnerMessage> {
-    let row = sqlx::query("SELECT m.text,(SELECT CAST(ROUND(unixepoch(e.occurred_at,'subsec')*1000) AS INTEGER) FROM events e WHERE e.message_id=m.id AND e.kind='message_accepted') AS accepted_ms,s.session_kind,s.service_credential_id,s.owner_input_source,substr(m.request_key,1,7)='ledger:' AS ledger_input FROM messages m JOIN message_authors a ON a.message_id=m.id AND a.author='owner' LEFT JOIN message_request_sources s ON s.message_id=m.id AND s.owner_id=m.owner_id WHERE m.id=? AND m.owner_id=? AND m.conversation_id=? AND m.actor_kind='owner'")
+    let row = sqlx::query("SELECT m.text,EXISTS(SELECT 1 FROM whatsapp_ingress_events w
+        JOIN whatsapp_ingress_bindings b ON b.binding_id=w.binding_id
+        WHERE w.message_id=m.id AND w.state='admitted' AND w.author_role='owner'
+        AND b.owner_id=m.owner_id AND b.conversation_id=m.conversation_id) AS native_whatsapp_input,(SELECT CAST(ROUND(unixepoch(e.occurred_at,'subsec')*1000) AS INTEGER) FROM events e WHERE e.message_id=m.id AND e.kind='message_accepted') AS accepted_ms,s.session_kind,s.service_credential_id,s.owner_input_source,substr(m.request_key,1,7)='ledger:' AS ledger_input FROM messages m JOIN message_authors a ON a.message_id=m.id AND a.author='owner' LEFT JOIN message_request_sources s ON s.message_id=m.id AND s.owner_id=m.owner_id WHERE m.id=? AND m.owner_id=? AND m.conversation_id=? AND m.actor_kind='owner'")
         .bind(message.to_string()).bind(owner).bind(conversation)
         .fetch_optional(&mut *c).await.map_err(unavailable)?;
     let Some(row) = row else {
@@ -59,6 +63,7 @@ pub(super) async fn owner_message(
             && service_credential_id.is_none(),
         adapter_credential: service_credential_id,
         adapter_input,
+        native_whatsapp_input: row.get("native_whatsapp_input"),
     })
 }
 
@@ -260,8 +265,11 @@ pub(super) async fn task_input(
     found: &OwnerMessage,
 ) -> Result<Option<OwnerInput>> {
     if found.ledger_input
-        || (!found.web_composer && !found.adapter_input)
-        || note_header(&found.text, found.adapter_input)
+        || (!found.web_composer && !found.adapter_input && !found.native_whatsapp_input)
+        || note_header(
+            &found.text,
+            found.adapter_input || found.native_whatsapp_input,
+        )
     {
         return Ok(None);
     }
@@ -282,7 +290,7 @@ pub(super) async fn task_input(
     let visible_web_quote = found.web_composer
         && context.as_ref().and_then(ReplyContext::quote_ref).is_some()
         && found.text.trim_start().starts_with("[Replying to ");
-    let text = if found.adapter_input || visible_web_quote {
+    let text = if found.adapter_input || found.native_whatsapp_input || visible_web_quote {
         body(&found.text)
     } else {
         &found.text
@@ -297,7 +305,7 @@ pub(super) async fn task_input(
 }
 
 pub(super) fn task_channel(found: &OwnerMessage) -> LedgerChannel {
-    if found.adapter_input {
+    if found.adapter_input || found.native_whatsapp_input {
         LedgerChannel::Whatsapp
     } else {
         LedgerChannel::Web
