@@ -1,0 +1,485 @@
+import type { MessageSendOptions } from 'whatsapp-web.js';
+import { setTimeout as delay } from 'node:timers/promises';
+import type {
+  Attachment, DispatchState, EnvelopeV1Failure, EnvelopeV1InboundEvent, EnvelopeV1Receipt,
+  EnvelopeV1Send, EnvelopeV1Session, FailureCode, MediaKind, Quote, Scope, SessionState,
+} from '../../../tests/contracts/whatsapp/v1/bindings.mjs';
+import type { AckCorrelations, SendCorrelation } from './ack-correlations.mjs';
+import type { CorePort } from './core-peer.mjs';
+import { ACK_PLAYED, ACK_SERVER, createMessageMedia, type Provider, type ProviderMessage } from './provider.mjs';
+import { MAX_CONTROL_BYTES, MAX_MEDIA_BYTES, record, sameChat, sequence, sha256, stableId, wireId } from './wire.mjs';
+
+const MEDIA_CLASS = new Map<string, MediaKind>([
+  ['image', 'image'], ['document', 'document'], ['audio', 'audio'], ['ptt', 'voice_note'],
+  ['video', 'video'], ['ptv', 'video'], ['sticker', 'sticker'],
+]);
+const MAX_EARLY_ACK_IDS = 256;
+
+function chatKind(chatId: string): Scope['chat_kind'] | undefined {
+  if (chatId.endsWith('@g.us')) return 'group';
+  if (chatId.endsWith('@c.us') || chatId.endsWith('@lid')) return 'direct';
+  return undefined;
+}
+
+function timed<T>(operation: () => Promise<T>, session: AbortSignal, timeoutMs: number): Promise<T> {
+  const signal = AbortSignal.any([session, AbortSignal.timeout(timeoutMs)]);
+  return new Promise((resolve, reject) => {
+    signal.throwIfAborted();
+    const abort = () => reject(signal.reason);
+    signal.addEventListener('abort', abort, { once: true });
+    void Promise.resolve().then(() => {
+      signal.throwIfAborted();
+      return operation();
+    }).then(resolve, reject).finally(() => signal.removeEventListener('abort', abort));
+  });
+}
+
+function boundScope(value: unknown): value is Scope {
+  return record(value) && Object.keys(value).length === 4 && wireId(value.binding_id) &&
+    wireId(value.account_id) && wireId(value.chat_id) && chatKind(value.chat_id) === value.chat_kind &&
+    (value.chat_kind === 'group' || value.chat_kind === 'direct');
+}
+
+type InboundObservation = {
+  account_id: string; chat_id: string; chat_kind: Scope['chat_kind'];
+  session_epoch: string; event_id: string; provider_message_id: string;
+  sender_id: string | null; from_me: boolean; observed_at_ms: string;
+  change: 'message' | 'edit' | 'delete'; provider_class: string; media_kind: MediaKind | null;
+};
+type InboundRoute = { scope: Scope; sequence: string; media_limits: unknown };
+type Backpressure = { state: 'backpressure'; scope: Scope; retry_after_ms: number };
+type ChatObservations = { probing?: Promise<unknown>; tail?: Promise<InboundRoute | null> };
+
+export class WhatsAppTransport {
+  readonly #session = new AbortController();
+  readonly #pendingSends = new Map<string, Set<Promise<unknown>>>();
+  readonly #earlyAcks = new Map<string, Map<number, string>>();
+  readonly #observations = new Map<string, ChatObservations>();
+  #providerSends = 0;
+  #state: SessionState | undefined;
+  #sessionSequence = 0n;
+  #closing: Promise<void> | undefined;
+  #startupTimer: NodeJS.Timeout | undefined;
+
+  constructor(
+    private readonly core: CorePort,
+    private readonly provider: Provider,
+    private readonly physical: { accountId: string; epoch: string; ownId: string },
+    private readonly timeoutMs: number,
+    private readonly cancelBrowser: () => void,
+    private readonly correlations: AckCorrelations,
+  ) {
+    core.signal.addEventListener('abort', () => { void this.close().catch(() => {}); }, { once: true });
+    provider.on('ready', () => this.#observe(() => {
+      if (provider.ownId() === physical.ownId) this.#status('ready');
+      else this.#terminal('authentication_required');
+    }));
+    provider.on('auth_failure', () => this.#observe(() => this.#terminal('authentication_required')));
+    provider.on('qr', () => this.#observe(() => this.#terminal('authentication_required')));
+    provider.on('code', () => this.#observe(() => this.#terminal('authentication_required')));
+    provider.on('disconnected', (reason) => this.#observe(() => {
+      this.#terminal(reason === 'LOGOUT' ? 'authentication_required' : 'disconnected');
+    }));
+    provider.on('message_create', message => this.#observe(() => this.#inbound(message, 'message')));
+    provider.on('message_edit', (message, text) => this.#observe(() => this.#inbound(message, 'edit', text)));
+    provider.on('message_revoke_everyone', (message, previous) => this.#observe(() => this.#inbound(previous ?? message, 'delete', undefined, message)));
+    provider.on('message_ack', (message, ack) => this.#observe(() => this.#ack(message, ack)));
+  }
+
+  get signal() { return this.#session.signal; }
+
+  #observe(observe: () => void | Promise<void>) {
+    if (this.#session.signal.aborted || this.core.signal.aborted) return;
+    void Promise.resolve().then(() => {
+      if (!this.#session.signal.aborted && !this.core.signal.aborted) return observe();
+    }).catch(() => {
+      if (!this.signal.aborted) this.core.close();
+    });
+  }
+
+  #status(state: SessionState) {
+    if (this.#state === state) return;
+    this.#state = state;
+    if (state !== 'connecting') clearTimeout(this.#startupTimer);
+    this.core.report({
+      schema_version: 1, kind: 'session', account_id: this.physical.accountId,
+      session_epoch: this.physical.epoch, sequence: String(++this.#sessionSequence),
+      observed_at_ms: String(Date.now()), state,
+    } satisfies EnvelopeV1Session);
+  }
+
+  #terminal(state: 'disconnected' | 'authentication_required') {
+    try {
+      this.#status(state);
+    } finally {
+      void this.close().catch(() => this.core.close());
+    }
+  }
+
+  async start() {
+    if (this.#state || this.#session.signal.aborted || this.core.signal.aborted) throw new Error('session_unavailable');
+    this.#status('connecting');
+    this.#startupTimer = setTimeout(() => this.#observe(() => {
+      if (this.#state === 'connecting') {
+        this.#failure({ operation: 'session' }, 'transport_timeout');
+        this.#terminal('disconnected');
+      }
+    }), this.timeoutMs);
+    try {
+      await this.provider.initialize();
+    } catch (error) {
+      if (!this.#session.signal.aborted) {
+        this.#failure({ operation: 'session' }, error instanceof Error && error.name === 'TimeoutError'
+          ? 'transport_timeout' : 'session_unavailable');
+        this.#terminal('disconnected');
+      }
+    }
+  }
+
+  close(): Promise<void> {
+    clearTimeout(this.#startupTimer);
+    this.#earlyAcks.clear();
+    this.#closing ??= Promise.resolve().then(() => this.provider.destroy()).finally(this.cancelBrowser);
+    this.#session.abort();
+    return this.#closing;
+  }
+
+  #failure(failed: EnvelopeV1Failure['failed'], code: FailureCode) {
+    if (this.core.signal.aborted) return;
+    this.core.report({
+      schema_version: 1, kind: 'failure', account_id: this.physical.accountId,
+      session_epoch: this.physical.epoch, observed_at_ms: String(Date.now()), code, failed,
+    } satisfies EnvelopeV1Failure);
+  }
+
+  async #ack(message: ProviderMessage, ack: number) {
+    const chat = message.to;
+    const kind = chatKind(chat);
+    const providerId = message.id?._serialized;
+    if (this.#state !== 'ready' || !message.fromMe || !wireId(chat) || !kind ||
+        !wireId(providerId) || !Number.isSafeInteger(ack)) return;
+    const observed = String(Date.now());
+    const pending = [...(this.#pendingSends.get(chat) ?? [])];
+    const identity = this.#providerIdentity(chat, providerId);
+    if (this.#providerSends && ack >= ACK_SERVER && ack <= ACK_PLAYED) {
+      // Capture evidence before the lookup can race the provider result. The
+      // bounded buffer is only used while a provider call is still unresolved.
+      const key = stableId(chat, providerId);
+      const acks = this.#earlyAcks.get(key) ?? new Map<number, string>();
+      acks.set(ack, observed);
+      this.#earlyAcks.set(key, acks);
+      if (this.#earlyAcks.size > MAX_EARLY_ACK_IDS) this.#earlyAcks.delete(this.#earlyAcks.keys().next().value!);
+    }
+    let correlation = await this.correlations.get(identity);
+    // The browser can emit an ACK before sendMessage returns its generated ID.
+    if (!correlation && pending.length) {
+      await Promise.allSettled(pending);
+      correlation = await this.correlations.get(identity);
+    }
+    this.#reportAck(chat, kind, providerId, ack, observed, correlation);
+  }
+
+  #providerIdentity(chat: string, providerId: string) {
+    return { account_id: this.physical.accountId, chat_id: chat, provider_message_id: providerId };
+  }
+
+  #reportAck(chat: string, kind: Scope['chat_kind'], providerId: string, ack: number, observed: string, correlation?: SendCorrelation) {
+    if (this.signal.aborted || this.core.signal.aborted) return;
+    if (correlation && correlation.dispatchEpoch === this.physical.epoch && ack >= ACK_SERVER && ack <= ACK_PLAYED) {
+      this.core.report({
+        schema_version: 1, kind: 'receipt',
+        scope: { account_id: this.physical.accountId, chat_id: chat, chat_kind: kind, binding_id: correlation.binding_id },
+        session_epoch: this.physical.epoch, attempt_id: correlation.attempt_id, send_id: correlation.send_id,
+        receipt_id: stableId(correlation.attempt_id, 'accepted', providerId), observed_at_ms: observed,
+        result: { state: 'accepted', provider_message_id: providerId },
+      } satisfies EnvelopeV1Receipt);
+    }
+    this.core.report({
+      kind: 'provider_ack', ...this.#providerIdentity(chat, providerId), session_epoch: this.physical.epoch,
+      observed_at_ms: observed, ack,
+      ...(correlation && { binding_id: correlation.binding_id, send_id: correlation.send_id, attempt_id: correlation.attempt_id }),
+    });
+  }
+
+  async dispatch(send: EnvelopeV1Send) {
+    const fail = (code: FailureCode, dispatch: DispatchState) => {
+      // This operation describes the request's epoch and scope, even when stale.
+      this.core.report({
+        schema_version: 1, kind: 'failure', account_id: send.scope.account_id, session_epoch: send.session_epoch,
+        observed_at_ms: String(Date.now()), code,
+        failed: { operation: 'send', scope: send.scope, attempt_id: send.attempt_id, send_id: send.send_id, dispatch },
+      } satisfies EnvelopeV1Failure);
+    };
+    if (send.scope.account_id !== this.physical.accountId || send.session_epoch !== this.physical.epoch ||
+        chatKind(send.scope.chat_id) !== send.scope.chat_kind) {
+      return fail('session_fence_mismatch', 'not_attempted');
+    }
+    if (this.#state !== 'ready' || this.#session.signal.aborted) return fail('session_unavailable', 'not_attempted');
+    const { action } = send;
+    // The pinned provider's sendSeen acts on the entire chat and cannot honor a through-message proof.
+    if (action.type === 'mark_read') return fail('unsupported_message_class', 'not_attempted');
+    const options: MessageSendOptions = { sendSeen: false, parseVCards: false, ignoreQuoteErrors: false, linkPreview: false };
+    if (action.quoted_provider_message_id) options.quotedMessageId = action.quoted_provider_message_id;
+    let content: Parameters<Provider['sendMessage']>[1] = action.text;
+    const attachment = action.attachment;
+    if (attachment) {
+      // Sticker conversion rewrites the supplied bytes. Core can choose a document instead.
+      if (attachment.media_kind === 'sticker') return fail('unsupported_message_class', 'not_attempted');
+      if (attachment.size_bytes === '0' || BigInt(attachment.size_bytes) > MAX_MEDIA_BYTES || !attachment.media_type) {
+        return fail('invalid_attachment', 'not_attempted');
+      }
+      let bytes: Buffer;
+      try {
+        const frame = await this.core.request('read_attachment', {
+          scope: send.scope, session_epoch: send.session_epoch, attempt_id: send.attempt_id, attachment,
+        });
+        if (frame.value !== attachment.content_ref || String(frame.bytes.length) !== attachment.size_bytes ||
+            sha256(frame.bytes) !== attachment.sha256) return fail('invalid_attachment', 'not_attempted');
+        bytes = frame.bytes;
+      } catch {
+        if (this.core.signal.aborted) return;
+        return fail('transport_unavailable', 'not_attempted');
+      }
+      content = createMessageMedia(attachment.media_type, attachment.filename, bytes);
+      options.caption = action.text;
+      options.sendMediaAsDocument = attachment.media_kind === 'document';
+      options.sendAudioAsVoice = attachment.media_kind === 'voice_note';
+    }
+    if (this.#state !== 'ready' || this.#session.signal.aborted || this.core.signal.aborted) {
+      if (!this.core.signal.aborted) fail('session_unavailable', 'not_attempted');
+      return;
+    }
+    const chat = send.scope.chat_id;
+    const correlation = {
+      binding_id: send.scope.binding_id, send_id: send.send_id, attempt_id: send.attempt_id, dispatchEpoch: send.session_epoch,
+    };
+    const invokeProvider = async () => {
+      this.#providerSends += 1;
+      try {
+        const result = await this.provider.sendMessage(chat, content, options);
+        const providerId = result?.id?._serialized;
+        if (!result?.fromMe || result.to !== chat || !wireId(providerId)) return;
+        // Capture the join even if the Core socket has closed before the provider returns.
+        await this.correlations.remember(this.#providerIdentity(chat, providerId), correlation);
+        const key = stableId(chat, providerId);
+        const earlyAcks = this.#earlyAcks.get(key);
+        this.#earlyAcks.delete(key);
+        return { providerId, ack: result.ack, earlyAcks };
+      } finally {
+        this.#providerSends -= 1;
+        if (!this.#providerSends) this.#earlyAcks.clear();
+      }
+    };
+    let providerResult: ReturnType<typeof invokeProvider> | undefined;
+    const dispatch = timed(() => providerResult = invokeProvider(), this.signal, this.timeoutMs);
+    const pending = this.#pendingSends.get(chat) ?? new Set();
+    this.#pendingSends.set(chat, pending);
+    pending.add(dispatch);
+    let result: Awaited<typeof dispatch>;
+    try {
+      result = await dispatch;
+    } catch (error) {
+      const timedOut = error instanceof Error && error.name === 'TimeoutError';
+      if (!this.core.signal.aborted) fail(timedOut ? 'transport_timeout' : 'transport_unavailable', 'unknown');
+      if (timedOut && providerResult) {
+        const late = providerResult.catch(() => undefined);
+        this.#observe(async () => {
+          const settled = await late;
+          if (!settled) return;
+          const { providerId, ack, earlyAcks } = settled;
+          if (earlyAcks) {
+            for (const [value, observed] of earlyAcks) {
+              this.#reportAck(chat, send.scope.chat_kind, providerId, value, observed, correlation);
+            }
+          }
+          if (Number.isSafeInteger(ack) && !earlyAcks?.has(ack)) {
+            this.#reportAck(chat, send.scope.chat_kind, providerId, ack, String(Date.now()), correlation);
+          }
+        });
+      }
+      return;
+    } finally {
+      pending.delete(dispatch);
+      if (!pending.size) this.#pendingSends.delete(chat);
+    }
+    if (this.core.signal.aborted) return;
+    if (!result || !Number.isSafeInteger(result.ack)) return fail('transport_unavailable', 'unknown');
+    this.#reportAck(chat, send.scope.chat_kind, result.providerId, result.ack, String(Date.now()), correlation);
+    if (result.ack < 0) return fail('provider_rejected', 'unknown');
+  }
+
+  async #inbound(message: ProviderMessage, type: 'message' | 'edit' | 'delete', editText?: string, revoked?: ProviderMessage) {
+    if (this.#state !== 'ready') return;
+    const chatId = message.fromMe ? message.to : message.from;
+    const kind = chatKind(chatId);
+    const senderId = message.fromMe ? this.physical.ownId : kind === 'group' ? message.author : message.from;
+    const providerId = revoked?.protocolMessageKey?._serialized ?? message.id._serialized;
+    if (!wireId(chatId) || !kind || !wireId(providerId)) return;
+    const editKey = message.latestEditMsgKey?._serialized ?? message.latestEditMsgKey?.id;
+    const missingMutationKey = type === 'edit' && !wireId(editKey);
+    const eventId = stableId(this.physical.accountId, chatId, providerId, type, type === 'edit' ? editKey ?? '' : '');
+    const observed = String(Date.now());
+    const mediaKind = MEDIA_CLASS.get(message.type);
+    const chat = { account_id: this.physical.accountId, chat_id: chatId, chat_kind: kind };
+    const text = editText ?? message.body;
+    const route = await this.#routeInbound({
+      ...chat, session_epoch: this.physical.epoch, event_id: eventId, provider_message_id: providerId,
+      sender_id: wireId(senderId) ? senderId : null, from_me: message.fromMe, observed_at_ms: observed, change: type,
+      provider_class: message.type, media_kind: mediaKind ?? null,
+    });
+    if (!route || this.signal.aborted) return;
+    const { scope } = route;
+    const fail = (code: FailureCode) => this.#failure({ operation: 'inbound', scope, event_id: eventId }, code);
+    if (!wireId(senderId) || missingMutationKey || (type !== 'delete' && message.type !== 'chat' && !mediaKind)) {
+      return fail('unsupported_message_class');
+    }
+    const envelope = {
+      schema_version: 1, kind: 'inbound_event', scope, session_epoch: this.physical.epoch,
+      event_id: eventId, provider_message_id: providerId, observed_at_ms: observed, sequence: route.sequence,
+      from_me: message.fromMe, sender_id: senderId,
+    } as const;
+    if (type === 'delete') {
+      this.core.report({ ...envelope, change: { type } } satisfies EnvelopeV1InboundEvent);
+      return;
+    }
+    const [attachment, quote] = await Promise.all([
+      mediaKind ? this.#inboundMedia(scope, eventId, message, mediaKind, route.media_limits, fail) : undefined,
+      type === 'message' && message.hasQuotedMsg ? this.#quote(message, chatId) : undefined,
+    ]);
+    if (this.#session.signal.aborted) return;
+    const attachments = attachment ? [attachment] : [];
+    const completion = {
+      ...envelope,
+      change: type === 'edit' ? { type, attachments, text } : { type, attachments, text, ...(quote && { quote }) },
+    } satisfies EnvelopeV1InboundEvent;
+    if (Buffer.byteLength(JSON.stringify(completion)) > MAX_CONTROL_BYTES) return fail('unsupported_message_class');
+    this.core.report(completion);
+  }
+
+  async #routeInbound(observation: InboundObservation): Promise<InboundRoute | null> {
+    const chat = observation.chat_id;
+    const lane = this.#observations.get(chat) ?? {};
+    this.#observations.set(chat, lane);
+    const prune = () => {
+      if (!lane.probing && !lane.tail && this.#observations.get(chat) === lane) {
+        this.#observations.delete(chat);
+      }
+    };
+    const probe = Promise.resolve(lane.probing).then(async () => {
+      if (this.signal.aborted) return { route: null };
+      const previous = lane.tail;
+      // While a new observation waits, let existing reservations resume
+      // immediately so they can free capacity for the deferred observations.
+      const result = await this.#requestInboundRoute(observation, !!previous);
+      if (result && 'sequence' in result) return { route: result };
+      if (!result && !previous) return { route: null };
+
+      const retry = this.#retryInbound(observation, previous, result);
+      lane.tail = retry;
+      const release = () => {
+        if (lane.tail === retry) delete lane.tail;
+        prune();
+      };
+      void retry.then(release, release);
+      return { route: retry };
+    });
+    lane.probing = probe;
+    const release = () => {
+      if (lane.probing === probe) delete lane.probing;
+      prune();
+    };
+    void probe.then(release, release);
+    return await (await probe).route;
+  }
+
+  async #retryInbound(observation: InboundObservation, previous: ChatObservations['tail'], first: Backpressure | null) {
+    await previous;
+    let result: InboundRoute | Backpressure | null = first;
+    do {
+      if (result && 'retry_after_ms' in result) {
+        await delay(result.retry_after_ms, undefined, { signal: this.signal });
+      }
+      if (this.signal.aborted) return null;
+      result = await this.#requestInboundRoute(observation, false);
+    } while (result && 'retry_after_ms' in result);
+    return result;
+  }
+
+  async #requestInboundRoute(observation: InboundObservation, replayOnly: boolean): Promise<InboundRoute | Backpressure | null> {
+    const { value, bytes } = await this.core.request('observe_inbound',
+      replayOnly ? { ...observation, replay_only: true } : observation);
+    if (bytes.length === 0 && value === null) return null;
+    if (bytes.length || !record(value) || !boundScope(value.scope) || !sameChat(value.scope, observation)) {
+      throw new Error('invalid_core_inbound_scope');
+    }
+    if (value.state === 'backpressure' && !replayOnly && Object.keys(value).length === 3 &&
+        typeof value.retry_after_ms === 'number' && Number.isInteger(value.retry_after_ms) &&
+        value.retry_after_ms >= 1 && value.retry_after_ms <= 65_535) {
+      return { state: value.state, scope: value.scope, retry_after_ms: value.retry_after_ms };
+    }
+    if ('state' in value || !sequence(value.sequence)) throw new Error('invalid_core_inbound_route');
+    return { scope: value.scope, sequence: value.sequence, media_limits: value.media_limits };
+  }
+
+  async #quote(message: ProviderMessage, chat: string): Promise<Quote> {
+    try {
+      const quote = await timed(() => message.getQuotedMessage(), this.#session.signal, this.timeoutMs);
+      if (quote && (quote.fromMe ? quote.to : quote.from) === chat && wireId(quote.id._serialized)) {
+        return { state: 'resolved', provider_message_id: quote.id._serialized };
+      }
+    } catch { /* The contract carries an unavailable quote without guessing the ID. */ }
+    return { state: 'unavailable' };
+  }
+
+  async #inboundMedia(
+    scope: Scope, eventId: string, message: ProviderMessage, kind: MediaKind, limits: unknown, fail: (code: FailureCode) => void,
+  ): Promise<Attachment | undefined> {
+    if (limits === null) {
+      fail('unsupported_message_class');
+      return;
+    }
+    // Core supplies the effective MIME allowlist and byte limit for this observation.
+    if (!record(limits) || typeof limits.max_bytes !== 'number' || !Number.isSafeInteger(limits.max_bytes) ||
+        limits.max_bytes < 1 || limits.max_bytes > MAX_MEDIA_BYTES || !Array.isArray(limits.mime_types) ||
+        !limits.mime_types.every(value => typeof value === 'string')) throw new Error('invalid_core_media_limits');
+    const max = limits.max_bytes;
+    if (record(message.rawData)) {
+      const { mimetype, size } = message.rawData;
+      if ((typeof mimetype === 'string' && !limits.mime_types.includes(mimetype)) ||
+          (typeof size === 'number' && size > max)) {
+        fail('invalid_attachment');
+        return;
+      }
+    }
+    try {
+      const media = await timed(() => message.downloadMedia(), this.#session.signal, this.timeoutMs);
+      if (media === undefined) {
+        fail('transport_unavailable');
+        return;
+      }
+      if (!media || !limits.mime_types.includes(media.mimetype) || !media.data || media.data.length > Math.ceil(max / 3) * 4) {
+        fail('invalid_attachment');
+        return;
+      }
+      const bytes = Buffer.from(media.data, 'base64');
+      if (!bytes.length || bytes.length > max || bytes.toString('base64') !== media.data) {
+        fail('invalid_attachment');
+        return;
+      }
+      if (this.#session.signal.aborted) return;
+      const content = {
+        attachment_id: stableId(eventId, 'attachment'), filename: media.filename ?? '', media_kind: kind,
+        media_type: media.mimetype, size_bytes: String(bytes.length), sha256: sha256(bytes),
+      };
+      const staged = await this.core.request('stage_attachment', {
+        scope, session_epoch: this.physical.epoch, event_id: eventId, attachment: content,
+      }, bytes);
+      if (staged.bytes.length || !wireId(staged.value)) throw new Error('invalid_core_attachment_reference');
+      return { ...content, content_ref: staged.value };
+    } catch (error) {
+      if (!this.#session.signal.aborted) fail(error instanceof Error && error.name === 'TimeoutError'
+        ? 'transport_timeout' : 'transport_unavailable');
+      return;
+    }
+  }
+}

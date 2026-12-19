@@ -20,6 +20,7 @@ purposes, declared owners, languages and tracked file counts.
 - [`skills/`](map/skills.md)
 - [`tests/`](map/tests.md)
 - [`tools/`](map/tools.md)
+- [`transports/`](map/transports.md)
 - [`vendor/`](map/vendor.md)
 
 ## Other entry points

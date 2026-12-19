@@ -248,7 +248,7 @@ jobs:
           persist-credentials: false
       - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6.5.0
         with:
-          node-version: "22"
+          node-version: "22.23.1"
       - name: Install pinned browser and workflow tooling
         run: |
           npm ci --prefix ci/browser-dependencies --ignore-scripts --no-audit
@@ -261,6 +261,13 @@ jobs:
           python3 -I -S -B tests/contracts/whatsapp/v1/check_exchange.py
           python3 -I -S -B tests/contracts/whatsapp/v1/check_rendering_adapter.py
           node tests/contracts/whatsapp/v1/check_exchange.mts
+      - name: Build and verify the WhatsApp Web transport
+        working-directory: transports/whatsapp-web
+        run: |
+          npm ci --no-audit
+          npm run check
+          npm run build
+          npm test
       - name: Workflow and scanner policy regressions
         run: node --test tests/policy/*.test.mjs
       - name: Enforce workflow policy
