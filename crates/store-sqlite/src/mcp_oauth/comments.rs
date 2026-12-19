@@ -2,6 +2,7 @@
 use super::{bridge_conversations_on, journal, principal_on, secret_hash, Access, ChangeKind};
 use crate::{db, Store};
 use orkestr_v2_application::{Result, StoreError};
+use orkestr_v2_contracts::{ConversationId, OwnerId};
 use serde::Serialize;
 use sqlx::Row;
 use uuid::Uuid;
@@ -120,7 +121,22 @@ impl Store {
             .await
             .map_err(db)?;
             if !visible {
-                return Err(CommentError::CauseInvalid);
+                let owner = OwnerId(grant.owner_id.parse().map_err(db)?);
+                let conversation = ConversationId(thread.conversation_id.parse().map_err(db)?);
+                let reply = crate::production_runtime::accepted_quote(
+                    &mut tx,
+                    &owner,
+                    &conversation,
+                    cause,
+                )
+                .await
+                .map_err(db)?;
+                if !reply
+                    .flatten()
+                    .is_some_and(|text| js_trim(&text) != "NO_REPLY")
+                {
+                    return Err(CommentError::CauseInvalid);
+                }
             }
         }
 

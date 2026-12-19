@@ -851,6 +851,9 @@ async fn all_covers_only_the_owners_visible_v1_lineage_conversations() {
 async fn v1_journal_handoff_keeps_tombstones_origin_and_bounded_cursors() {
     let (store, owner) = store().await;
     let epoch = secret_hash("synthetic-v1-owner-epoch");
+    let namespaced = "codex:turn-9:item_42.final";
+    let maximum = format!("remote:{}id:final", "aB_9-".repeat(29));
+    assert_eq!(maximum.len(), 160);
     let state = V1OAuthState {
         journal: Some(V1Journal {
             epoch: epoch.clone(),
@@ -860,7 +863,11 @@ async fn v1_journal_handoff_keeps_tombstones_origin_and_bounded_cursors() {
                 .map(|cursor| JournalChange {
                     cursor,
                     thread_id: "fixture-thread".into(),
-                    message_id: format!("message-{cursor}"),
+                    message_id: match cursor {
+                        102 => namespaced.into(),
+                        103 => maximum.clone(),
+                        _ => format!("message-{cursor}"),
+                    },
                     kind: if cursor == 102 {
                         ChangeKind::Deleted
                     } else {
@@ -889,10 +896,16 @@ async fn v1_journal_handoff_keeps_tombstones_origin_and_bounded_cursors() {
     assert_eq!(page.cursor, format!("{epoch}:102"));
     assert!(page.has_more);
     assert_eq!(page.events[0].kind, ChangeKind::Deleted);
+    assert_eq!(page.events[0].message_id, namespaced);
     assert_eq!(
         page.events[0].origin_agent_id.as_deref(),
         Some("delegated-fixture")
     );
+    let page = store
+        .mcp_bridge_journal(&owner, &page.cursor, 1)
+        .await
+        .unwrap();
+    assert_eq!(page.events[0].message_id, maximum);
 }
 
 #[tokio::test]

@@ -88,6 +88,15 @@ fn identifier(value: &str, max: usize) -> bool {
             .all(|b| b.is_ascii_alphanumeric() || b"_.-".contains(&b))
 }
 
+// V1's requestedMessageId allows namespaced IDs in addition to generated UUIDs.
+fn message_identifier(value: &str) -> bool {
+    !value.is_empty()
+        && value.len() <= 160
+        && value
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || b"_.:-".contains(&b))
+}
+
 async fn insert(conn: &mut SqliteConnection, owner: &str, change: &JournalChange) -> Result<()> {
     sqlx::query(
         "INSERT INTO mcp_bridge_changes(owner_id,cursor,thread_id,message_id,kind,origin_agent_id)
@@ -118,7 +127,7 @@ pub(super) async fn import(
         || source.changes.iter().enumerate().any(|(i, event)| {
             event.cursor != source.after + i as i64 + 1
                 || !identifier(&event.thread_id, 128)
-                || !identifier(&event.message_id, 128)
+                || !message_identifier(&event.message_id)
                 || !event
                     .origin_agent_id
                     .as_deref()
