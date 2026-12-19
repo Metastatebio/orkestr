@@ -1,0 +1,337 @@
+{
+  "about": "Thin orkestr CLI contract. 'legacy-*' probes are command lines the older CLI accepted; 'ref-*' probes are invocations still written in host wrappers, skills or helper comments, and must fail closed with a named replacement until each reference is rewritten.",
+  "cli": [
+    {
+      "id": "routes-map",
+      "argv": [
+        "routes"
+      ],
+      "expect": {
+        "exit": 0
+      }
+    },
+    {
+      "id": "help",
+      "argv": [
+        "--help"
+      ],
+      "expect": {
+        "exit": 0
+      }
+    },
+    {
+      "id": "unknown-command",
+      "argv": [
+        "frobnicate"
+      ],
+      "expect": {
+        "exit": 2,
+        "code": "unknown_command"
+      }
+    },
+    {
+      "id": "legacy-list",
+      "argv": [
+        "list",
+        "--json"
+      ],
+      "expect": {
+        "exit": 64,
+        "code": "v1_cli_retired"
+      }
+    },
+    {
+      "id": "legacy-status",
+      "argv": [
+        "status"
+      ],
+      "expect": {
+        "exit": 64,
+        "code": "v1_cli_retired"
+      }
+    },
+    {
+      "id": "legacy-serve",
+      "argv": [
+        "serve",
+        "--open"
+      ],
+      "expect": {
+        "exit": 64,
+        "code": "v1_cli_retired"
+      }
+    },
+    {
+      "id": "legacy-update",
+      "argv": [
+        "update",
+        "--track-main"
+      ],
+      "expect": {
+        "exit": 64,
+        "code": "v1_cli_retired"
+      }
+    },
+    {
+      "id": "legacy-thread-create",
+      "argv": [
+        "thread",
+        "create",
+        "Synthetic"
+      ],
+      "expect": {
+        "exit": 64,
+        "code": "v1_cli_retired"
+      }
+    },
+    {
+      "id": "legacy-wake",
+      "argv": [
+        "wake",
+        "synthetic-thread"
+      ],
+      "expect": {
+        "exit": 64,
+        "code": "v1_cli_retired"
+      }
+    },
+    {
+      "id": "legacy-security-challenges",
+      "argv": [
+        "security",
+        "challenges"
+      ],
+      "expect": {
+        "exit": 64,
+        "code": "v1_cli_retired"
+      }
+    },
+    {
+      "id": "legacy-setup",
+      "argv": [
+        "setup",
+        "status"
+      ],
+      "expect": {
+        "exit": 64,
+        "code": "v1_cli_retired"
+      }
+    },
+    {
+      "id": "legacy-mailboxes",
+      "argv": [
+        "mailboxes",
+        "list"
+      ],
+      "expect": {
+        "exit": 64,
+        "code": "v1_cli_retired"
+      }
+    },
+    {
+      "id": "legacy-jobs-run",
+      "argv": [
+        "jobs",
+        "run"
+      ],
+      "expect": {
+        "exit": 64,
+        "code": "v1_cli_retired"
+      }
+    },
+    {
+      "id": "legacy-doctor-timers",
+      "argv": [
+        "doctor",
+        "timers"
+      ],
+      "expect": {
+        "exit": 64,
+        "code": "v1_cli_retired"
+      }
+    },
+    {
+      "id": "legacy-watch",
+      "argv": [
+        "watch",
+        "synthetic-thread"
+      ],
+      "expect": {
+        "exit": 64,
+        "code": "v1_cli_retired"
+      }
+    },
+    {
+      "id": "ref-whereiam-json",
+      "argv": [
+        "whereiam",
+        "--json"
+      ],
+      "expect": {
+        "exit": 2,
+        "code": "invalid_base_url"
+      }
+    },
+    {
+      "id": "ref-whereiam-no-conversation",
+      "argv": [
+        "whereiam",
+        "--v2-url",
+        "http://127.0.0.1:9"
+      ],
+      "expect": {
+        "exit": 2,
+        "code": "invalid_conversation"
+      }
+    },
+    {
+      "id": "ref-api-session-message",
+      "argv": [
+        "api-session",
+        "message",
+        "Synthetic update"
+      ],
+      "expect": {
+        "exit": 64,
+        "code": "v1_cli_retired"
+      }
+    },
+    {
+      "id": "ref-api-session-bind",
+      "argv": [
+        "api-session",
+        "bind",
+        "--cwd",
+        "/tmp"
+      ],
+      "expect": {
+        "exit": 64,
+        "code": "v1_cli_retired"
+      }
+    },
+    {
+      "id": "ref-send-no-reply",
+      "argv": [
+        "send",
+        "synthetic-thread",
+        "frame",
+        "--no-reply-whatsapp"
+      ],
+      "expect": {
+        "exit": 64,
+        "code": "v1_cli_retired"
+      }
+    },
+    {
+      "id": "ref-timers",
+      "argv": [
+        "timers",
+        "list"
+      ],
+      "expect": {
+        "exit": 64,
+        "code": "v1_cli_retired"
+      }
+    },
+    {
+      "id": "ref-vault-exec",
+      "argv": [
+        "vault",
+        "exec",
+        "synthetic"
+      ],
+      "expect": {
+        "exit": 64,
+        "code": "v1_cli_retired"
+      }
+    },
+    {
+      "id": "ref-desktop-share",
+      "argv": [
+        "desktop",
+        "share",
+        "synthetic-desk"
+      ],
+      "expect": {
+        "exit": 64,
+        "code": "v1_cli_retired"
+      }
+    },
+    {
+      "id": "ref-security-approve",
+      "argv": [
+        "security",
+        "approve",
+        "synthetic-challenge"
+      ],
+      "expect": {
+        "exit": 64,
+        "code": "v1_cli_retired"
+      }
+    },
+    {
+      "id": "ref-whatsapp-bind-thread",
+      "argv": [
+        "whatsapp",
+        "bind-thread",
+        "--thread",
+        "synthetic"
+      ],
+      "expect": {
+        "exit": 64,
+        "code": "v1_cli_retired"
+      }
+    },
+    {
+      "id": "ref-sanitizer-check",
+      "argv": [
+        "sanitizer",
+        "check",
+        "--action",
+        "external.action",
+        "--text",
+        "synthetic"
+      ],
+      "expect": {
+        "exit": 2,
+        "code": "sanitizer_unavailable"
+      }
+    },
+    {
+      "id": "post-needs-credential-file",
+      "argv": [
+        "post",
+        "--v2-url",
+        "http://127.0.0.1:9",
+        "--conversation",
+        "00000000-0000-4000-8000-000000000001",
+        "--author",
+        "coordinator",
+        "--text",
+        "x"
+      ],
+      "expect": {
+        "exit": 2,
+        "code": "credential_file_required"
+      }
+    },
+    {
+      "id": "post-bad-author",
+      "argv": [
+        "post",
+        "--v2-url",
+        "http://127.0.0.1:9",
+        "--conversation",
+        "00000000-0000-4000-8000-000000000001",
+        "--author",
+        "owner",
+        "--text",
+        "x"
+      ],
+      "expect": {
+        "exit": 2,
+        "code": "invalid_author"
+      }
+    }
+  ]
+}

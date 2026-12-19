@@ -8,6 +8,7 @@ Operator and CI helper scripts: hygiene scanner, README and code-map checks, des
 
 - `ci_hygiene.py`, `ci_rust_module_size.py`, `gen_code_map.py`, `check_readmes.py`
 - `agent_timer.py`, `desktop_*.py`
+- `orkestr_cli.py` (the thin `orkestr` command; one switch per Core surface) and `v1_surface_probe.py` (HTTP and CLI contract probes for the public app, UI and CLI switch)
 - `operator-alerts/` (systemd units)
 
 ## Depends on / used by
