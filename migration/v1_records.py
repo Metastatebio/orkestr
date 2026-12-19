@@ -132,19 +132,15 @@ def bridge_source(data):
     ):
         flags |= 8
     value = data.get('source')
-    # V1's registry stores String(source || "") verbatim. Its MCP projection
-    # then trims and lowercases that string to classify the actor.
-    source = js_string(value) if js_truthy(value) else ''
-    trimmed = source.strip(JS_SPACE)
-    actor_source = trimmed.lower()
+    # V1 stores String(source || "") verbatim, without a source-specific limit.
+    # Its MCP projection trims and lowercases the value to classify the actor.
+    source = _utf8(js_string(value), 'invalid_source') if js_truthy(value) else ''
+    actor_source = source.strip(JS_SPACE).lower()
     if actor_source in BRIDGE_AGENT_SOURCES:
         agent = data.get('bridgeAgentId') or ''
         if agent and (not isinstance(agent, str) or not BRIDGE_AGENT_ID.fullmatch(agent)):
             raise Skip('invalid_bridge_agent_id')
         return f'v1:{flags:x}d:{actor_source}:{agent}'
-    if len(_utf8(source, 'invalid_source').encode('utf-8')) > 64:
-        raise Skip('invalid_source')
-    _clean(trimmed, 64, 'invalid_source')
     return f'v1:{flags:x}s:{source}'
 
 

@@ -89,18 +89,8 @@ impl ArchivedMessage {
             Some((_, source, Some(agent))) => {
                 optional(&self.source_kind, 7 + source.len() + agent.len())
             }
-            Some((_, source, None)) => {
-                // V1 stores the source verbatim and trims it for MCP reads.
-                // Count the original UTF-8 bytes and permit whitespace that
-                // its projection strips from the edges.
-                source.len() <= 64
-                    && !source
-                        .trim_matches(|c: char| {
-                            (c.is_whitespace() && c != '\u{0085}') || c == '\u{feff}'
-                        })
-                        .chars()
-                        .any(char::is_control)
-            }
+            // V1 stores the source verbatim without a source-specific limit.
+            Some((_, _, None)) => true,
             None => optional(&self.source_kind, 64),
         };
         label(&self.source_message_id, 256)
