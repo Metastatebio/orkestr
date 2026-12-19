@@ -74,6 +74,8 @@ fn review_evidence(proposed: &RegisteredCapability) -> ReviewEvidence {
         owner_approval_key_id: None,
         owner_approval_carried_from: None,
         release_statement: None,
+        package_manifest: None,
+        package_manifest_sha256: None,
     }
 }
 
@@ -1075,6 +1077,7 @@ fn statement(
         "expires_at_ms": now_ms() + 3_600_000,
         "capabilities": [{"id": manifest.id, "version": manifest.version,
                           "manifest_sha256": crate::digest(&json(&proposal.manifest).unwrap()),
+                          "package_manifest_sha256": crate::digest(&json(&proposal.manifest).unwrap()),
                           "approved_permissions_sha256": scope}]
     });
     edit(&mut body);
@@ -1128,7 +1131,7 @@ async fn release_statement_co_signs_a_carried_upgrade() {
     approved_release(&store, &chat).await;
     let second = release(&chat, 6175, &[]);
     let lock = proof("release lock r6175");
-    let refused: [(&str, StatementEdit); 10] = [
+    let refused: [(&str, StatementEdit); 11] = [
         ("version", |body| {
             body["capabilities"][0]["version"] = json!("1.0.6176")
         }),
@@ -1151,6 +1154,9 @@ async fn release_statement_co_signs_a_carried_upgrade() {
         }),
         ("other manifest", |body| {
             body["capabilities"][0]["manifest_sha256"] = json!("d".repeat(64))
+        }),
+        ("other package manifest", |body| {
+            body["capabilities"][0]["package_manifest_sha256"] = json!("e".repeat(64))
         }),
         // The validity window cannot overflow into an unbounded statement.
         ("signed at the minimum", |body| {
@@ -1245,6 +1251,103 @@ async fn release_statement_binds_the_full_proposed_manifest() {
     }
 }
 
+/// Carried review of a proposal built from this packaged `orkestr.json`.
+async fn review_packaged(
+    store: &Store,
+    proposal: &CapabilityProposal,
+    sequence: u64,
+    packaged: &str,
+) -> Result<RegisteredCapability> {
+    let proposed = proposed(store, proposal).await;
+    let evidence = ReviewEvidence {
+        source_commit: format!("{sequence:040x}").try_into().unwrap(),
+        owner_approval: None,
+        package_manifest: Some(packaged.to_owned()),
+        ..review_evidence(&proposed)
+    };
+    let (issuers, mut signed) =
+        signed_action(store, proposal, LifecycleAction::Review { evidence }).await;
+    signed.owner_signature = None;
+    store
+        .apply_capability_train_action(
+            &issuers,
+            &signed,
+            async |_| Ok(()),
+            |_, _| Ok(()),
+            || Ok(()),
+        )
+        .await
+}
+
+#[tokio::test]
+async fn install_names_the_packaged_manifest_under_the_grant_overlay() {
+    let (_scratch, store, chat, _) = fixture().await;
+    approved_release(&store, &chat).await;
+    // The package ships without chat grants; the train proposes it with the
+    // predecessor's approved grant scope added.
+    let overlaid = release(&chat, 6175, &[]);
+    let raw = |edit: StatementEdit| {
+        let mut body = serde_json::to_value(&overlaid.manifest).unwrap();
+        body["grants"]["chats"] = json!([]);
+        edit(&mut body);
+        body.to_string()
+    };
+    let packaged = raw(|_| ());
+    // A packaged file that differs in anything but the grant scope is refused.
+    let refused: [(&str, String); 3] = [
+        (
+            "health",
+            raw(|body| body["health"]["stale_after"] = json!("5m")),
+        ),
+        (
+            "permissions",
+            raw(|body| body["permissions"] = json!(["core:read:fixture"])),
+        ),
+        ("not a manifest", "{\"grants\":{}}".into()),
+    ];
+    for (name, packaged) in refused {
+        let result = review_packaged(&store, &overlaid, 6175, &packaged).await;
+        assert!(matches!(result, Err(EVIDENCE)), "{name}: {result:?}");
+    }
+    let reviewed = review_packaged(&store, &overlaid, 6175, &packaged)
+        .await
+        .unwrap();
+    let review = reviewed.review.clone().unwrap();
+    assert_eq!(review.owner_approval, Some(Uuid::from_u128(42)));
+    assert!(review.package_manifest.is_none());
+    let package_manifest = review.package_manifest_sha256.unwrap();
+    assert_eq!(package_manifest.as_str(), crate::digest(&packaged));
+    assert_ne!(package_manifest, reviewed.manifest_sha256);
+
+    // Install evidence must name the packaged file, not the overlaid manifest.
+    let package = PackageEvidence {
+        version: overlaid.manifest.v1().version.clone(),
+        manifest_sha256: reviewed.manifest_sha256.clone(),
+        source_commit: review.source_commit,
+        package_sha256: proof("package r6175"),
+        release_lock_sha256: proof("release lock r6175"),
+    };
+    assert!(matches!(
+        change(
+            &store,
+            &overlaid,
+            LifecycleAction::Install {
+                evidence: package.clone()
+            }
+        )
+        .await,
+        Err(EVIDENCE)
+    ));
+    let package = PackageEvidence {
+        manifest_sha256: package_manifest,
+        ..package
+    };
+    let active = install_release(&store, &overlaid, &package, &chat)
+        .await
+        .unwrap();
+    assert_eq!(active.status.lifecycle, CapabilityLifecycle::Active);
+}
+
 #[tokio::test]
 async fn core_alone_records_approval_provenance() {
     let (_scratch, store, chat, _) = fixture().await;
@@ -1272,6 +1375,10 @@ async fn core_alone_records_approval_provenance() {
         },
         ReviewEvidence {
             release_statement: Some(release),
+            ..review_evidence(&proposed)
+        },
+        ReviewEvidence {
+            package_manifest_sha256: Some(proof("packaged")),
             ..review_evidence(&proposed)
         },
     ] {
