@@ -25,7 +25,7 @@ function session(history: Map<string, ProviderMessage[]>, settled: Set<string>) 
   const replayed: string[] = [];
   const fetched: [string, number][] = [];
   const replay: ReplaySession = {
-    signal: new AbortController().signal,
+    signal: new AbortController().signal, hold() {}, release() {},
     async replay(item) {
       replayed.push(item.id._serialized);
       return settled.has(item.id._serialized);
@@ -57,7 +57,7 @@ test('recovery seeds from the cut cursor, advances over final results in order a
   const stateFile = join(stateDirectory, RECOVERY_STATE_FILE);
   assert.equal((await stat(stateFile)).mode & 0o777, 0o600);
   assert.deepEqual(JSON.parse(await readFile(stateFile, 'utf8')), {
-    format: RECOVERY_STATE_FORMAT, account_id: 'synthetic-account',
+    format: RECOVERY_STATE_FORMAT, account_id: 'synthetic-account', generation: null,
     chats: {
       [busy]: { after_ms: T * 1000, boundary_ids: [] }, [group]: { after_ms: T * 1000, boundary_ids: ['b1'] },
       '777@c.us': { after_ms: 0, boundary_ids: [] },
@@ -71,7 +71,7 @@ test('recovery seeds from the cut cursor, advances over final results in order a
   ]);
   const fake = session(history, new Set(['a', 'c', 'x2', 'x3', 'x4', 'x5', 'x6']));
   recovery.ready(fake.replay);
-  assert.deepEqual(await recovery.lastPass, { chats: 2, replayed: 8, settled: 7, failed: 1, windowExceeded: 1 });
+  assert.deepEqual(await recovery.lastPass, { chats: 2, replayed: 8, settled: 8, failed: 1, windowExceeded: 1 });
   // b1 is in the boundary. The self-sent s is never fed, and the unfinished b holds the cursor before c.
   assert.deepEqual(fake.replayed, ['a', 'b', 'c', 'x2', 'x3', 'x4', 'x5', 'x6']);
   assert.deepEqual(fake.fetched, [[group, 5], [busy, 5], ['777@c.us', 5]]);
@@ -105,4 +105,56 @@ test('recovery refuses invalid state, a missing cut cursor and a shared state di
   await assert.rejects(InboundRecovery.open(options), { message: 'invalid_recovery_state' });
   await chmod(stateDirectory, 0o755);
   await assert.rejects(InboundRecovery.open(options), { message: 'invalid_recovery_state_directory' });
+});
+
+test('a newer cut generation replaces the chats it lists and a stale or unversioned cut is not applied', async t => {
+  const dir = await temporaryDirectory(t);
+  const stateDirectory = join(dir, 'state');
+  await mkdir(stateDirectory, { mode: 0o700 });
+  const cutCursor = join(dir, 'cut-cursor.json');
+  const writeCut = (value: unknown) => writeFile(cutCursor, JSON.stringify(value));
+  const firstCut = {
+    format: CUT_CURSOR_FORMAT, generation: T * 1000,
+    chats: { [group]: { after_ms: T * 1000, boundary_ids: [] }, [busy]: { after_ms: T * 1000, boundary_ids: [] } },
+  };
+  await writeCut(firstCut);
+  const lines: string[] = [];
+  const options = { accountId: 'synthetic-account', stateDirectory, cutCursor, maxMessagesPerChat: 50, log: (line: string) => lines.push(line) };
+  const recovery = await InboundRecovery.open(options);
+  assert.equal(recovery.generation, T * 1000);
+  const history = new Map([[group, [message('a', T + 1), message('b', T + 2)]], [busy, [message('y', T + 3, busy)]]]);
+  recovery.ready(session(history, new Set(['a', 'b', 'y'])).replay);
+  await recovery.lastPass;
+  assert.deepEqual(recovery.cursors().get(group), { after_ms: (T + 2) * 1000, boundary_ids: ['b'] });
+
+  // After a rollback, the previous transport handled more input. The second cut lists the group only.
+  await writeCut({ format: CUT_CURSOR_FORMAT, generation: (T + 600) * 1000, chats: { [group]: { after_ms: (T + 500) * 1000, boundary_ids: ['z'] } } });
+  const second = await InboundRecovery.open(options);
+  assert.equal(second.generation, (T + 600) * 1000);
+  assert.deepEqual(second.cursors(), new Map([
+    [group, { after_ms: (T + 500) * 1000, boundary_ids: ['z'] }], [busy, { after_ms: (T + 3) * 1000, boundary_ids: ['y'] }],
+  ]));
+  assert(lines.includes('whatsapp_leaf recovery_cut_applied chats=1'));
+
+  // A stale cut, including the first one again, leaves the stored state alone.
+  for (const stale of [firstCut, { ...firstCut, generation: (T + 600) * 1000 }]) {
+    await writeCut(stale);
+    const reopened = await InboundRecovery.open(options);
+    assert.deepEqual([reopened.generation, reopened.cursors()], [second.generation, second.cursors()]);
+  }
+  await writeCut({ format: CUT_CURSOR_FORMAT, chats: {} });
+  await assert.rejects(InboundRecovery.open(options), { message: 'cut_cursor_generation_required' });
+  await writeCut({ ...firstCut, generation: 0 });
+  await assert.rejects(InboundRecovery.open(options), { message: 'invalid_cut_cursor' });
+});
+
+test('flush waits for the cursor of a newly bound chat to reach disk', async t => {
+  const dir = await temporaryDirectory(t);
+  const stateDirectory = join(dir, 'state');
+  await mkdir(stateDirectory, { mode: 0o700 });
+  const recovery = await InboundRecovery.open({ accountId: 'synthetic-account', stateDirectory, cutCursor: null, maxMessagesPerChat: 50, log: () => {} });
+  void recovery.bound(group, message('first', T));
+  await recovery.flush();
+  const state = JSON.parse(await readFile(join(stateDirectory, RECOVERY_STATE_FILE), 'utf8'));
+  assert.deepEqual(state.chats, { [group]: { after_ms: T * 1000 - 1, boundary_ids: [] } });
 });

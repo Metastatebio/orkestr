@@ -73,10 +73,11 @@ function mockBrowser(t: TestContext, events: string[], start: (client: Client) =
   return browser;
 }
 
-function run(configPath: string) {
+function run(t: TestContext, configPath: string) {
   const lines: string[] = [];
   const logged = new EventEmitter();
   const shutdown = new AbortController();
+  t.after(() => shutdown.abort());
   const exit = runLeaf({
     env: { ORKESTR_WA_LEAF_CONFIG: configPath }, signal: shutdown.signal, backoffMs: [20],
     log: line => { lines.push(line); logged.emit('line'); },
@@ -96,7 +97,7 @@ function run(configPath: string) {
 test('the supervisor closes the old session before Core grants a higher epoch', { timeout: 20_000 }, async t => {
   const fixture = await leaf(t);
   const browser = mockBrowser(t, fixture.events);
-  const leafRun = run(fixture.configPath);
+  const leafRun = run(t, fixture.configPath);
   await leafRun.line(/^whatsapp_leaf state=ready epoch=1$/);
   fixture.core.connections[0]!.socket.destroy();
   await leafRun.line(/^whatsapp_leaf state=ready epoch=2$/);
@@ -124,7 +125,7 @@ test('an ACK under epoch 2 carries the Core IDs of a send whose result Core lost
     notify!();
     return new Promise<ProviderMessage>(settle => { release = settle; });
   });
-  const leafRun = run(fixture.configPath);
+  const leafRun = run(t, fixture.configPath);
   await leafRun.line(/^whatsapp_leaf state=ready epoch=1$/);
   const first = fixture.core.connections[0]!;
   fixture.core.send(first, {
@@ -159,9 +160,13 @@ test('an ACK under epoch 2 carries the Core IDs of a send whose result Core lost
   assert.equal(await leafRun.exit, EXIT_OK);
 });
 
-test('recovery replays messages after the cut once, with live event IDs, and nothing on later reconnects', { timeout: 30_000 }, async t => {
+async function until(check: () => boolean | Promise<boolean>) {
+  while (!await check()) await delay(10);
+}
+
+test('recovery replays history before live messages, confirms each by receipt and replays nothing later', { timeout: 30_000 }, async t => {
   const fixture = await leaf(t, {
-    format: CUT_CURSOR_FORMAT,
+    format: CUT_CURSOR_FORMAT, generation: T * 1000,
     chats: { [group]: { after_ms: T * 1000, boundary_ids: ['b1'] }, [direct]: { after_ms: (T + 10) * 1000, boundary_ids: ['d2'] } },
   });
   const browser = mockBrowser(t, fixture.events);
@@ -172,49 +177,90 @@ test('recovery replays messages after the cut once, with live event IDs, and not
     ]],
     [direct, [providerMessage('d1', T + 9, { chat: direct }), providerMessage('d2', T + 10, { chat: direct })]],
   ]);
+  let fetching: (() => void) | undefined;
+  let release: (() => void) | undefined;
+  const started = new Promise<void>(resolve => { fetching = resolve; });
+  const held = new Promise<void>(resolve => { release = resolve; });
   t.mock.method(whatsapp.Client.prototype, 'getChatById', async (chat: string) => ({
-    fetchMessages: async ({ limit }: { limit: number }) => (history.get(chat) ?? []).slice(-limit),
+    fetchMessages: async ({ limit }: { limit: number }) => {
+      if (chat === group && fetching) {
+        fetching();
+        fetching = undefined;
+        await held;
+      }
+      return (history.get(chat) ?? []).slice(-limit);
+    },
   }) as unknown as Chat);
-  const providerIds = (requests: Record<string, unknown>[]) => requests.map(r => r.provider_message_id);
+  const initial = (requests: Record<string, unknown>[]) => requests.filter(r => r.replay_only !== true).map(r => r.provider_message_id);
+  const lookups = (requests: Record<string, unknown>[]) => requests.filter(r => r.replay_only === true).map(r => r.provider_message_id);
   const cursor = async () => JSON.parse(await readFile(fixture.stateFile, 'utf8')).chats;
-  const seeded = { [direct]: { after_ms: (T + 10) * 1000, boundary_ids: ['d2'] }, [group]: { after_ms: T * 1000, boundary_ids: ['b1'] } };
-  const leafRun = run(fixture.configPath);
+  const leafRun = run(t, fixture.configPath);
 
-  await leafRun.line(/^whatsapp_leaf recovery /);
+  // A live message arrives after the history snapshot, while the fetch is still running. It waits.
+  await started;
+  const live = providerMessage('L1', T + 9);
+  browser.clients[0]!.emit('message_create', live);
+  await delay(50);
   const [first] = fixture.core.connections;
-  assert.deepEqual(providerIds(fixture.core.observed(first!)), ['b2', 'g1', 'g2']);
-  assert.deepEqual(providerIds(fixture.core.inboundEvents(first!)), ['b2', 'g1', 'g2']);
-  // Core reserved them, but the completions are not yet confirmed by a receipt.
-  assert.deepEqual(await cursor(), seeded);
+  assert.deepEqual(fixture.core.observed(first!), []);
+  release!();
+  await leafRun.line(/^whatsapp_leaf recovery /);
+  history.get(group)!.push(live);
+  await until(() => lookups(fixture.core.observed(first!)).includes('L1'));
+  assert.deepEqual(initial(fixture.core.observed(first!)), ['b2', 'g1', 'g2', 'L1']);
+  assert.deepEqual(fixture.core.inboundEvents(first!).map(r => r.provider_message_id), ['b2', 'g1', 'g2', 'L1']);
+  // Each completion is confirmed by its receipt in the same session.
+  assert.deepEqual(lookups(fixture.core.observed(first!)).sort(), ['L1', 'b2', 'g1', 'g2']);
+  await until(async () => (await cursor())[group].after_ms === (T + 9) * 1000);
+  assert.deepEqual(await cursor(), {
+    [direct]: { after_ms: (T + 10) * 1000, boundary_ids: ['d2'] }, [group]: { after_ms: (T + 9) * 1000, boundary_ids: ['L1'] },
+  });
 
   first!.socket.destroy();
   await leafRun.line(/^whatsapp_leaf recovery /, 2);
   const second = fixture.core.connections[1]!;
-  assert.deepEqual(providerIds(fixture.core.observed(second)), ['b2', 'g1', 'g2']);
-  assert.deepEqual(fixture.core.inboundEvents(second), []);
-  assert.deepEqual(await cursor(), { ...seeded, [group]: { after_ms: (T + 3) * 1000, boundary_ids: ['g2'] } });
-
-  second.socket.destroy();
-  await leafRun.line(/^whatsapp_leaf recovery /, 3);
-  const third = fixture.core.connections[2]!;
-  assert.deepEqual(fixture.core.observed(third), []);
+  assert.deepEqual(fixture.core.observed(second), []);
   assert(leafRun.lines.includes('whatsapp_leaf recovery chats=2 replayed=0 settled=0 failed=0 window_exceeded=0'));
 
-  // A live callback for a replayed message uses the same event ID.
+  // A live callback for a replayed message uses the same event ID, and Core's receipt skips the completion.
   const replayed = new Map(fixture.core.observed(first!).map(r => [r.provider_message_id, r.event_id]));
   const observed = once(fixture.core, 'request');
-  browser.clients[2]!.emit('message_create', providerMessage('g1', T + 1));
+  browser.clients[1]!.emit('message_create', providerMessage('g1', T + 1));
   await observed;
   await delay(50);
-  const live = fixture.core.observed(third);
-  assert.deepEqual(live.map(r => [r.provider_message_id, r.event_id]), [['g1', replayed.get('g1')]]);
-  assert.deepEqual(fixture.core.inboundEvents(third), []);
+  assert.deepEqual(fixture.core.observed(second).map(r => [r.provider_message_id, r.event_id]), [['g1', replayed.get('g1')]]);
+  assert.deepEqual(fixture.core.inboundEvents(second), []);
 
   const events = fixture.core.connections.flatMap(connection => fixture.core.inboundEvents(connection));
-  assert.equal(events.length, 3);
-  assert.equal(new Set(events.map(e => e.event_id)).size, 3);
+  assert.equal(new Set(events.map(e => e.event_id)).size, events.length);
   assert.equal(((await stat(fixture.stateFile)).mode & 0o777), 0o600);
   assert.equal(browser.maxActive, 1);
+  leafRun.shutdown.abort();
+  assert.equal(await leafRun.exit, EXIT_OK);
+});
+
+test('live traffic advances the cursor, so a reconnect after many live messages raises no window alert', { timeout: 30_000 }, async t => {
+  const fixture = await leaf(t, { format: CUT_CURSOR_FORMAT, generation: T * 1000, chats: { [group]: { after_ms: T * 1000, boundary_ids: [] } } });
+  const browser = mockBrowser(t, fixture.events);
+  const history: ProviderMessage[] = [];
+  t.mock.method(whatsapp.Client.prototype, 'getChatById', async () => ({
+    fetchMessages: async ({ limit }: { limit: number }) => history.slice(-limit),
+  }) as unknown as Chat);
+  const leafRun = run(t, fixture.configPath);
+  await leafRun.line(/^whatsapp_leaf recovery /);
+  // More live messages than one recovery window holds.
+  for (let n = 1; n <= 120; n++) {
+    const message = providerMessage(`live-${n}`, T + n);
+    history.push(message);
+    browser.clients[0]!.emit('message_create', message);
+  }
+  await until(async () => JSON.parse(await readFile(fixture.stateFile, 'utf8')).chats[group].after_ms === (T + 120) * 1000);
+  fixture.core.connections[0]!.socket.destroy();
+  await leafRun.line(/^whatsapp_leaf recovery /, 2);
+  assert.equal(leafRun.lines.filter(line => line.startsWith('whatsapp_leaf recovery ')).at(-1),
+    'whatsapp_leaf recovery chats=1 replayed=0 settled=0 failed=0 window_exceeded=0');
+  assert(!leafRun.lines.some(line => line.includes('recovery_window_exceeded')));
+  assert.equal(fixture.core.inboundEvents(fixture.core.connections[0]!).length, 120);
   leafRun.shutdown.abort();
   assert.equal(await leafRun.exit, EXIT_OK);
 });
@@ -226,7 +272,7 @@ for (const [name, start] of [
   test(`authentication required after ${name} exits 78 without reopening`, { timeout: 20_000 }, async t => {
     const fixture = await leaf(t);
     const browser = mockBrowser(t, fixture.events, start);
-    const leafRun = run(fixture.configPath);
+    const leafRun = run(t, fixture.configPath);
     assert.equal(await leafRun.exit, EXIT_CONFIG);
     assert.deepEqual(fixture.events, ['grant:1', 'initialize:1', 'destroy:1']);
     assert.equal(browser.active, 0);
@@ -242,7 +288,7 @@ test('a missing LocalAuth profile exits 78 before Chrome starts and without reop
   const fixture = await leaf(t);
   await rm(join(fixture.dir, 'profile', 'session-fixture'), { recursive: true });
   mockBrowser(t, fixture.events, ready, false);
-  const leafRun = run(fixture.configPath);
+  const leafRun = run(t, fixture.configPath);
   assert.equal(await leafRun.exit, EXIT_CONFIG);
   assert.deepEqual(fixture.events, ['grant:1', 'destroy:0']);
   assert(leafRun.lines.includes('ALERT whatsapp_leaf authentication_required'));

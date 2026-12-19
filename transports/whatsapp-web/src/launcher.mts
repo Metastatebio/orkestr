@@ -1,3 +1,4 @@
+import { setTimeout as delay } from 'node:timers/promises';
 import { LEAF_CONFIG_ENV, LeafConfigError, loadLeafConfig } from './config.mjs';
 import { openWhatsAppWeb, type SessionObserver } from './index.mjs';
 import { InboundRecovery } from './recovery.mjs';
@@ -38,8 +39,11 @@ export async function runLeaf({ env, signal, log, backoffMs }: LeafRun): Promise
     },
     ready: session => inbound.ready(session),
     bound: (chatId, message) => inbound.bound(chatId, message),
+    inbound: (chatId, message, final) => inbound.inbound(chatId, message, final),
   };
   const { recovery: _, ...session } = config;
+  // Stored cursors must reach disk before the process exits.
+  const flush = () => Promise.race([inbound.flush(), delay(config.timeoutMs, undefined, { ref: false })]);
   try {
     const outcome = await supervise({
       open: () => openWhatsAppWeb({ ...session, observer }),
@@ -47,6 +51,7 @@ export async function runLeaf({ env, signal, log, backoffMs }: LeafRun): Promise
       // The session waits up to one deadline for an in-flight send, then closes the browser.
       closeTimeoutMs: 2 * config.timeoutMs + 10_000,
     });
+    await flush();
     if (outcome === 'authentication_required') {
       log('ALERT whatsapp_leaf authentication_required');
       return EXIT_CONFIG;
@@ -54,6 +59,7 @@ export async function runLeaf({ env, signal, log, backoffMs }: LeafRun): Promise
     log('whatsapp_leaf state=stopped');
     return EXIT_OK;
   } catch (error) {
+    await flush();
     log(`ALERT whatsapp_leaf exit reason=${failureCode(error)}`);
     return EXIT_TEMPFAIL;
   }
