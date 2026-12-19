@@ -84,8 +84,10 @@ requires the original provider event.
 
 Release 0141, then 0142, then 0143 in separate steps. Migration 0142 provisions
 empty tables. Its guarded rollback is available only before any new row is
-written. The ingress peer is a Core handler for an authenticated Web transport
-listener. Core startup does not bind or enroll it.
+written. The ingress peer serves each connection of the mutual-TLS leaf
+listener. The [route switch](whatsapp-route-switch.md) enrolls every binding of
+the account at once and binds the listener only while Core owns the account.
+Without the route selector, Core startup binds and enrolls nothing.
 
 Before enabling a route, review the following differences against its V1
 policy and verify the corresponding data and transport support.

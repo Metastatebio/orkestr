@@ -399,6 +399,33 @@ impl Store {
         })
     }
 
+    /// A starting Core process cannot still own the previous process's sender
+    /// peer. Retire a persisted grant so its in-flight attempts become unknown.
+    pub async fn retire_stale_whatsapp_sender(&self, account_id: &str) -> Result<bool> {
+        let row: Option<(Option<String>, i64)> = sqlx::query_as(
+            "SELECT peer_grant_id,epoch FROM whatsapp_sender_accounts WHERE account_id=?",
+        )
+        .bind(account_id)
+        .fetch_optional(&self.pool)
+        .await
+        .map_err(db)?;
+        let Some((Some(grant_id), epoch)) = row else {
+            return Ok(false);
+        };
+        let peer = crate::whatsapp::egress::SenderPeer {
+            account_id: account_id.to_owned(),
+            grant_id,
+            epoch,
+        };
+        self.retire_whatsapp_sender(&peer)
+            .await
+            .map_err(|error| match error {
+                orkestr_v2_application::runtime::RuntimeStoreError::Fenced => StoreError::Conflict,
+                _ => StoreError::Unavailable,
+            })?;
+        Ok(true)
+    }
+
     /// Owner and binding of every enabled ingress binding for the account,
     /// for the drain that follows a switch to Core.
     pub async fn whatsapp_route_bindings(

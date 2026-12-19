@@ -1,0 +1,276 @@
+//! Route selector rehearsal over the real mutual-TLS Unix socket: cut to Core,
+//! inbound text and media through the leaf protocol, reversal to Legacy and
+//! a repeated cut that replays the same provider events without duplicates.
+use super::*;
+use crate::whatsapp::listener::tests::{call, Pki};
+use serde_json::{json, Value};
+use sha2::{Digest, Sha256};
+
+const ACCOUNT: &str = "fixture-sender";
+const CHAT: &str = "fixture-group@g.us";
+
+struct Fixture {
+    pki: Pki,
+    store: Store,
+    route: PathBuf,
+}
+
+impl Fixture {
+    async fn new() -> Self {
+        let pki = Pki::new();
+        let store = Store::open(&pki.path("core.sqlite3")).await.unwrap();
+        let conversation = store
+            .setup("synthetic-owner", "synthetic-hash")
+            .await
+            .unwrap();
+        let (owner, _) = store.credentials("synthetic-owner").await.unwrap().unwrap();
+        let manifest = json!({
+            "format": "orkestr-whatsapp-route-manifest-v1",
+            "account_id": ACCOUNT,
+            "peer_id": pki.fingerprint("leaf"),
+            "owner_id": owner.to_string(),
+            "bindings": [{
+                "binding_id": "fixture-binding", "chat_id": CHAT, "chat_kind": "group",
+                "conversation_id": conversation.to_string(), "pending_limit": 8,
+                "attachments_enabled": true,
+                "aliases": [{"sender_id":"owner@c.us","participant_id":"owner","role":"owner","label":"Owner"}]
+            }]
+        });
+        std::fs::write(pki.path("manifest.json"), manifest.to_string()).unwrap();
+        let route = pki.path("route.json");
+        let fixture = Self { pki, store, route };
+        fixture.select("core");
+        fixture
+    }
+
+    fn select(&self, mode: &str) {
+        let config = json!({
+            "format": ROUTE_FORMAT,
+            "mode": mode,
+            "manifest": self.pki.path("manifest.json"),
+            "listener": {
+                "socket": self.pki.path("leaf.sock"),
+                "certificate_chain": self.pki.path("core.pem"),
+                "private_key": self.pki.path("core.key"),
+                "client_ca": self.pki.path("leaf-ca.pem"),
+            }
+        });
+        std::fs::write(&self.route, config.to_string()).unwrap();
+    }
+
+    async fn start(&self) -> WhatsAppRoute {
+        WhatsAppRoute::start(self.store.clone(), &self.route).await
+    }
+
+    async fn owner(&self) -> Option<String> {
+        self.store
+            .whatsapp_route_report(ACCOUNT)
+            .await
+            .unwrap()
+            .owner
+    }
+
+    async fn events(&self) -> i64 {
+        let report = self.store.whatsapp_route_report(ACCOUNT).await.unwrap();
+        report.ingress.values().sum()
+    }
+}
+
+fn observation(epoch: &Value, event: &str, provider_class: &str, media: Value) -> Value {
+    json!({
+        "account_id": ACCOUNT, "chat_id": CHAT, "chat_kind": "group", "session_epoch": epoch,
+        "event_id": event, "provider_message_id": format!("true_{event}_FIXTURE"),
+        "sender_id": "owner@c.us", "from_me": false, "observed_at_ms": "1700000000000",
+        "change": "message", "provider_class": provider_class, "media_kind": media
+    })
+}
+
+fn completion(epoch: &Value, scope: &Value, event: &str, sequence: &Value, change: Value) -> Value {
+    json!({
+        "schema_version": 1, "kind": "inbound_event", "scope": scope, "session_epoch": epoch,
+        "event_id": event, "provider_message_id": format!("true_{event}_FIXTURE"),
+        "observed_at_ms": "1700000000000", "sender_id": "owner@c.us", "from_me": false,
+        "sequence": sequence, "change": change
+    })
+}
+
+/// Text plus one staged document, as the leaf sends them.
+async fn deliver<S>(leaf: &mut S, epoch: &Value) -> (Value, Value)
+where
+    S: tokio::io::AsyncReadExt + tokio::io::AsyncWriteExt + Unpin,
+{
+    let text = call(
+        leaf,
+        "observe_inbound",
+        observation(epoch, "text-1", "chat", Value::Null),
+        &[],
+    )
+    .await
+    .unwrap();
+    let route = &text["value"];
+    let admitted = call(
+        leaf,
+        "complete_inbound",
+        completion(
+            epoch,
+            &route["scope"],
+            "text-1",
+            &route["sequence"],
+            json!({"type":"message","text":"synthetic text","attachments":[]}),
+        ),
+        &[],
+    )
+    .await
+    .unwrap();
+    let media = call(
+        leaf,
+        "observe_inbound",
+        observation(epoch, "doc-1", "document", json!("document")),
+        &[],
+    )
+    .await
+    .unwrap();
+    let route = &media["value"];
+    let bytes = b"synthetic document";
+    let mut attachment = json!({
+        "attachment_id": "file-1", "filename": "fixture.txt", "media_kind": "document",
+        "media_type": "text/plain", "size_bytes": bytes.len().to_string(),
+        "sha256": format!("{:x}", Sha256::digest(bytes))
+    });
+    let staged = call(
+        leaf,
+        "stage_attachment",
+        json!({"scope": route["scope"], "session_epoch": epoch, "event_id": "doc-1", "attachment": attachment}),
+        bytes,
+    )
+    .await
+    .unwrap();
+    attachment["content_ref"] = staged["value"].clone();
+    let document = call(
+        leaf,
+        "complete_inbound",
+        completion(
+            epoch,
+            &route["scope"],
+            "doc-1",
+            &route["sequence"],
+            json!({"type":"message","text":"synthetic caption","attachments":[attachment]}),
+        ),
+        &[],
+    )
+    .await
+    .unwrap();
+    (admitted, document)
+}
+
+#[tokio::test]
+async fn route_cut_reversal_and_repeat_keep_inbound_exactly_once() {
+    let f = Fixture::new().await;
+    let socket = f.pki.path("leaf.sock");
+
+    // Cut: Core owns the account and the leaf completes text and media.
+    let route = f.start().await;
+    assert!(route.listening());
+    assert_eq!(f.owner().await.as_deref(), Some("core"));
+    let mut leaf = f.pki.connect(&socket, Some("leaf")).await.unwrap();
+    let grant = call(
+        &mut leaf,
+        "grant_session",
+        json!({"account_id": ACCOUNT}),
+        &[],
+    )
+    .await
+    .unwrap();
+    assert_eq!(grant["ok"], true, "{grant}");
+    let first = grant["value"]["session_epoch"].clone();
+    let (text, document) = deliver(&mut leaf, &first).await;
+    assert_eq!(text["value"]["disposition"]["state"], "admitted", "{text}");
+    assert_eq!(
+        document["value"]["disposition"]["state"], "admitted",
+        "{document}"
+    );
+    drop(leaf);
+    route.shutdown().await;
+    assert!(!socket.exists());
+
+    // Reversal: Legacy owns the account, no listener, and the old epoch is fenced.
+    f.select("legacy");
+    let reversed = f.start().await;
+    assert!(!reversed.listening());
+    assert!(!socket.exists());
+    let report = f.store.whatsapp_route_report(ACCOUNT).await.unwrap();
+    assert_eq!(report.owner.as_deref(), Some("legacy"));
+    assert!(!report.transport_enabled);
+    assert_eq!(report.ingress.get("admitted"), Some(&2));
+    reversed.shutdown().await;
+
+    // Repeat the cut: the leaf replays both events and Core returns the same receipts.
+    f.select("core");
+    let repeated = f.start().await;
+    let mut leaf = f.pki.connect(&socket, Some("leaf")).await.unwrap();
+    let grant = call(
+        &mut leaf,
+        "grant_session",
+        json!({"account_id": ACCOUNT}),
+        &[],
+    )
+    .await
+    .unwrap();
+    let third = grant["value"]["session_epoch"].clone();
+    assert_ne!(third, first);
+    let stale = call(
+        &mut leaf,
+        "observe_inbound",
+        observation(&first, "text-1", "chat", Value::Null),
+        &[],
+    )
+    .await
+    .unwrap();
+    assert_eq!(stale["ok"], false);
+    let (replayed_text, replayed_document) = deliver(&mut leaf, &third).await;
+    assert_eq!(replayed_text["value"], text["value"]);
+    assert_eq!(replayed_document["value"], document["value"]);
+    assert_eq!(f.events().await, 2);
+    let report = f.store.whatsapp_route_report(ACCOUNT).await.unwrap();
+    assert_eq!(report.ingress.get("admitted"), Some(&2));
+    drop(leaf);
+    repeated.shutdown().await;
+}
+
+#[tokio::test]
+async fn route_refusals_leave_the_account_and_socket_untouched() {
+    let f = Fixture::new().await;
+    let socket = f.pki.path("leaf.sock");
+    // A bad listener key refuses the cut before the owner moves.
+    std::fs::set_permissions(
+        f.pki.path("core.key"),
+        std::os::unix::fs::PermissionsExt::from_mode(0o644),
+    )
+    .unwrap();
+    let refused = f.start().await;
+    assert!(!refused.listening());
+    assert_eq!(f.owner().await.as_deref(), Some("legacy"));
+    assert!(!socket.exists());
+    std::fs::set_permissions(
+        f.pki.path("core.key"),
+        std::os::unix::fs::PermissionsExt::from_mode(0o600),
+    )
+    .unwrap();
+
+    // A manifest that contradicts the enrolled rows refuses as a whole.
+    let mut manifest: Value =
+        serde_json::from_slice(&std::fs::read(f.pki.path("manifest.json")).unwrap()).unwrap();
+    manifest["bindings"][0]["chat_id"] = json!("other-group@g.us");
+    std::fs::write(f.pki.path("manifest.json"), manifest.to_string()).unwrap();
+    assert!(matches!(
+        apply(&f.store, &f.route).await.err(),
+        Some("manifest_conflict")
+    ));
+    std::fs::write(&f.route, b"{\"format\":\"orkestr-whatsapp-route-v1\"}").unwrap();
+    assert!(matches!(
+        apply(&f.store, &f.route).await.err(),
+        Some("config_invalid")
+    ));
+    assert_eq!(f.owner().await.as_deref(), Some("legacy"));
+    assert_eq!(f.events().await, 0);
+}

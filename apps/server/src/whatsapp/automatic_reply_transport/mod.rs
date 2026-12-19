@@ -1,7 +1,7 @@
 //! Translate authorized Core replies and authenticated WhatsApp egress observations.
 //!
 //! The connection owner supplies the exclusive authenticated peer and owns
-//! shutdown on a partial frame. This module has no listener or account enrollment.
+//! shutdown on a partial frame. The route switch owns the listener and account enrollment.
 
 mod reply_files;
 #[cfg(test)]
