@@ -158,6 +158,8 @@ class Ledger:
         self._connections = Connections(self.path)
         self.on_export = on_export
         self.scope = dict(scope)
+        from .reversal_receipts import load_ledger
+        self.reversal_receipts = load_ledger(self.path, self.scope)
         self.max_outstanding = max_outstanding
         # Set by the registry from `fast_reply_policy`: the verified owner of an
         # owner-only chat gets technical notices, everyone else plain ones.
@@ -986,6 +988,10 @@ class Ledger:
         """Oldest unsettled rows first, so an unseen reply never leaves V1's window."""
         rows = []
         with self.connect() as db:
+            if self.reversal_receipts:
+                db.execute("BEGIN IMMEDIATE")
+                from .reversal_receipts import reconcile
+                reconcile(self, db, self.reversal_receipts["receipts"])
             inputs = db.execute("SELECT data FROM inputs WHERE json_extract(data,'$.settled') IS NULL ORDER BY rowid").fetchall()
             for (raw,) in inputs:
                 data = json.loads(raw)
@@ -1038,46 +1044,62 @@ class Ledger:
 
     def acknowledge(self, export_id, ack):
         """Record V1's transport outcome for one export. Never triggers a send."""
-        outcome = ack["outcome"]
         with self.connect() as db:
             db.execute("BEGIN IMMEDIATE")
-            row = db.execute("SELECT seq,input_id,kind,message,outcome,ack FROM exports WHERE export_id=?", (export_id,)).fetchone()
-            if not row:
-                raise LookupError("unknown_export")
-            seq, input_id, kind, message, current, _ = row
-            message = json.loads(message)
-            data = json.loads(db.execute("SELECT data FROM inputs WHERE remote_id=?", (input_id,)).fetchone()[0])
-            if ack.get("parentPublicMessageId") != data["public_id"]:
-                raise Conflict("ack_parent_mismatch")
-            silent = bool(message.get("noReply"))
-            if outcome == "no_reply" and not silent:
-                raise Conflict("ack_outcome_mismatch")
-            if outcome == "delivered" and silent:
-                raise Conflict("no_reply_transported")
-            if outcome == "delivered" and not ack.get("outboxJobId"):
-                raise Conflict("ack_receipt_required")
-            if (data.get("activity_notice") or {}).get("thread_work") and outcome == "delivered":
-                from .activity import delivered_at
-                if delivered_at(json.dumps(ack)) is None:
-                    outcome = "uncertain"
-                    ack = dict(ack, outcome=outcome)
-            if current == outcome:
-                return {"duplicate": True, "sequence": seq, "ackedThrough": self._acked_through(db)}
-            # Late reports for progress retired by its final are recorded, not refused.
-            if current is not None and current not in ("uncertain", "superseded"):
-                raise Conflict("ack_conflict")
-            record = dict(ack, ackedAtMs=int(time.time() * 1000))
-            if (data.get("activity_notice") or {}).get("thread_work"):
-                from .work_delivery import receipt
-                receipt(db, data, record)
-            if current == "superseded":
-                db.execute("UPDATE exports SET ack=? WHERE seq=?", (json.dumps(record), seq))
-                return {"duplicate": False, "sequence": seq, "settled": False, "ackedThrough": self._acked_through(db)}
-            db.execute("UPDATE exports SET outcome=?, ack=? WHERE seq=?", (outcome, json.dumps(record), seq))
-            settled = kind == "final" and outcome in TERMINAL and not data.get("settled")
-            if settled:
-                self._settle(db, data, outcome)
-            return {"duplicate": False, "sequence": seq, "settled": settled, "ackedThrough": self._acked_through(db)}
+            return self._acknowledge_in(db, export_id, ack)
+
+    def _acknowledge_in(self, db, export_id, ack, *, reversal=False):
+        outcome = ack["outcome"]
+        row = db.execute("SELECT seq,input_id,kind,message,outcome,ack FROM exports WHERE export_id=?", (export_id,)).fetchone()
+        if not row:
+            raise LookupError("unknown_export")
+        seq, input_id, kind, message, current, saved_ack = row
+        message = json.loads(message)
+        data = json.loads(db.execute("SELECT data FROM inputs WHERE remote_id=?", (input_id,)).fetchone()[0])
+        if ack.get("parentPublicMessageId") != data["public_id"]:
+            raise Conflict("ack_parent_mismatch")
+        silent = bool(message.get("noReply"))
+        if outcome == "no_reply" and not silent:
+            raise Conflict("ack_outcome_mismatch")
+        if outcome == "delivered" and silent:
+            raise Conflict("no_reply_transported")
+        if outcome == "delivered" and not ack.get("outboxJobId"):
+            raise Conflict("ack_receipt_required")
+        if (data.get("activity_notice") or {}).get("thread_work") and outcome == "delivered":
+            from .activity import delivered_at
+            if delivered_at(json.dumps(ack)) is None:
+                outcome = "uncertain"
+                ack = dict(ack, outcome=outcome)
+        if reversal:
+            from .reversal_receipts import require
+            if outcome == "uncertain":
+                raise Conflict("reversal_ack_uncertain")
+            if current == outcome or current == "superseded" and saved_ack:
+                existing = json.loads(saved_ack) if saved_ack else {}
+                if outcome == "delivered":
+                    require(existing.get("outcome") == outcome
+                            and existing.get("parentPublicMessageId") == ack["parentPublicMessageId"]
+                            and existing.get("connectorMessageIds") == ack["connectorMessageIds"],
+                            "reversal_ack_conflict")
+                elif current != outcome:
+                    require(existing.get("outcome") == outcome, "reversal_ack_conflict")
+        if current == outcome:
+            return {"duplicate": True, "sequence": seq, "ackedThrough": self._acked_through(db)}
+        # Late reports for progress retired by its final are recorded, not refused.
+        if current is not None and current not in ("uncertain", "superseded"):
+            raise Conflict("ack_conflict")
+        record = dict(ack, ackedAtMs=int(time.time() * 1000))
+        if (data.get("activity_notice") or {}).get("thread_work"):
+            from .work_delivery import receipt
+            receipt(db, data, record)
+        if current == "superseded":
+            db.execute("UPDATE exports SET ack=? WHERE seq=?", (json.dumps(record), seq))
+            return {"duplicate": False, "sequence": seq, "settled": False, "ackedThrough": self._acked_through(db)}
+        db.execute("UPDATE exports SET outcome=?, ack=? WHERE seq=?", (outcome, json.dumps(record), seq))
+        settled = kind == "final" and outcome in TERMINAL and not data.get("settled")
+        if settled:
+            self._settle(db, data, outcome)
+        return {"duplicate": False, "sequence": seq, "settled": settled, "ackedThrough": self._acked_through(db)}
 
     def _settle(self, db, data, outcome):
         # Final transport is decided: retire any progress V1 has not reported
