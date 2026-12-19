@@ -20,7 +20,7 @@
     },
     {
       "path": "bin/watch",
-      "payload_sha256": "e864160d88fb9994695cffed8f88090887d1cfd14510d308f8c8e429008b6a65",
+      "payload_sha256": "74b34edc6ebfb73cafd102d148f3655239d4f0519b0c18352ec137f9eacc1b5c",
       "source_path": "ops/timer-stall-watch/orkestr-timer-stall-watch",
       "source_commit": "be0785413c81a102cb2ff9bd7d3b9dc65479234d",
       "source_sha256": "5a295b871936f28d2bf0a42f2257585a6e87540fea41be9a28fd8cef212df77b",
