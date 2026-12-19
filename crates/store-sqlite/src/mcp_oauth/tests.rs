@@ -775,8 +775,16 @@ async fn all_covers_only_the_owners_visible_v1_lineage_conversations() {
     )
     .await;
     let wa_archived = conversation(&store, &owner, Some("fixture-wa")).await;
-    sqlx::query("INSERT INTO whatsapp_chat_provisions(owner_id,request_key,conversation_id,name,v1_thread_id,remote_thread_id,stage,archived,created_at_ms,updated_at_ms) VALUES(?, ?, ?, 'Fixture', 'fixture-wa', 'fixture-wa', 6, 1, 1, 1)")
-        .bind(&owner).bind(Uuid::new_v4().to_string()).bind(&wa_archived).execute(&store.pool).await.unwrap();
+    sqlx::query("INSERT INTO whatsapp_chat_provisions(owner_id,request_key,conversation_id,name,v1_thread_id,remote_thread_id,stage,archived,created_at_ms,updated_at_ms) VALUES(?,?,?,?,?,?,6,1,1,1)")
+        .bind(&owner)
+        .bind(Uuid::new_v4().to_string())
+        .bind(&wa_archived)
+        .bind("Fixture")
+        .bind("fixture-wa")
+        .bind(Uuid::new_v4().to_string())
+        .execute(&store.pool)
+        .await
+        .unwrap();
     for key in [format!("v2:{archived}"), "v1:fixture-thread-4".to_string()] {
         sqlx::query("INSERT INTO sidebar_hidden_entries(owner_id, entry_key, hidden_at_ms) VALUES (?, ?, 1)")
             .bind(&owner)
