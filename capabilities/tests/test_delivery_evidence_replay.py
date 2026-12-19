@@ -4,10 +4,13 @@ from datetime import datetime, timezone
 from functools import partial
 import hashlib
 import json
+import os
 from pathlib import Path
 import sqlite3
+import subprocess
 import sys
 import tempfile
+from types import ModuleType
 import unittest
 from unittest.mock import patch
 
@@ -15,6 +18,9 @@ from test_w1_11e_rewrites import CHAT, OTHER, load, projected
 
 ROOT = Path(__file__).resolve().parents[2]
 NOW = 1_800_000_000
+HOST = os.environ.get('ORKESTR_PARITY_HOST_CHECKOUT')
+COORDINATOR_ORACLE = ('d26411482e6b4e33c2c7b9b255f25b103109a300:'
+                      'host/capabilities/delivery-slo/coordinator_receipts.py')
 
 
 def stamp(at):
@@ -113,26 +119,33 @@ class DeliveryEvidenceReplay(unittest.TestCase):
             data = json.loads(db.execute("SELECT data FROM inputs WHERE public_id='public-final'").fetchone()[0])
             data['first_response'] = dict(remote_id='fast-remote', run_id='fast-fixture', export_id='fast-export')
             db.execute("UPDATE inputs SET data=? WHERE public_id='public-final'", (json.dumps(data),))
-            pseudo = dict(public_id='fast-parent', remote_id='fast-remote',
-                          first_response_for=dict(input_id='remote-2', run_id='fast-fixture'))
-            db.execute('INSERT INTO inputs VALUES(?,?)', ('fast-parent', json.dumps(pseudo)))
+        pseudo = dict(public_id='fast-parent', remote_id='fast-remote',
+                      first_response_for=dict(input_id='remote-2', run_id='fast-fixture'))
+        self.timer_reply(pseudo, 'fast-export', when, timerId='fast')
+
+    def timer_reply(self, pseudo, export, when, **attributes):
+        public, remote = pseudo['public_id'], pseudo['remote_id']
+        local, ids = public + '-answer', [export + '-provider']
+        with closing(sqlite3.connect(self.ledger)) as db, db:
+            db.execute('INSERT INTO inputs VALUES(?,?)', (public, json.dumps(pseudo)))
             db.execute('INSERT INTO exports VALUES(?,?,?,?,?,?,?)',
-                       ('fast-export', 'fast-remote', '{}', 'delivered', None, 'final', 'quick:fixture'))
-        base = 'timer:' + sha(json.dumps(['public-thread', 'fast-parent'], separators=(',', ':'))) + ':0'
+                       (export, remote, '{}', 'delivered', None, 'final', export))
+        base = 'timer:' + sha(json.dumps(['public-thread', public], separators=(',', ':'))) + ':0'
         with closing(sqlite3.connect(self.root / 'timer-proofs.sqlite3')) as db, db:
             db.execute('INSERT INTO timer_notification_proofs VALUES(?,?,?,?,?,?)',
-                       (base, 'public-thread', 'fixture-chat', 'fast-parent', 'fast-answer', 'sent'))
-            db.execute('INSERT INTO timer_notification_receipts VALUES(?,?)', (base, '["fixture-fast-provider"]'))
-        parent = dict(id='fast-parent', source='orkestr-v2-timer', role='user', remoteMessageId='fast-remote',
-                      remoteThreadId='fixture', timerId='fast')
-        answer = dict(id='fast-answer', role='assistant', parentMessageId='fast-parent', remoteMessageId='fast-export',
+                       (base, 'public-thread', 'fixture-chat', public, local, 'sent'))
+            db.execute('INSERT INTO timer_notification_receipts VALUES(?,?)', (base, json.dumps(ids)))
+        parent = dict(id=public, source='orkestr-v2-timer', role='user', remoteMessageId=remote,
+                      remoteThreadId='fixture', **attributes)
+        answer = dict(id=local, role='assistant', parentMessageId=public, remoteMessageId=export,
                       remoteThreadId='fixture', phase='final', deliveryState='delivered',
                       mirrorOutboxJobId='scoped-relay:' + sha(base)[:40],
-                      whatsappMessageIds=['fixture-fast-provider'], deliveredAt=stamp(when))
+                      whatsappMessageIds=ids, deliveredAt=stamp(when))
         with closing(sqlite3.connect(self.v1)) as db, db:
             for index, value in enumerate((parent, answer), start=20):
                 db.execute('INSERT INTO orkestr_thread_messages VALUES(?,?,?,?,?,?)',
                            ('public-thread', value['role'], 'adapter', json.dumps(value), index, stamp(when)))
+        return base
 
     def fetch(self, route, query):
         self.assertEqual(route, 'delivery-intakes')
@@ -192,6 +205,89 @@ class DeliveryEvidenceReplay(unittest.TestCase):
             withheld = product.reconcile(NOW + 10, self.root, self.slo, lambda *_args, **_kw: None)
             self.assertEqual(withheld['counts'], {})
             self.assertEqual(len(withheld['source_errors']), 1)
+
+    def test_explicit_coordinator_reply_follows_scoped_input_and_provider_proof(self):
+        public = '00000000-0000-0000-0000-000000000003'
+        post_key = 'coordinator-input:' + public + ':answer'
+        self.insert(public, NOW - 1050, 1)
+        self.insert('newer-public-input', NOW - 900, 2)
+        pseudo = dict(public_id='coordinator-parent', remote_id='coordinator-remote', post={'id': OTHER})
+        delivered = NOW - 500
+        proof_id = self.timer_reply(pseudo, 'coordinator-export', delivered, postAuthor='coordinator')
+        post = dict(conversation_id=CHAT, post_id=OTHER, author='coordinator', request_key=post_key,
+                    created_ms=delivered * 1000, delivered_ms=delivered * 1000, after_sequence=2,
+                    inbox_parent={'status': 'explicit_unverified'})
+        self.projections['posts'] = [post]
+        product = load('platform.delivery-slo')
+        latency = load('platform.latency-report')
+        pages = projected(self.projections)
+        deltas = []
+        with patch.object(sys, 'path', [str(ROOT / 'compat'), *sys.path]), \
+                patch.object(product, 'pages', pages), \
+                patch.object(product, 'collect', partial(product.collect, fetch=self.fetch)), \
+                patch.object(latency, 'pages', pages), \
+                patch.object(latency, 'collect', partial(latency.collect, fetch=self.fetch)):
+            (self.slo / 'state.json').write_text(json.dumps(dict(
+                incidents={}, activation_at=stamp(NOW - 1800),
+                last_daily=datetime.now(timezone.utc).date().isoformat())))
+            summary = product.reconcile(NOW, self.root, self.slo, lambda msg, wake: deltas.append((msg, wake)))
+            self.assertEqual(summary['counts'], {'delivered_on_time': 1, 'missing_final_over_10min': 1})
+            linked, newer = json.loads((self.slo / 'latest.json').read_bytes())['records']
+            self.assertEqual(linked['public_id'], public)
+            self.assertEqual(linked['evidence']['coordinator_post'], OTHER)
+            self.assertEqual(linked['evidence']['provider_receipts'], 1)
+            self.assertEqual(newer['public_id'], 'newer-public-input')
+            self.assertEqual(newer['status'], 'missing_final_over_10min')
+            state = json.loads((self.slo / 'state.json').read_bytes())
+            self.assertEqual(set(state['incidents']), {'fixture:newer-public-input'})
+            self.assertEqual(sum(bool(wake) for _, wake in deltas), 1)
+            notices = []
+            latency.publish(NOW, self.root, self.report, notices.append)
+            [report] = self.report.glob('*.md')
+            self.assertIn('inputs=2 quick=0 finals=1', report.read_text())
+            self.assertEqual(len(notices), 1)
+
+            if HOST:
+                self.assert_pinned_coordinator_proof(post, pseudo, linked['evidence'])
+
+            def assert_both_missing():
+                counts = product.reconcile(NOW, self.root, self.slo, lambda *_args, **_kw: None)['counts']
+                self.assertEqual(counts, {'missing_final_over_10min': 2})
+
+            # A syntactically valid public ID outside this binding does not
+            # inherit the newer Core sequence anchor, even with a proof.
+            post['request_key'] = 'coordinator-input:00000000-0000-0000-0000-000000000004:answer'
+            assert_both_missing()
+            post['request_key'] = post_key + ':extra'
+            assert_both_missing()
+            post['request_key'] = post_key
+            # A Core delivered timestamp alone cannot verify the explicit link.
+            with closing(sqlite3.connect(self.root / 'timer-proofs.sqlite3')) as db, db:
+                db.execute('DELETE FROM timer_notification_receipts WHERE id=?', (proof_id,))
+            assert_both_missing()
+
+    def assert_pinned_coordinator_proof(self, post, pseudo, evidence):
+        namespace = ModuleType('pinned_coordinator_receipts')
+        source = subprocess.check_output(['git', '-C', HOST, 'show', COORDINATOR_ORACLE])
+        exec(compile(source, COORDINATOR_ORACLE, 'exec'), namespace.__dict__)
+        from delivery_input import read_only, source_rows, timestamp
+
+        with closing(sqlite3.connect(':memory:')) as core, closing(read_only(self.v1)) as v1, \
+                closing(read_only(self.ledger)) as ledger, \
+                closing(read_only(self.root / 'timer-proofs.sqlite3')) as receipts:
+            core.row_factory = sqlite3.Row
+            core.executescript('''CREATE TABLE conversation_posts(conversation_id,author,id,after_sequence,request_key);
+                                  CREATE TABLE reasoning_inbox(conversation_id,message_id,sequence);''')
+            core.execute('INSERT INTO conversation_posts VALUES(?,?,?,?,?)',
+                         (CHAT, 'coordinator', OTHER, post['after_sequence'], post['request_key']))
+            core.executemany('INSERT INTO reasoning_inbox VALUES(?,?,?)',
+                             [(CHAT, row['message_id'], row['sequence']) for row in self.rows])
+            binding = json.loads((self.root / 'bindings/fixture.json').read_bytes())
+            inputs, exports, parents, imports, _ = source_rows(v1, ledger, 'public-thread', NOW - 86_400)
+            self.assertEqual(namespace.coordinator_posts(core, CHAT, inputs), {'message-1': {OTHER}})
+            [final] = exports[pseudo['remote_id'], 'final']
+            self.assertEqual(namespace.post_receipt(final, imports, pseudo, binding, parents, receipts, timestamp),
+                             evidence)
 
 
 if __name__ == '__main__':

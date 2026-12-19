@@ -12,6 +12,9 @@ from delivery_verdict import evaluate
 from lost_inputs import local_reply_times, refusal_of
 
 MAX_INPUTS_PER_BINDING = 20_000
+COORDINATOR_REPLY = re.compile(
+    r'coordinator-input:([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}):answer'
+)
 
 
 def read_only(path):
@@ -187,7 +190,7 @@ def coordinator_receipt(post, candidates, exports, imports, binding, parents, ti
                 choices.append(proof)
     if choices:
         return min(choices, key=lambda row: row['delivered_at'])
-    if post['delivered_ms'] is not None:
+    if post['inbox_parent']['status'] == 'sequence_anchor' and post['delivered_ms'] is not None:
         proof = dict(verified=True, delivered_at=post['delivered_ms'] / 1000,
                      coordinator_post=post['post_id'], core_sequence_parent=True)
         if valid_receipt(proof, arrived, now):
@@ -203,10 +206,23 @@ def audit_binding(relay, transport, timer_proofs, binding, rows, core, posts, se
         if (value.get('post') or {}).get('id'):
             pseudo_posts[value['post']['id']].append(value)
     by_parent = defaultdict(list)
+    excluded = set(binding['excluded_public_ids'])
     for post in posts:
+        if post['author'] != 'coordinator':
+            continue
         anchor = post['inbox_parent']
-        if post['author'] == 'coordinator' and anchor['status'] == 'sequence_anchor':
+        if anchor['status'] == 'sequence_anchor':
             by_parent[anchor['message_id']].append(post)
+        elif anchor['status'] == 'explicit_unverified':
+            link = COORDINATOR_REPLY.fullmatch(post.get('request_key') or '')
+            public = link.group(1) if link else None
+            linked = inputs.get(public)
+            # Ignore links outside this binding or the scoped Core intake window.
+            claim = (linked or {}).get('intake') or {}
+            if linked and public not in excluded and not linked.get('origin') and claim.get('message_id') in core:
+                admitted = intake(linked, core)
+                if admitted:
+                    by_parent[admitted['message_id']].append(post)
     records, quick = [], {}
     for row in joined_receipts(relay, timer_proofs, binding, rows, since, now, context=True):
         public, arrived = row['public_id'], row['arrived_at']
