@@ -1,4 +1,5 @@
 """Capability-local working state for cases, digest and provenance."""
+from bisect import bisect_left
 from contextlib import contextmanager
 import hashlib
 import json
@@ -7,9 +8,9 @@ import re
 import secrets
 import time
 
-from post_policy import (DIGEST_MAX_AGE_S, DUP_WINDOW, PostPolicy, digest_lines,
-                         render_case_plan, render_digest)
-from router import DeliveryPending, Lock, Router, store_json
+from post_policy import (DIGEST_MAX_AGE_S, DIGEST_MAX_ITEMS, DUP_WINDOW, PostPolicy, digest_block,
+                         digest_head, digest_lines, digest_overflow, render_case_plan, render_digest)
+from router import DELIVERY_RESULT_LIMIT, DeliveryPending, Lock, Router, delivery_size, store_json
 
 REDACT = re.compile(r'(?i)\b(?:password|passwd|secret|token|api[_-]?key|cookie|csrf)\s*[=:]\s*\S+|'
                     r'\bbearer\s+\S+')
@@ -224,31 +225,102 @@ def open_router(directory, classes, owners, context, transport, **routing):
     return router
 
 
+def digest_fits(text):
+    return delivery_size(text) < DELIVERY_RESULT_LIMIT
+
+
+def clip_block(head, block):
+    """Shorten one digest block with an ellipsis so it fits under its heading."""
+    suffix = '…'
+    end = bisect_left(range(len(block) + 1), DELIVERY_RESULT_LIMIT,
+                      key=lambda size: delivery_size(head + '\n\n' + block[:size] + suffix))
+    if end == 0:
+        raise ValueError('owner_digest_bound')
+    return block[:end - 1] + suffix
+
+
+def digest_parts(items, now):
+    """Split one digest into posts that each fit the Core delivery limit.
+
+    Returns (items settled by the post, post text) pairs in posting order. The
+    overflow line travels with the items it summarises.
+    """
+    text = render_digest(items, now)
+    if digest_fits(text):
+        return [(items, text)]
+    entries = [(digest_block(item), [item]) for item in items[:DIGEST_MAX_ITEMS]]
+    if len(items) > DIGEST_MAX_ITEMS:
+        entries.append((digest_overflow(len(items) - DIGEST_MAX_ITEMS), items[DIGEST_MAX_ITEMS:]))
+    # Pack under the widest possible part label, so the final labels cannot
+    # make a part longer.
+    widest = digest_head(items, now, (len(entries), len(entries)))
+    groups = []
+    for block, owned in entries:
+        if groups and digest_fits('\n\n'.join([widest, *groups[-1][0], block])):
+            groups[-1][0].append(block)
+            groups[-1][1].extend(owned)
+            continue
+        if not digest_fits(widest + '\n\n' + block):
+            block = clip_block(widest, block)
+        groups.append(([block], list(owned)))
+    total = len(groups)
+    return [(owned, '\n\n'.join([digest_head(items, now, (index, total) if total > 1 else None), *blocks]))
+            for index, (blocks, owned) in enumerate(groups, 1)]
+
+
+def plan_digest(router, items, at):
+    parts = []
+    for owned, text in digest_parts(items, at):
+        if not digest_fits(text):
+            raise ValueError('owner_digest_bound')
+        ref = router.provenance.record('orkestr-notify (digest)', router.context, None,
+                                       text=text, status='queued', transport='digest')
+        parts.append({'items': owned, 'ref': ref, 'text': text})
+    return {'at': at, 'parts': parts, 'settled': 0}
+
+
+def frozen_digest(router, batch):
+    """Return the part plan for a stored digest, splitting an oversize single text."""
+    if 'parts' in batch:
+        return batch
+    if digest_fits(batch['text']):
+        return {'at': batch['at'], 'settled': 0,
+                'parts': [{'items': batch['items'], 'ref': batch['ref'], 'text': batch['text']}]}
+    # The delivery queue refuses an oversize text before any claim, so no
+    # receipt can name it.
+    router.provenance.update(batch['ref'], status='replaced')
+    return plan_digest(router, batch['items'], batch['at'])
+
+
 def deliver_digest(router, config):
-    """Keep the exact digest pending until its selected route returns a receipt."""
+    """Post the frozen digest parts in order and retire each part on its receipt."""
 
     path = router.state_dir / 'pending-digest.json'
     with Lock(router.state_dir, 'digest.lock'):
         if path.exists():
-            batch = json.loads(path.read_bytes())
+            stored = json.loads(path.read_bytes())
+            batch = frozen_digest(router, stored)
+            if batch is not stored:
+                store_json(path, batch)
         else:
             items = router.policy.pending_digest()
             if not items:
                 return True
-            at = time.time()
-            text = render_digest(items, now=at)
-            ref = router.provenance.record('orkestr-notify (digest)', router.context, None,
-                                           text=text, status='queued', transport='digest')
-            batch = {'items': items, 'ref': ref, 'text': text, 'at': at}
+            batch = plan_digest(router, items, time.time())
             store_json(path, batch)
-        try:
-            accepted, detail = router.transport.core(batch['text'], config,
-                [{'key': 'owner-digest', 'at': batch['at'], 'prov_ref': batch['ref']}])
-        except DeliveryPending:
-            return False
-        if not accepted:
-            return False
-        router.provenance.update(batch['ref'], status='posted', v2_post_id=detail.split()[-1])
-        router.policy.mark_digest_sent(batch['items'], batch['ref'])
+        # A part is submitted only after the previous part's receipt, so a
+        # retry replays the same exact part.
+        for part in batch['parts'][batch['settled']:]:
+            try:
+                accepted, detail = router.transport.core(part['text'], config,
+                    [{'key': 'owner-digest', 'at': batch['at'], 'prov_ref': part['ref']}])
+            except DeliveryPending:
+                return False
+            if not accepted:
+                return False
+            router.provenance.update(part['ref'], status='posted', v2_post_id=detail.split()[-1])
+            router.policy.mark_digest_sent(part['items'], part['ref'])
+            batch['settled'] += 1
+            store_json(path, batch)
         path.unlink()
         return True
