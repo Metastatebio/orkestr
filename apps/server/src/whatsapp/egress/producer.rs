@@ -46,7 +46,7 @@ impl Output {
         format!("whatsapp-egress:{}:{identity}", self.kind.id)
     }
 
-    fn actions(&self) -> Result<Vec<String>> {
+    pub(crate) fn actions(&self) -> Result<Vec<String>> {
         if self.parts.is_empty() || self.parts.iter().any(|part| part.is_empty()) {
             return Err(RuntimeStoreError::InvalidInput);
         }

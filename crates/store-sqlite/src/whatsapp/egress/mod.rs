@@ -2,6 +2,7 @@
 
 mod attachment;
 mod evidence;
+mod ledger;
 mod queue;
 mod sender;
 #[cfg(test)]
@@ -14,6 +15,7 @@ use uuid::Uuid;
 
 pub use attachment::AttachmentClaim;
 pub use evidence::{CorrelatedOutcome, DeliveryState, ProviderAck};
+pub use ledger::{parse_effect, EgressRecord, IngressInput, MAX_EFFECTS, MAX_LEDGER_PAGE};
 pub use queue::{FileCustody, ReplyPart};
 pub use sender::{Dispatch, PendingDispatch, SenderPeer, SenderStatus};
 

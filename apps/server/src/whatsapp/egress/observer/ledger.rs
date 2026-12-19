@@ -1,0 +1,207 @@
+//! What Core already produced for a binding, rebuilt from the egress store.
+//!
+//! The adapter kept its exports in a private ledger. Core derives the same
+//! facts from `whatsapp_sends` by the deterministic output identity: which
+//! outputs exist, when each was queued and what the sender proved about it.
+//! The view is an in-memory cache; [`EgressLedger::refresh`] reads only new
+//! sends and parts whose state may still change, and a fresh view rebuilds
+//! everything after a restart.
+
+use super::Binding;
+use orkestr_v2_application::runtime::Result;
+use orkestr_v2_store_sqlite::whatsapp_egress::{EgressRecord, MAX_EFFECTS, MAX_LEDGER_PAGE};
+use std::collections::BTreeMap;
+
+/// One output (all parts of one effect) as the sender sees it.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct EgressOutput {
+    pub effect: String,
+    pub kind: String,
+    pub identity: String,
+    /// When the first part was queued.
+    pub created_ms: i64,
+    /// Part states in part order.
+    pub states: Vec<String>,
+    /// Every part was refused before any attempt (withdrawn).
+    pub withdrawn: bool,
+    /// Any part has a sender attempt.
+    pub attempted: bool,
+    /// Earliest provider acceptance of any part.
+    pub accepted_ms: Option<i64>,
+    /// Earliest delivered or read receipt of any part.
+    pub delivered_ms: Option<i64>,
+}
+
+impl EgressOutput {
+    /// Nothing more can happen to this output.
+    pub fn settled(&self) -> bool {
+        self.states.iter().all(|state| {
+            matches!(
+                state.as_str(),
+                "delivered" | "read" | "marked_read" | "refused"
+            )
+        })
+    }
+}
+
+/// The binding's outputs keyed by effect ID.
+#[derive(Clone, Debug, Default)]
+pub struct EgressLedger {
+    records: BTreeMap<String, Vec<EgressRecord>>,
+    last_sequence: i64,
+}
+
+fn open_state(record: &EgressRecord) -> bool {
+    !matches!(
+        record.state.as_str(),
+        "delivered" | "read" | "marked_read" | "refused"
+    )
+}
+
+impl EgressLedger {
+    /// Build from records (tests and replays).
+    pub fn from_records(records: impl IntoIterator<Item = EgressRecord>) -> Self {
+        let mut ledger = Self::default();
+        ledger.absorb(records);
+        ledger
+    }
+
+    fn absorb(&mut self, records: impl IntoIterator<Item = EgressRecord>) {
+        for record in records {
+            self.last_sequence = self.last_sequence.max(record.sequence);
+            let parts = self.records.entry(record.effect.clone()).or_default();
+            match parts.iter_mut().find(|part| part.send_id == record.send_id) {
+                Some(part) => *part = record,
+                None => {
+                    parts.push(record);
+                    parts.sort_by_key(|part| part.part_index);
+                }
+            }
+        }
+    }
+
+    /// Read new sends and the parts whose state may still change.
+    pub async fn refresh(&mut self, binding: &Binding<'_>) -> Result<()> {
+        loop {
+            let page = binding
+                .producer_store
+                .whatsapp_egress_ledger(
+                    binding.credential,
+                    binding.producer,
+                    &binding.scope,
+                    self.last_sequence,
+                    MAX_LEDGER_PAGE,
+                )
+                .await?;
+            let full = page.len() == usize::from(MAX_LEDGER_PAGE);
+            self.absorb(page);
+            if !full {
+                break;
+            }
+        }
+        let open: Vec<String> = self
+            .records
+            .iter()
+            .filter(|(_, parts)| parts.iter().any(open_state))
+            .map(|(effect, _)| effect.clone())
+            .collect();
+        for chunk in open.chunks(MAX_EFFECTS) {
+            let records = binding
+                .producer_store
+                .whatsapp_egress_outputs(
+                    binding.credential,
+                    binding.producer,
+                    &binding.scope,
+                    chunk,
+                )
+                .await?;
+            self.absorb(records);
+        }
+        Ok(())
+    }
+
+    /// The output queued under `effect`.
+    pub fn output(&self, effect: &str) -> Option<EgressOutput> {
+        let parts = self.records.get(effect)?;
+        let first = parts.first()?;
+        Some(EgressOutput {
+            effect: effect.to_owned(),
+            kind: first.kind.clone().unwrap_or_default(),
+            identity: first.identity.clone().unwrap_or_default(),
+            created_ms: parts.iter().map(|p| p.created_ms).min().unwrap_or_default(),
+            states: parts.iter().map(|p| p.state.clone()).collect(),
+            withdrawn: parts.iter().all(|p| p.state == "refused" && !p.attempted),
+            attempted: parts.iter().any(|p| p.attempted),
+            accepted_ms: parts.iter().filter_map(|p| p.accepted_ms).min(),
+            delivered_ms: parts.iter().filter_map(|p| p.delivered_ms).min(),
+        })
+    }
+
+    /// Whether an output of `kind` with `identity` was queued.
+    pub fn contains(&self, kind: &str, identity: &str) -> bool {
+        self.records
+            .contains_key(&format!("whatsapp-egress:{kind}:{identity}"))
+    }
+
+    /// Every output of `kind`, oldest first.
+    pub fn outputs_of<'a>(&'a self, kind: &'a str) -> impl Iterator<Item = EgressOutput> + 'a {
+        let mut outputs: Vec<EgressOutput> = self
+            .records
+            .iter()
+            .filter(|(_, parts)| parts.first().and_then(|p| p.kind.as_deref()) == Some(kind))
+            .filter_map(|(effect, _)| self.output(effect))
+            .collect();
+        outputs.sort_by_key(|output| output.created_ms);
+        outputs.into_iter()
+    }
+
+    /// The highest send sequence seen.
+    pub fn last_sequence(&self) -> i64 {
+        self.last_sequence
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn record(send: &str, effect: &str, part: i64, sequence: i64, state: &str) -> EgressRecord {
+        let (kind, identity) = orkestr_v2_store_sqlite::whatsapp_egress::parse_effect(effect)
+            .map(|(k, i)| (Some(k.to_owned()), Some(i.to_owned())))
+            .unwrap_or((None, None));
+        EgressRecord {
+            send_id: send.into(),
+            sequence,
+            effect: effect.into(),
+            kind,
+            identity,
+            source_namespace: "ns".into(),
+            source_identity: "id".into(),
+            part_index: part,
+            state: state.into(),
+            created_ms: 100 + sequence,
+            updated_ms: 100 + sequence,
+            attempted: state != "queued" && state != "refused",
+            accepted_ms: None,
+            delivered_ms: (state == "delivered").then_some(500),
+        }
+    }
+
+    #[test]
+    fn outputs_group_parts_by_effect() {
+        let ledger = EgressLedger::from_records([
+            record("a", "whatsapp-egress:heartbeat:h1", 0, 1, "refused"),
+            record("b", "whatsapp-egress:web_answer:w1", 1, 3, "queued"),
+            record("c", "whatsapp-egress:web_answer:w1", 0, 2, "delivered"),
+        ]);
+        assert!(ledger.contains("heartbeat", "h1"));
+        let heartbeat = ledger.output("whatsapp-egress:heartbeat:h1").unwrap();
+        assert!(heartbeat.withdrawn && heartbeat.settled());
+        let answer = ledger.output("whatsapp-egress:web_answer:w1").unwrap();
+        assert_eq!(answer.states, vec!["delivered", "queued"]);
+        assert_eq!((answer.created_ms, answer.delivered_ms), (102, Some(500)));
+        assert!(!answer.settled() && answer.attempted && !answer.withdrawn);
+        assert_eq!(ledger.outputs_of("web_answer").count(), 1);
+        assert_eq!(ledger.last_sequence(), 3);
+    }
+}
