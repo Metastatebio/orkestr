@@ -56,10 +56,25 @@ const REVOKE_CONNECTION: &str = "/api/v2/mcp-oauth/connections/{grant}/revoke";
 
 pub(crate) fn disabled_route(state: &AppState, request: &axum::extract::Request) -> bool {
     runtime(state).is_none()
-        && request.extensions().get::<axum::extract::MatchedPath>().is_some_and(|path| {
-            matches!(path.as_str(), AS_METADATA | RESOURCE_METADATA | RESOURCE_METADATA_MCP |
-                REGISTER | AUTHORIZE | CONSENT | DECIDE | TOKEN | REVOKE | CONNECTIONS | REVOKE_CONNECTION)
-        })
+        && request
+            .extensions()
+            .get::<axum::extract::MatchedPath>()
+            .is_some_and(|path| {
+                matches!(
+                    path.as_str(),
+                    AS_METADATA
+                        | RESOURCE_METADATA
+                        | RESOURCE_METADATA_MCP
+                        | REGISTER
+                        | AUTHORIZE
+                        | CONSENT
+                        | DECIDE
+                        | TOKEN
+                        | REVOKE
+                        | CONNECTIONS
+                        | REVOKE_CONNECTION
+                )
+            })
 }
 const CONFIG_FILE: &str = "mcp-oauth.json";
 const MAX_QUERY: usize = 8 * 1024;
@@ -79,10 +94,7 @@ pub(crate) fn router() -> Router<AppState> {
         .route(TOKEN, post(token))
         .route(REVOKE, post(revoke))
         .route(CONNECTIONS, get(connections))
-        .route(
-            REVOKE_CONNECTION,
-            post(revoke_connection),
-        )
+        .route(REVOKE_CONNECTION, post(revoke_connection))
 }
 
 #[derive(Clone, Debug, Deserialize, PartialEq, Eq)]
@@ -303,7 +315,10 @@ fn field<'a>(fields: &'a HashMap<String, String>, key: &str) -> &'a str {
 }
 
 fn redirect_allowed(uri: &str, config: &Config) -> bool {
-    if uri.bytes().any(|b| b.is_ascii_whitespace() || b.is_ascii_control()) {
+    if uri
+        .bytes()
+        .any(|b| b.is_ascii_whitespace() || b.is_ascii_control())
+    {
         return false;
     }
     let Ok(parsed) = reqwest::Url::parse(uri) else {
@@ -632,7 +647,10 @@ async fn authorize(State(state): State<AppState>, RawQuery(query): RawQuery) -> 
     page(
         StatusCode::OK,
         "Connect an assistant",
-        &format!("<p><a href=\"{}\">Continue to Orkestr</a></p>", escape(&format!("{CONSENT}?{query}"))),
+        &format!(
+            "<p><a href=\"{}\">Continue to Orkestr</a></p>",
+            escape(&format!("{CONSENT}?{query}"))
+        ),
     )
 }
 
@@ -773,15 +791,14 @@ async fn consent(
         &format!("Connect {}", pending.client_name),
         &body,
     );
-    response.headers_mut().insert(header::REFERRER_POLICY, HeaderValue::from_static("same-origin"));
+    response.headers_mut().insert(
+        header::REFERRER_POLICY,
+        HeaderValue::from_static("same-origin"),
+    );
     response
 }
 
-async fn decide(
-    State(state): State<AppState>,
-    headers: HeaderMap,
-    body: Bytes,
-) -> Response {
+async fn decide(State(state): State<AppState>, headers: HeaderMap, body: Bytes) -> Response {
     let Some(form) = std::str::from_utf8(&body).ok().and_then(pairs) else {
         return message(
             StatusCode::BAD_REQUEST,
@@ -798,7 +815,11 @@ async fn decide(
     };
     let decision = field(&form, "decision");
     if !matches!(decision, "approve" | "deny") {
-        return message(StatusCode::BAD_REQUEST, "Connect an assistant", "Invalid decision.");
+        return message(
+            StatusCode::BAD_REQUEST,
+            "Connect an assistant",
+            "Invalid decision.",
+        );
     }
     let now = now_ms();
     let expired = || {
@@ -898,7 +919,11 @@ fn credentials(headers: &HeaderMap, fields: &HashMap<String, String>) -> Option<
         if !client_id.is_empty() && client_id != id {
             return None;
         }
-        return Some(Credentials { client_id: id, secret, method: AuthMethod::ClientSecretBasic });
+        return Some(Credentials {
+            client_id: id,
+            secret,
+            method: AuthMethod::ClientSecretBasic,
+        });
     }
     Some(Credentials {
         client_id: client_id.to_owned(),
@@ -926,7 +951,8 @@ async fn authenticate(
     fields: &HashMap<String, String>,
 ) -> Result<Client, Response> {
     let invalid = |text| oauth_error(StatusCode::UNAUTHORIZED, "invalid_client", text);
-    let given = credentials(headers, fields).ok_or_else(|| invalid("Client authentication failed."))?;
+    let given =
+        credentials(headers, fields).ok_or_else(|| invalid("Client authentication failed."))?;
     let client = match resolve_client(state, runtime, &given.client_id).await {
         Ok(Some(client)) => client,
         Ok(None) => return Err(invalid("Unknown client.")),
@@ -944,7 +970,11 @@ async fn authenticate(
 }
 
 fn store_unavailable() -> Response {
-    oauth_error(StatusCode::SERVICE_UNAVAILABLE, "temporarily_unavailable", "Try again.")
+    oauth_error(
+        StatusCode::SERVICE_UNAVAILABLE,
+        "temporarily_unavailable",
+        "Try again.",
+    )
 }
 
 fn token_answer(pair: oauth::TokenPair) -> Response {
@@ -1041,7 +1071,9 @@ async fn token(State(state): State<AppState>, headers: HeaderMap, body: Bytes) -
 
 fn valid_verifier(verifier: &str) -> bool {
     (43..=128).contains(&verifier.len())
-        && verifier.bytes().all(|b| b.is_ascii_alphanumeric() || b"-._~".contains(&b))
+        && verifier
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || b"-._~".contains(&b))
 }
 
 async fn revoke(State(state): State<AppState>, headers: HeaderMap, body: Bytes) -> Response {
@@ -1049,7 +1081,11 @@ async fn revoke(State(state): State<AppState>, headers: HeaderMap, body: Bytes) 
         return not_found();
     };
     let Some(fields) = body_fields(&headers, &body) else {
-        return oauth_error(StatusCode::BAD_REQUEST, "invalid_request", "Unreadable request body.");
+        return oauth_error(
+            StatusCode::BAD_REQUEST,
+            "invalid_request",
+            "Unreadable request body.",
+        );
     };
     let client = match authenticate(&state, &runtime, &headers, &fields).await {
         Ok(client) => client,
@@ -1057,7 +1093,11 @@ async fn revoke(State(state): State<AppState>, headers: HeaderMap, body: Bytes) 
     };
     let token = field(&fields, "token");
     if token.is_empty() {
-        return oauth_error(StatusCode::BAD_REQUEST, "invalid_request", "A token is required.");
+        return oauth_error(
+            StatusCode::BAD_REQUEST,
+            "invalid_request",
+            "A token is required.",
+        );
     }
     match state.store.mcp_revoke_token(token, &client.client_id).await {
         Ok(()) => StatusCode::OK.into_response(),
@@ -1149,8 +1189,9 @@ pub async fn import_v1(database: &std::path::Path, input: &[u8]) -> Result<Strin
         grants: Vec<oauth::V1Grant>,
         v1_owner: String,
         resource: String,
+        journal: Option<oauth::V1Journal>,
     }
-    let input: Input =
+    let mut input: Input =
         serde_json::from_slice(input).map_err(|_| "mcp_oauth_import_input".to_owned())?;
     let invalid_files = input
         .grants
@@ -1170,6 +1211,7 @@ pub async fn import_v1(database: &std::path::Path, input: &[u8]) -> Result<Strin
         .await
         .map_err(|_| "mcp_oauth_import_store".to_owned())?;
     let owner = owner.ok_or_else(|| "mcp_oauth_import_owner".to_owned())?;
+    input.oauth.journal = input.journal;
     let report = store
         .mcp_import_v1(
             &input.oauth,
@@ -1184,7 +1226,12 @@ pub async fn import_v1(database: &std::path::Path, input: &[u8]) -> Result<Strin
     store.close().await;
     let report = report?;
     Ok(format!(
-        "clients={} grants={} tokens={} skipped_grants={} skipped_tokens={}",
-        report.clients, report.grants, report.tokens, report.skipped_grants, report.skipped_tokens
+        "clients={} grants={} tokens={} skipped_grants={} skipped_tokens={} journal_changes={}",
+        report.clients,
+        report.grants,
+        report.tokens,
+        report.skipped_grants,
+        report.skipped_tokens,
+        report.journal_changes
     ))
 }

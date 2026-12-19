@@ -170,7 +170,13 @@ impl Lab {
             .to_owned();
         let form = format!("csrf_token={}&decision={decision}", enc(&consent));
         let (status, _, _) = self
-            .call("GET", &format!("{}?{form}", super::DECIDE), Some(COOKIE), None, None)
+            .call(
+                "GET",
+                &format!("{}?{form}", super::DECIDE),
+                Some(COOKIE),
+                None,
+                None,
+            )
             .await;
         assert_eq!(status, 405);
         let (status, headers, _) = self
@@ -256,11 +262,18 @@ async fn every_route_is_off_without_configuration() {
         ("GET", super::CONNECTIONS),
         ("POST", "/api/v2/mcp-oauth/connections/fixture/revoke"),
     ] {
-        let request = Request::builder().method(method).uri(uri)
+        let request = Request::builder()
+            .method(method)
+            .uri(uri)
             .header("origin", "https://other.example.test")
             .header("cookie", "fixture=untrusted")
-            .body(Body::from("x".repeat(65_536))).unwrap();
-        assert_eq!(lab.app.clone().oneshot(request).await.unwrap().status(), 404, "{uri}");
+            .body(Body::from("x".repeat(65_536)))
+            .unwrap();
+        assert_eq!(
+            lab.app.clone().oneshot(request).await.unwrap().status(),
+            404,
+            "{uri}"
+        );
     }
     lab.finish().await;
 }
@@ -349,28 +362,52 @@ async fn registered_client_completes_code_exchange_refresh_and_revocation() {
     assert_eq!(status, 400, "a rotated refresh token is spent");
 
     let rotated_access = rotated["access_token"].as_str().unwrap();
-    assert!(lab.store.mcp_principal(rotated_access, "http://localhost/mcp", super::now_ms())
-        .await.unwrap().is_none());
+    assert!(lab
+        .store
+        .mcp_principal(rotated_access, "http://localhost/mcp", super::now_ms())
+        .await
+        .unwrap()
+        .is_none());
 
     let code = param(&lab.authorize(&id, "approve", COOKIE).await, "code").unwrap();
-    let form = format!("grant_type=authorization_code&code={}&redirect_uri={}&code_verifier={VERIFIER}", enc(&code), enc(REDIRECT));
+    let form = format!(
+        "grant_type=authorization_code&code={}&redirect_uri={}&code_verifier={VERIFIER}",
+        enc(&code),
+        enc(REDIRECT)
+    );
     let (_, fresh) = lab.token(&form, Some(&basic(&id, &secret))).await;
     let fresh = fresh["access_token"].as_str().unwrap();
     let (_, other) = lab.register(json!({"redirect_uris": [REDIRECT]})).await;
-    let other = basic(other["client_id"].as_str().unwrap(), other["client_secret"].as_str().unwrap());
+    let other = basic(
+        other["client_id"].as_str().unwrap(),
+        other["client_secret"].as_str().unwrap(),
+    );
     for (auth, status, active) in [
         (None, 401, true),
         (Some(other), 200, true),
         (Some(basic(&id, &secret)), 200, false),
     ] {
-        let response = lab.call(
-            "POST", super::REVOKE, None,
-            Some(("application/x-www-form-urlencoded", format!("token={}", enc(fresh)))),
-            auth.as_deref(),
-        ).await;
+        let response = lab
+            .call(
+                "POST",
+                super::REVOKE,
+                None,
+                Some((
+                    "application/x-www-form-urlencoded",
+                    format!("token={}", enc(fresh)),
+                )),
+                auth.as_deref(),
+            )
+            .await;
         assert_eq!(response.0, status);
-        assert_eq!(lab.store.mcp_principal(fresh, "http://localhost/mcp", super::now_ms())
-            .await.unwrap().is_some(), active);
+        assert_eq!(
+            lab.store
+                .mcp_principal(fresh, "http://localhost/mcp", super::now_ms())
+                .await
+                .unwrap()
+                .is_some(),
+            active
+        );
     }
 
     // The owner sees and revokes the connection; its tokens stop at once.
@@ -542,8 +579,11 @@ fn pkce_verifier_syntax() {
     assert!(super::valid_verifier(&format!("{}-._~", "A".repeat(39))));
     assert!(super::valid_verifier(&"z".repeat(128)));
     for verifier in [
-        "a".repeat(42), "a".repeat(129), format!("{} ", "a".repeat(43)),
-        format!("{}=", "a".repeat(43)), format!("{}é", "a".repeat(43)),
+        "a".repeat(42),
+        "a".repeat(129),
+        format!("{} ", "a".repeat(43)),
+        format!("{}=", "a".repeat(43)),
+        format!("{}é", "a".repeat(43)),
     ] {
         assert!(!super::valid_verifier(&verifier));
     }
@@ -620,6 +660,10 @@ async fn operator_import_reads_one_json_object_and_prints_counts() {
             "message": "all", "createdAt": "2026-12-01T00:00:00.000Z", "expiresAt": "2099-01-01T00:00:00.000Z"}],
         "v1_owner": "v1-owner",
         "resource": "http://localhost/mcp",
+        "journal": {"epoch": oauth::secret_hash("fixture-journal-epoch"),
+            "after": 4, "current": 5, "changes": [
+            {"cursor": 5, "threadId": "thread-a", "messageId": "message-a",
+             "type": "message.deleted", "originAgentId": "mcp_fixture"}]},
     });
     let mut malformed = input["grants"][0].clone();
     malformed["files"] = json!({"fixture-restricted-data": "ignored"});
@@ -640,7 +684,7 @@ async fn operator_import_reads_one_json_object_and_prints_counts() {
         .unwrap();
     assert_eq!(
         line,
-        "clients=0 grants=1 tokens=1 skipped_grants=0 skipped_tokens=0"
+        "clients=0 grants=1 tokens=1 skipped_grants=0 skipped_tokens=0 journal_changes=1"
     );
     assert!(!line.contains(&hash));
     assert_eq!(
