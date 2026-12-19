@@ -3,6 +3,7 @@
 use orkestr_v2_contracts::capability::registry::*;
 use orkestr_v2_store_sqlite::{capability_registry::CapabilityIssuers, ResourceError};
 use rustix::fs::{flock, open, openat, FlockOperation, Mode, OFlags as F};
+use rustix::io::Errno;
 use serde::Deserialize;
 use sha2::{Digest, Sha256};
 use std::{
@@ -112,18 +113,28 @@ pub(super) fn dispatch_fixture(directory: &Path) -> Records {
 }
 
 impl Records {
-    fn open(&self, name: &str) -> Result<File, ResourceError> {
+    fn open_optional(&self, name: &str) -> Result<Option<File>, ResourceError> {
         let flags = F::RDONLY | F::CLOEXEC | F::NOFOLLOW | F::NONBLOCK;
-        let file =
-            File::from(openat(&self.directory, name, flags, Mode::empty()).map_err(|_| MISMATCH)?);
+        let file = match openat(&self.directory, name, flags, Mode::empty()) {
+            Ok(file) => File::from(file),
+            Err(Errno::NOENT) => return Ok(None),
+            Err(_) => return Err(MISMATCH),
+        };
         trusted(&file, self.custodian, false)?;
-        Ok(file)
+        Ok(Some(file))
+    }
+
+    fn open(&self, name: &str) -> Result<File, ResourceError> {
+        self.open_optional(name)?.ok_or(MISMATCH)
     }
 
     fn read(&self, name: &str) -> Result<String, ResourceError> {
+        Self::read_file(self.open(name)?)
+    }
+
+    fn read_file(file: File) -> Result<String, ResourceError> {
         let mut data = String::new();
-        self.open(name)?
-            .take(LIMIT + 1)
+        file.take(LIMIT + 1)
             .read_to_string(&mut data)
             .map_err(|_| MISMATCH)?;
         if data.len() as u64 > LIMIT {
@@ -175,7 +186,7 @@ impl Records {
         call: &orkestr_v2_store_sqlite::capability_registry::dispatch::DispatchStart,
     ) -> Result<(), ResourceError> {
         let evidence = &call.package;
-        let lock = self.accepted_releases()?.current;
+        let lock = self.admission_lock()?;
         if lock.lock_sha256 != evidence.release_lock_sha256
             || !lock.packages.iter().any(|package| {
                 package.sha256 == evidence.package_sha256
@@ -199,6 +210,21 @@ impl Records {
         serde_json::from_str(&self.read("accepted-releases.json")?).map_err(|_| MISMATCH)
     }
 
+    fn admission_lock(&self) -> Result<AcceptedLock, ResourceError> {
+        let accepted = self.accepted_releases()?.current;
+        let Some(file) = self.open_optional("qualifying-releases.json")? else {
+            return Ok(accepted);
+        };
+        let pending: AcceptedReleases =
+            serde_json::from_str(&Self::read_file(file)?).map_err(|_| MISMATCH)?;
+        if pending.previous.lock_sha256 != accepted.lock_sha256
+            && pending.current.lock_sha256 != accepted.lock_sha256
+        {
+            return Err(MISMATCH);
+        }
+        Ok(pending.current)
+    }
+
     pub(super) fn verify(
         &self,
         request: &CapabilityTrainAction,
@@ -206,7 +232,7 @@ impl Records {
     ) -> Result<(), ResourceError> {
         match &request.action {
             LifecycleAction::Install { evidence } => {
-                if !self.accepted_releases()?.current.verifies(evidence) {
+                if !self.admission_lock()?.verifies(evidence) {
                     return Err(MISMATCH);
                 }
             }
@@ -369,6 +395,43 @@ mod tests {
             .1
             .guard_issuer_epoch(&fixture.1.issuers().unwrap())
             .is_ok());
+    }
+
+    #[test]
+    fn qualifying_pair_supplies_install_evidence_without_advancing_acceptance() {
+        let fixture = Fixture::new();
+        let prior = package("1.0.0", 'b', '1');
+        let candidate = package("2.0.0", 'c', '2');
+        let lock = |package: &PackageEvidence| {
+            json!({"lock_sha256": package.release_lock_sha256, "packages": [
+                {"sha256": package.package_sha256, "source_sha": package.source_commit}
+            ]})
+        };
+        fixture.write(
+            "accepted-releases.json",
+            json!({"current": lock(&prior), "previous": lock(&prior)}),
+        );
+        let install = request(
+            "2.0.0",
+            LifecycleAction::Install {
+                evidence: candidate.clone(),
+            },
+        );
+        assert!(fixture.1.verify(&install, None).is_err());
+        fixture.write(
+            "qualifying-releases.json",
+            json!({"current": lock(&candidate), "previous": lock(&prior)}),
+        );
+        assert!(fixture.1.verify(&install, None).is_ok());
+        assert_eq!(
+            fixture.1.accepted_releases().unwrap().current.lock_sha256,
+            prior.release_lock_sha256
+        );
+        fixture.write(
+            "qualifying-releases.json",
+            json!({"current": lock(&candidate), "previous": lock(&candidate)}),
+        );
+        assert!(fixture.1.verify(&install, None).is_err());
     }
 
     #[test]
