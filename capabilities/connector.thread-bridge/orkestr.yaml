@@ -1,0 +1,58 @@
+schema_version: 1
+id: connector.thread-bridge
+kind: host_tool
+version: 1.0.0
+lifecycle: proposed
+owner:
+  thread: thread:orkestr-platform
+grants:
+  default: deny
+  chats: []
+permissions: [core:read:conversation-changes, core:read:conversation-history, core:read:execution, core:read:granted-conversations, core:read:provider-quotas, core:read:whatsapp-incoming, core:write:conversation-comments, core:write:conversation-inputs, fs:read:connector-store, fs:write:connector-store, net:egress:download-origin]
+trigger: null
+subscribes: []
+operations:
+  - name: list_threads
+    permissions: [core:read:granted-conversations]
+    input_schema: schemas/list_threads.json
+  - name: read_thread
+    permissions: [core:read:conversation-history]
+    input_schema: schemas/read_thread.json
+  - name: read_changes
+    permissions: [core:read:conversation-changes]
+    input_schema: schemas/read_changes.json
+  - name: get_thread_status
+    permissions: [core:read:execution]
+    input_schema: schemas/get_thread_status.json
+  - name: wait_for_reply
+    permissions: [core:read:execution, core:read:conversation-history]
+    input_schema: schemas/wait_for_reply.json
+  - name: get_provider_quotas
+    permissions: [core:read:provider-quotas]
+    input_schema: schemas/get_provider_quotas.json
+  - name: list_incoming_whatsapp_messages
+    permissions: [core:read:whatsapp-incoming]
+    input_schema: schemas/list_incoming_whatsapp_messages.json
+  - name: comment_on_thread
+    permissions: [core:write:conversation-comments]
+    input_schema: schemas/comment_on_thread.json
+  - name: send_message
+    permissions: [core:write:conversation-inputs]
+    input_schema: schemas/send_message.json
+  - name: send_file_to_thread
+    permissions: [core:write:conversation-inputs, fs:write:connector-store, net:egress:download-origin]
+    input_schema: schemas/send_file_to_thread.json
+  - name: list_thread_files
+    permissions: [fs:read:connector-store]
+    input_schema: schemas/list_thread_files.json
+  - name: get_thread_file
+    permissions: [fs:read:connector-store, core:write:conversation-comments]
+    input_schema: schemas/get_thread_file.json
+alert_route:
+  default: warn
+  to: owner_thread
+  escalate: owner_digest
+health:
+  probe: bin/health
+  interval: 10m
+  stale_after: 30m

@@ -1,0 +1,15 @@
+{
+  "additionalProperties": false,
+  "properties": {
+    "cursor": {
+      "maxLength": 200,
+      "type": "string"
+    },
+    "limit": {
+      "maximum": 100,
+      "minimum": 1,
+      "type": "integer"
+    }
+  },
+  "type": "object"
+}

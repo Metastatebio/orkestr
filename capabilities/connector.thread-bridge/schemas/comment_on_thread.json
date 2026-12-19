@@ -1,0 +1,28 @@
+{
+  "additionalProperties": false,
+  "properties": {
+    "caused_by_message_id": {
+      "maxLength": 128,
+      "type": "string"
+    },
+    "request_id": {
+      "pattern": "^[a-zA-Z0-9_.-]{1,128}$",
+      "type": "string"
+    },
+    "text": {
+      "maxLength": 16000,
+      "minLength": 1,
+      "type": "string"
+    },
+    "thread_id": {
+      "maxLength": 128,
+      "minLength": 1,
+      "type": "string"
+    }
+  },
+  "required": [
+    "thread_id",
+    "text"
+  ],
+  "type": "object"
+}
