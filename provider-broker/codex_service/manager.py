@@ -100,7 +100,10 @@ class Manager:
             groups = [g for g in os.getgrouplist(pwd.getpwuid(package.uid).pw_name, package.gid)
                       if g != package.gid]
         # Retain trusted server diagnostics; contained provider stderr remains closed.
-        self.child = subprocess.Popen(command, env={"PATH": "/usr/bin:/bin", "LANG": "C.UTF-8"},
+        environment = {"PATH": "/usr/bin:/bin", "LANG": "C.UTF-8"}
+        if "ORKESTR_V2_POSTFIX_CONFIG" in os.environ:
+            environment["ORKESTR_V2_POSTFIX_CONFIG"] = os.environ["ORKESTR_V2_POSTFIX_CONFIG"]
+        self.child = subprocess.Popen(command, env=environment,
             cwd="/", user=package.authority_uid, group=package.authority_gid, extra_groups=groups, close_fds=True,
             stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=None,
             process_group=0)
