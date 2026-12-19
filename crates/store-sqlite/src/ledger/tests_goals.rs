@@ -11,6 +11,9 @@ mod review;
 #[path = "tests_goals/links.rs"]
 mod links;
 
+#[path = "tests_goals/whatsapp_sources.rs"]
+mod whatsapp_sources;
+
 fn command(value: Value) -> LedgerCommand {
     serde_json::from_value(value).unwrap()
 }
