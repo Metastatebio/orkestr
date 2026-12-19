@@ -100,28 +100,19 @@ pub const KINDS: &[Kind] = &[
         "reply_final",
         Family::Reply,
         identity::CORE_FINAL,
-        Status::TriggerOnAdapter {
-            reason: "Waits for the Core action applier (Accept and Readmit) on the observer pass.",
-            plan: "Apply CoreAction in run_binding through the AppState window controller and release grants.",
-        },
+        Status::Core,
     ),
     entry(
         "reply_files",
         Family::Reply,
         identity::CORE_FINAL,
-        Status::TriggerOnAdapter {
-            reason: "Waits for the Core action applier (Accept and Readmit) on the observer pass.",
-            plan: "Apply CoreAction in run_binding through the AppState window controller and release grants.",
-        },
+        Status::Core,
     ),
     entry(
         "reply_files_not_sent",
         Family::Reply,
         identity::CORE_FINAL,
-        Status::TriggerOnAdapter {
-            reason: "Waits for the Core action applier (Accept and Readmit) on the observer pass.",
-            plan: "Apply CoreAction in run_binding through the AppState window controller and release grants.",
-        },
+        Status::Core,
     ),
     entry(
         "reply_long_document",
@@ -194,10 +185,7 @@ pub const KINDS: &[Kind] = &[
         "web_progress",
         Family::Mirror,
         identity::WEB,
-        Status::TriggerOnAdapter {
-            reason: "The answers slice does not call the ported web progress decision yet.",
-            plan: "Call inrun::progress::web_progress from the web watch for live runs.",
-        },
+        Status::Core,
     ),
     entry(
         "thread_ask_answer",
@@ -293,8 +281,8 @@ pub const KINDS: &[Kind] = &[
         Family::Notice,
         identity::NOTICE,
         Status::TriggerOnAdapter {
-            reason: "Waits for the Core action applier (Accept and Readmit) on the observer pass.",
-            plan: "Apply CoreAction in run_binding through the AppState window controller and release grants.",
+            reason: "Recovery state (attempts, continued marker, lineage, clocks) is an in-memory cache that a restart resets.",
+            plan: "Rebuild it from Core retry links, message/run timestamps and queued notice identities on first sight.",
         },
     ),
     entry(
@@ -302,8 +290,8 @@ pub const KINDS: &[Kind] = &[
         Family::Notice,
         identity::NOTICE,
         Status::TriggerOnAdapter {
-            reason: "Waits for the Core action applier (Accept and Readmit) on the observer pass.",
-            plan: "Apply CoreAction in run_binding through the AppState window controller and release grants.",
+            reason: "Recovery state (attempts, continued marker, lineage, clocks) is an in-memory cache that a restart resets.",
+            plan: "Rebuild it from Core retry links, message/run timestamps and queued notice identities on first sight.",
         },
     ),
     // Commands

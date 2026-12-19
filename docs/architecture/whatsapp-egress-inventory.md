@@ -327,9 +327,9 @@ keeps this table equal to the registry.
 <!-- parity:start -->
 | Kind | Family | Core status |
 | --- | --- | --- |
-| `reply_final` | reply | trigger on adapter |
-| `reply_files` | reply | trigger on adapter |
-| `reply_files_not_sent` | reply | trigger on adapter |
+| `reply_final` | reply | core |
+| `reply_files` | reply | core |
+| `reply_files_not_sent` | reply | core |
 | `reply_long_document` | reply | core |
 | `timer_final` | reply | core |
 | `ledger_continuation_final` | reply | core |
@@ -341,7 +341,7 @@ keeps this table equal to the registry.
 | `web_mirror` | mirror | core |
 | `web_answer` | mirror | core |
 | `web_answer_noted` | mirror | core |
-| `web_progress` | mirror | trigger on adapter |
+| `web_progress` | mirror | core |
 | `thread_ask_answer` | mirror | core |
 | `task_update` | mirror | core |
 | `local_reply_mirror` | mirror | needs migration |
