@@ -5,6 +5,7 @@
 //! the certificate's DER SHA-256 to the enrolled transport account. The route
 //! selector starts this listener only while Core owns the account.
 use crate::whatsapp::ingress_peer::serve_whatsapp_ingress_peer;
+use crate::whatsapp::leaf_link::LeafLinks;
 use orkestr_v2_store_sqlite::Store;
 use rustls::pki_types::pem::PemObject;
 use rustls::pki_types::{CertificateDer, PrivateKeyDer};
@@ -94,6 +95,16 @@ pub struct WhatsAppListener {
 impl WhatsAppListener {
     /// Validate the TLS material, replace a stale socket and start accepting.
     pub async fn bind(config: &ListenerConfig, store: Store) -> io::Result<Self> {
+        Self::bind_with_links(config, store, LeafLinks::default()).await
+    }
+
+    /// As `bind`, registering each granted session in `links` so Core can
+    /// write commands to the leaf.
+    pub async fn bind_with_links(
+        config: &ListenerConfig,
+        store: Store,
+        links: LeafLinks,
+    ) -> io::Result<Self> {
         if !config.valid() {
             return Err(io::Error::from(ErrorKind::InvalidInput));
         }
@@ -102,7 +113,7 @@ impl WhatsAppListener {
         let listener = UnixListener::bind(&config.socket)?;
         std::fs::set_permissions(&config.socket, std::fs::Permissions::from_mode(SOCKET_MODE))?;
         let (stop, stopped) = watch::channel(false);
-        let task = tokio::spawn(accept(listener, acceptor, store, stopped));
+        let task = tokio::spawn(accept(listener, acceptor, store, links, stopped));
         Ok(Self {
             socket: config.socket.clone(),
             stop,
@@ -131,6 +142,7 @@ async fn accept(
     listener: UnixListener,
     acceptor: TlsAcceptor,
     store: Store,
+    links: LeafLinks,
     mut stopped: watch::Receiver<bool>,
 ) {
     let limit = Arc::new(Semaphore::new(MAX_CONNECTIONS));
@@ -155,6 +167,7 @@ async fn accept(
         };
         let acceptor = acceptor.clone();
         let store = store.clone();
+        let links = links.clone();
         let mut stop = stopped.clone();
         connections.spawn(async move {
             let _permit = permit;
@@ -167,7 +180,7 @@ async fn accept(
                 }
             };
             tokio::select! {
-                result = serve_whatsapp_ingress_peer(tls, store) => {
+                result = serve_whatsapp_ingress_peer(tls, store, links) => {
                     if let Err(error) = result {
                         eprintln!("whatsapp_listener connection_closed kind={:?}", error.kind());
                     }

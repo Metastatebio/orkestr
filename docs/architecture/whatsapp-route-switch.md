@@ -96,6 +96,24 @@ connection runs the [ingress peer](whatsapp-ingress.md) under the client
 certificate's fingerprint. The listener serves ingress. Core egress is
 separately gated, as described in the [egress guide](whatsapp-egress.md).
 
+Core writes to the leaf over the same connection. Once Core grants a session
+epoch, the peer registers the connection's writer for the account in the
+shared leaf links
+([`leaf_link`](../../apps/server/src/whatsapp/leaf_link.rs)). Any Core
+component can write a frame to the account's current session, and frames from
+several writers never interleave. Group commands
+([contract](whatsapp-contract.md#group-commands)) wait for the leaf's result
+with the same command id. A connection that ends removes its link, and its
+unanswered commands end without a result. "New WhatsApp chat" uses this path
+for `create_group` and `group_metadata`. Egress dispatch should write its
+`send` envelopes through the same link.
+
+A chat created while Core owns the account enrolls its single binding with
+the same rows and checks as a manifest (`Store::enroll_whatsapp_binding`).
+Every enabled binding therefore stays routable, and the manifest replay at the
+next start leaves the binding alone. The binding has no adapter route, so a
+reversal leaves that chat without transport until the next switch to Core.
+
 CA certificates are valid for 10 years. Leaf client certificates and Core
 server certificates are valid for 397 days. Rotate 30 days before expiry:
 

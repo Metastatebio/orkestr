@@ -3,6 +3,9 @@
 //! A Core cut enrolls the manifest and binds the leaf listener before moving
 //! ownership. A reversal moves every Core-owned route before reading the
 //! manifest. The selector is active only when its environment variable is set.
+//! The `LeafHandle` shares the manifest's account and the listener's leaf
+//! sessions with the HTTP routes.
+use crate::whatsapp::leaf_link::LeafHandle;
 use crate::whatsapp::listener::{ListenerConfig, WhatsAppListener};
 use orkestr_v2_application::{Result as StoreResult, StoreError};
 use orkestr_v2_store_sqlite::whatsapp_switch::{
@@ -54,13 +57,17 @@ pub struct WhatsAppRoute {
 }
 
 impl WhatsAppRoute {
-    pub async fn from_env(store: Store) -> Option<Self> {
+    pub async fn from_env(store: Store, leaf: LeafHandle) -> Option<Self> {
         let path = std::env::var_os(ROUTE_ENV)?;
-        Some(Self::start(store, Path::new(&path)).await)
+        Some(Self::start_with(store, Path::new(&path), leaf).await)
     }
 
     pub async fn start(store: Store, path: &Path) -> Self {
-        match apply(&store, path).await {
+        Self::start_with(store, path, LeafHandle::default()).await
+    }
+
+    pub async fn start_with(store: Store, path: &Path, leaf: LeafHandle) -> Self {
+        match apply_with(&store, path, &leaf).await {
             Ok((applied, listener)) => {
                 let (bindings, created, unchanged, manifest) =
                     applied
@@ -143,9 +150,19 @@ pub async fn apply(
     store: &Store,
     path: &Path,
 ) -> Result<(Applied, Option<WhatsAppListener>), &'static str> {
+    apply_with(store, path, &LeafHandle::default()).await
+}
+
+/// `apply`, naming the manifest's account in `leaf` and registering the
+/// listener's granted sessions there.
+pub async fn apply_with(
+    store: &Store,
+    path: &Path,
+    leaf: &LeafHandle,
+) -> Result<(Applied, Option<WhatsAppListener>), &'static str> {
     let config: RouteConfig = read_json(path).ok_or("config_invalid")?;
     if config.mode == RouteOwner::Core {
-        return apply_core(store, config).await;
+        return apply_core(store, config, leaf).await;
     }
 
     let (cancelled_sends, unsettled_ingress) =
@@ -159,8 +176,11 @@ pub async fn apply(
             } => (cancelled_sends, unsettled_ingress),
             ReversalOutcome::Refused { reason } => return Err(reason),
         };
-    let enrollment = match config.manifest_path().and_then(read_json) {
-        Some(manifest) => enroll(store, &manifest).await,
+    let enrollment = match config.manifest_path().and_then(read_json::<RouteManifest>) {
+        Some(manifest) => {
+            leaf.set_account(&manifest.account_id);
+            enroll(store, &manifest).await
+        }
         None => Err("manifest_invalid"),
     };
     let enrollment = match enrollment {
@@ -186,6 +206,7 @@ pub async fn apply(
 async fn apply_core(
     store: &Store,
     mut config: RouteConfig,
+    leaf: &LeafHandle,
 ) -> Result<(Applied, Option<WhatsAppListener>), &'static str> {
     if config.format.as_ref().and_then(Value::as_str) != Some(ROUTE_FORMAT)
         || !config.extra.is_empty()
@@ -205,15 +226,17 @@ async fn apply_core(
     let manifest: RouteManifest = read_json(path).ok_or("manifest_invalid")?;
     let enrollment = enroll(store, &manifest).await?;
     let account = manifest.account_id.as_str();
+    leaf.set_account(account);
     retry_store(|| store.retire_stale_whatsapp_sender(account))
         .await
         .map_err(|error| match error {
             StoreError::Conflict => "peer_connected",
             _ => "store_unavailable",
         })?;
-    let listener = WhatsAppListener::bind(&listener, store.clone())
-        .await
-        .map_err(|_| "listener_failed")?;
+    let listener =
+        WhatsAppListener::bind_with_links(&listener, store.clone(), leaf.links().clone())
+            .await
+            .map_err(|_| "listener_failed")?;
     let switched =
         retry_store(|| store.switch_whatsapp_route(account, RouteOwner::Legacy, RouteOwner::Core))
             .await;

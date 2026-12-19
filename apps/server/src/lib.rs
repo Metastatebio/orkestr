@@ -88,7 +88,9 @@ use tracker::{
 };
 pub use whatsapp::ingress_peer::serve_whatsapp_ingress_peer;
 use whatsapp::whatsapp_chats_http;
-pub use whatsapp::{rendering as whatsapp_rendering, whatsapp_chats};
+pub use whatsapp::{
+    leaf_link as whatsapp_leaf_link, rendering as whatsapp_rendering, whatsapp_chats,
+};
 
 use axum::{
     extract::{DefaultBodyLimit, State},
@@ -143,6 +145,8 @@ pub struct AppState {
     v1_chat_icons: Option<Arc<std::path::PathBuf>>,
     /// "New WhatsApp chat": owner numbers, accounts and the adapter client.
     whatsapp_chats: Option<Arc<whatsapp_chats::WhatsAppChats>>,
+    /// The Core WhatsApp route's account and leaf sessions, when configured.
+    whatsapp_leaf: Option<whatsapp::leaf_link::LeafHandle>,
     /// Linked V1 timers created per owner request (idempotent create).
     v1_timers: v1_manage_http::CreatedTimers,
     /// Whether this installation can run a conversation's turns on Claude.
@@ -385,6 +389,12 @@ impl AppState {
         self.whatsapp_chats = Some(Arc::new(whatsapp_chats::WhatsAppChats::load(path)?));
         Ok(self)
     }
+    /// Trusted startup only: the Core WhatsApp route's shared leaf handle.
+    /// New chats use it while the route owner is Core.
+    pub fn with_whatsapp_leaf(mut self, leaf: whatsapp::leaf_link::LeafHandle) -> Self {
+        self.whatsapp_leaf = Some(leaf);
+        self
+    }
     /// The Deep house rules (ORK-794) from the configured agent grants: the
     /// reply attachment command for turns that carry no chat rules. The server
     /// binary installs them once at startup.
@@ -493,6 +503,7 @@ impl AppState {
             attachment_ingest: None,
             v1_chat_icons: None,
             whatsapp_chats: None,
+            whatsapp_leaf: None,
             password_rotation_ready: false,
             provider_policy: None,
             vault_reader: Arc::default(),
