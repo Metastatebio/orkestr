@@ -3,6 +3,7 @@
 #[cfg(unix)]
 pub mod automatic_reply_transport;
 pub mod ingress_peer;
+pub mod leaf_link;
 #[cfg(unix)]
 pub mod listener;
 pub mod rendering;

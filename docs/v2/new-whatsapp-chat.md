@@ -116,6 +116,58 @@ While the owner shares all desks with all chats
 the V1 thread grant and the desk list are not needed: a binding with the chat's
 V1 thread and no slugs, plus its grant env file, reaches every desk.
 
+## While Core owns the WhatsApp route
+
+When the [route switch](../architecture/whatsapp-route-switch.md) has moved
+the configured account to Core, the same request runs without the older
+runtime, the relay or the adapter. The request, its idempotency key and the
+`201`/`202`/`409` answers stay the same. The route is checked on every request
+from the account's route report. Without the route selector, or while the
+adapter route owns the account, the stages above run unchanged.
+
+| Stage (stored) | On the Core route |
+| --- | --- |
+| `conversation` (0) | as above |
+| `settings` (1) | as above |
+| `v1_thread` (2) | the provision belongs to the Core route. Nothing is created |
+| `group` (3) | the WhatsApp Web leaf runs `create_group` with the provision's request id, the name as title and the owner numbers as participants and admins. The leaf journals the request and answers a retry from that journal, or settles an earlier attempt by reading the account's groups back. It never creates a second group for a request |
+| `adapter_binding` (4) | the agent-timer grant and the rules file exactly as above, then Core enrolls the binding: ingress binding, owner aliases and egress binding in one transaction |
+| `relay_pending` (5) | not used: no relay registration |
+| `ready` (6) | the binding is enrolled and the leaf reported the group. `201` |
+
+- `remote_thread_id` holds the Core binding id, the same id the route switch
+  uses for a switched adapter binding. `v1_thread_id` holds
+  `whatsapp-core:<binding id>`. Thread ids of the older runtime never contain
+  `:`, so the two cannot collide, and the sidebar finds no older thread to link.
+- The binding gets the template's audience. Every configured
+  `allowed_principals` entry becomes an owner alias with participant `owner`
+  and label `Owner`. There are no member aliases (`participants: []`), and no
+  verified owner-only membership is recorded (`owner_only_verified: false`).
+  The pending limit is `max_outstanding_inputs` and attachments follow
+  `attachments`.
+- Codes of this route: `whatsapp_leaf_unavailable` (no leaf session; nothing
+  was sent), `whatsapp_group_unconfirmed` (the command was sent and no result
+  came back; the retry asks the leaf journal), `whatsapp_group_outcome_unknown`
+  (the leaf cannot prove whether a group exists), `whatsapp_group_failed`,
+  `whatsapp_binding_refused` (Core does not own the account, or another
+  binding holds the group) and `whatsapp_route_changed`. The last one means the
+  provision was started on the adapter route and has no group recorded, so
+  that route may already have created one. An operator decides.
+- A chat started on the Core route is refused on the adapter route
+  (`409 whatsapp_route_changed`). Moving the account back to the adapter
+  route leaves such a chat without transport until Core owns the account
+  again.
+- `adapter_url`, `adapter_token` and `remote_backend` stay in the
+  configuration and are not used on this route. `GET /api/v2/whatsapp-chats`
+  reports `available` when the configuration exists and either the older
+  runtime client is configured or Core owns the route.
+- `GET /api/v2/whatsapp-chats/{id}/members` reads the group's current members
+  through the leaf (`group_metadata`). Each member carries `admin` and `owner`.
+  Owner accounts are the configured owner numbers and the group's creator,
+  which is the account Core created the group with. `owner_only` is true when
+  every member is an owner account. The route answers only while Core owns the
+  account. The operator's finish helper uses it for its member check.
+
 ## Archive
 
 `POST /api/v2/whatsapp-chats/{id}/archive` marks a provision archived. The row
