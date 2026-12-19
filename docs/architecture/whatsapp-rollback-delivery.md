@@ -137,3 +137,21 @@ existing risk flag remains required until these prerequisites are released.
 Acceptance tests include missing last group, restart before plan closure,
 partial files/text, late ACK, conflicting ACK, a new empty binding, unobserved
 Legacy rediscovery, zero-part suppression, repeated seed and cut recurrence.
+
+
+## Adapter receipt reader
+
+The stopped adapter installs a validated inventory before it serves export
+listings. It stores the scoped receipts and applied generation in an atomic
+private ledger sidecar. Present exports reconcile through the standard ACK
+transaction. Later listings apply receipts to matching exports before
+returning them. A delivered receipt retains the ordered provider ID list in
+full, including exports larger than the public delivery API's list limit.
+An unsent export may reuse its existing pending row or adopt the exact
+content-addressed original under its original export key.
+
+The Host handback requires the Core seal under its current reversal fence,
+the installed adapter reader and a successful readback. Delivery proof
+depends on the egress producers enrolling the reviewed cut and freezing all
+source enumerators. Those producers must include the Legacy journals and
+potential rediscovery before they ask the Store to seal.

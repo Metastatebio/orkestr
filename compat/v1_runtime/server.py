@@ -384,8 +384,19 @@ class Handler(BaseHTTPRequestHandler):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--config", required=True)
+    parser.add_argument("--install-reversal-inventory", action="store_true")
     args = parser.parse_args()
     config, static = load(args.config)
+    if args.install_reversal_inventory:
+        import sys
+        from .reversal_receipts import install_from_registry
+        registry = Registry(config, None, static)
+        try:
+            result = install_from_registry(registry, json.load(sys.stdin))
+        except (ValueError, KeyError, TypeError, OSError):
+            raise SystemExit("reversal_inventory_install_refused") from None
+        print(json.dumps(result, separators=(",", ":")))
+        return
     session = RustSession(**{key: config[key] for key in
                              ("origin", "loopback_url", "credentials_path", "expected_owner", "expected_source")},
                           peer_descriptor_path=config.get("peer_descriptor_path"), outbound_gate=OutboundGate())
