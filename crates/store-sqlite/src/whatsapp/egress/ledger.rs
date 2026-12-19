@@ -31,6 +31,7 @@ pub struct EgressRecord {
     pub source_namespace: String,
     pub source_identity: String,
     pub part_index: i64,
+    pub output_parts: Option<i64>,
     pub state: String,
     pub created_ms: i64,
     pub updated_ms: i64,
@@ -52,6 +53,7 @@ pub fn parse_effect(effect: &str) -> Option<(&str, &str)> {
 const RECORD_SELECT: &str =
     "SELECT s.send_id, s.sequence, s.source_effect_id, s.part_index, s.state,
        s.created_ms, s.updated_ms, i.source_namespace, i.source_identity,
+       json_extract(i.provenance_json,'$.whatsapp_output_parts') AS output_parts,
        EXISTS(SELECT 1 FROM whatsapp_send_attempts a WHERE a.send_id=s.send_id) AS attempted,
        (SELECT min(e.observed_ms) FROM whatsapp_send_evidence e
           JOIN whatsapp_send_attempts a ON a.attempt_id=e.attempt_id
@@ -75,6 +77,7 @@ fn record(row: &SqliteRow) -> EgressRecord {
         source_namespace: row.get("source_namespace"),
         source_identity: row.get("source_identity"),
         part_index: row.get("part_index"),
+        output_parts: row.get("output_parts"),
         state: row.get("state"),
         created_ms: row.get("created_ms"),
         updated_ms: row.get("updated_ms"),
@@ -272,6 +275,8 @@ impl Store {
               WHERE e.binding_id=? AND e.kind='message' AND e.state='admitted'
                 AND b.owner_id=? AND b.conversation_id=? AND m.owner_id=? AND m.conversation_id=?
                 AND e.accepted_event_id IS NOT NULL AND m.sequence>?
+                AND NOT EXISTS (SELECT 1 FROM owner_input_retirements r
+                    WHERE r.message_id=e.message_id AND r.reason='whatsapp_command')
               ORDER BY m.sequence LIMIT ?",
         )
         .bind(binding_id)

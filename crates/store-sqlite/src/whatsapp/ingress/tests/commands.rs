@@ -13,6 +13,15 @@ async fn setup(path: &std::path::Path) -> (Store, OwnerId, ConversationId, Sessi
         .set_whatsapp_intake(&owner, group().binding_id, BindingState::Enabled, false)
         .await
         .unwrap();
+    sqlx::query(
+        "INSERT INTO whatsapp_sender_accounts(account_id,epoch,owner_kind,state)
+            VALUES('account-a',0,'core','inactive');
+         INSERT INTO whatsapp_egress_bindings(binding_id,owner_id,conversation_id,account_id,
+                chat_id,chat_kind,generation,enabled)
+            SELECT binding_id,owner_id,conversation_id,account_id,chat_id,chat_kind,grant_generation,1
+              FROM whatsapp_ingress_bindings WHERE account_id='account-a'",
+    )
+    .execute(&store.pool).await.unwrap();
     let session = Session {
         peer_id: "peer-a",
         account_id: "account-a",

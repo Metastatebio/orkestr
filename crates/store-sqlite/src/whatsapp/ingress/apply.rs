@@ -69,6 +69,11 @@ pub(super) async fn commit_input(
         !attachments.is_empty(),
     )
     .await?;
+    if command.is_some() && !super::command::core_owned(tx, binding_id).await? {
+        return Ok(IngressDisposition::Held {
+            reason: HoldReason::IntakeHeld,
+        });
+    }
     let reply = resolve_quote(tx, binding_id, quote.as_ref()).await?;
     let rendered = render(
         &item.author_label,

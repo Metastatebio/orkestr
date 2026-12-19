@@ -254,8 +254,10 @@ pub async fn step_with<V: CoreView, E: Effects>(
 }
 
 pub(in crate::whatsapp::egress) fn final_export(ledger: &EgressLedger, input: &str) -> bool {
-    ledger.contains("reply_final", &uuid5(CORE_FINAL, input).to_string())
-        || ledger.contains("refusal_notice", &uuid5(NOTICE, input).to_string())
+    ledger.complete(&format!(
+        "whatsapp-egress:reply_final:{}",
+        uuid5(CORE_FINAL, input)
+    )) || ledger.contains("refusal_notice", &uuid5(NOTICE, input).to_string())
 }
 
 /// New WhatsApp inputs Core admitted for the binding become rows.

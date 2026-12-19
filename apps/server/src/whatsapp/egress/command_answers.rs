@@ -248,6 +248,15 @@ impl CommandAnswers<'_> {
                     .await
                     .map_err(|_| SourceError::Source)?;
                 if reply != CommandReply::Queued {
+                    match self
+                        .producer_store
+                        .whatsapp_core_route(self.credential, self.producer, &self.scope)
+                        .await
+                    {
+                        Ok(()) => {}
+                        Err(RuntimeStoreError::Fenced) => return Ok(queued),
+                        Err(error) => return Err(error.into()),
+                    }
                     let active = state
                         .active
                         .filter(|(message, _)| *message == ingress.message_id.0);
@@ -366,9 +375,10 @@ impl CommandAnswers<'_> {
     async fn start(&self, command: &Command, identity: &str) -> Result<bool, SourceError> {
         match self
             .producer_store
-            .register_automatic_reply_input(
+            .register_whatsapp_command_start(
                 self.credential,
                 self.producer,
+                &self.scope,
                 command.kind.namespace(),
                 identity,
             )

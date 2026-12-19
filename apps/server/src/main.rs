@@ -27,6 +27,10 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         #[cfg(not(target_os = "linux"))]
         return Err("operator recovery requires Linux".into());
     }
+    if arguments == ["--whatsapp-egress-blockers"] {
+        println!("{}", orkestr_v2_server::whatsapp_egress_blocker_count());
+        return Ok(());
+    }
     if let Some(output) = build_identity::version_output(&arguments)? {
         println!("{output}");
         return Ok(());

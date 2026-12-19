@@ -240,7 +240,10 @@ pub fn action<V>(pass: &Pass<'_, V>, emit: Emit) -> Result<Option<Action>, Obser
             export,
             files,
         } => {
-            if pass.ledger.contains(kind.id, &export.id.to_string()) {
+            if pass
+                .ledger
+                .complete(&format!("whatsapp-egress:{}:{}", kind.id, export.id))
+            {
                 return Ok(None);
             }
             Ok(Some(match binding.pseudo_timer_output(kind, &export)? {
@@ -255,7 +258,10 @@ pub fn action<V>(pass: &Pass<'_, V>, emit: Emit) -> Result<Option<Action>, Obser
             identity,
             files,
         } => {
-            if pass.ledger.contains(kind.id, &export_id.to_string()) {
+            if pass
+                .ledger
+                .complete(&format!("whatsapp-egress:{}:{export_id}", kind.id))
+            {
                 return Ok(None);
             }
             let relay = &binding.policy.relay;

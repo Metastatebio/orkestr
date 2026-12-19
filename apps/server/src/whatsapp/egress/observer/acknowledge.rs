@@ -144,10 +144,10 @@ struct PassEvidence<'a, V> {
 impl<V> Evidence for PassEvidence<'_, V> {
     fn covered(&mut self, input: &Input) -> bool {
         let ledger = self.pass.ledger;
-        ledger.contains(
-            "reply_final",
-            &uuid5(identity::CORE_FINAL, &input.id).to_string(),
-        ) || ledger.contains(
+        ledger.complete(&format!(
+            "whatsapp-egress:reply_final:{}",
+            uuid5(identity::CORE_FINAL, &input.id),
+        )) || ledger.contains(
             "refusal_notice",
             &uuid5(identity::NOTICE, &input.id).to_string(),
         )

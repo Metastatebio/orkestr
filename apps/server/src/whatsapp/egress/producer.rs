@@ -12,7 +12,7 @@ use super::kinds::Kind;
 use orkestr_v2_application::runtime::{Result, RuntimeStoreError};
 use orkestr_v2_contracts::whatsapp_transport::{SendAction, WireId};
 use orkestr_v2_store_sqlite::{
-    whatsapp_egress::{ReplyPart, SendScope},
+    whatsapp_egress::{ExportGroup, ReplyPart, SendScope},
     AutomaticReplyProducer, Store,
 };
 use uuid::Uuid;
@@ -128,30 +128,25 @@ pub async fn enqueue_with_document(
         })
         .collect();
     parts.extend(document);
-    let mut sends = Vec::with_capacity(parts.len());
-    let identities = output.identities();
-    let mut rest = parts.as_slice();
-    for identity in &identities {
-        let (group, tail) = rest.split_at(rest.len().min(PARTS_PER_INPUT));
-        rest = tail;
+    let mut groups = Vec::new();
+    for (identity, parts) in output
+        .identities()
+        .iter()
+        .zip(parts.chunks(PARTS_PER_INPUT))
+    {
         let input = store
             .register_automatic_reply_input(credential, producer, output.kind.namespace, identity)
             .await?
             .input_id;
-        sends.extend(
-            store
-                .queue_whatsapp_reply(
-                    credential,
-                    producer,
-                    input,
-                    scope,
-                    &output.effect(identity),
-                    group,
-                )
-                .await?,
-        );
+        groups.push(ExportGroup {
+            input,
+            effect_id: output.effect(identity),
+            parts: parts.to_vec(),
+        });
     }
-    Ok(sends)
+    store
+        .queue_whatsapp_reply_groups(credential, producer, scope, &groups)
+        .await
 }
 
 #[cfg(test)]

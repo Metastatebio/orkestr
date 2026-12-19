@@ -29,26 +29,55 @@ impl Store {
         parts: &[ReplyPart],
     ) -> Result<Vec<String>> {
         let mut tx = self.begin_writer().await?;
-        let managed: bool = sqlx::query_scalar(
-            "SELECT EXISTS(SELECT 1 FROM whatsapp_egress_policies WHERE binding_id=?)
-                 OR EXISTS(SELECT 1 FROM whatsapp_export_cuts c, json_each(c.cohort_json) cohort
-                     WHERE c.account_id=? AND json_extract(cohort.value,'$.cohort.route.binding_id')=?
-                       AND NOT EXISTS(
-                         SELECT 1 FROM whatsapp_reversal_inventories r
-                         WHERE r.account_id=c.account_id AND r.cut_generation=c.cut_generation))",
-        )
-        .bind(&route.binding_id)
-        .bind(&route.account_id)
-        .bind(&route.binding_id)
-        .fetch_one(&mut *tx)
-        .await
-        .map_err(db)?;
-        if managed {
-            return Err(RuntimeStoreError::Fenced);
-        }
+        unmanaged(&mut tx, route).await?;
         let ids = self
             .queue_whatsapp_reply_in(&mut tx, credential, producer, route, (input, effect), parts)
             .await?;
+        tx.commit().await.map_err(db)?;
+        Ok(ids)
+    }
+
+    /// Commit all groups of an observer output and record its exact part count.
+    /// An older first group can be adopted by replaying the same parts.
+    pub async fn queue_whatsapp_reply_groups(
+        &self,
+        credential: &str,
+        producer: &AutomaticReplyProducer,
+        route: &SendScope,
+        groups: &[super::plan::ExportGroup],
+    ) -> Result<Vec<String>> {
+        let first = groups.first().ok_or(RuntimeStoreError::InvalidInput)?;
+        let total: usize = groups.iter().map(|group| group.parts.len()).sum();
+        let mut tx = self.begin_writer().await?;
+        unmanaged(&mut tx, route).await?;
+        let mut ids = Vec::with_capacity(total);
+        for group in groups {
+            ids.extend(
+                self.queue_whatsapp_reply_in(
+                    &mut tx,
+                    credential,
+                    producer,
+                    route,
+                    (group.input, &group.effect_id),
+                    &group.parts,
+                )
+                .await?,
+            );
+        }
+        let written = sqlx::query(
+            "UPDATE automatic_reply_inputs
+             SET provenance_json=json_set(provenance_json,'$.whatsapp_output_parts',?1)
+             WHERE id=?2 AND (json_extract(provenance_json,'$.whatsapp_output_parts') IS NULL OR
+                              json_extract(provenance_json,'$.whatsapp_output_parts')=?1)",
+        )
+        .bind(total as i64)
+        .bind(first.input.to_string())
+        .execute(&mut *tx)
+        .await
+        .map_err(db)?;
+        if written.rows_affected() != 1 {
+            return Err(RuntimeStoreError::Conflict);
+        }
         tx.commit().await.map_err(db)?;
         Ok(ids)
     }
@@ -178,6 +207,28 @@ impl Store {
 }
 
 impl Store {
+    /// Mark a captured command started under the same ownership fence as its reply.
+    pub async fn register_whatsapp_command_start(
+        &self,
+        credential: &str,
+        producer: &AutomaticReplyProducer,
+        route: &SendScope,
+        namespace: Uuid,
+        identity: &str,
+    ) -> Result<()> {
+        let mut tx = self.begin_writer().await?;
+        if producer.account_scope() != route.account_id {
+            return Err(RuntimeStoreError::Fenced);
+        }
+        let (owner, conversation) = producer.owner_conversation();
+        core_binding(&mut tx, route, &owner, &conversation).await?;
+        self.whatsapp_route_producer_in(&mut tx, credential, producer)
+            .await?;
+        self.register_automatic_reply_input_in(&mut tx, credential, producer, namespace, identity)
+            .await?;
+        tx.commit().await.map_err(db)
+    }
+
     /// Whether Core currently sends for `route`: the same binding, sender and
     /// route checks as a queued reply, without registering anything. A
     /// producer that may emit nothing (a silent output) checks this before it
@@ -199,6 +250,27 @@ impl Store {
         tx.rollback().await.map_err(db)?;
         Ok(())
     }
+}
+
+async fn unmanaged(tx: &mut SqliteConnection, route: &SendScope) -> Result<()> {
+    let managed: bool = sqlx::query_scalar(
+        "SELECT EXISTS(SELECT 1 FROM whatsapp_egress_policies WHERE binding_id=?)
+             OR EXISTS(SELECT 1 FROM whatsapp_export_cuts c, json_each(c.cohort_json) cohort
+                 WHERE c.account_id=? AND json_extract(cohort.value,'$.cohort.route.binding_id')=?
+                   AND NOT EXISTS(
+                     SELECT 1 FROM whatsapp_reversal_inventories r
+                     WHERE r.account_id=c.account_id AND r.cut_generation=c.cut_generation))",
+    )
+    .bind(&route.binding_id)
+    .bind(&route.account_id)
+    .bind(&route.binding_id)
+    .fetch_one(&mut *tx)
+    .await
+    .map_err(db)?;
+    if managed {
+        return Err(RuntimeStoreError::Fenced);
+    }
+    Ok(())
 }
 
 async fn core_binding(

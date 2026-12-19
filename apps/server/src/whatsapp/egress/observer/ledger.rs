@@ -103,7 +103,11 @@ impl EgressLedger {
         let open: Vec<String> = self
             .records
             .iter()
-            .filter(|(_, parts)| parts.iter().any(open_state))
+            .filter(|(_, parts)| {
+                parts.iter().any(open_state)
+                    || (parts.len() == super::super::producer::PARTS_PER_INPUT
+                        && parts[0].output_parts.is_none())
+            })
             .map(|(effect, _)| effect.clone())
             .collect();
         for chunk in open.chunks(MAX_EFFECTS) {
@@ -175,6 +179,37 @@ impl EgressLedger {
             .contains_key(&format!("whatsapp-egress:{kind}:{identity}"))
     }
 
+    /// All parts of a logical output were queued, including numbered groups.
+    pub fn complete(&self, effect: &str) -> bool {
+        use super::super::producer::PARTS_PER_INPUT;
+        let Some(first) = self.records.get(effect) else {
+            return false;
+        };
+        let Some(total) = first[0].output_parts else {
+            // Before grouped receipts, a full first group could have a tail.
+            return first.len() < PARTS_PER_INPUT;
+        };
+        let Ok(total) = usize::try_from(total) else {
+            return false;
+        };
+        total != 0
+            && (0..total.div_ceil(PARTS_PER_INPUT)).all(|group| {
+                let count = (total - group * PARTS_PER_INPUT).min(PARTS_PER_INPUT);
+                let records = if group == 0 {
+                    Some(first)
+                } else {
+                    self.records.get(&format!("{effect}#{group}"))
+                };
+                records.is_some_and(|records| {
+                    records.len() == count
+                        && records
+                            .iter()
+                            .enumerate()
+                            .all(|(index, record)| record.part_index == index as i64)
+                })
+            })
+    }
+
     /// Every output of `kind`, oldest first.
     pub fn outputs_of<'a>(&'a self, kind: &'a str) -> impl Iterator<Item = EgressOutput> + 'a {
         let mut outputs: Vec<EgressOutput> = self
@@ -210,6 +245,7 @@ mod tests {
             source_namespace: "ns".into(),
             source_identity: "id".into(),
             part_index: part,
+            output_parts: None,
             state: state.into(),
             created_ms: 100 + sequence,
             updated_ms: 100 + sequence,
@@ -250,6 +286,29 @@ mod tests {
             Some(Some("uncertain"))
         );
         assert_eq!(ledger.progress_outcome("input", "unknown"), None);
+    }
+
+    #[test]
+    fn complete_final_requires_every_record_even_after_a_ledger_rebuild() {
+        let effect = "whatsapp-egress:reply_final:fixture";
+        let tail = format!("{effect}#1");
+        let records = (0..10)
+            .map(|part| {
+                let mut item = record(
+                    &format!("send-{part}"),
+                    if part < 9 { effect } else { &tail },
+                    part % 9,
+                    part + 1,
+                    "queued",
+                );
+                item.output_parts = (part < 9).then_some(10);
+                item
+            })
+            .collect::<Vec<_>>();
+        for count in 0..=records.len() {
+            let ledger = EgressLedger::from_records(records[..count].iter().cloned());
+            assert_eq!(ledger.complete(effect), count == records.len());
+        }
     }
 
     #[test]

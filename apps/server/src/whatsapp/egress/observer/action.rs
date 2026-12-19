@@ -11,7 +11,7 @@ use super::Binding;
 use crate::whatsapp::automatic_reply_transport::prepared_file_part;
 use orkestr_v2_application::runtime::{Result, RuntimeStoreError};
 use orkestr_v2_contracts::AttachmentReference;
-use orkestr_v2_store_sqlite::whatsapp_egress::ReplyPart;
+use orkestr_v2_store_sqlite::whatsapp_egress::{ExportGroup, ReplyPart};
 use uuid::Uuid;
 
 /// A Core-side consequence the adapter would have requested over HTTP. The
@@ -121,7 +121,7 @@ pub async fn enqueue_with_files(
     let texts = output.actions()?;
     let documents = usize::from(output.document.is_some());
     let total = texts.len() + documents + files.len();
-    let mut sends = Vec::with_capacity(total);
+    let mut groups = Vec::new();
     for (group, identity) in identities(output.export_id, total).iter().enumerate() {
         let effect = output.effect(identity);
         let range = group * PARTS_PER_INPUT..((group + 1) * PARTS_PER_INPUT).min(total);
@@ -157,19 +157,19 @@ pub async fn enqueue_with_files(
             )
             .await?
             .input_id;
-        sends.extend(
-            binding
-                .producer_store
-                .queue_whatsapp_reply(
-                    binding.credential,
-                    binding.producer,
-                    input,
-                    &binding.scope,
-                    &effect,
-                    &parts,
-                )
-                .await?,
-        );
+        groups.push(ExportGroup {
+            input,
+            effect_id: effect,
+            parts,
+        });
     }
-    Ok(sends)
+    binding
+        .producer_store
+        .queue_whatsapp_reply_groups(
+            binding.credential,
+            binding.producer,
+            &binding.scope,
+            &groups,
+        )
+        .await
 }

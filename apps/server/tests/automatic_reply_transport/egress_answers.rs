@@ -401,6 +401,123 @@ fn accepted_input(view: &ReplayView, message: &str, answer: &str) {
 }
 
 #[tokio::test]
+async fn multipart_final_resumes_after_every_part_boundary() {
+    use orkestr_v2_server::whatsapp_egress::{kinds, replies};
+    use orkestr_v2_store_sqlite::whatsapp_egress::ReplyPart;
+
+    let message = "6a0e0c1a-0000-4000-8000-000000000001";
+    let export = identity::uuid5(identity::CORE_FINAL, message);
+    let kind = kinds::kind("reply_final").unwrap();
+    let relay = relay();
+    let answer = "0123456789".repeat(3_750);
+    let output = replies::route_output(kind, export, &answer, None, &relay)
+        .unwrap()
+        .unwrap();
+    assert_eq!(output.parts.len(), 10);
+    for boundary in 0..=output.parts.len() {
+        let c = Case::new(true).await;
+        let scope = send_scope(&c.provision_whatsapp().await);
+        let driver = binding(
+            &c,
+            scope.clone(),
+            BindingPolicy::new(relay.clone(), 0),
+            None,
+        );
+        let view = ReplayView::default();
+        accepted_input(&view, message, &answer);
+        let now = 1_800_000_010_000;
+        let mut db = SqliteConnection::connect_with(
+            &SqliteConnectOptions::new().filename(c.root.join("core.sqlite3")),
+        )
+        .await
+        .unwrap();
+        if boundary == 9 {
+            // Reproduce the first durable group from the reviewed implementation.
+            let input = c
+                .bound
+                .register_automatic_reply_input(
+                    &c.token,
+                    &c.producer,
+                    kind.namespace,
+                    &export.to_string(),
+                )
+                .await
+                .unwrap();
+            let parts: Vec<_> = output.parts[..boundary]
+                .iter()
+                .map(|text| ReplyPart {
+                    action_json: serde_json::to_string(
+                        &orkestr_v2_contracts::whatsapp_transport::SendAction::Message {
+                            text: text.clone(),
+                            attachment: None,
+                            quoted_provider_message_id: None,
+                        },
+                    )
+                    .unwrap(),
+                    file: None,
+                })
+                .collect();
+            c.bound
+                .queue_whatsapp_reply(
+                    &c.token,
+                    &c.producer,
+                    input.input_id,
+                    &scope,
+                    &output.effect(&export.to_string()),
+                    &parts,
+                )
+                .await
+                .unwrap();
+        } else {
+            if boundary < output.parts.len() {
+                sqlx::query(&format!(
+                    "CREATE TRIGGER fixture_abort_send BEFORE INSERT ON whatsapp_sends
+                     WHEN NEW.sequence={} BEGIN SELECT RAISE(ABORT,'fixture restart'); END",
+                    boundary + 1,
+                ))
+                .execute(&mut db)
+                .await
+                .unwrap();
+            }
+            let first =
+                observer::drive_binding(&driver, &view, &mut ObserverState::default(), now, now)
+                    .await;
+            if boundary < output.parts.len() {
+                assert!(first.is_err(), "boundary {boundary}: {first:?}");
+                assert!(sends(&c).await.is_empty(), "boundary {boundary}");
+                sqlx::query("DROP TRIGGER fixture_abort_send")
+                    .execute(&mut db)
+                    .await
+                    .unwrap();
+            } else {
+                assert_eq!(first.unwrap().queued, vec![(kind.id, export)]);
+            }
+        }
+        let report = observer::drive_binding(
+            &driver,
+            &view,
+            &mut ObserverState::default(),
+            now + 1,
+            now + 1,
+        )
+        .await
+        .unwrap();
+        assert_eq!(
+            report.queued.len(),
+            usize::from(boundary < output.parts.len()),
+            "{boundary}: {report:?}"
+        );
+        let queued = sends(&c).await;
+        assert_eq!(
+            queued.into_iter().map(|(_, text)| text).collect::<Vec<_>>(),
+            output.parts
+        );
+        db.close().await.unwrap();
+        c.cleanup().await;
+    }
+}
+
+#[tokio::test]
 async fn core_owned_binding_queues_an_accepted_answer_once() {
     let c = Case::new(true).await;
     let scope = send_scope(&c.provision_whatsapp().await);

@@ -267,9 +267,9 @@ impl State {
                         .final_ready_at
                         .map(|_| format!("final-ready:{}", tracked.message_id))
                 } else {
-                    final_effects(&tracked.message_id)
+                    final_effects(&tracked.state.id)
                         .into_iter()
-                        .find(|effect| ledger.output(effect).is_some())
+                        .find(|effect| ledger.complete(effect))
                 };
                 let Some(effect) = found else {
                     continue;
@@ -374,6 +374,35 @@ async fn read_timers<V: CoreView>(
         if inputs.len() < usize::from(TIMER_PAGE) {
             return Ok(());
         }
+    }
+}
+
+impl Tracked {
+    async fn follow_current_attempt<V: CoreView>(&mut self, view: &V) -> Result<(), ObserverError> {
+        if self.state.timer {
+            return Ok(());
+        }
+        let Some(evidence) = view.whatsapp_recovery(&self.state.id).await? else {
+            return Ok(());
+        };
+        let Some(attempt) = evidence.attempts.last() else {
+            return Ok(());
+        };
+        if self.message_id != attempt.message_id {
+            self.message_id.clone_from(&attempt.message_id);
+            self.event_id.clone_from(&attempt.event_id);
+            self.state = InputState {
+                id: self.state.id.clone(),
+                role: self.state.role.clone(),
+                text: Some(attempt.text.clone()),
+                arrived_at: self.state.arrived_at,
+                admitted_at: Some(attempt.admitted_ms as f64 / 1000.0),
+                phase: Some("running".to_owned()),
+                cursor: attempt.sequence - 1,
+                ..InputState::default()
+            };
+        }
+        Ok(())
     }
 }
 
@@ -551,6 +580,9 @@ pub async fn plan<V: CoreView>(
     read_inputs(view, ledger, binding.switched_sequence, state).await?;
     read_timers(view, ledger, binding.switched_sequence, state).await?;
     state.note_finals(ledger, now);
+    if let Some(head) = state.inputs.iter_mut().find(|t| !t.state.completed()) {
+        head.follow_current_attempt(view).await?;
+    }
     let mut inputs: Vec<InputState> = state.inputs.iter().map(|t| t.state.clone()).collect();
     activity::waiting(policy, &mut inputs, &mut state.chat, now);
     for (tracked, input) in state.inputs.iter_mut().zip(inputs) {
@@ -666,11 +698,15 @@ mod tests {
     const EVENT: &str = "6d1e0000-0000-4000-8000-000000000002";
     const RUN: &str = "6d1e0000-0000-4000-8000-000000000003";
     const PAYLOAD: &str = "6d1e0000-0000-4000-8000-000000000004";
+    const RETRY: &str = "6d1e0000-0000-4000-8000-000000000005";
+    const RETRY_EVENT: &str = "6d1e0000-0000-4000-8000-000000000006";
+    const RETRY_RUN: &str = "6d1e0000-0000-4000-8000-000000000007";
     const T0_MS: i64 = 1_800_000_000_000;
 
     /// Core as one owner input with one running Deep run.
     struct TestView {
         runs: Mutex<BTreeMap<String, Value>>,
+        retry: std::sync::atomic::AtomicBool,
     }
 
     impl TestView {
@@ -679,6 +715,7 @@ mod tests {
                 "models": {"provider": "codex", "actual_model": "gpt-6.1-sol"}});
             Self {
                 runs: Mutex::new(BTreeMap::from([(RUN.to_owned(), status)])),
+                retry: false.into(),
             }
         }
     }
@@ -705,7 +742,52 @@ mod tests {
             let event = json!({"sequence": 6, "schema_version": 8, "source_message_id": MESSAGE,
                 "source_event_id": EVENT, "occurred_at": "2027-01-15T08:00:00Z",
                 "payload_ref_or_safe_payload": {"kind": "provider_observed", "run_id": RUN}});
-            Ok(if after < 6 { vec![event] } else { Vec::new() })
+            let mut rows = if after < 6 { vec![event] } else { Vec::new() };
+            if after < 9 && self.retry.load(std::sync::atomic::Ordering::Relaxed) {
+                rows.push(json!({"sequence": 9, "schema_version": 8, "source_message_id": RETRY,
+                    "source_event_id": RETRY_EVENT, "occurred_at": "2027-01-15T08:01:00Z",
+                    "payload_ref_or_safe_payload": {"kind": "provider_observed", "run_id": RETRY_RUN}}));
+            }
+            Ok(rows)
+        }
+        async fn whatsapp_recovery(
+            &self,
+            input: &str,
+        ) -> ViewResult<Option<orkestr_v2_store_sqlite::whatsapp_egress::RecoveryEvidence>>
+        {
+            use orkestr_v2_store_sqlite::whatsapp_egress::{RecoveryAttempt, RecoveryEvidence};
+            assert_eq!(input, MESSAGE);
+            if !self.retry.load(std::sync::atomic::Ordering::Relaxed) {
+                return Ok(None);
+            }
+            Ok(Some(RecoveryEvidence {
+                attempts: vec![RecoveryAttempt {
+                    message_id: RETRY.into(),
+                    event_id: RETRY_EVENT.into(),
+                    sequence: 8,
+                    request_key: "fixture-retry".into(),
+                    text: "Retry the check".into(),
+                    admitted_ms: T0_MS + 60_000,
+                    inbox_state: "claimed".into(),
+                    retirement: None,
+                    retired_ms: None,
+                    queue_state: None,
+                    queued_ms: None,
+                    hold_ms: None,
+                    window_id: None,
+                    window_state: None,
+                    window_reconciled: false,
+                    window_deadline_ms: None,
+                    window_ended_ms: None,
+                    retry_of: Some(MESSAGE.into()),
+                    source_run_id: None,
+                    source_provider: None,
+                    provider_generation: None,
+                }],
+                runs: Vec::new(),
+                waiting_behind: false,
+                waited_until_ms: None,
+            }))
         }
         async fn window(&self) -> ViewResult<Option<Value>> {
             unused()
@@ -771,6 +853,7 @@ mod tests {
             source_namespace: "ns".into(),
             source_identity: "id".into(),
             part_index: 0,
+            output_parts: None,
             state: state.into(),
             created_ms,
             updated_ms: created_ms,
@@ -844,6 +927,35 @@ mod tests {
             .await
             .unwrap();
         assert!(planned.is_empty(), "{planned:?}");
+    }
+
+    #[tokio::test]
+    async fn readmission_replaces_inrun_matching_in_a_live_and_restarted_pass() {
+        let view = TestView::new();
+        let ledger = EgressLedger::default();
+        let policy = binding();
+        let mut live = State::default();
+        plan(&view, &ledger, &policy, &mut live, T0_MS)
+            .await
+            .unwrap();
+        assert_eq!(live.inputs[0].state.matched_runs, [RUN]);
+        view.runs.lock().unwrap().insert(
+            RETRY_RUN.to_owned(),
+            json!({
+                "run_id": RETRY_RUN, "phase": "running", "models": {"provider": "codex"},
+            }),
+        );
+        view.retry.store(true, std::sync::atomic::Ordering::Relaxed);
+        for mut state in [live, State::default()] {
+            plan(&view, &ledger, &policy, &mut state, T0_MS + 65_000)
+                .await
+                .unwrap();
+            let input = &state.inputs[0];
+            assert_eq!(input.state.id, MESSAGE);
+            assert_eq!(input.message_id, RETRY);
+            assert_eq!(input.event_id, RETRY_EVENT);
+            assert_eq!(input.state.matched_runs, [RETRY_RUN]);
+        }
     }
 
     #[tokio::test]

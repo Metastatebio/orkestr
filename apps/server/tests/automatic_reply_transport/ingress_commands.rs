@@ -168,7 +168,7 @@ async fn db(c: &Case) -> SqliteConnection {
     .unwrap()
 }
 
-async fn sends(c: &Case) -> Vec<(String, String)> {
+pub(super) async fn sends(c: &Case) -> Vec<(String, String)> {
     let mut db = db(c).await;
     let rows = sqlx::query_as(
         "SELECT source_effect_id,json_extract(action_json,'$.text') FROM whatsapp_sends ORDER BY sequence",
@@ -193,7 +193,7 @@ async fn has_queue_intent(c: &Case, message: &MessageId) -> bool {
     found
 }
 
-fn answers<'a>(c: &'a Case, ingress: &Ingress) -> CommandAnswers<'a> {
+pub(super) fn answers<'a>(c: &'a Case, ingress: &Ingress) -> CommandAnswers<'a> {
     CommandAnswers {
         store: &c.store,
         producer_store: &c.bound,
@@ -389,21 +389,99 @@ async fn a_started_switch_answers_that_it_may_have_applied() {
 }
 
 #[tokio::test]
-async fn adapter_served_binding_answers_no_command_yet() {
+async fn legacy_owned_binding_neither_answers_nor_mutates_the_goal_ledger() {
     let c = Case::new(true).await;
     let mut ingress = Ingress::new(&c).await;
-    admitted(&ingress.send(&c, OWNER, "/help").await.unwrap());
+    let browser = format!("browser:{}", uuid::Uuid::new_v4().simple());
+    c.store.save_session(&browser, &c.owner).await.unwrap();
+    c.store
+        .ledger_enroll(&browser, &c.owner, &c.conversation, true)
+        .await
+        .unwrap();
+    c.store
+        .set_task_center_goals(&browser, &c.owner, &c.conversation, true)
+        .await
+        .unwrap();
+    let text = "/goal add Sample | done when Sample is complete";
+    let message = admitted(&ingress.send(&c, OWNER, text).await.unwrap());
     let mut db = db(&c).await;
     sqlx::query("UPDATE whatsapp_sender_accounts SET owner_kind='legacy'")
         .execute(&mut db)
         .await
         .unwrap();
-    db.close().await.unwrap();
     let driver = answers(&c, &ingress);
     let mut state = AnswerState::default();
     assert_eq!(driver.drive(&mut state, None, 0.0, &UTC).await.unwrap(), 0);
     assert_eq!(state.answered_through, 0);
+
+    let commands::GoalsPlan::Change { mut body, .. } = commands::goals_tasks_plan(
+        text,
+        commands::Author::Owner,
+        &ingress.scope.binding_id,
+        &message.to_string(),
+    ) else {
+        panic!("expected a goal change");
+    };
+    body["source_message_id"] = serde_json::json!(message);
+    let request: WhatsappGoalCommandRequest = serde_json::from_value(body).unwrap();
+    assert!(matches!(
+        c.store
+            .whatsapp_command_goal_change(&c.owner, &c.conversation, message.0, &request.into())
+            .await,
+        Err(orkestr_v2_store_sqlite::ResourceError::Unauthorized)
+    ));
+    let n: i64 = sqlx::query_scalar("SELECT count(*) FROM ledger_goals")
+        .fetch_one(&mut db)
+        .await
+        .unwrap();
+    assert_eq!(n, 0);
+    let response = ingress.send(&c, OWNER, text).await.unwrap();
+    assert_eq!(
+        response,
+        IngressDisposition::Held {
+            reason: orkestr_v2_contracts::whatsapp_transport::ingress::HoldReason::IntakeHeld,
+        }
+    );
     assert!(sends(&c).await.is_empty());
+    db.close().await.unwrap();
+    c.cleanup().await;
+}
+
+#[tokio::test]
+async fn answered_help_never_queues_a_working_acknowledgement() {
+    use super::egress_answers::{binding, relay};
+    use orkestr_v2_server::whatsapp_egress::observer::{
+        self, store_view::StoreView, BindingPolicy, ObserverState,
+    };
+    let c = Case::new(true).await;
+    let mut ingress = Ingress::new(&c).await;
+    admitted(&ingress.send(&c, OWNER, "/help").await.unwrap());
+    let mut policy = BindingPolicy::new(relay(), 0);
+    policy.acknowledgement = Some(serde_json::json!({
+        "text": "Working on it", "sinceMs": 0, "group": {"deterministicAcknowledgement": true}
+    }));
+    let binding = binding(&c, ingress.scope.clone(), policy, None);
+    let view = StoreView {
+        store: &c.store,
+        credential: &c.token,
+        owner: c.owner.clone(),
+        conversation: c.conversation.clone(),
+        binding_id: Some(ingress.scope.binding_id.clone()),
+    };
+    let now = 100_000;
+    let first = observer::drive_binding(&binding, &view, &mut ObserverState::default(), now, now)
+        .await
+        .unwrap();
+    assert!(
+        first
+            .errors
+            .iter()
+            .all(|(slice, _)| *slice != "acknowledge"),
+        "{first:?}"
+    );
+    let sent = sends(&c).await;
+    assert_eq!(sent.len(), 1, "{sent:?}");
+    assert!(sent[0].0.starts_with("whatsapp-egress:cmd_help:"));
     c.cleanup().await;
 }
 

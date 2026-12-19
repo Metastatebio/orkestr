@@ -768,6 +768,11 @@ fn only_desktop_acquire_and_heartbeat_get_the_long_deadline() {
 pub fn router(state: AppState) -> Router {
     router_with_google_catalog(state, google_registry_metadata::RegistryCatalog::empty())
 }
+/// Counts compiled WhatsApp egress decisions for offline hard-switch preparation.
+pub fn whatsapp_egress_blocker_count() -> usize {
+    whatsapp::egress::kinds::switch_blockers().count()
+}
+
 pub fn router_with_google_catalog(
     state: AppState,
     catalog: google_registry_metadata::RegistryCatalog,

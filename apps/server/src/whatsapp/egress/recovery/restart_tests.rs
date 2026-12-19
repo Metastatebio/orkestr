@@ -210,6 +210,7 @@ async fn queued_refusal_is_already_complete_on_rebuild() {
         source_identity: id,
         sequence: 1,
         part_index: 0,
+        output_parts: None,
         state: "queued".into(),
         created_ms: 1_800_000,
         updated_ms: 1_800_000,

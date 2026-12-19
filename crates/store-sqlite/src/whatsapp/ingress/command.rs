@@ -213,6 +213,22 @@ pub(super) async fn at_ingress(
     }
 }
 
+pub(super) async fn core_owned(tx: &mut SqliteConnection, binding_id: &str) -> Result<bool> {
+    sqlx::query_scalar(
+        "SELECT EXISTS(SELECT 1 FROM whatsapp_ingress_bindings b
+            JOIN whatsapp_egress_bindings x USING(binding_id)
+            JOIN whatsapp_sender_accounts a ON a.account_id=x.account_id
+            WHERE b.binding_id=? AND b.state='enabled' AND x.enabled=1 AND a.owner_kind='core'
+              AND b.grant_generation=x.generation
+              AND (b.owner_id,b.conversation_id,b.account_id,b.chat_id,b.chat_kind)
+                  =(x.owner_id,x.conversation_id,x.account_id,x.chat_id,x.chat_kind))",
+    )
+    .bind(binding_id)
+    .fetch_one(tx)
+    .await
+    .map_err(db)
+}
+
 async fn lanes_granted(tx: &mut SqliteConnection, conversation: &ConversationId) -> Result<bool> {
     sqlx::query_scalar(
         "SELECT EXISTS(SELECT 1 FROM capability_chat_grants g
@@ -250,9 +266,15 @@ pub(crate) async fn owner_command(
     sqlx::query_scalar(
         "SELECT EXISTS(SELECT 1 FROM whatsapp_ingress_events e
          JOIN whatsapp_ingress_bindings b ON b.binding_id=e.binding_id
+         JOIN whatsapp_egress_bindings x USING(binding_id)
+         JOIN whatsapp_sender_accounts a ON a.account_id=x.account_id
          JOIN owner_input_retirements r ON r.message_id=e.message_id AND r.reason=?
          WHERE e.message_id=? AND e.kind='message' AND e.state='admitted' AND e.author_role='owner'
            AND b.owner_id=? AND b.conversation_id=?
+           AND b.state='enabled' AND x.enabled=1 AND a.owner_kind='core'
+           AND b.grant_generation=x.generation
+           AND (b.owner_id,b.conversation_id,b.account_id,b.chat_id,b.chat_kind)
+               =(x.owner_id,x.conversation_id,x.account_id,x.chat_id,x.chat_kind)
            AND r.owner_id=b.owner_id AND r.conversation_id=b.conversation_id)",
     )
     .bind(WHATSAPP_COMMAND)
