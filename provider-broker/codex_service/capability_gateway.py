@@ -435,6 +435,20 @@ def _pin_regular_file(path):
     return fd
 
 
+SQLITE_SIDECARS = ('-wal', '-shm')
+
+
+def _removed_sidecar(target, path, mounts):
+    """Whether an absent exact file is a SQLite sidecar of a mounted database.
+
+    SQLite removes both sidecars when the last writer closes the database. The
+    database itself must be mounted from the matching source path.
+    """
+    sources = {name: source for name, (source, _, pin) in mounts if pin is _pin_regular_file}
+    return any(target.endswith(suffix) and sources.get(target[:-len(suffix)]) is not None
+               and sources[target[:-len(suffix)]] + suffix == path for suffix in SQLITE_SIDECARS)
+
+
 def _read_protected(path, maximum, custody):
     path = Path(path)
     custody(path)
@@ -1003,6 +1017,10 @@ class SystemdRunner:
                     if plan.watcher and target == 'state':
                         dispatch.protected_directories(Path(path).parent, 0)
                     fd = pin(path)
+                except FileNotFoundError:
+                    if pin is _pin_regular_file and _removed_sidecar(target, path, plan.mounts):
+                        continue
+                    raise Refused('capability_runner_area_custody') from None
                 except OSError:
                     raise Refused('capability_runner_area_custody') from None
                 mounts.append((target, (fd, writable)))

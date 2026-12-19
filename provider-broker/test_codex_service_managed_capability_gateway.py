@@ -13,6 +13,7 @@ from pathlib import Path
 import shutil
 import socket
 import socketserver
+import sqlite3
 import stat
 import struct
 import sys
@@ -786,6 +787,38 @@ class DispatchTests(unittest.TestCase):
         self.assertEqual(gateway.owner_delivery_events([{'event_id': refused, 'text': 'x'}]), [refused])
         for malformed in ([{'event_id': 'fixture:batch', 'text': 'x'}], [{'text': 'x'}], {'event_id': refused}):
             self.assertEqual(gateway.owner_delivery_events(malformed), [])
+    def test_exact_database_mount_skips_sidecars_removed_at_last_close(self):
+        folder = tempfile.TemporaryDirectory(prefix='capability-evidence-')
+        self.addCleanup(folder.cleanup)
+        database = Path(folder.name) / 'evidence.sqlite3'
+        files = {'evidence.sqlite3': str(database), 'evidence.sqlite3-wal': str(database) + '-wal',
+                 'evidence.sqlite3-shm': str(database) + '-shm'}
+        lab = Lab(self, {'areas': {}, 'read_only_files': {'fixture-data': files}})
+        lab.grant(LOOKUP)
+
+        def bound(request_key):
+            self.assertEqual(lab.serve(gateway.CALL, call(), request_key=request_key)['outcome'], 'succeeded')
+            return sorted(item.split(':')[1] for item in lab.launched()[-1]
+                          if item.startswith('--property=BindReadOnlyPaths=/proc/'))
+
+        writer = sqlite3.connect(database)
+        writer.execute('PRAGMA journal_mode=WAL')
+        writer.execute('CREATE TABLE receipts(id)')
+        writer.commit()
+        self.assertEqual(bound('mcp:open-writer'), ['/areas/fixture-data/' + name for name in sorted(files)])
+        writer.close()
+        self.assertEqual(sorted(path.name for path in database.parent.iterdir()), ['evidence.sqlite3'])
+        self.assertEqual(bound('mcp:closed-writer'), ['/areas/fixture-data/evidence.sqlite3'])
+        database.unlink()
+        with self.assertRaisesRegex(Refused, 'capability_runner_area_custody'):
+            lab.serve(gateway.CALL, call(), request_key='mcp:missing-database')
+        self.assertEqual(len(lab.launched()), 2)
+        mounts = (('area/db', ('/srv/db', False, gateway._pin_regular_file)),
+                  ('area/db-wal', ('/srv/other-wal', False, gateway._pin_regular_file)),
+                  ('area/notes', ('/srv/notes', False, gateway._pin_regular_file)))
+        self.assertTrue(gateway._removed_sidecar('area/db-shm', '/srv/db-shm', mounts))
+        self.assertFalse(gateway._removed_sidecar('area/db-wal', '/srv/other-wal', mounts))
+        self.assertFalse(gateway._removed_sidecar('area/notes', '/srv/notes', mounts))
 
     def test_egress_enforcement_failure_prevents_launch(self):
         lab = Lab(self)
