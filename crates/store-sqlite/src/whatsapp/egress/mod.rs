@@ -4,6 +4,7 @@ mod attachment;
 mod evidence;
 mod ledger;
 mod queue;
+mod recovery;
 mod sender;
 #[cfg(test)]
 pub(crate) mod tests;
@@ -17,6 +18,7 @@ pub use attachment::AttachmentClaim;
 pub use evidence::{CorrelatedOutcome, DeliveryState, ProviderAck};
 pub use ledger::{parse_effect, EgressRecord, IngressInput, MAX_EFFECTS, MAX_LEDGER_PAGE};
 pub use queue::{FileCustody, ReplyPart};
+pub use recovery::{RecoveryAttempt, RecoveryEvidence, RecoveryRun, EXPIRED_RETIREMENT};
 pub use sender::{Dispatch, PendingDispatch, SenderPeer, SenderStatus};
 
 const MAX_FRAME: usize = 256 * 1024;

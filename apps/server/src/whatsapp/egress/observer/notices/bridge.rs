@@ -192,7 +192,7 @@ impl<V: View, E: Effects> CoreView for Bridge<'_, '_, V, E> {
         };
         self.state.rows[at + 1..]
             .iter()
-            .filter(|r| r.phase != "completed")
+            .filter(|r| r.phase != "completed" || r.held_carry_of.is_some())
             .take(64)
             .cloned()
             .collect()

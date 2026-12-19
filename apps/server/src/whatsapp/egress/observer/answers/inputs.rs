@@ -327,6 +327,7 @@ pub async fn drive_inputs<V: CoreView>(
             .get("inputs")
             .and_then(Value::as_array)
             .ok_or_else(|| refused("inputs_shape"))?;
+        let mut discovered = Vec::new();
         for row in rows {
             let text = |key: &str| row.get(key).and_then(Value::as_str);
             let (Some(message), Some(event), Some(sequence)) = (
@@ -344,20 +345,31 @@ pub async fn drive_inputs<V: CoreView>(
                 .get("observed_at_ms")
                 .and_then(Value::as_i64)
                 .unwrap_or(pass.now_ms);
-            let answered = pass.ledger.contains(
-                "reply_final",
-                &uuid5(identity::CORE_FINAL, message).to_string(),
-            );
-            if !answered && pass.now_ms - observed <= ANSWER_MAX_MS {
-                state.inputs.push(InputWatch::new(
-                    message,
-                    event,
-                    sequence,
-                    observed.min(pass.now_ms),
+            if super::super::notices::final_export(pass.ledger, message) {
+                continue;
+            }
+            let evidence = pass.view.whatsapp_recovery(message).await?;
+            let mut watch = InputWatch::new(message, event, sequence, observed, Origin::Person);
+            if let Some(evidence) = &evidence {
+                let attempt = evidence.attempts.last().expect("ingress root");
+                if attempt.inbox_state == "retired" {
+                    continue;
+                }
+                watch = InputWatch::new(
+                    &attempt.message_id,
+                    &attempt.event_id,
+                    attempt.sequence,
+                    attempt.admitted_ms,
                     Origin::Person,
-                ));
+                );
+                watch.original_input = (attempt.message_id != message).then(|| message.to_owned());
+            }
+            if pass.now_ms - watch.since_ms <= ANSWER_MAX_MS {
+                watch.since_ms = watch.since_ms.min(pass.now_ms);
+                discovered.push(watch);
             }
         }
+        state.inputs.extend(discovered);
         state.input_cursor = Some(cursor);
         if rows.len() < usize::from(INPUT_PAGE) {
             break;

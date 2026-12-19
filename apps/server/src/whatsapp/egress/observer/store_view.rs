@@ -60,6 +60,25 @@ fn intake(error: StoreError) -> ViewError {
 }
 
 impl CoreView for StoreView<'_> {
+    async fn whatsapp_recovery(
+        &self,
+        input: &str,
+    ) -> ViewResult<Option<orkestr_v2_store_sqlite::whatsapp_egress::RecoveryEvidence>> {
+        let Some(binding) = self.binding_id.as_deref() else {
+            return Ok(None);
+        };
+        self.store
+            .whatsapp_recovery_evidence(
+                self.credential,
+                (&self.owner.to_string(), &self.conversation.to_string()),
+                binding,
+                input,
+            )
+            .await
+            .map(Some)
+            .map_err(runtime)
+    }
+
     async fn whatsapp_inputs(&self, after_sequence: i64, limit: u16) -> ViewResult<Value> {
         let Some(binding) = self.binding_id.as_deref() else {
             return Ok(serde_json::json!({ "inputs": [] }));

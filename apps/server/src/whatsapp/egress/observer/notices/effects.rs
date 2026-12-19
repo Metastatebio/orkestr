@@ -10,7 +10,7 @@
 
 use super::super::{apply_core, Binding};
 use crate::whatsapp::egress::recovery::CoreError;
-use orkestr_v2_application::runtime::RuntimeStoreError;
+use orkestr_v2_application::runtime::{Result as StoreResult, RuntimeStoreError};
 use orkestr_v2_contracts::{ConversationProvider, MessageId, OwnerInputRetirementRequest, RunId};
 use orkestr_v2_store_sqlite::ResourceError;
 use serde_json::Value;
@@ -31,6 +31,10 @@ pub trait Effects {
     async fn settings(&mut self) -> Result<Value, CoreError>;
     /// `POST /inputs/<message>/retire`.
     async fn retire(&mut self, message: &str, body: &Value) -> Result<Value, CoreError>;
+    /// Fence a pending input before emitting its expiry notice.
+    async fn expire(&mut self, _message: &str, _cutoff_ms: i64) -> StoreResult<bool> {
+        Ok(false)
+    }
     /// The model switch tool's settings history.
     async fn switch_history(&mut self) -> Vec<Value>;
     /// Run the model switch tool.
@@ -68,6 +72,27 @@ fn message_id(message: &str) -> Result<MessageId, CoreError> {
 }
 
 impl Effects for StoreEffects<'_> {
+    async fn expire(&mut self, message: &str, cutoff_ms: i64) -> StoreResult<bool> {
+        let binding = self.binding;
+        if !binding
+            .core_sends()
+            .await
+            .map_err(|_| RuntimeStoreError::Unavailable)?
+        {
+            return Err(RuntimeStoreError::Fenced);
+        }
+        let id = Uuid::parse_str(message).map_err(|_| RuntimeStoreError::InvalidInput)?;
+        binding
+            .store
+            .expire_whatsapp_attempt(
+                binding.credential,
+                &binding.conversation,
+                &MessageId(id),
+                cutoff_ms,
+            )
+            .await
+    }
+
     fn release_interruptions(&self) -> bool {
         self.core.releases.is_some()
     }
