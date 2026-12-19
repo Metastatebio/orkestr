@@ -309,6 +309,38 @@ async fn link(
     if !desktop_slug_valid(&slug) {
         return Err(invalid());
     }
+    // A desk the host routes to Core is viewed through Core's own proxy with the owner's
+    // session: no share link is minted elsewhere.
+    if state
+        .desk_routing
+        .authority(&slug)
+        .map_err(|e| e.error())?
+        .is_core()
+    {
+        let owner = browser::owner(&state, &headers).await?;
+        let viewer_until_ms = match browser::credential(&headers) {
+            Ok(credential) => {
+                crate::desktop_reservation_http::record_owner_viewer(
+                    &state,
+                    &owner,
+                    &credential,
+                    &slug,
+                    &json!({}),
+                    None,
+                )
+                .await
+            }
+            Err(_) => None,
+        };
+        let mut response = Json(json!({"url":crate::desktop_proxy_http::view_url(&slug),
+            "challenge_required":false,"expires_at":null,
+            "viewer_until_ms":viewer_until_ms,"viewer_recorded":viewer_until_ms.is_some()}))
+        .into_response();
+        response
+            .headers_mut()
+            .insert(header::CACHE_CONTROL, HeaderValue::from_static("no-store"));
+        return Ok(response);
+    }
     // `start:false` keeps this from starting or repairing the desk. `ifAbsent`
     // keeps it from cancelling a link that someone is already using.
     let (status, value) = broker(&state)?

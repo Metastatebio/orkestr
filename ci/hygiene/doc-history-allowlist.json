@@ -1,5 +1,4 @@
 [
-  ["capabilities/desk/browser-desk/desk.autostart/desk-ensure.mjs", "c4a7185b32b51ffc512042a858fd262b79b09b3a46f9413e4397241a2cc7c998"],
   ["capabilities/desk/browser-desk/desk.idle-stop/desk-idle-stop.mjs", "92f92ac4abdea48811e08efc09475637fdb871a469e4bdae4650d59d6ea0e6d6"],
   ["capabilities/desk/browser-desk/desk.reserve/desk-reserve.mjs", "a861004cb3c72b463aca1a1568e9052cff8c8f788b92f69270f6a1ad2e171bec"],
   ["capabilities/desk/browser-desk/page.qa/install_host.py", "b67fb130e3c87497e66ca2b7451df35080e890fcb6f05ccf40cb4ef98a2a031b"],

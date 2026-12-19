@@ -70,7 +70,7 @@ async fn leases_outside_bindings(tx: &mut Transaction<'_, Sqlite>, owner: &Owner
 }
 
 impl Store {
-    async fn owner_only_scope(
+    pub(super) async fn owner_only_scope(
         &self,
         credential: &str,
         owner: &OwnerId,

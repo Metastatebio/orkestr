@@ -52,7 +52,7 @@ pub use conversation_resources::codex_default::{
     codex_default_model, codex_default_valid, configure_codex_default_model, CODEX_DEFAULT_MODEL,
 };
 pub use conversation_resources::{
-    DesktopCaller, DesktopFence, PreparedAcquire, ResourceError, V1LeaseGrant,
+    CoreLease, DesktopCaller, DesktopFence, PreparedAcquire, ResourceError, V1LeaseGrant,
 };
 pub use runtime::InboxPoll;
 #[path = "conversation/conversation_export.rs"]

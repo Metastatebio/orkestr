@@ -4,19 +4,26 @@ use serde_json::{json, Value};
 use std::sync::{Arc as StdArc, Mutex as StdMutex};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 
-const V1_TOKEN: &str = "aaaaaaaaaaaaaaaaaaaaaaaa";
+pub(crate) const V1_TOKEN: &str = "aaaaaaaaaaaaaaaaaaaaaaaa";
 
 /// Synthetic V1 lease broker with V1's observable semantics: one lease per
 /// slug, same-thread acquire renews with the same token, stale token -> 404,
 /// other thread -> 409.
 #[derive(Default)]
-struct FakeV1 {
-    grants: Vec<String>,
-    lease: Option<(String, String, String, i64)>,
-    counter: i64,
-    calls: Vec<String>,
-    owner_open_status: u16,
-    owner_open_delay_ms: u64,
+pub(crate) struct FakeV1 {
+    pub(crate) grants: Vec<String>,
+    pub(crate) lease: Option<(String, String, String, i64)>,
+    pub(crate) counter: i64,
+    pub(crate) calls: Vec<String>,
+    pub(crate) owner_open_status: u16,
+    pub(crate) owner_open_delay_ms: u64,
+    /// Desks the host routes to Core, as V1's desk guard sees them: a new acquire is refused
+    /// (409 `desktop_routed_to_core`), a same-thread renewal is allowed, and a restart is done
+    /// for the operator credential without a V1 lease (and never with a token).
+    pub(crate) core_routed: Vec<String>,
+    /// The fence floor V1 reads from the routing file: its next new lease fences above it.
+    pub(crate) fence_floor: i64,
+    pub(crate) restart_bodies: Vec<Value>,
 }
 fn reply(status: u16, body: Value) -> (u16, Value) {
     (status, body)
@@ -82,8 +89,11 @@ fn handle(v1: &mut FakeV1, method: &str, path: &str, auth: bool, body: Value) ->
                 reply(201, json!({"ok": true, "lease": lease(&t, &k, v)}))
             }
             Some((s, _, _, _)) if s == slug => reply(409, json!({"error":"desktop_leased"})),
+            _ if v1.core_routed.contains(&slug) => {
+                reply(409, json!({"error":"desktop_routed_to_core"}))
+            }
             _ => {
-                v1.counter += 1;
+                v1.counter = v1.counter.max(v1.fence_floor) + 1;
                 let key = format!("{:08}-0000-4000-8000-000000000000", v1.counter);
                 v1.lease = Some((slug.clone(), thread.clone(), key.clone(), v1.counter));
                 reply(
@@ -92,6 +102,14 @@ fn handle(v1: &mut FakeV1, method: &str, path: &str, auth: bool, body: Value) ->
                 )
             }
         },
+        Some("restart") if v1.core_routed.contains(&slug) => {
+            v1.restart_bodies.push(body.clone());
+            if body.get("fencingToken").is_some() {
+                reply(400, json!({"error":"core_lease_token_forwarded"}))
+            } else {
+                reply(200, json!({"browser":{"slug":slug,"status":"running"}}))
+            }
+        }
         Some("restart") => match v1.lease.clone() {
             Some((s, t, k, _)) if s == slug && t == thread && k == token => {
                 reply(200, json!({"browser":{"slug":slug,"status":"running"}}))
@@ -191,7 +209,7 @@ async fn owner_open_is_bound_owner_only_and_old_bridge_fails_closed() {
     .await;
     assert_eq!(status, 409);
 }
-async fn fake_v1(v1: StdArc<StdMutex<FakeV1>>) -> String {
+pub(crate) async fn fake_v1(v1: StdArc<StdMutex<FakeV1>>) -> String {
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
     let address = listener.local_addr().unwrap();
     tokio::spawn(async move {
