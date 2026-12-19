@@ -13,7 +13,8 @@ import sys
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from custody import open_router
-from receipt_transport import DeliveryQueue, ReceiptTransport
+from receipt_transport import DeliveryQueue, LegacyHandoffTransport
+from router import clean_text
 
 MAX_FRAME = 8192
 ACCEPTED = b'{"status":"accepted"}'
@@ -23,6 +24,7 @@ KEY = re.compile(r'[a-z0-9][a-zA-Z0-9:_-]{0,239}')
 CONFIG = Path('/etc/orkestr-notify/capability-producers.json')
 SETTINGS = Path('/etc/orkestr-notify/capability-route.json')
 STATE = Path('/var/lib/orkestr/cap/platform.owner-notify')
+LEGACY_SPOOL = Path('/var/lib/orkestr-notify/spool')
 
 
 def protected(path):
@@ -57,6 +59,8 @@ def notice(raw, producer):
             or not any(value['key'].startswith(prefix) for prefix in producer['key_prefixes'])
             or not value['title'].strip()):
         raise ValueError('owner_notice_scope')
+    for field in FIELDS - {'key', 'severity'}:
+        value[field] = clean_text(value[field])
     value['email_subject'] = value.pop('email-subject')
     return Namespace(**value, evidence=[], link='', provenance={'producer': producer['unit']})
 
@@ -71,9 +75,13 @@ def handle(peer, producers, enqueue, delivery=None):
             if len(raw) > MAX_FRAME:
                 raise ValueError('owner_delivery_bound')
             record = json.loads(raw, object_pairs_hook=unique)
-            if set(record) != {'event_id', 'post_id'}:
+            if type(record) is dict and set(record) == {'event_id', 'post_id'}:
+                delivery.committed(record['event_id'], record['post_id'])
+            elif type(record) is dict and set(record) == {'event_id', 'status'} and record['status'] == 'rejected':
+                # Core refused the effect; the router hands the batch to the legacy route.
+                delivery.rejected(record['event_id'])
+            else:
                 raise ValueError('owner_delivery_shape')
-            delivery.committed(record['event_id'], record['post_id'])
         else:
             if uid not in producers:
                 raise ValueError('owner_notice_peer')
@@ -105,8 +113,9 @@ def main():
         return 1
     config = json.loads(protected(CONFIG), object_pairs_hook=unique)
     settings = json.loads(protected(SETTINGS), object_pairs_hook=unique)
-    delivery = DeliveryQueue(STATE / 'delivery', settings['route']['threadId'], settings['delivery_conversation'])
-    transport = ReceiptTransport(delivery.submit, delivery.lookup)
+    delivery = DeliveryQueue(STATE / 'delivery', settings['route']['threadId'], settings['delivery_conversation'],
+                             legacy_spool=LEGACY_SPOOL)
+    transport = LegacyHandoffTransport(delivery.submit, delivery.lookup)
     router = open_router(STATE, settings['classes'], settings['owners'], {}, transport,
                          routing=settings.get('routing'), route_bindings=settings.get('route_bindings'))
     producers = {}

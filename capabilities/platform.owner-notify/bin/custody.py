@@ -10,7 +10,7 @@ import time
 
 from post_policy import (DIGEST_MAX_AGE_S, DIGEST_MAX_ITEMS, DUP_WINDOW, PostPolicy, digest_block,
                          digest_head, digest_lines, digest_overflow, render_case_plan, render_digest)
-from router import DELIVERY_RESULT_LIMIT, DeliveryPending, Lock, Router, delivery_size, store_json
+from router import DELIVERY_RESULT_LIMIT, DeliveryPending, Lock, Router, clean_text, delivery_size, store_json
 
 REDACT = re.compile(r'(?i)\b(?:password|passwd|secret|token|api[_-]?key|cookie|csrf)\s*[=:]\s*\S+|'
                     r'\bbearer\s+\S+')
@@ -245,10 +245,10 @@ def digest_parts(items, now):
     Returns (items settled by the post, post text) pairs in posting order. The
     overflow line travels with the items it summarises.
     """
-    text = render_digest(items, now)
+    text = clean_text(render_digest(items, now))
     if digest_fits(text):
         return [(items, text)]
-    entries = [(digest_block(item), [item]) for item in items[:DIGEST_MAX_ITEMS]]
+    entries = [(clean_text(digest_block(item)), [item]) for item in items[:DIGEST_MAX_ITEMS]]
     if len(items) > DIGEST_MAX_ITEMS:
         entries.append((digest_overflow(len(items) - DIGEST_MAX_ITEMS), items[DIGEST_MAX_ITEMS:]))
     # Pack under the widest possible part label, so the final labels cannot
@@ -311,14 +311,21 @@ def deliver_digest(router, config):
         # A part is submitted only after the previous part's receipt, so a
         # retry replays the same exact part.
         for part in batch['parts'][batch['settled']:]:
+            notice = [{'key': 'owner-digest', 'at': batch['at'], 'prov_ref': part['ref']}]
             try:
-                accepted, detail = router.transport.core(part['text'], config,
-                    [{'key': 'owner-digest', 'at': batch['at'], 'prov_ref': part['ref']}])
+                accepted, detail = router.transport.core(part['text'], config, notice)
+                fields = dict(status='posted', v2_post_id=detail.split()[-1])
+                if not accepted:
+                    # Core refused the part; the fallback route carries it instead.
+                    accepted, detail = router.transport.whatsapp(part['text'], config, notice)
+                    fields = dict(status='delivered', transport='fallback', note=detail)
             except DeliveryPending:
+                return False
+            except (KeyError, TypeError, ValueError):
                 return False
             if not accepted:
                 return False
-            router.provenance.update(part['ref'], status='posted', v2_post_id=detail.split()[-1])
+            router.provenance.update(part['ref'], **fields)
             router.policy.mark_digest_sent(part['items'], part['ref'])
             batch['settled'] += 1
             store_json(path, batch)

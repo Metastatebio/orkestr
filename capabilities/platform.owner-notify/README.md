@@ -19,4 +19,10 @@ retires the batch on the matching receipt. The scheduled digest is frozen as
 one or more posts within the same delivery limit as immediate batches. Parts
 go out in order, and each part retires its digest items on its own receipt.
 
+When Core refuses a batch or digest part, the gateway returns a rejected
+receipt. The router hands that text, with a refusal note, to the spool of the
+legacy owner router and continues with the next batch. Ingress and rendering
+replace the control characters that Core refuses. Ingress still refuses NUL.
+The queue drops settled receipts after an hour.
+
 [Host parity and required interfaces](../source-maps/w1-11e.md)

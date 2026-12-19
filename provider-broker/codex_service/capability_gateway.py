@@ -379,6 +379,15 @@ class CoreHttp:
         return True
 
 
+def owner_delivery_events(alerts):
+    """The owner delivery event IDs of an alert list, or none when any entry is malformed."""
+    if type(alerts) is not list or not all(
+            type(alert) is dict and type(alert.get('event_id')) is str
+            and re.fullmatch(r'owner:[a-f0-9]{64}', alert['event_id']) for alert in alerts):
+        return []
+    return [alert['event_id'] for alert in alerts]
+
+
 def alert_receipt(receipt):
     if type(receipt) is not dict or 'alert_status' not in receipt:
         return {}
@@ -1363,8 +1372,12 @@ class Gateway:
             self.slots.release()
 
     def confirm_owner_delivery(self, result):
-        for event, post in result.get('alert_post_ids', {}).items():
-            require(re.fullmatch(r'owner:[a-f0-9]{64}', event) is not None,
+        """Return each committed post ID or Core refusal to the owner notice ingress."""
+        frames = [{'event_id': event, 'post_id': identifier(post)}
+                  for event, post in result.get('alert_post_ids', {}).items()]
+        frames += [{'event_id': event, 'status': 'rejected'} for event in result.get('alert_refused', ())]
+        for frame in frames:
+            require(re.fullmatch(r'owner:[a-f0-9]{64}', frame['event_id']) is not None,
                     'capability_owner_delivery_event')
             path = Path(self.runner.owner_notice_peer['socket'])
             dispatch.protected_directories(path.parent, 0)
@@ -1373,7 +1386,7 @@ class Gateway:
                 peer.connect(str(path))
                 _, uid, _ = struct.unpack('3i', peer.getsockopt(socket.SOL_SOCKET, socket.SO_PEERCRED, 12))
                 require(uid == 0, 'capability_owner_notice_unavailable')
-                peer.sendall(canonical({'event_id': event, 'post_id': identifier(post)}))
+                peer.sendall(canonical(frame))
                 require(peer.recv(64) == b'{"status":"accepted"}', 'capability_owner_delivery_unconfirmed')
 
     def advertisements(self):
@@ -1601,7 +1614,7 @@ class Gateway:
                 if job.dispatched:
                     raise Refused('capability_runner_unknown') from None
                 raise error
-            operator_alerts = []
+            operator_alerts, refused = [], []
             if outcome == 'succeeded' and 'operator_alerts' in result:
                 operator_alerts = result.pop('operator_alerts')
                 target = result.pop('owner_delivery_target', None)
@@ -1609,6 +1622,7 @@ class Gateway:
                 if package.id == OWNER_DELIVERY_WATCHER:
                     valid = valid and target == scope.get('watcher_target') and len(operator_alerts) == 1
                 if not valid:
+                    refused = owner_delivery_events(operator_alerts)
                     outcome, result, operator_alerts = 'failed', {'kind': 'capability_alert_invalid'}, []
             snapshot.retained = True
             settled, effects = False, {}
@@ -1620,6 +1634,11 @@ class Gateway:
             reply = {'kind': 'capability_result', 'invocation': invocation, 'outcome': outcome,
                      'settled': settled, 'result': result}
             reply.update(effects)
+            if effects.get('alert_status') == 'refused':
+                refused = owner_delivery_events(operator_alerts)
+            if settled and refused and package.id == OWNER_DELIVERY_WATCHER:
+                # The owner notice ingress hands a refused batch to the legacy route.
+                reply['alert_refused'] = refused
             return reply
 
     def recorded(self, invocation, reply, audit, elapsed):

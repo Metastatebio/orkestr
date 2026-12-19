@@ -1,10 +1,14 @@
 """Check custody and fail-closed boundaries for the alert monitor runners."""
 from argparse import Namespace
 import hashlib
+from importlib.machinery import SourceFileLoader
+from importlib.util import module_from_spec, spec_from_loader
 import json
 import os
 from pathlib import Path
+import struct
 import sys
+import time
 from tempfile import TemporaryDirectory
 from unittest import TestCase, main
 
@@ -14,10 +18,42 @@ sys.path[:0] = [str(CAPS / package / 'bin') for package in
 from custody import deliver_digest, open_router
 from evidence import Evidence
 from post_policy import render_digest
-from receipt_transport import DeliveryQueue, ReceiptTransport
+from receipt_transport import LEGACY_NOTICE, DeliveryQueue, LegacyHandoffTransport, ReceiptTransport
 from router import DELIVERY_RESULT_LIMIT, delivery_result, delivery_size, render_batch, route_fallback
 
 DIGEST_TARGET = '00000000-0000-0000-0000-000000000001'
+
+
+def load_ingress():
+    loader = SourceFileLoader('owner_notice_ingress', str(CAPS / 'platform.owner-notify/bin/notice-ingress'))
+    module = module_from_spec(spec_from_loader(loader.name, loader))
+    loader.exec_module(module)
+    return module
+
+
+def core_valid(text):
+    """Core's post text rule: no control characters besides tab, newline and carriage return."""
+    return bool(text.strip()) and not any(
+        (ord(char) < 32 or 0x7f <= ord(char) <= 0x9f) and char not in '\n\r\t' for char in text)
+
+
+class RootPeer:
+    """The Root gateway's reply frame on the private ingress socket."""
+
+    def __init__(self, frame):
+        self.frame, self.replies = json.dumps(frame).encode(), []
+
+    def settimeout(self, _seconds):
+        pass
+
+    def getsockopt(self, *_args):
+        return struct.pack('3i', os.getpid(), 0, 0)
+
+    def recv(self, _limit):
+        return self.frame
+
+    def sendall(self, raw):
+        self.replies.append(raw)
 
 
 def notice(key, severity='warn'):
@@ -291,6 +327,127 @@ class MonitorRuntime(TestCase):
                              sorted(item['id'] for item in items))
             custody = json.loads((root / 'custody.json').read_bytes())
             self.assertEqual(custody['refs'][ref]['status'], 'replaced')
+
+    def test_control_characters_never_reach_core_and_later_notices_drain(self):
+        ingress = load_ingress()
+        producer = {'unit': 'orkestr-cap-timer.service', 'severities': ['info', 'warn', 'crit'],
+                    'key_prefixes': ['v2-timer']}
+        raw = ('{"key":"v2-timer-long-pause:abc","severity":"info","title":"A chat has a \\u0007long timer pause",'
+               '"summary":"Timers of Chat\\u001b[1m X are paused","body":"x","impact":"i","action":"a",'
+               '"email-subject":"s"}').encode()
+        args = ingress.notice(raw, producer)
+        self.assertEqual(args.summary, 'Timers of Chat\ufffd[1m X are paused')
+        self.assertEqual(args.title, 'A chat has a \ufffdlong timer pause')
+        with self.assertRaisesRegex(ValueError, 'owner_notice_scope'):
+            ingress.notice(raw.replace(b'u001b', b'u0000'), producer)
+        with TemporaryDirectory() as directory:
+            root = Path(directory)
+            queue = DeliveryQueue(root / 'delivery', 'thread', DIGEST_TARGET)
+            router = open_router(root, [], [], {'unit': 'fixture.service'},
+                                 ReceiptTransport(queue.submit, queue.lookup))
+            config = {'threadId': 'thread'}
+            args.route = 'immediate'
+            router.enqueue(args, config)
+            # A notice written by another enqueue path is cleaned when it is rendered.
+            raw_notice = notice('v2-timer-stall:raw')
+            raw_notice.title = 'Stalled\x1b[0m timer'
+            raw_notice.route = 'immediate'
+            router.enqueue(raw_notice, config)
+            self.assertEqual(router.flush(config, 0, False), 1)
+            first = queue.claim()
+            self.assertTrue(core_valid(first['effect']['text']), first['effect']['text'])
+            self.assertIn('Chat\ufffd[1m X', first['effect']['text'])
+            urgent = notice('v2-timer-stall:many', 'crit')
+            urgent.title, urgent.route = 'LATER CRIT', 'immediate'
+            router.enqueue(urgent, config)
+            texts = []
+            for index in range(6):
+                status = router.flush(config, 0, False)
+                batch = queue.claim()
+                if batch is None and status == 0:
+                    break
+                self.assertTrue(core_valid(batch['effect']['text']))
+                texts.append(batch['effect']['text'])
+                queue.committed(batch['effect']['event_id'], f'00000000-0000-0000-0000-{index + 1:012x}')
+                self.assertEqual(router.flush(config, 0, False), 0)
+            self.assertEqual(texts[0], first['effect']['text'])
+            self.assertEqual(sum('LATER CRIT' in text for text in texts), 1)
+            self.assertIsNone(queue.claim())
+            self.assertFalse((root / 'frozen-batch.json').exists())
+
+    def test_core_refusal_hands_the_batch_to_the_legacy_router_and_drains_later_notices(self):
+        ingress = load_ingress()
+        with TemporaryDirectory() as directory:
+            root = Path(directory)
+            legacy = root / 'legacy-spool'
+            legacy.mkdir(mode=0o700)
+            queue = DeliveryQueue(root / 'delivery', 'thread', DIGEST_TARGET, legacy_spool=legacy)
+            transport = LegacyHandoffTransport(queue.submit, queue.lookup)
+            router = open_router(root, [], [], {'unit': 'fixture.service'}, transport)
+            config = {'threadId': 'thread'}
+            refused = notice('v2-timer-long-pause:archived')
+            refused.title, refused.route = 'Notice for an archived route thread', 'immediate'
+            router.enqueue(refused, config)
+            self.assertEqual(router.flush(config, 0, False), 1)
+            first = queue.claim()
+            urgent = notice('v2-timer-stall:many', 'crit')
+            urgent.title, urgent.route = 'LATER CRIT', 'immediate'
+            router.enqueue(urgent, config)
+            # Core refused the effect because its route thread is archived or restricted.
+            peer = RootPeer({'event_id': first['effect']['event_id'], 'status': 'rejected'})
+            ingress.handle(peer, {}, None, queue)
+            self.assertEqual(peer.replies, [ingress.ACCEPTED])
+            # A refusal cannot replace a settled receipt.
+            conflict = RootPeer({'event_id': first['effect']['event_id'], 'post_id': DIGEST_TARGET})
+            ingress.handle(conflict, {}, None, queue)
+            self.assertEqual(conflict.replies, [ingress.REFUSED])
+
+            router = open_router(root, [], [], {'unit': 'fixture.service'}, transport)
+            self.assertEqual(router.flush(config, 0, False), 0)
+            [handed] = legacy.glob('*.json')
+            item = json.loads(handed.read_bytes())
+            self.assertEqual(item['severity'], 'warn')
+            self.assertEqual(item['rendered'], LEGACY_NOTICE + first['effect']['text'])
+            self.assertEqual(set(item), {'key', 'severity', 'title', 'body', 'rendered', 'link', 'at'})
+            self.assertEqual(router.flush(config, 0, False), 1)
+            later = queue.claim()
+            self.assertIn('LATER CRIT', later['effect']['text'])
+            queue.committed(later['effect']['event_id'], '00000000-0000-0000-0000-000000000002')
+            self.assertEqual(router.flush(config, 0, False), 0)
+            self.assertIsNone(queue.claim())
+            self.assertEqual(len(list(legacy.glob('*.json'))), 1)
+
+            # A refused digest part goes the same way and its items settle.
+            args = notice('v2-timer-digest:one', 'info')
+            args.route = 'digest'
+            router.enqueue(args, config)
+            self.assertFalse(deliver_digest(router, config))
+            part = queue.claim()
+            queue.rejected(part['effect']['event_id'])
+            self.assertTrue(deliver_digest(router, config))
+            self.assertEqual(router.policy.pending_digest(), [])
+            self.assertEqual(len(list(legacy.glob('*.json'))), 2)
+            self.assertIsNone(queue.claim())
+
+    def test_delivery_queue_drops_settled_receipts_after_retention(self):
+        with TemporaryDirectory() as directory:
+            root = Path(directory)
+            queue = DeliveryQueue(root / 'delivery', 'thread', DIGEST_TARGET)
+            transport = ReceiptTransport(queue.submit, queue.lookup)
+            router = open_router(root, [], [], {'unit': 'fixture.service'}, transport)
+            config = {'threadId': 'thread'}
+            router.enqueue(notice('fixture:first'), config)
+            router.flush(config, 0, False)
+            first = queue.claim()
+            queue.committed(first['effect']['event_id'], DIGEST_TARGET)
+            self.assertEqual(router.flush(config, 0, False), 0)
+            [settled] = queue.path.glob('*.json')
+            self.assertIsNone(queue.claim())
+            self.assertTrue(settled.exists())
+            old = time.time() - 7200
+            os.utime(settled, (old, old))
+            self.assertIsNone(queue.claim())
+            self.assertFalse(settled.exists())
 
     def test_window_capsule_cannot_advance_a_different_checkpoint(self):
         with TemporaryDirectory() as root:
