@@ -28,6 +28,8 @@ Depends on: `orkestr-v2-contracts`, `orkestr-v2-domain`, `orkestr-v2-application
 
 - Committed migrations are never edited; add a new one.
 - A receipt is issued only after a durable commit.
+- The MCP change journal keeps at most 10,000 changes per owner. A cursor behind the retained window requires a reset.
+- MCP passive comments preserve V1’s 16,000 UTF-16 code-unit limit, including valid comments over 16,000 UTF-8 bytes. They carry a delegated author and a retry receipt independently of Core conversation posts.
 - Only this crate opens the Core database (hygiene rule `sqlite-open`).
 
 ## How to test
