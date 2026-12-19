@@ -2,9 +2,9 @@ use super::*;
 use serde_json::{json, Value};
 
 const ADAPTER: &str =
-    include_str!("../../../../../tests/contracts/whatsapp/v1/egress/reply_files.json");
+    include_str!("../../../../../../tests/contracts/whatsapp/v1/egress/reply_files.json");
 const RELAY: &str =
-    include_str!("../../../../../tests/contracts/whatsapp/v1/egress/relay_reply_files.json");
+    include_str!("../../../../../../tests/contracts/whatsapp/v1/egress/relay_reply_files.json");
 
 /// The fixture's scripted Core: manifests by ID and the delivery copies.
 struct Scripted<'a> {

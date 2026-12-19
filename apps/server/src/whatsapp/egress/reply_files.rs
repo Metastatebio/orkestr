@@ -455,5 +455,5 @@ pub fn not_sent_identity(file_send: &str) -> Uuid {
 }
 
 #[cfg(test)]
-#[path = "reply_files_tests.rs"]
+#[path = "extras_tests/reply_files.rs"]
 mod tests;

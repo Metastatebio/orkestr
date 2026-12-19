@@ -2,7 +2,7 @@ use super::*;
 use serde_json::{json, Value};
 
 const FIXTURE: &str =
-    include_str!("../../../../../tests/contracts/whatsapp/v1/egress/local_reply_mirror.json");
+    include_str!("../../../../../../tests/contracts/whatsapp/v1/egress/local_reply_mirror.json");
 
 fn text<'a>(value: &'a Value, key: &str) -> Option<&'a str> {
     value[key].as_str()
@@ -66,7 +66,7 @@ fn matches_the_pinned_adapter_group_copy() {
         }
         let request = case["request"].as_str().unwrap();
         let routine = case["routine"] == true;
-        let export = copy(&Copy {
+        let export = copy(&GroupCopy {
             input: fixture["input"].as_str().unwrap(),
             request,
             author,

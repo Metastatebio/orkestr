@@ -172,7 +172,7 @@ pub fn copy_ids(input: &str, reply: &str) -> (uuid::Uuid, uuid::Uuid) {
 }
 
 /// What the copy is rendered with.
-pub struct Copy<'a> {
+pub struct GroupCopy<'a> {
     /// The input's identity (the adapter's `remote_id`; Core's message ID).
     pub input: &'a str,
     /// The input's own text, for the excerpt and its language.
@@ -192,7 +192,7 @@ pub struct Copy<'a> {
 
 /// `local_reply_mirror.copy` with the adapter's export stage: the copy as
 /// its pseudo timer export.
-pub fn copy(input: &Copy<'_>) -> PseudoExport {
+pub fn copy(input: &GroupCopy<'_>) -> PseudoExport {
     let reply_text = if silent(input.message.text) {
         notices::SILENT_FINAL_ACKNOWLEDGEMENT
     } else {
@@ -239,5 +239,5 @@ pub fn copy(input: &Copy<'_>) -> PseudoExport {
 }
 
 #[cfg(test)]
-#[path = "local_reply_mirror_tests.rs"]
+#[path = "extras_tests/local_reply_mirror.rs"]
 mod tests;

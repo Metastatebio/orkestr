@@ -21,14 +21,36 @@ pub(super) async fn prepare_parts(
         parts.push(message(text, None, None)?);
     }
     let mut total = 0;
-    for (manifest, reference) in files {
+    parts.extend(
+        stage_files(
+            store,
+            credential,
+            export_root,
+            (reply.owner, reply.conversation),
+            &reply.effect.to_string(),
+            &files,
+            &mut total,
+        )
+        .await?,
+    );
+    Ok(parts)
+}
+
+/// Stage marked agent files as verified file parts of the output `effect`.
+/// `total` carries the byte budget across calls for one output.
+pub(crate) async fn stage_files(
+    store: &Store,
+    credential: &str,
+    export_root: &Path,
+    (owner, conversation): (&OwnerId, &ConversationId),
+    effect: &str,
+    files: &[(Uuid, Uuid)],
+    total: &mut u64,
+) -> Result<Vec<ReplyPart>> {
+    let mut parts = Vec::with_capacity(files.len());
+    for &(manifest, reference) in files {
         let manifest = store
-            .agent_attachment_manifest_authenticated(
-                credential,
-                reply.owner,
-                reply.conversation,
-                manifest,
-            )
+            .agent_attachment_manifest_authenticated(credential, owner, conversation, manifest)
             .await
             .map_err(|_| RuntimeStoreError::Fenced)?;
         let item = manifest
@@ -37,16 +59,11 @@ pub(super) async fn prepare_parts(
             .find(|item| item.reference_id == reference && item.state == AttachmentState::Available)
             .filter(|item| item.is_valid() && item.byte_length > 0)
             .ok_or(RuntimeStoreError::Fenced)?;
-        total += item.byte_length;
-        if total > MAX_BINARY as u64 {
+        *total += item.byte_length;
+        if *total > MAX_BINARY as u64 {
             return Err(RuntimeStoreError::InvalidInput);
         }
-        parts.push(file_part(
-            export_root,
-            &reply.effect.to_string(),
-            reply.conversation,
-            &item,
-        )?);
+        parts.push(file_part(export_root, effect, conversation, &item)?);
     }
     Ok(parts)
 }
@@ -74,7 +91,8 @@ pub(crate) fn file_part(
         source_reference_id: reference.to_string(),
         object_key,
         content_ref: token,
-        byte_length: i64::try_from(item.byte_length).map_err(|_| RuntimeStoreError::InvalidInput)?,
+        byte_length: i64::try_from(item.byte_length)
+            .map_err(|_| RuntimeStoreError::InvalidInput)?,
         sha256: item.sha256.clone(),
     };
     let attachment = Attachment {

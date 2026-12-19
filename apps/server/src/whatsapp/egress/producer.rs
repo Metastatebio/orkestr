@@ -68,7 +68,7 @@ impl Output {
         self.effect(identities.last().map_or("", String::as_str))
     }
 
-    fn actions(&self) -> Result<Vec<String>> {
+    pub(crate) fn actions(&self) -> Result<Vec<String>> {
         if self.parts.is_empty() || self.parts.iter().any(|part| part.is_empty()) {
             return Err(RuntimeStoreError::InvalidInput);
         }

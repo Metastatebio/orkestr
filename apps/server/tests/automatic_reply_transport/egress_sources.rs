@@ -193,7 +193,9 @@ async fn long_post_queues_its_first_part_then_the_stored_document() {
     // Without an export directory the document cannot go: the post stays pending.
     assert!(matches!(
         driver.drive_posts().await,
-        Err(SourceError::Unsupported("reply_document_export_unavailable"))
+        Err(SourceError::Unsupported(
+            "reply_document_export_unavailable"
+        ))
     ));
     assert!(sends(&c).await.is_empty());
     let export = ExportDir {
@@ -208,23 +210,31 @@ async fn long_post_queues_its_first_part_then_the_stored_document() {
     )
     .await
     .unwrap();
-    let rows: Vec<(i64, String, Option<String>, Option<String>, Option<i64>, Option<String>)> =
-        sqlx::query_as(
-            "SELECT s.part_index, json_extract(s.action_json,'$.text'),
+    let rows: Vec<(
+        i64,
+        String,
+        Option<String>,
+        Option<String>,
+        Option<i64>,
+        Option<String>,
+    )> = sqlx::query_as(
+        "SELECT s.part_index, json_extract(s.action_json,'$.text'),
                     json_extract(s.action_json,'$.attachment.filename'),
                     json_extract(s.action_json,'$.attachment.media_type'),
                     f.byte_length, f.sha256
              FROM whatsapp_sends s LEFT JOIN whatsapp_send_files f USING(send_id)
              ORDER BY s.sequence",
-        )
-        .fetch_all(&mut db)
-        .await
-        .unwrap();
+    )
+    .fetch_all(&mut db)
+    .await
+    .unwrap();
     db.close().await.unwrap();
     assert_eq!(rows.len(), 2, "{rows:?}");
     assert_eq!(rows[0].0, 0);
     assert!(rows[0].1.starts_with("fixture: Sentence number one"));
-    assert!(rows[0].1.ends_with(&format!("\n\n{}", relay::ATTACHED_MARKER)));
+    assert!(rows[0]
+        .1
+        .ends_with(&format!("\n\n{}", relay::ATTACHED_MARKER)));
     assert!(rows[0].2.is_none());
     let reply = identity::uuid5(identity::POST, &format!("reply:{id}"));
     let document = text.trim();

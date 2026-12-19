@@ -438,5 +438,5 @@ impl Acknowledgements {
 }
 
 #[cfg(test)]
-#[path = "acknowledgement_tests.rs"]
+#[path = "extras_tests/acknowledgement.rs"]
 mod tests;

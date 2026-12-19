@@ -2,7 +2,7 @@ use super::*;
 use serde_json::json;
 
 const FIXTURE: &str =
-    include_str!("../../../../../tests/contracts/whatsapp/v1/egress/work_notices.json");
+    include_str!("../../../../../../tests/contracts/whatsapp/v1/egress/work_notices.json");
 
 fn page(conversation: &str, rows: &Value) -> Value {
     json!({"conversation_id": conversation, "rows": rows})
@@ -139,7 +139,7 @@ fn signature_matches_python_json_dumps() {
     let row = Row {
         task: "7a5c0000-0000-4000-8000-000000000001".into(),
         state: "verified".into(),
-        title: "Ünï \"q\" \\ \u{1f680}".into(),
+        title: "\u{dc}n\u{ef} \"q\" \\ \u{1f680}".into(),
         actor: None,
         detail: Some("x".into()),
         result: None,
@@ -149,8 +149,11 @@ fn signature_matches_python_json_dumps() {
     // python3 -c 'import json,hashlib;print(hashlib.sha256(json.dumps(["verified","Ünï \"q\" \\ 🚀",None,"x",5]).encode()).hexdigest())'
     let mut json = String::new();
     py_json_string(&row.title, &mut json);
-    assert_eq!(json, r#""Ünï \"q\" \\ 🚀""#);
-    assert_eq!(signature(&row).len(), 64);
+    assert_eq!(json, "\"\\u00dcn\\u00ef \\\"q\\\" \\\\ \\ud83d\\ude80\"");
+    assert_eq!(
+        signature(&row),
+        "f66523ac84158c22b8342cab103776613726be23e9d468767e79ee654070f8d9"
+    );
     assert_eq!(
         background_issued(
             "codex-coordinator-background-1800000000-0123456789abcdef0123456789abcdef"

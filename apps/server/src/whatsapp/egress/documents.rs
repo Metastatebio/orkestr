@@ -39,9 +39,10 @@ pub struct DocumentStore<'a> {
 }
 
 impl DocumentStore<'_> {
-    /// The verified file part of `output.document`, after the document is
-    /// stored and its delivery copy written; `None` without a document.
-    pub async fn file_part(&self, output: &Output) -> Result<Option<ReplyPart>> {
+    /// The verified file part of `output.document` for the output group
+    /// `effect`, after the document is stored and its delivery copy written;
+    /// `None` without a document.
+    pub async fn file_part(&self, output: &Output, effect: &str) -> Result<Option<ReplyPart>> {
         let Some(document) = &output.document else {
             return Ok(None);
         };
@@ -73,13 +74,7 @@ impl DocumentStore<'_> {
             document.text.as_bytes(),
         )
         .ok_or(RuntimeStoreError::Unavailable)?;
-        file_part(
-            &self.export.dir,
-            &output.document_effect(),
-            self.conversation,
-            reference,
-        )
-        .map(Some)
+        file_part(&self.export.dir, effect, self.conversation, reference).map(Some)
     }
 }
 

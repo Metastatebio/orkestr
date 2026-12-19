@@ -14,6 +14,7 @@ pub mod identity;
 pub mod kinds;
 pub mod local_reply_mirror;
 pub mod notices;
+pub mod observer;
 pub mod producer;
 pub mod relay;
 pub mod replies;

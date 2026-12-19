@@ -175,7 +175,7 @@ impl Binding<'_> {
     }
 
     /// Core sends for this binding; otherwise every source stays pending.
-    async fn core_sends(&self) -> Result<bool, SourceError> {
+    pub async fn core_sends(&self) -> Result<bool, SourceError> {
         match self
             .producer_store
             .whatsapp_core_route(self.credential, self.producer, &self.scope)
@@ -209,7 +209,9 @@ impl Binding<'_> {
                     conversation: &self.conversation,
                     export,
                 };
-                documents.file_part(&output).await?
+                documents
+                    .file_part(&output, &output.document_effect())
+                    .await?
             }
         };
         match producer::enqueue_with_document(

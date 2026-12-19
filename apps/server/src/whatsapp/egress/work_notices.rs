@@ -687,5 +687,5 @@ pub fn background_deadline_ms(request_key: &str) -> i64 {
 }
 
 #[cfg(test)]
-#[path = "work_notices_tests.rs"]
+#[path = "extras_tests/work_notices.rs"]
 mod tests;
