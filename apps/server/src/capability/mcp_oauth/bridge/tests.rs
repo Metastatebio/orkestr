@@ -1,6 +1,7 @@
 use super::*;
 use axum::body::{to_bytes, Body};
 use axum::http::Request;
+use orkestr_v2_contracts::{ConversationId, ConversationInput};
 use orkestr_v2_store_sqlite::{
     mcp_oauth::{FilePermission, Grant, Permission, GRANT_TTL_MS, SCOPES},
     Store,
@@ -19,7 +20,7 @@ impl Drop for TempDir {
     }
 }
 
-async fn fixture() -> (TempDir, AppState, Grant, String) {
+async fn fixture() -> (TempDir, AppState, Grant, String, ConversationId) {
     let dir =
         TempDir(std::env::temp_dir().join(format!("mcp-bridge-fixture-{}", uuid::Uuid::new_v4())));
     std::fs::create_dir(dir.path()).unwrap();
@@ -31,9 +32,20 @@ async fn fixture() -> (TempDir, AppState, Grant, String) {
         .unwrap()
         .unwrap()
         .0;
-    let conversation = store.global(&owner).await.unwrap();
     let credential = "ab".repeat(32);
     store.save_session(&credential, &owner).await.unwrap();
+    let conversation = store
+        .create_conversation_authenticated(
+            &credential,
+            &ConversationInput {
+                client_request_id: "fixture-thread".into(),
+                name: "Fixture".into(),
+            },
+        )
+        .await
+        .unwrap()
+        .0
+        .conversation_id;
     let source_instance = "fixture-v1";
     let thread = "thread-fixture";
     let raw: Vec<Value> = serde_json::from_str(include_str!("operations.json")).unwrap();
@@ -150,7 +162,7 @@ async fn fixture() -> (TempDir, AppState, Grant, String) {
         .unwrap();
     std::fs::write(dir.path().join("mcp-oauth.json"), "{}").unwrap();
     let state = AppState::new(store, "ef".repeat(32), "http://localhost".into()).unwrap();
-    (dir, state, grant, pair.access_token)
+    (dir, state, grant, pair.access_token, conversation)
 }
 
 async fn request(app: &Router, token: &str, headers: &Value, body: &Value) -> (u16, String) {
@@ -207,7 +219,7 @@ fn stream_messages(body: &str) -> Vec<Value> {
 
 #[tokio::test]
 async fn pinned_sdk_and_stateless_transport_responses_and_schema_bytes() {
-    let (dir, state, _, token) = fixture().await;
+    let (dir, state, _, token, _) = fixture().await;
     let app = crate::router(state.with_mcp_oauth(dir.path()));
     let (status, modern_response) = request(
         &app,
@@ -261,7 +273,7 @@ async fn pinned_sdk_and_stateless_transport_responses_and_schema_bytes() {
 
 #[tokio::test]
 async fn absent_grant_revoked_expired_and_disabled_cannot_list_or_call() {
-    let (dir, state, grant, token) = fixture().await;
+    let (dir, state, grant, token, _) = fixture().await;
     let off = crate::router(state.clone());
     let app = crate::router(state.clone().with_mcp_oauth(dir.path()));
     let request_headers = modern("tools/list", "");
@@ -324,7 +336,7 @@ async fn absent_grant_revoked_expired_and_disabled_cannot_list_or_call() {
 
 #[tokio::test]
 async fn pinned_fixture_operation_errors_and_core_writes() {
-    let (dir, state, grant, token) = fixture().await;
+    let (dir, state, grant, token, conversation) = fixture().await;
     let cases: Vec<Value> = serde_json::from_str(include_str!("operations.json")).unwrap();
     let quota_case = cases
         .iter()
@@ -410,6 +422,148 @@ async fn pinned_fixture_operation_errors_and_core_writes() {
         .events
         .iter()
         .any(|e| Some(e.message_id.as_str()) == sent.as_deref()));
+    let message = sent.unwrap();
+    let completed = accept_synthetic_reply(&state, &grant, &conversation, &message).await;
+    let (_, reply) = request(
+        &app,
+        &token,
+        &modern("tools/call", "wait_for_reply"),
+        &modern_body(
+            "tools/call",
+            "wait_for_reply",
+            json!({"thread_id":"thread-fixture","message_id":message,"timeout_seconds":1}),
+        ),
+    )
+    .await;
+    let answer = &serde_json::from_str::<Value>(&reply).unwrap()["result"]["structuredContent"];
+    assert_eq!(answer["status"], "answered", "{reply}");
+    assert_eq!(answer["reply"]["messageId"], completed);
+    assert_eq!(answer["reply"]["text"], "Synthetic accepted reply");
+}
+
+async fn accept_synthetic_reply(
+    state: &AppState,
+    grant: &Grant,
+    conversation: &ConversationId,
+    message: &str,
+) -> String {
+    use orkestr_v2_application::runtime::{
+        DispatchClaimResult, NativeSessionConfirmation, ProductionSupervisorConfig,
+        ProductionTakeover, ProviderEvent, ProviderEventInput, ProviderKind, RuntimeStore,
+    };
+    use orkestr_v2_contracts::{ExecutionAcceptanceRequest, OwnerId};
+    use orkestr_v2_store_sqlite::ExecutionConsumption;
+    let owner = OwnerId(grant.owner_id.parse().unwrap());
+    let worker = state
+        .store
+        .authorize_supervisor(
+            &"ab".repeat(32),
+            ProductionSupervisorConfig {
+                provider: ProviderKind::Codex,
+                namespace: "fixture-subscription".into(),
+                supervisor_key: "fixture-supervisor".into(),
+                takeover: ProductionTakeover::First,
+            },
+        )
+        .await
+        .unwrap();
+    let binding = worker
+        .ensure_role_bindings(&owner, conversation)
+        .await
+        .unwrap()
+        .deep;
+    let binding = worker
+        .confirm_native_session(NativeSessionConfirmation {
+            session_id: binding.session_id,
+            expected_generation: binding.generation,
+            native_session_id: "fixture-native".into(),
+            protocol_version: "codex-rpc-1".into(),
+            source_event_key: "fixture-ready".into(),
+        })
+        .await
+        .unwrap();
+    let claim = worker
+        .claim_next(
+            &owner,
+            conversation,
+            &binding.session_id,
+            Duration::from_secs(60),
+        )
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(claim.message_id.to_string(), message);
+    let run = worker
+        .admit_run(
+            &claim,
+            &binding.session_id,
+            binding.generation,
+            "fixture-run",
+        )
+        .await
+        .unwrap();
+    let DispatchClaimResult::Reserved(reservation) = worker
+        .claim_provider_dispatch(&run, "fixture-reserve")
+        .await
+        .unwrap()
+    else {
+        panic!("expected a dispatch reservation")
+    };
+    assert!(matches!(
+        worker.consume_execution(&reservation).await.unwrap(),
+        ExecutionConsumption::Dispatch(_)
+    ));
+    let mut completion = None;
+    for (index, event) in [
+        ProviderEvent::Started,
+        ProviderEvent::Progress("Synthetic accepted reply".into()),
+        ProviderEvent::CompletedProposal { synthetic: false },
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let admission = &run.provider;
+        completion = Some(
+            worker
+                .append_provider_event(
+                    &owner,
+                    admission,
+                    &ProviderEventInput {
+                        run_id: admission.run.run_id.clone(),
+                        session_id: admission.run.session_id.clone(),
+                        lease_generation: admission.run.lease_generation,
+                        dispatch_fence: admission.run.dispatch_fence,
+                        sequence: index as u64 + 1,
+                        event,
+                    },
+                )
+                .await
+                .unwrap()
+                .event_id,
+        );
+    }
+    let completion = completion.unwrap();
+    let status = state
+        .store
+        .execution_status(&owner, conversation)
+        .await
+        .unwrap()
+        .unwrap();
+    state
+        .store
+        .accept_execution(
+            &owner,
+            conversation,
+            &ExecutionAcceptanceRequest {
+                run_id: run.provider.run.run_id,
+                completion_event_id: completion.clone(),
+                expected_revision: status.revision,
+                request_key: "fixture-accept".into(),
+            },
+        )
+        .await
+        .unwrap();
+    completion.to_string()
 }
 
 async fn quota_fixture(

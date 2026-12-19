@@ -2,6 +2,7 @@
 
 Core serves `/mcp` when `mcp-oauth.json` is present and valid. The public issuer
 and protected resource can use the existing V1 origin via `public_origin`.
+The edge must serve the owner consent pages on Core's configured browser origin.
 The SDK and stateless schemas come from `v1-live-server-20261217` of
 Metastatebio/orkestr-v1-legacy. The adjacent fixtures retain the original schema
 bytes and include replies from the pinned server using synthetic inputs.
@@ -12,6 +13,7 @@ transaction. An authorized send creates a Core input with delegated authorship.
 The wait operation follows that input's own run for at most 45 seconds. The
 WhatsApp reply goes through the thread's eligible native binding, if present.
 The Core metrics listener exposes cumulative operation and error counts.
+The MCP Events subscriptions are retired as recorded in the W4-06 inventory.
 
 The journal retains 10,000 changes per owner. The OAuth import can include the
 V1 owner journal window so a V1 cursor stays valid within the retained range.
