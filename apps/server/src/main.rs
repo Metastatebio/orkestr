@@ -27,6 +27,14 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         #[cfg(not(target_os = "linux"))]
         return Err("operator recovery requires Linux".into());
     }
+    if arguments == ["--import-v1-mcp-oauth"] {
+        let runtime = tokio::runtime::Builder::new_multi_thread()
+            .enable_all()
+            .build()?;
+        let result = runtime.block_on(import_v1_mcp_oauth());
+        runtime.shutdown_timeout(std::time::Duration::from_secs(2));
+        return result;
+    }
     if let Some(output) = build_identity::version_output(&arguments)? {
         println!("{output}");
         return Ok(());
@@ -38,6 +46,22 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     // No detached task or blocking job may delay exit after serve() returns.
     runtime.shutdown_timeout(std::time::Duration::from_secs(2));
     result
+}
+
+/// Imports the previous runtime's MCP OAuth state (hashes only) from stdin
+/// into `$ORKESTR_V2_HOME/core.sqlite3` and prints counts.
+async fn import_v1_mcp_oauth() -> Result<(), Box<dyn std::error::Error>> {
+    use std::io::Read;
+    let home =
+        PathBuf::from(std::env::var("ORKESTR_V2_HOME").map_err(|_| "ORKESTR_V2_HOME is required")?);
+    if !home.is_absolute() {
+        return Err("ORKESTR_V2_HOME must be absolute".into());
+    }
+    let mut input = Vec::new();
+    std::io::stdin().take(4 << 20).read_to_end(&mut input)?;
+    let line = orkestr_v2_server::import_v1_mcp_oauth(&home.join("core.sqlite3"), &input).await?;
+    println!("{line}");
+    Ok(())
 }
 
 /// Deep burst quiet window in ms (default 2500, 0 = off, at most 10000):
@@ -264,6 +288,9 @@ async fn serve() -> Result<(), Box<dyn std::error::Error>> {
     // its file. Grants go to the credentials store selected above.
     state = state.with_google_connect(&home);
     eprintln!("google connect: {}", state.google_connect_status());
+    // Optional: the MCP OAuth authorization server; off without its file.
+    state = state.with_mcp_oauth(&home);
+    eprintln!("mcp oauth: {}", state.mcp_oauth_status());
     // Optional: the host's sites catalog (ORK-834), read per request; a
     // missing file lists no sites.
     state = state.with_sites_catalog(&home);

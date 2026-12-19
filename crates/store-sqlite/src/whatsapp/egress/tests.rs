@@ -682,6 +682,7 @@ async fn disconnected_session_then_not_attempted_never_retries() {
 
 /// Reverse the unused egress schema before an isolated fixture rewinds 0142.
 pub(crate) async fn downgrade_empty_egress(conn: &mut SqliteConnection) {
+    crate::mcp_oauth::tests::downgrade_empty_mcp_oauth(conn).await;
     use sha2::{Digest, Sha384};
     const FORWARD: &[u8] = include_bytes!("../../../migrations/0143_whatsapp_egress.sql");
     const PIN: &str = include_str!("../../../migrations-down/0143_whatsapp_egress.sha384");
