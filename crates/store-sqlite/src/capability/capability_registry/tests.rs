@@ -73,6 +73,7 @@ fn review_evidence(proposed: &RegisteredCapability) -> ReviewEvidence {
         approved_permissions_sha256: None,
         owner_approval_key_id: None,
         owner_approval_carried_from: None,
+        release_statement: None,
     }
 }
 
@@ -146,6 +147,7 @@ async fn signed_action(
         independent_signature: Some(sign(1, "independent")),
         coordinator_signature: Some(sign(2, "coordinator")),
         owner_signature: Some(sign(3, "owner")),
+        release_statement: None,
         payload,
     };
     (issuer_policy(&keys[0], 1, &[]), signed)
@@ -1034,6 +1036,212 @@ async fn scope_changes_need_a_fresh_owner_signature() {
     assert_eq!(fresh.owner_approval, Some(Uuid::from_u128(44)));
     assert!(fresh.owner_approval_key_id.is_some());
     assert!(fresh.owner_approval_carried_from.is_none());
+}
+
+/// The proposed registry entry for this version, proposing it once.
+async fn proposed(store: &Store, proposal: &CapabilityProposal) -> RegisteredCapability {
+    let manifest = proposal.manifest.v1();
+    match store.propose_capability(BROWSER, proposal).await {
+        Ok(proposed) => proposed,
+        Err(ResourceError::Conflict("capability_version_exists")) => store
+            .capability_registry(BROWSER, 0)
+            .await
+            .unwrap()
+            .entries
+            .into_iter()
+            .map(|entry| entry.capability)
+            .find(|capability| capability.status.version == manifest.version)
+            .unwrap(),
+        Err(error) => panic!("propose failed: {error:?}"),
+    }
+}
+
+type StatementEdit = fn(&mut Value);
+
+/// A release statement for one capability version, signed by these seeds.
+fn statement(
+    proposal: &CapabilityProposal,
+    sequence: u64,
+    lock: &EvidenceDigest,
+    signers: (u8, u8),
+    edit: StatementEdit,
+) -> SignedReleaseStatement {
+    let manifest = proposal.manifest.v1();
+    let scope = lifecycle::approved_permissions(manifest).unwrap();
+    let mut body = json!({
+        "audience": "fixture", "issuer_policy_revision": 1,
+        "source_commit": format!("{sequence:040x}"), "ops_head": "b".repeat(40),
+        "release_lock_sha256": lock, "signed_at_ms": now_ms() - 1_000,
+        "expires_at_ms": now_ms() + 3_600_000,
+        "capabilities": [{"id": manifest.id, "version": manifest.version,
+                          "approved_permissions_sha256": scope}]
+    });
+    edit(&mut body);
+    let text = body.to_string();
+    let sign = |seed: u8, role: &str| {
+        let key = Ed25519KeyPair::from_seed_unchecked(&[seed; 32]).unwrap();
+        hex(key
+            .sign(format!("orkestr-capability-release-v1/{role}\n{text}").as_bytes())
+            .as_ref())
+    };
+    SignedReleaseStatement {
+        independent_signature: sign(signers.0, "independent"),
+        coordinator_signature: sign(signers.1, "coordinator"),
+        statement: text,
+    }
+}
+
+/// Review with the train signature and a release statement only.
+async fn review_with_statement(
+    store: &Store,
+    proposal: &CapabilityProposal,
+    sequence: u64,
+    release: SignedReleaseStatement,
+) -> Result<RegisteredCapability> {
+    let proposed = proposed(store, proposal).await;
+    let evidence = ReviewEvidence {
+        source_commit: format!("{sequence:040x}").try_into().unwrap(),
+        owner_approval: None,
+        ..review_evidence(&proposed)
+    };
+    let (issuers, mut signed) =
+        signed_action(store, proposal, LifecycleAction::Review { evidence }).await;
+    signed.independent_signature = None;
+    signed.coordinator_signature = None;
+    signed.owner_signature = None;
+    signed.release_statement = Some(release);
+    store
+        .apply_capability_train_action(
+            &issuers,
+            &signed,
+            async |_| Ok(()),
+            |_, _| Ok(()),
+            || Ok(()),
+        )
+        .await
+}
+
+#[tokio::test]
+async fn release_statement_co_signs_a_carried_upgrade() {
+    let (_scratch, store, chat, _) = fixture().await;
+    approved_release(&store, &chat).await;
+    let second = release(&chat, 6175, &[]);
+    let lock = proof("release lock r6175");
+    let refused: [(&str, StatementEdit); 7] = [
+        ("version", |body| {
+            body["capabilities"][0]["version"] = json!("1.0.6176")
+        }),
+        ("digest", |body| {
+            body["capabilities"][0]["approved_permissions_sha256"] = json!("c".repeat(64))
+        }),
+        ("source", |body| {
+            body["source_commit"] = json!(format!("{:040x}", 6176))
+        }),
+        ("expired", |body| {
+            body["signed_at_ms"] = json!(now_ms() - 7_200_000);
+            body["expires_at_ms"] = json!(now_ms() - 1);
+        }),
+        ("over a day", |body| {
+            body["expires_at_ms"] = json!(now_ms() + 25 * 3_600_000)
+        }),
+        ("audience", |body| body["audience"] = json!("other")),
+        ("other capability", |body| {
+            body["capabilities"][0]["id"] = json!("example.other")
+        }),
+    ];
+    for (name, edit) in refused {
+        let release = statement(&second, 6175, &lock, (2, 3), edit);
+        let result = review_with_statement(&store, &second, 6175, release).await;
+        assert!(matches!(result, Err(EVIDENCE)), "{name}: {result:?}");
+    }
+    // A statement signed by any other key is refused.
+    for signers in [(9, 3), (2, 9)] {
+        let release = statement(&second, 6175, &lock, signers, |_| ());
+        assert!(matches!(
+            review_with_statement(&store, &second, 6175, release).await,
+            Err(EVIDENCE)
+        ));
+    }
+
+    let release = statement(&second, 6175, &lock, (2, 3), |_| ());
+    let reviewed = review_with_statement(&store, &second, 6175, release)
+        .await
+        .unwrap();
+    let review = reviewed.review.unwrap();
+    assert_eq!(review.owner_approval, Some(Uuid::from_u128(42)));
+    assert!(review.owner_approval_carried_from.is_some());
+    let accepted = review.release_statement.unwrap();
+    assert_eq!(accepted.release_lock_sha256, lock);
+    assert_eq!(accepted.ops_head.as_str(), "b".repeat(40));
+
+    // Install needs the statement's release lock.
+    let package = PackageEvidence {
+        version: second.manifest.v1().version.clone(),
+        manifest_sha256: reviewed.manifest_sha256,
+        source_commit: review.source_commit,
+        package_sha256: proof("package r6175"),
+        release_lock_sha256: proof("another lock"),
+    };
+    assert!(matches!(
+        change(
+            &store,
+            &second,
+            LifecycleAction::Install {
+                evidence: package.clone()
+            }
+        )
+        .await,
+        Err(EVIDENCE)
+    ));
+    let package = PackageEvidence {
+        release_lock_sha256: lock,
+        ..package
+    };
+    let active = install_release(&store, &second, &package, &chat)
+        .await
+        .unwrap();
+    assert_eq!(active.status.lifecycle, CapabilityLifecycle::Active);
+}
+
+#[tokio::test]
+async fn fresh_approval_still_needs_online_signatures() {
+    let (_scratch, store, chat, _) = fixture().await;
+    approved_release(&store, &chat).await;
+    let wider = release(&chat, 6180, &["net:egress:fixture-site"]);
+    let release = statement(&wider, 6180, &proof("release lock"), (2, 3), |_| ());
+    assert!(matches!(
+        review_with_statement(&store, &wider, 6180, release).await,
+        Err(EVIDENCE)
+    ));
+    let (reviewed, _) = review_release_again(&store, &wider, 6180, Some(Uuid::from_u128(45)))
+        .await
+        .unwrap();
+    let review = reviewed.review.unwrap();
+    assert_eq!(review.owner_approval, Some(Uuid::from_u128(45)));
+    assert!(review.release_statement.is_none());
+}
+
+#[tokio::test]
+async fn train_overlays_the_approved_grant_scope_before_propose() {
+    let (_scratch, store, chat, _) = fixture().await;
+    approved_release(&store, &chat).await;
+    // The packaged manifest grants no chats. Without the overlay its scope differs.
+    let packaged = edited(&release(&chat, 6175, &[]), |body| {
+        body["grants"]["chats"] = json!([])
+    });
+    assert!(matches!(
+        review_without_owner(&store, &packaged, 6175, None).await,
+        Err(EVIDENCE)
+    ));
+    // With the predecessor's approved grant scope overlaid, the approval carries.
+    let overlaid = release(&chat, 6176, &[]);
+    let reviewed = review_without_owner(&store, &overlaid, 6176, None)
+        .await
+        .unwrap();
+    assert_eq!(
+        reviewed.review.unwrap().owner_approval,
+        Some(Uuid::from_u128(42))
+    );
 }
 
 #[tokio::test]

@@ -4,6 +4,10 @@ use serde::Serialize;
 use std::collections::{BTreeMap, BTreeSet};
 
 const MAX_VALIDITY_MS: i64 = 5 * 60 * 1000;
+const ACTION_DOMAIN: &str = "orkestr-capability-action-v1";
+const RELEASE_DOMAIN: &str = "orkestr-capability-release-v1";
+/// A release statement is valid for at most one day after signing.
+const MAX_RELEASE_VALIDITY_MS: i64 = 24 * 60 * 60 * 1000;
 
 #[derive(Clone, Eq, PartialEq, serde::Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -81,13 +85,24 @@ impl CapabilityIssuers {
         payload: &str,
         signature: &'a str,
     ) -> Result<VerifiedSignature<'a>> {
+        self.verify_in(ACTION_DOMAIN, key, role, payload, signature)
+    }
+
+    fn verify_in<'a>(
+        &self,
+        domain: &str,
+        key: &str,
+        role: &'static str,
+        payload: &str,
+        signature: &'a str,
+    ) -> Result<VerifiedSignature<'a>> {
         let key_id = crate::digest(&key.to_ascii_lowercase());
         if self.revoked_key_ids.iter().any(|id| id.as_str() == key_id) {
             return Err(EVIDENCE);
         }
         let key = hex::<32>(key).ok_or(EVIDENCE)?;
         let bytes = hex::<64>(signature).ok_or(EVIDENCE)?;
-        let message = format!("orkestr-capability-action-v1/{role}\n{payload}");
+        let message = format!("{domain}/{role}\n{payload}");
         UnparsedPublicKey::new(&ED25519, key)
             .verify(message.as_bytes(), &bytes)
             .map_err(|_| EVIDENCE)?;
@@ -132,12 +147,60 @@ impl CapabilityIssuers {
         {
             return Err(EVIDENCE);
         }
+        if let Some(release) = &signed.release_statement {
+            return self.verify_in(
+                RELEASE_DOMAIN,
+                &self.independent,
+                "independent",
+                &release.statement,
+                &release.independent_signature,
+            );
+        }
         self.verify(
             &self.independent,
             "independent",
             &signed.payload,
             signed.independent_signature.as_deref().ok_or(EVIDENCE)?,
         )
+    }
+
+    /// The release statement co-signed by the independent reviewer and the
+    /// coordinator, after checking its audience, policy revision and validity.
+    pub(super) fn release_statement(
+        &self,
+        signed: &SignedCapabilityAction,
+    ) -> Result<Option<(ReleaseStatement, EvidenceDigest)>> {
+        let Some(release) = &signed.release_statement else {
+            return Ok(None);
+        };
+        for (key, role, signature) in [
+            (
+                &self.independent,
+                "independent",
+                &release.independent_signature,
+            ),
+            (
+                &self.coordinator,
+                "coordinator",
+                &release.coordinator_signature,
+            ),
+        ] {
+            self.verify_in(RELEASE_DOMAIN, key, role, &release.statement, signature)?;
+        }
+        let statement: ReleaseStatement = parse_json(&release.statement).map_err(|_| EVIDENCE)?;
+        let now = now_ms();
+        if statement.audience != self.audience
+            || statement.issuer_policy_revision != self.revision
+            || statement.signed_at_ms > now
+            || statement.expires_at_ms <= now
+            || statement.expires_at_ms - statement.signed_at_ms > MAX_RELEASE_VALIDITY_MS
+        {
+            return Err(EVIDENCE);
+        }
+        let digest = crate::digest(&release.statement)
+            .try_into()
+            .map_err(unavailable)?;
+        Ok(Some((statement, digest)))
     }
 
     pub(super) fn review<'a>(
@@ -154,12 +217,21 @@ impl CapabilityIssuers {
             {
                 return Err(EVIDENCE);
             }
-            let signature = self.verify(
-                &self.coordinator,
-                "coordinator",
-                &signed.payload,
-                signed.coordinator_signature.as_deref().ok_or(EVIDENCE)?,
-            )?;
+            let signature = match &signed.release_statement {
+                Some(release) => self.verify_in(
+                    RELEASE_DOMAIN,
+                    &self.coordinator,
+                    "coordinator",
+                    &release.statement,
+                    &release.coordinator_signature,
+                )?,
+                None => self.verify(
+                    &self.coordinator,
+                    "coordinator",
+                    &signed.payload,
+                    signed.coordinator_signature.as_deref().ok_or(EVIDENCE)?,
+                )?,
+            };
             receipt.signatures.insert("coordinator", signature);
         }
         if tier == ReviewTier::T2 || evidence.owner_approval.is_some() {

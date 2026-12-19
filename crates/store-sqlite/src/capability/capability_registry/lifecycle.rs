@@ -170,6 +170,7 @@ impl Store {
                     .is_some_and(|claimed| *claimed != scope)
                     || evidence.owner_approval_key_id.is_some()
                     || evidence.owner_approval_carried_from.is_some()
+                    || evidence.release_statement.is_some()
                 {
                     return Err(EVIDENCE);
                 }
@@ -178,6 +179,23 @@ impl Store {
                 let carried =
                     carried_approval(tx, previous.as_ref(), tier, evidence, &scope, issuers)
                         .await?;
+                // A release statement co-signs only an upgrade that keeps its
+                // approved scope. Other reviews need the online signatures.
+                let release = issuers.release_statement(signed)?;
+                if let Some((statement, _)) = &release {
+                    let listed = statement
+                        .capabilities
+                        .iter()
+                        .filter(|listed| listed.id == *id);
+                    let listed: Vec<_> = listed.collect();
+                    if carried.is_none()
+                        || statement.source_commit != evidence.source_commit
+                        || !matches!(listed[..], [entry] if entry.version == *revision
+                            && entry.approved_permissions_sha256 == scope)
+                    {
+                        return Err(EVIDENCE);
+                    }
+                }
                 // A carried owner approval still needs the coordinator review.
                 let signing_tier = if carried.is_some() {
                     ReviewTier::T1
@@ -195,6 +213,12 @@ impl Store {
                         Some(key.to_owned().try_into().map_err(unavailable)?);
                 }
                 recorded.approved_permissions_sha256 = recorded.owner_approval.map(|_| scope);
+                recorded.release_statement =
+                    release.map(|(statement, statement_sha256)| ReleaseReview {
+                        statement_sha256,
+                        ops_head: statement.ops_head,
+                        release_lock_sha256: statement.release_lock_sha256,
+                    });
                 review(tx, &row, &recorded, tier).await?;
                 "reviewed"
             }
@@ -580,6 +604,10 @@ async fn install(
         || evidence.version != manifest.version
         || evidence.source_commit != review.source_commit
         || evidence.manifest_sha256 != review.manifest_sha256
+        || review
+            .release_statement
+            .as_ref()
+            .is_some_and(|release| release.release_lock_sha256 != evidence.release_lock_sha256)
     {
         return Err(EVIDENCE);
     }

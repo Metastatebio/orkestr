@@ -150,6 +150,24 @@ owner key ID of the original owner-signed review. A rotated or revoked owner
 key ends the carry. Any change to the covered scope needs a new owner
 signature.
 
+An upgrade review that keeps its predecessor's approved scope can replace the
+online independent and coordinator signatures with a release statement. The
+train still signs the action. The independent reviewer and the coordinator each
+sign `orkestr-capability-release-v1/<role>\n<statement>`, where the statement
+is JSON with `audience`, `issuer_policy_revision`, `source_commit` (the Product
+release commit), `ops_head` (the Host operations commit), `release_lock_sha256`,
+`signed_at_ms`, `expires_at_ms` (at most 24 hours after signing) and
+`capabilities`: `[{id, version, approved_permissions_sha256}]`. Core verifies
+both signatures with the issuer keys and requires an unexpired statement for
+the issuer policy's audience and revision. It must list this capability's ID
+and version exactly once with the reviewed scope digest and match the review's
+source commit. Core accepts it only when the owner approval carries forward,
+records it in the review, and requires its release lock at install. Reviews
+that need a fresh owner approval keep the online signatures. The train
+overlays the predecessor's approved grant scope onto the packaged manifest
+before it proposes the version. Core computes the digest from the proposed
+manifest, so the overlay keeps the scope unchanged.
+
 For retirement, the train publishes the exact capability version's verified
 teardown and state custody record. Core compares the signed retirement against
 the published archive, restore and registration-release digests before
