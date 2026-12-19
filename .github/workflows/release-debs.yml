@@ -24,6 +24,10 @@ jobs:
         with:
           persist-credentials: false
       - run: python3 -I -S -B packaging/release/test_artifact_custody.py -v
+      - name: Build and probe enrolled capability packages from the staged layout
+        env:
+          PYTHONDONTWRITEBYTECODE: '1'
+        run: python3 -I -S -B packaging/release/test_capability_packages.py -v
 
   sources:
     if: >-
@@ -66,7 +70,8 @@ jobs:
       ((github.event_name == 'push' && contains(fromJSON('["refs/heads/integration","refs/heads/prod","refs/heads/main"]'), github.ref)) ||
       (github.event_name == 'merge_group' && contains(fromJSON('["refs/heads/integration","refs/heads/prod","refs/heads/main"]'), github.event.merge_group.base_ref))) &&
       format('["orkestr-aws-run-{0}","orkestr-aws-run-{0}-x64"]', github.run_id) || '"ubuntu-24.04"') }}
-    timeout-minutes: 20
+    # Enrolled capabilities build the source's validator before two package builds.
+    timeout-minutes: 40
     permissions:
       contents: read
       actions: read
