@@ -8,6 +8,7 @@ import importlib.util
 import io
 import json
 import os
+from pathlib import Path
 import random
 import shutil
 import socket
@@ -17,6 +18,7 @@ import sys
 import tempfile
 import threading
 import unittest
+from unittest import mock
 import zipfile
 
 sys.dont_write_bytecode = True
@@ -786,6 +788,33 @@ class Hardening(Base):
         self.assertEqual(self.ocf('read', '--thread', THREAD, '--id', r['id'], '--actor', 'assistant:grant-7')[0], 0)
         self.assertIn('"actor": "assistant:grant-7"', open(self.cfg['audit_log']).read())
         self.assertEqual(self.ocf('read', '--thread', THREAD, '--id', r['id'], '--actor', 'chat:x')[1]['error'], 'bad_arguments')
+
+    def test_staged_ingest_is_private_until_commit_and_retryable(self):
+        fid = 'abc012def3456789'
+        args = ('--thread', THREAD, '--actor', 'assistant:fixture-grant', '--stage-id', fid)
+        store = Path(self.cfg['store_root'])
+        committed = store / 'in' / CONV / fid
+        staged = store / 'tmp' / f'ingest-{fid}'
+        with mock.patch.object(ocf, 'fetch_url', return_value=b'synthetic attachment\n') as fetch:
+            code, result = self.ocf('ingest', *args, '--url', 'https://files.openai.com/fixture', '--name', 'a.txt')
+            self.assertEqual(code, 0, result)
+            self.assertEqual(self.ocf('ingest', *args, '--url-stdin', '--name', 'b.txt'), (0, result))
+            self.assertEqual(fetch.call_count, 1)
+        chat_path = Path(result['chat_path'])
+        self.assertTrue(staged.is_dir())
+        self.assertFalse(chat_path.exists())
+        self.assertFalse(committed.exists())
+        self.assertEqual(self.ocf('commit-ingest', *args[:-4], '--actor', 'assistant:another-grant',
+                                 '--stage-id', fid)[1]['error'], 'ingest_conflict')
+        self.assertEqual(self.ocf('commit-ingest', *args)[0], 0)
+        self.assertEqual(self.ocf('commit-ingest', *args)[0], 0)
+        self.assertEqual(chat_path.read_bytes(), b'synthetic attachment\n')
+        self.assertEqual(list(committed.parent.iterdir()), [committed])
+        self.assertEqual(self.ocf('rollback-ingest', *args)[0], 0)
+        self.assertEqual(self.ocf('rollback-ingest', *args)[0], 0)
+        self.assertFalse(chat_path.exists())
+        self.assertFalse(committed.exists())
+        self.assertFalse(staged.exists())
 
     @unittest.skipIf(os.geteuid() == 0, 'permission-based; run unprivileged')
     def test_gc_keeps_entry_while_inbox_copy_cannot_be_removed(self):
