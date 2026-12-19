@@ -10,7 +10,7 @@ provenance. Core and UI also record the original paired receipt digest.
 
 Every file goes into `/usr/lib/orkestr/deb-stage`. The live train can copy the
 verified package contents into its selected release layout. In particular,
-the adapter's packaged `v2/compat/v1_runtime` and `REVISION` retain its existing
+the packaged `v2/compat/v1_runtime` (after W3-09 only the shared service-peer modules) and `REVISION` retain their existing
 layout. Service units, credential values, private configuration, third-party
 provider binaries and runtime state come from their existing reviewed inputs.
 Every package has only a Debian `control` member. The train owns selection,

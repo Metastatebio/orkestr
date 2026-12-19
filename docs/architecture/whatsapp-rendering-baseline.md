@@ -21,7 +21,7 @@ settings revision. The check runs before prefix, footer, or other
 decoration for every WhatsApp audience and either `honor_no_reply` value.
 A reply containing other text is rendered normally.
 
-The installed adapter still uses `/settings/render`, which applies
+Retired by W3-09: the installed adapter used `/settings/render`, which applies
 `ConversationSettings::render_reply`. With `honor_no_reply=false` and no
 decoration, it returns the bare text as deliverable and the adapter
 refuses it with `render_shape`. On this path the operator web mirror
@@ -34,13 +34,12 @@ renderer against the same inputs.
 The [fixtures](../../tests/contracts/whatsapp/v1/rendering-baseline.json)
 use synthetic text, chat IDs, and a fixed quota and telemetry snapshot.
 The focused Core tests check byte and audience parity, settings, and the
-silent receipt. The installed adapter and Legacy connector checks use
+silent receipt. The Legacy connector check uses
 synthetic inputs with no messages sent.
 
 ```sh
 cargo test --locked -p orkestr-v2-server --lib whatsapp_rendering
 cargo test --locked -p orkestr-v2-server --lib whatsapp_footer_requires_adapter_credentials_and_enrollment
-PYTHONDONTWRITEBYTECODE=1 python3 -I -S -B tests/contracts/whatsapp/v1/check_rendering_adapter.py
 node tests/contracts/whatsapp/v1/check_rendering_legacy.mjs /path/to/legacy/connectors
 ```
 

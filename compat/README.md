@@ -2,11 +2,11 @@
 
 ## Purpose
 
-Python transition adapters: the multi-chat WhatsApp adapter in `v1_runtime/`, the service client and operator alert client. They connect the old transport to Core through its API.
+Python service client and operator alert client, plus the shared service-peer runtime namespace in `v1_runtime/` (`rust_client.py`, `service_peer.py`, `service_session_cache.py`, `provision_service_credential.py`, `instructions.py`, `internal_context.py`). The multi-chat WhatsApp adapter that used to live there was retired by W3-09 (ORK-921); WhatsApp now runs through `transports/whatsapp-web` and Core ingress/egress.
 
 ## Entry points
 
-- `v1_runtime/` (adapter, see its README)
+- `v1_runtime/` (shared service-peer modules only; the adapter is retired)
 - `service_client.py`
 - `operator_alerts_client.py`, `operator_alerts_notify.py`
 
@@ -16,7 +16,7 @@ Depends on: Core HTTP API, Python standard library. Used by: host services (`pac
 
 ## Invariants
 
-- Adapters never produce replies on their own authority; Core owns state.
+- Clients never produce replies on their own authority; Core owns state.
 - Privileged service clients require the Root-owned peer descriptor (`SERVICE_PEER.md`).
 
 ## How to test
