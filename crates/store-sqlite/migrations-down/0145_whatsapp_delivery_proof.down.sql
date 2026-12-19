@@ -1,3 +1,8 @@
+DROP TABLE production_held_input_releases;
+DROP TABLE native_attach_hold_intervals;
+DROP TABLE capability_core_call_results;
+DROP TABLE capability_core_calls;
+DROP TABLE message_local_origins;
 DROP TABLE whatsapp_reversal_inventories;
 DROP TABLE whatsapp_export_parts;
 DROP TABLE whatsapp_export_plans;

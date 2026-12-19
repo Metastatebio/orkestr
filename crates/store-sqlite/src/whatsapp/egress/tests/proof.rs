@@ -33,29 +33,75 @@ pub(crate) async fn downgrade_empty_delivery_proof(tx: &mut SqliteConnection) ->
 }
 
 #[tokio::test]
+async fn migration_after_0143_preserves_schema_and_refuses_used_state() {
+    verify_upgrade_and_downgrade(false).await;
+}
+
+#[tokio::test]
 async fn migration_after_real_0144_preserves_mcp_rows_and_refuses_used_state() {
+    verify_upgrade_and_downgrade(true).await;
+}
+
+async fn verify_upgrade_and_downgrade(with_0144: bool) {
     use sqlx::migrate::{Migrate, Migration, MigrationType};
     let mut conn = SqliteConnection::connect("sqlite::memory:").await.unwrap();
     conn.ensure_migrations_table().await.unwrap();
     let migrations = sqlx::migrate!("./migrations");
     for migration in migrations.iter().filter(|row| row.version < 144) {
         conn.apply(migration).await.unwrap();
+        let guarded: serde_json::Value = serde_json::from_str(GUARDS).unwrap();
+        let added: Vec<String> =
+            sqlx::query_scalar("SELECT name FROM sqlite_schema WHERE type='table' ORDER BY name")
+                .fetch_all(&mut conn)
+                .await
+                .unwrap()
+                .into_iter()
+                .filter(|table| {
+                    !before
+                        .iter()
+                        .any(|(kind, name, _)| kind == "table" && name == table)
+                })
+                .collect();
+        let mut expected: Vec<_> = guarded["must_be_empty"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|name| name.as_str().unwrap())
+            .collect();
+        expected.sort_unstable();
+        assert_eq!(added, expected);
+        for table in added {
+            assert_eq!(
+                sqlx::query_scalar::<_, i64>(&format!("SELECT count(*) FROM {table}"))
+                    .fetch_one(&mut conn)
+                    .await
+                    .unwrap(),
+                0
+            );
+        }
+        assert!(sqlx::query("PRAGMA foreign_key_check")
+            .fetch_all(&mut conn)
+            .await
+            .unwrap()
+            .is_empty());
     }
-    // The pinned sibling PR supplies 0144 until it lands on integration.
-    let pinned = Migration::new(
-        144,
-        "mcp oauth".into(),
-        MigrationType::Simple,
-        include_str!("0144_mcp_oauth.fixture.sql").into(),
-        false,
-    );
-    let predecessor = migrations
-        .iter()
-        .find(|row| row.version == 144)
-        .unwrap_or(&pinned);
-    conn.apply(predecessor).await.unwrap();
-    sqlx::query("INSERT INTO mcp_oauth_clients VALUES('fixture-client','fixture','[\"https://example.test/\"]','none',NULL,'registered',0)")
-        .execute(&mut conn).await.unwrap();
+    if with_0144 {
+        // The pinned sibling PR supplies 0144 until it lands on integration.
+        let pinned = Migration::new(
+            144,
+            "mcp oauth".into(),
+            MigrationType::Simple,
+            include_str!("0144_mcp_oauth.fixture.sql").into(),
+            false,
+        );
+        let predecessor = migrations
+            .iter()
+            .find(|row| row.version == 144)
+            .unwrap_or(&pinned);
+        conn.apply(predecessor).await.unwrap();
+        sqlx::query("INSERT INTO mcp_oauth_clients VALUES('fixture-client','fixture','[\"https://example.test/\"]','none',NULL,'registered',0)")
+            .execute(&mut conn).await.unwrap();
+    }
     let schema = |sql: &'static str| sqlx::query_as::<_, (String, String, String)>(sql);
     const SCHEMA: &str =
         "SELECT type,name,sql FROM sqlite_schema WHERE sql IS NOT NULL ORDER BY type,name";
@@ -100,7 +146,9 @@ async fn migration_after_real_0144_preserves_mcp_rows_and_refuses_used_state() {
         .execute(&mut conn)
         .await
         .unwrap();
-    downgrade_empty_delivery_proof(&mut conn).await.unwrap();
+    let mut tx = conn.begin().await.unwrap();
+    downgrade_empty_delivery_proof(&mut tx).await.unwrap();
+    tx.commit().await.unwrap();
     assert_eq!(
         conn.list_applied_migrations()
             .await
@@ -108,16 +156,18 @@ async fn migration_after_real_0144_preserves_mcp_rows_and_refuses_used_state() {
             .last()
             .unwrap()
             .version,
-        144
+        if with_0144 { 144 } else { 143 }
     );
     assert_eq!(before, schema(SCHEMA).fetch_all(&mut conn).await.unwrap());
-    assert_eq!(
-        sqlx::query_scalar::<_, String>("SELECT client_id FROM mcp_oauth_clients")
-            .fetch_one(&mut conn)
-            .await
-            .unwrap(),
-        "fixture-client"
-    );
+    if with_0144 {
+        assert_eq!(
+            sqlx::query_scalar::<_, String>("SELECT client_id FROM mcp_oauth_clients")
+                .fetch_one(&mut conn)
+                .await
+                .unwrap(),
+            "fixture-client"
+        );
+    }
 }
 
 async fn enroll(case: &Case) {
