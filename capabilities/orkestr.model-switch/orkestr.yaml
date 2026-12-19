@@ -1,0 +1,28 @@
+schema_version: 1
+id: orkestr.model-switch
+kind: host_tool
+version: 0.1.0
+lifecycle: proposed
+owner:
+  thread: thread:orkestr-platform
+grants:
+  default: deny
+  chats: []
+permissions: [host:root:model-switch, fs:read:model-switch-records]
+trigger: null
+subscribes: []
+operations:
+  - name: run
+    permissions: [host:root:model-switch]
+    input_schema: schemas/run.json
+  - name: history
+    permissions: [fs:read:model-switch-records]
+    input_schema: schemas/history.json
+alert_route:
+  default: warn
+  to: owner_thread
+  escalate: owner_digest
+health:
+  probe: bin/health
+  interval: 10m
+  stale_after: 30m

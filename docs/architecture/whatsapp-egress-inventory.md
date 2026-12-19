@@ -164,6 +164,19 @@ found started after a restart answers that it may or may not have applied.
 The pinned adapter posts goal changes to `goals/sources`, which Core does not
 route, so goal changes currently answer `Goals are not available right now.`
 
+Core ingress applies the same capture (`whatsapp_ingress::capture_command_body`
+on the body after the relay header; a quoted message is never a command) and
+commits a captured command as an admitted message whose inbox row is retired,
+without a queue intent. `egress::command_answers` answers it through the
+producer: reply input `uuid5(<command namespace>, <Core message id>)`
+registered first as the `started` mark, the handler of `egress::commands` with
+Core's in-process status, caps, goals and tasks reads and changes (the
+command message is the change's source message, so no `goals/sources` route is
+needed), then a notice final on the route path. `/model`, `/switch` and
+`/lanes` call host-tool capabilities through `egress::host_tools`; without a
+gateway they answer like an adapter host without the tool, and `/lanes` is
+captured only in a chat granted `orkestr.coordinator-lanes`.
+
 ### Relay and V1 outputs on the same route
 
 | Kind | Trigger | Rendering | Delivery |
@@ -190,13 +203,17 @@ adapter, to prove the pin.
 | `tests/contracts/whatsapp/v1/egress/notices.json` | `gen_notices.py` | `notices.py` tables, detection and rendering, real `Ledger.refuse` and `Ledger.continue_notice` | `egress::notices` |
 | `tests/contracts/whatsapp/v1/egress/commands.json` | `gen_commands.py` | Real command handlers with stub clients and a stub switch tool | `egress::commands` |
 | `tests/contracts/whatsapp/v1/egress/relay.json` | `gen_relay.mjs <legacy connectors>` | `whatsapp-scoped-group-formatting.js` and the timer header composition | `egress::relay` |
+| `tests/contracts/whatsapp/v1/egress/ingress.json` | `gen_ingress.py` | Real `server.Handler.intake` (refusal order, command capture, author roles) and `participants.membership_request` | store `whatsapp::ingress`, `egress::refusals`, `egress::command_answers` |
+| `tests/contracts/whatsapp/v1/egress/relay_refusals.json` | `gen_relay_refusals.mjs <legacy connectors>` | `whatsapp-scoped-relay-remote.js` refusal decision and text | `egress::refusals` |
 | `tests/contracts/whatsapp/v1/rendering-baseline.json` | existing | Footers, Needs you, goals, NO_REPLY | `rendering` |
 
 ```sh
 PYTHONDONTWRITEBYTECODE=1 python3 -I -S -B tests/contracts/whatsapp/v1/egress/gen_adapter_exports.py --check
 PYTHONDONTWRITEBYTECODE=1 python3 -I -S -B tests/contracts/whatsapp/v1/egress/gen_notices.py --check
 PYTHONDONTWRITEBYTECODE=1 python3 -I -S -B tests/contracts/whatsapp/v1/egress/gen_commands.py --check
+PYTHONDONTWRITEBYTECODE=1 python3 -I -S -B tests/contracts/whatsapp/v1/egress/gen_ingress.py --check
 node tests/contracts/whatsapp/v1/egress/gen_relay.mjs /path/to/legacy/connectors --check
+node tests/contracts/whatsapp/v1/egress/gen_relay_refusals.mjs /path/to/legacy/connectors --check
 cargo test --locked -p orkestr-v2-server --lib whatsapp::egress
 cargo test --locked -p orkestr-v2-store-sqlite --lib whatsapp::egress
 ```

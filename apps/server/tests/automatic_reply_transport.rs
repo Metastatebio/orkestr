@@ -5,6 +5,8 @@ mod automatic_reply_transport;
 mod fixture;
 #[path = "automatic_reply_transport/egress_sources.rs"]
 mod egress_sources;
+#[path = "automatic_reply_transport/ingress_commands.rs"]
+mod ingress_commands;
 use automatic_reply_transport::*;
 use fixture::{Case, MEDIA};
 use orkestr_v2_application::runtime::RuntimeStoreError;

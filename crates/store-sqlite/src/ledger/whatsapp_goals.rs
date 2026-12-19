@@ -26,6 +26,33 @@ impl Store {
         Ok((tx, service))
     }
 
+    /// The transaction of a command the binding's verified owner sent at
+    /// WhatsApp ingress (`message`): Core's in-process goals scope.
+    async fn whatsapp_command_goals_scope(
+        &self,
+        owner: &OwnerId,
+        conversation: &ConversationId,
+        message: Uuid,
+        write: bool,
+    ) -> Result<Transaction<'_, Sqlite>> {
+        let mut tx = self
+            .pool
+            .begin_with(if write { "BEGIN IMMEDIATE" } else { "BEGIN" })
+            .await
+            .map_err(unavailable)?;
+        if !crate::whatsapp_ingress::command::owner_command(&mut tx, owner, conversation, message)
+            .await
+            .map_err(unavailable)?
+        {
+            return Err(ResourceError::Unauthorized);
+        }
+        crate::conversation_resources::owned(&mut tx, owner, conversation).await?;
+        if !enrolled(&mut tx, &owner.to_string(), &conversation.to_string()).await? {
+            return Err(ResourceError::Conflict("ledger_not_enrolled"));
+        }
+        Ok(tx)
+    }
+
     pub async fn ledger_whatsapp_goals(
         &self,
         credential: &str,
@@ -35,45 +62,24 @@ impl Store {
         let (mut tx, _) = self
             .whatsapp_goals_scope(credential, owner, conversation, false)
             .await?;
-        let owner = owner.to_string();
-        let conversation = conversation.to_string();
-        let now = now_ms();
-        let page = goals::list(&mut tx, &owner, &conversation, now).await?;
-        let goals: Vec<_> = page
-            .goals
-            .into_iter()
-            .enumerate()
-            .map(|(index, goal)| project_goal(index as u32 + 1, goal))
-            .collect();
-        // Goal directions are ledger request cards too. Count each open card
-        // once, including cards whose answers must be given in the web UI.
-        let numbers: Vec<i64> = sqlx::query_scalar(
-            "SELECT number FROM ledger_requests WHERE owner_id=? AND conversation_id=?
-             AND state='open' AND (expires_ms IS NULL OR expires_ms>?) ORDER BY number",
-        )
-        .bind(&owner)
-        .bind(&conversation)
-        .bind(now)
-        .fetch_all(&mut *tx)
-        .await
-        .map_err(unavailable)?;
-        let footer = WhatsappGoalsFooter {
-            main_goal: goals.first().map(|goal| WhatsappMainGoal {
-                n: goal.n,
-                title: goal.title.clone(),
-                progress_text: goal.progress.clone(),
-            }),
-            extra_goals: goals.len().saturating_sub(1),
-            open_decisions: numbers.len(),
-            decision_refs: numbers.into_iter().map(request_ref).collect(),
-            open_tasks: open_task_count(&mut tx, &owner, &conversation).await?,
-        };
+        let page = goals_page(&mut tx, owner, conversation).await?;
         tx.commit().await.map_err(unavailable)?;
-        Ok(WhatsappGoals {
-            goals,
-            footer,
-            goals_enabled: page.goals_enabled,
-        })
+        Ok(page)
+    }
+
+    /// The goals page for an owner `/goal` command captured at ingress.
+    pub async fn whatsapp_command_goals(
+        &self,
+        owner: &OwnerId,
+        conversation: &ConversationId,
+        message: Uuid,
+    ) -> Result<WhatsappGoals> {
+        let mut tx = self
+            .whatsapp_command_goals_scope(owner, conversation, message, false)
+            .await?;
+        let page = goals_page(&mut tx, owner, conversation).await?;
+        tx.commit().await.map_err(unavailable)?;
+        Ok(page)
     }
 
     pub async fn ledger_whatsapp_goal_command(
@@ -89,64 +95,168 @@ impl Store {
         let (mut tx, service) = self
             .whatsapp_goals_scope(credential, owner, conversation, true)
             .await?;
-        let caller = Caller::Owner {
-            owner: owner.clone(),
-            channel: LedgerChannel::Whatsapp,
-            source_message: Some(envelope.source_message_id),
-            binding: None,
-        };
-        let ctx = Ctx {
-            caller: &caller,
-            command_id: &envelope.command_id,
-            owner: owner.to_string(),
-            now: now_ms(),
-        };
-        let conversation = conversation.to_string();
-        let message = envelope.source_message_id;
-        let found = owner_message(&mut tx, &ctx.owner, &conversation, message).await?;
+        let here = conversation.to_string();
+        let found = owner_message(
+            &mut tx,
+            &owner.to_string(),
+            &here,
+            envelope.source_message_id,
+        )
+        .await?;
         require_adapter_input(&found)?;
         found.require_adapter_credential(&service)?;
         if found.accepted_ms.is_none() {
             return Err(NOT_OWNER);
         }
-
-        let source = message.to_string();
-        let digest = crate::digest(
-            &serde_json::to_string(&(&conversation, &source, &envelope.command))
-                .map_err(unavailable)?,
-        );
-        let receipt = if let Some(replay) = replay_goal(&mut tx, &ctx, &source, &digest).await? {
-            replay
-        } else {
-            // Like the request binder, refuse inputs superseded before apply.
-            // Revision notices themselves are outside the goals command API.
-            if !binding_input(&mut tx, &ctx.owner, &conversation, message, found)
-                .await?
-                .is_some_and(|input| input.edit_notice.is_none())
-            {
-                return Err(NOT_OWNER);
-            }
-            let receipt =
-                goals::apply_whatsapp(&mut tx, &ctx, &conversation, &envelope.command).await?;
-            sqlx::query(
-                "INSERT INTO ledger_whatsapp_goal_receipts
-                   (owner_id,conversation_id,source_message_id,command_id,digest,receipt)
-                 VALUES(?,?,?,?,?,?)",
-            )
-            .bind(&ctx.owner)
-            .bind(&conversation)
-            .bind(&source)
-            .bind(ctx.command_id)
-            .bind(&digest)
-            .bind(serde_json::to_string(&receipt).map_err(unavailable)?)
-            .execute(&mut *tx)
-            .await
-            .map_err(unavailable)?;
-            receipt
-        };
+        let receipt =
+            goal_command(&mut tx, owner, &here, envelope, GoalSource::Adapter(found)).await?;
         tx.commit().await.map_err(unavailable)?;
         Ok(receipt)
     }
+
+    /// One owner goal change whose source is the `/goal` command message
+    /// itself (`message`), captured at ingress. The command ID keeps the
+    /// change idempotent exactly like the adapter route.
+    pub async fn whatsapp_command_goal_change(
+        &self,
+        owner: &OwnerId,
+        conversation: &ConversationId,
+        message: Uuid,
+        envelope: &WhatsappGoalCommandEnvelope,
+    ) -> Result<WhatsappGoalReceipt> {
+        if !envelope.is_valid() || envelope.source_message_id != message {
+            return Err(ResourceError::Invalid);
+        }
+        let mut tx = self
+            .whatsapp_command_goals_scope(owner, conversation, message, true)
+            .await?;
+        let receipt = goal_command(
+            &mut tx,
+            owner,
+            &conversation.to_string(),
+            envelope,
+            GoalSource::Command,
+        )
+        .await?;
+        tx.commit().await.map_err(unavailable)?;
+        Ok(receipt)
+    }
+}
+
+async fn goals_page(
+    tx: &mut Transaction<'_, Sqlite>,
+    owner: &OwnerId,
+    conversation: &ConversationId,
+) -> Result<WhatsappGoals> {
+    let owner = owner.to_string();
+    let conversation = conversation.to_string();
+    let now = now_ms();
+    let page = goals::list(tx, &owner, &conversation, now).await?;
+    let goals: Vec<_> = page
+        .goals
+        .into_iter()
+        .enumerate()
+        .map(|(index, goal)| project_goal(index as u32 + 1, goal))
+        .collect();
+    // Goal directions are ledger request cards too. Count each open card
+    // once, including cards whose answers must be given in the web UI.
+    let numbers: Vec<i64> = sqlx::query_scalar(
+        "SELECT number FROM ledger_requests WHERE owner_id=? AND conversation_id=?
+         AND state='open' AND (expires_ms IS NULL OR expires_ms>?) ORDER BY number",
+    )
+    .bind(&owner)
+    .bind(&conversation)
+    .bind(now)
+    .fetch_all(&mut **tx)
+    .await
+    .map_err(unavailable)?;
+    let footer = WhatsappGoalsFooter {
+        main_goal: goals.first().map(|goal| WhatsappMainGoal {
+            n: goal.n,
+            title: goal.title.clone(),
+            progress_text: goal.progress.clone(),
+        }),
+        extra_goals: goals.len().saturating_sub(1),
+        open_decisions: numbers.len(),
+        decision_refs: numbers.into_iter().map(request_ref).collect(),
+        open_tasks: open_task_count(tx, &owner, &conversation).await?,
+    };
+    Ok(WhatsappGoals {
+        goals,
+        footer,
+        goals_enabled: page.goals_enabled,
+    })
+}
+
+/// Where a goal change's source message came from.
+enum GoalSource {
+    /// An adapter input, checked like the request binder.
+    Adapter(super::source::OwnerMessage),
+    /// The owner's command message captured at ingress.
+    Command,
+}
+
+async fn goal_command(
+    tx: &mut Transaction<'_, Sqlite>,
+    owner: &OwnerId,
+    conversation: &str,
+    envelope: &WhatsappGoalCommandEnvelope,
+    source: GoalSource,
+) -> Result<WhatsappGoalReceipt> {
+    let caller = Caller::Owner {
+        owner: owner.clone(),
+        channel: LedgerChannel::Whatsapp,
+        source_message: Some(envelope.source_message_id),
+        binding: None,
+    };
+    let ctx = Ctx {
+        caller: &caller,
+        command_id: &envelope.command_id,
+        owner: owner.to_string(),
+        now: now_ms(),
+    };
+    let message = envelope.source_message_id;
+    let source_id = message.to_string();
+    let digest = crate::digest(
+        &serde_json::to_string(&(conversation, &source_id, &envelope.command))
+            .map_err(unavailable)?,
+    );
+    if let Some(replay) = replay_goal(tx, &ctx, &source_id, &digest).await? {
+        return Ok(replay);
+    }
+    // Like the request binder, refuse inputs superseded before apply.
+    // Revision notices themselves are outside the goals command API.
+    let current = match source {
+        GoalSource::Adapter(found) => binding_input(tx, &ctx.owner, conversation, message, found)
+            .await?
+            .is_some_and(|input| input.edit_notice.is_none()),
+        GoalSource::Command => !sqlx::query_scalar::<_, bool>(
+            "SELECT EXISTS(SELECT 1 FROM message_revisions WHERE target_message_id=?)",
+        )
+        .bind(&source_id)
+        .fetch_one(&mut **tx)
+        .await
+        .map_err(unavailable)?,
+    };
+    if !current {
+        return Err(NOT_OWNER);
+    }
+    let receipt = goals::apply_whatsapp(tx, &ctx, conversation, &envelope.command).await?;
+    sqlx::query(
+        "INSERT INTO ledger_whatsapp_goal_receipts
+           (owner_id,conversation_id,source_message_id,command_id,digest,receipt)
+         VALUES(?,?,?,?,?,?)",
+    )
+    .bind(&ctx.owner)
+    .bind(conversation)
+    .bind(&source_id)
+    .bind(ctx.command_id)
+    .bind(&digest)
+    .bind(serde_json::to_string(&receipt).map_err(unavailable)?)
+    .execute(&mut **tx)
+    .await
+    .map_err(unavailable)?;
+    Ok(receipt)
 }
 
 async fn replay_goal(

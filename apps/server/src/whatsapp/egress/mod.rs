@@ -7,11 +7,14 @@
 //! kinds that still stay on the adapter.
 
 pub mod adapter_exports;
+pub mod command_answers;
 pub mod commands;
+pub mod host_tools;
 pub mod identity;
 pub mod kinds;
 pub mod notices;
 pub mod producer;
+pub mod refusals;
 pub mod relay;
 pub mod replies;
 pub mod sources;

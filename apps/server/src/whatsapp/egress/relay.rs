@@ -639,7 +639,7 @@ fn is_uuid(value: &str) -> bool {
 }
 
 /// JS `Number(text)` for an already trimmed, non-empty string; `None` is NaN.
-fn js_number(text: &str) -> Option<f64> {
+pub(crate) fn js_number(text: &str) -> Option<f64> {
     let bytes = text.as_bytes();
     if bytes.len() >= 2 && bytes[0] == b'0' {
         let radix = match bytes[1] {
