@@ -96,10 +96,13 @@ fn policy(config: &Value) -> Policy {
     }
 }
 
+/// Time, explicit-or-periodic rank, op index, repetition, sub-op index.
+type OrderKey = (f64, u8, usize, usize, usize);
+
 /// The generator's op order: explicit ops before periodic ones at the same
 /// time, periodic ones in declaration order.
 fn expand(ops: &[Value]) -> Vec<Value> {
-    let mut keyed: Vec<((f64, u8, usize, usize, usize), Value)> = Vec::new();
+    let mut keyed: Vec<(OrderKey, Value)> = Vec::new();
     for (index, op) in ops.iter().enumerate() {
         if op["op"] != "every" {
             keyed.push(((op["t"].as_f64().unwrap(), 0, index, 0, 0), op.clone()));
@@ -413,7 +416,7 @@ fn timelines_match_the_pinned_adapter_step_by_step() {
             let emits: Vec<&Emit> = actions
                 .iter()
                 .filter_map(|action| match action {
-                    Action::Emit(emit) => Some(emit),
+                    Action::Emit(emit) => Some(&**emit),
                     _ => None,
                 })
                 .collect();

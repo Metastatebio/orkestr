@@ -162,7 +162,7 @@ pub struct Emit {
 /// One decision of a pass.
 #[derive(Clone, Debug, PartialEq)]
 pub enum Action {
-    Emit(Emit),
+    Emit(Box<Emit>),
     /// Retire the unsent output with this source key.
     Withdraw(String),
     /// An operator alert (`ALERT orkestr-v2-wa-adapter <name>`).
@@ -197,7 +197,7 @@ impl Chat {
             ack: None,
             settled: false,
         });
-        self.actions.push(Action::Emit(emit));
+        self.actions.push(Action::Emit(Box::new(emit)));
     }
 
     fn alert(&mut self, name: &'static str) {

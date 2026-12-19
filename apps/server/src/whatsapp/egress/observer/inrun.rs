@@ -475,7 +475,10 @@ pub fn route_progress(
             Entry::Document { .. } => return Err(SourceError::Unsupported("reply_long_document")),
         }
     }
-    Ok((!parts.is_empty()).then(|| Output {
+    if parts.is_empty() {
+        return Ok(None);
+    }
+    Ok(Some(Output {
         kind,
         export_id: emit.export_id,
         parts,
@@ -510,7 +513,7 @@ pub fn pseudo_export(emit: &Emit) -> Option<PseudoExport> {
 /// What a pass decided, before the relay stage.
 #[derive(Clone, Debug, PartialEq)]
 pub enum Planned {
-    Emit(Emit),
+    Emit(Box<Emit>),
     /// Withdraw the unsent output with this effect ID.
     Withdraw(String),
     /// An operator alert or a stopped observation, about `subject`.
