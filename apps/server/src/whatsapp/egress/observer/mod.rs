@@ -17,6 +17,7 @@ pub mod action;
 pub mod answers;
 pub mod inrun;
 pub mod ledger;
+pub mod notices;
 pub mod policy;
 pub mod replay;
 pub mod store_view;
@@ -94,6 +95,7 @@ pub struct ObserverState {
     pub ledger: EgressLedger,
     pub answers: answers::State,
     pub inrun: inrun::State,
+    pub notices: notices::State,
 }
 
 /// What one pass did.
@@ -189,6 +191,10 @@ pub async fn drive_binding<V: CoreView>(
     match inrun::step(&pass, &mut state.inrun).await {
         Ok(actions) => apply(binding, actions, &mut report).await?,
         Err(error) => report.errors.push(("inrun", error)),
+    }
+    match notices::step(&pass, &mut state.notices).await {
+        Ok(actions) => apply(binding, actions, &mut report).await?,
+        Err(error) => report.errors.push(("notices", error)),
     }
     Ok(report)
 }

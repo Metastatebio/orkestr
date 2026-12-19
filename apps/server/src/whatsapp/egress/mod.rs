@@ -14,6 +14,7 @@ pub mod kinds;
 pub mod notices;
 pub mod observer;
 pub mod producer;
+pub mod recovery;
 pub mod relay;
 pub mod replies;
 pub mod sources;

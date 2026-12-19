@@ -1,0 +1,155 @@
+//! The Core reads and the retirement the notice slice needs beyond
+//! [`super::super::CoreView`], through the store functions their routes call.
+//!
+//! [`StoreEffects`] reads with the owner credential of the binding and
+//! retires an input only after the binding's Core ownership check
+//! (`Store::whatsapp_core_route`), so a binding the adapter still serves is
+//! never touched. The model switch tool stays a root tool: the production
+//! effects record no history and switch nothing, so a model recovery closes
+//! with its notice (`reset_unconfirmed`) instead of retrying.
+
+use super::super::Binding;
+use crate::whatsapp::egress::recovery::CoreError;
+use orkestr_v2_application::runtime::RuntimeStoreError;
+use orkestr_v2_contracts::{ConversationProvider, MessageId, OwnerInputRetirementRequest};
+use orkestr_v2_store_sqlite::ResourceError;
+use serde_json::Value;
+use uuid::Uuid;
+
+/// Reads and mutations of the notice slice beyond the observer view.
+#[allow(async_fn_in_trait)]
+pub trait Effects {
+    /// Root-recorded release interruptions are readable.
+    fn release_interruptions(&self) -> bool;
+    /// Root recorded `run` as interrupted by a release.
+    async fn release_recorded(&mut self, run: &str) -> bool;
+    /// `GET /held-inputs?message_id=`: the hold's boundary run when held.
+    async fn hold(&mut self, message: &str) -> Result<Option<Option<String>>, CoreError>;
+    /// `GET /window/queue`: input events with a queued window request.
+    async fn queued_events(&mut self) -> Result<Vec<String>, CoreError>;
+    /// `GET /settings?include_default_model=true`.
+    async fn settings(&mut self) -> Result<Value, CoreError>;
+    /// `POST /inputs/<message>/retire`.
+    async fn retire(&mut self, message: &str, body: &Value) -> Result<Value, CoreError>;
+    /// The model switch tool's settings history.
+    async fn switch_history(&mut self) -> Vec<Value>;
+    /// Run the model switch tool.
+    async fn switch_model(&mut self, args: &[String]);
+}
+
+/// The production effects of one Core-owned binding.
+pub struct StoreEffects<'a> {
+    binding: &'a Binding<'a>,
+}
+
+impl<'a> StoreEffects<'a> {
+    pub fn new(binding: &'a Binding<'a>) -> Self {
+        Self { binding }
+    }
+}
+
+fn store_error(error: RuntimeStoreError) -> CoreError {
+    CoreError::status(match error {
+        RuntimeStoreError::NotFound => 404,
+        RuntimeStoreError::Unauthorized => 401,
+        RuntimeStoreError::InvalidInput => 400,
+        RuntimeStoreError::Conflict | RuntimeStoreError::Fenced => 409,
+        _ => 503,
+    })
+}
+
+fn message_id(message: &str) -> Result<MessageId, CoreError> {
+    Uuid::parse_str(message)
+        .ok()
+        .filter(|id| !id.is_nil())
+        .map(MessageId)
+        .ok_or(CoreError::status(400))
+}
+
+impl Effects for StoreEffects<'_> {
+    fn release_interruptions(&self) -> bool {
+        false
+    }
+
+    async fn release_recorded(&mut self, _run: &str) -> bool {
+        false
+    }
+
+    async fn hold(&mut self, message: &str) -> Result<Option<Option<String>>, CoreError> {
+        let id = message_id(message)?;
+        let page = self
+            .binding
+            .store
+            .held_owner_input_for_browser(self.binding.credential, &self.binding.conversation, &id)
+            .await
+            .map_err(store_error)?;
+        if page.next_after_sequence.is_some() || page.held.iter().any(|h| h.message_id != id) {
+            return Err(CoreError::status(503));
+        }
+        Ok(page
+            .held
+            .first()
+            .map(|hold| Some(hold.boundary_run_id.to_string())))
+    }
+
+    async fn queued_events(&mut self) -> Result<Vec<String>, CoreError> {
+        // The window queue lives in the window controller, which the
+        // observer does not hold: read as a server without a queue.
+        Err(CoreError::status(404))
+    }
+
+    async fn settings(&mut self) -> Result<Value, CoreError> {
+        let binding = self.binding;
+        let mut settings = binding
+            .store
+            .conversation_settings(binding.credential, &binding.owner, &binding.conversation)
+            .await
+            .map_err(|error| {
+                CoreError::status(match error {
+                    ResourceError::Unauthorized => 401,
+                    ResourceError::NotFound => 404,
+                    ResourceError::Invalid => 400,
+                    ResourceError::Conflict(_) => 409,
+                    ResourceError::Unavailable => 503,
+                })
+            })?;
+        if settings.provider == ConversationProvider::Codex {
+            settings.default_model = Some(orkestr_v2_store_sqlite::codex_default_model());
+        }
+        settings.goal_footer = None;
+        serde_json::to_value(settings).map_err(|_| CoreError::status(503))
+    }
+
+    async fn retire(&mut self, message: &str, body: &Value) -> Result<Value, CoreError> {
+        let binding = self.binding;
+        let id = message_id(message)?;
+        let request = OwnerInputRetirementRequest {
+            request_key: body["request_key"].as_str().unwrap_or_default().to_owned(),
+            reason: body["reason"].as_str().unwrap_or_default().to_owned(),
+        };
+        // Core must still send for this binding at the moment it changes
+        // execution state.
+        binding
+            .producer_store
+            .whatsapp_core_route(binding.credential, binding.producer, &binding.scope)
+            .await
+            .map_err(store_error)?;
+        let receipt = binding
+            .store
+            .retire_owner_input_for_browser(
+                binding.credential,
+                &binding.conversation,
+                &id,
+                &request,
+            )
+            .await
+            .map_err(store_error)?;
+        serde_json::to_value(receipt).map_err(|_| CoreError::status(503))
+    }
+
+    async fn switch_history(&mut self) -> Vec<Value> {
+        Vec::new()
+    }
+
+    async fn switch_model(&mut self, _args: &[String]) {}
+}
