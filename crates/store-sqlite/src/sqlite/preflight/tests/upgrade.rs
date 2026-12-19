@@ -197,10 +197,36 @@ async fn populated_payload_prefix_upgrade_preserves_all_rows_and_foreign_links()
         "capability_dispatch_bindings",
         "capability_dispatch_no_receipt",
         "capability_watcher_read_tokens",
+        "postfix_mail_acceptance",
     ] {
         expected.insert(table.into(), vec![]);
     }
     assert_eq!(rows(&mut conn).await, expected);
+    let postfix_indexes: Vec<(String, bool, String, bool)> = sqlx::query_as(
+        r#"SELECT name, "unique", origin, partial
+           FROM pragma_index_list('postfix_mail_acceptance') ORDER BY name"#,
+    )
+    .fetch_all(&mut conn)
+    .await
+    .unwrap();
+    assert_eq!(
+        postfix_indexes,
+        vec![
+            ("postfix_mail_pending_route".into(), false, "c".into(), true),
+            (
+                "sqlite_autoindex_postfix_mail_acceptance_1".into(),
+                true,
+                "pk".into(),
+                false,
+            ),
+            (
+                "sqlite_autoindex_postfix_mail_acceptance_2".into(),
+                true,
+                "u".into(),
+                false,
+            ),
+        ]
+    );
     for table in [
         "owner_input_retirements",
         "conversation_native_resets",
