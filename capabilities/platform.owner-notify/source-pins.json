@@ -44,7 +44,7 @@
     },
     {
       "path": "bin/router.py",
-      "payload_sha256": "406f0028a6d3b674283fcd6db8b62569bc13d5df8c453f165a8175e64619f944",
+      "payload_sha256": "944635d5158ea48528c256d9026f8f8176980691bc420555e28a4a9dae766e7c",
       "source_path": "ops/owner-alerts-20261110/usr/local/bin/orkestr-notify",
       "source_commit": "be0785413c81a102cb2ff9bd7d3b9dc65479234d",
       "source_sha256": "9bf07b09ceb6783a8527738f2881327e52525f940dfb91c36e27036c4718bf15",
@@ -60,7 +60,7 @@
     },
     {
       "path": "bin/custody.py",
-      "payload_sha256": "cf2478276ac460ec1529ac9657438117d84c238dc73507bdc21e0953d2836180"
+      "payload_sha256": "7bb9e11352867c9e8d25686fa2783db721994336ebc5c58c6e121ce014355f52"
     },
     {
       "path": "bin/enqueue",

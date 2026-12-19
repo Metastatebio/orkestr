@@ -30,9 +30,10 @@ class OwnerNoticeCommitTests(unittest.TestCase):
             self.assertEqual(list(router.spool.glob('*.json')), [])
             self.assertFalse((root / 'custody.json').exists())
 
-            # Restart before retrying. Cooldown may suppress the second sighting
-            # only after the first notice is durably available for delivery.
+            # Restart before retrying. The retry repairs publication and
+            # acknowledges the original notice without applying cooldown.
             router = open_router(root, [], {}, {}, None)
+            self.assertEqual(router.enqueue(notice(), {}), 'queued (recovered)')
             self.assertTrue(router.enqueue(notice(), {}).startswith('suppressed (cooldown)'))
             self.assertEqual(router.load_state()['fixture:earlier'], carried['fixture:earlier'])
             self.assertTrue(router.load_state()['fixture:problem']['active'])
