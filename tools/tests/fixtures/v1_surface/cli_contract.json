@@ -20,6 +20,16 @@
       }
     },
     {
+      "id": "attach-delegates",
+      "argv": [
+        "attach",
+        "--help"
+      ],
+      "expect": {
+        "exit": 0
+      }
+    },
+    {
       "id": "unknown-command",
       "argv": [
         "frobnicate"
