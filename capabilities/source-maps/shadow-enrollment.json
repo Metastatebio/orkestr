@@ -115,7 +115,7 @@
       "packages": {
         "desk.autostart": {
           "manifest": "capabilities/desk/browser-desk/desk.autostart/orkestr.yaml",
-          "sha256": "037c919512500b82cd083c077edbcdd2373afbdf1bd9af85170fc401d4ed1d78",
+          "sha256": "91be9d86803dd3da3947f0e56e3e905b5e550020c5bbd866bbe503725af5449b",
           "status": "provenance_hold"
         }
       }
