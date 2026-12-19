@@ -32,8 +32,8 @@ use axum::{
 };
 use client_metadata::{ClientMetadata, PublicFetch};
 use orkestr_v2_store_sqlite::mcp_oauth::{
-    self as oauth, agent_id_for_client, grant_id_for_agent, AuthMethod, Client, CodeRecord, Grant,
-    Permission,
+    self as oauth, agent_id_for_client, grant_id_for_agent, AuthMethod, Client, CodeRecord,
+    FilePermission, Grant, Permission,
 };
 use percent_encoding::{percent_decode_str, utf8_percent_encode, NON_ALPHANUMERIC};
 use serde::Deserialize;
@@ -745,6 +745,7 @@ async fn consent(
 <li>read the visible messages of <strong>your conversations that came from your earlier Orkestr threads</strong>, including later messages in them;</li>\
 <li>see the Codex and Claude quota readings Orkestr already shows you;</li>\
 <li>add comments to those conversations, labelled as coming from this assistant;</li>\
+<li>read files published by those conversations and send files to their agents;</li>\
 <li><strong>send messages to those conversations' agents</strong>, which then start work as if asked, labelled as coming from this assistant.</li></ul>\
 <p>Conversations created only in this Orkestr, and hidden or archived ones, are not included. Nothing is ever sent as you. Access lasts 90 days; you can revoke it at any time.</p>\
 <form method=\"get\" action=\"{DECIDE}\"><input type=\"hidden\" name=\"consent\" value=\"{consent}\">\
@@ -816,6 +817,7 @@ async fn decide(
         observe: Permission::All,
         reply: Permission::All,
         message: Permission::All,
+        files: FilePermission::All,
         whatsapp_read: record.whatsapp_read,
         created_at_ms: now,
         expires_at_ms: now + oauth::GRANT_TTL_MS,
@@ -1108,6 +1110,16 @@ pub async fn import_v1(database: &std::path::Path, input: &[u8]) -> Result<Strin
     }
     let input: Input =
         serde_json::from_slice(input).map_err(|_| "mcp_oauth_import_input".to_owned())?;
+    let invalid_files = input
+        .grants
+        .iter()
+        .filter(|grant| matches!(grant.files, oauth::V1Files::Malformed))
+        .count();
+    if invalid_files != 0 {
+        return Err(format!(
+            "mcp_oauth_import_refused: invalid_file_policies={invalid_files}"
+        ));
+    }
     let store = orkestr_v2_store_sqlite::Store::open(database)
         .await
         .map_err(|_| "mcp_oauth_import_store".to_owned())?;

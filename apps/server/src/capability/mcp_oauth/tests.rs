@@ -568,7 +568,7 @@ async fn operator_import_reads_one_json_object_and_prints_counts() {
     store.setup("synthetic", "hash").await.unwrap();
     store.close().await;
     let hash = oauth::secret_hash("mrt_fixture");
-    let input = json!({
+    let mut input = json!({
         "oauth": {"clients": [], "codes": [], "consents": [], "tokens": [{
             "clientId": "mcp_fixture", "userId": "v1-owner", "grantId": "grant_mcp_fixture",
             "resource": "http://localhost/mcp", "scopes": ["threads:read"], "kind": "refresh",
@@ -580,6 +580,20 @@ async fn operator_import_reads_one_json_object_and_prints_counts() {
         "v1_owner": "v1-owner",
         "resource": "http://localhost/mcp",
     });
+    let mut malformed = input["grants"][0].clone();
+    malformed["files"] = json!({"fixture-restricted-data": "ignored"});
+    let mut batch = input.clone();
+    batch["grants"]
+        .as_array_mut()
+        .unwrap()
+        .extend([malformed.clone(), malformed]);
+    assert_eq!(
+        super::import_v1(&database, batch.to_string().as_bytes())
+            .await
+            .unwrap_err(),
+        "mcp_oauth_import_refused: invalid_file_policies=2"
+    );
+    input["grants"][0]["files"] = json!(["thread-b", "thread-a", "thread-b"]);
     let line = super::import_v1(&database, input.to_string().as_bytes())
         .await
         .unwrap();
