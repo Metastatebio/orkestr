@@ -277,6 +277,32 @@ async fn route_refusals_leave_the_account_and_socket_untouched() {
 }
 
 #[tokio::test]
+async fn missing_rules_prevent_cut_without_blocking_legacy_reversal() {
+    let f = Fixture::new().await;
+    let path = f.pki.path("manifest.json");
+    let mut manifest: Value = serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
+    manifest["bindings"][0]["instructions_path"] = json!(f.pki.path("private-rules.md"));
+    std::fs::write(&path, manifest.to_string()).unwrap();
+    assert!(matches!(
+        apply(&f.store, &f.route).await,
+        Err("instructions_unreadable")
+    ));
+    assert_eq!(f.owner().await, None);
+
+    let rules = f.pki.path("private-rules.md");
+    std::fs::write(&rules, b"synthetic rules").unwrap();
+    let route = f.start().await;
+    assert!(route.listening());
+    route.shutdown().await;
+    std::fs::remove_file(rules).unwrap();
+    f.select("legacy");
+    let (applied, listener) = apply(&f.store, &f.route).await.unwrap();
+    assert!(listener.is_none());
+    assert_eq!(applied.owner, RouteOwner::Legacy);
+    assert_eq!(f.owner().await.as_deref(), Some("legacy"));
+}
+
+#[tokio::test]
 async fn route_reverses_with_a_corrupt_manifest() {
     let f = Fixture::new().await;
     let route = f.start().await;

@@ -361,6 +361,11 @@ async fn serve() -> Result<(), Box<dyn std::error::Error>> {
             }
         }
     };
+    // Optional host selector for the Core WhatsApp route; a refusal never stops startup.
+    #[cfg(unix)]
+    let whatsapp_route =
+        orkestr_v2_server::whatsapp_route::WhatsAppRoute::from_env(store.clone(), whatsapp_leaf)
+            .await;
     let mut app = router_with_google_catalog(state, catalog);
     if let Some(dist) = std::env::var_os("ORKESTR_V2_UI_DIST") {
         app = orkestr_v2_server::with_static_ui(app, &PathBuf::from(dist))?;
@@ -406,11 +411,6 @@ async fn serve() -> Result<(), Box<dyn std::error::Error>> {
         .map(|(supervisor, bootstrap)| timer_state.start_timers(supervisor, bootstrap));
     #[cfg(target_os = "linux")]
     let postfix = orkestr_v2_server::postfix::PostfixService::from_env(store.clone(), &home)?;
-    // Optional host selector for the Core WhatsApp route; a refusal never stops startup.
-    #[cfg(unix)]
-    let whatsapp_route =
-        orkestr_v2_server::whatsapp_route::WhatsAppRoute::from_env(store.clone(), whatsapp_leaf)
-            .await;
     let (shutdown, mut requested) = tokio::sync::watch::channel(false);
     let mut serving = tokio::spawn(async move {
         // Peer addresses key the authentication limits per source.

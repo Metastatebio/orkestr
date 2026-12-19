@@ -295,7 +295,8 @@ impl Store {
                     goal_completion_pilot: self.goal_completion_pilot.clone(),
                     coordinator_config: None,
                     changes: self.changes.clone(),
-capability_registry: self.capability_registry.clone(),
+                    capability_registry: self.capability_registry.clone(),
+                    whatsapp_chat_rules: self.whatsapp_chat_rules.clone(),
                     pool: self.pool.clone(),
                     #[cfg(all(target_os = "linux", target_pointer_width = "64"))]
                     workspace_handles: self.workspace_handles.clone(),

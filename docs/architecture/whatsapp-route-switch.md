@@ -28,7 +28,8 @@ defines its schema.
 - **Core startup.** Enroll the manifest in one transaction. Replays preserve
   matching rows. A differing row refuses enrollment unless it qualifies for
   leaf pin rotation. Enrollment disables the transport under a Legacy owner,
-  including an already enabled row. Retire the previous process's sender grant
+  including an already enabled row. Check configured chat rules are readable
+  as Core. Retire the previous process's sender grant
   and bind the listener. Then move ownership to Core and drain held inputs.
 - **Legacy startup.** Read the selector's mode and reverse every
   Core-owned account in one transaction, retiring previous sender grants first.
@@ -86,6 +87,27 @@ A failure to list bindings emits the same alert with `binding=unknown`.
   readiness. A different provider ID for the same attempt is contradictory
   evidence.
 
+## Conversation rules
+
+The reviewed manifest copies each adapter binding's optional
+`instructions_path`, exactly as configured. New Core chats use their
+provisioned `<rules_dir>/chat-<conversation>.md` from `ORKESTR_V2_WHATSAPP_CHATS_CONFIG`.
+The file stays private on the host. A path change for a manifest binding takes
+an updated manifest and Core restart. Editing the referenced file takes effect
+on the next intake or Core-native launch.
+
+The pinned adapter (`eaeec07cd3e8`) prepends one versioned prompt line and a
+blank line at first submission. The line directs the agent to read the file
+unless it already read that version in the current session. Core writes the
+same line into the admitted WhatsApp message. A replay uses the same durable
+input, and Fast and Deep see the same version. Core-native launches read the
+configured rules without depending on an earlier WhatsApp message. The
+version is the first 12 hex digits of SHA-256 over the raw bytes, with the
+adapter's stat-tuple rule above 16 MiB. The existing Fast inline path still
+checks the version and its input budget. A file unavailable after startup
+leaves the intake without a line and emits `whatsapp_chat_rules_unavailable`.
+
+
 ## Listener and certificates
 
 The listener accepts TLS 1.3 over a Unix socket with mode 0660. It requires a
@@ -111,8 +133,11 @@ for `create_group` and `group_metadata`. Egress dispatch should write its
 A chat created while Core owns the account enrolls its single binding with
 the same rows and checks as a manifest (`Store::enroll_whatsapp_binding`).
 Every enabled binding therefore stays routable, and the manifest replay at the
-next start leaves the binding alone. The binding has no adapter route, so a
-reversal leaves that chat without transport until the next switch to Core.
+next start leaves the binding alone. The binding has no adapter route. A reversal parks the chat's WhatsApp
+transport while preserving its conversation, binding and ingress evidence. The
+host handback records parked chats before starting Legacy and seeds their leaf
+recovery cursors on the next cut. See [policy and delivery proof](whatsapp-rollback-delivery.md)
+for the remaining schema work.
 
 CA certificates are valid for 10 years. Leaf client certificates and Core
 server certificates are valid for 397 days. Rotate 30 days before expiry:

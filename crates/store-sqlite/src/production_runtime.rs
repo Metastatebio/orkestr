@@ -330,6 +330,7 @@ impl Store {
             coordinator_config: None,
             changes: self.changes.clone(),
             capability_registry: self.capability_registry.clone(),
+            whatsapp_chat_rules: self.whatsapp_chat_rules.clone(),
             pool: self.pool.clone(),
             #[cfg(all(target_os = "linux", target_pointer_width = "64"))]
             workspace_handles: self.workspace_handles.clone(),
@@ -361,6 +362,7 @@ impl Store {
             coordinator_config: None,
             changes: store.changes.clone(),
             capability_registry: store.capability_registry.clone(),
+            whatsapp_chat_rules: store.whatsapp_chat_rules.clone(),
             pool: store.pool.clone(),
             #[cfg(all(target_os = "linux", target_pointer_width = "64"))]
             workspace_handles: store.workspace_handles.clone(),
