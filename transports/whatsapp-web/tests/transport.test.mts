@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { EventEmitter, once } from 'node:events';
-import { mkdtemp, readdir, rm } from 'node:fs/promises';
+import { mkdtemp, readdir, rm, utimes } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { setImmediate } from 'node:timers/promises';
@@ -31,7 +31,7 @@ function message(overrides: Partial<ProviderMessage> = {}): ProviderMessage {
   return {
     id: { fromMe: false, remote: scope.chat_id, id: 'value', _serialized: 'original-message' },
     from: scope.chat_id, to: ownId, author: '456@lid', fromMe: false, ack: whatsapp.MessageAck.ACK_SERVER,
-    body: text, type: whatsapp.MessageTypes.TEXT, hasMedia: false, hasQuotedMsg: false, rawData: {},
+    body: text, type: whatsapp.MessageTypes.TEXT, hasMedia: false, hasQuotedMsg: false, rawData: {}, timestamp: 1_700_000_000,
     downloadMedia: async () => { throw new Error('unexpected_download'); },
     getQuotedMessage: async () => undefined,
     ...overrides,
@@ -51,6 +51,9 @@ class MockProvider extends EventEmitter<ProviderEvents> implements Provider {
     this.calls.push([chat, content, options]);
     return this.result();
   }
+  async fetchRecent() { return []; }
+  acks = new Map<string, number>();
+  async currentAck(id: string) { return this.acks.get(id); }
 }
 
 class MockCore extends EventEmitter implements CorePort {
@@ -507,9 +510,69 @@ test('the pinned provider refuses a missing profile before trying to start Chrom
   try {
     const provider = createProvider({ directory, clientId: 'fixture', chromeExecutable: join(directory, 'missing-browser') },
       new AbortController().signal);
-    await assert.rejects(provider.initialize(), { code: 'ENOENT', path: join(directory, 'session-fixture') });
+    await assert.rejects(provider.initialize(), { message: 'existing_whatsapp_profile_required' });
     assert.deepEqual(await readdir(directory), []);
   } finally {
     await rm(directory, { recursive: true });
   }
+});
+
+test('each ready re-reports a stored correlation with its Core IDs until two sessions saw it accepted', async () => {
+  const first = await setup();
+  await ready(first);
+  const outgoing = message({ fromMe: true, to: scope.chat_id, ack: whatsapp.MessageAck.ACK_PENDING,
+    id: { ...message().id, fromMe: true, _serialized: 'stored-outgoing' } });
+  first.provider.result = async () => outgoing;
+  // Core never receives an ACK for this attempt.
+  const report = first.core.report.bind(first.core);
+  first.core.report = value => { if (!record(value) || value.kind !== 'provider_ack') report(value); };
+  await first.transport.dispatch(send);
+  await first.transport.close();
+  assert.deepEqual(first.core.acks, []);
+  assert.equal((await readdir(first.directory)).length, 1);
+
+  for (const [sessionEpoch, files] of [[nextEpoch, 2], ['9007199254740995', 0]] as const) {
+    const next = await setup(new MockCore(), sessionEpoch, first.directory);
+    next.provider.acks.set('stored-outgoing', whatsapp.MessageAck.ACK_SERVER);
+    const acked = once(next.core, 'ack', { signal: AbortSignal.timeout(1000) });
+    await ready(next);
+    const [ack] = await acked;
+    const { observed_at_ms: _, ...rest } = ack;
+    assert.deepEqual(rest, {
+      kind: 'provider_ack', account_id: scope.account_id, chat_id: scope.chat_id, provider_message_id: 'stored-outgoing',
+      session_epoch: sessionEpoch, ack: whatsapp.MessageAck.ACK_SERVER,
+      binding_id: scope.binding_id, send_id: send.send_id, attempt_id: send.attempt_id,
+    });
+    await new Promise(resolve => setTimeout(resolve, 30));
+    assert.equal(next.core.acks.length, 1);
+    assert(!next.core.reports.some(r => r.kind === 'receipt'));
+    assert.equal(next.provider.calls.length, 0);
+    await next.transport.close();
+    assert.equal((await readdir(first.directory)).length, files);
+  }
+
+  const last = await setup(new MockCore(), '9007199254740996', first.directory);
+  last.provider.acks.set('stored-outgoing', whatsapp.MessageAck.ACK_READ);
+  await ready(last);
+  await new Promise(resolve => setTimeout(resolve, 30));
+  assert.deepEqual(last.core.acks, []);
+  await last.transport.close();
+});
+
+test('a stored correlation older than seven days is removed without a report', async () => {
+  const first = await setup();
+  await ready(first);
+  first.provider.result = async () => message({ fromMe: true, to: scope.chat_id, ack: whatsapp.MessageAck.ACK_PENDING });
+  await first.transport.dispatch(send);
+  await first.transport.close();
+  const [name] = await readdir(first.directory);
+  const old = new Date(Date.now() - 8 * 24 * 60 * 60 * 1000);
+  await utimes(join(first.directory, name!), old, old);
+  const next = await setup(new MockCore(), nextEpoch, first.directory);
+  next.provider.acks.set('original-message', whatsapp.MessageAck.ACK_SERVER);
+  await ready(next);
+  await new Promise(resolve => setTimeout(resolve, 30));
+  assert.deepEqual(next.core.acks, []);
+  assert.deepEqual(await readdir(first.directory), []);
+  await next.transport.close();
 });

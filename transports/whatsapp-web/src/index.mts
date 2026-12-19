@@ -1,8 +1,10 @@
 import { AckCorrelations } from './ack-correlations.mjs';
 import { connectCore, type CoreIdentity } from './core-peer.mjs';
 import { createProvider, type ExistingProfile } from './provider.mjs';
-import { WhatsAppTransport } from './transport.mjs';
+import { WhatsAppTransport, type SessionObserver } from './transport.mjs';
 import { record, sequence, wireId } from './wire.mjs';
+
+export type { ReplaySession, SessionObserver } from './transport.mjs';
 
 export interface WhatsAppWebOptions {
   core: CoreIdentity;
@@ -11,6 +13,7 @@ export interface WhatsAppWebOptions {
   accountId: string;
   ownId: string;
   timeoutMs: number;
+  observer?: SessionObserver;
 }
 
 export async function openWhatsAppWeb(options: WhatsAppWebOptions) {
@@ -30,14 +33,18 @@ export async function openWhatsAppWeb(options: WhatsAppWebOptions) {
         grant.value.account_id !== options.accountId || !sequence(grant.value.session_epoch)) {
       throw new Error('whatsapp_session_not_granted');
     }
+    const epoch = grant.value.session_epoch;
     const provider = createProvider(options.profile, browser.signal);
     transport = new WhatsAppTransport(core, provider, {
-      accountId: options.accountId, ownId: options.ownId, epoch: grant.value.session_epoch,
-    }, options.timeoutMs, () => browser.abort(), correlations);
+      accountId: options.accountId, ownId: options.ownId, epoch,
+    }, options.timeoutMs, () => browser.abort(), correlations, options.observer);
     const session = transport;
     void session.start().catch(() => core.close());
     return {
       signal: session.signal,
+      epoch,
+      /** The last reported session state, such as `authentication_required` after the signal aborts. */
+      get state() { return session.state; },
       async close() {
         core.close();
         await session.close();
