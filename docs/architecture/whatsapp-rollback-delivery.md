@@ -115,10 +115,17 @@ Legacy suppression lookup that also applies to future materialization. Bind
 all lookups to account, chat, V1 public thread, binding, parent and export ID.
 For an extant export, reconcile through the standard ACK path. Use a reserved
 Core-reversal job identity keyed to the sealed receipt and attach the ordered
-provider message IDs and confirmed time. If the same export is already settled,
+provider message IDs and confirmed time. Version the receipt reader with this
+contract. The pinned V1 delivery API limits ID lists to 32. Longer exports
+must retain every slot in the imported whole-export record and use a receipt
+reference the ACK path validates against that record. Truncating IDs cannot
+prove completion. If the same export is already settled,
 require equivalent evidence or refuse. Retain lookup records until both replay
-horizons are closed. The data import and its Legacy reader are a prerequisite
-for changing rollback.
+horizons are closed. If Core already acknowledged the source of a provably
+unsent export, preserve the payload or its durable source reference and grant
+Legacy a one-time adoption under the original export ID. Rediscovery alone
+would lose such an output. The data import and its Legacy reader are a
+prerequisite for changing rollback.
 
 Host verifies a generation-matched sealed inventory, backs up the stopped
 Legacy journals, imports and reads back the export receipts and echo/inbound
