@@ -20,6 +20,7 @@ pub use reservation::{Observation, Reservation};
 
 mod apply;
 pub(crate) mod command;
+pub(crate) use command::host_call_kind;
 mod completion;
 mod media;
 mod refused;

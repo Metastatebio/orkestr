@@ -26,8 +26,8 @@ pub(crate) async fn record_local_origin(
 ) -> std::result::Result<(), StoreError> {
     let count = sqlx::query(
         "INSERT INTO message_local_origins
-         (message_id,label,source,sender_ref,request_text,group_mirror,connected_assistant_label)
-         SELECT s.message_id,?1,?2,?3,?8,
+         (message_id,binding_id,label,source,sender_ref,request_text,group_mirror,connected_assistant_label)
+         SELECT s.message_id,p.binding_id,?1,?2,?3,?8,
                 ?4 AND coalesce(p.local_reply_mirror,0),
                 CASE WHEN a.author='v1_agent' AND ?2='thread_bridge_message'
                      THEN p.connected_assistant_label END
@@ -63,6 +63,7 @@ impl Store {
         &self,
         owner: &OwnerId,
         conversation: &ConversationId,
+        binding_id: &str,
         after: i64,
         limit: u16,
     ) -> Result<Vec<LocalInput>> {
@@ -76,12 +77,13 @@ impl Store {
              FROM messages m JOIN message_authors a ON a.message_id=m.id
              JOIN message_local_origins o ON o.message_id=m.id
              JOIN events e ON e.message_id=m.id AND e.kind='message_accepted'
-             WHERE (m.owner_id,m.conversation_id)=(?,?) AND m.sequence>? AND o.group_mirror=1
+             WHERE (m.owner_id,m.conversation_id)=(?,?) AND m.sequence>? AND o.binding_id=? AND o.group_mirror=1
              ORDER BY m.sequence LIMIT ?",
         )
         .bind(owner.to_string())
         .bind(conversation.to_string())
         .bind(after)
+        .bind(binding_id)
         .bind(limit)
         .fetch_all(&self.pool)
         .await

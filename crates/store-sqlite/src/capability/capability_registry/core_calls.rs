@@ -38,6 +38,14 @@ pub struct CoreCallRequest<'a> {
     pub timeout_seconds: u64,
 }
 
+#[derive(Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct FrozenCoreArguments {
+    binding_id: String,
+    generation: i64,
+    arguments: Value,
+}
+
 pub enum CoreCallStatus {
     Pending,
     Unavailable,
@@ -85,7 +93,7 @@ impl Store {
             return Err(ResourceError::Invalid);
         }
         let argument = json(request.arguments)?;
-        if argument.len() > 65_536 {
+        if argument.len() > 65_280 {
             return Err(ResourceError::Invalid);
         }
         if self.check_capability_lock_operations().is_err() {
@@ -95,8 +103,9 @@ impl Store {
         let owner = request.owner.to_string();
         let conversation = request.conversation.to_string();
         let message = request.message.to_string();
-        let authorized: bool = sqlx::query_scalar(
-            "SELECT EXISTS(SELECT 1 FROM whatsapp_ingress_events e
+        let source: Option<(i64, String)> = sqlx::query_as(
+            "SELECT b.generation,m.text FROM whatsapp_ingress_events e
+             JOIN messages m ON m.id=e.message_id
              JOIN whatsapp_ingress_bindings i USING(binding_id)
              JOIN whatsapp_egress_bindings b USING(binding_id)
              JOIN whatsapp_sender_accounts a ON a.account_id=b.account_id
@@ -108,19 +117,29 @@ impl Store {
                AND b.enabled=1 AND a.owner_kind='core'
                AND (EXISTS(SELECT 1 FROM owner_input_retirements r
                            WHERE r.message_id=e.message_id AND r.reason='whatsapp_command')
-                    = (?5='whatsapp_command')))",
+                    = (?5='whatsapp_command'))",
         )
         .bind(request.binding_id)
         .bind(&message)
         .bind(&owner)
         .bind(&conversation)
         .bind(request.source.name())
-        .fetch_one(&mut *tx)
+        .fetch_optional(&mut *tx)
         .await
         .map_err(unavailable)?;
-        if !authorized {
+        let Some((generation, text)) = source else {
+            return Ok(CoreCallStatus::Unavailable);
+        };
+        if matches!(request.source, CallSource::Command)
+            && crate::whatsapp_ingress::host_call_kind(&text) != Some(request.capability)
+        {
             return Ok(CoreCallStatus::Unavailable);
         }
+        let frozen = json(&FrozenCoreArguments {
+            binding_id: request.binding_id.to_owned(),
+            generation,
+            arguments: request.arguments.clone(),
+        })?;
         let candidate: Option<VersionRow> = sqlx::query_as(
             "SELECT v.* FROM capability_versions v JOIN capability_chat_grants g ON g.capability_seq=v.seq
              WHERE (v.owner_id,g.conversation_id,v.capability_id)=(?,?,?)
@@ -159,15 +178,18 @@ impl Store {
         let id = uuid::Builder::from_custom_bytes(hash[..16].try_into().expect("SHA-256 size"))
             .into_uuid()
             .to_string();
-        let existing: Option<(String, i64, Option<String>, Option<String>)> = sqlx::query_as(
-            "SELECT c.state,c.deadline_at_ms,r.outcome,r.result_json FROM capability_core_calls c
+        let existing: Option<(String, i64, String, Option<String>, Option<String>)> = sqlx::query_as(
+            "SELECT c.state,c.deadline_at_ms,c.argument_json,r.outcome,r.result_json FROM capability_core_calls c
              LEFT JOIN capability_core_call_results r USING(call_id) WHERE c.call_id=?",
         )
         .bind(&id)
         .fetch_optional(&mut *tx)
         .await
         .map_err(unavailable)?;
-        if let Some((state, deadline, outcome, result)) = existing {
+        if let Some((state, deadline, prior, outcome, result)) = existing {
+            if prior != frozen {
+                return Ok(CoreCallStatus::Unavailable);
+            }
             return match (state.as_str(), outcome) {
                 ("settled", Some(outcome)) => Ok(CoreCallStatus::Finished(
                     parse_text(&outcome)?,
@@ -191,7 +213,7 @@ impl Store {
              operation,source_kind,source_message_id,argument_json,argument_sha256,deadline_at_ms,state,audit_seq)
              VALUES(?,?,?,?,?,?,?,?,?,?,'requested',?)",
         ).bind(&id).bind(&owner).bind(&conversation).bind(version.seq).bind(request.operation)
-         .bind(request.source.name()).bind(&message).bind(&argument).bind(&digest)
+         .bind(request.source.name()).bind(&message).bind(&frozen).bind(&digest)
          .bind(deadline).bind(audit).execute(&mut *tx).await.map_err(unavailable)?;
         self.commit_registry_write(tx).await?;
         Ok(CoreCallStatus::Pending)
@@ -204,7 +226,7 @@ impl Store {
         message: &MessageId,
     ) -> Result<Option<Value>> {
         let plan: Option<String> = sqlx::query_scalar(
-            "SELECT json_extract(argument_json,'$.recovery_plan') FROM capability_core_calls
+            "SELECT json_extract(argument_json,'$.arguments.recovery_plan') FROM capability_core_calls
              WHERE (owner_id,conversation_id,source_message_id)=(?,?,?)
                AND source_kind='whatsapp_model_recovery' AND operation='run'
              ORDER BY audit_seq DESC LIMIT 1",
@@ -236,7 +258,14 @@ impl Store {
                           JOIN whatsapp_sender_accounts a ON a.account_id=b.account_id
                           WHERE e.message_id=c.source_message_id AND i.owner_id=c.owner_id
                             AND i.conversation_id=c.conversation_id AND i.state='enabled'
-                            AND b.enabled=1 AND b.generation=i.grant_generation AND a.owner_kind='core')
+                            AND (b.binding_id,b.generation)=(json_extract(c.argument_json,'$.binding_id'),
+                                json_extract(c.argument_json,'$.generation'))
+                            AND b.enabled=1 AND b.generation=i.grant_generation AND a.owner_kind='core'
+                            AND (b.owner_id,b.conversation_id,b.account_id,b.chat_id,b.chat_kind)
+                               =(i.owner_id,i.conversation_id,i.account_id,i.chat_id,i.chat_kind)
+                            AND e.state='admitted' AND e.author_role='owner'
+                            AND v.package IS NOT NULL AND json_extract(v.package,'$.package_sha256')=
+                                (SELECT invocation_package_sha256 FROM capability_audit WHERE seq=c.audit_seq))
              ORDER BY c.deadline_at_ms,c.call_id LIMIT 1",
         ).bind(owner.to_string()).bind(now).bind(now)
          .fetch_optional(&mut *tx).await.map_err(unavailable)?;
@@ -255,12 +284,12 @@ impl Store {
         .fetch_one(&mut *tx)
         .await
         .map_err(unavailable)?;
-        sqlx::query("UPDATE capability_audit SET outcome='running' WHERE seq=?")
+        sqlx::query("UPDATE capability_audit SET outcome='core_running' WHERE seq=?")
             .bind(updated)
             .execute(&mut *tx)
             .await
             .map_err(unavailable)?;
-        let mut arguments: Value = parse_json(&arguments)?;
+        let mut arguments = parse_json::<FrozenCoreArguments>(&arguments)?.arguments;
         if let Some(fields) = arguments.as_object_mut() {
             fields.remove("recovery_plan");
         }

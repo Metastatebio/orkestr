@@ -128,7 +128,7 @@ impl Store {
                                AND e.state='admitted' AND e.message_id=?1)
                       OR EXISTS(SELECT 1 FROM messages m JOIN message_local_origins o ON o.message_id=m.id
                                 WHERE m.id=?1 AND (m.owner_id,m.conversation_id)=(b.owner_id,b.conversation_id)
-                                  AND o.group_mirror=1)))",
+                                  AND o.binding_id=b.binding_id AND o.group_mirror=1)))",
         )
         .bind(root)
         .bind(binding)

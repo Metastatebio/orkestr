@@ -356,6 +356,13 @@ impl Store {
             {
                 return Err(StoreError::Invalid);
             }
+            let credential = credential.ok_or(StoreError::Invalid)?;
+            crate::service_credentials::adapter_service(&mut tx, credential, owner)
+                .await
+                .map_err(|error| match error {
+                    crate::ResourceError::Unauthorized => StoreError::Invalid,
+                    _ => StoreError::Unavailable,
+                })?;
             if !admission.duplicate {
                 crate::whatsapp::egress::record_local_origin(
                     &mut tx,

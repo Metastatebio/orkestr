@@ -125,6 +125,25 @@ fn goals_matches(body: &str) -> bool {
     })
 }
 
+/// The host-tool authority carried by the exact retired owner command.
+pub(crate) fn host_call_kind(text: &str) -> Option<&'static str> {
+    let capture = capture(text, false, true)?;
+    match capture.kind {
+        CommandKind::Lanes => Some(LANES_CAPABILITY),
+        CommandKind::Switch => {
+            let body = capture.text.strip_prefix('/')?;
+            ["switch", "model"]
+                .iter()
+                .any(|name| {
+                    py_ci_prefix(body, name)
+                        .is_some_and(|tail| tail.chars().next().is_none_or(py_space))
+                })
+                .then_some("orkestr.model-switch")
+        }
+        _ => None,
+    }
+}
+
 /// The rest of `text` after `word` (lowercase ASCII letters), matched like
 /// Python's `re.I` on a Unicode pattern.
 fn py_ci_prefix<'a>(text: &'a str, word: &str) -> Option<&'a str> {

@@ -65,8 +65,11 @@ impl CoreView for StoreView<'_> {
         after: i64,
         limit: u16,
     ) -> ViewResult<Vec<orkestr_v2_store_sqlite::whatsapp_egress::LocalInput>> {
+        let Some(binding) = self.binding_id.as_deref() else {
+            return Ok(Vec::new());
+        };
         self.store
-            .whatsapp_local_inputs(&self.owner, &self.conversation, after, limit)
+            .whatsapp_local_inputs(&self.owner, &self.conversation, binding, after, limit)
             .await
             .map_err(runtime)
     }
