@@ -37,6 +37,7 @@ fn grant(owner: &str, client_id: &str, expires_at_ms: i64) -> Grant {
         observe: Permission::All,
         reply: Permission::All,
         message: Permission::All,
+        files: FilePermission::None,
         whatsapp_read: vec![],
         created_at_ms: NOW,
         expires_at_ms,
@@ -395,6 +396,7 @@ fn v1_grant(client_id: &str, expires: &str) -> V1Grant {
         observe: Some(V1Permission::Word("all".into())),
         reply: Some(V1Permission::Word("all".into())),
         message: Some(V1Permission::Word("all".into())),
+        files: V1Files::default(),
         whatsapp_read: vec!["orkestr".into()],
         created_at: "2026-10-02T10:00:00.000Z".into(),
         expires_at: expires.into(),
@@ -757,6 +759,96 @@ async fn principal_requires_the_grants_client_and_agent() {
     ));
 }
 
+#[tokio::test]
+async fn import_v1_file_policies_are_normalized_and_invalid_input_is_atomic() {
+    let (store, owner) = store().await;
+    let expires = "2026-12-31T23:59:59Z";
+    let mut grants = vec![
+        v1_grant("absent", expires),
+        v1_grant("explicit", expires),
+        v1_grant("listed", expires),
+        v1_grant("denied", expires),
+    ];
+    for (grant, raw) in
+        grants
+            .iter_mut()
+            .skip(1)
+            .zip([r#""all""#, r#"["thread-b", "thread-a", "thread-b"]"#, "[]"])
+    {
+        grant.files = serde_json::from_str(raw).unwrap();
+    }
+    let state = V1OAuthState {
+        tokens: grants
+            .iter()
+            .map(|grant| {
+                v1_token(
+                    &grant.client_id,
+                    "access",
+                    &grant.client_id,
+                    expires,
+                    &["threads:read"],
+                )
+            })
+            .collect(),
+        ..Default::default()
+    };
+    let mut malformed = v1_grant("malformed", expires);
+    for raw in ["null", "false", "{}", r#""unknown""#, r#"["thread-a", 4]"#] {
+        malformed.files = serde_json::from_str(raw).unwrap();
+        let mut batch = grants.clone();
+        batch.push(malformed.clone());
+        assert!(matches!(
+            store
+                .mcp_import_v1(&state, &batch, &owner, "v1-owner", RESOURCE, NOW)
+                .await,
+            Err(StoreError::Invalid)
+        ));
+        assert!(store
+            .mcp_principal("absent", RESOURCE, NOW)
+            .await
+            .unwrap()
+            .is_none());
+    }
+    store
+        .mcp_import_v1(&state, &grants, &owner, "v1-owner", RESOURCE, NOW)
+        .await
+        .unwrap();
+    for (token, allowed, other, normalized) in [
+        ("absent", true, true, r#""all""#),
+        ("explicit", true, true, r#""all""#),
+        ("listed", true, false, r#"["thread-a","thread-b"]"#),
+        ("denied", false, false, "[]"),
+    ] {
+        let principal = store
+            .mcp_principal(token, RESOURCE, NOW)
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(principal.grant.files.allows("thread-a"), allowed);
+        assert_eq!(principal.grant.files.allows("other"), other);
+        let raw: String =
+            sqlx::query_scalar("SELECT files FROM delegated_agent_grants WHERE grant_id = ?")
+                .bind(principal.grant.grant_id)
+                .fetch_one(&store.pool)
+                .await
+                .unwrap();
+        assert_eq!(raw, normalized);
+    }
+    assert!(
+        sqlx::query("UPDATE delegated_agent_grants SET files = '\"unknown\"'")
+            .execute(&store.pool)
+            .await
+            .is_err()
+    );
+    grants[2].files = V1Files::Valid(FilePermission::All);
+    assert!(matches!(
+        store
+            .mcp_import_v1(&state, &grants, &owner, "v1-owner", RESOURCE, NOW)
+            .await,
+        Err(StoreError::Conflict)
+    ));
+}
+
 /// Reverse the unused MCP OAuth schema so an isolated fixture can rewind
 /// earlier migrations.
 pub(crate) async fn downgrade_empty_mcp_oauth(conn: &mut sqlx::SqliteConnection) {
@@ -823,6 +915,14 @@ async fn reviewed_down_step_restores_the_0143_schema() {
         .await
         .unwrap();
     assert_eq!(version, 143);
+    conn.close().await.unwrap();
+    let upgraded = Store::open(&path).await.unwrap();
+    let files_column: bool = sqlx::query_scalar(
+        "SELECT EXISTS(SELECT 1 FROM pragma_table_info('delegated_agent_grants') WHERE name = 'files')",
+    ).fetch_one(&upgraded.pool).await.unwrap();
+    assert!(files_column);
+    upgraded.close().await;
+    std::fs::remove_dir_all(dir).unwrap();
 }
 
 #[test]

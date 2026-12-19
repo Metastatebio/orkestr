@@ -16,7 +16,7 @@ use ring::rand::{SecureRandom, SystemRandom};
 use sha2::{Digest, Sha256};
 use sqlx::{sqlite::SqliteRow, Row};
 
-pub use import::{ImportReport, V1Client, V1Grant, V1OAuthState, V1Permission, V1Token};
+pub use import::{ImportReport, V1Client, V1Files, V1Grant, V1OAuthState, V1Permission, V1Token};
 
 /// Scopes a remote MCP client can hold, in the order they are offered.
 pub const SCOPES: [&str; 3] = ["threads:read", "threads:comment", "threads:message"];
@@ -178,6 +178,43 @@ impl Permission {
     }
 }
 
+/// File authority is additional to the grant's message or observe permission.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub enum FilePermission {
+    All,
+    Threads(std::collections::BTreeSet<String>),
+    #[default]
+    None,
+}
+
+impl FilePermission {
+    fn to_json(&self) -> Result<String> {
+        match self {
+            Self::All => Ok(r#""all""#.into()),
+            Self::None => Ok("[]".into()),
+            Self::Threads(ids) => serde_json::to_string(ids).map_err(|_| StoreError::Invalid),
+        }
+    }
+
+    fn from_json(raw: &str) -> Self {
+        if raw == r#""all""# {
+            return Self::All;
+        }
+        match serde_json::from_str::<std::collections::BTreeSet<String>>(raw) {
+            Ok(ids) if !ids.is_empty() => Self::Threads(ids),
+            _ => Self::None,
+        }
+    }
+
+    pub fn allows(&self, v1_thread_id: &str) -> bool {
+        match self {
+            Self::All => true,
+            Self::Threads(ids) => ids.contains(v1_thread_id),
+            Self::None => false,
+        }
+    }
+}
+
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Grant {
     pub grant_id: String,
@@ -188,6 +225,7 @@ pub struct Grant {
     pub observe: Permission,
     pub reply: Permission,
     pub message: Permission,
+    pub files: FilePermission,
     pub whatsapp_read: Vec<String>,
     pub created_at_ms: i64,
     pub expires_at_ms: i64,
@@ -294,6 +332,7 @@ fn grant_row(row: &SqliteRow) -> Grant {
         observe: Permission::from_json(row.get("observe")),
         reply: Permission::from_json(row.get("reply")),
         message: Permission::from_json(row.get("message")),
+        files: FilePermission::from_json(row.get("files")),
         whatsapp_read: json_strings(row.get("whatsapp_read")),
         created_at_ms: row.get("created_at_ms"),
         expires_at_ms: row.get("expires_at_ms"),
@@ -301,7 +340,7 @@ fn grant_row(row: &SqliteRow) -> Grant {
 }
 
 const GRANT_COLUMNS: &str = "g.grant_id, g.owner_id, g.agent_id, g.client_id, g.client_name,
-    g.observe, g.reply, g.message, g.whatsapp_read, g.created_at_ms, g.expires_at_ms";
+    g.observe, g.reply, g.message, g.whatsapp_read, g.files, g.created_at_ms, g.expires_at_ms";
 
 impl Store {
     /// The installation's owner; `owners` holds at most one row.
@@ -444,14 +483,14 @@ impl Store {
         sqlx::query(
             "INSERT INTO delegated_agent_grants
                 (grant_id, owner_id, agent_id, client_id, client_name, issuer, auth_method,
-                 observe, reply, message, whatsapp_read, origin, created_at_ms, expires_at_ms,
+                 observe, reply, message, whatsapp_read, files, origin, created_at_ms, expires_at_ms,
                  revoked_at_ms)
-             VALUES (?, ?, ?, ?, ?, 'orkestr', 'orkestr-oauth', ?, ?, ?, ?, 'consent', ?, ?, NULL)
+             VALUES (?, ?, ?, ?, ?, 'orkestr', 'orkestr-oauth', ?, ?, ?, ?, ?, 'consent', ?, ?, NULL)
              ON CONFLICT (grant_id) DO UPDATE SET
                 owner_id = excluded.owner_id, agent_id = excluded.agent_id,
                 client_id = excluded.client_id, client_name = excluded.client_name,
                 observe = excluded.observe, reply = excluded.reply, message = excluded.message,
-                whatsapp_read = excluded.whatsapp_read, origin = 'consent',
+                whatsapp_read = excluded.whatsapp_read, files = excluded.files, origin = 'consent',
                 created_at_ms = excluded.created_at_ms, expires_at_ms = excluded.expires_at_ms,
                 revoked_at_ms = NULL",
         )
@@ -464,6 +503,7 @@ impl Store {
         .bind(grant.reply.to_json()?)
         .bind(grant.message.to_json()?)
         .bind(serde_json::to_string(&grant.whatsapp_read).map_err(|_| StoreError::Invalid)?)
+        .bind(grant.files.to_json()?)
         .bind(grant.created_at_ms)
         .bind(grant.expires_at_ms)
         .execute(&self.pool)

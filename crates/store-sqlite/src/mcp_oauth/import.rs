@@ -5,7 +5,10 @@
 //! and grants whose agent id does not follow their client are left out, and a token whose grant, client, resource or scopes do not match is
 //! refused.
 
-use super::{agent_id_for_client, is_hash, scopes_json, AuthMethod, Permission, ISSUER, SCOPES};
+use super::{
+    agent_id_for_client, is_hash, scopes_json, AuthMethod, FilePermission, Permission, ISSUER,
+    SCOPES,
+};
 use crate::{db, Store};
 use orkestr_v2_application::{Result, StoreError};
 use serde::Deserialize;
@@ -69,6 +72,38 @@ impl V1Permission {
     }
 }
 
+/// Missing `files` explicitly meant unrestricted in V1. A present field
+/// must be "all" or an array of V1 thread ids, where [] denies every thread.
+#[derive(Clone, Debug)]
+pub enum V1Files {
+    Valid(FilePermission),
+    Malformed,
+}
+
+impl Default for V1Files {
+    fn default() -> Self {
+        Self::Valid(FilePermission::All)
+    }
+}
+
+impl<'de> Deserialize<'de> for V1Files {
+    fn deserialize<D: serde::Deserializer<'de>>(
+        deserializer: D,
+    ) -> std::result::Result<Self, D::Error> {
+        let value = serde_json::Value::deserialize(deserializer)?;
+        if value.as_str() == Some("all") {
+            return Ok(Self::default());
+        }
+        Ok(
+            match serde_json::from_value::<std::collections::BTreeSet<String>>(value) {
+                Ok(ids) if ids.is_empty() => Self::Valid(FilePermission::None),
+                Ok(ids) => Self::Valid(FilePermission::Threads(ids)),
+                Err(_) => Self::Malformed,
+            },
+        )
+    }
+}
+
 /// One entry of `thread-bridge-grants.json`.
 #[derive(Clone, Debug, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -89,6 +124,8 @@ pub struct V1Grant {
     pub observe: Option<V1Permission>,
     pub reply: Option<V1Permission>,
     pub message: Option<V1Permission>,
+    #[serde(default)]
+    pub files: V1Files,
     #[serde(default)]
     pub whatsapp_read: Vec<String>,
     #[serde(default)]
@@ -136,6 +173,12 @@ impl Store {
         resource: &str,
         now_ms: i64,
     ) -> Result<ImportReport> {
+        if grants
+            .iter()
+            .any(|grant| matches!(grant.files, V1Files::Malformed))
+        {
+            return Err(StoreError::Invalid);
+        }
         let mut report = ImportReport::default();
         let mut tx = self.pool.begin_with("BEGIN IMMEDIATE").await.map_err(db)?;
         let owner_exists: bool =
@@ -227,6 +270,10 @@ impl Store {
             } else {
                 &grant.agent_name
             };
+            let V1Files::Valid(files) = &grant.files else {
+                return Err(StoreError::Invalid);
+            };
+            let files = files.to_json()?;
             let row = (
                 permission_json(&grant.observe)?,
                 permission_json(&grant.reply)?,
@@ -236,8 +283,8 @@ impl Store {
             let inserted = sqlx::query(
                 "INSERT INTO delegated_agent_grants
                     (grant_id, owner_id, agent_id, client_id, client_name, issuer, auth_method,
-                     observe, reply, message, whatsapp_read, origin, created_at_ms, expires_at_ms)
-                 VALUES (?, ?, ?, ?, ?, 'orkestr', 'orkestr-oauth', ?, ?, ?, ?, 'v1_import', ?, ?)
+                     observe, reply, message, whatsapp_read, files, origin, created_at_ms, expires_at_ms)
+                 VALUES (?, ?, ?, ?, ?, 'orkestr', 'orkestr-oauth', ?, ?, ?, ?, ?, 'v1_import', ?, ?)
                  ON CONFLICT DO NOTHING",
             )
             .bind(&grant.id)
@@ -249,6 +296,7 @@ impl Store {
             .bind(&row.1)
             .bind(&row.2)
             .bind(&row.3)
+            .bind(&files)
             .bind(created)
             .bind(expires)
             .execute(&mut *tx)
@@ -260,7 +308,7 @@ impl Store {
                 let same: bool = sqlx::query_scalar(
                     "SELECT EXISTS(SELECT 1 FROM delegated_agent_grants WHERE grant_id = ?
                        AND owner_id = ? AND agent_id = ? AND client_id = ? AND observe = ?
-                       AND reply = ? AND message = ? AND whatsapp_read = ? AND expires_at_ms = ?
+                       AND reply = ? AND message = ? AND whatsapp_read = ? AND files = ? AND expires_at_ms = ?
                        AND origin = 'v1_import')",
                 )
                 .bind(&grant.id)
@@ -271,6 +319,7 @@ impl Store {
                 .bind(&row.1)
                 .bind(&row.2)
                 .bind(&row.3)
+                .bind(&files)
                 .bind(expires)
                 .fetch_one(&mut *tx)
                 .await

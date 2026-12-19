@@ -26,6 +26,11 @@ CREATE TABLE delegated_agent_grants (
     reply TEXT NOT NULL CHECK (reply = '"all"' OR (json_valid(reply) AND json_type(reply) = 'array')),
     message TEXT NOT NULL CHECK (message = '"all"' OR (json_valid(message) AND json_type(message) = 'array')),
     whatsapp_read TEXT NOT NULL CHECK (json_valid(whatsapp_read) AND json_type(whatsapp_read) = 'array'),
+    -- "all" permits every otherwise authorized thread, [] denies all.
+    -- Nonempty lists are written as sorted, unique V1 thread ids.
+    files TEXT NOT NULL DEFAULT '[]' CHECK (
+        files = '"all"' OR (json_valid(files) AND json_type(files) = 'array')
+    ),
     origin TEXT NOT NULL CHECK (origin IN ('consent', 'v1_import')),
     created_at_ms INTEGER NOT NULL,
     expires_at_ms INTEGER NOT NULL CHECK (expires_at_ms > created_at_ms),
