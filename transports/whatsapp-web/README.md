@@ -119,17 +119,19 @@ The counts carry no identifiers. When a pass finds a change, the leaf writes
 `gap-changes-<epoch>.json` (`orkestr-whatsapp-gap-changes-v1`) to the state
 directory with mode 0600. For each chat, the file lists the provider message ID,
 kind, sender flag, provider time and edit time for operator reconciliation.
-Each change is reported once. A reported deletion leaves `recent_ids`, and later
-passes report only edits newer than `edits_checked_ms`. Edit times come from the
-sender's clock. An edit that the leaf also received live can be reported once.
+A reported deletion leaves `recent_ids`. For messages already settled, later
+passes report only edits newer than `edits_checked_ms`. An unsettled inbound
+edit is reported regardless of that watermark and settles after the report is
+written. Edit times come from the sender's clock.
 
 For the hard switch, set `max_messages_per_chat` to 100. This caps the first
 pass after the cut. Over two months and 68 chats, the sender journal shows at
 most 10 inbound messages per chat in 10 minutes, 11 in 15 minutes, 15 in 30
 minutes and 19 in 60 minutes. The cut is expected to take 6 to 8 minutes, and
-100 is five times the 60-minute peak. A full window that starts after the cursor logs
-`ALERT whatsapp_leaf recovery_window_exceeded`, and messages before that window
-are not replayed. After the cut, that alert is a rollback trigger.
+100 is five times the 60-minute peak. If a full window does not reach before the
+cursor, the leaf stops replay for that chat, logs `ALERT whatsapp_leaf
+recovery_window_exceeded` and keeps the cursor fixed even as live input arrives.
+After the cut, that alert is a rollback trigger.
 
 The leaf verifies attachment byte counts and SHA-256 digests and forwards the text or caption unchanged. Core supplies permitted MIME types and media limits. To preserve scoped Legacy ingress, its grants use the existing 10 MiB image and 16 MiB document limits and deny audio, video and voice notes. The leaf reports an attachment refusal separately from the original caption. It attempts each requested provider operation once. The browser library's read call marks an entire chat, so the leaf reports a scoped mark-read request as unsupported. Sticker egress requires byte conversion by the library and is also unsupported.
 

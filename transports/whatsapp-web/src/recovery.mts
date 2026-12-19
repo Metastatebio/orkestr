@@ -113,6 +113,7 @@ export class InboundRecovery implements SessionObserver {
   readonly #chats: Map<string, Cursor>;
   #generation: number | null;
   #tracked = new Map<string, Tracked[]>();
+  #awaitingHistory = new Set<string>();
   #writing: Promise<void> = Promise.resolve();
   #queued: Promise<void> | undefined;
   /** The latest replay pass, for diagnostics and tests. */
@@ -188,7 +189,7 @@ export class InboundRecovery implements SessionObserver {
       cursor.pending.add(id);
       this.#persist().catch(() => this.options.log('ALERT whatsapp_leaf recovery_state_write_failed'));
     }
-    this.#track(this.#tracked, chatId, message, final);
+    if (!this.#awaitingHistory.has(chatId)) this.#track(this.#tracked, chatId, message, final);
   }
 
   ready(session: ReplaySession) {
@@ -196,6 +197,7 @@ export class InboundRecovery implements SessionObserver {
     const chats = [...this.#chats.keys()];
     session.hold(chats);
     this.#tracked = new Map();
+    this.#awaitingHistory = new Set(chats);
     const pass = this.#replay(session, chats, this.#tracked);
     this.lastPass = pass;
     pass.then(result => {
@@ -232,7 +234,15 @@ export class InboundRecovery implements SessionObserver {
         return;
       }
       pass.chats += 1;
-      const windowSize = messages.length;
+      // Only a recent window reaching before the cursor proves coverage at
+      // capacity. An exact pending-ID lookup cannot fill a gap in that window.
+      if (messages.length >= limit && !messages.some(message => {
+        const time = providerTime(message);
+        return time !== undefined && time < after && wireId(message.id?._serialized) && chatOf(message) === chat;
+      })) {
+        pass.windowExceeded += 1;
+        return;
+      }
       const fetched = new Set(messages.map(message => message.id?._serialized));
       for (const id of cursor.pending) {
         if (fetched.has(id) || !session.fetchById || session.signal.aborted) continue;
@@ -252,10 +262,8 @@ export class InboundRecovery implements SessionObserver {
         const change = classify(message, id, time, isFresh, recent, isFresh ? editsChecked : Math.max(after, editsChecked));
         return change ? [change] : [];
       }));
-      // A full window that starts after the cursor may have missed older messages.
-      if (windowSize >= limit && items.length && items.length === seen.size && items[0]!.time > cursor.after) {
-        pass.windowExceeded += 1;
-      }
+      if (session.signal.aborted) return;
+      this.#awaitingHistory.delete(chat);
       for (const { message } of items) {
         // Self-sent messages are not owner input and are never replayed.
         const edited = editTime(message) !== undefined || !!message.latestEditMsgKey;
@@ -333,7 +341,7 @@ export class InboundRecovery implements SessionObserver {
   // move forward, so an older session's results cannot undo a newer one.
   #advance(chat: string, list: Tracked[]) {
     const cursor = this.#chats.get(chat);
-    if (!cursor) return;
+    if (!cursor || this.#awaitingHistory.has(chat)) return;
     let moved = false;
     while (list.length) {
       const [first] = list as [Tracked];
@@ -382,8 +390,8 @@ function classify(message: ProviderMessage, id: string, time: number, isFresh: b
   if (at === undefined) {
     return isFresh && !message.fromMe && message.latestEditMsgKey ? { ...base, kind: 'edited_before_replay' } : undefined;
   }
-  if (at <= edited) return;
   // A fresh self-sent message is not replayed, so its edit loses nothing.
   if (isFresh) return message.fromMe ? undefined : { ...base, kind: 'edited_before_replay', edited_at_ms: at };
+  if (at <= edited) return;
   return { ...base, kind: 'edited', edited_at_ms: at };
 }

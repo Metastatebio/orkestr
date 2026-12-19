@@ -102,6 +102,31 @@ test('gap edits, deletions of recent IDs and edited replays are reported once an
     ['gap-changes-7.json', 'gap-changes-9.json']);
 });
 
+test('a late pending edit is reported even behind a newer edit watermark', async t => {
+  const { stateDirectory, options } = await fixture(t, {
+    after_ms: cut, boundary_ids: [], pending_ids: ['older'],
+  });
+  const newer = message('newer', T + 1, { editedAt: cut + 9_000 });
+  const older = message('older', T - 1, { editedAt: cut + 8_000 });
+  const first = await InboundRecovery.open(options);
+  first.ready(session([newer], '11').replay);
+  assert.equal((await first.lastPass)?.changes.editedBeforeReplay, 1);
+
+  const reopened = await InboundRecovery.open(options);
+  const second = session([newer], '12');
+  second.replay.fetchById = async id => id === 'older' ? older : undefined;
+  reopened.ready(second.replay);
+  assert.equal((await reopened.lastPass)?.changes.editedBeforeReplay, 1);
+  assert.deepEqual(second.replayed, []);
+  const report = JSON.parse(await readFile(join(stateDirectory, 'gap-changes-12.json'), 'utf8'));
+  assert.deepEqual(report.chats[group], [{
+    provider_message_id: 'older', kind: 'edited_before_replay', from_me: false,
+    sent_at_ms: cut - 1_000, edited_at_ms: cut + 8_000,
+  }]);
+  const state = JSON.parse(await readFile(join(stateDirectory, 'inbound-cursor.json'), 'utf8'));
+  assert.equal(state.chats[group].pending_ids, undefined);
+});
+
 test('recent_ids stay optional, are bounded and the cut cursor cannot carry leaf state', async t => {
   const plain = await fixture(t, { after_ms: cut, boundary_ids: [] });
   assert.deepEqual((await InboundRecovery.open(plain.options)).cursors().get(group), { after_ms: cut, boundary_ids: [] });
