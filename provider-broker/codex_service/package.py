@@ -295,10 +295,14 @@ class Package:
         require(set(beta) - {"roles", "legacy_companions", "workspace_exec", "additional_workspace_exec", "max_active_windows",
                              "window_max_minutes", "conversation_window_max_minutes",
                              "host_full_access", "managed_host", "claude", "conversation_workspaces", "provider_routing", "codex_default_model", "identity_split", "deploy_maintenance_marker",
-                             "release_interruption_dir", "native_attach_dir"} == {"schema_version", "owner_id", "conversation_id", "manager_socket",
+                             "release_interruption_dir", "native_attach_dir", "capability_registry"} == {"schema_version", "owner_id", "conversation_id", "manager_socket",
                 "launcher", "launcher_sha256", "workspace", "namespace", "supervisor_key"}
                 and type(beta["schema_version"]) is int and beta["schema_version"] == 1,
                 "beta_format")
+        registry = beta.get("capability_registry", {})
+        require(type(registry) is dict and set(registry) <= {"lock_operations", "live_runners"}
+                and type(registry.get("lock_operations", False)) is bool
+                and type(registry.get("live_runners", {})) is dict, "beta_capability_registry")
         require(type(beta.get("legacy_companions", False)) is bool, "beta_legacy_companions")
         if "deploy_maintenance_marker" in beta:
             marker = Path(live_map_path(beta["deploy_maintenance_marker"]))
