@@ -1,0 +1,14 @@
+{
+  "title": "Browser Surfer bounded read request",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["task", "target_kind", "target"],
+  "properties": {
+    "task": { "type": "string", "minLength": 1, "maxLength": 2000 },
+    "target_kind": { "enum": ["public_page", "fixture"] },
+    "target": { "type": "string", "minLength": 1, "maxLength": 1024 },
+    "max_steps": { "type": "integer", "minimum": 1, "maximum": 30 },
+    "timeout_ms": { "type": "integer", "minimum": 100, "maximum": 30000 },
+    "expected_text": { "type": "string", "minLength": 1, "maxLength": 2000 }
+  }
+}

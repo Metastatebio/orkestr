@@ -1,0 +1,25 @@
+schema_version: 1
+id: browser.surf
+kind: host_tool
+version: 0.1.0
+lifecycle: proposed
+owner:
+  thread: thread:orkestr-platform
+grants:
+  default: deny
+  chats: []
+permissions: [fs:read:surf-scope, fs:write:surf-artifacts]
+trigger: null
+subscribes: []
+operations:
+  - name: run
+    permissions: [fs:read:surf-scope, fs:write:surf-artifacts]
+    input_schema: schemas/run.json
+alert_route:
+  default: warn
+  to: owner_thread
+  escalate: owner_digest
+health:
+  probe: bin/health
+  interval: 10m
+  stale_after: 30m

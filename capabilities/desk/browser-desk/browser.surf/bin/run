@@ -1,0 +1,7 @@
+#!/usr/bin/python3.12 -ISB
+from pathlib import Path
+from runpy import run_path
+from sys import exit
+
+if __name__ == "__main__":
+    exit(run_path(str(Path(__file__).with_name("browser_surf.py")))["main"]("run"))
