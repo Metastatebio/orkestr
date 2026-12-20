@@ -85,5 +85,42 @@
       "id": 17253790023,
       "sha256": "f67ade39d0224a46fb10a0d45a556bc487e1403adac66417c5ed13f1c63dc7fd"
     }
+  },
+  "fd5d5bcbc0a6e5f5e754d590d21e08c6b93999d2": {
+    "run_id": 50550019019,
+    "run_attempt": 1,
+    "job_id": 155976811663,
+    "event": "push",
+    "run_branch": "integration",
+    "workflow_sha256": "103a7a5ec446fb461a4a76dcfc72278b012aae3ceda1c70326dfc1020bd95124",
+    "pair": {
+      "name": "v2-linux-amd64-candidate-50550019019",
+      "id": 17335525995,
+      "sha256": "4c8aba6f3aaf2024a737d92419327b58396cb7fe77343e15ab53c68acb4a54ea"
+    },
+    "debian": {
+      "name": "v2-linux-amd64-debian-50550019019-1",
+      "id": 17335168070,
+      "sha256": "19c2cf7b0158acdadb84f059d1cfe004efa28c22cbdd55e9a2c1a043e9f244e1"
+    }
+  },
+  "21bdb7b7292485dd5d722e75912d28a7bd7b89a2": {
+    "run_id": 50478342038,
+    "run_attempt": 1,
+    "job_id": 155754720804,
+    "event": "merge_group",
+    "run_branch": "gh-readonly-queue/integration/pr-82-2e1c874d779eb57d23c14b357a92ad1ac05ba203",
+    "workflow_sha256": "103a7a5ec446fb461a4a76dcfc72278b012aae3ceda1c70326dfc1020bd95124",
+    "rollback_baseline": true,
+    "pair": {
+      "name": "v2-linux-amd64-candidate-50478342038",
+      "id": 17306243725,
+      "sha256": "1b85d97c6b6d80446d7959c7865593ce7b2db2a26dc98bff0e560dab11b305ba"
+    },
+    "debian": {
+      "name": "v2-linux-amd64-debian-50478342038-1",
+      "id": 17306990749,
+      "sha256": "1690d4a591b7af083d6dab10a36b68b33ba85613abd2993ba4193de6e3a3082c"
+    }
   }
 }

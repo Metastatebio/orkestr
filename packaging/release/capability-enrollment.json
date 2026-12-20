@@ -1,4 +1,37 @@
 {
   "format": "orkestr-release-capability-enrollment-v1",
-  "sources": {}
+  "sources": {
+    "fd5d5bcbc0a6e5f5e754d590d21e08c6b93999d2": {
+      "platform.delivery-slo": {
+        "manifest": "capabilities/platform.delivery-slo/orkestr.yaml",
+        "manifest_sha256": "de6a59970467e74d358fd450628aba9b547c6a5953e9b7b2b035edb35003d61c",
+        "payload_sha256": "fcc898a515b0a7ee4a1155dda8a75ddced66e49c5672ab98b57b36c7331537ab"
+      },
+      "platform.latency-report": {
+        "manifest": "capabilities/platform.latency-report/orkestr.yaml",
+        "manifest_sha256": "4f045afac0631b2b76831281c6c2d3077191d9dba79be186c3e59ce52aa44ec7",
+        "payload_sha256": "a163d32760aeb880d3fcaacf2ca2e48047e445f14dfd081e3d55be33a1049bbb"
+      },
+      "platform.owner-notify": {
+        "manifest": "capabilities/platform.owner-notify/orkestr.yaml",
+        "manifest_sha256": "0a2dba6d95347f58b00c54b931b288b44bc3d2687c0afa84f15f83424aa0746a",
+        "payload_sha256": "27f30023a21e9b088f366b72f7cf872e1373aed2dba21af31862a1b2444ad3aa"
+      },
+      "platform.owner-notify-delivery": {
+        "manifest": "capabilities/platform.owner-notify-delivery/orkestr.yaml",
+        "manifest_sha256": "d60d7010cc4aa27c82ce3a2a0b51d2cca65583a7c4050cac41923032febb5d85",
+        "payload_sha256": "0f363974c77e96e3be700ded3ba1efd1d1892dfac29079c6b5b8767cad7b4aa5"
+      },
+      "platform.timer-stall-watch": {
+        "manifest": "capabilities/platform.timer-stall-watch/orkestr.yaml",
+        "manifest_sha256": "710d9494dd2d782adb7e2e59bee6c586a01c91e898a63b8169fed4958d72ace5",
+        "payload_sha256": "39d5c74518ce41c0d5fee5919390ac0b2676a48901850b3e0a9716fab2dc5cd7"
+      },
+      "platform.window-queue-watch": {
+        "manifest": "capabilities/platform.window-queue-watch/orkestr.yaml",
+        "manifest_sha256": "b60a4f4ce95610c577fd55e9f984dc26f4270ef058ca4f30ad323adb6fbcfa16",
+        "payload_sha256": "9cca82668b500f6f08ecb144ef2930429eb7e4494239172ed16f5ff992db297f"
+      }
+    }
+  }
 }
