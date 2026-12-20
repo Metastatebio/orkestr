@@ -232,13 +232,20 @@ class Journal:
             raise
         return Entry(self, path, fd)
 
-    def reconcile(self):
+    def close(self):
+        if self.scan is not None:
+            self.scan.close()
+            self.scan = None
+
+    def reconcile(self, stopping=None):
         # Continue from the previous directory position, even if early entries
         # keep failing. scandir avoids materializing the full directory.
         try:
             if self.scan is None:
                 self.scan = os.scandir(self.path)
             for _ in range(RECOVERY_BATCH):
+                if stopping is not None and stopping.is_set():
+                    return
                 path = next(self.scan, None)
                 if path is None:
                     self.scan = None
@@ -255,9 +262,7 @@ class Journal:
                 except (OSError, Refused, subprocess.SubprocessError, ValueError, KeyError, TypeError):
                     continue
         except OSError:
-            if self.scan is not None:
-                self.scan.close()
-                self.scan = None
+            self.close()
 
 
 class Entry:

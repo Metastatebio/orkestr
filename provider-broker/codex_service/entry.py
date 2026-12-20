@@ -12,6 +12,7 @@ seal every file is hashed, as before.
 OS-managed dependencies (interpreter, bwrap, prlimit, CA bundle) are checked
 for root custody, never for bytes: unattended security updates replace them.
 """
+from contextlib import ExitStack
 import hashlib
 import json
 import os
@@ -285,19 +286,22 @@ def main():
     from codex_bounded import trust
     for key, value in records.items():
         trust.remember(key, value)  # Package re-checks these without rehashing.
-    if mode in ("manager", "recover-owner-password") and os.geteuid() == 0:
-        runtime = trust.metadata(root / "service.json")
-        if "resource_namespace" in runtime:
-            if expected is None or not re.fullmatch(r"[0-9a-f]{64}", expected):
-                raise ValueError("manifest pin required")
-            from codex_service.resource_contract import context
-            from codex_service.resource_namespace import Activation
-            beta = trust.metadata(root / "beta.json", 262144)
-            profile = trust.metadata(root / "profile.json")
-            claude = trust.metadata(root / "claude-private.json") if "claude" in beta else None
-            with Activation(runtime["resource_namespace"], context(runtime,beta,profile,claude,root)):
-                return dispatch(root, mode, arguments, expected, manifest_digest, records)
-    return dispatch(root, mode, arguments, expected, manifest_digest, records)
+    with ExitStack() as resources:
+        if mode in ("manager", "recover-owner-password") and os.geteuid() == 0:
+            runtime = trust.metadata(root / "service.json")
+            if "resource_namespace" in runtime:
+                if expected is None or not re.fullmatch(r"[0-9a-f]{64}", expected):
+                    raise ValueError("manifest pin required")
+                from codex_service.resource_contract import context
+                from codex_service.resource_namespace import Activation
+                beta = trust.metadata(root / "beta.json", 262144)
+                profile = trust.metadata(root / "profile.json")
+                claude = trust.metadata(root / "claude-private.json") if "claude" in beta else None
+                resources.enter_context(Activation(runtime["resource_namespace"], context(runtime,beta,profile,claude,root)))
+        status = dispatch(root, mode, arguments, expected, manifest_digest, records)
+    if mode == "manager":
+        print(json.dumps({"service_stopped": True, "clean_shutdown": status == 0}), flush=True)
+    return status
 
 
 def dispatch(root, mode, arguments, expected, manifest_digest, records):

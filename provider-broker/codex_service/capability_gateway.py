@@ -1430,25 +1430,60 @@ class Gateway:
         self.timeout_ms, self.clock = timeout_ms, clock
         self.slots = threading.BoundedSemaphore(slots)
         self.journal = None if recovery_only else journal
+        self.lock = threading.Lock()
+        self.stopping = threading.Event()
+        self.workers = []
+        self.jobs = []
+        self.watcher_job = None
+        workers = []
         if journal is not None:
-            threading.Thread(target=self.reconcile, args=(journal,),
-                             name='capability-recovery', daemon=True).start()
-            if watchers and self.journal is not None:
-                threading.Thread(target=self.watch, args=(watchers,), name='capability-watchers', daemon=True).start()
+            workers.append(threading.Thread(target=self.reconcile, args=(journal,),
+                                           name='capability-recovery', daemon=True))
+        if watchers and self.journal is not None:
+            workers.append(threading.Thread(target=self.watch, args=(watchers,),
+                                           name='capability-watchers', daemon=True))
+        try:
+            for worker in workers:
+                worker.start()
+                self.workers.append(worker)
+        except RuntimeError:
+            self.close()
+            raise
+
+    def close(self):
+        with self.lock:
+            self.stopping.set()
+            jobs = list(self.jobs)
+            watcher = self.watcher_job
+        deadline = time.monotonic() + 2 * STOP_BUDGET_S
+        if watcher is not None:
+            watcher.cancel()
+        for job in jobs:
+            if job.thread.is_alive():
+                job.cancel()
+        workers = [*self.workers, *(job.thread for job in jobs)]
+        for worker in workers:
+            worker.join(max(0, deadline - time.monotonic()))
+        require(not any(worker.is_alive() for worker in workers), 'capability_gateway_shutdown')
 
     def reconcile(self, journal):
-        while True:
-            journal.reconcile()
-            time.sleep(2)
+        try:
+            while not self.stopping.is_set():
+                journal.reconcile(self.stopping)
+                self.stopping.wait(2)
+        finally:
+            journal.close()
 
     def watch(self, watchers):
-        while True:
+        while not self.stopping.is_set():
             for binding in watchers:
+                if self.stopping.is_set():
+                    return
                 try:
                     self.run_watcher(binding)
                 except (OSError, Refused, subprocess.SubprocessError):
                     continue
-            time.sleep(2)
+            self.stopping.wait(2)
 
     def run_watcher(self, binding):
         if not self.slots.acquire(blocking=False):
@@ -1473,6 +1508,10 @@ class Gateway:
             invocation = scope['run_id']
             snapshot = package.snapshot(plan.operation, invocation, self.audit.directory, watcher=True)
             job = Job(self, None, scope, None, None, claim['deadline_at_ms'])
+            with self.lock:
+                if self.stopping.is_set():
+                    job.cancel()
+                self.watcher_job = job
             audit = {'provider': 'watcher', 'conversation_id': scope['conversation_id'],
                      'capability': package.id, 'version': package.version, 'operation': plan.operation,
                      'argument_sha256': hashlib.sha256(b'{}').hexdigest()}
@@ -1483,6 +1522,8 @@ class Gateway:
                 self.confirm_owner_delivery(result)
             return result
         finally:
+            with self.lock:
+                self.watcher_job = None
             if snapshot is not None and not snapshot.retained:
                 shutil.rmtree(snapshot.directory)
             self.slots.release()
@@ -1512,7 +1553,11 @@ class Gateway:
         request(tool, arguments)
         conversation_of(scope)
         job = Job(self, tool, scope, arguments, request_key, deadline_ms)
-        job.thread.start()
+        with self.lock:
+            require(not self.stopping.is_set(), 'capability_gateway_shutdown')
+            self.jobs = [active for active in self.jobs if active.thread.is_alive()]
+            job.thread.start()
+            self.jobs.append(job)
         return job
 
     def serve(self, tool, scope, arguments, request_key, job):
