@@ -15,13 +15,14 @@ import os
 from pathlib import Path
 import socket
 import sqlite3
+import sys
 import tempfile
 import threading
 from types import SimpleNamespace
 import unittest
 import unittest.mock
 
-from codex_service import manager as manager_module
+from codex_service import entry, manager as manager_module
 from codex_service.contract import Refused
 from codex_service.ledger import Ledger
 from codex_bounded import trust
@@ -103,9 +104,15 @@ class MainReportsTheCauseTests(unittest.TestCase):
                 return False
 
         stderr, stdout = io.StringIO(), io.StringIO()
+        expected = 'a' * 64
         with unittest.mock.patch.object(manager_module, "Manager", Failing), \
+                unittest.mock.patch.object(sys, 'argv', [entry.__file__, 'manager', expected]), \
+                unittest.mock.patch.object(trust, 'metadata', return_value={}), \
+                unittest.mock.patch.object(entry, 'verified', return_value=(expected, {})), \
+                unittest.mock.patch.object(entry, 'dispatch',
+                                           side_effect=lambda root, _mode, _args, pin, *_: manager_module.main(root, pin)), \
                 contextlib.redirect_stderr(stderr), contextlib.redirect_stdout(stdout):
-            self.assertEqual(manager_module.main("root", "expected"), 2)
+            self.assertEqual(entry.main(), 2)
         self.assertIn("manager stopping after: OperationalError: database is locked", stderr.getvalue())
         self.assertIn("Traceback", stderr.getvalue())
         self.assertIn('"clean_shutdown": false', stdout.getvalue())
