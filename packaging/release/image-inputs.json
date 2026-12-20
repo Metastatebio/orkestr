@@ -158,5 +158,23 @@
       "id": 17357461347,
       "sha256": "33df578e9f29e73194e7159f851fd7a6a0115511bc0b71b80d50743fcf9f18cd"
     }
+  },
+  "242d1dea2cca7bed95f3f38710432b0501de84a0": {
+    "run_id": 50642241859,
+    "run_attempt": 1,
+    "job_id": 156264814669,
+    "event": "push",
+    "run_branch": "integration",
+    "workflow_sha256": "103a7a5ec446fb461a4a76dcfc72278b012aae3ceda1c70326dfc1020bd95124",
+    "pair": {
+      "name": "v2-linux-amd64-candidate-50642241859",
+      "id": 17372754680,
+      "sha256": "fe0f400fd71554190f688a51998bd1c0f92044e27918fe87804221b8dbbd63da"
+    },
+    "debian": {
+      "name": "v2-linux-amd64-debian-50642241859-1",
+      "id": 17372828960,
+      "sha256": "fde40a8e67613a52da74ae822f7993d088c644e402cf325fa4a5dcac91bcf751"
+    }
   }
 }
