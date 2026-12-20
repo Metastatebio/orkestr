@@ -16,15 +16,15 @@ This reconciles the strategy package backlog (`IMPLEMENTATION_BACKLOG.md`,
 | P0-01 subscription runtime matrix | OPEN | Login paths exist (Codex device auth; Claude browser and code). Limits are detected (`/api/quota/providers`). There is no unattended timer run on either provider for a Setup thread, and no restart or expiry run. |
 | P0-02 WhatsApp route | BLOCKED | Orkestr uses the unofficial `whatsapp-web.js` 1.34.7. The WhatsApp EEA terms prohibit unauthorized automated access. The official Cloud API needs a Meta business account, templates and per-message fees. No permitted consumer route has been identified, so web chat is the beta channel. |
 | P0-03 supported environment | OPEN | Install still needs `install.sh`, Docker or npm plus `orkestr connect approve`. Node 22+. No OS or hardware matrix. |
-| P0-04 manifest RFC | PARTIAL | `orkestr.setup/v1` exists with tests (`docs/setups/manifest-v1.md`). It is missing the package's fields: platforms, `forbidSilentPaygFallback`, preferred and fallback channels, quiet hours, `defaultEnabled`/consent, healthchecks, and pause/resume/upgrade/export. A compatibility fixture is also missing. |
-| P0-05 trust and cost wording | PARTIAL | Wording is drafted in `whatsapp-and-provider-feasibility.md`. Whether unattended use of a consumer plan is allowed is still not confirmed from a primary source. |
+| P0-04 manifest RFC | PARTIAL | `orkestr.setup/v1` exists with tests (`docs/spec/manifest-v1.md`). It is missing the package's fields: platforms, `forbidSilentPaygFallback`, preferred and fallback channels, quiet hours, `defaultEnabled`/consent, healthchecks, and pause/resume/upgrade/export. A compatibility fixture is also missing. |
+| P0-05 trust and cost wording | PARTIAL | Wording is drafted in `docs/spec/whatsapp-and-provider-feasibility.md`. Whether unattended use of a consumer plan is allowed is still not confirmed from a primary source. |
 
 ## P1: ship one real Setup
 
 | ID | Status | Evidence / gap |
 |---|---|---|
 | P1-01 registry and install/uninstall | PARTIAL | VERIFIED: idempotent install, exact rollback, owned-only uninstall, no duplicate timers created by repeated install (`test/setup-installer.test.js`, `test/setup-command-api.test.js`). OPEN: `configure`, pause/resume, upgrade, export. **Gap found:** the Codex check accepts an API-key login (`authMode: api_key`), so pay-as-you-go could be used silently. It must require a ChatGPT login. |
-| P1-02 wizard | OPEN | Spec only (`phase-b-wizard-and-fitness-store.md`). |
+| P1-02 wizard | OPEN | Spec only (`docs/spec/phase-b-wizard-and-fitness-store.md`). |
 | P1-03 fitness event store | OPEN | Spec says JSONL; the package asks for SQLite. Decide before building. |
 | P1-04 workout parser | OPEN | |
 | P1-05 progress view | OPEN | |
