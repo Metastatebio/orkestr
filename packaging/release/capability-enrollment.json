@@ -32,6 +32,38 @@
         "manifest_sha256": "b60a4f4ce95610c577fd55e9f984dc26f4270ef058ca4f30ad323adb6fbcfa16",
         "payload_sha256": "9cca82668b500f6f08ecb144ef2930429eb7e4494239172ed16f5ff992db297f"
       }
+    },
+    "9b6fb8faead8d91f8b3df709d85121234147769d": {
+      "platform.delivery-slo": {
+        "manifest": "capabilities/platform.delivery-slo/orkestr.yaml",
+        "manifest_sha256": "de6a59970467e74d358fd450628aba9b547c6a5953e9b7b2b035edb35003d61c",
+        "payload_sha256": "68282a4e23cd47700c14fed80dbf94c78b28daae8d1e4dfa0d8cd53a7b4368f5"
+      },
+      "platform.latency-report": {
+        "manifest": "capabilities/platform.latency-report/orkestr.yaml",
+        "manifest_sha256": "4f045afac0631b2b76831281c6c2d3077191d9dba79be186c3e59ce52aa44ec7",
+        "payload_sha256": "ff069afd33879707c36eca6cc43931635558f371c02f4893b6d07b9c50cd656a"
+      },
+      "platform.owner-notify": {
+        "manifest": "capabilities/platform.owner-notify/orkestr.yaml",
+        "manifest_sha256": "0a2dba6d95347f58b00c54b931b288b44bc3d2687c0afa84f15f83424aa0746a",
+        "payload_sha256": "9cdc4d993204988e14e220b1620a462c1e648cf8d53b07f10d3cc2978aea2ac4"
+      },
+      "platform.owner-notify-delivery": {
+        "manifest": "capabilities/platform.owner-notify-delivery/orkestr.yaml",
+        "manifest_sha256": "d60d7010cc4aa27c82ce3a2a0b51d2cca65583a7c4050cac41923032febb5d85",
+        "payload_sha256": "e2eac6b850b004186ea08d068fb278f1d7c2bc8415cf09ae08da2ff655dccc7c"
+      },
+      "platform.timer-stall-watch": {
+        "manifest": "capabilities/platform.timer-stall-watch/orkestr.yaml",
+        "manifest_sha256": "710d9494dd2d782adb7e2e59bee6c586a01c91e898a63b8169fed4958d72ace5",
+        "payload_sha256": "a70c8e7c1a2d65f527e7a612d5c99f71bcd3b1bfec2cc519b04f1c22c852493e"
+      },
+      "platform.window-queue-watch": {
+        "manifest": "capabilities/platform.window-queue-watch/orkestr.yaml",
+        "manifest_sha256": "b60a4f4ce95610c577fd55e9f984dc26f4270ef058ca4f30ad323adb6fbcfa16",
+        "payload_sha256": "39a0d520631d604eea66f74643219e42e46ba7ab4c2865e50c6a2c60377735df"
+      }
     }
   }
 }
