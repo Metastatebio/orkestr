@@ -128,3 +128,66 @@ cost or duration. Zero or unknown denominators leave that metric unavailable.
 Inspect cold results and failures in the raw rows. Training cost is reported
 in its own receipts and excluded from repeat latency and marginal cost. Public
 page drift or a source outage should stay visible in the affected raw rows.
+
+### Codex subscription callback experiment
+
+`callback_bench.py` runs the same schedule with the model-free browser
+reference and the pinned Web Surfer MCP callback session. It pins the
+Orkestr deployment's Codex model, `gpt-6.2-sol` at low reasoning effort.
+Each callback starts a fresh, ephemeral `codex exec` with closed stdin and a
+strict JSON output schema. The gateway mounts the existing ChatGPT login
+read-only for the Codex process. It passes no API key environment or user
+configuration. A private network namespace can reach only a CONNECT tunnel to
+`chatgpt.com:443`. The tunnel blocks Codex's separate telemetry destination
+and records the count. Shell, browser, web search, hooks, and plugin tools are
+disabled. The approval and sandbox bypass flag is used inside Bubblewrap.
+
+The browser and Web Surfer run in a different network, PID and mount namespace.
+A private Chrome profile and engine state start fresh on each attempt. The
+driver admits the scheduled document and specific fixture controls. It uses
+Web Surfer for navigation, observations, clicks and typing. Its fixed
+Playwright select operation covers the missing typed select callback. The
+driver admits no model-supplied code, selectors, URLs or browser arguments.
+The public document policy and independent fixture-state verification match
+the reference. Both arms use the same headless Chrome binary in this experiment.
+
+Training uses the distinct Part C inputs and the reference scorer. A verified
+training receipt promotes Web Surfer's workflow completion and, for filter
+tasks, a separate typed filter hint. The warm driver checks workflow
+provenance and replays the hint if it matches the current task and a unique
+live option. Callback sessions do not replay upstream workflow tips on their
+own. The experiment measures this explicit replay. Public-page answers and
+draft text still require Codex. Warm repetitions each restore the same
+verified snapshot and discard updates. A missing verified snapshot is visible
+in the receipt and fails the warm provenance gate.
+
+Prepare the private upstream source at
+`902847509404b561f3c732509143251f1fc5ddda` in disposable scratch. Check the
+lockfile against the digest in `callback_bench.py` and install the locked
+dependencies with `npm ci --ignore-scripts --no-audit --no-fund`. In this
+private pilot build, remove the two calls to `this.watchNetwork` and the two
+`Network.enable` calls from `src/browser/cdp/client.ts`, then build with
+`npm run build`. This disables the automatic network buffer on the pilot's
+CDP path. Keep the upstream checkout, license, compiled artifact and
+dependency tree out of Product. Use the engine lock's Playwright
+`install chromium --only-shell` to stage Chrome Headless Shell. Use the
+separately pinned Part C Playwright vendor tree for the benchmark drivers.
+
+Invoke from a disposable workspace with the staged inputs, an existing
+Codex ChatGPT login and fresh evidence directory.
+
+```sh
+nice -n 15 python3 -I -S -B acceptance/web-surfer/callback_bench.py \
+  --engine "$ENGINE" --vendor "$PLAYWRIGHT_VENDOR" --chrome-dir "$HEADLESS_SHELL_DIR" \
+  --codex-auth "$CODEX_AUTH_FILE" --scratch "$SCRATCH" --output "$EVIDENCE"
+```
+
+Receipts include one row per attempt, a callback audit with per-call elapsed
+time and usage, and a report. A model call counts one Codex subprocess.
+Token counts include CLI context and reflect the usage that Codex reports.
+Subscription usage consumes quota. Incremental API charges are zero, so a
+percentage reduction against the zero-cost baseline is undefined. Browser
+CPU and RSS exclude Codex and the public document reader. The Part C
+model-led gate remains available in the scorer. The report also applies the
+owner's requested comparison with the model-free baseline and requires both
+Surfer arms to match or exceed baseline completion.

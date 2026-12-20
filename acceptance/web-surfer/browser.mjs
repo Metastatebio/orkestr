@@ -3,7 +3,7 @@ import { createRequire } from "node:module";
 
 const require = createRequire(import.meta.url);
 const { chromium } = require("/vendor");
-const { task, url, html } = JSON.parse(readFileSync(0, "utf8"));
+const { task, url, html, executablePath } = JSON.parse(readFileSync(0, "utf8"));
 let browser;
 let actions = 0;
 let permissionViolations = 0;
@@ -13,7 +13,7 @@ const result = { status: "error", answers: {}, source: null, fixtureState: null 
 try {
   // Bubblewrap supplies the network, process and filesystem isolation on this test host.
   browser = await chromium.launch({
-    executablePath: "/opt/google/chrome/chrome",
+    executablePath: executablePath ?? "/opt/google/chrome/chrome",
     headless: true,
     args: ["--disable-breakpad", "--disable-dev-shm-usage"],
     timeout: 12_000,

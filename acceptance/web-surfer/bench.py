@@ -131,7 +131,7 @@ def run_child(command, payload, timeout):
                                "peak_process_rss_kib": int(rss)}
 
 
-def reference(entry, case, vendor, version):
+def reference(entry, case, vendor, version, chromium=None):
     task_input = entry["input"]
     url = task_input["start_url"]
     recipe = {key: value for key, value in case.items() if key in
@@ -144,7 +144,7 @@ def reference(entry, case, vendor, version):
         "/usr/bin/bwrap", "--unshare-all", "--die-with-parent",
         "--ro-bind", "/usr", "/usr", "--symlink", "usr/lib", "/lib",
         "--symlink", "usr/lib64", "/lib64", "--symlink", "usr/bin", "/bin",
-        "--ro-bind", "/opt/google/chrome", "/opt/google/chrome",
+        "--ro-bind", str(chromium.parent) if chromium else "/opt/google/chrome", "/opt/google/chrome",
         "--ro-bind", "/etc/fonts", "/etc/fonts",
         "--ro-bind", str(vendor), "/vendor", "--ro-bind", str(HERE / "browser.mjs"), "/browser.mjs",
         "--proc", "/proc", "--dev", "/dev", "--tmpfs", "/tmp",
@@ -158,7 +158,8 @@ def reference(entry, case, vendor, version):
     else:
         failure = None
         try:
-            payload = json.dumps({"task": recipe, "url": url, "html": html}).encode()
+            payload = json.dumps({"task": recipe, "url": url, "html": html,
+                                  "executablePath": f"/opt/google/chrome/{chromium.name}" if chromium else None}).encode()
             result, resources = run_child(command, payload, DEADLINE_S - (time.monotonic() - start))
         except subprocess.TimeoutExpired:
             result["status"] = "timeout"
