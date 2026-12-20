@@ -12,6 +12,12 @@ from .ownership import Process, Vanished
 def close(self):
     self.closed = True
     errors = []
+    gateway = getattr(getattr(self, 'managed', None), 'gateway', None)
+    if gateway is not None:
+        # Stop capability work while Core can still acknowledge settlement.
+        # All manager threads must release CLONE_FS before namespace restore.
+        try:gateway.close()
+        except Exception:errors.append('capability_gateway_cleanup')
     if getattr(self, "service_peer", None) is not None:
         try:self.service_peer.close()
         except Exception:errors.append("service_peer_cleanup")

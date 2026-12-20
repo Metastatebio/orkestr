@@ -1,6 +1,5 @@
 """Root-owned persistent UI process and explicit bounded execution windows."""
 import ctypes
-import json
 import os
 from pathlib import Path
 import select
@@ -620,7 +619,6 @@ def main(root, expected):
             except Exception as error:
                 report("close failed", error)
                 failed = True
-        print(json.dumps({"service_stopped": True, "clean_shutdown": not failed}))
         for number, handler in previous.items():
             signal.signal(number, handler)
     return 2 if failed else 0
