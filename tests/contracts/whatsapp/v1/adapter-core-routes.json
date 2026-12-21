@@ -1,6 +1,33 @@
 {
   "description": "Conversation-scoped Core routes the WhatsApp adapter's RustClient may call, and the adapter's goal command sequence. The adapter tests check that this list equals RustClient's route allowlist and that goals_command sends these bodies; the Core tests check that Core routes every entry and applies the sequence.",
   "prefix": "/api/v2/conversations/{id}",
+  "query_strings": {
+    "accepted": [
+      {"method": "GET", "path": "", "query": "after=0&limit=1"},
+      {"method": "GET", "path": "/events", "query": "after=7&limit=100"},
+      {"method": "GET", "path": "/execution", "query": "run_id={uuid}"},
+      {"method": "GET", "path": "/fast/execution", "query": "run_id={uuid}"},
+      {"method": "GET", "path": "/accepted-results", "query": "after_sequence=0&limit=20"},
+      {"method": "GET", "path": "/held-inputs", "query": "after_sequence=0&limit=1&message_id={uuid}"},
+      {"method": "GET", "path": "/timer-inputs", "query": "after_sequence=0&limit=10&include=ledger"},
+      {"method": "GET", "path": "/settings", "query": "include_goal_footer=true&include_default_model=true"},
+      {"method": "GET", "path": "/timer-digests", "query": "limit=1"},
+      {"method": "GET", "path": "/posts", "query": "pending=true&limit=2"},
+      {"method": "GET", "path": "/thread-ask-inputs", "query": "after_sequence=0&limit=10"}
+    ],
+    "adapter_refused": [
+      {"method": "GET", "path": "/events", "query": "after=0&after=1"},
+      {"method": "GET", "path": "/events", "query": "after=1&limit=1&x=1&y=1"},
+      {"method": "GET", "path": "/events", "query": "limit=101"},
+      {"method": "GET", "path": "/events", "query": "after=-1"},
+      {"method": "GET", "path": "/events", "query": "after"},
+      {"method": "GET", "path": "/window", "query": "limit=1"},
+      {"method": "GET", "path": "/settings", "query": "include_goal_footer=false"},
+      {"method": "GET", "path": "/posts", "query": "pending=false"},
+      {"method": "GET", "path": "/timer-inputs", "query": "include=other"},
+      {"method": "POST", "path": "/window", "query": "limit=1"}
+    ]
+  },
   "routes": [
     {"method": "GET", "path": ""},
     {"method": "GET", "path": "/accepted-results"},

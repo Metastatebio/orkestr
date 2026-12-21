@@ -61,3 +61,30 @@ async fn core_routes_every_adapter_conversation_route() {
     assert!(checked > 30, "{checked}");
     case.finish().await;
 }
+
+#[tokio::test]
+async fn adapter_query_strings_reach_the_same_core_routes() {
+    let case = fixture::running(false).await;
+    let contract: Value = serde_json::from_str(CONTRACT).unwrap();
+    let prefix = contract["prefix"]
+        .as_str()
+        .unwrap()
+        .replace("{id}", &case.conversation.to_string());
+    for route in contract["query_strings"]["accepted"].as_array().unwrap() {
+        let method = route["method"].as_str().unwrap();
+        let bare = format!("{prefix}{}", route["path"].as_str().unwrap());
+        let query = route["query"]
+            .as_str()
+            .unwrap()
+            .replace("{uuid}", &case.conversation.to_string());
+        let with_query = format!("{bare}?{query}");
+        let (baseline, _) = unauthenticated(&case.state, method, &bare).await;
+        let (status, body) = unauthenticated(&case.state, method, &with_query).await;
+        assert_eq!(status, baseline, "{method} {with_query}: {body}");
+        assert!(
+            status != 405 && !(status == 404 && body["message"] == "Endpoint not found"),
+            "{method} {with_query}: {status} {body}"
+        );
+    }
+    case.finish().await;
+}
