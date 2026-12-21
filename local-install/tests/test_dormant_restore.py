@@ -87,6 +87,28 @@ class DormantRestoreTests(unittest.TestCase):
         self.assertFalse(marker.exists())
         self.assertEqual(list(data.iterdir()), [])
 
+    def test_unexpected_data_file_preserves_database_and_receipt_until_retry(self):
+        snapshot, target = self.prepare()
+        recovery.restore_apply(target, snapshot)
+        database = target / 'data/core.sqlite3'
+        marker = target / 'control/restore-dormant.json'
+        unexpected = target / 'data/operator-notes'
+        unexpected.write_bytes(b'synthetic operator notes')
+        owned = {path: path.read_bytes() for path in (database, marker)}
+
+        with self.assertRaisesRegex(RuntimeError, 'unexpected data files'):
+            recovery.restore_rollback(target)
+
+        self.assertCountEqual((target / 'data').iterdir(), [database, unexpected])
+        self.assertEqual(unexpected.read_bytes(), b'synthetic operator notes')
+        for path, content in owned.items():
+            self.assertEqual(path.read_bytes(), content)
+
+        unexpected.unlink()
+        recovery.restore_rollback(target)
+        self.assertEqual(list((target / 'data').iterdir()), [])
+        self.assertFalse(marker.exists())
+
     def test_different_release_and_nonempty_target_refused(self):
         snapshot, target = self.prepare()
         current = state.config(target)
