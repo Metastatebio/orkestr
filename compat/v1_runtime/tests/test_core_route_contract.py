@@ -68,6 +68,21 @@ class CoreRouteContractTests(unittest.TestCase):
             with self.subTest(method=method, path=path), self.assertRaisesRegex(ClientError, "^route_refused$"):
                 RustClient._path(client, method, example_path(path))
 
+    def test_query_string_contract(self):
+        queries = CONTRACT["query_strings"]
+        client = SimpleNamespace(prefix=CONTRACT["prefix"].replace("{id}", SAMPLE))
+        for kind, routes in queries.items():
+            for route in routes:
+                suffix = (route["path"] + "?" + route["query"]).replace("{uuid}", SAMPLE)
+                method = route["method"]
+                with self.subTest(kind=kind, method=method, suffix=suffix):
+                    if kind != "adapter_refused":
+                        self.assertEqual(RustClient._path(client, method, suffix), client.prefix + suffix)
+                    else:
+                        with self.assertRaises(ClientError) as error:
+                            RustClient._path(client, method, suffix)
+                        self.assertEqual(error.exception.code, "query_refused")
+
     def test_goals_and_tasks_calls_are_in_the_contract(self):
         routes = contract_routes("routes")
         for resource in (goals_tasks_client.GOALS, goals_tasks_client.TASKS):
