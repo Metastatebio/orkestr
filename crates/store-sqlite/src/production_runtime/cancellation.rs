@@ -49,6 +49,19 @@ impl Store {
             .await?
             .0)
     }
+    /// Record the owned Worker's deadline even when its execution lease has expired.
+    pub async fn request_worker_deadline_cancel(
+        &self,
+        owner: &OwnerId,
+        run: &RunId,
+        key: &str,
+    ) -> Result<CancelReceipt> {
+        Ok(self
+            .production_cancel_guarded(owner, run, key, None, None, StopMode::WorkerDeadline)
+            .await?
+            .0)
+    }
+
     /// A canonical Deep owner Stop holds waiting inputs at a Stop boundary.
     #[allow(clippy::too_many_arguments)]
     pub(super) async fn production_cancel_guarded(
@@ -91,6 +104,10 @@ impl Store {
                 .await
                 .map_err(db)?
                 .ok_or(RuntimeStoreError::NotFound)?;
+        let worker_deadline = mode == StopMode::WorkerDeadline;
+        if worker_deadline && row.get::<&str, _>("role") != "worker" {
+            return Err(RuntimeStoreError::Fenced);
+        }
         if let Some((conversation, _, _)) = guard {
             if row.get::<String, _>("conversation_id") != conversation.to_string() {
                 return Err(RuntimeStoreError::NotFound);
@@ -160,12 +177,12 @@ impl Store {
             return Err(RuntimeStoreError::Fenced);
         }
         let provider = envelope(&row)?;
-        self.production_authorized_run_for_cancel(&mut tx, &provider)
+        self.production_authorized_run_for_cancel(&mut tx, &provider, worker_deadline)
             .await?;
         let generation = provider.run.lease_generation;
         let deadline = provider.run.lease_deadline_ms;
         let clock = now(&mut tx).await?;
-        if deadline <= clock {
+        if deadline <= clock && !worker_deadline {
             return Err(RuntimeStoreError::Expired);
         }
         let fence: i64 = sqlx::query_scalar(
@@ -192,7 +209,20 @@ impl Store {
             .checked_add(60_000)
             .ok_or(RuntimeStoreError::Unavailable)?
             .min(supervisor_deadline);
-        if provider.run.role == Role::Worker {
+        if worker_deadline {
+            let parent_deadline: i64 = sqlx::query_scalar(
+                "SELECT parent_deadline_ms FROM worker_provider_delegations WHERE admitted_run_id=?",
+            )
+            .bind(run.to_string())
+            .fetch_one(&mut *tx)
+            .await
+            .map_err(db)?;
+            // Give the owned interrupt its own short acknowledgement window.
+            // Execution remains fenced at the original deadline and generation.
+            deadline = deadline
+                .min(clock.saturating_add(5_000))
+                .min(parent_deadline);
+        } else if provider.run.role == Role::Worker {
             deadline = deadline.min(provider.run.lease_deadline_ms);
         }
         let (state, inflight, control) = if dispatch == "delivery_unknown" {
