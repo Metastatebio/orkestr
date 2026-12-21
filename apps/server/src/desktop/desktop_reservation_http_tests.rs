@@ -577,22 +577,58 @@ async fn a_chat_changes_only_its_own_reservation_and_sees_other_chats_by_name() 
     let body = r#"{"ttl_ms":120000,"system_step":true}"#;
     let (status, refused) = send(&c.state, "POST", &path, &[&b.header()], body).await;
     assert_eq!((status, refused["code"].as_str()), (409, Some("desk_busy")));
+    c.finish().await;
+}
+
+#[tokio::test]
+async fn malformed_reservation_requests_leave_the_existing_reservation_unchanged() {
+    let (c, v1, a, b) = setup(FakeV1 {
+        desks: vec!["pa-4"],
+        ..Default::default()
+    })
+    .await;
+    let (status, _) = reservation(&c, &a, "pa-4", json!({"op": "reserve", "minutes": 45})).await;
+    assert_eq!(status, 200);
+    let path = "/desktops/pa-4/reservation";
+    let (status, before) = look(&c, &a, path).await;
+    assert_eq!(status, 200);
+    assert_eq!(before["reservation"]["mine"], true);
+    let calls_before = v1.lock().unwrap().calls.len();
+
     for body in [
-        json!({"op": "reserve", "minutes": 121}),
-        json!({"op": "steal"}),
-        json!({"op": "reserve", "until_ms": 1}),
+        r#"{"op":"reserve","minutes":121}"#,
+        r#"{"op":"steal"}"#,
+        r#"{"op":"reserve","until_ms":1}"#,
+        r#"{"op":"unreserve""#,
     ] {
-        assert_eq!(reservation(&c, &a, "pa-4", body).await.0, 400);
+        let (status, value) = send(&c.state, "POST", &a.path(path), &[&a.header()], body).await;
+        assert_eq!(
+            (status, value["code"].as_str()),
+            (400, Some("invalid_input")),
+            "{body}: {value}"
+        );
     }
-    assert_eq!(
-        look(&c, &b, "/desktops/pa-4/reservation?candidates=../x")
-            .await
-            .0,
-        400
-    );
+    for query in ["candidates=../x", "unknown=pa-4"] {
+        let (status, value) = look(&c, &b, &format!("{path}?{query}")).await;
+        assert_eq!(
+            (status, value["code"].as_str()),
+            (400, Some("invalid_input")),
+            "{query}: {value}"
+        );
+    }
     // A grant never comes with owner credentials.
-    let path = b.path("/desktops/pa-4/reservation");
-    let (status, _) = send(&c.state, "GET", &path, &[&b.header(), &c.auth()], "").await;
+    let (status, _) = send(
+        &c.state,
+        "GET",
+        &b.path(path),
+        &[&b.header(), &c.auth()],
+        "",
+    )
+    .await;
     assert_eq!(status, 401);
+    let (status, after) = look(&c, &a, path).await;
+    assert_eq!(status, 200);
+    assert_eq!(after["reservation"], before["reservation"]);
+    assert_eq!(v1.lock().unwrap().calls.len(), calls_before);
     c.finish().await;
 }
