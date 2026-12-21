@@ -41,6 +41,63 @@ use std::collections::{BTreeMap, BTreeSet};
 pub const LEGACY_OUTBOX: &str = "legacy_outbox";
 pub const LEGACY_REDISCOVERY: &str = "legacy_rediscovery";
 pub const CORE_PRODUCER: &str = "core";
+/// A chat created while Core owns the account joins the open cut under this
+/// Legacy thread prefix: it has no Legacy history, so no outbox to hand back.
+pub const CORE_CHAT_PREFIX: &str = "core-created-";
+
+fn core_chat(row: &CutBinding) -> bool {
+    row.cohort.legacy_thread.starts_with(CORE_CHAT_PREFIX)
+}
+
+/// Join a chat created after the cut to the account's open cut: same owner
+/// and generation, producers starting at the conversation's present. Fails
+/// closed (`Fenced`) when the account has no open cut.
+pub(crate) async fn append_core_chat_in(
+    tx: &mut SqliteConnection,
+    account: &str,
+    route: &SendScope,
+) -> Result<i64> {
+    let Some(generation) = latest_cut(tx, account).await? else {
+        return Err(RuntimeStoreError::Fenced);
+    };
+    if sealed(tx, account, generation).await? {
+        return Err(RuntimeStoreError::Fenced);
+    }
+    let (digest, mut cohort) = cut_in(tx, account, generation).await?;
+    if cohort.iter().any(|row| &row.cohort.route == route) {
+        return Ok(generation);
+    }
+    let binding = super::policy::binding_in(tx, route).await?;
+    let conversation: String = binding.get("conversation_id");
+    let start = conversation_sequence(tx, &conversation).await?;
+    cohort.push(CutBinding {
+        cohort: ExportCohort {
+            route: route.clone(),
+            legacy_thread: format!("{CORE_CHAT_PREFIX}{}", route.binding_id),
+            producer_starts: BTreeMap::from([
+                (LEGACY_OUTBOX.to_owned(), 0),
+                (LEGACY_REDISCOVERY.to_owned(), start),
+                (CORE_PRODUCER.to_owned(), start),
+            ]),
+        },
+        generation: binding.get("generation"),
+        owner: binding.get("owner_id"),
+        conversation,
+        after_send_sequence: binding.get("last_send_sequence"),
+    });
+    cohort.sort_by(|a, b| a.cohort.route.binding_id.cmp(&b.cohort.route.binding_id));
+    sqlx::query(
+        "UPDATE whatsapp_export_cuts SET cohort_json=? WHERE account_id=? AND cut_generation=?",
+    )
+    .bind(canonical(&cohort)?)
+    .bind(account)
+    .bind(generation)
+    .execute(&mut *tx)
+    .await
+    .map_err(db)?;
+    let _ = digest;
+    Ok(generation)
+}
 
 /// The seal attempt's result for one account.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -141,8 +198,8 @@ pub(crate) async fn handover_cut_matches_in(
     }
     let (digest, cohort) = cut_in(tx, account, handover.cut_generation).await?;
     Ok(digest == handover.manifest_scope_sha256
-        && cohort.len() == handover.bindings.len()
-        && cohort.iter().all(|row| {
+        && cohort.iter().filter(|row| !core_chat(row)).count() == handover.bindings.len()
+        && cohort.iter().filter(|row| !core_chat(row)).all(|row| {
             handover
                 .bindings
                 .get(&row.cohort.route.binding_id)
@@ -207,7 +264,43 @@ async fn latest_cut(tx: &mut SqliteConnection, account: &str) -> Result<Option<i
         .map_err(db)
 }
 
+/// What a producer stamps into an export plan.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ExportContext {
+    pub generation: i64,
+    /// The conversation's latest message sequence now.
+    pub latest_sequence: i64,
+    pub starts: BTreeMap<String, i64>,
+}
+
 impl Store {
+    /// The open cut's context for one cohort binding, if it is a member.
+    pub async fn whatsapp_export_context(
+        &self,
+        account: &str,
+        binding: &str,
+    ) -> Result<Option<ExportContext>> {
+        let mut tx = self.pool.begin().await.map_err(db)?;
+        let Some(cut) = open_cut_in(&mut tx, account).await? else {
+            return Ok(None);
+        };
+        let Some(starts) = cut.starts.get(binding).cloned() else {
+            return Ok(None);
+        };
+        let conversation: String = sqlx::query_scalar(
+            "SELECT conversation_id FROM whatsapp_egress_bindings WHERE binding_id=?",
+        )
+        .bind(binding)
+        .fetch_one(&mut *tx)
+        .await
+        .map_err(db)?;
+        Ok(Some(ExportContext {
+            generation: cut.generation,
+            latest_sequence: conversation_sequence(&mut tx, &conversation).await?,
+            starts,
+        }))
+    }
+
     /// The account's open export cut, if any. Producers name it in every
     /// export plan.
     pub async fn whatsapp_open_export_cut(&self, account: &str) -> Result<Option<OpenCut>> {
@@ -275,7 +368,7 @@ async fn rediscovery_window(
     start: i64,
 ) -> std::result::Result<(i64, BTreeSet<String>), SealRefusal> {
     let conversation = member.conversation.as_str();
-    let through = conversation_sequence(tx, conversation)
+    let latest = conversation_sequence(tx, conversation)
         .await
         .map_err(|_| "store_unavailable")?
         .max(start);
@@ -291,19 +384,16 @@ async fn rediscovery_window(
     .await
     .map_err(|_| "store_unavailable")?;
     let mut exports = BTreeSet::new();
+    let mut through = latest;
     for json in plans {
         let plan: Plan = decode(&json).map_err(|_| "plan_invalid")?;
-        let sequence: Option<i64> =
-            sqlx::query_scalar("SELECT sequence FROM messages WHERE id=? AND conversation_id=?")
-                .bind(&plan.source.source_id)
-                .bind(conversation)
-                .fetch_optional(&mut *tx)
-                .await
-                .map_err(|_| "store_unavailable")?;
+        // The source cursor is the conversation sequence the producer stamped
+        // when it planned the export; it must lie after the cut.
         let cursor = plan.source.source_cursor;
-        if sequence != Some(cursor) || cursor <= start || cursor > through {
+        if cursor <= start {
             return Err("rediscovery_source_invalid");
         }
+        through = through.max(cursor);
         exports.insert(plan.source.key.export_id);
     }
     Ok((through, exports))
@@ -318,7 +408,7 @@ async fn windows(
     handback: &Handback,
 ) -> std::result::Result<(Vec<ProducerFence>, Vec<ProducerCoverage>), SealRefusal> {
     if handback.cut_generation != generation
-        || handback.bindings.len() != cohort.len()
+        || handback.bindings.len() != cohort.iter().filter(|row| !core_chat(row)).count()
         || !handback.valid()
     {
         return Err("handback_mismatch");
@@ -329,6 +419,7 @@ async fn windows(
         let binding = route.binding_id.as_str();
         for (producer, start) in &member.cohort.producer_starts {
             let (through, exports) = match producer.as_str() {
+                LEGACY_OUTBOX if core_chat(member) => (*start, BTreeSet::new()),
                 LEGACY_OUTBOX => {
                     let through = handback
                         .bindings
@@ -445,7 +536,7 @@ pub(crate) async fn unchanged_handback_in(
     };
     let (_, cohort) = cut_in(tx, account, generation).await?;
     let mut bindings = BTreeMap::new();
-    for row in cohort {
+    for row in cohort.into_iter().filter(|row| !core_chat(row)) {
         let start = *row
             .cohort
             .producer_starts

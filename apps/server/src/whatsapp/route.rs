@@ -385,6 +385,10 @@ async fn apply_core(
     handover
         .validate(&manifest)
         .map_err(|_| "handover_invalid")?;
+    orkestr_v2_store_sqlite::whatsapp_switch::register_default_egress_policy(
+        &manifest.account_id,
+        manifest.default_egress_policy.clone(),
+    );
     let enrollment = enroll(store, &manifest).await?;
     store
         .configure_whatsapp_route_rules(&manifest)
@@ -457,6 +461,13 @@ async fn apply_core(
             return Err(reason);
         }
     };
+    // The cut the switch opened must be the handover's, or the account has no
+    // sealed-inventory basis and Core must not carry it.
+    let opened = store.whatsapp_open_export_cut(account).await;
+    if !matches!(&opened, Ok(Some(cut)) if cut.generation == handover.cut_generation) {
+        listener.shutdown().await;
+        return Err("cut_missing");
+    }
     let drained = drain(store, account).await;
     Ok((
         Applied {

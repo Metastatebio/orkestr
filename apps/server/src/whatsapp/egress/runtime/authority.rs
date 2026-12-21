@@ -117,6 +117,25 @@ impl EgressAuthority {
                 .await
             {
                 Ok(route) => {
+                    // The reviewed handover is the owner's approval of the
+                    // cut: enable the route under its fence and cut. A route
+                    // whose grant was revoked under this fence stays off.
+                    if let Err(error) = bound
+                        .grant_whatsapp_egress_route(
+                            &credential,
+                            &route.producer,
+                            binding,
+                            shared.cut_generation(),
+                            shared.fence(),
+                        )
+                        .await
+                    {
+                        eprintln!(
+                            "ALERT whatsapp_egress_grant_refused binding={} reason={error:?}",
+                            short(binding)
+                        );
+                        continue;
+                    }
                     if route.refused > 0 {
                         eprintln!(
                             "ALERT whatsapp_egress_sends_refused binding={} sends={} reason=handover_changed",

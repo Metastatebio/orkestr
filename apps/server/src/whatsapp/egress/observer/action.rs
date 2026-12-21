@@ -163,13 +163,13 @@ pub async fn enqueue_with_files(
             parts,
         });
     }
-    binding
-        .producer_store
-        .queue_whatsapp_reply_groups(
-            binding.credential,
-            binding.producer,
-            &binding.scope,
-            &groups,
-        )
-        .await
+    super::super::producer::queue_groups(
+        binding.producer_store,
+        binding.credential,
+        binding.producer,
+        &binding.scope,
+        output,
+        groups,
+    )
+    .await
 }

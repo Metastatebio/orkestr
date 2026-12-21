@@ -73,6 +73,7 @@ impl Rehearsal {
             peer_id: peer_id(),
             peer_rotation_from: None,
             owner_id: owner.to_string(),
+            default_egress_policy: None,
             bindings: conversations
                 .iter()
                 .enumerate()

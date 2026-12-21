@@ -32,20 +32,7 @@ use tokio::task::JoinHandle;
 
 /// Runtime pieces the switched layout needs before Core can carry the
 /// account's output, with the reason each is still missing.
-pub const RUNTIME_BLOCKERS: &[(&str, &str)] = &[
-    (
-        "egress_permission",
-        "the cut does not yet grant automatic reply permission to the manifest bindings",
-    ),
-    (
-        "export_cut",
-        "the switch does not yet open the export cut or seal the reversal inventory",
-    ),
-    (
-        "export_producers",
-        "observer and producers do not yet queue through export plans",
-    ),
-];
+pub const RUNTIME_BLOCKERS: &[(&str, &str)] = &[];
 
 /// Shared by the dispatcher and the leaf connections of the account.
 pub type EgressHandle = Arc<EgressShared>;

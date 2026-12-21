@@ -16,7 +16,7 @@ mod binding;
 mod handover;
 pub(super) mod owner;
 mod policies;
-pub use binding::{BindingEnrollment, EnrolledBinding};
+pub use binding::{register_default_egress_policy, BindingEnrollment, EnrolledBinding};
 pub use policies::{ManifestEgressPolicy, PolicyEnrollment};
 #[cfg(test)]
 mod tests;
@@ -44,6 +44,9 @@ pub struct RouteManifest {
     pub peer_rotation_from: Option<String>,
     pub owner_id: String,
     pub bindings: Vec<ManifestBinding>,
+    /// The reviewed policy of a chat created after the cut.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub default_egress_policy: Option<ManifestEgressPolicy>,
 }
 
 #[derive(Clone, Debug, Deserialize, Serialize)]

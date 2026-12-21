@@ -514,12 +514,15 @@ async fn whole_export(
     if current.unwrap_or(0) != plan.policy_revision {
         return Err("policy_moved");
     }
-    let adoption_ref = plan
-        .source
-        .adoption_ref
-        .clone()
-        .ok_or("unsent_without_adoption")?;
-    Ok(ExportDisposition::Unsent { adoption_ref })
+    match plan.source.adoption_ref.clone() {
+        Some(adoption_ref) => Ok(ExportDisposition::Unsent { adoption_ref }),
+        // D1: a send Core refused on purpose (policy, scope or sender refusal)
+        // is settled: Legacy must not send it later, so the receipt is silent.
+        None => Ok(ExportDisposition::Silent {
+            terminal: Silence::Suppressed,
+            cause: "refused".into(),
+        }),
+    }
 }
 
 async fn part_acceptance(

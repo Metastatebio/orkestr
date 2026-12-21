@@ -79,6 +79,10 @@ impl Harness {
         let config = json!({
             "format": ROUTE_FORMAT,
             "mode": mode,
+            "handback": (mode == "legacy").then(|| json!({
+                "cut_generation": CUT,
+                "bindings": {BINDING: {"legacy_outbox": 0}},
+            })),
             "handover": {
                 "cut_generation": CUT,
                 "manifest_scope_sha256": "5".repeat(64),
@@ -148,6 +152,14 @@ impl Harness {
             .await
             .unwrap()
             .input_id;
+        // A `core` plan's cursor is always the window's start + 1.
+        let start = authority
+            .store()
+            .whatsapp_export_context(ACCOUNT, BINDING)
+            .await
+            .unwrap()
+            .unwrap()
+            .starts["core"];
         let source = ExportSource {
             key: ExportKey {
                 binding_id: BINDING.into(),
@@ -158,8 +170,8 @@ impl Harness {
             parent_public_message_id: format!("parent-{cursor}"),
             source_id: format!("source-{cursor}"),
             source_revision: 1,
-            source_cursor: cursor,
-            adoption_ref: None,
+            source_cursor: start + 1,
+            adoption_ref: Some(format!("adopt-{cursor}")),
         };
         let action = json!({"type":"message","text":text}).to_string();
         let ids = authority
@@ -287,7 +299,6 @@ async fn until(harness: &Harness, state: &str, count: i64) {
 
 #[test]
 fn runtime_blockers_keep_the_switched_layout_gated() {
-    assert!(!RUNTIME_BLOCKERS.is_empty());
     assert_eq!(
         crate::whatsapp_egress_blocker_count(),
         crate::whatsapp::egress::kinds::switch_blockers().count() + RUNTIME_BLOCKERS.len()
@@ -548,4 +559,67 @@ async fn a_changed_manifest_refuses_the_queued_send_at_restart() {
     assert_eq!(h.sends().await.get("queued"), None);
     drop(leaf);
     route.shutdown().await;
+}
+
+/// Cut, sends, reversal, seal, Legacy resumes: the delivered send is a `sent`
+/// receipt, the unsent one is handed back for Legacy to send once, and a
+/// repeated Legacy start returns the same seal.
+#[tokio::test]
+async fn rollback_rehearsal_loses_and_duplicates_nothing() {
+    let h = Harness::new().await;
+    let route = h.start().await;
+    let authority = wait_authority(&route).await;
+    let first = h.queue_planned(&authority, 1, "first").await;
+    let (mut leaf, _) = h.connect().await;
+    let send = next_send(&mut leaf).await;
+    assert_eq!(send["send_id"].as_str(), Some(first.as_str()));
+    report(&mut leaf, accepted(&send, "true_fixture_P1")).await;
+    until(&h, "accepted", 1).await;
+    drop(leaf);
+    // The second reply is planned but the sender is gone: it stays queued.
+    let second = h.queue_planned(&authority, 2, "second").await;
+    route.shutdown().await;
+
+    // Reversal with the handback of the cut's Legacy outbox.
+    h.select("legacy");
+    let legacy = h.start().await;
+    assert!(!legacy.listening());
+    let mut db = h.db().await;
+    let rows: Vec<(String, String)> = sqlx::query_as(
+        "SELECT inventory_digest,inventory_json FROM whatsapp_reversal_inventories WHERE account_id=?",
+    )
+    .bind(ACCOUNT)
+    .fetch_all(&mut db)
+    .await
+    .unwrap();
+    assert_eq!(rows.len(), 1, "exactly one seal");
+    let inventory: Value = serde_json::from_str(&rows[0].1).unwrap();
+    let receipts = inventory["receipts"].as_array().unwrap();
+    assert_eq!(receipts.len(), 2);
+    let text = |index: usize| receipts[index]["disposition"].to_string();
+    let joined = format!("{} {}", text(0), text(1));
+    assert!(joined.contains("true_fixture_P1"), "{joined}");
+    assert!(joined.contains("adopt-2"), "{joined}");
+    // Every send is in exactly one receipt; none is lost or doubled.
+    let sends: Vec<(String, String)> =
+        sqlx::query_as("SELECT send_id,state FROM whatsapp_sends ORDER BY sequence")
+            .fetch_all(&mut db)
+            .await
+            .unwrap();
+    assert_eq!(sends.len(), 2);
+    assert_eq!(sends[0], (first, "accepted".into()));
+    assert_eq!(sends[1].0, second);
+    assert_eq!(sends[1].1, "refused");
+    legacy.shutdown().await;
+
+    // Legacy restarts: the same seal, no new send, owner stays Legacy.
+    let again = h.start().await;
+    let after: Vec<(String,)> =
+        sqlx::query_as("SELECT inventory_digest FROM whatsapp_reversal_inventories")
+            .fetch_all(&mut db)
+            .await
+            .unwrap();
+    assert_eq!(after, vec![(rows[0].0.clone(),)]);
+    assert_eq!(h.sends().await.values().sum::<i64>(), 2);
+    again.shutdown().await;
 }

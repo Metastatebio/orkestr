@@ -62,6 +62,7 @@ impl Fixture {
             peer_id: "d".repeat(64),
             peer_rotation_from: None,
             owner_id: owner.to_string(),
+            default_egress_policy: None,
             bindings: conversations
                 .iter()
                 .enumerate()
@@ -134,6 +135,7 @@ fn a_manifest_without_policies_keeps_its_digest_and_bad_policies_refuse() {
         peer_id: "d".repeat(64),
         peer_rotation_from: None,
         owner_id: Uuid::new_v4().to_string(),
+        default_egress_policy: None,
         bindings: vec![ManifestBinding {
             binding_id: "binding".into(),
             chat_id: "group@g.us".into(),

@@ -183,3 +183,37 @@ pub(super) async fn enroll_manifest_policies_in(
 
 #[cfg(test)]
 mod tests;
+
+/// Enroll the manifest template's default policy for a chat created while
+/// Core owns the account, in the enrollment's transaction.
+pub(super) async fn enroll_default_policy_in(
+    tx: &mut SqliteConnection,
+    route: &SendScope,
+    conversation: &str,
+    template: &ManifestEgressPolicy,
+) -> Result<()> {
+    let switched_ms: i64 =
+        sqlx::query_scalar("SELECT CAST((julianday('now')-2440587.5)*86400000 AS INTEGER)")
+            .fetch_one(&mut *tx)
+            .await
+            .map_err(db)?;
+    let sequence: i64 = sqlx::query_scalar(
+        "SELECT coalesce(max(sequence),0) FROM messages WHERE conversation_id=?",
+    )
+    .bind(conversation)
+    .fetch_one(&mut *tx)
+    .await
+    .map_err(db)?;
+    let generation: i64 = sqlx::query_scalar(
+        "SELECT grant_generation FROM whatsapp_ingress_bindings WHERE binding_id=?",
+    )
+    .bind(&route.binding_id)
+    .fetch_one(&mut *tx)
+    .await
+    .map_err(db)?;
+    let settings = template.settings(sequence, switched_ms);
+    enroll_whatsapp_egress_policy_in(tx, route, generation, &settings, &template.selector_sha256)
+        .await
+        .map(|_| ())
+        .map_err(store_error)
+}

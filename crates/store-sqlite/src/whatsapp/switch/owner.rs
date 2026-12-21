@@ -43,7 +43,7 @@ pub struct Preseal {
     pub unsent: usize,
 }
 
-fn runtime(error: RuntimeStoreError) -> StoreError {
+pub(super) fn runtime(error: RuntimeStoreError) -> StoreError {
     match error {
         RuntimeStoreError::InvalidInput => StoreError::Invalid,
         RuntimeStoreError::Conflict => StoreError::Conflict,
