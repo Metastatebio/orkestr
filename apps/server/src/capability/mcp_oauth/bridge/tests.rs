@@ -726,6 +726,17 @@ async fn pinned_fixture_operation_errors_and_core_writes() {
                     sent = Some(actual.to_owned());
                 }
             }
+            if tool == "get_thread_status" {
+                // V1 spreads its native fields over the local ones for a thread
+                // whose work runs in Core; nothing runs or waits here yet.
+                let observed = output["observedAtMs"].as_i64().unwrap();
+                assert!((now_ms() - observed).abs() < 5_000);
+                let mut native = remote_status("no_run");
+                native["observedAtMs"] = observed.into();
+                for (key, value) in native.as_object().unwrap() {
+                    expected[key] = value.clone();
+                }
+            }
             if tool == "get_provider_quotas" {
                 let generated = output["generatedAt"]
                     .as_str()
@@ -750,7 +761,37 @@ async fn pinned_fixture_operation_errors_and_core_writes() {
         .iter()
         .any(|e| Some(e.message_id.as_str()) == sent.as_deref()));
     let message = sent.unwrap();
+    let status = |app: Router| {
+        let token = token.clone();
+        async move {
+            let (_, body) = request(
+                &app,
+                &token,
+                &modern("tools/call", "get_thread_status"),
+                &modern_body(
+                    "tools/call",
+                    "get_thread_status",
+                    json!({"thread_id":"thread-fixture"}),
+                ),
+            )
+            .await;
+            serde_json::from_str::<Value>(&body).unwrap()["result"]["structuredContent"].clone()
+        }
+    };
+    let queued = status(app.clone()).await;
+    assert_eq!(queued["state"], "queued", "{queued}");
+    assert_eq!(queued["queuedMessages"], Value::Null);
+    assert_eq!(queued["execution"]["pendingInput"]["pending"], true);
+    assert_eq!(queued["execution"]["roles"]["deep"]["phase"], "queued");
+    assert_eq!(queued["runtime"], "rust-v2");
     let completed = accept_synthetic_reply(&state, &grant, &conversation, &message).await;
+    let idle = status(app.clone()).await;
+    assert_eq!(idle["state"], "idle", "{idle}");
+    assert_eq!(idle["lastError"], Value::Null);
+    assert_eq!(idle["provider"], "codex");
+    assert_eq!(idle["queuedMessages"], 0);
+    assert_eq!(idle["lastAnswer"]["messageId"], completed);
+    assert_eq!(idle["execution"]["activeRole"], Value::Null);
     let (_, reply) = request(
         &app,
         &token,
@@ -805,11 +846,101 @@ async fn pinned_fixture_operation_errors_and_core_writes() {
     assert_eq!(changes[0]["messageId"], completed);
 }
 
+#[tokio::test]
+async fn failed_native_turn_reports_its_class_like_v1() {
+    use orkestr_v2_application::runtime::ProviderEvent;
+    use orkestr_v2_contracts::ExecutionFailureClass;
+    let (dir, state, grant, token, conversation) = fixture().await;
+    let app = crate::router(state.clone().with_mcp_oauth(dir.path()));
+    let call = |tool: &'static str, args: Value| {
+        let (app, token) = (app.clone(), token.clone());
+        async move {
+            let (_, body) = request(
+                &app,
+                &token,
+                &modern("tools/call", tool),
+                &modern_body("tools/call", tool, args),
+            )
+            .await;
+            serde_json::from_str::<Value>(&body).unwrap()["result"]["structuredContent"].clone()
+        }
+    };
+    let sent = call(
+        "send_message",
+        json!({"thread_id":"thread-fixture","text":"Synthetic input","request_id":"fail-1","deliver_to_whatsapp":false}),
+    )
+    .await;
+    let message = sent["messageId"].as_str().unwrap().to_owned();
+    synthetic_run(
+        &state,
+        &grant,
+        &conversation,
+        &message,
+        vec![
+            ProviderEvent::Started,
+            ProviderEvent::FailedWith(ExecutionFailureClass::Quota),
+        ],
+    )
+    .await;
+    let status = call("get_thread_status", json!({"thread_id":"thread-fixture"})).await;
+    let mut expected = remote_status("failed_quota");
+    for key in ["observedAtMs", "model"] {
+        expected[key] = status[key].clone();
+    }
+    for (key, value) in expected.as_object().unwrap() {
+        if key != "execution" {
+            assert_eq!(&status[key], value, "{key}: {status}");
+        }
+    }
+    assert_eq!(status["execution"]["phase"], "failed");
+    assert_eq!(status["execution"]["roles"]["deep"]["failure"], "quota");
+    assert_eq!(status["execution"]["roles"]["fast"], Value::Null);
+    let wait = call(
+        "wait_for_reply",
+        json!({"thread_id":"thread-fixture","message_id":message,"timeout_seconds":1}),
+    )
+    .await;
+    assert_eq!(
+        wait,
+        json!({"status":"failed","inputState":"failed","error":"quota"})
+    );
+}
+
+/// V1's native-execution status fields for one oracle case (remote-status.json).
+fn remote_status(name: &str) -> Value {
+    let cases: Vec<Value> = serde_json::from_str(include_str!("remote-status.json")).unwrap();
+    cases.into_iter().find(|case| case["name"] == name).unwrap()["expected"].clone()
+}
+
 async fn accept_synthetic_reply(
     state: &AppState,
     grant: &Grant,
     conversation: &ConversationId,
     message: &str,
+) -> String {
+    use orkestr_v2_application::runtime::ProviderEvent;
+    synthetic_run(
+        state,
+        grant,
+        conversation,
+        message,
+        vec![
+            ProviderEvent::Started,
+            ProviderEvent::Progress("Synthetic accepted reply".into()),
+            ProviderEvent::CompletedProposal { synthetic: false },
+        ],
+    )
+    .await
+}
+
+/// Runs `message` through a synthetic Deep provider with `events`; a final
+/// CompletedProposal is accepted. Returns the last provider event id.
+async fn synthetic_run(
+    state: &AppState,
+    grant: &Grant,
+    conversation: &ConversationId,
+    message: &str,
+    events: Vec<orkestr_v2_application::runtime::ProviderEvent>,
 ) -> String {
     use orkestr_v2_application::runtime::{
         DispatchClaimResult, NativeSessionConfirmation, ProductionSupervisorConfig,
@@ -877,15 +1008,9 @@ async fn accept_synthetic_reply(
         worker.consume_execution(&reservation).await.unwrap(),
         ExecutionConsumption::Dispatch(_)
     ));
+    let accept = matches!(events.last(), Some(ProviderEvent::CompletedProposal { .. }));
     let mut completion = None;
-    for (index, event) in [
-        ProviderEvent::Started,
-        ProviderEvent::Progress("Synthetic accepted reply".into()),
-        ProviderEvent::CompletedProposal { synthetic: false },
-    ]
-    .into_iter()
-    .enumerate()
-    {
+    for (index, event) in events.into_iter().enumerate() {
         let admission = &run.provider;
         completion = Some(
             worker
@@ -907,6 +1032,9 @@ async fn accept_synthetic_reply(
         );
     }
     let completion = completion.unwrap();
+    if !accept {
+        return completion.to_string();
+    }
     let status = state
         .store
         .execution_status(&owner, conversation)
