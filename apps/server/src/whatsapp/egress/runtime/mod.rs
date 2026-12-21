@@ -54,7 +54,7 @@ pub struct EgressShared {
     cut_generation: i64,
     export_root: PathBuf,
     /// Every manifest binding and its conversation. Only these get a route.
-    bindings: BTreeMap<String, ConversationId>,
+    bindings: RwLock<BTreeMap<String, ConversationId>>,
     authority: RwLock<Option<Arc<EgressAuthority>>>,
 }
 
@@ -71,7 +71,7 @@ impl EgressShared {
             fence,
             cut_generation,
             export_root,
-            bindings,
+            bindings: RwLock::new(bindings),
             authority: RwLock::new(None),
         })
     }
@@ -88,8 +88,27 @@ impl EgressShared {
         self.cut_generation
     }
 
-    pub fn bindings(&self) -> &BTreeMap<String, ConversationId> {
-        &self.bindings
+    /// The bound bindings now: the manifest's and every chat joined later.
+    pub fn bindings(&self) -> BTreeMap<String, ConversationId> {
+        self.bindings.read().unwrap().clone()
+    }
+
+    /// Add a chat created after the cut, then bind and grant its route when
+    /// the authority is already running (otherwise the authority binds it at
+    /// its start). A refused bind or grant is an error: the chat has no route.
+    pub async fn add_binding(
+        &self,
+        binding_id: &str,
+        conversation: ConversationId,
+    ) -> Result<(), &'static str> {
+        self.bindings
+            .write()
+            .unwrap()
+            .insert(binding_id.to_owned(), conversation.clone());
+        match self.authority() {
+            Some(authority) => authority.bind_one(self, binding_id, &conversation).await,
+            None => Ok(()),
+        }
     }
 
     /// The current authority, once the egress supervisor holds its lease.
@@ -104,10 +123,10 @@ impl EgressShared {
     /// The sender view of one manifest binding with a bound route.
     pub fn sender(&self, binding_id: &str) -> Option<BindingSender> {
         let authority = self.authority()?;
-        authority.producer(binding_id)?;
+        let producer = authority.producer(binding_id)?;
         Some(BindingSender {
+            producer,
             authority,
-            binding_id: binding_id.to_owned(),
             export_root: self.export_root.clone(),
         })
     }
@@ -115,8 +134,8 @@ impl EgressShared {
 
 /// Everything a `ReplyTransport` needs for one binding.
 pub struct BindingSender {
+    producer: Arc<AutomaticReplyProducer>,
     authority: Arc<EgressAuthority>,
-    binding_id: String,
     export_root: PathBuf,
 }
 
@@ -131,9 +150,7 @@ impl BindingSender {
 
     pub fn producer(&self) -> &AutomaticReplyProducer {
         // `EgressShared::sender` only builds a view for a bound binding.
-        self.authority
-            .producer(&self.binding_id)
-            .expect("bound binding")
+        &self.producer
     }
 
     pub fn export_root(&self) -> &Path {
@@ -169,7 +186,7 @@ impl EgressRuntime {
         ];
         eprintln!(
             "whatsapp_egress dispatcher=on bindings={} blockers={}",
-            shared.bindings.len(),
+            shared.bindings().len(),
             RUNTIME_BLOCKERS.len()
         );
         Self {

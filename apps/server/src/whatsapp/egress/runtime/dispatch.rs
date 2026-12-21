@@ -125,7 +125,7 @@ impl Dispatcher {
             let transport = ReplyTransport::new(
                 &self.store,
                 authority.store(),
-                producer,
+                &producer,
                 authority.credential(),
                 peer.clone(),
                 &self.shared.export_root,

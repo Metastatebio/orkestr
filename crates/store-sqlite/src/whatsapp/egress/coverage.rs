@@ -301,6 +301,22 @@ impl Store {
         }))
     }
 
+    /// Every member of the account's open cut and its conversation.
+    pub async fn whatsapp_export_cut_members(
+        &self,
+        account: &str,
+    ) -> Result<Vec<(String, String)>> {
+        let mut tx = self.pool.begin().await.map_err(db)?;
+        let Some(cut) = open_cut_in(&mut tx, account).await? else {
+            return Ok(Vec::new());
+        };
+        let (_, cohort) = cut_in(&mut tx, account, cut.generation).await?;
+        Ok(cohort
+            .into_iter()
+            .map(|row| (row.cohort.route.binding_id, row.conversation))
+            .collect())
+    }
+
     /// The account's open export cut, if any. Producers name it in every
     /// export plan.
     pub async fn whatsapp_open_export_cut(&self, account: &str) -> Result<Option<OpenCut>> {

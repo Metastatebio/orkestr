@@ -104,6 +104,18 @@ pub(crate) async fn accepted(
     if body.len() > MAX_FRAME {
         return Ok(());
     }
+    let gate = super::plan::delegated_gate_in(&mut *tx, &route).await?;
+    if matches!(gate, super::plan::DelegatedGate::Refused) {
+        // Managed or under an open cut without membership: never send unplanned.
+        return Ok(());
+    }
+    // A planned send carries the plan's export ID as its effect.
+    let export_id = format!("delegated-{}", &crate::digest(effect)[..32]);
+    let effect = if matches!(gate, super::plan::DelegatedGate::Planned) {
+        export_id.as_str()
+    } else {
+        effect
+    };
     let binding = route.get::<&str, _>("binding_id");
     let sequence: i64 = sqlx::query_scalar(
         "UPDATE whatsapp_egress_bindings SET last_send_sequence=last_send_sequence+1
@@ -113,13 +125,14 @@ pub(crate) async fn accepted(
     .fetch_one(&mut *tx)
     .await
     .map_err(db)?;
+    let send_id = Uuid::new_v4().simple().to_string();
     sqlx::query(
         "INSERT INTO whatsapp_sends(send_id,binding_id,binding_generation,permission_revision,
          automatic_reply_input_id,owner_id,conversation_id,account_id,chat_id,chat_kind,
          source_effect_id,part_index,sequence,action_json,action_sha256,state,created_ms,updated_ms)
          VALUES(?,?,?,?,?,?,?,?,?,?,?,0,?,?,?,'queued',unixepoch()*1000,unixepoch()*1000)",
     )
-    .bind(Uuid::new_v4().simple().to_string())
+    .bind(&send_id)
     .bind(binding)
     .bind(route.get::<i64, _>("generation"))
     .bind(route.get::<i64, _>("permission_revision"))
@@ -133,8 +146,13 @@ pub(crate) async fn accepted(
     .bind(sequence)
     .bind(&body)
     .bind(crate::digest(&body))
-    .execute(tx)
+    .execute(&mut *tx)
     .await
     .map_err(db)?;
+    if matches!(gate, super::plan::DelegatedGate::Planned) {
+        let input = Uuid::parse_str(route.get::<&str, _>("input_id"))
+            .map_err(|_| RuntimeStoreError::InvalidInput)?;
+        super::plan::plan_delegated_send_in(tx, &route, input, &send_id, &export_id, &body).await?;
+    }
     Ok(())
 }

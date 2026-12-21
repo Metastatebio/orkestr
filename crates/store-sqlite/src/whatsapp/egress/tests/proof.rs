@@ -630,3 +630,125 @@ async fn empty_binding_is_sealed_with_explicit_coverage_and_policy_projection() 
         .await
         .is_err());
 }
+
+/// D1 settles only what policy refused. Output still queued at the reversal is
+/// never a silent receipt: a source Legacy cannot regenerate keeps the seal
+/// refused.
+#[tokio::test]
+async fn a_policy_refusal_is_silent_but_queued_output_at_the_reversal_is_not() {
+    for pending in [false, true] {
+        let case = Case::new().await;
+        open_cut(&case).await;
+        let mut plain = source(&case);
+        plain.adoption_ref = None;
+        let ids = case
+            .handle
+            .queue_whatsapp_export(
+                &case.credential,
+                &case.producer,
+                &case.route,
+                &plain,
+                case.input,
+                |_| {
+                    Ok(ExportBody::Output(vec![group(
+                        case.input, "export-1", "first",
+                    )]))
+                },
+            )
+            .await
+            .unwrap();
+        let mut tx = fence(&case).await;
+        if pending {
+            sqlx::query(
+                "UPDATE whatsapp_export_plans SET plan_json=json_set(plan_json,'$.pending_at_reversal',json('true'))",
+            )
+            .execute(&mut *tx)
+            .await
+            .unwrap();
+        }
+        sqlx::query("UPDATE whatsapp_sends SET state='refused' WHERE send_id=?")
+            .bind(&ids[0])
+            .execute(&mut *tx)
+            .await
+            .unwrap();
+        let sealed = seal(&case, &mut tx, &coverage(&case)).await;
+        if pending {
+            assert!(
+                matches!(sealed, Err(RuntimeStoreError::Conflict)),
+                "{sealed:?}"
+            );
+        } else {
+            assert!(matches!(
+                &sealed.unwrap().inventory.receipts[0].disposition,
+                ExportDisposition::Silent {
+                    terminal: Silence::Suppressed,
+                    ..
+                }
+            ));
+        }
+    }
+}
+
+/// An MCP-delegated reply is planned under an open cut and queues nothing for
+/// a managed binding outside it.
+#[tokio::test]
+async fn a_delegated_reply_is_planned_under_the_cut_and_refused_when_managed_without_one() {
+    use super::super::plan::{delegated_gate_in, plan_delegated_send_in, DelegatedGate};
+    use super::super::policy::binding_in;
+    let case = Case::new().await;
+    // Unmanaged and no cut: the plain send.
+    let mut tx = case.store.begin_writer().await.unwrap();
+    let row = binding_in(&mut tx, &case.route).await.unwrap();
+    assert!(matches!(
+        delegated_gate_in(&mut tx, &row).await.unwrap(),
+        DelegatedGate::Plain
+    ));
+    drop(tx);
+    // A policy without a cut: refused, never unplanned.
+    enroll(&case).await;
+    let mut tx = case.store.begin_writer().await.unwrap();
+    let row = binding_in(&mut tx, &case.route).await.unwrap();
+    assert!(matches!(
+        delegated_gate_in(&mut tx, &row).await.unwrap(),
+        DelegatedGate::Refused
+    ));
+    drop(tx);
+    // Under the open cut: planned, and the plan maps the send.
+    open_cut(&case).await;
+    let mut tx = case.store.begin_writer().await.unwrap();
+    let row = binding_in(&mut tx, &case.route).await.unwrap();
+    assert!(matches!(
+        delegated_gate_in(&mut tx, &row).await.unwrap(),
+        DelegatedGate::Planned
+    ));
+    drop(tx);
+    let ids = case
+        .handle
+        .queue_whatsapp_export(
+            &case.credential,
+            &case.producer,
+            &case.route,
+            &source(&case),
+            case.input,
+            |_| {
+                Ok(ExportBody::Output(vec![group(
+                    case.input, "export-1", "seed",
+                )]))
+            },
+        )
+        .await
+        .unwrap();
+    let mut tx = case.store.begin_writer().await.unwrap();
+    // The send is already mapped to a plan: the part row is unique per send,
+    // so the helper cannot plan it a second time.
+    let again = plan_delegated_send_in(
+        &mut tx,
+        &row,
+        case.input,
+        &ids[0],
+        "export-1",
+        r#"{"type":"message","text":"seed"}"#,
+    )
+    .await;
+    assert!(again.is_err(), "a send is planned at most once");
+}

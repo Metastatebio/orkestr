@@ -514,10 +514,24 @@ async fn whole_export(
     if current.unwrap_or(0) != plan.policy_revision {
         return Err("policy_moved");
     }
+    if plan.pending_at_reversal {
+        // Queued at the reversal: not delivered, not refused by policy. Legacy
+        // regenerates a rediscoverable source itself; Core-only output has no
+        // Legacy payload, so the seal refuses rather than lose it.
+        return match (&plan.source.adoption_ref, plan.source.key.producer.as_str()) {
+            (Some(adoption_ref), _) => Ok(ExportDisposition::Unsent {
+                adoption_ref: adoption_ref.clone(),
+            }),
+            (None, super::LEGACY_REDISCOVERY) => Ok(ExportDisposition::Unsent {
+                adoption_ref: format!("rediscover:{}", plan.source.key.export_id),
+            }),
+            (None, _) => Err("export_pending_core"),
+        };
+    }
     match plan.source.adoption_ref.clone() {
         Some(adoption_ref) => Ok(ExportDisposition::Unsent { adoption_ref }),
-        // D1: a send Core refused on purpose (policy, scope or sender refusal)
-        // is settled: Legacy must not send it later, so the receipt is silent.
+        // D1: a send refused by policy before the reversal is settled: Legacy
+        // must not send it later, so the receipt is silent.
         None => Ok(ExportDisposition::Silent {
             terminal: Silence::Suppressed,
             cause: "refused".into(),

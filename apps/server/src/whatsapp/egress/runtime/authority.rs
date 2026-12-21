@@ -6,8 +6,9 @@
 //! lease is waited out. A lost lease drops the authority, so nothing is
 //! dispatched until a fresh incarnation re-binds the routes.
 
-use super::EgressHandle;
+use super::{EgressHandle, EgressShared};
 use orkestr_v2_application::runtime::RuntimeStoreError;
+use orkestr_v2_contracts::ConversationId;
 use orkestr_v2_store_sqlite::{AutomaticReplyProducer, Store};
 use serde::Deserialize;
 use std::collections::HashMap;
@@ -91,7 +92,7 @@ impl EgressCredential {
 pub struct EgressAuthority {
     store: Store,
     credential: String,
-    producers: HashMap<String, AutomaticReplyProducer>,
+    producers: std::sync::RwLock<HashMap<String, Arc<AutomaticReplyProducer>>>,
 }
 
 impl EgressAuthority {
@@ -103,73 +104,94 @@ impl EgressAuthority {
         &self.credential
     }
 
-    pub fn producer(&self, binding_id: &str) -> Option<&AutomaticReplyProducer> {
-        self.producers.get(binding_id)
+    pub fn producer(&self, binding_id: &str) -> Option<Arc<AutomaticReplyProducer>> {
+        self.producers.read().unwrap().get(binding_id).cloned()
     }
 
-    /// Bind every manifest binding's route to `bound`, the authorized egress
-    /// context, under the handover's fence. A binding whose route cannot be
-    /// bound gets none.
+    pub fn route_count(&self) -> usize {
+        self.producers.read().unwrap().len()
+    }
+
+    /// Bind every binding's route to `bound`, the authorized egress context,
+    /// under the handover's fence. A binding whose route cannot be bound gets
+    /// none.
     pub async fn bind(bound: Store, credential: String, shared: &EgressHandle) -> Self {
-        let mut producers = HashMap::new();
-        for (binding, conversation) in shared.bindings() {
-            match bound
-                .bind_whatsapp_egress_route(
-                    &credential,
-                    conversation,
-                    binding,
-                    shared.account(),
-                    shared.fence(),
-                )
-                .await
-            {
-                Ok(route) => {
-                    // The reviewed handover is the owner's approval of the
-                    // cut: enable the route under its fence and cut. A route
-                    // whose grant was revoked under this fence stays off.
-                    if let Err(error) = bound
-                        .grant_whatsapp_egress_route(
-                            &credential,
-                            &route.producer,
-                            binding,
-                            shared.cut_generation(),
-                            shared.fence(),
-                        )
-                        .await
-                    {
-                        eprintln!(
-                            "ALERT whatsapp_egress_grant_refused binding={} reason={error:?}",
-                            short(binding)
-                        );
-                        continue;
-                    }
-                    if route.refused > 0 {
-                        eprintln!(
-                            "ALERT whatsapp_egress_sends_refused binding={} sends={} reason=handover_changed",
-                            short(binding),
-                            route.refused
-                        );
-                    }
-                    if route.carried > 0 {
-                        eprintln!(
-                            "whatsapp_egress sends_carried binding={} sends={}",
-                            short(binding),
-                            route.carried
-                        );
-                    }
-                    producers.insert(binding.clone(), route.producer);
-                }
-                Err(error) => eprintln!(
-                    "ALERT whatsapp_egress_route_refused binding={} reason={error:?}",
-                    short(binding)
-                ),
-            }
-        }
-        Self {
+        let authority = Self {
             store: bound,
             credential,
-            producers,
+            producers: std::sync::RwLock::new(HashMap::new()),
+        };
+        for (binding, conversation) in shared.bindings() {
+            let _ = authority.bind_one(shared, &binding, &conversation).await;
         }
+        authority
+    }
+
+    /// Bind and grant one binding's route and keep its producer.
+    pub(super) async fn bind_one(
+        &self,
+        shared: &EgressShared,
+        binding: &str,
+        conversation: &ConversationId,
+    ) -> Result<(), &'static str> {
+        let (bound, credential) = (&self.store, &self.credential);
+        let route = match bound
+            .bind_whatsapp_egress_route(
+                credential,
+                conversation,
+                binding,
+                shared.account(),
+                shared.fence(),
+            )
+            .await
+        {
+            Ok(route) => route,
+            Err(error) => {
+                eprintln!(
+                    "ALERT whatsapp_egress_route_refused binding={} reason={error:?}",
+                    short(binding)
+                );
+                return Err("route_refused");
+            }
+        };
+        // The reviewed handover is the owner's approval of the cut: enable
+        // the route under its fence and cut. A route whose grant was revoked
+        // under this fence stays off.
+        if let Err(error) = bound
+            .grant_whatsapp_egress_route(
+                credential,
+                &route.producer,
+                binding,
+                shared.cut_generation(),
+                shared.fence(),
+            )
+            .await
+        {
+            eprintln!(
+                "ALERT whatsapp_egress_grant_refused binding={} reason={error:?}",
+                short(binding)
+            );
+            return Err("grant_refused");
+        }
+        if route.refused > 0 {
+            eprintln!(
+                "ALERT whatsapp_egress_sends_refused binding={} sends={} reason=handover_changed",
+                short(binding),
+                route.refused
+            );
+        }
+        if route.carried > 0 {
+            eprintln!(
+                "whatsapp_egress sends_carried binding={} sends={}",
+                short(binding),
+                route.carried
+            );
+        }
+        self.producers
+            .write()
+            .unwrap()
+            .insert(binding.to_owned(), Arc::new(route.producer));
+        Ok(())
     }
 }
 
@@ -222,7 +244,7 @@ pub(super) async fn run(
         let authority = Arc::new(EgressAuthority::bind(bound, token, &shared).await);
         eprintln!(
             "whatsapp_egress authority=ready routes={}/{}",
-            authority.producers.len(),
+            authority.route_count(),
             shared.bindings().len()
         );
         shared.install(Some(authority.clone()));

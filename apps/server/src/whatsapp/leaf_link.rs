@@ -341,9 +341,23 @@ impl LeafLinks {
 pub struct LeafHandle {
     links: LeafLinks,
     account: Arc<std::sync::OnceLock<String>>,
+    /// The egress state of the Core-owned account, while Core owns it.
+    egress: Arc<std::sync::RwLock<Option<crate::whatsapp::egress::runtime::EgressHandle>>>,
 }
 
 impl LeafHandle {
+    /// The account's egress state, for chats created after the cut.
+    pub fn egress(&self) -> Option<crate::whatsapp::egress::runtime::EgressHandle> {
+        self.egress.read().unwrap().clone()
+    }
+
+    pub(crate) fn set_egress(
+        &self,
+        egress: Option<crate::whatsapp::egress::runtime::EgressHandle>,
+    ) {
+        *self.egress.write().unwrap() = egress;
+    }
+
     pub fn links(&self) -> &LeafLinks {
         &self.links
     }

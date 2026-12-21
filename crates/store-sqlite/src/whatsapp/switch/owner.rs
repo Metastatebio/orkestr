@@ -422,6 +422,19 @@ async fn cancel_pending_sends(tx: &mut SqliteConnection, account: &str) -> Resul
     .execute(&mut *tx)
     .await
     .map_err(db)?;
+    // Output still queued at the reversal was neither delivered nor refused
+    // by policy; the seal must hand it back, not settle it silently.
+    sqlx::query(
+        "UPDATE whatsapp_export_plans SET plan_json=json_set(plan_json,'$.pending_at_reversal',json('true'))
+         WHERE account_id=? AND plan_id IN (
+             SELECT m.plan_id FROM whatsapp_export_parts m JOIN whatsapp_sends s USING(send_id)
+             WHERE s.account_id=? AND s.state IN ('queued','retry_wait'))",
+    )
+    .bind(account)
+    .bind(account)
+    .execute(&mut *tx)
+    .await
+    .map_err(db)?;
     let cancelled = sqlx::query(
         "UPDATE whatsapp_sends SET state='refused',retry_at_ms=NULL,
             updated_ms=max(updated_ms,unixepoch()*1000)

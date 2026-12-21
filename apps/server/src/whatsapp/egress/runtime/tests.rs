@@ -8,7 +8,8 @@ use crate::whatsapp::listener::tests::{call, Pki};
 use crate::whatsapp::route::{EgressOptions, WhatsAppRoute, ROUTE_FORMAT};
 use orkestr_v2_application::runtime::RuntimeStoreError;
 use orkestr_v2_store_sqlite::whatsapp_egress::{
-    ExportBody, ExportGroup, ExportKey, ExportSource, ReplyPart, SendScope,
+    ExportBody, ExportDisposition, ExportGroup, ExportKey, ExportSource, ReplyPart,
+    ReversalInventory, SendScope,
 };
 use serde_json::{json, Value};
 use sqlx::{sqlite::SqliteConnectOptions, Connection, SqliteConnection};
@@ -95,17 +96,22 @@ impl Harness {
     }
 
     fn select(&self, mode: &str) {
+        self.select_outbox(mode, 0, 0);
+    }
+
+    /// The route file with the Legacy outbox at the cut and at the handback.
+    fn select_outbox(&self, mode: &str, at_cut: i64, at_handback: i64) {
         let config = json!({
             "format": ROUTE_FORMAT,
             "mode": mode,
             "handback": (mode == "legacy").then(|| json!({
                 "cut_generation": CUT,
-                "bindings": {BINDING: {"legacy_outbox": 0}},
+                "bindings": {BINDING: {"legacy_outbox": at_handback}},
             })),
             "handover": {
                 "cut_generation": CUT,
                 "manifest_scope_sha256": "5".repeat(64),
-                "bindings": {BINDING: {"legacy_thread": "fixture-thread", "legacy_outbox": 0}},
+                "bindings": {BINDING: {"legacy_thread": "fixture-thread", "legacy_outbox": at_cut}},
             },
             "manifest": self.pki.path("manifest.json"),
             "listener": {
@@ -151,7 +157,7 @@ impl Harness {
             .store()
             .grant_whatsapp_egress_route(
                 authority.credential(),
-                authority.producer(BINDING).unwrap(),
+                &authority.producer(BINDING).unwrap(),
                 BINDING,
                 CUT,
                 &fence,
@@ -162,7 +168,7 @@ impl Harness {
 
     /// One planned single-part reply under the cut.
     async fn queue_planned(&self, authority: &EgressAuthority, cursor: i64, text: &str) -> String {
-        let producer = authority.producer(BINDING).unwrap();
+        let producer = &authority.producer(BINDING).unwrap();
         let export = format!("export-{cursor}");
         let input = authority
             .store()
@@ -469,7 +475,7 @@ async fn a_manifest_binding_without_policy_refuses_to_send() {
     h.grant(&route, &authority).await;
     // The open cut makes the binding managed, so the Store refuses an
     // unplanned reply even without a policy; nothing is queued.
-    let producer = authority.producer(BINDING).unwrap();
+    let producer = &authority.producer(BINDING).unwrap();
     let input = authority
         .store()
         .register_automatic_reply_input(
@@ -589,67 +595,176 @@ async fn a_changed_manifest_refuses_the_queued_send_at_restart() {
     route.shutdown().await;
 }
 
-/// Cut, sends, reversal, seal, Legacy resumes: the delivered send is a `sent`
-/// receipt, the unsent one is handed back for Legacy to send once, and a
-/// repeated Legacy start returns the same seal.
+/// One output through the production choke point (`producer::enqueue`).
+async fn produce(authority: &EgressAuthority, kind: &str, text: &str) -> (Uuid, Vec<String>) {
+    use crate::whatsapp::egress::{kinds, producer};
+    let export_id = Uuid::new_v4();
+    let output = producer::Output {
+        kind: kinds::kind(kind).unwrap(),
+        export_id,
+        parts: vec![text.to_owned()],
+        quote: None,
+        document: None,
+    };
+    let ids = producer::enqueue(
+        authority.store(),
+        authority.credential(),
+        &authority.producer(BINDING).unwrap(),
+        &scope(),
+        &output,
+    )
+    .await
+    .unwrap();
+    (export_id, ids)
+}
+
+async fn sealed(h: &Harness) -> Option<ReversalInventory> {
+    let mut db = h.db().await;
+    let json: Option<String> = sqlx::query_scalar(
+        "SELECT inventory_json FROM whatsapp_reversal_inventories WHERE account_id=?",
+    )
+    .bind(ACCOUNT)
+    .fetch_optional(&mut db)
+    .await
+    .unwrap();
+    json.map(|json| serde_json::from_str(&json).unwrap())
+}
+
+fn disposition(inventory: &ReversalInventory, export_id: Uuid) -> ExportDisposition {
+    let matches: Vec<_> = inventory
+        .receipts
+        .iter()
+        .filter(|receipt| {
+            receipt
+                .source
+                .key
+                .export_id
+                .ends_with(&export_id.to_string())
+        })
+        .collect();
+    assert_eq!(matches.len(), 1, "one receipt per export: {inventory:?}");
+    matches[0].disposition.clone()
+}
+
+/// Core to Legacy: delivered output is a `sent` receipt (Legacy skips it), a
+/// rediscoverable output still queued at the reversal is handed back `unsent`
+/// (Legacy sends it exactly once), and a repeated Legacy start returns the
+/// same seal with no new send.
 #[tokio::test]
 async fn rollback_rehearsal_loses_and_duplicates_nothing() {
     let h = Harness::new().await;
     let route = h.start().await;
     let authority = wait_authority(&route).await;
-    let first = h.queue_planned(&authority, 1, "first").await;
+    let (post, post_ids) = produce(&authority, "post_coordinator", "delivered post").await;
+    let (reply, reply_ids) = produce(&authority, "reply_final", "delivered reply").await;
     let (mut leaf, _) = h.connect().await;
     let send = next_send(&mut leaf).await;
-    assert_eq!(send["send_id"].as_str(), Some(first.as_str()));
+    assert_eq!(send["send_id"].as_str(), Some(post_ids[0].as_str()));
     report(&mut leaf, accepted(&send, "true_fixture_P1")).await;
-    until(&h, "accepted", 1).await;
+    let send = next_send(&mut leaf).await;
+    assert_eq!(send["send_id"].as_str(), Some(reply_ids[0].as_str()));
+    report(&mut leaf, accepted(&send, "true_fixture_P2")).await;
+    until(&h, "accepted", 2).await;
     drop(leaf);
-    // The second reply is planned but the sender is gone: it stays queued.
-    let second = h.queue_planned(&authority, 2, "second").await;
+    // Queued with no sender: neither delivered nor refused by policy.
+    let (pending, _) = produce(&authority, "post_operator", "queued post").await;
     route.shutdown().await;
 
-    // Reversal with the handback of the cut's Legacy outbox.
     h.select("legacy");
     let legacy = h.start().await;
     assert!(!legacy.listening());
-    let mut db = h.db().await;
-    let rows: Vec<(String, String)> = sqlx::query_as(
-        "SELECT inventory_digest,inventory_json FROM whatsapp_reversal_inventories WHERE account_id=?",
-    )
-    .bind(ACCOUNT)
-    .fetch_all(&mut db)
-    .await
-    .unwrap();
-    assert_eq!(rows.len(), 1, "exactly one seal");
-    let inventory: Value = serde_json::from_str(&rows[0].1).unwrap();
-    let receipts = inventory["receipts"].as_array().unwrap();
-    assert_eq!(receipts.len(), 2);
-    let text = |index: usize| receipts[index]["disposition"].to_string();
-    let joined = format!("{} {}", text(0), text(1));
-    assert!(joined.contains("true_fixture_P1"), "{joined}");
-    assert!(joined.contains("adopt-2"), "{joined}");
-    // Every send is in exactly one receipt; none is lost or doubled.
-    let sends: Vec<(String, String)> =
-        sqlx::query_as("SELECT send_id,state FROM whatsapp_sends ORDER BY sequence")
-            .fetch_all(&mut db)
-            .await
-            .unwrap();
-    assert_eq!(sends.len(), 2);
-    assert_eq!(sends[0], (first, "accepted".into()));
-    assert_eq!(sends[1].0, second);
-    assert_eq!(sends[1].1, "refused");
+    let inventory = sealed(&h).await.expect("sealed");
+    assert_eq!(inventory.receipts.len(), 3);
+    let ExportDisposition::Sent { provider_ids, .. } = disposition(&inventory, post) else {
+        panic!("delivered post must be sent");
+    };
+    assert_eq!(provider_ids, vec!["true_fixture_P1".to_owned()]);
+    let ExportDisposition::Sent { provider_ids, .. } = disposition(&inventory, reply) else {
+        panic!("delivered reply must be sent");
+    };
+    assert_eq!(provider_ids, vec!["true_fixture_P2".to_owned()]);
+    assert_eq!(
+        disposition(&inventory, pending),
+        ExportDisposition::Unsent {
+            adoption_ref: format!("rediscover:whatsapp-egress:post_operator:{pending}")
+        }
+    );
+    // Every send is in exactly one receipt; none is doubled.
+    assert_eq!(h.sends().await.values().sum::<i64>(), 3);
     legacy.shutdown().await;
 
-    // Legacy restarts: the same seal, no new send, owner stays Legacy.
+    // Legacy restarts: the same seal, no new send.
+    let digest = |inventory: &ReversalInventory| serde_json::to_string(inventory).unwrap();
+    let before = digest(&inventory);
     let again = h.start().await;
-    let after: Vec<(String,)> =
-        sqlx::query_as("SELECT inventory_digest FROM whatsapp_reversal_inventories")
-            .fetch_all(&mut db)
+    assert_eq!(digest(&sealed(&h).await.unwrap()), before);
+    assert_eq!(h.sends().await.values().sum::<i64>(), 3);
+    again.shutdown().await;
+}
+
+/// Core-only output that was still queued has no Legacy payload to resend:
+/// the seal refuses instead of settling it silently, and Legacy stays down.
+#[tokio::test]
+async fn queued_core_only_output_blocks_the_seal_instead_of_being_lost() {
+    let h = Harness::new().await;
+    let route = h.start().await;
+    let authority = wait_authority(&route).await;
+    let _ = produce(&authority, "reply_final", "never sent").await;
+    route.shutdown().await;
+    h.select("legacy");
+    let legacy = h.start().await;
+    assert!(sealed(&h).await.is_none());
+    let queued_refused: i64 =
+        sqlx::query_scalar("SELECT count(*) FROM whatsapp_sends WHERE state='refused'")
+            .fetch_one(&mut h.db().await)
             .await
             .unwrap();
-    assert_eq!(after, vec![(rows[0].0.clone(),)]);
-    assert_eq!(h.sends().await.values().sum::<i64>(), 2);
-    again.shutdown().await;
+    assert_eq!(queued_refused, 1);
+    legacy.shutdown().await;
+}
+
+/// Legacy to Core: the Legacy outbox at the cut is part of the seal. Output
+/// Core delivered after the cut is a `sent` receipt (Legacy's rediscovery
+/// copy is suppressed), and a Legacy outbox that moved while Core owned the
+/// account refuses the seal (that would be a duplicate or a loss).
+#[tokio::test]
+async fn cut_rehearsal_keeps_the_legacy_outbox_and_refuses_a_moved_one() {
+    let h = Harness::new().await;
+    h.select_outbox("core", 3, 3);
+    let route = h.start().await;
+    let authority = wait_authority(&route).await;
+    let (post, post_ids) = produce(&authority, "post_coordinator", "after the cut").await;
+    let (mut leaf, _) = h.connect().await;
+    let send = next_send(&mut leaf).await;
+    assert_eq!(send["send_id"].as_str(), Some(post_ids[0].as_str()));
+    report(&mut leaf, accepted(&send, "true_fixture_C1")).await;
+    until(&h, "accepted", 1).await;
+    drop(leaf);
+    route.shutdown().await;
+
+    // Legacy sent one more export while Core owned the account.
+    h.select_outbox("legacy", 3, 4);
+    let legacy = h.start().await;
+    assert!(sealed(&h).await.is_none());
+    legacy.shutdown().await;
+
+    // The unchanged outbox seals: the post is `sent`, the outbox is covered.
+    h.select_outbox("legacy", 3, 3);
+    let legacy = h.start().await;
+    let inventory = sealed(&h).await.expect("sealed");
+    let ExportDisposition::Sent { provider_ids, .. } = disposition(&inventory, post) else {
+        panic!("delivered post must be sent");
+    };
+    assert_eq!(provider_ids, vec!["true_fixture_C1".to_owned()]);
+    assert_eq!(inventory.receipts.len(), 1);
+    let outbox = inventory
+        .coverage
+        .iter()
+        .find(|window| window.producer == "legacy_outbox")
+        .expect("outbox window");
+    assert_eq!(outbox.through, 3);
+    assert_eq!(h.sends().await.values().sum::<i64>(), 1);
+    legacy.shutdown().await;
 }
 
 #[tokio::test]
@@ -917,5 +1032,82 @@ async fn a_manifest_policy_enrolled_by_the_switch_drives_dispatch() {
     report(&mut leaf, accepted(&send, "true_fixture_MP2")).await;
     until(&h, "accepted", 2).await;
     drop(leaf);
+    route.shutdown().await;
+}
+
+/// A chat created after the cut is bound into the running authority with its
+/// own route and grant, and is refused (before any group exists) when the
+/// manifest gave no default policy.
+#[tokio::test]
+async fn a_chat_created_after_the_cut_gets_its_own_route_and_grant() {
+    use orkestr_v2_store_sqlite::whatsapp_switch::{
+        register_default_egress_policy, whatsapp_chat_enrollable, ManifestAlias, ManifestBinding,
+        ManifestChatKind, ManifestEgressPolicy, ManifestRole,
+    };
+    let h = Harness::new().await;
+    let route = h.start().await;
+    let authority = wait_authority(&route).await;
+    let shared = route.egress().unwrap().shared().clone();
+
+    register_default_egress_policy(ACCOUNT, None);
+    assert!(!whatsapp_chat_enrollable(&h.store, ACCOUNT).await.unwrap());
+
+    let template: ManifestEgressPolicy = serde_json::from_value(json!({
+        "selector_sha256": "d".repeat(64), "owner_only_verified": true,
+        "has_listed_participants": false, "progress_updates": true, "deep_heartbeat": true,
+        "work_notices": false, "deep_updates": null, "local_reply_mirror": true,
+        "connected_assistant_label": null, "goal_footer_default": false,
+        "reply_prefix": null, "max_reply_chars": null, "append_debug_footer": false,
+        "footer_suppressed": false, "acknowledgement": null
+    }))
+    .unwrap();
+    register_default_egress_policy(ACCOUNT, Some(template));
+    assert!(whatsapp_chat_enrollable(&h.store, ACCOUNT).await.unwrap());
+
+    let (owner, _) = h
+        .store
+        .credentials("synthetic-owner")
+        .await
+        .unwrap()
+        .unwrap();
+    let conversation = Uuid::new_v4().to_string();
+    sqlx::query("INSERT INTO conversations(id,owner_id,standalone) VALUES(?,?,1)")
+        .bind(&conversation)
+        .bind(owner.to_string())
+        .execute(&mut h.db().await)
+        .await
+        .unwrap();
+    let new = ManifestBinding {
+        binding_id: "fixture-binding-new".into(),
+        chat_id: "fixture-new@g.us".into(),
+        chat_kind: ManifestChatKind::Group,
+        conversation_id: conversation.clone(),
+        pending_limit: 8,
+        attachments_enabled: true,
+        instructions_path: None,
+        label_owner: false,
+        egress_policy: None,
+        aliases: vec![ManifestAlias {
+            sender_id: "owner2@c.us".into(),
+            participant_id: "owner".into(),
+            role: ManifestRole::Owner,
+            label: "Owner".into(),
+        }],
+    };
+    h.store
+        .enroll_whatsapp_binding(ACCOUNT, &owner, &new)
+        .await
+        .unwrap();
+    assert!(authority.producer("fixture-binding-new").is_none());
+    shared
+        .add_binding(
+            "fixture-binding-new",
+            orkestr_v2_contracts::ConversationId(conversation.parse().unwrap()),
+        )
+        .await
+        .unwrap();
+    assert!(authority.producer("fixture-binding-new").is_some());
+    assert!(shared.bindings().contains_key("fixture-binding-new"));
+    register_default_egress_policy(ACCOUNT, None);
     route.shutdown().await;
 }

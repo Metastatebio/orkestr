@@ -259,6 +259,7 @@ pub async fn apply_with_egress(
         return apply_core(store, config, leaf, options).await;
     }
 
+    leaf.set_egress(None);
     let handback = match config.handback.take() {
         None => None,
         Some(value) => match serde_json::from_value::<Handback>(value) {
@@ -468,6 +469,18 @@ async fn apply_core(
         listener.shutdown().await;
         return Err("cut_missing");
     }
+    // The bound set is the open cut's members, not the manifest alone: chats
+    // created after the cut belong to it.
+    if let Ok(members) = store.whatsapp_export_cut_members(account).await {
+        for (binding, conversation) in members {
+            if let Ok(id) = conversation.parse() {
+                let _ = egress
+                    .add_binding(&binding, orkestr_v2_contracts::ConversationId(id))
+                    .await;
+            }
+        }
+    }
+    leaf.set_egress(Some(egress.clone()));
     let drained = drain(store, account).await;
     Ok((
         Applied {

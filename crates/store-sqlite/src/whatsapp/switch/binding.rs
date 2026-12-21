@@ -30,6 +30,15 @@ pub fn register_default_egress_policy(account: &str, policy: Option<ManifestEgre
     };
 }
 
+/// Whether a chat created now can be enrolled: with an open cut the
+/// manifest must have supplied a default egress policy. Checked before the
+/// WhatsApp group exists, so a refusal never orphans one.
+pub async fn whatsapp_chat_enrollable(store: &Store, account: &str) -> Result<bool> {
+    let mut tx = store.pool.begin().await.map_err(db)?;
+    let open = open_cut_in(&mut tx, account).await.map_err(runtime)?;
+    Ok(open.is_none() || default_policy(account).is_some())
+}
+
 fn default_policy(account: &str) -> Option<ManifestEgressPolicy> {
     DEFAULT_POLICIES.lock().unwrap().get(account).cloned()
 }
@@ -134,7 +143,10 @@ impl Store {
             enroll_default_policy_in(&mut tx, &route, &binding.conversation_id, &template)
                 .await
                 .map_err(|failure| match failure {
-                    EnrollFailure::Refused(_) => StoreError::Conflict,
+                    EnrollFailure::Refused(reason) => {
+                        eprintln!("ALERT whatsapp_binding_policy_refused reason={reason}");
+                        StoreError::Conflict
+                    }
                     EnrollFailure::Store(error) => error,
                 })?;
             append_core_chat_in(&mut tx, account_id, &route)

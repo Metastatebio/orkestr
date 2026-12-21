@@ -37,6 +37,17 @@ impl Fixture {
                 "aliases": [{"sender_id":"owner@c.us","participant_id":"owner","role":"owner","label":"Owner"}]
             }]
         });
+        let mut manifest = manifest;
+        // Every fixture of this account registers the same default policy, so
+        // parallel tests never clear another one's template.
+        manifest["default_egress_policy"] = json!({
+            "selector_sha256": "d".repeat(64), "owner_only_verified": true,
+            "has_listed_participants": false, "progress_updates": true, "deep_heartbeat": true,
+            "work_notices": false, "deep_updates": null, "local_reply_mirror": true,
+            "connected_assistant_label": null, "goal_footer_default": false,
+            "reply_prefix": null, "max_reply_chars": null, "append_debug_footer": false,
+            "footer_suppressed": false, "acknowledgement": null
+        });
         std::fs::write(pki.path("manifest.json"), manifest.to_string()).unwrap();
         let route = pki.path("route.json");
         let fixture = Self { pki, store, route };

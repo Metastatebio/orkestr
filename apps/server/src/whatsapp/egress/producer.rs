@@ -181,10 +181,10 @@ pub(crate) async fn queue_groups(
         .whatsapp_export_context(&scope.account_id, &scope.binding_id)
         .await?
     else {
-        // No open cut membership: there is no inventory to keep. The plain
-        // reply path is the Store's `unmanaged()` path, which refuses a
-        // binding that has an egress policy or an open cut, so a switched
-        // binding never gets here with output.
+        // Not a member of an open cut. The plain reply path is the Store's
+        // `unmanaged()` path: it refuses a binding with an egress policy and
+        // every binding of an account that has an open cut, so an unplanned
+        // send is impossible while a cut is open.
         return store
             .queue_whatsapp_reply_groups(credential, producer, scope, &groups)
             .await;
@@ -206,7 +206,9 @@ pub(crate) async fn queue_groups(
         (whatsapp_egress::CORE_PRODUCER, start + 1)
     };
     let input = groups.first().ok_or(RuntimeStoreError::InvalidInput)?.input;
-    let export_id = output.export_id.to_string();
+    // The plan's export ID is the first group's effect (`<export>#<n>` for the
+    // rest), which is what the durable sends carry as their source effect.
+    let export_id = output.effect(&output.identities()[0]);
     let source = ExportSource {
         key: ExportKey {
             binding_id: scope.binding_id.clone(),

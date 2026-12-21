@@ -16,7 +16,9 @@ mod binding;
 mod handover;
 pub(super) mod owner;
 mod policies;
-pub use binding::{register_default_egress_policy, BindingEnrollment, EnrolledBinding};
+pub use binding::{
+    register_default_egress_policy, whatsapp_chat_enrollable, BindingEnrollment, EnrolledBinding,
+};
 pub use policies::{ManifestEgressPolicy, PolicyEnrollment};
 #[cfg(test)]
 mod tests;
