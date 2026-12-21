@@ -252,9 +252,7 @@ async fn queue_in(tx: &mut SqliteConnection, owner: &str, held: &ReleasedHold) -
         window_id: None,
         predecessor_window_id: None,
     };
-    sqlx::query("DELETE FROM production_held_inputs WHERE event_id=? AND boundary_event_id=? AND reason='stop_boundary'")
-        .bind(&held.event_id).bind(&held.boundary_event_id)
-        .execute(&mut *tx).await.map_err(db)?;
+    crate::whatsapp_egress::release_stop_hold(tx, &held.event_id, &held.boundary_event_id).await?;
     execution_window::replace_cut_timer_dispatch(tx, &owner_id, &conversation, &retry, &row)
         .await?;
     Ok(Decision::Queued)

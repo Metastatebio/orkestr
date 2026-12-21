@@ -989,3 +989,8 @@ mod review_regressions {
         assert_eq!(bodies, [edit_body]);
     }
 }
+
+mod commands;
+
+#[path = "tests/recovery.rs"]
+mod recovery;

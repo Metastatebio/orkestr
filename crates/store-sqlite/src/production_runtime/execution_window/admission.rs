@@ -157,19 +157,23 @@ impl Store {
         }
         // Retirement can commit while the manager's refusal is in flight.
         // Only its boundary reaches the cancellation event's own sequence.
-        sqlx::query(
-            "DELETE FROM production_held_inputs WHERE event_id=? AND boundary_event_id IN (
-                SELECT b.event_id FROM execution_windows w
-                JOIN production_stop_boundaries b ON b.run_id=w.terminal_run_id
-                JOIN events cut ON cut.id=b.event_id
-                WHERE w.id=? AND w.state='closed' AND b.through_scope_sequence>=cut.sequence
-            )",
+        let event = input.input_event_id.to_string();
+        let boundary: Option<String> = sqlx::query_scalar(
+            "SELECT h.boundary_event_id FROM production_held_inputs h
+             JOIN production_stop_boundaries b ON b.event_id=h.boundary_event_id
+             JOIN events cut ON cut.id=b.event_id
+             JOIN execution_windows w ON w.terminal_run_id=b.run_id
+             WHERE h.event_id=? AND w.id=? AND w.state='closed'
+               AND b.through_scope_sequence>=cut.sequence",
         )
-        .bind(input.input_event_id.to_string())
+        .bind(&event)
         .bind(window.to_string())
-        .execute(&mut *tx)
+        .fetch_optional(&mut *tx)
         .await
         .map_err(db)?;
+        if let Some(boundary) = boundary {
+            crate::whatsapp_egress::release_stop_hold(&mut tx, &event, &boundary).await?;
+        }
         self.commit_inbox(tx, conversation).await.map_err(db)?;
         Ok(true)
     }

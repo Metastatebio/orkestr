@@ -1,0 +1,2699 @@
+{
+ "conversation": "c0c0c0c0-0000-4000-8000-0000000000aa",
+ "generator": "tests/contracts/whatsapp/v1/egress/gen_work_notices.py",
+ "scenarios": [
+  {
+   "expect": [
+    {
+     "error": null,
+     "notice": {
+      "deadline_ms": 1800000300000,
+      "export_id": "2a72a24a-58c0-57bc-991b-bcc59bd1e3e7",
+      "issued": 1800000000.0,
+      "observed": {
+       "7a5c0000-0000-4000-8000-000000000001": "c4a0eef5c2368d0806b2bc8fdd79ee8db7e35e2d019f487f39c5d93a76ac8ab6"
+      },
+      "parent": "7a5c0000-0000-4000-8000-000000000001",
+      "running": true,
+      "source_timer_id": "work-status",
+      "states": {
+       "7a5c0000-0000-4000-8000-000000000001": "running"
+      },
+      "text": "🔵 Started · Task 1",
+      "until": 1800000300.0
+     },
+     "withdrawn": []
+    },
+    {
+     "error": null,
+     "notice": null,
+     "withdrawn": []
+    },
+    {
+     "ack": "ok"
+    },
+    {
+     "error": null,
+     "notice": null,
+     "withdrawn": []
+    },
+    {
+     "error": null,
+     "notice": {
+      "deadline_ms": 1800000700000,
+      "export_id": "f2763e55-8db5-570d-a1fd-0970ea398dba",
+      "issued": 1800000400.0,
+      "observed": {
+       "7a5c0000-0000-4000-8000-000000000001": "c4a0eef5c2368d0806b2bc8fdd79ee8db7e35e2d019f487f39c5d93a76ac8ab6"
+      },
+      "parent": "7a5c0000-0000-4000-8000-000000000001",
+      "running": true,
+      "source_timer_id": "work-status",
+      "states": {
+       "7a5c0000-0000-4000-8000-000000000001": "running"
+      },
+      "text": "🔵 Still working · Task 1 · No new verified result yet",
+      "until": 1800000700.0
+     },
+     "withdrawn": []
+    },
+    {
+     "ack": "ok"
+    },
+    {
+     "error": null,
+     "notice": null,
+     "withdrawn": []
+    },
+    {
+     "error": null,
+     "notice": {
+      "deadline_ms": 1800000900000,
+      "export_id": "34400519-1f7f-51f9-8638-8adbd0482ab0",
+      "issued": 1800000720.0,
+      "observed": {
+       "7a5c0000-0000-4000-8000-000000000001": "c4a0eef5c2368d0806b2bc8fdd79ee8db7e35e2d019f487f39c5d93a76ac8ab6"
+      },
+      "parent": "7a5c0000-0000-4000-8000-000000000001",
+      "running": true,
+      "source_timer_id": "work-status",
+      "states": {
+       "7a5c0000-0000-4000-8000-000000000001": "running"
+      },
+      "text": "🔵 Still working · Task 1 · No new verified result yet",
+      "until": 1800000900.0
+     },
+     "withdrawn": []
+    }
+   ],
+   "name": "first_adoption_running_speaks",
+   "steps": [
+    {
+     "at": 0,
+     "free": true,
+     "op": "observe",
+     "rows": [
+      {
+       "expires_ms": 1800000900000,
+       "state": "running",
+       "task": "7a5c0000-0000-4000-8000-000000000001",
+       "title": "Task 1"
+      }
+     ],
+     "transit": false
+    },
+    {
+     "at": 60,
+     "free": false,
+     "op": "observe",
+     "rows": [
+      {
+       "expires_ms": 1800000900000,
+       "state": "running",
+       "task": "7a5c0000-0000-4000-8000-000000000001",
+       "title": "Task 1"
+      }
+     ],
+     "transit": false
+    },
+    {
+     "at": 70,
+     "ids": true,
+     "notice": 0,
+     "op": "ack",
+     "outcome": "delivered",
+     "stamp": 65
+    },
+    {
+     "at": 120,
+     "free": true,
+     "op": "observe",
+     "rows": [
+      {
+       "expires_ms": 1800000900000,
+       "state": "running",
+       "task": "7a5c0000-0000-4000-8000-000000000001",
+       "title": "Task 1"
+      }
+     ],
+     "transit": false
+    },
+    {
+     "at": 400,
+     "free": true,
+     "op": "observe",
+     "rows": [
+      {
+       "expires_ms": 1800000900000,
+       "state": "running",
+       "task": "7a5c0000-0000-4000-8000-000000000001",
+       "title": "Task 1"
+      }
+     ],
+     "transit": false
+    },
+    {
+     "at": 410,
+     "ids": true,
+     "notice": 1,
+     "op": "ack",
+     "outcome": "delivered",
+     "stamp": 405
+    },
+    {
+     "at": 460,
+     "free": true,
+     "op": "observe",
+     "rows": [
+      {
+       "expires_ms": 1800000900000,
+       "state": "running",
+       "task": "7a5c0000-0000-4000-8000-000000000001",
+       "title": "Task 1"
+      }
+     ],
+     "transit": false
+    },
+    {
+     "at": 720,
+     "free": true,
+     "op": "observe",
+     "rows": [
+      {
+       "expires_ms": 1800000900000,
+       "state": "running",
+       "task": "7a5c0000-0000-4000-8000-000000000001",
+       "title": "Task 1"
+      }
+     ],
+     "transit": false
+    }
+   ]
+  },
+  {
+   "expect": [
+    {
+     "error": null,
+     "notice": null,
+     "withdrawn": []
+    },
+    {
+     "error": null,
+     "notice": null,
+     "withdrawn": []
+    }
+   ],
+   "name": "first_adoption_silent_for_waits",
+   "steps": [
+    {
+     "at": 0,
+     "free": true,
+     "op": "observe",
+     "rows": [
+      {
+       "expires_ms": 1800000900000,
+       "progress_ms": 1799999990000,
+       "result": "Done",
+       "state": "verified",
+       "task": "7a5c0000-0000-4000-8000-000000000001",
+       "title": "Task 1"
+      },
+      {
+       "expires_ms": 1800000900000,
+       "state": "decision",
+       "task": "7a5c0000-0000-4000-8000-000000000002",
+       "title": "Task 2"
+      },
+      {
+       "detail": "Needs keys",
+       "expires_ms": 1800000900000,
+       "state": "blocked",
+       "task": "7a5c0000-0000-4000-8000-000000000003",
+       "title": "Task 3"
+      }
+     ],
+     "transit": false
+    },
+    {
+     "at": 60,
+     "free": true,
+     "op": "observe",
+     "rows": [
+      {
+       "expires_ms": 1800000900000,
+       "progress_ms": 1799999990000,
+       "result": "Done",
+       "state": "verified",
+       "task": "7a5c0000-0000-4000-8000-000000000001",
+       "title": "Task 1"
+      },
+      {
+       "expires_ms": 1800000900000,
+       "state": "decision",
+       "task": "7a5c0000-0000-4000-8000-000000000002",
+       "title": "Task 2"
+      },
+      {
+       "detail": "Needs keys",
+       "expires_ms": 1800000900000,
+       "state": "blocked",
+       "task": "7a5c0000-0000-4000-8000-000000000003",
+       "title": "Task 3"
+      }
+     ],
+     "transit": false
+    }
+   ]
+  },
+  {
+   "expect": [
+    {
+     "error": null,
+     "notice": {
+      "deadline_ms": 1800000300000,
+      "export_id": "2a72a24a-58c0-57bc-991b-bcc59bd1e3e7",
+      "issued": 1800000000.0,
+      "observed": {
+       "7a5c0000-0000-4000-8000-000000000001": "c4a0eef5c2368d0806b2bc8fdd79ee8db7e35e2d019f487f39c5d93a76ac8ab6"
+      },
+      "parent": "7a5c0000-0000-4000-8000-000000000001",
+      "running": true,
+      "source_timer_id": "work-status",
+      "states": {
+       "7a5c0000-0000-4000-8000-000000000001": "running"
+      },
+      "text": "🔵 Started · Task 1",
+      "until": 1800000300.0
+     },
+     "withdrawn": []
+    },
+    {
+     "ack": "ok"
+    },
+    {
+     "error": null,
+     "notice": {
+      "deadline_ms": 1800000400000,
+      "export_id": "782b021f-270f-555a-a816-667ee1389d8f",
+      "issued": 1800000100.0,
+      "observed": {
+       "7a5c0000-0000-4000-8000-000000000001": "9b8066d03285b187c69d48241f102ebef138e42ebfbc33ceca69722a977b49d0"
+      },
+      "parent": "7a5c0000-0000-4000-8000-000000000001",
+      "running": false,
+      "source_timer_id": "work-status",
+      "states": {
+       "7a5c0000-0000-4000-8000-000000000001": "verified"
+      },
+      "text": "🟢 Finished · Task 1 · Image built",
+      "until": 1800000400.0
+     },
+     "withdrawn": []
+    },
+    {
+     "ack": "ok"
+    },
+    {
+     "error": null,
+     "notice": {
+      "deadline_ms": 1800000500000,
+      "export_id": "1bdd846c-e1c5-5bf3-abfb-7f1e25880636",
+      "issued": 1800000200.0,
+      "observed": {
+       "7a5c0000-0000-4000-8000-000000000002": "69e788bfc2a9c1397f6339eb87818442dcc7870b180fd315f85fa5d8fba5947e"
+      },
+      "parent": "7a5c0000-0000-4000-8000-000000000002",
+      "running": false,
+      "source_timer_id": "work-status",
+      "states": {
+       "7a5c0000-0000-4000-8000-000000000002": "decision"
+      },
+      "text": "🟠 Needs you · Task 2 · Open the request in this thread",
+      "until": 1800000500.0
+     },
+     "withdrawn": []
+    },
+    {
+     "ack": "ok"
+    },
+    {
+     "error": null,
+     "notice": {
+      "deadline_ms": 1800000600000,
+      "export_id": "0712f513-94ff-55a6-b4ad-f478863d5db5",
+      "issued": 1800000300.0,
+      "observed": {
+       "7a5c0000-0000-4000-8000-000000000003": "fdd5be297f8dcc1245f4c55c49fc83a42659539fe325c81f9be7049c19dc70ff",
+       "7a5c0000-0000-4000-8000-000000000005": "f04d09c26f3e361e98025c0b8ba275d97de748e6a31dcd903c55440e5187560c"
+      },
+      "parent": "7a5c0000-0000-4000-8000-000000000003",
+      "running": false,
+      "source_timer_id": "work-status",
+      "states": {
+       "7a5c0000-0000-4000-8000-000000000003": "blocked",
+       "7a5c0000-0000-4000-8000-000000000005": "waiting"
+      },
+      "text": "🔴 Blocked · Task 3 · Agent · Waiting on keys\n🟡 Waiting · Task 5 · Responsibility unrecorded · Review pending",
+      "until": 1800000600.0
+     },
+     "withdrawn": []
+    }
+   ],
+   "name": "fresh_transitions",
+   "steps": [
+    {
+     "at": 0,
+     "free": true,
+     "op": "observe",
+     "rows": [
+      {
+       "expires_ms": 1800002000000,
+       "state": "running",
+       "task": "7a5c0000-0000-4000-8000-000000000001",
+       "title": "Task 1"
+      }
+     ],
+     "transit": false
+    },
+    {
+     "at": 10,
+     "ids": true,
+     "notice": 0,
+     "op": "ack",
+     "outcome": "delivered",
+     "stamp": 5
+    },
+    {
+     "at": 100,
+     "free": true,
+     "op": "observe",
+     "rows": [
+      {
+       "expires_ms": 1800002000000,
+       "progress_ms": 1800000090000,
+       "result": "Image built",
+       "state": "verified",
+       "task": "7a5c0000-0000-4000-8000-000000000001",
+       "title": "Task 1"
+      }
+     ],
+     "transit": false
+    },
+    {
+     "at": 110,
+     "ids": true,
+     "notice": 1,
+     "op": "ack",
+     "outcome": "delivered",
+     "stamp": 105
+    },
+    {
+     "at": 200,
+     "free": true,
+     "op": "observe",
+     "rows": [
+      {
+       "expires_ms": 1800002000000,
+       "progress_ms": 1800000090000,
+       "result": "Image built",
+       "state": "verified",
+       "task": "7a5c0000-0000-4000-8000-000000000001",
+       "title": "Task 1"
+      },
+      {
+       "expires_ms": 1800002000000,
+       "state": "decision",
+       "task": "7a5c0000-0000-4000-8000-000000000002",
+       "title": "Task 2"
+      }
+     ],
+     "transit": false
+    },
+    {
+     "at": 210,
+     "ids": true,
+     "notice": 2,
+     "op": "ack",
+     "outcome": "delivered",
+     "stamp": 206
+    },
+    {
+     "at": 300,
+     "free": true,
+     "op": "observe",
+     "rows": [
+      {
+       "expires_ms": 1800002000000,
+       "state": "decision",
+       "task": "7a5c0000-0000-4000-8000-000000000002",
+       "title": "Task 2"
+      },
+      {
+       "actor": "Agent",
+       "detail": "Waiting on keys",
+       "expires_ms": 1800000900000,
+       "state": "blocked",
+       "task": "7a5c0000-0000-4000-8000-000000000003",
+       "title": "Task 3"
+      },
+      {
+       "detail": "Paused",
+       "expires_ms": 1800000900000,
+       "state": "waiting",
+       "task": "7a5c0000-0000-4000-8000-000000000004",
+       "title": "Task 4"
+      },
+      {
+       "detail": "Review pending",
+       "expires_ms": 1800000900000,
+       "state": "waiting",
+       "task": "7a5c0000-0000-4000-8000-000000000005",
+       "title": "Task 5"
+      }
+     ],
+     "transit": false
+    }
+   ]
+  },
+  {
+   "expect": [
+    {
+     "error": null,
+     "notice": {
+      "deadline_ms": 1800000300000,
+      "export_id": "2a72a24a-58c0-57bc-991b-bcc59bd1e3e7",
+      "issued": 1800000000.0,
+      "observed": {
+       "7a5c0000-0000-4000-8000-000000000001": "c4a0eef5c2368d0806b2bc8fdd79ee8db7e35e2d019f487f39c5d93a76ac8ab6"
+      },
+      "parent": "7a5c0000-0000-4000-8000-000000000001",
+      "running": true,
+      "source_timer_id": "work-status",
+      "states": {
+       "7a5c0000-0000-4000-8000-000000000001": "running"
+      },
+      "text": "🔵 Started · Task 1",
+      "until": 1800000300.0
+     },
+     "withdrawn": []
+    },
+    {
+     "ack": "ok"
+    },
+    {
+     "error": null,
+     "notice": {
+      "deadline_ms": 1800000400000,
+      "export_id": "782b021f-270f-555a-a816-667ee1389d8f",
+      "issued": 1800000100.0,
+      "observed": {
+       "7a5c0000-0000-4000-8000-000000000001": "1ab5169532373b7db1cef2a0249647ecaa8f4a94eb913c9fcbdde0d395d9b628"
+      },
+      "parent": "7a5c0000-0000-4000-8000-000000000001",
+      "running": false,
+      "source_timer_id": "work-status",
+      "states": {
+       "7a5c0000-0000-4000-8000-000000000001": "waiting"
+      },
+      "text": "🟡 No active run · Task 1 · Next · Deploy",
+      "until": 1800000400.0
+     },
+     "withdrawn": []
+    },
+    {
+     "error": null,
+     "notice": {
+      "deadline_ms": 1800000460000,
+      "export_id": "b20f76b9-0aec-5ce7-893a-466966d83c5a",
+      "issued": 1800000160.0,
+      "observed": {
+       "7a5c0000-0000-4000-8000-000000000001": "1ab5169532373b7db1cef2a0249647ecaa8f4a94eb913c9fcbdde0d395d9b628"
+      },
+      "parent": "7a5c0000-0000-4000-8000-000000000001",
+      "running": false,
+      "source_timer_id": "work-status",
+      "states": {
+       "7a5c0000-0000-4000-8000-000000000001": "waiting"
+      },
+      "text": "🟡 No active run · Task 1 · Next · Deploy",
+      "until": 1800000460.0
+     },
+     "withdrawn": []
+    },
+    {
+     "error": null,
+     "notice": {
+      "deadline_ms": 1800000500000,
+      "export_id": "1bdd846c-e1c5-5bf3-abfb-7f1e25880636",
+      "issued": 1800000200.0,
+      "observed": {
+       "7a5c0000-0000-4000-8000-000000000002": "8325aa32cb640f286c4c1ceba7691796470665006896536a59b074e8d2da8412"
+      },
+      "parent": "7a5c0000-0000-4000-8000-000000000002",
+      "running": true,
+      "source_timer_id": "work-status",
+      "states": {
+       "7a5c0000-0000-4000-8000-000000000002": "running"
+      },
+      "text": "🔵 Started · Task 2",
+      "until": 1800000500.0
+     },
+     "withdrawn": [
+      "782b021f-270f-555a-a816-667ee1389d8f",
+      "b20f76b9-0aec-5ce7-893a-466966d83c5a"
+     ]
+    },
+    {
+     "ack": "ok"
+    },
+    {
+     "error": null,
+     "notice": null,
+     "withdrawn": [
+      "1bdd846c-e1c5-5bf3-abfb-7f1e25880636"
+     ]
+    },
+    {
+     "error": null,
+     "notice": null,
+     "withdrawn": []
+    }
+   ],
+   "name": "no_active_run_after_running",
+   "steps": [
+    {
+     "at": 0,
+     "free": true,
+     "op": "observe",
+     "rows": [
+      {
+       "expires_ms": 1800003000000,
+       "state": "running",
+       "task": "7a5c0000-0000-4000-8000-000000000001",
+       "title": "Task 1"
+      }
+     ],
+     "transit": false
+    },
+    {
+     "at": 5,
+     "ids": true,
+     "notice": 0,
+     "op": "ack",
+     "outcome": "delivered",
+     "stamp": 5
+    },
+    {
+     "at": 100,
+     "free": true,
+     "op": "observe",
+     "rows": [
+      {
+       "detail": "Next · Deploy",
+       "expires_ms": 1800003000000,
+       "state": "waiting",
+       "task": "7a5c0000-0000-4000-8000-000000000001",
+       "title": "Task 1"
+      }
+     ],
+     "transit": false
+    },
+    {
+     "at": 160,
+     "free": true,
+     "op": "observe",
+     "rows": [
+      {
+       "detail": "Next · Deploy",
+       "expires_ms": 1800003000000,
+       "state": "waiting",
+       "task": "7a5c0000-0000-4000-8000-000000000001",
+       "title": "Task 1"
+      }
+     ],
+     "transit": false
+    },
+    {
+     "at": 200,
+     "free": true,
+     "op": "observe",
+     "rows": [
+      {
+       "expires_ms": 1800003000000,
+       "state": "running",
+       "task": "7a5c0000-0000-4000-8000-000000000002",
+       "title": "Task 2"
+      }
+     ],
+     "transit": false
+    },
+    {
+     "at": 205,
+     "ids": true,
+     "notice": 1,
+     "op": "ack",
+     "outcome": "delivered",
+     "stamp": 205
+    },
+    {
+     "at": 300,
+     "free": true,
+     "op": "observe",
+     "rows": [
+      {
+       "detail": "No active run",
+       "expires_ms": 1800003000000,
+       "state": "blocked",
+       "task": "7a5c0000-0000-4000-8000-000000000002",
+       "title": "Task 2"
+      }
+     ],
+     "transit": false
+    },
+    {
+     "at": 400,
+     "free": true,
+     "op": "observe",
+     "rows": [
+      {
+       "detail": "No active run",
+       "expires_ms": 1800003000000,
+       "state": "waiting",
+       "task": "7a5c0000-0000-4000-8000-000000000003",
+       "title": "Task 3"
+      }
+     ],
+     "transit": false
+    }
+   ]
+  },
+  {
+   "expect": [
+    {
+     "error": null,
+     "notice": {
+      "deadline_ms": 1800000300000,
+      "export_id": "2a72a24a-58c0-57bc-991b-bcc59bd1e3e7",
+      "issued": 1800000000.0,
+      "observed": {
+       "7a5c0000-0000-4000-8000-000000000001": "c4a0eef5c2368d0806b2bc8fdd79ee8db7e35e2d019f487f39c5d93a76ac8ab6"
+      },
+      "parent": "7a5c0000-0000-4000-8000-000000000001",
+      "running": true,
+      "source_timer_id": "work-status",
+      "states": {
+       "7a5c0000-0000-4000-8000-000000000001": "running"
+      },
+      "text": "🔵 Started · Task 1",
+      "until": 1800000300.0
+     },
+     "withdrawn": []
+    },
+    {
+     "ack": "ok"
+    },
+    {
+     "error": null,
+     "notice": {
+      "deadline_ms": 1800000620000,
+      "export_id": "be235ba7-77ac-57fc-b4bc-b0133302d909",
+      "issued": 1800000320.0,
+      "observed": {
+       "7a5c0000-0000-4000-8000-000000000001": "c4a0eef5c2368d0806b2bc8fdd79ee8db7e35e2d019f487f39c5d93a76ac8ab6"
+      },
+      "parent": "7a5c0000-0000-4000-8000-000000000001",
+      "running": true,
+      "source_timer_id": "work-status",
+      "states": {
+       "7a5c0000-0000-4000-8000-000000000001": "running"
+      },
+      "text": "🔵 Still working · Task 1 · Verified · Half done",
+      "until": 1800000620.0
+     },
+     "withdrawn": []
+    },
+    {
+     "ack": "ok"
+    },
+    {
+     "error": null,
+     "notice": {
+      "deadline_ms": 1800001000000,
+      "export_id": "7d0b4bbd-a905-5e75-b0b2-ef7429da3cc2",
+      "issued": 1800000700.0,
+      "observed": {
+       "7a5c0000-0000-4000-8000-000000000001": "c4a0eef5c2368d0806b2bc8fdd79ee8db7e35e2d019f487f39c5d93a76ac8ab6"
+      },
+      "parent": "7a5c0000-0000-4000-8000-000000000001",
+      "running": true,
+      "source_timer_id": "work-status",
+      "states": {
+       "7a5c0000-0000-4000-8000-000000000001": "running"
+      },
+      "text": "🔵 Still working · Task 1 · No new verified result yet",
+      "until": 1800001000.0
+     },
+     "withdrawn": []
+    },
+    {
+     "error": null,
+     "notice": {
+      "deadline_ms": 1800001400000,
+      "export_id": "a612568c-f9d2-5a30-ae87-a652cdcc0928",
+      "issued": 1800001100.0,
+      "observed": {
+       "7a5c0000-0000-4000-8000-000000000001": "c4a0eef5c2368d0806b2bc8fdd79ee8db7e35e2d019f487f39c5d93a76ac8ab6"
+      },
+      "parent": "7a5c0000-0000-4000-8000-000000000001",
+      "running": true,
+      "source_timer_id": "work-status",
+      "states": {
+       "7a5c0000-0000-4000-8000-000000000001": "running"
+      },
+      "text": "🔵 Still working · Task 1 · Verified · More",
+      "until": 1800001400.0
+     },
+     "withdrawn": [
+      "7d0b4bbd-a905-5e75-b0b2-ef7429da3cc2"
+     ]
+    }
+   ],
+   "name": "still_working_with_verified_result",
+   "steps": [
+    {
+     "at": 0,
+     "free": true,
+     "op": "observe",
+     "rows": [
+      {
+       "expires_ms": 1800005000000,
+       "state": "running",
+       "task": "7a5c0000-0000-4000-8000-000000000001",
+       "title": "Task 1"
+      }
+     ],
+     "transit": false
+    },
+    {
+     "at": 5,
+     "ids": true,
+     "notice": 0,
+     "op": "ack",
+     "outcome": "delivered",
+     "stamp": 5
+    },
+    {
+     "at": 320,
+     "free": true,
+     "op": "observe",
+     "rows": [
+      {
+       "expires_ms": 1800005000000,
+       "progress_ms": 1800000200000,
+       "result": "Half done",
+       "state": "running",
+       "task": "7a5c0000-0000-4000-8000-000000000001",
+       "title": "Task 1"
+      }
+     ],
+     "transit": false
+    },
+    {
+     "at": 325,
+     "ids": true,
+     "notice": 1,
+     "op": "ack",
+     "outcome": "delivered",
+     "stamp": 330
+    },
+    {
+     "at": 700,
+     "free": true,
+     "op": "observe",
+     "rows": [
+      {
+       "expires_ms": 1800005000000,
+       "progress_ms": 1800000200000,
+       "result": "Half done",
+       "state": "running",
+       "task": "7a5c0000-0000-4000-8000-000000000001",
+       "title": "Task 1"
+      }
+     ],
+     "transit": false
+    },
+    {
+     "at": 1100,
+     "free": true,
+     "op": "observe",
+     "rows": [
+      {
+       "expires_ms": 1800005000000,
+       "progress_ms": 1800001000000,
+       "result": "More",
+       "state": "running",
+       "task": "7a5c0000-0000-4000-8000-000000000001",
+       "title": "Task 1"
+      }
+     ],
+     "transit": false
+    }
+   ]
+  },
+  {
+   "expect": [
+    {
+     "error": null,
+     "notice": {
+      "deadline_ms": 1800000300000,
+      "export_id": "fbad60a6-a2c7-545d-80a2-06f7345d6b9d",
+      "issued": 1800000000.0,
+      "observed": {
+       "7a5c0000-0000-4000-8000-000000000009": "b0687ddab20213684a8fdb72a233ad2adaccd3d96e042e176222ea055634ef3f"
+      },
+      "parent": "7a5c0000-0000-4000-8000-000000000009",
+      "running": true,
+      "source_timer_id": "work-status",
+      "states": {
+       "7a5c0000-0000-4000-8000-000000000009": "running"
+      },
+      "text": "🔵 Started · Task 9",
+      "until": 1800000300.0
+     },
+     "withdrawn": []
+    },
+    {
+     "ack": "ok"
+    },
+    {
+     "error": null,
+     "notice": {
+      "deadline_ms": 1800000400000,
+      "export_id": "8dc0e0fa-a8a2-5a16-b593-c0a1bf62eb38",
+      "issued": 1800000100.0,
+      "observed": {
+       "7a5c0000-0000-4000-8000-000000000001": "c4a0eef5c2368d0806b2bc8fdd79ee8db7e35e2d019f487f39c5d93a76ac8ab6",
+       "7a5c0000-0000-4000-8000-000000000002": "9b44c4297ee570c40b8532d11bf7db42c208cfd3916c5cf62c55671741ead575",
+       "7a5c0000-0000-4000-8000-000000000003": "edf0b58230f070d2cdca77be9e09035a1f30a689d3334f1cf311381cb34576fd",
+       "7a5c0000-0000-4000-8000-000000000004": "0fad3366dbf2b4171c7ce7a33b76858a0ed292749bfe0826fefbf8fbf629ef6b",
+       "7a5c0000-0000-4000-8000-000000000005": "246009269f35bfdab7239c170a68ea614a956439f18ae435e4cce3f07bf89699"
+      },
+      "parent": "7a5c0000-0000-4000-8000-000000000004",
+      "running": true,
+      "source_timer_id": "work-status",
+      "states": {
+       "7a5c0000-0000-4000-8000-000000000001": "running",
+       "7a5c0000-0000-4000-8000-000000000002": "waiting",
+       "7a5c0000-0000-4000-8000-000000000003": "verified",
+       "7a5c0000-0000-4000-8000-000000000004": "decision",
+       "7a5c0000-0000-4000-8000-000000000005": "blocked"
+      },
+      "text": "🟠 Needs you · Task 4 · Open the request in this thread\n🔴 Blocked · Task 5 · Responsibility unrecorded · Detail 5\n🟢 Finished · Task 3\n🟡 Waiting · Task 2 · Responsibility unrecorded · Detail 2\n🔵 Started · Task 1",
+      "until": 1800000400.0
+     },
+     "withdrawn": []
+    }
+   ],
+   "name": "batch_order_and_limit",
+   "steps": [
+    {
+     "at": 0,
+     "free": true,
+     "op": "observe",
+     "rows": [
+      {
+       "expires_ms": 1800004000000,
+       "state": "running",
+       "task": "7a5c0000-0000-4000-8000-000000000009",
+       "title": "Task 9"
+      }
+     ],
+     "transit": false
+    },
+    {
+     "at": 5,
+     "ids": true,
+     "notice": 0,
+     "op": "ack",
+     "outcome": "delivered",
+     "stamp": 5
+    },
+    {
+     "at": 100,
+     "free": true,
+     "op": "observe",
+     "rows": [
+      {
+       "expires_ms": 1800000601000,
+       "state": "running",
+       "task": "7a5c0000-0000-4000-8000-000000000001",
+       "title": "Task 1"
+      },
+      {
+       "detail": "Detail 2",
+       "expires_ms": 1800000602000,
+       "state": "waiting",
+       "task": "7a5c0000-0000-4000-8000-000000000002",
+       "title": "Task 2"
+      },
+      {
+       "expires_ms": 1800000603000,
+       "progress_ms": 1799999995000,
+       "state": "verified",
+       "task": "7a5c0000-0000-4000-8000-000000000003",
+       "title": "Task 3"
+      },
+      {
+       "expires_ms": 1800000604000,
+       "state": "decision",
+       "task": "7a5c0000-0000-4000-8000-000000000004",
+       "title": "Task 4"
+      },
+      {
+       "detail": "Detail 5",
+       "expires_ms": 1800000605000,
+       "state": "blocked",
+       "task": "7a5c0000-0000-4000-8000-000000000005",
+       "title": "Task 5"
+      },
+      {
+       "expires_ms": 1800000606000,
+       "state": "running",
+       "task": "7a5c0000-0000-4000-8000-000000000006",
+       "title": "Task 6"
+      },
+      {
+       "expires_ms": 1800004000000,
+       "state": "running",
+       "task": "7a5c0000-0000-4000-8000-000000000009",
+       "title": "Task 9"
+      }
+     ],
+     "transit": false
+    }
+   ]
+  },
+  {
+   "expect": [
+    {
+     "error": null,
+     "notice": null,
+     "withdrawn": []
+    },
+    {
+     "error": null,
+     "notice": null,
+     "withdrawn": []
+    },
+    {
+     "error": null,
+     "notice": {
+      "deadline_ms": 1800000320000,
+      "export_id": "eedc52e0-645d-554e-8735-99aa4ac0b11c",
+      "issued": 1800000020.0,
+      "observed": {
+       "7a5c0000-0000-4000-8000-000000000001": "c4a0eef5c2368d0806b2bc8fdd79ee8db7e35e2d019f487f39c5d93a76ac8ab6"
+      },
+      "parent": "7a5c0000-0000-4000-8000-000000000001",
+      "running": true,
+      "source_timer_id": "work-status",
+      "states": {
+       "7a5c0000-0000-4000-8000-000000000001": "running"
+      },
+      "text": "🔵 Started · Task 1",
+      "until": 1800000320.0
+     },
+     "withdrawn": []
+    }
+   ],
+   "name": "slot_and_transit",
+   "steps": [
+    {
+     "at": 0,
+     "free": false,
+     "op": "observe",
+     "rows": [
+      {
+       "expires_ms": 1800000900000,
+       "state": "running",
+       "task": "7a5c0000-0000-4000-8000-000000000001",
+       "title": "Task 1"
+      }
+     ],
+     "transit": false
+    },
+    {
+     "at": 10,
+     "free": true,
+     "op": "observe",
+     "rows": [
+      {
+       "expires_ms": 1800000900000,
+       "state": "running",
+       "task": "7a5c0000-0000-4000-8000-000000000001",
+       "title": "Task 1"
+      }
+     ],
+     "transit": true
+    },
+    {
+     "at": 20,
+     "free": true,
+     "op": "observe",
+     "rows": [
+      {
+       "expires_ms": 1800000900000,
+       "state": "running",
+       "task": "7a5c0000-0000-4000-8000-000000000001",
+       "title": "Task 1"
+      }
+     ],
+     "transit": false
+    }
+   ]
+  },
+  {
+   "expect": [
+    {
+     "error": null,
+     "notice": {
+      "deadline_ms": 1800000300000,
+      "export_id": "2a72a24a-58c0-57bc-991b-bcc59bd1e3e7",
+      "issued": 1800000000.0,
+      "observed": {
+       "7a5c0000-0000-4000-8000-000000000001": "c4a0eef5c2368d0806b2bc8fdd79ee8db7e35e2d019f487f39c5d93a76ac8ab6"
+      },
+      "parent": "7a5c0000-0000-4000-8000-000000000001",
+      "running": true,
+      "source_timer_id": "work-status",
+      "states": {
+       "7a5c0000-0000-4000-8000-000000000001": "running"
+      },
+      "text": "🔵 Started · Task 1",
+      "until": 1800000300.0
+     },
+     "withdrawn": []
+    },
+    {
+     "error": null,
+     "notice": null,
+     "withdrawn": [
+      "2a72a24a-58c0-57bc-991b-bcc59bd1e3e7"
+     ]
+    },
+    {
+     "error": null,
+     "notice": {
+      "deadline_ms": 1800000360000,
+      "export_id": "6ae7d1aa-12f4-5134-aafd-154ec9f2822f",
+      "issued": 1800000060.0,
+      "observed": {
+       "7a5c0000-0000-4000-8000-000000000001": "ee5e1eb85ae51a95a459cc144ee59a992d60408ea13c2868ecfd72bb4428fc0b"
+      },
+      "parent": "7a5c0000-0000-4000-8000-000000000001",
+      "running": true,
+      "source_timer_id": "work-status",
+      "states": {
+       "7a5c0000-0000-4000-8000-000000000001": "running"
+      },
+      "text": "🔵 Started · Renamed",
+      "until": 1800000360.0
+     },
+     "withdrawn": []
+    },
+    {
+     "error": null,
+     "notice": null,
+     "withdrawn": [
+      "6ae7d1aa-12f4-5134-aafd-154ec9f2822f"
+     ]
+    }
+   ],
+   "name": "retire_on_change_and_expiry",
+   "steps": [
+    {
+     "at": 0,
+     "free": true,
+     "op": "observe",
+     "rows": [
+      {
+       "expires_ms": 1800000900000,
+       "state": "running",
+       "task": "7a5c0000-0000-4000-8000-000000000001",
+       "title": "Task 1"
+      }
+     ],
+     "transit": false
+    },
+    {
+     "at": 30,
+     "free": false,
+     "op": "observe",
+     "rows": [
+      {
+       "expires_ms": 1800000900000,
+       "state": "running",
+       "task": "7a5c0000-0000-4000-8000-000000000001",
+       "title": "Renamed"
+      }
+     ],
+     "transit": false
+    },
+    {
+     "at": 60,
+     "free": true,
+     "op": "observe",
+     "rows": [
+      {
+       "expires_ms": 1800000900000,
+       "state": "running",
+       "task": "7a5c0000-0000-4000-8000-000000000001",
+       "title": "Renamed"
+      }
+     ],
+     "transit": false
+    },
+    {
+     "at": 901,
+     "free": true,
+     "op": "observe",
+     "rows": [
+      {
+       "expires_ms": 1800000900000,
+       "state": "running",
+       "task": "7a5c0000-0000-4000-8000-000000000001",
+       "title": "Renamed"
+      }
+     ],
+     "transit": false
+    }
+   ]
+  },
+  {
+   "expect": [
+    {
+     "error": null,
+     "notice": {
+      "deadline_ms": 1800000300000,
+      "export_id": "2a72a24a-58c0-57bc-991b-bcc59bd1e3e7",
+      "issued": 1800000000.0,
+      "observed": {
+       "7a5c0000-0000-4000-8000-000000000001": "c4a0eef5c2368d0806b2bc8fdd79ee8db7e35e2d019f487f39c5d93a76ac8ab6"
+      },
+      "parent": "7a5c0000-0000-4000-8000-000000000001",
+      "running": true,
+      "source_timer_id": "work-status",
+      "states": {
+       "7a5c0000-0000-4000-8000-000000000001": "running"
+      },
+      "text": "🔵 Started · Task 1",
+      "until": 1800000300.0
+     },
+     "withdrawn": []
+    },
+    {
+     "error": null,
+     "notice": null,
+     "withdrawn": [
+      "2a72a24a-58c0-57bc-991b-bcc59bd1e3e7"
+     ]
+    },
+    {
+     "error": null,
+     "notice": {
+      "deadline_ms": 1800000360000,
+      "export_id": "6ae7d1aa-12f4-5134-aafd-154ec9f2822f",
+      "issued": 1800000060.0,
+      "observed": {
+       "7a5c0000-0000-4000-8000-000000000001": "c4a0eef5c2368d0806b2bc8fdd79ee8db7e35e2d019f487f39c5d93a76ac8ab6"
+      },
+      "parent": "7a5c0000-0000-4000-8000-000000000001",
+      "running": true,
+      "source_timer_id": "work-status",
+      "states": {
+       "7a5c0000-0000-4000-8000-000000000001": "running"
+      },
+      "text": "🔵 Started · Task 1",
+      "until": 1800000360.0
+     },
+     "withdrawn": []
+    }
+   ],
+   "name": "disabled_page_retires_and_forgets",
+   "steps": [
+    {
+     "at": 0,
+     "free": true,
+     "op": "observe",
+     "rows": [
+      {
+       "expires_ms": 1800000900000,
+       "state": "running",
+       "task": "7a5c0000-0000-4000-8000-000000000001",
+       "title": "Task 1"
+      }
+     ],
+     "transit": false
+    },
+    {
+     "at": 30,
+     "free": true,
+     "op": "observe",
+     "rows": null,
+     "transit": false
+    },
+    {
+     "at": 60,
+     "free": true,
+     "op": "observe",
+     "rows": [
+      {
+       "expires_ms": 1800000900000,
+       "state": "running",
+       "task": "7a5c0000-0000-4000-8000-000000000001",
+       "title": "Task 1"
+      }
+     ],
+     "transit": false
+    }
+   ]
+  },
+  {
+   "expect": [
+    {
+     "error": null,
+     "notice": {
+      "deadline_ms": 1800000300000,
+      "export_id": "2a72a24a-58c0-57bc-991b-bcc59bd1e3e7",
+      "issued": 1800000000.0,
+      "observed": {
+       "7a5c0000-0000-4000-8000-000000000001": "c4a0eef5c2368d0806b2bc8fdd79ee8db7e35e2d019f487f39c5d93a76ac8ab6"
+      },
+      "parent": "7a5c0000-0000-4000-8000-000000000001",
+      "running": true,
+      "source_timer_id": "work-status",
+      "states": {
+       "7a5c0000-0000-4000-8000-000000000001": "running"
+      },
+      "text": "🔵 Started · Task 1",
+      "until": 1800000300.0
+     },
+     "withdrawn": []
+    },
+    {
+     "admitted": false,
+     "live": [
+      {
+       "expires_ms": 1800000900000,
+       "state": "running",
+       "task": "7a5c0000-0000-4000-8000-000000000001",
+       "title": "Task 1"
+      }
+     ]
+    },
+    {
+     "admitted": false,
+     "live": [
+      {
+       "expires_ms": 1800000900000,
+       "state": "running",
+       "task": "7a5c0000-0000-4000-8000-000000000001",
+       "title": "Task 1"
+      }
+     ]
+    },
+    {
+     "admitted": true,
+     "live": [
+      {
+       "expires_ms": 1800000900000,
+       "state": "running",
+       "task": "7a5c0000-0000-4000-8000-000000000001",
+       "title": "Task 1"
+      }
+     ]
+    },
+    {
+     "admitted": true,
+     "live": [
+      {
+       "expires_ms": 1800000900000,
+       "state": "running",
+       "task": "7a5c0000-0000-4000-8000-000000000001",
+       "title": "Task 1"
+      }
+     ]
+    },
+    {
+     "ack": "ok"
+    },
+    {
+     "admitted": false,
+     "live": [
+      {
+       "expires_ms": 1800000900000,
+       "state": "running",
+       "task": "7a5c0000-0000-4000-8000-000000000001",
+       "title": "Task 1"
+      }
+     ]
+    },
+    {
+     "error": null,
+     "notice": {
+      "deadline_ms": 1800000400000,
+      "export_id": "e020a414-cbda-53b5-b535-8ffaa3e24bcf",
+      "issued": 1800000100.0,
+      "observed": {
+       "7a5c0000-0000-4000-8000-000000000002": "8325aa32cb640f286c4c1ceba7691796470665006896536a59b074e8d2da8412"
+      },
+      "parent": "7a5c0000-0000-4000-8000-000000000002",
+      "running": true,
+      "source_timer_id": "work-status",
+      "states": {
+       "7a5c0000-0000-4000-8000-000000000002": "running"
+      },
+      "text": "🔵 Started · Task 2",
+      "until": 1800000400.0
+     },
+     "withdrawn": []
+    },
+    {
+     "admitted": false,
+     "live": [
+      {
+       "expires_ms": 1800000900000,
+       "state": "running",
+       "task": "7a5c0000-0000-4000-8000-000000000002",
+       "title": "Changed"
+      }
+     ]
+    },
+    {
+     "admitted": false,
+     "live": [
+      {
+       "expires_ms": 1800000900000,
+       "state": "running",
+       "task": "7a5c0000-0000-4000-8000-000000000002",
+       "title": "Task 2"
+      }
+     ]
+    },
+    {
+     "error": null,
+     "notice": {
+      "deadline_ms": 1800000702000,
+      "export_id": "e4b2d462-3304-522c-abbf-7a9df77ebe72",
+      "issued": 1800000402.0,
+      "observed": {
+       "7a5c0000-0000-4000-8000-000000000002": "8325aa32cb640f286c4c1ceba7691796470665006896536a59b074e8d2da8412"
+      },
+      "parent": "7a5c0000-0000-4000-8000-000000000002",
+      "running": true,
+      "source_timer_id": "work-status",
+      "states": {
+       "7a5c0000-0000-4000-8000-000000000002": "running"
+      },
+      "text": "🔵 Started · Task 2",
+      "until": 1800000702.0
+     },
+     "withdrawn": [
+      "e020a414-cbda-53b5-b535-8ffaa3e24bcf"
+     ]
+    }
+   ],
+   "name": "admission",
+   "steps": [
+    {
+     "at": 0,
+     "free": true,
+     "op": "observe",
+     "rows": [
+      {
+       "expires_ms": 1800000900000,
+       "state": "running",
+       "task": "7a5c0000-0000-4000-8000-000000000001",
+       "title": "Task 1"
+      }
+     ],
+     "transit": false
+    },
+    {
+     "at": 10,
+     "deadline_shift": 1,
+     "enabled": true,
+     "notice": 0,
+     "op": "admit",
+     "rows": null
+    },
+    {
+     "at": 10,
+     "deadline_shift": 0,
+     "enabled": false,
+     "notice": 0,
+     "op": "admit",
+     "rows": null
+    },
+    {
+     "at": 10,
+     "deadline_shift": 0,
+     "enabled": true,
+     "notice": 0,
+     "op": "admit",
+     "rows": null
+    },
+    {
+     "at": 11,
+     "deadline_shift": 0,
+     "enabled": true,
+     "notice": 0,
+     "op": "admit",
+     "rows": null
+    },
+    {
+     "at": 20,
+     "ids": true,
+     "notice": 0,
+     "op": "ack",
+     "outcome": "delivered",
+     "stamp": 15
+    },
+    {
+     "at": 21,
+     "deadline_shift": 0,
+     "enabled": true,
+     "notice": 0,
+     "op": "admit",
+     "rows": null
+    },
+    {
+     "at": 100,
+     "free": true,
+     "op": "observe",
+     "rows": [
+      {
+       "expires_ms": 1800000900000,
+       "state": "running",
+       "task": "7a5c0000-0000-4000-8000-000000000002",
+       "title": "Task 2"
+      }
+     ],
+     "transit": false
+    },
+    {
+     "at": 150,
+     "deadline_shift": 0,
+     "enabled": true,
+     "notice": 1,
+     "op": "admit",
+     "rows": [
+      {
+       "expires_ms": 1800000900000,
+       "state": "running",
+       "task": "7a5c0000-0000-4000-8000-000000000002",
+       "title": "Changed"
+      }
+     ]
+    },
+    {
+     "at": 401,
+     "deadline_shift": 0,
+     "enabled": true,
+     "notice": 1,
+     "op": "admit",
+     "rows": null
+    },
+    {
+     "at": 402,
+     "free": true,
+     "op": "observe",
+     "rows": [
+      {
+       "expires_ms": 1800000900000,
+       "state": "running",
+       "task": "7a5c0000-0000-4000-8000-000000000002",
+       "title": "Task 2"
+      }
+     ],
+     "transit": false
+    }
+   ]
+  },
+  {
+   "expect": [
+    {
+     "error": null,
+     "notice": {
+      "deadline_ms": 1800000300000,
+      "export_id": "2a72a24a-58c0-57bc-991b-bcc59bd1e3e7",
+      "issued": 1800000000.0,
+      "observed": {
+       "7a5c0000-0000-4000-8000-000000000001": "c4a0eef5c2368d0806b2bc8fdd79ee8db7e35e2d019f487f39c5d93a76ac8ab6"
+      },
+      "parent": "7a5c0000-0000-4000-8000-000000000001",
+      "running": true,
+      "source_timer_id": "work-status",
+      "states": {
+       "7a5c0000-0000-4000-8000-000000000001": "running"
+      },
+      "text": "🔵 Started · Task 1",
+      "until": 1800000300.0
+     },
+     "withdrawn": []
+    },
+    {
+     "admitted": true,
+     "live": [
+      {
+       "expires_ms": 1800000900000,
+       "state": "running",
+       "task": "7a5c0000-0000-4000-8000-000000000001",
+       "title": "Task 1"
+      }
+     ]
+    },
+    {
+     "error": null,
+     "notice": {
+      "deadline_ms": 1800000330000,
+      "export_id": "8049d58a-2220-5a61-94e3-2c45c17dc219",
+      "issued": 1800000030.0,
+      "observed": {
+       "7a5c0000-0000-4000-8000-000000000001": "b11d772e0cb2d10f082f18498fae4e9f96f577cb7c67643a5e1665d0a54bb105"
+      },
+      "parent": "7a5c0000-0000-4000-8000-000000000001",
+      "running": true,
+      "source_timer_id": "work-status",
+      "states": {
+       "7a5c0000-0000-4000-8000-000000000001": "running"
+      },
+      "text": "🔵 Started · Other",
+      "until": 1800000330.0
+     },
+     "withdrawn": [
+      "2a72a24a-58c0-57bc-991b-bcc59bd1e3e7"
+     ]
+    },
+    {
+     "error": null,
+     "notice": {
+      "deadline_ms": 1800000360000,
+      "export_id": "6ae7d1aa-12f4-5134-aafd-154ec9f2822f",
+      "issued": 1800000060.0,
+      "observed": {
+       "7a5c0000-0000-4000-8000-000000000001": "c4a0eef5c2368d0806b2bc8fdd79ee8db7e35e2d019f487f39c5d93a76ac8ab6"
+      },
+      "parent": "7a5c0000-0000-4000-8000-000000000001",
+      "running": true,
+      "source_timer_id": "work-status",
+      "states": {
+       "7a5c0000-0000-4000-8000-000000000001": "running"
+      },
+      "text": "🔵 Started · Task 1",
+      "until": 1800000360.0
+     },
+     "withdrawn": [
+      "8049d58a-2220-5a61-94e3-2c45c17dc219"
+     ]
+    },
+    {
+     "error": null,
+     "notice": {
+      "deadline_ms": 1800000420000,
+      "export_id": "dae9f147-b13b-56d7-b35e-0ecf4c13f1ce",
+      "issued": 1800000120.0,
+      "observed": {
+       "7a5c0000-0000-4000-8000-000000000001": "c4a0eef5c2368d0806b2bc8fdd79ee8db7e35e2d019f487f39c5d93a76ac8ab6"
+      },
+      "parent": "7a5c0000-0000-4000-8000-000000000001",
+      "running": true,
+      "source_timer_id": "work-status",
+      "states": {
+       "7a5c0000-0000-4000-8000-000000000001": "running"
+      },
+      "text": "🔵 Started · Task 1",
+      "until": 1800000420.0
+     },
+     "withdrawn": []
+    },
+    {
+     "error": null,
+     "notice": {
+      "deadline_ms": 1800000500000,
+      "export_id": "20303d07-3f32-5f42-a206-f459e500166e",
+      "issued": 1800000200.0,
+      "observed": {
+       "7a5c0000-0000-4000-8000-000000000001": "69cad3bac3b5c3e46e96520e2c7e32e746a918203b33d1b771eeec6c65851ede"
+      },
+      "parent": "7a5c0000-0000-4000-8000-000000000001",
+      "running": true,
+      "source_timer_id": "work-status",
+      "states": {
+       "7a5c0000-0000-4000-8000-000000000001": "running"
+      },
+      "text": "🔵 Started · Third",
+      "until": 1800000500.0
+     },
+     "withdrawn": [
+      "6ae7d1aa-12f4-5134-aafd-154ec9f2822f",
+      "dae9f147-b13b-56d7-b35e-0ecf4c13f1ce"
+     ]
+    }
+   ],
+   "name": "claimed_notice_fenced_when_withdrawn",
+   "steps": [
+    {
+     "at": 0,
+     "free": true,
+     "op": "observe",
+     "rows": [
+      {
+       "expires_ms": 1800000900000,
+       "state": "running",
+       "task": "7a5c0000-0000-4000-8000-000000000001",
+       "title": "Task 1"
+      }
+     ],
+     "transit": false
+    },
+    {
+     "at": 5,
+     "deadline_shift": 0,
+     "enabled": true,
+     "notice": 0,
+     "op": "admit",
+     "rows": null
+    },
+    {
+     "at": 30,
+     "free": true,
+     "op": "observe",
+     "rows": [
+      {
+       "expires_ms": 1800000900000,
+       "state": "running",
+       "task": "7a5c0000-0000-4000-8000-000000000001",
+       "title": "Other"
+      }
+     ],
+     "transit": false
+    },
+    {
+     "at": 60,
+     "free": true,
+     "op": "observe",
+     "rows": [
+      {
+       "expires_ms": 1800000900000,
+       "state": "running",
+       "task": "7a5c0000-0000-4000-8000-000000000001",
+       "title": "Task 1"
+      }
+     ],
+     "transit": false
+    },
+    {
+     "at": 120,
+     "free": true,
+     "op": "observe",
+     "rows": [
+      {
+       "expires_ms": 1800000900000,
+       "state": "running",
+       "task": "7a5c0000-0000-4000-8000-000000000001",
+       "title": "Task 1"
+      }
+     ],
+     "transit": false
+    },
+    {
+     "at": 200,
+     "free": true,
+     "op": "observe",
+     "rows": [
+      {
+       "expires_ms": 1800000900000,
+       "state": "running",
+       "task": "7a5c0000-0000-4000-8000-000000000001",
+       "title": "Third"
+      }
+     ],
+     "transit": false
+    }
+   ]
+  },
+  {
+   "expect": [
+    {
+     "error": null,
+     "notice": {
+      "deadline_ms": 1800000300000,
+      "export_id": "2a72a24a-58c0-57bc-991b-bcc59bd1e3e7",
+      "issued": 1800000000.0,
+      "observed": {
+       "7a5c0000-0000-4000-8000-000000000001": "c4a0eef5c2368d0806b2bc8fdd79ee8db7e35e2d019f487f39c5d93a76ac8ab6"
+      },
+      "parent": "7a5c0000-0000-4000-8000-000000000001",
+      "running": true,
+      "source_timer_id": "work-status",
+      "states": {
+       "7a5c0000-0000-4000-8000-000000000001": "running"
+      },
+      "text": "🔵 Started · Task 1",
+      "until": 1800000300.0
+     },
+     "withdrawn": []
+    },
+    {
+     "ack": "ok"
+    },
+    {
+     "error": null,
+     "notice": null,
+     "withdrawn": []
+    },
+    {
+     "error": null,
+     "notice": {
+      "deadline_ms": 1800000420000,
+      "export_id": "dae9f147-b13b-56d7-b35e-0ecf4c13f1ce",
+      "issued": 1800000120.0,
+      "observed": {
+       "7a5c0000-0000-4000-8000-000000000001": "e413e692a1b5baaa204d25a8e3b223f41644afae3703a14ec15192a28370d5ff"
+      },
+      "parent": "7a5c0000-0000-4000-8000-000000000001",
+      "running": true,
+      "source_timer_id": "work-status",
+      "states": {
+       "7a5c0000-0000-4000-8000-000000000001": "running"
+      },
+      "text": "🔵 Started · Next",
+      "until": 1800000420.0
+     },
+     "withdrawn": []
+    },
+    {
+     "ack": "ok"
+    },
+    {
+     "error": null,
+     "notice": null,
+     "withdrawn": []
+    },
+    {
+     "error": null,
+     "notice": {
+      "deadline_ms": 1800000540000,
+      "export_id": "03551075-ea16-5d1c-b1ed-be0e6fa326bf",
+      "issued": 1800000240.0,
+      "observed": {
+       "7a5c0000-0000-4000-8000-000000000001": "c116bdd4e91de7eceb29568f8b58f507f16443cec0168e5edf1f38b129ee9b7f"
+      },
+      "parent": "7a5c0000-0000-4000-8000-000000000001",
+      "running": true,
+      "source_timer_id": "work-status",
+      "states": {
+       "7a5c0000-0000-4000-8000-000000000001": "running"
+      },
+      "text": "🔵 Started · Last",
+      "until": 1800000540.0
+     },
+     "withdrawn": []
+    },
+    {
+     "ack": "ok"
+    },
+    {
+     "error": null,
+     "notice": {
+      "deadline_ms": 1800000600000,
+      "export_id": "9573b14b-f6e7-584c-be0d-6c02d5c95fd0",
+      "issued": 1800000300.0,
+      "observed": {
+       "7a5c0000-0000-4000-8000-000000000001": "c116bdd4e91de7eceb29568f8b58f507f16443cec0168e5edf1f38b129ee9b7f"
+      },
+      "parent": "7a5c0000-0000-4000-8000-000000000001",
+      "running": true,
+      "source_timer_id": "work-status",
+      "states": {
+       "7a5c0000-0000-4000-8000-000000000001": "running"
+      },
+      "text": "🔵 Started · Last",
+      "until": 1800000600.0
+     },
+     "withdrawn": []
+    }
+   ],
+   "name": "uncertain_and_unstamped_receipts",
+   "steps": [
+    {
+     "at": 0,
+     "free": true,
+     "op": "observe",
+     "rows": [
+      {
+       "expires_ms": 1800000900000,
+       "state": "running",
+       "task": "7a5c0000-0000-4000-8000-000000000001",
+       "title": "Task 1"
+      }
+     ],
+     "transit": false
+    },
+    {
+     "at": 5,
+     "ids": true,
+     "notice": 0,
+     "op": "ack",
+     "outcome": "uncertain",
+     "stamp": null
+    },
+    {
+     "at": 60,
+     "free": true,
+     "op": "observe",
+     "rows": [
+      {
+       "expires_ms": 1800000900000,
+       "state": "running",
+       "task": "7a5c0000-0000-4000-8000-000000000001",
+       "title": "Task 1"
+      }
+     ],
+     "transit": false
+    },
+    {
+     "at": 120,
+     "free": true,
+     "op": "observe",
+     "rows": [
+      {
+       "expires_ms": 1800000900000,
+       "state": "running",
+       "task": "7a5c0000-0000-4000-8000-000000000001",
+       "title": "Next"
+      }
+     ],
+     "transit": false
+    },
+    {
+     "at": 125,
+     "ids": true,
+     "notice": 1,
+     "op": "ack",
+     "outcome": "delivered",
+     "stamp": null
+    },
+    {
+     "at": 180,
+     "free": true,
+     "op": "observe",
+     "rows": [
+      {
+       "expires_ms": 1800000900000,
+       "state": "running",
+       "task": "7a5c0000-0000-4000-8000-000000000001",
+       "title": "Next"
+      }
+     ],
+     "transit": false
+    },
+    {
+     "at": 240,
+     "free": true,
+     "op": "observe",
+     "rows": [
+      {
+       "expires_ms": 1800000900000,
+       "state": "running",
+       "task": "7a5c0000-0000-4000-8000-000000000001",
+       "title": "Last"
+      }
+     ],
+     "transit": false
+    },
+    {
+     "at": 245,
+     "ids": false,
+     "notice": 2,
+     "op": "ack",
+     "outcome": "failed",
+     "stamp": null
+    },
+    {
+     "at": 300,
+     "free": true,
+     "op": "observe",
+     "rows": [
+      {
+       "expires_ms": 1800000900000,
+       "state": "running",
+       "task": "7a5c0000-0000-4000-8000-000000000001",
+       "title": "Last"
+      }
+     ],
+     "transit": false
+    }
+   ]
+  },
+  {
+   "expect": [
+    {
+     "error": null,
+     "notice": {
+      "deadline_ms": 1800000300000,
+      "export_id": "2a72a24a-58c0-57bc-991b-bcc59bd1e3e7",
+      "issued": 1800000000.0,
+      "observed": {
+       "7a5c0000-0000-4000-8000-000000000001": "c4a0eef5c2368d0806b2bc8fdd79ee8db7e35e2d019f487f39c5d93a76ac8ab6"
+      },
+      "parent": "7a5c0000-0000-4000-8000-000000000001",
+      "running": true,
+      "source_timer_id": "work-status",
+      "states": {
+       "7a5c0000-0000-4000-8000-000000000001": "running"
+      },
+      "text": "🔵 Started · Task 1",
+      "until": 1800000300.0
+     },
+     "withdrawn": []
+    },
+    {
+     "error": null,
+     "notice": {
+      "deadline_ms": 1800000330000,
+      "export_id": "8049d58a-2220-5a61-94e3-2c45c17dc219",
+      "issued": 1800000030.0,
+      "observed": {
+       "7a5c0000-0000-4000-8000-000000000001": "43387327d08acb2c11a9f24185f776c018a91b575dea07c9d5e81fe508dd73e3"
+      },
+      "parent": "7a5c0000-0000-4000-8000-000000000001",
+      "running": true,
+      "source_timer_id": "work-status",
+      "states": {
+       "7a5c0000-0000-4000-8000-000000000001": "running"
+      },
+      "text": "🔵 Started · Changed",
+      "until": 1800000330.0
+     },
+     "withdrawn": [
+      "2a72a24a-58c0-57bc-991b-bcc59bd1e3e7"
+     ]
+    },
+    {
+     "ack": "ok"
+    },
+    {
+     "error": null,
+     "notice": {
+      "deadline_ms": 1800000700000,
+      "export_id": "f2763e55-8db5-570d-a1fd-0970ea398dba",
+      "issued": 1800000400.0,
+      "observed": {
+       "7a5c0000-0000-4000-8000-000000000001": "43387327d08acb2c11a9f24185f776c018a91b575dea07c9d5e81fe508dd73e3"
+      },
+      "parent": "7a5c0000-0000-4000-8000-000000000001",
+      "running": true,
+      "source_timer_id": "work-status",
+      "states": {
+       "7a5c0000-0000-4000-8000-000000000001": "running"
+      },
+      "text": "🔵 Started · Changed",
+      "until": 1800000700.0
+     },
+     "withdrawn": [
+      "8049d58a-2220-5a61-94e3-2c45c17dc219"
+     ]
+    }
+   ],
+   "name": "late_receipt_on_withdrawn",
+   "steps": [
+    {
+     "at": 0,
+     "free": true,
+     "op": "observe",
+     "rows": [
+      {
+       "expires_ms": 1800000900000,
+       "state": "running",
+       "task": "7a5c0000-0000-4000-8000-000000000001",
+       "title": "Task 1"
+      }
+     ],
+     "transit": false
+    },
+    {
+     "at": 30,
+     "free": true,
+     "op": "observe",
+     "rows": [
+      {
+       "expires_ms": 1800000900000,
+       "state": "running",
+       "task": "7a5c0000-0000-4000-8000-000000000001",
+       "title": "Changed"
+      }
+     ],
+     "transit": false
+    },
+    {
+     "at": 40,
+     "ids": true,
+     "notice": 0,
+     "op": "ack",
+     "outcome": "delivered",
+     "stamp": 35
+    },
+    {
+     "at": 400,
+     "free": true,
+     "op": "observe",
+     "rows": [
+      {
+       "expires_ms": 1800000900000,
+       "state": "running",
+       "task": "7a5c0000-0000-4000-8000-000000000001",
+       "title": "Changed"
+      }
+     ],
+     "transit": false
+    }
+   ]
+  },
+  {
+   "expect": [
+    {
+     "error": null,
+     "notice": null,
+     "withdrawn": []
+    },
+    {
+     "error": null,
+     "notice": null,
+     "withdrawn": []
+    },
+    {
+     "error": null,
+     "notice": {
+      "deadline_ms": 1800000500000,
+      "export_id": "20303d07-3f32-5f42-a206-f459e500166e",
+      "issued": 1800000200.0,
+      "observed": {
+       "7a5c0000-0000-4000-8000-000000000001": "38c195b77d1db1b28aab424862c365c57cf3d61cef3bfa914fcae3410a0ce916"
+      },
+      "parent": "7a5c0000-0000-4000-8000-000000000001",
+      "running": false,
+      "source_timer_id": "work-status",
+      "states": {
+       "7a5c0000-0000-4000-8000-000000000001": "waiting"
+      },
+      "text": "🟡 Waiting · Task 1 · Responsibility unrecorded · Review again",
+      "until": 1800000500.0
+     },
+     "withdrawn": []
+    },
+    {
+     "error": null,
+     "notice": null,
+     "withdrawn": [
+      "20303d07-3f32-5f42-a206-f459e500166e"
+     ]
+    },
+    {
+     "error": null,
+     "notice": {
+      "deadline_ms": 1800001200000,
+      "export_id": "8ae97f27-bac2-5fdc-bbd9-92a56cdcfe23",
+      "issued": 1800000900.0,
+      "observed": {
+       "7a5c0000-0000-4000-8000-000000000001": "004a81eff15e9c066d461ce28ec468423015d9e06ce39b4c1de0a8ab09f61d6a"
+      },
+      "parent": "7a5c0000-0000-4000-8000-000000000001",
+      "running": false,
+      "source_timer_id": "work-status",
+      "states": {
+       "7a5c0000-0000-4000-8000-000000000001": "waiting"
+      },
+      "text": "🟡 Waiting · Task 1 · Responsibility unrecorded · Review last",
+      "until": 1800001200.0
+     },
+     "withdrawn": []
+    }
+   ],
+   "name": "baseline_kept_within_interval",
+   "steps": [
+    {
+     "at": 0,
+     "free": true,
+     "op": "observe",
+     "rows": [
+      {
+       "detail": "Review",
+       "state": "waiting",
+       "task": "7a5c0000-0000-4000-8000-000000000001",
+       "title": "Task 1"
+      }
+     ],
+     "transit": false
+    },
+    {
+     "at": 100,
+     "free": true,
+     "op": "observe",
+     "rows": [
+      {
+       "detail": "Review",
+       "state": "waiting",
+       "task": "7a5c0000-0000-4000-8000-000000000001",
+       "title": "Task 1"
+      }
+     ],
+     "transit": false
+    },
+    {
+     "at": 200,
+     "free": true,
+     "op": "observe",
+     "rows": [
+      {
+       "detail": "Review again",
+       "state": "waiting",
+       "task": "7a5c0000-0000-4000-8000-000000000001",
+       "title": "Task 1"
+      }
+     ],
+     "transit": false
+    },
+    {
+     "at": 800,
+     "free": true,
+     "op": "observe",
+     "rows": [
+      {
+       "detail": "Review later",
+       "state": "waiting",
+       "task": "7a5c0000-0000-4000-8000-000000000001",
+       "title": "Task 1"
+      }
+     ],
+     "transit": false
+    },
+    {
+     "at": 900,
+     "free": true,
+     "op": "observe",
+     "rows": [
+      {
+       "detail": "Review last",
+       "state": "waiting",
+       "task": "7a5c0000-0000-4000-8000-000000000001",
+       "title": "Task 1"
+      }
+     ],
+     "transit": false
+    }
+   ]
+  },
+  {
+   "expect": [
+    {
+     "error": null,
+     "notice": {
+      "deadline_ms": 1800000300000,
+      "export_id": "2a72a24a-58c0-57bc-991b-bcc59bd1e3e7",
+      "issued": 1800000000.0,
+      "observed": {
+       "7a5c0000-0000-4000-8000-000000000001": "c4a0eef5c2368d0806b2bc8fdd79ee8db7e35e2d019f487f39c5d93a76ac8ab6"
+      },
+      "parent": "7a5c0000-0000-4000-8000-000000000001",
+      "running": true,
+      "source_timer_id": "work-status",
+      "states": {
+       "7a5c0000-0000-4000-8000-000000000001": "running"
+      },
+      "text": "🔵 Started · Task 1",
+      "until": 1800000300.0
+     },
+     "withdrawn": []
+    },
+    {
+     "error": "ValueError",
+     "notice": null,
+     "withdrawn": []
+    },
+    {
+     "error": "ValueError",
+     "notice": null,
+     "withdrawn": []
+    },
+    {
+     "error": "ValueError",
+     "notice": null,
+     "withdrawn": []
+    },
+    {
+     "error": "ValueError",
+     "notice": null,
+     "withdrawn": []
+    },
+    {
+     "error": "ValueError",
+     "notice": null,
+     "withdrawn": []
+    },
+    {
+     "error": "ValueError",
+     "notice": null,
+     "withdrawn": []
+    },
+    {
+     "error": "ValueError",
+     "notice": null,
+     "withdrawn": []
+    },
+    {
+     "error": "ValueError",
+     "notice": null,
+     "withdrawn": []
+    },
+    {
+     "error": "ValueError",
+     "notice": null,
+     "withdrawn": []
+    },
+    {
+     "error": null,
+     "notice": {
+      "deadline_ms": 1800000400000,
+      "export_id": "782b021f-270f-555a-a816-667ee1389d8f",
+      "issued": 1800000100.0,
+      "observed": {
+       "7a5c0000-0000-4000-8000-000000000001": "66c4bcf937a6ca89934b0acec0891811337d0871d65bcc6fa70e75e855df7d32"
+      },
+      "parent": "7a5c0000-0000-4000-8000-000000000001",
+      "running": true,
+      "source_timer_id": "work-status",
+      "states": {
+       "7a5c0000-0000-4000-8000-000000000001": "running"
+      },
+      "text": "🔵 Started · Ünïcödé · ok ✓ 🚀",
+      "until": 1800000400.0
+     },
+     "withdrawn": [
+      "2a72a24a-58c0-57bc-991b-bcc59bd1e3e7"
+     ]
+    }
+   ],
+   "name": "invalid_pages_change_nothing",
+   "steps": [
+    {
+     "at": 0,
+     "free": true,
+     "op": "observe",
+     "rows": [
+      {
+       "expires_ms": 1800000900000,
+       "state": "running",
+       "task": "7a5c0000-0000-4000-8000-000000000001",
+       "title": "Task 1"
+      }
+     ],
+     "transit": false
+    },
+    {
+     "at": 10,
+     "free": true,
+     "op": "observe",
+     "rows": [
+      {
+       "expires_ms": 1800000900000,
+       "state": "running",
+       "task": "not-a-uuid",
+       "title": "x"
+      }
+     ],
+     "transit": false
+    },
+    {
+     "at": 20,
+     "free": true,
+     "op": "observe",
+     "rows": [
+      {
+       "state": "running",
+       "task": "7a5c0000-0000-4000-8000-000000000001",
+       "title": "Task 1"
+      }
+     ],
+     "transit": false
+    },
+    {
+     "at": 30,
+     "free": true,
+     "op": "observe",
+     "rows": [
+      {
+       "expires_ms": 1800000900000,
+       "state": "unknown",
+       "task": "7a5c0000-0000-4000-8000-000000000001",
+       "title": "Task 1"
+      }
+     ],
+     "transit": false
+    },
+    {
+     "at": 40,
+     "free": true,
+     "op": "observe",
+     "rows": [
+      {
+       "expires_ms": 1800000900000,
+       "state": "running",
+       "task": "7a5c0000-0000-4000-8000-000000000001",
+       "title": " "
+      }
+     ],
+     "transit": false
+    },
+    {
+     "at": 50,
+     "free": true,
+     "op": "observe",
+     "rows": [
+      {
+       "expires_ms": 1800000900000,
+       "state": "running",
+       "task": "7a5c0000-0000-4000-8000-000000000001",
+       "title": "Tab\there"
+      }
+     ],
+     "transit": false
+    },
+    {
+     "at": 60,
+     "free": true,
+     "op": "observe",
+     "rows": [
+      {
+       "expires_ms": 1800000900000,
+       "progress_ms": 1800000061000,
+       "state": "running",
+       "task": "7a5c0000-0000-4000-8000-000000000001",
+       "title": "Task 1"
+      }
+     ],
+     "transit": false
+    },
+    {
+     "at": 70,
+     "free": true,
+     "op": "observe",
+     "rows": [
+      {
+       "expires_ms": 1800000900000,
+       "state": "running",
+       "task": "7a5c0000-0000-4000-8000-000000000001",
+       "title": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx"
+      }
+     ],
+     "transit": false
+    },
+    {
+     "at": 80,
+     "free": true,
+     "op": "observe",
+     "rows": [
+      {
+       "expires_ms": 1800000900000,
+       "state": "running",
+       "task": "7a5c0000-0000-4000-8000-000000000001",
+       "title": "Task 1"
+      },
+      {
+       "expires_ms": 1800000900000,
+       "state": "running",
+       "task": "7a5c0000-0000-4000-8000-000000000001",
+       "title": "Task 1"
+      }
+     ],
+     "transit": false
+    },
+    {
+     "at": 90,
+     "free": true,
+     "op": "observe",
+     "rows": [
+      {
+       "expires_ms": 1800000900000,
+       "progress_ms": true,
+       "state": "running",
+       "task": "7a5c0000-0000-4000-8000-000000000001",
+       "title": "Task 1"
+      }
+     ],
+     "transit": false
+    },
+    {
+     "at": 100,
+     "free": true,
+     "op": "observe",
+     "rows": [
+      {
+       "expires_ms": 1800000900000,
+       "state": "running",
+       "task": "7a5c0000-0000-4000-8000-000000000001",
+       "title": "Ünïcödé · ok ✓ 🚀"
+      }
+     ],
+     "transit": false
+    }
+   ]
+  },
+  {
+   "expect": [
+    {
+     "error": null,
+     "notice": {
+      "deadline_ms": 1800000005000,
+      "export_id": "2a72a24a-58c0-57bc-991b-bcc59bd1e3e7",
+      "issued": 1800000000.0,
+      "observed": {
+       "7a5c0000-0000-4000-8000-000000000001": "c4a0eef5c2368d0806b2bc8fdd79ee8db7e35e2d019f487f39c5d93a76ac8ab6"
+      },
+      "parent": "7a5c0000-0000-4000-8000-000000000001",
+      "running": true,
+      "source_timer_id": "work-status",
+      "states": {
+       "7a5c0000-0000-4000-8000-000000000001": "running"
+      },
+      "text": "🔵 Started · Task 1",
+      "until": 1800000005.0
+     },
+     "withdrawn": []
+    },
+    {
+     "error": null,
+     "notice": null,
+     "withdrawn": [
+      "2a72a24a-58c0-57bc-991b-bcc59bd1e3e7"
+     ]
+    }
+   ],
+   "name": "expired_rows_dropped",
+   "steps": [
+    {
+     "at": 0,
+     "free": true,
+     "op": "observe",
+     "rows": [
+      {
+       "expires_ms": 1800000005000,
+       "state": "running",
+       "task": "7a5c0000-0000-4000-8000-000000000001",
+       "title": "Task 1"
+      },
+      {
+       "detail": "Hold",
+       "expires_ms": 1800000050000,
+       "state": "waiting",
+       "task": "7a5c0000-0000-4000-8000-000000000002",
+       "title": "Task 2"
+      }
+     ],
+     "transit": false
+    },
+    {
+     "at": 60,
+     "free": true,
+     "op": "observe",
+     "rows": [
+      {
+       "expires_ms": 1800000005000,
+       "state": "running",
+       "task": "7a5c0000-0000-4000-8000-000000000001",
+       "title": "Task 1"
+      },
+      {
+       "detail": "Hold",
+       "expires_ms": 1800000050000,
+       "state": "waiting",
+       "task": "7a5c0000-0000-4000-8000-000000000002",
+       "title": "Task 2"
+      }
+     ],
+     "transit": false
+    }
+   ]
+  },
+  {
+   "background": true,
+   "expect": [
+    {
+     "deadline_ms": 1800000300000,
+     "source_timer_id": "work-status"
+    },
+    {
+     "admitted": true,
+     "live": []
+    },
+    {
+     "admitted": false,
+     "live": []
+    },
+    {
+     "admitted": false,
+     "live": null
+    },
+    {
+     "admitted": true,
+     "live": []
+    },
+    {
+     "admitted": false,
+     "live": []
+    }
+   ],
+   "name": "background_post",
+   "steps": [
+    {
+     "at": 0,
+     "key": "codex-coordinator-background-1800000000-aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+     "op": "post"
+    },
+    {
+     "at": 1,
+     "deadline_shift": 0,
+     "enabled": true,
+     "notice": 0,
+     "op": "admit",
+     "rows": null
+    },
+    {
+     "at": 299,
+     "deadline_shift": 0,
+     "enabled": false,
+     "notice": 0,
+     "op": "admit",
+     "rows": null
+    },
+    {
+     "at": 299,
+     "deadline_shift": 0,
+     "enabled": true,
+     "notice": 0,
+     "op": "admit",
+     "rows": "disabled"
+    },
+    {
+     "at": 299,
+     "deadline_shift": 0,
+     "enabled": true,
+     "notice": 0,
+     "op": "admit",
+     "rows": null
+    },
+    {
+     "at": 300,
+     "deadline_shift": 0,
+     "enabled": true,
+     "notice": 0,
+     "op": "admit",
+     "rows": null
+    }
+   ]
+  },
+  {
+   "background": true,
+   "expect": [
+    {
+     "deadline_ms": 300000,
+     "source_timer_id": "work-status"
+    },
+    {
+     "admitted": false,
+     "live": []
+    }
+   ],
+   "name": "background_post_bad_key",
+   "steps": [
+    {
+     "at": 0,
+     "key": "codex-coordinator-background-123-aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+     "op": "post"
+    },
+    {
+     "at": 1,
+     "deadline_shift": 0,
+     "enabled": true,
+     "notice": 0,
+     "op": "admit",
+     "rows": null
+    }
+   ]
+  },
+  {
+   "background": true,
+   "expect": [
+    {
+     "deadline_ms": 1800000400000,
+     "source_timer_id": "work-status"
+    },
+    {
+     "admitted": false,
+     "live": []
+    },
+    {
+     "admitted": true,
+     "live": []
+    }
+   ],
+   "name": "background_post_future",
+   "steps": [
+    {
+     "at": 0,
+     "key": "codex-coordinator-background-1800000100-bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+     "op": "post"
+    },
+    {
+     "at": 50,
+     "deadline_shift": 0,
+     "enabled": true,
+     "notice": 0,
+     "op": "admit",
+     "rows": null
+    },
+    {
+     "at": 150,
+     "deadline_shift": 0,
+     "enabled": true,
+     "notice": 0,
+     "op": "admit",
+     "rows": null
+    }
+   ]
+  }
+ ],
+ "source": "compat/v1_runtime/work_notices.py, work_delivery.py, ledger.py (enqueue_post, acknowledge)",
+ "t0": 1800000000
+}

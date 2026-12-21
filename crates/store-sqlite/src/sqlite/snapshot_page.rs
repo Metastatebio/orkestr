@@ -71,11 +71,20 @@ pub(crate) fn snapshot_message(r: &SqliteRow) -> Result<Message> {
             .get::<Option<String>, _>("reply_to")
             .and_then(|json| serde_json::from_str::<crate::intake::ReplyContext>(&json).ok())
             .and_then(crate::intake::ReplyContext::quote),
-        // The adapter mirrors only web/API traffic. Preserve coordinator
-        // inputs in history but keep them out of that delivery path.
+        // A WhatsApp intake or re-admission must never be mirrored as web traffic.
         origin: Some(
             r.get::<Option<String>, _>("coordinator_disposition")
-                .unwrap_or_else(|| message_origin(r.get("request_key")).into()),
+                .unwrap_or_else(|| {
+                    let key: &str = r.get("request_key");
+                    use crate::whatsapp_ingress::{INGRESS_REQUEST_PREFIX, READMIT_REQUEST_PREFIX};
+                    if key.starts_with(INGRESS_REQUEST_PREFIX)
+                        || key.starts_with(READMIT_REQUEST_PREFIX)
+                    {
+                        "whatsapp".into()
+                    } else {
+                        message_origin(key).into()
+                    }
+                }),
         ),
         revisions: crate::message_revisions::snapshot_state(r),
         retry_of: r

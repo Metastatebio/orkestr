@@ -349,9 +349,7 @@ async fn release_one(tx: &mut SqliteConnection, held: &Held) -> Result<Option<Re
     let owner = OwnerId(held.owner.parse().map_err(db)?);
     let conversation = ConversationId(held.hold.conversation_id.parse().map_err(db)?);
     let mut point = sqlx::Connection::begin(&mut *tx).await.map_err(db)?;
-    let deleted = sqlx::query("DELETE FROM production_held_inputs WHERE event_id=? AND boundary_event_id=? AND reason='stop_boundary'")
-        .bind(event).bind(boundary)
-        .execute(&mut *point).await.map_err(db)?.rows_affected();
+    let deleted = crate::whatsapp_egress::release_stop_hold(&mut point, event, boundary).await?;
     if deleted != 1 {
         point.rollback().await.map_err(db)?;
         return Ok(None);

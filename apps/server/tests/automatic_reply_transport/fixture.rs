@@ -173,6 +173,15 @@ impl Case {
     }
 
     pub async fn export_attachment(&self) -> String {
+        self.export_attachment_with_ids(Uuid::new_v4(), Uuid::new_v4())
+            .await
+    }
+
+    pub async fn export_attachment_with_ids(
+        &self,
+        manifest_id: Uuid,
+        reference_id: Uuid,
+    ) -> String {
         let digest = format!("{:x}", Sha256::digest(MEDIA));
         let source = AttachmentReference {
             reference_id: Uuid::new_v4(),
@@ -184,10 +193,9 @@ impl Case {
             state: AttachmentState::Available,
         };
         let target = AttachmentReference {
-            reference_id: Uuid::new_v4(),
+            reference_id,
             ..source.clone()
         };
-        let manifest_id = Uuid::new_v4();
         self.store
             .import_attachment_bundle_authenticated(
                 &self.token,

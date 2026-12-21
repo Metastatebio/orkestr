@@ -23,6 +23,7 @@ async fn post(
                 continuation_source_run_id: None,
                 author: Some(author),
                 retry_of: None,
+                local_origin: None,
                 whatsapp_ledger_reply: None,
                 owner_input_source: source,
             },
