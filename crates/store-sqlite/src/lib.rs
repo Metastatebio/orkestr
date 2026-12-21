@@ -204,9 +204,9 @@ async fn migrate_without_temp_files(options: SqliteConnectOptions) -> OpenResult
     let mut connection = sqlx::SqliteConnection::connect_with(&migration_options(options))
         .await
         .map_err(OpenError::db)?;
-    let migrated = sqlx::migrate!("./migrations").run(&mut connection).await;
+    let migrated = preflight::apply(&mut connection).await;
     let closed = connection.close().await;
-    migrated.map_err(OpenError::db)?;
+    migrated?;
     closed.map_err(OpenError::db)
 }
 fn digest(s: &str) -> String {
