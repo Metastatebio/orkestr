@@ -226,8 +226,8 @@ def initialize(raw, source, port):
     unprivileged()
     source, _ = package(source)
     home = fresh_path(raw, (source,))
-    free_port(port)
     control_path(home)
+    free_port(port)
     home.mkdir(mode=0o700)
     # Failure leaves a fresh diagnostic directory; never delete user state automatically.
     for name in ("data", "logs", "control", "releases", "provider-home"):

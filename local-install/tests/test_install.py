@@ -84,10 +84,13 @@ class InstallTests(unittest.TestCase):
         self.assertEqual(marker.read_text(), "synthetic existing state")
 
     def test_install_checks_control_socket_path_before_creating_home(self):
-        overhead = len(os.fsencode(self.root / "control/launcher.sock")) + 1
+        short = tempfile.TemporaryDirectory(prefix="v2i-", dir="/tmp")
+        self.addCleanup(short.cleanup)
+        base = Path(os.path.realpath(short.name))
+        overhead = len(os.fsencode(base / "control/launcher.sock")) + 1
         multibyte = "ä"
-        over_limit = self.root / ("x" * (100 - overhead - len(os.fsencode(multibyte))) + multibyte)
-        at_limit = self.root / ("y" * (99 - overhead))
+        over_limit = base / ("x" * (100 - overhead - len(os.fsencode(multibyte))) + multibyte)
+        at_limit = base / ("y" * (99 - overhead))
         self.assertEqual(len(os.fsencode(over_limit / "control/launcher.sock")), 100)
         self.assertEqual(len(os.fsencode(at_limit / "control/launcher.sock")), 99)
 
