@@ -24,7 +24,7 @@ use uuid::Uuid;
 
 pub use attachment::AttachmentClaim;
 pub(crate) use coverage::{
-    handover_cut_matches_in, open_cut_in, open_cut_member_in, open_handover_cut_in,
+    handover_cut_matches_in, no_cut_in, open_cut_in, open_cut_member_in, open_handover_cut_in,
     seal_latest_cut_in, unchanged_handback_in,
 };
 pub use coverage::{OpenCut, SealStatus, CORE_PRODUCER, LEGACY_OUTBOX, LEGACY_REDISCOVERY};

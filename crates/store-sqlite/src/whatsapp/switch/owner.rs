@@ -9,8 +9,9 @@ use super::{
     epoch_after, scalar, wire_id, Handback, Handover, RouteManifest, RouteOwner, SwitchOutcome,
 };
 use crate::whatsapp::egress::{
-    handover_cut_matches_in, open_cut_in, open_handover_cut_in, retire_sender, seal_latest_cut_in,
-    unchanged_handback_in, ExportDisposition, ReversalInventory, SealStatus, SendScope, SenderPeer,
+    handover_cut_matches_in, no_cut_in, open_cut_in, open_handover_cut_in, retire_sender,
+    seal_latest_cut_in, unchanged_handback_in, ExportDisposition, ReversalInventory, SealStatus,
+    SendScope, SenderPeer,
 };
 use crate::{db, Store};
 use orkestr_v2_application::{runtime::RuntimeStoreError, Result, StoreError};
@@ -92,7 +93,11 @@ impl Store {
             SwitchOutcome::Unchanged { .. } => false,
             SwitchOutcome::Refused { .. } => return Ok((outcome, PolicyEnrollment::default())),
         };
-        if moved {
+        // A restart under unchanged ownership re-checks the stored cut; an
+        // account Core owned before any cut existed opens the handover's cut
+        // now, which refuses (`handover_conflict`) while sends are unaccounted.
+        let open_now = moved || no_cut_in(&mut tx, account).await.map_err(runtime)?;
+        if open_now {
             let routes: Vec<(SendScope, String)> = manifest
                 .bindings
                 .iter()

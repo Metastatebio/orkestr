@@ -378,4 +378,61 @@ mod tests {
         );
         store.close().await;
     }
+
+    #[tokio::test]
+    async fn a_restart_of_a_core_owned_account_without_a_cut_opens_the_handover_cut() {
+        let scratch = crate::capability_registry::tests::Scratch::new();
+        let store = Store::open(&scratch.db()).await.unwrap();
+        let home = store
+            .setup("synthetic-owner", "synthetic-hash")
+            .await
+            .unwrap();
+        let (owner, _) = store.credentials("synthetic-owner").await.unwrap().unwrap();
+        let first = binding(
+            "fixture-binding-000",
+            "fixture-group-000@g.us",
+            &home.to_string(),
+        );
+        let manifest = RouteManifest {
+            format: MANIFEST_FORMAT.into(),
+            peer_rotation_from: None,
+            account_id: ACCOUNT.into(),
+            peer_id: format!("{:x}", Sha256::digest(b"synthetic leaf certificate")),
+            owner_id: owner.to_string(),
+            bindings: vec![first],
+        };
+        store.enroll_whatsapp_route(&manifest).await.unwrap();
+        // Core already owns the account and no cut was ever opened.
+        store
+            .switch_whatsapp_route(ACCOUNT, RouteOwner::Legacy, RouteOwner::Core)
+            .await
+            .unwrap();
+        assert!(store
+            .whatsapp_open_export_cut(ACCOUNT)
+            .await
+            .unwrap()
+            .is_none());
+        let handover = super::super::fixture_handover(&manifest, 9);
+        let (outcome, _) = store
+            .switch_whatsapp_route_with_cut(&manifest, &handover)
+            .await
+            .unwrap();
+        assert!(
+            matches!(outcome, SwitchOutcome::Unchanged { .. }),
+            "{outcome:?}"
+        );
+        let cut = store
+            .whatsapp_open_export_cut(ACCOUNT)
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(cut.generation, 9);
+        // A different handover afterwards is refused.
+        let other = super::super::fixture_handover(&manifest, 10);
+        let (outcome, _) = store
+            .switch_whatsapp_route_with_cut(&manifest, &other)
+            .await
+            .unwrap();
+        assert!(matches!(outcome, SwitchOutcome::Refused { .. }));
+    }
 }

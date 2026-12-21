@@ -194,6 +194,11 @@ pub(crate) async fn open_cut_member_in(
         .map(|row| (row.owner, row.conversation)))
 }
 
+/// Whether the account has never had an export cut.
+pub(crate) async fn no_cut_in(tx: &mut SqliteConnection, account: &str) -> Result<bool> {
+    Ok(latest_cut(tx, account).await?.is_none())
+}
+
 async fn latest_cut(tx: &mut SqliteConnection, account: &str) -> Result<Option<i64>> {
     sqlx::query_scalar("SELECT max(cut_generation) FROM whatsapp_export_cuts WHERE account_id=?")
         .bind(account)
