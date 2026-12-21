@@ -15,6 +15,10 @@ the request, including body extraction and OAuth checks. The
 WhatsApp reply goes through the thread's eligible native binding, if present.
 The Core metrics listener exposes cumulative operation and error counts.
 The MCP Events subscriptions are retired as recorded in the W4-06 inventory.
+SDK `initialize` and stateless `server/discover` return the same
+`instructions`. They steer clients to incremental reads through `changesCursor`
+and `read_changes`, one `send_message` per task, and a correlated
+`wait_for_reply` that backs off on `still_working`.
 
 The journal retains 10,000 changes per owner. The OAuth import can include the
 V1 owner journal window so a V1 cursor stays valid within the retained range.
