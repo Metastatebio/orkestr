@@ -72,7 +72,7 @@ require review at the resulting tier.
 | Tier | Scope | Review |
 |---|---|---|
 | T0 | Skill text and read-only watchers scoped to the proposing chat | CI and independent automated review |
-| T1 | New host-tool operations, egress, credential reads, cross-chat effects and owner alerts | Coordinator and independent review |
+| T1 | New host-tool operations, egress, credential reads, read-only host mounts (`fs:read:`), cross-chat effects, and owner alerts and notices (`core:deliver:operator-alert`, `host:deliver:owner-notice`) | Coordinator and independent review |
 | T2 | Root, spending, sending as the owner, credential writes or new secrets, train or broker changes, and bio-domain work | Direct owner approval |
 
 The lifecycle is `proposed → reviewed → installed → active ↔ disabled → retired`.

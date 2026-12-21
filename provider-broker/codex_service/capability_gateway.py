@@ -80,6 +80,11 @@ OPERATOR_ALERT_PERMISSION = 'core:deliver:operator-alert'
 OWNER_NOTICE_PERMISSION = 'host:deliver:owner-notice'
 OWNER_NOTICE_SOCKET = '/run/orkestr/owner-notice.sock'
 DELIVERY_READERS = {'platform.delivery-slo', 'platform.latency-report'}
+ROUTE_FORMAT = 'orkestr-monitor-route-v1'
+ROUTE_KEYS = (frozenset({'format', 'mode'}), frozenset({'format', 'mode', 'changed_at_ms', 'changed_by'}))
+ROUTE_ROW = re.compile(r'[a-z][a-z0-9-]{0,63}')
+ROUTE_BY = re.compile(r'[A-Za-z0-9][A-Za-z0-9._@-]{0,63}')
+MAX_ROUTE = 4096
 DELIVERY_READER = 'usr/libexec/orkestr-delivery-evidence'
 DELIVERY_MOUNTS = 'usr/libexec/orkestr-delivery-mounts.json'
 DELIVERY_PYTHON_IMPORTS = """
@@ -1422,11 +1427,69 @@ class Job:
                     pass  # The worker still stops and verifies the unit.
 
 
+class Route:
+    """Host route file that keeps gated watchers idle until it names Core.
+
+    A host shares this file with the legacy units that a gated watcher
+    replaces. The broker claims a gated watcher only while the file is a
+    regular file owned by `trusted_uid`, not writable by group or others,
+    inside a directory with the same two properties, valid, and in mode
+    `core`. Any other state, including a missing file,
+    leaves the row with the legacy runtime. The broker then does not claim the
+    watcher, and Core keeps its run due until a later pass claims it.
+    """
+
+    def __init__(self, config, trusted_uid=0):
+        self.path = config['file']
+        self.rows = dict(config['rows'])
+        self.trusted_uid = trusted_uid
+
+    def gated(self, capability):
+        return capability in self.rows
+
+    def mode(self):
+        try:
+            directory = os.lstat(os.path.dirname(self.path))
+        except OSError:
+            return 'legacy'
+        if (not stat.S_ISDIR(directory.st_mode) or directory.st_uid != self.trusted_uid
+                or directory.st_mode & 0o022):
+            return 'legacy'
+        try:
+            fd = os.open(self.path, os.O_RDONLY | os.O_NOFOLLOW | os.O_CLOEXEC | os.O_NONBLOCK)
+        except OSError:
+            return 'legacy'
+        try:
+            info = os.fstat(fd)
+            if (not stat.S_ISREG(info.st_mode) or info.st_uid != self.trusted_uid
+                    or info.st_mode & 0o022 or info.st_size > MAX_ROUTE):
+                return 'legacy'
+            raw = os.read(fd, MAX_ROUTE + 1)
+        except OSError:
+            return 'legacy'
+        finally:
+            os.close(fd)
+        try:
+            value = json.loads(raw)
+        except ValueError:
+            return 'legacy'
+        if (type(value) is not dict or frozenset(value) not in ROUTE_KEYS or len(raw) > MAX_ROUTE
+                or value['format'] != ROUTE_FORMAT or value['mode'] not in ('legacy', 'core')):
+            return 'legacy'
+        if 'changed_at_ms' in value and not (
+                type(value['changed_at_ms']) is int and value['changed_at_ms'] > 0
+                and type(value['changed_by']) is str and ROUTE_BY.fullmatch(value['changed_by'])):
+            return 'legacy'
+        return value['mode']
+
+
 class Gateway:
     def __init__(self, core, installed, runner, audit, timeout_ms=DEFAULT_TIMEOUT_MS,
-                 clock=time.time, slots=MAX_CONCURRENT, journal=None, watchers=(), recovery_only=False):
+                 clock=time.time, slots=MAX_CONCURRENT, journal=None, watchers=(), recovery_only=False,
+                 route=None):
         require(type(timeout_ms) is int and 1000 <= timeout_ms <= 25000, 'capability_gateway_timeout')
         self.core, self.installed, self.runner, self.audit = core, installed, runner, audit
+        self.route = route
         self.timeout_ms, self.clock = timeout_ms, clock
         self.slots = threading.BoundedSemaphore(slots)
         self.journal = None if recovery_only else journal
@@ -1476,9 +1539,13 @@ class Gateway:
 
     def watch(self, watchers):
         while not self.stopping.is_set():
+            # One route read per pass: every gated binding in a pass sees the same mode.
+            legacy = self.route is not None and self.route.mode() != 'core'
             for binding in watchers:
                 if self.stopping.is_set():
                     return
+                if legacy and self.route.gated(binding['id']):
+                    continue
                 try:
                     self.run_watcher(binding)
                 except (OSError, Refused, subprocess.SubprocessError):
@@ -1902,7 +1969,7 @@ def validate_runner(value):
 def validate_configuration(value, runtime):
     reason = 'capability_gateway_configuration'
     require(type(value) is dict and {'installed', 'runner'} <= set(value) <= {
-        'installed', 'runner', 'timeout_ms', 'dispatch_version', 'watchers'}, reason)
+        'installed', 'runner', 'timeout_ms', 'dispatch_version', 'watchers', 'route'}, reason)
     require(runtime.get('managed_operations') is True and type(runtime.get('agent_timer_grants')) is dict, reason)
     if 'dispatch_version' in value:
         version = value['dispatch_version']
@@ -1916,6 +1983,16 @@ def validate_configuration(value, runtime):
         _match(ID, binding['id'], 96, reason)
         _match(VERSION, binding['version'], 128, reason)
         _match(OPERATION, binding['operation'], 64, reason)
+    if 'route' in value:
+        route = value['route']
+        require(type(route) is dict and set(route) == {'file', 'rows'}, reason)
+        _literal_path(route['file'], reason)
+        rows = route['rows']
+        require(type(rows) is dict and 0 < len(rows) <= 16, reason)
+        bound = {binding['id'] for binding in watchers}
+        for capability, row in rows.items():
+            _match(ID, capability, 96, reason)
+            require(capability in bound and type(row) is str and ROUTE_ROW.fullmatch(row) is not None, reason)
     _absolute(value['installed'], reason)
     validate_runner(value['runner'])
     timeout = value.get('timeout_ms', DEFAULT_TIMEOUT_MS)
@@ -1956,4 +2033,5 @@ def configured(package):
     return Gateway(core, Installed(value['installed']), runner,
                    Audit(package.ledger_directory / 'capability-gateway-audit'),
                    value.get('timeout_ms', DEFAULT_TIMEOUT_MS), journal=journal, watchers=value.get('watchers', ()),
-                   recovery_only=core.selected is None)
+                   recovery_only=core.selected is None,
+                   route=Route(value['route']) if 'route' in value else None)

@@ -415,6 +415,11 @@ fn tier(
             p if p.starts_with("net:egress:") || p.starts_with("credential:read:") => {
                 ReviewTier::T1
             }
+            // A read-only mount the host names (exact files or an area), and a
+            // notice to the owner's own thread through the host ingress.
+            p if p.starts_with("fs:read:") || p == dispatch::OWNER_NOTICE_PERMISSION => {
+                ReviewTier::T1
+            }
             // Unknown privileges cannot be assumed harmless.
             _ => ReviewTier::T2,
         })

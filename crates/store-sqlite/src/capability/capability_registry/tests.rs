@@ -827,12 +827,13 @@ async fn train_rollback_restores_predecessor_and_requires_state_and_fresh_health
 }
 
 /// A release-stamped T2 watcher: `1.0.<release sequence>` with the given extra permissions.
+/// `fs:write:` keeps it at T2; a read-only `fs:read:` mount alone is T1.
 fn release(chat: &ConversationId, sequence: u64, extra: &[&str]) -> CapabilityProposal {
     let mut proposal = sample("watcher", &format!("1.0.{sequence}"), chat);
     let mut body = serde_json::to_value(&proposal.manifest).unwrap();
     let mut permissions = vec![
         json!("core:read:fixture"),
-        json!("fs:read:fixture-evidence"),
+        json!("fs:write:fixture-evidence"),
     ];
     permissions.extend(extra.iter().map(|permission| json!(permission)));
     body["permissions"] = Value::Array(permissions);
@@ -1752,5 +1753,115 @@ async fn revoked_train_key_cannot_regain_authority_under_an_old_key_selection() 
         .await
         .unwrap();
     assert_eq!(accepted.status.lifecycle, CapabilityLifecycle::Active);
+    store.close().await;
+}
+
+/// The review a T1 version needs: train, independent and coordinator signatures, no owner key.
+async fn review_t1(
+    store: &Store,
+    proposal: &CapabilityProposal,
+    proposed: &RegisteredCapability,
+    sequence: u64,
+    strip: impl FnOnce(&mut SignedCapabilityAction),
+) -> Result<RegisteredCapability> {
+    let evidence = ReviewEvidence {
+        source_commit: format!("{sequence:040x}").try_into().unwrap(),
+        owner_approval: None,
+        ..review_evidence(proposed)
+    };
+    let (issuers, mut signed) =
+        signed_action(store, proposal, LifecycleAction::Review { evidence }).await;
+    signed.owner_signature = None;
+    strip(&mut signed);
+    store
+        .apply_capability_train_action(
+            &issuers,
+            &signed,
+            async |_| Ok(()),
+            |_, _| Ok(()),
+            || Ok(()),
+        )
+        .await
+}
+
+#[tokio::test]
+async fn owner_notices_and_read_only_mounts_are_coordinator_reviewed() {
+    let (_scratch, store, chat, _owner) = fixture().await;
+    // The shape of a host monitor watcher: all-chat reads, a host-named
+    // read-only evidence mount and notices to the owner's own thread.
+    let monitor = |sequence: u64| {
+        edited(&release(&chat, sequence, &[]), |body| {
+            body["permissions"] = json!([
+                "core:read:all-conversations",
+                "fs:read:fixture-evidence",
+                "host:deliver:owner-notice",
+                "core:deliver:operator-alert",
+            ]);
+        })
+    };
+    let first = monitor(6161);
+    let proposed = store.propose_capability(BROWSER, &first).await.unwrap();
+    assert_eq!(proposed.required_tier, ReviewTier::T1);
+
+    // T1 still needs the independent and the coordinator signature.
+    let no_coordinator = review_t1(&store, &first, &proposed, 6161, |signed| {
+        signed.coordinator_signature = None;
+    })
+    .await;
+    assert!(matches!(no_coordinator, Err(EVIDENCE)));
+    let no_independent = review_t1(&store, &first, &proposed, 6161, |signed| {
+        signed.independent_signature = None;
+    })
+    .await;
+    assert!(matches!(no_independent, Err(EVIDENCE)));
+
+    let reviewed = review_t1(&store, &first, &proposed, 6161, |_| ())
+        .await
+        .unwrap();
+    assert_eq!(reviewed.required_tier, ReviewTier::T1);
+    let review = reviewed.review.clone().unwrap();
+    assert!(review.owner_approval.is_none() && review.owner_approval_key_id.is_none());
+    let package = PackageEvidence {
+        version: first.manifest.v1().version.clone(),
+        manifest_sha256: proposed.manifest_sha256.clone(),
+        source_commit: format!("{:040x}", 6161).try_into().unwrap(),
+        package_sha256: proof("package r6161"),
+        release_lock_sha256: proof("release lock r6161"),
+    };
+    let active = install_release(&store, &first, &package, &chat)
+        .await
+        .unwrap();
+    assert_eq!(active.status.lifecycle, CapabilityLifecycle::Active);
+
+    // A write mount, any other host effect and a new secret stay T2: no owner
+    // signature, no review.
+    for (sequence, permissions) in [
+        (
+            6170,
+            json!(["core:read:fixture", "fs:write:fixture-evidence"]),
+        ),
+        (6171, json!(["core:read:fixture", "host:deliver:fixture"])),
+        (
+            6172,
+            json!([
+                "core:read:fixture",
+                "fs:read:fixture-evidence",
+                "credential:read:granted"
+            ]),
+        ),
+    ] {
+        let wider = edited(&release(&chat, sequence, &[]), move |body| {
+            body["permissions"] = permissions;
+            if sequence == 6172 {
+                body["secrets"] = json!(["fixture-login"]);
+            }
+        });
+        let proposed = store.propose_capability(BROWSER, &wider).await.unwrap();
+        assert_eq!(proposed.required_tier, ReviewTier::T2, "{sequence}");
+        assert!(matches!(
+            review_t1(&store, &wider, &proposed, sequence, |_| ()).await,
+            Err(EVIDENCE)
+        ));
+    }
     store.close().await;
 }
