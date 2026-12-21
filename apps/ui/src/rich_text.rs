@@ -10,6 +10,8 @@
 // `LocalFile`, shown as an unavailable file; only an attachment record (its own card)
 // is a working download.
 
+pub use inline::inlines;
+
 #[derive(Clone, Debug, PartialEq)]
 pub enum Inline {
     Text(String),
@@ -72,7 +74,6 @@ pub enum Block {
 }
 
 const QUOTE_DEPTH: usize = 3;
-const INLINE_DEPTH: usize = 4;
 
 /// Parse a chat message into blocks.
 pub fn parse(text: &str) -> Vec<Block> {
@@ -401,245 +402,281 @@ fn list(lines: &[&str], start: usize) -> (Block, usize) {
     (Block::List(items), i)
 }
 
-/// Inline formatting within one line.
-pub fn inlines(line: &str, depth: usize) -> Vec<Inline> {
-    let chars: Vec<char> = line.chars().collect();
-    let mut out = Vec::new();
-    let mut text = String::new();
-    let mut i = 0;
-    let flush = |text: &mut String, out: &mut Vec<Inline>| {
-        if !text.is_empty() {
-            out.push(Inline::Text(std::mem::take(text)));
-        }
-    };
-    while i < chars.len() {
-        let c = chars[i];
-        let prev = if i == 0 { None } else { Some(chars[i - 1]) };
-        if c == '\\' && i + 1 < chars.len() && "\\`*_~[]()#|<>!-.+{}".contains(chars[i + 1]) {
-            text.push(chars[i + 1]);
-            i += 2;
-            continue;
-        }
-        if c == '`' {
-            let run = chars[i..].iter().take_while(|&&c| c == '`').count();
-            if let Some(end) = find_run(&chars, i + run, '`', run) {
-                flush(&mut text, &mut out);
-                let inner: String = chars[i + run..end].iter().collect();
-                out.push(Inline::Code(trim_code(&inner)));
-                i = end + run;
+mod inline {
+    //! Inline Markdown parsing for message text.
+
+    use super::{file_name, is_space, local_file_target, safe_href, Inline};
+
+    const INLINE_DEPTH: usize = 4;
+
+    /// Inline formatting within one line.
+    pub fn inlines(line: &str, depth: usize) -> Vec<Inline> {
+        let chars: Vec<char> = line.chars().collect();
+        let mut out = Vec::new();
+        let mut text = String::new();
+        let mut i = 0;
+        let flush = |text: &mut String, out: &mut Vec<Inline>| {
+            if !text.is_empty() {
+                out.push(Inline::Text(std::mem::take(text)));
+            }
+        };
+        while i < chars.len() {
+            let c = chars[i];
+            let prev = if i == 0 { None } else { Some(chars[i - 1]) };
+            if c == '\\' && i + 1 < chars.len() && "\\`*_~[]()#|<>!-.+{}".contains(chars[i + 1]) {
+                text.push(chars[i + 1]);
+                i += 2;
                 continue;
             }
-            text.extend(&chars[i..i + run]);
-            i += run;
-            continue;
-        }
-        if c == '[' {
-            if let Some((label, target, next)) = markdown_link(&chars, i) {
-                flush(&mut text, &mut out);
-                let label = if label.trim().is_empty() {
-                    Vec::new()
-                } else if depth < INLINE_DEPTH {
-                    inlines(&label, depth + 1)
-                } else {
-                    vec![Inline::Text(label)]
-                };
-                out.push(match target {
-                    Target::Web(href) => Inline::Link { href, label },
-                    Target::Local(path) => {
-                        let name = file_name(&path);
-                        let label = if label.is_empty() {
-                            vec![Inline::Text(name.clone())]
-                        } else {
-                            label
-                        };
-                        Inline::LocalFile { name, label }
-                    }
-                });
-                i = next;
-                continue;
-            }
-        }
-        if c == '<' {
-            if let Some(end) = chars[i + 1..].iter().position(|&c| c == '>') {
-                let inner: String = chars[i + 1..i + 1 + end].iter().collect();
-                if !inner.contains(char::is_whitespace) {
-                    if let Some(href) = safe_href(&inner) {
-                        flush(&mut text, &mut out);
-                        out.push(Inline::Link {
-                            href,
-                            label: vec![Inline::Text(inner)],
-                        });
-                        i += end + 2;
-                        continue;
-                    }
-                    let lower = inner.to_ascii_lowercase();
-                    if (lower.starts_with("sandbox:") || lower.starts_with("file:"))
-                        && local_file_target(&inner)
-                    {
-                        flush(&mut text, &mut out);
-                        let name = file_name(&inner);
-                        out.push(Inline::LocalFile {
-                            label: vec![Inline::Text(name.clone())],
-                            name,
-                        });
-                        i += end + 2;
-                        continue;
-                    }
-                }
-            }
-        }
-        if (c == 'h' || c == 'H') && prev.is_none_or(|p| !p.is_alphanumeric()) {
-            if let Some(len) = bare_url(&chars[i..]) {
-                let url: String = chars[i..i + len].iter().collect();
-                if let Some(href) = safe_href(&url) {
+            if c == '`' {
+                let run = chars[i..].iter().take_while(|&&c| c == '`').count();
+                if let Some(end) = find_run(&chars, i + run, '`', run) {
                     flush(&mut text, &mut out);
-                    out.push(Inline::Link {
-                        href,
-                        label: vec![Inline::Text(url)],
+                    let inner: String = chars[i + run..end].iter().collect();
+                    out.push(Inline::Code(trim_code(&inner)));
+                    i = end + run;
+                    continue;
+                }
+                text.extend(&chars[i..i + run]);
+                i += run;
+                continue;
+            }
+            if c == '[' {
+                if let Some((label, target, next)) = markdown_link(&chars, i) {
+                    flush(&mut text, &mut out);
+                    let label = if label.trim().is_empty() {
+                        Vec::new()
+                    } else if depth < INLINE_DEPTH {
+                        inlines(&label, depth + 1)
+                    } else {
+                        vec![Inline::Text(label)]
+                    };
+                    out.push(match target {
+                        Target::Web(href) => Inline::Link { href, label },
+                        Target::Local(path) => {
+                            let name = file_name(&path);
+                            let label = if label.is_empty() {
+                                vec![Inline::Text(name.clone())]
+                            } else {
+                                label
+                            };
+                            Inline::LocalFile { name, label }
+                        }
                     });
-                    i += len;
+                    i = next;
                     continue;
                 }
             }
+            if c == '<' {
+                if let Some(end) = chars[i + 1..].iter().position(|&c| c == '>') {
+                    let inner: String = chars[i + 1..i + 1 + end].iter().collect();
+                    if !inner.contains(char::is_whitespace) {
+                        if let Some(href) = safe_href(&inner) {
+                            flush(&mut text, &mut out);
+                            out.push(Inline::Link {
+                                href,
+                                label: vec![Inline::Text(inner)],
+                            });
+                            i += end + 2;
+                            continue;
+                        }
+                        let lower = inner.to_ascii_lowercase();
+                        if (lower.starts_with("sandbox:") || lower.starts_with("file:"))
+                            && local_file_target(&inner)
+                        {
+                            flush(&mut text, &mut out);
+                            let name = file_name(&inner);
+                            out.push(Inline::LocalFile {
+                                label: vec![Inline::Text(name.clone())],
+                                name,
+                            });
+                            i += end + 2;
+                            continue;
+                        }
+                    }
+                }
+            }
+            if (c == 'h' || c == 'H') && prev.is_none_or(|p| !p.is_alphanumeric()) {
+                if let Some(len) = bare_url(&chars[i..]) {
+                    let url: String = chars[i..i + len].iter().collect();
+                    if let Some(href) = safe_href(&url) {
+                        flush(&mut text, &mut out);
+                        out.push(Inline::Link {
+                            href,
+                            label: vec![Inline::Text(url)],
+                        });
+                        i += len;
+                        continue;
+                    }
+                }
+            }
+            if matches!(c, '*' | '_' | '~') && depth < INLINE_DEPTH {
+                if let Some((node, next)) = emphasis(&chars, i, depth) {
+                    flush(&mut text, &mut out);
+                    out.push(node);
+                    i = next;
+                    continue;
+                }
+            }
+            text.push(c);
+            i += 1;
         }
-        if matches!(c, '*' | '_' | '~') && depth < INLINE_DEPTH {
-            if let Some((node, next)) = emphasis(&chars, i, depth) {
-                flush(&mut text, &mut out);
-                out.push(node);
-                i = next;
+        flush(&mut text, &mut out);
+        out
+    }
+
+    fn trim_code(inner: &str) -> String {
+        if inner.len() > 2 && inner.starts_with(' ') && inner.ends_with(' ') && inner.trim() != "" {
+            inner[1..inner.len() - 1].to_string()
+        } else {
+            inner.to_string()
+        }
+    }
+
+    /// The next run of exactly `len` `mark` characters at or after `from`.
+    fn find_run(chars: &[char], from: usize, mark: char, len: usize) -> Option<usize> {
+        let mut j = from;
+        while j < chars.len() {
+            if chars[j] == mark {
+                let run = chars[j..].iter().take_while(|&&c| c == mark).count();
+                if run == len {
+                    return Some(j);
+                }
+                j += run;
+            } else {
+                j += 1;
+            }
+        }
+        None
+    }
+
+    fn emphasis(chars: &[char], i: usize, depth: usize) -> Option<(Inline, usize)> {
+        let mark = chars[i];
+        let run = chars[i..].iter().take_while(|&&c| c == mark).count();
+        if run > 2 {
+            return None;
+        }
+        // Opening: not inside a word, and not followed by a space.
+        if i > 0 && chars[i - 1].is_alphanumeric() {
+            return None;
+        }
+        let start = i + run;
+        if chars.get(start).is_none_or(|&c| is_space(c)) {
+            return None;
+        }
+        let mut j = start;
+        while j < chars.len() {
+            if chars[j] == '`' {
+                // Emphasis never closes inside a code span.
+                let len = chars[j..].iter().take_while(|&&c| c == '`').count();
+                j = find_run(chars, j + len, '`', len).map_or(j + len, |e| e + len);
                 continue;
             }
-        }
-        text.push(c);
-        i += 1;
-    }
-    flush(&mut text, &mut out);
-    out
-}
-
-fn trim_code(inner: &str) -> String {
-    if inner.len() > 2 && inner.starts_with(' ') && inner.ends_with(' ') && inner.trim() != "" {
-        inner[1..inner.len() - 1].to_string()
-    } else {
-        inner.to_string()
-    }
-}
-
-/// The next run of exactly `len` `mark` characters at or after `from`.
-fn find_run(chars: &[char], from: usize, mark: char, len: usize) -> Option<usize> {
-    let mut j = from;
-    while j < chars.len() {
-        if chars[j] == mark {
-            let run = chars[j..].iter().take_while(|&&c| c == mark).count();
-            if run == len {
-                return Some(j);
+            if chars[j] == mark {
+                let len = chars[j..].iter().take_while(|&&c| c == mark).count();
+                let after = chars.get(j + len);
+                if len == run
+                    && j > start
+                    && !is_space(chars[j - 1])
+                    && after.is_none_or(|c| !c.is_alphanumeric())
+                {
+                    let inner: String = chars[start..j].iter().collect();
+                    let content = inlines(&inner, depth + 1);
+                    let node = match (mark, run) {
+                        ('~', _) => Inline::Strike(content),
+                        ('_', 1) => Inline::Em(content),
+                        _ => Inline::Strong(content),
+                    };
+                    return Some((node, j + len));
+                }
+                j += len;
+                continue;
             }
-            j += run;
-        } else {
             j += 1;
         }
+        None
     }
-    None
-}
 
-fn emphasis(chars: &[char], i: usize, depth: usize) -> Option<(Inline, usize)> {
-    let mark = chars[i];
-    let run = chars[i..].iter().take_while(|&&c| c == mark).count();
-    if run > 2 {
-        return None;
+    enum Target {
+        Web(String),
+        Local(String),
     }
-    // Opening: not inside a word, and not followed by a space.
-    if i > 0 && chars[i - 1].is_alphanumeric() {
-        return None;
-    }
-    let start = i + run;
-    if chars.get(start).is_none_or(|&c| is_space(c)) {
-        return None;
-    }
-    let mut j = start;
-    while j < chars.len() {
-        if chars[j] == '`' {
-            // Emphasis never closes inside a code span.
-            let len = chars[j..].iter().take_while(|&&c| c == '`').count();
-            j = find_run(chars, j + len, '`', len).map_or(j + len, |e| e + len);
-            continue;
-        }
-        if chars[j] == mark {
-            let len = chars[j..].iter().take_while(|&&c| c == mark).count();
-            let after = chars.get(j + len);
-            if len == run
-                && j > start
-                && !is_space(chars[j - 1])
-                && after.is_none_or(|c| !c.is_alphanumeric())
-            {
-                let inner: String = chars[start..j].iter().collect();
-                let content = inlines(&inner, depth + 1);
-                let node = match (mark, run) {
-                    ('~', _) => Inline::Strike(content),
-                    ('_', 1) => Inline::Em(content),
-                    _ => Inline::Strong(content),
-                };
-                return Some((node, j + len));
-            }
-            j += len;
-            continue;
-        }
-        j += 1;
-    }
-    None
-}
 
-enum Target {
-    Web(String),
-    Local(String),
-}
-
-fn markdown_link(chars: &[char], i: usize) -> Option<(String, Target, usize)> {
-    let mut depth = 0;
-    let mut close = None;
-    for (k, &c) in chars.iter().enumerate().skip(i) {
-        match c {
-            '[' => depth += 1,
-            ']' => {
-                depth -= 1;
-                if depth == 0 {
-                    close = Some(k);
-                    break;
+    fn markdown_link(chars: &[char], i: usize) -> Option<(String, Target, usize)> {
+        let mut depth = 0;
+        let mut close = None;
+        for (k, &c) in chars.iter().enumerate().skip(i) {
+            match c {
+                '[' => depth += 1,
+                ']' => {
+                    depth -= 1;
+                    if depth == 0 {
+                        close = Some(k);
+                        break;
+                    }
                 }
+                _ => {}
             }
-            _ => {}
         }
-    }
-    let close = close?;
-    if chars.get(close + 1) != Some(&'(') {
-        return None;
-    }
-    let mut parens = 0;
-    let mut end = None;
-    for (k, &c) in chars.iter().enumerate().skip(close + 1) {
-        match c {
-            '(' => parens += 1,
-            ')' => {
-                parens -= 1;
-                if parens == 0 {
-                    end = Some(k);
-                    break;
+        let close = close?;
+        if chars.get(close + 1) != Some(&'(') {
+            return None;
+        }
+        let mut parens = 0;
+        let mut end = None;
+        for (k, &c) in chars.iter().enumerate().skip(close + 1) {
+            match c {
+                '(' => parens += 1,
+                ')' => {
+                    parens -= 1;
+                    if parens == 0 {
+                        end = Some(k);
+                        break;
+                    }
                 }
+                _ => {}
             }
-            _ => {}
         }
+        let end = end?;
+        let target: String = chars[close + 2..end].iter().collect();
+        let url = target.split_whitespace().next().unwrap_or("");
+        let url = url.trim_start_matches('<').trim_end_matches('>');
+        let target = match safe_href(url) {
+            Some(href) => Target::Web(href),
+            None if local_file_target(url) => Target::Local(url.to_owned()),
+            None => return None,
+        };
+        let label: String = chars[i + 1..close].iter().collect();
+        Some((label, target, end + 1))
     }
-    let end = end?;
-    let target: String = chars[close + 2..end].iter().collect();
-    let url = target.split_whitespace().next().unwrap_or("");
-    let url = url.trim_start_matches('<').trim_end_matches('>');
-    let target = match safe_href(url) {
-        Some(href) => Target::Web(href),
-        None if local_file_target(url) => Target::Local(url.to_owned()),
-        None => return None,
-    };
-    let label: String = chars[i + 1..close].iter().collect();
-    Some((label, target, end + 1))
+
+    /// Length of a bare http(s) URL, without trailing punctuation.
+    fn bare_url(chars: &[char]) -> Option<usize> {
+        let head: String = chars
+            .iter()
+            .take(8)
+            .collect::<String>()
+            .to_ascii_lowercase();
+        if !(head.starts_with("https://") || head.starts_with("http://")) {
+            return None;
+        }
+        let mut len = chars
+            .iter()
+            .take_while(|&&c| !c.is_whitespace() && !"<>\"`".contains(c))
+            .count();
+        loop {
+            let last = chars[len - 1];
+            let unbalanced = last == ')'
+                && chars[..len].iter().filter(|&&c| c == '(').count()
+                    < chars[..len].iter().filter(|&&c| c == ')').count();
+            if ".,;:!?'*_~]".contains(last) || unbalanced {
+                len -= 1;
+            } else {
+                break;
+            }
+        }
+        (len > head.find("//").unwrap_or(0) + 2).then_some(len)
+    }
 }
 
 /// A link target that names a file on the agent's machine rather than a web
@@ -689,34 +726,6 @@ pub fn file_name(path: &str) -> String {
         .rfind(|part| !part.is_empty())
         .unwrap_or("")
         .to_owned()
-}
-
-/// Length of a bare http(s) URL, without trailing punctuation.
-fn bare_url(chars: &[char]) -> Option<usize> {
-    let head: String = chars
-        .iter()
-        .take(8)
-        .collect::<String>()
-        .to_ascii_lowercase();
-    if !(head.starts_with("https://") || head.starts_with("http://")) {
-        return None;
-    }
-    let mut len = chars
-        .iter()
-        .take_while(|&&c| !c.is_whitespace() && !"<>\"`".contains(c))
-        .count();
-    loop {
-        let last = chars[len - 1];
-        let unbalanced = last == ')'
-            && chars[..len].iter().filter(|&&c| c == '(').count()
-                < chars[..len].iter().filter(|&&c| c == ')').count();
-        if ".,;:!?'*_~]".contains(last) || unbalanced {
-            len -= 1;
-        } else {
-            break;
-        }
-    }
-    (len > head.find("//").unwrap_or(0) + 2).then_some(len)
 }
 
 /// Only web and mail links; anything else (javascript:, data:, …) stays text.
