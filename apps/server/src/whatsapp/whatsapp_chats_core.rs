@@ -102,6 +102,8 @@ pub(crate) fn binding(
         conversation_id: conversation.to_owned(),
         pending_limit: config.max_outstanding_inputs() as u16,
         attachments_enabled: config.attachments(),
+        instructions_path: None,
+        label_owner: false,
         aliases: config
             .allowed_principals()
             .iter()
