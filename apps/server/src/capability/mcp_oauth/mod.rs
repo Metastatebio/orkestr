@@ -19,6 +19,7 @@
 //! every token ends with its grant.
 pub(crate) mod bridge;
 mod client_metadata;
+pub(crate) mod counters;
 #[cfg(test)]
 mod tests;
 
@@ -1072,12 +1073,28 @@ async fn token(State(state): State<AppState>, headers: HeaderMap, body: Bytes) -
             "Unreadable request body.",
         );
     };
+    let grant = counters::grant_type(field(&fields, "grant_type"));
     let client = match authenticate(&state, &runtime, &headers, &fields).await {
         Ok(client) => client,
-        Err(error) => return error.response(&headers),
+        Err(error) => {
+            let outcome = if matches!(error, ClientError::Unavailable) {
+                counters::Outcome::Unavailable
+            } else {
+                counters::Outcome::InvalidClient
+            };
+            counters::token(grant, outcome);
+            return error.response(&headers);
+        }
     };
     let now = now_ms();
-    let invalid_grant = |text: &str| oauth_error(StatusCode::BAD_REQUEST, "invalid_grant", text);
+    let invalid_grant = |text: &str| {
+        counters::token(grant, counters::Outcome::InvalidGrant);
+        oauth_error(StatusCode::BAD_REQUEST, "invalid_grant", text)
+    };
+    let issued = |pair| {
+        counters::token(grant, counters::Outcome::Issued);
+        token_answer(pair)
+    };
     match field(&fields, "grant_type") {
         "authorization_code" => {
             let Ok(Some(code)) = state.store.mcp_take_code(field(&fields, "code"), now).await
@@ -1096,6 +1113,7 @@ async fn token(State(state): State<AppState>, headers: HeaderMap, body: Bytes) -
             }
             let resource = field(&fields, "resource");
             if !resource.is_empty() && resource != code.resource {
+                counters::token(grant, counters::Outcome::InvalidGrant);
                 return oauth_error(
                     StatusCode::BAD_REQUEST,
                     "invalid_target",
@@ -1113,7 +1131,7 @@ async fn token(State(state): State<AppState>, headers: HeaderMap, body: Bytes) -
                 )
                 .await
             {
-                Ok(pair) => token_answer(pair),
+                Ok(pair) => issued(pair),
                 Err(_) => invalid_grant("Invalid or expired code."),
             }
         }
@@ -1122,19 +1140,25 @@ async fn token(State(state): State<AppState>, headers: HeaderMap, body: Bytes) -
             .mcp_refresh(field(&fields, "refresh_token"), &client.client_id, now)
             .await
         {
-            Ok(Some(pair)) => token_answer(pair),
+            Ok(Some(pair)) => issued(pair),
             Ok(None) => invalid_grant("Invalid or expired refresh token."),
-            Err(_) => oauth_error(
-                StatusCode::SERVICE_UNAVAILABLE,
-                "temporarily_unavailable",
-                "Try again.",
-            ),
+            Err(_) => {
+                counters::token(grant, counters::Outcome::Unavailable);
+                oauth_error(
+                    StatusCode::SERVICE_UNAVAILABLE,
+                    "temporarily_unavailable",
+                    "Try again.",
+                )
+            }
         },
-        _ => oauth_error(
-            StatusCode::BAD_REQUEST,
-            "unsupported_grant_type",
-            "Use authorization_code or refresh_token.",
-        ),
+        _ => {
+            counters::token(grant, counters::Outcome::Unsupported);
+            oauth_error(
+                StatusCode::BAD_REQUEST,
+                "unsupported_grant_type",
+                "Use authorization_code or refresh_token.",
+            )
+        }
     }
 }
 

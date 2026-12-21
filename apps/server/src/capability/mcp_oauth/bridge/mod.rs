@@ -380,6 +380,11 @@ async fn post_mcp(State(state): State<AppState>, request: Request) -> Response {
         return rpc_json(StatusCode::OK, rpc_result(&body["id"], discover(), true));
     }
     let Some(principal) = principal else {
+        super::counters::refused(if token.is_empty() {
+            super::counters::Refusal::NoBearer
+        } else {
+            super::counters::Refusal::InvalidBearer
+        });
         return unauthorized(&state);
     };
     let cx = operations::Call {
@@ -536,11 +541,13 @@ async fn call(cx: &operations::Call, body: &Value, modern: bool) -> Box<RawValue
         cx.current().await
     };
     let Some(current) = current else {
+        super::counters::refused(super::counters::Refusal::GrantEnded);
         return rpc_error(id, -32000, "Invalid token");
     };
     let args = &params["arguments"];
     let issues = operation.validate(args);
     let result = if !issues.is_empty() {
+        super::counters::refused(super::counters::Refusal::InvalidArguments);
         if modern {
             tools::error_json(
                 json!({"error":"invalid_arguments","issues":issues.iter().map(|issue| &issue.message).collect::<Vec<_>>()}),
@@ -562,6 +569,7 @@ async fn call(cx: &operations::Call, body: &Value, modern: bool) -> Box<RawValue
             ))
         }
     } else if !operation.permitted(&current) {
+        super::counters::refused(super::counters::Refusal::InsufficientScope);
         tools::error_code("insufficient_scope")
     } else {
         let outcome = operations::run(cx, &current, operation, args).await;
@@ -573,6 +581,7 @@ async fn call(cx: &operations::Call, body: &Value, modern: bool) -> Box<RawValue
 
 pub(crate) fn prometheus(out: &mut String) {
     tools::prometheus(out);
+    super::counters::prometheus(out);
 }
 
 #[cfg(test)]
