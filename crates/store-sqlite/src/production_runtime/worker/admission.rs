@@ -119,7 +119,9 @@ impl Store {
         conn: &mut SqliteConnection,
         run: &SqliteRow,
         check: RunAuthorityCheck,
+        worker_deadline: bool,
     ) -> Result<()> {
+        let acknowledging_cancel = run.get::<&str, _>("state") == "cancel_requested";
         let d=sqlx::query("SELECT * FROM worker_provider_delegations WHERE id=? AND admitted_run_id=? AND state='admitted'")
             .bind(run.get::<&str,_>("worker_delegation_id")).bind(run.get::<&str,_>("id"))
             .fetch_optional(&mut *conn).await.map_err(db)?.ok_or(RuntimeStoreError::Fenced)?;
@@ -127,11 +129,17 @@ impl Store {
             || d.get::<&str, _>("parent_session_id") != run.get::<&str, _>("parent_session_id")
             || d.get::<&str, _>("source_message_id") != run.get::<&str, _>("message_id")
             || d.get::<&str, _>("source_event_id") != run.get::<&str, _>("event_id")
-            || d.get::<i64, _>("expires_at_ms") < run.get::<i64, _>("lease_deadline_ms")
+            || (!acknowledging_cancel
+                && d.get::<i64, _>("expires_at_ms") < run.get::<i64, _>("lease_deadline_ms"))
         {
             return Err(RuntimeStoreError::Fenced);
         }
-        if d.get::<i64, _>("expires_at_ms") <= now(conn).await? {
+        // This delegation still identifies the exact child and live parent.
+        // Its execution expiry does not time the separate stop acknowledgement.
+        if !worker_deadline
+            && !acknowledging_cancel
+            && d.get::<i64, _>("expires_at_ms") <= now(conn).await?
+        {
             return Err(RuntimeStoreError::Expired);
         }
         self.worker_delegation_parent_in(

@@ -6,6 +6,7 @@ pub(super) enum StopMode {
     Hold,
     PreserveQueue,
     Platform,
+    WorkerDeadline,
     ReleaseTrain,
 }
 
@@ -19,7 +20,7 @@ pub(super) fn recorded_key(key: &str, mode: StopMode) -> Cow<'_, str> {
     match mode {
         StopMode::ReleaseTrain => format!("{RELEASE_TRAIN}{key}").into(),
         StopMode::Platform => format!("{PLATFORM}{key}").into(),
-        StopMode::Hold | StopMode::PreserveQueue => key.into(),
+        StopMode::Hold | StopMode::PreserveQueue | StopMode::WorkerDeadline => key.into(),
     }
 }
 
