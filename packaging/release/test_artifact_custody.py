@@ -33,6 +33,8 @@ class ArchiveInventoryTest(unittest.TestCase):
                 bundle.writestr(name, payload)
 
     def test_unpack_preserves_the_complete_nested_inventory(self):
+        import stat
+
         files = {
             'image/manifest.json': b'{"image":"synthetic"}\n',
             'image/blobs/layer.tar': b'\x00fixture\xff',
@@ -42,11 +44,17 @@ class ArchiveInventoryTest(unittest.TestCase):
 
         custody.unpack(self.archive, self.target)
 
-        inventory = {
-            path.relative_to(self.target).as_posix(): None if path.is_dir() else path.read_bytes()
-            for path in self.target.rglob('*')
-        }
-        self.assertEqual(inventory, {'image': None, 'image/blobs': None, 'empty': None, **files})
+        directories = {'image', 'image/blobs', 'empty'}
+        inventory = {path.relative_to(self.target).as_posix(): path for path in self.target.rglob('*')}
+        self.assertEqual(inventory.keys(), directories | files.keys())
+        for name in sorted(directories):
+            with self.subTest(directory=name):
+                self.assertTrue(stat.S_ISDIR(inventory[name].lstat().st_mode))
+        for name, payload in files.items():
+            with self.subTest(file=name):
+                path = inventory[name]
+                self.assertTrue(stat.S_ISREG(path.lstat().st_mode))
+                self.assertEqual(path.read_bytes(), payload)
 
     def test_unpack_refuses_two_members_with_the_same_inventory_path(self):
         self.write_archive({'image/manifest.json': b'first',
