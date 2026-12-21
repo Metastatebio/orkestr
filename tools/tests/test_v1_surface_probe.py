@@ -115,6 +115,27 @@ class ProbeRunnerTests(unittest.TestCase):
         with contextlib.redirect_stderr(io.StringIO()), self.assertRaises(SystemExit):
             PROBE.main(['--manifest', 'x.json', '--check'])
 
+    def test_main_refuses_empty_or_unasserted_probe_runs(self):
+        cases = (
+            ({}, [], 'no probes selected'),
+            (MANIFEST, ['--only', 'cli'], 'no cli probes selected'),
+            ({'cli': [{'id': 'missing-exit', 'argv': ['routes'], 'expect': {'code': None}}]},
+             ['--cli-python', str(TOOLS / 'orkestr_cli.py')], 'missing-exit'),
+            ({'cli': [{'id': 'boolean-exit', 'argv': ['routes'], 'expect': {'exit': False}}]},
+             ['--cli-python', str(TOOLS / 'orkestr_cli.py')], 'boolean-exit'),
+        )
+        with tempfile.TemporaryDirectory() as root:
+            manifest_path = Path(root) / 'manifest.json'
+            for manifest, options, expected in cases:
+                with self.subTest(expected=expected):
+                    manifest_path.write_text(json.dumps(manifest), encoding='utf-8')
+                    out, err = io.StringIO(), io.StringIO()
+                    with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
+                        code = PROBE.main(['--manifest', str(manifest_path), *options])
+                    self.assertEqual(code, 2)
+                    self.assertEqual(out.getvalue(), '')
+                    self.assertIn(expected, json.loads(err.getvalue())['error'])
+
     def test_main_exit_codes(self):
         with tempfile.NamedTemporaryFile('w', suffix='.json', delete=False) as handle:
             json.dump(MANIFEST, handle)

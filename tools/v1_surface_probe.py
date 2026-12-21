@@ -18,8 +18,9 @@ accepts, so it asserts something on a real edge too. `upstream` is checked
 only with --check-upstream, against the `X-Probe-Upstream` header that the
 stand-in upstreams of a staged test set; a real edge never sends it. CLI probes run --cli with the probe's
 argv and compare the exit code and the `code` field of the one JSON line on
-stderr. Output is one JSON object per probe on stdout and a summary on
-stderr; exit 1 when any probe fails. No probe sends credentials.
+stderr. Each CLI probe must specify an expected exit code. Output is one JSON
+object per probe on stdout and a summary on stderr. Exit 1 when a probe fails,
+or 2 for an invalid manifest or an empty selection. No probe sends credentials.
 """
 import argparse
 import http.client
@@ -41,6 +42,9 @@ def load_manifest(path):
     unasserted = [p['id'] for p in manifest.get('http', []) if not p.get('expect', {}).get('status')]
     if unasserted:
         raise ValueError(f'http probes without a status expectation: {", ".join(unasserted)}')
+    unasserted = [p['id'] for p in manifest.get('cli', []) if type(p.get('expect', {}).get('exit')) is not int]
+    if unasserted:
+        raise ValueError(f'cli probes without an integer exit expectation: {", ".join(unasserted)}')
     return manifest
 
 
@@ -142,6 +146,9 @@ def run(manifest, base_url=None, cli=None, only=None, timeout=10, check_upstream
         if manifest.get('cli') and not cli:
             raise ValueError('--cli is required for cli probes')
         results += [probe_cli(cli, p, timeout, runner) for p in manifest.get('cli', [])]
+    if not results:
+        selected = f'{only} ' if only else ''
+        raise ValueError(f'no {selected}probes selected')
     return results
 
 
