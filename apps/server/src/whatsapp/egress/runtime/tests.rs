@@ -891,7 +891,6 @@ async fn refused_bindings_do_not_starve_the_candidate_page() {
     let route = h.start().await;
     let authority = wait_authority(&route).await;
     h.grant(&route, &authority).await;
-    h.enroll_policy_and_cut().await;
     // More refused sends than one page holds, all older than the valid one.
     h.add_held_sends(70).await;
     let id = h.queue_planned(&authority, 1, "behind the held ones").await;
