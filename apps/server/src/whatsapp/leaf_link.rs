@@ -8,6 +8,12 @@
 //! the leaf's `group_result` with the same command ID. Frames from several
 //! writers never interleave. A connection that ends removes its link, and its
 //! unanswered commands end as `Unanswered`.
+//!
+//! The egress sender writes `send` frames through [`LeafLink::try_send_frame`]:
+//! a non-blocking hand-off to the connection's outbox, so the Store can record
+//! the attempt and permit exactly one short write inside its transaction. A
+//! failed outbox write shuts the connection down; the disconnect retires the
+//! sender grant and leaves the attempt ambiguous.
 use orkestr_v2_contracts::whatsapp_transport::group::{GroupCommand, GroupEnvelopeV1, GroupResult};
 use orkestr_v2_contracts::whatsapp_transport::ingress::MAX_CONTROL_BYTES;
 use orkestr_v2_contracts::whatsapp_transport::{Decimal, VersionV1, WireId};
@@ -50,6 +56,42 @@ impl FrameWriter {
             .await
             .map_err(|_| io::Error::from(ErrorKind::TimedOut))?
     }
+
+    /// One already framed message (header, JSON and binary segment).
+    pub(crate) async fn write_framed(&self, frame: &[u8]) -> io::Result<()> {
+        let mut writer = self.0.lock().await;
+        let write = async {
+            writer.write_all(frame).await?;
+            writer.flush().await
+        };
+        tokio::time::timeout(WRITE_TIMEOUT, write)
+            .await
+            .map_err(|_| io::Error::from(ErrorKind::TimedOut))?
+    }
+
+    /// Close the write half so the leaf sees the connection end.
+    pub(crate) async fn shutdown(&self) {
+        let mut writer = self.0.lock().await;
+        let _ = tokio::time::timeout(WRITE_TIMEOUT, writer.shutdown()).await;
+    }
+}
+
+type Outbox = tokio::sync::mpsc::UnboundedSender<Vec<u8>>;
+
+/// Drain one connection's outbox in order. A write that fails or times out
+/// ends the connection, so the attempt it carried can only stay ambiguous.
+fn spawn_outbox(writer: FrameWriter) -> Outbox {
+    let (outbox, mut frames) = tokio::sync::mpsc::unbounded_channel::<Vec<u8>>();
+    tokio::spawn(async move {
+        while let Some(frame) = frames.recv().await {
+            if writer.write_framed(&frame).await.is_err() {
+                eprintln!("whatsapp_leaf outbox_write_failed");
+                writer.shutdown().await;
+                break;
+            }
+        }
+    });
+    outbox
 }
 
 /// Why a group command produced no usable result.
@@ -69,18 +111,64 @@ type Pending = HashMap<String, oneshot::Sender<GroupResult>>;
 pub struct LeafLink {
     account_id: WireId,
     session_epoch: Decimal,
+    /// The authenticated leaf certificate pin that holds the sender grant.
+    grant_id: String,
     writer: FrameWriter,
+    outbox: Outbox,
     pending: Mutex<Option<Pending>>,
 }
 
 impl LeafLink {
+    #[cfg(test)]
     pub(crate) fn new(account_id: WireId, session_epoch: Decimal, writer: FrameWriter) -> Self {
+        Self::granted(account_id, session_epoch, String::new(), writer)
+    }
+
+    /// A session granted to the leaf authenticated as `grant_id`.
+    pub(crate) fn granted(
+        account_id: WireId,
+        session_epoch: Decimal,
+        grant_id: String,
+        writer: FrameWriter,
+    ) -> Self {
         Self {
             account_id,
             session_epoch,
+            grant_id,
+            outbox: spawn_outbox(writer.clone()),
             writer,
             pending: Mutex::new(Some(HashMap::new())),
         }
+    }
+
+    /// The sender identity of this session, when it was granted to an
+    /// authenticated leaf.
+    pub fn sender_peer(&self) -> Option<orkestr_v2_store_sqlite::whatsapp_egress::SenderPeer> {
+        if self.grant_id.is_empty() {
+            return None;
+        }
+        Some(orkestr_v2_store_sqlite::whatsapp_egress::SenderPeer {
+            account_id: self.account_id.as_str().to_owned(),
+            grant_id: self.grant_id.clone(),
+            epoch: self.session_epoch.as_str().parse().ok()?,
+        })
+    }
+
+    /// Hand one framed message to the connection's outbox without waiting.
+    /// Fails once the connection has ended.
+    pub fn try_send_frame(&self, frame: Vec<u8>) -> io::Result<()> {
+        if self.pending.lock().unwrap().is_none() {
+            return Err(io::Error::from(ErrorKind::NotConnected));
+        }
+        self.outbox
+            .send(frame)
+            .map_err(|_| io::Error::from(ErrorKind::NotConnected))
+    }
+
+    /// End the connection after a write Core could not complete.
+    pub async fn shutdown(&self) {
+        self.close();
+        self.writer.shutdown().await;
     }
 
     pub fn account_id(&self) -> &WireId {

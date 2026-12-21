@@ -15,7 +15,7 @@ struct Config {
     goal_completion_pilot_conversation: Option<serde_json::Value>,
 }
 #[cfg(unix)]
-fn private_file(path: &Path, home: &Path, cap: u64) -> Result<Vec<u8>, &'static str> {
+pub(crate) fn private_file(path: &Path, home: &Path, cap: u64) -> Result<Vec<u8>, &'static str> {
     use std::os::unix::fs::MetadataExt;
     if !path.is_absolute() || path.canonicalize().ok().as_deref() != Some(path) {
         return Err("timer configuration requires canonical absolute paths");
@@ -55,7 +55,7 @@ fn private_file(path: &Path, home: &Path, cap: u64) -> Result<Vec<u8>, &'static 
     Ok(bytes)
 }
 #[cfg(not(unix))]
-fn private_file(_: &Path, _: &Path, _: u64) -> Result<Vec<u8>, &'static str> {
+pub(crate) fn private_file(_: &Path, _: &Path, _: u64) -> Result<Vec<u8>, &'static str> {
     Err("timer bootstrap requires Unix ownership checks")
 }
 /// Trusted local inputs to the initial acquisition and every later acquisition.
@@ -134,7 +134,7 @@ impl TimerSupervisorBootstrap {
         Ok(config)
     }
 
-    fn read_token(home: &Path, path: &Path) -> Result<String, &'static str> {
+    pub(crate) fn read_token(home: &Path, path: &Path) -> Result<String, &'static str> {
         let config = Self::read_config(home, path)?;
         let bytes = private_file(&config.machine_token_file, home, 128)?;
         String::from_utf8(bytes).map_err(|_| "invalid timer machine credential")

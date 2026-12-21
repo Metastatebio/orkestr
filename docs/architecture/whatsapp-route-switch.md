@@ -127,8 +127,9 @@ several writers never interleave. Group commands
 ([contract](whatsapp-contract.md#group-commands)) wait for the leaf's result
 with the same command id. A connection that ends removes its link, and its
 unanswered commands end without a result. "New WhatsApp chat" uses this path
-for `create_group` and `group_metadata`. Egress dispatch should write its
-`send` envelopes through the same link.
+for `create_group` and `group_metadata`. The egress runtime writes its `send`
+envelopes through the same link's non-blocking outbox (see the
+[egress guide](whatsapp-egress.md#egress-runtime)).
 
 A chat created while Core owns the account enrolls its single binding with
 the same rows and checks as a manifest (`Store::enroll_whatsapp_binding`).

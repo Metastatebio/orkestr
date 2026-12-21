@@ -4,7 +4,9 @@
 //! ownership. A reversal moves every Core-owned route before reading the
 //! manifest. The selector is active only when its environment variable is set.
 //! The `LeafHandle` shares the manifest's account and the listener's leaf
-//! sessions with the HTTP routes.
+//! sessions with the HTTP routes. Only a Core owner starts the account's
+//! egress runtime, and only with a configured egress credential.
+use crate::whatsapp::egress::runtime::{EgressCredential, EgressRuntime, EgressShared};
 use crate::whatsapp::leaf_link::LeafHandle;
 use crate::whatsapp::listener::{ListenerConfig, WhatsAppListener};
 use orkestr_v2_application::{Result as StoreResult, StoreError};
@@ -52,14 +54,32 @@ pub struct Applied {
     pub listening: bool,
 }
 
+/// What a Core owner needs to carry the account's output.
+#[derive(Clone, Default)]
+pub struct EgressOptions {
+    /// The egress machine credential; without it no egress runtime starts.
+    pub credential: Option<EgressCredential>,
+    /// Core's message attachment export directory, for reply files.
+    pub export_root: std::path::PathBuf,
+}
+
 pub struct WhatsAppRoute {
     listener: Option<WhatsAppListener>,
+    egress: Option<EgressRuntime>,
 }
 
 impl WhatsAppRoute {
     pub async fn from_env(store: Store, leaf: LeafHandle) -> Option<Self> {
+        Self::from_env_with(store, leaf, EgressOptions::default()).await
+    }
+
+    pub async fn from_env_with(
+        store: Store,
+        leaf: LeafHandle,
+        egress: EgressOptions,
+    ) -> Option<Self> {
         let path = std::env::var_os(ROUTE_ENV)?;
-        Some(Self::start_with(store, Path::new(&path), leaf).await)
+        Some(Self::start_with_egress(store, Path::new(&path), leaf, egress).await)
     }
 
     pub async fn start(store: Store, path: &Path) -> Self {
@@ -67,8 +87,17 @@ impl WhatsAppRoute {
     }
 
     pub async fn start_with(store: Store, path: &Path, leaf: LeafHandle) -> Self {
-        match apply_with(&store, path, &leaf).await {
-            Ok((applied, listener)) => {
+        Self::start_with_egress(store, path, leaf, EgressOptions::default()).await
+    }
+
+    pub async fn start_with_egress(
+        store: Store,
+        path: &Path,
+        leaf: LeafHandle,
+        options: EgressOptions,
+    ) -> Self {
+        match apply_with_egress(&store, path, &leaf, &options).await {
+            Ok((applied, listener, egress)) => {
                 let (bindings, created, unchanged, manifest) =
                     applied
                         .enrollment
@@ -89,11 +118,29 @@ impl WhatsAppRoute {
                     applied.cancelled_sends,
                     applied.unsettled_ingress,
                 );
-                Self { listener }
+                let egress = match (egress, applied.owner) {
+                    (Some(shared), RouteOwner::Core) => match options.credential {
+                        Some(credential) => Some(EgressRuntime::start(
+                            shared,
+                            store.clone(),
+                            leaf.links().clone(),
+                            credential,
+                        )),
+                        None => {
+                            eprintln!("ALERT whatsapp_egress_off reason=credential_unconfigured");
+                            None
+                        }
+                    },
+                    _ => None,
+                };
+                Self { listener, egress }
             }
             Err(reason) => {
                 eprintln!("ALERT whatsapp_route_refused reason={reason}");
-                Self { listener: None }
+                Self {
+                    listener: None,
+                    egress: None,
+                }
             }
         }
     }
@@ -102,7 +149,15 @@ impl WhatsAppRoute {
         self.listener.is_some()
     }
 
+    /// The account's egress runtime, while Core owns the account.
+    pub fn egress(&self) -> Option<&EgressRuntime> {
+        self.egress.as_ref()
+    }
+
     pub async fn shutdown(self) {
+        if let Some(egress) = self.egress {
+            egress.shutdown().await;
+        }
         if let Some(listener) = self.listener {
             listener.shutdown().await;
         }
@@ -168,9 +223,28 @@ pub async fn apply_with(
     path: &Path,
     leaf: &LeafHandle,
 ) -> Result<(Applied, Option<WhatsAppListener>), &'static str> {
+    apply_with_egress(store, path, leaf, &EgressOptions::default())
+        .await
+        .map(|(applied, listener, _)| (applied, listener))
+}
+
+type Started = (
+    Applied,
+    Option<WhatsAppListener>,
+    Option<crate::whatsapp::egress::runtime::EgressHandle>,
+);
+
+/// `apply_with`, also returning the egress state a Core owner shares with
+/// the listener's leaf connections.
+pub async fn apply_with_egress(
+    store: &Store,
+    path: &Path,
+    leaf: &LeafHandle,
+    options: &EgressOptions,
+) -> Result<Started, &'static str> {
     let config: RouteConfig = read_json(path).ok_or("config_invalid")?;
     if config.mode == RouteOwner::Core {
-        return apply_core(store, config, leaf).await;
+        return apply_core(store, config, leaf, options).await;
     }
 
     let (cancelled_sends, unsettled_ingress) =
@@ -208,6 +282,7 @@ pub async fn apply_with(
             listening: false,
         },
         None,
+        None,
     ))
 }
 
@@ -215,7 +290,8 @@ async fn apply_core(
     store: &Store,
     mut config: RouteConfig,
     leaf: &LeafHandle,
-) -> Result<(Applied, Option<WhatsAppListener>), &'static str> {
+    options: &EgressOptions,
+) -> Result<Started, &'static str> {
     if config.format.as_ref().and_then(Value::as_str) != Some(ROUTE_FORMAT)
         || !config.extra.is_empty()
     {
@@ -244,10 +320,32 @@ async fn apply_core(
             StoreError::Conflict => "peer_connected",
             _ => "store_unavailable",
         })?;
-    let listener =
-        WhatsAppListener::bind_with_links(&listener, store.clone(), leaf.links().clone())
-            .await
-            .map_err(|_| "listener_failed")?;
+    let bindings = manifest
+        .bindings
+        .iter()
+        .filter_map(|binding| {
+            let conversation = binding.conversation_id.parse().ok()?;
+            Some((
+                binding.binding_id.clone(),
+                orkestr_v2_contracts::ConversationId(conversation),
+            ))
+        })
+        .collect();
+    let owner = manifest.validate().map_err(store_reason)?;
+    let fence = orkestr_v2_store_sqlite::whatsapp_egress_fence(
+        &owner,
+        account,
+        &enrollment.manifest_sha256,
+    );
+    let egress = EgressShared::new(account, fence, options.export_root.clone(), bindings);
+    let listener = WhatsAppListener::bind_with_egress(
+        &listener,
+        store.clone(),
+        leaf.links().clone(),
+        Some(egress.clone()),
+    )
+    .await
+    .map_err(|_| "listener_failed")?;
     let switched =
         retry_store(|| store.switch_whatsapp_route(account, RouteOwner::Legacy, RouteOwner::Core))
             .await;
@@ -279,6 +377,7 @@ async fn apply_core(
             listening: true,
         },
         Some(listener),
+        Some(egress),
     ))
 }
 

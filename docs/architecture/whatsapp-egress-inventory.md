@@ -276,10 +276,10 @@ is duplicated. The runner starts only with
 come in as a `BindingPolicy`, built from the adapter's binding file at the
 switch until the policy table below exists.
 
-The hard-switch prep reads the compiled registry via
-`orkestr-v2-server --whatsapp-egress-blockers`. The route also needs a
-binding observer at startup and producer coverage for policy-enrolled
-bindings' export cuts.
+The hard-switch prep reads the compiled registry and the egress runtime's
+missing pieces via `orkestr-v2-server --whatsapp-egress-blockers`. The route
+also needs a binding observer at startup and producer coverage for
+policy-enrolled bindings' export cuts.
 
 ## Required releases
 

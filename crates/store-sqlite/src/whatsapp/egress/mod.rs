@@ -2,6 +2,7 @@
 
 mod attachment;
 pub(crate) mod delegated;
+mod dispatch;
 mod evidence;
 mod hold_receipts;
 mod inventory;
@@ -21,6 +22,7 @@ use sqlx::{sqlite::SqliteRow, Row, SqliteConnection};
 use uuid::Uuid;
 
 pub use attachment::AttachmentClaim;
+pub use dispatch::DispatchCandidate;
 pub use evidence::{AckCorrelation, CorrelatedOutcome, DeliveryState, ProviderAck};
 pub(crate) use hold_receipts::release_stop_hold;
 pub use hold_receipts::NativeHoldInterval;

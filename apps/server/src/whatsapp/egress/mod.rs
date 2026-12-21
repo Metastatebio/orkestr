@@ -24,6 +24,8 @@ pub mod refusals;
 pub mod relay;
 pub mod replies;
 pub mod reply_files;
+#[cfg(unix)]
+pub mod runtime;
 pub mod sources;
 pub mod text;
 pub mod work_notices;

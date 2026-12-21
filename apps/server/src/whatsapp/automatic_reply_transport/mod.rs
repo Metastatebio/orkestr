@@ -140,96 +140,13 @@ impl<'a> ReplyTransport<'a> {
         }
         let envelope =
             serde_json::from_value(observation).map_err(|_| RuntimeStoreError::InvalidInput)?;
-        match envelope {
-            EnvelopeV1::Receipt {
+        match record_leaf_report(self.store, &self.peer, envelope).await? {
+            ReportFollowUp::None => Ok(()),
+            ReportFollowUp::FileNotSent {
                 scope,
-                session_epoch,
                 send_id,
                 attempt_id,
-                receipt_id,
-                observed_at_ms,
-                result,
-                ..
-            } => {
-                self.check_peer(&scope.account_id, &session_epoch)?;
-                let result = receipt(receipt_id, result);
-                self.store
-                    .record_whatsapp_outcome(
-                        &self.peer,
-                        &store_scope(&scope),
-                        send_id.as_str(),
-                        attempt_id.as_str(),
-                        number(&observed_at_ms)?,
-                        &result,
-                    )
-                    .await
-            }
-            EnvelopeV1::Failure {
-                account_id,
-                session_epoch,
-                observed_at_ms,
-                code,
-                failed:
-                    FailedOperation::Send {
-                        scope,
-                        send_id,
-                        attempt_id,
-                        dispatch,
-                    },
-                ..
-            } => {
-                self.check_peer(&account_id, &session_epoch)?;
-                if scope.account_id != account_id {
-                    return Err(RuntimeStoreError::Fenced);
-                }
-                let outcome = CorrelatedOutcome::Failure {
-                    code: enum_string(code)?,
-                    dispatch: enum_string(dispatch)?,
-                    retryable_pre_invocation: dispatch == DispatchState::NotAttempted
-                        && matches!(
-                            code,
-                            FailureCode::TransportUnavailable
-                                | FailureCode::SessionUnavailable
-                                | FailureCode::AuthenticationRequired
-                                | FailureCode::TransportTimeout
-                        ),
-                };
-                let scope = store_scope(&scope);
-                self.store
-                    .record_whatsapp_outcome(
-                        &self.peer,
-                        &scope,
-                        send_id.as_str(),
-                        attempt_id.as_str(),
-                        number(&observed_at_ms)?,
-                        &outcome,
-                    )
-                    .await?;
-                if dispatch == DispatchState::NotAttempted {
-                    self.queue_file_failure(&scope, send_id.as_str(), attempt_id.as_str())
-                        .await?;
-                }
-                Ok(())
-            }
-            EnvelopeV1::Session {
-                account_id,
-                session_epoch,
-                sequence,
-                state,
-                ..
-            } => {
-                self.check_peer(&account_id, &session_epoch)?;
-                let state = match state {
-                    SessionState::Connecting => SenderStatus::Connecting,
-                    SessionState::Ready => SenderStatus::Ready,
-                    SessionState::Disconnected => SenderStatus::Disconnected,
-                    SessionState::AuthenticationRequired => SenderStatus::AuthenticationRequired,
-                };
-                self.store
-                    .record_whatsapp_sender_session(&self.peer, number(&sequence)?, state)
-                    .await
-            }
-            _ => Err(RuntimeStoreError::InvalidInput),
+            } => self.queue_file_failure(&scope, &send_id, &attempt_id).await,
         }
     }
 
@@ -256,6 +173,128 @@ impl<'a> ReplyTransport<'a> {
             return Err(RuntimeStoreError::Fenced);
         }
         Ok(())
+    }
+}
+
+/// What the sender does after a recorded leaf report.
+pub(crate) enum ReportFollowUp {
+    None,
+    /// A file part was never attempted: queue its stable not-sent line.
+    FileNotSent {
+        scope: SendScope,
+        send_id: String,
+        attempt_id: String,
+    },
+}
+
+/// Record one leaf egress report (`receipt`, a send `failure` or `session`)
+/// against the exact authenticated sender peer. Any other envelope is invalid.
+pub(crate) async fn record_leaf_report(
+    store: &Store,
+    peer: &SenderPeer,
+    envelope: EnvelopeV1,
+) -> Result<ReportFollowUp> {
+    let check = |account: &WireId, epoch: &Decimal| -> Result<()> {
+        if account.as_str() != peer.account_id || number(epoch)? != peer.epoch {
+            return Err(RuntimeStoreError::Fenced);
+        }
+        Ok(())
+    };
+    match envelope {
+        EnvelopeV1::Receipt {
+            scope,
+            session_epoch,
+            send_id,
+            attempt_id,
+            receipt_id,
+            observed_at_ms,
+            result,
+            ..
+        } => {
+            check(&scope.account_id, &session_epoch)?;
+            let result = receipt(receipt_id, result);
+            store
+                .record_whatsapp_outcome(
+                    peer,
+                    &store_scope(&scope),
+                    send_id.as_str(),
+                    attempt_id.as_str(),
+                    number(&observed_at_ms)?,
+                    &result,
+                )
+                .await?;
+            Ok(ReportFollowUp::None)
+        }
+        EnvelopeV1::Failure {
+            account_id,
+            session_epoch,
+            observed_at_ms,
+            code,
+            failed:
+                FailedOperation::Send {
+                    scope,
+                    send_id,
+                    attempt_id,
+                    dispatch,
+                },
+            ..
+        } => {
+            check(&account_id, &session_epoch)?;
+            if scope.account_id != account_id {
+                return Err(RuntimeStoreError::Fenced);
+            }
+            let outcome = CorrelatedOutcome::Failure {
+                code: enum_string(code)?,
+                dispatch: enum_string(dispatch)?,
+                retryable_pre_invocation: dispatch == DispatchState::NotAttempted
+                    && matches!(
+                        code,
+                        FailureCode::TransportUnavailable
+                            | FailureCode::SessionUnavailable
+                            | FailureCode::AuthenticationRequired
+                            | FailureCode::TransportTimeout
+                    ),
+            };
+            let scope = store_scope(&scope);
+            store
+                .record_whatsapp_outcome(
+                    peer,
+                    &scope,
+                    send_id.as_str(),
+                    attempt_id.as_str(),
+                    number(&observed_at_ms)?,
+                    &outcome,
+                )
+                .await?;
+            if dispatch == DispatchState::NotAttempted {
+                return Ok(ReportFollowUp::FileNotSent {
+                    scope,
+                    send_id: send_id.as_str().to_owned(),
+                    attempt_id: attempt_id.as_str().to_owned(),
+                });
+            }
+            Ok(ReportFollowUp::None)
+        }
+        EnvelopeV1::Session {
+            account_id,
+            session_epoch,
+            sequence,
+            state,
+            ..
+        } => {
+            check(&account_id, &session_epoch)?;
+            let state = match state {
+                SessionState::Connecting => SenderStatus::Connecting,
+                SessionState::Ready => SenderStatus::Ready,
+                SessionState::Disconnected => SenderStatus::Disconnected,
+                SessionState::AuthenticationRequired => SenderStatus::AuthenticationRequired,
+            };
+            store
+                .record_whatsapp_sender_session(peer, number(&sequence)?, state)
+                .await?;
+            Ok(ReportFollowUp::None)
+        }
+        _ => Err(RuntimeStoreError::InvalidInput),
     }
 }
 

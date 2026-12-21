@@ -103,7 +103,7 @@ async fn owner_in(
             .map_err(db)?,
     ))
 }
-async fn producer_in(
+pub(in crate::production_runtime) async fn producer_in(
     store: &Store,
     tx: &mut SqliteConnection,
     credential: &str,
@@ -157,6 +157,23 @@ fn receipt(row: &sqlx::sqlite::SqliteRow) -> Result<AutomaticReplySendReceipt> {
 }
 
 impl AutomaticReplyProducer {
+    /// The handle of a route this context just bound in its own transaction.
+    pub(in crate::production_runtime) fn bound(
+        context: Context,
+        conversation: ConversationId,
+        route: Uuid,
+        generation: i64,
+        account_scope: String,
+    ) -> Self {
+        Self {
+            context,
+            conversation,
+            route,
+            generation,
+            account_scope,
+        }
+    }
+
     pub(crate) fn owner_conversation(&self) -> (String, String) {
         (
             self.context.owner.to_string(),

@@ -190,9 +190,11 @@ mod timer_issuer;
 mod timer_schedule;
 mod timer_supervisor;
 mod timer_window;
+mod whatsapp_egress;
 pub use ledger_system::LedgerSystemTick;
 pub use thread_asks::{ThreadAskCursor, ThreadAskTick};
 pub use timer_issuer::TimerSchedulerIssuer;
+pub use whatsapp_egress::{whatsapp_egress_fence, whatsapp_egress_route_id, EgressRoute};
 mod worker_tool;
 pub use worker_tool::*;
 #[cfg(all(target_os = "linux", target_pointer_width = "64"))]
