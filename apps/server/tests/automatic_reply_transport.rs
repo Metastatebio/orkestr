@@ -672,3 +672,72 @@ async fn an_attempt_reserved_but_never_written_retries_under_a_new_attempt() {
     assert_eq!(writes.len(), 1);
     c.cleanup().await;
 }
+
+#[tokio::test]
+async fn send_retries_under_a_new_attempt_when_transmit_fails_before_any_write() {
+    let c = Case::new(true).await;
+    let scope = c.provision_whatsapp().await;
+    let reply = WhatsAppReply {
+        owner: &c.owner,
+        conversation: &c.conversation,
+        scope: &scope,
+        input_id: c.input,
+        effect: &EventId(Uuid::new_v4()),
+        text: "fails before the write",
+    };
+    let peer = c.install_peer().await;
+    let transport = whatsapp(&c, &peer);
+    ready(&transport, &peer, 1).await;
+    let ids = transport.queue(&reply).await.unwrap();
+    // Fault injection: once the first attempt is committed, the send row leaves
+    // `in_flight` before `transmit_whatsapp` takes its authority check, so it
+    // fails before the write closure can run. Later attempts are untouched.
+    let mut db = sqlx::SqliteConnection::connect_with(
+        &sqlx::sqlite::SqliteConnectOptions::new().filename(c.root.join("core.sqlite3")),
+    )
+    .await
+    .unwrap();
+    sqlx::query(
+        "CREATE TRIGGER fail_first_transmit AFTER UPDATE OF state ON whatsapp_sends
+         WHEN NEW.state='in_flight'
+           AND (SELECT count(*) FROM whatsapp_send_attempts WHERE send_id=NEW.send_id)=1
+         BEGIN UPDATE whatsapp_sends SET state='queued' WHERE send_id=NEW.send_id; END",
+    )
+    .execute(&mut db)
+    .await
+    .unwrap();
+    // First call: the transmit step fails before the closure; nothing is written.
+    let mut first_writes = 0;
+    let first = transport
+        .send(&ids[0], |_| {
+            first_writes += 1;
+            Ok(())
+        })
+        .await;
+    assert!(
+        matches!(first, Err(RuntimeStoreError::Fenced)),
+        "the unwritten attempt is surfaced as a retryable error"
+    );
+    assert_eq!(first_writes, 0);
+    let attempts: Vec<(String, String)> = sqlx::query_as(
+        "SELECT attempt_id,state FROM whatsapp_send_attempts WHERE send_id=? ORDER BY attempt_number",
+    )
+    .bind(&ids[0])
+    .fetch_all(&mut db)
+    .await
+    .unwrap();
+    assert_eq!(attempts.len(), 1);
+    assert_ne!(
+        attempts[0].1, "in_flight",
+        "the unwritten attempt must not stay in flight"
+    );
+    let first_attempt = attempts[0].0.clone();
+    // The retry waits for its backoff, then runs under a new attempt and writes once.
+    tokio::time::sleep(Duration::from_millis(1200)).await;
+    let mut writes = Vec::new();
+    let send = send_whatsapp(&transport, &ids[0], &mut writes).await;
+    assert_ne!(send["attempt_id"], json!(first_attempt));
+    assert_eq!(writes.len(), 1);
+    db.close().await.unwrap();
+    c.cleanup().await;
+}
