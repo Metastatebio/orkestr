@@ -1,10 +1,13 @@
 """Real HTTP failures must not weaken pinned provider verification."""
 import contextlib
+import hashlib
 import http.server
 import importlib.util
 import io
 import json
 from pathlib import Path
+import stat
+import tarfile
 import tempfile
 import threading
 import unittest
@@ -18,14 +21,21 @@ spec.loader.exec_module(providers)
 
 
 @contextlib.contextmanager
-def upstream(statuses, body=b'pinned-test-content'):
+def upstream(statuses, body=b'pinned-test-content', *, redirect=None):
     class Handler(http.server.BaseHTTPRequestHandler):
         calls = 0
+        requests = []
 
         def do_GET(self):
             status = statuses[min(type(self).calls, len(statuses) - 1)]
             type(self).calls += 1
+            type(self).requests.append(self.path)
             self.send_response(status)
+            if status == 302 and redirect is not None:
+                self.send_header('Location', redirect)
+                self.send_header('Content-Length', '0')
+                self.end_headers()
+                return
             self.send_header('Content-Length', str(len(body)))
             self.end_headers()
             self.wfile.write(body)
@@ -188,6 +198,41 @@ class ProviderDownloadTests(unittest.TestCase):
             self.assertEqual(raised.exception.code, 404)
             self.assertEqual(handler.calls, 1)
             sleep.assert_not_called()
+
+    def test_redirected_provider_download_still_verifies_before_install(self):
+        elf = bytearray(64)
+        elf[:6] = b'\x7fELF\x02\x01'
+        elf[18:20] = (62).to_bytes(2, 'little')
+        compressed = io.BytesIO()
+        with tarfile.open(fileobj=compressed, mode='w:gz') as archive:
+            binary = tarfile.TarInfo('release/codex')
+            binary.size = len(elf)
+            archive.addfile(binary, io.BytesIO(elf))
+        payload = compressed.getvalue()
+        digest = hashlib.sha256(payload).hexdigest()
+        for case, expected_digest in [('verified', digest), ('wrong digest', '0' * 64)]:
+            with self.subTest(case=case), tempfile.TemporaryDirectory() as root, \
+                    upstream([302, 200], payload, redirect='/final/codex') as (url, handler):
+                output = Path(root) / 'providers'
+                asset = ('codex', url + '/downloads/codex', 'sha256', expected_digest)
+                def output_path(name):
+                    return output if name == '/artifacts/providers' else Path(name)
+
+                with (
+                    patch.object(providers, 'Path', side_effect=output_path),
+                    patch.object(providers, 'assets', return_value=[asset]),
+                    patch.object(providers.platform, 'machine', return_value='x86_64'),
+                ):
+                    if case == 'verified':
+                        providers.main()
+                        self.assertEqual(list(output.iterdir()), [output / 'codex'])
+                        self.assertEqual((output / 'codex').read_bytes(), elf)
+                        self.assertEqual(stat.S_IMODE((output / 'codex').stat().st_mode), 0o555)
+                    else:
+                        with self.assertRaisesRegex(ValueError, 'checksum mismatch'):
+                            providers.main()
+                        self.assertEqual(list(output.iterdir()), [])
+                self.assertEqual(handler.requests, ['/downloads/codex', '/final/codex'])
 
     def test_persistent_outage_still_fails(self):
         with upstream([503]) as (url, handler), patch.object(providers.time, 'sleep'):
