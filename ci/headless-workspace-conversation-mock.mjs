@@ -218,6 +218,12 @@ export async function conversationApi(state, req, res, url) {
     }
     if(request.fencing_token!=='synthetic-fence-token'||!state.deskReserved)return json(res,409,{code:'lost',message:'Reservation lost'});
     if(action==='reset'&&request.confirm!==true)return json(res,400,{code:'confirmation',message:'Confirmation required'});
+    if (action === 'reset' && state.deskResetRefused) {
+      return json(res, 409, {
+        code: 'desktop_reset_core_lease',
+        message: 'Reset is unavailable while Core owns the desktop lease',
+      });
+    }
     if(action==='release')state.deskReserved=false;
     return json(res,200,{ok:true});
   }

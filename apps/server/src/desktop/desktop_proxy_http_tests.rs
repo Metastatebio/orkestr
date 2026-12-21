@@ -749,7 +749,7 @@ async fn core_acquire_needs_the_older_runtime_to_hold_no_lease_on_the_desk() {
 }
 
 #[tokio::test]
-async fn owner_links_to_a_core_desk_open_core_view_and_a_core_lease_resets_behind_core() {
+async fn owner_can_open_core_view_but_reset_cannot_restart_a_core_leased_desk() {
     let v1 = StdArc::new(StdMutex::new(FakeV1 {
         grants: vec![PROBE.into()],
         ..Default::default()
@@ -760,6 +760,7 @@ async fn owner_links_to_a_core_desk_open_core_view_and_a_core_lease_resets_behin
     let token = granted["fencing_token"].as_str().unwrap().to_owned();
     let auth = f.case.auth();
     v1.lock().unwrap().core_routed = vec![PROBE.into()];
+    let active_leases = f.leases(&f.a).await;
     let reset = |token: String| {
         let state = f.case.state.clone();
         let path = f.a.path(&format!("/desktops/{PROBE}/reset"));
@@ -775,23 +776,21 @@ async fn owner_links_to_a_core_desk_open_core_view_and_a_core_lease_resets_behin
             .await
         }
     };
-    // Core checks its own lease, then asks the browser engine without the token.
     let (status, value) = reset(token.clone()).await;
     assert_eq!(
-        (status, value["reset"].as_bool()),
-        (200, Some(true)),
+        (status, value["code"].as_str()),
+        (409, Some("desktop_reset_core_lease")),
         "{value}"
     );
-    let bodies = v1.lock().unwrap().restart_bodies.clone();
-    assert_eq!(bodies, vec![json!({"threadId": "v1-a"})]);
-    // A lease past its expiry is not reset, and nothing reaches the browser engine.
+    assert_eq!(f.leases(&f.a).await, active_leases);
+    // The restart remains refused until the Core lease is released.
     f.expire_active_leases().await;
     let (status, value) = reset(token.clone()).await;
     assert_eq!(
         (status, value["code"].as_str()),
-        (409, Some("desktop_lease_lost"))
+        (409, Some("desktop_reset_core_lease"))
     );
-    assert_eq!(v1.lock().unwrap().restart_bodies.len(), 1);
+    assert!(v1.lock().unwrap().restart_bodies.is_empty());
     let (status, _) = f.release(&f.a, PROBE, &token).await;
     assert_eq!(status, 200);
     f.end_reservations().await;
