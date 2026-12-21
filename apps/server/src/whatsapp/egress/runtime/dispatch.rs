@@ -92,6 +92,11 @@ impl Dispatcher {
         let Some(link) = self.links.current(self.shared.account()) else {
             return 0;
         };
+        // A link whose write failed stays registered until its read loop
+        // ends; nothing may be reserved on it in the meantime.
+        if !link.is_open() {
+            return 0;
+        }
         let Some(peer) = link.sender_peer() else {
             return 0;
         };
@@ -134,13 +139,16 @@ impl Dispatcher {
                 Ok(Ok(())) => sent += 1,
                 Ok(Err(_)) => {
                     // The attempt is recorded; the connection must not carry
-                    // anything after an incomplete hand-off.
+                    // anything after an incomplete hand-off. The link is dead
+                    // now, so no later send is reserved on it.
                     eprintln!("whatsapp_egress write_failed binding={}", short(&binding));
                     link.shutdown().await;
                     return sent;
                 }
                 // Not ready, not granted, fenced by policy or plan: retried
-                // on a later pass, never written.
+                // on a later pass, never written. An error after the attempt
+                // was reserved has already been recorded as `not_attempted`
+                // by the transport, so the send retries under a new attempt.
                 Err(RuntimeStoreError::Fenced) => {}
                 Err(error) => eprintln!(
                     "whatsapp_egress dispatch_failed binding={} reason={error:?}",
