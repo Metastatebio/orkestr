@@ -301,6 +301,11 @@ async fn absent_grant_revoked_expired_and_disabled_cannot_list_or_call() {
         .0,
         404
     );
+    use crate::mcp_oauth::counters::{refused_count, Refusal};
+    let (no_bearer, invalid) = (
+        refused_count(Refusal::NoBearer),
+        refused_count(Refusal::InvalidBearer),
+    );
     for bearer in ["", "fixture-ungranted", &expired] {
         assert_eq!(request(&app, bearer, &request_headers, &body).await.0, 401);
         assert_eq!(
@@ -315,6 +320,9 @@ async fn absent_grant_revoked_expired_and_disabled_cannot_list_or_call() {
             401
         );
     }
+    // Counters are process-wide and other tests run in parallel: at least ours.
+    assert!(refused_count(Refusal::NoBearer) >= no_bearer + 2);
+    assert!(refused_count(Refusal::InvalidBearer) >= invalid + 4);
     state
         .store
         .mcp_revoke_connection(&grant.owner_id, &grant.grant_id, now_ms())

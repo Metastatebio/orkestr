@@ -417,11 +417,19 @@ async fn registered_client_completes_code_exchange_refresh_and_revocation() {
         .unwrap()
         .is_some());
 
+    use super::counters::{token_count, Grant, Outcome};
+    let (issued, refused) = (
+        token_count(Grant::RefreshToken, Outcome::Issued),
+        token_count(Grant::RefreshToken, Outcome::InvalidGrant),
+    );
     let refresh_form = format!("grant_type=refresh_token&refresh_token={}", enc(&refresh));
     let (status, rotated) = lab.token(&refresh_form, Some(&basic(&id, &secret))).await;
     assert_eq!(status, 200);
     let (status, _) = lab.token(&refresh_form, Some(&basic(&id, &secret))).await;
     assert_eq!(status, 400, "a rotated refresh token is spent");
+    // The switch's rollback trigger: a refused refresh is visible as a count.
+    assert!(token_count(Grant::RefreshToken, Outcome::Issued) > issued);
+    assert!(token_count(Grant::RefreshToken, Outcome::InvalidGrant) > refused);
 
     let rotated_access = rotated["access_token"].as_str().unwrap();
     assert!(lab
