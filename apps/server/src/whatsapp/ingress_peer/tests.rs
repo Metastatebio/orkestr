@@ -110,6 +110,7 @@ async fn whatsapp_ingress_peer_handles_unverified_authors_and_replays_held_media
         links: LeafLinks::default(),
         link: None,
         refusals: None,
+        egress: None,
     };
     let wrong = peer("other-authenticated-peer");
     let (mut denied_client, denied_server) = tokio::io::duplex(1024);
@@ -279,6 +280,7 @@ async fn whatsapp_ingress_peer_settles_68391_byte_completion_and_drains_fifo() {
             links: LeafLinks::default(),
             link: None,
             refusals: None,
+            egress: None,
         },
     ));
     let session = send(
@@ -358,6 +360,7 @@ async fn whatsapp_ingress_peer_retries_a_full_binding_on_the_same_session() {
             links: LeafLinks::default(),
             link: None,
             refusals: None,
+            egress: None,
         },
     ));
     let session = send(
@@ -456,6 +459,7 @@ async fn whatsapp_ingress_peer_keeps_the_grant_after_unmatched_provider_acks() {
             links: LeafLinks::default(),
             link: None,
             refusals: None,
+            egress: None,
         },
     ));
     let session = send(
@@ -519,6 +523,7 @@ async fn whatsapp_ingress_peer_fences_provider_acks_to_the_granted_account_and_e
                 links: LeafLinks::default(),
                 link: None,
                 refusals: None,
+                egress: None,
             },
         ));
         let session = send(
@@ -556,6 +561,7 @@ async fn whatsapp_ingress_peer_rejects_an_oversized_frame_before_receiving_paylo
             links: LeafLinks::default(),
             link: None,
             refusals: None,
+            egress: None,
         },
     ));
     client
@@ -603,6 +609,7 @@ async fn a_granted_session_carries_group_commands_and_ends_them_on_close() {
             links: links.clone(),
             link: None,
             refusals: Some(refusals),
+            egress: None,
         },
     ));
     let metadata = || GroupCommand::GroupMetadata {
@@ -705,6 +712,7 @@ async fn a_group_result_from_another_epoch_closes_the_connection() {
             links: LeafLinks::default(),
             link: None,
             refusals: None,
+            egress: None,
         },
     ));
     send(
@@ -725,5 +733,136 @@ async fn a_group_result_from_another_epoch_closes_the_connection() {
         serving.await.unwrap().map_err(|error| error.kind()),
         Err(ErrorKind::InvalidData)
     );
+    store.close().await;
+}
+
+/// Inject a store failure on the sender session write, as a busy database
+/// would: the error class is the one the report retry covers.
+async fn fail_session_writes(scratch: &Scratch, on: bool) {
+    use sqlx::Connection;
+    let mut db = sqlx::SqliteConnection::connect_with(
+        &sqlx::sqlite::SqliteConnectOptions::new().filename(scratch.0.join("core.sqlite")),
+    )
+    .await
+    .unwrap();
+    let sql = if on {
+        "CREATE TRIGGER fail_session_write BEFORE UPDATE ON whatsapp_sender_accounts
+         WHEN NEW.state='ready' BEGIN SELECT RAISE(ABORT,'database is locked'); END"
+    } else {
+        "DROP TRIGGER fail_session_write"
+    };
+    sqlx::query(sql).execute(&mut db).await.unwrap();
+    db.close().await.unwrap();
+}
+
+async fn sender_state(scratch: &Scratch) -> String {
+    use sqlx::Connection;
+    let mut db = sqlx::SqliteConnection::connect_with(
+        &sqlx::sqlite::SqliteConnectOptions::new().filename(scratch.0.join("core.sqlite")),
+    )
+    .await
+    .unwrap();
+    let state = sqlx::query_scalar("SELECT state FROM whatsapp_sender_accounts")
+        .fetch_one(&mut db)
+        .await
+        .unwrap();
+    db.close().await.unwrap();
+    state
+}
+
+async fn granted_for_reports(
+    scratch: &Scratch,
+    store: &Store,
+) -> (
+    tokio::io::DuplexStream,
+    tokio::task::JoinHandle<io::Result<()>>,
+    Value,
+) {
+    setup_peer(store).await;
+    // The Core sender account the grant installs and the leaf reports against.
+    {
+        use sqlx::Connection;
+        let mut db = sqlx::SqliteConnection::connect_with(
+            &sqlx::sqlite::SqliteConnectOptions::new().filename(scratch.0.join("core.sqlite")),
+        )
+        .await
+        .unwrap();
+        sqlx::query(
+            "INSERT INTO whatsapp_sender_accounts(account_id,epoch,owner_kind,state)
+             VALUES('fixture-account',0,'core','inactive')",
+        )
+        .execute(&mut db)
+        .await
+        .unwrap();
+        db.close().await.unwrap();
+    }
+    let (mut client, server) = tokio::io::duplex(8192);
+    let serving = tokio::spawn(serve_frames(
+        server,
+        Peer {
+            store: store.clone(),
+            peer: "fixture-peer".into(),
+            session: None,
+            links: LeafLinks::default(),
+            link: None,
+            refusals: None,
+            egress: None,
+        },
+    ));
+    let session = send(
+        &mut client,
+        rpc("grant_session", json!({"account_id":"fixture-account"})),
+        &[],
+    )
+    .await;
+    assert_eq!(sender_state(scratch).await, "connecting");
+    let ready = json!({"schema_version":1,"kind":"session","state":"ready","observed_at_ms":"10",
+        "account_id":"fixture-account","session_epoch":session["value"]["session_epoch"],
+        "sequence":"1"});
+    (client, serving, ready)
+}
+
+#[tokio::test]
+async fn a_busy_store_on_a_leaf_report_is_retried_and_then_recorded() {
+    let scratch = Scratch::new();
+    let store = Store::open(&scratch.0.join("core.sqlite")).await.unwrap();
+    let (mut client, serving, ready) = granted_for_reports(&scratch, &store).await;
+    fail_session_writes(&scratch, true).await;
+    write_frame(&mut client, &ready).await.unwrap();
+    // The first attempts fail; the store recovers while the report still retries.
+    tokio::time::sleep(std::time::Duration::from_millis(300)).await;
+    assert_eq!(sender_state(&scratch).await, "connecting");
+    fail_session_writes(&scratch, false).await;
+    let mut state = sender_state(&scratch).await;
+    for _ in 0..40 {
+        if state == "ready" {
+            break;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(100)).await;
+        state = sender_state(&scratch).await;
+    }
+    assert_eq!(state, "ready", "the report must be retried, not dropped");
+    assert!(!serving.is_finished(), "a recovered report keeps the link");
+    drop(client);
+    serving.await.unwrap().unwrap();
+    store.close().await;
+}
+
+#[tokio::test]
+async fn a_leaf_report_that_stays_busy_closes_the_connection() {
+    let scratch = Scratch::new();
+    let store = Store::open(&scratch.0.join("core.sqlite")).await.unwrap();
+    let (mut client, serving, ready) = granted_for_reports(&scratch, &store).await;
+    fail_session_writes(&scratch, true).await;
+    write_frame(&mut client, &ready).await.unwrap();
+    let closed = tokio::time::timeout(std::time::Duration::from_secs(10), serving)
+        .await
+        .expect("the connection must close after the retry limit");
+    assert_eq!(
+        closed.unwrap().map_err(|error| error.kind()),
+        Err(ErrorKind::InvalidData)
+    );
+    // The unrecorded report was never applied; closing retired the grant.
+    assert_ne!(sender_state(&scratch).await, "ready");
     store.close().await;
 }

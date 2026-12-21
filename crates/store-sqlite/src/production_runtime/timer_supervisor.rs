@@ -5,7 +5,10 @@ const NAMESPACE: &str = "orkestr:durable-timers";
 const KEY: &str = "ordinary-timer-scheduler";
 impl Context {
     pub(super) fn require_provider_context(&self) -> Result<()> {
-        if self.namespace == NAMESPACE && self.key == KEY {
+        if (self.namespace == NAMESPACE && self.key == KEY)
+            || (self.namespace == super::whatsapp_egress::NAMESPACE
+                && self.key == super::whatsapp_egress::KEY)
+        {
             return Err(RuntimeStoreError::Fenced);
         }
         Ok(())
@@ -22,14 +25,23 @@ impl Context {
     }
 
     async fn timer_lease_live(&self, conn: &mut SqliteConnection) -> Result<bool> {
+        self.reserved_lease_live(conn, NAMESPACE, KEY).await
+    }
+
+    pub(super) async fn reserved_lease_live(
+        &self,
+        conn: &mut SqliteConnection,
+        namespace: &str,
+        key: &str,
+    ) -> Result<bool> {
         let clock = now(conn).await?;
         sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM production_supervisors WHERE context_id=? AND owner_id=? AND provider_kind='codex' AND namespace=? AND supervisor_key=? AND incarnation_id=? AND generation=? AND lease_deadline_ms>?)")
-            .bind(&self.id).bind(self.owner.to_string()).bind(NAMESPACE).bind(KEY)
+            .bind(&self.id).bind(self.owner.to_string()).bind(namespace).bind(key)
             .bind(&self.incarnation).bind(self.generation).bind(clock)
             .fetch_one(conn).await.map_err(db)
     }
 }
-async fn empty_provider_context(tx: &mut SqliteConnection, id: &str) -> Result<()> {
+pub(super) async fn empty_provider_context(tx: &mut SqliteConnection, id: &str) -> Result<()> {
     let n: i64 = sqlx::query_scalar("SELECT (SELECT count(*) FROM production_readiness WHERE context_id=?) + (SELECT count(*) FROM production_runs WHERE context_id=?)")
         .bind(id).bind(id).fetch_one(tx).await.map_err(db)?;
     if n != 0 {
@@ -58,7 +70,7 @@ impl Store {
         let (tx, bound) = tokio::select! {
             biased;
             _ = stop => return Ok(None),
-            result = self.prepare_timer_supervisor(credential) => result?,
+            result = self.prepare_reserved_supervisor(credential, NAMESPACE, KEY) => result?,
         };
         // BEGIN IMMEDIATE already holds the writer. SQLite bounds any busy wait
         // on this connection; a Tokio timeout here could discard a committed lease.
@@ -66,9 +78,13 @@ impl Store {
         Ok(Some(bound))
     }
 
-    async fn prepare_timer_supervisor(
+    /// Discover and replace the exact predecessor of one reserved,
+    /// provider-free context in a writer transaction the caller commits.
+    pub(super) async fn prepare_reserved_supervisor(
         &self,
         credential: &str,
+        namespace: &str,
+        key: &str,
     ) -> Result<(sqlx::Transaction<'static, sqlx::Sqlite>, Store)> {
         if credential.len() != 64 || !credential.bytes().all(|b| b.is_ascii_hexdigit()) {
             return Err(RuntimeStoreError::Unauthorized);
@@ -85,7 +101,7 @@ impl Store {
         .ok_or(RuntimeStoreError::Unauthorized)?;
         let clock = now(&mut tx).await?;
         let row = sqlx::query("SELECT * FROM production_supervisors WHERE owner_id=? AND provider_kind='codex' AND namespace=? AND supervisor_key=?")
-            .bind(&owner).bind(NAMESPACE).bind(KEY).fetch_optional(&mut *tx).await.map_err(db)?;
+            .bind(&owner).bind(namespace).bind(key).fetch_optional(&mut *tx).await.map_err(db)?;
         let (id, generation) = if let Some(row) = row {
             let id: String = row.get("context_id");
             empty_provider_context(&mut tx, &id).await?;
@@ -103,7 +119,7 @@ impl Store {
         };
         let incarnation = Uuid::new_v4().to_string();
         sqlx::query("INSERT INTO production_supervisors(context_id,owner_id,provider_kind,namespace,supervisor_key,incarnation_id,generation,lease_deadline_ms) VALUES(?,?,'codex',?,?,?,?,?) ON CONFLICT(context_id) DO UPDATE SET incarnation_id=excluded.incarnation_id,generation=excluded.generation,lease_deadline_ms=excluded.lease_deadline_ms")
-            .bind(&id).bind(&owner).bind(NAMESPACE).bind(KEY).bind(&incarnation).bind(generation).bind(clock+60_000).execute(&mut *tx).await.map_err(db)?;
+            .bind(&id).bind(&owner).bind(namespace).bind(key).bind(&incarnation).bind(generation).bind(clock+60_000).execute(&mut *tx).await.map_err(db)?;
         let bound = Store {
             #[cfg(feature = "fixture-test-controls")]
             production_checkpoint: None,
@@ -122,8 +138,8 @@ impl Store {
             authority: Some(Context {
                 owner: OwnerId(Uuid::parse_str(&owner).map_err(db)?),
                 provider: ProviderKind::Codex,
-                namespace: NAMESPACE.into(),
-                key: KEY.into(),
+                namespace: namespace.into(),
+                key: key.into(),
                 id,
                 incarnation,
                 generation,

@@ -171,6 +171,10 @@ pub(super) struct Plan {
     pub policy_revision: i64,
     pub slots: Vec<Slot>,
     pub silence: Option<(Silence, String)>,
+    /// Set by the reversal when a send of this plan was still queued: the
+    /// output was not delivered and was not refused by policy.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub pending_at_reversal: bool,
 }
 
 impl Store {
@@ -229,6 +233,7 @@ impl Store {
             policy_revision: policy.revision,
             slots: Vec::new(),
             silence: None,
+            pending_at_reversal: false,
         };
         plan.describe(input, &body)?;
         let encoded = canonical(&plan)?;
@@ -302,6 +307,147 @@ impl Store {
         tx.commit().await.map_err(db)?;
         Ok(ids)
     }
+}
+
+/// How an MCP-delegated reply is queued for a binding.
+pub(super) enum DelegatedGate {
+    /// No policy and no open cut: the plain queued send.
+    Plain,
+    /// Under the account's open cut: the send must be planned.
+    Planned,
+    /// Managed but not a member of the open cut: queue nothing.
+    Refused,
+}
+
+pub(super) async fn delegated_gate_in(
+    tx: &mut SqliteConnection,
+    binding: &SqliteRow,
+) -> Result<DelegatedGate> {
+    let account: &str = binding.get("account_id");
+    let managed: bool = sqlx::query_scalar(
+        "SELECT EXISTS(SELECT 1 FROM whatsapp_egress_policies WHERE binding_id=?)",
+    )
+    .bind(binding.get::<&str, _>("binding_id"))
+    .fetch_one(&mut *tx)
+    .await
+    .map_err(db)?;
+    let cut = latest_open_cut(tx, account).await?;
+    Ok(match (cut, managed) {
+        (None, false) => DelegatedGate::Plain,
+        (Some(generation), _) => {
+            let member =
+                super::open_cut_member_in(tx, account, generation, binding.get("binding_id"))
+                    .await?;
+            if member.is_some() {
+                DelegatedGate::Planned
+            } else {
+                DelegatedGate::Refused
+            }
+        }
+        (None, true) => DelegatedGate::Refused,
+    })
+}
+
+async fn latest_open_cut(tx: &mut SqliteConnection, account: &str) -> Result<Option<i64>> {
+    Ok(super::open_cut_in(tx, account)
+        .await?
+        .map(|cut| cut.generation))
+}
+
+/// The plan of one delegated reply: a `core` export of a single message, so
+/// the reversal inventory holds it like every other send.
+pub(super) async fn plan_delegated_send_in(
+    tx: &mut SqliteConnection,
+    binding_row: &SqliteRow,
+    input: Uuid,
+    send_id: &str,
+    export_id: &str,
+    action_json: &str,
+) -> Result<()> {
+    let route = SendScope {
+        binding_id: binding_row.get::<&str, _>("binding_id").to_owned(),
+        account_id: binding_row.get::<&str, _>("account_id").to_owned(),
+        chat_id: binding_row.get::<&str, _>("chat_id").to_owned(),
+        chat_kind: binding_row.get::<&str, _>("chat_kind").to_owned(),
+    };
+    let generation = latest_open_cut(tx, &route.account_id)
+        .await?
+        .ok_or(RuntimeStoreError::Fenced)?;
+    let (_, bindings) = cut_in(tx, &route.account_id, generation).await?;
+    let frozen = bindings
+        .into_iter()
+        .find(|row| row.cohort.route == route)
+        .ok_or(RuntimeStoreError::Fenced)?;
+    let current = binding_in(tx, &route).await?;
+    let start = *frozen
+        .cohort
+        .producer_starts
+        .get(super::CORE_PRODUCER)
+        .ok_or(RuntimeStoreError::Fenced)?;
+    if frozen.generation != current.get::<i64, _>("generation")
+        || frozen.owner != current.get::<&str, _>("owner_id")
+        || frozen.conversation != current.get::<&str, _>("conversation_id")
+    {
+        return Err(RuntimeStoreError::Fenced);
+    }
+    let policy = policy_in(tx, &current).await?;
+    let source = ExportSource {
+        key: ExportKey {
+            binding_id: route.binding_id.clone(),
+            producer: super::CORE_PRODUCER.to_owned(),
+            export_id: export_id.to_owned(),
+        },
+        cut_generation: generation,
+        parent_public_message_id: export_id.to_owned(),
+        source_id: export_id.to_owned(),
+        source_revision: 1,
+        source_cursor: start + 1,
+        adoption_ref: None,
+    };
+    if !valid_id(export_id) {
+        return Err(RuntimeStoreError::InvalidInput);
+    }
+    let plan = Plan {
+        version: 1,
+        binding: frozen,
+        source,
+        source_input: input,
+        work_notice: false,
+        policy_revision: policy.revision,
+        slots: vec![Slot {
+            group: export_id.to_owned(),
+            input,
+            part_index: 0,
+            action_digest: crate::digest(action_json),
+            file: None,
+        }],
+        silence: None,
+        pending_at_reversal: false,
+    };
+    let id = canonical_digest(&(1, &route.account_id, &plan.source.key))?;
+    sqlx::query("INSERT INTO whatsapp_export_plans VALUES(?,?,?,?,?,?,?,?,?)")
+        .bind(&id)
+        .bind(&route.account_id)
+        .bind(&route.binding_id)
+        .bind(generation)
+        .bind(&plan.source.key.producer)
+        .bind(&plan.source.key.export_id)
+        .bind(plan.binding.generation)
+        .bind(plan.policy_revision)
+        .bind(canonical(&plan)?)
+        .execute(&mut *tx)
+        .await
+        .map_err(db)?;
+    sqlx::query("INSERT INTO whatsapp_export_parts VALUES(?,?,?,?,?)")
+        .bind(&id)
+        .bind(0_i64)
+        .bind(send_id)
+        .bind(&route.account_id)
+        .bind(&route.chat_id)
+        .execute(&mut *tx)
+        .await
+        .map_err(db)?;
+    Ok(())
 }
 
 impl Plan {

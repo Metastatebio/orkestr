@@ -104,6 +104,7 @@ pub(crate) fn binding(
         attachments_enabled: config.attachments(),
         instructions_path: None,
         label_owner: false,
+        egress_policy: None,
         aliases: config
             .allowed_principals()
             .iter()
@@ -174,13 +175,33 @@ pub(crate) async fn enroll(
         .enroll_whatsapp_binding(&route.account, owner, binding)
         .await
     {
-        Ok(_) => Ok(()),
+        Ok(_) => bind_egress(state, binding).await,
         Err(StoreError::Conflict | StoreError::NotFound) => {
             Err(StageError("whatsapp_binding_refused"))
         }
         Err(StoreError::Invalid) => Err(StageError("whatsapp_binding_invalid")),
         Err(_) => Err(StageError("store_unavailable")),
     }
+}
+
+/// A chat created after the cut needs its own egress route and grant, or its
+/// output stays silent: bind it into the running authority (a start binds the
+/// open cut's members instead).
+async fn bind_egress(state: &AppState, binding: &ManifestBinding) -> Result<(), StageError> {
+    let Some(shared) = state.whatsapp_leaf.as_ref().and_then(|leaf| leaf.egress()) else {
+        return Ok(());
+    };
+    let conversation = binding
+        .conversation_id
+        .parse()
+        .map_err(|_| StageError("whatsapp_binding_invalid"))?;
+    shared
+        .add_binding(
+            &binding.binding_id,
+            orkestr_v2_contracts::ConversationId(conversation),
+        )
+        .await
+        .map_err(|_| StageError("whatsapp_egress_bind_failed"))
 }
 
 /// Create or continue on the Core route. Answers like the adapter route:
@@ -292,6 +313,18 @@ pub(super) async fn create(
             provision = advance(S::V1Thread, None, None)
                 .await
                 .map_err(|_| (S::Settings, StageError("store_unavailable")))?;
+        }
+        if provision.chat_id.is_none()
+            && !orkestr_v2_store_sqlite::whatsapp_switch::whatsapp_chat_enrollable(
+                &state.store,
+                &owner,
+                &route.account,
+            )
+            .await
+            .unwrap_or(false)
+        {
+            // Refuse before the group exists: no orphan chat.
+            return Err((S::V1Thread, StageError("whatsapp_default_policy_missing")));
         }
         if provision.chat_id.is_none() {
             let chat = create_group(&route, &config, &key, &provision.name)

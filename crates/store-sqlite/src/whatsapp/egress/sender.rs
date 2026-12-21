@@ -29,6 +29,13 @@ pub struct PendingDispatch {
     dispatch: Dispatch,
 }
 
+impl PendingDispatch {
+    /// The committed attempt this capability will write.
+    pub fn dispatch(&self) -> &Dispatch {
+        &self.dispatch
+    }
+}
+
 #[derive(Clone)]
 pub struct Dispatch {
     pub scope: SendScope,

@@ -812,9 +812,27 @@ fn only_desktop_acquire_and_heartbeat_get_the_long_deadline() {
 pub fn router(state: AppState) -> Router {
     router_with_google_catalog(state, google_registry_metadata::RegistryCatalog::empty())
 }
-/// Counts compiled WhatsApp egress decisions for offline hard-switch preparation.
+/// Counts what keeps Core from carrying WhatsApp output after a hard switch,
+/// for offline hard-switch preparation: output kinds Core does not produce
+/// yet, and missing pieces of the egress runtime.
 pub fn whatsapp_egress_blocker_count() -> usize {
-    whatsapp::egress::kinds::switch_blockers().count()
+    whatsapp_egress_blockers().len()
+}
+
+/// The names behind [`whatsapp_egress_blocker_count`].
+pub fn whatsapp_egress_blockers() -> Vec<&'static str> {
+    let mut blockers: Vec<&'static str> = whatsapp::egress::kinds::switch_blockers()
+        .map(|kind| kind.id)
+        .collect();
+    #[cfg(unix)]
+    blockers.extend(
+        whatsapp::egress::runtime::RUNTIME_BLOCKERS
+            .iter()
+            .map(|(name, _)| *name),
+    );
+    #[cfg(not(unix))]
+    blockers.push("egress_runtime_unsupported");
+    blockers
 }
 
 pub fn router_with_google_catalog(

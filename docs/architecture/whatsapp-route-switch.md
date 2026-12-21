@@ -30,7 +30,8 @@ defines its schema.
   leaf pin rotation. Enrollment disables the transport under a Legacy owner,
   including an already enabled row. Check configured chat rules are readable
   as Core. Retire the previous process's sender grant
-  and bind the listener. Then move ownership to Core and drain held inputs.
+  and bind the listener. Then move ownership to Core, enroll the manifest's
+  egress policies in the same transaction (below) and drain held inputs.
 - **Legacy startup.** Read the selector's mode and reverse every
   Core-owned account in one transaction, retiring previous sender grants first.
   This step runs before Core reads the manifest and works without listener
@@ -54,6 +55,54 @@ reason=<code>`. Codes include `config_invalid`, `manifest_invalid`,
 `concurrent_switch`, `disabled` and `store_unavailable`. A drain error emits
 `ALERT whatsapp_route_drain_failed binding=<id8>` and the listener stays up.
 A failure to list bindings emits the same alert with `binding=unknown`.
+
+## Egress policies
+
+A manifest binding can carry `egress_policy`: the reviewed audience bits and
+presentation of its adapter binding and relay group, and the SHA-256 of the
+reviewed adapter selector (`ManifestEgressPolicy` in the
+[route switch Store module](../../crates/store-sqlite/src/whatsapp/switch/policies.rs)).
+All of its fields are required; optional values are `null`. The field
+contributes to the manifest digest only when present.
+
+Core enrolls the policies in the transaction that gives it the account, never
+under a Legacy owner. The switch point is the conversation's latest message
+sequence and the current time; observers adopt nothing at or before it, so
+nothing Legacy answered is answered again.
+
+- A binding without a policy for its generation gets revision 1, or the next
+  revision after an earlier generation's.
+- A new Legacy-to-Core move with a stored policy enrolls the reviewed policy
+  again under the next revision with a fresh switch point.
+- A restart while Core owns the account keeps the stored policy. A policy
+  enrollment wrote that differs from the manifest is kept and alerted as
+  drift, never overwritten.
+- **An owner's own edit wins.** An edit through the console
+  (`update_whatsapp_egress_policy`) stores a different reviewed digest than
+  enrollment, which is how Core tells them apart. A restart keeps the edit
+  and counts it as `owner_edited`, not as drift. A re-cut keeps the owner's
+  settings, advances only the switch point and the revision, and alerts
+  `whatsapp_egress_policy_manifest_overridden` for a binding whose manifest
+  policy differs. Core keeps no record of the manifest policy an edit
+  replaced (that needs a column), so a manifest change under an owner edit is
+  reported at the next re-cut and not at every restart. A changed manifest
+  also changes the handover fence, which refuses the binding's carried sends.
+- **The manifest must agree with itself.** Core cannot read the leaf's
+  membership at the switch, so `validate` refuses a policy that contradicts
+  its binding: `has_listed_participants=false` with a `member` alias or
+  `label_owner`, and `owner_only_verified=true` for a direct chat (an
+  owner-only attestation comes from a group membership check). The Host
+  emitter must derive both bits from the same facts.
+- **A refused policy refuses the move.** A policy the Store refuses rolls the
+  whole move back with `whatsapp_route_refused reason=policy_conflict` (or
+  `policy_invalid`), not `concurrent_switch`.
+
+The line `whatsapp_egress policies created=… restarted=… kept=…
+owner_edited=… drifted=… overridden=… missing=…` follows the route line. Each
+missing, differing or overridden binding emits
+`ALERT whatsapp_egress_policy_missing|drifted|manifest_overridden
+binding=<id8>`. The egress runtime refuses to send for a manifest binding
+without a policy.
 
 ## Fences and recovery
 
@@ -127,8 +176,9 @@ several writers never interleave. Group commands
 ([contract](whatsapp-contract.md#group-commands)) wait for the leaf's result
 with the same command id. A connection that ends removes its link, and its
 unanswered commands end without a result. "New WhatsApp chat" uses this path
-for `create_group` and `group_metadata`. Egress dispatch should write its
-`send` envelopes through the same link.
+for `create_group` and `group_metadata`. The egress runtime writes its `send`
+envelopes through the same link's non-blocking outbox (see the
+[egress guide](whatsapp-egress.md#egress-runtime)).
 
 A chat created while Core owns the account enrolls its single binding with
 the same rows and checks as a manifest (`Store::enroll_whatsapp_binding`).

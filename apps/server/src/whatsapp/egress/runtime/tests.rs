@@ -1,0 +1,1214 @@
+//! The egress runtime over the real route selector and mutual-TLS listener,
+//! with a fake leaf on the socket. The cut's permission grant, policy
+//! enrollment and export cut are written directly here; the switch writes
+//! them in production.
+use super::*;
+use crate::whatsapp::leaf_link::LeafHandle;
+use crate::whatsapp::listener::tests::{call, Pki};
+use crate::whatsapp::route::{EgressOptions, WhatsAppRoute, ROUTE_FORMAT};
+use orkestr_v2_application::runtime::RuntimeStoreError;
+use orkestr_v2_store_sqlite::whatsapp_egress::{
+    ExportBody, ExportDisposition, ExportGroup, ExportKey, ExportSource, ReplyPart,
+    ReversalInventory, SendScope,
+};
+use serde_json::{json, Value};
+use sqlx::{sqlite::SqliteConnectOptions, Connection, SqliteConnection};
+use std::time::Duration;
+use tokio::io::{AsyncReadExt, AsyncWriteExt};
+use uuid::Uuid;
+
+const ACCOUNT: &str = "fixture-sender";
+const CHAT: &str = "fixture-group@g.us";
+const BINDING: &str = "fixture-binding";
+const CUT: i64 = 7;
+
+type Leaf = tokio_rustls::client::TlsStream<tokio::net::UnixStream>;
+
+struct Harness {
+    pki: Pki,
+    store: Store,
+    token: String,
+}
+
+fn scope() -> SendScope {
+    SendScope {
+        binding_id: BINDING.into(),
+        account_id: ACCOUNT.into(),
+        chat_id: CHAT.into(),
+        chat_kind: "group".into(),
+    }
+}
+
+impl Harness {
+    async fn new() -> Self {
+        Self::with_manifest_policy(false).await
+    }
+
+    /// `manifest_policy`: the binding carries a reviewed `egress_policy`, which
+    /// the switch enrolls; otherwise tests write the policy directly.
+    async fn with_manifest_policy(manifest_policy: bool) -> Self {
+        let pki = Pki::new();
+        let store = Store::open(&pki.path("core.sqlite3")).await.unwrap();
+        let conversation = store
+            .setup("synthetic-owner", "synthetic-hash")
+            .await
+            .unwrap();
+        let (owner, _) = store.credentials("synthetic-owner").await.unwrap().unwrap();
+        let token = "ab".repeat(32);
+        store.save_session(&token, &owner).await.unwrap();
+        let manifest = json!({
+            "format": "orkestr-whatsapp-route-manifest-v1",
+            "account_id": ACCOUNT,
+            "peer_id": pki.fingerprint("leaf"),
+            "owner_id": owner.to_string(),
+            "bindings": [{
+                "binding_id": BINDING, "chat_id": CHAT, "chat_kind": "group",
+                "conversation_id": conversation.to_string(), "pending_limit": 8,
+                "attachments_enabled": true,
+                "egress_policy": {
+                    "selector_sha256": "c".repeat(64), "owner_only_verified": true,
+                    "has_listed_participants": false, "progress_updates": true, "deep_heartbeat": true,
+                    "work_notices": false, "deep_updates": null, "local_reply_mirror": true,
+                    "connected_assistant_label": null, "goal_footer_default": false,
+                    "reply_prefix": "fixture:", "max_reply_chars": null, "append_debug_footer": false,
+                    "footer_suppressed": false, "acknowledgement": null
+                },
+                "aliases": [{"sender_id":"owner@c.us","participant_id":"owner","role":"owner","label":"Owner"}]
+            }]
+        });
+        let mut manifest = manifest;
+        if manifest_policy {
+            manifest["bindings"][0]["egress_policy"] = json!({
+                "selector_sha256": "a".repeat(64),
+                "owner_only_verified": false, "has_listed_participants": true,
+                "progress_updates": true, "deep_heartbeat": true, "work_notices": false,
+                "deep_updates": null, "local_reply_mirror": true,
+                "connected_assistant_label": null, "goal_footer_default": false,
+                "reply_prefix": "fixture:", "max_reply_chars": null,
+                "append_debug_footer": true, "footer_suppressed": false,
+                "acknowledgement": null
+            });
+        }
+        std::fs::write(pki.path("manifest.json"), manifest.to_string()).unwrap();
+        let harness = Self { pki, store, token };
+        harness.select("core");
+        harness
+    }
+
+    fn select(&self, mode: &str) {
+        self.select_outbox(mode, 0, 0);
+    }
+
+    /// The route file with the Legacy outbox at the cut and at the handback.
+    fn select_outbox(&self, mode: &str, at_cut: i64, at_handback: i64) {
+        let config = json!({
+            "format": ROUTE_FORMAT,
+            "mode": mode,
+            "handback": (mode == "legacy").then(|| json!({
+                "cut_generation": CUT,
+                "bindings": {BINDING: {"legacy_outbox": at_handback}},
+            })),
+            "handover": {
+                "cut_generation": CUT,
+                "manifest_scope_sha256": "5".repeat(64),
+                "bindings": {BINDING: {"legacy_thread": "fixture-thread", "legacy_outbox": at_cut}},
+            },
+            "manifest": self.pki.path("manifest.json"),
+            "listener": {
+                "socket": self.pki.path("leaf.sock"),
+                "certificate_chain": self.pki.path("core.pem"),
+                "private_key": self.pki.path("core.key"),
+                "client_ca": self.pki.path("leaf-ca.pem"),
+            }
+        });
+        std::fs::write(self.pki.path("route.json"), config.to_string()).unwrap();
+    }
+
+    async fn start(&self) -> WhatsAppRoute {
+        self.start_with(LeafHandle::default()).await
+    }
+
+    async fn start_with(&self, handle: LeafHandle) -> WhatsAppRoute {
+        WhatsAppRoute::start_with_egress(
+            self.store.clone(),
+            &self.pki.path("route.json"),
+            handle,
+            EgressOptions {
+                credential: Some(EgressCredential::Token(self.token.clone())),
+                export_root: self.pki.path("exports"),
+            },
+        )
+        .await
+    }
+
+    async fn db(&self) -> SqliteConnection {
+        SqliteConnection::connect_with(
+            &SqliteConnectOptions::new().filename(self.pki.path("core.sqlite3")),
+        )
+        .await
+        .unwrap()
+    }
+
+    /// Stand-in for the cut's grant: enable the binding's egress route under
+    /// the handover's fence.
+    async fn grant(&self, route: &WhatsAppRoute, authority: &EgressAuthority) {
+        let fence = route.egress().unwrap().shared().fence().to_owned();
+        authority
+            .store()
+            .grant_whatsapp_egress_route(
+                authority.credential(),
+                &authority.producer(BINDING).unwrap(),
+                BINDING,
+                CUT,
+                &fence,
+            )
+            .await
+            .unwrap();
+    }
+
+    /// One planned single-part reply under the cut.
+    async fn queue_planned(&self, authority: &EgressAuthority, cursor: i64, text: &str) -> String {
+        let producer = &authority.producer(BINDING).unwrap();
+        let export = format!("export-{cursor}");
+        let input = authority
+            .store()
+            .register_automatic_reply_input(
+                authority.credential(),
+                producer,
+                Uuid::from_u128(0x5eed),
+                &export,
+            )
+            .await
+            .unwrap()
+            .input_id;
+        // A `core` plan's cursor is always the window's start + 1.
+        let start = authority
+            .store()
+            .whatsapp_export_context(ACCOUNT, BINDING)
+            .await
+            .unwrap()
+            .unwrap()
+            .starts["core"];
+        let source = ExportSource {
+            key: ExportKey {
+                binding_id: BINDING.into(),
+                producer: "core".into(),
+                export_id: export.clone(),
+            },
+            cut_generation: CUT,
+            parent_public_message_id: format!("parent-{cursor}"),
+            source_id: format!("source-{cursor}"),
+            source_revision: 1,
+            source_cursor: start + 1,
+            adoption_ref: Some(format!("adopt-{cursor}")),
+        };
+        let action = json!({"type":"message","text":text}).to_string();
+        let ids = authority
+            .store()
+            .queue_whatsapp_export(
+                authority.credential(),
+                producer,
+                &scope(),
+                &source,
+                input,
+                |_| {
+                    Ok(ExportBody::Output(vec![ExportGroup {
+                        input,
+                        effect_id: export.clone(),
+                        parts: vec![ReplyPart {
+                            action_json: action,
+                            file: None,
+                        }],
+                    }]))
+                },
+            )
+            .await
+            .unwrap();
+        ids.into_iter().next().unwrap()
+    }
+
+    /// `count` queued sends of bindings outside the manifest, older than
+    /// anything else: the dispatcher refuses them and they stay queued.
+    async fn add_held_sends(&self, count: usize) {
+        let mut db = self.db().await;
+        let mut tx = db.begin().await.unwrap();
+        for n in 0..count {
+            for sql in [
+                "INSERT INTO whatsapp_ingress_bindings(binding_id,account_id,chat_id,chat_kind,owner_id,
+                    conversation_id,state,pending_limit)
+                 SELECT 'held-'||?1,account_id,'held-'||?1||'@g.us',chat_kind,owner_id,conversation_id,
+                    'enabled',8 FROM whatsapp_ingress_bindings WHERE binding_id=?2",
+                "INSERT INTO whatsapp_egress_bindings(binding_id,owner_id,conversation_id,account_id,
+                    chat_id,chat_kind,generation,enabled)
+                 SELECT 'held-'||?1,owner_id,conversation_id,account_id,'held-'||?1||'@g.us',chat_kind,1,1
+                 FROM whatsapp_egress_bindings WHERE binding_id=?2",
+                "INSERT INTO automatic_reply_inputs(id,owner_id,conversation_id,source_namespace,
+                    source_identity,provenance_json,dormant,held)
+                 SELECT 'held-input-'||?1,owner_id,conversation_id,'fixture','held-'||?1,'{}',0,0
+                 FROM whatsapp_ingress_bindings WHERE binding_id=?2",
+                "INSERT INTO whatsapp_sends(send_id,binding_id,binding_generation,permission_revision,
+                    automatic_reply_input_id,owner_id,conversation_id,account_id,chat_id,chat_kind,
+                    source_effect_id,part_index,sequence,action_json,action_sha256,state,created_ms,updated_ms)
+                 SELECT 'held-send-'||?1,'held-'||?1,1,0,'held-input-'||?1,owner_id,conversation_id,
+                    account_id,'held-'||?1||'@g.us',chat_kind,'held-effect-'||?1,0,1,
+                    '{\"type\":\"message\",\"text\":\"held\"}',?3,'queued',1000,1000
+                 FROM whatsapp_egress_bindings WHERE binding_id=?2",
+            ] {
+                sqlx::query(sql)
+                    .bind(n as i64)
+                    .bind(BINDING)
+                    .bind("e".repeat(64))
+                    .execute(&mut *tx)
+                    .await
+                    .unwrap();
+            }
+        }
+        tx.commit().await.unwrap();
+    }
+
+    async fn sends(&self) -> BTreeMap<String, i64> {
+        self.store
+            .whatsapp_route_report(ACCOUNT)
+            .await
+            .unwrap()
+            .sends
+    }
+
+    /// A leaf session that reported readiness.
+    async fn connect(&self) -> (Leaf, Value) {
+        let mut leaf = self
+            .pki
+            .connect(&self.pki.path("leaf.sock"), Some("leaf"))
+            .await
+            .unwrap();
+        let grant = call(
+            &mut leaf,
+            "grant_session",
+            json!({"account_id": ACCOUNT}),
+            &[],
+        )
+        .await
+        .unwrap();
+        assert_eq!(grant["ok"], true, "{grant}");
+        let epoch = grant["value"]["session_epoch"].clone();
+        report(
+            &mut leaf,
+            json!({"schema_version":1,"kind":"session","account_id":ACCOUNT,
+                   "session_epoch":epoch,"sequence":"1","observed_at_ms":"1","state":"ready"}),
+        )
+        .await;
+        (leaf, epoch)
+    }
+}
+
+async fn wait_authority(route: &WhatsAppRoute) -> Arc<EgressAuthority> {
+    let shared = route.egress().expect("egress runtime").shared().clone();
+    tokio::time::timeout(Duration::from_secs(10), async move {
+        loop {
+            if let Some(authority) = shared.authority() {
+                return authority;
+            }
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+    })
+    .await
+    .expect("egress authority")
+}
+
+async fn report(leaf: &mut Leaf, value: Value) {
+    let bytes = serde_json::to_vec(&value).unwrap();
+    leaf.write_u32(bytes.len() as u32).await.unwrap();
+    leaf.write_u32(0).await.unwrap();
+    leaf.write_all(&bytes).await.unwrap();
+    leaf.flush().await.unwrap();
+}
+
+async fn read_frame(leaf: &mut Leaf) -> std::io::Result<Value> {
+    let size = leaf.read_u32().await? as usize;
+    assert_eq!(leaf.read_u32().await?, 0);
+    let mut body = vec![0; size];
+    leaf.read_exact(&mut body).await?;
+    Ok(serde_json::from_slice(&body).unwrap())
+}
+
+async fn next_send(leaf: &mut Leaf) -> Value {
+    let frame = tokio::time::timeout(Duration::from_secs(10), read_frame(leaf))
+        .await
+        .expect("a send frame")
+        .unwrap();
+    assert_eq!(frame["kind"], "send", "{frame}");
+    frame
+}
+
+async fn quiet(leaf: &mut Leaf, millis: u64) {
+    if let Ok(frame) = tokio::time::timeout(Duration::from_millis(millis), read_frame(leaf)).await {
+        panic!("unexpected frame {frame:?}");
+    }
+}
+
+fn accepted(send: &Value, provider: &str) -> Value {
+    json!({"schema_version":1,"kind":"receipt","scope":send["scope"],
+           "session_epoch":send["session_epoch"],"send_id":send["send_id"],
+           "attempt_id":send["attempt_id"],"receipt_id":format!("receipt-{provider}"),
+           "observed_at_ms":"10","result":{"state":"accepted","provider_message_id":provider}})
+}
+
+async fn until(harness: &Harness, state: &str, count: i64) {
+    let reached = tokio::time::timeout(Duration::from_secs(10), async {
+        while harness.sends().await.get(state).copied().unwrap_or(0) != count {
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+    })
+    .await;
+    if reached.is_err() {
+        panic!("{state}={count} not reached: {:?}", harness.sends().await);
+    }
+}
+
+#[test]
+fn runtime_blockers_keep_the_switched_layout_gated() {
+    assert_eq!(
+        crate::whatsapp_egress_blocker_count(),
+        crate::whatsapp::egress::kinds::switch_blockers().count() + RUNTIME_BLOCKERS.len()
+    );
+}
+
+#[tokio::test]
+async fn planned_sends_dispatch_in_order_and_settle_by_receipt() {
+    let h = Harness::new().await;
+    let route = h.start().await;
+    let authority = wait_authority(&route).await;
+    h.grant(&route, &authority).await;
+    let first = h.queue_planned(&authority, 1, "first").await;
+    let second = h.queue_planned(&authority, 2, "second").await;
+    let (mut leaf, epoch) = h.connect().await;
+
+    let send = next_send(&mut leaf).await;
+    assert_eq!(
+        (send["send_id"].as_str(), &send["session_epoch"]),
+        (Some(first.as_str()), &epoch)
+    );
+    assert_eq!(send["action"]["text"], "first");
+    assert_eq!(send["scope"]["binding_id"], BINDING);
+    // The second part waits for the first one's outcome.
+    quiet(&mut leaf, 800).await;
+    report(&mut leaf, accepted(&send, "true_fixture_P1")).await;
+    let next = next_send(&mut leaf).await;
+    assert_eq!(next["send_id"].as_str(), Some(second.as_str()));
+    report(&mut leaf, accepted(&next, "true_fixture_P2")).await;
+    until(&h, "accepted", 2).await;
+    quiet(&mut leaf, 800).await;
+    drop(leaf);
+    route.shutdown().await;
+}
+
+#[tokio::test]
+async fn a_retryable_refusal_retries_the_same_send_under_a_new_attempt() {
+    let h = Harness::new().await;
+    let route = h.start().await;
+    let authority = wait_authority(&route).await;
+    h.grant(&route, &authority).await;
+    let id = h.queue_planned(&authority, 1, "retry me").await;
+    let (mut leaf, _) = h.connect().await;
+    let send = next_send(&mut leaf).await;
+    report(
+        &mut leaf,
+        json!({"schema_version":1,"kind":"failure","account_id":ACCOUNT,
+               "session_epoch":send["session_epoch"],"observed_at_ms":"11",
+               "code":"session_unavailable",
+               "failed":{"operation":"send","scope":send["scope"],"send_id":send["send_id"],
+                         "attempt_id":send["attempt_id"],"dispatch":"not_attempted"}}),
+    )
+    .await;
+    let retry = next_send(&mut leaf).await;
+    assert_eq!(retry["send_id"].as_str(), Some(id.as_str()));
+    assert_ne!(retry["attempt_id"], send["attempt_id"]);
+    assert_eq!(retry["action"], send["action"]);
+    report(&mut leaf, accepted(&retry, "true_fixture_R1")).await;
+    until(&h, "accepted", 1).await;
+    drop(leaf);
+    route.shutdown().await;
+}
+
+#[tokio::test]
+async fn a_restart_mid_send_never_resends_and_a_late_correlated_ack_settles() {
+    let h = Harness::new().await;
+    let route = h.start().await;
+    let authority = wait_authority(&route).await;
+    h.grant(&route, &authority).await;
+    let first = h.queue_planned(&authority, 1, "in flight at restart").await;
+    let second = h.queue_planned(&authority, 2, "after the restart").await;
+    let (mut crashed_leaf, _) = h.connect().await;
+    let send = next_send(&mut crashed_leaf).await;
+    assert_eq!(send["send_id"].as_str(), Some(first.as_str()));
+    // The process stops before the result arrives, like a crash: the leaf's
+    // connection is still open, so the grant is not retired by a disconnect.
+    drop(authority);
+    route.shutdown().await;
+    assert_eq!(h.sends().await.get("in_flight").copied(), Some(1));
+
+    // Only the restart retires the previous grant, so the attempt becomes
+    // ambiguous, and carries the grant and the queued send; nothing is
+    // granted again.
+    let route = h.start().await;
+    until(&h, "terminal_unknown", 1).await;
+    drop(crashed_leaf);
+    let _authority = wait_authority(&route).await;
+    let (mut leaf, epoch) = h.connect().await;
+    // The ambiguous send is never written again and holds the next one.
+    quiet(&mut leaf, 1500).await;
+    assert_eq!(h.sends().await.get("queued").copied(), Some(1));
+    report(
+        &mut leaf,
+        json!({"kind":"provider_ack","account_id":ACCOUNT,"chat_id":CHAT,
+               "session_epoch":epoch,"provider_message_id":"true_fixture_LATE",
+               "observed_at_ms":"30","ack":1,"binding_id":BINDING,
+               "send_id":send["send_id"],"attempt_id":send["attempt_id"]}),
+    )
+    .await;
+    until(&h, "accepted", 1).await;
+    let next = next_send(&mut leaf).await;
+    assert_eq!(next["send_id"].as_str(), Some(second.as_str()));
+    report(&mut leaf, accepted(&next, "true_fixture_P2")).await;
+    until(&h, "accepted", 2).await;
+    drop(leaf);
+    route.shutdown().await;
+}
+
+#[tokio::test]
+async fn a_restart_delivers_a_queued_send_exactly_once() {
+    let h = Harness::new().await;
+    let route = h.start().await;
+    let authority = wait_authority(&route).await;
+    h.grant(&route, &authority).await;
+    let id = h
+        .queue_planned(&authority, 1, "queued before restart")
+        .await;
+    drop(authority);
+    route.shutdown().await;
+
+    // The restart carries the grant and the queued send; nothing is granted again.
+    let route = h.start().await;
+    let _authority = wait_authority(&route).await;
+    let (mut leaf, _) = h.connect().await;
+    let send = next_send(&mut leaf).await;
+    assert_eq!(send["send_id"].as_str(), Some(id.as_str()));
+    report(&mut leaf, accepted(&send, "true_fixture_ONCE")).await;
+    until(&h, "accepted", 1).await;
+    drop(leaf);
+    let (mut leaf, _) = h.connect().await;
+    quiet(&mut leaf, 1000).await;
+    drop(leaf);
+    route.shutdown().await;
+}
+
+#[tokio::test]
+async fn a_manifest_binding_without_policy_refuses_to_send() {
+    let h = Harness::new().await;
+    let path = h.pki.path("manifest.json");
+    let mut manifest: Value = serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
+    manifest["bindings"][0]["egress_policy"] = Value::Null;
+    std::fs::write(&path, manifest.to_string()).unwrap();
+    let route = h.start().await;
+    let authority = wait_authority(&route).await;
+    h.grant(&route, &authority).await;
+    // The open cut makes the binding managed, so the Store refuses an
+    // unplanned reply even without a policy; nothing is queued.
+    let producer = &authority.producer(BINDING).unwrap();
+    let input = authority
+        .store()
+        .register_automatic_reply_input(
+            authority.credential(),
+            producer,
+            Uuid::from_u128(0x5eed),
+            "unplanned",
+        )
+        .await
+        .unwrap()
+        .input_id;
+    let refused = authority
+        .store()
+        .queue_whatsapp_reply(
+            authority.credential(),
+            producer,
+            input,
+            &scope(),
+            "whatsapp-egress:reply_final:unplanned",
+            &[ReplyPart {
+                action_json: json!({"type":"message","text":"no policy"}).to_string(),
+                file: None,
+            }],
+        )
+        .await
+        .expect_err("an open cut refuses an unplanned reply");
+    assert!(matches!(refused, RuntimeStoreError::Fenced));
+    let (mut leaf, epoch) = h.connect().await;
+    quiet(&mut leaf, 1500).await;
+    assert_eq!(h.sends().await.get("queued").copied(), None);
+
+    // A report this grant cannot settle is dropped; the connection stays up.
+    report(
+        &mut leaf,
+        json!({"schema_version":1,"kind":"receipt",
+               "scope":{"binding_id":BINDING,"account_id":ACCOUNT,"chat_id":CHAT,"chat_kind":"group"},
+               "session_epoch":epoch,"send_id":"unknown-send","attempt_id":"unknown-attempt",
+               "receipt_id":"stale","observed_at_ms":"10",
+               "result":{"state":"accepted","provider_message_id":"true_fixture_X"}}),
+    )
+    .await;
+    let again = call(
+        &mut leaf,
+        "grant_session",
+        json!({"account_id": ACCOUNT}),
+        &[],
+    )
+    .await
+    .unwrap();
+    assert_eq!(again["ok"], false);
+    // A malformed report still closes the connection.
+    report(
+        &mut leaf,
+        json!({"schema_version":1,"kind":"receipt","bogus":true}),
+    )
+    .await;
+    let closed = tokio::time::timeout(Duration::from_secs(5), read_frame(&mut leaf)).await;
+    assert!(matches!(closed, Ok(Err(_))), "{closed:?}");
+    route.shutdown().await;
+}
+
+#[tokio::test]
+async fn the_legacy_layout_starts_no_egress() {
+    let h = Harness::new().await;
+    h.select("legacy");
+    let route = h.start().await;
+    assert!(!route.listening());
+    assert!(route.egress().is_none());
+    let supervisors: i64 = sqlx::query_scalar(
+        "SELECT count(*) FROM production_supervisors WHERE namespace='orkestr:whatsapp-egress'",
+    )
+    .fetch_one(&mut h.db().await)
+    .await
+    .unwrap();
+    assert_eq!(supervisors, 0);
+    assert_eq!(
+        h.store
+            .whatsapp_route_report(ACCOUNT)
+            .await
+            .unwrap()
+            .owner
+            .as_deref(),
+        Some("legacy")
+    );
+    route.shutdown().await;
+}
+
+#[tokio::test]
+async fn a_changed_manifest_refuses_the_queued_send_at_restart() {
+    let h = Harness::new().await;
+    let route = h.start().await;
+    let authority = wait_authority(&route).await;
+    h.grant(&route, &authority).await;
+    h.queue_planned(&authority, 1, "queued under the old manifest")
+        .await;
+    drop(authority);
+    route.shutdown().await;
+
+    // Another reviewed manifest: a new member alias changes its digest.
+    let path = h.pki.path("manifest.json");
+    let mut manifest: Value = serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
+    manifest["bindings"][0]["aliases"]
+        .as_array_mut()
+        .unwrap()
+        .push(json!({"sender_id":"member@c.us","participant_id":"member","role":"member","label":"Member"}));
+    // The reviewed policy must say the binding now lists participants.
+    manifest["bindings"][0]["egress_policy"]["has_listed_participants"] = json!(true);
+    manifest["bindings"][0]["egress_policy"]["owner_only_verified"] = json!(false);
+    std::fs::write(&path, manifest.to_string()).unwrap();
+    let route = h.start().await;
+    let _authority = wait_authority(&route).await;
+    until(&h, "refused", 1).await;
+    let (mut leaf, _) = h.connect().await;
+    quiet(&mut leaf, 1500).await;
+    assert_eq!(h.sends().await.get("queued"), None);
+    drop(leaf);
+    route.shutdown().await;
+}
+
+/// One output through the production choke point (`producer::enqueue`).
+async fn produce(authority: &EgressAuthority, kind: &str, text: &str) -> (Uuid, Vec<String>) {
+    use crate::whatsapp::egress::{kinds, producer};
+    let export_id = Uuid::new_v4();
+    let output = producer::Output {
+        kind: kinds::kind(kind).unwrap(),
+        export_id,
+        parts: vec![text.to_owned()],
+        quote: None,
+        document: None,
+    };
+    let ids = producer::enqueue(
+        authority.store(),
+        authority.credential(),
+        &authority.producer(BINDING).unwrap(),
+        &scope(),
+        &output,
+    )
+    .await
+    .unwrap();
+    (export_id, ids)
+}
+
+async fn sealed(h: &Harness) -> Option<ReversalInventory> {
+    let mut db = h.db().await;
+    let json: Option<String> = sqlx::query_scalar(
+        "SELECT inventory_json FROM whatsapp_reversal_inventories WHERE account_id=?",
+    )
+    .bind(ACCOUNT)
+    .fetch_optional(&mut db)
+    .await
+    .unwrap();
+    json.map(|json| serde_json::from_str(&json).unwrap())
+}
+
+fn disposition(inventory: &ReversalInventory, export_id: Uuid) -> ExportDisposition {
+    let matches: Vec<_> = inventory
+        .receipts
+        .iter()
+        .filter(|receipt| {
+            receipt
+                .source
+                .key
+                .export_id
+                .ends_with(&export_id.to_string())
+        })
+        .collect();
+    assert_eq!(matches.len(), 1, "one receipt per export: {inventory:?}");
+    matches[0].disposition.clone()
+}
+
+/// Core to Legacy: delivered output is a `sent` receipt (Legacy skips it), a
+/// rediscoverable output still queued at the reversal is handed back `unsent`
+/// (Legacy sends it exactly once), and a repeated Legacy start returns the
+/// same seal with no new send.
+#[tokio::test]
+async fn rollback_rehearsal_loses_and_duplicates_nothing() {
+    let h = Harness::new().await;
+    let route = h.start().await;
+    let authority = wait_authority(&route).await;
+    let (post, post_ids) = produce(&authority, "post_coordinator", "delivered post").await;
+    let (reply, reply_ids) = produce(&authority, "reply_final", "delivered reply").await;
+    let (mut leaf, _) = h.connect().await;
+    let send = next_send(&mut leaf).await;
+    assert_eq!(send["send_id"].as_str(), Some(post_ids[0].as_str()));
+    report(&mut leaf, accepted(&send, "true_fixture_P1")).await;
+    let send = next_send(&mut leaf).await;
+    assert_eq!(send["send_id"].as_str(), Some(reply_ids[0].as_str()));
+    report(&mut leaf, accepted(&send, "true_fixture_P2")).await;
+    until(&h, "accepted", 2).await;
+    drop(leaf);
+    // Queued with no sender: neither delivered nor refused by policy.
+    let (pending, _) = produce(&authority, "post_operator", "queued post").await;
+    route.shutdown().await;
+
+    h.select("legacy");
+    let legacy = h.start().await;
+    assert!(!legacy.listening());
+    let inventory = sealed(&h).await.expect("sealed");
+    assert_eq!(inventory.receipts.len(), 3);
+    let ExportDisposition::Sent { provider_ids, .. } = disposition(&inventory, post) else {
+        panic!("delivered post must be sent");
+    };
+    assert_eq!(provider_ids, vec!["true_fixture_P1".to_owned()]);
+    let ExportDisposition::Sent { provider_ids, .. } = disposition(&inventory, reply) else {
+        panic!("delivered reply must be sent");
+    };
+    assert_eq!(provider_ids, vec!["true_fixture_P2".to_owned()]);
+    assert_eq!(
+        disposition(&inventory, pending),
+        ExportDisposition::Unsent {
+            adoption_ref: format!("rediscover:whatsapp-egress:post_operator:{pending}")
+        }
+    );
+    // Every send is in exactly one receipt; none is doubled.
+    assert_eq!(h.sends().await.values().sum::<i64>(), 3);
+    legacy.shutdown().await;
+
+    // Legacy restarts: the same seal, no new send.
+    let digest = |inventory: &ReversalInventory| serde_json::to_string(inventory).unwrap();
+    let before = digest(&inventory);
+    let again = h.start().await;
+    assert_eq!(digest(&sealed(&h).await.unwrap()), before);
+    assert_eq!(h.sends().await.values().sum::<i64>(), 3);
+    again.shutdown().await;
+}
+
+/// Core-only output that was still queued has no Legacy payload to resend:
+/// the seal refuses instead of settling it silently, and Legacy stays down.
+#[tokio::test]
+async fn queued_core_only_output_blocks_the_seal_instead_of_being_lost() {
+    let h = Harness::new().await;
+    let route = h.start().await;
+    let authority = wait_authority(&route).await;
+    let _ = produce(&authority, "reply_final", "never sent").await;
+    route.shutdown().await;
+    h.select("legacy");
+    let legacy = h.start().await;
+    assert!(sealed(&h).await.is_none());
+    let queued_refused: i64 =
+        sqlx::query_scalar("SELECT count(*) FROM whatsapp_sends WHERE state='refused'")
+            .fetch_one(&mut h.db().await)
+            .await
+            .unwrap();
+    assert_eq!(queued_refused, 1);
+    legacy.shutdown().await;
+}
+
+/// Legacy to Core: the Legacy outbox at the cut is part of the seal. Output
+/// Core delivered after the cut is a `sent` receipt (Legacy's rediscovery
+/// copy is suppressed), and a Legacy outbox that moved while Core owned the
+/// account refuses the seal (that would be a duplicate or a loss).
+#[tokio::test]
+async fn cut_rehearsal_keeps_the_legacy_outbox_and_refuses_a_moved_one() {
+    let h = Harness::new().await;
+    h.select_outbox("core", 3, 3);
+    let route = h.start().await;
+    let authority = wait_authority(&route).await;
+    let (post, post_ids) = produce(&authority, "post_coordinator", "after the cut").await;
+    let (mut leaf, _) = h.connect().await;
+    let send = next_send(&mut leaf).await;
+    assert_eq!(send["send_id"].as_str(), Some(post_ids[0].as_str()));
+    report(&mut leaf, accepted(&send, "true_fixture_C1")).await;
+    until(&h, "accepted", 1).await;
+    drop(leaf);
+    route.shutdown().await;
+
+    // Legacy sent one more export while Core owned the account.
+    h.select_outbox("legacy", 3, 4);
+    let legacy = h.start().await;
+    assert!(sealed(&h).await.is_none());
+    legacy.shutdown().await;
+
+    // The unchanged outbox seals: the post is `sent`, the outbox is covered.
+    h.select_outbox("legacy", 3, 3);
+    let legacy = h.start().await;
+    let inventory = sealed(&h).await.expect("sealed");
+    let ExportDisposition::Sent { provider_ids, .. } = disposition(&inventory, post) else {
+        panic!("delivered post must be sent");
+    };
+    assert_eq!(provider_ids, vec!["true_fixture_C1".to_owned()]);
+    assert_eq!(inventory.receipts.len(), 1);
+    let outbox = inventory
+        .coverage
+        .iter()
+        .find(|window| window.producer == "legacy_outbox")
+        .expect("outbox window");
+    assert_eq!(outbox.through, 3);
+    assert_eq!(h.sends().await.values().sum::<i64>(), 1);
+    legacy.shutdown().await;
+}
+
+#[tokio::test]
+async fn a_duplicate_receipt_settles_once_and_keeps_the_connection() {
+    let h = Harness::new().await;
+    let route = h.start().await;
+    let authority = wait_authority(&route).await;
+    h.grant(&route, &authority).await;
+    let first = h.queue_planned(&authority, 1, "first").await;
+    let second = h.queue_planned(&authority, 2, "second").await;
+    let (mut leaf, _) = h.connect().await;
+    let send = next_send(&mut leaf).await;
+    assert_eq!(send["send_id"].as_str(), Some(first.as_str()));
+    // The leaf repeats the same receipt id at every acknowledgement level.
+    let receipt = accepted(&send, "true_fixture_DUP");
+    for _ in 0..3 {
+        report(&mut leaf, receipt.clone()).await;
+    }
+    until(&h, "accepted", 1).await;
+    // The connection survived and the next send still goes out exactly once.
+    let next = next_send(&mut leaf).await;
+    assert_eq!(next["send_id"].as_str(), Some(second.as_str()));
+    report(&mut leaf, receipt.clone()).await;
+    report(&mut leaf, accepted(&next, "true_fixture_DUP2")).await;
+    until(&h, "accepted", 2).await;
+    quiet(&mut leaf, 800).await;
+    drop(leaf);
+    route.shutdown().await;
+}
+
+#[tokio::test]
+async fn a_retry_waiting_send_goes_out_once_after_the_leaf_reconnects() {
+    let h = Harness::new().await;
+    let route = h.start().await;
+    let authority = wait_authority(&route).await;
+    h.grant(&route, &authority).await;
+    let id = h
+        .queue_planned(&authority, 1, "retry after reconnect")
+        .await;
+    let (mut leaf, _) = h.connect().await;
+    let send = next_send(&mut leaf).await;
+    report(
+        &mut leaf,
+        json!({"schema_version":1,"kind":"failure","account_id":ACCOUNT,
+               "session_epoch":send["session_epoch"],"observed_at_ms":"11",
+               "code":"session_unavailable",
+               "failed":{"operation":"send","scope":send["scope"],"send_id":send["send_id"],
+                         "attempt_id":send["attempt_id"],"dispatch":"not_attempted"}}),
+    )
+    .await;
+    until(&h, "retry_wait", 1).await;
+    // The leaf goes away while the send waits; it was never written, so
+    // nothing is ambiguous.
+    drop(leaf);
+    let (mut leaf, _) = h.connect().await;
+    let retry = next_send(&mut leaf).await;
+    assert_eq!(retry["send_id"].as_str(), Some(id.as_str()));
+    assert_ne!(retry["attempt_id"], send["attempt_id"]);
+    report(&mut leaf, accepted(&retry, "true_fixture_RC")).await;
+    until(&h, "accepted", 1).await;
+    quiet(&mut leaf, 1000).await;
+    assert_eq!(h.sends().await.get("terminal_unknown"), None);
+    drop(leaf);
+    route.shutdown().await;
+}
+
+#[tokio::test]
+async fn a_failed_write_kills_the_link_and_burns_no_queued_send() {
+    let h = Harness::new().await;
+    let handle = LeafHandle::default();
+    let route = h.start_with(handle.clone()).await;
+    let authority = wait_authority(&route).await;
+    h.grant(&route, &authority).await;
+    let (mut leaf, _) = h.connect().await;
+    let link = handle.links().current(ACCOUNT).expect("the leaf's link");
+    assert!(link.is_open() && link.sender_peer().is_some());
+
+    // The dispatcher's reaction to a failed write: the link dies at once, so
+    // nothing queued afterwards is reserved on it, and the connection ends.
+    link.shutdown().await;
+    assert!(!link.is_open() && link.sender_peer().is_none());
+    assert!(link.try_send_frame(vec![0]).is_err());
+    let ended = tokio::time::timeout(Duration::from_secs(10), read_frame(&mut leaf)).await;
+    assert!(matches!(ended, Ok(Err(_))), "{ended:?}");
+    drop(leaf);
+    let first = h.queue_planned(&authority, 1, "after the dead link").await;
+    let second = h.queue_planned(&authority, 2, "also after").await;
+    // Several dispatcher passes later nothing was reserved or lost.
+    tokio::time::sleep(Duration::from_millis(1500)).await;
+    let sends = h.sends().await;
+    assert_eq!(sends.get("queued").copied(), Some(2), "{sends:?}");
+    assert_eq!(sends.get("in_flight"), None);
+    assert_eq!(sends.get("terminal_unknown"), None);
+
+    // The leaf reconnects and both go out, in order, once each.
+    let (mut leaf, _) = h.connect().await;
+    let send = next_send(&mut leaf).await;
+    assert_eq!(send["send_id"].as_str(), Some(first.as_str()));
+    report(&mut leaf, accepted(&send, "true_fixture_K1")).await;
+    let send = next_send(&mut leaf).await;
+    assert_eq!(send["send_id"].as_str(), Some(second.as_str()));
+    report(&mut leaf, accepted(&send, "true_fixture_K2")).await;
+    until(&h, "accepted", 2).await;
+    drop(leaf);
+    route.shutdown().await;
+}
+
+/// The egress credential file checks and the timer-credential refusal.
+mod credential {
+    use super::*;
+    use std::os::unix::fs::PermissionsExt;
+
+    struct Files {
+        _pki: Pki,
+        home: std::path::PathBuf,
+    }
+
+    impl Files {
+        fn new() -> Self {
+            let pki = Pki::new();
+            let home = std::fs::canonicalize(&pki.dir).unwrap();
+            Self { _pki: pki, home }
+        }
+
+        fn private(&self, name: &str, text: &str) -> std::path::PathBuf {
+            let path = self.home.join(name);
+            std::fs::write(&path, text).unwrap();
+            std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o600)).unwrap();
+            path
+        }
+
+        fn config(&self, name: &str, token_file: &std::path::Path) -> std::path::PathBuf {
+            self.private(
+                name,
+                &json!({"schema_version":1,"machine_token_file":token_file}).to_string(),
+            )
+        }
+
+        fn credential(
+            &self,
+            path: &std::path::Path,
+            timer: Option<&std::path::Path>,
+        ) -> EgressCredential {
+            EgressCredential::Config {
+                home: self.home.clone(),
+                path: path.to_path_buf(),
+                timer_config: timer.map(std::path::Path::to_path_buf),
+            }
+        }
+    }
+
+    #[test]
+    fn the_configured_token_is_read_without_a_timer_config() {
+        let files = Files::new();
+        let token = files.private("egress.token", &format!("{}\n", "cd".repeat(32)));
+        let config = files.config("egress.json", &token);
+        assert_eq!(files.credential(&config, None).read(), Ok("cd".repeat(32)));
+    }
+
+    #[test]
+    fn the_timer_credential_is_refused_but_another_one_is_accepted() {
+        let files = Files::new();
+        let timer_token = files.private("timer.token", &"ab".repeat(32));
+        let timer = files.config("timer.json", &timer_token);
+        let same = files.config("egress-same.json", &timer_token);
+        assert_eq!(
+            files.credential(&same, Some(&timer)).read(),
+            Err("egress credential must not be the timer credential")
+        );
+        let own = files.private("egress.token", &"cd".repeat(32));
+        let config = files.config("egress.json", &own);
+        assert_eq!(
+            files.credential(&config, Some(&timer)).read(),
+            Ok("cd".repeat(32))
+        );
+    }
+
+    #[test]
+    fn a_token_file_that_is_not_private_or_is_linked_is_refused_by_egress_name() {
+        let files = Files::new();
+        let token = files.private("egress.token", &"cd".repeat(32));
+        let config = files.config("egress.json", &token);
+        let credential = files.credential(&config, None);
+        assert!(credential.read().is_ok());
+
+        std::fs::set_permissions(&token, std::fs::Permissions::from_mode(0o644)).unwrap();
+        let refused = credential.read().unwrap_err();
+        assert!(refused.starts_with("egress "), "{refused}");
+        assert!(!refused.contains("timer"), "{refused}");
+
+        std::fs::set_permissions(&token, std::fs::Permissions::from_mode(0o600)).unwrap();
+        assert!(credential.read().is_ok());
+        let alias = files.home.join("egress.alias");
+        std::fs::hard_link(&token, &alias).unwrap();
+        assert!(credential.read().unwrap_err().starts_with("egress "));
+        std::fs::remove_file(&alias).unwrap();
+
+        // The configuration file itself is held to the same rule.
+        std::fs::set_permissions(&config, std::fs::Permissions::from_mode(0o640)).unwrap();
+        assert!(credential.read().unwrap_err().starts_with("egress "));
+    }
+
+    #[test]
+    fn a_missing_or_unknown_configuration_is_refused() {
+        let files = Files::new();
+        let missing = files.home.join("absent.json");
+        assert!(files.credential(&missing, None).read().is_err());
+        let token = files.private("egress.token", &"cd".repeat(32));
+        let extra = files.private(
+            "extra.json",
+            &json!({"schema_version":1,"machine_token_file":token,"extra":1}).to_string(),
+        );
+        assert_eq!(
+            files.credential(&extra, None).read(),
+            Err("invalid egress configuration")
+        );
+        let version = files.private(
+            "version.json",
+            &json!({"schema_version":2,"machine_token_file":token}).to_string(),
+        );
+        assert_eq!(
+            files.credential(&version, None).read(),
+            Err("unsupported egress configuration")
+        );
+    }
+}
+
+#[tokio::test]
+async fn a_manifest_policy_enrolled_by_the_switch_drives_dispatch() {
+    // No policy is written by hand: the Core start enrolls the manifest's.
+    let h = Harness::with_manifest_policy(true).await;
+    let route = h.start().await;
+    let authority = wait_authority(&route).await;
+    let policy = h.store.whatsapp_egress_policy(&scope()).await.unwrap();
+    assert_eq!(policy.revision, 1);
+    assert_eq!(
+        policy.settings.presentation.reply_prefix.as_deref(),
+        Some("fixture:")
+    );
+    assert!(!policy.settings.owner_only());
+    h.grant(&route, &authority).await;
+    let id = h
+        .queue_planned(&authority, 1, "from the manifest policy")
+        .await;
+    let (mut leaf, _) = h.connect().await;
+    let send = next_send(&mut leaf).await;
+    assert_eq!(send["send_id"].as_str(), Some(id.as_str()));
+    report(&mut leaf, accepted(&send, "true_fixture_MP")).await;
+    until(&h, "accepted", 1).await;
+    drop(leaf);
+    route.shutdown().await;
+
+    // The restart, in the route selector's order, keeps the same policy
+    // revision, so a send queued after it still goes out.
+    let route = h.start().await;
+    let authority = wait_authority(&route).await;
+    assert_eq!(
+        h.store.whatsapp_egress_policy(&scope()).await.unwrap(),
+        policy
+    );
+    let again = h.queue_planned(&authority, 2, "after the restart").await;
+    let (mut leaf, _) = h.connect().await;
+    let send = next_send(&mut leaf).await;
+    assert_eq!(send["send_id"].as_str(), Some(again.as_str()));
+    report(&mut leaf, accepted(&send, "true_fixture_MP2")).await;
+    until(&h, "accepted", 2).await;
+    drop(leaf);
+    route.shutdown().await;
+}
+
+/// A chat created after the cut is bound into the running authority with its
+/// own route and grant, and is refused (before any group exists) when the
+/// manifest gave no default policy.
+#[tokio::test]
+async fn a_chat_created_after_the_cut_gets_its_own_route_and_grant() {
+    use orkestr_v2_store_sqlite::whatsapp_switch::{
+        register_default_egress_policy, whatsapp_chat_enrollable, ManifestAlias, ManifestBinding,
+        ManifestChatKind, ManifestEgressPolicy, ManifestRole,
+    };
+    let h = Harness::new().await;
+    let route = h.start().await;
+    let authority = wait_authority(&route).await;
+    let shared = route.egress().unwrap().shared().clone();
+
+    let (owner, _) = h
+        .store
+        .credentials("synthetic-owner")
+        .await
+        .unwrap()
+        .unwrap();
+    // Isolated from every other test: the registry is keyed by this store's owner.
+    register_default_egress_policy(&owner.to_string(), ACCOUNT, None);
+    assert!(!whatsapp_chat_enrollable(&h.store, &owner, ACCOUNT)
+        .await
+        .unwrap());
+
+    let template: ManifestEgressPolicy = serde_json::from_value(json!({
+        "selector_sha256": "d".repeat(64), "owner_only_verified": true,
+        "has_listed_participants": false, "progress_updates": true, "deep_heartbeat": true,
+        "work_notices": false, "deep_updates": null, "local_reply_mirror": true,
+        "connected_assistant_label": null, "goal_footer_default": false,
+        "reply_prefix": null, "max_reply_chars": null, "append_debug_footer": false,
+        "footer_suppressed": false, "acknowledgement": null
+    }))
+    .unwrap();
+    register_default_egress_policy(&owner.to_string(), ACCOUNT, Some(template));
+    assert!(whatsapp_chat_enrollable(&h.store, &owner, ACCOUNT)
+        .await
+        .unwrap());
+
+    let conversation = Uuid::new_v4().to_string();
+    sqlx::query("INSERT INTO conversations(id,owner_id,standalone) VALUES(?,?,1)")
+        .bind(&conversation)
+        .bind(owner.to_string())
+        .execute(&mut h.db().await)
+        .await
+        .unwrap();
+    let new = ManifestBinding {
+        binding_id: "fixture-binding-new".into(),
+        chat_id: "fixture-new@g.us".into(),
+        chat_kind: ManifestChatKind::Group,
+        conversation_id: conversation.clone(),
+        pending_limit: 8,
+        attachments_enabled: true,
+        instructions_path: None,
+        label_owner: false,
+        egress_policy: None,
+        aliases: vec![ManifestAlias {
+            sender_id: "owner2@c.us".into(),
+            participant_id: "owner".into(),
+            role: ManifestRole::Owner,
+            label: "Owner".into(),
+        }],
+    };
+    h.store
+        .enroll_whatsapp_binding(ACCOUNT, &owner, &new)
+        .await
+        .unwrap();
+    assert!(authority.producer("fixture-binding-new").is_none());
+    shared
+        .add_binding(
+            "fixture-binding-new",
+            orkestr_v2_contracts::ConversationId(conversation.parse().unwrap()),
+        )
+        .await
+        .unwrap();
+    assert!(authority.producer("fixture-binding-new").is_some());
+    assert!(shared.bindings().contains_key("fixture-binding-new"));
+    route.shutdown().await;
+}
+
+#[tokio::test]
+async fn refused_bindings_do_not_starve_the_candidate_page() {
+    let h = Harness::new().await;
+    let route = h.start().await;
+    let authority = wait_authority(&route).await;
+    h.grant(&route, &authority).await;
+    // More refused sends than one page holds, all older than the valid one.
+    h.add_held_sends(70).await;
+    let id = h.queue_planned(&authority, 1, "behind the held ones").await;
+    let (mut leaf, _) = h.connect().await;
+    let send = next_send(&mut leaf).await;
+    assert_eq!(send["send_id"].as_str(), Some(id.as_str()));
+    report(&mut leaf, accepted(&send, "true_fixture_PG")).await;
+    until(&h, "accepted", 1).await;
+    // The held sends were never written and stay queued.
+    assert_eq!(h.sends().await.get("queued").copied(), Some(70));
+    quiet(&mut leaf, 800).await;
+    drop(leaf);
+    route.shutdown().await;
+}
+
+/// The registry writer canonicalizes the manifest's owner: an uppercase UUID
+/// in the manifest finds the entry the readers look up by `OwnerId`.
+#[tokio::test]
+async fn an_uppercase_owner_id_in_the_manifest_registers_the_default_policy() {
+    use orkestr_v2_store_sqlite::whatsapp_switch::whatsapp_chat_enrollable;
+    let h = Harness::new().await;
+    let path = h.pki.path("manifest.json");
+    let mut manifest: Value = serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
+    let upper = manifest["owner_id"].as_str().unwrap().to_uppercase();
+    assert_ne!(upper, manifest["owner_id"].as_str().unwrap());
+    manifest["owner_id"] = json!(upper);
+    manifest["default_egress_policy"] = json!({
+        "selector_sha256": "d".repeat(64), "owner_only_verified": true,
+        "has_listed_participants": false, "progress_updates": true, "deep_heartbeat": true,
+        "work_notices": false, "deep_updates": null, "local_reply_mirror": true,
+        "connected_assistant_label": null, "goal_footer_default": false,
+        "reply_prefix": null, "max_reply_chars": null, "append_debug_footer": false,
+        "footer_suppressed": false, "acknowledgement": null
+    });
+    std::fs::write(&path, manifest.to_string()).unwrap();
+    let route = h.start().await;
+    assert!(
+        route.egress().is_some(),
+        "the cut must start with an uppercase owner id"
+    );
+    let (owner, _) = h
+        .store
+        .credentials("synthetic-owner")
+        .await
+        .unwrap()
+        .unwrap();
+    assert!(whatsapp_chat_enrollable(&h.store, &owner, ACCOUNT)
+        .await
+        .unwrap());
+    route.shutdown().await;
+}

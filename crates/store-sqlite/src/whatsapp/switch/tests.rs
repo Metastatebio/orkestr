@@ -73,6 +73,7 @@ impl Rehearsal {
             peer_id: peer_id(),
             peer_rotation_from: None,
             owner_id: owner.to_string(),
+            default_egress_policy: None,
             bindings: conversations
                 .iter()
                 .enumerate()
@@ -85,6 +86,7 @@ impl Rehearsal {
                     attachments_enabled: true,
                     instructions_path: None,
                     label_owner: false,
+                    egress_policy: None,
                     aliases: vec![
                         alias("owner@c.us", "owner", ManifestRole::Owner, "Owner"),
                         alias("owner@lid", "owner", ManifestRole::Owner, "Owner"),
@@ -834,12 +836,13 @@ async fn rehearsal_outbound_is_exactly_once_across_reconnect_cut_and_reversal() 
     assert_eq!(send_state(&f, &c).await, "queued");
     assert_eq!(
         f.store
-            .switch_all_whatsapp_routes_to_legacy()
+            .switch_all_whatsapp_routes_to_legacy(None)
             .await
             .unwrap(),
         ReversalOutcome::Reversed {
             cancelled_sends: 1,
             unsettled_ingress: 0,
+            seals: vec![],
         }
     );
     assert_eq!(send_state(&f, &b).await, "terminal_unknown");
@@ -1016,12 +1019,13 @@ async fn reversal_cancels_retry_wait_and_records_evidence() {
 
     assert_eq!(
         f.store
-            .switch_all_whatsapp_routes_to_legacy()
+            .switch_all_whatsapp_routes_to_legacy(None)
             .await
             .unwrap(),
         ReversalOutcome::Reversed {
             cancelled_sends: 1,
-            unsettled_ingress: 0
+            unsettled_ingress: 0,
+            seals: vec![],
         }
     );
     let other = f
@@ -1047,12 +1051,13 @@ async fn reversal_cancels_retry_wait_and_records_evidence() {
     );
     assert_eq!(
         f.store
-            .switch_all_whatsapp_routes_to_legacy()
+            .switch_all_whatsapp_routes_to_legacy(None)
             .await
             .unwrap(),
         ReversalOutcome::Reversed {
             cancelled_sends: 0,
-            unsettled_ingress: 0
+            unsettled_ingress: 0,
+            seals: vec![],
         }
     );
 }

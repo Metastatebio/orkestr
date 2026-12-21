@@ -37,6 +37,17 @@ impl Fixture {
                 "aliases": [{"sender_id":"owner@c.us","participant_id":"owner","role":"owner","label":"Owner"}]
             }]
         });
+        let mut manifest = manifest;
+        // Every fixture of this account registers the same default policy, so
+        // parallel tests never clear another one's template.
+        manifest["default_egress_policy"] = json!({
+            "selector_sha256": "d".repeat(64), "owner_only_verified": true,
+            "has_listed_participants": false, "progress_updates": true, "deep_heartbeat": true,
+            "work_notices": false, "deep_updates": null, "local_reply_mirror": true,
+            "connected_assistant_label": null, "goal_footer_default": false,
+            "reply_prefix": null, "max_reply_chars": null, "append_debug_footer": false,
+            "footer_suppressed": false, "acknowledgement": null
+        });
         std::fs::write(pki.path("manifest.json"), manifest.to_string()).unwrap();
         let route = pki.path("route.json");
         let fixture = Self { pki, store, route };
@@ -45,9 +56,22 @@ impl Fixture {
     }
 
     fn select(&self, mode: &str) {
+        self.select_cut(mode, 7);
+    }
+
+    fn select_cut(&self, mode: &str, cut: i64) {
         let config = json!({
             "format": ROUTE_FORMAT,
             "mode": mode,
+            "handback": (mode == "legacy").then(|| json!({
+                "cut_generation": cut,
+                "bindings": {"fixture-binding": {"legacy_outbox": 0}},
+            })),
+            "handover": {
+                "cut_generation": cut,
+                "manifest_scope_sha256": "5".repeat(64),
+                "bindings": {"fixture-binding": {"legacy_thread": "fixture-thread", "legacy_outbox": 0}},
+            },
             "manifest": self.pki.path("manifest.json"),
             "listener": {
                 "socket": self.pki.path("leaf.sock"),
@@ -206,7 +230,8 @@ async fn route_cut_reversal_and_repeat_keep_inbound_exactly_once() {
     reversed.shutdown().await;
 
     // Repeat the cut: the leaf replays both events and Core returns the same receipts.
-    f.select("core");
+    // A re-cut needs a new cut: the reversal sealed the old one.
+    f.select_cut("core", 8);
     let repeated = f.start().await;
     let mut leaf = f.pki.connect(&socket, Some("leaf")).await.unwrap();
     let grant = call(
@@ -493,5 +518,110 @@ async fn route_listener_posts_the_expired_unknown_without_a_later_send() {
     .unwrap();
     f.store.release_due_whatsapp_unknowns().await.unwrap();
     assert_eq!(count().await.unwrap(), 1);
+    route.shutdown().await;
+}
+
+#[tokio::test]
+async fn the_cut_enrolls_manifest_policies_and_a_legacy_start_does_not() {
+    let f = Fixture::new().await;
+    let path = f.pki.path("manifest.json");
+    let mut manifest: Value = serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
+    manifest["bindings"][0]["egress_policy"] = json!({
+        "selector_sha256": "c".repeat(64), "owner_only_verified": true,
+        "has_listed_participants": false, "progress_updates": true, "deep_heartbeat": true,
+        "work_notices": false, "deep_updates": null, "local_reply_mirror": true,
+        "connected_assistant_label": null, "goal_footer_default": false,
+        "reply_prefix": "fixture:", "max_reply_chars": null, "append_debug_footer": true,
+        "footer_suppressed": false, "acknowledgement": null
+    });
+    std::fs::write(&path, manifest.to_string()).unwrap();
+    let scope = orkestr_v2_store_sqlite::whatsapp_egress::SendScope {
+        binding_id: "fixture-binding".into(),
+        account_id: ACCOUNT.into(),
+        chat_id: CHAT.into(),
+        chat_kind: "group".into(),
+    };
+
+    f.select("legacy");
+    f.start().await.shutdown().await;
+    assert_eq!(f.owner().await.as_deref(), Some("legacy"));
+    let policy = f.store.whatsapp_egress_policy(&scope).await.unwrap();
+    assert_eq!(policy.revision, 0);
+
+    f.select("core");
+    let route = f.start().await;
+    assert!(route.listening());
+    let policy = f.store.whatsapp_egress_policy(&scope).await.unwrap();
+    assert_eq!(policy.revision, 1);
+    assert_eq!(
+        policy.settings.presentation.reply_prefix.as_deref(),
+        Some("fixture:")
+    );
+    route.shutdown().await;
+    // A restart keeps the enrolled policy.
+    let route = f.start().await;
+    assert_eq!(
+        f.store.whatsapp_egress_policy(&scope).await.unwrap(),
+        policy
+    );
+    route.shutdown().await;
+}
+
+fn policy_json() -> Value {
+    json!({
+        "selector_sha256": "c".repeat(64), "owner_only_verified": true,
+        "has_listed_participants": false, "progress_updates": true, "deep_heartbeat": true,
+        "work_notices": false, "deep_updates": null, "local_reply_mirror": true,
+        "connected_assistant_label": null, "goal_footer_default": false,
+        "reply_prefix": "fixture:", "max_reply_chars": null, "append_debug_footer": true,
+        "footer_suppressed": false, "acknowledgement": null
+    })
+}
+
+#[tokio::test]
+async fn a_policy_that_contradicts_its_binding_keeps_core_off() {
+    let f = Fixture::new().await;
+    let path = f.pki.path("manifest.json");
+    let mut manifest: Value = serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
+    // Owner-only, yet the binding lists a member.
+    manifest["bindings"][0]["egress_policy"] = policy_json();
+    manifest["bindings"][0]["aliases"]
+        .as_array_mut()
+        .unwrap()
+        .push(json!({"sender_id":"member@c.us","participant_id":"member","role":"member","label":"Member"}));
+    std::fs::write(&path, manifest.to_string()).unwrap();
+    f.select("core");
+    let route = f.start().await;
+    assert!(!route.listening());
+    // The manifest is refused before anything is enrolled.
+    assert_eq!(f.owner().await, None);
+    route.shutdown().await;
+}
+
+#[tokio::test]
+async fn a_policy_the_store_refuses_keeps_the_move_rolled_back() {
+    let f = Fixture::new().await;
+    let path = f.pki.path("manifest.json");
+    let mut manifest: Value = serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
+    manifest["bindings"][0]["egress_policy"] = policy_json();
+    std::fs::write(&path, manifest.to_string()).unwrap();
+    f.select("core");
+    f.start().await.shutdown().await;
+    f.select("legacy");
+    f.start().await.shutdown().await;
+    use sqlx::sqlite::{SqliteConnectOptions, SqlitePoolOptions};
+    let db = SqlitePoolOptions::new()
+        .connect_with(SqliteConnectOptions::new().filename(f.pki.path("core.sqlite3")))
+        .await
+        .unwrap();
+    // A stored policy of a newer binding generation than the live one.
+    sqlx::query("UPDATE whatsapp_egress_policies SET binding_generation=99")
+        .execute(&db)
+        .await
+        .unwrap();
+    f.select("core");
+    let route = f.start().await;
+    assert!(!route.listening());
+    assert_eq!(f.owner().await.as_deref(), Some("legacy"));
     route.shutdown().await;
 }

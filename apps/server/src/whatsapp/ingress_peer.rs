@@ -1,9 +1,15 @@
 //! WhatsApp ingress over the transport's authenticated local framed stream.
 //! The same connection carries Core's commands to the leaf: a granted session
 //! registers its writer in `LeafLinks`, and `group_result` frames answer them.
+//! The leaf's egress reports (`receipt`, send `failure`, `session`) settle
+//! Core's sends against this connection's sender grant; `read_attachment`
+//! releases a reply file through the egress runtime.
 
-use super::automatic_reply_transport::record_provider_ack;
+use super::automatic_reply_transport::{
+    record_leaf_report, record_provider_ack, ReplyTransport, ReportFollowUp,
+};
 use crate::whatsapp::egress::refusals::{CoreRefusal, ObservedRefusal};
+use crate::whatsapp::egress::runtime::EgressHandle;
 use crate::whatsapp::leaf_link::{FrameWriter, LeafLink, LeafLinks};
 use orkestr_v2_application::{runtime::RuntimeStoreError, Result, StoreError};
 use orkestr_v2_contracts::whatsapp_transport::group::GroupEnvelopeV1;
@@ -29,6 +35,9 @@ use std::sync::Arc;
 use tokio::io::{AsyncRead, AsyncReadExt, AsyncWrite};
 use tokio_rustls::server::TlsStream;
 
+/// Tries and first backoff for a leaf report the Store could not take.
+const REPORT_RETRIES: u32 = 5;
+const REPORT_RETRY_FIRST: std::time::Duration = std::time::Duration::from_millis(50);
 const FRAME_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(30);
 const INGRESS_RETRY_MS: NonZeroU16 = NonZeroU16::new(1_000).unwrap();
 
@@ -43,7 +52,7 @@ pub async fn serve_whatsapp_ingress_peer<S>(
 where
     S: AsyncRead + AsyncWrite + Unpin + Send + 'static,
 {
-    serve_whatsapp_ingress_peer_reporting(stream, store, links, None).await
+    serve_whatsapp_ingress_peer_with(stream, store, links, None, None).await
 }
 
 /// [`serve_whatsapp_ingress_peer`] that also reports each input refused
@@ -54,6 +63,21 @@ pub async fn serve_whatsapp_ingress_peer_reporting<S>(
     store: Store,
     links: LeafLinks,
     refusals: Option<RefusalReports>,
+) -> io::Result<()>
+where
+    S: AsyncRead + AsyncWrite + Unpin + Send + 'static,
+{
+    serve_whatsapp_ingress_peer_with(stream, store, links, refusals, None).await
+}
+
+/// [`serve_whatsapp_ingress_peer_reporting`] with the Core egress runtime that
+/// owns the account's reply files and not-sent lines.
+pub async fn serve_whatsapp_ingress_peer_with<S>(
+    stream: TlsStream<S>,
+    store: Store,
+    links: LeafLinks,
+    refusals: Option<RefusalReports>,
+    egress: Option<EgressHandle>,
 ) -> io::Result<()>
 where
     S: AsyncRead + AsyncWrite + Unpin + Send + 'static,
@@ -76,6 +100,7 @@ where
             links,
             link: None,
             refusals,
+            egress,
         },
     )
     .await
@@ -92,6 +117,7 @@ struct Peer {
     /// Registered once the session is granted; removed when the connection ends.
     link: Option<Arc<LeafLink>>,
     refusals: Option<RefusalReports>,
+    egress: Option<EgressHandle>,
 }
 
 #[derive(Deserialize)]
@@ -134,9 +160,10 @@ impl Peer {
                     session_epoch: decimal(epoch)?,
                 };
                 let result = as_json(&session)?;
-                let link = Arc::new(LeafLink::new(
+                let link = Arc::new(LeafLink::granted(
                     session.account_id.clone(),
                     session.session_epoch.clone(),
+                    self.peer.clone(),
                     writer.clone(),
                 ));
                 self.links.register(link.clone());
@@ -413,16 +440,139 @@ impl Peer {
                 session_epoch,
                 failed: FailedOperation::Session {},
                 ..
-            }
-            | EnvelopeV1::Session {
-                account_id,
-                session_epoch,
-                ..
             } => {
                 self.session(&account_id, &session_epoch)?;
                 Ok(Value::Null)
             }
+            EnvelopeV1::Session {
+                ref account_id,
+                ref session_epoch,
+                ..
+            }
+            | EnvelopeV1::Receipt {
+                scope: Scope { ref account_id, .. },
+                ref session_epoch,
+                ..
+            }
+            | EnvelopeV1::Failure {
+                ref account_id,
+                ref session_epoch,
+                failed: FailedOperation::Send { .. },
+                ..
+            } => {
+                self.session(account_id, session_epoch)?;
+                self.egress_report(report).await
+            }
             _ => Err(StoreError::Invalid),
+        }
+    }
+
+    /// Settle one egress report. A report for an attempt this grant cannot
+    /// settle any more (fenced or conflicting) is dropped and the connection
+    /// stays up. A transient Store failure is retried with a short backoff;
+    /// if it persists the connection closes, because the leaf reports a
+    /// session state or a send failure only once and a dropped report would
+    /// stall the account. Closing retires the grant, and the leaf reports
+    /// again on reconnect. Only a malformed report closes it at once.
+    async fn egress_report(&self, report: EnvelopeV1) -> Result<Value> {
+        let peer = self.sender_peer().ok_or(StoreError::NotFound)?;
+        let mut delay = REPORT_RETRY_FIRST;
+        let mut attempts = 0;
+        let follow_up = loop {
+            match record_leaf_report(&self.store, &peer, report.clone()).await {
+                Ok(follow_up) => break follow_up,
+                Err(RuntimeStoreError::InvalidInput) => return Err(StoreError::Invalid),
+                Err(RuntimeStoreError::Busy | RuntimeStoreError::Unavailable) => {
+                    attempts += 1;
+                    if attempts >= REPORT_RETRIES {
+                        eprintln!("whatsapp_leaf egress_report_unrecorded; closing connection");
+                        return Err(StoreError::Unavailable);
+                    }
+                    tokio::time::sleep(delay).await;
+                    delay *= 3;
+                }
+                Err(error) => {
+                    eprintln!("whatsapp_leaf egress_report_dropped reason={error:?}");
+                    return Ok(Value::Null);
+                }
+            }
+        };
+        if let ReportFollowUp::FileNotSent {
+            scope,
+            send_id,
+            attempt_id,
+        } = follow_up
+        {
+            let queued = match self
+                .egress
+                .as_ref()
+                .and_then(|egress| egress.sender(&scope.binding_id))
+            {
+                Some(sender) => {
+                    ReplyTransport::new(
+                        &self.store,
+                        sender.store(),
+                        sender.producer(),
+                        sender.credential(),
+                        peer,
+                        sender.export_root(),
+                    )
+                    .queue_file_failure(&scope, &send_id, &attempt_id)
+                    .await
+                }
+                None => Err(RuntimeStoreError::Fenced),
+            };
+            if let Err(error) = queued {
+                eprintln!("whatsapp_leaf file_not_sent_unqueued reason={error:?}");
+            }
+        }
+        Ok(Value::Null)
+    }
+
+    /// Answer one `read_attachment` request with the verified bytes, or a
+    /// refusal, on this connection.
+    async fn read_attachment(
+        &self,
+        id: &WireId,
+        request: &[u8],
+        writer: &FrameWriter,
+    ) -> io::Result<()> {
+        let binding = serde_json::from_slice::<Value>(request)
+            .ok()
+            .and_then(|value| {
+                value["value"]["scope"]["binding_id"]
+                    .as_str()
+                    .map(str::to_owned)
+            })
+            .unwrap_or_default();
+        let sender = self
+            .egress
+            .as_ref()
+            .and_then(|egress| egress.sender(&binding));
+        let released = match (self.sender_peer(), self.link.as_ref(), sender) {
+            (Some(peer), Some(link), Some(sender)) => {
+                ReplyTransport::new(
+                    &self.store,
+                    sender.store(),
+                    sender.producer(),
+                    sender.credential(),
+                    peer,
+                    sender.export_root(),
+                )
+                .read_attachment(request, |frame| link.try_send_frame(frame.to_vec()))
+                .await
+            }
+            _ => Err(RuntimeStoreError::Fenced),
+        };
+        match released {
+            Ok(Ok(())) => Ok(()),
+            Ok(Err(error)) => Err(error),
+            Err(error) => {
+                eprintln!("whatsapp_leaf attachment_refused reason={error:?}");
+                writer
+                    .write(&json!({"kind":"response","id":id,"ok":false}))
+                    .await
+            }
         }
     }
 }
@@ -481,7 +631,18 @@ async fn read_frames<R: AsyncRead + Unpin>(
         // An idle healthy browser session can stay connected. Once the first
         // byte arrives, cap the time to read the frame and write its response.
         let mut header = [0; 8];
-        if stream.read(&mut header[..1]).await? == 0 {
+        // A link whose outbox write failed ends the connection here, so the
+        // grant is retired now and the leaf reconnects and reports again.
+        let first = match peer.link.clone() {
+            Some(link) => tokio::select! {
+                read = stream.read(&mut header[..1]) => read?,
+                _ = link.aborted() => {
+                    return Err(io::Error::from(ErrorKind::ConnectionAborted));
+                }
+            },
+            None => stream.read(&mut header[..1]).await?,
+        };
+        if first == 0 {
             return Ok(());
         }
         let process = async {
@@ -502,6 +663,9 @@ async fn read_frames<R: AsyncRead + Unpin>(
                 let mut bytes = vec![0; media_len];
                 stream.read_exact(&mut bytes).await?;
                 let id = request.id.clone();
+                if request.method == "read_attachment" && bytes.is_empty() {
+                    return peer.read_attachment(&id, &control, writer).await;
+                }
                 let result = peer.request(request, bytes, writer).await;
                 let response = match result {
                     Ok(value) => json!({"kind":"response","id":id,"ok":true,"value":value}),

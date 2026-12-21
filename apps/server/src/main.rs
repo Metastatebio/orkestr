@@ -47,7 +47,13 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         return result;
     }
     if arguments == ["--whatsapp-egress-blockers"] {
-        println!("{}", orkestr_v2_server::whatsapp_egress_blocker_count());
+        // The count on stdout is the hard-switch prep contract; the names
+        // go to stderr for the operator.
+        let blockers = orkestr_v2_server::whatsapp_egress_blockers();
+        for blocker in &blockers {
+            eprintln!("whatsapp_egress_blocker {blocker}");
+        }
+        println!("{}", blockers.len());
         return Ok(());
     }
     if let Some(output) = build_identity::version_output(&arguments)? {
@@ -262,6 +268,19 @@ async fn serve() -> Result<(), Box<dyn std::error::Error>> {
         state = state.with_live_map_file(&PathBuf::from(path))?;
     }
     let attachment_export = orkestr_v2_server::message_attachments::ExportDir::from_env(&home);
+    // A Core-owned WhatsApp route carries output only with its own egress
+    // credential, configured like the timer credential and never shared with it.
+    #[cfg(unix)]
+    let whatsapp_egress = orkestr_v2_server::whatsapp_route::EgressOptions {
+        credential: std::env::var_os(orkestr_v2_server::whatsapp_egress::runtime::CONFIG_ENV).map(
+            |path| orkestr_v2_server::whatsapp_egress::runtime::EgressCredential::Config {
+                home: home.clone(),
+                path: PathBuf::from(path),
+                timer_config: timer_config.clone(),
+            },
+        ),
+        export_root: attachment_export.dir.clone(),
+    };
     let recovered =
         orkestr_v2_server::encrypted_upload_ingest::recover_export_temporaries(&attachment_export)?;
     if recovered.removed > 0 {
@@ -420,9 +439,12 @@ async fn serve() -> Result<(), Box<dyn std::error::Error>> {
     };
     // Optional host selector for the Core WhatsApp route; a refusal never stops startup.
     #[cfg(unix)]
-    let whatsapp_route =
-        orkestr_v2_server::whatsapp_route::WhatsAppRoute::from_env(store.clone(), whatsapp_leaf)
-            .await;
+    let whatsapp_route = orkestr_v2_server::whatsapp_route::WhatsAppRoute::from_env_with(
+        store.clone(),
+        whatsapp_leaf,
+        whatsapp_egress,
+    )
+    .await;
     let mut app = router_with_google_catalog(state, catalog);
     if let Some(dist) = std::env::var_os("ORKESTR_V2_UI_DIST") {
         app = orkestr_v2_server::with_static_ui(app, &PathBuf::from(dist))?;
