@@ -8,14 +8,27 @@ mod reservation;
 #[cfg(test)]
 pub(crate) mod tests;
 
+pub use command::{
+    capture as capture_command, capture_body as capture_command_body, CapturedCommand, CommandKind,
+    CommandReply, IngressCommand, LANES_CAPABILITY,
+};
 pub use completion::Completion;
 pub use grants::{AccountGrant, AliasGrant, BindingGrant, BindingState};
 pub use media::media_limits;
+pub use refused::IngressRefusal;
 pub use reservation::{Observation, Reservation};
 
 mod apply;
+pub(crate) mod command;
+pub(crate) use command::host_call_kind;
 mod completion;
 mod media;
+mod refused;
+
+pub(crate) const INGRESS_REQUEST_PREFIX: &str = "whatsapp-ingress:";
+
+/// Request key of a retry or continuation admitted by the WhatsApp observer.
+pub const READMIT_REQUEST_PREFIX: &str = "whatsapp:readmit:";
 
 const ZERO: &str = "0000000000000000000";
 const COUNTER_MAX: u64 = 9_999_999_999_999_999_999;
@@ -54,7 +67,7 @@ impl EventKind {
     }
 }
 
-#[derive(Clone, Copy, PartialEq, Eq, Serialize)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "snake_case")]
 pub enum AuthorRole {
     Owner,

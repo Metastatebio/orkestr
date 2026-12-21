@@ -37,6 +37,30 @@ impl Store {
             .caps_reply())
     }
 
+    /// The `/caps` reply for a command the binding's verified owner sent at
+    /// WhatsApp ingress (`message`), without an adapter session.
+    pub async fn whatsapp_command_caps(
+        &self,
+        owner: &OwnerId,
+        conversation: &ConversationId,
+        message: uuid::Uuid,
+    ) -> Result<CapsReply> {
+        let mut tx = self.pool.begin().await.map_err(unavailable)?;
+        if !crate::whatsapp_ingress::command::owner_command(&mut tx, owner, conversation, message)
+            .await
+            .map_err(unavailable)?
+        {
+            return Err(ResourceError::Unauthorized);
+        }
+        owned(&mut tx, owner, conversation).await?;
+        if unavailable_conversation(&mut tx, owner, &conversation.to_string()).await? {
+            return Err(ResourceError::NotFound);
+        }
+        Ok(Self::read_chat_view(tx, owner, conversation, 0, false)
+            .await?
+            .caps_reply())
+    }
+
     /// Entries with an effective grant for exactly this chat. An ungranted or
     /// unowned chat gets an empty page or a refusal, never a restricted row.
     /// Unlike the agent status list this keeps inactive and failing entries so

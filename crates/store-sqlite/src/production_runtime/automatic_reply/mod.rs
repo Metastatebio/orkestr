@@ -29,6 +29,11 @@ impl AutomaticReplyProducer {
     pub fn route_generation(&self) -> i64 {
         self.generation
     }
+    /// Whether this producer can act for the given owner and conversation.
+    pub fn is_for(&self, owner: &OwnerId, conversation: &ConversationId) -> bool {
+        &self.context.owner == owner && &self.conversation == conversation
+    }
+
     pub fn account_scope(&self) -> &str {
         &self.account_scope
     }
@@ -151,6 +156,15 @@ fn receipt(row: &sqlx::sqlite::SqliteRow) -> Result<AutomaticReplySendReceipt> {
     })
 }
 
+impl AutomaticReplyProducer {
+    pub(crate) fn owner_conversation(&self) -> (String, String) {
+        (
+            self.context.owner.to_string(),
+            self.conversation.to_string(),
+        )
+    }
+}
+
 impl Store {
     pub(crate) async fn whatsapp_reply_authority_in(
         &self,
@@ -166,6 +180,28 @@ impl Store {
             producer.conversation.to_string(),
             revision,
         ))
+    }
+
+    /// The producer's route is current and enabled, without an input.
+    pub(crate) async fn whatsapp_route_producer_in(
+        &self,
+        tx: &mut SqliteConnection,
+        credential: &str,
+        producer: &AutomaticReplyProducer,
+    ) -> Result<()> {
+        producer_in(self, tx, credential, producer).await?;
+        let enabled: Option<i64> = sqlx::query_scalar(
+            "SELECT enabled FROM automatic_reply_routes WHERE id=? AND generation=?",
+        )
+        .bind(producer.route.to_string())
+        .bind(producer.generation)
+        .fetch_optional(&mut *tx)
+        .await
+        .map_err(db)?;
+        if enabled != Some(1) {
+            return Err(RuntimeStoreError::Fenced);
+        }
+        Ok(())
     }
 }
 
