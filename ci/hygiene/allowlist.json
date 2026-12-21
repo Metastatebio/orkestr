@@ -1,8 +1,5 @@
 [
   ["backup", "vendor/sqlx-sqlite-0.8.6/Cargo.toml.orig"],
-  ["python-placement", "crates/mail-reader/tests/fixtures/generate.py"],
-  ["python-placement", "crates/orkestr-runtime/src/containment/tests/retirement_readiness.py"],
-  ["python-placement", "crates/orkestr-runtime/src/execution/claude_pump/control/tests/native.py"],
   ["python-placement", "scripts/backup-sqlite-snapshots.py"],
   ["rust-placement", "acceptance/fixture_cancellation.rs"],
   ["rust-placement", "acceptance/fixture_cancellation_process.rs"],

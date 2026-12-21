@@ -30,6 +30,10 @@ Review footer and other user-visible templates against ADR 0002 because file
 paths and text matching cannot reliably distinguish product copy from
 diagnostic and provider output.
 
+Python fixture tooling may live in the declared Rust test directories for
+mail generation, containment readiness and Claude control. Keeping these
+fixtures beside their Rust consumers preserves relative `include_str!` paths.
+
 ## Ratchets
 
 [allowlist.json](allowlist.json) records existing violations by rule and path.
