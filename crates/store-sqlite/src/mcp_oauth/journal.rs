@@ -222,6 +222,51 @@ pub(crate) async fn record(
     Ok(())
 }
 
+pub(crate) async fn installed(tx: &mut SqliteConnection) -> Result<bool> {
+    // Historical stores can admit inputs before migration 0144 creates the journal.
+    sqlx::query_scalar(
+        "SELECT EXISTS(SELECT 1 FROM sqlite_schema WHERE type='table' AND name='mcp_bridge_journal')",
+    )
+    .fetch_one(tx)
+    .await
+    .map_err(db)
+}
+
+pub(crate) async fn native_source(
+    tx: &mut SqliteConnection,
+    owner: &str,
+    conversation: &str,
+) -> Result<Option<String>> {
+    sqlx::query_scalar(
+        "SELECT l.source_thread_id FROM conversation_lineage l
+        JOIN mcp_bridge_journal j ON j.owner_id=l.owner_id
+        WHERE l.owner_id=? AND l.conversation_id=?",
+    )
+    .bind(owner)
+    .bind(conversation)
+    .fetch_optional(tx)
+    .await
+    .map_err(db)
+}
+
+/// Feed native changes only for owners whose bridge journal has started.
+pub(crate) async fn record_native(
+    tx: &mut SqliteConnection,
+    owner: &str,
+    conversation: &str,
+    message: &str,
+    kind: ChangeKind,
+) -> Result<()> {
+    if !installed(tx).await? {
+        return Ok(());
+    }
+    let source = native_source(tx, owner, conversation).await?;
+    if let Some(thread) = source {
+        record(tx, owner, &thread, message, kind, None).await?;
+    }
+    Ok(())
+}
+
 impl Store {
     /// Returns Conflict if the caller must reset its cursor. Permission
     /// filtering follows the unfiltered page boundary, as in V1.

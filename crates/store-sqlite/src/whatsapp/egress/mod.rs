@@ -1,6 +1,7 @@
 //! Durable send authority and evidence for the Core-owned WhatsApp sender.
 
 mod attachment;
+pub(crate) mod delegated;
 mod evidence;
 mod queue;
 mod sender;

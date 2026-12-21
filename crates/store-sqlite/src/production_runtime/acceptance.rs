@@ -161,6 +161,7 @@ impl Store {
         sqlx::query("INSERT INTO production_acceptances(run_id,owner_id,conversation_id,completion_event_id,event_id,request_key,requested_revision,receipt_revision) VALUES(?,?,?,?,?,?,?,?)")
             .bind(input.run_id.to_string()).bind(owner.to_string()).bind(conversation.to_string()).bind(input.completion_event_id.to_string())
             .bind(event.to_string()).bind(&input.request_key).bind(input.expected_revision).bind(revision).execute(&mut *tx).await.map_err(db)?;
+        record_bridge_effects(&mut tx, owner, conversation, input).await?;
         if let Some(auto) = &auto {
             auto.record(&mut tx, &input.run_id).await?;
         }
@@ -199,6 +200,56 @@ impl Store {
         Ok(receipt(conversation, input, event, revision))
     }
 }
+/// Keep both effects in the transaction that accepts the provider's final.
+async fn record_bridge_effects(
+    tx: &mut sqlx::SqliteConnection,
+    owner: &OwnerId,
+    conversation: &ConversationId,
+    input: &ExecutionAcceptanceRequest,
+) -> Result<()> {
+    use crate::{
+        mcp_oauth::journal::{self, ChangeKind},
+        whatsapp_egress::delegated,
+    };
+
+    if !journal::installed(tx).await.map_err(db)? {
+        return Ok(());
+    }
+
+    let owner_id = owner.to_string();
+    let conversation_id = conversation.to_string();
+    let run_id = input.run_id.to_string();
+    let effect = input.completion_event_id.to_string();
+    let thread = journal::native_source(tx, &owner_id, &conversation_id)
+        .await
+        .map_err(db)?;
+    let whatsapp = delegated::registered(tx, &owner_id, &conversation_id, &run_id).await?;
+    if thread.is_none() && !whatsapp {
+        return Ok(());
+    }
+
+    let reply = super::accepted_quote(tx, owner, conversation, &effect)
+        .await
+        .map_err(db)?
+        .flatten();
+    let Some(text) = reply.filter(|text| {
+        let visible = crate::mcp_oauth::js_trim(text);
+        !visible.is_empty() && visible != "NO_REPLY"
+    }) else {
+        return Ok(());
+    };
+
+    if let Some(thread) = thread {
+        journal::record(tx, &owner_id, &thread, &effect, ChangeKind::Created, None)
+            .await
+            .map_err(db)?;
+    }
+    if whatsapp {
+        delegated::accepted(tx, &owner_id, &conversation_id, &run_id, &effect, &text).await?;
+    }
+    Ok(())
+}
+
 fn receipt(
     conversation: &ConversationId,
     input: &ExecutionAcceptanceRequest,

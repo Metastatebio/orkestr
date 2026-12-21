@@ -79,6 +79,37 @@ impl Store {
             }
             context.authenticate(&mut tx).await?;
         }
+        use crate::mcp_oauth::journal::{self, ChangeKind};
+        if journal::installed(&mut tx).await.map_err(db)? {
+            let owner_id = owner.to_string();
+            if let Some(thread) =
+                journal::native_source(&mut tx, &owner_id, &conversation.to_string())
+                    .await
+                    .map_err(db)?
+            {
+                if let Some(message) =
+                    super::accepted_results::accepted_visible_message_for_payload(
+                        &mut tx,
+                        owner,
+                        conversation,
+                        id,
+                    )
+                    .await
+                    .map_err(db)?
+                {
+                    journal::record(
+                        &mut tx,
+                        &owner_id,
+                        &thread,
+                        &message,
+                        ChangeKind::Deleted,
+                        None,
+                    )
+                    .await
+                    .map_err(db)?;
+                }
+            }
+        }
         let changed = sqlx::query("UPDATE production_payloads SET text=NULL WHERE id=? AND owner_id=? AND conversation_id=?")
             .bind(id.to_string()).bind(owner.to_string()).bind(conversation.to_string()).execute(&mut *tx).await.map_err(db)?.rows_affected();
         if changed != 1 {

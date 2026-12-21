@@ -398,6 +398,22 @@ pub(crate) async fn revise_in(
             .bind(hash).bind(session_kind).bind(clock)
             .bind(serde_json::to_string(&receipt).map_err(db)?)
             .execute(&mut *tx).await.map_err(db)?;
+    if !request.part {
+        let kind = if request.kind == MessageRevisionKind::Delete {
+            crate::mcp_oauth::ChangeKind::Deleted
+        } else {
+            crate::mcp_oauth::ChangeKind::Updated
+        };
+        crate::mcp_oauth::journal::record_native(
+            tx,
+            &owner.to_string(),
+            &conversation.to_string(),
+            &message.to_string(),
+            kind,
+        )
+        .await
+        .map_err(store)?;
+    }
     Ok(receipt)
 }
 

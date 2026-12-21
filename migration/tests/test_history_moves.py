@@ -66,6 +66,88 @@ class ImportTests(unittest.TestCase):
                          (2, 2, 0))
         self.assertEqual((delta['target_after']['message_count'], delta['verified']), (7, 'exact_match'))
 
+    def test_mcp_refresh_finalizes_replays_and_empty_exports(self):
+        manifest, messages = self.bundle()
+        conversation = self.server.conversation()
+        route = f'/api/v2/conversations/{conversation}/archived-history/mcp-visibility'
+        snapshot = manifest['snapshot_id']
+        expected_visible = history_import.mcp_visibility(messages['alpha'])
+        receipt = {'source': {'cursor': 5, 'message_count': 5, 'quarantined': 0,
+                              'checksum': manifest['threads'][0]['checksum']},
+                   **expected_visible}
+        with mock.patch.object(self.server, 'put', return_value=(200, receipt)) as select:
+            for expected_delta in (5, 0):
+                result = history_import.import_thread(self.server, manifest, messages, 'alpha',
+                                                       conversation=conversation, apply=True,
+                                                       refresh_mcp_visibility=True)
+                self.assertEqual(result['verified'], 'exact_match')
+                self.assertEqual(result['delta']['messages'], expected_delta)
+                self.assertEqual(result['target_visible'], expected_visible)
+            self.assertEqual(select.call_count, 2)
+            select.assert_called_with(route, {'source_thread_id': 'alpha', 'snapshot_id': snapshot,
+                                              'message_count': 5, 'checksum': receipt['source']['checksum'],
+                                              **expected_visible})
+        manifest['snapshot_id'] = 'empty'
+        empty = dict(source=dict(cursor=0, message_count=0, quarantined=0, checksum=''),
+                     visible_count=0, visible_checksum='')
+        calls = len(self.server.calls)
+        with mock.patch.object(self.server, 'put', return_value=(200, empty)) as select:
+            result = history_import.import_thread(self.server, manifest, {'alpha': []}, 'alpha',
+                                                   conversation=conversation, apply=True,
+                                                   refresh_mcp_visibility=True)
+            select.assert_called_once_with(route, dict(source_thread_id='alpha', snapshot_id='empty',
+                                                       message_count=0, checksum='',
+                                                       visible_count=0, visible_checksum=''))
+        self.assertEqual(result['verified'], 'exact_match')
+        self.assertFalse(any(call[0] == 'POST' for call in self.server.calls[calls:]))
+
+    def test_mcp_refresh_reports_quarantine_and_keeps_verified_snapshot(self):
+        conversation = self.server.conversation()
+        manifest, messages = self.bundle()
+        selected = {'source': {'cursor': 5, 'message_count': 5, 'quarantined': 0,
+                               'checksum': manifest['threads'][0]['checksum']},
+                    **history_import.mcp_visibility(messages['alpha'])}
+        options = dict(conversation=conversation, refresh_mcp_visibility=True)
+        with mock.patch.object(self.server, 'put', return_value=(200, selected)) as publish:
+            initial = self.run_import(**options)
+            self.assertEqual((initial['verified'], initial['quarantined_rows']), ('exact_match', 0))
+            calls = list(self.server.calls)
+            message_id = self.home.message('alpha', 'user', 'synthetic quarantined row')
+            raw, = self.home.db.execute('SELECT data FROM orkestr_thread_messages WHERE id=?',
+                                        (message_id,)).fetchone()
+            message = json.loads(raw)
+            for source, reasons, oversized in (
+                ('timer\ud800marker', {'invalid_source': 1}, 0),
+                ('x' * (7 * 1024 * 1024), {}, 1),
+            ):
+                with self.subTest(reasons=reasons, oversized=oversized):
+                    self.home.db.execute(
+                        'UPDATE orkestr_thread_messages SET data=? WHERE id=?',
+                        (json.dumps(dict(message, source=source)), message_id),
+                    )
+                    for apply in (False, True):
+                        report = self.run_import(apply=apply, **options)
+                        self.assertEqual(report['verified'], 'skipped_quarantined_rows')
+                        self.assertEqual(report['quarantined_rows'], 1)
+                        self.assertEqual(report['bundle']['quarantined_local'], reasons)
+                        self.assertEqual(report['bundle']['oversized_local'], oversized)
+                        self.assertNotIn(message_id, json.dumps(report))
+                    self.assertEqual(self.server.calls, calls)
+                    self.assertEqual(publish.call_count, 1)
+
+            # A later clean export can still replace the retained selection.
+            self.home.db.execute('UPDATE orkestr_thread_messages SET data=? WHERE id=?',
+                                 (raw, message_id))
+            manifest, messages = self.bundle()
+            publish.return_value = (200, {
+                'source': {'cursor': 6, 'message_count': 6, 'quarantined': 0,
+                           'checksum': manifest['threads'][0]['checksum']},
+                **history_import.mcp_visibility(messages['alpha']),
+            })
+            repaired = self.run_import(**options)
+            self.assertEqual((repaired['verified'], repaired['quarantined_rows']), ('exact_match', 0))
+            self.assertEqual(publish.call_count, 2)
+
     def test_full_resend_is_duplicate_only_and_batches_are_bounded(self):
         conversation = self.server.conversation()
         with mock.patch.object(history_import, 'BATCH_MESSAGES', 2):

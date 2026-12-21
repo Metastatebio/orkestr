@@ -21,13 +21,16 @@ hyper-util = { version = "=0.1.21", default-features = false, features = ["tokio
 tower = { version = "=0.5.3", default-features = false, features = ["util"] }
 tokio = { workspace = true, features = ["process"] }
 serde.workspace = true
-serde_json.workspace = true
+serde_json = { workspace = true, features = ["raw_value"] }
 uuid = { workspace = true, features = ["v4"] }
 sha2.workspace = true
+jiff = { version = "=0.2.37", default-features = false, features = ["std", "tzdb-bundle-always"] }
 sha1 = "=0.10.7"
 # V1 encrypted inbound uploads (age to the V1-issued session recipient).
 age = { version = "=0.11.2", default-features = false }
 argon2 = { version = "=0.5.3", features = ["std"] }
+base64 = "=0.22.1"
+futures-util = { version = "=0.3.34", default-features = false, features = ["std"] }
 async-stream = "=0.3.6"
 fancy-regex = "=0.18.0"
 percent-encoding = "=2.3.2"

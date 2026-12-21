@@ -5,9 +5,10 @@
 //! only while its grant is enabled, unrevoked and unexpired, and never past
 //! the grant's expiry.
 
+mod bridge_tools;
 mod comments;
 mod import;
-mod journal;
+pub(crate) mod journal;
 #[cfg(test)]
 pub(crate) mod tests;
 
@@ -19,6 +20,10 @@ use sha2::{Digest, Sha256};
 use sqlx::{sqlite::SqliteRow, Row};
 use subtle::ConstantTimeEq;
 
+pub(crate) use bridge_tools::js_trim;
+pub use bridge_tools::{
+    identifier as valid_bridge_id, History, SendError, SendRequest, Sent, ThreadSummary,
+};
 pub use comments::{Comment, CommentError, CommentReceipt, CommentRequest};
 pub use import::{ImportReport, V1Client, V1Files, V1Grant, V1OAuthState, V1Permission, V1Token};
 pub use journal::{ChangeKind, JournalChange, JournalEvent, JournalPage, V1Journal};

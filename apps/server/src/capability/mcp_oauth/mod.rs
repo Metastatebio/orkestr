@@ -17,6 +17,7 @@
 //! clients only). Redirect URIs must be HTTPS on the configured hosts. Codes,
 //! tokens, secrets, consent ids and sessions are stored only as hashes, and
 //! every token ends with its grant.
+pub(crate) mod bridge;
 mod client_metadata;
 #[cfg(test)]
 mod tests;
@@ -62,7 +63,8 @@ pub(crate) fn disabled_route(state: &AppState, request: &axum::extract::Request)
             .is_some_and(|path| {
                 matches!(
                     path.as_str(),
-                    AS_METADATA
+                    bridge::PATH
+                        | AS_METADATA
                         | RESOURCE_METADATA
                         | RESOURCE_METADATA_MCP
                         | REGISTER
@@ -96,17 +98,30 @@ pub(crate) fn router() -> Router<AppState> {
         .route(REVOKE, post(revoke))
         .route(CONNECTIONS, get(connections))
         .route(REVOKE_CONNECTION, post(revoke_connection))
+        .merge(bridge::router())
 }
 
 #[derive(Clone, Debug, Deserialize, PartialEq, Eq)]
 #[serde(deny_unknown_fields)]
 pub(crate) struct Config {
+    /// External HTTPS issuer and resource origin when the edge terminates TLS
+    /// under a different host from Core's configured browser origin.
+    #[serde(default)]
+    pub public_origin: Option<String>,
     /// Hosts (and their subdomains) redirect URIs may use over HTTPS.
     #[serde(default = "default_hosts")]
     pub redirect_hosts: Vec<String>,
     /// Admit `http://127.0.0.1` and `http://localhost` redirects (any port).
     #[serde(default)]
     pub allow_loopback: bool,
+    #[serde(default)]
+    pub connector_files_socket: Option<std::path::PathBuf>,
+    #[serde(default)]
+    pub whatsapp_account_id: Option<String>,
+    #[serde(default)]
+    pub whatsapp_ref_key: Option<String>,
+    #[serde(default)]
+    pub german_whatsapp: Option<bridge::GermanConfig>,
 }
 
 fn default_hosts() -> Vec<String> {
@@ -144,7 +159,24 @@ impl Slot {
             return Self::Off;
         };
         match serde_json::from_slice::<Config>(&raw) {
-            Ok(config) if config.redirect_hosts.iter().all(|h| valid_host(h)) => {
+            Ok(config)
+                if config.redirect_hosts.iter().all(|h| valid_host(h))
+                    && config
+                        .public_origin
+                        .as_deref()
+                        .is_none_or(valid_public_origin)
+                    && config
+                        .connector_files_socket
+                        .as_ref()
+                        .is_none_or(|path| path.is_absolute())
+                    && config
+                        .german_whatsapp
+                        .as_ref()
+                        .is_none_or(bridge::GermanConfig::valid)
+                    && config.whatsapp_ref_key.as_ref().is_none_or(|key| {
+                        key.len() == 64 && key.bytes().all(|b| b.is_ascii_hexdigit())
+                    }) =>
+            {
                 Self::On(Arc::new(McpOAuth::new(config, Arc::new(PublicFetch))))
             }
             _ => Self::Refused("mcp_oauth_config_invalid"),
@@ -158,6 +190,11 @@ impl Slot {
             Self::Refused(reason) => reason,
         }
     }
+}
+
+fn valid_public_origin(value: &str) -> bool {
+    reqwest::Url::parse(value)
+        .is_ok_and(|url| url.scheme() == "https" && url.origin().ascii_serialization() == value)
 }
 
 fn valid_host(host: &str) -> bool {
@@ -183,7 +220,13 @@ fn runtime(state: &AppState) -> Option<Arc<McpOAuth>> {
 }
 
 fn base(state: &AppState) -> String {
-    state.origin.trim_end_matches('/').to_owned()
+    let public_origin = match &state.mcp_oauth {
+        Slot::On(runtime) => runtime.config.public_origin.as_deref(),
+        _ => None,
+    };
+    public_origin
+        .unwrap_or_else(|| state.origin.trim_end_matches('/'))
+        .to_owned()
 }
 
 pub(crate) fn resource_url(state: &AppState) -> String {

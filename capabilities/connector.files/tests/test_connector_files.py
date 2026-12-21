@@ -8,6 +8,7 @@ import importlib.util
 import io
 import json
 import os
+from pathlib import Path
 import random
 import shutil
 import socket
@@ -17,6 +18,7 @@ import sys
 import tempfile
 import threading
 import unittest
+from unittest import mock
 import zipfile
 
 sys.dont_write_bytecode = True
@@ -35,10 +37,31 @@ def load(name, path):
 
 ocf = load('ocf_under_test', os.path.join(ROOT, 'ocf'))
 dl = load('download_app_under_test', os.path.join(ROOT, 'download_app.py'))
+mcp_peer = load('mcp_peer_under_test', os.path.join(ROOT, '..', '..', 'tools', 'connector_files_mcp_peer.py'))
 
 CONV = '11111111-2222-3333-4444-555555555555'
 OTHER = '99999999-2222-3333-4444-555555555555'
 THREAD = 'thread-a'
+
+
+class McpPeer(unittest.TestCase):
+    def test_only_staged_ingest_and_exact_finish_commands_are_allowed(self):
+        prefix = ['--thread', THREAD, '--actor', 'assistant:fixture-grant']
+        receipt = ['--stage-id', 'abc012def3456789']
+        args = ['ingest', *prefix, '--url-stdin', '--name', 'a.txt', '--mime', 'text/plain']
+        url = 'https://files.openai.com/fixture\n'
+        self.assertEqual(mcp_peer.validate({'argv': args + receipt, 'stdin': url})[1], url.encode())
+        with self.assertRaises(ValueError):
+            mcp_peer.validate({'argv': args, 'stdin': url})
+        for operation in ('commit-ingest', 'discard-ingest', 'rollback-ingest'):
+            cmd = [operation, *prefix, *receipt]
+            self.assertEqual(mcp_peer.validate({'argv': cmd, 'stdin': None}), (cmd, b'', 8))
+            with self.assertRaises(ValueError):
+                mcp_peer.validate({'argv': cmd + ['--id', 'fixture'], 'stdin': None})
+            with self.assertRaises(ValueError):
+                mcp_peer.validate({'argv': cmd, 'stdin': url})
+
+
 HAVE_FILE = os.path.exists('/usr/bin/file')
 
 FAKE_CLAM = '#!/bin/sh\nfor a in "$@"; do if [ -f "$a" ] && grep -q FAKEVIRUS "$a"; then exit 1; fi; if [ -d "$a" ] && grep -rq FAKEVIRUS "$a"; then exit 1; fi; done\nexit 0\n'
@@ -765,6 +788,107 @@ class Hardening(Base):
         self.assertEqual(self.ocf('read', '--thread', THREAD, '--id', r['id'], '--actor', 'assistant:grant-7')[0], 0)
         self.assertIn('"actor": "assistant:grant-7"', open(self.cfg['audit_log']).read())
         self.assertEqual(self.ocf('read', '--thread', THREAD, '--id', r['id'], '--actor', 'chat:x')[1]['error'], 'bad_arguments')
+
+    def test_gc_allows_restaging_with_the_same_ingest_receipt(self):
+        fid = 'abc012def3456789'
+        args = ('--thread', THREAD, '--actor', 'assistant:fixture-grant', '--stage-id', fid)
+        staged = Path(self.cfg['store_root']) / 'tmp' / f'ingest-{fid}'
+        with mock.patch.object(ocf, 'fetch_url', return_value=b'synthetic attachment\n') as fetch:
+            ingest = (*args, '--url', 'https://files.openai.com/fixture', '--name', 'a.txt')
+            code, original = self.ocf('ingest', *ingest)
+            self.assertEqual(code, 0)
+            chat_path = Path(original['chat_path'])
+            self.assertFalse(chat_path.exists())
+            os.utime(staged, (1, 1))
+            self.assertEqual(self.ocf('gc')[1]['tmp'], 1)
+            self.assertEqual(self.ocf('commit-ingest', *args)[1]['error'], 'ingest_missing')
+            code, restored = self.ocf('ingest', *ingest)
+            self.assertEqual(code, 0)
+            self.assertEqual(restored, original)
+            self.assertEqual(fetch.call_count, 2)
+        self.assertEqual(self.ocf('commit-ingest', *args)[0], 0)
+        self.assertEqual(self.ocf('commit-ingest', *args)[0], 0)
+        self.assertEqual(chat_path.read_bytes(), b'synthetic attachment\n')
+        self.assertEqual(list(chat_path.parent.iterdir()), [chat_path])
+
+    def test_staged_ingest_is_private_until_commit_and_retryable(self):
+        fid = 'abc012def3456789'
+        args = ('--thread', THREAD, '--actor', 'assistant:fixture-grant', '--stage-id', fid)
+        store = Path(self.cfg['store_root'])
+        committed = store / 'in' / CONV / fid
+        staged = store / 'tmp' / f'ingest-{fid}'
+        with mock.patch.object(ocf, 'fetch_url', return_value=b'synthetic attachment\n') as fetch:
+            code, result = self.ocf('ingest', *args, '--url', 'https://files.openai.com/fixture', '--name', 'a.txt')
+            self.assertEqual(code, 0, result)
+            self.assertEqual(self.ocf('ingest', *args, '--url-stdin', '--name', 'b.txt'), (0, result))
+            self.assertEqual(fetch.call_count, 1)
+        chat_path = Path(result['chat_path'])
+        self.assertTrue(staged.is_dir())
+        self.assertFalse(chat_path.exists())
+        self.assertFalse(committed.exists())
+        self.assertEqual(self.ocf('commit-ingest', *args[:-4], '--actor', 'assistant:another-grant',
+                                 '--stage-id', fid)[1]['error'], 'ingest_conflict')
+        self.assertEqual(self.ocf('commit-ingest', *args)[0], 0)
+        self.assertEqual(self.ocf('commit-ingest', *args)[0], 0)
+        self.assertEqual(chat_path.read_bytes(), b'synthetic attachment\n')
+        self.assertEqual(list(committed.parent.iterdir()), [committed])
+        self.assertEqual(self.ocf('rollback-ingest', *args)[0], 0)
+        self.assertEqual(self.ocf('rollback-ingest', *args)[0], 0)
+        self.assertFalse(chat_path.exists())
+        self.assertFalse(committed.exists())
+        self.assertFalse(staged.exists())
+
+    def test_ingest_commit_replays_after_process_exit_at_each_publication_step(self):
+        for index, point in enumerate(('before_copy', 'before_link', 'after_copy', 'after_ready')):
+            with self.subTest(point=point):
+                fid = f'{index:016x}'
+                args = ('--thread', THREAD, '--actor', 'assistant:fixture-grant', '--stage-id', fid)
+                store = Path(self.cfg['store_root'])
+                committed = store / 'in' / CONV / fid
+                with mock.patch.object(ocf, 'fetch_url', return_value=b'synthetic attachment\n'):
+                    code, receipt = self.ocf('ingest', *args, '--url', 'https://files.openai.com/fixture', '--name', 'a.txt')
+                self.assertEqual(code, 0)
+                chat_path = Path(receipt['chat_path'])
+                self.assertFalse(chat_path.exists())
+                child = os.fork()
+                if child == 0:
+                    copy = ocf.write_inbox
+                    link = ocf.os.link
+                    write = ocf.write_atomic
+
+                    def interrupt_copy(*argv):
+                        if point == 'before_copy':
+                            os._exit(75)
+                        copy(*argv)
+                        if point == 'after_copy':
+                            os._exit(75)
+
+                    def interrupt_ready(path, *argv):
+                        write(path, *argv)
+                        if Path(path).name == 'ready':
+                            os._exit(75)
+
+                    def interrupt_link(*args, **kwargs):
+                        if point == 'before_link':
+                            os._exit(75)
+                        return link(*args, **kwargs)
+
+                    with mock.patch.object(ocf, 'write_inbox', interrupt_copy), mock.patch.object(
+                        ocf, 'write_atomic', interrupt_ready,
+                    ), mock.patch.object(
+                        ocf.os, 'link', interrupt_link,
+                    ):
+                        self.ocf('commit-ingest', *args)
+                    os._exit(1)
+                _, status = os.waitpid(child, 0)
+                self.assertEqual(os.waitstatus_to_exitcode(status), 75)
+                self.assertTrue(committed.exists())
+                self.assertEqual(chat_path.exists(), point in ('after_copy', 'after_ready'))
+                self.assertEqual((committed / 'ready').exists(), point == 'after_ready')
+                self.assertEqual(self.ocf('commit-ingest', *args)[0], 0)
+                self.assertEqual(self.ocf('commit-ingest', *args)[0], 0)
+                self.assertEqual(chat_path.read_bytes(), b'synthetic attachment\n')
+                self.assertEqual(list(chat_path.parent.iterdir()), [chat_path])
 
     @unittest.skipIf(os.geteuid() == 0, 'permission-based; run unprivileged')
     def test_gc_keeps_entry_while_inbox_copy_cannot_be_removed(self):
