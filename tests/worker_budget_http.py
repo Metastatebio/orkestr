@@ -1,5 +1,6 @@
 """Actual elapsed Worker renewal; fresh synthetic native/tool processes only."""
 import argparse
+from datetime import datetime
 import hashlib
 import json
 import os
@@ -182,7 +183,8 @@ def host_opt_in_cannot_extend_a_legacy_owner_deadline(case):
 def expired_worker_lease_records_stop_and_preserves_parent(case):
     case.owner_max_ms = None
     task, run = begin(case)
-    deadline = case.initial["lease_deadline_ms"] / 1000
+    deadline_ms = case.initial["lease_deadline_ms"]
+    deadline = deadline_ms / 1000
     before_pause = deadline - 0.75 - time.time()
     assert before_pause > 0, "synthetic Worker must still have a live lease"
     time.sleep(before_pause)
@@ -194,8 +196,19 @@ def expired_worker_lease_records_stop_and_preserves_parent(case):
     finally:
         server.send_signal(signal.SIGCONT)
     ordinary.wait_for(lambda: case.task(task, "cancelled"), "late Worker Stop was not recorded")
-    assert case.rows("SELECT receipt_state FROM production_cancellations WHERE run_id=?", (run,)) == [
-        {"receipt_state": "cancel_requested"}]
+    request, = case.rows(
+        "SELECT c.receipt_state, e.occurred_at, l.lease_deadline_ms, l.generation "
+        "FROM production_cancellations c JOIN events e ON e.id=c.event_id "
+        "JOIN production_run_leases l ON l.run_id=c.run_id AND l.generation=c.lease_generation "
+        "WHERE c.run_id=? AND e.kind='cancellation_requested' AND l.purpose='cancellation_acknowledgement'",
+        (run,),
+    )
+    assert request["receipt_state"] == "cancel_requested"
+    requested_ms = round(datetime.fromisoformat(request["occurred_at"]).timestamp() * 1000)
+    assert deadline_ms < requested_ms < request["lease_deadline_ms"], (deadline_ms, request)
+    assert request["generation"] == 2, request
+    case.measurements["cancellation_delay_ms"] = requested_ms - deadline_ms
+    case.measurements["acknowledgement_window_ms"] = request["lease_deadline_ms"] - requested_ms
     assert case.rows("SELECT receipt_state FROM production_observations WHERE run_id=? AND kind='stopped'", (run,)) == [
         {"receipt_state": "cancelled"}]
     assert case.rows("SELECT generation FROM production_run_leases WHERE run_id=? AND purpose='execution'", (run,)) == [
