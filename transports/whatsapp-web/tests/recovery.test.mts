@@ -25,7 +25,7 @@ function session(history: Map<string, ProviderMessage[]>, settled: Set<string>) 
   const replayed: string[] = [];
   const fetched: [string, number][] = [];
   const replay: ReplaySession = {
-    signal: new AbortController().signal, hold() {}, release() {},
+    signal: new AbortController().signal, epoch: '1', hold() {}, release() {},
     async replay(item) {
       replayed.push(item.id._serialized);
       return settled.has(item.id._serialized);
@@ -47,7 +47,7 @@ test('recovery seeds from the cut cursor, advances over final results in order a
   await writeFile(cutCursor, JSON.stringify({
     format: CUT_CURSOR_FORMAT,
     chats: {
-      [group]: { after_ms: T * 1000, boundary_ids: ['b1'], recent_ids: ['b1', 'legacy-older'] }, [busy]: { after_ms: T * 1000, boundary_ids: [] },
+      [group]: { after_ms: T * 1000, boundary_ids: ['b1'] }, [busy]: { after_ms: T * 1000, boundary_ids: [] },
       '777@c.us': { after_ms: 0, boundary_ids: [] },
     },
   }));
@@ -65,19 +65,20 @@ test('recovery seeds from the cut cursor, advances over final results in order a
   });
 
   const history = new Map([
-    [group, [message('b1', T), message('a', T + 1), message('s', T + 2, group, true), message('b', T + 3), message('c', T + 4)]],
+    [group, [message('a', T + 1), message('s', T + 2, group, true), message('b', T + 3), message('c', T + 4)]],
     // More messages arrived than one window holds.
     [busy, [1, 2, 3, 4, 5, 6].map(n => message(`x${n}`, T + n, busy))],
   ]);
   const fake = session(history, new Set(['a', 'c', 'x2', 'x3', 'x4', 'x5', 'x6']));
   recovery.ready(fake.replay);
-  assert.deepEqual(await recovery.lastPass, { chats: 2, replayed: 8, settled: 8, failed: 1, windowExceeded: 1 });
+  assert.deepEqual(await recovery.lastPass, { chats: 2, replayed: 3, settled: 3, failed: 1, windowExceeded: 1,
+    changes: { chats: 0, edited: 0, deleted: 0, editedBeforeReplay: 0 } });
   // b1 is in the boundary. The self-sent s is never fed, and the unfinished b holds the cursor before c.
-  assert.deepEqual(fake.replayed, ['a', 'b', 'c', 'x2', 'x3', 'x4', 'x5', 'x6']);
+  assert.deepEqual(fake.replayed, ['a', 'b', 'c']);
   assert.deepEqual(fake.fetched, [[group, 5], [busy, 5], ['777@c.us', 5]]);
   assert.deepEqual(recovery.cursors(), new Map([
     [group, { after_ms: (T + 2) * 1000, boundary_ids: ['s'] }],
-    [busy, { after_ms: (T + 6) * 1000, boundary_ids: ['x6'] }],
+    [busy, { after_ms: T * 1000, boundary_ids: [] }],
     ['777@c.us', { after_ms: 0, boundary_ids: [] }],
   ]));
   assert(lines.includes('ALERT whatsapp_leaf recovery_window_exceeded chats=1'));
@@ -91,6 +92,38 @@ test('recovery seeds from the cut cursor, advances over final results in order a
     ...recovery.cursors(), ['2000@c.us', { after_ms: (T + 7) * 1000 - 1, boundary_ids: [] }],
   ]));
   assert.deepEqual((await readdir(stateDirectory)).filter(name => name !== RECOVERY_STATE_FILE), []);
+});
+
+test('a full parked replay window alerts and holds the cursor until missed history becomes visible', async t => {
+  const stateDirectory = await temporaryDirectory(t);
+  await chmod(stateDirectory, 0o700);
+  const cutCursor = join(stateDirectory, 'cut.json');
+  const cursor = { after_ms: T * 1000, boundary_ids: [] };
+  await writeFile(cutCursor, JSON.stringify({ format: CUT_CURSOR_FORMAT, generation: 1, chats: { [group]: cursor } }));
+  const lines: string[] = [];
+  const options = { accountId: 'fixture', stateDirectory, cutCursor, maxMessagesPerChat: 100, log: (line: string) => lines.push(line) };
+  const missed = message('first-parked-inbound', T + 1);
+  const parked = Array.from({ length: 100 }, (_, index) => message(`parked-${index}`, T + 2 + index));
+  const live = message('live', T + 102);
+  const recovery = await InboundRecovery.open(options);
+  const full = session(new Map([[group, [missed, ...parked]]]), new Set(parked.map(row => row.id._serialized)));
+  recovery.ready(full.replay);
+  await recovery.flush();
+  assert(lines.includes('ALERT whatsapp_leaf recovery_window_exceeded chats=1'));
+  assert.deepEqual(full.replayed, []);
+  recovery.inbound(group, live, Promise.resolve(true));
+  await recovery.flush();
+  assert.deepEqual(recovery.cursors().get(group), cursor);
+
+  const reopened = await InboundRecovery.open(options);
+  assert.deepEqual(reopened.cursors().get(group), cursor);
+  const history = [missed, ...parked.slice(-5), live];
+  const ids = history.map(row => row.id._serialized);
+  const retry = session(new Map([[group, history]]), new Set(ids));
+  reopened.ready(retry.replay);
+  await reopened.flush();
+  assert.deepEqual(retry.replayed, ids);
+  assert.deepEqual(reopened.cursors().get(group), { after_ms: (T + 102) * 1000, boundary_ids: ['live'] });
 });
 
 test('recovery refuses invalid state, a missing cut cursor and a shared state directory', async t => {
@@ -162,7 +195,7 @@ test('flush waits for the cursor of a newly bound chat to reach disk', async t =
 test('a late unconfirmed live input behind the cursor is fetched by ID on reconnect', async t => {
   const stateDirectory = await temporaryDirectory(t);
   await chmod(stateDirectory, 0o700);
-  const options = { accountId: 'fixture', stateDirectory, cutCursor: null, maxMessagesPerChat: 1, log() {} };
+  const options = { accountId: 'fixture', stateDirectory, cutCursor: null, maxMessagesPerChat: 3, log() {} };
   const recovery = await InboundRecovery.open(options);
   const current = message('current', T + 2);
   const late = message('late', T + 1);
