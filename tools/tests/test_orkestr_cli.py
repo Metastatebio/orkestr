@@ -198,10 +198,17 @@ class ThinCliTests(unittest.TestCase):
         credential = self.private_file('credential', TOKEN)
         base = ['post', f'--v2-url={self.url}', '--conversation', CONVERSATION,
                 '--credential-file', credential, '--author', 'operator']
-        for extra, expected in ((['--text=--stdin'], '--stdin'), (['--text', '--list-item'], '--list-item')):
-            code, _, err = run_cli(base + extra)
-            self.assertEqual(code, 0, err)
-            self.assertEqual(FakeV2.calls[-1][3]['text'], expected)
+        for extra, expected in (
+            (['--text=--stdin'], '--stdin'),
+            (['--text', '--list-item'], '--list-item'),
+            (['--text', '--author'], '--author'),
+            (['--text', '--stdin'], '--stdin'),
+            (['--text', '--label=literal', '--label', 'actual'], '--label=literal'),
+        ):
+            with self.subTest(extra=extra):
+                code, _, err = run_cli(base + extra)
+                self.assertEqual(code, 0, err)
+                self.assertEqual(FakeV2.calls[-1][3]['text'], expected)
 
     def test_post_refuses_unreadable_text_without_printing_its_path(self):
         credential = self.private_file('credential', TOKEN)

@@ -187,7 +187,7 @@ def post_arguments(argv):
             value = True
         elif not separator:
             value = next(arguments, None)
-            if value is None or value.partition('=')[0] in valid:
+            if value is None or (name != '--text' and value.partition('=')[0] in valid):
                 raise CliError(0, 'invalid_post_arguments')
         options[name] = value
     if len(text_sources.intersection(options)) > 1:
