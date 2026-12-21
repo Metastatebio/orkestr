@@ -20,7 +20,7 @@ def snapshot(root):
         path.relative_to(root).as_posix(): (
             stat.S_IMODE(path.stat().st_mode), path.read_bytes() if path.is_file() else None,
         )
-        for path in root.rglob('*')
+        for path in (root, *root.rglob('*'))
     }
 
 
@@ -67,8 +67,7 @@ class ReleaseTests(unittest.TestCase):
         source = snapshot(self.package)
         receipt_path = prepare_release(self.package, self.digest, self.output, service_gid=986)
         receipt = json.loads(receipt_path.read_text())
-        expected = {f'package/{name}': entry for name, entry in source.items()}
-        expected['package'] = (stat.S_IMODE(self.package.stat().st_mode), None)
+        expected = {(Path('package') / name).as_posix(): entry for name, entry in source.items()}
         expected['start-service'] = (0o550, (self.output / 'start-service').read_bytes())
         self.assertEqual(set(receipt['files']), {name for name, (_, data) in expected.items() if data is not None})
         self.assertEqual(receipt['source_commit'], 'a' * 40)
