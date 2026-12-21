@@ -136,6 +136,41 @@ class Selected(unittest.TestCase):
                 self.assertIn('broker/'+name,package.manifest['files'])
                 self.assertEqual(package.manifest['files']['broker/'+name],sha(root/'broker'/name))
 
+    def test_selected_release_receipt_lists_exact_packaged_files(self):
+        source = self.current_source()
+        selected.prepare(self.plan)
+        release = self.root / 'release'
+        package = release / 'package'
+        manifest = json.loads((package / 'manifest.json').read_bytes())
+        receipt = json.loads((release / 'release.json').read_bytes())
+        self.assertEqual(manifest['source_commit'], source)
+        self.assertEqual(receipt['inner_manifest_sha256'], sha(package / 'manifest.json'))
+
+        with authority(REPO, source) as (_, manager, _):
+            self.assertEqual(set(manifest['files']), manager.FILES)
+        self.assertEqual(set(manifest['ui']), {'app.wasm', 'index.html'})
+        self.assertEqual(manifest['files']['server'], sha(self.root / 'server'))
+        self.assertEqual(manifest['files']['native'], sha(self.root / 'native'))
+
+        expected = (
+            {'start-service', 'package/manifest.json'}
+            | {'package/' + name for name in manifest['files']}
+            | {'package/ui/' + name for name in manifest['ui']}
+        )
+        self.assertEqual(set(receipt['files']), expected)
+        self.assertEqual({p.relative_to(release).as_posix() for p in release.rglob('*') if p.is_file()},
+                         expected | {'release.json'})
+        for name, metadata in receipt['files'].items():
+            with self.subTest(path=name):
+                artifact = release / name
+                self.assertFalse(artifact.is_symlink())
+                self.assertEqual(metadata, {'sha256': sha(artifact), 'bytes': artifact.stat().st_size})
+        for name, digest in manifest['ui'].items():
+            self.assertEqual(digest, sha(self.root / 'ui' / name))
+            self.assertEqual(digest, receipt['files']['package/ui/' + name]['sha256'])
+        for name, digest in manifest['files'].items():
+            self.assertEqual(digest, receipt['files']['package/' + name]['sha256'])
+
     def test_selected_loopback_proxy_reaches_the_sealed_server_environment(self):
         source = self.current_source()
         self.plan['trusted_loopback_proxy'] = True
