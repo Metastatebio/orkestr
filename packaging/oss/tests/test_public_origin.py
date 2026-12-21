@@ -247,15 +247,15 @@ class SharedRuleTests(unittest.TestCase):
     ACCEPTED = ('http://127.0.0.1:19822', 'http://127.0.0.1:8080', 'https://orkestr.example.test',
                 'https://orkestr.example.test:8443')
 
-    def test_the_two_copies_of_the_rule_are_identical(self):
-        import re as regex
-        prepare_source = (HERE.parent / 'service' / 'prepare.py').read_text()
-        docker_source = (HERE / 'public_origin.py').read_text()
-        rule = regex.compile(r"_LOOPBACK = re\.compile.*?\n    return lowered\[:-len\(':443'\)\] if secure\.group\(2\) == '443' else lowered\n",
-                             regex.S)
-        copies = [rule.search(source) for source in (prepare_source, docker_source)]
-        self.assertTrue(all(copies))
-        self.assertEqual(copies[0].group(0), copies[1].group(0))
+    def test_service_uses_the_docker_origin_policy_source(self):
+        import sys
+        sys.path.insert(0, str(HERE.parent / 'service'))
+        try:
+            import prepare
+        finally:
+            sys.path.remove(str(HERE.parent / 'service'))
+        self.assertEqual(Path(prepare.canonical_origin.__code__.co_filename).resolve(),
+                         HERE / 'public_origin.py')
 
     def test_both_copies_accept_and_refuse_the_same_values(self):
         import sys
