@@ -959,3 +959,63 @@ async fn quota_fixture(
     let task = tokio::spawn(async move { axum::serve(listener, mock).await.unwrap() });
     (state.with_provider_quota_file(&path).unwrap(), task)
 }
+
+#[tokio::test]
+async fn tool_calls_are_counted_by_era_operation_and_outcome() {
+    use crate::mcp_oauth::counters::{tool_count, Era, ToolOutcome};
+    let index = |name: &str| OPERATION_NAMES.iter().position(|n| *n == name);
+    let (dir, state, _, token, _) = fixture().await;
+    let app = crate::router(state.with_mcp_oauth(dir.path()));
+    let sdk = json!({"accept":"application/json, text/event-stream"});
+    let call = |name: &str, args: Value| json!({"jsonrpc":"2.0","id":7,"method":"tools/call","params":{"name":name,"arguments":args}});
+    let series = [
+        (Era::Sdk, index("list_threads"), ToolOutcome::Ok),
+        (Era::Sdk, index("read_thread"), ToolOutcome::ToolError),
+        (Era::Sdk, None, ToolOutcome::UnknownTool),
+        (Era::Stateless, index("list_threads"), ToolOutcome::Ok),
+        (Era::Stateless, index("read_thread"), ToolOutcome::ToolError),
+        (Era::Stateless, None, ToolOutcome::UnknownTool),
+    ];
+    let before: Vec<u64> = series.iter().map(|s| tool_count(s.0, s.1, s.2)).collect();
+
+    let (_, body) = request(&app, &token, &sdk, &call("list_threads", json!({}))).await;
+    assert!(body.contains("changesCursor"), "{body}");
+    let (_, body) = request(
+        &app,
+        &token,
+        &sdk,
+        &call("read_thread", json!({"thread_id":"thread-missing"})),
+    )
+    .await;
+    assert!(body.contains("bridge_thread_not_found"), "{body}");
+    let (_, body) = request(&app, &token, &sdk, &call("no_such_tool", json!({}))).await;
+    assert!(body.contains("not found"), "{body}");
+    for (name, args) in [
+        ("list_threads", json!({})),
+        ("read_thread", json!({"thread_id":"thread-missing"})),
+        ("no_such_tool", json!({})),
+    ] {
+        let (status, _) = request(
+            &app,
+            &token,
+            &modern("tools/call", name),
+            &modern_body("tools/call", name, args),
+        )
+        .await;
+        assert_eq!(status, 200, "{name}");
+    }
+    // Counters are process-wide and other tests run in parallel: at least ours.
+    for (series, before) in series.iter().zip(before) {
+        assert!(
+            tool_count(series.0, series.1, series.2) > before,
+            "series {} moved",
+            series.0 as usize
+        );
+    }
+    let mut out = String::new();
+    prometheus(&mut out);
+    assert!(out.contains("# TYPE orkestr_mcp_tool_calls_total counter\n"));
+    assert!(out.contains(
+        "orkestr_mcp_tool_calls_total{era=\"stateless\",operation=\"read_thread\",outcome=\"tool_error\"} "
+    ));
+}

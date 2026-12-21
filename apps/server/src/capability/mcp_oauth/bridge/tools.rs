@@ -37,7 +37,7 @@ const OPERATIONS: [Operation; 12] = [
     Operation::Quota,
     Operation::WhatsApp,
 ];
-const NAMES: [&str; 12] = [
+pub(super) const NAMES: [&str; 12] = [
     "list_threads",
     "read_thread",
     "read_changes",

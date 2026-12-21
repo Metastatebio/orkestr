@@ -14,6 +14,11 @@ The wait operation follows that input's own run within 45 seconds of receiving
 the request, including body extraction and OAuth checks. The
 WhatsApp reply goes through the thread's eligible native binding, if present.
 The Core metrics listener exposes cumulative operation and error counts.
+For the route switch it also counts each tool call by protocol era, operation
+and outcome (`orkestr_mcp_tool_calls_total`: `ok`, `tool_error`, `unknown_tool`,
+`deadline`). Calls refused for bad arguments, scope or an ended grant are
+counted once, in `orkestr_mcp_request_refusals_total`. Labels never carry
+arguments, ids or tokens.
 The MCP Events subscriptions are retired as recorded in the W4-06 inventory.
 
 The journal retains 10,000 changes per owner. The OAuth import can include the

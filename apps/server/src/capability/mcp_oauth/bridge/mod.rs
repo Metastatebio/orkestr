@@ -3,6 +3,7 @@ mod operations;
 pub(crate) use operations::GermanConfig;
 mod tools;
 
+use super::counters::{Era, ToolOutcome};
 use super::{now_ms, resource_url, runtime};
 use crate::AppState;
 use axum::{
@@ -24,6 +25,8 @@ use tokio::time::{timeout_at, Instant};
 use tools::{Operation, Tool};
 
 pub(crate) const PATH: &str = "/mcp";
+/// The tool names in operation order, for the tool-call counter labels.
+pub(super) const OPERATION_NAMES: &[&str] = &tools::NAMES;
 const MAX_WAIT: Duration = Duration::from_secs(45);
 #[derive(Clone, Copy)]
 pub(crate) struct ReceivedAt(pub(crate) Instant);
@@ -444,10 +447,14 @@ fn stream(cx: operations::Call, items: Vec<Value>, modern: bool) -> Response {
         for item in items {
             if item["id"].is_null() || method(&item).is_empty() { continue; }
             let result = if bounded && Instant::now() >= deadline {
+                count_deadline(&item, modern);
                 rpc_error(&item["id"], -32000, "Request deadline exceeded")
             } else if bounded && !is_wait(&item, modern) {
                 timeout_at(deadline, execute(&cx, &item, modern)).await
-                    .unwrap_or_else(|_| rpc_error(&item["id"], -32000, "Request deadline exceeded"))
+                    .unwrap_or_else(|_| {
+                        count_deadline(&item, modern);
+                        rpc_error(&item["id"], -32000, "Request deadline exceeded")
+                    })
             } else {
                 execute(&cx, &item, modern).await
             };
@@ -512,12 +519,26 @@ async fn execute(cx: &operations::Call, body: &Value, modern: bool) -> Box<RawVa
     }
 }
 
+fn count(modern: bool, operation: Option<Operation>, outcome: ToolOutcome) {
+    super::counters::tool_call(Era::of(modern), operation.map(|op| op as usize), outcome);
+}
+
+/// A tool call the request deadline cut off before or while it ran.
+fn count_deadline(item: &Value, modern: bool) {
+    if method(item) == "tools/call" {
+        let name = item["params"]["name"].as_str().unwrap_or_default();
+        let name = if modern { name.trim() } else { name };
+        count(modern, Operation::find(name), ToolOutcome::Deadline);
+    }
+}
+
 async fn call(cx: &operations::Call, body: &Value, modern: bool) -> Box<RawValue> {
     let id = &body["id"];
     let params = &body["params"];
     let name = params["name"].as_str().unwrap_or_default();
     let name = if modern { name.trim() } else { name };
     let Some(operation) = Operation::find(name) else {
+        count(modern, None, ToolOutcome::UnknownTool);
         return if modern {
             rpc_error(id, -32602, format!("Unknown tool: {name}"))
         } else {
@@ -531,11 +552,15 @@ async fn call(cx: &operations::Call, body: &Value, modern: bool) -> Box<RawValue
     let current = if operation == Operation::Wait {
         let deadline = cx.deadline;
         if Instant::now() >= deadline {
+            count(modern, Some(operation), ToolOutcome::Deadline);
             return rpc_result(id, tools::error_code("bridge_error"), modern);
         }
         match timeout_at(deadline, cx.current()).await {
             Ok(current) => current,
-            Err(_) => return rpc_result(id, tools::error_code("bridge_error"), modern),
+            Err(_) => {
+                count(modern, Some(operation), ToolOutcome::Deadline);
+                return rpc_result(id, tools::error_code("bridge_error"), modern);
+            }
         }
     } else {
         cx.current().await
@@ -574,6 +599,12 @@ async fn call(cx: &operations::Call, body: &Value, modern: bool) -> Box<RawValue
     } else {
         let outcome = operations::run(cx, &current, operation, args).await;
         operation.count(outcome.is_error());
+        let class = if outcome.is_error() {
+            ToolOutcome::ToolError
+        } else {
+            ToolOutcome::Ok
+        };
+        count(modern, Some(operation), class);
         outcome
     };
     rpc_result(id, result, modern)
