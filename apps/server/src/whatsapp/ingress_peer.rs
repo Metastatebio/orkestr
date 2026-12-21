@@ -35,6 +35,9 @@ use std::sync::Arc;
 use tokio::io::{AsyncRead, AsyncReadExt, AsyncWrite};
 use tokio_rustls::server::TlsStream;
 
+/// Tries and first backoff for a leaf report the Store could not take.
+const REPORT_RETRIES: u32 = 5;
+const REPORT_RETRY_FIRST: std::time::Duration = std::time::Duration::from_millis(50);
 const FRAME_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(30);
 const INGRESS_RETRY_MS: NonZeroU16 = NonZeroU16::new(1_000).unwrap();
 
@@ -465,16 +468,33 @@ impl Peer {
     }
 
     /// Settle one egress report. A report for an attempt this grant cannot
-    /// settle any more (fenced, conflicting or stale) is dropped and the
-    /// connection stays up; only a malformed report closes it.
+    /// settle any more (fenced or conflicting) is dropped and the connection
+    /// stays up. A transient Store failure is retried with a short backoff;
+    /// if it persists the connection closes, because the leaf reports a
+    /// session state or a send failure only once and a dropped report would
+    /// stall the account. Closing retires the grant, and the leaf reports
+    /// again on reconnect. Only a malformed report closes it at once.
     async fn egress_report(&self, report: EnvelopeV1) -> Result<Value> {
         let peer = self.sender_peer().ok_or(StoreError::NotFound)?;
-        let follow_up = match record_leaf_report(&self.store, &peer, report).await {
-            Ok(follow_up) => follow_up,
-            Err(RuntimeStoreError::InvalidInput) => return Err(StoreError::Invalid),
-            Err(error) => {
-                eprintln!("whatsapp_leaf egress_report_dropped reason={error:?}");
-                return Ok(Value::Null);
+        let mut delay = REPORT_RETRY_FIRST;
+        let mut attempts = 0;
+        let follow_up = loop {
+            match record_leaf_report(&self.store, &peer, report.clone()).await {
+                Ok(follow_up) => break follow_up,
+                Err(RuntimeStoreError::InvalidInput) => return Err(StoreError::Invalid),
+                Err(RuntimeStoreError::Busy | RuntimeStoreError::Unavailable) => {
+                    attempts += 1;
+                    if attempts >= REPORT_RETRIES {
+                        eprintln!("whatsapp_leaf egress_report_unrecorded; closing connection");
+                        return Err(StoreError::Unavailable);
+                    }
+                    tokio::time::sleep(delay).await;
+                    delay *= 3;
+                }
+                Err(error) => {
+                    eprintln!("whatsapp_leaf egress_report_dropped reason={error:?}");
+                    return Ok(Value::Null);
+                }
             }
         };
         if let ReportFollowUp::FileNotSent {
@@ -611,7 +631,18 @@ async fn read_frames<R: AsyncRead + Unpin>(
         // An idle healthy browser session can stay connected. Once the first
         // byte arrives, cap the time to read the frame and write its response.
         let mut header = [0; 8];
-        if stream.read(&mut header[..1]).await? == 0 {
+        // A link whose outbox write failed ends the connection here, so the
+        // grant is retired now and the leaf reconnects and reports again.
+        let first = match peer.link.clone() {
+            Some(link) => tokio::select! {
+                read = stream.read(&mut header[..1]) => read?,
+                _ = link.aborted() => {
+                    return Err(io::Error::from(ErrorKind::ConnectionAborted));
+                }
+            },
+            None => stream.read(&mut header[..1]).await?,
+        };
+        if first == 0 {
             return Ok(());
         }
         let process = async {

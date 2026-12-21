@@ -40,6 +40,12 @@ fn scope() -> SendScope {
 
 impl Harness {
     async fn new() -> Self {
+        Self::with_manifest_policy(false).await
+    }
+
+    /// `manifest_policy`: the binding carries a reviewed `egress_policy`, which
+    /// the switch enrolls; otherwise tests write the policy directly.
+    async fn with_manifest_policy(manifest_policy: bool) -> Self {
         let pki = Pki::new();
         let store = Store::open(&pki.path("core.sqlite3")).await.unwrap();
         let conversation = store
@@ -69,6 +75,19 @@ impl Harness {
                 "aliases": [{"sender_id":"owner@c.us","participant_id":"owner","role":"owner","label":"Owner"}]
             }]
         });
+        let mut manifest = manifest;
+        if manifest_policy {
+            manifest["bindings"][0]["egress_policy"] = json!({
+                "selector_sha256": "a".repeat(64),
+                "owner_only_verified": false, "has_listed_participants": true,
+                "progress_updates": true, "deep_heartbeat": true, "work_notices": false,
+                "deep_updates": null, "local_reply_mirror": true,
+                "connected_assistant_label": null, "goal_footer_default": false,
+                "reply_prefix": "fixture:", "max_reply_chars": null,
+                "append_debug_footer": true, "footer_suppressed": false,
+                "acknowledgement": null
+            });
+        }
         std::fs::write(pki.path("manifest.json"), manifest.to_string()).unwrap();
         let harness = Self { pki, store, token };
         harness.select("core");
@@ -96,10 +115,14 @@ impl Harness {
     }
 
     async fn start(&self) -> WhatsAppRoute {
+        self.start_with(LeafHandle::default()).await
+    }
+
+    async fn start_with(&self, handle: LeafHandle) -> WhatsAppRoute {
         WhatsAppRoute::start_with_egress(
             self.store.clone(),
             &self.pki.path("route.json"),
-            LeafHandle::default(),
+            handle,
             EgressOptions {
                 credential: Some(EgressCredential::Token(self.token.clone())),
                 export_root: self.pki.path("exports"),
@@ -359,19 +382,21 @@ async fn a_restart_mid_send_never_resends_and_a_late_correlated_ack_settles() {
     h.grant(&route, &authority).await;
     let first = h.queue_planned(&authority, 1, "in flight at restart").await;
     let second = h.queue_planned(&authority, 2, "after the restart").await;
-    let (mut leaf, _) = h.connect().await;
-    let send = next_send(&mut leaf).await;
+    let (mut crashed_leaf, _) = h.connect().await;
+    let send = next_send(&mut crashed_leaf).await;
     assert_eq!(send["send_id"].as_str(), Some(first.as_str()));
-    // The process stops before the result arrives.
-    drop(leaf);
+    // The process stops before the result arrives, like a crash: the leaf's
+    // connection is still open, so the grant is not retired by a disconnect.
     drop(authority);
     route.shutdown().await;
+    assert_eq!(h.sends().await.get("in_flight").copied(), Some(1));
 
-    // The restart retires the previous grant, so the attempt becomes
+    // Only the restart retires the previous grant, so the attempt becomes
     // ambiguous, and carries the grant and the queued send; nothing is
     // granted again.
     let route = h.start().await;
     until(&h, "terminal_unknown", 1).await;
+    drop(crashed_leaf);
     let _authority = wait_authority(&route).await;
     let (mut leaf, epoch) = h.connect().await;
     // The ambiguous send is never written again and holds the next one.
@@ -539,6 +564,9 @@ async fn a_changed_manifest_refuses_the_queued_send_at_restart() {
         .as_array_mut()
         .unwrap()
         .push(json!({"sender_id":"member@c.us","participant_id":"member","role":"member","label":"Member"}));
+    // The reviewed policy must say the binding now lists participants.
+    manifest["bindings"][0]["egress_policy"]["has_listed_participants"] = json!(true);
+    manifest["bindings"][0]["egress_policy"]["owner_only_verified"] = json!(false);
     std::fs::write(&path, manifest.to_string()).unwrap();
     let route = h.start().await;
     let _authority = wait_authority(&route).await;
@@ -546,6 +574,274 @@ async fn a_changed_manifest_refuses_the_queued_send_at_restart() {
     let (mut leaf, _) = h.connect().await;
     quiet(&mut leaf, 1500).await;
     assert_eq!(h.sends().await.get("queued"), None);
+    drop(leaf);
+    route.shutdown().await;
+}
+
+#[tokio::test]
+async fn a_duplicate_receipt_settles_once_and_keeps_the_connection() {
+    let h = Harness::new().await;
+    let route = h.start().await;
+    let authority = wait_authority(&route).await;
+    h.grant(&route, &authority).await;
+    let first = h.queue_planned(&authority, 1, "first").await;
+    let second = h.queue_planned(&authority, 2, "second").await;
+    let (mut leaf, _) = h.connect().await;
+    let send = next_send(&mut leaf).await;
+    assert_eq!(send["send_id"].as_str(), Some(first.as_str()));
+    // The leaf repeats the same receipt id at every acknowledgement level.
+    let receipt = accepted(&send, "true_fixture_DUP");
+    for _ in 0..3 {
+        report(&mut leaf, receipt.clone()).await;
+    }
+    until(&h, "accepted", 1).await;
+    // The connection survived and the next send still goes out exactly once.
+    let next = next_send(&mut leaf).await;
+    assert_eq!(next["send_id"].as_str(), Some(second.as_str()));
+    report(&mut leaf, receipt.clone()).await;
+    report(&mut leaf, accepted(&next, "true_fixture_DUP2")).await;
+    until(&h, "accepted", 2).await;
+    quiet(&mut leaf, 800).await;
+    drop(leaf);
+    route.shutdown().await;
+}
+
+#[tokio::test]
+async fn a_retry_waiting_send_goes_out_once_after_the_leaf_reconnects() {
+    let h = Harness::new().await;
+    let route = h.start().await;
+    let authority = wait_authority(&route).await;
+    h.grant(&route, &authority).await;
+    let id = h
+        .queue_planned(&authority, 1, "retry after reconnect")
+        .await;
+    let (mut leaf, _) = h.connect().await;
+    let send = next_send(&mut leaf).await;
+    report(
+        &mut leaf,
+        json!({"schema_version":1,"kind":"failure","account_id":ACCOUNT,
+               "session_epoch":send["session_epoch"],"observed_at_ms":"11",
+               "code":"session_unavailable",
+               "failed":{"operation":"send","scope":send["scope"],"send_id":send["send_id"],
+                         "attempt_id":send["attempt_id"],"dispatch":"not_attempted"}}),
+    )
+    .await;
+    until(&h, "retry_wait", 1).await;
+    // The leaf goes away while the send waits; it was never written, so
+    // nothing is ambiguous.
+    drop(leaf);
+    let (mut leaf, _) = h.connect().await;
+    let retry = next_send(&mut leaf).await;
+    assert_eq!(retry["send_id"].as_str(), Some(id.as_str()));
+    assert_ne!(retry["attempt_id"], send["attempt_id"]);
+    report(&mut leaf, accepted(&retry, "true_fixture_RC")).await;
+    until(&h, "accepted", 1).await;
+    quiet(&mut leaf, 1000).await;
+    assert_eq!(h.sends().await.get("terminal_unknown"), None);
+    drop(leaf);
+    route.shutdown().await;
+}
+
+#[tokio::test]
+async fn a_failed_write_kills_the_link_and_burns_no_queued_send() {
+    let h = Harness::new().await;
+    let handle = LeafHandle::default();
+    let route = h.start_with(handle.clone()).await;
+    let authority = wait_authority(&route).await;
+    h.grant(&route, &authority).await;
+    let (mut leaf, _) = h.connect().await;
+    let link = handle.links().current(ACCOUNT).expect("the leaf's link");
+    assert!(link.is_open() && link.sender_peer().is_some());
+
+    // The dispatcher's reaction to a failed write: the link dies at once, so
+    // nothing queued afterwards is reserved on it, and the connection ends.
+    link.shutdown().await;
+    assert!(!link.is_open() && link.sender_peer().is_none());
+    assert!(link.try_send_frame(vec![0]).is_err());
+    let ended = tokio::time::timeout(Duration::from_secs(10), read_frame(&mut leaf)).await;
+    assert!(matches!(ended, Ok(Err(_))), "{ended:?}");
+    drop(leaf);
+    let first = h.queue_planned(&authority, 1, "after the dead link").await;
+    let second = h.queue_planned(&authority, 2, "also after").await;
+    // Several dispatcher passes later nothing was reserved or lost.
+    tokio::time::sleep(Duration::from_millis(1500)).await;
+    let sends = h.sends().await;
+    assert_eq!(sends.get("queued").copied(), Some(2), "{sends:?}");
+    assert_eq!(sends.get("in_flight"), None);
+    assert_eq!(sends.get("terminal_unknown"), None);
+
+    // The leaf reconnects and both go out, in order, once each.
+    let (mut leaf, _) = h.connect().await;
+    let send = next_send(&mut leaf).await;
+    assert_eq!(send["send_id"].as_str(), Some(first.as_str()));
+    report(&mut leaf, accepted(&send, "true_fixture_K1")).await;
+    let send = next_send(&mut leaf).await;
+    assert_eq!(send["send_id"].as_str(), Some(second.as_str()));
+    report(&mut leaf, accepted(&send, "true_fixture_K2")).await;
+    until(&h, "accepted", 2).await;
+    drop(leaf);
+    route.shutdown().await;
+}
+
+/// The egress credential file checks and the timer-credential refusal.
+mod credential {
+    use super::*;
+    use std::os::unix::fs::PermissionsExt;
+
+    struct Files {
+        _pki: Pki,
+        home: std::path::PathBuf,
+    }
+
+    impl Files {
+        fn new() -> Self {
+            let pki = Pki::new();
+            let home = std::fs::canonicalize(&pki.dir).unwrap();
+            Self { _pki: pki, home }
+        }
+
+        fn private(&self, name: &str, text: &str) -> std::path::PathBuf {
+            let path = self.home.join(name);
+            std::fs::write(&path, text).unwrap();
+            std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o600)).unwrap();
+            path
+        }
+
+        fn config(&self, name: &str, token_file: &std::path::Path) -> std::path::PathBuf {
+            self.private(
+                name,
+                &json!({"schema_version":1,"machine_token_file":token_file}).to_string(),
+            )
+        }
+
+        fn credential(
+            &self,
+            path: &std::path::Path,
+            timer: Option<&std::path::Path>,
+        ) -> EgressCredential {
+            EgressCredential::Config {
+                home: self.home.clone(),
+                path: path.to_path_buf(),
+                timer_config: timer.map(std::path::Path::to_path_buf),
+            }
+        }
+    }
+
+    #[test]
+    fn the_configured_token_is_read_without_a_timer_config() {
+        let files = Files::new();
+        let token = files.private("egress.token", &format!("{}\n", "cd".repeat(32)));
+        let config = files.config("egress.json", &token);
+        assert_eq!(files.credential(&config, None).read(), Ok("cd".repeat(32)));
+    }
+
+    #[test]
+    fn the_timer_credential_is_refused_but_another_one_is_accepted() {
+        let files = Files::new();
+        let timer_token = files.private("timer.token", &"ab".repeat(32));
+        let timer = files.config("timer.json", &timer_token);
+        let same = files.config("egress-same.json", &timer_token);
+        assert_eq!(
+            files.credential(&same, Some(&timer)).read(),
+            Err("egress credential must not be the timer credential")
+        );
+        let own = files.private("egress.token", &"cd".repeat(32));
+        let config = files.config("egress.json", &own);
+        assert_eq!(
+            files.credential(&config, Some(&timer)).read(),
+            Ok("cd".repeat(32))
+        );
+    }
+
+    #[test]
+    fn a_token_file_that_is_not_private_or_is_linked_is_refused_by_egress_name() {
+        let files = Files::new();
+        let token = files.private("egress.token", &"cd".repeat(32));
+        let config = files.config("egress.json", &token);
+        let credential = files.credential(&config, None);
+        assert!(credential.read().is_ok());
+
+        std::fs::set_permissions(&token, std::fs::Permissions::from_mode(0o644)).unwrap();
+        let refused = credential.read().unwrap_err();
+        assert!(refused.starts_with("egress "), "{refused}");
+        assert!(!refused.contains("timer"), "{refused}");
+
+        std::fs::set_permissions(&token, std::fs::Permissions::from_mode(0o600)).unwrap();
+        assert!(credential.read().is_ok());
+        let alias = files.home.join("egress.alias");
+        std::fs::hard_link(&token, &alias).unwrap();
+        assert!(credential.read().unwrap_err().starts_with("egress "));
+        std::fs::remove_file(&alias).unwrap();
+
+        // The configuration file itself is held to the same rule.
+        std::fs::set_permissions(&config, std::fs::Permissions::from_mode(0o640)).unwrap();
+        assert!(credential.read().unwrap_err().starts_with("egress "));
+    }
+
+    #[test]
+    fn a_missing_or_unknown_configuration_is_refused() {
+        let files = Files::new();
+        let missing = files.home.join("absent.json");
+        assert!(files.credential(&missing, None).read().is_err());
+        let token = files.private("egress.token", &"cd".repeat(32));
+        let extra = files.private(
+            "extra.json",
+            &json!({"schema_version":1,"machine_token_file":token,"extra":1}).to_string(),
+        );
+        assert_eq!(
+            files.credential(&extra, None).read(),
+            Err("invalid egress configuration")
+        );
+        let version = files.private(
+            "version.json",
+            &json!({"schema_version":2,"machine_token_file":token}).to_string(),
+        );
+        assert_eq!(
+            files.credential(&version, None).read(),
+            Err("unsupported egress configuration")
+        );
+    }
+}
+
+#[tokio::test]
+async fn a_manifest_policy_enrolled_by_the_switch_drives_dispatch() {
+    // No policy is written by hand: the Core start enrolls the manifest's.
+    let h = Harness::with_manifest_policy(true).await;
+    let route = h.start().await;
+    let authority = wait_authority(&route).await;
+    let policy = h.store.whatsapp_egress_policy(&scope()).await.unwrap();
+    assert_eq!(policy.revision, 1);
+    assert_eq!(
+        policy.settings.presentation.reply_prefix.as_deref(),
+        Some("fixture:")
+    );
+    assert!(!policy.settings.owner_only());
+    h.grant(&route, &authority).await;
+    let id = h
+        .queue_planned(&authority, 1, "from the manifest policy")
+        .await;
+    let (mut leaf, _) = h.connect().await;
+    let send = next_send(&mut leaf).await;
+    assert_eq!(send["send_id"].as_str(), Some(id.as_str()));
+    report(&mut leaf, accepted(&send, "true_fixture_MP")).await;
+    until(&h, "accepted", 1).await;
+    drop(leaf);
+    route.shutdown().await;
+
+    // The restart, in the route selector's order, keeps the same policy
+    // revision, so a send queued after it still goes out.
+    let route = h.start().await;
+    let authority = wait_authority(&route).await;
+    assert_eq!(
+        h.store.whatsapp_egress_policy(&scope()).await.unwrap(),
+        policy
+    );
+    let again = h.queue_planned(&authority, 2, "after the restart").await;
+    let (mut leaf, _) = h.connect().await;
+    let send = next_send(&mut leaf).await;
+    assert_eq!(send["send_id"].as_str(), Some(again.as_str()));
+    report(&mut leaf, accepted(&send, "true_fixture_MP2")).await;
+    until(&h, "accepted", 2).await;
     drop(leaf);
     route.shutdown().await;
 }

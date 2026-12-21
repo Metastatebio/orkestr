@@ -95,6 +95,12 @@ impl<'a> ReplyTransport<'a> {
 
     /// The caller executes one short, nonblocking write on this exclusive peer.
     /// On incomplete write it closes the physical connection and retires its grant.
+    ///
+    /// When the attempt was committed but the second Store step failed before
+    /// the write closure ran, nothing was written: the attempt is recorded as
+    /// a retryable `not_attempted` so the send is retried under a new attempt.
+    /// If even that cannot be recorded, the result is a failed write, which
+    /// tells the caller to drop the connection.
     pub async fn send(
         &self,
         id: &str,
@@ -105,18 +111,68 @@ impl<'a> ReplyTransport<'a> {
             .producer_store
             .begin_whatsapp_attempt(self.credential, self.producer, &self.peer, id, None)
             .await?;
-        self.producer_store
+        let scope = pending.dispatch().scope.clone();
+        let attempt_id = pending.dispatch().attempt_id.to_string();
+        let wrote = std::sync::atomic::AtomicBool::new(false);
+        let transmitted = self
+            .producer_store
             .transmit_whatsapp(
                 self.credential,
                 self.producer,
                 &self.peer,
                 pending,
                 |dispatch| {
+                    wrote.store(true, std::sync::atomic::Ordering::SeqCst);
                     let envelope = wire_send(dispatch).map_err(|_| io::ErrorKind::InvalidData)?;
                     write(&frame(&envelope, &[])?)
                 },
             )
-            .await
+            .await;
+        match transmitted {
+            Err(error) if !wrote.load(std::sync::atomic::Ordering::SeqCst) => {
+                if self.release_unwritten(&scope, id, &attempt_id).await {
+                    Err(error)
+                } else {
+                    Ok(Err(io::Error::from(io::ErrorKind::Interrupted)))
+                }
+            }
+            other => other,
+        }
+    }
+
+    /// Record that an attempt was reserved but never written. `false` when it
+    /// could not be recorded, so the send must be settled by closing the link.
+    pub async fn release_unwritten(
+        &self,
+        scope: &SendScope,
+        send_id: &str,
+        attempt_id: &str,
+    ) -> bool {
+        let outcome = CorrelatedOutcome::Failure {
+            code: "transport_unavailable".to_owned(),
+            dispatch: "not_attempted".to_owned(),
+            retryable_pre_invocation: true,
+        };
+        let mut delay = std::time::Duration::from_millis(50);
+        for _ in 0..4 {
+            let observed = std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .map_or(0, |elapsed| elapsed.as_millis() as i64);
+            match self
+                .store
+                .record_whatsapp_outcome(&self.peer, scope, send_id, attempt_id, observed, &outcome)
+                .await
+            {
+                Ok(()) => return true,
+                // The grant or attempt is already gone: the disconnect settles it.
+                Err(RuntimeStoreError::Fenced) => return false,
+                Err(_) => {
+                    tokio::time::sleep(delay).await;
+                    delay *= 3;
+                }
+            }
+        }
+        false
     }
 
     pub async fn disconnected(&self) -> Result<()> {

@@ -477,16 +477,19 @@ async fn apply_core(
 /// whose policy is missing or differs from the stored one.
 fn log_policies(policies: &PolicyEnrollment) {
     eprintln!(
-        "whatsapp_egress policies created={} restarted={} kept={} drifted={} missing={}",
+        "whatsapp_egress policies created={} restarted={} kept={} owner_edited={} drifted={} overridden={} missing={}",
         policies.created,
         policies.restarted,
         policies.kept,
+        policies.owner_edited,
         policies.drifted.len(),
+        policies.overridden.len(),
         policies.missing.len()
     );
     for (reason, bindings) in [
         ("missing", &policies.missing),
         ("drifted", &policies.drifted),
+        ("manifest_overridden", &policies.overridden),
     ] {
         for binding in bindings {
             let short: String = binding.chars().take(8).collect();
