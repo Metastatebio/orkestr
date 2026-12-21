@@ -668,12 +668,7 @@ async fn the_start_page_ticket_is_single_use_and_session_bound() {
         .to_str()
         .unwrap()
         .contains("default-src 'none'"));
-    let ticket = page
-        .split("name=\"ticket\" value=\"")
-        .nth(1)
-        .and_then(|rest| rest.split('"').next())
-        .unwrap()
-        .to_owned();
+    let ticket = form_ticket(&page);
     assert!(page.contains("value=\"gmail_send\" checked") && page.contains("value=\"gmail_read\""));
     assert!(!page.contains("drive_file"));
     let go = format!("{}?ticket={ticket}&capability=gmail_read", super::GO);
@@ -690,6 +685,67 @@ async fn the_start_page_ticket_is_single_use_and_session_bound() {
     assert_eq!(case.call("GET", &go, Some(COOKIE), None).await.0, 403);
     // Without a session the page asks for a sign-in and mints nothing.
     assert_eq!(case.call("GET", super::PAGE, None, None).await.0, 401);
+    case.finish().await;
+}
+
+fn form_ticket(page: &str) -> &str {
+    page.split("name=\"ticket\" value=\"")
+        .nth(1)
+        .and_then(|rest| rest.split('"').next())
+        .unwrap()
+}
+
+#[tokio::test]
+async fn an_owner_can_correct_the_start_form_without_reselecting_access() {
+    let case = Case::new().await;
+    let (_, _, page) = case.call("GET", super::PAGE, Some(COOKIE), None).await;
+    let first_ticket = form_ticket(&page);
+    let no_access = format!("{}?ticket={first_ticket}", super::GO);
+    let (status, headers, page) = case.call("GET", &no_access, Some(COOKIE), None).await;
+    assert_eq!(status, 422);
+    assert_eq!(headers["cache-control"], "no-store");
+    assert!(page.contains("role=\"alert\">Choose at least one kind of access."));
+    assert!(!page.contains(" checked"));
+    let second_ticket = form_ticket(&page);
+    assert_ne!(first_ticket, second_ticket);
+
+    let bad_email = format!(
+        "{}?ticket={second_ticket}&capability=gmail_read&login_hint=invalid-example",
+        super::GO
+    );
+    let (status, _, page) = case.call("GET", &bad_email, Some(COOKIE), None).await;
+    assert_eq!(status, 422);
+    assert!(page.contains("That Google account address is not valid."));
+    assert!(page.contains("value=\"gmail_read\" checked"));
+    assert!(!page.contains("value=\"gmail_send\" checked"));
+    assert!(!page.contains("invalid-example"));
+    let replacement = form_ticket(&page);
+    assert_ne!(second_ticket, replacement);
+
+    for spent in [first_ticket, second_ticket] {
+        let url = format!("{}?ticket={spent}&capability=gmail_read", super::GO);
+        assert_eq!(case.call("GET", &url, Some(COOKIE), None).await.0, 403);
+    }
+    let correct = format!(
+        "{}?ticket={replacement}&capability=gmail_read&login_hint=owner%40example.test",
+        super::GO
+    );
+    assert_eq!(
+        case.call("GET", &correct, Some(OTHER_COOKIE), None).await.0,
+        403
+    );
+    let (status, headers, _) = case.call("GET", &correct, Some(COOKIE), None).await;
+    assert_eq!(status, 303);
+    let location = headers["location"].to_str().unwrap();
+    assert_eq!(
+        param(location, "scope").unwrap(),
+        format!("{IDENTITY} {READ}")
+    );
+    assert_eq!(
+        param(location, "login_hint").as_deref(),
+        Some("owner@example.test")
+    );
+    assert_eq!((case.google.exchanges(), case.grants()), (0, 0));
     case.finish().await;
 }
 
