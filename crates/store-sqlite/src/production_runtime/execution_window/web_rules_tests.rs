@@ -19,6 +19,15 @@ async fn deep_text_for(label: &str, earlier: &str, current: &str) -> String {
             .await
             .unwrap();
     }
+    let text = consume_deep(&w, label).await;
+    assert!(
+        text.ends_with(current.split("\n\n").last().unwrap()),
+        "{text}"
+    );
+    text
+}
+
+async fn consume_deep(w: &Window, label: &str) -> String {
     w.activate().await;
     let claim = w
         .bound
@@ -41,12 +50,7 @@ async fn deep_text_for(label: &str, earlier: &str, current: &str) -> String {
         )
         .await
         .unwrap();
-    let text = w.consume(&admission).await.text().to_owned();
-    assert!(
-        text.ends_with(current.split("\n\n").last().unwrap()),
-        "{text}"
-    );
-    text
+    w.consume(&admission).await.text().to_owned()
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
@@ -75,4 +79,29 @@ async fn only_an_adapter_line_counts_and_a_turn_with_its_own_line_is_unchanged()
     let text = deep_text_for("own-line", &earlier, &current).await;
     assert!(text.starts_with(LINE));
     assert_eq!(text.matches("[Chat rules v").count(), 1);
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn core_route_uses_its_rules_at_launch_without_any_earlier_whatsapp_turn() {
+    use crate::whatsapp_switch::{RouteManifest, RouteOwner};
+    let w = Window::open().await;
+    let rules_dir = crate::capability_registry::tests::Scratch::new();
+    let path = rules_dir.db().with_file_name("rules.md");
+    std::fs::write(&path, "abc").unwrap();
+    let manifest: RouteManifest = serde_json::from_value(serde_json::json!({
+        "format": "orkestr-whatsapp-route-manifest-v1", "account_id": "sender",
+        "peer_id": "a".repeat(64), "owner_id": w.f.owner.to_string(),
+        "bindings": [{"binding_id": "fixture", "chat_id": "fixture@g.us", "chat_kind": "group",
+            "conversation_id": w.f.conversation.to_string(), "pending_limit": 8,
+            "attachments_enabled": false, "instructions_path": path,
+            "aliases": [{"sender_id":"owner@c.us","participant_id":"owner","role":"owner","label":"Owner"}]}]
+    })).unwrap();
+    w.f.store.enroll_whatsapp_route(&manifest).await.unwrap();
+    w.f.store.configure_whatsapp_route_rules(&manifest).unwrap();
+    w.f.store
+        .switch_whatsapp_route("sender", RouteOwner::Legacy, RouteOwner::Core)
+        .await
+        .unwrap();
+    let text = consume_deep(&w, "core-route").await;
+    assert!(text.starts_with(&format!("[Chat rules vba7816bf8f01: before answering, read {} (cat it) unless you already read this version in this session, and follow it.]\n\n", path.display())), "{text}");
 }

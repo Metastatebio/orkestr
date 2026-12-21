@@ -1,0 +1,311 @@
+//! Apply the host's WhatsApp ownership selector at Core startup.
+//!
+//! A Core cut enrolls the manifest and binds the leaf listener before moving
+//! ownership. A reversal moves every Core-owned route before reading the
+//! manifest. The selector is active only when its environment variable is set.
+//! The `LeafHandle` shares the manifest's account and the listener's leaf
+//! sessions with the HTTP routes.
+use crate::whatsapp::leaf_link::LeafHandle;
+use crate::whatsapp::listener::{ListenerConfig, WhatsAppListener};
+use orkestr_v2_application::{Result as StoreResult, StoreError};
+use orkestr_v2_store_sqlite::whatsapp_switch::{
+    EnrollReceipt, ReversalOutcome, RouteManifest, RouteOwner, SwitchOutcome,
+};
+use orkestr_v2_store_sqlite::Store;
+use serde::Deserialize;
+use serde_json::{Map, Value};
+use std::future::Future;
+use std::path::Path;
+use std::time::Duration;
+
+#[cfg(test)]
+mod tests;
+
+pub const ROUTE_ENV: &str = "ORKESTR_V2_WHATSAPP_ROUTE";
+pub const ROUTE_FORMAT: &str = "orkestr-whatsapp-route-v1";
+const MAX_FILE_BYTES: u64 = 4 * 1024 * 1024;
+
+#[derive(Debug, Deserialize)]
+struct RouteConfig {
+    format: Option<Value>,
+    mode: RouteOwner,
+    manifest: Option<Value>,
+    listener: Option<Value>,
+    #[serde(flatten)]
+    extra: Map<String, Value>,
+}
+
+impl RouteConfig {
+    fn manifest_path(&self) -> Option<&Path> {
+        self.manifest.as_ref()?.as_str().map(Path::new)
+    }
+}
+
+/// The startup result as logged.
+#[derive(Debug, PartialEq, Eq)]
+pub struct Applied {
+    pub owner: RouteOwner,
+    pub enrollment: Option<EnrollReceipt>,
+    pub drained: usize,
+    pub cancelled_sends: u64,
+    pub unsettled_ingress: i64,
+    pub listening: bool,
+}
+
+pub struct WhatsAppRoute {
+    listener: Option<WhatsAppListener>,
+}
+
+impl WhatsAppRoute {
+    pub async fn from_env(store: Store, leaf: LeafHandle) -> Option<Self> {
+        let path = std::env::var_os(ROUTE_ENV)?;
+        Some(Self::start_with(store, Path::new(&path), leaf).await)
+    }
+
+    pub async fn start(store: Store, path: &Path) -> Self {
+        Self::start_with(store, path, LeafHandle::default()).await
+    }
+
+    pub async fn start_with(store: Store, path: &Path, leaf: LeafHandle) -> Self {
+        match apply_with(&store, path, &leaf).await {
+            Ok((applied, listener)) => {
+                let (bindings, created, unchanged, manifest) =
+                    applied
+                        .enrollment
+                        .as_ref()
+                        .map_or((0, 0, 0, "none"), |receipt| {
+                            (
+                                receipt.bindings,
+                                receipt.created,
+                                receipt.unchanged,
+                                &receipt.manifest_sha256[..12],
+                            )
+                        });
+                eprintln!(
+                    "whatsapp_route owner={} bindings={bindings} created={created} unchanged={unchanged} drained={} manifest={manifest} listener={} cancelled_sends={} unsettled_ingress={}",
+                    applied.owner.as_str(),
+                    applied.drained,
+                    if applied.listening { "on" } else { "off" },
+                    applied.cancelled_sends,
+                    applied.unsettled_ingress,
+                );
+                Self { listener }
+            }
+            Err(reason) => {
+                eprintln!("ALERT whatsapp_route_refused reason={reason}");
+                Self { listener: None }
+            }
+        }
+    }
+
+    pub fn listening(&self) -> bool {
+        self.listener.is_some()
+    }
+
+    pub async fn shutdown(self) {
+        if let Some(listener) = self.listener {
+            listener.shutdown().await;
+        }
+    }
+}
+
+fn read_json<T: serde::de::DeserializeOwned>(path: &Path) -> Option<T> {
+    if !path.is_absolute() {
+        return None;
+    }
+    let meta = std::fs::metadata(path).ok()?;
+    if !meta.is_file() || meta.len() > MAX_FILE_BYTES {
+        return None;
+    }
+    serde_json::from_slice(&std::fs::read(path).ok()?).ok()
+}
+
+fn store_reason(error: StoreError) -> &'static str {
+    match error {
+        StoreError::Invalid => "manifest_invalid",
+        StoreError::Conflict | StoreError::NotFound => "manifest_conflict",
+        _ => "store_unavailable",
+    }
+}
+
+async fn retry_store<T, F: Future<Output = StoreResult<T>>>(
+    mut operation: impl FnMut() -> F,
+) -> StoreResult<T> {
+    for seconds in [1, 2, 4] {
+        match operation().await {
+            Err(StoreError::Unavailable) => tokio::time::sleep(Duration::from_secs(seconds)).await,
+            result => return result,
+        }
+    }
+    operation().await
+}
+
+async fn enroll(store: &Store, manifest: &RouteManifest) -> Result<EnrollReceipt, &'static str> {
+    manifest.validate().map_err(store_reason)?;
+    if !store
+        .check_whatsapp_route_rules(manifest)
+        .await
+        .map_err(store_reason)?
+    {
+        return Err("instructions_unreadable");
+    }
+    retry_store(|| store.enroll_whatsapp_route(manifest))
+        .await
+        .map_err(store_reason)
+}
+
+pub async fn apply(
+    store: &Store,
+    path: &Path,
+) -> Result<(Applied, Option<WhatsAppListener>), &'static str> {
+    apply_with(store, path, &LeafHandle::default()).await
+}
+
+/// `apply`, naming the manifest's account in `leaf` and registering the
+/// listener's granted sessions there.
+pub async fn apply_with(
+    store: &Store,
+    path: &Path,
+    leaf: &LeafHandle,
+) -> Result<(Applied, Option<WhatsAppListener>), &'static str> {
+    let config: RouteConfig = read_json(path).ok_or("config_invalid")?;
+    if config.mode == RouteOwner::Core {
+        return apply_core(store, config, leaf).await;
+    }
+
+    let (cancelled_sends, unsettled_ingress) =
+        match retry_store(|| store.switch_all_whatsapp_routes_to_legacy())
+            .await
+            .map_err(switch_error)?
+        {
+            ReversalOutcome::Reversed {
+                cancelled_sends,
+                unsettled_ingress,
+            } => (cancelled_sends, unsettled_ingress),
+            ReversalOutcome::Refused { reason } => return Err(reason),
+        };
+    let enrollment = match config.manifest_path().and_then(read_json::<RouteManifest>) {
+        Some(manifest) => {
+            leaf.set_account(&manifest.account_id);
+            enroll(store, &manifest).await
+        }
+        None => Err("manifest_invalid"),
+    };
+    let enrollment = match enrollment {
+        Ok(receipt) => Some(receipt),
+        Err(reason) => {
+            eprintln!("ALERT whatsapp_route_refused reason={reason}");
+            None
+        }
+    };
+    Ok((
+        Applied {
+            owner: RouteOwner::Legacy,
+            enrollment,
+            drained: 0,
+            cancelled_sends,
+            unsettled_ingress,
+            listening: false,
+        },
+        None,
+    ))
+}
+
+async fn apply_core(
+    store: &Store,
+    mut config: RouteConfig,
+    leaf: &LeafHandle,
+) -> Result<(Applied, Option<WhatsAppListener>), &'static str> {
+    if config.format.as_ref().and_then(Value::as_str) != Some(ROUTE_FORMAT)
+        || !config.extra.is_empty()
+    {
+        return Err("config_invalid");
+    }
+    let listener: ListenerConfig = config
+        .listener
+        .take()
+        .and_then(|value| serde_json::from_value(value).ok())
+        .filter(ListenerConfig::valid)
+        .ok_or("config_invalid")?;
+    let path = config
+        .manifest_path()
+        .filter(|path| path.is_absolute())
+        .ok_or("config_invalid")?;
+    let manifest: RouteManifest = read_json(path).ok_or("manifest_invalid")?;
+    let enrollment = enroll(store, &manifest).await?;
+    store
+        .configure_whatsapp_route_rules(&manifest)
+        .map_err(store_reason)?;
+    let account = manifest.account_id.as_str();
+    leaf.set_account(account);
+    retry_store(|| store.retire_stale_whatsapp_sender(account))
+        .await
+        .map_err(|error| match error {
+            StoreError::Conflict => "peer_connected",
+            _ => "store_unavailable",
+        })?;
+    let listener =
+        WhatsAppListener::bind_with_links(&listener, store.clone(), leaf.links().clone())
+            .await
+            .map_err(|_| "listener_failed")?;
+    let switched =
+        retry_store(|| store.switch_whatsapp_route(account, RouteOwner::Legacy, RouteOwner::Core))
+            .await;
+    let counts = match switched {
+        Ok(SwitchOutcome::Switched {
+            cancelled_sends,
+            unsettled_ingress,
+            ..
+        }) => Ok((cancelled_sends, unsettled_ingress)),
+        Ok(SwitchOutcome::Unchanged { .. }) => Ok((0, 0)),
+        Ok(SwitchOutcome::Refused { reason }) => Err(reason),
+        Err(error) => Err(switch_error(error)),
+    };
+    let (cancelled_sends, unsettled_ingress) = match counts {
+        Ok(counts) => counts,
+        Err(reason) => {
+            listener.shutdown().await;
+            return Err(reason);
+        }
+    };
+    let drained = drain(store, account).await;
+    Ok((
+        Applied {
+            owner: RouteOwner::Core,
+            enrollment: Some(enrollment),
+            drained,
+            cancelled_sends,
+            unsettled_ingress,
+            listening: true,
+        },
+        Some(listener),
+    ))
+}
+
+fn switch_error(error: StoreError) -> &'static str {
+    match error {
+        StoreError::Conflict => "concurrent_switch",
+        _ => "store_unavailable",
+    }
+}
+
+async fn drain(store: &Store, account: &str) -> usize {
+    let bindings = match retry_store(|| store.whatsapp_route_bindings(account)).await {
+        Ok(bindings) => bindings,
+        Err(_) => {
+            eprintln!("ALERT whatsapp_route_drain_failed binding=unknown");
+            return 0;
+        }
+    };
+    let mut drained = 0;
+    for (owner, binding) in bindings {
+        match retry_store(|| store.drain_whatsapp_ingress(&owner, &binding)).await {
+            Ok(settled) => drained += settled.len(),
+            Err(_) => {
+                let short: String = binding.chars().take(8).collect();
+                eprintln!("ALERT whatsapp_route_drain_failed binding={short}");
+            }
+        }
+    }
+    drained
+}

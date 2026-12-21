@@ -1,7 +1,7 @@
 use super::*;
 
 /// A Core custody object staged and verified before enqueue.
-#[derive(Clone, Debug, Eq, PartialEq)]
+#[derive(Clone, Debug, Eq, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct FileCustody {
     pub source_reference_id: String,
     pub object_key: String,
@@ -27,34 +27,63 @@ impl Store {
         effect: &str,
         parts: &[ReplyPart],
     ) -> Result<Vec<String>> {
+        let mut tx = self.begin_writer().await?;
+        let managed: bool = sqlx::query_scalar(
+            "SELECT EXISTS(SELECT 1 FROM whatsapp_egress_policies WHERE binding_id=?)
+                 OR EXISTS(SELECT 1 FROM whatsapp_export_cuts c, json_each(c.cohort_json) cohort
+                     WHERE c.account_id=? AND json_extract(cohort.value,'$.cohort.route.binding_id')=?
+                       AND NOT EXISTS(
+                         SELECT 1 FROM whatsapp_reversal_inventories r
+                         WHERE r.account_id=c.account_id AND r.cut_generation=c.cut_generation))",
+        )
+        .bind(&route.binding_id)
+        .bind(&route.account_id)
+        .bind(&route.binding_id)
+        .fetch_one(&mut *tx)
+        .await
+        .map_err(db)?;
+        if managed {
+            return Err(RuntimeStoreError::Fenced);
+        }
+        let ids = self
+            .queue_whatsapp_reply_in(&mut tx, credential, producer, route, (input, effect), parts)
+            .await?;
+        tx.commit().await.map_err(db)?;
+        Ok(ids)
+    }
+
+    pub(super) async fn queue_whatsapp_reply_in(
+        &self,
+        tx: &mut SqliteConnection,
+        credential: &str,
+        producer: &AutomaticReplyProducer,
+        route: &SendScope,
+        identity: (Uuid, &str),
+        parts: &[ReplyPart],
+    ) -> Result<Vec<String>> {
         validate(parts)?;
+        let (input, effect) = identity;
         if !valid_id(effect) {
             return Err(RuntimeStoreError::InvalidInput);
         }
-        let mut tx = self.begin_writer().await?;
         let (owner, conversation, revision) = self
-            .whatsapp_reply_authority_in(&mut tx, credential, producer, input)
+            .whatsapp_reply_authority_in(tx, credential, producer, input)
             .await?;
-        if producer.account_scope() != route.account_id.as_str() {
+        let binding = super::policy::binding_in(tx, route).await?;
+        if producer.account_scope() != route.account_id
+            || binding.get::<&str, _>("owner_id") != owner
+            || binding.get::<&str, _>("conversation_id") != conversation
+        {
             return Err(RuntimeStoreError::Fenced);
         }
-        let binding = sqlx::query(
-            "SELECT b.* FROM whatsapp_egress_bindings b
-             JOIN whatsapp_sender_accounts a USING(account_id)
-             JOIN whatsapp_ingress_bindings i USING(binding_id)
-             WHERE b.binding_id=? AND b.owner_id=? AND b.conversation_id=? AND b.enabled=1
-               AND a.owner_kind='core' AND i.state='enabled' AND i.grant_generation=b.generation
-               AND (b.owner_id,b.conversation_id,b.account_id,b.chat_id,b.chat_kind)
-                   =(i.owner_id,i.conversation_id,i.account_id,i.chat_id,i.chat_kind)",
+        let core: bool = sqlx::query_scalar(
+            "SELECT owner_kind='core' FROM whatsapp_sender_accounts WHERE account_id=?",
         )
-        .bind(route.binding_id.as_str())
-        .bind(&owner)
-        .bind(&conversation)
-        .fetch_optional(&mut *tx)
+        .bind(&route.account_id)
+        .fetch_one(&mut *tx)
         .await
-        .map_err(db)?
-        .ok_or(RuntimeStoreError::Fenced)?;
-        if scope(&binding) != *route {
+        .map_err(db)?;
+        if !core {
             return Err(RuntimeStoreError::Fenced);
         }
         let generation: i64 = binding.get("generation");
@@ -156,7 +185,6 @@ impl Store {
             .execute(&mut *tx)
             .await
             .map_err(db)?;
-        tx.commit().await.map_err(db)?;
         Ok(ids)
     }
 }

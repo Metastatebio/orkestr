@@ -4,6 +4,7 @@ use orkestr_v2_store_sqlite::whatsapp_ingress::{
     AccountGrant, AliasGrant, AuthorRole, BindingGrant, BindingState,
 };
 use std::path::PathBuf;
+use tokio::io::AsyncWriteExt;
 use uuid::Uuid;
 
 struct Scratch(PathBuf);
@@ -106,6 +107,8 @@ async fn whatsapp_ingress_peer_handles_unverified_authors_and_replays_held_media
         store: store.clone(),
         peer: peer.into(),
         session: None,
+        links: LeafLinks::default(),
+        link: None,
     };
     let wrong = peer("other-authenticated-peer");
     let (mut denied_client, denied_server) = tokio::io::duplex(1024);
@@ -272,6 +275,8 @@ async fn whatsapp_ingress_peer_settles_68391_byte_completion_and_drains_fifo() {
             store: store.clone(),
             peer: "fixture-peer".into(),
             session: None,
+            links: LeafLinks::default(),
+            link: None,
         },
     ));
     let session = send(
@@ -348,6 +353,8 @@ async fn whatsapp_ingress_peer_retries_a_full_binding_on_the_same_session() {
             store: store.clone(),
             peer: "fixture-peer".into(),
             session: None,
+            links: LeafLinks::default(),
+            link: None,
         },
     ));
     let session = send(
@@ -443,6 +450,8 @@ async fn whatsapp_ingress_peer_keeps_the_grant_after_unmatched_provider_acks() {
             store: store.clone(),
             peer: "fixture-peer".into(),
             session: None,
+            links: LeafLinks::default(),
+            link: None,
         },
     ));
     let session = send(
@@ -503,6 +512,8 @@ async fn whatsapp_ingress_peer_fences_provider_acks_to_the_granted_account_and_e
                 store: store.clone(),
                 peer: "fixture-peer".into(),
                 session: None,
+                links: LeafLinks::default(),
+                link: None,
             },
         ));
         let session = send(
@@ -537,6 +548,8 @@ async fn whatsapp_ingress_peer_rejects_an_oversized_frame_before_receiving_paylo
             store,
             peer: "fixture".into(),
             session: None,
+            links: LeafLinks::default(),
+            link: None,
         },
     ));
     client
@@ -548,4 +561,156 @@ async fn whatsapp_ingress_peer_rejects_an_oversized_frame_before_receiving_paylo
         task.await.unwrap().unwrap_err().kind(),
         ErrorKind::InvalidData
     );
+}
+
+async fn write_frame(stream: &mut tokio::io::DuplexStream, value: &Value) -> io::Result<()> {
+    let bytes = serde_json::to_vec(value).unwrap();
+    stream.write_u32(bytes.len() as u32).await?;
+    stream.write_u32(0).await?;
+    stream.write_all(&bytes).await?;
+    stream.flush().await
+}
+
+async fn read_frame(stream: &mut tokio::io::DuplexStream) -> Value {
+    let size = stream.read_u32().await.unwrap() as usize;
+    assert_eq!(stream.read_u32().await.unwrap(), 0);
+    let mut body = vec![0; size];
+    stream.read_exact(&mut body).await.unwrap();
+    serde_json::from_slice(&body).unwrap()
+}
+
+#[tokio::test]
+async fn a_granted_session_carries_group_commands_and_ends_them_on_close() {
+    use orkestr_v2_contracts::whatsapp_transport::group::{GroupCommand, GroupResult};
+    let scratch = Scratch::new();
+    let store = Store::open(&scratch.0.join("core.sqlite")).await.unwrap();
+    setup_peer(&store).await;
+    let links = LeafLinks::default();
+    let (mut client, server) = tokio::io::duplex(8192);
+    let serving = tokio::spawn(serve_frames(
+        server,
+        Peer {
+            store: store.clone(),
+            peer: "fixture-peer".into(),
+            session: None,
+            links: links.clone(),
+            link: None,
+        },
+    ));
+    let metadata = || GroupCommand::GroupMetadata {
+        chat_id: "120000000000000001@g.us".to_owned().try_into().unwrap(),
+    };
+    let deadline = std::time::Duration::from_secs(5);
+    // No session yet: nothing is written.
+    assert_eq!(
+        links.group("fixture-account", metadata(), deadline).await,
+        Err(crate::whatsapp::leaf_link::LinkError::NoSession)
+    );
+    let session = send(
+        &mut client,
+        rpc("grant_session", json!({"account_id":"fixture-account"})),
+        &[],
+    )
+    .await;
+    let epoch = session["value"]["session_epoch"].clone();
+    let asking = tokio::spawn({
+        let links = links.clone();
+        async move { links.group("fixture-account", metadata(), deadline).await }
+    });
+    let command = read_frame(&mut client).await;
+    assert_eq!(command["kind"], "group_command");
+    assert_eq!(command["session_epoch"], epoch);
+    assert_eq!(command["command"]["type"], "group_metadata");
+    // A leaf request on the same connection is still answered meanwhile.
+    let observed = send(
+        &mut client,
+        rpc(
+            "observe_inbound",
+            json!({
+                "account_id":"fixture-account","chat_id":"9000@c.us","chat_kind":"direct",
+                "session_epoch":epoch,"event_id":"event-group","provider_message_id":"source-group",
+                "sender_id":"9000@c.us","from_me":false,"observed_at_ms":"1","change":"message",
+                "provider_class":"chat","media_kind":null
+            }),
+        ),
+        &[],
+    )
+    .await;
+    assert_eq!(
+        (observed["ok"].clone(), observed["value"].clone()),
+        (json!(true), Value::Null)
+    );
+    write_frame(
+        &mut client,
+        &json!({"schema_version":1,"kind":"group_result","account_id":"fixture-account",
+            "session_epoch":epoch,"command_id":command["command_id"],"observed_at_ms":"2",
+            "result":{"state":"metadata","chat_id":"120000000000000001@g.us","creator_id":null,
+                "members":[{"participant_id":"10000000001@c.us","admin":true}]}}),
+    )
+    .await
+    .unwrap();
+    assert!(matches!(
+        asking.await.unwrap(),
+        Ok(GroupResult::Metadata { members, .. }) if members.len() == 1
+    ));
+    // A result for an unknown command keeps the connection.
+    write_frame(
+        &mut client,
+        &json!({"schema_version":1,"kind":"group_result","account_id":"fixture-account",
+            "session_epoch":epoch,"command_id":"expired-command","observed_at_ms":"3",
+            "result":{"state":"failed","code":"transport_timeout","dispatch":"unknown"}}),
+    )
+    .await
+    .unwrap();
+    let asking = tokio::spawn({
+        let links = links.clone();
+        async move { links.group("fixture-account", metadata(), deadline).await }
+    });
+    read_frame(&mut client).await;
+    // The connection ends: the waiting command is unanswered and the link is gone.
+    drop(client);
+    serving.await.unwrap().unwrap();
+    assert_eq!(
+        asking.await.unwrap(),
+        Err(crate::whatsapp::leaf_link::LinkError::Unanswered)
+    );
+    assert!(links.current("fixture-account").is_none());
+    store.close().await;
+}
+
+#[tokio::test]
+async fn a_group_result_from_another_epoch_closes_the_connection() {
+    let scratch = Scratch::new();
+    let store = Store::open(&scratch.0.join("core.sqlite")).await.unwrap();
+    setup_peer(&store).await;
+    let (mut client, server) = tokio::io::duplex(8192);
+    let serving = tokio::spawn(serve_frames(
+        server,
+        Peer {
+            store: store.clone(),
+            peer: "fixture-peer".into(),
+            session: None,
+            links: LeafLinks::default(),
+            link: None,
+        },
+    ));
+    send(
+        &mut client,
+        rpc("grant_session", json!({"account_id":"fixture-account"})),
+        &[],
+    )
+    .await;
+    write_frame(
+        &mut client,
+        &json!({"schema_version":1,"kind":"group_result","account_id":"fixture-account",
+            "session_epoch":"999","command_id":"command","observed_at_ms":"3",
+            "result":{"state":"failed","code":"transport_timeout","dispatch":"unknown"}}),
+    )
+    .await
+    .unwrap();
+    assert_eq!(
+        serving.await.unwrap().map_err(|error| error.kind()),
+        Err(ErrorKind::InvalidData)
+    );
+    store.close().await;
 }

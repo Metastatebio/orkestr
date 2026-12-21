@@ -41,6 +41,7 @@ async fn actual_store_upgrade_holds_unverifiable_old_claims_and_preserves_histor
         coordinator_config: None,
         changes: Default::default(),
         capability_registry: Default::default(),
+        whatsapp_chat_rules: Default::default(),
     };
     let historical_guard =
         crate::production_runtime::historical_guard_fixture::HistoricalGuardFixture::install(

@@ -8,6 +8,9 @@
 // - `POST /api/whatsapp-chats/{request}/relay-registered`: the operator registered the
 //   group with the scoped relay; the chat is ready.
 // - `POST /api/whatsapp-chats/{request}/archive`: mark a provision archived.
+// - `GET /api/whatsapp-chats/{request}/members`: the group's members, while Core owns
+//   the WhatsApp route.
+// While Core owns the WhatsApp route, create runs `whatsapp_chats_core` instead.
 
 use crate::archived_history_http::owner_credential;
 use crate::whatsapp_chats::{self as chats, StageError};
@@ -23,7 +26,14 @@ pub(crate) fn router() -> Router<AppState> {
             post(relay_registered),
         )
         .route("/api/v2/whatsapp-chats/{request}/archive", post(archive))
+        .route(
+            "/api/v2/whatsapp-chats/{request}/members",
+            get(core_route::members),
+        )
 }
+
+#[path = "whatsapp_chats_core.rs"]
+mod core_route;
 
 fn invalid() -> Error {
     Error(
@@ -76,7 +86,8 @@ async fn directory(State(state): State<AppState>, headers: HeaderMap) -> Result<
     if state.claude_turns {
         providers.push(ConversationProvider::Claude);
     }
-    let available = state.whatsapp_chats.is_some() && state.desktop_broker.is_some();
+    let core = core_route::route(&state).await?.is_some();
+    let available = state.whatsapp_chats.is_some() && (state.desktop_broker.is_some() || core);
     Ok(Json(WhatsAppChatDirectory {
         available,
         providers,
@@ -102,6 +113,10 @@ async fn create(
     let Json(request) = body.map_err(|_| invalid())?;
     if !request.is_valid() {
         return Err(invalid());
+    }
+    if let Some(route) = core_route::route(&state).await? {
+        let credential = browser::password_session(&state, &headers).await?;
+        return core_route::create(state, owner, credential, request, route).await;
     }
     let (Some(config), Some(v1)) = (state.whatsapp_chats.clone(), state.desktop_broker.clone())
     else {
@@ -151,6 +166,13 @@ async fn create(
         )
         .await
         .map_err(failure)?;
+    if core_route::is_core(&provision) {
+        return Err(Error(
+            StatusCode::CONFLICT,
+            "whatsapp_route_changed",
+            "This chat was started while Core owned WhatsApp",
+        ));
+    }
     let key = provision.client_request_id.clone();
     let advance = |stage: WhatsAppChatStage, chat: Option<String>, error: Option<&'static str>| {
         let (store, credential, owner, key) = (
