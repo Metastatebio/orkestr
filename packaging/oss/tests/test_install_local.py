@@ -37,6 +37,8 @@ if step=='pull' and state.get('volume_during_pull'):
     state['existing_volume']=state['volume_during_pull']
 if step=='pull' and state.get('context_during_pull'):
     state['endpoint']=state['context_during_pull']
+if step=='run' and state.get('fail')!=step:
+    state['existing_container']=True
 state_file.write_text(json.dumps(state))
 print('synthetic-private-diagnostic',file=sys.stderr)
 if state.get('fail')==step: sys.exit(7)
@@ -192,6 +194,19 @@ class LocalInstaller(unittest.TestCase):
         self.assertIn('docker run', result.stdout)
         self.assertEqual(self.mutations(state), [])
         self.assertFalse(any(c[0] == 'curl' for c in state['calls']))
+
+    def test_successful_first_install_can_be_rechecked_without_recreating_resources(self):
+        first, installed = self.run_install({})
+        self.assertEqual(first.returncode, 0, first.stderr)
+        self.assertEqual([call[1] for call in self.mutations(installed)], ['pull', 'run'])
+        self.assertTrue(installed['existing_container'])
+        installed.pop('calls')
+        installed.pop('engine_calls')
+        second, checked = self.run_install(installed)
+        self.assertEqual(second.returncode, 2)
+        self.assertIn('Container orkestr already exists', second.stderr)
+        self.assertEqual(self.mutations(checked), [])
+        self.assertFalse(any(call[0] == 'curl' for call in checked['calls']))
 
     def test_pull_failure_never_starts_a_container(self):
         result, state = self.run_install({'fail': 'pull'})
