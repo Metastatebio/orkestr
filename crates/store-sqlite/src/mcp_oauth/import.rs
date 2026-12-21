@@ -7,12 +7,26 @@
 //! refused as a whole, so no field that could narrow access is dropped.
 //!
 //! A repeated import (after an aborted cut or a rollback) carries the previous
-//! runtime's current state, and nothing it no longer carries stays usable:
-//! imported grants it no longer hands over are revoked with all their tokens,
-//! and imported tokens of the grants it still hands over that are missing
-//! from it are retired. A missing refresh token is marked spent, as Core marks
-//! its own rotations, so presenting it again revokes its family; a missing
-//! access token is revoked.
+//! runtime's current state, and nothing it no longer carries stays usable.
+//! Each grant is decided on its own, so one changed grant never stops the
+//! retirement of the others:
+//! - an imported grant handed over again with the same or narrower
+//!   permissions takes the new values and expiry, and its tokens are capped
+//!   at that expiry again;
+//! - an imported grant handed over with wider permissions, or for another
+//!   client, is refused: it is revoked like a dropped grant, and its tokens in
+//!   the input are withheld;
+//! - a grant the owner consented to on Core (`origin='consent'`) stays Core's:
+//!   the previous runtime's copy and its tokens are withheld, and imported
+//!   tokens left under it are retired;
+//! - an imported grant the input no longer hands over is revoked with all its
+//!   tokens, the ones Core issued included (fail-safe: a revocation on the
+//!   previous runtime reaches every token of that grant);
+//! - imported tokens of handed-over grants that are missing from the input
+//!   are retired. A missing refresh token is marked spent, as Core marks its
+//!   own rotations, so presenting it again revokes its family; a missing
+//!   access token is revoked. Tokens Core issued under a grant that is still
+//!   handed over are kept.
 
 use super::{
     agent_id_for_client, is_hash, scopes_json, AuthMethod, FilePermission, Permission, V1Journal,
@@ -155,9 +169,20 @@ pub struct ImportReport {
     pub tokens: u32,
     pub skipped_grants: u32,
     pub skipped_tokens: u32,
-    /// Imported tokens of handed-over grants that this input no longer carries.
+    /// Live tokens of this input that Core already held unchanged.
+    pub kept_tokens: u32,
+    /// Live tokens of this input not imported because their grant was
+    /// refused or is held by a Core consent.
+    pub withheld_tokens: u32,
+    /// Imported grants that took this input's narrower or equal values.
+    pub updated_grants: u32,
+    /// Imported grants this input widened or moved to another client.
+    pub refused_grants: u32,
+    /// Grants this input hands over that the owner consented to on Core.
+    pub core_grants: u32,
+    /// Imported tokens that this input no longer carries.
     pub superseded_tokens: u32,
-    /// Imported grants that this input no longer hands over.
+    /// Imported grants that this input no longer hands over (refused included).
     pub revoked_grants: u32,
     pub journal_changes: u32,
 }
@@ -182,8 +207,9 @@ impl Store {
     /// token hashes for the single owner `owner_id`. `v1_owner` is the owner's
     /// id in the previous runtime and `resource` the MCP resource URL the
     /// tokens were issued for. Idempotent: an identical re-run changes
-    /// nothing; a differing existing row is a conflict. A later input
-    /// retires the imported grants and tokens it no longer carries.
+    /// nothing. A later input is decided grant by grant (see the module
+    /// documentation) and retires what it no longer carries. A client or
+    /// token that differs from its existing row is a conflict.
     pub async fn mcp_import_v1(
         &self,
         state: &V1OAuthState,
@@ -268,6 +294,8 @@ impl Store {
 
         // grant id -> (client id, expiry) of the grants that were imported.
         let mut imported: BTreeMap<String, (String, i64)> = BTreeMap::new();
+        // Grants whose tokens in this input are not imported.
+        let mut withheld: BTreeSet<&str> = BTreeSet::new();
         for grant in grants {
             let expires = millis(&grant.expires_at)?;
             if grant.auth_method != OAUTH_METHOD
@@ -300,53 +328,93 @@ impl Store {
                 permission_json(&grant.message)?,
                 serde_json::to_string(&grant.whatsapp_read).map_err(|_| StoreError::Invalid)?,
             );
-            let inserted = sqlx::query(
-                "INSERT INTO delegated_agent_grants
-                    (grant_id, owner_id, agent_id, client_id, client_name, issuer, auth_method,
-                     observe, reply, message, whatsapp_read, files, origin, created_at_ms, expires_at_ms)
-                 VALUES (?, ?, ?, ?, ?, 'orkestr', 'orkestr-oauth', ?, ?, ?, ?, ?, 'v1_import', ?, ?)
-                 ON CONFLICT DO NOTHING",
+            let existing = sqlx::query(
+                "SELECT origin, owner_id, agent_id, client_id, observe, reply, message, whatsapp_read,
+                        files, expires_at_ms, revoked_at_ms
+                   FROM delegated_agent_grants WHERE grant_id = ?",
             )
             .bind(&grant.id)
-            .bind(owner_id)
-            .bind(&grant.agent_id)
-            .bind(&grant.client_id)
-            .bind(name)
-            .bind(&row.0)
-            .bind(&row.1)
-            .bind(&row.2)
-            .bind(&row.3)
-            .bind(&files)
-            .bind(created)
-            .bind(expires)
-            .execute(&mut *tx)
+            .fetch_optional(&mut *tx)
             .await
-            .map_err(|_| StoreError::Invalid)?;
-            if inserted.rows_affected() == 1 {
-                report.grants += 1;
+            .map_err(db)?;
+            if let Some(old) = existing {
+                if old.get::<&str, _>("origin") == "consent" {
+                    // The owner reconnected on Core: that grant is Core's now.
+                    report.core_grants += 1;
+                    withheld.insert(grant.id.as_str());
+                    continue;
+                }
+                let same_client = old.get::<&str, _>("owner_id") == owner_id
+                    && old.get::<&str, _>("agent_id") == grant.agent_id
+                    && old.get::<&str, _>("client_id") == grant.client_id;
+                let unchanged = same_client
+                    && old.get::<&str, _>("observe") == row.0
+                    && old.get::<&str, _>("reply") == row.1
+                    && old.get::<&str, _>("message") == row.2
+                    && old.get::<&str, _>("whatsapp_read") == row.3
+                    && old.get::<&str, _>("files") == files
+                    && old.get::<i64, _>("expires_at_ms") == expires;
+                let revoked = old.get::<Option<i64>, _>("revoked_at_ms").is_some();
+                if !unchanged && !revoked {
+                    if !same_client || widens(&old, &row, &files) {
+                        // Revoked below with the grants this input no longer hands over.
+                        report.refused_grants += 1;
+                        withheld.insert(grant.id.as_str());
+                        continue;
+                    }
+                    sqlx::query(
+                        "UPDATE delegated_agent_grants SET client_name = ?, observe = ?, reply = ?,
+                                message = ?, whatsapp_read = ?, files = ?, expires_at_ms = ?
+                          WHERE grant_id = ?",
+                    )
+                    .bind(name)
+                    .bind(&row.0)
+                    .bind(&row.1)
+                    .bind(&row.2)
+                    .bind(&row.3)
+                    .bind(&files)
+                    .bind(expires)
+                    .bind(&grant.id)
+                    .execute(&mut *tx)
+                    .await
+                    .map_err(|_| StoreError::Invalid)?;
+                    // No token of the grant outlives it, whatever its origin.
+                    sqlx::query(
+                        "UPDATE mcp_oauth_tokens SET expires_at_ms = ?
+                          WHERE grant_id = ? AND expires_at_ms > ?",
+                    )
+                    .bind(expires)
+                    .bind(&grant.id)
+                    .bind(expires)
+                    .execute(&mut *tx)
+                    .await
+                    .map_err(db)?;
+                    report.updated_grants += 1;
+                }
+                // A grant Core revoked stays revoked; its tokens are stored revoked.
             } else {
-                let same: bool = sqlx::query_scalar(
-                    "SELECT EXISTS(SELECT 1 FROM delegated_agent_grants WHERE grant_id = ?
-                       AND owner_id = ? AND agent_id = ? AND client_id = ? AND observe = ?
-                       AND reply = ? AND message = ? AND whatsapp_read = ? AND files = ? AND expires_at_ms = ?
-                       AND origin = 'v1_import')",
+                sqlx::query(
+                    "INSERT INTO delegated_agent_grants
+                        (grant_id, owner_id, agent_id, client_id, client_name, issuer, auth_method,
+                         observe, reply, message, whatsapp_read, files, origin, created_at_ms, expires_at_ms)
+                     VALUES (?, ?, ?, ?, ?, 'orkestr', 'orkestr-oauth', ?, ?, ?, ?, ?, 'v1_import', ?, ?)",
                 )
                 .bind(&grant.id)
                 .bind(owner_id)
                 .bind(&grant.agent_id)
                 .bind(&grant.client_id)
+                .bind(name)
                 .bind(&row.0)
                 .bind(&row.1)
                 .bind(&row.2)
                 .bind(&row.3)
                 .bind(&files)
+                .bind(created)
                 .bind(expires)
-                .fetch_one(&mut *tx)
+                .execute(&mut *tx)
                 .await
-                .map_err(db)?;
-                if !same {
-                    return Err(StoreError::Conflict);
-                }
+                .map_err(|_| StoreError::Invalid)?;
+                report.grants += 1;
             }
             imported.insert(grant.id.clone(), (grant.client_id.clone(), expires));
         }
@@ -363,7 +431,11 @@ impl Store {
                 continue;
             }
             let Some((client_id, grant_expiry)) = imported.get(&token.grant_id) else {
-                report.skipped_tokens += 1;
+                if withheld.contains(token.grant_id.as_str()) {
+                    report.withheld_tokens += 1;
+                } else {
+                    report.skipped_tokens += 1;
+                }
                 continue;
             };
             if token.client_id != *client_id
@@ -402,24 +474,26 @@ impl Store {
                 report.tokens += 1;
                 continue;
             }
-            let same: bool = sqlx::query_scalar(
-                "SELECT EXISTS(SELECT 1 FROM mcp_oauth_tokens WHERE token_hash = ? AND kind = ?
-                   AND client_id = ? AND grant_id = ? AND resource = ? AND scopes = ? AND expires_at_ms = ?
-                   AND origin = 'v1_import')",
+            // The same token again: only its cap may follow a changed grant expiry.
+            let same = sqlx::query(
+                "UPDATE mcp_oauth_tokens SET expires_at_ms = ? WHERE token_hash = ? AND kind = ?
+                   AND client_id = ? AND grant_id = ? AND resource = ? AND scopes = ?
+                   AND origin = 'v1_import'",
             )
+            .bind(bound)
             .bind(&token.hash)
             .bind(&token.kind)
             .bind(&token.client_id)
             .bind(&token.grant_id)
             .bind(resource)
             .bind(&scopes)
-            .bind(bound)
-            .fetch_one(&mut *tx)
+            .execute(&mut *tx)
             .await
             .map_err(db)?;
-            if !same {
+            if same.rows_affected() != 1 {
                 return Err(StoreError::Conflict);
             }
+            report.kept_tokens += 1;
         }
         (report.revoked_grants, report.superseded_tokens) =
             retire_missing(&mut tx, owner_id, &imported, &handed, now_ms).await?;
@@ -471,7 +545,15 @@ async fn retire_missing(
         revoked_grants += 1;
     }
     let mut superseded = 0;
-    for grant_id in imported.keys() {
+    // Imported tokens left under a grant the owner consented to on Core.
+    let consented: Vec<String> = sqlx::query_scalar(
+        "SELECT grant_id FROM delegated_agent_grants WHERE owner_id = ? AND origin = 'consent'",
+    )
+    .bind(owner_id)
+    .fetch_all(&mut *tx)
+    .await
+    .map_err(db)?;
+    for grant_id in imported.keys().chain(consented.iter()) {
         let rows = sqlx::query(
             "SELECT token_hash, kind FROM mcp_oauth_tokens
               WHERE grant_id = ? AND origin = 'v1_import' AND status = 'active'",
@@ -482,7 +564,7 @@ async fn retire_missing(
         .map_err(db)?;
         for row in rows {
             let hash: &str = row.get("token_hash");
-            if handed.contains(hash) {
+            if imported.contains_key(grant_id) && handed.contains(hash) {
                 continue;
             }
             // Rotated or revoked by the previous runtime since the last import.
@@ -501,4 +583,38 @@ async fn retire_missing(
         }
     }
     Ok((revoked_grants, superseded))
+}
+
+/// Whether the new values grant more than the stored row: a permission or
+/// file list that reaches a thread the old one did not, or WhatsApp accounts
+/// the old row did not read.
+fn widens(
+    old: &sqlx::sqlite::SqliteRow,
+    new: &(String, String, String, String),
+    files: &str,
+) -> bool {
+    let thread_wider = |column: &str, value: &str| match (
+        Permission::from_json(old.get::<&str, _>(column)),
+        Permission::from_json(value),
+    ) {
+        (Permission::All, _) => false,
+        (Permission::Threads(_), Permission::All) => true,
+        (Permission::Threads(was), Permission::Threads(now)) => {
+            now.iter().any(|id| !was.contains(id))
+        }
+    };
+    let files_wider = match (
+        FilePermission::from_json(old.get::<&str, _>("files")),
+        FilePermission::from_json(files),
+    ) {
+        (FilePermission::All, _) | (_, FilePermission::None) => false,
+        (FilePermission::None, _) | (FilePermission::Threads(_), FilePermission::All) => true,
+        (FilePermission::Threads(was), FilePermission::Threads(now)) => !now.is_subset(&was),
+    };
+    let accounts = |raw: &str| serde_json::from_str::<BTreeSet<String>>(raw).unwrap_or_default();
+    thread_wider("observe", &new.0)
+        || thread_wider("reply", &new.1)
+        || thread_wider("message", &new.2)
+        || !accounts(&new.3).is_subset(&accounts(old.get::<&str, _>("whatsapp_read")))
+        || files_wider
 }

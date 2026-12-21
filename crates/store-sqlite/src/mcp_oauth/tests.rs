@@ -529,9 +529,7 @@ async fn v1_import_keeps_hashes_scopes_grants_and_expiry_without_widening() {
             tokens: 3,
             skipped_grants: 5,
             skipped_tokens: 2,
-            superseded_tokens: 0,
-            revoked_grants: 0,
-            journal_changes: 0,
+            ..ImportReport::default()
         }
     );
 
@@ -1092,13 +1090,39 @@ async fn import_v1_file_policies_are_normalized_and_invalid_input_is_atomic() {
             .await
             .is_err()
     );
+    // A wider file policy for the same grant is refused for that grant only:
+    // the imported copy is revoked and its tokens are withheld.
+    let listed = grants[2].id.clone();
     grants[2].files = V1Files::Valid(FilePermission::All);
-    assert!(matches!(
-        store
-            .mcp_import_v1(&state, &grants, &owner, "v1-owner", RESOURCE, NOW)
-            .await,
-        Err(StoreError::Conflict)
-    ));
+    let report = store
+        .mcp_import_v1(&state, &grants, &owner, "v1-owner", RESOURCE, NOW)
+        .await
+        .unwrap();
+    assert_eq!(
+        (
+            report.refused_grants,
+            report.revoked_grants,
+            report.withheld_tokens
+        ),
+        (1, 1, 1)
+    );
+    assert!(store
+        .mcp_principal("listed", RESOURCE, NOW)
+        .await
+        .unwrap()
+        .is_none());
+    let revoked: Option<i64> =
+        sqlx::query_scalar("SELECT revoked_at_ms FROM delegated_agent_grants WHERE grant_id = ?")
+            .bind(&listed)
+            .fetch_one(&store.pool)
+            .await
+            .unwrap();
+    assert!(revoked.is_some());
+    assert!(store
+        .mcp_principal("absent", RESOURCE, NOW)
+        .await
+        .unwrap()
+        .is_some());
 }
 
 /// Reverse the unused MCP OAuth schema so an isolated fixture can rewind

@@ -1251,8 +1251,10 @@ impl AppState {
 /// `{"oauth": {"clients", "tokens"}, "grants": <OAuth grants of
 /// thread-bridge-grants.json>, "v1_owner": "...", "resource": "...",
 /// "journal": <optional V1 journal window>}`. Unknown fields are refused at
-/// every level. A repeat retires what the input no longer carries
-/// (`superseded_tokens`, `revoked_grants`). Hashes only; prints counts.
+/// every level. A repeat is decided grant by grant and retires what the
+/// input no longer carries (see `mcp_import_v1`). `tokens + kept_tokens +
+/// withheld_tokens` equals the exporter's `live_tokens` when every live grant
+/// was considered. Hashes only; prints counts.
 pub async fn import_v1(database: &std::path::Path, input: &[u8]) -> Result<String, String> {
     #[derive(Deserialize)]
     #[serde(deny_unknown_fields)]
@@ -1298,12 +1300,17 @@ pub async fn import_v1(database: &std::path::Path, input: &[u8]) -> Result<Strin
     store.close().await;
     let report = report?;
     Ok(format!(
-        "clients={} grants={} tokens={} skipped_grants={} skipped_tokens={} superseded_tokens={} revoked_grants={} journal_changes={}",
+        "clients={} grants={} tokens={} kept_tokens={} withheld_tokens={} skipped_grants={} skipped_tokens={} updated_grants={} refused_grants={} core_grants={} superseded_tokens={} revoked_grants={} journal_changes={}",
         report.clients,
         report.grants,
         report.tokens,
+        report.kept_tokens,
+        report.withheld_tokens,
         report.skipped_grants,
         report.skipped_tokens,
+        report.updated_grants,
+        report.refused_grants,
+        report.core_grants,
         report.superseded_tokens,
         report.revoked_grants,
         report.journal_changes
