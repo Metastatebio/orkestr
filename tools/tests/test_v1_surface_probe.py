@@ -6,6 +6,7 @@ import io
 import json
 import os
 from pathlib import Path
+import subprocess
 import sys
 import tempfile
 import threading
@@ -147,6 +148,27 @@ class CliContractFixtureTests(unittest.TestCase):
         families = [names for names in cli.RETIRED]
         missing = [names for names in families if not set(names) & probed]
         self.assertEqual(missing, [], 'add a legacy-* probe for each retired family')
+
+    def test_retired_aliases_return_their_replacement_without_delegating(self):
+        spec = importlib.util.spec_from_file_location('orkestr_cli', TOOLS / 'orkestr_cli.py')
+        cli = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(cli)
+        for row in cli.command_map():
+            if row['status'] != 'retired':
+                continue
+            alias = row['command']
+            with self.subTest(alias=alias):
+                result = subprocess.run(
+                    [sys.executable, '-I', '-S', '-B', str(TOOLS / 'orkestr_cli.py'),
+                     alias, '--help'],
+                    capture_output=True, text=True, timeout=5,
+                )
+                self.assertEqual(result.returncode, 64)
+                self.assertEqual(result.stdout, '')
+                self.assertEqual(json.loads(result.stderr), {
+                    'ok': False, 'code': 'v1_cli_retired', 'command': alias,
+                    'replacement': row['replacement'], 'note': row['note'],
+                })
 
 
 if __name__ == '__main__':
