@@ -5,11 +5,61 @@
 //! aliases with exactly one owner participant, and the matching egress binding,
 //! all in one transaction. The switch preconditions therefore keep holding for
 //! every enabled binding of the account.
+use super::owner::runtime;
+use super::policies::{enroll_default_policy_in, EnrollFailure};
+use super::ManifestEgressPolicy;
 use super::{
     enroll_aliases, enroll_binding, enroll_egress, wire_id, ManifestAlias, ManifestBinding,
     ManifestChatKind, ManifestRole, RouteManifest, MANIFEST_FORMAT,
 };
+use crate::whatsapp::egress::{append_core_chat_in, open_cut_in, SendScope};
 use crate::{db, OwnerId, Store};
+use std::{collections::BTreeMap, sync::Mutex};
+
+static DEFAULT_POLICIES: Mutex<BTreeMap<String, ManifestEgressPolicy>> =
+    Mutex::new(BTreeMap::new());
+
+fn policy_key(owner: &str, account: &str) -> String {
+    format!("{owner}/{account}")
+}
+
+/// Remember the manifest's default egress policy for the owner's chats on
+/// the account created later (`None` forgets it). The route selector
+/// registers it at every Core start, so it is never stale across a restart.
+/// It is keyed by owner and account, so unrelated stores never share one.
+pub fn register_default_egress_policy(
+    owner: &str,
+    account: &str,
+    policy: Option<ManifestEgressPolicy>,
+) {
+    let mut policies = DEFAULT_POLICIES.lock().unwrap();
+    let key = policy_key(owner, account);
+    match policy {
+        Some(policy) => policies.insert(key, policy),
+        None => policies.remove(&key),
+    };
+}
+
+/// Whether a chat created now can be enrolled: with an open cut the
+/// manifest must have supplied a default egress policy. Checked before the
+/// WhatsApp group exists, so a refusal never orphans one.
+pub async fn whatsapp_chat_enrollable(
+    store: &Store,
+    owner: &OwnerId,
+    account: &str,
+) -> Result<bool> {
+    let mut tx = store.pool.begin().await.map_err(db)?;
+    let open = open_cut_in(&mut tx, account).await.map_err(runtime)?;
+    Ok(open.is_none() || default_policy(&owner.to_string(), account).is_some())
+}
+
+fn default_policy(owner: &str, account: &str) -> Option<ManifestEgressPolicy> {
+    DEFAULT_POLICIES
+        .lock()
+        .unwrap()
+        .get(&policy_key(owner, account))
+        .cloned()
+}
 use orkestr_v2_application::{Result, StoreError};
 use serde::Serialize;
 
@@ -53,6 +103,7 @@ impl Store {
             account_id: account_id.into(),
             peer_id: "0".repeat(64),
             owner_id: owner.clone(),
+            default_egress_policy: None,
             bindings: vec![binding.clone()],
         }
         .validate()?;
@@ -87,6 +138,39 @@ impl Store {
         let created = enroll_binding(&mut tx, account_id, &owner, binding).await?;
         let aliases_created = enroll_aliases(&mut tx, binding).await?;
         enroll_egress(&mut tx, account_id, &owner, binding).await?;
+        // While a cut is open the chat joins it under the manifest's default
+        // egress policy; with no template it is refused, never left unmanaged.
+        let open = open_cut_in(&mut tx, account_id).await.map_err(runtime)?;
+        if open
+            .as_ref()
+            .is_some_and(|cut| !cut.starts.contains_key(&binding.binding_id))
+        {
+            let template = binding
+                .egress_policy
+                .clone()
+                .or_else(|| default_policy(&owner, account_id));
+            let Some(template) = template else {
+                return Err(StoreError::Conflict);
+            };
+            let route = SendScope {
+                binding_id: binding.binding_id.clone(),
+                account_id: account_id.into(),
+                chat_id: binding.chat_id.clone(),
+                chat_kind: binding.chat_kind.as_str().into(),
+            };
+            enroll_default_policy_in(&mut tx, &route, &binding.conversation_id, &template)
+                .await
+                .map_err(|failure| match failure {
+                    EnrollFailure::Refused(reason) => {
+                        eprintln!("ALERT whatsapp_binding_policy_refused reason={reason}");
+                        StoreError::Conflict
+                    }
+                    EnrollFailure::Store(error) => error,
+                })?;
+            append_core_chat_in(&mut tx, account_id, &route)
+                .await
+                .map_err(runtime)?;
+        }
         tx.commit().await.map_err(db)?;
         Ok(BindingEnrollment {
             created,
@@ -147,6 +231,7 @@ impl Store {
                 attachments_enabled: row.get("attachments_enabled"),
                 instructions_path: None,
                 label_owner: false,
+                egress_policy: None,
                 aliases: aliases
                     .into_iter()
                     .map(|(sender_id, participant_id, role, label)| ManifestAlias {
@@ -193,6 +278,7 @@ mod tests {
             attachments_enabled: true,
             instructions_path: None,
             label_owner: false,
+            egress_policy: None,
             aliases: vec![owner_alias("10000000001@c.us")],
         }
     }
@@ -238,6 +324,7 @@ mod tests {
             account_id: ACCOUNT.into(),
             peer_id: format!("{:x}", Sha256::digest(b"synthetic leaf certificate")),
             owner_id: owner.to_string(),
+            default_egress_policy: None,
             bindings: vec![binding(
                 "fixture-binding-000",
                 "fixture-group-000@g.us",
@@ -375,5 +462,172 @@ mod tests {
             2
         );
         store.close().await;
+    }
+
+    fn template() -> ManifestEgressPolicy {
+        ManifestEgressPolicy {
+            selector_sha256: "c".repeat(64),
+            owner_only_verified: true,
+            has_listed_participants: false,
+            progress_updates: true,
+            deep_heartbeat: true,
+            work_notices: false,
+            deep_updates: None,
+            local_reply_mirror: true,
+            connected_assistant_label: None,
+            goal_footer_default: false,
+            reply_prefix: Some("fixture:".into()),
+            max_reply_chars: None,
+            append_debug_footer: false,
+            footer_suppressed: false,
+            acknowledgement: None,
+        }
+    }
+
+    #[tokio::test]
+    async fn a_chat_created_after_the_cut_joins_it_under_the_default_policy_or_not_at_all() {
+        let scratch = crate::capability_registry::tests::Scratch::new();
+        let store = Store::open(&scratch.db()).await.unwrap();
+        let home = store
+            .setup("synthetic-owner", "synthetic-hash")
+            .await
+            .unwrap();
+        let (owner, _) = store.credentials("synthetic-owner").await.unwrap().unwrap();
+        let mut first = binding(
+            "fixture-binding-000",
+            "fixture-group-000@g.us",
+            &home.to_string(),
+        );
+        first.egress_policy = Some(template());
+        let manifest = RouteManifest {
+            format: MANIFEST_FORMAT.into(),
+            peer_rotation_from: None,
+            account_id: ACCOUNT.into(),
+            peer_id: format!("{:x}", Sha256::digest(b"synthetic leaf certificate")),
+            owner_id: owner.to_string(),
+            default_egress_policy: None,
+            bindings: vec![first],
+        };
+        store.enroll_whatsapp_route(&manifest).await.unwrap();
+        let handover = super::super::fixture_handover(&manifest, 7);
+        store
+            .switch_whatsapp_route_with_cut(&manifest, &handover)
+            .await
+            .unwrap();
+        let fresh = conversation(&store, &owner).await;
+        let new = binding("fixture-binding-new", "fixture-group-new@g.us", &fresh);
+
+        // No template: the chat is refused and nothing is enrolled.
+        register_default_egress_policy(&owner.to_string(), ACCOUNT, None);
+        assert!(matches!(
+            store.enroll_whatsapp_binding(ACCOUNT, &owner, &new).await,
+            Err(StoreError::Conflict)
+        ));
+        assert_eq!(
+            count(&store, "SELECT count(*) FROM whatsapp_ingress_bindings").await,
+            1
+        );
+
+        // With the manifest's template it joins the same cut with its policy.
+        register_default_egress_policy(&owner.to_string(), ACCOUNT, Some(template()));
+        store
+            .enroll_whatsapp_binding(ACCOUNT, &owner, &new)
+            .await
+            .unwrap();
+        register_default_egress_policy(&owner.to_string(), ACCOUNT, None);
+        let cut = store
+            .whatsapp_open_export_cut(ACCOUNT)
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(cut.generation, 7);
+        assert!(cut.starts.contains_key("fixture-binding-new"));
+        assert_eq!(
+            count(
+                &store,
+                "SELECT count(*) FROM whatsapp_egress_policies WHERE binding_id='fixture-binding-new' AND revision=1"
+            )
+            .await,
+            1
+        );
+        // A repeat is idempotent, and the reversal still seals with the
+        // handback of the cut's own bindings.
+        store
+            .enroll_whatsapp_binding(ACCOUNT, &owner, &new)
+            .await
+            .unwrap();
+        let reversed = store
+            .switch_all_whatsapp_routes_to_legacy(Some(&handover.unchanged_handback()))
+            .await
+            .unwrap();
+        let super::super::ReversalOutcome::Reversed { seals, .. } = reversed else {
+            panic!("reversal refused");
+        };
+        assert!(
+            matches!(
+                &seals[0].1,
+                crate::whatsapp::egress::SealStatus::Sealed { .. }
+            ),
+            "{seals:?}"
+        );
+    }
+
+    #[tokio::test]
+    async fn a_restart_of_a_core_owned_account_without_a_cut_opens_the_handover_cut() {
+        let scratch = crate::capability_registry::tests::Scratch::new();
+        let store = Store::open(&scratch.db()).await.unwrap();
+        let home = store
+            .setup("synthetic-owner", "synthetic-hash")
+            .await
+            .unwrap();
+        let (owner, _) = store.credentials("synthetic-owner").await.unwrap().unwrap();
+        let mut first = binding(
+            "fixture-binding-000",
+            "fixture-group-000@g.us",
+            &home.to_string(),
+        );
+        first.egress_policy = Some(template());
+        let manifest = RouteManifest {
+            format: MANIFEST_FORMAT.into(),
+            peer_rotation_from: None,
+            account_id: ACCOUNT.into(),
+            peer_id: format!("{:x}", Sha256::digest(b"synthetic leaf certificate")),
+            owner_id: owner.to_string(),
+            default_egress_policy: None,
+            bindings: vec![first],
+        };
+        store.enroll_whatsapp_route(&manifest).await.unwrap();
+        // Core already owns the account and no cut was ever opened.
+        store
+            .switch_whatsapp_route(ACCOUNT, RouteOwner::Legacy, RouteOwner::Core)
+            .await
+            .unwrap();
+        assert!(store
+            .whatsapp_open_export_cut(ACCOUNT)
+            .await
+            .unwrap()
+            .is_none());
+        let handover = super::super::fixture_handover(&manifest, 9);
+        let (outcome, _) = store
+            .switch_whatsapp_route_with_cut(&manifest, &handover)
+            .await
+            .unwrap();
+        assert!(
+            matches!(outcome, SwitchOutcome::Unchanged { .. }),
+            "{outcome:?}"
+        );
+        let cut = store
+            .whatsapp_open_export_cut(ACCOUNT)
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(cut.generation, 9);
+        // A different handover afterwards is refused.
+        let other = super::super::fixture_handover(&manifest, 10);
+        let (outcome, _) = store
+            .switch_whatsapp_route_with_cut(&manifest, &other)
+            .await
+            .unwrap();
+        assert!(matches!(outcome, SwitchOutcome::Refused { .. }));
     }
 }

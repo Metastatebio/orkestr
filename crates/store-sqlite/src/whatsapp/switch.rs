@@ -13,12 +13,20 @@ use sqlx::{Row, SqliteConnection};
 use std::collections::{BTreeMap, BTreeSet};
 
 mod binding;
+mod handover;
 pub(super) mod owner;
-pub use binding::{BindingEnrollment, EnrolledBinding};
+mod policies;
+pub use binding::{
+    register_default_egress_policy, whatsapp_chat_enrollable, BindingEnrollment, EnrolledBinding,
+};
+pub use policies::{ManifestEgressPolicy, PolicyEnrollment};
 #[cfg(test)]
 mod tests;
 
-pub use owner::ReversalOutcome;
+#[cfg(test)]
+pub(crate) use handover::fixture_handover;
+pub use handover::{Handback, HandbackBinding, Handover, HandoverBinding};
+pub use owner::{Preseal, ReversalOutcome};
 
 pub const MANIFEST_FORMAT: &str = "orkestr-whatsapp-route-manifest-v1";
 const MAX_BINDINGS: usize = 512;
@@ -38,6 +46,9 @@ pub struct RouteManifest {
     pub peer_rotation_from: Option<String>,
     pub owner_id: String,
     pub bindings: Vec<ManifestBinding>,
+    /// The reviewed policy of a chat created after the cut.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub default_egress_policy: Option<ManifestEgressPolicy>,
 }
 
 #[derive(Clone, Debug, Deserialize, Serialize)]
@@ -55,6 +66,9 @@ pub struct ManifestBinding {
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub label_owner: bool,
     pub aliases: Vec<ManifestAlias>,
+    /// The reviewed egress policy Core enrolls when it takes the binding over.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub egress_policy: Option<ManifestEgressPolicy>,
 }
 
 #[derive(Clone, Copy, Debug, Deserialize, Serialize, PartialEq, Eq)]
@@ -244,6 +258,18 @@ impl RouteManifest {
                     .is_some_and(|path| !super::chat_rules::valid_path(path))
                 || binding.aliases.is_empty()
                 || binding.aliases.len() > MAX_ALIASES
+                || binding
+                    .egress_policy
+                    .as_ref()
+                    .is_some_and(|policy| !policy.valid())
+            {
+                return Err(StoreError::Invalid);
+            }
+            // The audience bits must agree with the binding they describe.
+            if binding
+                .egress_policy
+                .as_ref()
+                .is_some_and(|policy| !policy.consistent_with(binding))
             {
                 return Err(StoreError::Invalid);
             }

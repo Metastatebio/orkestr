@@ -8,6 +8,13 @@
 //! the leaf's `group_result` with the same command ID. Frames from several
 //! writers never interleave. A connection that ends removes its link, and its
 //! unanswered commands end as `Unanswered`.
+//!
+//! The egress sender writes `send` frames through [`LeafLink::try_send_frame`]:
+//! a non-blocking hand-off to the connection's outbox, so the Store can record
+//! the attempt and permit exactly one short write inside its transaction. A
+//! failed outbox write marks the link dead at once (no further send is
+//! reserved on it, whoever notices first) and ends the connection's read loop,
+//! so the disconnect retires the sender grant and leaves the attempt ambiguous.
 use orkestr_v2_contracts::whatsapp_transport::group::{GroupCommand, GroupEnvelopeV1, GroupResult};
 use orkestr_v2_contracts::whatsapp_transport::ingress::MAX_CONTROL_BYTES;
 use orkestr_v2_contracts::whatsapp_transport::{Decimal, VersionV1, WireId};
@@ -15,10 +22,11 @@ use serde_json::Value;
 use std::collections::HashMap;
 use std::io::{self, ErrorKind};
 use std::pin::Pin;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 use tokio::io::{AsyncWrite, AsyncWriteExt};
-use tokio::sync::oneshot;
+use tokio::sync::{oneshot, Notify};
 
 /// Bound on one frame write, so a leaf that stops reading cannot hold the writer.
 const WRITE_TIMEOUT: Duration = Duration::from_secs(30);
@@ -50,6 +58,62 @@ impl FrameWriter {
             .await
             .map_err(|_| io::Error::from(ErrorKind::TimedOut))?
     }
+
+    /// One already framed message (header, JSON and binary segment).
+    pub(crate) async fn write_framed(&self, frame: &[u8]) -> io::Result<()> {
+        let mut writer = self.0.lock().await;
+        let write = async {
+            writer.write_all(frame).await?;
+            writer.flush().await
+        };
+        tokio::time::timeout(WRITE_TIMEOUT, write)
+            .await
+            .map_err(|_| io::Error::from(ErrorKind::TimedOut))?
+    }
+
+    /// Close the write half so the leaf sees the connection end.
+    pub(crate) async fn shutdown(&self) {
+        let mut writer = self.0.lock().await;
+        let _ = tokio::time::timeout(WRITE_TIMEOUT, writer.shutdown()).await;
+    }
+}
+
+type Outbox = tokio::sync::mpsc::UnboundedSender<Vec<u8>>;
+
+/// Whether a connection is still usable, shared with its outbox task.
+#[derive(Default)]
+struct Fate {
+    dead: AtomicBool,
+    /// Wakes the connection's read loop so a dead link ends the connection.
+    abort: Notify,
+}
+
+impl Fate {
+    fn kill(&self) {
+        self.dead.store(true, Ordering::SeqCst);
+        self.abort.notify_one();
+    }
+}
+
+/// Drain one connection's outbox in order. A write that fails or times out
+/// kills the link, so no later send is reserved on it and the connection
+/// ends; the attempt it carried can only stay ambiguous.
+fn spawn_outbox(writer: FrameWriter, fate: Arc<Fate>) -> Outbox {
+    let (outbox, mut frames) = tokio::sync::mpsc::unbounded_channel::<Vec<u8>>();
+    tokio::spawn(async move {
+        while let Some(frame) = frames.recv().await {
+            if fate.dead.load(Ordering::SeqCst) {
+                break;
+            }
+            if writer.write_framed(&frame).await.is_err() {
+                eprintln!("whatsapp_leaf outbox_write_failed");
+                fate.kill();
+                writer.shutdown().await;
+                break;
+            }
+        }
+    });
+    outbox
 }
 
 /// Why a group command produced no usable result.
@@ -69,18 +133,83 @@ type Pending = HashMap<String, oneshot::Sender<GroupResult>>;
 pub struct LeafLink {
     account_id: WireId,
     session_epoch: Decimal,
+    /// The authenticated leaf certificate pin that holds the sender grant.
+    grant_id: String,
     writer: FrameWriter,
+    outbox: Outbox,
+    fate: Arc<Fate>,
     pending: Mutex<Option<Pending>>,
 }
 
 impl LeafLink {
+    #[cfg(test)]
     pub(crate) fn new(account_id: WireId, session_epoch: Decimal, writer: FrameWriter) -> Self {
+        Self::granted(account_id, session_epoch, String::new(), writer)
+    }
+
+    /// A session granted to the leaf authenticated as `grant_id`.
+    pub(crate) fn granted(
+        account_id: WireId,
+        session_epoch: Decimal,
+        grant_id: String,
+        writer: FrameWriter,
+    ) -> Self {
+        let fate = Arc::new(Fate::default());
         Self {
             account_id,
             session_epoch,
+            grant_id,
+            outbox: spawn_outbox(writer.clone(), fate.clone()),
+            fate,
             writer,
             pending: Mutex::new(Some(HashMap::new())),
         }
+    }
+
+    /// The sender identity of this session, when it was granted to an
+    /// authenticated leaf.
+    pub fn sender_peer(&self) -> Option<orkestr_v2_store_sqlite::whatsapp_egress::SenderPeer> {
+        if self.grant_id.is_empty() || !self.is_open() {
+            return None;
+        }
+        Some(orkestr_v2_store_sqlite::whatsapp_egress::SenderPeer {
+            account_id: self.account_id.as_str().to_owned(),
+            grant_id: self.grant_id.clone(),
+            epoch: self.session_epoch.as_str().parse().ok()?,
+        })
+    }
+
+    /// Whether the connection can still carry frames: it has not ended and no
+    /// write on it has failed.
+    pub fn is_open(&self) -> bool {
+        !self.fate.dead.load(Ordering::SeqCst) && self.pending.lock().unwrap().is_some()
+    }
+
+    /// Resolves once a failed write or `shutdown` killed this link, so the
+    /// connection's read loop can end and retire the grant.
+    pub(crate) async fn aborted(&self) {
+        self.fate.abort.notified().await;
+    }
+
+    /// Hand one framed message to the connection's outbox without waiting.
+    /// Fails once the connection has ended or a write failed.
+    pub fn try_send_frame(&self, frame: Vec<u8>) -> io::Result<()> {
+        if !self.is_open() {
+            return Err(io::Error::from(ErrorKind::NotConnected));
+        }
+        self.outbox
+            .send(frame)
+            .map_err(|_| io::Error::from(ErrorKind::NotConnected))
+    }
+
+    /// End the connection after a write Core could not complete: the link is
+    /// dead at once and the read loop ends, which retires the grant. The write
+    /// half closes in the background, since a wedged write may hold it.
+    pub async fn shutdown(&self) {
+        self.fate.kill();
+        self.close();
+        let writer = self.writer.clone();
+        tokio::spawn(async move { writer.shutdown().await });
     }
 
     pub fn account_id(&self) -> &WireId {
@@ -93,7 +222,7 @@ impl LeafLink {
 
     /// Write one frame to this session's leaf.
     pub async fn write(&self, value: &Value) -> io::Result<()> {
-        if self.pending.lock().unwrap().is_none() {
+        if !self.is_open() {
             return Err(io::Error::from(ErrorKind::NotConnected));
         }
         self.writer.write(value).await
@@ -153,6 +282,7 @@ impl LeafLink {
 
     /// The connection ended: refuse further writes and end waiting commands.
     pub(crate) fn close(&self) {
+        self.fate.dead.store(true, Ordering::SeqCst);
         self.pending.lock().unwrap().take();
     }
 }
@@ -211,9 +341,23 @@ impl LeafLinks {
 pub struct LeafHandle {
     links: LeafLinks,
     account: Arc<std::sync::OnceLock<String>>,
+    /// The egress state of the Core-owned account, while Core owns it.
+    egress: Arc<std::sync::RwLock<Option<crate::whatsapp::egress::runtime::EgressHandle>>>,
 }
 
 impl LeafHandle {
+    /// The account's egress state, for chats created after the cut.
+    pub fn egress(&self) -> Option<crate::whatsapp::egress::runtime::EgressHandle> {
+        self.egress.read().unwrap().clone()
+    }
+
+    pub(crate) fn set_egress(
+        &self,
+        egress: Option<crate::whatsapp::egress::runtime::EgressHandle>,
+    ) {
+        *self.egress.write().unwrap() = egress;
+    }
+
     pub fn links(&self) -> &LeafLinks {
         &self.links
     }

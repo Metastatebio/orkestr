@@ -252,18 +252,19 @@ impl Store {
     }
 }
 
+/// A binding is managed once it has a policy, or while its account has any
+/// open export cut: the plain reply path then sends nothing unplanned.
 async fn unmanaged(tx: &mut SqliteConnection, route: &SendScope) -> Result<()> {
     let managed: bool = sqlx::query_scalar(
         "SELECT EXISTS(SELECT 1 FROM whatsapp_egress_policies WHERE binding_id=?)
-             OR EXISTS(SELECT 1 FROM whatsapp_export_cuts c, json_each(c.cohort_json) cohort
-                 WHERE c.account_id=? AND json_extract(cohort.value,'$.cohort.route.binding_id')=?
+             OR EXISTS(SELECT 1 FROM whatsapp_export_cuts c
+                 WHERE c.account_id=?
                    AND NOT EXISTS(
                      SELECT 1 FROM whatsapp_reversal_inventories r
                      WHERE r.account_id=c.account_id AND r.cut_generation=c.cut_generation))",
     )
     .bind(&route.binding_id)
     .bind(&route.account_id)
-    .bind(&route.binding_id)
     .fetch_one(&mut *tx)
     .await
     .map_err(db)?;

@@ -47,8 +47,51 @@ in the binding's conversation. The authenticated leaf can still settle the
 original send through a correlated ACK.
 
 The [route switch](whatsapp-route-switch.md) gives the account to exactly one
-of Legacy and Core. No Core component dispatches sends or produces replies over
-the leaf listener yet.
+of Legacy and Core.
+
+## Egress runtime
+
+Only a Core owner starts the account's egress runtime
+(`whatsapp::egress::runtime`), after the switch to Core succeeded. Under a
+Legacy owner nothing starts and nothing is enrolled.
+
+- **Authority.** The runtime authenticates a reserved supervisor context
+  (`orkestr:whatsapp-egress`) with its own machine credential. The credential
+  comes from `ORKESTR_V2_WHATSAPP_EGRESS_CONFIG`
+  (`{"schema_version":1,"machine_token_file":"/abs"}`), which gets the same
+  private-file checks as the timer configuration. Core refuses it when it
+  names the timer credential. A live predecessor lease is waited out. A
+  lost lease drops the authority.
+- **Routes.** The runtime binds one automatic reply route per manifest
+  binding under the handover's fence: the owner, the account and the
+  reviewed manifest digest. The cut grants each route under that fence. Every
+  start re-binds the routes to the new incarnation.
+  - While the fence is unchanged, the route is still granted and Core still
+    owns the account, the grant carries over to the new route generation.
+    Every live input of the route moves with it, and queued and
+    retry-waiting sends take the carried revision. They are delivered after
+    the restart.
+  - Otherwise the route stays disabled. Its queued and retry-waiting sends
+    are refused, with `route_rebound` evidence where an attempt exists.
+  - A send that was in flight at the restart is already `terminal_unknown`
+    and is never written again.
+- **Dispatcher.** Every 250 ms it lists at most one due send per binding of
+  the account. It skips sends of a binding outside the manifest, and sends of
+  a manifest binding without an enrolled egress policy, so those stay queued.
+  `ReplyTransport::send` then reserves the attempt and hands one frame to the
+  current leaf session's outbox inside the Store transaction. An outbox write
+  that fails ends the connection. The disconnect retires the grant, and the
+  attempt becomes `terminal_unknown`, which is never dispatched again.
+- **Leaf reports.** The ingress peer records `receipt`, send `failure` and
+  `session` reports against the connection's sender grant. It drops a report
+  that the grant can no longer settle and closes the connection on a
+  malformed one. `read_attachment` releases a reply file through the
+  runtime.
+
+`orkestr-v2-server --whatsapp-egress-blockers` prints the number of output
+kinds Core does not produce yet plus the runtime pieces still missing
+(`RUNTIME_BLOCKERS`). It writes the names to stderr. The hard-switch prep
+refuses a cut release with a nonzero count.
 
 Apply 0141, 0142 and 0143 in separate release steps in order. The 0143 inverse
 requires all six egress tables to be empty. The migration enrolls no sender.

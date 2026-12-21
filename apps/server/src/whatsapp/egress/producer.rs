@@ -8,11 +8,13 @@
 //! order. A reply's Markdown document is the last part, a file part after the
 //! texts. Replaying an output returns the recorded send IDs.
 
-use super::kinds::Kind;
+use super::kinds::{Family, Kind};
 use orkestr_v2_application::runtime::{Result, RuntimeStoreError};
 use orkestr_v2_contracts::whatsapp_transport::{SendAction, WireId};
 use orkestr_v2_store_sqlite::{
-    whatsapp_egress::{ExportGroup, ReplyPart, SendScope},
+    whatsapp_egress::{
+        self, ExportBody, ExportGroup, ExportKey, ExportSource, ReplyPart, SendScope,
+    },
     AutomaticReplyProducer, Store,
 };
 use uuid::Uuid;
@@ -144,8 +146,91 @@ pub async fn enqueue_with_document(
             parts: parts.to_vec(),
         });
     }
+    queue_groups(store, credential, producer, scope, output, groups).await
+}
+
+/// Kinds the restarted Legacy adapter would materialize again through its own
+/// cursor: timers, posts, web mirrors and thread asks. They are planned as
+/// `legacy_rediscovery` exports so the seal can suppress the adapter's copy.
+fn rediscoverable(kind: &Kind) -> bool {
+    matches!(kind.family, Family::Mirror)
+        || matches!(
+            kind.id,
+            "timer_final" | "ledger_continuation_final" | "digest"
+        )
+}
+
+fn work_notice(kind: &Kind) -> bool {
+    matches!(kind.id, "post_work_status" | "work_notice")
+}
+
+/// The single reply-path choke point: every group of an output is committed
+/// as one export plan of the account's open cut, in one transaction, so the
+/// reversal inventory is complete by construction. A binding without an open
+/// cut membership takes the plain reply path, which the store's `unmanaged()`
+/// check refuses once the binding has a policy or an open cut.
+pub(crate) async fn queue_groups(
+    store: &Store,
+    credential: &str,
+    producer: &AutomaticReplyProducer,
+    scope: &SendScope,
+    output: &Output,
+    groups: Vec<ExportGroup>,
+) -> Result<Vec<String>> {
+    let Some(context) = store
+        .whatsapp_export_context(&scope.account_id, &scope.binding_id)
+        .await?
+    else {
+        // Not a member of an open cut. The plain reply path is the Store's
+        // `unmanaged()` path: it refuses a binding with an egress policy and
+        // every binding of an account that has an open cut, so an unplanned
+        // send is impossible while a cut is open.
+        return store
+            .queue_whatsapp_reply_groups(credential, producer, scope, &groups)
+            .await;
+    };
+    let (name, cursor) = if rediscoverable(output.kind) {
+        let start = *context
+            .starts
+            .get(whatsapp_egress::LEGACY_REDISCOVERY)
+            .ok_or(RuntimeStoreError::Fenced)?;
+        (
+            whatsapp_egress::LEGACY_REDISCOVERY,
+            context.latest_sequence.max(start + 1),
+        )
+    } else {
+        let start = *context
+            .starts
+            .get(whatsapp_egress::CORE_PRODUCER)
+            .ok_or(RuntimeStoreError::Fenced)?;
+        (whatsapp_egress::CORE_PRODUCER, start + 1)
+    };
+    let input = groups.first().ok_or(RuntimeStoreError::InvalidInput)?.input;
+    // The plan's export ID is the first group's effect (`<export>#<n>` for the
+    // rest), which is what the durable sends carry as their source effect.
+    let export_id = output.effect(&output.identities()[0]);
+    let source = ExportSource {
+        key: ExportKey {
+            binding_id: scope.binding_id.clone(),
+            producer: name.to_owned(),
+            export_id: export_id.clone(),
+        },
+        cut_generation: context.generation,
+        parent_public_message_id: output.quote.clone().unwrap_or_else(|| export_id.clone()),
+        source_id: export_id,
+        source_revision: 1,
+        source_cursor: cursor,
+        adoption_ref: None,
+    };
+    let notice = work_notice(output.kind);
     store
-        .queue_whatsapp_reply_groups(credential, producer, scope, &groups)
+        .queue_whatsapp_export(credential, producer, scope, &source, input, move |_| {
+            Ok(if notice {
+                ExportBody::WorkNotice(groups)
+            } else {
+                ExportBody::Output(groups)
+            })
+        })
         .await
 }
 

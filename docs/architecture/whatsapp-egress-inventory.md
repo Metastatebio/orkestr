@@ -273,13 +273,14 @@ cache. After a restart, cached clocks start again: a `deep_update` can come
 sooner than 30 minutes and a heartbeat's "N min so far" can restart; no output
 is duplicated. The runner starts only with
 `ORKESTR_V2_WHATSAPP_EGRESS_OBSERVER=1` (default off). Per-binding settings
-come in as a `BindingPolicy`, built from the adapter's binding file at the
-switch until the policy table below exists.
+come in as a `BindingPolicy`, enrolled from the manifest's `egress_policy`
+when Core takes the binding over (see the
+[route switch](whatsapp-route-switch.md#egress-policies)).
 
-The hard-switch prep reads the compiled registry via
-`orkestr-v2-server --whatsapp-egress-blockers`. The route also needs a
-binding observer at startup and producer coverage for policy-enrolled
-bindings' export cuts.
+The hard-switch prep reads the compiled registry and the egress runtime's
+missing pieces via `orkestr-v2-server --whatsapp-egress-blockers`. The route
+also needs a binding observer at startup and producer coverage for
+policy-enrolled bindings' export cuts.
 
 ## Required releases
 

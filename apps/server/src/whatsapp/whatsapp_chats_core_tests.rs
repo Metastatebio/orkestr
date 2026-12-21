@@ -209,6 +209,7 @@ async fn core_fixture() -> CoreFixture {
         account_id: ACCOUNT.into(),
         peer_id: "a".repeat(64),
         owner_id: owner.to_string(),
+        default_egress_policy: None,
         bindings: vec![ManifestBinding {
             binding_id: Uuid::from_u128(901).to_string(),
             chat_id: "120000000000000099@g.us".into(),
@@ -218,6 +219,7 @@ async fn core_fixture() -> CoreFixture {
             attachments_enabled: true,
             instructions_path: None,
             label_owner: false,
+            egress_policy: None,
             aliases: vec![ManifestAlias {
                 sender_id: "synthetic-owner".into(),
                 participant_id: OWNER_PARTICIPANT.into(),

@@ -102,7 +102,7 @@ impl ReplyTransport<'_> {
         }))
     }
 
-    pub(super) async fn queue_file_failure(
+    pub(crate) async fn queue_file_failure(
         &self,
         scope: &SendScope,
         send: &str,
