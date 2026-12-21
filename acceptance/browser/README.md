@@ -77,6 +77,23 @@ node acceptance/browser/runner.mjs \
   --output /absolute/new-browser-receipt-directory
 ```
 
+## Fixture ownership
+
+`fixtures/` contains the synthetic Worker server bridge and STOP filesystem
+fixture owned by browser acceptance. Runner entry points and tests live beside
+this README. The Worker runner records the fixture hashes under their
+repository-relative paths within this area.
+
+Run the browser harness unit tests without a managed browser lease:
+
+```sh
+node --test acceptance/browser/*.test.mjs acceptance/browser/beta/*.test.mjs
+```
+
+The Worker process tests also require an isolated server, UI bundle and
+matching source export in the `ORKESTR_BROWSER_FIXTURE_{SERVER,UI,SOURCE}`
+environment variables.
+
 ## Scenarios and evidence
 
 - First administrator setup through the real page, browser login, HttpOnly

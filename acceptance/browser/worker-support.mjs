@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { deadline } from './worker-fixture.mjs';
+import { deadline } from './fixtures/worker-fixture.mjs';
 
 export const TASKS = 'section[aria-label="Worker tasks"]';
 export const CHILD = `${TASKS} section[aria-label="Execution and resources"]`;
