@@ -2,10 +2,11 @@
 use super::{Binding, DispatchError};
 use orkestr_v2_mail_reader::{envelope, mime, profile, MailFolder};
 use orkestr_v2_store_sqlite::postfix_mail::AttachmentPolicy;
-use rustix::fs::{open, openat, renameat, unlinkat, AtFlags, Mode, OFlags};
+use rustix::fs::{open, openat, renameat_with, unlinkat, AtFlags, Mode, OFlags, RenameFlags};
+use rustix::io::Errno;
 use serde::Deserialize;
 use std::fs::File;
-use std::io::Write;
+use std::io::{Read, Write};
 use std::os::unix::fs::MetadataExt;
 use std::path::PathBuf;
 
@@ -56,28 +57,7 @@ impl RustInbox {
     ) -> Result<String, DispatchError> {
         let (tmp, new) = self.directories()?;
         let rendered = reader_mime(raw, key, attachment_policy);
-        let temp_name = format!("postfix-{}", uuid::Uuid::new_v4());
-        let published_name = format!("postfix-{key}");
-        let mut file = File::from(openat(
-            &tmp,
-            temp_name.as_str(),
-            OFlags::WRONLY | OFlags::CREATE | OFlags::EXCL | OFlags::NOFOLLOW | OFlags::CLOEXEC,
-            Mode::RUSR | Mode::WUSR,
-        )?);
-        let mut publish = || -> Result<(), DispatchError> {
-            file.write_all(&rendered)?;
-            file.sync_all()?;
-            // A retry after publication uses the same Maildir name. The
-            // reader cursor and tracker deduplication see the same message.
-            renameat(&tmp, temp_name.as_str(), &new, published_name.as_str())?;
-            new.sync_all()?;
-            tmp.sync_all()?;
-            Ok(())
-        };
-        if let Err(error) = publish() {
-            let _ = unlinkat(&tmp, temp_name.as_str(), AtFlags::empty());
-            return Err(error);
-        }
+        publish(&tmp, &new, &format!("postfix-{key}"), &rendered)?;
 
         let message = envelope::parse(&rendered);
         Ok(serde_json::json!({
@@ -88,6 +68,62 @@ impl RustInbox {
         })
         .to_string())
     }
+}
+
+fn publish(tmp: &File, new: &File, name: &str, rendered: &[u8]) -> Result<(), DispatchError> {
+    let staging = format!("postfix-{}", uuid::Uuid::new_v4());
+    let mut file = File::from(openat(
+        tmp,
+        staging.as_str(),
+        OFlags::WRONLY | OFlags::CREATE | OFlags::EXCL | OFlags::NOFOLLOW | OFlags::CLOEXEC,
+        Mode::RUSR | Mode::WUSR,
+    )?);
+    let mut publish = || -> Result<(), DispatchError> {
+        file.write_all(rendered)?;
+        file.sync_all()?;
+        match renameat_with(tmp, staging.as_str(), new, name, RenameFlags::NOREPLACE) {
+            Ok(()) => {}
+            Err(Errno::EXIST) => {
+                // A retry can find the delivery already visible to the reader.
+                // Keep its identity and acknowledge only an identical publication.
+                verify_publication(new, name, rendered)?;
+                unlinkat(tmp, staging.as_str(), AtFlags::empty())?;
+            }
+            Err(error) => return Err(error.into()),
+        }
+        new.sync_all()?;
+        tmp.sync_all()?;
+        Ok(())
+    };
+    let result = publish();
+    if result.is_err() {
+        let _ = unlinkat(tmp, staging.as_str(), AtFlags::empty());
+    }
+    result
+}
+
+fn verify_publication(new: &File, name: &str, rendered: &[u8]) -> Result<(), DispatchError> {
+    let file = File::from(openat(
+        new,
+        name,
+        OFlags::RDONLY | OFlags::NOFOLLOW | OFlags::NONBLOCK | OFlags::CLOEXEC,
+        Mode::empty(),
+    )?);
+    let meta = file.metadata()?;
+    if !meta.is_file()
+        || meta.uid() != rustix::process::geteuid().as_raw()
+        || meta.mode() & 0o077 != 0
+        || meta.nlink() != 1
+        || meta.len() != rendered.len() as u64
+    {
+        return Err(DispatchError::Configuration);
+    }
+    let mut stored = Vec::with_capacity(rendered.len());
+    file.take(meta.len() + 1).read_to_end(&mut stored)?;
+    if stored != rendered {
+        return Err(DispatchError::Configuration);
+    }
+    Ok(())
 }
 
 fn private_directory(fd: rustix::fd::OwnedFd) -> Result<File, DispatchError> {
@@ -160,6 +196,37 @@ fn reader_mime(raw: &[u8], key: &str, attachment_policy: AttachmentPolicy) -> Ve
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn retry_reuses_the_original_maildir_publication_and_refuses_a_conflict() {
+        let root = std::env::temp_dir().join(format!("postfix-maildir-{}", uuid::Uuid::new_v4()));
+        let tmp = root.join("tmp");
+        let new = root.join("new");
+        std::fs::create_dir(&root).unwrap();
+        std::fs::create_dir(&tmp).unwrap();
+        std::fs::create_dir(&new).unwrap();
+        let tmp_dir = File::open(&tmp).unwrap();
+        let new_dir = File::open(&new).unwrap();
+        let published = new.join("postfix-fixture");
+        let message = b"Subject: First\n\nMessage";
+
+        publish(&tmp_dir, &new_dir, "postfix-fixture", message).unwrap();
+        let original = published.metadata().unwrap();
+        publish(&tmp_dir, &new_dir, "postfix-fixture", message).unwrap();
+        assert_eq!(published.metadata().unwrap().ino(), original.ino());
+
+        let conflict = b"Subject: Other\n\nMessage";
+        assert_eq!(message.len(), conflict.len());
+        assert!(matches!(
+            publish(&tmp_dir, &new_dir, "postfix-fixture", conflict),
+            Err(DispatchError::Configuration)
+        ));
+        assert_eq!(std::fs::read(&published).unwrap(), message);
+        assert_eq!(published.metadata().unwrap().ino(), original.ino());
+        assert_eq!(std::fs::read_dir(&tmp).unwrap().count(), 0);
+        assert_eq!(std::fs::read_dir(&new).unwrap().count(), 1);
+        std::fs::remove_dir_all(root).unwrap();
+    }
 
     #[test]
     fn quarantined_mime_keeps_thread_identity_and_discards_body_and_auth_claim() {
