@@ -23,10 +23,11 @@ mod whatsapp;
 pub use whatsapp::automatic_reply_transport;
 
 pub use capability::google_registry_metadata;
+pub use capability::mcp_oauth::import_v1 as import_v1_mcp_oauth;
 use capability::{
     app_links_http, capability_read_http, capability_registry_http, google_connect,
-    intelligence_http, local_files_http, local_files_waiting_http, memory_service, sites_http,
-    workspace_files_http,
+    intelligence_http, local_files_http, local_files_waiting_http, mcp_oauth, memory_service,
+    sites_http, workspace_files_http,
 };
 pub use conversation::thread_icons;
 use conversation::{
@@ -176,6 +177,8 @@ pub struct AppState {
     push: Option<Arc<push_http::Push>>,
     /// Google connect (start, callback, vault grant); off until startup reads its file.
     google_connect: google_connect::Slot,
+    /// MCP OAuth authorization server; off until startup reads its file.
+    mcp_oauth: mcp_oauth::Slot,
 }
 impl AppState {
     /// Asks every open browser live channel to close (server shutdown), so
@@ -508,6 +511,7 @@ impl AppState {
             live: Arc::default(),
             push: None,
             google_connect: Default::default(),
+            mcp_oauth: Default::default(),
         })
     }
 }
@@ -611,6 +615,9 @@ async fn guard(
     request: axum::extract::Request,
     next: middleware::Next,
 ) -> Response {
+    if mcp_oauth::disabled_route(&state, &request) {
+        return StatusCode::NOT_FOUND.into_response();
+    }
     if let Some(origin) = request.headers().get(header::ORIGIN) {
         if origin.to_str().ok() != Some(state.origin.as_str()) {
             return Error(StatusCode::FORBIDDEN, "origin_rejected", "Origin rejected")
@@ -874,6 +881,7 @@ pub fn router_with_google_catalog(
         .merge(vault_http::router())
         .merge(credentials_http::router())
         .merge(google_connect::router())
+        .merge(mcp_oauth::router())
         .merge(sites_http::router())
         .merge(app_links_http::router())
         .merge(workspace_files_http::router())
