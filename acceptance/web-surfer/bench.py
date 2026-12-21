@@ -147,7 +147,7 @@ def reference(entry, case, vendor, version, chromium=None):
         "--symlink", "usr/lib64", "/lib64", "--symlink", "usr/bin", "/bin",
         "--ro-bind", str(chromium.parent) if chromium else "/opt/google/chrome", "/opt/google/chrome",
         "--ro-bind", "/etc/fonts", "/etc/fonts",
-        "--ro-bind", str(vendor), "/vendor", "--ro-bind", str(HERE / "browser.mjs"), "/browser.mjs",
+        "--ro-bind", str(vendor), "/vendor", "--ro-bind", str(HERE.parent / "browser" / "web-surfer-baseline.mjs"), "/browser.mjs",
         "--proc", "/proc", "--dev", "/dev", "--tmpfs", "/tmp",
         "--chdir", "/tmp", "--setenv", "HOME", "/tmp", "--setenv", "TMPDIR", "/tmp",
         "--", "/usr/bin/time", "-f", "bench-time %U %S %M", "/usr/bin/node", "/browser.mjs",

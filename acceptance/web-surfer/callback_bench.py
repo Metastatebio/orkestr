@@ -99,7 +99,7 @@ def browser_command(options, state):
         "--ro-bind", "/etc/fonts", "/etc/fonts", "--tmpfs", "/dev/shm",
         "--ro-bind", str(options.engine), "/engine", "--ro-bind", str(options.vendor), "/vendor",
         "--ro-bind", str(options.chrome_dir), "/chrome", "--bind", str(state), "/state",
-        "--ro-bind", str(bench.HERE / "surfer.mjs"), "/surfer.mjs",
+        "--ro-bind", str(bench.HERE.parent / "browser" / "web-surfer-callback.mjs"), "/surfer.mjs",
         "--", "/usr/bin/time", "-f", "bench-time %U %S %M", "/usr/bin/node", "/surfer.mjs",
     ]
 
