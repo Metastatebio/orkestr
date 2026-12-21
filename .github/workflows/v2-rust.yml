@@ -373,6 +373,12 @@ jobs:
       format('["orkestr-aws-run-{0}","orkestr-aws-run-{0}-x64"]', github.run_id) || '"ubuntu-24.04"') }}
     # Process-failure tests exercise real deadlines; allow every shard to finish.
     timeout-minutes: 45
+    env:
+      # W2-26: rustc was OOM-killed building the store-sqlite lib test target on
+      # the hosted runner (runs 50815789561, 50822193912, 50862015711). Line
+      # tables keep panic backtraces and cut rustc peak memory; set at job level
+      # so the rust-cache key matches the build.
+      CARGO_PROFILE_DEV_DEBUG: line-tables-only
     strategy:
       # A failing shard must not hide what the others would have reported.
       fail-fast: false
