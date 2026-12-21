@@ -176,7 +176,7 @@ fn an_anchored_reply_is_read_once_and_filters_its_duplicate_update() {
     ];
     for page in [vec![], vec![anchor.clone()]] {
         let rows = project_rows(page, Some(&anchor), &updates, Some(3));
-        assert_eq!(rows.replies, [anchor.clone()]);
+        assert_eq!(rows.replies, std::slice::from_ref(&anchor));
         assert_eq!(rows.updates, updates[1..2]);
         assert_eq!(rows.update_reader_rows, [reader_row(&updates[1])]);
     }
