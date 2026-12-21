@@ -1833,6 +1833,41 @@ async fn owner_notices_and_read_only_mounts_are_coordinator_reviewed() {
         .unwrap();
     assert_eq!(active.status.lifecycle, CapabilityLifecycle::Active);
 
+    // Host-named reads stay T2 outside a confined watcher: a host tool or skill
+    // could mount a directory area, and a watcher with egress could send what it read.
+    for (kind, sequence, permissions) in [
+        ("host_tool", 6180, json!(["fs:read:fixture-evidence"])),
+        (
+            "host_tool",
+            6181,
+            json!(["fs:read:fixture-evidence", "host:deliver:owner-notice"]),
+        ),
+        ("skill", 6182, json!(["fs:read:fixture-evidence"])),
+        (
+            "watcher",
+            6183,
+            json!([
+                "core:read:fixture",
+                "fs:read:fixture-evidence",
+                "net:egress:fixture-site"
+            ]),
+        ),
+    ] {
+        let wider = shaped(
+            &chat,
+            kind,
+            &format!("example.read-{sequence}"),
+            sequence,
+            permissions,
+        );
+        let proposed = store.propose_capability(BROWSER, &wider).await.unwrap();
+        assert_eq!(proposed.required_tier, ReviewTier::T2, "{kind} {sequence}");
+        assert!(matches!(
+            review_t1(&store, &wider, &proposed, sequence, |_| ()).await,
+            Err(EVIDENCE)
+        ));
+    }
+
     // A write mount, any other host effect and a new secret stay T2: no owner
     // signature, no review.
     for (sequence, permissions) in [
@@ -1862,6 +1897,50 @@ async fn owner_notices_and_read_only_mounts_are_coordinator_reviewed() {
             review_t1(&store, &wider, &proposed, sequence, |_| ()).await,
             Err(EVIDENCE)
         ));
+    }
+    store.close().await;
+}
+
+/// A minimal manifest of `kind` with the given ID and permissions (no state, no secrets).
+fn shaped(
+    chat: &ConversationId,
+    kind: &str,
+    id: &str,
+    sequence: u64,
+    permissions: Value,
+) -> CapabilityProposal {
+    edited(&sample(kind, &format!("1.0.{sequence}"), chat), |body| {
+        body["id"] = json!(id);
+        body["permissions"] = permissions.clone();
+        body["state"] = Value::Null;
+        if kind == "host_tool" {
+            body["operations"] =
+                json!([{"name": "run", "permissions": permissions, "input_schema": "run.json"}]);
+        }
+    })
+}
+
+/// The kinds and permissions of the six switched platform packages, as their
+/// `orkestr.yaml` declares them (`capabilities/tests/test_standby_tiers.py` keeps
+/// this file equal to the manifests).
+const STANDBY_TIERS: &str = include_str!("standby_tiers.json");
+
+#[tokio::test]
+async fn the_six_switched_packages_review_at_t1_without_the_owner() {
+    let (_scratch, store, chat, _owner) = fixture().await;
+    let table: std::collections::BTreeMap<String, Value> =
+        serde_json::from_str(STANDBY_TIERS).unwrap();
+    assert_eq!(table.len(), 6);
+    for (index, (id, shape)) in table.iter().enumerate() {
+        let sequence = 6300 + index as u64;
+        let kind = shape["kind"].as_str().unwrap();
+        let package = shaped(&chat, kind, id, sequence, shape["permissions"].clone());
+        let proposed = store.propose_capability(BROWSER, &package).await.unwrap();
+        assert_eq!(proposed.required_tier, ReviewTier::T1, "{id}");
+        let reviewed = review_t1(&store, &package, &proposed, sequence, |_| ())
+            .await
+            .unwrap();
+        assert_eq!(reviewed.required_tier, ReviewTier::T1, "{id}");
     }
     store.close().await;
 }

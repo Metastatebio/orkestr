@@ -77,6 +77,20 @@ class RouteModeTests(RouteCase):
         os.mkfifo(self.root / 'fifo')
         self.assertEqual(fifo.mode(), 'legacy')
 
+    def test_symlinked_directory_means_legacy(self):
+        real = self.root / 'real'
+        real.mkdir(mode=0o755)
+        real.chmod(0o755)
+        (real / 'monitor-route.json').write_text(json.dumps(CORE))
+        (real / 'monitor-route.json').chmod(0o644)
+        (self.root / 'link').symlink_to(real)
+        direct = gateway.Route({'file': str(real / 'monitor-route.json'), 'rows': {GATED: 'row'}}, trusted_uid=UID)
+        linked = gateway.Route({'file': str(self.root / 'link' / 'monitor-route.json'), 'rows': {GATED: 'row'}},
+                               trusted_uid=UID)
+        # The real directory is trusted, so only the lstat of the symlinked directory refuses.
+        self.assertEqual(direct.mode(), 'core')
+        self.assertEqual(linked.mode(), 'legacy')
+
     def test_invalid_content_means_legacy(self):
         for value in (b'', b'{', b'\xff', b'[]', {'mode': 'core'}, {**CORE, 'format': 'other'},
                       {**CORE, 'mode': 'shadow'}, {**CORE, 'extra': 1}, {**CORE, 'changed_at_ms': True},

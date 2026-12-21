@@ -403,6 +403,14 @@ fn tier(
             .as_ref()
             .is_none_or(|installed| !installed.v1().secrets.contains(name))
     });
+    // A watcher that holds only reads and owner or operator effects gets exact pinned
+    // files (the runner refuses directory areas for watchers), and whatever it reads
+    // leaves only toward the owner, the operator or its own state.
+    let confined_watcher = matches!(manifest.kind, CapabilityKind::Watcher { .. })
+        && manifest
+            .permissions
+            .iter()
+            .all(|permission| dispatch::watcher_permission(permission.as_str()));
     let declared_tier = manifest
         .permissions
         .iter()
@@ -415,11 +423,11 @@ fn tier(
             p if p.starts_with("net:egress:") || p.starts_with("credential:read:") => {
                 ReviewTier::T1
             }
-            // A read-only mount the host names (exact files or an area), and a
-            // notice to the owner's own thread through the host ingress.
-            p if p.starts_with("fs:read:") || p == dispatch::OWNER_NOTICE_PERMISSION => {
-                ReviewTier::T1
-            }
+            // Host-named read-only evidence, only for a confined watcher. A host tool or
+            // skill could mount a directory area or pair the read with egress: T2.
+            p if p.starts_with("fs:read:") && confined_watcher => ReviewTier::T1,
+            // A notice to the owner through the Root ingress, which picks the recipient.
+            p if p == dispatch::OWNER_NOTICE_PERMISSION => ReviewTier::T1,
             // Unknown privileges cannot be assumed harmless.
             _ => ReviewTier::T2,
         })

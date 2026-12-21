@@ -12,19 +12,7 @@
   "files": [
     {
       "path": "bin/health",
-      "payload_sha256": "206862b78b64c1b8c637fed25a477006d5bef59e2d14ebed5be721744f9033b8"
-    },
-    {
-      "path": "bin/preview-class",
-      "payload_sha256": "3b18aba4e56b94759ad12e67504580a140a811be5ae91e0e1bc223b3a5a287c8",
-      "source_path": "ops/owner-alerts-20261110/usr/local/bin/orkestr-notify",
-      "source_commit": "be0785413c81a102cb2ff9bd7d3b9dc65479234d",
-      "source_sha256": "9bf07b09ceb6783a8527738f2881327e52525f940dfb91c36e27036c4718bf15",
-      "patched": true
-    },
-    {
-      "path": "schemas/preview-class.json",
-      "payload_sha256": "8dde9fb5948d655a5b03652b80a9a0033e6afd7434d7d7bb3ef20a2bba60f75e"
+      "payload_sha256": "6dae03d4bdc7911d31cf90d71b9754eb63687de546bb3a2608d27f1b5cee3804"
     },
     {
       "path": "bin/deliver-immediate",

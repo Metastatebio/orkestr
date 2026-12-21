@@ -72,8 +72,8 @@ require review at the resulting tier.
 | Tier | Scope | Review |
 |---|---|---|
 | T0 | Skill text and read-only watchers scoped to the proposing chat | CI and independent automated review |
-| T1 | New host-tool operations, egress, credential reads, read-only host mounts (`fs:read:`), cross-chat effects, and owner alerts and notices (`core:deliver:operator-alert`, `host:deliver:owner-notice`) | Coordinator and independent review |
-| T2 | Root, spending, sending as the owner, credential writes or new secrets, train or broker changes, and bio-domain work | Direct owner approval |
+| T1 | New host-tool operations, egress, credential reads, cross-chat effects, owner alerts and notices (`core:deliver:operator-alert`, `host:deliver:owner-notice`), and Host-pinned read-only files (`fs:read:`) for a watcher whose other permissions are only reads and owner or operator effects | Coordinator and independent review |
+| T2 | Root, spending, sending as the owner, credential writes or new secrets, train or broker changes, `fs:read:` in a host tool, skill or non-confined watcher, any unrecognised permission, and bio-domain work | Direct owner approval |
 
 The lifecycle is `proposed → reviewed → installed → active ↔ disabled → retired`.
 The train installs reviewed packages. Health gates activation. Disabling
