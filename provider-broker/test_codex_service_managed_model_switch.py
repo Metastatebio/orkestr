@@ -71,7 +71,7 @@ class ModelSwitchRunner(unittest.TestCase):
         class FakeCore:
             starts = 0
 
-            def core_call(self, path, body):
+            def core_call(self, path, body, *, deadline=None):
                 if path == gateway.CORE_CALL_CLAIM:
                     return {'claim': claim}
                 self.settlement = body

@@ -281,7 +281,7 @@ class CoreHttp:
         self.authority_uid, self.timeout = authority_uid, timeout
         self.selected = selected
 
-    def _connect(self):
+    def _connect(self, deadline=None):
         reason = 'capability_core_peer'
         parent = self.path.parent
         for directory in (parent, *parent.parents):
@@ -295,7 +295,9 @@ class CoreHttp:
                 and stat.S_IMODE(info.st_mode) == 0o600, reason)
         stream = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
         try:
-            stream.settimeout(self.timeout)
+            timeout = self.timeout if deadline is None else deadline - time.monotonic()
+            require(timeout > 0, 'capability_core_unavailable')
+            stream.settimeout(timeout)
             stream.connect(str(self.path))
             _, uid, _ = struct.unpack('3i', stream.getsockopt(socket.SOL_SOCKET, socket.SO_PEERCRED, 12))
             require(uid == self.authority_uid, reason)
@@ -321,10 +323,24 @@ class CoreHttp:
     def _get(self, path, grant):
         return self._request('GET', path, grant)
 
-    def _request(self, method, path, grant=None, bearer=None, value=None, settle_token=None):
+    def _request(self, method, path, grant=None, bearer=None, value=None, settle_token=None, deadline=None):
         connection = http.client.HTTPConnection('localhost', timeout=self.timeout)
+        timer = None
         try:
-            connection.sock = self._connect()
+            stream = self._connect(deadline)
+            connection.sock = stream
+            if deadline is not None:
+                # Bound the entire exchange, including a response arriving in pieces.
+                def interrupt():
+                    try:
+                        stream.shutdown(socket.SHUT_RDWR)
+                    except OSError:
+                        pass
+
+                remaining = deadline - time.monotonic()
+                require(remaining > 0, 'capability_core_unavailable')
+                timer = threading.Timer(remaining, interrupt)
+                timer.start()
             connection.putrequest(method, path, skip_accept_encoding=True)
             connection.putheader('Accept', 'application/json')
             if grant is not None:
@@ -340,9 +356,14 @@ class CoreHttp:
             connection.endheaders(body)
             response = connection.getresponse()
             body = response.read(MAX_CORE_BODY + 1)
+            if deadline is not None:
+                require(time.monotonic() < deadline, 'capability_core_unavailable')
         except (OSError, http.client.HTTPException):
             raise Refused('capability_core_unavailable') from None
         finally:
+            if timer is not None:
+                timer.cancel()
+                timer.join()
             connection.close()
         if response.status == 409 and path == dispatch.SETTLE:
             raise dispatch.SettlementConflict('capability_core_denied')
@@ -350,11 +371,14 @@ class CoreHttp:
         require(response.status == 200 and len(body) <= MAX_CORE_BODY, 'capability_core_unavailable')
         return _json(body, 'capability_registry_reply')
 
-    def core_call(self, path, value):
+    def core_call(self, path, value, *, deadline=None):
         require(self.selected is not None and self.selected == self.DISPATCH_VERSION,
                 'capability_dispatch_unavailable')
+        request_deadline = time.monotonic() + self.timeout
+        if deadline is not None:
+            request_deadline = min(request_deadline, deadline)
         bearer = _hex(dispatch.broker_credential(), 64, 'capability_credentials_custody')
-        return self._request('POST', path, bearer=bearer, value=value)
+        return self._request('POST', path, bearer=bearer, value=value, deadline=request_deadline)
 
     def authorize(self, conversation, call):
         raise Refused('capability_dispatch_unavailable')
@@ -833,6 +857,8 @@ def validate_in_subprocess(schema, arguments, deadline_ms):
 
 RUNNER_ENV = {'PATH': '/usr/sbin:/usr/bin', 'LANG': 'C.UTF-8'}
 STOP_BUDGET_S = 5
+# Leave the poller time to release its snapshot and exit before the manager joins.
+SHUTDOWN_JOIN_MARGIN_S = 0.25
 NFT = '/usr/sbin/nft'
 SLICE = 'system.slice'
 CGROUPS = Path('/sys/fs/cgroup') / SLICE
@@ -1188,7 +1214,7 @@ class SystemdRunner:
                 try:
                     snapshot.gate.unlink(missing_ok=True)
                 finally:
-                    if self.halt(unit, process):
+                    if self.halt(unit, process, job.shutdown_deadline):
                         del self.unconfirmed[unit]
                         snapshot.retained = delivery is not None
             require(unit not in self.unconfirmed, 'capability_runner_unknown')
@@ -1220,9 +1246,11 @@ class SystemdRunner:
                 continue
         return None
 
-    def halt(self, unit, process):
+    def halt(self, unit, process, shutdown_deadline=None):
         """Fence the launcher, stop this unit and require an empty cgroup."""
         deadline = time.monotonic() + STOP_BUDGET_S
+        if shutdown_deadline is not None:
+            deadline = min(deadline, shutdown_deadline - CORE_TIMEOUT_S)
         completed = process.poll() == 0
         try:
             if process.returncode is None:
@@ -1443,6 +1471,7 @@ class Job:
         self.done = threading.Event()
         self.value = self.error = self.gate = None
         self.cancelled = threading.Event()
+        self.shutdown_deadline = None
         self.dispatched = False
         self.thread = threading.Thread(target=self._run, name='capability-gateway', daemon=True)
 
@@ -1456,8 +1485,10 @@ class Job:
         finally:
             self.done.set()
 
-    def cancel(self):
+    def cancel(self, shutdown_deadline=None):
         with self.lock:
+            if shutdown_deadline is not None:
+                self.shutdown_deadline = shutdown_deadline
             self.cancelled.set()
             if self.gate is not None:
                 try:
@@ -1476,6 +1507,7 @@ class Gateway:
         self.journal = None if recovery_only else journal
         self.lock = threading.Lock()
         self.stopping = threading.Event()
+        self.shutdown_deadline = None
         self.workers = []
         self.jobs = []
         self.watcher_job = None
@@ -1500,13 +1532,16 @@ class Gateway:
 
     def close(self):
         with self.lock:
+            if self.shutdown_deadline is None:
+                self.shutdown_deadline = time.monotonic() + 2 * STOP_BUDGET_S
+            deadline = self.shutdown_deadline
             self.stopping.set()
             jobs = list(self.jobs)
-            active = (self.watcher_job, self.core_call_job)
-        deadline = time.monotonic() + 2 * STOP_BUDGET_S
-        for job in active:
-            if job is not None:
-                job.cancel()
+            watcher, core_call = self.watcher_job, self.core_call_job
+        if core_call is not None:
+            core_call.cancel(deadline - SHUTDOWN_JOIN_MARGIN_S)
+        if watcher is not None:
+            watcher.cancel()
         for job in jobs:
             if job.thread.is_alive():
                 job.cancel()
@@ -1548,7 +1583,7 @@ class Gateway:
             job = Job(self, None, None, None, None, deadline)
             with self.lock:
                 if self.stopping.is_set():
-                    job.cancel()
+                    job.cancel(self.shutdown_deadline - SHUTDOWN_JOIN_MARGIN_S)
                 self.core_call_job = job
             outcome, result = 'failed', None
             try:
@@ -1577,9 +1612,17 @@ class Gateway:
             if result is not None and len(canonical(result)) > MAX_CORE_CALL_RESULT:
                 outcome, result = 'failed', None
             settlement = {'id': invocation, 'claim': claim_id, 'outcome': outcome, 'result': result}
-            for _ in range(2):
+            for attempts_left in (2, 1):
+                attempt_deadline = None
+                if job.shutdown_deadline is not None:
+                    now = time.monotonic()
+                    remaining = job.shutdown_deadline - now
+                    if remaining <= 0:
+                        break
+                    # Preserve time for a retry if the first exchange times out.
+                    attempt_deadline = now + min(CORE_TIMEOUT_S, remaining / attempts_left)
                 try:
-                    reply = self.core.core_call(CORE_CALL_SETTLE, settlement)
+                    reply = self.core.core_call(CORE_CALL_SETTLE, settlement, deadline=attempt_deadline)
                     require(reply == {'settled': True}, 'capability_settlement_unknown')
                     break
                 except Refused:

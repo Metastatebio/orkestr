@@ -989,7 +989,7 @@ class CoreCallTests(unittest.TestCase):
         settlements = []
         launched = []
 
-        def core_call(path, value):
+        def core_call(path, value, *, deadline=None):
             if path == gateway.CORE_CALL_CLAIM:
                 # Close starts while the claim request is still in flight.
                 service.close()
@@ -1008,6 +1008,41 @@ class CoreCallTests(unittest.TestCase):
         self.assertEqual(settlements, [(gateway.CORE_CALL_SETTLE, {
             'id': claim['id'], 'claim': claim['claim'], 'outcome': 'cancelled', 'result': None,
         })])
+
+    def test_slow_stop_and_settlement_retry_fit_the_gateway_shutdown_budget(self):
+        running = threading.Event()
+        clock = SimpleNamespace(now=0.0)
+        settlements = []
+
+        def core_call(path, value, *, deadline=None):
+            if path == gateway.CORE_CALL_CLAIM:
+                return {'claim': claim}
+            self.assertEqual(path, gateway.CORE_CALL_SETTLE)
+            self.assertEqual(value['outcome'], 'cancelled')
+            clock.now += (gateway.CORE_TIMEOUT_S if deadline is None
+                          else min(gateway.CORE_TIMEOUT_S, deadline - clock.now))
+            settlements.append(clock.now)
+            if len(settlements) == 1:
+                raise Refused('capability_core_unavailable')
+            return {'settled': True}
+
+        def run(plan, snapshot, invocation, conversation, arguments, deadline, job):
+            running.set()
+            self.assertTrue(job.cancelled.wait(5))
+            clock.now += gateway.STOP_BUDGET_S
+            return 'cancelled', None
+
+        service, claim = self.claimed_call(core_call, run)
+        worker = threading.Thread(target=service.run_core_call)
+        service.workers.append(worker)
+        with patch.object(gateway.time, 'monotonic', lambda: clock.now):
+            worker.start()
+            try:
+                self.assertTrue(running.wait(5))
+            finally:
+                service.close()
+        self.assertEqual(len(settlements), 2)
+        self.assertLess(settlements[-1], 2 * gateway.STOP_BUDGET_S)
 
     def test_core_call_poller_starts_and_joins_with_gateway(self):
         claimed = threading.Event()
@@ -1052,7 +1087,7 @@ class CoreCallTests(unittest.TestCase):
                          'operation': 'read', 'arguments': {}, 'package': evidence(seed='1' if matches else '2'),
                          'deadline_ms': int(time.time() * 1000) + 10_000, 'claim': claim_id}
 
-                def core_call(path, value):
+                def core_call(path, value, *, deadline=None):
                     if path == gateway.CORE_CALL_CLAIM:
                         self.assertEqual(value, {})
                         return {'claim': claim}
