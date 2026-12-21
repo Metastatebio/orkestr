@@ -6,11 +6,19 @@ the record and its presentation relative to training. Pages use the existing
 isolated browser origin. No network resources or accounts are required.
 
 The shared harness supplies scheduling, verification, the model-free browser
-reference, and cold and warm callback runs. The baseline uses field-label
+reference, and callback runs with empty or restored workflow state. The baseline uses field-label
 patterns supplied in the casebook. Both fixture editions take the static
 observation path and send the visible document to the answer callback. Model
 arms receive the prompt, URL and field names, with the casebook and expected
 answers kept on the verifier side.
+
+The static observation path sends the current page to the same answer callback
+in both schedules and never applies a learned hint. The report marks the
+learned-memory comparison as **unmeasured**, including when restored snapshot
+hashes verify. The measured model callback path was **no-go** against the
+model-free reference in the initial run. That result applies to static
+callbacks. The report's `static_callback_comparison` compares the model-free
+reference and the empty-state callback runs.
 
 ```sh
 export PYTHONDONTWRITEBYTECODE=1

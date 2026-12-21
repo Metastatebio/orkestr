@@ -244,6 +244,28 @@ def compare(report):
             "baseline_to_warm_duration_reduction": duration, "baseline_to_warm_cost_reduction": cost}
 
 
+def compare_static_callbacks(report):
+    """Compare the model-free reference with the measured static callback path."""
+    groups = {arm: {} for arm in ("baseline", "surfer-cold")}
+    for row in report["runs"]:
+        case, arm, rep = row["run_id"].split("/")
+        if arm in groups:
+            groups[arm][case, rep] = row
+    baseline, cold = groups["baseline"], groups["surfer-cold"]
+    pairs = [(row, cold[key]) for key, row in baseline.items()
+             if row["verified_completion"] and key in cold and cold[key]["verified_completion"]]
+    duration = bench.reduction(pairs, lambda row: row["elapsed_ms"])
+    cost = bench.reduction(pairs, lambda row: row["usage"]["cost_usd_micros"])
+    complete = len(baseline) == len(cold) == 20
+    correct = report["summary"]["surfer-cold"]["verified"] >= max(18, report["summary"]["baseline"]["verified"])
+    isolated = all(row["permission_violations"] == 0 for row in (*baseline.values(), *cold.values()))
+    efficient = any(value is not None and value >= 0.30 for value in (duration, cost))
+    decision = "go" if correct and isolated and efficient else "no-go"
+    return {"decision": decision if complete else "insufficient_comparable_runs",
+            "scope": "static_model_callback", "paired_verified": len(pairs),
+            "baseline_to_cold_duration_reduction": duration, "baseline_to_cold_cost_reduction": cost}
+
+
 def smoke_fixture(options):
     case = CASES[options.smoke]
     if case.get("fixture_read") != "static":
@@ -318,7 +340,10 @@ def main():
             print(entry["run_id"], bench.verified(entry, CASES[case], row), row["elapsed_ms"],
                   row["usage"]["model_calls"], row["failure"], flush=True)
     report = bench.score([scored_path], [training_path])
-    report["model_free_baseline_comparison"] = compare(report)
+    if report["gate"]["decision"] == "unmeasured":
+        report["static_callback_comparison"] = compare_static_callbacks(report)
+    else:
+        report["model_free_baseline_comparison"] = compare(report)
     (args.output / "report.json").write_text(json.dumps(report, indent=2) + "\n")
 
 

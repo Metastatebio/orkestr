@@ -336,7 +336,9 @@ def score(paths, training_paths=()):
     missing = list(entries.keys() - scored.keys())
     return {
         "suite_sha256": SUITE, "summary": summary, "missing_run_ids": sorted(missing),
-        "gate": gate(scored.values(), training, not missing),
+        "gate": ({"decision": "unmeasured", "reason": "static_observation_has_no_memory_replay"}
+                 if all(case.get("fixture_read") == "static" for case in CASES)
+                 else gate(scored.values(), training, not missing)),
         "runs": [{**row, "verified_completion": passed}
                  for _, row, passed in scored.values()],
         "training_runs": [{**row, "verified_completion": passed} for _, row, passed in training.values()],
