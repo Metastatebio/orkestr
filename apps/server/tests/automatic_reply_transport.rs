@@ -628,3 +628,47 @@ async fn pre_send_admission_withdraws_work_after_its_approval_is_missing() {
     assert!(!rows[0].attempted);
     c.cleanup().await;
 }
+
+#[tokio::test]
+async fn an_attempt_reserved_but_never_written_retries_under_a_new_attempt() {
+    let c = Case::new(true).await;
+    let scope = c.provision_whatsapp().await;
+    let reply = WhatsAppReply {
+        owner: &c.owner,
+        conversation: &c.conversation,
+        scope: &scope,
+        input_id: c.input,
+        effect: &EventId(Uuid::new_v4()),
+        text: "never written",
+    };
+    let peer = c.install_peer().await;
+    let transport = whatsapp(&c, &peer);
+    ready(&transport, &peer, 1).await;
+    let ids = transport.queue(&reply).await.unwrap();
+    // The attempt is committed, then the second Store step fails before any write.
+    let pending = c
+        .bound
+        .begin_whatsapp_attempt(&c.token, &c.producer, &peer, &ids[0], None)
+        .await
+        .unwrap();
+    let first_attempt = pending.dispatch().attempt_id.clone();
+    assert!(
+        transport
+            .release_unwritten(&pending.dispatch().scope, &ids[0], &first_attempt)
+            .await
+    );
+    drop(pending);
+    // It waits to retry instead of staying in flight on the live connection.
+    assert!(matches!(
+        transport
+            .send(&ids[0], |_| panic!("written before the retry was due"))
+            .await,
+        Err(RuntimeStoreError::Fenced)
+    ));
+    tokio::time::sleep(Duration::from_millis(1200)).await;
+    let mut writes = Vec::new();
+    let send = send_whatsapp(&transport, &ids[0], &mut writes).await;
+    assert_ne!(send["attempt_id"], json!(first_attempt));
+    assert_eq!(writes.len(), 1);
+    c.cleanup().await;
+}
