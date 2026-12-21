@@ -1088,7 +1088,17 @@ async fn a_chat_created_after_the_cut_gets_its_own_route_and_grant() {
     let authority = wait_authority(&route).await;
     let shared = route.egress().unwrap().shared().clone();
 
-    assert!(!whatsapp_chat_enrollable(&h.store, ACCOUNT).await.unwrap());
+    let (owner, _) = h
+        .store
+        .credentials("synthetic-owner")
+        .await
+        .unwrap()
+        .unwrap();
+    // Isolated from every other test: the registry is keyed by this store's owner.
+    register_default_egress_policy(&owner.to_string(), ACCOUNT, None);
+    assert!(!whatsapp_chat_enrollable(&h.store, &owner, ACCOUNT)
+        .await
+        .unwrap());
 
     let template: ManifestEgressPolicy = serde_json::from_value(json!({
         "selector_sha256": "d".repeat(64), "owner_only_verified": true,
@@ -1099,15 +1109,11 @@ async fn a_chat_created_after_the_cut_gets_its_own_route_and_grant() {
         "footer_suppressed": false, "acknowledgement": null
     }))
     .unwrap();
-    register_default_egress_policy(ACCOUNT, Some(template));
-    assert!(whatsapp_chat_enrollable(&h.store, ACCOUNT).await.unwrap());
-
-    let (owner, _) = h
-        .store
-        .credentials("synthetic-owner")
+    register_default_egress_policy(&owner.to_string(), ACCOUNT, Some(template));
+    assert!(whatsapp_chat_enrollable(&h.store, &owner, ACCOUNT)
         .await
-        .unwrap()
-        .unwrap();
+        .unwrap());
+
     let conversation = Uuid::new_v4().to_string();
     sqlx::query("INSERT INTO conversations(id,owner_id,standalone) VALUES(?,?,1)")
         .bind(&conversation)

@@ -387,6 +387,7 @@ async fn apply_core(
         .validate(&manifest)
         .map_err(|_| "handover_invalid")?;
     orkestr_v2_store_sqlite::whatsapp_switch::register_default_egress_policy(
+        &manifest.owner_id,
         &manifest.account_id,
         manifest.default_egress_policy.clone(),
     );

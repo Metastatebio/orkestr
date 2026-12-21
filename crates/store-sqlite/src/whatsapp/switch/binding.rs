@@ -19,28 +19,46 @@ use std::{collections::BTreeMap, sync::Mutex};
 static DEFAULT_POLICIES: Mutex<BTreeMap<String, ManifestEgressPolicy>> =
     Mutex::new(BTreeMap::new());
 
-/// Remember the manifest's default egress policy for the account's chats
-/// created later (`None` forgets it). The route selector registers it at every
-/// Core start, so it is never stale across a restart.
-pub fn register_default_egress_policy(account: &str, policy: Option<ManifestEgressPolicy>) {
+fn policy_key(owner: &str, account: &str) -> String {
+    format!("{owner}/{account}")
+}
+
+/// Remember the manifest's default egress policy for the owner's chats on
+/// the account created later (`None` forgets it). The route selector
+/// registers it at every Core start, so it is never stale across a restart.
+/// It is keyed by owner and account, so unrelated stores never share one.
+pub fn register_default_egress_policy(
+    owner: &str,
+    account: &str,
+    policy: Option<ManifestEgressPolicy>,
+) {
     let mut policies = DEFAULT_POLICIES.lock().unwrap();
+    let key = policy_key(owner, account);
     match policy {
-        Some(policy) => policies.insert(account.to_owned(), policy),
-        None => policies.remove(account),
+        Some(policy) => policies.insert(key, policy),
+        None => policies.remove(&key),
     };
 }
 
 /// Whether a chat created now can be enrolled: with an open cut the
 /// manifest must have supplied a default egress policy. Checked before the
 /// WhatsApp group exists, so a refusal never orphans one.
-pub async fn whatsapp_chat_enrollable(store: &Store, account: &str) -> Result<bool> {
+pub async fn whatsapp_chat_enrollable(
+    store: &Store,
+    owner: &OwnerId,
+    account: &str,
+) -> Result<bool> {
     let mut tx = store.pool.begin().await.map_err(db)?;
     let open = open_cut_in(&mut tx, account).await.map_err(runtime)?;
-    Ok(open.is_none() || default_policy(account).is_some())
+    Ok(open.is_none() || default_policy(&owner.to_string(), account).is_some())
 }
 
-fn default_policy(account: &str) -> Option<ManifestEgressPolicy> {
-    DEFAULT_POLICIES.lock().unwrap().get(account).cloned()
+fn default_policy(owner: &str, account: &str) -> Option<ManifestEgressPolicy> {
+    DEFAULT_POLICIES
+        .lock()
+        .unwrap()
+        .get(&policy_key(owner, account))
+        .cloned()
 }
 use orkestr_v2_application::{Result, StoreError};
 use serde::Serialize;
@@ -130,7 +148,7 @@ impl Store {
             let template = binding
                 .egress_policy
                 .clone()
-                .or_else(|| default_policy(account_id));
+                .or_else(|| default_policy(&owner, account_id));
             let Some(template) = template else {
                 return Err(StoreError::Conflict);
             };
@@ -500,7 +518,7 @@ mod tests {
         let new = binding("fixture-binding-new", "fixture-group-new@g.us", &fresh);
 
         // No template: the chat is refused and nothing is enrolled.
-        register_default_egress_policy(ACCOUNT, None);
+        register_default_egress_policy(&owner.to_string(), ACCOUNT, None);
         assert!(matches!(
             store.enroll_whatsapp_binding(ACCOUNT, &owner, &new).await,
             Err(StoreError::Conflict)
@@ -511,12 +529,12 @@ mod tests {
         );
 
         // With the manifest's template it joins the same cut with its policy.
-        register_default_egress_policy(ACCOUNT, Some(template()));
+        register_default_egress_policy(&owner.to_string(), ACCOUNT, Some(template()));
         store
             .enroll_whatsapp_binding(ACCOUNT, &owner, &new)
             .await
             .unwrap();
-        register_default_egress_policy(ACCOUNT, None);
+        register_default_egress_policy(&owner.to_string(), ACCOUNT, None);
         let cut = store
             .whatsapp_open_export_cut(ACCOUNT)
             .await

@@ -317,6 +317,7 @@ pub(super) async fn create(
         if provision.chat_id.is_none()
             && !orkestr_v2_store_sqlite::whatsapp_switch::whatsapp_chat_enrollable(
                 &state.store,
+                &owner,
                 &route.account,
             )
             .await
