@@ -1,6 +1,7 @@
 //! Core owns capability versions, scoped grants and audit. Trusted issuers
 //! sign lifecycle actions and keep the referenced records in their custody.
 mod access;
+pub mod core_calls;
 pub mod dispatch;
 mod governance;
 mod lifecycle;

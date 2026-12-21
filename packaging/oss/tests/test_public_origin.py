@@ -257,43 +257,61 @@ class SharedRuleTests(unittest.TestCase):
         self.assertTrue(all(copies))
         self.assertEqual(copies[0].group(0), copies[1].group(0))
 
-    def test_both_copies_accept_and_refuse_the_same_values(self):
+    def test_canonical_origin_fixtures_cover_both_entry_points(self):
         import sys
         sys.path.insert(0, str(HERE.parent / 'service'))
         try:
             import prepare
         finally:
             sys.path.remove(str(HERE.parent / 'service'))
-        values = self.ACCEPTED + (
-            'http://127.0.0.1:8080/', 'https://Orkestr.Example.TEST/', 'https://orkestr.example.test:443',
-            'https://localhost:9443', 'https://10.0.0.5', 'http://orkestr.example.test', 'http://localhost:19822',
+
+        accepted = tuple((value, value) for value in self.ACCEPTED) + (
+            ('http://127.0.0.1:8080/', 'http://127.0.0.1:8080'),
+            ('https://Orkestr.Example.TEST/', 'https://orkestr.example.test'),
+            ('https://orkestr.example.test:443', 'https://orkestr.example.test'),
+            ('https://localhost:9443', 'https://localhost:9443'),
+            ('https://10.0.0.5', 'https://10.0.0.5'),
+            ('http://127.0.0.1:65535', 'http://127.0.0.1:65535'),
+            ('https://orkestr.example.test:65535', 'https://orkestr.example.test:65535'),
+        )
+        refused = (
+            'http://orkestr.example.test', 'http://localhost:19822',
             'http://192.168.1.20:19822', 'http://[::1]:19822', 'http://0.0.0.0:19822', 'https://0.0.0.0',
             'http://127.0.0.1', 'http://127.0.0.1:80', 'http://127.0.0.1:0', 'http://127.0.0.1:080',
             'http://127.0.0.1:65536', 'https://orkestr.example.test:0', 'https://orkestr.example.test:99999',
             'https://orkestr.example.test/app', 'https://orkestr.example.test?x=1', 'https://orkestr.example.test#f',
             'https://user@orkestr.example.test', 'https://orkestr.example.test//', 'https://-bad.example.test',
             'https://*.example.test', 'https://ex\u00e4mple.test', 'ftp://orkestr.example.test', 'HTTP://127.0.0.1:8080',
-            'https://orkestr.example.test\n', ' https://orkestr.example.test', 'https://' + 'a' * 300, '', None, 19822)
-        for value in values:
-            with self.subTest(value=value):
-                self.assertEqual(origin.canonical_origin(value), prepare.canonical_origin(value))
-        refused = [value for value in values if prepare.canonical_origin(value) is None]
-        self.assertGreater(len(refused), 25)
-
-    def test_docker_setting_and_service_plan_use_the_same_rule(self):
-        import sys
-        sys.path.insert(0, str(HERE.parent / 'service'))
-        try:
-            import prepare
-        finally:
-            sys.path.remove(str(HERE.parent / 'service'))
+            'https://orkestr.example.test\n', ' https://orkestr.example.test', 'https://' + 'a' * 300, '', None, 19822,
+        )
         with tempfile.TemporaryDirectory() as scratch:
             root = Path(scratch).resolve()
-            for value in self.ACCEPTED:
+
+            def service(value):
+                return prepare.settings(root / 'home', value, 19822, 995,
+                                        root / 'package')['environment']['ORKESTR_V2_ORIGIN']
+
+            for value, expected in accepted:
                 with self.subTest(value=value):
-                    accepted = origin.public_origin({'ORKESTR_PUBLIC_URL': value})
-                    plan = prepare.settings(root / 'home', accepted, 19822, 995, root / 'package')
-                    self.assertEqual(plan['environment']['ORKESTR_V2_ORIGIN'], accepted)
+                    self.assertEqual(origin.canonical_origin(value), expected)
+                    self.assertEqual(prepare.canonical_origin(value), expected)
+                    self.assertEqual(origin.public_origin({'ORKESTR_PUBLIC_URL': value}), expected)
+                    self.assertEqual(service(expected), expected)
+                    if value != expected:
+                        with self.assertRaisesRegex(RuntimeError, 'exact HTTPS origin'):
+                            service(value)
+
+            for value in refused:
+                with self.subTest(value=value):
+                    self.assertIsNone(origin.canonical_origin(value))
+                    self.assertIsNone(prepare.canonical_origin(value))
+                    with self.assertRaisesRegex(RuntimeError, 'exact HTTPS origin'):
+                        service(value)
+                    if value != '':
+                        with self.assertRaises(ValueError):
+                            origin.public_origin({'ORKESTR_PUBLIC_URL': value})
+                    else:
+                        self.assertEqual(origin.public_origin({'ORKESTR_PUBLIC_URL': value}), origin.DEFAULT)
 
     def test_provider_broker_trusts_every_accepted_address(self):
         import sys

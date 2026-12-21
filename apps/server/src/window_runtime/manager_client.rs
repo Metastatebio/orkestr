@@ -46,6 +46,21 @@ pub(crate) use workspace_command::{RootCommand, RootCommandReceipt};
 const MAX_FRAME: usize = 8192;
 const INTEGER_LIMIT: u64 = 1 << 53;
 
+/// A refusal code is a closed static token. Anything else is dropped rather
+/// than refused: a diagnostic never turns a refusal into a protocol error.
+fn closed_code(value: &Value) -> Option<String> {
+    value
+        .as_str()
+        .filter(|code| {
+            !code.is_empty()
+                && code.len() <= 64
+                && code
+                    .bytes()
+                    .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'_')
+        })
+        .map(str::to_owned)
+}
+
 pub use wire::ManagerError;
 type Result<T> = std::result::Result<T, ManagerError>;
 

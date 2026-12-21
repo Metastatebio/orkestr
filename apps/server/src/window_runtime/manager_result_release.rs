@@ -73,20 +73,6 @@ fn refused_reply(value: &Value) -> Option<ResultRefused> {
     Some(ResultRefused::Manager { reason })
 }
 
-/// A refusal code is a closed static token (the manager sends nothing else).
-fn closed_code(value: &Value) -> Option<String> {
-    value
-        .as_str()
-        .filter(|code| {
-            !code.is_empty()
-                && code.len() <= 64
-                && code
-                    .bytes()
-                    .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'_')
-        })
-        .map(str::to_owned)
-}
-
 /// Read `managed_poll` as proof of whether Root authorized this completed
 /// operation's result. A manager that does not report it proves nothing.
 fn result_authorized(r: &Value, operation_id: &str, run_id: &Value) -> Result<bool> {

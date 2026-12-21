@@ -267,6 +267,9 @@ impl Store {
         call: &DispatchStart,
         boot_id: Uuid,
     ) -> Result<DispatchAuthorization> {
+        if call.id.as_str() == super::core_calls::MODEL {
+            return Err(ResourceError::NotFound);
+        }
         self.check_capability_lock_operations()?;
         if boot_id.is_nil()
             || call.invocation.is_nil()

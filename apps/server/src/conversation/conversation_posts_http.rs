@@ -139,7 +139,7 @@ async fn list(
     Ok(Json(page).into_response())
 }
 
-fn coordinator_work(post: &ConversationPost) -> bool {
+pub(crate) fn coordinator_work(post: &ConversationPost) -> bool {
     post.author.as_str() == "coordinator"
         && matches!(
             post.label.as_str(),

@@ -43,7 +43,7 @@ import threading
 import time
 import uuid
 
-from . import capability_dispatch as dispatch
+from . import capability_dispatch as dispatch, model_switch_runner
 from .contract import Refused, canonical, identifier, require, unique
 
 FAMILY = 'orkestr_capability'
@@ -76,6 +76,9 @@ MAX_SCHEMA = 65536
 MAX_SCHEMA_DEPTH = 16
 MAX_ARGUMENTS = 8192
 MAX_RESULT = 6000
+MAX_CORE_CALL_RESULT = 4 * 1024 * 1024
+CORE_CALL_CLAIM = '/internal/v1/capability-calls/claim'
+CORE_CALL_SETTLE = '/internal/v1/capability-calls/settle'
 OPERATOR_ALERT_PERMISSION = 'core:deliver:operator-alert'
 OWNER_NOTICE_PERMISSION = 'host:deliver:owner-notice'
 OWNER_NOTICE_SOCKET = '/run/orkestr/owner-notice.sock'
@@ -283,7 +286,7 @@ class CoreHttp:
         self.authority_uid, self.timeout = authority_uid, timeout
         self.selected = selected
 
-    def _connect(self):
+    def _connect(self, deadline=None):
         reason = 'capability_core_peer'
         parent = self.path.parent
         for directory in (parent, *parent.parents):
@@ -297,7 +300,9 @@ class CoreHttp:
                 and stat.S_IMODE(info.st_mode) == 0o600, reason)
         stream = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
         try:
-            stream.settimeout(self.timeout)
+            timeout = self.timeout if deadline is None else deadline - time.monotonic()
+            require(timeout > 0, 'capability_core_unavailable')
+            stream.settimeout(timeout)
             stream.connect(str(self.path))
             _, uid, _ = struct.unpack('3i', stream.getsockopt(socket.SOL_SOCKET, socket.SO_PEERCRED, 12))
             require(uid == self.authority_uid, reason)
@@ -323,10 +328,24 @@ class CoreHttp:
     def _get(self, path, grant):
         return self._request('GET', path, grant)
 
-    def _request(self, method, path, grant=None, bearer=None, value=None, settle_token=None):
+    def _request(self, method, path, grant=None, bearer=None, value=None, settle_token=None, deadline=None):
         connection = http.client.HTTPConnection('localhost', timeout=self.timeout)
+        timer = None
         try:
-            connection.sock = self._connect()
+            stream = self._connect(deadline)
+            connection.sock = stream
+            if deadline is not None:
+                # Bound the entire exchange, including a response arriving in pieces.
+                def interrupt():
+                    try:
+                        stream.shutdown(socket.SHUT_RDWR)
+                    except OSError:
+                        pass
+
+                remaining = deadline - time.monotonic()
+                require(remaining > 0, 'capability_core_unavailable')
+                timer = threading.Timer(remaining, interrupt)
+                timer.start()
             connection.putrequest(method, path, skip_accept_encoding=True)
             connection.putheader('Accept', 'application/json')
             if grant is not None:
@@ -342,15 +361,29 @@ class CoreHttp:
             connection.endheaders(body)
             response = connection.getresponse()
             body = response.read(MAX_CORE_BODY + 1)
+            if deadline is not None:
+                require(time.monotonic() < deadline, 'capability_core_unavailable')
         except (OSError, http.client.HTTPException):
             raise Refused('capability_core_unavailable') from None
         finally:
+            if timer is not None:
+                timer.cancel()
+                timer.join()
             connection.close()
         if response.status == 409 and path == dispatch.SETTLE:
             raise dispatch.SettlementConflict('capability_core_denied')
         require(response.status not in (401, 403, 404, 409), 'capability_core_denied')
         require(response.status == 200 and len(body) <= MAX_CORE_BODY, 'capability_core_unavailable')
         return _json(body, 'capability_registry_reply')
+
+    def core_call(self, path, value, *, deadline=None):
+        require(self.selected is not None and self.selected == self.DISPATCH_VERSION,
+                'capability_dispatch_unavailable')
+        request_deadline = time.monotonic() + self.timeout
+        if deadline is not None:
+            request_deadline = min(request_deadline, deadline)
+        bearer = _hex(dispatch.broker_credential(), 64, 'capability_credentials_custody')
+        return self._request('POST', path, bearer=bearer, value=value, deadline=request_deadline)
 
     def authorize(self, conversation, call):
         raise Refused('capability_dispatch_unavailable')
@@ -829,6 +862,8 @@ def validate_in_subprocess(schema, arguments, deadline_ms):
 
 RUNNER_ENV = {'PATH': '/usr/sbin:/usr/bin', 'LANG': 'C.UTF-8'}
 STOP_BUDGET_S = 5
+# Leave the poller time to release its snapshot and exit before the manager joins.
+SHUTDOWN_JOIN_MARGIN_S = 0.25
 NFT = '/usr/sbin/nft'
 SLICE = 'system.slice'
 CGROUPS = Path('/sys/fs/cgroup') / SLICE
@@ -852,7 +887,7 @@ class SystemdRunner:
     """One bounded, isolated transient unit per invocation (runner ABI v1)."""
 
     FIELDS = frozenset({'systemd_run', 'systemctl', 'areas', 'read_only_files', 'egress', 'identities',
-                        'credential_socket', 'core_read_peer', 'owner_notice_peer'})
+                        'credential_socket', 'core_read_peer', 'owner_notice_peer', 'model_switch'})
     environment = RUNNER_ENV
     delivery_python = Path('/usr/bin/python3')
     unit_name = staticmethod(lambda invocation: unit_name(invocation))
@@ -870,6 +905,7 @@ class SystemdRunner:
         self.core_read_peer = config.get('core_read_peer')
         self.owner_notice_peer = config.get('owner_notice_peer')
         self.delivery_reader = delivery_reader
+        self.model_switch = config.get('model_switch')
         self.unconfirmed = {}
 
     def prepare(self, package, name, watcher=False):
@@ -929,6 +965,24 @@ class SystemdRunner:
             require(identity is not None and not endpoints and not credentials and (delivery_runner or producer),
                     'capability_owner_notice_isolation')
         plan.watcher = watcher
+        plan.result_limit = MAX_RESULT
+        return plan
+
+    def prepare_model_switch(self, package, name, arguments, conversation, owner):
+        reason = 'capability_model_switch_unavailable'
+        require(self.model_switch is not None and self.model_switch['owner'] == owner
+                and package.id == model_switch_runner.CAPABILITY
+                and package.operation(name)['permissions'] == [model_switch_runner.PERMISSIONS[name]]
+                and not package.secrets and package.state is None, reason)
+        if name == 'run':
+            try:
+                model_switch_runner.timeout(arguments, conversation)
+            except ValueError:
+                raise Refused('capability_schema_invalid') from None
+        else:
+            require(arguments == {}, 'capability_schema_invalid')
+        plan = Plan(package, name, (), (), (), None)
+        plan.model_switch = True
         return plan
 
     def dedicated_identity(self, user):
@@ -1008,6 +1062,20 @@ class SystemdRunner:
     def command(self, plan, snapshot, mounts, invocation, conversation, deadline_ms, remaining_ms, delivery=None):
         unit = unit_name(invocation)
         gate = _literal_path(str(snapshot.gate), 'capability_runner_configuration')
+        if getattr(plan, 'model_switch', False):
+            # Use only the broker's fixed launcher, never an executable from
+            # the capability payload. The tool needs the host namespaces.
+            launcher = str(Path(model_switch_runner.__file__).resolve())
+            self.custody(launcher)
+            properties = ['Slice=' + SLICE, 'KillMode=control-group', 'SendSIGKILL=yes',
+                          'TimeoutStopSec=2s', 'TimeoutStartSec=%dms' % remaining_ms,
+                          'RuntimeMaxSec=%dms' % remaining_ms, 'WorkingDirectory=/',
+                          'LimitCORE=0', 'NoNewPrivileges=yes',
+                          'ConditionPathExists=' + gate, 'ExecCondition=%s %d %s' % (ADMISSION, deadline_ms, gate)]
+            return unit, [self.systemd_run, '--quiet', '--wait', '--pipe', '--service-type=exec',
+                          '--unit=' + unit, *('--property=' + p for p in properties),
+                          '--', '/usr/bin/python3', '-I', '-S', '-B', launcher,
+                          plan.operation, conversation, str(deadline_ms), self.model_switch['tool_sha256']]
         properties = [*HARDENING, 'Slice=' + SLICE, 'KillMode=control-group', 'SendSIGKILL=yes',
                       'TimeoutStopSec=2s', 'TimeoutStartSec=%dms' % remaining_ms,
                       'RuntimeMaxSec=%dms' % remaining_ms,
@@ -1139,7 +1207,9 @@ class SystemdRunner:
                 job.dispatched = False
                 raise Refused('capability_runner_unavailable') from None
             try:
-                output, eof = exchange(process, arguments, deadline, job.cancelled)
+                output, eof = (exchange(process, arguments, deadline, job.cancelled)
+                               if plan.result_limit == MAX_RESULT else
+                               exchange(process, arguments, deadline, job.cancelled, plan.result_limit))
                 code = self.wait_launcher(process, deadline, job.cancelled) if eof else None
                 expired = dispatch.millis() >= deadline - (dispatch.STOP_MARGIN_MS if delivery is not None else 0)
             finally:
@@ -1149,7 +1219,7 @@ class SystemdRunner:
                 try:
                     snapshot.gate.unlink(missing_ok=True)
                 finally:
-                    if self.halt(unit, process):
+                    if self.halt(unit, process, job.shutdown_deadline):
                         del self.unconfirmed[unit]
                         snapshot.retained = delivery is not None
             require(unit not in self.unconfirmed, 'capability_runner_unknown')
@@ -1181,9 +1251,11 @@ class SystemdRunner:
                 continue
         return None
 
-    def halt(self, unit, process):
+    def halt(self, unit, process, shutdown_deadline=None):
         """Fence the launcher, stop this unit and require an empty cgroup."""
         deadline = time.monotonic() + STOP_BUDGET_S
+        if shutdown_deadline is not None:
+            deadline = min(deadline, shutdown_deadline - CORE_TIMEOUT_S)
         completed = process.poll() == 0
         try:
             if process.returncode is None:
@@ -1298,8 +1370,8 @@ def unit_name(invocation):
     return 'orkestr-cap-' + invocation + '.service'
 
 
-def exchange(process, payload, deadline_ms, cancelled):
-    """Write the arguments, read at most MAX_RESULT bytes until EOF or deadline.
+def exchange(process, payload, deadline_ms, cancelled, result_limit=MAX_RESULT):
+    """Write the arguments and read the bounded result until EOF or deadline.
 
     Returns (bytes or None when the output exceeded the bound, finished)."""
     selector = selectors.DefaultSelector()
@@ -1331,9 +1403,9 @@ def exchange(process, payload, deadline_ms, cancelled):
                 else:
                     chunk = os.read(process.stdout.fileno(), 65536)
                     if not chunk:
-                        return (bytes(output) if len(output) <= MAX_RESULT else None), True
+                        return (bytes(output) if len(output) <= result_limit else None), True
                     output.extend(chunk)
-                    if len(output) > MAX_RESULT:
+                    if len(output) > result_limit:
                         return None, False
     finally:
         selector.close()
@@ -1404,6 +1476,7 @@ class Job:
         self.done = threading.Event()
         self.value = self.error = self.gate = None
         self.cancelled = threading.Event()
+        self.shutdown_deadline = None
         self.dispatched = False
         self.thread = threading.Thread(target=self._run, name='capability-gateway', daemon=True)
 
@@ -1417,8 +1490,10 @@ class Job:
         finally:
             self.done.set()
 
-    def cancel(self):
+    def cancel(self, shutdown_deadline=None):
         with self.lock:
+            if shutdown_deadline is not None:
+                self.shutdown_deadline = shutdown_deadline
             self.cancelled.set()
             if self.gate is not None:
                 try:
@@ -1486,7 +1561,7 @@ class Route:
 class Gateway:
     def __init__(self, core, installed, runner, audit, timeout_ms=DEFAULT_TIMEOUT_MS,
                  clock=time.time, slots=MAX_CONCURRENT, journal=None, watchers=(), recovery_only=False,
-                 route=None):
+                 core_calls=False, route=None):
         require(type(timeout_ms) is int and 1000 <= timeout_ms <= 25000, 'capability_gateway_timeout')
         self.core, self.installed, self.runner, self.audit = core, installed, runner, audit
         self.route = route
@@ -1495,9 +1570,11 @@ class Gateway:
         self.journal = None if recovery_only else journal
         self.lock = threading.Lock()
         self.stopping = threading.Event()
+        self.shutdown_deadline = None
         self.workers = []
         self.jobs = []
         self.watcher_job = None
+        self.core_call_job = None
         workers = []
         if journal is not None:
             workers.append(threading.Thread(target=self.reconcile, args=(journal,),
@@ -1505,6 +1582,9 @@ class Gateway:
         if watchers and self.journal is not None:
             workers.append(threading.Thread(target=self.watch, args=(watchers,),
                                            name='capability-watchers', daemon=True))
+        if core_calls and self.journal is not None:
+            workers.append(threading.Thread(target=self.poll_core_calls,
+                                           name='capability-core-calls', daemon=True))
         try:
             for worker in workers:
                 worker.start()
@@ -1515,10 +1595,14 @@ class Gateway:
 
     def close(self):
         with self.lock:
+            if self.shutdown_deadline is None:
+                self.shutdown_deadline = time.monotonic() + 2 * STOP_BUDGET_S
+            deadline = self.shutdown_deadline
             self.stopping.set()
             jobs = list(self.jobs)
-            watcher = self.watcher_job
-        deadline = time.monotonic() + 2 * STOP_BUDGET_S
+            watcher, core_call = self.watcher_job, self.core_call_job
+        if core_call is not None:
+            core_call.cancel(deadline - SHUTDOWN_JOIN_MARGIN_S)
         if watcher is not None:
             watcher.cancel()
         for job in jobs:
@@ -1528,6 +1612,94 @@ class Gateway:
         for worker in workers:
             worker.join(max(0, deadline - time.monotonic()))
         require(not any(worker.is_alive() for worker in workers), 'capability_gateway_shutdown')
+
+    def poll_core_calls(self):
+        while not self.stopping.is_set():
+            try:
+                self.run_core_call()
+            except (OSError, Refused, subprocess.SubprocessError):
+                pass
+            self.stopping.wait(1)
+
+    def run_core_call(self):
+        if self.stopping.is_set() or not self.slots.acquire(blocking=False):
+            return
+        snapshot = None
+        try:
+            claim = self.core.core_call(CORE_CALL_CLAIM, {}).get('claim')
+            if claim is None:
+                return
+            require(type(claim) is dict and set(claim) == {
+                'id', 'owner', 'conversation', 'capability', 'operation', 'arguments', 'package',
+                'deadline_ms', 'claim'
+            }, 'capability_authorization_reply')
+            invocation = identifier(claim['id'])
+            owner = identifier(claim['owner'])
+            conversation = identifier(claim['conversation'])
+            claim_id = identifier(claim['claim'])
+            require((claim['capability'], claim['operation']) in (
+                ('orkestr.coordinator-lanes', 'read'), (model_switch_runner.CAPABILITY, 'run'),
+                (model_switch_runner.CAPABILITY, 'history'),
+            ) and type(claim['deadline_ms']) is int and type(claim['package']) is dict,
+                'capability_authorization_reply')
+            deadline = claim['deadline_ms']
+            job = Job(self, None, None, None, None, deadline)
+            with self.lock:
+                if self.stopping.is_set():
+                    job.cancel(self.shutdown_deadline - SHUTDOWN_JOIN_MARGIN_S)
+                self.core_call_job = job
+            outcome, result = 'failed', None
+            try:
+                require(not job.cancelled.is_set(), 'capability_call_cancelled')
+                package = self.installed.get(claim['capability'], claim['package'].get('version'))
+                require(package.evidence == claim['package'], 'capability_package_custody')
+                operation = package.operation(claim['operation'])['name']
+                validate_in_subprocess(package.schema(operation), claim['arguments'], deadline)
+                if package.id == model_switch_runner.CAPABILITY:
+                    plan = self.runner.prepare_model_switch(package, operation, claim['arguments'], conversation, owner)
+                else:
+                    plan = self.runner.prepare(package, operation)
+                plan.result_limit = MAX_CORE_CALL_RESULT
+                snapshot = package.snapshot(operation, invocation, self.audit.directory)
+                self.audit.record(provider='core', conversation_id=conversation, capability=package.id,
+                                  version=package.version, operation=operation,
+                                  argument_sha256=hashlib.sha256(canonical(claim['arguments'])).hexdigest(),
+                                  invocation=invocation, outcome='dispatching', reason=None, duration_ms=0)
+                outcome, result = self.runner.run(plan, snapshot, invocation, conversation,
+                                                  canonical(claim['arguments']), deadline, job)
+            except (OSError, Refused, subprocess.SubprocessError) as error:
+                if job.dispatched and unit_name(invocation) in self.runner.unconfirmed:
+                    return
+                if reason_of(error) == 'capability_call_cancelled':
+                    outcome = 'cancelled'
+            if result is not None and len(canonical(result)) > MAX_CORE_CALL_RESULT:
+                outcome, result = 'failed', None
+            settlement = {'id': invocation, 'claim': claim_id, 'outcome': outcome, 'result': result}
+            for attempts_left in (2, 1):
+                attempt_deadline = None
+                if job.shutdown_deadline is not None:
+                    now = time.monotonic()
+                    remaining = job.shutdown_deadline - now
+                    if remaining <= 0:
+                        break
+                    # Preserve time for a retry if the first exchange times out.
+                    attempt_deadline = now + min(CORE_TIMEOUT_S, remaining / attempts_left)
+                try:
+                    reply = self.core.core_call(CORE_CALL_SETTLE, settlement, deadline=attempt_deadline)
+                    require(reply == {'settled': True}, 'capability_settlement_unknown')
+                    break
+                except Refused:
+                    # Core can still record cancellation after the invocation deadline.
+                    if outcome != 'cancelled' and dispatch.millis() >= deadline:
+                        break
+        finally:
+            with self.lock:
+                self.core_call_job = None
+            try:
+                if snapshot is not None and not snapshot.retained:
+                    shutil.rmtree(snapshot.directory)
+            finally:
+                self.slots.release()
 
     def reconcile(self, journal):
         try:
@@ -1636,7 +1808,8 @@ class Gateway:
         return self.call(scope, arguments, request_key, job)
 
     def granted(self, conversation):
-        return [row for row in self.core.granted(conversation) if registry_eligible(row)]
+        return [row for row in self.core.granted(conversation)
+                if registry_eligible(row) and row['id'] != model_switch_runner.CAPABILITY]
 
     def entry(self, conversation, capability, version=None):
         """Ungranted, revoked, inactive, unhealthy and unknown look identical."""
@@ -1952,6 +2125,11 @@ def validate_runner(value):
     require(len(set(identities.values())) == len(identities), reason)
     if 'credential_socket' in value:
         _literal_path(value['credential_socket'], reason)
+    if 'model_switch' in value:
+        model_switch = value['model_switch']
+        require(type(model_switch) is dict and set(model_switch) == {'owner', 'tool_sha256'}, reason)
+        identifier(model_switch['owner'])
+        _hex(model_switch['tool_sha256'], 64, reason)
     if 'core_read_peer' in value:
         peer = value['core_read_peer']
         require(type(peer) is dict and set(peer) == {'socket', 'uid', 'gid'}
@@ -1969,11 +2147,13 @@ def validate_runner(value):
 def validate_configuration(value, runtime):
     reason = 'capability_gateway_configuration'
     require(type(value) is dict and {'installed', 'runner'} <= set(value) <= {
-        'installed', 'runner', 'timeout_ms', 'dispatch_version', 'watchers', 'route'}, reason)
+        'installed', 'runner', 'timeout_ms', 'dispatch_version', 'watchers', 'core_calls', 'route'}, reason)
     require(runtime.get('managed_operations') is True and type(runtime.get('agent_timer_grants')) is dict, reason)
     if 'dispatch_version' in value:
         version = value['dispatch_version']
         require(type(version) is int and version == CoreHttp.DISPATCH_VERSION, 'capability_dispatch_unavailable')
+    core_calls = value.get('core_calls', False)
+    require(type(core_calls) is bool and (not core_calls or 'dispatch_version' in value), reason)
     watchers = value.get('watchers', [])
     require(type(watchers) is list and len(watchers) <= 16 and (not watchers or 'dispatch_version' in value), reason)
     for binding in watchers:
@@ -2033,5 +2213,5 @@ def configured(package):
     return Gateway(core, Installed(value['installed']), runner,
                    Audit(package.ledger_directory / 'capability-gateway-audit'),
                    value.get('timeout_ms', DEFAULT_TIMEOUT_MS), journal=journal, watchers=value.get('watchers', ()),
-                   recovery_only=core.selected is None,
+                   recovery_only=core.selected is None, core_calls=value.get('core_calls', False),
                    route=Route(value['route']) if 'route' in value else None)

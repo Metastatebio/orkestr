@@ -240,6 +240,69 @@ pub struct MessageRequest {
     /// Adapter-only evidence for the WhatsApp numbered answer forms.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub whatsapp_ledger_reply: Option<ledger::WhatsappLedgerReply>,
+    /// Verified local origin supplied by the adapter service at intake.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub local_origin: Option<LocalMessageOrigin>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct LocalMessageOrigin {
+    pub label: String,
+    pub source: String,
+    pub sender_ref: Option<String>,
+    pub group_reply: bool,
+    pub request_spans: Option<LocalRequestSpans>,
+}
+
+/// One or two ordered UTF-8 byte ranges in the immutable admitted text. A
+/// second range lets the adapter omit an inserted quote ID from the request.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(transparent)]
+pub struct LocalRequestSpans(pub Vec<[u32; 2]>);
+
+impl LocalRequestSpans {
+    pub fn slices<'a>(&self, text: &'a str) -> Option<[&'a str; 2]> {
+        let slice = |start: u32, end: u32| text.get(start as usize..end as usize);
+        match self.0.as_slice() {
+            [[start, end]] => Some([slice(*start, *end)?, ""]),
+            [[start, first_end], [second_start, end]] if first_end < second_start => {
+                Some([slice(*start, *first_end)?, slice(*second_start, *end)?])
+            }
+            _ => None,
+        }
+    }
+}
+
+impl LocalMessageOrigin {
+    pub fn valid(&self) -> bool {
+        (1..=64).contains(&self.label.chars().count())
+            && self.label.trim() == self.label
+            && !self
+                .label
+                .chars()
+                .any(|c| c < ' ' || c == ':' || c == '\u{7f}')
+            && (1..=64).contains(&self.source.len())
+            && self
+                .source
+                .as_bytes()
+                .first()
+                .is_some_and(|c| c.is_ascii_lowercase() || c.is_ascii_digit())
+            && self
+                .source
+                .bytes()
+                .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || b"_.:-".contains(&c))
+            && !matches!(
+                self.source.as_str(),
+                "whatsapp_inbound" | "whatsapp_group_relay"
+            )
+            && self.sender_ref.as_ref().is_none_or(|value| {
+                (1..=128).contains(&value.len())
+                    && value
+                        .bytes()
+                        .all(|c| c.is_ascii_alphanumeric() || b"_.:@-".contains(&c))
+            })
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]

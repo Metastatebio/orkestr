@@ -366,26 +366,59 @@ impl Store {
         if !adapter {
             return Err(ResourceError::Unauthorized);
         }
+        let text = self
+            .whatsapp_status_in(&mut tx, &owner, conversation)
+            .await?;
+        tx.commit().await.map_err(unavailable)?;
+        Ok(text)
+    }
+
+    /// The `/status` text for a command the binding's verified owner sent at
+    /// WhatsApp ingress (`message`), without an adapter session.
+    pub async fn whatsapp_command_status(
+        &self,
+        owner: &OwnerId,
+        conversation: &ConversationId,
+        message: Uuid,
+    ) -> Result<Option<String>> {
+        let mut tx = self.pool.begin().await.map_err(unavailable)?;
+        if !crate::whatsapp_ingress::command::owner_command(&mut tx, owner, conversation, message)
+            .await
+            .map_err(unavailable)?
+        {
+            return Err(ResourceError::Unauthorized);
+        }
+        let text = self
+            .whatsapp_status_in(&mut tx, &owner.to_string(), conversation)
+            .await?;
+        tx.commit().await.map_err(unavailable)?;
+        Ok(text)
+    }
+
+    async fn whatsapp_status_in(
+        &self,
+        tx: &mut Transaction<'_, Sqlite>,
+        owner: &str,
+        conversation: &ConversationId,
+    ) -> Result<Option<String>> {
         let here = conversation.to_string();
-        if !enrollment::footer_enabled(&mut tx, &owner, &here).await? {
+        if !enrollment::footer_enabled(tx, owner, &here).await? {
             return Ok(None);
         }
-        task_center::visible_conversation(&mut tx, &owner, conversation).await?;
+        task_center::visible_conversation(tx, owner, conversation).await?;
         let now = now_ms();
-        let mut goals = goals::list(&mut tx, &owner, &here, now).await?;
+        let mut goals = goals::list(tx, owner, &here, now).await?;
         if self.goal_completion_pilot.as_deref() == Some(conversation) && goals.goals_enabled {
             for goal in &mut goals.goals {
-                goal_completion::disposition::attach(&mut tx, &owner, &here, goal).await;
+                goal_completion::disposition::attach(tx, owner, &here, goal).await;
             }
         }
-        let mut brief = read(&mut tx, &owner, &here, now, &goals.goals).await?;
+        let mut brief = read(tx, owner, &here, now, &goals.goals).await?;
         if brief.owner_action.is_some() {
             brief.owner_action = Some("Review the current request in the original thread".into());
             brief.next = None;
         }
-        let text = brief.lines().join("\n");
-        tx.commit().await.map_err(unavailable)?;
-        Ok(Some(text))
+        Ok(Some(brief.lines().join("\n")))
     }
 }
 

@@ -3,7 +3,9 @@
 //! Task Ledger's web-answer continuation share it).
 use super::*;
 use crate::coordinator_attachment::Heartbeat;
-use orkestr_v2_contracts::{ledger::WhatsappLedgerReply, MessageRequest, OwnerInputSource};
+use orkestr_v2_contracts::{
+    ledger::WhatsappLedgerReply, LocalMessageOrigin, MessageRequest, OwnerInputSource,
+};
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(crate) enum IntakeRoute {
@@ -296,6 +298,7 @@ impl Store {
             None
         };
         let whatsapp = request.whatsapp_ledger_reply.take();
+        let local_origin = request.local_origin.take();
         let (input, reply) = request.into_parts();
         self.admit_with_request_source(
             owner,
@@ -310,6 +313,7 @@ impl Store {
             route,
             whatsapp,
             heartbeat,
+            local_origin,
         )
         .await
     }
@@ -329,6 +333,7 @@ impl Store {
         route: IntakeRoute,
         whatsapp: Option<WhatsappLedgerReply>,
         heartbeat: Option<Heartbeat>,
+        local_origin: Option<LocalMessageOrigin>,
     ) -> Result<Admission> {
         if !admission_arguments_valid(
             reply_to,
@@ -354,6 +359,38 @@ impl Store {
             whatsapp,
         )
         .await?;
+        if let Some(origin) = local_origin {
+            if route != IntakeRoute::Messages
+                || !matches!(
+                    author,
+                    Some(InputAuthor::V1Owner | InputAuthor::V1Agent | InputAuthor::V1External)
+                )
+                || !origin.valid()
+                || origin
+                    .request_spans
+                    .as_ref()
+                    .is_some_and(|spans| spans.slices(&input.text).is_none())
+            {
+                return Err(StoreError::Invalid);
+            }
+            let credential = credential.ok_or(StoreError::Invalid)?;
+            crate::service_credentials::adapter_service(&mut tx, credential, owner)
+                .await
+                .map_err(|error| match error {
+                    crate::ResourceError::Unauthorized => StoreError::Invalid,
+                    _ => StoreError::Unavailable,
+                })?;
+            if !admission.duplicate {
+                crate::whatsapp::egress::record_local_origin(
+                    &mut tx,
+                    owner,
+                    conversation,
+                    &admission.receipt.message_id,
+                    &origin,
+                )
+                .await?;
+            }
+        }
         if route != IntakeRoute::Internal {
             // Retirement checks the submitted body for reserved note headers.
             // The canonical quote and any adapter evidence are already stored.

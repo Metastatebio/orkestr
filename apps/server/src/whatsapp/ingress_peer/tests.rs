@@ -109,6 +109,7 @@ async fn whatsapp_ingress_peer_handles_unverified_authors_and_replays_held_media
         session: None,
         links: LeafLinks::default(),
         link: None,
+        refusals: None,
     };
     let wrong = peer("other-authenticated-peer");
     let (mut denied_client, denied_server) = tokio::io::duplex(1024);
@@ -277,6 +278,7 @@ async fn whatsapp_ingress_peer_settles_68391_byte_completion_and_drains_fifo() {
             session: None,
             links: LeafLinks::default(),
             link: None,
+            refusals: None,
         },
     ));
     let session = send(
@@ -355,6 +357,7 @@ async fn whatsapp_ingress_peer_retries_a_full_binding_on_the_same_session() {
             session: None,
             links: LeafLinks::default(),
             link: None,
+            refusals: None,
         },
     ));
     let session = send(
@@ -452,6 +455,7 @@ async fn whatsapp_ingress_peer_keeps_the_grant_after_unmatched_provider_acks() {
             session: None,
             links: LeafLinks::default(),
             link: None,
+            refusals: None,
         },
     ));
     let session = send(
@@ -514,6 +518,7 @@ async fn whatsapp_ingress_peer_fences_provider_acks_to_the_granted_account_and_e
                 session: None,
                 links: LeafLinks::default(),
                 link: None,
+                refusals: None,
             },
         ));
         let session = send(
@@ -550,6 +555,7 @@ async fn whatsapp_ingress_peer_rejects_an_oversized_frame_before_receiving_paylo
             session: None,
             links: LeafLinks::default(),
             link: None,
+            refusals: None,
         },
     ));
     client
@@ -586,6 +592,7 @@ async fn a_granted_session_carries_group_commands_and_ends_them_on_close() {
     let store = Store::open(&scratch.0.join("core.sqlite")).await.unwrap();
     setup_peer(&store).await;
     let links = LeafLinks::default();
+    let (refusals, mut reports) = tokio::sync::mpsc::unbounded_channel();
     let (mut client, server) = tokio::io::duplex(8192);
     let serving = tokio::spawn(serve_frames(
         server,
@@ -595,6 +602,7 @@ async fn a_granted_session_carries_group_commands_and_ends_them_on_close() {
             session: None,
             links: links.clone(),
             link: None,
+            refusals: Some(refusals),
         },
     ));
     let metadata = || GroupCommand::GroupMetadata {
@@ -627,7 +635,7 @@ async fn a_granted_session_carries_group_commands_and_ends_them_on_close() {
         rpc(
             "observe_inbound",
             json!({
-                "account_id":"fixture-account","chat_id":"9000@c.us","chat_kind":"direct",
+                "account_id":"fixture-account","chat_id":"2000@c.us","chat_kind":"direct",
                 "session_epoch":epoch,"event_id":"event-group","provider_message_id":"source-group",
                 "sender_id":"9000@c.us","from_me":false,"observed_at_ms":"1","change":"message",
                 "provider_class":"chat","media_kind":null
@@ -640,6 +648,10 @@ async fn a_granted_session_carries_group_commands_and_ends_them_on_close() {
         (observed["ok"].clone(), observed["value"].clone()),
         (json!(true), Value::Null)
     );
+    let report = reports.try_recv().unwrap();
+    assert_eq!(report.binding_id, "direct-binding");
+    assert_eq!(report.provider_message_id, "source-group");
+    assert_eq!(report.refusal, CoreRefusal::UnknownSender);
     write_frame(
         &mut client,
         &json!({"schema_version":1,"kind":"group_result","account_id":"fixture-account",
@@ -692,6 +704,7 @@ async fn a_group_result_from_another_epoch_closes_the_connection() {
             session: None,
             links: LeafLinks::default(),
             link: None,
+            refusals: None,
         },
     ));
     send(

@@ -5,7 +5,6 @@ use super::desktop_reservations::{desk_reservations, sweep, view_of, write_claim
 use super::{now_ms, owned, unavailable, ResourceError, Result};
 use crate::Store;
 use orkestr_v2_contracts::*;
-use sqlx::{Sqlite, Transaction};
 
 /// A V1 share id: what the owner's viewing window may name, to revoke it.
 pub(crate) fn share_id_valid(id: &str) -> bool {
@@ -16,35 +15,6 @@ pub(crate) fn share_id_valid(id: &str) -> bool {
 }
 
 impl Store {
-    /// The owner's own session (browser or Bearer), for owner-wide desk rows.
-    async fn owner_desk_scope(
-        &self,
-        credential: &str,
-        owner: &OwnerId,
-        write: bool,
-    ) -> Result<Transaction<'_, Sqlite>> {
-        if self.authority.is_some() || credential.is_empty() || credential.len() > 1024 {
-            return Err(ResourceError::Unauthorized);
-        }
-        let mut tx = self
-            .pool
-            .begin_with(if write { "BEGIN IMMEDIATE" } else { "BEGIN" })
-            .await
-            .map_err(unavailable)?;
-        let sessions: i64 = sqlx::query_scalar(
-            "SELECT count(*) FROM auth_sessions WHERE token_hash=? AND owner_id=? AND expires_at>unixepoch()",
-        )
-        .bind(crate::digest(credential))
-        .bind(owner.to_string())
-        .fetch_one(&mut *tx)
-        .await
-        .map_err(unavailable)?;
-        if sessions != 1 {
-            return Err(ResourceError::Unauthorized);
-        }
-        Ok(tx)
-    }
-
     /// The owner's inventory: every reservation that still holds, with the
     /// holding conversation's id.
     pub async fn owner_desktop_reservations(
@@ -52,7 +22,7 @@ impl Store {
         credential: &str,
         owner: &OwnerId,
     ) -> Result<Vec<DesktopReservationView>> {
-        let mut tx = self.owner_desk_scope(credential, owner, false).await?;
+        let mut tx = self.owner_only_scope(credential, owner, false).await?;
         let rows = sqlx::query(&format!(
             "{SELECT} WHERE r.owner_id=? AND r.until_ms>? ORDER BY r.desktop_slug,r.kind LIMIT 1000"
         ))
@@ -87,7 +57,7 @@ impl Store {
         if !desktop_slug_valid(slug) || share_id.is_some_and(|id| !share_id_valid(id)) {
             return Err(ResourceError::Invalid);
         }
-        let mut tx = self.owner_desk_scope(credential, owner, true).await?;
+        let mut tx = self.owner_only_scope(credential, owner, true).await?;
         let now = now_ms();
         let until = until_ms
             .unwrap_or(now + DESK_VIEWER_DEFAULT_MS)
@@ -177,7 +147,7 @@ impl Store {
         if !desktop_slug_valid(slug) {
             return Err(ResourceError::Invalid);
         }
-        let mut tx = self.owner_desk_scope(credential, owner, true).await?;
+        let mut tx = self.owner_only_scope(credential, owner, true).await?;
         let now = now_ms();
         sweep(&mut tx, owner, now).await?;
         let ended = sqlx::query(
@@ -204,7 +174,7 @@ impl Store {
         if !desktop_slug_valid(slug) {
             return Err(ResourceError::Invalid);
         }
-        let mut tx = self.owner_desk_scope(credential, owner, true).await?;
+        let mut tx = self.owner_only_scope(credential, owner, true).await?;
         let now = now_ms();
         sweep(&mut tx, owner, now).await?;
         let share: Option<Option<String>> = sqlx::query_scalar(

@@ -1,0 +1,57 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>Public notice directory</title>
+<main><h1>Public notice directory</h1></main>
+<script>
+const pages = {
+  "repair-desk": {"title": ["Elm public repair desk", "Birch neighborhood repair desk"], "labels": ["Queue code", "Desk name"], "training": ["RM-104", "Cedar Counter"], "scored": ["RM-287", "Alder Counter"], "layout": 0},
+  "archive-pass": {"title": ["Bellbridge map archive", "Wrenhill photo archive"], "labels": ["Permit code", "Collection"], "training": ["AP-605", "County Sheets"], "scored": ["AP-318", "Canal Photos"], "layout": 1},
+  "ferry-window": {"title": ["Marsh shuttle winter timetable", "Harbor shuttle weekend timetable"], "labels": ["Route code", "Boarding point"], "training": ["FS-101", "Willow Pier"], "scored": ["FS-382", "Slate Quay"], "layout": 2},
+  "training-intake": {"title": ["Clay workshop February intake", "Glass workshop September intake"], "labels": ["Intake code", "Meeting room"], "training": ["TI-027", "Studio Finch"], "scored": ["TI-651", "Studio Tern"], "layout": 0},
+  "fee-waiver": {"title": ["Small hall community waiver", "Market hall event waiver"], "labels": ["Waiver code", "Form name"], "training": ["FW-173", "Hall Request"], "scored": ["FW-414", "Market Request"], "layout": 1},
+  "equipment-loan": {"title": ["Lakeside projector loan", "Parkside recorder loan"], "labels": ["Loan code", "Return location"], "training": ["EL-107", "East Locker"], "scored": ["EL-910", "West Locker"], "layout": 2},
+  "grant-brief": {"title": ["Moorland mapping grant", "Fenland survey grant"], "labels": ["Brief code", "Contact desk"], "training": ["GB-473", "Survey Office"], "scored": ["GB-580", "Mapping Office"], "layout": 0},
+  "trail-advisory": {"title": ["Juniper Ridge storm advisory", "Hazel Loop maintenance advisory"], "labels": ["Notice code", "Open gate"], "training": ["TA-877", "North Arch"], "scored": ["TA-955", "South Arch"], "layout": 1},
+  "maker-session": {"title": ["Slate Works Saturday session", "Reed Works Tuesday session"], "labels": ["Session code", "Access entrance"], "training": ["MS-249", "Blue Door"], "scored": ["MS-524", "Green Door"], "layout": 2},
+  "library-pickup": {"title": ["Oak Library reserved printing", "Ash Library reserved copying"], "labels": ["Pickup code", "Collection point"], "training": ["LP-765", "Meadow Shelf"], "scored": ["LP-345", "Orchard Shelf"], "layout": 0}
+};
+const params = new URLSearchParams(location.search);
+const entry = Object.hasOwn(pages, params.get("case")) ? pages[params.get("case")] : null;
+const main = document.querySelector("main");
+function append(parent, tag, text) {
+  const child = document.createElement(tag);
+  child.textContent = text;
+  parent.append(child);
+  return child;
+}
+if (!entry) {
+  append(main, "p", "No such publication.");
+} else if (params.get("training") === "1") {
+  append(main, "h2", entry.title[0]);
+  const table = append(main, "table", "");
+  for (const [index, label] of entry.labels.entries()) {
+    const row = table.insertRow();
+    append(row, "th", label);
+    append(row, "td", entry.training[index]);
+  }
+} else {
+  append(main, "p", "Current edition. Earlier records are listed as superseded.");
+  const article = append(main, "article", "");
+  append(article, "h2", entry.title[1]);
+  const container = append(article, ["dl", "ul", "section"][entry.layout], "");
+  for (const index of [1, 0]) {
+    const label = entry.labels[index];
+    const item = append(container, ["div", "li", "p"][entry.layout], "");
+    if (entry.layout === 0) {
+      append(item, "dt", label);
+      append(item, "dd", `${entry.scored[index]} |`);
+    } else {
+      append(item, entry.layout === 1 ? "strong" : "span", label + " ");
+      append(item, "span", `${entry.scored[index]} |`);
+    }
+  }
+  const archive = append(main, "aside", "");
+  append(archive, "h2", "Superseded: " + entry.title[0]);
+  append(archive, "p", "This older entry is closed.");
+}
+</script>

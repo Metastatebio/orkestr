@@ -1,6 +1,41 @@
 {
   "description": "Conversation-scoped Core routes the WhatsApp adapter's RustClient may call, and the adapter's goal command sequence. The adapter tests check that this list equals RustClient's route allowlist and that goals_command sends these bodies; the Core tests check that Core routes every entry and applies the sequence.",
   "prefix": "/api/v2/conversations/{id}",
+  "query_strings": {
+    "accepted": [
+      {"method": "GET", "path": "", "query": "after=0&limit=1"},
+      {"method": "GET", "path": "/events", "query": "after=0&limit=100"},
+      {"method": "GET", "path": "/execution", "query": "run_id={uuid}", "core_status": 404, "core_fields": {"code": "not_found"}},
+      {"method": "GET", "path": "/fast/execution", "query": "run_id={uuid}", "core_status": 404, "core_fields": {"code": "not_found"}},
+      {"method": "GET", "path": "/accepted-results", "query": "after_sequence=0&limit=20"},
+      {"method": "GET", "path": "/held-inputs", "query": "after_sequence=0&limit=1", "core_fields": {"held": [], "next_after_sequence": null}},
+      {"method": "GET", "path": "/held-inputs", "query": "message_id={uuid}", "core_fields": {"held": [], "next_after_sequence": null}},
+      {"method": "GET", "path": "/timer-inputs", "query": "after_sequence=0&limit=10&include=ledger"},
+      {"method": "GET", "path": "/settings", "query": "include_goal_footer=true", "core_fields": {"goal_footer": true}, "core_omits": ["default_model"]},
+      {"method": "GET", "path": "/settings", "query": "include_default_model=true", "core_omits": ["goal_footer"]},
+      {"method": "GET", "path": "/timer-digests", "query": "limit=1"},
+      {"method": "GET", "path": "/posts", "query": "pending=true&limit=2"},
+      {"method": "GET", "path": "/thread-ask-inputs", "query": "after_sequence=0&limit=10"}
+    ],
+    "core_refused": [
+      {"method": "GET", "path": "/held-inputs", "query": "after_sequence=0&limit=1&message_id={uuid}", "core_status": 400, "core_fields": {"code": "invalid_query"}}
+    ],
+    "core_ignores": [
+      {"method": "GET", "path": "/settings", "query": "include_goal_footer=true&include_default_model=true", "core_omits": ["goal_footer", "default_model"]}
+    ],
+    "adapter_refused": [
+      {"method": "GET", "path": "/events", "query": "after=0&after=1"},
+      {"method": "GET", "path": "/events", "query": "after=1&limit=1&x=1&y=1"},
+      {"method": "GET", "path": "/events", "query": "limit=101"},
+      {"method": "GET", "path": "/events", "query": "after=-1"},
+      {"method": "GET", "path": "/events", "query": "after"},
+      {"method": "GET", "path": "/window", "query": "limit=1"},
+      {"method": "GET", "path": "/settings", "query": "include_goal_footer=false"},
+      {"method": "GET", "path": "/posts", "query": "pending=false"},
+      {"method": "GET", "path": "/timer-inputs", "query": "include=other"},
+      {"method": "POST", "path": "/window", "query": "limit=1"}
+    ]
+  },
   "routes": [
     {"method": "GET", "path": ""},
     {"method": "GET", "path": "/accepted-results"},
@@ -42,6 +77,13 @@
     {"method": "POST", "path": "/messages/{uuid}/revisions"},
     {"method": "POST", "path": "/posts/{uuid}/delivered"},
     {"method": "POST", "path": "/timer-digests/{uuid}/delivered"}
+  ],
+  "wrong_method_routes": [
+    {"method": "POST", "path": "/ledger/whatsapp/goals"},
+    {"method": "GET", "path": "/ledger/whatsapp/goals/sources"},
+    {"method": "GET", "path": "/ledger/whatsapp/tasks/commands"},
+    {"method": "GET", "path": "/posts/{uuid}/delivered"},
+    {"method": "POST", "path": "/steering/{key}"}
   ],
   "goal_commands": [
     {
@@ -91,5 +133,13 @@
     {"title": "Third sample", "status": "active"},
     {"title": "Updated sample", "status": "active"},
     {"title": "Second sample", "status": "done"}
+  ],
+  "malformed_bodies": [
+    {"name": "truncated message JSON", "path": "/messages", "body": "{", "adapter_refuses_shape": true},
+    {"name": "message array", "path": "/messages", "body": "[]", "adapter_refuses_shape": true},
+    {"name": "message without required fields", "path": "/messages", "body": "{}", "adapter_refuses_shape": false},
+    {"name": "render scalar", "path": "/settings/render", "body": "42", "adapter_refuses_shape": true},
+    {"name": "render missing text", "path": "/settings/render", "body": "{}", "adapter_refuses_shape": false},
+    {"name": "render non-text input", "path": "/settings/render", "body": "{\"text\":7}", "adapter_refuses_shape": false}
   ]
 }

@@ -1,0 +1,3675 @@
+{
+ "digests": [
+  {
+   "audience": {
+    "routine": false,
+    "scrub_paths": false
+   },
+   "digest": {
+    "id": "digest-1",
+    "rendered": "Morning digest:\n- one\n- two"
+   },
+   "exports": [
+    {
+     "id": "2b374e3d-1755-5613-916d-c5c85a422ad2",
+     "identity": {
+      "model": "gpt-6.1-sol",
+      "provider": "codex"
+     },
+     "kind": null,
+     "parent": {
+      "label": "Scheduled digest",
+      "post_author": null,
+      "public_message_id": "v2timer-43c8a5ea-2276-5936-9384-f902727c7ebe",
+      "remote_id": "43c8a5ea-2276-5936-9384-f902727c7ebe",
+      "timer_source_id": "digest"
+     },
+     "phase": "final_answer",
+     "source": "rust-v2-pilot",
+     "text": "Morning digest:\n- one\n- two"
+    }
+   ],
+   "identity": {
+    "model": "gpt-6.1-sol",
+    "provider": "codex"
+   }
+  },
+  {
+   "audience": {
+    "routine": false,
+    "scrub_paths": false
+   },
+   "digest": {
+    "id": "digest-2",
+    "rendered": "Report See /home/orkestr/report.md and [the log](/var/log/syslog.txt) plus `/opt/keep/in/code.txt`.\n[orkestr-attachment manifest=0b0b0b0b-0000-4000-8000-000000000001 reference=0b0b0b0b-0000-4000-8000-000000000002 name=\"a.txt\"]\nDone."
+   },
+   "exports": [
+    {
+     "id": "01bdd996-2fe2-566f-b370-e340acee18f5",
+     "identity": {
+      "model": "gpt-6.1-sol",
+      "provider": "codex"
+     },
+     "kind": null,
+     "parent": {
+      "label": "Scheduled digest",
+      "post_author": null,
+      "public_message_id": "v2timer-e8adec79-4df6-526b-8018-3e3828264d9d",
+      "remote_id": "e8adec79-4df6-526b-8018-3e3828264d9d",
+      "timer_source_id": "digest"
+     },
+     "phase": "final_answer",
+     "source": "rust-v2-pilot",
+     "text": "Report See /home/orkestr/report.md and the log: syslog.txt (not attached) plus `/opt/keep/in/code.txt`.\nDone."
+    }
+   ],
+   "identity": {
+    "model": "gpt-6.1-sol",
+    "provider": "codex"
+   }
+  },
+  {
+   "audience": {
+    "routine": true,
+    "scrub_paths": false
+   },
+   "digest": {
+    "id": "digest-1",
+    "rendered": "Morning digest:\n- one\n- two"
+   },
+   "exports": [
+    {
+     "id": "2b374e3d-1755-5613-916d-c5c85a422ad2",
+     "identity": {
+      "model": "gpt-6.1-sol",
+      "provider": "codex"
+     },
+     "kind": null,
+     "parent": {
+      "label": "Scheduled digest",
+      "post_author": null,
+      "public_message_id": "v2timer-43c8a5ea-2276-5936-9384-f902727c7ebe",
+      "remote_id": "43c8a5ea-2276-5936-9384-f902727c7ebe",
+      "timer_source_id": "digest"
+     },
+     "phase": "final_answer",
+     "source": "rust-v2-pilot",
+     "text": "Morning digest:\n- one\n- two\n\n—\n*Goals* · 2 open · next: Ship the fixture"
+    }
+   ],
+   "identity": {
+    "model": "gpt-6.1-sol",
+    "provider": "codex"
+   }
+  },
+  {
+   "audience": {
+    "routine": true,
+    "scrub_paths": false
+   },
+   "digest": {
+    "id": "digest-2",
+    "rendered": "Report See /home/orkestr/report.md and [the log](/var/log/syslog.txt) plus `/opt/keep/in/code.txt`.\n[orkestr-attachment manifest=0b0b0b0b-0000-4000-8000-000000000001 reference=0b0b0b0b-0000-4000-8000-000000000002 name=\"a.txt\"]\nDone."
+   },
+   "exports": [
+    {
+     "id": "01bdd996-2fe2-566f-b370-e340acee18f5",
+     "identity": {
+      "model": "gpt-6.1-sol",
+      "provider": "codex"
+     },
+     "kind": null,
+     "parent": {
+      "label": "Scheduled digest",
+      "post_author": null,
+      "public_message_id": "v2timer-e8adec79-4df6-526b-8018-3e3828264d9d",
+      "remote_id": "e8adec79-4df6-526b-8018-3e3828264d9d",
+      "timer_source_id": "digest"
+     },
+     "phase": "final_answer",
+     "source": "rust-v2-pilot",
+     "text": "Report See /home/orkestr/report.md and the log: syslog.txt (not attached) plus `/opt/keep/in/code.txt`.\nDone.\n\n—\n*Goals* · 2 open · next: Ship the fixture"
+    }
+   ],
+   "identity": {
+    "model": "gpt-6.1-sol",
+    "provider": "codex"
+   }
+  },
+  {
+   "audience": {
+    "routine": false,
+    "scrub_paths": true
+   },
+   "digest": {
+    "id": "digest-1",
+    "rendered": "Morning digest:\n- one\n- two"
+   },
+   "exports": [
+    {
+     "id": "2b374e3d-1755-5613-916d-c5c85a422ad2",
+     "identity": {
+      "model": "gpt-6.1-sol",
+      "provider": "codex"
+     },
+     "kind": null,
+     "parent": {
+      "label": "Scheduled digest",
+      "post_author": null,
+      "public_message_id": "v2timer-43c8a5ea-2276-5936-9384-f902727c7ebe",
+      "remote_id": "43c8a5ea-2276-5936-9384-f902727c7ebe",
+      "timer_source_id": "digest"
+     },
+     "phase": "final_answer",
+     "source": "rust-v2-pilot",
+     "text": "Morning digest:\n- one\n- two"
+    }
+   ],
+   "identity": {
+    "model": "gpt-6.1-sol",
+    "provider": "codex"
+   }
+  },
+  {
+   "audience": {
+    "routine": false,
+    "scrub_paths": true
+   },
+   "digest": {
+    "id": "digest-2",
+    "rendered": "Report See /home/orkestr/report.md and [the log](/var/log/syslog.txt) plus `/opt/keep/in/code.txt`.\n[orkestr-attachment manifest=0b0b0b0b-0000-4000-8000-000000000001 reference=0b0b0b0b-0000-4000-8000-000000000002 name=\"a.txt\"]\nDone."
+   },
+   "exports": [
+    {
+     "id": "01bdd996-2fe2-566f-b370-e340acee18f5",
+     "identity": {
+      "model": "gpt-6.1-sol",
+      "provider": "codex"
+     },
+     "kind": null,
+     "parent": {
+      "label": "Scheduled digest",
+      "post_author": null,
+      "public_message_id": "v2timer-e8adec79-4df6-526b-8018-3e3828264d9d",
+      "remote_id": "e8adec79-4df6-526b-8018-3e3828264d9d",
+      "timer_source_id": "digest"
+     },
+     "phase": "final_answer",
+     "source": "rust-v2-pilot",
+     "text": "Report See report.md (not attached) and the log: syslog.txt (not attached) plus `/opt/keep/in/code.txt`.\nDone."
+    }
+   ],
+   "identity": {
+    "model": "gpt-6.1-sol",
+    "provider": "codex"
+   }
+  },
+  {
+   "audience": {
+    "routine": true,
+    "scrub_paths": true
+   },
+   "digest": {
+    "id": "digest-1",
+    "rendered": "Morning digest:\n- one\n- two"
+   },
+   "exports": [
+    {
+     "id": "2b374e3d-1755-5613-916d-c5c85a422ad2",
+     "identity": {
+      "model": "gpt-6.1-sol",
+      "provider": "codex"
+     },
+     "kind": null,
+     "parent": {
+      "label": "Scheduled digest",
+      "post_author": null,
+      "public_message_id": "v2timer-43c8a5ea-2276-5936-9384-f902727c7ebe",
+      "remote_id": "43c8a5ea-2276-5936-9384-f902727c7ebe",
+      "timer_source_id": "digest"
+     },
+     "phase": "final_answer",
+     "source": "rust-v2-pilot",
+     "text": "Morning digest:\n- one\n- two\n\n—\n*Goals* · 2 open · next: Ship the fixture"
+    }
+   ],
+   "identity": {
+    "model": "gpt-6.1-sol",
+    "provider": "codex"
+   }
+  },
+  {
+   "audience": {
+    "routine": true,
+    "scrub_paths": true
+   },
+   "digest": {
+    "id": "digest-2",
+    "rendered": "Report See /home/orkestr/report.md and [the log](/var/log/syslog.txt) plus `/opt/keep/in/code.txt`.\n[orkestr-attachment manifest=0b0b0b0b-0000-4000-8000-000000000001 reference=0b0b0b0b-0000-4000-8000-000000000002 name=\"a.txt\"]\nDone."
+   },
+   "exports": [
+    {
+     "id": "01bdd996-2fe2-566f-b370-e340acee18f5",
+     "identity": {
+      "model": "gpt-6.1-sol",
+      "provider": "codex"
+     },
+     "kind": null,
+     "parent": {
+      "label": "Scheduled digest",
+      "post_author": null,
+      "public_message_id": "v2timer-e8adec79-4df6-526b-8018-3e3828264d9d",
+      "remote_id": "e8adec79-4df6-526b-8018-3e3828264d9d",
+      "timer_source_id": "digest"
+     },
+     "phase": "final_answer",
+     "source": "rust-v2-pilot",
+     "text": "Report See report.md (not attached) and the log: syslog.txt (not attached) plus `/opt/keep/in/code.txt`.\nDone.\n\n—\n*Goals* · 2 open · next: Ship the fixture"
+    }
+   ],
+   "identity": {
+    "model": "gpt-6.1-sol",
+    "provider": "codex"
+   }
+  }
+ ],
+ "goals_line": "—\n*Goals* · 2 open · next: Ship the fixture",
+ "needs_you": {
+  "items": [
+   {
+    "n": 1
+   }
+  ],
+  "text": "—\n*Needs you here (1)*\n1 · Approve the synthetic plan",
+  "work": "—\n*This thread*\n🔵 Working · Synthetic task"
+ },
+ "paths": "See /home/orkestr/report.md and [the log](/var/log/syslog.txt) plus `/opt/keep/in/code.txt`.\n[orkestr-attachment manifest=0b0b0b0b-0000-4000-8000-000000000001 reference=0b0b0b0b-0000-4000-8000-000000000002 name=\"a.txt\"]\nDone.",
+ "posts": [
+  {
+   "audience": {
+    "routine": false,
+    "scrub_paths": false
+   },
+   "exports": [
+    {
+     "id": "be73642d-f7d7-51ae-b279-b954b255c92f",
+     "identity": {
+      "identitySource": "post",
+      "layer": "coordinator",
+      "model": "gpt-6.1-sol",
+      "observedReasoningEffort": "high",
+      "provider": "codex"
+     },
+     "kind": null,
+     "parent": {
+      "label": "Coordinator",
+      "post_author": "coordinator",
+      "public_message_id": "v2timer-07080348-483a-5323-a5b4-fc896fa532a5",
+      "remote_id": "07080348-483a-5323-a5b4-fc896fa532a5",
+      "timer_source_id": "post"
+     },
+     "phase": "final_answer",
+     "source": "rust-v2-pilot",
+     "text": "Status: all green."
+    }
+   ],
+   "post": {
+    "author": "coordinator",
+    "id": "6f0e0c1a-0000-4000-8000-000000000001",
+    "label": "Coordinator",
+    "model": "gpt-6.1-sol",
+    "provider": "codex",
+    "reasoning_effort": "high",
+    "text": "Status: all green."
+   }
+  },
+  {
+   "audience": {
+    "routine": false,
+    "scrub_paths": false
+   },
+   "exports": [
+    {
+     "id": "58d371a9-45f4-5058-a661-1ea1c747e12d",
+     "identity": {
+      "identitySource": "post"
+     },
+     "kind": null,
+     "parent": {
+      "label": "Operator",
+      "post_author": "operator",
+      "public_message_id": "v2timer-ef0a7c32-9c91-5869-a898-3a1ab9ba759b",
+      "remote_id": "ef0a7c32-9c91-5869-a898-3a1ab9ba759b",
+      "timer_source_id": "post"
+     },
+     "phase": "final_answer",
+     "source": "rust-v2-pilot",
+     "text": "Disk at 80%. See /home/orkestr/report.md and the log: syslog.txt (not attached) plus `/opt/keep/in/code.txt`.\nDone."
+    }
+   ],
+   "post": {
+    "author": "operator",
+    "id": "6f0e0c1a-0000-4000-8000-000000000002",
+    "label": "Operator",
+    "model": null,
+    "provider": null,
+    "text": "Disk at 80%. See /home/orkestr/report.md and [the log](/var/log/syslog.txt) plus `/opt/keep/in/code.txt`.\n[orkestr-attachment manifest=0b0b0b0b-0000-4000-8000-000000000001 reference=0b0b0b0b-0000-4000-8000-000000000002 name=\"a.txt\"]\nDone."
+   }
+  },
+  {
+   "audience": {
+    "routine": false,
+    "scrub_paths": false
+   },
+   "exports": [
+    {
+     "id": "df14a313-0636-5c6b-b045-c45c82a2a33b",
+     "identity": {
+      "identitySource": "post",
+      "model": "opus",
+      "provider": "claude"
+     },
+     "kind": null,
+     "parent": {
+      "label": "question",
+      "post_author": "agent",
+      "public_message_id": "v2timer-be2341cc-f625-5077-8b09-9df01c9b4784",
+      "remote_id": "be2341cc-f625-5077-8b09-9df01c9b4784",
+      "timer_source_id": "post"
+     },
+     "phase": "final_answer",
+     "source": "rust-v2-pilot",
+     "text": "Which branch should I use?"
+    }
+   ],
+   "post": {
+    "author": "agent",
+    "id": "6f0e0c1a-0000-4000-8000-000000000003",
+    "label": "question",
+    "model": "opus",
+    "provider": "claude",
+    "reasoning_effort": "turbo",
+    "text": "Which branch should I use?"
+   }
+  },
+  {
+   "audience": {
+    "routine": false,
+    "scrub_paths": false
+   },
+   "exports": [
+    {
+     "id": "9d7b961b-ecff-5ce3-a8ad-1ca741f3e820",
+     "identity": {
+      "identitySource": "post",
+      "layer": "coordinator",
+      "model": "gpt-6.1-sol",
+      "provider": "codex"
+     },
+     "kind": null,
+     "parent": {
+      "label": "Coordinator · Working",
+      "post_author": "coordinator",
+      "public_message_id": "v2timer-48179d5e-79af-5d2c-acd0-ef62a1d9a9bf",
+      "remote_id": "48179d5e-79af-5d2c-acd0-ef62a1d9a9bf",
+      "timer_source_id": "work-status"
+     },
+     "phase": "final_answer",
+     "source": "rust-v2-pilot",
+     "text": "Working on it.  \n"
+    }
+   ],
+   "post": {
+    "author": "coordinator",
+    "id": "6f0e0c1a-0000-4000-8000-000000000004",
+    "label": "Coordinator · Working",
+    "model": "gpt-6.1-sol",
+    "provider": "codex",
+    "request_key": "codex-coordinator-background-9999999999-aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+    "text": "Working on it.  \n"
+   }
+  },
+  {
+   "audience": {
+    "routine": false,
+    "scrub_paths": false
+   },
+   "exports": [
+    {
+     "id": "3ea7de4e-fd91-5bd7-b55e-12bd317338d9",
+     "identity": {
+      "identitySource": "post",
+      "layer": "coordinator",
+      "model": "m",
+      "provider": "codex"
+     },
+     "kind": null,
+     "parent": {
+      "label": "Coordinator",
+      "post_author": "coordinator",
+      "public_message_id": "v2timer-441e7922-f48e-5bb2-996f-4bb5f1329ea3",
+      "remote_id": "441e7922-f48e-5bb2-996f-4bb5f1329ea3",
+      "timer_source_id": "post"
+     },
+     "phase": "final_answer",
+     "source": "rust-v2-pilot",
+     "text": "Need a decision. See /home/orkestr/report.md and the log: syslog.txt (not attached) plus `/opt/keep/in/code.txt`.\nDone.\n\n—\n*Needs you here (1)*\n1 · Approve the synthetic plan"
+    }
+   ],
+   "post": {
+    "author": "coordinator",
+    "id": "6f0e0c1a-0000-4000-8000-000000000005",
+    "include_needs_you_footer": true,
+    "label": null,
+    "model": "m",
+    "needs_you_footer": {
+     "items": [
+      {
+       "n": 1
+      }
+     ],
+     "text": "—\n*Needs you here (1)*\n1 · Approve the synthetic plan",
+     "work": "—\n*This thread*\n🔵 Working · Synthetic task"
+    },
+    "provider": "codex",
+    "text": "Need a decision. See /home/orkestr/report.md and [the log](/var/log/syslog.txt) plus `/opt/keep/in/code.txt`.\n[orkestr-attachment manifest=0b0b0b0b-0000-4000-8000-000000000001 reference=0b0b0b0b-0000-4000-8000-000000000002 name=\"a.txt\"]\nDone."
+   }
+  },
+  {
+   "audience": {
+    "routine": false,
+    "scrub_paths": false
+   },
+   "exports": [
+    {
+     "id": "774c826c-38a7-5704-81aa-3a673d02eced",
+     "identity": {
+      "identitySource": "post",
+      "layer": "coordinator"
+     },
+     "kind": null,
+     "parent": {
+      "label": "LLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLL",
+      "post_author": "coordinator",
+      "public_message_id": "v2timer-e3e22c98-5019-5244-932d-195a04eb79de",
+      "remote_id": "e3e22c98-5019-5244-932d-195a04eb79de",
+      "timer_source_id": "post"
+     },
+     "phase": "final_answer",
+     "source": "rust-v2-pilot",
+     "text": "Thread work follows."
+    }
+   ],
+   "post": {
+    "author": "coordinator",
+    "id": "6f0e0c1a-0000-4000-8000-000000000006",
+    "label": "LLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLL",
+    "model": null,
+    "provider": null,
+    "text": "Thread work follows.",
+    "thread_work": "—\n*This thread*\n🔵 Working · Synthetic task"
+   }
+  },
+  {
+   "audience": {
+    "routine": false,
+    "scrub_paths": false
+   },
+   "exports": [
+    {
+     "id": "9bc3d3ac-4010-56e5-9452-b8404728aefe",
+     "identity": {
+      "identitySource": "post",
+      "layer": "coordinator"
+     },
+     "kind": null,
+     "parent": {
+      "label": "Coordinator",
+      "post_author": "coordinator",
+      "public_message_id": "v2timer-d1d83d44-8efb-5aff-8ea3-15802e129302",
+      "remote_id": "d1d83d44-8efb-5aff-8ea3-15802e129302",
+      "timer_source_id": "post"
+     },
+     "phase": "final_answer",
+     "source": "rust-v2-pilot",
+     "text": "Bad footer is ignored."
+    }
+   ],
+   "post": {
+    "author": "coordinator",
+    "id": "6f0e0c1a-0000-4000-8000-000000000007",
+    "include_needs_you_footer": true,
+    "label": "Coordinator",
+    "needs_you_footer": {
+     "text": 3
+    },
+    "text": "Bad footer is ignored."
+   }
+  },
+  {
+   "audience": {
+    "routine": true,
+    "scrub_paths": false
+   },
+   "exports": [
+    {
+     "id": "be73642d-f7d7-51ae-b279-b954b255c92f",
+     "identity": {
+      "identitySource": "post",
+      "layer": "coordinator",
+      "model": "gpt-6.1-sol",
+      "observedReasoningEffort": "high",
+      "provider": "codex"
+     },
+     "kind": null,
+     "parent": {
+      "label": "Coordinator",
+      "post_author": "coordinator",
+      "public_message_id": "v2timer-07080348-483a-5323-a5b4-fc896fa532a5",
+      "remote_id": "07080348-483a-5323-a5b4-fc896fa532a5",
+      "timer_source_id": "post"
+     },
+     "phase": "final_answer",
+     "source": "rust-v2-pilot",
+     "text": "Status: all green.\n\n—\n*Goals* · 2 open · next: Ship the fixture"
+    }
+   ],
+   "post": {
+    "author": "coordinator",
+    "id": "6f0e0c1a-0000-4000-8000-000000000001",
+    "label": "Coordinator",
+    "model": "gpt-6.1-sol",
+    "provider": "codex",
+    "reasoning_effort": "high",
+    "text": "Status: all green."
+   }
+  },
+  {
+   "audience": {
+    "routine": true,
+    "scrub_paths": false
+   },
+   "exports": [
+    {
+     "id": "58d371a9-45f4-5058-a661-1ea1c747e12d",
+     "identity": {
+      "identitySource": "post"
+     },
+     "kind": null,
+     "parent": {
+      "label": "Operator",
+      "post_author": "operator",
+      "public_message_id": "v2timer-ef0a7c32-9c91-5869-a898-3a1ab9ba759b",
+      "remote_id": "ef0a7c32-9c91-5869-a898-3a1ab9ba759b",
+      "timer_source_id": "post"
+     },
+     "phase": "final_answer",
+     "source": "rust-v2-pilot",
+     "text": "Disk at 80%. See /home/orkestr/report.md and the log: syslog.txt (not attached) plus `/opt/keep/in/code.txt`.\nDone."
+    }
+   ],
+   "post": {
+    "author": "operator",
+    "id": "6f0e0c1a-0000-4000-8000-000000000002",
+    "label": "Operator",
+    "model": null,
+    "provider": null,
+    "text": "Disk at 80%. See /home/orkestr/report.md and [the log](/var/log/syslog.txt) plus `/opt/keep/in/code.txt`.\n[orkestr-attachment manifest=0b0b0b0b-0000-4000-8000-000000000001 reference=0b0b0b0b-0000-4000-8000-000000000002 name=\"a.txt\"]\nDone."
+   }
+  },
+  {
+   "audience": {
+    "routine": true,
+    "scrub_paths": false
+   },
+   "exports": [
+    {
+     "id": "df14a313-0636-5c6b-b045-c45c82a2a33b",
+     "identity": {
+      "identitySource": "post",
+      "model": "opus",
+      "provider": "claude"
+     },
+     "kind": null,
+     "parent": {
+      "label": "question",
+      "post_author": "agent",
+      "public_message_id": "v2timer-be2341cc-f625-5077-8b09-9df01c9b4784",
+      "remote_id": "be2341cc-f625-5077-8b09-9df01c9b4784",
+      "timer_source_id": "post"
+     },
+     "phase": "final_answer",
+     "source": "rust-v2-pilot",
+     "text": "Which branch should I use?\n\n—\n*Goals* · 2 open · next: Ship the fixture"
+    }
+   ],
+   "post": {
+    "author": "agent",
+    "id": "6f0e0c1a-0000-4000-8000-000000000003",
+    "label": "question",
+    "model": "opus",
+    "provider": "claude",
+    "reasoning_effort": "turbo",
+    "text": "Which branch should I use?"
+   }
+  },
+  {
+   "audience": {
+    "routine": true,
+    "scrub_paths": false
+   },
+   "exports": [
+    {
+     "id": "9d7b961b-ecff-5ce3-a8ad-1ca741f3e820",
+     "identity": {
+      "identitySource": "post",
+      "layer": "coordinator",
+      "model": "gpt-6.1-sol",
+      "provider": "codex"
+     },
+     "kind": null,
+     "parent": {
+      "label": "Coordinator · Working",
+      "post_author": "coordinator",
+      "public_message_id": "v2timer-48179d5e-79af-5d2c-acd0-ef62a1d9a9bf",
+      "remote_id": "48179d5e-79af-5d2c-acd0-ef62a1d9a9bf",
+      "timer_source_id": "work-status"
+     },
+     "phase": "final_answer",
+     "source": "rust-v2-pilot",
+     "text": "Working on it.  \n"
+    }
+   ],
+   "post": {
+    "author": "coordinator",
+    "id": "6f0e0c1a-0000-4000-8000-000000000004",
+    "label": "Coordinator · Working",
+    "model": "gpt-6.1-sol",
+    "provider": "codex",
+    "request_key": "codex-coordinator-background-9999999999-aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+    "text": "Working on it.  \n"
+   }
+  },
+  {
+   "audience": {
+    "routine": true,
+    "scrub_paths": false
+   },
+   "exports": [
+    {
+     "id": "3ea7de4e-fd91-5bd7-b55e-12bd317338d9",
+     "identity": {
+      "identitySource": "post",
+      "layer": "coordinator",
+      "model": "m",
+      "provider": "codex"
+     },
+     "kind": null,
+     "parent": {
+      "label": "Coordinator",
+      "post_author": "coordinator",
+      "public_message_id": "v2timer-441e7922-f48e-5bb2-996f-4bb5f1329ea3",
+      "remote_id": "441e7922-f48e-5bb2-996f-4bb5f1329ea3",
+      "timer_source_id": "post"
+     },
+     "phase": "final_answer",
+     "source": "rust-v2-pilot",
+     "text": "Need a decision. See /home/orkestr/report.md and the log: syslog.txt (not attached) plus `/opt/keep/in/code.txt`.\nDone.\n\n—\n*This thread*\n🔵 Working · Synthetic task\n\n—\n*Needs you here (1)*\n1 · Approve the synthetic plan\n\n—\n*Goals* · 2 open · next: Ship the fixture"
+    }
+   ],
+   "post": {
+    "author": "coordinator",
+    "id": "6f0e0c1a-0000-4000-8000-000000000005",
+    "include_needs_you_footer": true,
+    "label": null,
+    "model": "m",
+    "needs_you_footer": {
+     "items": [
+      {
+       "n": 1
+      }
+     ],
+     "text": "—\n*Needs you here (1)*\n1 · Approve the synthetic plan",
+     "work": "—\n*This thread*\n🔵 Working · Synthetic task"
+    },
+    "provider": "codex",
+    "text": "Need a decision. See /home/orkestr/report.md and [the log](/var/log/syslog.txt) plus `/opt/keep/in/code.txt`.\n[orkestr-attachment manifest=0b0b0b0b-0000-4000-8000-000000000001 reference=0b0b0b0b-0000-4000-8000-000000000002 name=\"a.txt\"]\nDone."
+   }
+  },
+  {
+   "audience": {
+    "routine": true,
+    "scrub_paths": false
+   },
+   "exports": [
+    {
+     "id": "774c826c-38a7-5704-81aa-3a673d02eced",
+     "identity": {
+      "identitySource": "post",
+      "layer": "coordinator"
+     },
+     "kind": null,
+     "parent": {
+      "label": "LLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLL",
+      "post_author": "coordinator",
+      "public_message_id": "v2timer-e3e22c98-5019-5244-932d-195a04eb79de",
+      "remote_id": "e3e22c98-5019-5244-932d-195a04eb79de",
+      "timer_source_id": "post"
+     },
+     "phase": "final_answer",
+     "source": "rust-v2-pilot",
+     "text": "Thread work follows.\n\n—\n*This thread*\n🔵 Working · Synthetic task\n\n—\n*Goals* · 2 open · next: Ship the fixture"
+    }
+   ],
+   "post": {
+    "author": "coordinator",
+    "id": "6f0e0c1a-0000-4000-8000-000000000006",
+    "label": "LLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLL",
+    "model": null,
+    "provider": null,
+    "text": "Thread work follows.",
+    "thread_work": "—\n*This thread*\n🔵 Working · Synthetic task"
+   }
+  },
+  {
+   "audience": {
+    "routine": true,
+    "scrub_paths": false
+   },
+   "exports": [
+    {
+     "id": "9bc3d3ac-4010-56e5-9452-b8404728aefe",
+     "identity": {
+      "identitySource": "post",
+      "layer": "coordinator"
+     },
+     "kind": null,
+     "parent": {
+      "label": "Coordinator",
+      "post_author": "coordinator",
+      "public_message_id": "v2timer-d1d83d44-8efb-5aff-8ea3-15802e129302",
+      "remote_id": "d1d83d44-8efb-5aff-8ea3-15802e129302",
+      "timer_source_id": "post"
+     },
+     "phase": "final_answer",
+     "source": "rust-v2-pilot",
+     "text": "Bad footer is ignored.\n\n—\n*Goals* · 2 open · next: Ship the fixture"
+    }
+   ],
+   "post": {
+    "author": "coordinator",
+    "id": "6f0e0c1a-0000-4000-8000-000000000007",
+    "include_needs_you_footer": true,
+    "label": "Coordinator",
+    "needs_you_footer": {
+     "text": 3
+    },
+    "text": "Bad footer is ignored."
+   }
+  },
+  {
+   "audience": {
+    "routine": false,
+    "scrub_paths": true
+   },
+   "exports": [
+    {
+     "id": "be73642d-f7d7-51ae-b279-b954b255c92f",
+     "identity": {
+      "identitySource": "post",
+      "layer": "coordinator",
+      "model": "gpt-6.1-sol",
+      "observedReasoningEffort": "high",
+      "provider": "codex"
+     },
+     "kind": null,
+     "parent": {
+      "label": "Coordinator",
+      "post_author": "coordinator",
+      "public_message_id": "v2timer-07080348-483a-5323-a5b4-fc896fa532a5",
+      "remote_id": "07080348-483a-5323-a5b4-fc896fa532a5",
+      "timer_source_id": "post"
+     },
+     "phase": "final_answer",
+     "source": "rust-v2-pilot",
+     "text": "Status: all green."
+    }
+   ],
+   "post": {
+    "author": "coordinator",
+    "id": "6f0e0c1a-0000-4000-8000-000000000001",
+    "label": "Coordinator",
+    "model": "gpt-6.1-sol",
+    "provider": "codex",
+    "reasoning_effort": "high",
+    "text": "Status: all green."
+   }
+  },
+  {
+   "audience": {
+    "routine": false,
+    "scrub_paths": true
+   },
+   "exports": [
+    {
+     "id": "58d371a9-45f4-5058-a661-1ea1c747e12d",
+     "identity": {
+      "identitySource": "post"
+     },
+     "kind": null,
+     "parent": {
+      "label": "Operator",
+      "post_author": "operator",
+      "public_message_id": "v2timer-ef0a7c32-9c91-5869-a898-3a1ab9ba759b",
+      "remote_id": "ef0a7c32-9c91-5869-a898-3a1ab9ba759b",
+      "timer_source_id": "post"
+     },
+     "phase": "final_answer",
+     "source": "rust-v2-pilot",
+     "text": "Disk at 80%. See report.md (not attached) and the log: syslog.txt (not attached) plus `/opt/keep/in/code.txt`.\nDone."
+    }
+   ],
+   "post": {
+    "author": "operator",
+    "id": "6f0e0c1a-0000-4000-8000-000000000002",
+    "label": "Operator",
+    "model": null,
+    "provider": null,
+    "text": "Disk at 80%. See /home/orkestr/report.md and [the log](/var/log/syslog.txt) plus `/opt/keep/in/code.txt`.\n[orkestr-attachment manifest=0b0b0b0b-0000-4000-8000-000000000001 reference=0b0b0b0b-0000-4000-8000-000000000002 name=\"a.txt\"]\nDone."
+   }
+  },
+  {
+   "audience": {
+    "routine": false,
+    "scrub_paths": true
+   },
+   "exports": [
+    {
+     "id": "df14a313-0636-5c6b-b045-c45c82a2a33b",
+     "identity": {
+      "identitySource": "post",
+      "model": "opus",
+      "provider": "claude"
+     },
+     "kind": null,
+     "parent": {
+      "label": "question",
+      "post_author": "agent",
+      "public_message_id": "v2timer-be2341cc-f625-5077-8b09-9df01c9b4784",
+      "remote_id": "be2341cc-f625-5077-8b09-9df01c9b4784",
+      "timer_source_id": "post"
+     },
+     "phase": "final_answer",
+     "source": "rust-v2-pilot",
+     "text": "Which branch should I use?"
+    }
+   ],
+   "post": {
+    "author": "agent",
+    "id": "6f0e0c1a-0000-4000-8000-000000000003",
+    "label": "question",
+    "model": "opus",
+    "provider": "claude",
+    "reasoning_effort": "turbo",
+    "text": "Which branch should I use?"
+   }
+  },
+  {
+   "audience": {
+    "routine": false,
+    "scrub_paths": true
+   },
+   "exports": [
+    {
+     "id": "9d7b961b-ecff-5ce3-a8ad-1ca741f3e820",
+     "identity": {
+      "identitySource": "post",
+      "layer": "coordinator",
+      "model": "gpt-6.1-sol",
+      "provider": "codex"
+     },
+     "kind": null,
+     "parent": {
+      "label": "Coordinator · Working",
+      "post_author": "coordinator",
+      "public_message_id": "v2timer-48179d5e-79af-5d2c-acd0-ef62a1d9a9bf",
+      "remote_id": "48179d5e-79af-5d2c-acd0-ef62a1d9a9bf",
+      "timer_source_id": "work-status"
+     },
+     "phase": "final_answer",
+     "source": "rust-v2-pilot",
+     "text": "Working on it.  \n"
+    }
+   ],
+   "post": {
+    "author": "coordinator",
+    "id": "6f0e0c1a-0000-4000-8000-000000000004",
+    "label": "Coordinator · Working",
+    "model": "gpt-6.1-sol",
+    "provider": "codex",
+    "request_key": "codex-coordinator-background-9999999999-aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+    "text": "Working on it.  \n"
+   }
+  },
+  {
+   "audience": {
+    "routine": false,
+    "scrub_paths": true
+   },
+   "exports": [
+    {
+     "id": "3ea7de4e-fd91-5bd7-b55e-12bd317338d9",
+     "identity": {
+      "identitySource": "post",
+      "layer": "coordinator",
+      "model": "m",
+      "provider": "codex"
+     },
+     "kind": null,
+     "parent": {
+      "label": "Coordinator",
+      "post_author": "coordinator",
+      "public_message_id": "v2timer-441e7922-f48e-5bb2-996f-4bb5f1329ea3",
+      "remote_id": "441e7922-f48e-5bb2-996f-4bb5f1329ea3",
+      "timer_source_id": "post"
+     },
+     "phase": "final_answer",
+     "source": "rust-v2-pilot",
+     "text": "Need a decision. See report.md (not attached) and the log: syslog.txt (not attached) plus `/opt/keep/in/code.txt`.\nDone.\n\n—\n*Needs you here (1)*\n1 · Approve the synthetic plan"
+    }
+   ],
+   "post": {
+    "author": "coordinator",
+    "id": "6f0e0c1a-0000-4000-8000-000000000005",
+    "include_needs_you_footer": true,
+    "label": null,
+    "model": "m",
+    "needs_you_footer": {
+     "items": [
+      {
+       "n": 1
+      }
+     ],
+     "text": "—\n*Needs you here (1)*\n1 · Approve the synthetic plan",
+     "work": "—\n*This thread*\n🔵 Working · Synthetic task"
+    },
+    "provider": "codex",
+    "text": "Need a decision. See /home/orkestr/report.md and [the log](/var/log/syslog.txt) plus `/opt/keep/in/code.txt`.\n[orkestr-attachment manifest=0b0b0b0b-0000-4000-8000-000000000001 reference=0b0b0b0b-0000-4000-8000-000000000002 name=\"a.txt\"]\nDone."
+   }
+  },
+  {
+   "audience": {
+    "routine": false,
+    "scrub_paths": true
+   },
+   "exports": [
+    {
+     "id": "774c826c-38a7-5704-81aa-3a673d02eced",
+     "identity": {
+      "identitySource": "post",
+      "layer": "coordinator"
+     },
+     "kind": null,
+     "parent": {
+      "label": "LLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLL",
+      "post_author": "coordinator",
+      "public_message_id": "v2timer-e3e22c98-5019-5244-932d-195a04eb79de",
+      "remote_id": "e3e22c98-5019-5244-932d-195a04eb79de",
+      "timer_source_id": "post"
+     },
+     "phase": "final_answer",
+     "source": "rust-v2-pilot",
+     "text": "Thread work follows."
+    }
+   ],
+   "post": {
+    "author": "coordinator",
+    "id": "6f0e0c1a-0000-4000-8000-000000000006",
+    "label": "LLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLL",
+    "model": null,
+    "provider": null,
+    "text": "Thread work follows.",
+    "thread_work": "—\n*This thread*\n🔵 Working · Synthetic task"
+   }
+  },
+  {
+   "audience": {
+    "routine": false,
+    "scrub_paths": true
+   },
+   "exports": [
+    {
+     "id": "9bc3d3ac-4010-56e5-9452-b8404728aefe",
+     "identity": {
+      "identitySource": "post",
+      "layer": "coordinator"
+     },
+     "kind": null,
+     "parent": {
+      "label": "Coordinator",
+      "post_author": "coordinator",
+      "public_message_id": "v2timer-d1d83d44-8efb-5aff-8ea3-15802e129302",
+      "remote_id": "d1d83d44-8efb-5aff-8ea3-15802e129302",
+      "timer_source_id": "post"
+     },
+     "phase": "final_answer",
+     "source": "rust-v2-pilot",
+     "text": "Bad footer is ignored."
+    }
+   ],
+   "post": {
+    "author": "coordinator",
+    "id": "6f0e0c1a-0000-4000-8000-000000000007",
+    "include_needs_you_footer": true,
+    "label": "Coordinator",
+    "needs_you_footer": {
+     "text": 3
+    },
+    "text": "Bad footer is ignored."
+   }
+  },
+  {
+   "audience": {
+    "routine": true,
+    "scrub_paths": true
+   },
+   "exports": [
+    {
+     "id": "be73642d-f7d7-51ae-b279-b954b255c92f",
+     "identity": {
+      "identitySource": "post",
+      "layer": "coordinator",
+      "model": "gpt-6.1-sol",
+      "observedReasoningEffort": "high",
+      "provider": "codex"
+     },
+     "kind": null,
+     "parent": {
+      "label": "Coordinator",
+      "post_author": "coordinator",
+      "public_message_id": "v2timer-07080348-483a-5323-a5b4-fc896fa532a5",
+      "remote_id": "07080348-483a-5323-a5b4-fc896fa532a5",
+      "timer_source_id": "post"
+     },
+     "phase": "final_answer",
+     "source": "rust-v2-pilot",
+     "text": "Status: all green.\n\n—\n*Goals* · 2 open · next: Ship the fixture"
+    }
+   ],
+   "post": {
+    "author": "coordinator",
+    "id": "6f0e0c1a-0000-4000-8000-000000000001",
+    "label": "Coordinator",
+    "model": "gpt-6.1-sol",
+    "provider": "codex",
+    "reasoning_effort": "high",
+    "text": "Status: all green."
+   }
+  },
+  {
+   "audience": {
+    "routine": true,
+    "scrub_paths": true
+   },
+   "exports": [
+    {
+     "id": "58d371a9-45f4-5058-a661-1ea1c747e12d",
+     "identity": {
+      "identitySource": "post"
+     },
+     "kind": null,
+     "parent": {
+      "label": "Operator",
+      "post_author": "operator",
+      "public_message_id": "v2timer-ef0a7c32-9c91-5869-a898-3a1ab9ba759b",
+      "remote_id": "ef0a7c32-9c91-5869-a898-3a1ab9ba759b",
+      "timer_source_id": "post"
+     },
+     "phase": "final_answer",
+     "source": "rust-v2-pilot",
+     "text": "Disk at 80%. See report.md (not attached) and the log: syslog.txt (not attached) plus `/opt/keep/in/code.txt`.\nDone."
+    }
+   ],
+   "post": {
+    "author": "operator",
+    "id": "6f0e0c1a-0000-4000-8000-000000000002",
+    "label": "Operator",
+    "model": null,
+    "provider": null,
+    "text": "Disk at 80%. See /home/orkestr/report.md and [the log](/var/log/syslog.txt) plus `/opt/keep/in/code.txt`.\n[orkestr-attachment manifest=0b0b0b0b-0000-4000-8000-000000000001 reference=0b0b0b0b-0000-4000-8000-000000000002 name=\"a.txt\"]\nDone."
+   }
+  },
+  {
+   "audience": {
+    "routine": true,
+    "scrub_paths": true
+   },
+   "exports": [
+    {
+     "id": "df14a313-0636-5c6b-b045-c45c82a2a33b",
+     "identity": {
+      "identitySource": "post",
+      "model": "opus",
+      "provider": "claude"
+     },
+     "kind": null,
+     "parent": {
+      "label": "question",
+      "post_author": "agent",
+      "public_message_id": "v2timer-be2341cc-f625-5077-8b09-9df01c9b4784",
+      "remote_id": "be2341cc-f625-5077-8b09-9df01c9b4784",
+      "timer_source_id": "post"
+     },
+     "phase": "final_answer",
+     "source": "rust-v2-pilot",
+     "text": "Which branch should I use?\n\n—\n*Goals* · 2 open · next: Ship the fixture"
+    }
+   ],
+   "post": {
+    "author": "agent",
+    "id": "6f0e0c1a-0000-4000-8000-000000000003",
+    "label": "question",
+    "model": "opus",
+    "provider": "claude",
+    "reasoning_effort": "turbo",
+    "text": "Which branch should I use?"
+   }
+  },
+  {
+   "audience": {
+    "routine": true,
+    "scrub_paths": true
+   },
+   "exports": [
+    {
+     "id": "9d7b961b-ecff-5ce3-a8ad-1ca741f3e820",
+     "identity": {
+      "identitySource": "post",
+      "layer": "coordinator",
+      "model": "gpt-6.1-sol",
+      "provider": "codex"
+     },
+     "kind": null,
+     "parent": {
+      "label": "Coordinator · Working",
+      "post_author": "coordinator",
+      "public_message_id": "v2timer-48179d5e-79af-5d2c-acd0-ef62a1d9a9bf",
+      "remote_id": "48179d5e-79af-5d2c-acd0-ef62a1d9a9bf",
+      "timer_source_id": "work-status"
+     },
+     "phase": "final_answer",
+     "source": "rust-v2-pilot",
+     "text": "Working on it.  \n"
+    }
+   ],
+   "post": {
+    "author": "coordinator",
+    "id": "6f0e0c1a-0000-4000-8000-000000000004",
+    "label": "Coordinator · Working",
+    "model": "gpt-6.1-sol",
+    "provider": "codex",
+    "request_key": "codex-coordinator-background-9999999999-aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+    "text": "Working on it.  \n"
+   }
+  },
+  {
+   "audience": {
+    "routine": true,
+    "scrub_paths": true
+   },
+   "exports": [
+    {
+     "id": "3ea7de4e-fd91-5bd7-b55e-12bd317338d9",
+     "identity": {
+      "identitySource": "post",
+      "layer": "coordinator",
+      "model": "m",
+      "provider": "codex"
+     },
+     "kind": null,
+     "parent": {
+      "label": "Coordinator",
+      "post_author": "coordinator",
+      "public_message_id": "v2timer-441e7922-f48e-5bb2-996f-4bb5f1329ea3",
+      "remote_id": "441e7922-f48e-5bb2-996f-4bb5f1329ea3",
+      "timer_source_id": "post"
+     },
+     "phase": "final_answer",
+     "source": "rust-v2-pilot",
+     "text": "Need a decision. See report.md (not attached) and the log: syslog.txt (not attached) plus `/opt/keep/in/code.txt`.\nDone.\n\n—\n*This thread*\n🔵 Working · Synthetic task\n\n—\n*Needs you here (1)*\n1 · Approve the synthetic plan\n\n—\n*Goals* · 2 open · next: Ship the fixture"
+    }
+   ],
+   "post": {
+    "author": "coordinator",
+    "id": "6f0e0c1a-0000-4000-8000-000000000005",
+    "include_needs_you_footer": true,
+    "label": null,
+    "model": "m",
+    "needs_you_footer": {
+     "items": [
+      {
+       "n": 1
+      }
+     ],
+     "text": "—\n*Needs you here (1)*\n1 · Approve the synthetic plan",
+     "work": "—\n*This thread*\n🔵 Working · Synthetic task"
+    },
+    "provider": "codex",
+    "text": "Need a decision. See /home/orkestr/report.md and [the log](/var/log/syslog.txt) plus `/opt/keep/in/code.txt`.\n[orkestr-attachment manifest=0b0b0b0b-0000-4000-8000-000000000001 reference=0b0b0b0b-0000-4000-8000-000000000002 name=\"a.txt\"]\nDone."
+   }
+  },
+  {
+   "audience": {
+    "routine": true,
+    "scrub_paths": true
+   },
+   "exports": [
+    {
+     "id": "774c826c-38a7-5704-81aa-3a673d02eced",
+     "identity": {
+      "identitySource": "post",
+      "layer": "coordinator"
+     },
+     "kind": null,
+     "parent": {
+      "label": "LLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLL",
+      "post_author": "coordinator",
+      "public_message_id": "v2timer-e3e22c98-5019-5244-932d-195a04eb79de",
+      "remote_id": "e3e22c98-5019-5244-932d-195a04eb79de",
+      "timer_source_id": "post"
+     },
+     "phase": "final_answer",
+     "source": "rust-v2-pilot",
+     "text": "Thread work follows.\n\n—\n*This thread*\n🔵 Working · Synthetic task\n\n—\n*Goals* · 2 open · next: Ship the fixture"
+    }
+   ],
+   "post": {
+    "author": "coordinator",
+    "id": "6f0e0c1a-0000-4000-8000-000000000006",
+    "label": "LLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLL",
+    "model": null,
+    "provider": null,
+    "text": "Thread work follows.",
+    "thread_work": "—\n*This thread*\n🔵 Working · Synthetic task"
+   }
+  },
+  {
+   "audience": {
+    "routine": true,
+    "scrub_paths": true
+   },
+   "exports": [
+    {
+     "id": "9bc3d3ac-4010-56e5-9452-b8404728aefe",
+     "identity": {
+      "identitySource": "post",
+      "layer": "coordinator"
+     },
+     "kind": null,
+     "parent": {
+      "label": "Coordinator",
+      "post_author": "coordinator",
+      "public_message_id": "v2timer-d1d83d44-8efb-5aff-8ea3-15802e129302",
+      "remote_id": "d1d83d44-8efb-5aff-8ea3-15802e129302",
+      "timer_source_id": "post"
+     },
+     "phase": "final_answer",
+     "source": "rust-v2-pilot",
+     "text": "Bad footer is ignored.\n\n—\n*Goals* · 2 open · next: Ship the fixture"
+    }
+   ],
+   "post": {
+    "author": "coordinator",
+    "id": "6f0e0c1a-0000-4000-8000-000000000007",
+    "include_needs_you_footer": true,
+    "label": "Coordinator",
+    "needs_you_footer": {
+     "text": 3
+    },
+    "text": "Bad footer is ignored."
+   }
+  }
+ ],
+ "scope": {
+  "account_id": "account-fixture",
+  "chat_id": "120363000000000001@g.us",
+  "public_thread_id": "thread-fixture",
+  "remote_thread_id": "11111111-2222-4333-8444-555555555555"
+ },
+ "thread_asks": [
+  {
+   "exports": [
+    {
+     "id": "76db1df4-af98-509c-8a49-2984fe15100e",
+     "identity": {},
+     "kind": null,
+     "parent": {
+      "label": "↩ from Research (progress)",
+      "post_author": null,
+      "public_message_id": "v2timer-a27eb530-5ebe-5e63-9baa-08d9e44a7fa6",
+      "remote_id": "a27eb530-5ebe-5e63-9baa-08d9e44a7fa6",
+      "timer_source_id": "web-progress"
+     },
+     "phase": "final_answer",
+     "source": "rust-v2-web-mirror",
+     "text": "Progress from the other thread."
+    },
+    {
+     "id": "a2d37dc9-0048-5c8b-9e29-4e6cf352c1c3",
+     "identity": {},
+     "kind": null,
+     "parent": {
+      "label": "↩ from Research",
+      "post_author": null,
+      "public_message_id": "v2timer-4b3d6061-796f-59e1-b42e-73ce0b6c085c",
+      "remote_id": "4b3d6061-796f-59e1-b42e-73ce0b6c085c",
+      "timer_source_id": "web"
+     },
+     "phase": "final_answer",
+     "source": "rust-v2-pilot",
+     "text": "The other thread answered.\n\n—\n*Goals* · 2 open · next: Ship the fixture"
+    }
+   ],
+   "message_id": "8a0e0c1a-0000-4000-8000-000000000001",
+   "target_name": "Research"
+  },
+  {
+   "exports": [
+    {
+     "id": "76db1df4-af98-509c-8a49-2984fe15100e",
+     "identity": {},
+     "kind": null,
+     "parent": {
+      "label": "↩ from Spaced name (progress)",
+      "post_author": null,
+      "public_message_id": "v2timer-a27eb530-5ebe-5e63-9baa-08d9e44a7fa6",
+      "remote_id": "a27eb530-5ebe-5e63-9baa-08d9e44a7fa6",
+      "timer_source_id": "web-progress"
+     },
+     "phase": "final_answer",
+     "source": "rust-v2-web-mirror",
+     "text": "Progress from the other thread."
+    },
+    {
+     "id": "a2d37dc9-0048-5c8b-9e29-4e6cf352c1c3",
+     "identity": {},
+     "kind": null,
+     "parent": {
+      "label": "↩ from Spaced name",
+      "post_author": null,
+      "public_message_id": "v2timer-4b3d6061-796f-59e1-b42e-73ce0b6c085c",
+      "remote_id": "4b3d6061-796f-59e1-b42e-73ce0b6c085c",
+      "timer_source_id": "web"
+     },
+     "phase": "final_answer",
+     "source": "rust-v2-pilot",
+     "text": "The other thread answered.\n\n—\n*Goals* · 2 open · next: Ship the fixture"
+    }
+   ],
+   "message_id": "8a0e0c1a-0000-4000-8000-000000000001",
+   "target_name": "  Spaced \t name  "
+  },
+  {
+   "exports": [
+    {
+     "id": "76db1df4-af98-509c-8a49-2984fe15100e",
+     "identity": {},
+     "kind": null,
+     "parent": {
+      "label": "↩ from another thread (progress)",
+      "post_author": null,
+      "public_message_id": "v2timer-a27eb530-5ebe-5e63-9baa-08d9e44a7fa6",
+      "remote_id": "a27eb530-5ebe-5e63-9baa-08d9e44a7fa6",
+      "timer_source_id": "web-progress"
+     },
+     "phase": "final_answer",
+     "source": "rust-v2-web-mirror",
+     "text": "Progress from the other thread."
+    },
+    {
+     "id": "a2d37dc9-0048-5c8b-9e29-4e6cf352c1c3",
+     "identity": {},
+     "kind": null,
+     "parent": {
+      "label": "↩ from another thread",
+      "post_author": null,
+      "public_message_id": "v2timer-4b3d6061-796f-59e1-b42e-73ce0b6c085c",
+      "remote_id": "4b3d6061-796f-59e1-b42e-73ce0b6c085c",
+      "timer_source_id": "web"
+     },
+     "phase": "final_answer",
+     "source": "rust-v2-pilot",
+     "text": "The other thread answered.\n\n—\n*Goals* · 2 open · next: Ship the fixture"
+    }
+   ],
+   "message_id": "8a0e0c1a-0000-4000-8000-000000000001",
+   "target_name": ""
+  },
+  {
+   "exports": [
+    {
+     "id": "76db1df4-af98-509c-8a49-2984fe15100e",
+     "identity": {},
+     "kind": null,
+     "parent": {
+      "label": "↩ from NNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNN (progress)",
+      "post_author": null,
+      "public_message_id": "v2timer-a27eb530-5ebe-5e63-9baa-08d9e44a7fa6",
+      "remote_id": "a27eb530-5ebe-5e63-9baa-08d9e44a7fa6",
+      "timer_source_id": "web-progress"
+     },
+     "phase": "final_answer",
+     "source": "rust-v2-web-mirror",
+     "text": "Progress from the other thread."
+    },
+    {
+     "id": "a2d37dc9-0048-5c8b-9e29-4e6cf352c1c3",
+     "identity": {},
+     "kind": null,
+     "parent": {
+      "label": "↩ from NNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNN",
+      "post_author": null,
+      "public_message_id": "v2timer-4b3d6061-796f-59e1-b42e-73ce0b6c085c",
+      "remote_id": "4b3d6061-796f-59e1-b42e-73ce0b6c085c",
+      "timer_source_id": "web"
+     },
+     "phase": "final_answer",
+     "source": "rust-v2-pilot",
+     "text": "The other thread answered.\n\n—\n*Goals* · 2 open · next: Ship the fixture"
+    }
+   ],
+   "message_id": "8a0e0c1a-0000-4000-8000-000000000001",
+   "target_name": "NNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNN"
+  },
+  {
+   "exports": [
+    {
+     "id": "76db1df4-af98-509c-8a49-2984fe15100e",
+     "identity": {},
+     "kind": null,
+     "parent": {
+      "label": "↩ from Türkçe kanal (progress)",
+      "post_author": null,
+      "public_message_id": "v2timer-a27eb530-5ebe-5e63-9baa-08d9e44a7fa6",
+      "remote_id": "a27eb530-5ebe-5e63-9baa-08d9e44a7fa6",
+      "timer_source_id": "web-progress"
+     },
+     "phase": "final_answer",
+     "source": "rust-v2-web-mirror",
+     "text": "Progress from the other thread."
+    },
+    {
+     "id": "a2d37dc9-0048-5c8b-9e29-4e6cf352c1c3",
+     "identity": {},
+     "kind": null,
+     "parent": {
+      "label": "↩ from Türkçe kanal",
+      "post_author": null,
+      "public_message_id": "v2timer-4b3d6061-796f-59e1-b42e-73ce0b6c085c",
+      "remote_id": "4b3d6061-796f-59e1-b42e-73ce0b6c085c",
+      "timer_source_id": "web"
+     },
+     "phase": "final_answer",
+     "source": "rust-v2-pilot",
+     "text": "The other thread answered.\n\n—\n*Goals* · 2 open · next: Ship the fixture"
+    }
+   ],
+   "message_id": "8a0e0c1a-0000-4000-8000-000000000001",
+   "target_name": "Türkçe kanal"
+  },
+  {
+   "exports": [
+    {
+     "id": "ad0d8759-3478-5289-a4e1-dd0eab6ba9ea",
+     "identity": {},
+     "kind": null,
+     "parent": {
+      "label": "Task update",
+      "post_author": null,
+      "public_message_id": "v2timer-b032cd38-0948-5889-b7ad-f93f9efc2db0",
+      "remote_id": "b032cd38-0948-5889-b7ad-f93f9efc2db0",
+      "timer_source_id": "task-update-progress"
+     },
+     "phase": "final_answer",
+     "source": "rust-v2-web-mirror",
+     "text": "Internal progress."
+    },
+    {
+     "id": "2f24d840-429f-54e7-ad17-8e5d98cf0c36",
+     "identity": {},
+     "kind": null,
+     "parent": {
+      "label": "Task update",
+      "post_author": null,
+      "public_message_id": "v2timer-20d9a199-c376-57cc-8fff-699498d0efa0",
+      "remote_id": "20d9a199-c376-57cc-8fff-699498d0efa0",
+      "timer_source_id": "task-update"
+     },
+     "phase": "final_answer",
+     "source": "rust-v2-pilot",
+     "text": "Internal answer See report.md (not attached) and the log: syslog.txt (not attached) plus `/opt/keep/in/code.txt`.\nDone.\n\n—\n*Goals* · 2 open · next: Ship the fixture"
+    }
+   ],
+   "internal_excerpt": "Task update",
+   "message_id": "9a0e0c1a-0000-4000-8000-000000000001"
+  },
+  {
+   "exports": [
+    {
+     "id": "ad0d8759-3478-5289-a4e1-dd0eab6ba9ea",
+     "identity": {},
+     "kind": null,
+     "parent": {
+      "label": "Message correction",
+      "post_author": null,
+      "public_message_id": "v2timer-b032cd38-0948-5889-b7ad-f93f9efc2db0",
+      "remote_id": "b032cd38-0948-5889-b7ad-f93f9efc2db0",
+      "timer_source_id": "task-update-progress"
+     },
+     "phase": "final_answer",
+     "source": "rust-v2-web-mirror",
+     "text": "Internal progress."
+    },
+    {
+     "id": "2f24d840-429f-54e7-ad17-8e5d98cf0c36",
+     "identity": {},
+     "kind": null,
+     "parent": {
+      "label": "Message correction",
+      "post_author": null,
+      "public_message_id": "v2timer-20d9a199-c376-57cc-8fff-699498d0efa0",
+      "remote_id": "20d9a199-c376-57cc-8fff-699498d0efa0",
+      "timer_source_id": "task-update"
+     },
+     "phase": "final_answer",
+     "source": "rust-v2-pilot",
+     "text": "Internal answer See report.md (not attached) and the log: syslog.txt (not attached) plus `/opt/keep/in/code.txt`.\nDone.\n\n—\n*Goals* · 2 open · next: Ship the fixture"
+    }
+   ],
+   "internal_excerpt": "Message correction",
+   "message_id": "9a0e0c1a-0000-4000-8000-000000000001"
+  }
+ ],
+ "web": [
+  {
+   "attachments": true,
+   "audience": {
+    "routine": false,
+    "scrub_paths": false
+   },
+   "excerpt": "Please check the deploy.",
+   "exports": [
+    {
+     "id": "ad08ede5-2d1a-5449-8e17-b276a4f2dcab",
+     "identity": {
+      "model": "gpt-6.1-sol",
+      "provider": "codex"
+     },
+     "kind": "notice",
+     "parent": {
+      "label": "🖥️ (web)",
+      "post_author": null,
+      "public_message_id": "v2timer-f5bbc57b-3240-5093-90ea-fdaaf28af722",
+      "remote_id": "f5bbc57b-3240-5093-90ea-fdaaf28af722",
+      "timer_source_id": "web"
+     },
+     "phase": "final_answer",
+     "source": "rust-v2-web-mirror",
+     "text": "Please check the deploy."
+    },
+    {
+     "id": "21a6eab3-daa5-5a6e-9328-270baa7f198d",
+     "identity": {
+      "provider": "codex"
+     },
+     "kind": null,
+     "parent": {
+      "label": "🖥️ (web) progress: Please check the deploy.",
+      "post_author": null,
+      "public_message_id": "v2timer-0198910f-a0c7-5f46-ab96-f47f6ef364d1",
+      "remote_id": "0198910f-a0c7-5f46-ab96-f47f6ef364d1",
+      "timer_source_id": "web-progress"
+     },
+     "phase": "final_answer",
+     "source": "rust-v2-web-mirror",
+     "text": "Halfway there. Please check the deploy."
+    },
+    {
+     "id": "44f20c67-9041-58f0-8580-94ee15ea2087",
+     "identity": {
+      "model": "gpt-6.1-sol"
+     },
+     "kind": null,
+     "parent": {
+      "label": "🖥️ (web) ↩ Please check the deploy.",
+      "post_author": null,
+      "public_message_id": "v2timer-4e6ac83b-300e-5337-a08c-7238ad2ffc80",
+      "remote_id": "4e6ac83b-300e-5337-a08c-7238ad2ffc80",
+      "timer_source_id": "web"
+     },
+     "phase": "final_answer",
+     "source": "rust-v2-pilot",
+     "text": "Answer to: Please check the deploy.\n\n—\n*Needs you here (1)*\n1 · Approve the synthetic plan"
+    }
+   ],
+   "message_id": "7a0e0c1a-0000-4000-8000-000000000001",
+   "raw": "Please check the deploy.",
+   "web_text": "Please check the deploy."
+  },
+  {
+   "attachments": true,
+   "audience": {
+    "routine": false,
+    "scrub_paths": false
+   },
+   "excerpt": "Many spaces and tabs word word word word word word word word…",
+   "exports": [
+    {
+     "id": "80949920-8066-5e32-be16-78ba39bcb8c1",
+     "identity": {
+      "model": "gpt-6.1-sol",
+      "provider": "codex"
+     },
+     "kind": "notice",
+     "parent": {
+      "label": "🖥️ (web)",
+      "post_author": null,
+      "public_message_id": "v2timer-f49e960a-929d-5387-911e-76e6c5ae5c27",
+      "remote_id": "f49e960a-929d-5387-911e-76e6c5ae5c27",
+      "timer_source_id": "web"
+     },
+     "phase": "final_answer",
+     "source": "rust-v2-web-mirror",
+     "text": "Many   spaces\tand\u001ctabs word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word"
+    },
+    {
+     "id": "33d551d3-f2a7-5abc-bfcc-35ad8708af21",
+     "identity": {
+      "provider": "codex"
+     },
+     "kind": null,
+     "parent": {
+      "label": "🖥️ (web) progress: Many spaces and tabs word word word word word word word word…",
+      "post_author": null,
+      "public_message_id": "v2timer-f58ec292-b4e2-53f5-bf43-c58953057a3e",
+      "remote_id": "f58ec292-b4e2-53f5-bf43-c58953057a3e",
+      "timer_source_id": "web-progress"
+     },
+     "phase": "final_answer",
+     "source": "rust-v2-web-mirror",
+     "text": "Halfway there.   Many   spaces\tand\u001ctabs word word word "
+    },
+    {
+     "id": "6d3ac855-90a7-596c-a9df-12ab0a687b18",
+     "identity": {
+      "model": "gpt-6.1-sol"
+     },
+     "kind": null,
+     "parent": {
+      "label": "🖥️ (web) ↩ Many spaces and tabs word word word word word word word word…",
+      "post_author": null,
+      "public_message_id": "v2timer-5f5476dc-0b24-57ac-878d-e42b0c9ed712",
+      "remote_id": "5f5476dc-0b24-57ac-878d-e42b0c9ed712",
+      "timer_source_id": "web"
+     },
+     "phase": "final_answer",
+     "source": "rust-v2-pilot",
+     "text": "Answer to:   Many   spaces\tand\u001ctabs word word word word word word word word word word word\n\n—\n*Needs you here (1)*\n1 · Approve the synthetic plan"
+    }
+   ],
+   "message_id": "7a0e0c1a-0000-4000-8000-000000000002",
+   "raw": "  Many   spaces\tand\u001ctabs word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word ",
+   "web_text": "Many   spaces\tand\u001ctabs word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word"
+  },
+  {
+   "attachments": true,
+   "audience": {
+    "routine": false,
+    "scrub_paths": false
+   },
+   "excerpt": "Look at these 📎 You shared in the app: a.pdf, b.png",
+   "exports": [
+    {
+     "id": "f3d51fda-fa37-5b3f-9ec6-2555017e7bf8",
+     "identity": {
+      "model": "gpt-6.1-sol",
+      "provider": "codex"
+     },
+     "kind": "notice",
+     "parent": {
+      "label": "🖥️ (web)",
+      "post_author": null,
+      "public_message_id": "v2timer-7944e2e4-13bb-5383-8569-84ecc281d761",
+      "remote_id": "7944e2e4-13bb-5383-8569-84ecc281d761",
+      "timer_source_id": "web"
+     },
+     "phase": "final_answer",
+     "source": "rust-v2-web-mirror",
+     "text": "Look at these\n\n📎 You shared in the app: a.pdf, b.png"
+    },
+    {
+     "id": "e968fe55-d265-5172-98ba-ba5b99bb3621",
+     "identity": {
+      "provider": "codex"
+     },
+     "kind": null,
+     "parent": {
+      "label": "🖥️ (web) progress: Look at these 📎 You shared in the app: a.pdf, b.png",
+      "post_author": null,
+      "public_message_id": "v2timer-1bfbabed-97d2-51b6-9582-f73d7bde9b4e",
+      "remote_id": "1bfbabed-97d2-51b6-9582-f73d7bde9b4e",
+      "timer_source_id": "web-progress"
+     },
+     "phase": "final_answer",
+     "source": "rust-v2-web-mirror",
+     "text": "Halfway there. Look at these\n\n[Files attached in the Or"
+    },
+    {
+     "id": "2994cc4e-a64b-5280-bbad-969ed71162c7",
+     "identity": {
+      "model": "gpt-6.1-sol"
+     },
+     "kind": null,
+     "parent": {
+      "label": "🖥️ (web) ↩ Look at these 📎 You shared in the app: a.pdf, b.png",
+      "post_author": null,
+      "public_message_id": "v2timer-c1dbd3a1-3f17-5c90-95bb-8af9609f4f64",
+      "remote_id": "c1dbd3a1-3f17-5c90-95bb-8af9609f4f64",
+      "timer_source_id": "web"
+     },
+     "phase": "final_answer",
+     "source": "rust-v2-pilot",
+     "text": "Answer to: Look at these\n\n[Files attached in the Orkestr app (2):\n- a.pdf (application/pdf,\n\n—\n*Needs you here (1)*\n1 · Approve the synthetic plan"
+    }
+   ],
+   "message_id": "7a0e0c1a-0000-4000-8000-000000000003",
+   "raw": "Look at these\n\n[Files attached in the Orkestr app (2):\n- a.pdf (application/pdf, 10 bytes)\n- b.png (image/png, 4 bytes)\n]",
+   "web_text": "Look at these\n\n📎 You shared in the app: a.pdf, b.png"
+  },
+  {
+   "attachments": false,
+   "audience": {
+    "routine": false,
+    "scrub_paths": false
+   },
+   "excerpt": "Look at these 📎 You shared 2 file(s) in the app",
+   "exports": [
+    {
+     "id": "5b18370b-7bfc-50a1-9447-96d5ce2eab6b",
+     "identity": {
+      "model": "gpt-6.1-sol",
+      "provider": "codex"
+     },
+     "kind": "notice",
+     "parent": {
+      "label": "🖥️ (web)",
+      "post_author": null,
+      "public_message_id": "v2timer-54b000a5-72bc-5776-bd8b-087110ae9ddd",
+      "remote_id": "54b000a5-72bc-5776-bd8b-087110ae9ddd",
+      "timer_source_id": "web"
+     },
+     "phase": "final_answer",
+     "source": "rust-v2-web-mirror",
+     "text": "Look at these\n\n📎 You shared 2 file(s) in the app"
+    },
+    {
+     "id": "8155edcc-0731-55ab-8aae-e0622a2df026",
+     "identity": {
+      "provider": "codex"
+     },
+     "kind": null,
+     "parent": {
+      "label": "🖥️ (web) progress: Look at these 📎 You shared 2 file(s) in the app",
+      "post_author": null,
+      "public_message_id": "v2timer-1ba7742c-99c6-599d-828b-8df58410a33a",
+      "remote_id": "1ba7742c-99c6-599d-828b-8df58410a33a",
+      "timer_source_id": "web-progress"
+     },
+     "phase": "final_answer",
+     "source": "rust-v2-web-mirror",
+     "text": "Halfway there. Look at these\n\n[Files attached in the Or"
+    },
+    {
+     "id": "9ffdb83b-b8a5-538c-a404-af7c5dfe2eb8",
+     "identity": {
+      "model": "gpt-6.1-sol"
+     },
+     "kind": null,
+     "parent": {
+      "label": "🖥️ (web) ↩ Look at these 📎 You shared 2 file(s) in the app",
+      "post_author": null,
+      "public_message_id": "v2timer-6fd0b00f-dd3e-5693-ae71-8e8cfa9577b8",
+      "remote_id": "6fd0b00f-dd3e-5693-ae71-8e8cfa9577b8",
+      "timer_source_id": "web"
+     },
+     "phase": "final_answer",
+     "source": "rust-v2-pilot",
+     "text": "Answer to: Look at these\n\n[Files attached in the Orkestr app (2):\n- a.pdf (application/pdf,"
+    }
+   ],
+   "message_id": "7a0e0c1a-0000-4000-8000-000000000004",
+   "raw": "Look at these\n\n[Files attached in the Orkestr app (2):\n- a.pdf (application/pdf, 10 bytes)\n- b.png (image/png, 4 bytes)\n]",
+   "web_text": "Look at these\n\n📎 You shared 2 file(s) in the app"
+  },
+  {
+   "attachments": true,
+   "audience": {
+    "routine": false,
+    "scrub_paths": false
+   },
+   "excerpt": "One file 📎 You shared in the app: report (v2).pdf",
+   "exports": [
+    {
+     "id": "0fd80036-e2d9-5d7e-ac98-f93864ed23d5",
+     "identity": {
+      "model": "gpt-6.1-sol",
+      "provider": "codex"
+     },
+     "kind": "notice",
+     "parent": {
+      "label": "🖥️ (web)",
+      "post_author": null,
+      "public_message_id": "v2timer-31552c22-18e5-5d8b-bf17-aa08e8f62454",
+      "remote_id": "31552c22-18e5-5d8b-bf17-aa08e8f62454",
+      "timer_source_id": "web"
+     },
+     "phase": "final_answer",
+     "source": "rust-v2-web-mirror",
+     "text": "One file\n\n📎 You shared in the app: report (v2).pdf"
+    },
+    {
+     "id": "51b3a055-1e24-54fa-8ac6-861e4af7f48c",
+     "identity": {
+      "provider": "codex"
+     },
+     "kind": null,
+     "parent": {
+      "label": "🖥️ (web) progress: One file 📎 You shared in the app: report (v2).pdf",
+      "post_author": null,
+      "public_message_id": "v2timer-aacba6b1-20e4-5692-90e2-2375cc8fea7c",
+      "remote_id": "aacba6b1-20e4-5692-90e2-2375cc8fea7c",
+      "timer_source_id": "web-progress"
+     },
+     "phase": "final_answer",
+     "source": "rust-v2-web-mirror",
+     "text": "Halfway there. One file\n[File attached in the Orkestr a"
+    },
+    {
+     "id": "7bb2a142-5401-5b58-ade9-557dc3dd39c3",
+     "identity": {
+      "model": "gpt-6.1-sol"
+     },
+     "kind": null,
+     "parent": {
+      "label": "🖥️ (web) ↩ One file 📎 You shared in the app: report (v2).pdf",
+      "post_author": null,
+      "public_message_id": "v2timer-281e4340-65d2-5b19-9265-293fb890aea5",
+      "remote_id": "281e4340-65d2-5b19-9265-293fb890aea5",
+      "timer_source_id": "web"
+     },
+     "phase": "final_answer",
+     "source": "rust-v2-pilot",
+     "text": "Answer to: One file\n[File attached in the Orkestr app, encrypted upload u-1: report (v2).pd\n\n—\n*Needs you here (1)*\n1 · Approve the synthetic plan"
+    }
+   ],
+   "message_id": "7a0e0c1a-0000-4000-8000-000000000005",
+   "raw": "One file\n[File attached in the Orkestr app, encrypted upload u-1: report (v2).pdf (application/pdf, 12 bytes), SHA-256 abcdef0123, local file /var/lib/x/report.pdf]",
+   "web_text": "One file\n\n📎 You shared in the app: report (v2).pdf"
+  },
+  {
+   "attachments": true,
+   "audience": {
+    "routine": false,
+    "scrub_paths": false
+   },
+   "excerpt": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx…",
+   "exports": [
+    {
+     "id": "40d90290-8f91-5094-ad1c-29d3a5245020",
+     "identity": {
+      "model": "gpt-6.1-sol",
+      "provider": "codex"
+     },
+     "kind": "notice",
+     "parent": {
+      "label": "🖥️ (web)",
+      "post_author": null,
+      "public_message_id": "v2timer-7980cb00-a82f-5961-9db8-4c98b8d95797",
+      "remote_id": "7980cb00-a82f-5961-9db8-4c98b8d95797",
+      "timer_source_id": "web"
+     },
+     "phase": "final_answer",
+     "source": "rust-v2-web-mirror",
+     "text": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx …"
+    },
+    {
+     "id": "86a2199a-7cf6-5fb2-9649-eb4c4e916d32",
+     "identity": {
+      "provider": "codex"
+     },
+     "kind": null,
+     "parent": {
+      "label": "🖥️ (web) progress: xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx…",
+      "post_author": null,
+      "public_message_id": "v2timer-a37e4c16-90b1-5424-a21c-252effe62918",
+      "remote_id": "a37e4c16-90b1-5424-a21c-252effe62918",
+      "timer_source_id": "web-progress"
+     },
+     "phase": "final_answer",
+     "source": "rust-v2-web-mirror",
+     "text": "Halfway there. xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx"
+    },
+    {
+     "id": "aa1594e9-34c1-5f6e-b9bc-6971f379816e",
+     "identity": {
+      "model": "gpt-6.1-sol"
+     },
+     "kind": null,
+     "parent": {
+      "label": "🖥️ (web) ↩ xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx…",
+      "post_author": null,
+      "public_message_id": "v2timer-7ca4ddf9-48ed-56ca-9337-96263c7db6f0",
+      "remote_id": "7ca4ddf9-48ed-56ca-9337-96263c7db6f0",
+      "timer_source_id": "web"
+     },
+     "phase": "final_answer",
+     "source": "rust-v2-pilot",
+     "text": "Answer to: xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\n\n—\n*Needs you here (1)*\n1 · Approve the synthetic plan"
+    }
+   ],
+   "message_id": "7a0e0c1a-0000-4000-8000-000000000006",
+   "raw": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+   "web_text": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx …"
+  },
+  {
+   "attachments": true,
+   "audience": {
+    "routine": false,
+    "scrub_paths": false
+   },
+   "excerpt": "Paths: See /home/orkestr/report.md and [the log](/var/log/sy…",
+   "exports": [
+    {
+     "id": "213d8203-a060-5610-b52e-68a1a9505c4d",
+     "identity": {
+      "model": "gpt-6.1-sol",
+      "provider": "codex"
+     },
+     "kind": "notice",
+     "parent": {
+      "label": "🖥️ (web)",
+      "post_author": null,
+      "public_message_id": "v2timer-82671e0f-eaf4-5752-b28d-1e80bb2f947c",
+      "remote_id": "82671e0f-eaf4-5752-b28d-1e80bb2f947c",
+      "timer_source_id": "web"
+     },
+     "phase": "final_answer",
+     "source": "rust-v2-web-mirror",
+     "text": "Paths: See /home/orkestr/report.md and the log: syslog.txt (not attached) plus `/opt/keep/in/code.txt`.\nDone."
+    },
+    {
+     "id": "cdd20606-fea7-5410-8821-0d9f4ddf68b3",
+     "identity": {
+      "provider": "codex"
+     },
+     "kind": null,
+     "parent": {
+      "label": "🖥️ (web) progress: Paths: See /home/orkestr/report.md and [the log](/var/log/sy…",
+      "post_author": null,
+      "public_message_id": "v2timer-6c12d5ff-3ee2-5815-9cb8-e9f462b6f0bb",
+      "remote_id": "6c12d5ff-3ee2-5815-9cb8-e9f462b6f0bb",
+      "timer_source_id": "web-progress"
+     },
+     "phase": "final_answer",
+     "source": "rust-v2-web-mirror",
+     "text": "Halfway there. Paths: See /home/orkestr/report.md and ["
+    },
+    {
+     "id": "7c3d65f9-0f9c-5258-92ab-795333ed0a96",
+     "identity": {
+      "model": "gpt-6.1-sol"
+     },
+     "kind": null,
+     "parent": {
+      "label": "🖥️ (web) ↩ Paths: See /home/orkestr/report.md and [the log](/var/log/sy…",
+      "post_author": null,
+      "public_message_id": "v2timer-6214f427-fd99-56be-93ac-f9763d734e50",
+      "remote_id": "6214f427-fd99-56be-93ac-f9763d734e50",
+      "timer_source_id": "web"
+     },
+     "phase": "final_answer",
+     "source": "rust-v2-pilot",
+     "text": "Answer to: Paths: See /home/orkestr/report.md and the log: syslog.txt (not attached) plus `/opt\n\n—\n*Needs you here (1)*\n1 · Approve the synthetic plan"
+    }
+   ],
+   "message_id": "7a0e0c1a-0000-4000-8000-000000000007",
+   "raw": "Paths: See /home/orkestr/report.md and [the log](/var/log/syslog.txt) plus `/opt/keep/in/code.txt`.\n[orkestr-attachment manifest=0b0b0b0b-0000-4000-8000-000000000001 reference=0b0b0b0b-0000-4000-8000-000000000002 name=\"a.txt\"]\nDone.",
+   "web_text": "Paths: See /home/orkestr/report.md and [the log](/var/log/syslog.txt) plus `/opt/keep/in/code.txt`.\n[orkestr-attachment manifest=0b0b0b0b-0000-4000-8000-000000000001 reference=0b0b0b0b-0000-4000-8000-000000000002 name=\"a.txt\"]\nDone."
+  },
+  {
+   "attachments": true,
+   "audience": {
+    "routine": false,
+    "scrub_paths": false
+   },
+   "excerpt": "Grüße 👩‍💻 Grüße 👩‍💻 Grüße 👩‍💻 Grüße 👩‍💻 Grüße 👩‍💻 Grüße 👩‍💻…",
+   "exports": [
+    {
+     "id": "781b9a86-a18f-5623-a617-a57712fb253f",
+     "identity": {
+      "model": "gpt-6.1-sol",
+      "provider": "codex"
+     },
+     "kind": "notice",
+     "parent": {
+      "label": "🖥️ (web)",
+      "post_author": null,
+      "public_message_id": "v2timer-0c569074-4b6f-5a8a-b09e-5fcbc472abe8",
+      "remote_id": "0c569074-4b6f-5a8a-b09e-5fcbc472abe8",
+      "timer_source_id": "web"
+     },
+     "phase": "final_answer",
+     "source": "rust-v2-web-mirror",
+     "text": "Grüße 👩‍💻 Grüße 👩‍💻 Grüße 👩‍💻 Grüße 👩‍💻 Grüße 👩‍💻 Grüße 👩‍💻 Grüße 👩‍💻 Grüße 👩‍💻 Grüße 👩‍💻 Grüße 👩‍💻 Grüße 👩‍💻 Grüße 👩‍💻 Grüße 👩‍💻 Grüße 👩‍💻 Grüße 👩‍💻 Grüße 👩‍💻 Grüße 👩‍💻 Grüße 👩‍💻 Grüße 👩‍💻 Grüße 👩‍💻"
+    },
+    {
+     "id": "aed894b4-aa47-5d94-a1e3-2f26397ee6c1",
+     "identity": {
+      "provider": "codex"
+     },
+     "kind": null,
+     "parent": {
+      "label": "🖥️ (web) progress: Grüße 👩‍💻 Grüße 👩‍💻 Grüße 👩‍💻 Grüße 👩‍💻 Grüße 👩‍💻 Grüße 👩‍💻…",
+      "post_author": null,
+      "public_message_id": "v2timer-6333d743-0ca4-5072-ae7b-e9d9c5f72e9d",
+      "remote_id": "6333d743-0ca4-5072-ae7b-e9d9c5f72e9d",
+      "timer_source_id": "web-progress"
+     },
+     "phase": "final_answer",
+     "source": "rust-v2-web-mirror",
+     "text": "Halfway there. Grüße 👩‍💻 Grüße 👩‍💻 Grüße 👩‍💻 Grüße 👩‍💻 "
+    },
+    {
+     "id": "bd7e072e-ed10-56d9-bd2f-eed1c8da17ae",
+     "identity": {
+      "model": "gpt-6.1-sol"
+     },
+     "kind": null,
+     "parent": {
+      "label": "🖥️ (web) ↩ Grüße 👩‍💻 Grüße 👩‍💻 Grüße 👩‍💻 Grüße 👩‍💻 Grüße 👩‍💻 Grüße 👩‍💻…",
+      "post_author": null,
+      "public_message_id": "v2timer-fc88dfab-4245-56ed-b061-e0015243ec01",
+      "remote_id": "fc88dfab-4245-56ed-b061-e0015243ec01",
+      "timer_source_id": "web"
+     },
+     "phase": "final_answer",
+     "source": "rust-v2-pilot",
+     "text": "Answer to: Grüße 👩‍💻 Grüße 👩‍💻 Grüße 👩‍💻 Grüße 👩‍💻 Grüße 👩‍💻 Grüße 👩‍💻 Grüße 👩‍💻 Grüße 👩‍💻\n\n—\n*Needs you here (1)*\n1 · Approve the synthetic plan"
+    }
+   ],
+   "message_id": "7a0e0c1a-0000-4000-8000-000000000008",
+   "raw": "Grüße 👩‍💻 Grüße 👩‍💻 Grüße 👩‍💻 Grüße 👩‍💻 Grüße 👩‍💻 Grüße 👩‍💻 Grüße 👩‍💻 Grüße 👩‍💻 Grüße 👩‍💻 Grüße 👩‍💻 Grüße 👩‍💻 Grüße 👩‍💻 Grüße 👩‍💻 Grüße 👩‍💻 Grüße 👩‍💻 Grüße 👩‍💻 Grüße 👩‍💻 Grüße 👩‍💻 Grüße 👩‍💻 Grüße 👩‍💻 ",
+   "web_text": "Grüße 👩‍💻 Grüße 👩‍💻 Grüße 👩‍💻 Grüße 👩‍💻 Grüße 👩‍💻 Grüße 👩‍💻 Grüße 👩‍💻 Grüße 👩‍💻 Grüße 👩‍💻 Grüße 👩‍💻 Grüße 👩‍💻 Grüße 👩‍💻 Grüße 👩‍💻 Grüße 👩‍💻 Grüße 👩‍💻 Grüße 👩‍💻 Grüße 👩‍💻 Grüße 👩‍💻 Grüße 👩‍💻 Grüße 👩‍💻"
+  },
+  {
+   "attachments": true,
+   "audience": {
+    "routine": true,
+    "scrub_paths": false
+   },
+   "excerpt": "Please check the deploy.",
+   "exports": [
+    {
+     "id": "ad08ede5-2d1a-5449-8e17-b276a4f2dcab",
+     "identity": {
+      "model": "gpt-6.1-sol",
+      "provider": "codex"
+     },
+     "kind": "notice",
+     "parent": {
+      "label": "🖥️ (web)",
+      "post_author": null,
+      "public_message_id": "v2timer-f5bbc57b-3240-5093-90ea-fdaaf28af722",
+      "remote_id": "f5bbc57b-3240-5093-90ea-fdaaf28af722",
+      "timer_source_id": "web"
+     },
+     "phase": "final_answer",
+     "source": "rust-v2-web-mirror",
+     "text": "Please check the deploy."
+    },
+    {
+     "id": "21a6eab3-daa5-5a6e-9328-270baa7f198d",
+     "identity": {
+      "provider": "codex"
+     },
+     "kind": null,
+     "parent": {
+      "label": "🖥️ (web) progress: Please check the deploy.",
+      "post_author": null,
+      "public_message_id": "v2timer-0198910f-a0c7-5f46-ab96-f47f6ef364d1",
+      "remote_id": "0198910f-a0c7-5f46-ab96-f47f6ef364d1",
+      "timer_source_id": "web-progress"
+     },
+     "phase": "final_answer",
+     "source": "rust-v2-web-mirror",
+     "text": "Halfway there. Please check the deploy."
+    },
+    {
+     "id": "44f20c67-9041-58f0-8580-94ee15ea2087",
+     "identity": {
+      "model": "gpt-6.1-sol"
+     },
+     "kind": null,
+     "parent": {
+      "label": "🖥️ (web) ↩ Please check the deploy.",
+      "post_author": null,
+      "public_message_id": "v2timer-4e6ac83b-300e-5337-a08c-7238ad2ffc80",
+      "remote_id": "4e6ac83b-300e-5337-a08c-7238ad2ffc80",
+      "timer_source_id": "web"
+     },
+     "phase": "final_answer",
+     "source": "rust-v2-pilot",
+     "text": "Answer to: Please check the deploy.\n\n—\n*This thread*\n🔵 Working · Synthetic task\n\n—\n*Needs you here (1)*\n1 · Approve the synthetic plan\n\n—\n*Goals* · 2 open · next: Ship the fixture"
+    }
+   ],
+   "message_id": "7a0e0c1a-0000-4000-8000-000000000001",
+   "raw": "Please check the deploy.",
+   "web_text": "Please check the deploy."
+  },
+  {
+   "attachments": true,
+   "audience": {
+    "routine": true,
+    "scrub_paths": false
+   },
+   "excerpt": "Many spaces and tabs word word word word word word word word…",
+   "exports": [
+    {
+     "id": "80949920-8066-5e32-be16-78ba39bcb8c1",
+     "identity": {
+      "model": "gpt-6.1-sol",
+      "provider": "codex"
+     },
+     "kind": "notice",
+     "parent": {
+      "label": "🖥️ (web)",
+      "post_author": null,
+      "public_message_id": "v2timer-f49e960a-929d-5387-911e-76e6c5ae5c27",
+      "remote_id": "f49e960a-929d-5387-911e-76e6c5ae5c27",
+      "timer_source_id": "web"
+     },
+     "phase": "final_answer",
+     "source": "rust-v2-web-mirror",
+     "text": "Many   spaces\tand\u001ctabs word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word"
+    },
+    {
+     "id": "33d551d3-f2a7-5abc-bfcc-35ad8708af21",
+     "identity": {
+      "provider": "codex"
+     },
+     "kind": null,
+     "parent": {
+      "label": "🖥️ (web) progress: Many spaces and tabs word word word word word word word word…",
+      "post_author": null,
+      "public_message_id": "v2timer-f58ec292-b4e2-53f5-bf43-c58953057a3e",
+      "remote_id": "f58ec292-b4e2-53f5-bf43-c58953057a3e",
+      "timer_source_id": "web-progress"
+     },
+     "phase": "final_answer",
+     "source": "rust-v2-web-mirror",
+     "text": "Halfway there.   Many   spaces\tand\u001ctabs word word word "
+    },
+    {
+     "id": "6d3ac855-90a7-596c-a9df-12ab0a687b18",
+     "identity": {
+      "model": "gpt-6.1-sol"
+     },
+     "kind": null,
+     "parent": {
+      "label": "🖥️ (web) ↩ Many spaces and tabs word word word word word word word word…",
+      "post_author": null,
+      "public_message_id": "v2timer-5f5476dc-0b24-57ac-878d-e42b0c9ed712",
+      "remote_id": "5f5476dc-0b24-57ac-878d-e42b0c9ed712",
+      "timer_source_id": "web"
+     },
+     "phase": "final_answer",
+     "source": "rust-v2-pilot",
+     "text": "Answer to:   Many   spaces\tand\u001ctabs word word word word word word word word word word word\n\n—\n*This thread*\n🔵 Working · Synthetic task\n\n—\n*Needs you here (1)*\n1 · Approve the synthetic plan\n\n—\n*Goals* · 2 open · next: Ship the fixture"
+    }
+   ],
+   "message_id": "7a0e0c1a-0000-4000-8000-000000000002",
+   "raw": "  Many   spaces\tand\u001ctabs word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word ",
+   "web_text": "Many   spaces\tand\u001ctabs word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word"
+  },
+  {
+   "attachments": true,
+   "audience": {
+    "routine": true,
+    "scrub_paths": false
+   },
+   "excerpt": "Look at these 📎 You shared in the app: a.pdf, b.png",
+   "exports": [
+    {
+     "id": "f3d51fda-fa37-5b3f-9ec6-2555017e7bf8",
+     "identity": {
+      "model": "gpt-6.1-sol",
+      "provider": "codex"
+     },
+     "kind": "notice",
+     "parent": {
+      "label": "🖥️ (web)",
+      "post_author": null,
+      "public_message_id": "v2timer-7944e2e4-13bb-5383-8569-84ecc281d761",
+      "remote_id": "7944e2e4-13bb-5383-8569-84ecc281d761",
+      "timer_source_id": "web"
+     },
+     "phase": "final_answer",
+     "source": "rust-v2-web-mirror",
+     "text": "Look at these\n\n📎 You shared in the app: a.pdf, b.png"
+    },
+    {
+     "id": "e968fe55-d265-5172-98ba-ba5b99bb3621",
+     "identity": {
+      "provider": "codex"
+     },
+     "kind": null,
+     "parent": {
+      "label": "🖥️ (web) progress: Look at these 📎 You shared in the app: a.pdf, b.png",
+      "post_author": null,
+      "public_message_id": "v2timer-1bfbabed-97d2-51b6-9582-f73d7bde9b4e",
+      "remote_id": "1bfbabed-97d2-51b6-9582-f73d7bde9b4e",
+      "timer_source_id": "web-progress"
+     },
+     "phase": "final_answer",
+     "source": "rust-v2-web-mirror",
+     "text": "Halfway there. Look at these\n\n[Files attached in the Or"
+    },
+    {
+     "id": "2994cc4e-a64b-5280-bbad-969ed71162c7",
+     "identity": {
+      "model": "gpt-6.1-sol"
+     },
+     "kind": null,
+     "parent": {
+      "label": "🖥️ (web) ↩ Look at these 📎 You shared in the app: a.pdf, b.png",
+      "post_author": null,
+      "public_message_id": "v2timer-c1dbd3a1-3f17-5c90-95bb-8af9609f4f64",
+      "remote_id": "c1dbd3a1-3f17-5c90-95bb-8af9609f4f64",
+      "timer_source_id": "web"
+     },
+     "phase": "final_answer",
+     "source": "rust-v2-pilot",
+     "text": "Answer to: Look at these\n\n[Files attached in the Orkestr app (2):\n- a.pdf (application/pdf,\n\n—\n*This thread*\n🔵 Working · Synthetic task\n\n—\n*Needs you here (1)*\n1 · Approve the synthetic plan\n\n—\n*Goals* · 2 open · next: Ship the fixture"
+    }
+   ],
+   "message_id": "7a0e0c1a-0000-4000-8000-000000000003",
+   "raw": "Look at these\n\n[Files attached in the Orkestr app (2):\n- a.pdf (application/pdf, 10 bytes)\n- b.png (image/png, 4 bytes)\n]",
+   "web_text": "Look at these\n\n📎 You shared in the app: a.pdf, b.png"
+  },
+  {
+   "attachments": false,
+   "audience": {
+    "routine": true,
+    "scrub_paths": false
+   },
+   "excerpt": "Look at these 📎 You shared 2 file(s) in the app",
+   "exports": [
+    {
+     "id": "5b18370b-7bfc-50a1-9447-96d5ce2eab6b",
+     "identity": {
+      "model": "gpt-6.1-sol",
+      "provider": "codex"
+     },
+     "kind": "notice",
+     "parent": {
+      "label": "🖥️ (web)",
+      "post_author": null,
+      "public_message_id": "v2timer-54b000a5-72bc-5776-bd8b-087110ae9ddd",
+      "remote_id": "54b000a5-72bc-5776-bd8b-087110ae9ddd",
+      "timer_source_id": "web"
+     },
+     "phase": "final_answer",
+     "source": "rust-v2-web-mirror",
+     "text": "Look at these\n\n📎 You shared 2 file(s) in the app"
+    },
+    {
+     "id": "8155edcc-0731-55ab-8aae-e0622a2df026",
+     "identity": {
+      "provider": "codex"
+     },
+     "kind": null,
+     "parent": {
+      "label": "🖥️ (web) progress: Look at these 📎 You shared 2 file(s) in the app",
+      "post_author": null,
+      "public_message_id": "v2timer-1ba7742c-99c6-599d-828b-8df58410a33a",
+      "remote_id": "1ba7742c-99c6-599d-828b-8df58410a33a",
+      "timer_source_id": "web-progress"
+     },
+     "phase": "final_answer",
+     "source": "rust-v2-web-mirror",
+     "text": "Halfway there. Look at these\n\n[Files attached in the Or"
+    },
+    {
+     "id": "9ffdb83b-b8a5-538c-a404-af7c5dfe2eb8",
+     "identity": {
+      "model": "gpt-6.1-sol"
+     },
+     "kind": null,
+     "parent": {
+      "label": "🖥️ (web) ↩ Look at these 📎 You shared 2 file(s) in the app",
+      "post_author": null,
+      "public_message_id": "v2timer-6fd0b00f-dd3e-5693-ae71-8e8cfa9577b8",
+      "remote_id": "6fd0b00f-dd3e-5693-ae71-8e8cfa9577b8",
+      "timer_source_id": "web"
+     },
+     "phase": "final_answer",
+     "source": "rust-v2-pilot",
+     "text": "Answer to: Look at these\n\n[Files attached in the Orkestr app (2):\n- a.pdf (application/pdf,\n\n—\n*Goals* · 2 open · next: Ship the fixture"
+    }
+   ],
+   "message_id": "7a0e0c1a-0000-4000-8000-000000000004",
+   "raw": "Look at these\n\n[Files attached in the Orkestr app (2):\n- a.pdf (application/pdf, 10 bytes)\n- b.png (image/png, 4 bytes)\n]",
+   "web_text": "Look at these\n\n📎 You shared 2 file(s) in the app"
+  },
+  {
+   "attachments": true,
+   "audience": {
+    "routine": true,
+    "scrub_paths": false
+   },
+   "excerpt": "One file 📎 You shared in the app: report (v2).pdf",
+   "exports": [
+    {
+     "id": "0fd80036-e2d9-5d7e-ac98-f93864ed23d5",
+     "identity": {
+      "model": "gpt-6.1-sol",
+      "provider": "codex"
+     },
+     "kind": "notice",
+     "parent": {
+      "label": "🖥️ (web)",
+      "post_author": null,
+      "public_message_id": "v2timer-31552c22-18e5-5d8b-bf17-aa08e8f62454",
+      "remote_id": "31552c22-18e5-5d8b-bf17-aa08e8f62454",
+      "timer_source_id": "web"
+     },
+     "phase": "final_answer",
+     "source": "rust-v2-web-mirror",
+     "text": "One file\n\n📎 You shared in the app: report (v2).pdf"
+    },
+    {
+     "id": "51b3a055-1e24-54fa-8ac6-861e4af7f48c",
+     "identity": {
+      "provider": "codex"
+     },
+     "kind": null,
+     "parent": {
+      "label": "🖥️ (web) progress: One file 📎 You shared in the app: report (v2).pdf",
+      "post_author": null,
+      "public_message_id": "v2timer-aacba6b1-20e4-5692-90e2-2375cc8fea7c",
+      "remote_id": "aacba6b1-20e4-5692-90e2-2375cc8fea7c",
+      "timer_source_id": "web-progress"
+     },
+     "phase": "final_answer",
+     "source": "rust-v2-web-mirror",
+     "text": "Halfway there. One file\n[File attached in the Orkestr a"
+    },
+    {
+     "id": "7bb2a142-5401-5b58-ade9-557dc3dd39c3",
+     "identity": {
+      "model": "gpt-6.1-sol"
+     },
+     "kind": null,
+     "parent": {
+      "label": "🖥️ (web) ↩ One file 📎 You shared in the app: report (v2).pdf",
+      "post_author": null,
+      "public_message_id": "v2timer-281e4340-65d2-5b19-9265-293fb890aea5",
+      "remote_id": "281e4340-65d2-5b19-9265-293fb890aea5",
+      "timer_source_id": "web"
+     },
+     "phase": "final_answer",
+     "source": "rust-v2-pilot",
+     "text": "Answer to: One file\n[File attached in the Orkestr app, encrypted upload u-1: report (v2).pd\n\n—\n*This thread*\n🔵 Working · Synthetic task\n\n—\n*Needs you here (1)*\n1 · Approve the synthetic plan\n\n—\n*Goals* · 2 open · next: Ship the fixture"
+    }
+   ],
+   "message_id": "7a0e0c1a-0000-4000-8000-000000000005",
+   "raw": "One file\n[File attached in the Orkestr app, encrypted upload u-1: report (v2).pdf (application/pdf, 12 bytes), SHA-256 abcdef0123, local file /var/lib/x/report.pdf]",
+   "web_text": "One file\n\n📎 You shared in the app: report (v2).pdf"
+  },
+  {
+   "attachments": true,
+   "audience": {
+    "routine": true,
+    "scrub_paths": false
+   },
+   "excerpt": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx…",
+   "exports": [
+    {
+     "id": "40d90290-8f91-5094-ad1c-29d3a5245020",
+     "identity": {
+      "model": "gpt-6.1-sol",
+      "provider": "codex"
+     },
+     "kind": "notice",
+     "parent": {
+      "label": "🖥️ (web)",
+      "post_author": null,
+      "public_message_id": "v2timer-7980cb00-a82f-5961-9db8-4c98b8d95797",
+      "remote_id": "7980cb00-a82f-5961-9db8-4c98b8d95797",
+      "timer_source_id": "web"
+     },
+     "phase": "final_answer",
+     "source": "rust-v2-web-mirror",
+     "text": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx …"
+    },
+    {
+     "id": "86a2199a-7cf6-5fb2-9649-eb4c4e916d32",
+     "identity": {
+      "provider": "codex"
+     },
+     "kind": null,
+     "parent": {
+      "label": "🖥️ (web) progress: xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx…",
+      "post_author": null,
+      "public_message_id": "v2timer-a37e4c16-90b1-5424-a21c-252effe62918",
+      "remote_id": "a37e4c16-90b1-5424-a21c-252effe62918",
+      "timer_source_id": "web-progress"
+     },
+     "phase": "final_answer",
+     "source": "rust-v2-web-mirror",
+     "text": "Halfway there. xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx"
+    },
+    {
+     "id": "aa1594e9-34c1-5f6e-b9bc-6971f379816e",
+     "identity": {
+      "model": "gpt-6.1-sol"
+     },
+     "kind": null,
+     "parent": {
+      "label": "🖥️ (web) ↩ xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx…",
+      "post_author": null,
+      "public_message_id": "v2timer-7ca4ddf9-48ed-56ca-9337-96263c7db6f0",
+      "remote_id": "7ca4ddf9-48ed-56ca-9337-96263c7db6f0",
+      "timer_source_id": "web"
+     },
+     "phase": "final_answer",
+     "source": "rust-v2-pilot",
+     "text": "Answer to: xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\n\n—\n*This thread*\n🔵 Working · Synthetic task\n\n—\n*Needs you here (1)*\n1 · Approve the synthetic plan\n\n—\n*Goals* · 2 open · next: Ship the fixture"
+    }
+   ],
+   "message_id": "7a0e0c1a-0000-4000-8000-000000000006",
+   "raw": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+   "web_text": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx …"
+  },
+  {
+   "attachments": true,
+   "audience": {
+    "routine": true,
+    "scrub_paths": false
+   },
+   "excerpt": "Paths: See /home/orkestr/report.md and [the log](/var/log/sy…",
+   "exports": [
+    {
+     "id": "213d8203-a060-5610-b52e-68a1a9505c4d",
+     "identity": {
+      "model": "gpt-6.1-sol",
+      "provider": "codex"
+     },
+     "kind": "notice",
+     "parent": {
+      "label": "🖥️ (web)",
+      "post_author": null,
+      "public_message_id": "v2timer-82671e0f-eaf4-5752-b28d-1e80bb2f947c",
+      "remote_id": "82671e0f-eaf4-5752-b28d-1e80bb2f947c",
+      "timer_source_id": "web"
+     },
+     "phase": "final_answer",
+     "source": "rust-v2-web-mirror",
+     "text": "Paths: See /home/orkestr/report.md and the log: syslog.txt (not attached) plus `/opt/keep/in/code.txt`.\nDone."
+    },
+    {
+     "id": "cdd20606-fea7-5410-8821-0d9f4ddf68b3",
+     "identity": {
+      "provider": "codex"
+     },
+     "kind": null,
+     "parent": {
+      "label": "🖥️ (web) progress: Paths: See /home/orkestr/report.md and [the log](/var/log/sy…",
+      "post_author": null,
+      "public_message_id": "v2timer-6c12d5ff-3ee2-5815-9cb8-e9f462b6f0bb",
+      "remote_id": "6c12d5ff-3ee2-5815-9cb8-e9f462b6f0bb",
+      "timer_source_id": "web-progress"
+     },
+     "phase": "final_answer",
+     "source": "rust-v2-web-mirror",
+     "text": "Halfway there. Paths: See /home/orkestr/report.md and ["
+    },
+    {
+     "id": "7c3d65f9-0f9c-5258-92ab-795333ed0a96",
+     "identity": {
+      "model": "gpt-6.1-sol"
+     },
+     "kind": null,
+     "parent": {
+      "label": "🖥️ (web) ↩ Paths: See /home/orkestr/report.md and [the log](/var/log/sy…",
+      "post_author": null,
+      "public_message_id": "v2timer-6214f427-fd99-56be-93ac-f9763d734e50",
+      "remote_id": "6214f427-fd99-56be-93ac-f9763d734e50",
+      "timer_source_id": "web"
+     },
+     "phase": "final_answer",
+     "source": "rust-v2-pilot",
+     "text": "Answer to: Paths: See /home/orkestr/report.md and the log: syslog.txt (not attached) plus `/opt\n\n—\n*This thread*\n🔵 Working · Synthetic task\n\n—\n*Needs you here (1)*\n1 · Approve the synthetic plan\n\n—\n*Goals* · 2 open · next: Ship the fixture"
+    }
+   ],
+   "message_id": "7a0e0c1a-0000-4000-8000-000000000007",
+   "raw": "Paths: See /home/orkestr/report.md and [the log](/var/log/syslog.txt) plus `/opt/keep/in/code.txt`.\n[orkestr-attachment manifest=0b0b0b0b-0000-4000-8000-000000000001 reference=0b0b0b0b-0000-4000-8000-000000000002 name=\"a.txt\"]\nDone.",
+   "web_text": "Paths: See /home/orkestr/report.md and [the log](/var/log/syslog.txt) plus `/opt/keep/in/code.txt`.\n[orkestr-attachment manifest=0b0b0b0b-0000-4000-8000-000000000001 reference=0b0b0b0b-0000-4000-8000-000000000002 name=\"a.txt\"]\nDone."
+  },
+  {
+   "attachments": true,
+   "audience": {
+    "routine": true,
+    "scrub_paths": false
+   },
+   "excerpt": "Grüße 👩‍💻 Grüße 👩‍💻 Grüße 👩‍💻 Grüße 👩‍💻 Grüße 👩‍💻 Grüße 👩‍💻…",
+   "exports": [
+    {
+     "id": "781b9a86-a18f-5623-a617-a57712fb253f",
+     "identity": {
+      "model": "gpt-6.1-sol",
+      "provider": "codex"
+     },
+     "kind": "notice",
+     "parent": {
+      "label": "🖥️ (web)",
+      "post_author": null,
+      "public_message_id": "v2timer-0c569074-4b6f-5a8a-b09e-5fcbc472abe8",
+      "remote_id": "0c569074-4b6f-5a8a-b09e-5fcbc472abe8",
+      "timer_source_id": "web"
+     },
+     "phase": "final_answer",
+     "source": "rust-v2-web-mirror",
+     "text": "Grüße 👩‍💻 Grüße 👩‍💻 Grüße 👩‍💻 Grüße 👩‍💻 Grüße 👩‍💻 Grüße 👩‍💻 Grüße 👩‍💻 Grüße 👩‍💻 Grüße 👩‍💻 Grüße 👩‍💻 Grüße 👩‍💻 Grüße 👩‍💻 Grüße 👩‍💻 Grüße 👩‍💻 Grüße 👩‍💻 Grüße 👩‍💻 Grüße 👩‍💻 Grüße 👩‍💻 Grüße 👩‍💻 Grüße 👩‍💻"
+    },
+    {
+     "id": "aed894b4-aa47-5d94-a1e3-2f26397ee6c1",
+     "identity": {
+      "provider": "codex"
+     },
+     "kind": null,
+     "parent": {
+      "label": "🖥️ (web) progress: Grüße 👩‍💻 Grüße 👩‍💻 Grüße 👩‍💻 Grüße 👩‍💻 Grüße 👩‍💻 Grüße 👩‍💻…",
+      "post_author": null,
+      "public_message_id": "v2timer-6333d743-0ca4-5072-ae7b-e9d9c5f72e9d",
+      "remote_id": "6333d743-0ca4-5072-ae7b-e9d9c5f72e9d",
+      "timer_source_id": "web-progress"
+     },
+     "phase": "final_answer",
+     "source": "rust-v2-web-mirror",
+     "text": "Halfway there. Grüße 👩‍💻 Grüße 👩‍💻 Grüße 👩‍💻 Grüße 👩‍💻 "
+    },
+    {
+     "id": "bd7e072e-ed10-56d9-bd2f-eed1c8da17ae",
+     "identity": {
+      "model": "gpt-6.1-sol"
+     },
+     "kind": null,
+     "parent": {
+      "label": "🖥️ (web) ↩ Grüße 👩‍💻 Grüße 👩‍💻 Grüße 👩‍💻 Grüße 👩‍💻 Grüße 👩‍💻 Grüße 👩‍💻…",
+      "post_author": null,
+      "public_message_id": "v2timer-fc88dfab-4245-56ed-b061-e0015243ec01",
+      "remote_id": "fc88dfab-4245-56ed-b061-e0015243ec01",
+      "timer_source_id": "web"
+     },
+     "phase": "final_answer",
+     "source": "rust-v2-pilot",
+     "text": "Answer to: Grüße 👩‍💻 Grüße 👩‍💻 Grüße 👩‍💻 Grüße 👩‍💻 Grüße 👩‍💻 Grüße 👩‍💻 Grüße 👩‍💻 Grüße 👩‍💻\n\n—\n*This thread*\n🔵 Working · Synthetic task\n\n—\n*Needs you here (1)*\n1 · Approve the synthetic plan\n\n—\n*Goals* · 2 open · next: Ship the fixture"
+    }
+   ],
+   "message_id": "7a0e0c1a-0000-4000-8000-000000000008",
+   "raw": "Grüße 👩‍💻 Grüße 👩‍💻 Grüße 👩‍💻 Grüße 👩‍💻 Grüße 👩‍💻 Grüße 👩‍💻 Grüße 👩‍💻 Grüße 👩‍💻 Grüße 👩‍💻 Grüße 👩‍💻 Grüße 👩‍💻 Grüße 👩‍💻 Grüße 👩‍💻 Grüße 👩‍💻 Grüße 👩‍💻 Grüße 👩‍💻 Grüße 👩‍💻 Grüße 👩‍💻 Grüße 👩‍💻 Grüße 👩‍💻 ",
+   "web_text": "Grüße 👩‍💻 Grüße 👩‍💻 Grüße 👩‍💻 Grüße 👩‍💻 Grüße 👩‍💻 Grüße 👩‍💻 Grüße 👩‍💻 Grüße 👩‍💻 Grüße 👩‍💻 Grüße 👩‍💻 Grüße 👩‍💻 Grüße 👩‍💻 Grüße 👩‍💻 Grüße 👩‍💻 Grüße 👩‍💻 Grüße 👩‍💻 Grüße 👩‍💻 Grüße 👩‍💻 Grüße 👩‍💻 Grüße 👩‍💻"
+  },
+  {
+   "attachments": true,
+   "audience": {
+    "routine": false,
+    "scrub_paths": true
+   },
+   "excerpt": "Please check the deploy.",
+   "exports": [
+    {
+     "id": "ad08ede5-2d1a-5449-8e17-b276a4f2dcab",
+     "identity": {
+      "model": "gpt-6.1-sol",
+      "provider": "codex"
+     },
+     "kind": "notice",
+     "parent": {
+      "label": "🖥️ (web)",
+      "post_author": null,
+      "public_message_id": "v2timer-f5bbc57b-3240-5093-90ea-fdaaf28af722",
+      "remote_id": "f5bbc57b-3240-5093-90ea-fdaaf28af722",
+      "timer_source_id": "web"
+     },
+     "phase": "final_answer",
+     "source": "rust-v2-web-mirror",
+     "text": "Please check the deploy."
+    },
+    {
+     "id": "21a6eab3-daa5-5a6e-9328-270baa7f198d",
+     "identity": {
+      "provider": "codex"
+     },
+     "kind": null,
+     "parent": {
+      "label": "🖥️ (web) progress: Please check the deploy.",
+      "post_author": null,
+      "public_message_id": "v2timer-0198910f-a0c7-5f46-ab96-f47f6ef364d1",
+      "remote_id": "0198910f-a0c7-5f46-ab96-f47f6ef364d1",
+      "timer_source_id": "web-progress"
+     },
+     "phase": "final_answer",
+     "source": "rust-v2-web-mirror",
+     "text": "Halfway there. Please check the deploy."
+    },
+    {
+     "id": "44f20c67-9041-58f0-8580-94ee15ea2087",
+     "identity": {
+      "model": "gpt-6.1-sol"
+     },
+     "kind": null,
+     "parent": {
+      "label": "🖥️ (web) ↩ Please check the deploy.",
+      "post_author": null,
+      "public_message_id": "v2timer-4e6ac83b-300e-5337-a08c-7238ad2ffc80",
+      "remote_id": "4e6ac83b-300e-5337-a08c-7238ad2ffc80",
+      "timer_source_id": "web"
+     },
+     "phase": "final_answer",
+     "source": "rust-v2-pilot",
+     "text": "Answer to: Please check the deploy.\n\n—\n*Needs you here (1)*\n1 · Approve the synthetic plan"
+    }
+   ],
+   "message_id": "7a0e0c1a-0000-4000-8000-000000000001",
+   "raw": "Please check the deploy.",
+   "web_text": "Please check the deploy."
+  },
+  {
+   "attachments": true,
+   "audience": {
+    "routine": false,
+    "scrub_paths": true
+   },
+   "excerpt": "Many spaces and tabs word word word word word word word word…",
+   "exports": [
+    {
+     "id": "80949920-8066-5e32-be16-78ba39bcb8c1",
+     "identity": {
+      "model": "gpt-6.1-sol",
+      "provider": "codex"
+     },
+     "kind": "notice",
+     "parent": {
+      "label": "🖥️ (web)",
+      "post_author": null,
+      "public_message_id": "v2timer-f49e960a-929d-5387-911e-76e6c5ae5c27",
+      "remote_id": "f49e960a-929d-5387-911e-76e6c5ae5c27",
+      "timer_source_id": "web"
+     },
+     "phase": "final_answer",
+     "source": "rust-v2-web-mirror",
+     "text": "Many   spaces\tand\u001ctabs word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word"
+    },
+    {
+     "id": "33d551d3-f2a7-5abc-bfcc-35ad8708af21",
+     "identity": {
+      "provider": "codex"
+     },
+     "kind": null,
+     "parent": {
+      "label": "🖥️ (web) progress: Many spaces and tabs word word word word word word word word…",
+      "post_author": null,
+      "public_message_id": "v2timer-f58ec292-b4e2-53f5-bf43-c58953057a3e",
+      "remote_id": "f58ec292-b4e2-53f5-bf43-c58953057a3e",
+      "timer_source_id": "web-progress"
+     },
+     "phase": "final_answer",
+     "source": "rust-v2-web-mirror",
+     "text": "Halfway there.   Many   spaces\tand\u001ctabs word word word "
+    },
+    {
+     "id": "6d3ac855-90a7-596c-a9df-12ab0a687b18",
+     "identity": {
+      "model": "gpt-6.1-sol"
+     },
+     "kind": null,
+     "parent": {
+      "label": "🖥️ (web) ↩ Many spaces and tabs word word word word word word word word…",
+      "post_author": null,
+      "public_message_id": "v2timer-5f5476dc-0b24-57ac-878d-e42b0c9ed712",
+      "remote_id": "5f5476dc-0b24-57ac-878d-e42b0c9ed712",
+      "timer_source_id": "web"
+     },
+     "phase": "final_answer",
+     "source": "rust-v2-pilot",
+     "text": "Answer to:   Many   spaces\tand\u001ctabs word word word word word word word word word word word\n\n—\n*Needs you here (1)*\n1 · Approve the synthetic plan"
+    }
+   ],
+   "message_id": "7a0e0c1a-0000-4000-8000-000000000002",
+   "raw": "  Many   spaces\tand\u001ctabs word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word ",
+   "web_text": "Many   spaces\tand\u001ctabs word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word"
+  },
+  {
+   "attachments": true,
+   "audience": {
+    "routine": false,
+    "scrub_paths": true
+   },
+   "excerpt": "Look at these 📎 You shared in the app: a.pdf, b.png",
+   "exports": [
+    {
+     "id": "f3d51fda-fa37-5b3f-9ec6-2555017e7bf8",
+     "identity": {
+      "model": "gpt-6.1-sol",
+      "provider": "codex"
+     },
+     "kind": "notice",
+     "parent": {
+      "label": "🖥️ (web)",
+      "post_author": null,
+      "public_message_id": "v2timer-7944e2e4-13bb-5383-8569-84ecc281d761",
+      "remote_id": "7944e2e4-13bb-5383-8569-84ecc281d761",
+      "timer_source_id": "web"
+     },
+     "phase": "final_answer",
+     "source": "rust-v2-web-mirror",
+     "text": "Look at these\n\n📎 You shared in the app: a.pdf, b.png"
+    },
+    {
+     "id": "e968fe55-d265-5172-98ba-ba5b99bb3621",
+     "identity": {
+      "provider": "codex"
+     },
+     "kind": null,
+     "parent": {
+      "label": "🖥️ (web) progress: Look at these 📎 You shared in the app: a.pdf, b.png",
+      "post_author": null,
+      "public_message_id": "v2timer-1bfbabed-97d2-51b6-9582-f73d7bde9b4e",
+      "remote_id": "1bfbabed-97d2-51b6-9582-f73d7bde9b4e",
+      "timer_source_id": "web-progress"
+     },
+     "phase": "final_answer",
+     "source": "rust-v2-web-mirror",
+     "text": "Halfway there. Look at these\n\n[Files attached in the Or"
+    },
+    {
+     "id": "2994cc4e-a64b-5280-bbad-969ed71162c7",
+     "identity": {
+      "model": "gpt-6.1-sol"
+     },
+     "kind": null,
+     "parent": {
+      "label": "🖥️ (web) ↩ Look at these 📎 You shared in the app: a.pdf, b.png",
+      "post_author": null,
+      "public_message_id": "v2timer-c1dbd3a1-3f17-5c90-95bb-8af9609f4f64",
+      "remote_id": "c1dbd3a1-3f17-5c90-95bb-8af9609f4f64",
+      "timer_source_id": "web"
+     },
+     "phase": "final_answer",
+     "source": "rust-v2-pilot",
+     "text": "Answer to: Look at these\n\n[Files attached in the Orkestr app (2):\n- a.pdf (application/pdf,\n\n—\n*Needs you here (1)*\n1 · Approve the synthetic plan"
+    }
+   ],
+   "message_id": "7a0e0c1a-0000-4000-8000-000000000003",
+   "raw": "Look at these\n\n[Files attached in the Orkestr app (2):\n- a.pdf (application/pdf, 10 bytes)\n- b.png (image/png, 4 bytes)\n]",
+   "web_text": "Look at these\n\n📎 You shared in the app: a.pdf, b.png"
+  },
+  {
+   "attachments": false,
+   "audience": {
+    "routine": false,
+    "scrub_paths": true
+   },
+   "excerpt": "Look at these 📎 You shared 2 file(s) in the app",
+   "exports": [
+    {
+     "id": "5b18370b-7bfc-50a1-9447-96d5ce2eab6b",
+     "identity": {
+      "model": "gpt-6.1-sol",
+      "provider": "codex"
+     },
+     "kind": "notice",
+     "parent": {
+      "label": "🖥️ (web)",
+      "post_author": null,
+      "public_message_id": "v2timer-54b000a5-72bc-5776-bd8b-087110ae9ddd",
+      "remote_id": "54b000a5-72bc-5776-bd8b-087110ae9ddd",
+      "timer_source_id": "web"
+     },
+     "phase": "final_answer",
+     "source": "rust-v2-web-mirror",
+     "text": "Look at these\n\n📎 You shared 2 file(s) in the app"
+    },
+    {
+     "id": "8155edcc-0731-55ab-8aae-e0622a2df026",
+     "identity": {
+      "provider": "codex"
+     },
+     "kind": null,
+     "parent": {
+      "label": "🖥️ (web) progress: Look at these 📎 You shared 2 file(s) in the app",
+      "post_author": null,
+      "public_message_id": "v2timer-1ba7742c-99c6-599d-828b-8df58410a33a",
+      "remote_id": "1ba7742c-99c6-599d-828b-8df58410a33a",
+      "timer_source_id": "web-progress"
+     },
+     "phase": "final_answer",
+     "source": "rust-v2-web-mirror",
+     "text": "Halfway there. Look at these\n\n[Files attached in the Or"
+    },
+    {
+     "id": "9ffdb83b-b8a5-538c-a404-af7c5dfe2eb8",
+     "identity": {
+      "model": "gpt-6.1-sol"
+     },
+     "kind": null,
+     "parent": {
+      "label": "🖥️ (web) ↩ Look at these 📎 You shared 2 file(s) in the app",
+      "post_author": null,
+      "public_message_id": "v2timer-6fd0b00f-dd3e-5693-ae71-8e8cfa9577b8",
+      "remote_id": "6fd0b00f-dd3e-5693-ae71-8e8cfa9577b8",
+      "timer_source_id": "web"
+     },
+     "phase": "final_answer",
+     "source": "rust-v2-pilot",
+     "text": "Answer to: Look at these\n\n[Files attached in the Orkestr app (2):\n- a.pdf (application/pdf,"
+    }
+   ],
+   "message_id": "7a0e0c1a-0000-4000-8000-000000000004",
+   "raw": "Look at these\n\n[Files attached in the Orkestr app (2):\n- a.pdf (application/pdf, 10 bytes)\n- b.png (image/png, 4 bytes)\n]",
+   "web_text": "Look at these\n\n📎 You shared 2 file(s) in the app"
+  },
+  {
+   "attachments": true,
+   "audience": {
+    "routine": false,
+    "scrub_paths": true
+   },
+   "excerpt": "One file 📎 You shared in the app: report (v2).pdf",
+   "exports": [
+    {
+     "id": "0fd80036-e2d9-5d7e-ac98-f93864ed23d5",
+     "identity": {
+      "model": "gpt-6.1-sol",
+      "provider": "codex"
+     },
+     "kind": "notice",
+     "parent": {
+      "label": "🖥️ (web)",
+      "post_author": null,
+      "public_message_id": "v2timer-31552c22-18e5-5d8b-bf17-aa08e8f62454",
+      "remote_id": "31552c22-18e5-5d8b-bf17-aa08e8f62454",
+      "timer_source_id": "web"
+     },
+     "phase": "final_answer",
+     "source": "rust-v2-web-mirror",
+     "text": "One file\n\n📎 You shared in the app: report (v2).pdf"
+    },
+    {
+     "id": "51b3a055-1e24-54fa-8ac6-861e4af7f48c",
+     "identity": {
+      "provider": "codex"
+     },
+     "kind": null,
+     "parent": {
+      "label": "🖥️ (web) progress: One file 📎 You shared in the app: report (v2).pdf",
+      "post_author": null,
+      "public_message_id": "v2timer-aacba6b1-20e4-5692-90e2-2375cc8fea7c",
+      "remote_id": "aacba6b1-20e4-5692-90e2-2375cc8fea7c",
+      "timer_source_id": "web-progress"
+     },
+     "phase": "final_answer",
+     "source": "rust-v2-web-mirror",
+     "text": "Halfway there. One file\n[File attached in the Orkestr a"
+    },
+    {
+     "id": "7bb2a142-5401-5b58-ade9-557dc3dd39c3",
+     "identity": {
+      "model": "gpt-6.1-sol"
+     },
+     "kind": null,
+     "parent": {
+      "label": "🖥️ (web) ↩ One file 📎 You shared in the app: report (v2).pdf",
+      "post_author": null,
+      "public_message_id": "v2timer-281e4340-65d2-5b19-9265-293fb890aea5",
+      "remote_id": "281e4340-65d2-5b19-9265-293fb890aea5",
+      "timer_source_id": "web"
+     },
+     "phase": "final_answer",
+     "source": "rust-v2-pilot",
+     "text": "Answer to: One file\n[File attached in the Orkestr app, encrypted upload u-1: report (v2).pd\n\n—\n*Needs you here (1)*\n1 · Approve the synthetic plan"
+    }
+   ],
+   "message_id": "7a0e0c1a-0000-4000-8000-000000000005",
+   "raw": "One file\n[File attached in the Orkestr app, encrypted upload u-1: report (v2).pdf (application/pdf, 12 bytes), SHA-256 abcdef0123, local file /var/lib/x/report.pdf]",
+   "web_text": "One file\n\n📎 You shared in the app: report (v2).pdf"
+  },
+  {
+   "attachments": true,
+   "audience": {
+    "routine": false,
+    "scrub_paths": true
+   },
+   "excerpt": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx…",
+   "exports": [
+    {
+     "id": "40d90290-8f91-5094-ad1c-29d3a5245020",
+     "identity": {
+      "model": "gpt-6.1-sol",
+      "provider": "codex"
+     },
+     "kind": "notice",
+     "parent": {
+      "label": "🖥️ (web)",
+      "post_author": null,
+      "public_message_id": "v2timer-7980cb00-a82f-5961-9db8-4c98b8d95797",
+      "remote_id": "7980cb00-a82f-5961-9db8-4c98b8d95797",
+      "timer_source_id": "web"
+     },
+     "phase": "final_answer",
+     "source": "rust-v2-web-mirror",
+     "text": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx …"
+    },
+    {
+     "id": "86a2199a-7cf6-5fb2-9649-eb4c4e916d32",
+     "identity": {
+      "provider": "codex"
+     },
+     "kind": null,
+     "parent": {
+      "label": "🖥️ (web) progress: xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx…",
+      "post_author": null,
+      "public_message_id": "v2timer-a37e4c16-90b1-5424-a21c-252effe62918",
+      "remote_id": "a37e4c16-90b1-5424-a21c-252effe62918",
+      "timer_source_id": "web-progress"
+     },
+     "phase": "final_answer",
+     "source": "rust-v2-web-mirror",
+     "text": "Halfway there. xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx"
+    },
+    {
+     "id": "aa1594e9-34c1-5f6e-b9bc-6971f379816e",
+     "identity": {
+      "model": "gpt-6.1-sol"
+     },
+     "kind": null,
+     "parent": {
+      "label": "🖥️ (web) ↩ xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx…",
+      "post_author": null,
+      "public_message_id": "v2timer-7ca4ddf9-48ed-56ca-9337-96263c7db6f0",
+      "remote_id": "7ca4ddf9-48ed-56ca-9337-96263c7db6f0",
+      "timer_source_id": "web"
+     },
+     "phase": "final_answer",
+     "source": "rust-v2-pilot",
+     "text": "Answer to: xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\n\n—\n*Needs you here (1)*\n1 · Approve the synthetic plan"
+    }
+   ],
+   "message_id": "7a0e0c1a-0000-4000-8000-000000000006",
+   "raw": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+   "web_text": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx …"
+  },
+  {
+   "attachments": true,
+   "audience": {
+    "routine": false,
+    "scrub_paths": true
+   },
+   "excerpt": "Paths: See /home/orkestr/report.md and [the log](/var/log/sy…",
+   "exports": [
+    {
+     "id": "213d8203-a060-5610-b52e-68a1a9505c4d",
+     "identity": {
+      "model": "gpt-6.1-sol",
+      "provider": "codex"
+     },
+     "kind": "notice",
+     "parent": {
+      "label": "🖥️ (web)",
+      "post_author": null,
+      "public_message_id": "v2timer-82671e0f-eaf4-5752-b28d-1e80bb2f947c",
+      "remote_id": "82671e0f-eaf4-5752-b28d-1e80bb2f947c",
+      "timer_source_id": "web"
+     },
+     "phase": "final_answer",
+     "source": "rust-v2-web-mirror",
+     "text": "Paths: See report.md (not attached) and the log: syslog.txt (not attached) plus `/opt/keep/in/code.txt`.\nDone."
+    },
+    {
+     "id": "cdd20606-fea7-5410-8821-0d9f4ddf68b3",
+     "identity": {
+      "provider": "codex"
+     },
+     "kind": null,
+     "parent": {
+      "label": "🖥️ (web) progress: Paths: See /home/orkestr/report.md and [the log](/var/log/sy…",
+      "post_author": null,
+      "public_message_id": "v2timer-6c12d5ff-3ee2-5815-9cb8-e9f462b6f0bb",
+      "remote_id": "6c12d5ff-3ee2-5815-9cb8-e9f462b6f0bb",
+      "timer_source_id": "web-progress"
+     },
+     "phase": "final_answer",
+     "source": "rust-v2-web-mirror",
+     "text": "Halfway there. Paths: See report.md (not attached) and ["
+    },
+    {
+     "id": "7c3d65f9-0f9c-5258-92ab-795333ed0a96",
+     "identity": {
+      "model": "gpt-6.1-sol"
+     },
+     "kind": null,
+     "parent": {
+      "label": "🖥️ (web) ↩ Paths: See /home/orkestr/report.md and [the log](/var/log/sy…",
+      "post_author": null,
+      "public_message_id": "v2timer-6214f427-fd99-56be-93ac-f9763d734e50",
+      "remote_id": "6214f427-fd99-56be-93ac-f9763d734e50",
+      "timer_source_id": "web"
+     },
+     "phase": "final_answer",
+     "source": "rust-v2-pilot",
+     "text": "Answer to: Paths: See report.md (not attached) and the log: syslog.txt (not attached) plus `/opt\n\n—\n*Needs you here (1)*\n1 · Approve the synthetic plan"
+    }
+   ],
+   "message_id": "7a0e0c1a-0000-4000-8000-000000000007",
+   "raw": "Paths: See /home/orkestr/report.md and [the log](/var/log/syslog.txt) plus `/opt/keep/in/code.txt`.\n[orkestr-attachment manifest=0b0b0b0b-0000-4000-8000-000000000001 reference=0b0b0b0b-0000-4000-8000-000000000002 name=\"a.txt\"]\nDone.",
+   "web_text": "Paths: See /home/orkestr/report.md and [the log](/var/log/syslog.txt) plus `/opt/keep/in/code.txt`.\n[orkestr-attachment manifest=0b0b0b0b-0000-4000-8000-000000000001 reference=0b0b0b0b-0000-4000-8000-000000000002 name=\"a.txt\"]\nDone."
+  },
+  {
+   "attachments": true,
+   "audience": {
+    "routine": false,
+    "scrub_paths": true
+   },
+   "excerpt": "Grüße 👩‍💻 Grüße 👩‍💻 Grüße 👩‍💻 Grüße 👩‍💻 Grüße 👩‍💻 Grüße 👩‍💻…",
+   "exports": [
+    {
+     "id": "781b9a86-a18f-5623-a617-a57712fb253f",
+     "identity": {
+      "model": "gpt-6.1-sol",
+      "provider": "codex"
+     },
+     "kind": "notice",
+     "parent": {
+      "label": "🖥️ (web)",
+      "post_author": null,
+      "public_message_id": "v2timer-0c569074-4b6f-5a8a-b09e-5fcbc472abe8",
+      "remote_id": "0c569074-4b6f-5a8a-b09e-5fcbc472abe8",
+      "timer_source_id": "web"
+     },
+     "phase": "final_answer",
+     "source": "rust-v2-web-mirror",
+     "text": "Grüße 👩‍💻 Grüße 👩‍💻 Grüße 👩‍💻 Grüße 👩‍💻 Grüße 👩‍💻 Grüße 👩‍💻 Grüße 👩‍💻 Grüße 👩‍💻 Grüße 👩‍💻 Grüße 👩‍💻 Grüße 👩‍💻 Grüße 👩‍💻 Grüße 👩‍💻 Grüße 👩‍💻 Grüße 👩‍💻 Grüße 👩‍💻 Grüße 👩‍💻 Grüße 👩‍💻 Grüße 👩‍💻 Grüße 👩‍💻"
+    },
+    {
+     "id": "aed894b4-aa47-5d94-a1e3-2f26397ee6c1",
+     "identity": {
+      "provider": "codex"
+     },
+     "kind": null,
+     "parent": {
+      "label": "🖥️ (web) progress: Grüße 👩‍💻 Grüße 👩‍💻 Grüße 👩‍💻 Grüße 👩‍💻 Grüße 👩‍💻 Grüße 👩‍💻…",
+      "post_author": null,
+      "public_message_id": "v2timer-6333d743-0ca4-5072-ae7b-e9d9c5f72e9d",
+      "remote_id": "6333d743-0ca4-5072-ae7b-e9d9c5f72e9d",
+      "timer_source_id": "web-progress"
+     },
+     "phase": "final_answer",
+     "source": "rust-v2-web-mirror",
+     "text": "Halfway there. Grüße 👩‍💻 Grüße 👩‍💻 Grüße 👩‍💻 Grüße 👩‍💻 "
+    },
+    {
+     "id": "bd7e072e-ed10-56d9-bd2f-eed1c8da17ae",
+     "identity": {
+      "model": "gpt-6.1-sol"
+     },
+     "kind": null,
+     "parent": {
+      "label": "🖥️ (web) ↩ Grüße 👩‍💻 Grüße 👩‍💻 Grüße 👩‍💻 Grüße 👩‍💻 Grüße 👩‍💻 Grüße 👩‍💻…",
+      "post_author": null,
+      "public_message_id": "v2timer-fc88dfab-4245-56ed-b061-e0015243ec01",
+      "remote_id": "fc88dfab-4245-56ed-b061-e0015243ec01",
+      "timer_source_id": "web"
+     },
+     "phase": "final_answer",
+     "source": "rust-v2-pilot",
+     "text": "Answer to: Grüße 👩‍💻 Grüße 👩‍💻 Grüße 👩‍💻 Grüße 👩‍💻 Grüße 👩‍💻 Grüße 👩‍💻 Grüße 👩‍💻 Grüße 👩‍💻\n\n—\n*Needs you here (1)*\n1 · Approve the synthetic plan"
+    }
+   ],
+   "message_id": "7a0e0c1a-0000-4000-8000-000000000008",
+   "raw": "Grüße 👩‍💻 Grüße 👩‍💻 Grüße 👩‍💻 Grüße 👩‍💻 Grüße 👩‍💻 Grüße 👩‍💻 Grüße 👩‍💻 Grüße 👩‍💻 Grüße 👩‍💻 Grüße 👩‍💻 Grüße 👩‍💻 Grüße 👩‍💻 Grüße 👩‍💻 Grüße 👩‍💻 Grüße 👩‍💻 Grüße 👩‍💻 Grüße 👩‍💻 Grüße 👩‍💻 Grüße 👩‍💻 Grüße 👩‍💻 ",
+   "web_text": "Grüße 👩‍💻 Grüße 👩‍💻 Grüße 👩‍💻 Grüße 👩‍💻 Grüße 👩‍💻 Grüße 👩‍💻 Grüße 👩‍💻 Grüße 👩‍💻 Grüße 👩‍💻 Grüße 👩‍💻 Grüße 👩‍💻 Grüße 👩‍💻 Grüße 👩‍💻 Grüße 👩‍💻 Grüße 👩‍💻 Grüße 👩‍💻 Grüße 👩‍💻 Grüße 👩‍💻 Grüße 👩‍💻 Grüße 👩‍💻"
+  },
+  {
+   "attachments": true,
+   "audience": {
+    "routine": true,
+    "scrub_paths": true
+   },
+   "excerpt": "Please check the deploy.",
+   "exports": [
+    {
+     "id": "ad08ede5-2d1a-5449-8e17-b276a4f2dcab",
+     "identity": {
+      "model": "gpt-6.1-sol",
+      "provider": "codex"
+     },
+     "kind": "notice",
+     "parent": {
+      "label": "🖥️ (web)",
+      "post_author": null,
+      "public_message_id": "v2timer-f5bbc57b-3240-5093-90ea-fdaaf28af722",
+      "remote_id": "f5bbc57b-3240-5093-90ea-fdaaf28af722",
+      "timer_source_id": "web"
+     },
+     "phase": "final_answer",
+     "source": "rust-v2-web-mirror",
+     "text": "Please check the deploy."
+    },
+    {
+     "id": "21a6eab3-daa5-5a6e-9328-270baa7f198d",
+     "identity": {
+      "provider": "codex"
+     },
+     "kind": null,
+     "parent": {
+      "label": "🖥️ (web) progress: Please check the deploy.",
+      "post_author": null,
+      "public_message_id": "v2timer-0198910f-a0c7-5f46-ab96-f47f6ef364d1",
+      "remote_id": "0198910f-a0c7-5f46-ab96-f47f6ef364d1",
+      "timer_source_id": "web-progress"
+     },
+     "phase": "final_answer",
+     "source": "rust-v2-web-mirror",
+     "text": "Halfway there. Please check the deploy."
+    },
+    {
+     "id": "44f20c67-9041-58f0-8580-94ee15ea2087",
+     "identity": {
+      "model": "gpt-6.1-sol"
+     },
+     "kind": null,
+     "parent": {
+      "label": "🖥️ (web) ↩ Please check the deploy.",
+      "post_author": null,
+      "public_message_id": "v2timer-4e6ac83b-300e-5337-a08c-7238ad2ffc80",
+      "remote_id": "4e6ac83b-300e-5337-a08c-7238ad2ffc80",
+      "timer_source_id": "web"
+     },
+     "phase": "final_answer",
+     "source": "rust-v2-pilot",
+     "text": "Answer to: Please check the deploy.\n\n—\n*This thread*\n🔵 Working · Synthetic task\n\n—\n*Needs you here (1)*\n1 · Approve the synthetic plan\n\n—\n*Goals* · 2 open · next: Ship the fixture"
+    }
+   ],
+   "message_id": "7a0e0c1a-0000-4000-8000-000000000001",
+   "raw": "Please check the deploy.",
+   "web_text": "Please check the deploy."
+  },
+  {
+   "attachments": true,
+   "audience": {
+    "routine": true,
+    "scrub_paths": true
+   },
+   "excerpt": "Many spaces and tabs word word word word word word word word…",
+   "exports": [
+    {
+     "id": "80949920-8066-5e32-be16-78ba39bcb8c1",
+     "identity": {
+      "model": "gpt-6.1-sol",
+      "provider": "codex"
+     },
+     "kind": "notice",
+     "parent": {
+      "label": "🖥️ (web)",
+      "post_author": null,
+      "public_message_id": "v2timer-f49e960a-929d-5387-911e-76e6c5ae5c27",
+      "remote_id": "f49e960a-929d-5387-911e-76e6c5ae5c27",
+      "timer_source_id": "web"
+     },
+     "phase": "final_answer",
+     "source": "rust-v2-web-mirror",
+     "text": "Many   spaces\tand\u001ctabs word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word"
+    },
+    {
+     "id": "33d551d3-f2a7-5abc-bfcc-35ad8708af21",
+     "identity": {
+      "provider": "codex"
+     },
+     "kind": null,
+     "parent": {
+      "label": "🖥️ (web) progress: Many spaces and tabs word word word word word word word word…",
+      "post_author": null,
+      "public_message_id": "v2timer-f58ec292-b4e2-53f5-bf43-c58953057a3e",
+      "remote_id": "f58ec292-b4e2-53f5-bf43-c58953057a3e",
+      "timer_source_id": "web-progress"
+     },
+     "phase": "final_answer",
+     "source": "rust-v2-web-mirror",
+     "text": "Halfway there.   Many   spaces\tand\u001ctabs word word word "
+    },
+    {
+     "id": "6d3ac855-90a7-596c-a9df-12ab0a687b18",
+     "identity": {
+      "model": "gpt-6.1-sol"
+     },
+     "kind": null,
+     "parent": {
+      "label": "🖥️ (web) ↩ Many spaces and tabs word word word word word word word word…",
+      "post_author": null,
+      "public_message_id": "v2timer-5f5476dc-0b24-57ac-878d-e42b0c9ed712",
+      "remote_id": "5f5476dc-0b24-57ac-878d-e42b0c9ed712",
+      "timer_source_id": "web"
+     },
+     "phase": "final_answer",
+     "source": "rust-v2-pilot",
+     "text": "Answer to:   Many   spaces\tand\u001ctabs word word word word word word word word word word word\n\n—\n*This thread*\n🔵 Working · Synthetic task\n\n—\n*Needs you here (1)*\n1 · Approve the synthetic plan\n\n—\n*Goals* · 2 open · next: Ship the fixture"
+    }
+   ],
+   "message_id": "7a0e0c1a-0000-4000-8000-000000000002",
+   "raw": "  Many   spaces\tand\u001ctabs word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word ",
+   "web_text": "Many   spaces\tand\u001ctabs word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word"
+  },
+  {
+   "attachments": true,
+   "audience": {
+    "routine": true,
+    "scrub_paths": true
+   },
+   "excerpt": "Look at these 📎 You shared in the app: a.pdf, b.png",
+   "exports": [
+    {
+     "id": "f3d51fda-fa37-5b3f-9ec6-2555017e7bf8",
+     "identity": {
+      "model": "gpt-6.1-sol",
+      "provider": "codex"
+     },
+     "kind": "notice",
+     "parent": {
+      "label": "🖥️ (web)",
+      "post_author": null,
+      "public_message_id": "v2timer-7944e2e4-13bb-5383-8569-84ecc281d761",
+      "remote_id": "7944e2e4-13bb-5383-8569-84ecc281d761",
+      "timer_source_id": "web"
+     },
+     "phase": "final_answer",
+     "source": "rust-v2-web-mirror",
+     "text": "Look at these\n\n📎 You shared in the app: a.pdf, b.png"
+    },
+    {
+     "id": "e968fe55-d265-5172-98ba-ba5b99bb3621",
+     "identity": {
+      "provider": "codex"
+     },
+     "kind": null,
+     "parent": {
+      "label": "🖥️ (web) progress: Look at these 📎 You shared in the app: a.pdf, b.png",
+      "post_author": null,
+      "public_message_id": "v2timer-1bfbabed-97d2-51b6-9582-f73d7bde9b4e",
+      "remote_id": "1bfbabed-97d2-51b6-9582-f73d7bde9b4e",
+      "timer_source_id": "web-progress"
+     },
+     "phase": "final_answer",
+     "source": "rust-v2-web-mirror",
+     "text": "Halfway there. Look at these\n\n[Files attached in the Or"
+    },
+    {
+     "id": "2994cc4e-a64b-5280-bbad-969ed71162c7",
+     "identity": {
+      "model": "gpt-6.1-sol"
+     },
+     "kind": null,
+     "parent": {
+      "label": "🖥️ (web) ↩ Look at these 📎 You shared in the app: a.pdf, b.png",
+      "post_author": null,
+      "public_message_id": "v2timer-c1dbd3a1-3f17-5c90-95bb-8af9609f4f64",
+      "remote_id": "c1dbd3a1-3f17-5c90-95bb-8af9609f4f64",
+      "timer_source_id": "web"
+     },
+     "phase": "final_answer",
+     "source": "rust-v2-pilot",
+     "text": "Answer to: Look at these\n\n[Files attached in the Orkestr app (2):\n- a.pdf (application/pdf,\n\n—\n*This thread*\n🔵 Working · Synthetic task\n\n—\n*Needs you here (1)*\n1 · Approve the synthetic plan\n\n—\n*Goals* · 2 open · next: Ship the fixture"
+    }
+   ],
+   "message_id": "7a0e0c1a-0000-4000-8000-000000000003",
+   "raw": "Look at these\n\n[Files attached in the Orkestr app (2):\n- a.pdf (application/pdf, 10 bytes)\n- b.png (image/png, 4 bytes)\n]",
+   "web_text": "Look at these\n\n📎 You shared in the app: a.pdf, b.png"
+  },
+  {
+   "attachments": false,
+   "audience": {
+    "routine": true,
+    "scrub_paths": true
+   },
+   "excerpt": "Look at these 📎 You shared 2 file(s) in the app",
+   "exports": [
+    {
+     "id": "5b18370b-7bfc-50a1-9447-96d5ce2eab6b",
+     "identity": {
+      "model": "gpt-6.1-sol",
+      "provider": "codex"
+     },
+     "kind": "notice",
+     "parent": {
+      "label": "🖥️ (web)",
+      "post_author": null,
+      "public_message_id": "v2timer-54b000a5-72bc-5776-bd8b-087110ae9ddd",
+      "remote_id": "54b000a5-72bc-5776-bd8b-087110ae9ddd",
+      "timer_source_id": "web"
+     },
+     "phase": "final_answer",
+     "source": "rust-v2-web-mirror",
+     "text": "Look at these\n\n📎 You shared 2 file(s) in the app"
+    },
+    {
+     "id": "8155edcc-0731-55ab-8aae-e0622a2df026",
+     "identity": {
+      "provider": "codex"
+     },
+     "kind": null,
+     "parent": {
+      "label": "🖥️ (web) progress: Look at these 📎 You shared 2 file(s) in the app",
+      "post_author": null,
+      "public_message_id": "v2timer-1ba7742c-99c6-599d-828b-8df58410a33a",
+      "remote_id": "1ba7742c-99c6-599d-828b-8df58410a33a",
+      "timer_source_id": "web-progress"
+     },
+     "phase": "final_answer",
+     "source": "rust-v2-web-mirror",
+     "text": "Halfway there. Look at these\n\n[Files attached in the Or"
+    },
+    {
+     "id": "9ffdb83b-b8a5-538c-a404-af7c5dfe2eb8",
+     "identity": {
+      "model": "gpt-6.1-sol"
+     },
+     "kind": null,
+     "parent": {
+      "label": "🖥️ (web) ↩ Look at these 📎 You shared 2 file(s) in the app",
+      "post_author": null,
+      "public_message_id": "v2timer-6fd0b00f-dd3e-5693-ae71-8e8cfa9577b8",
+      "remote_id": "6fd0b00f-dd3e-5693-ae71-8e8cfa9577b8",
+      "timer_source_id": "web"
+     },
+     "phase": "final_answer",
+     "source": "rust-v2-pilot",
+     "text": "Answer to: Look at these\n\n[Files attached in the Orkestr app (2):\n- a.pdf (application/pdf,\n\n—\n*Goals* · 2 open · next: Ship the fixture"
+    }
+   ],
+   "message_id": "7a0e0c1a-0000-4000-8000-000000000004",
+   "raw": "Look at these\n\n[Files attached in the Orkestr app (2):\n- a.pdf (application/pdf, 10 bytes)\n- b.png (image/png, 4 bytes)\n]",
+   "web_text": "Look at these\n\n📎 You shared 2 file(s) in the app"
+  },
+  {
+   "attachments": true,
+   "audience": {
+    "routine": true,
+    "scrub_paths": true
+   },
+   "excerpt": "One file 📎 You shared in the app: report (v2).pdf",
+   "exports": [
+    {
+     "id": "0fd80036-e2d9-5d7e-ac98-f93864ed23d5",
+     "identity": {
+      "model": "gpt-6.1-sol",
+      "provider": "codex"
+     },
+     "kind": "notice",
+     "parent": {
+      "label": "🖥️ (web)",
+      "post_author": null,
+      "public_message_id": "v2timer-31552c22-18e5-5d8b-bf17-aa08e8f62454",
+      "remote_id": "31552c22-18e5-5d8b-bf17-aa08e8f62454",
+      "timer_source_id": "web"
+     },
+     "phase": "final_answer",
+     "source": "rust-v2-web-mirror",
+     "text": "One file\n\n📎 You shared in the app: report (v2).pdf"
+    },
+    {
+     "id": "51b3a055-1e24-54fa-8ac6-861e4af7f48c",
+     "identity": {
+      "provider": "codex"
+     },
+     "kind": null,
+     "parent": {
+      "label": "🖥️ (web) progress: One file 📎 You shared in the app: report (v2).pdf",
+      "post_author": null,
+      "public_message_id": "v2timer-aacba6b1-20e4-5692-90e2-2375cc8fea7c",
+      "remote_id": "aacba6b1-20e4-5692-90e2-2375cc8fea7c",
+      "timer_source_id": "web-progress"
+     },
+     "phase": "final_answer",
+     "source": "rust-v2-web-mirror",
+     "text": "Halfway there. One file\n[File attached in the Orkestr a"
+    },
+    {
+     "id": "7bb2a142-5401-5b58-ade9-557dc3dd39c3",
+     "identity": {
+      "model": "gpt-6.1-sol"
+     },
+     "kind": null,
+     "parent": {
+      "label": "🖥️ (web) ↩ One file 📎 You shared in the app: report (v2).pdf",
+      "post_author": null,
+      "public_message_id": "v2timer-281e4340-65d2-5b19-9265-293fb890aea5",
+      "remote_id": "281e4340-65d2-5b19-9265-293fb890aea5",
+      "timer_source_id": "web"
+     },
+     "phase": "final_answer",
+     "source": "rust-v2-pilot",
+     "text": "Answer to: One file\n[File attached in the Orkestr app, encrypted upload u-1: report (v2).pd\n\n—\n*This thread*\n🔵 Working · Synthetic task\n\n—\n*Needs you here (1)*\n1 · Approve the synthetic plan\n\n—\n*Goals* · 2 open · next: Ship the fixture"
+    }
+   ],
+   "message_id": "7a0e0c1a-0000-4000-8000-000000000005",
+   "raw": "One file\n[File attached in the Orkestr app, encrypted upload u-1: report (v2).pdf (application/pdf, 12 bytes), SHA-256 abcdef0123, local file /var/lib/x/report.pdf]",
+   "web_text": "One file\n\n📎 You shared in the app: report (v2).pdf"
+  },
+  {
+   "attachments": true,
+   "audience": {
+    "routine": true,
+    "scrub_paths": true
+   },
+   "excerpt": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx…",
+   "exports": [
+    {
+     "id": "40d90290-8f91-5094-ad1c-29d3a5245020",
+     "identity": {
+      "model": "gpt-6.1-sol",
+      "provider": "codex"
+     },
+     "kind": "notice",
+     "parent": {
+      "label": "🖥️ (web)",
+      "post_author": null,
+      "public_message_id": "v2timer-7980cb00-a82f-5961-9db8-4c98b8d95797",
+      "remote_id": "7980cb00-a82f-5961-9db8-4c98b8d95797",
+      "timer_source_id": "web"
+     },
+     "phase": "final_answer",
+     "source": "rust-v2-web-mirror",
+     "text": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx …"
+    },
+    {
+     "id": "86a2199a-7cf6-5fb2-9649-eb4c4e916d32",
+     "identity": {
+      "provider": "codex"
+     },
+     "kind": null,
+     "parent": {
+      "label": "🖥️ (web) progress: xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx…",
+      "post_author": null,
+      "public_message_id": "v2timer-a37e4c16-90b1-5424-a21c-252effe62918",
+      "remote_id": "a37e4c16-90b1-5424-a21c-252effe62918",
+      "timer_source_id": "web-progress"
+     },
+     "phase": "final_answer",
+     "source": "rust-v2-web-mirror",
+     "text": "Halfway there. xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx"
+    },
+    {
+     "id": "aa1594e9-34c1-5f6e-b9bc-6971f379816e",
+     "identity": {
+      "model": "gpt-6.1-sol"
+     },
+     "kind": null,
+     "parent": {
+      "label": "🖥️ (web) ↩ xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx…",
+      "post_author": null,
+      "public_message_id": "v2timer-7ca4ddf9-48ed-56ca-9337-96263c7db6f0",
+      "remote_id": "7ca4ddf9-48ed-56ca-9337-96263c7db6f0",
+      "timer_source_id": "web"
+     },
+     "phase": "final_answer",
+     "source": "rust-v2-pilot",
+     "text": "Answer to: xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\n\n—\n*This thread*\n🔵 Working · Synthetic task\n\n—\n*Needs you here (1)*\n1 · Approve the synthetic plan\n\n—\n*Goals* · 2 open · next: Ship the fixture"
+    }
+   ],
+   "message_id": "7a0e0c1a-0000-4000-8000-000000000006",
+   "raw": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+   "web_text": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx …"
+  },
+  {
+   "attachments": true,
+   "audience": {
+    "routine": true,
+    "scrub_paths": true
+   },
+   "excerpt": "Paths: See /home/orkestr/report.md and [the log](/var/log/sy…",
+   "exports": [
+    {
+     "id": "213d8203-a060-5610-b52e-68a1a9505c4d",
+     "identity": {
+      "model": "gpt-6.1-sol",
+      "provider": "codex"
+     },
+     "kind": "notice",
+     "parent": {
+      "label": "🖥️ (web)",
+      "post_author": null,
+      "public_message_id": "v2timer-82671e0f-eaf4-5752-b28d-1e80bb2f947c",
+      "remote_id": "82671e0f-eaf4-5752-b28d-1e80bb2f947c",
+      "timer_source_id": "web"
+     },
+     "phase": "final_answer",
+     "source": "rust-v2-web-mirror",
+     "text": "Paths: See report.md (not attached) and the log: syslog.txt (not attached) plus `/opt/keep/in/code.txt`.\nDone."
+    },
+    {
+     "id": "cdd20606-fea7-5410-8821-0d9f4ddf68b3",
+     "identity": {
+      "provider": "codex"
+     },
+     "kind": null,
+     "parent": {
+      "label": "🖥️ (web) progress: Paths: See /home/orkestr/report.md and [the log](/var/log/sy…",
+      "post_author": null,
+      "public_message_id": "v2timer-6c12d5ff-3ee2-5815-9cb8-e9f462b6f0bb",
+      "remote_id": "6c12d5ff-3ee2-5815-9cb8-e9f462b6f0bb",
+      "timer_source_id": "web-progress"
+     },
+     "phase": "final_answer",
+     "source": "rust-v2-web-mirror",
+     "text": "Halfway there. Paths: See report.md (not attached) and ["
+    },
+    {
+     "id": "7c3d65f9-0f9c-5258-92ab-795333ed0a96",
+     "identity": {
+      "model": "gpt-6.1-sol"
+     },
+     "kind": null,
+     "parent": {
+      "label": "🖥️ (web) ↩ Paths: See /home/orkestr/report.md and [the log](/var/log/sy…",
+      "post_author": null,
+      "public_message_id": "v2timer-6214f427-fd99-56be-93ac-f9763d734e50",
+      "remote_id": "6214f427-fd99-56be-93ac-f9763d734e50",
+      "timer_source_id": "web"
+     },
+     "phase": "final_answer",
+     "source": "rust-v2-pilot",
+     "text": "Answer to: Paths: See report.md (not attached) and the log: syslog.txt (not attached) plus `/opt\n\n—\n*This thread*\n🔵 Working · Synthetic task\n\n—\n*Needs you here (1)*\n1 · Approve the synthetic plan\n\n—\n*Goals* · 2 open · next: Ship the fixture"
+    }
+   ],
+   "message_id": "7a0e0c1a-0000-4000-8000-000000000007",
+   "raw": "Paths: See /home/orkestr/report.md and [the log](/var/log/syslog.txt) plus `/opt/keep/in/code.txt`.\n[orkestr-attachment manifest=0b0b0b0b-0000-4000-8000-000000000001 reference=0b0b0b0b-0000-4000-8000-000000000002 name=\"a.txt\"]\nDone.",
+   "web_text": "Paths: See /home/orkestr/report.md and [the log](/var/log/syslog.txt) plus `/opt/keep/in/code.txt`.\n[orkestr-attachment manifest=0b0b0b0b-0000-4000-8000-000000000001 reference=0b0b0b0b-0000-4000-8000-000000000002 name=\"a.txt\"]\nDone."
+  },
+  {
+   "attachments": true,
+   "audience": {
+    "routine": true,
+    "scrub_paths": true
+   },
+   "excerpt": "Grüße 👩‍💻 Grüße 👩‍💻 Grüße 👩‍💻 Grüße 👩‍💻 Grüße 👩‍💻 Grüße 👩‍💻…",
+   "exports": [
+    {
+     "id": "781b9a86-a18f-5623-a617-a57712fb253f",
+     "identity": {
+      "model": "gpt-6.1-sol",
+      "provider": "codex"
+     },
+     "kind": "notice",
+     "parent": {
+      "label": "🖥️ (web)",
+      "post_author": null,
+      "public_message_id": "v2timer-0c569074-4b6f-5a8a-b09e-5fcbc472abe8",
+      "remote_id": "0c569074-4b6f-5a8a-b09e-5fcbc472abe8",
+      "timer_source_id": "web"
+     },
+     "phase": "final_answer",
+     "source": "rust-v2-web-mirror",
+     "text": "Grüße 👩‍💻 Grüße 👩‍💻 Grüße 👩‍💻 Grüße 👩‍💻 Grüße 👩‍💻 Grüße 👩‍💻 Grüße 👩‍💻 Grüße 👩‍💻 Grüße 👩‍💻 Grüße 👩‍💻 Grüße 👩‍💻 Grüße 👩‍💻 Grüße 👩‍💻 Grüße 👩‍💻 Grüße 👩‍💻 Grüße 👩‍💻 Grüße 👩‍💻 Grüße 👩‍💻 Grüße 👩‍💻 Grüße 👩‍💻"
+    },
+    {
+     "id": "aed894b4-aa47-5d94-a1e3-2f26397ee6c1",
+     "identity": {
+      "provider": "codex"
+     },
+     "kind": null,
+     "parent": {
+      "label": "🖥️ (web) progress: Grüße 👩‍💻 Grüße 👩‍💻 Grüße 👩‍💻 Grüße 👩‍💻 Grüße 👩‍💻 Grüße 👩‍💻…",
+      "post_author": null,
+      "public_message_id": "v2timer-6333d743-0ca4-5072-ae7b-e9d9c5f72e9d",
+      "remote_id": "6333d743-0ca4-5072-ae7b-e9d9c5f72e9d",
+      "timer_source_id": "web-progress"
+     },
+     "phase": "final_answer",
+     "source": "rust-v2-web-mirror",
+     "text": "Halfway there. Grüße 👩‍💻 Grüße 👩‍💻 Grüße 👩‍💻 Grüße 👩‍💻 "
+    },
+    {
+     "id": "bd7e072e-ed10-56d9-bd2f-eed1c8da17ae",
+     "identity": {
+      "model": "gpt-6.1-sol"
+     },
+     "kind": null,
+     "parent": {
+      "label": "🖥️ (web) ↩ Grüße 👩‍💻 Grüße 👩‍💻 Grüße 👩‍💻 Grüße 👩‍💻 Grüße 👩‍💻 Grüße 👩‍💻…",
+      "post_author": null,
+      "public_message_id": "v2timer-fc88dfab-4245-56ed-b061-e0015243ec01",
+      "remote_id": "fc88dfab-4245-56ed-b061-e0015243ec01",
+      "timer_source_id": "web"
+     },
+     "phase": "final_answer",
+     "source": "rust-v2-pilot",
+     "text": "Answer to: Grüße 👩‍💻 Grüße 👩‍💻 Grüße 👩‍💻 Grüße 👩‍💻 Grüße 👩‍💻 Grüße 👩‍💻 Grüße 👩‍💻 Grüße 👩‍💻\n\n—\n*This thread*\n🔵 Working · Synthetic task\n\n—\n*Needs you here (1)*\n1 · Approve the synthetic plan\n\n—\n*Goals* · 2 open · next: Ship the fixture"
+    }
+   ],
+   "message_id": "7a0e0c1a-0000-4000-8000-000000000008",
+   "raw": "Grüße 👩‍💻 Grüße 👩‍💻 Grüße 👩‍💻 Grüße 👩‍💻 Grüße 👩‍💻 Grüße 👩‍💻 Grüße 👩‍💻 Grüße 👩‍💻 Grüße 👩‍💻 Grüße 👩‍💻 Grüße 👩‍💻 Grüße 👩‍💻 Grüße 👩‍💻 Grüße 👩‍💻 Grüße 👩‍💻 Grüße 👩‍💻 Grüße 👩‍💻 Grüße 👩‍💻 Grüße 👩‍💻 Grüße 👩‍💻 ",
+   "web_text": "Grüße 👩‍💻 Grüße 👩‍💻 Grüße 👩‍💻 Grüße 👩‍💻 Grüße 👩‍💻 Grüße 👩‍💻 Grüße 👩‍💻 Grüße 👩‍💻 Grüße 👩‍💻 Grüße 👩‍💻 Grüße 👩‍💻 Grüße 👩‍💻 Grüße 👩‍💻 Grüße 👩‍💻 Grüße 👩‍💻 Grüße 👩‍💻 Grüße 👩‍💻 Grüße 👩‍💻 Grüße 👩‍💻 Grüße 👩‍💻"
+  }
+ ]
+}

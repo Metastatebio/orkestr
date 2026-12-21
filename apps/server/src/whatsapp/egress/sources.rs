@@ -1,0 +1,400 @@
+//! Drive the outputs whose source already lives in Core: conversation posts
+//! and timer digests.
+//!
+//! Each pass reads the pending rows the adapter would poll, renders them
+//! through the adapter export stage and the relay stage, queues them and
+//! only then marks the source delivered. A binding whose sender Core does not
+//! own fails the enqueue with `Fenced`; the pass stops and leaves every row
+//! pending for the adapter.
+
+use super::adapter_exports::{self, Audience, ExportIdentity, NeedsYouFooter, PseudoExport};
+use super::documents::DocumentStore;
+use super::kinds::{self, Kind};
+use super::producer::{self, Document, Output};
+use super::relay::{self, ChunkInput, Delivery, Entry};
+use crate::message_attachments::ExportDir;
+use crate::whatsapp::rendering::{DebugFooter, FooterDelivery, ObservedAgent};
+use orkestr_v2_application::runtime::RuntimeStoreError;
+use orkestr_v2_contracts::{
+    ConversationId, ConversationPost, ConversationSettings, OwnerId, RenderedReply,
+};
+use orkestr_v2_store_sqlite::{
+    whatsapp_egress::SendScope, AutomaticReplyProducer, PostListing, Store,
+};
+
+/// `worker.POST_PAGE` and the digest page the adapter reads.
+pub const POST_PAGE: u16 = 20;
+pub const DIGEST_PAGE: u16 = 20;
+
+/// The relay settings of the binding's group.
+#[derive(Clone, Debug)]
+pub struct RelaySettings {
+    /// Relay config `replyPrefix`.
+    pub reply_prefix: String,
+    /// [`relay::reply_limit`] of the relay config.
+    pub limit: usize,
+    /// Relay config `appendDebugFooter`.
+    pub append_debug_footer: bool,
+    /// The thread is tenant isolated or suppresses the footer.
+    pub footer_suppressed: bool,
+}
+
+#[derive(Debug)]
+pub enum SourceError {
+    /// The source rows could not be read or marked delivered.
+    Source,
+    /// The egress store refused the output.
+    Store(RuntimeStoreError),
+    /// The output needs a delivery Core does not produce yet.
+    Unsupported(&'static str),
+}
+
+impl From<RuntimeStoreError> for SourceError {
+    fn from(error: RuntimeStoreError) -> Self {
+        Self::Store(error)
+    }
+}
+
+/// One Core-owned binding and the snapshots its outputs render with.
+#[derive(Clone)]
+pub struct Binding<'a> {
+    /// Owner-scoped reads and delivery marks.
+    pub store: &'a Store,
+    /// The automatic reply producer's store handle.
+    pub producer_store: &'a Store,
+    pub credential: &'a str,
+    pub producer: &'a AutomaticReplyProducer,
+    pub scope: SendScope,
+    pub owner: OwnerId,
+    pub conversation: ConversationId,
+    pub audience: Audience,
+    /// The routine footer setting (`Ledger.routine_footer`).
+    pub routine: bool,
+    /// The goal footer line, already passed through the export scrub.
+    pub goals_line: Option<String>,
+    pub settings: ConversationSettings,
+    /// The conversation's provider and model for digest footers.
+    pub agent: ExportIdentity,
+    pub relay: RelaySettings,
+    pub footer: DebugFooter,
+    /// Where a reply document's delivery copy goes; without it an output that
+    /// needs a document fails `Unsupported("reply_document_export_unavailable")`.
+    pub attachment_export: Option<&'a ExportDir>,
+    /// The binding's work-notice gate (relay work notices on, verified
+    /// owner-only chat, `progress_updates` and `deep_heartbeat`). A
+    /// coordinator background post is queued only through it, and the sender
+    /// sends it only after [`super::work_notices::admit_background_post`].
+    pub work_notices: bool,
+}
+
+/// The relay entries as text parts and the trailing document, if any.
+pub fn split_entries(entries: Vec<Entry>) -> (Vec<String>, Option<Document>) {
+    let mut parts = Vec::with_capacity(entries.len());
+    let mut document = None;
+    for entry in entries {
+        match entry {
+            Entry::Text(text) => parts.push(text),
+            Entry::Document { filename, text, .. } => document = Some(Document { filename, text }),
+        }
+    }
+    (parts, document)
+}
+
+/// `postAuthor` as V1 keeps it on a materialized pseudo parent.
+fn v1_post_author(author: Option<&str>) -> &str {
+    author
+        .filter(|author| matches!(*author, "coordinator" | "operator" | "assistant_question"))
+        .unwrap_or_default()
+}
+
+impl Binding<'_> {
+    fn footer_text(&self, export: &PseudoExport, delivery: Delivery) -> Option<String> {
+        if !self.relay.append_debug_footer || self.relay.footer_suppressed {
+            return None;
+        }
+        if export.notice || delivery == Delivery::RouterUpdate {
+            return Some(self.footer.block(None));
+        }
+        let identity = &export.identity;
+        let observed = identity.provider.is_some() || identity.model.is_some();
+        let agent = ObservedAgent {
+            provider: identity.provider.as_deref(),
+            model: identity.model.as_deref(),
+            effort: identity.observed_reasoning_effort.as_deref(),
+            coordinator: identity.layer.as_deref() == Some("coordinator"),
+            observed_on_post: identity.identity_source.as_deref() == Some("post") && observed,
+            post_label: Some(export.parent.label.as_str()),
+        };
+        let delivery = if delivery == Delivery::Progress {
+            FooterDelivery::Update
+        } else {
+            FooterDelivery::Final
+        };
+        Some(self.footer.block(Some((agent, delivery))))
+    }
+
+    /// The relay's timer path for one pseudo timer export. `None` when the
+    /// relay sends nothing (a `NO_REPLY` answer).
+    pub fn pseudo_timer_output(
+        &self,
+        kind: &'static Kind,
+        export: &PseudoExport,
+    ) -> Result<Option<Output>, SourceError> {
+        // The timer path skips a silent or blank answer and joins the raw text.
+        let trimmed = relay::trim_js(&export.text);
+        if trimmed.is_empty() || trimmed == "NO_REPLY" {
+            return Ok(None);
+        }
+        let label = relay::timer_label(&export.parent.label);
+        let author = v1_post_author(export.parent.post_author.as_deref());
+        let delivery = relay::delivery_type(label, &export.parent.timer_source_id, author);
+        let header = relay::header(label, &export.parent.timer_source_id);
+        let text = relay::timer_text(&header, &export.text);
+        let footer = self.footer_text(export, delivery);
+        let message_id = export.id.to_string();
+        let entries = relay::chunks(&ChunkInput {
+            text: &text,
+            delivery,
+            reply_prefix: &self.relay.reply_prefix,
+            limit: self.relay.limit,
+            strip_footer: true,
+            footer: footer.as_deref(),
+            message_id: Some(&message_id),
+        })
+        .map_err(|_| SourceError::Unsupported("group_footer_too_large"))?;
+        let (parts, document) = split_entries(entries);
+        if parts.is_empty() {
+            return Ok(None);
+        }
+        Ok(Some(Output {
+            kind,
+            export_id: export.id,
+            parts,
+            quote: None,
+            document,
+        }))
+    }
+
+    /// Core sends for this binding; otherwise every source stays pending.
+    pub async fn core_sends(&self) -> Result<bool, SourceError> {
+        match self
+            .producer_store
+            .whatsapp_core_route(self.credential, self.producer, &self.scope)
+            .await
+        {
+            Ok(()) => Ok(true),
+            Err(RuntimeStoreError::Fenced) => Ok(false),
+            Err(error) => Err(error.into()),
+        }
+    }
+
+    async fn queue(&self, output: Option<Output>) -> Result<bool, SourceError> {
+        let Some(output) = output else {
+            return Ok(true);
+        };
+        let document = match (&output.document, self.attachment_export) {
+            (None, _) => None,
+            (Some(_), None) => {
+                return Err(SourceError::Unsupported(
+                    "reply_document_export_unavailable",
+                ))
+            }
+            (Some(_), Some(export)) => {
+                if !self.core_sends().await? {
+                    return Ok(false);
+                }
+                let documents = DocumentStore {
+                    store: self.store,
+                    credential: self.credential,
+                    owner: &self.owner,
+                    conversation: &self.conversation,
+                    export,
+                };
+                documents
+                    .file_part(&output, &output.document_effect())
+                    .await?
+            }
+        };
+        match producer::enqueue_with_document(
+            self.producer_store,
+            self.credential,
+            self.producer,
+            &self.scope,
+            &output,
+            document,
+        )
+        .await
+        {
+            Ok(_) => Ok(true),
+            Err(RuntimeStoreError::Fenced) => Ok(false),
+            Err(error) => Err(error.into()),
+        }
+    }
+
+    fn post_kind(post: &ConversationPost) -> &'static Kind {
+        let id = match post.author.as_str() {
+            "coordinator"
+                if post
+                    .request_key
+                    .starts_with("codex-coordinator-background-") =>
+            {
+                "post_work_status"
+            }
+            "coordinator" => "post_coordinator",
+            "operator" => "post_operator",
+            _ => "post_agent",
+        };
+        kinds::kind(id).expect("registered post kind")
+    }
+
+    /// Queue pending conversation posts in order and mark each delivered
+    /// once queued. Returns how many posts were taken over.
+    pub async fn drive_posts(&self) -> Result<usize, SourceError> {
+        if !self.core_sends().await? {
+            return Ok(0);
+        }
+        let posts = self
+            .store
+            .conversation_posts(
+                self.credential,
+                &self.owner,
+                &self.conversation,
+                PostListing::Pending,
+                POST_PAGE,
+            )
+            .await
+            .map_err(|_| SourceError::Source)?;
+        let mut taken = 0;
+        for post in posts {
+            let kind = Self::post_kind(&post);
+            if kind.id == "post_work_status" && !self.work_notices {
+                // The adapter exports it but never lists it while work
+                // notices are off: it is never sent.
+                self.store
+                    .deliver_conversation_post(
+                        self.credential,
+                        &self.owner,
+                        &self.conversation,
+                        post.id,
+                    )
+                    .await
+                    .map_err(|_| SourceError::Source)?;
+                taken += 1;
+                continue;
+            }
+            if kind.status.blocks_switch() && kind.id != "post_work_status" {
+                return Ok(taken);
+            }
+            let footer_for = |text: &str| {
+                let text = text.to_owned();
+                async move {
+                    self.store
+                        .ledger_whatsapp_footer(
+                            self.credential,
+                            &self.owner,
+                            &self.conversation,
+                            &text,
+                        )
+                        .await
+                        .ok()
+                        .flatten()
+                }
+            };
+            let needs_you = if post.include_needs_you_footer {
+                footer_for(&post.text).await.map(|footer| NeedsYouFooter {
+                    text: Some(footer.text),
+                    work: footer.work,
+                })
+            } else {
+                None
+            };
+            let thread_work = if !post.include_needs_you_footer
+                && crate::conversation::conversation_posts_http::coordinator_work(&post)
+            {
+                footer_for("").await.and_then(|footer| footer.work)
+            } else {
+                None
+            };
+            let id = post.id;
+            let export = adapter_exports::post(
+                &adapter_exports::Post {
+                    id,
+                    author: post.author.as_str(),
+                    label: Some(post.label.as_str()),
+                    text: &post.text,
+                    provider: post.provider.as_deref(),
+                    model: post.model.as_deref(),
+                    reasoning_effort: post.reasoning_effort.as_deref(),
+                    request_key: Some(post.request_key.as_str()),
+                    include_needs_you_footer: post.include_needs_you_footer,
+                    needs_you_footer: needs_you.as_ref(),
+                    thread_work: thread_work.as_deref(),
+                },
+                self.audience,
+                self.routine,
+                self.goals_line.as_deref(),
+            );
+            if !self.queue(self.pseudo_timer_output(kind, &export)?).await? {
+                return Ok(taken);
+            }
+            self.store
+                .deliver_conversation_post(self.credential, &self.owner, &self.conversation, id)
+                .await
+                .map_err(|_| SourceError::Source)?;
+            taken += 1;
+        }
+        Ok(taken)
+    }
+
+    /// Queue pending timer digests after Core's reply settings and
+    /// acknowledge each once queued (a silent digest is acknowledged too).
+    pub async fn drive_digests(&self) -> Result<usize, SourceError> {
+        if !self.core_sends().await? {
+            return Ok(0);
+        }
+        let digests = self
+            .store
+            .pending_timer_digests(
+                self.credential,
+                &self.owner,
+                &self.conversation,
+                DIGEST_PAGE,
+            )
+            .await
+            .map_err(|_| SourceError::Source)?;
+        let kind = kinds::kind("digest").expect("registered digest kind");
+        let mut taken = 0;
+        for digest in digests {
+            let rendered = match self.settings.render_reply(&digest.text) {
+                RenderedReply::Deliver { text } => Some(text),
+                RenderedReply::Suppressed { .. } => None,
+            };
+            let export = adapter_exports::digest(
+                &digest.id.to_string(),
+                rendered.as_deref(),
+                self.audience,
+                self.routine,
+                self.goals_line.as_deref(),
+                self.agent.clone(),
+            );
+            let output = match &export {
+                Some(export) => self.pseudo_timer_output(kind, export)?,
+                None => None,
+            };
+            if !self.queue(output).await? {
+                return Ok(taken);
+            }
+            self.store
+                .acknowledge_timer_digest(
+                    self.credential,
+                    &self.owner,
+                    &self.conversation,
+                    digest.id,
+                )
+                .await
+                .map_err(|_| SourceError::Source)?;
+            taken += 1;
+        }
+        Ok(taken)
+    }
+}

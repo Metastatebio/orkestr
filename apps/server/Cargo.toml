@@ -33,6 +33,8 @@ base64 = "=0.22.1"
 futures-util = { version = "=0.3.34", default-features = false, features = ["std"] }
 async-stream = "=0.3.6"
 fancy-regex = "=0.18.0"
+# Grapheme-safe cuts of relay reply parts (already in Cargo.lock).
+unicode-segmentation = "=1.13.3"
 percent-encoding = "=2.3.2"
 # gzip for API JSON and precompressed static UI assets (already in Cargo.lock).
 flate2 = "=1.1.10"

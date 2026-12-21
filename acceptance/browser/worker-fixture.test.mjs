@@ -3,7 +3,7 @@ import fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
-import { WorkerFixture, deadline } from './worker-fixture.mjs';
+import { WorkerFixture, deadline } from './fixtures/worker-fixture.mjs';
 
 const binary = process.env.ORKESTR_BROWSER_FIXTURE_SERVER;
 const ui = process.env.ORKESTR_BROWSER_FIXTURE_UI;

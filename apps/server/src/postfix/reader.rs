@@ -2,10 +2,11 @@
 use super::{Binding, DispatchError};
 use orkestr_v2_mail_reader::{envelope, mime, profile, MailFolder};
 use orkestr_v2_store_sqlite::postfix_mail::AttachmentPolicy;
-use rustix::fs::{open, openat, renameat, unlinkat, AtFlags, Mode, OFlags};
+use rustix::fs::{open, openat, renameat_with, unlinkat, AtFlags, Dir, Mode, OFlags, RenameFlags};
+use rustix::io::Errno;
 use serde::Deserialize;
 use std::fs::File;
-use std::io::Write;
+use std::io::{Read, Write};
 use std::os::unix::fs::MetadataExt;
 use std::path::PathBuf;
 
@@ -25,13 +26,12 @@ impl RustInbox {
             && binding.owner_id == self.owner_id
     }
 
-    pub fn verify(&self) -> Result<(), DispatchError> {
-        self.directories().map(|_| ())
+    pub fn verify(&self, discovery: &profile::DiscoveryEnv) -> Result<(), DispatchError> {
+        self.directories(discovery)?.open_cur().map(|_| ())
     }
 
-    fn directories(&self) -> Result<(File, File), DispatchError> {
-        let discovery = profile::DiscoveryEnv::from_process();
-        if !profile::discover(&discovery)
+    fn directories(&self, discovery: &profile::DiscoveryEnv) -> Result<Maildir, DispatchError> {
+        if !profile::discover(discovery)
             .iter()
             .any(|profile| profile.path == self.profile)
             || profile::sent_folders(&self.profile).is_empty()
@@ -41,43 +41,22 @@ impl RustInbox {
         {
             return Err(DispatchError::Configuration);
         }
-        let flags = OFlags::RDONLY | OFlags::DIRECTORY | OFlags::NOFOLLOW | OFlags::CLOEXEC;
-        let inbox = private_directory(open(&self.inbox, flags, Mode::empty())?)?;
-        let tmp = private_directory(openat(&inbox, "tmp", flags, Mode::empty())?)?;
-        let new = private_directory(openat(&inbox, "new", flags, Mode::empty())?)?;
-        Ok((tmp, new))
+        let inbox = private_directory(open(&self.inbox, OPEN_DIRECTORY, Mode::empty())?)?;
+        let tmp = private_directory(openat(&inbox, "tmp", OPEN_DIRECTORY, Mode::empty())?)?;
+        let new = private_directory(openat(&inbox, "new", OPEN_DIRECTORY, Mode::empty())?)?;
+        Ok(Maildir { inbox, tmp, new })
     }
 
     pub fn deliver(
         &self,
+        discovery: &profile::DiscoveryEnv,
         key: &str,
         raw: &[u8],
         attachment_policy: AttachmentPolicy,
     ) -> Result<String, DispatchError> {
-        let (tmp, new) = self.directories()?;
+        let maildir = self.directories(discovery)?;
         let rendered = reader_mime(raw, key, attachment_policy);
-        let temp_name = format!("postfix-{}", uuid::Uuid::new_v4());
-        let published_name = format!("postfix-{key}");
-        let mut file = File::from(openat(
-            &tmp,
-            temp_name.as_str(),
-            OFlags::WRONLY | OFlags::CREATE | OFlags::EXCL | OFlags::NOFOLLOW | OFlags::CLOEXEC,
-            Mode::RUSR | Mode::WUSR,
-        )?);
-        let mut publish = || -> Result<(), DispatchError> {
-            file.write_all(&rendered)?;
-            file.sync_all()?;
-            // A retry after publication uses the same Maildir name. The
-            // reader cursor and tracker deduplication see the same message.
-            renameat(&tmp, temp_name.as_str(), &new, published_name.as_str())?;
-            new.sync_all()?;
-            tmp.sync_all()?;
-            Ok(())
-        };
-        if let Err(error) = publish() {
-            let _ = unlinkat(&tmp, temp_name.as_str(), AtFlags::empty());
-            return Err(error);
-        }
+        maildir.publish(&format!("postfix-{key}"), &rendered)?;
 
         let message = envelope::parse(&rendered);
         Ok(serde_json::json!({
@@ -88,6 +67,137 @@ impl RustInbox {
         })
         .to_string())
     }
+}
+
+struct Maildir {
+    inbox: File,
+    tmp: File,
+    new: File,
+}
+
+const OPEN_DIRECTORY: OFlags = OFlags::RDONLY
+    .union(OFlags::DIRECTORY)
+    .union(OFlags::NOFOLLOW)
+    .union(OFlags::CLOEXEC);
+const READ_PUBLICATION: OFlags = OFlags::RDONLY
+    .union(OFlags::NOFOLLOW)
+    .union(OFlags::NONBLOCK)
+    .union(OFlags::CLOEXEC);
+
+impl Maildir {
+    fn open_cur(&self) -> Result<Option<File>, DispatchError> {
+        match openat(&self.inbox, "cur", OPEN_DIRECTORY, Mode::empty()) {
+            Ok(fd) => private_directory(fd).map(Some),
+            // Provisioning initially creates Inbox, tmp and new.
+            Err(Errno::NOENT) => Ok(None),
+            Err(error) => Err(error.into()),
+        }
+    }
+
+    fn publish(&self, name: &str, rendered: &[u8]) -> Result<(), DispatchError> {
+        // The Postfix service serializes deliveries. Check new first so an entry
+        // renamed to cur by the reader is found at one location or the other.
+        let in_new = self.reconcile_new(name, rendered)?;
+        let cur = self.open_cur()?;
+        let in_cur = match &cur {
+            Some(dir) => Self::reconcile_cur(dir, name, rendered)?,
+            None => false,
+        };
+        if in_new || in_cur {
+            return self.sync_publication(cur.as_ref());
+        }
+        let staging = format!("postfix-{}", uuid::Uuid::new_v4());
+        let mut file = File::from(openat(
+            &self.tmp,
+            staging.as_str(),
+            OFlags::WRONLY | OFlags::CREATE | OFlags::EXCL | OFlags::NOFOLLOW | OFlags::CLOEXEC,
+            Mode::RUSR | Mode::WUSR,
+        )?);
+        let mut publish = || -> Result<(), DispatchError> {
+            file.write_all(rendered)?;
+            file.sync_all()?;
+            renameat_with(
+                &self.tmp,
+                staging.as_str(),
+                &self.new,
+                name,
+                RenameFlags::NOREPLACE,
+            )?;
+            self.sync_publication(cur.as_ref())
+        };
+        let result = publish();
+        if result.is_err() {
+            let _ = unlinkat(&self.tmp, staging.as_str(), AtFlags::empty());
+        }
+        result
+    }
+
+    fn reconcile_new(&self, name: &str, rendered: &[u8]) -> Result<bool, DispatchError> {
+        match openat(&self.new, name, READ_PUBLICATION, Mode::empty()) {
+            Ok(fd) => verify_publication(File::from(fd), rendered).map(|()| true),
+            Err(Errno::NOENT) => Ok(false),
+            Err(error) => Err(error.into()),
+        }
+    }
+
+    fn reconcile_cur(cur: &File, name: &str, rendered: &[u8]) -> Result<bool, DispatchError> {
+        let before = cur.metadata()?;
+        let mut matched = None;
+        for entry in Dir::read_from(cur)? {
+            let entry = entry?;
+            let filename = entry.file_name();
+            let Some(suffix) = filename.to_bytes().strip_prefix(name.as_bytes()) else {
+                continue;
+            };
+            if !(suffix.is_empty() || suffix.starts_with(b":2,") || suffix.starts_with(b"!2,")) {
+                continue;
+            }
+            if matched.is_some() {
+                return Err(DispatchError::Configuration);
+            }
+            matched = Some(filename.to_owned());
+        }
+        if let Some(filename) = &matched {
+            let fd = openat(cur, filename.as_c_str(), READ_PUBLICATION, Mode::empty())?;
+            verify_publication(File::from(fd), rendered)?;
+        }
+        let after = cur.metadata()?;
+        // A flag rename during enumeration can move an entry past the cursor.
+        // Keep custody pending when the scan cannot account for every match.
+        if before.modified()? != after.modified()?
+            || (before.ctime(), before.ctime_nsec()) != (after.ctime(), after.ctime_nsec())
+        {
+            return Err(DispatchError::Configuration);
+        }
+        Ok(matched.is_some())
+    }
+
+    fn sync_publication(&self, cur: Option<&File>) -> Result<(), DispatchError> {
+        self.new.sync_all()?;
+        if let Some(cur) = cur {
+            cur.sync_all()?;
+        }
+        self.tmp.sync_all()?;
+        Ok(())
+    }
+}
+
+fn verify_publication(file: File, rendered: &[u8]) -> Result<(), DispatchError> {
+    let meta = file.metadata()?;
+    if !meta.is_file()
+        || meta.uid() != rustix::process::geteuid().as_raw()
+        || meta.mode() & 0o077 != 0
+        || meta.nlink() != 1
+        || meta.len() != rendered.len() as u64
+    {
+        return Err(DispatchError::Configuration);
+    }
+    let mut stored = Vec::with_capacity(rendered.len());
+    file.take(meta.len() + 1).read_to_end(&mut stored)?;
+    if stored != rendered {
+        return Err(DispatchError::Configuration);
+    }
+    Ok(())
 }
 
 fn private_directory(fd: rustix::fd::OwnedFd) -> Result<File, DispatchError> {
@@ -160,6 +270,197 @@ fn reader_mime(raw: &[u8], key: &str, attachment_policy: AttachmentPolicy) -> Ve
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::fs::{self, DirBuilder};
+    use std::os::unix::fs::DirBuilderExt;
+
+    const SYNTHETIC_MAIL: &[u8] = b"Subject: First\n\nMessage";
+
+    struct ProvisionedInbox {
+        discovery: profile::DiscoveryEnv,
+        route: RustInbox,
+        root: PathBuf,
+    }
+
+    impl ProvisionedInbox {
+        fn new() -> Self {
+            let root = std::env::temp_dir()
+                .canonicalize()
+                .unwrap()
+                .join(format!("postfix-profile-{}", uuid::Uuid::new_v4()));
+            let profile = root.join(".thunderbird/fixture");
+            let account = profile.join("Mail/local");
+            let inbox = account.join("Inbox");
+            for path in [inbox.join("tmp"), inbox.join("new")] {
+                DirBuilder::new()
+                    .recursive(true)
+                    .mode(0o700)
+                    .create(path)
+                    .unwrap();
+            }
+            fs::write(account.join("Sent"), b"").unwrap();
+            fs::write(
+                root.join(".thunderbird/profiles.ini"),
+                "[Profile0]\nName=fixture\nIsRelative=1\nPath=fixture\nDefault=1\n",
+            )
+            .unwrap();
+            Self {
+                discovery: profile::DiscoveryEnv {
+                    os: profile::Os::Linux,
+                    home: Some(root.clone()),
+                    appdata: None,
+                },
+                route: RustInbox {
+                    mailbox_id: "synthetic-mailbox".into(),
+                    owner_id: "synthetic-owner".into(),
+                    profile,
+                    inbox,
+                },
+                root,
+            }
+        }
+
+        fn deliver(&self) -> Result<String, DispatchError> {
+            self.route.deliver(
+                &self.discovery,
+                "fixture",
+                SYNTHETIC_MAIL,
+                AttachmentPolicy::None,
+            )
+        }
+    }
+
+    impl Drop for ProvisionedInbox {
+        fn drop(&mut self) {
+            let _ = fs::remove_dir_all(&self.root);
+        }
+    }
+
+    #[test]
+    fn verifies_and_delivers_to_an_inbox_provisioned_without_cur() {
+        let fixture = ProvisionedInbox::new();
+        fixture.route.verify(&fixture.discovery).unwrap();
+        let first = fixture.deliver().unwrap();
+        let inbox = &fixture.route.inbox;
+        let published = inbox.join("new/postfix-fixture");
+        let original = published.metadata().unwrap().ino();
+        assert_eq!(fixture.deliver().unwrap(), first);
+        assert_eq!(published.metadata().unwrap().ino(), original);
+        assert_eq!(
+            fs::read(published).unwrap(),
+            reader_mime(SYNTHETIC_MAIL, "fixture", AttachmentPolicy::None)
+        );
+        assert!(!inbox.join("cur").exists());
+        assert_eq!(fs::read_dir(inbox.join("tmp")).unwrap().count(), 0);
+    }
+
+    #[test]
+    fn retry_rejects_conflicting_cur_bytes_even_when_new_matches() {
+        use std::os::unix::fs::PermissionsExt;
+
+        let fixture = ProvisionedInbox::new();
+        let inbox = &fixture.route.inbox;
+        let cur = inbox.join("cur");
+        DirBuilder::new().mode(0o700).create(&cur).unwrap();
+        fixture.route.verify(&fixture.discovery).unwrap();
+        let first = fixture.deliver().unwrap();
+        let published = inbox.join("new/postfix-fixture");
+        let matching = fs::read(&published).unwrap();
+        let current = cur.join("postfix-fixture:2,S");
+        fs::copy(&published, &current).unwrap();
+        assert_eq!(fixture.deliver().unwrap(), first);
+
+        let mut conflicting = matching.clone();
+        *conflicting.last_mut().unwrap() ^= 1;
+        fs::write(&current, &conflicting).unwrap();
+        assert!(matches!(
+            fixture.deliver(),
+            Err(DispatchError::Configuration)
+        ));
+        assert_eq!(fs::read(&published).unwrap(), matching);
+        assert_eq!(fs::read(&current).unwrap(), conflicting);
+        assert_eq!(fs::read_dir(inbox.join("tmp")).unwrap().count(), 0);
+
+        fs::set_permissions(&cur, fs::Permissions::from_mode(0o750)).unwrap();
+        assert!(matches!(
+            fixture.route.verify(&fixture.discovery),
+            Err(DispatchError::Configuration)
+        ));
+    }
+
+    #[test]
+    fn retry_reuses_the_original_maildir_publication_and_refuses_a_conflict() {
+        let root = std::env::temp_dir().join(format!("postfix-maildir-{}", uuid::Uuid::new_v4()));
+        let tmp = root.join("tmp");
+        let new = root.join("new");
+        let cur = root.join("cur");
+        let maildir = test_maildir(&tmp, &new, &cur);
+        let published = new.join("postfix-fixture");
+        let message = b"Subject: First\n\nMessage";
+
+        maildir.publish("postfix-fixture", message).unwrap();
+        let original = published.metadata().unwrap();
+        maildir.publish("postfix-fixture", message).unwrap();
+        assert_eq!(published.metadata().unwrap().ino(), original.ino());
+
+        let conflict = b"Subject: Other\n\nMessage";
+        assert_eq!(message.len(), conflict.len());
+        assert!(matches!(
+            maildir.publish("postfix-fixture", conflict),
+            Err(DispatchError::Configuration)
+        ));
+        assert_eq!(std::fs::read(&published).unwrap(), message);
+        assert_eq!(published.metadata().unwrap().ino(), original.ino());
+        assert_eq!(std::fs::read_dir(&tmp).unwrap().count(), 0);
+        assert_eq!(std::fs::read_dir(&new).unwrap().count(), 1);
+        std::fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn retry_reuses_a_publication_moved_to_cur_with_flags() {
+        let root = std::env::temp_dir().join(format!("postfix-maildir-{}", uuid::Uuid::new_v4()));
+        let tmp = root.join("tmp");
+        let new = root.join("new");
+        let cur = root.join("cur");
+        let maildir = test_maildir(&tmp, &new, &cur);
+        let message = b"Subject: First\n\nMessage";
+        let name = "postfix-fixture";
+        let current = cur.join("postfix-fixture:2,S");
+
+        maildir.publish(name, message).unwrap();
+        let original = new.join(name).metadata().unwrap();
+        std::fs::rename(new.join(name), &current).unwrap();
+        maildir.publish(name, message).unwrap();
+
+        assert_eq!(std::fs::read_dir(&new).unwrap().count(), 0);
+        assert_eq!(current.metadata().unwrap().ino(), original.ino());
+        assert_eq!(std::fs::read(&current).unwrap(), message);
+        assert!(matches!(
+            maildir.publish(name, b"Subject: Other\n\nMessage"),
+            Err(DispatchError::Configuration)
+        ));
+        assert_eq!(std::fs::read_dir(&cur).unwrap().count(), 1);
+        assert_eq!(std::fs::read_dir(&tmp).unwrap().count(), 0);
+        std::fs::remove_dir_all(root).unwrap();
+    }
+
+    fn test_maildir(
+        tmp: &std::path::Path,
+        new: &std::path::Path,
+        cur: &std::path::Path,
+    ) -> Maildir {
+        for dir in [tmp, new, cur] {
+            DirBuilder::new()
+                .recursive(true)
+                .mode(0o700)
+                .create(dir)
+                .unwrap();
+        }
+        Maildir {
+            inbox: File::open(tmp.parent().unwrap()).unwrap(),
+            tmp: File::open(tmp).unwrap(),
+            new: File::open(new).unwrap(),
+        }
+    }
 
     #[test]
     fn quarantined_mime_keeps_thread_identity_and_discards_body_and_auth_claim() {

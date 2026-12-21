@@ -344,3 +344,89 @@ fn whatsapp_rendering_silent_receipt_precedes_decoration_for_every_audience() {
         );
     }
 }
+
+/// A relay fixture text: a literal, a list of parts, or `{"repeat": spec, "times": n}`.
+fn expand(spec: &Value) -> String {
+    match spec {
+        Value::String(text) => text.clone(),
+        Value::Array(items) => items.iter().map(expand).collect(),
+        Value::Object(rule) => {
+            expand(&rule["repeat"]).repeat(rule["times"].as_u64().unwrap() as usize)
+        }
+        other => panic!("bad text spec {other}"),
+    }
+}
+
+/// Every footer-strip case of the relay fixture (the pinned
+/// `stripWhatsAppDebugFooter`) through each render path that strips.
+#[test]
+fn whatsapp_rendering_strips_debug_footers_like_the_relay() {
+    let relay: Value = serde_json::from_str(include_str!(
+        "../../../../../tests/contracts/whatsapp/v1/egress/relay.json"
+    ))
+    .unwrap();
+    let fixture = fixture();
+    let footer = debug(&fixture, 0);
+    let notice_footer = footer.block(None);
+    let delivered = |outcome: RenderOutcome| match outcome {
+        RenderOutcome::Deliver { text, .. } => Some(text),
+        RenderOutcome::Silent {
+            receipt:
+                RenderReceipt {
+                    reason: SilentReason::Empty,
+                    ..
+                },
+        } => None,
+        other => panic!("unexpected outcome {other:?}"),
+    };
+    let mut checked = 0;
+    for case in relay["cases"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|case| case["fn"] == "strip")
+    {
+        let name = &case["name"];
+        let text = expand(&case["text"]);
+        let stripped = case["expect"].as_str().expect("short strip result");
+        let kept = (!trim_js(stripped).is_empty()).then(|| stripped.to_owned());
+        let mut quiet = destination(Some(0));
+        quiet.debug_footer_enabled = false;
+        let system = render(quiet, &settings(), Message::System(&text), &footer);
+        assert_eq!(delivered(system), kept, "system {name}");
+
+        let mut quiet = destination(Some(0));
+        quiet.debug_footer_enabled = false;
+        let final_text = render(
+            quiet,
+            &settings(),
+            Message::Final {
+                text: &text,
+                agent: ObservedAgent::default(),
+                binding_goal_footer: false,
+                ledger: None,
+                goals: None,
+            },
+            &footer,
+        );
+        // Core's reply settings run first and treat Rust whitespace as blank.
+        let expected = if text.trim().is_empty() {
+            None
+        } else {
+            kept.clone()
+        };
+        assert_eq!(delivered(final_text), expected, "final {name}");
+
+        let operator = render(
+            destination(Some(0)),
+            &settings(),
+            Message::Operator(&text),
+            &footer,
+        );
+        let expected =
+            (!trim_js(&text).is_empty()).then(|| format!("{stripped}\n\n{notice_footer}"));
+        assert_eq!(delivered(operator), expected, "operator {name}");
+        checked += 1;
+    }
+    assert!(checked >= 80, "{checked} strip cases");
+}
