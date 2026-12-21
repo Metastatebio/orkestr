@@ -54,6 +54,51 @@ pub(crate) fn message(status: StatusCode, title: &str, text: &str, back: &str) -
     html(status, title, &format!("<p>{}</p>{link}", escape(text)))
 }
 
+pub(super) fn start_form(
+    allowed: &[&str],
+    ticket: &str,
+    checked: impl Fn(&str) -> bool,
+    error: Option<&str>,
+) -> Response {
+    let (status, alert) = match error {
+        Some(text) => (
+            StatusCode::UNPROCESSABLE_ENTITY,
+            format!("<p role=\"alert\">{}</p>", escape(text)),
+        ),
+        None => (StatusCode::OK, String::new()),
+    };
+    let mut boxes = String::new();
+    for id in allowed {
+        let selected = if checked(id) { " checked" } else { "" };
+        boxes.push_str(&format!(
+            "<label><input type=\"checkbox\" name=\"capability\" value=\"{id}\"{selected}> {}</label>",
+            escape(capability_label(id)),
+        ));
+    }
+    html(
+        status,
+        "Connect Google",
+        &format!(
+            "{alert}<p>Choose what Orkestr may do with your Google account. Google asks you to confirm exactly this access.</p><form method=\"get\" action=\"{go}\"><input type=\"hidden\" name=\"ticket\" value=\"{}\">{boxes}<label>Google account (optional) <input type=\"email\" name=\"login_hint\" autocomplete=\"email\"></label><button type=\"submit\">Continue to Google</button></form><p>The grant is kept in Orkestr's private vault. No chat can use it until you allow one.</p>",
+            escape(ticket),
+            go = super::GO,
+        ),
+    )
+}
+
+pub(super) fn capability_label(id: &str) -> &'static str {
+    match id {
+        "gmail_read" => "Gmail: read messages",
+        "gmail_actions" => "Gmail: archive, mark and label",
+        "gmail_send" => "Gmail: send messages you approve",
+        "gmail_drafts" => "Gmail: create and send drafts you approve",
+        "calendar_read" => "Calendar: read events",
+        "calendar_actions" => "Calendar: change events you own",
+        "drive_file" => "Drive: only files used with Orkestr",
+        _ => "Unknown",
+    }
+}
+
 /// A redirect that carries no referrer.
 pub(crate) fn see_other(location: &str) -> Response {
     let mut response = StatusCode::SEE_OTHER.into_response();
