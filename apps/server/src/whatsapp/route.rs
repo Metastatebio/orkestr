@@ -5,7 +5,7 @@
 //! same transaction. A reversal moves every Core-owned route before reading
 //! the manifest and seals the cut's inventory with the route file's
 //! `handback`; a refused seal leaves the reversal in place and every later
-//! Legacy start retries it. The selector is active only when its environment
+//! adapter start retries it. The selector is active only when its environment
 //! variable is set.
 //! The `LeafHandle` shares the manifest's account and the listener's leaf
 //! sessions with the HTTP routes. Only a Core owner starts the account's

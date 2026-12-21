@@ -3,7 +3,7 @@
 //!
 //! The cut handover names the cut generation (the host's cut start in
 //! milliseconds), the reviewed scope digest of the manifest, and for every
-//! manifest binding its Legacy public thread and the stopped Legacy outbox's
+//! manifest binding its adapter public thread and the stopped adapter outbox's
 //! last export sequence. Core opens the export cut from it in the transaction
 //! that gives Core the account. The handback repeats the generation and the
 //! outbox sequences read again from the stopped ledgers; Core seals the

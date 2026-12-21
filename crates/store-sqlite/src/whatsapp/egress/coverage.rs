@@ -3,8 +3,8 @@
 //!
 //! Every cohort binding has three producers:
 //!
-//! - `legacy_outbox`: the stopped Legacy outbox's export sequence. Its start
-//!   is the handover's. The Legacy units stay stopped while Core owns the
+//! - `legacy_outbox`: the stopped adapter outbox's export sequence. Its start
+//!   is the handover's. The adapter units stay stopped while Core owns the
 //!   account and Core cannot list their exports, so the handback must repeat
 //!   the start; a moved outbox refuses the seal.
 //! - `legacy_rediscovery`: Core sources the restarted adapter would export

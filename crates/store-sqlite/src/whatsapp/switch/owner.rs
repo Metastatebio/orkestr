@@ -2,7 +2,7 @@
 //!
 //! The move to Core opens the handover's export cut in its transaction. The
 //! reversal seals the cut's inventory in its transaction; a refused seal
-//! still commits the reversal, and every later Legacy start retries the seal
+//! still commits the reversal, and every later adapter start retries the seal
 //! under the unchanged fence.
 use super::policies::{enroll_manifest_policies_in, EnrollFailure, PolicyEnrollment};
 use super::{
