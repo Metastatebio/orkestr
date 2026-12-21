@@ -335,6 +335,99 @@ async fn absent_grant_revoked_expired_and_disabled_cannot_list_or_call() {
 }
 
 #[tokio::test]
+async fn both_protocol_eras_guide_clients_toward_incremental_polling() {
+    let (dir, state, _, token, _) = fixture().await;
+    let app = crate::router(state.with_mcp_oauth(dir.path()));
+    let sdk = json!({"accept":"application/json, text/event-stream"});
+    let mut texts = Vec::new();
+    for version in LEGACY.iter().copied().chain(["fixture-unknown"]) {
+        let body = json!({"jsonrpc":"2.0","id":1,"method":"initialize","params":{
+            "protocolVersion":version,"capabilities":{},"clientInfo":{"name":"fixture","version":"1.0"}}});
+        let (status, response) = request(&app, &token, &sdk, &body).await;
+        assert_eq!(status, 200, "{version}");
+        let messages = stream_messages(&response);
+        assert_eq!(messages.len(), 1, "{version}");
+        let result = &messages[0]["result"];
+        assert_eq!(result["serverInfo"]["name"], "orkestr-threads", "{version}");
+        texts.push(
+            result["instructions"]
+                .as_str()
+                .unwrap_or_default()
+                .to_owned(),
+        );
+    }
+    for bearer in ["", token.as_str()] {
+        let (status, response) = request(
+            &app,
+            bearer,
+            &json!({}),
+            &json!({"jsonrpc":"2.0","id":1,"method":"server/discover"}),
+        )
+        .await;
+        assert_eq!(status, 200);
+        let response: Value = serde_json::from_str(&response).unwrap();
+        texts.push(
+            response["result"]["instructions"]
+                .as_str()
+                .unwrap_or_default()
+                .to_owned(),
+        );
+    }
+    let (status, response) = request(
+        &app,
+        &token,
+        &modern("server/discover", ""),
+        &modern_body("server/discover", "", Value::Null),
+    )
+    .await;
+    assert_eq!(status, 200);
+    let response: Value = serde_json::from_str(&response).unwrap();
+    texts.push(
+        response["result"]["instructions"]
+            .as_str()
+            .unwrap_or_default()
+            .to_owned(),
+    );
+    assert_eq!(texts.len(), LEGACY.len() + 4);
+    assert!(texts.iter().all(|text| text == INSTRUCTIONS), "{texts:?}");
+
+    // The guidance names only tools Core serves, and the cursor flow in order.
+    for tool in [
+        "list_threads",
+        "read_changes",
+        "read_thread",
+        "send_message",
+        "wait_for_reply",
+        "comment_on_thread",
+    ] {
+        assert!(Operation::find(tool).is_some(), "{tool}");
+        assert!(INSTRUCTIONS.contains(tool), "{tool}");
+    }
+    let cursor = INSTRUCTIONS.find("changesCursor").unwrap();
+    assert!(INSTRUCTIONS[cursor..].contains("read_changes"));
+    for advice in [
+        "Advance to the returned cursor even on empty pages",
+        "While hasMore is true, continue paging",
+        "reuse its request_id for retries",
+        "If the result is still_working, wait before retrying",
+    ] {
+        assert!(INSTRUCTIONS.contains(advice), "{advice}");
+    }
+    // Core refuses every events subscription, so the text must not ask for one.
+    for retired in ["ubscribe", "thread.message.created", "events/"] {
+        assert!(!INSTRUCTIONS.contains(retired), "{retired}");
+    }
+    let (_, subscribe) = request(
+        &app,
+        &token,
+        &modern("events/subscribe", ""),
+        &modern_body("events/subscribe", "", Value::Null),
+    )
+    .await;
+    assert!(subscribe.contains("Events are unavailable"), "{subscribe}");
+}
+
+#[tokio::test]
 async fn pinned_read_thread_visibility_and_old_archive_refresh() {
     use orkestr_v2_contracts::{ArchivedImportRequest, ArchivedMessage, OwnerId};
     let (dir, state, grant, token, conversation) = fixture().await;
