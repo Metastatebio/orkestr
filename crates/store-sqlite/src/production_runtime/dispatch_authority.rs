@@ -7,6 +7,7 @@ use sqlx::sqlite::SqliteRow;
 pub(super) enum RunAuthorityCheck {
     Execution,
     Cancellation,
+    WorkerDeadlineCancellation,
     PlanMetadata,
 }
 
@@ -38,9 +39,14 @@ impl Store {
         &self,
         conn: &mut SqliteConnection,
         p: &ProviderAdmission,
+        worker_deadline: bool,
     ) -> Result<SqliteRow> {
-        self.production_authorized_run_checked(conn, p, RunAuthorityCheck::Cancellation)
-            .await
+        let check = if worker_deadline {
+            RunAuthorityCheck::WorkerDeadlineCancellation
+        } else {
+            RunAuthorityCheck::Cancellation
+        };
+        self.production_authorized_run_checked(conn, p, check).await
     }
     pub(super) async fn production_authorized_run_checked(
         &self,
@@ -62,12 +68,13 @@ impl Store {
                 .await
                 .map_err(db)?
                 .ok_or(RuntimeStoreError::NotFound)?;
+        let worker_deadline = check == RunAuthorityCheck::WorkerDeadlineCancellation;
+        let issuing_cancel = worker_deadline || check == RunAuthorityCheck::Cancellation;
         self.window_effect_in(
             conn,
             p,
             row.get("event_id"),
-            check == RunAuthorityCheck::Cancellation
-                || p.run.purpose != AdmissionPurpose::Execution,
+            issuing_cancel || p.run.purpose != AdmissionPurpose::Execution,
         )
         .await?;
         if row.get::<String, _>("incarnation_id") != c.incarnation {
@@ -92,7 +99,7 @@ impl Store {
         if canonical != *p {
             return Err(RuntimeStoreError::Conflict);
         }
-        if p.run.lease_deadline_ms <= now(conn).await? {
+        if !worker_deadline && p.run.lease_deadline_ms <= now(conn).await? {
             return Err(RuntimeStoreError::Expired);
         }
         let ready:i64=sqlx::query_scalar("SELECT count(*) FROM session_bindings b JOIN production_readiness r ON r.session_id=b.id WHERE b.id=? AND b.owner_id=? AND b.conversation_id=? AND b.role=? AND b.state='busy' AND b.generation=? AND b.provider_kind=? AND b.provider_namespace=? AND b.native_session_id=? AND r.context_id=? AND r.incarnation_id=?")
@@ -105,7 +112,7 @@ impl Store {
         // cancellation authority usable so an owned process can still be stopped.
         if p.run.purpose == AdmissionPurpose::Execution {
             #[cfg(all(target_os = "linux", target_pointer_width = "64"))]
-            if check != RunAuthorityCheck::Cancellation {
+            if !issuing_cancel {
                 self.validate_workspace_binding_for_run(conn, &p.binding, check)
                     .await?;
             }
@@ -129,7 +136,7 @@ impl Store {
             } else {
                 RunAuthorityCheck::Execution
             };
-            Box::pin(self.worker_lineage_in(conn, &row, parent_check)).await?;
+            Box::pin(self.worker_lineage_in(conn, &row, parent_check, worker_deadline)).await?;
             let task_key: String = sqlx::query_scalar(
                 "SELECT request_key FROM worker_provider_delegations WHERE id=?",
             )
@@ -137,7 +144,10 @@ impl Store {
             .fetch_one(&mut *conn)
             .await
             .map_err(db)?;
-            if p.run.purpose == AdmissionPurpose::Execution && task_key.starts_with("task:") {
+            if !worker_deadline
+                && p.run.purpose == AdmissionPurpose::Execution
+                && task_key.starts_with("task:")
+            {
                 // A budget is effective immediately, including before the first
                 // renewal. Cancellation remains usable for owned cleanup.
                 let deadline: Option<i64> = sqlx::query_scalar(
@@ -180,7 +190,7 @@ impl Store {
         }
         match row.get::<&str, _>("dispatch_state") {
             "delivery_unknown" | "quarantined" => {
-                return Ok(DispatchClaimResult::ReconciliationRequired)
+                return Ok(DispatchClaimResult::ReconciliationRequired);
             }
             _ => {}
         }

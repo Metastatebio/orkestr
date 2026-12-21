@@ -3,6 +3,9 @@
 Core serves `/mcp` when `mcp-oauth.json` is present and valid. The public issuer
 and protected resource can use the existing V1 origin via `public_origin`.
 The edge must serve the owner consent pages on Core's configured browser origin.
+This includes `/api/v2/mcp-oauth/connections`. A browser opening it gets an
+owner page that lists the connected assistants, each with a Disconnect button.
+API callers keep the JSON answer.
 The SDK and stateless schemas come from `v1-live-server-20261217` of
 Metastatebio/orkestr-v1-legacy. The adjacent fixtures retain the original schema
 bytes and include replies from the pinned server using synthetic inputs.
@@ -14,7 +17,16 @@ The wait operation follows that input's own run within 45 seconds of receiving
 the request, including body extraction and OAuth checks. The
 WhatsApp reply goes through the thread's eligible native binding, if present.
 The Core metrics listener exposes cumulative operation and error counts.
+For the route switch it also counts each tool call by protocol era, operation
+and outcome (`orkestr_mcp_tool_calls_total`: `ok`, `tool_error`, `unknown_tool`,
+`deadline`). Calls refused for bad arguments, scope or an ended grant are
+counted once, in `orkestr_mcp_request_refusals_total`. Labels never carry
+arguments, ids or tokens.
 The MCP Events subscriptions are retired as recorded in the W4-06 inventory.
+SDK `initialize` and stateless `server/discover` return the same
+`instructions`. They steer clients to incremental reads through `changesCursor`
+and `read_changes`, one `send_message` per task, and a correlated
+`wait_for_reply` that backs off on `still_working`.
 
 The journal retains 10,000 changes per owner. The OAuth import can include the
 V1 owner journal window so a V1 cursor stays valid within the retained range.

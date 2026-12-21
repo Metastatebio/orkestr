@@ -1,6 +1,6 @@
 //! A single Worker turn shares the same issued-control handoff as Deep.
 use super::*;
-use orkestr_v2_application::runtime::{RuntimeStore, RuntimeStoreError};
+use orkestr_v2_application::runtime::RuntimeStoreError;
 use orkestr_v2_contracts::ExecutionPhase;
 
 impl WorkerSchedule {
@@ -92,7 +92,7 @@ impl WorkerSchedule {
         if let Some(key) = cancellation {
             let receipt = self
                 .store
-                .request_cancel(&self.parent.owner_id, &running.run, key)
+                .request_worker_deadline_cancel(&self.parent.owner_id, &running.run, key)
                 .await
                 .map_err(|_| "Worker deadline requires reconciliation")?;
             running

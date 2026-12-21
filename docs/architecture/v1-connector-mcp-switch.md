@@ -202,7 +202,9 @@ One switch, no shadow or observation window. Order:
    events must stop growing. New route: Core's per-operation counters must show
    the connected assistant's refresh and tool calls. A tool error rate above
    V1's 1.0% (226 of 22,079 tool calls) or any refused imported token triggers
-   rollback. For the connector MCP, the switch release adds one value-free
+   rollback. In Core, the error rate is the share of
+   `orkestr_mcp_tool_calls_total` with outcome `tool_error` among `ok` and
+   `tool_error`. For the connector MCP, the switch release adds one value-free
    `connector_mcp_request` event per `/mcp` request (tool, action, bearer class,
    status) to the Legacy gateway. Any 401 from a removed bearer is a
    previously unseen user and triggers rollback of that step.

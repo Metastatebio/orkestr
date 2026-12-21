@@ -22,6 +22,6 @@ fn owner_worker_budgets_preserve_deadlines_stop_and_tool_lineage() {
         String::from_utf8_lossy(&output.stdout)
             .matches("ordinary synthetic Worker budget HTTP case passed:")
             .count(),
-        5
+        6
     );
 }

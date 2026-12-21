@@ -323,6 +323,7 @@ async fn every_route_is_off_without_configuration() {
         ("POST", super::DECIDE),
         ("GET", super::CONNECTIONS),
         ("POST", "/api/v2/mcp-oauth/connections/fixture/revoke"),
+        ("POST", super::REVOKE_FORM),
     ] {
         let request = Request::builder()
             .method(method)
@@ -337,6 +338,272 @@ async fn every_route_is_off_without_configuration() {
             "{uri}"
         );
     }
+    lab.finish().await;
+}
+
+async fn active(store: &Store, access: &str) -> bool {
+    store
+        .mcp_principal(access, "http://localhost/mcp", super::now_ms())
+        .await
+        .unwrap()
+        .is_some()
+}
+
+/// One request with exactly the given headers (no CSRF header is added).
+async fn browser(
+    lab: &Lab,
+    method: &str,
+    uri: &str,
+    headers: &[(&str, &str)],
+    form: Option<String>,
+) -> (u16, axum::http::HeaderMap, String) {
+    let mut request = Request::builder()
+        .method(method)
+        .uri(uri)
+        .header("host", "localhost");
+    for (name, value) in headers {
+        request = request.header(*name, *value);
+    }
+    let request = match form {
+        Some(form) => request
+            .header("content-type", "application/x-www-form-urlencoded")
+            .body(Body::from(form)),
+        None => request.body(Body::empty()),
+    }
+    .unwrap();
+    let response = lab.app.clone().oneshot(request).await.unwrap();
+    let status = response.status().as_u16();
+    let headers = response.headers().clone();
+    let bytes = axum::body::to_bytes(response.into_body(), 1 << 20)
+        .await
+        .unwrap();
+    (status, headers, String::from_utf8(bytes.to_vec()).unwrap())
+}
+
+#[tokio::test]
+async fn owner_page_lists_and_disconnects_assistants_with_a_session_bound_form() {
+    let lab = Lab::new(true, Value::Null).await;
+    let now = super::now_ms();
+    let grant = oauth::Grant {
+        grant_id: "grant_page_fixture".into(),
+        owner_id: lab.owner.clone(),
+        agent_id: "page_fixture".into(),
+        client_id: "page_fixture".into(),
+        client_name: "<b>Fixture & \"Co\"</b>".into(),
+        observe: oauth::Permission::All,
+        reply: oauth::Permission::All,
+        message: oauth::Permission::All,
+        files: oauth::FilePermission::All,
+        whatsapp_read: Vec::new(),
+        created_at_ms: now,
+        expires_at_ms: now + oauth::GRANT_TTL_MS,
+    };
+    lab.store.mcp_upsert_grant(&grant).await.unwrap();
+    let access = lab
+        .store
+        .mcp_issue_tokens(
+            &grant.client_id,
+            &grant.grant_id,
+            "http://localhost/mcp",
+            &oauth::SCOPES.map(str::to_owned),
+            now,
+        )
+        .await
+        .unwrap()
+        .access_token;
+    let session = format!("orkestr_v2_session={COOKIE}");
+    let session = session.as_str();
+    let other_session = format!("orkestr_v2_session={OTHER_COOKIE}");
+    let other_session = other_session.as_str();
+    let csrf = |cookie: &str| {
+        format!(
+            "{:x}",
+            Sha256::digest(format!("orkestr-v2-browser-csrf-v1:{cookie}").as_bytes())
+        )
+    };
+    let html = "text/html,application/xhtml+xml;q=0.9";
+
+    // A browser without a session sees no connection.
+    let (status, headers, page) =
+        browser(&lab, "GET", super::CONNECTIONS, &[("accept", html)], None).await;
+    assert_eq!(status, 401, "{page}");
+    assert_eq!(headers["cache-control"], "no-store");
+    assert!(!page.contains("grant_page_fixture") && !page.contains("Fixture"));
+
+    // The owner's browser gets the page; API callers keep the JSON answer.
+    let (status, headers, page) = browser(
+        &lab,
+        "GET",
+        super::CONNECTIONS,
+        &[("accept", html), ("cookie", session)],
+        None,
+    )
+    .await;
+    assert_eq!(status, 200, "{page}");
+    assert!(headers["content-type"]
+        .to_str()
+        .unwrap()
+        .starts_with("text/html"));
+    assert_eq!(headers["cache-control"], "no-store");
+    assert_eq!(headers["x-frame-options"], "DENY");
+    let policy = headers["content-security-policy"].to_str().unwrap();
+    assert!(policy.contains("frame-ancestors 'none'"), "{policy}");
+    assert!(policy.ends_with("form-action 'self'"), "{policy}");
+    assert!(
+        page.contains("&lt;b&gt;Fixture &amp; &quot;Co&quot;&lt;/b&gt;"),
+        "{page}"
+    );
+    assert!(!page.contains("<b>Fixture"));
+    assert!(page.contains(&format!(
+        "<form method=\"post\" action=\"{}\">",
+        super::REVOKE_FORM
+    )));
+    assert!(page.contains("name=\"grant_id\" value=\"grant_page_fixture\""));
+    let token = page
+        .split("name=\"csrf_token\" value=\"")
+        .nth(1)
+        .unwrap()
+        .split('"')
+        .next()
+        .unwrap()
+        .to_owned();
+    assert_eq!(token, csrf(COOKIE), "the form carries the session's token");
+    assert!(!page.contains(&access));
+    assert!(!page.contains("Access revoked."));
+    for accept in [None, Some("application/json")] {
+        let mut headers = vec![("cookie", session)];
+        headers.extend(accept.map(|accept| ("accept", accept)));
+        let (status, _, text) = browser(&lab, "GET", super::CONNECTIONS, &headers, None).await;
+        assert_eq!(status, 200);
+        let listed: Value = serde_json::from_str(&text).unwrap();
+        assert_eq!(listed["connections"][0]["grant_id"], "grant_page_fixture");
+    }
+
+    // Refused forms change nothing.
+    let form =
+        |grant: &str, token: &str| format!("grant_id={}&csrf_token={}", enc(grant), enc(token));
+    let origin = ("origin", "http://localhost");
+    for (headers, body, status) in [
+        (
+            vec![origin, ("cookie", session)],
+            format!("grant_id={}", grant.grant_id),
+            403,
+        ),
+        (
+            vec![origin, ("cookie", session)],
+            form(&grant.grant_id, ""),
+            403,
+        ),
+        (
+            vec![origin, ("cookie", session)],
+            form(&grant.grant_id, &csrf(OTHER_COOKIE)),
+            403,
+        ),
+        (
+            vec![origin, ("cookie", other_session)],
+            form(&grant.grant_id, &token),
+            403,
+        ),
+        (
+            vec![
+                ("origin", "https://other.example.test"),
+                ("cookie", session),
+            ],
+            form(&grant.grant_id, &token),
+            403,
+        ),
+        (
+            vec![("cookie", session)],
+            form(&grant.grant_id, &token),
+            403,
+        ),
+        (vec![origin], form(&grant.grant_id, &token), 401),
+        (
+            vec![origin, ("cookie", "orkestr_v2_session=not-a-session")],
+            form(&grant.grant_id, &token),
+            401,
+        ),
+        (
+            vec![origin, ("cookie", session)],
+            form("grant_unknown", &token),
+            404,
+        ),
+    ] {
+        let (got, headers, text) = browser(
+            &lab,
+            "POST",
+            super::REVOKE_FORM,
+            &headers,
+            Some(body.clone()),
+        )
+        .await;
+        assert_eq!(got, status, "{body}: {text}");
+        assert!(headers.get("location").is_none(), "{body}");
+        assert!(active(&lab.store, &access).await, "{body}");
+    }
+    let (status, _, _) = browser(
+        &lab,
+        "GET",
+        super::REVOKE_FORM,
+        &[("cookie", session)],
+        None,
+    )
+    .await;
+    assert_eq!(status, 405);
+    // The JSON route keeps requiring the CSRF header: the exemption is exact.
+    let (status, _, _) = browser(
+        &lab,
+        "POST",
+        &format!("{}/{}/revoke", super::CONNECTIONS, grant.grant_id),
+        &[origin, ("cookie", session)],
+        Some(form(&grant.grant_id, &token)),
+    )
+    .await;
+    assert_eq!(status, 403);
+    assert!(active(&lab.store, &access).await);
+
+    // The owner's Disconnect revokes every token of the grant and returns to the page.
+    let (status, headers, _) = browser(
+        &lab,
+        "POST",
+        super::REVOKE_FORM,
+        &[origin, ("cookie", session)],
+        Some(form(&grant.grant_id, &token)),
+    )
+    .await;
+    assert_eq!(status, 303);
+    assert_eq!(
+        headers["location"],
+        format!("{}?revoked=1", super::CONNECTIONS)
+    );
+    assert_eq!(headers["cache-control"], "no-store");
+    assert!(!active(&lab.store, &access).await);
+    assert!(lab
+        .store
+        .mcp_connections(&lab.owner, super::now_ms())
+        .await
+        .unwrap()
+        .is_empty());
+    let (status, _, page) = browser(
+        &lab,
+        "GET",
+        &format!("{}?revoked=1", super::CONNECTIONS),
+        &[("accept", html), ("cookie", session)],
+        None,
+    )
+    .await;
+    assert_eq!(status, 200);
+    assert!(page.contains("Access revoked."), "{page}");
+    assert!(page.contains("No assistant is connected."), "{page}");
+    let (status, _, _) = browser(
+        &lab,
+        "POST",
+        super::REVOKE_FORM,
+        &[origin, ("cookie", session)],
+        Some(form(&grant.grant_id, &token)),
+    )
+    .await;
+    assert_eq!(status, 404, "a revoked connection is gone");
     lab.finish().await;
 }
 
@@ -417,11 +684,19 @@ async fn registered_client_completes_code_exchange_refresh_and_revocation() {
         .unwrap()
         .is_some());
 
+    use super::counters::{token_count, Grant, Outcome};
+    let (issued, refused) = (
+        token_count(Grant::RefreshToken, Outcome::Issued),
+        token_count(Grant::RefreshToken, Outcome::InvalidGrant),
+    );
     let refresh_form = format!("grant_type=refresh_token&refresh_token={}", enc(&refresh));
     let (status, rotated) = lab.token(&refresh_form, Some(&basic(&id, &secret))).await;
     assert_eq!(status, 200);
     let (status, _) = lab.token(&refresh_form, Some(&basic(&id, &secret))).await;
     assert_eq!(status, 400, "a rotated refresh token is spent");
+    // The switch's rollback trigger: a refused refresh is visible as a count.
+    assert!(token_count(Grant::RefreshToken, Outcome::Issued) > issued);
+    assert!(token_count(Grant::RefreshToken, Outcome::InvalidGrant) > refused);
 
     let rotated_access = rotated["access_token"].as_str().unwrap();
     assert!(lab
@@ -721,6 +996,668 @@ fn redirect_rules_follow_v1() {
     );
 }
 
+/// The Host handoff contract (Metastatebio/orkestr-personal
+/// host/caddy/staged/v1-public-ui-switch/): export_v1_mcp_oauth.py writes
+/// these two handoffs from a synthetic V1 home, the second one being the
+/// runbook's repeat (a later export with --no-journal after V1 rotated grant_a
+/// and revoked grant_b), and mcp_oauth_config.py writes the config file. The
+/// Host tests pin the same digests, so a change on either side fails that
+/// side's CI.
+const V1_HANDOFF: &str = include_str!("v1-handoff.json");
+const V1_HANDOFF_SHA256: &str = "43a8e15daa0883aa50006f0527a3e663acf9300739ed0171856773528d55edee";
+const V1_HANDOFF_REPEAT: &str = include_str!("v1-handoff-repeat.json");
+const V1_HANDOFF_REPEAT_SHA256: &str =
+    "ba8bb349ecae7ed45d579338ac37a89bf36e848854a2c6a7b4c3564d55a15dcd";
+const PUBLIC_ORIGINS: &str = include_str!("public-origins.json");
+const PUBLIC_ORIGINS_SHA256: &str =
+    "932eefe8ed6a86397932064d1b59501416a5cf3919651f55e8b8aa1fa5274711";
+const HOST_CONFIG: &str = include_str!("mcp-oauth-config.json");
+const HOST_CONFIG_SHA256: &str = "42017ccebe39bb1de2e633df93449fcba06db8ea645f979ebbc9990a2d493511";
+
+#[test]
+fn host_contract_files_match_their_pinned_digests() {
+    for (name, text, digest) in [
+        ("v1-handoff.json", V1_HANDOFF, V1_HANDOFF_SHA256),
+        (
+            "v1-handoff-repeat.json",
+            V1_HANDOFF_REPEAT,
+            V1_HANDOFF_REPEAT_SHA256,
+        ),
+        ("public-origins.json", PUBLIC_ORIGINS, PUBLIC_ORIGINS_SHA256),
+        ("mcp-oauth-config.json", HOST_CONFIG, HOST_CONFIG_SHA256),
+    ] {
+        assert_eq!(oauth::secret_hash(text), digest, "{name} drifted");
+    }
+}
+
+/// A fresh Core database with one owner, for the operator import.
+async fn import_database(label: &str) -> (std::path::PathBuf, std::path::PathBuf) {
+    let root = std::env::temp_dir().join(format!("{label}-{}", Uuid::new_v4()));
+    std::fs::create_dir(&root).unwrap();
+    let database = root.join("core.sqlite3");
+    let store = Store::open(&database).await.unwrap();
+    store.setup("synthetic", "hash").await.unwrap();
+    store.close().await;
+    (root, database)
+}
+
+async fn read_only(database: &std::path::Path) -> sqlx::SqliteConnection {
+    use sqlx::{sqlite::SqliteConnectOptions, Connection, SqliteConnection};
+    SqliteConnection::connect_with(
+        &SqliteConnectOptions::new()
+            .filename(database)
+            .read_only(true),
+    )
+    .await
+    .unwrap()
+}
+
+/// Every imported token row, keyed by the first two hex digits of its hash.
+async fn imported_tokens(database: &std::path::Path) -> std::collections::BTreeMap<String, Value> {
+    use sqlx::Row;
+    let mut db = read_only(database).await;
+    let rows = sqlx::query(
+        "SELECT token_hash, kind, status, origin, scopes, expires_at_ms, grant_id FROM mcp_oauth_tokens
+          WHERE origin = 'v1_import'",
+    )
+    .fetch_all(&mut db)
+    .await
+    .unwrap();
+    rows.iter()
+        .map(|row| {
+            let hash: String = row.get("token_hash");
+            let scopes: String = row.get("scopes");
+            (
+                hash[..2].to_owned(),
+                json!({
+                    "kind": row.get::<String, _>("kind"),
+                    "status": row.get::<String, _>("status"),
+                    "origin": row.get::<String, _>("origin"),
+                    "scopes": serde_json::from_str::<Value>(&scopes).unwrap(),
+                    "expires_at_ms": row.get::<i64, _>("expires_at_ms"),
+                    "grant_id": row.get::<String, _>("grant_id"),
+                }),
+            )
+        })
+        .collect()
+}
+
+/// Every grant row, as JSON values.
+async fn imported_grants(database: &std::path::Path) -> Vec<Value> {
+    use sqlx::Row;
+    let mut db = read_only(database).await;
+    let rows = sqlx::query(
+        "SELECT grant_id, observe, reply, message, files, whatsapp_read, origin, expires_at_ms,
+                revoked_at_ms IS NOT NULL AS revoked
+           FROM delegated_agent_grants ORDER BY grant_id",
+    )
+    .fetch_all(&mut db)
+    .await
+    .unwrap();
+    let parsed = |row: &sqlx::sqlite::SqliteRow, column: &str| {
+        serde_json::from_str::<Value>(&row.get::<String, _>(column)).unwrap()
+    };
+    rows.iter()
+        .map(|row| {
+            json!({
+                "grant_id": row.get::<String, _>("grant_id"),
+                "observe": parsed(row, "observe"),
+                "reply": parsed(row, "reply"),
+                "message": parsed(row, "message"),
+                "files": parsed(row, "files"),
+                "whatsapp_read": parsed(row, "whatsapp_read"),
+                "origin": row.get::<String, _>("origin"),
+                "expires_at_ms": row.get::<i64, _>("expires_at_ms"),
+                "revoked": row.get::<bool, _>("revoked"),
+            })
+        })
+        .collect()
+}
+
+async fn token_statuses(database: &std::path::Path) -> Vec<(String, String)> {
+    imported_tokens(database)
+        .await
+        .into_iter()
+        .map(|(prefix, row)| (prefix, row["status"].as_str().unwrap().to_owned()))
+        .collect()
+}
+
+fn pairs(items: &[(&str, &str)]) -> Vec<(String, String)> {
+    items
+        .iter()
+        .map(|(a, b)| (a.to_string(), b.to_string()))
+        .collect()
+}
+
+const REPORT_FIELDS: [&str; 13] = [
+    "clients",
+    "grants",
+    "tokens",
+    "kept_tokens",
+    "withheld_tokens",
+    "skipped_grants",
+    "skipped_tokens",
+    "updated_grants",
+    "refused_grants",
+    "core_grants",
+    "superseded_tokens",
+    "revoked_grants",
+    "journal_changes",
+];
+
+/// The operator line with the given counts and every other count 0.
+fn report(values: &[(&str, u32)]) -> String {
+    assert!(values
+        .iter()
+        .all(|(field, _)| REPORT_FIELDS.contains(field)));
+    REPORT_FIELDS
+        .iter()
+        .map(|field| {
+            let value = values
+                .iter()
+                .find(|(name, _)| name == field)
+                .map_or(0, |(_, v)| *v);
+            format!("{field}={value}")
+        })
+        .collect::<Vec<_>>()
+        .join(" ")
+}
+
+fn ms(stamp: &str) -> i64 {
+    stamp.parse::<jiff::Timestamp>().unwrap().as_millisecond()
+}
+
+#[tokio::test]
+async fn operator_import_keeps_the_handoff_scopes_permissions_and_expiry() {
+    let (root, database) = import_database("mcp-oauth-handoff").await;
+    let line = super::import_v1(&database, V1_HANDOFF.as_bytes())
+        .await
+        .unwrap();
+    assert_eq!(
+        line,
+        report(&[
+            ("clients", 1),
+            ("grants", 2),
+            ("tokens", 4),
+            ("skipped_grants", 2),
+            ("skipped_tokens", 1),
+            ("journal_changes", 3),
+        ])
+    );
+    // The same export again changes nothing.
+    let again = super::import_v1(&database, V1_HANDOFF.as_bytes())
+        .await
+        .unwrap();
+    assert_eq!(
+        again,
+        report(&[
+            ("kept_tokens", 4),
+            ("skipped_grants", 2),
+            ("skipped_tokens", 1)
+        ])
+    );
+    let handoff: Value = serde_json::from_str(V1_HANDOFF).unwrap();
+    let grant_expiry = ms("2098-01-01T00:00:00.000Z");
+    assert_eq!(
+        imported_grants(&database).await,
+        vec![
+            // V1 at 72c39041 treats a missing `files` as all files.
+            json!({"grant_id": "grant_a", "observe": "all", "reply": "all", "message": "all",
+                   "files": "all", "whatsapp_read": handoff["grants"][0]["whatsappRead"],
+                   "origin": "v1_import", "expires_at_ms": grant_expiry, "revoked": false}),
+            json!({"grant_id": "grant_b", "observe": ["thread-fixture"], "reply": "all", "message": [],
+                   "files": ["thread-fixture"], "whatsapp_read": [],
+                   "origin": "v1_import", "expires_at_ms": grant_expiry, "revoked": false}),
+        ]
+    );
+    let tokens = imported_tokens(&database).await;
+    let all = json!(["threads:read", "threads:comment", "threads:message"]);
+    let access_expiry = ms("2097-01-01T00:00:00.000Z");
+    // Refresh tokens outliving their grant are capped at its expiry; scopes are kept as handed over.
+    let expected = [
+        ("c1", "refresh", all.clone(), grant_expiry, "grant_a"),
+        (
+            "d2",
+            "access",
+            json!(["threads:read", "threads:comment"]),
+            access_expiry,
+            "grant_a",
+        ),
+        ("b5", "refresh", all.clone(), grant_expiry, "grant_b"),
+        ("b6", "access", all, access_expiry, "grant_b"),
+    ];
+    assert_eq!(tokens.len(), expected.len());
+    for (prefix, kind, scopes, expires, grant) in expected {
+        let handed = handoff["oauth"]["tokens"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|t| t["hash"].as_str().unwrap().starts_with(prefix))
+            .unwrap();
+        assert_eq!(handed["scopes"], scopes, "{prefix}");
+        assert_eq!(
+            tokens[prefix],
+            json!({"kind": kind, "status": "active", "origin": "v1_import", "scopes": scopes,
+                   "expires_at_ms": expires, "grant_id": grant}),
+            "{prefix}"
+        );
+    }
+    let store = Store::open(&database).await.unwrap();
+    let owner = store.mcp_single_owner().await.unwrap().unwrap();
+    let page = store.mcp_bridge_journal(&owner, "", 100).await.unwrap();
+    let journal = &handoff["journal"];
+    assert_eq!(
+        page.current_cursor,
+        format!(
+            "{}:{}",
+            journal["epoch"].as_str().unwrap(),
+            journal["current"]
+        )
+    );
+    assert_eq!(page.events.len(), 3);
+    store.close().await;
+    let _ = std::fs::remove_dir_all(&root);
+}
+
+/// The runbook's repeat: after an aborted cut V1 rotated grant_a (c1 -> f4,
+/// d2 -> f5) and the owner revoked grant_b; the repeat export has no journal.
+/// Nothing V1 spent or revoked may stay usable on Core.
+#[tokio::test]
+async fn operator_import_repeat_without_journal_retires_what_v1_spent_or_revoked() {
+    let (root, database) = import_database("mcp-oauth-repeat").await;
+    super::import_v1(&database, V1_HANDOFF.as_bytes())
+        .await
+        .unwrap();
+    let repeat: Value = serde_json::from_str(V1_HANDOFF_REPEAT).unwrap();
+    assert!(repeat["journal"].is_null());
+    let line = super::import_v1(&database, V1_HANDOFF_REPEAT.as_bytes())
+        .await
+        .unwrap();
+    assert_eq!(
+        line,
+        report(&[
+            ("tokens", 2),
+            ("skipped_grants", 2),
+            ("skipped_tokens", 1),
+            ("superseded_tokens", 2),
+            ("revoked_grants", 1),
+        ])
+    );
+    assert_eq!(
+        token_statuses(&database).await,
+        pairs(&[
+            ("b5", "revoked"),
+            ("b6", "revoked"),
+            ("c1", "spent"),
+            ("d2", "revoked"),
+            ("f4", "active"),
+            ("f5", "active"),
+        ])
+    );
+    let revoked: Vec<(Value, Value)> = imported_grants(&database)
+        .await
+        .into_iter()
+        .map(|grant| (grant["grant_id"].clone(), grant["revoked"].clone()))
+        .collect();
+    assert_eq!(
+        revoked,
+        vec![
+            (json!("grant_a"), json!(false)),
+            (json!("grant_b"), json!(true))
+        ]
+    );
+    // A later repeat imports V1's next rotation as live: a spent (not revoked)
+    // refresh token does not mark the family revoked for new rows.
+    let third = V1_HANDOFF_REPEAT
+        .replace(&"f4".repeat(32), &"a7".repeat(32))
+        .replace(&"f5".repeat(32), &"a8".repeat(32));
+    let line = super::import_v1(&database, third.as_bytes()).await.unwrap();
+    assert_eq!(
+        line,
+        report(&[
+            ("tokens", 2),
+            ("skipped_grants", 2),
+            ("skipped_tokens", 1),
+            ("superseded_tokens", 2),
+        ])
+    );
+    assert_eq!(
+        token_statuses(&database).await,
+        pairs(&[
+            ("a7", "active"),
+            ("a8", "active"),
+            ("b5", "revoked"),
+            ("b6", "revoked"),
+            ("c1", "spent"),
+            ("d2", "revoked"),
+            ("f4", "spent"),
+            ("f5", "revoked"),
+        ])
+    );
+    let _ = std::fs::remove_dir_all(&root);
+}
+
+/// The repeat after the owner reconnected on V1: V1 keeps grant_a's id with a
+/// new expiry. That grant takes the new expiry, its tokens are capped at it,
+/// and the tokens V1 rotated are still retired.
+#[tokio::test]
+async fn operator_import_repeat_with_a_changed_grant_expiry_still_retires_rotated_tokens() {
+    let (root, database) = import_database("mcp-oauth-expiry").await;
+    super::import_v1(&database, V1_HANDOFF.as_bytes())
+        .await
+        .unwrap();
+    let mut repeat: Value = serde_json::from_str(V1_HANDOFF_REPEAT).unwrap();
+    assert_eq!(repeat["grants"][0]["id"], "grant_a");
+    repeat["grants"][0]["expiresAt"] = json!("2098-06-01T00:00:00.000Z");
+    let line = super::import_v1(&database, repeat.to_string().as_bytes())
+        .await
+        .unwrap();
+    assert_eq!(
+        line,
+        report(&[
+            ("tokens", 2),
+            ("skipped_grants", 2),
+            ("skipped_tokens", 1),
+            ("updated_grants", 1),
+            ("superseded_tokens", 2),
+            ("revoked_grants", 1),
+        ])
+    );
+    assert_eq!(
+        token_statuses(&database).await,
+        pairs(&[
+            ("b5", "revoked"),
+            ("b6", "revoked"),
+            ("c1", "spent"),
+            ("d2", "revoked"),
+            ("f4", "active"),
+            ("f5", "active"),
+        ])
+    );
+    let longer = ms("2098-06-01T00:00:00.000Z");
+    let grants = imported_grants(&database).await;
+    assert_eq!(grants[0]["expires_at_ms"], longer);
+    let tokens = imported_tokens(&database).await;
+    assert_eq!(tokens["f4"]["expires_at_ms"], longer);
+    assert_eq!(
+        tokens["f5"]["expires_at_ms"],
+        ms("2097-01-01T00:00:00.000Z")
+    );
+    // A shorter expiry caps the tokens Core already holds.
+    let shorter = ms("2097-06-01T00:00:00.000Z");
+    repeat["grants"][0]["expiresAt"] = json!("2097-06-01T00:00:00.000Z");
+    let line = super::import_v1(&database, repeat.to_string().as_bytes())
+        .await
+        .unwrap();
+    assert_eq!(
+        line,
+        report(&[
+            ("kept_tokens", 2),
+            ("skipped_grants", 2),
+            ("skipped_tokens", 1),
+            ("updated_grants", 1),
+        ])
+    );
+    let tokens = imported_tokens(&database).await;
+    assert_eq!(tokens["f4"]["expires_at_ms"], shorter);
+    assert_eq!(
+        tokens["f5"]["expires_at_ms"],
+        ms("2097-01-01T00:00:00.000Z")
+    );
+    assert_eq!(tokens["c1"]["status"], "spent");
+    let _ = std::fs::remove_dir_all(&root);
+}
+
+/// A grant V1 now hands over with wider permissions is refused on its own: its
+/// imported copy is revoked and its tokens are withheld, while the other
+/// grants are still imported and retired. A narrower grant is accepted.
+#[tokio::test]
+async fn operator_import_refuses_only_a_widened_grant() {
+    let (root, database) = import_database("mcp-oauth-widened").await;
+    super::import_v1(&database, V1_HANDOFF.as_bytes())
+        .await
+        .unwrap();
+    let rotated = V1_HANDOFF
+        .replace(&"c1".repeat(32), &"f4".repeat(32))
+        .replace(&"d2".repeat(32), &"f5".repeat(32));
+    let mut widened: Value = serde_json::from_str(&rotated).unwrap();
+    widened["journal"] = Value::Null;
+    assert_eq!(widened["grants"][1]["id"], "grant_b");
+    widened["grants"][1]["observe"] = json!("all");
+    let line = super::import_v1(&database, widened.to_string().as_bytes())
+        .await
+        .unwrap();
+    assert_eq!(
+        line,
+        report(&[
+            ("tokens", 2),
+            ("withheld_tokens", 2),
+            ("skipped_grants", 2),
+            ("skipped_tokens", 1),
+            ("refused_grants", 1),
+            ("superseded_tokens", 2),
+            ("revoked_grants", 1),
+        ])
+    );
+    assert_eq!(
+        token_statuses(&database).await,
+        pairs(&[
+            ("b5", "revoked"),
+            ("b6", "revoked"),
+            ("c1", "spent"),
+            ("d2", "revoked"),
+            ("f4", "active"),
+            ("f5", "active"),
+        ])
+    );
+    let grants = imported_grants(&database).await;
+    assert_eq!(grants[1]["revoked"], true);
+    assert_eq!(grants[1]["observe"], json!(["thread-fixture"]));
+
+    let (narrow_root, narrow) = import_database("mcp-oauth-narrowed").await;
+    super::import_v1(&narrow, V1_HANDOFF.as_bytes())
+        .await
+        .unwrap();
+    let mut narrowed: Value = serde_json::from_str(V1_HANDOFF).unwrap();
+    narrowed["grants"][1]["reply"] = json!(["thread-fixture"]);
+    narrowed["grants"][0]["whatsappRead"] = json!(["orkestr"]);
+    let line = super::import_v1(&narrow, narrowed.to_string().as_bytes())
+        .await
+        .unwrap();
+    assert_eq!(
+        line,
+        report(&[
+            ("kept_tokens", 4),
+            ("skipped_grants", 2),
+            ("skipped_tokens", 1),
+            ("updated_grants", 2),
+        ])
+    );
+    let grants = imported_grants(&narrow).await;
+    assert_eq!(grants[0]["whatsapp_read"], json!(["orkestr"]));
+    assert_eq!(grants[1]["reply"], json!(["thread-fixture"]));
+    assert_eq!(grants[1]["revoked"], false);
+    assert_eq!(imported_tokens(&narrow).await["b5"]["status"], "active");
+    let _ = std::fs::remove_dir_all(&root);
+    let _ = std::fs::remove_dir_all(&narrow_root);
+}
+
+/// After the owner reconnected on Core, the grant is Core's: the repeat keeps
+/// it, withholds V1's copy and its tokens, and retires the imported tokens
+/// left under it, also when V1 no longer hands that grant over at all.
+#[tokio::test]
+async fn operator_import_keeps_a_core_consent_and_retires_imported_tokens_under_it() {
+    use sqlx::{sqlite::SqliteConnectOptions, Connection, SqliteConnection};
+    for drop_from_v1 in [false, true] {
+        let (root, database) = import_database("mcp-oauth-consent").await;
+        super::import_v1(&database, V1_HANDOFF.as_bytes())
+            .await
+            .unwrap();
+        // What mcp_upsert_grant leaves after a Core consent for the same client.
+        let mut db =
+            SqliteConnection::connect_with(&SqliteConnectOptions::new().filename(&database))
+                .await
+                .unwrap();
+        sqlx::query(
+            "UPDATE delegated_agent_grants SET origin = 'consent', expires_at_ms = ? WHERE grant_id = 'grant_a'",
+        )
+        .bind(ms("2099-06-01T00:00:00.000Z"))
+        .execute(&mut db)
+        .await
+        .unwrap();
+        db.close().await.unwrap();
+        let mut repeat: Value = serde_json::from_str(V1_HANDOFF_REPEAT).unwrap();
+        if drop_from_v1 {
+            repeat["grants"].as_array_mut().unwrap().remove(0);
+            repeat["oauth"]["tokens"]
+                .as_array_mut()
+                .unwrap()
+                .retain(|token| token["grantId"] != "grant_a");
+        }
+        let line = super::import_v1(&database, repeat.to_string().as_bytes())
+            .await
+            .unwrap();
+        let withheld = if drop_from_v1 { 0 } else { 2 };
+        assert_eq!(
+            line,
+            report(&[
+                ("withheld_tokens", withheld),
+                ("skipped_grants", 2),
+                ("skipped_tokens", 1),
+                ("core_grants", u32::from(!drop_from_v1)),
+                ("superseded_tokens", 2),
+                ("revoked_grants", 1),
+            ]),
+            "drop_from_v1={drop_from_v1}"
+        );
+        assert_eq!(
+            token_statuses(&database).await,
+            pairs(&[
+                ("b5", "revoked"),
+                ("b6", "revoked"),
+                ("c1", "spent"),
+                ("d2", "revoked"),
+            ])
+        );
+        let grants = imported_grants(&database).await;
+        assert_eq!(
+            (grants[0]["origin"].clone(), grants[0]["revoked"].clone()),
+            (json!("consent"), json!(false))
+        );
+        let _ = std::fs::remove_dir_all(&root);
+    }
+}
+
+/// Fail-safe: when V1 no longer hands a grant over, the tokens Core issued
+/// under it are revoked too; under a grant still handed over they are kept.
+#[tokio::test]
+async fn operator_import_revokes_core_issued_tokens_only_under_a_dropped_grant() {
+    let (root, database) = import_database("mcp-oauth-issued").await;
+    super::import_v1(&database, V1_HANDOFF.as_bytes())
+        .await
+        .unwrap();
+    let store = Store::open(&database).await.unwrap();
+    let read = ["threads:read".to_owned()];
+    for (client, grant) in [(DOC, "grant_a"), ("dcr_fixture", "grant_b")] {
+        store
+            .mcp_issue_tokens(
+                client,
+                grant,
+                "https://app.example.test/mcp",
+                &read,
+                super::now_ms(),
+            )
+            .await
+            .unwrap();
+    }
+    store.close().await;
+    super::import_v1(&database, V1_HANDOFF_REPEAT.as_bytes())
+        .await
+        .unwrap();
+    let mut db = read_only(&database).await;
+    let issued: Vec<(String, String, String)> = sqlx::query_as(
+        "SELECT grant_id, kind, status FROM mcp_oauth_tokens WHERE origin = 'issued' ORDER BY grant_id, kind",
+    )
+    .fetch_all(&mut db)
+    .await
+    .unwrap();
+    let expected = [
+        ("grant_a", "access", "active"),
+        ("grant_a", "refresh", "active"),
+        ("grant_b", "access", "revoked"),
+        ("grant_b", "refresh", "revoked"),
+    ];
+    assert_eq!(
+        issued,
+        expected
+            .iter()
+            .map(|(g, k, s)| (g.to_string(), k.to_string(), s.to_string()))
+            .collect::<Vec<_>>()
+    );
+    let _ = std::fs::remove_dir_all(&root);
+}
+
+#[tokio::test]
+async fn operator_import_refuses_unknown_fields_inside_records() {
+    let (root, database) = import_database("mcp-oauth-strict").await;
+    let handoff: Value = serde_json::from_str(V1_HANDOFF).unwrap();
+    type Change = fn(&mut Value);
+    let cases: [(&str, Change); 5] = [
+        ("token revokedAt", |h| {
+            h["oauth"]["tokens"][0]["revokedAt"] = json!("2026-12-21T00:00:00.000Z")
+        }),
+        ("grant deniedThreads", |h| {
+            h["grants"][0]["deniedThreads"] = json!(["thread-fixture"])
+        }),
+        ("client secretPlain", |h| {
+            h["oauth"]["clients"][0]["secretPlain"] = json!("synthetic")
+        }),
+        ("oauth codes", |h| h["oauth"]["codes"] = json!([])),
+        ("skipped grant extra", |h| {
+            h["grants"][2]["label"] = json!("expired")
+        }),
+    ];
+    for (name, change) in cases {
+        let mut input = handoff.clone();
+        change(&mut input);
+        assert_eq!(
+            super::import_v1(&database, input.to_string().as_bytes())
+                .await
+                .unwrap_err(),
+            "mcp_oauth_import_input",
+            "{name}"
+        );
+    }
+    // Nothing was written by the refused inputs.
+    assert!(imported_tokens(&database).await.is_empty());
+    let _ = std::fs::remove_dir_all(&root);
+}
+
+/// Host mcp_oauth_config.py validates `public_origin` with the cases in
+/// public-origins.json and never accepts one Core refuses; Core's own rule
+/// must give the `core` answer for every case.
+#[test]
+fn host_public_origin_cases_match_core() {
+    let cases: Vec<Value> = serde_json::from_str(PUBLIC_ORIGINS).unwrap();
+    assert!(cases.len() > 20);
+    for case in cases {
+        let value = case["value"].as_str().unwrap();
+        let core = case["core"].as_bool().unwrap();
+        assert_eq!(super::valid_public_origin(value), core, "{value:?}");
+        assert!(core || !case["host"].as_bool().unwrap(), "{value:?}");
+    }
+}
+
+/// Core turns on with the file Host mcp_oauth_config.py writes.
+#[test]
+fn host_generated_config_turns_mcp_oauth_on() {
+    let home = std::env::temp_dir().join(format!("mcp-oauth-config-{}", Uuid::new_v4()));
+    std::fs::create_dir(&home).unwrap();
+    std::fs::write(home.join(super::CONFIG_FILE), HOST_CONFIG).unwrap();
+    assert_eq!(super::Slot::load(&home).status(), "on");
+    let _ = std::fs::remove_dir_all(&home);
+}
+
 #[tokio::test]
 async fn operator_import_reads_one_json_object_and_prints_counts() {
     let root = std::env::temp_dir().join(format!("mcp-oauth-import-{}", Uuid::new_v4()));
@@ -731,7 +1668,7 @@ async fn operator_import_reads_one_json_object_and_prints_counts() {
     store.close().await;
     let hash = oauth::secret_hash("mrt_fixture");
     let mut input = json!({
-        "oauth": {"clients": [], "codes": [], "consents": [], "tokens": [{
+        "oauth": {"clients": [], "tokens": [{
             "clientId": "mcp_fixture", "userId": "v1-owner", "grantId": "grant_mcp_fixture",
             "resource": "http://localhost/mcp", "scopes": ["threads:read"], "kind": "refresh",
             "hash": hash, "expiresAt": "2099-01-01T00:00:00.000Z"}]},
@@ -765,7 +1702,7 @@ async fn operator_import_reads_one_json_object_and_prints_counts() {
         .unwrap();
     assert_eq!(
         line,
-        "clients=0 grants=1 tokens=1 skipped_grants=0 skipped_tokens=0 journal_changes=1"
+        report(&[("grants", 1), ("tokens", 1), ("journal_changes", 1)])
     );
     assert!(!line.contains(&hash));
     assert_eq!(

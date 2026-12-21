@@ -301,6 +301,11 @@ async fn absent_grant_revoked_expired_and_disabled_cannot_list_or_call() {
         .0,
         404
     );
+    use crate::mcp_oauth::counters::{refused_count, Refusal};
+    let (no_bearer, invalid) = (
+        refused_count(Refusal::NoBearer),
+        refused_count(Refusal::InvalidBearer),
+    );
     for bearer in ["", "fixture-ungranted", &expired] {
         assert_eq!(request(&app, bearer, &request_headers, &body).await.0, 401);
         assert_eq!(
@@ -315,6 +320,9 @@ async fn absent_grant_revoked_expired_and_disabled_cannot_list_or_call() {
             401
         );
     }
+    // Counters are process-wide and other tests run in parallel: at least ours.
+    assert!(refused_count(Refusal::NoBearer) >= no_bearer + 2);
+    assert!(refused_count(Refusal::InvalidBearer) >= invalid + 4);
     state
         .store
         .mcp_revoke_connection(&grant.owner_id, &grant.grant_id, now_ms())
@@ -332,6 +340,104 @@ async fn absent_grant_revoked_expired_and_disabled_cannot_list_or_call() {
         .0,
         401
     );
+}
+
+#[tokio::test]
+async fn both_protocol_eras_guide_clients_toward_incremental_polling() {
+    let (dir, state, _, token, _) = fixture().await;
+    let app = crate::router(state.with_mcp_oauth(dir.path()));
+    let sdk = json!({"accept":"application/json, text/event-stream"});
+    let mut texts = Vec::new();
+    for version in LEGACY.iter().copied().chain(["fixture-unknown"]) {
+        let body = json!({"jsonrpc":"2.0","id":1,"method":"initialize","params":{
+            "protocolVersion":version,"capabilities":{},"clientInfo":{"name":"fixture","version":"1.0"}}});
+        let (status, response) = request(&app, &token, &sdk, &body).await;
+        assert_eq!(status, 200, "{version}");
+        let messages = stream_messages(&response);
+        assert_eq!(messages.len(), 1, "{version}");
+        let result = &messages[0]["result"];
+        assert_eq!(result["serverInfo"]["name"], "orkestr-threads", "{version}");
+        assert!(result["capabilities"].get("events").is_none(), "{version}");
+        texts.push(
+            result["instructions"]
+                .as_str()
+                .unwrap_or_default()
+                .to_owned(),
+        );
+    }
+    for bearer in ["", token.as_str()] {
+        let (status, response) = request(
+            &app,
+            bearer,
+            &json!({}),
+            &json!({"jsonrpc":"2.0","id":1,"method":"server/discover"}),
+        )
+        .await;
+        assert_eq!(status, 200);
+        let response: Value = serde_json::from_str(&response).unwrap();
+        // Core refuses events/subscribe, so it must not advertise events.
+        assert!(response["result"]["capabilities"].get("events").is_none());
+        assert_eq!(response["result"]["capabilities"]["tools"], json!({}));
+        texts.push(
+            response["result"]["instructions"]
+                .as_str()
+                .unwrap_or_default()
+                .to_owned(),
+        );
+    }
+    let (status, response) = request(
+        &app,
+        &token,
+        &modern("server/discover", ""),
+        &modern_body("server/discover", "", Value::Null),
+    )
+    .await;
+    assert_eq!(status, 200);
+    let response: Value = serde_json::from_str(&response).unwrap();
+    assert!(response["result"]["capabilities"].get("events").is_none());
+    texts.push(
+        response["result"]["instructions"]
+            .as_str()
+            .unwrap_or_default()
+            .to_owned(),
+    );
+    assert_eq!(texts.len(), LEGACY.len() + 4);
+    assert!(texts.iter().all(|text| text == INSTRUCTIONS), "{texts:?}");
+
+    // The guidance names only tools Core serves, and the cursor flow in order.
+    for tool in [
+        "list_threads",
+        "read_changes",
+        "read_thread",
+        "send_message",
+        "wait_for_reply",
+        "comment_on_thread",
+    ] {
+        assert!(Operation::find(tool).is_some(), "{tool}");
+        assert!(INSTRUCTIONS.contains(tool), "{tool}");
+    }
+    let cursor = INSTRUCTIONS.find("changesCursor").unwrap();
+    assert!(INSTRUCTIONS[cursor..].contains("read_changes"));
+    for advice in [
+        "Advance to the returned cursor even on empty pages",
+        "While hasMore is true, continue paging",
+        "reuse its request_id for retries",
+        "If the result is still_working, wait before retrying",
+    ] {
+        assert!(INSTRUCTIONS.contains(advice), "{advice}");
+    }
+    // Core refuses every events subscription, so the text must not ask for one.
+    for retired in ["ubscribe", "thread.message.created", "events/"] {
+        assert!(!INSTRUCTIONS.contains(retired), "{retired}");
+    }
+    let (_, subscribe) = request(
+        &app,
+        &token,
+        &modern("events/subscribe", ""),
+        &modern_body("events/subscribe", "", Value::Null),
+    )
+    .await;
+    assert!(subscribe.contains("Events are unavailable"), "{subscribe}");
 }
 
 #[tokio::test]
@@ -726,6 +832,17 @@ async fn pinned_fixture_operation_errors_and_core_writes() {
                     sent = Some(actual.to_owned());
                 }
             }
+            if tool == "get_thread_status" {
+                // V1 spreads its native fields over the local ones for a thread
+                // whose work runs in Core; nothing runs or waits here yet.
+                let observed = output["observedAtMs"].as_i64().unwrap();
+                assert!((now_ms() - observed).abs() < 5_000);
+                let mut native = remote_status("no_run");
+                native["observedAtMs"] = observed.into();
+                for (key, value) in native.as_object().unwrap() {
+                    expected[key] = value.clone();
+                }
+            }
             if tool == "get_provider_quotas" {
                 let generated = output["generatedAt"]
                     .as_str()
@@ -750,7 +867,37 @@ async fn pinned_fixture_operation_errors_and_core_writes() {
         .iter()
         .any(|e| Some(e.message_id.as_str()) == sent.as_deref()));
     let message = sent.unwrap();
+    let status = |app: Router| {
+        let token = token.clone();
+        async move {
+            let (_, body) = request(
+                &app,
+                &token,
+                &modern("tools/call", "get_thread_status"),
+                &modern_body(
+                    "tools/call",
+                    "get_thread_status",
+                    json!({"thread_id":"thread-fixture"}),
+                ),
+            )
+            .await;
+            serde_json::from_str::<Value>(&body).unwrap()["result"]["structuredContent"].clone()
+        }
+    };
+    let queued = status(app.clone()).await;
+    assert_eq!(queued["state"], "queued", "{queued}");
+    assert_eq!(queued["queuedMessages"], Value::Null);
+    assert_eq!(queued["execution"]["pendingInput"]["pending"], true);
+    assert_eq!(queued["execution"]["roles"]["deep"]["phase"], "queued");
+    assert_eq!(queued["runtime"], "rust-v2");
     let completed = accept_synthetic_reply(&state, &grant, &conversation, &message).await;
+    let idle = status(app.clone()).await;
+    assert_eq!(idle["state"], "idle", "{idle}");
+    assert_eq!(idle["lastError"], Value::Null);
+    assert_eq!(idle["provider"], "codex");
+    assert_eq!(idle["queuedMessages"], 0);
+    assert_eq!(idle["lastAnswer"]["messageId"], completed);
+    assert_eq!(idle["execution"]["activeRole"], Value::Null);
     let (_, reply) = request(
         &app,
         &token,
@@ -805,11 +952,101 @@ async fn pinned_fixture_operation_errors_and_core_writes() {
     assert_eq!(changes[0]["messageId"], completed);
 }
 
+#[tokio::test]
+async fn failed_native_turn_reports_its_class_like_v1() {
+    use orkestr_v2_application::runtime::ProviderEvent;
+    use orkestr_v2_contracts::ExecutionFailureClass;
+    let (dir, state, grant, token, conversation) = fixture().await;
+    let app = crate::router(state.clone().with_mcp_oauth(dir.path()));
+    let call = |tool: &'static str, args: Value| {
+        let (app, token) = (app.clone(), token.clone());
+        async move {
+            let (_, body) = request(
+                &app,
+                &token,
+                &modern("tools/call", tool),
+                &modern_body("tools/call", tool, args),
+            )
+            .await;
+            serde_json::from_str::<Value>(&body).unwrap()["result"]["structuredContent"].clone()
+        }
+    };
+    let sent = call(
+        "send_message",
+        json!({"thread_id":"thread-fixture","text":"Synthetic input","request_id":"fail-1","deliver_to_whatsapp":false}),
+    )
+    .await;
+    let message = sent["messageId"].as_str().unwrap().to_owned();
+    synthetic_run(
+        &state,
+        &grant,
+        &conversation,
+        &message,
+        vec![
+            ProviderEvent::Started,
+            ProviderEvent::FailedWith(ExecutionFailureClass::Quota),
+        ],
+    )
+    .await;
+    let status = call("get_thread_status", json!({"thread_id":"thread-fixture"})).await;
+    let mut expected = remote_status("failed_quota");
+    for key in ["observedAtMs", "model"] {
+        expected[key] = status[key].clone();
+    }
+    for (key, value) in expected.as_object().unwrap() {
+        if key != "execution" {
+            assert_eq!(&status[key], value, "{key}: {status}");
+        }
+    }
+    assert_eq!(status["execution"]["phase"], "failed");
+    assert_eq!(status["execution"]["roles"]["deep"]["failure"], "quota");
+    assert_eq!(status["execution"]["roles"]["fast"], Value::Null);
+    let wait = call(
+        "wait_for_reply",
+        json!({"thread_id":"thread-fixture","message_id":message,"timeout_seconds":1}),
+    )
+    .await;
+    assert_eq!(
+        wait,
+        json!({"status":"failed","inputState":"failed","error":"quota"})
+    );
+}
+
+/// V1's native-execution status fields for one oracle case (remote-status.json).
+fn remote_status(name: &str) -> Value {
+    let cases: Vec<Value> = serde_json::from_str(include_str!("remote-status.json")).unwrap();
+    cases.into_iter().find(|case| case["name"] == name).unwrap()["expected"].clone()
+}
+
 async fn accept_synthetic_reply(
     state: &AppState,
     grant: &Grant,
     conversation: &ConversationId,
     message: &str,
+) -> String {
+    use orkestr_v2_application::runtime::ProviderEvent;
+    synthetic_run(
+        state,
+        grant,
+        conversation,
+        message,
+        vec![
+            ProviderEvent::Started,
+            ProviderEvent::Progress("Synthetic accepted reply".into()),
+            ProviderEvent::CompletedProposal { synthetic: false },
+        ],
+    )
+    .await
+}
+
+/// Runs `message` through a synthetic Deep provider with `events`; a final
+/// CompletedProposal is accepted. Returns the last provider event id.
+async fn synthetic_run(
+    state: &AppState,
+    grant: &Grant,
+    conversation: &ConversationId,
+    message: &str,
+    events: Vec<orkestr_v2_application::runtime::ProviderEvent>,
 ) -> String {
     use orkestr_v2_application::runtime::{
         DispatchClaimResult, NativeSessionConfirmation, ProductionSupervisorConfig,
@@ -877,15 +1114,9 @@ async fn accept_synthetic_reply(
         worker.consume_execution(&reservation).await.unwrap(),
         ExecutionConsumption::Dispatch(_)
     ));
+    let accept = matches!(events.last(), Some(ProviderEvent::CompletedProposal { .. }));
     let mut completion = None;
-    for (index, event) in [
-        ProviderEvent::Started,
-        ProviderEvent::Progress("Synthetic accepted reply".into()),
-        ProviderEvent::CompletedProposal { synthetic: false },
-    ]
-    .into_iter()
-    .enumerate()
-    {
+    for (index, event) in events.into_iter().enumerate() {
         let admission = &run.provider;
         completion = Some(
             worker
@@ -907,6 +1138,9 @@ async fn accept_synthetic_reply(
         );
     }
     let completion = completion.unwrap();
+    if !accept {
+        return completion.to_string();
+    }
     let status = state
         .store
         .execution_status(&owner, conversation)
@@ -950,4 +1184,64 @@ async fn quota_fixture(
     );
     let task = tokio::spawn(async move { axum::serve(listener, mock).await.unwrap() });
     (state.with_provider_quota_file(&path).unwrap(), task)
+}
+
+#[tokio::test]
+async fn tool_calls_are_counted_by_era_operation_and_outcome() {
+    use crate::mcp_oauth::counters::{tool_count, Era, ToolOutcome};
+    let index = |name: &str| OPERATION_NAMES.iter().position(|n| *n == name);
+    let (dir, state, _, token, _) = fixture().await;
+    let app = crate::router(state.with_mcp_oauth(dir.path()));
+    let sdk = json!({"accept":"application/json, text/event-stream"});
+    let call = |name: &str, args: Value| json!({"jsonrpc":"2.0","id":7,"method":"tools/call","params":{"name":name,"arguments":args}});
+    let series = [
+        (Era::Sdk, index("list_threads"), ToolOutcome::Ok),
+        (Era::Sdk, index("read_thread"), ToolOutcome::ToolError),
+        (Era::Sdk, None, ToolOutcome::UnknownTool),
+        (Era::Stateless, index("list_threads"), ToolOutcome::Ok),
+        (Era::Stateless, index("read_thread"), ToolOutcome::ToolError),
+        (Era::Stateless, None, ToolOutcome::UnknownTool),
+    ];
+    let before: Vec<u64> = series.iter().map(|s| tool_count(s.0, s.1, s.2)).collect();
+
+    let (_, body) = request(&app, &token, &sdk, &call("list_threads", json!({}))).await;
+    assert!(body.contains("changesCursor"), "{body}");
+    let (_, body) = request(
+        &app,
+        &token,
+        &sdk,
+        &call("read_thread", json!({"thread_id":"thread-missing"})),
+    )
+    .await;
+    assert!(body.contains("bridge_thread_not_found"), "{body}");
+    let (_, body) = request(&app, &token, &sdk, &call("no_such_tool", json!({}))).await;
+    assert!(body.contains("not found"), "{body}");
+    for (name, args) in [
+        ("list_threads", json!({})),
+        ("read_thread", json!({"thread_id":"thread-missing"})),
+        ("no_such_tool", json!({})),
+    ] {
+        let (status, _) = request(
+            &app,
+            &token,
+            &modern("tools/call", name),
+            &modern_body("tools/call", name, args),
+        )
+        .await;
+        assert_eq!(status, 200, "{name}");
+    }
+    // Counters are process-wide and other tests run in parallel: at least ours.
+    for (series, before) in series.iter().zip(before) {
+        assert!(
+            tool_count(series.0, series.1, series.2) > before,
+            "series {} moved",
+            series.0 as usize
+        );
+    }
+    let mut out = String::new();
+    prometheus(&mut out);
+    assert!(out.contains("# TYPE orkestr_mcp_tool_calls_total counter\n"));
+    assert!(out.contains(
+        "orkestr_mcp_tool_calls_total{era=\"stateless\",operation=\"read_thread\",outcome=\"tool_error\"} "
+    ));
 }

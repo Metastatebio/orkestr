@@ -1,4 +1,5 @@
 mod files;
+mod native_status;
 mod quota;
 mod whatsapp;
 pub(crate) use whatsapp::GermanConfig;
@@ -266,11 +267,92 @@ async fn status(cx: &Call, principal: &Principal, thread: &str) -> Result<Value,
         json!({"messageId":msg.id,"createdAt":msg.created_at,"text":String::from_utf16_lossy(&utf16),
             "truncated":msg.text.encode_utf16().count()>600})
     });
-    current_target(cx, Access::Observe, thread).await?;
-    Ok(
-        json!({"threadId":thread,"name":target.name,"state":state,"queuedMessages":queued,
-        "dispatchPaused":false,"runtime":runtime,"model":model,"lastError":null,"lastAnswer":last}),
+    let native = native(
+        cx,
+        principal,
+        thread,
+        &target.conversation_id,
+        queued,
+        runtime.clone(),
+        model.clone(),
     )
+    .await;
+    current_target(cx, Access::Observe, thread).await?;
+    let mut answer = json!({"threadId":thread,"name":target.name,"state":state,"queuedMessages":queued,
+        "dispatchPaused":false,"runtime":runtime,"model":model,"lastError":null,"lastAnswer":last});
+    // As V1 does for a thread whose work runs in Core: native fields win.
+    if let Value::Object(fields) = &mut answer {
+        fields.extend(native);
+    }
+    Ok(answer)
+}
+
+/// Native execution fields of get_thread_status, read from Core's own
+/// execution snapshot and active Fast run; unreadable means unknown, never idle.
+async fn native(
+    cx: &Call,
+    principal: &Principal,
+    thread: &str,
+    conversation: &str,
+    queued: i64,
+    run_provider: Option<String>,
+    run_model: Option<String>,
+) -> serde_json::Map<String, Value> {
+    use orkestr_v2_contracts::{ConversationId, OwnerId};
+    let unavailable = |reason: &str| {
+        let mut out = serde_json::Map::new();
+        for (key, value) in [
+            ("state", json!("unknown")),
+            ("source", json!("core")),
+            ("runtime", json!("rust-v2")),
+            ("provider", Value::Null),
+            ("model", Value::Null),
+            ("observedAtMs", Value::Null),
+            ("queuedMessages", Value::Null),
+            ("pendingForwardMessages", json!(0)),
+            ("taskOutcome", json!("unknown")),
+            ("lastError", json!(reason)),
+            ("execution", json!({"available":false,"reason":reason})),
+        ] {
+            out.insert(key.into(), value);
+        }
+        out
+    };
+    let (Ok(owner), Ok(conversation)) = (
+        uuid::Uuid::parse_str(&principal.grant.owner_id),
+        uuid::Uuid::parse_str(conversation),
+    ) else {
+        return unavailable("native_status_unavailable");
+    };
+    let deep = match cx
+        .state
+        .store
+        .execution_status(&OwnerId(owner), &ConversationId(conversation))
+        .await
+    {
+        Ok(status) => status,
+        Err(_) => return unavailable("native_status_unavailable"),
+    };
+    let fast = match cx.state.store.mcp_fast_role(principal, thread).await {
+        Ok(fast) => fast.map(|(run_id, phase, provider, model)| {
+            native_status::Role {
+                phase,
+                run_id: Some(run_id),
+                observed_at_ms: now_ms(),
+                provider: Some(provider),
+                model,
+                ..native_status::Role::default()
+            }
+            .checked()
+        }),
+        Err(_) => return unavailable("native_status_unavailable"),
+    };
+    let observed = deep.as_ref().map_or_else(now_ms, |s| s.observed_at_ms);
+    let queue_age = deep.as_ref().and_then(|s| s.queue_age_ms);
+    let deep = deep
+        .as_ref()
+        .map(|s| native_status::Role::deep(s, run_provider, run_model));
+    native_status::fields(deep.as_ref(), fast.as_ref(), queue_age, queued, observed)
 }
 
 async fn wait(cx: &Call, thread: &str, message: &str, seconds: u32) -> Result<Value, &'static str> {
