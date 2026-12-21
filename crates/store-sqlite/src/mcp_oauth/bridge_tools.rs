@@ -722,7 +722,20 @@ impl Store {
             }
         }
         if matches!(state, "failed" | "cancelled") {
-            return Ok(json!({"status":"failed","inputState":state,"error":Value::Null}));
+            // V1 reports the input's own error, or turn_failed when the turn
+            // failed. Core keeps a closed failure class, never provider text.
+            let class: Option<String> = match row.get::<Option<String>, _>("run_id") {
+                Some(run) => sqlx::query_scalar(
+                    "SELECT class FROM production_failure_classes WHERE run_id=? ORDER BY rowid DESC LIMIT 1",
+                )
+                .bind(run)
+                .fetch_optional(&mut *tx)
+                .await
+                .map_err(|_| FAILED)?,
+                None => None,
+            };
+            let error = class.or_else(|| (state == "failed").then(|| "turn_failed".to_owned()));
+            return Ok(json!({"status":"failed","inputState":state,"error":error}));
         }
         if state == "completed" && row.get::<Option<&str>, _>("run") == Some("succeeded") {
             return Ok(
@@ -732,6 +745,38 @@ impl Store {
         Ok(
             json!({"status":"still_working","inputState":state,"hint":"Call wait_for_reply again, or subscribe to thread.message.created."}),
         )
+    }
+
+    /// The conversation's newest active Fast run: (run id, state, provider,
+    /// latest model), or none while no Fast run starts or runs.
+    pub async fn mcp_fast_role(
+        &self,
+        principal: &Principal,
+        thread: &str,
+    ) -> ToolResult<Option<(String, String, String, Option<String>)>> {
+        let mut tx = self.pool.begin().await.map_err(|_| FAILED)?;
+        let target = target(&mut tx, principal, Access::Observe, thread).await?;
+        let row = sqlx::query(
+            "SELECT r.id, r.state, r.provider_kind,
+                (SELECT m.model FROM production_run_models m WHERE m.run_id=r.id ORDER BY m.sequence DESC LIMIT 1) AS model
+             FROM production_runs r
+             WHERE r.owner_id=? AND r.conversation_id=? AND r.role='fast'
+               AND r.state IN ('starting','running','cancel_requested')
+             ORDER BY r.rowid DESC LIMIT 1",
+        )
+        .bind(&principal.grant.owner_id)
+        .bind(&target.conversation_id)
+        .fetch_optional(&mut *tx)
+        .await
+        .map_err(|_| FAILED)?;
+        Ok(row.map(|row| {
+            (
+                row.get("id"),
+                row.get("state"),
+                row.get("provider_kind"),
+                row.get("model"),
+            )
+        }))
     }
 
     pub async fn mcp_native_state(
