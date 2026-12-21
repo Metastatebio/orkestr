@@ -8,10 +8,12 @@ use orkestr_v2_contracts::{
 use orkestr_v2_ui::chat_timeline::{self, Input, Row};
 use orkestr_v2_ui::{
     accepted_payloads::{adds_work, Answer, HINT_AFTER_MS},
-    accepted_results::{next_chat_page, refresh_cursor, valid_page, CHAT_PAGES},
+    accepted_results::{
+        next_chat_page, project_rows, refresh_cursor, valid_page, RowProjection, CHAT_PAGES,
+    },
     execution::Execution,
     live_answer::{LiveAnswer, MessageKind},
-    message_file_refs, run_updates,
+    message_file_refs,
     session_scope::SessionScope,
 };
 use serde_json::{json, Value};
@@ -255,7 +257,7 @@ pub fn AcceptedReplies(
         }
     }));
     let next = page.read().as_ref().and_then(|p| p.next_after_sequence);
-    let mut results: Vec<AcceptedResult> = if inline {
+    let results: Vec<AcceptedResult> = if inline {
         collected.read().values().cloned().collect()
     } else {
         page.read()
@@ -266,22 +268,16 @@ pub fn AcceptedReplies(
     let question = question()
         .flatten()
         .filter(|(target, _)| Some(target) == question_anchor.as_ref());
-    if let Some((_, Some(row))) = &question {
-        if !results
-            .iter()
-            .any(|current| current.acceptance_sequence == row.acceptance_sequence)
-        {
-            results.push(row.clone());
-        }
-    }
+    let anchored_reply = question.as_ref().and_then(|(_, row)| row.as_ref());
     let _ = loaded();
-    let answers = crate::accepted_payloads_view::answers(owner, &id, &results, &failed.read());
-    // Updates from the oldest input on screen (an older one belongs to a turn
-    // whose question is not loaded); never a reply's own text.
+    // Updates older than the visible input window belong to unloaded turns.
     let from = (inline && !opening).then(|| messages.iter().map(|m| m.sequence).min().unwrap_or(0));
-    let shown_updates = run_updates::shown(&updates, &results, from);
-    let reader_rows: Vec<AcceptedResult> =
-        shown_updates.iter().map(run_updates::reader_row).collect();
+    let RowProjection {
+        replies: results,
+        updates: shown_updates,
+        update_reader_rows: reader_rows,
+    } = project_rows(results, anchored_reply, &updates, from);
+    let answers = crate::accepted_payloads_view::answers(owner, &id, &results, &failed.read());
     let mut payload_rows = results.clone();
     payload_rows.extend(reader_rows.iter().cloned());
     let plan_id = id.clone();
