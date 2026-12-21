@@ -147,7 +147,7 @@ fn version(body: &Value) -> &Value {
 fn discover() -> Value {
     json!({
         "supportedVersions":[MODERN, LEGACY[0], LEGACY[1], LEGACY[2]],
-        "capabilities":{"tools":{}, "events":{}},
+        "capabilities":{"tools":{}},
         "instructions":INSTRUCTIONS,"ttlMs":3600000,"cacheScope":"public"
     })
 }

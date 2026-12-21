@@ -349,6 +349,7 @@ async fn both_protocol_eras_guide_clients_toward_incremental_polling() {
         assert_eq!(messages.len(), 1, "{version}");
         let result = &messages[0]["result"];
         assert_eq!(result["serverInfo"]["name"], "orkestr-threads", "{version}");
+        assert!(result["capabilities"].get("events").is_none(), "{version}");
         texts.push(
             result["instructions"]
                 .as_str()
@@ -366,6 +367,9 @@ async fn both_protocol_eras_guide_clients_toward_incremental_polling() {
         .await;
         assert_eq!(status, 200);
         let response: Value = serde_json::from_str(&response).unwrap();
+        // Core refuses events/subscribe, so it must not advertise events.
+        assert!(response["result"]["capabilities"].get("events").is_none());
+        assert_eq!(response["result"]["capabilities"]["tools"], json!({}));
         texts.push(
             response["result"]["instructions"]
                 .as_str()
@@ -382,6 +386,7 @@ async fn both_protocol_eras_guide_clients_toward_incremental_polling() {
     .await;
     assert_eq!(status, 200);
     let response: Value = serde_json::from_str(&response).unwrap();
+    assert!(response["result"]["capabilities"].get("events").is_none());
     texts.push(
         response["result"]["instructions"]
             .as_str()
