@@ -100,21 +100,6 @@ impl ManagerClient {
     }
 }
 
-/// A refusal code is a closed static token. Anything else is dropped rather
-/// than refused: a diagnostic never turns a refusal into a protocol error.
-fn closed_code(value: &Value) -> Option<String> {
-    value
-        .as_str()
-        .filter(|code| {
-            !code.is_empty()
-                && code.len() <= 64
-                && code
-                    .bytes()
-                    .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'_')
-        })
-        .map(str::to_owned)
-}
-
 #[cfg(test)]
 #[path = "manager_admission_tests.rs"]
 mod tests;
