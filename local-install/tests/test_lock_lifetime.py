@@ -12,7 +12,7 @@ state = test_install.state
 
 class NativeLockLifetimeTests(unittest.TestCase):
     def test_server_child_holds_lock_after_parent_releases_descriptor(self):
-        with tempfile.TemporaryDirectory(prefix='v2-native-lock-') as raw:
+        with tempfile.TemporaryDirectory(prefix='v2-native-lock-', dir="/tmp") as raw:
             home = Path(raw)
             with state.locked(home) as fd:
                 child = subprocess.Popen([sys.executable, '-B', '-c',
@@ -29,7 +29,7 @@ class NativeLockLifetimeTests(unittest.TestCase):
                 pass
 
     def test_hardlinked_or_public_lock_rejected(self):
-        with tempfile.TemporaryDirectory(prefix='v2-native-lock-') as raw:
+        with tempfile.TemporaryDirectory(prefix='v2-native-lock-', dir="/tmp") as raw:
             home = Path(raw)
             lock = home/'launcher.lock'
             lock.write_text('synthetic')
@@ -40,7 +40,7 @@ class NativeLockLifetimeTests(unittest.TestCase):
                     pass
 
     def test_fifo_lock_rejected(self):
-        with tempfile.TemporaryDirectory(prefix='v2-native-lock-') as raw:
+        with tempfile.TemporaryDirectory(prefix='v2-native-lock-', dir="/tmp") as raw:
             home = Path(raw)
             os.mkfifo(home/'launcher.lock', 0o600)
             with self.assertRaisesRegex(RuntimeError, 'invalid private launcher lock'):

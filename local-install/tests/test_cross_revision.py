@@ -8,7 +8,7 @@ import cross_revision
 
 class UpgradeInventoryTests(unittest.TestCase):
     def test_uncheckpointed_migrations_are_included(self):
-        with tempfile.TemporaryDirectory(prefix='v2-upgrade-wal-') as raw:
+        with tempfile.TemporaryDirectory(prefix='v2-upgrade-wal-', dir="/tmp") as raw:
             home = Path(raw)
             (home/'data').mkdir()
             database = sqlite3.connect(home/'data/core.sqlite3')

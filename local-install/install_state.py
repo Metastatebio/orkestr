@@ -165,6 +165,12 @@ def config(home):
     return value
 
 
+def control_path(home):
+    path = home / "control" / "launcher.sock"
+    require(len(os.fsencode(path)) < 100, "home too long for portable POSIX control socket; choose shorter path")
+    return path
+
+
 @contextlib.contextmanager
 def locked(home):
     path = home / "launcher.lock"
@@ -228,6 +234,7 @@ def initialize(raw, source, port):
     source, manifest = package(source)
     home = fresh_path(raw, (source,))
     require_host_platform(manifest)
+    control_path(home)
     free_port(port)
     home.mkdir(mode=0o700)
     # Failure leaves a fresh diagnostic directory; never delete user state automatically.
