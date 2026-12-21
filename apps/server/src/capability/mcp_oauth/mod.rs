@@ -1247,10 +1247,12 @@ impl AppState {
 }
 
 /// Operator import of the previous runtime's OAuth state, read as one JSON
-/// object from stdin: `{"oauth": <mcp-oauth.json>, "grants":
-/// <thread-bridge-grants.json>, "v1_owner": "...", "resource": "...",
-/// "journal": <optional V1 journal window>}`.
-/// Hashes only; prints counts.
+/// object from stdin, as Host `export_v1_mcp_oauth.py` writes it:
+/// `{"oauth": {"clients", "tokens"}, "grants": <OAuth grants of
+/// thread-bridge-grants.json>, "v1_owner": "...", "resource": "...",
+/// "journal": <optional V1 journal window>}`. Unknown fields are refused at
+/// every level. A repeat retires what the input no longer carries
+/// (`superseded_tokens`, `revoked_grants`). Hashes only; prints counts.
 pub async fn import_v1(database: &std::path::Path, input: &[u8]) -> Result<String, String> {
     #[derive(Deserialize)]
     #[serde(deny_unknown_fields)]
@@ -1296,12 +1298,14 @@ pub async fn import_v1(database: &std::path::Path, input: &[u8]) -> Result<Strin
     store.close().await;
     let report = report?;
     Ok(format!(
-        "clients={} grants={} tokens={} skipped_grants={} skipped_tokens={} journal_changes={}",
+        "clients={} grants={} tokens={} skipped_grants={} skipped_tokens={} superseded_tokens={} revoked_grants={} journal_changes={}",
         report.clients,
         report.grants,
         report.tokens,
         report.skipped_grants,
         report.skipped_tokens,
+        report.superseded_tokens,
+        report.revoked_grants,
         report.journal_changes
     ))
 }

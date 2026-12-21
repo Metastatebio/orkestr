@@ -34,12 +34,39 @@
     "resource": "https://app.example.test/mcp",
     "scopes": [
      "threads:read",
+     "threads:comment"
+    ],
+    "kind": "access",
+    "hash": "d2d2d2d2d2d2d2d2d2d2d2d2d2d2d2d2d2d2d2d2d2d2d2d2d2d2d2d2d2d2d2d2",
+    "expiresAt": "2097-01-01T00:00:00.000Z"
+   },
+   {
+    "clientId": "dcr_fixture",
+    "userId": "owner_fixture",
+    "grantId": "grant_b",
+    "resource": "https://app.example.test/mcp",
+    "scopes": [
+     "threads:read",
+     "threads:comment",
+     "threads:message"
+    ],
+    "kind": "refresh",
+    "hash": "b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5",
+    "expiresAt": "2099-01-01T00:00:00.000Z"
+   },
+   {
+    "clientId": "dcr_fixture",
+    "userId": "owner_fixture",
+    "grantId": "grant_b",
+    "resource": "https://app.example.test/mcp",
+    "scopes": [
+     "threads:read",
      "threads:comment",
      "threads:message"
     ],
     "kind": "access",
-    "hash": "d2d2d2d2d2d2d2d2d2d2d2d2d2d2d2d2d2d2d2d2d2d2d2d2d2d2d2d2d2d2d2d2",
-    "expiresAt": "2099-01-01T00:00:00.000Z"
+    "hash": "b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6",
+    "expiresAt": "2097-01-01T00:00:00.000Z"
    },
    {
     "clientId": "https://client.example.test/oauth/metadata.json",
@@ -71,7 +98,31 @@
    "reply": "all",
    "message": "all",
    "createdAt": "2026-10-02T12:00:00Z",
-   "expiresAt": "2099-01-01T00:00:00.000Z"
+   "expiresAt": "2098-01-01T00:00:00.000Z",
+   "whatsappRead": [
+    "orkestr",
+    "german"
+   ]
+  },
+  {
+   "id": "grant_b",
+   "enabled": true,
+   "ownerUserId": "owner_fixture",
+   "agentId": "dcr_fixture",
+   "agentName": "Fixture",
+   "clientId": "dcr_fixture",
+   "issuer": "orkestr",
+   "authMethod": "orkestr-oauth",
+   "observe": [
+    "thread-fixture"
+   ],
+   "reply": "all",
+   "message": [],
+   "createdAt": "2026-10-02T12:00:00Z",
+   "expiresAt": "2098-01-01T00:00:00.000Z",
+   "files": [
+    "thread-fixture"
+   ]
   },
   {
    "id": "grant_old",
@@ -101,7 +152,7 @@
    "reply": "all",
    "message": "all",
    "createdAt": "2026-10-02T12:00:00Z",
-   "expiresAt": "2099-01-01T00:00:00.000Z"
+   "expiresAt": "2026-12-31T12:00:00Z"
   }
  ],
  "v1_owner": "owner_fixture",

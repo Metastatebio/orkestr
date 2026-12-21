@@ -529,6 +529,8 @@ async fn v1_import_keeps_hashes_scopes_grants_and_expiry_without_widening() {
             tokens: 3,
             skipped_grants: 5,
             skipped_tokens: 2,
+            superseded_tokens: 0,
+            revoked_grants: 0,
             journal_changes: 0,
         }
     );

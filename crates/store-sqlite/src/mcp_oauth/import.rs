@@ -3,7 +3,16 @@
 //! and client, and expires no later than that grant. Nothing is widened:
 //! disabled, expired, foreign or non-OAuth grants, grants of another issuer
 //! and grants whose agent id does not follow their client are left out, and a token whose grant, client, resource or scopes do not match is
-//! refused.
+//! refused. A record with a field outside the previous runtime's schema is
+//! refused as a whole, so no field that could narrow access is dropped.
+//!
+//! A repeated import (after an aborted cut or a rollback) carries the previous
+//! runtime's current state, and nothing it no longer carries stays usable:
+//! imported grants it no longer hands over are revoked with all their tokens,
+//! and imported tokens of the grants it still hands over that are missing
+//! from it are retired. A missing refresh token is marked spent, as Core marks
+//! its own rotations, so presenting it again revokes its family; a missing
+//! access token is revoked.
 
 use super::{
     agent_id_for_client, is_hash, scopes_json, AuthMethod, FilePermission, Permission, V1Journal,
@@ -12,13 +21,14 @@ use super::{
 use crate::{db, Store};
 use orkestr_v2_application::{Result, StoreError};
 use serde::Deserialize;
-use std::collections::BTreeMap;
+use sqlx::Row;
+use std::collections::{BTreeMap, BTreeSet};
 
 /// The OAuth method the previous runtime recorded on consented grants.
 const OAUTH_METHOD: &str = "orkestr-oauth";
 
 #[derive(Clone, Debug, Deserialize)]
-#[serde(rename_all = "camelCase")]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct V1Client {
     pub client_id: String,
     #[serde(default)]
@@ -33,7 +43,7 @@ pub struct V1Client {
 }
 
 #[derive(Clone, Debug, Deserialize)]
-#[serde(rename_all = "camelCase")]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct V1Token {
     pub client_id: String,
     pub user_id: String,
@@ -45,9 +55,11 @@ pub struct V1Token {
     pub expires_at: String,
 }
 
-/// `mcp-oauth.json` of the previous runtime. Codes and consents are
-/// short-lived and are not imported.
+/// The clients and tokens of the previous runtime's `mcp-oauth.json`, as the
+/// handoff exporter writes them. Codes and consents are short-lived and are
+/// not part of the handoff.
 #[derive(Clone, Debug, Default, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct V1OAuthState {
     #[serde(default)]
     pub clients: Vec<V1Client>,
@@ -108,7 +120,7 @@ impl<'de> Deserialize<'de> for V1Files {
 
 /// One entry of `thread-bridge-grants.json`.
 #[derive(Clone, Debug, Deserialize)]
-#[serde(rename_all = "camelCase")]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct V1Grant {
     pub id: String,
     #[serde(default)]
@@ -143,6 +155,10 @@ pub struct ImportReport {
     pub tokens: u32,
     pub skipped_grants: u32,
     pub skipped_tokens: u32,
+    /// Imported tokens of handed-over grants that this input no longer carries.
+    pub superseded_tokens: u32,
+    /// Imported grants that this input no longer hands over.
+    pub revoked_grants: u32,
     pub journal_changes: u32,
 }
 
@@ -166,7 +182,8 @@ impl Store {
     /// token hashes for the single owner `owner_id`. `v1_owner` is the owner's
     /// id in the previous runtime and `resource` the MCP resource URL the
     /// tokens were issued for. Idempotent: an identical re-run changes
-    /// nothing; a differing existing row is a conflict.
+    /// nothing; a differing existing row is a conflict. A later input
+    /// retires the imported grants and tokens it no longer carries.
     pub async fn mcp_import_v1(
         &self,
         state: &V1OAuthState,
@@ -334,6 +351,8 @@ impl Store {
             imported.insert(grant.id.clone(), (grant.client_id.clone(), expires));
         }
 
+        // Hashes this input hands over for its imported grants.
+        let mut handed: BTreeSet<&str> = BTreeSet::new();
         for token in &state.tokens {
             if !matches!(token.kind.as_str(), "access" | "refresh") || !is_hash(&token.hash) {
                 return Err(StoreError::Invalid);
@@ -355,6 +374,7 @@ impl Store {
             }
             let scopes = scopes_json(&token.scopes)?;
             let bound = expires.min(*grant_expiry);
+            handed.insert(&token.hash);
             // V1 has no family identifier. Keep imported tokens for each grant
             // in one family so reuse can revoke all of its imported descendants.
             let family_id = format!("v1:{}", token.grant_id);
@@ -401,10 +421,84 @@ impl Store {
                 return Err(StoreError::Conflict);
             }
         }
+        (report.revoked_grants, report.superseded_tokens) =
+            retire_missing(&mut tx, owner_id, &imported, &handed, now_ms).await?;
         if let Some(journal) = &state.journal {
             report.journal_changes = super::journal::import(&mut tx, owner_id, journal).await?;
         }
         tx.commit().await.map_err(db)?;
         Ok(report)
     }
+}
+
+/// Retire what an earlier import brought in and this input no longer carries.
+/// New rows are inserted first, so a retired refresh token is never taken as
+/// a revoked family by a token of the same input. Returns (grants, tokens).
+async fn retire_missing(
+    tx: &mut sqlx::SqliteConnection,
+    owner_id: &str,
+    imported: &BTreeMap<String, (String, i64)>,
+    handed: &BTreeSet<&str>,
+    now_ms: i64,
+) -> Result<(u32, u32)> {
+    let mut revoked_grants = 0;
+    let earlier: Vec<String> = sqlx::query_scalar(
+        "SELECT grant_id FROM delegated_agent_grants
+          WHERE owner_id = ? AND origin = 'v1_import' AND revoked_at_ms IS NULL",
+    )
+    .bind(owner_id)
+    .fetch_all(&mut *tx)
+    .await
+    .map_err(db)?;
+    for grant_id in earlier.iter().filter(|id| !imported.contains_key(*id)) {
+        // The previous runtime revoked, disabled or let this grant expire.
+        sqlx::query("UPDATE delegated_agent_grants SET revoked_at_ms = ? WHERE grant_id = ?")
+            .bind(now_ms)
+            .bind(grant_id)
+            .execute(&mut *tx)
+            .await
+            .map_err(db)?;
+        sqlx::query("DELETE FROM mcp_oauth_codes WHERE grant_id = ?")
+            .bind(grant_id)
+            .execute(&mut *tx)
+            .await
+            .map_err(db)?;
+        sqlx::query("UPDATE mcp_oauth_tokens SET status = 'revoked' WHERE grant_id = ?")
+            .bind(grant_id)
+            .execute(&mut *tx)
+            .await
+            .map_err(db)?;
+        revoked_grants += 1;
+    }
+    let mut superseded = 0;
+    for grant_id in imported.keys() {
+        let rows = sqlx::query(
+            "SELECT token_hash, kind FROM mcp_oauth_tokens
+              WHERE grant_id = ? AND origin = 'v1_import' AND status = 'active'",
+        )
+        .bind(grant_id)
+        .fetch_all(&mut *tx)
+        .await
+        .map_err(db)?;
+        for row in rows {
+            let hash: &str = row.get("token_hash");
+            if handed.contains(hash) {
+                continue;
+            }
+            // Rotated or revoked by the previous runtime since the last import.
+            let status = if row.get::<&str, _>("kind") == "refresh" {
+                "spent"
+            } else {
+                "revoked"
+            };
+            sqlx::query("UPDATE mcp_oauth_tokens SET status = ? WHERE token_hash = ?")
+                .bind(status)
+                .bind(hash)
+                .execute(&mut *tx)
+                .await
+                .map_err(db)?;
+            superseded += 1;
+        }
+    }
+    Ok((revoked_grants, superseded))
 }

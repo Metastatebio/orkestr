@@ -1,0 +1,18 @@
+{
+ "public_origin": "https://app.example.test",
+ "allow_loopback": true,
+ "connector_files_socket": "/run/fixture/connector-files.sock",
+ "whatsapp_ref_key": "0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f",
+ "german_whatsapp": {
+  "owner_id": "6f1b0f7e-3c2d-4e5f-8a9b-0c1d2e3f4a5b",
+  "base_url": "http://127.0.0.1:18749",
+  "token_file": "/var/lib/fixture/core/german-bridge.token",
+  "owner_approved_at": "2026-11-20T10:00:00.000Z",
+  "assistant_author_ids": [
+   "4900000000@c.us",
+   "abc123@lid"
+  ],
+  "label": "German fixture"
+ },
+ "whatsapp_account_id": "wa-account-fixture"
+}
