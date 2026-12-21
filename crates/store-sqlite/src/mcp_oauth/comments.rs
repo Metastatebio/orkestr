@@ -112,7 +112,8 @@ impl Store {
                         AND coalesce(nullif(m.state,''),'completed')='completed'
                         AND coalesce(nullif(m.phase,''),'final_answer')='final_answer'
                         AND trim(m.text,char(32,9,10,13))<>'NO_REPLY')))
-                 OR EXISTS(SELECT 1 FROM messages WHERE owner_id=?1 AND conversation_id=?2 AND id=?3)",
+                 OR EXISTS(SELECT 1 FROM messages WHERE owner_id=?1 AND conversation_id=?2 AND id=?3
+                     AND NOT EXISTS(SELECT 1 FROM message_revisions WHERE target_message_id=?3 AND kind='delete' AND part=0))",
             )
             .bind(&grant.owner_id)
             .bind(&thread.conversation_id)
@@ -121,19 +122,22 @@ impl Store {
             .await
             .map_err(db)?;
             if !visible {
-                let owner = OwnerId(grant.owner_id.parse().map_err(db)?);
-                let conversation = ConversationId(thread.conversation_id.parse().map_err(db)?);
-                let reply = crate::production_runtime::accepted_quote(
+                let owner =
+                    OwnerId(Uuid::parse_str(&grant.owner_id).map_err(|_| StoreError::Invalid)?);
+                let conversation = ConversationId(
+                    Uuid::parse_str(&thread.conversation_id).map_err(|_| StoreError::Invalid)?,
+                );
+                let final_answer = crate::production_runtime::accepted_quote(
                     &mut tx,
                     &owner,
                     &conversation,
                     cause,
                 )
                 .await
-                .map_err(db)?;
-                if !reply
-                    .flatten()
-                    .is_some_and(|text| js_trim(&text) != "NO_REPLY")
+                .map_err(db)?
+                .flatten();
+                if final_answer
+                    .is_none_or(|text| js_trim(&text).is_empty() || js_trim(&text) == "NO_REPLY")
                 {
                     return Err(CommentError::CauseInvalid);
                 }

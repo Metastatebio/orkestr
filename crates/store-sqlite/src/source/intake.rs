@@ -289,8 +289,38 @@ pub(crate) async fn admit_in_transaction(
     conversation: &ConversationId,
     input: &MessageInput,
 ) -> Result<Admission> {
+    if input.client_message_id.starts_with("mcp:") {
+        return Err(StoreError::Invalid);
+    }
     orkestr_v2_domain::message(&input.client_message_id, &input.text)
         .map_err(|_| StoreError::Invalid)?;
+    insert_input(tx, owner, conversation, input, false).await
+}
+
+async fn admit_delegated_in_transaction(
+    tx: &mut sqlx::SqliteConnection,
+    owner: &OwnerId,
+    conversation: &ConversationId,
+    input: &MessageInput,
+    defer_delivery: bool,
+) -> Result<Admission> {
+    orkestr_v2_domain::request_key(&input.client_message_id).map_err(|_| StoreError::Invalid)?;
+    if !input.client_message_id.starts_with("mcp:")
+        || input.text.is_empty()
+        || input.text.encode_utf16().count() > 16_000
+    {
+        return Err(StoreError::Invalid);
+    }
+    insert_input(tx, owner, conversation, input, defer_delivery).await
+}
+
+async fn insert_input(
+    tx: &mut sqlx::SqliteConnection,
+    owner: &OwnerId,
+    conversation: &ConversationId,
+    input: &MessageInput,
+    defer_delivery: bool,
+) -> Result<Admission> {
     let exists: i64 =
         sqlx::query_scalar("SELECT count(*) FROM conversations WHERE id=? AND owner_id=?")
             .bind(conversation.to_string())
@@ -330,23 +360,51 @@ pub(crate) async fn admit_in_transaction(
     .execute(&mut *tx)
     .await
     .map_err(db)?;
-    sqlx::query("INSERT INTO reasoning_inbox(conversation_id,sequence,message_id,event_id) VALUES (?,?,?,?)")
-            .bind(conversation.to_string()).bind(sequence).bind(message_id.to_string()).bind(event_id.to_string()).execute(&mut *tx).await.map_err(db)?;
-    sqlx::query("INSERT INTO outbox(event_id) VALUES (?)")
-        .bind(event_id.to_string())
-        .execute(&mut *tx)
-        .await
-        .map_err(db)?;
+    let receipt = Receipt {
+        message_id,
+        event_id,
+        sequence,
+        status: AcceptanceStatus::Accepted,
+        disposition: None,
+    };
+    if !defer_delivery {
+        queue_admitted_input(tx, conversation, &receipt).await?;
+    }
+    if !input.client_message_id.starts_with("mcp:")
+        && !input
+            .client_message_id
+            .starts_with(crate::message_revisions::NOTICE_KEY_PREFIX)
+    {
+        crate::mcp_oauth::journal::record_native(
+            &mut *tx,
+            &owner.to_string(),
+            &conversation.to_string(),
+            &receipt.message_id.to_string(),
+            crate::mcp_oauth::ChangeKind::Created,
+        )
+        .await?;
+    }
     Ok(Admission {
         duplicate: false,
-        receipt: Receipt {
-            message_id,
-            event_id,
-            sequence,
-            status: AcceptanceStatus::Accepted,
-            disposition: None,
-        },
+        receipt,
     })
+}
+
+pub(crate) async fn queue_admitted_input(
+    tx: &mut sqlx::SqliteConnection,
+    conversation: &ConversationId,
+    receipt: &Receipt,
+) -> Result<()> {
+    sqlx::query("INSERT INTO reasoning_inbox(conversation_id,sequence,message_id,event_id) VALUES (?,?,?,?)")
+        .bind(conversation.to_string()).bind(receipt.sequence)
+        .bind(receipt.message_id.to_string()).bind(receipt.event_id.to_string())
+        .execute(&mut *tx).await.map_err(db)?;
+    sqlx::query("INSERT INTO outbox(event_id) VALUES (?)")
+        .bind(receipt.event_id.to_string())
+        .execute(tx)
+        .await
+        .map_err(db)?;
+    Ok(())
 }
 
 #[cfg(test)]

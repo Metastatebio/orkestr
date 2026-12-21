@@ -86,7 +86,8 @@ DEFAULTS = {
     'fetch_timeout_s': 30,
     'tool_timeout_s': 30,
     # whole-command budgets (seconds): MCP callers wait 135 s for ingest and 105 s for the rest
-    'budgets': {'ingest': 115, 'read': 85, 'link': 85, 'list': 85, 'publish': 100},
+    'budgets': {'ingest': 115, 'commit-ingest': 8, 'discard-ingest': 8, 'rollback-ingest': 8,
+                'read': 85, 'link': 85, 'list': 85, 'publish': 100},
 }
 
 EXEC_MIMES = {'application/x-executable', 'application/x-sharedlib', 'application/x-pie-executable', 'application/x-dosexec',
@@ -1338,8 +1339,54 @@ def fetch_url(url, cap, timeout, allow):
     raise Refuse('redirect_refused', 'too many redirects')
 
 
+def ingest_paths(cfg, a, conv):
+    fid = a.stage_id
+    committed = entry_dir(cfg, 'in', conv, fid)
+    staged = os.path.join(cfg['store_root'], 'tmp', f'ingest-{fid}')
+    return staged, committed
+
+
+def ingest_lock(cfg, stage_id):
+    # One bounded set of locks shared by stagers and publishers.
+    locks = os.path.join(cfg['store_root'], 'ingest-locks')
+    mkdir_private(locks)
+    return open(os.path.join(locks, stage_id[:2]), 'ab')
+
+
+def sync_ingest_directory(path):
+    fd = os.open(path, DIR_FLAGS)
+    try:
+        os.fsync(fd)
+    finally:
+        os.close(fd)
+
+
+def ingest_manifest(path, conv, a):
+    try:
+        manifest = load_manifest(path)
+    except FileNotFoundError:
+        return None
+    if (manifest.get('ingest_identity') != [conv, a.thread, actor_of(a)]
+            or manifest.get('id') != a.stage_id):
+        raise Refuse('ingest_conflict', 'the file receipt belongs to a different request')
+    return manifest
+
+
+def ingest_result(cfg, conv, m, chat_path):
+    keys = ('id', 'name', 'mime', 'size', 'sha256', 'zip_members')
+    return dict({key: m[key] for key in keys}, ok=True, conv=conv, av='clean', chat_path=chat_path,
+                path=os.path.join(entry_dir(cfg, 'in', conv, m['id']), 'blob'))
+
+
 def cmd_ingest(cfg, a):
     conv = conv_for_thread(cfg, a.thread)
+    staged = None
+    if a.stage_id:
+        staged, committed = ingest_paths(cfg, a, conv)
+        prior = ingest_manifest(committed, conv, a) or ingest_manifest(staged, conv, a)
+        if prior:
+            inbox = prior['inbox']
+            return ingest_result(cfg, conv, prior, os.path.join(inbox['root'], *inbox['parts'], inbox['name']))
     url = read_url_stdin()
     validate_url(url, cfg['ingest_hosts'])
     rate_hour(cfg, 'ingest', conv, cfg['ingest_per_hour'])
@@ -1353,27 +1400,93 @@ def cmd_ingest(cfg, a):
         write_atomic(blob, data)
         info, texts, _, verdicts = analyze_full(cfg, blob, tmp, outbound=False)
         t = now()
-        fid = new_id()
+        fid = a.stage_id or new_id()
         inbox, chat_path = plan_inbox(cfg, conv, fid, name)
         m = {'id': fid, 'name': name, 'mime': info['mime'], 'size': len(data), 'sha256': hashlib.sha256(data).hexdigest(),
              'inbox': inbox, 'published_at': iso(t), 'published_ts': t, 'expires_at': iso(t + cfg['in_retention_s']),
              'expires_ts': t + cfg['in_retention_s'], 'note': '', 'pii': [], 'inline': False,
              'zip_members': info['zip_members'], 'source': 'ingest', 'claimed_mime': (a.mime or '')[:100],
              'verdicts': verdicts}
-        # the in/ record (with the inbox location) exists before the copy does, so gc can always find the copy
-        commit_entry(cfg, 'in', conv, fid, blob, m,
-                     before=lambda: audit(cfg, 'ingest', actor_of(a), conv=conv, thread=a.thread, entry=m, verdicts=verdicts))
-        try:
-            write_inbox(inbox, data, cfg)
-        except BaseException:
-            remove_inbox(inbox)
-            shutil.rmtree(entry_dir(cfg, 'in', conv, fid), ignore_errors=True)
-            raise
-        return {'ok': True, 'id': fid, 'conv': conv, 'path': os.path.join(side_dir(cfg, 'in', conv), fid, 'blob'),
-                'chat_path': chat_path, 'name': name, 'mime': info['mime'], 'size': len(data), 'sha256': m['sha256'],
-                'zip_members': info['zip_members'], 'av': 'clean'}
+        if staged:
+            m['ingest_identity'] = [conv, a.thread, actor_of(a)]
+            entry = new_tmp(cfg)
+            try:
+                os.rename(blob, os.path.join(entry, 'blob'))
+                write_atomic(os.path.join(entry, 'manifest.json'), json.dumps(m, sort_keys=True).encode())
+                with ingest_lock(cfg, a.stage_id) as lock:
+                    fcntl.flock(lock, fcntl.LOCK_EX)
+                    prior = ingest_manifest(committed, conv, a) or ingest_manifest(staged, conv, a)
+                    if prior:
+                        m = prior
+                        inbox = m['inbox']
+                        chat_path = os.path.join(inbox['root'], *inbox['parts'], inbox['name'])
+                    else:
+                        sync_ingest_directory(entry)
+                        os.rename(entry, staged)
+                        sync_ingest_directory(os.path.dirname(staged))
+            finally:
+                shutil.rmtree(entry, ignore_errors=True)
+        else:
+            commit_entry(cfg, 'in', conv, fid, blob, m,
+                         before=lambda: audit(cfg, 'ingest', actor_of(a), conv=conv, thread=a.thread, entry=m, verdicts=verdicts))
+            try:
+                write_inbox(inbox, data, cfg)
+            except BaseException:
+                remove_inbox(inbox)
+                shutil.rmtree(entry_dir(cfg, 'in', conv, fid), ignore_errors=True)
+                raise
+        return ingest_result(cfg, conv, m, chat_path)
     finally:
         shutil.rmtree(tmp, ignore_errors=True)
+
+
+def finish_ingest(cfg, a):
+    conv = conv_for_thread(cfg, a.thread)
+    staged, committed = ingest_paths(cfg, a, conv)
+    with ingest_lock(cfg, a.stage_id) as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX)
+        pending = ingest_manifest(staged, conv, a)
+        if a.cmd == 'discard-ingest':
+            if pending:
+                shutil.rmtree(staged)
+            return {'ok': True}
+        existing = ingest_manifest(committed, conv, a)
+        if a.cmd == 'rollback-ingest':
+            if existing:
+                if not remove_inbox(existing['inbox']):
+                    raise Refuse('inbox_unsafe', 'the chat inbox copy could not be removed safely')
+                shutil.rmtree(committed)
+            if pending:
+                shutil.rmtree(staged)
+            return {'ok': True}
+        if existing and os.path.isfile(os.path.join(committed, 'ready')):
+            return {'ok': True}
+        manifest = existing or pending
+        if not manifest:
+            raise Refuse('ingest_missing', 'the staged file does not exist')
+        inbox = manifest['inbox']
+        if not existing:
+            # Keep the manifest in the vault before writing a chat-readable
+            # copy, so rollback and vault GC can both find it.
+            audit(cfg, 'ingest', actor_of(a), conv=conv, thread=a.thread,
+                  entry=manifest, verdicts=manifest['verdicts'])
+            parent = side_dir(cfg, 'in', conv)
+            for directory in (os.path.dirname(parent), parent):
+                mkdir_private(directory)
+                sync_ingest_directory(os.path.dirname(directory))
+            os.rename(staged, committed)
+            sync_ingest_directory(parent)
+            sync_ingest_directory(os.path.dirname(staged))
+        elif not remove_inbox(inbox):
+            raise Refuse('inbox_unsafe', 'the chat inbox copy could not be removed safely')
+        with open(os.path.join(committed, 'blob'), 'rb') as blob:
+            data = blob.read(cfg['max_file_bytes'] + 1)
+        if len(data) != manifest['size'] or len(data) > cfg['max_file_bytes']:
+            raise Refuse('ingest_conflict', 'the staged file has changed')
+        write_inbox(inbox, data, cfg)
+        write_atomic(os.path.join(committed, 'ready'), b'')
+        sync_ingest_directory(committed)
+        return {'ok': True}
 
 
 # ---------------------------------------------------------------- chat-readable inbox copy
@@ -1413,6 +1526,8 @@ def write_inbox(rec, data, cfg):
                 fresh = True
             except FileExistsError:
                 fresh = False
+            if fresh:
+                os.fsync(fd)
             nfd = os.open(p, DIR_FLAGS, dir_fd=fd)
             os.close(fd)
             fd = nfd
@@ -1420,14 +1535,20 @@ def write_inbox(rec, data, cfg):
                 if ids:
                     os.fchown(fd, ids[0], gid)
                 os.fchmod(fd, dmode)
-        leaf = os.open(rec['name'], os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o600, dir_fd=fd)
+        pending = f'.ingest-{secrets.token_hex(8)}'
+        leaf = os.open(pending, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o600, dir_fd=fd)
         try:
-            os.write(leaf, data)
-            if ids:
-                os.fchown(leaf, ids[0], gid)
-            os.fchmod(leaf, fmode)
+            with os.fdopen(leaf, 'wb') as output:
+                output.write(data)
+                output.flush()
+                if ids:
+                    os.fchown(output.fileno(), ids[0], gid)
+                os.fchmod(output.fileno(), fmode)
+                os.fsync(output.fileno())
+            os.link(pending, rec['name'], src_dir_fd=fd, dst_dir_fd=fd, follow_symlinks=False)
         finally:
-            os.close(leaf)
+            os.unlink(pending, dir_fd=fd)
+        os.fsync(fd)
     except OSError:
         raise Refuse('inbox_unsafe', 'the chat inbox could not be written safely')
     finally:
@@ -1570,6 +1691,12 @@ def build_parser():
     s.add_argument('--actor')
     s.add_argument('--name', required=True)
     s.add_argument('--mime')
+    s.add_argument('--stage-id')
+    for name in ('commit-ingest', 'discard-ingest', 'rollback-ingest'):
+        s = sub.add_parser(name)
+        s.add_argument('--thread', required=True)
+        s.add_argument('--actor', required=True)
+        s.add_argument('--stage-id', required=True)
     s = sub.add_parser('list')
     s.add_argument('--thread', required=True)
     s.add_argument('--actor')
@@ -1593,7 +1720,8 @@ def build_parser():
 
 
 COMMANDS = {'ingest': cmd_ingest, 'list': cmd_list, 'read': cmd_read, 'link': cmd_link, 'publish': cmd_publish,
-            'unpublish': cmd_unpublish, 'gc': cmd_gc}
+            'unpublish': cmd_unpublish, 'gc': cmd_gc, 'commit-ingest': finish_ingest,
+            'discard-ingest': finish_ingest, 'rollback-ingest': finish_ingest}
 
 
 CHAT_COMMANDS = ('publish', 'unpublish')
@@ -1609,6 +1737,8 @@ def main(argv=None):
         require_store(cfg)
         if hasattr(a, 'actor'):
             actor_of(a)
+        if getattr(a, 'stage_id', None) is not None and not ID_RE.fullmatch(a.stage_id):
+            raise Refuse('bad_id', 'the file id is not valid')
         budget = cfg['budgets'].get(a.cmd)
         if budget:
             def on_alarm(signum, frame):

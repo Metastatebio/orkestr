@@ -1,0 +1,953 @@
+use super::*;
+use axum::body::{to_bytes, Body};
+use axum::http::Request;
+use orkestr_v2_contracts::{ConversationId, ConversationInput};
+use orkestr_v2_store_sqlite::{
+    mcp_oauth::{FilePermission, Grant, Permission, GRANT_TTL_MS, SCOPES},
+    Store,
+};
+use tower::ServiceExt;
+
+pub(super) struct TempDir(std::path::PathBuf);
+impl TempDir {
+    pub(super) fn path(&self) -> &std::path::Path {
+        &self.0
+    }
+}
+impl Drop for TempDir {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.0);
+    }
+}
+
+pub(super) async fn fixture() -> (TempDir, AppState, Grant, String, ConversationId) {
+    let dir =
+        TempDir(std::env::temp_dir().join(format!("mcp-bridge-fixture-{}", uuid::Uuid::new_v4())));
+    std::fs::create_dir(dir.path()).unwrap();
+    let store = Store::open(&dir.path().join("core.sqlite3")).await.unwrap();
+    store.setup("synthetic-owner", "hash").await.unwrap();
+    let owner = store
+        .credentials("synthetic-owner")
+        .await
+        .unwrap()
+        .unwrap()
+        .0;
+    let credential = "ab".repeat(32);
+    store.save_session(&credential, &owner).await.unwrap();
+    let conversation = store
+        .create_conversation_authenticated(
+            &credential,
+            &ConversationInput {
+                client_request_id: "fixture-thread".into(),
+                name: "Fixture".into(),
+            },
+        )
+        .await
+        .unwrap()
+        .0
+        .conversation_id;
+    let source_instance = "fixture-v1";
+    let thread = "thread-fixture";
+    let raw: Vec<Value> = serde_json::from_str(include_str!("operations.json")).unwrap();
+    let updated = raw[0]["expected"]["threads"][0]["updatedAt"]
+        .as_str()
+        .unwrap();
+    let final_message = raw[1]["expected"]["messages"][0]["id"].as_str().unwrap();
+    use orkestr_v2_contracts::{ArchivedImportRequest, ArchivedMessage, ConversationLineage};
+    let messages = [
+        (
+            "owner-message",
+            "user",
+            "webui",
+            "Synthetic owner input",
+            "2026-01-01T00:00:00.000Z",
+        ),
+        (
+            final_message,
+            "assistant",
+            "codex",
+            "Synthetic result",
+            "2026-01-01T00:01:00.000Z",
+        ),
+    ]
+    .into_iter()
+    .enumerate()
+    .map(|(index, (id, role, source, text, time))| ArchivedMessage {
+        source_message_id: id.into(),
+        source_position: index as i64 + 1,
+        source_cursor: index as i64 + 1,
+        role: role.into(),
+        phase: None,
+        state: Some("completed".into()),
+        source_kind: Some(format!("v1:0:{source}")),
+        created_at: Some(time.into()),
+        updated_at: Some(updated.into()),
+        text: text.into(),
+        attachments: Vec::new(),
+    })
+    .collect();
+    store
+        .import_archived_history(
+            &credential,
+            &owner,
+            &conversation,
+            &ArchivedImportRequest {
+                source_instance: source_instance.into(),
+                source_thread_id: thread.into(),
+                snapshot_id: "fixture-snapshot".into(),
+                messages,
+            },
+        )
+        .await
+        .unwrap();
+    store
+        .record_conversation_lineage(
+            &credential,
+            &owner,
+            &conversation,
+            &ConversationLineage {
+                source_instance: source_instance.into(),
+                source_thread_id: thread.into(),
+                source_parent_thread_id: None,
+            },
+        )
+        .await
+        .unwrap();
+    let cursor = raw[0]["expected"]["changesCursor"].as_str().unwrap();
+    let (epoch, _) = cursor.split_once(':').unwrap();
+    store
+        .mcp_import_v1(
+            &orkestr_v2_store_sqlite::mcp_oauth::V1OAuthState {
+                journal: Some(orkestr_v2_store_sqlite::mcp_oauth::V1Journal {
+                    epoch: epoch.into(),
+                    after: 2,
+                    current: 2,
+                    changes: Vec::new(),
+                }),
+                ..Default::default()
+            },
+            &[],
+            &owner.to_string(),
+            "fixture-owner",
+            "http://localhost/mcp",
+            now_ms(),
+        )
+        .await
+        .unwrap();
+    let now = now_ms();
+    let grant = Grant {
+        grant_id: "grant_mcp_fixture".into(),
+        owner_id: owner.to_string(),
+        agent_id: "mcp_fixture".into(),
+        client_id: "mcp_fixture".into(),
+        client_name: "Fixture assistant".into(),
+        observe: Permission::All,
+        reply: Permission::All,
+        message: Permission::All,
+        files: FilePermission::All,
+        whatsapp_read: Vec::new(),
+        created_at_ms: now,
+        expires_at_ms: now + GRANT_TTL_MS,
+    };
+    store.mcp_upsert_grant(&grant).await.unwrap();
+    let pair = store
+        .mcp_issue_tokens(
+            &grant.client_id,
+            &grant.grant_id,
+            "http://localhost/mcp",
+            &SCOPES.map(str::to_owned),
+            now,
+        )
+        .await
+        .unwrap();
+    std::fs::write(dir.path().join("mcp-oauth.json"), "{}").unwrap();
+    let state = AppState::new(store, "ef".repeat(32), "http://localhost".into()).unwrap();
+    (dir, state, grant, pair.access_token, conversation)
+}
+
+async fn request(app: &Router, token: &str, headers: &Value, body: &Value) -> (u16, String) {
+    let mut request = Request::post(PATH)
+        .header("host", "localhost")
+        .header("content-type", "application/json");
+    if !token.is_empty() {
+        request = request.header(header::AUTHORIZATION, format!("Bearer {token}"));
+    }
+    if let Some(headers) = headers.as_object() {
+        for (name, value) in headers {
+            request = request.header(name, value.as_str().unwrap());
+        }
+    }
+    let response = app
+        .clone()
+        .oneshot(request.body(Body::from(body.to_string())).unwrap())
+        .await
+        .unwrap();
+    let status = response.status().as_u16();
+    let body = String::from_utf8(
+        to_bytes(response.into_body(), 1 << 20)
+            .await
+            .unwrap()
+            .to_vec(),
+    )
+    .unwrap();
+    (status, body)
+}
+
+fn modern(method: &str, name: &str) -> Value {
+    let mut headers = json!({"mcp-protocol-version":MODERN,"mcp-method":method});
+    if !name.is_empty() {
+        headers["mcp-name"] = name.into();
+    }
+    headers
+}
+
+fn modern_body(method: &str, name: &str, args: Value) -> Value {
+    let mut params = json!({"_meta":{META_VERSION:MODERN}});
+    if !name.is_empty() {
+        params["name"] = name.into();
+        params["arguments"] = args;
+    }
+    json!({"jsonrpc":"2.0","id":9,"method":method,"params":params})
+}
+
+fn stream_messages(body: &str) -> Vec<Value> {
+    body.lines()
+        .filter_map(|line| line.strip_prefix("data: "))
+        .map(|wire| serde_json::from_str(wire).unwrap())
+        .collect()
+}
+
+#[tokio::test]
+async fn pinned_sdk_and_stateless_transport_responses_and_schema_bytes() {
+    let (dir, state, _, token, _) = fixture().await;
+    let app = crate::router(state.with_mcp_oauth(dir.path()));
+    let (status, modern_response) = request(
+        &app,
+        &token,
+        &modern("tools/list", ""),
+        &modern_body("tools/list", "", Value::Null),
+    )
+    .await;
+    assert_eq!(status, 200);
+    assert!(
+        modern_response.contains(include_str!("modern-tools.json").trim_end()),
+        "{modern_response}"
+    );
+    let (status, sdk_response) = request(
+        &app,
+        &token,
+        &json!({"accept":"application/json, text/event-stream"}),
+        &json!({"jsonrpc":"2.0","id":9,"method":"tools/list"}),
+    )
+    .await;
+    assert_eq!(status, 200);
+    assert!(
+        sdk_response.contains(include_str!("sdk-tools.json").trim_end()),
+        "{sdk_response}"
+    );
+    let cases: Vec<Value> = serde_json::from_str(include_str!("legacy-http.json")).unwrap();
+    for case in cases {
+        let (status, body) = request(&app, &token, &case["headers"], &case["body"]).await;
+        assert_eq!(status, case["status"], "{}", case["name"]);
+        let parsed = if case["transport"] == "sse" {
+            json!(stream_messages(&body))
+        } else if body.is_empty() {
+            Value::Null
+        } else {
+            serde_json::from_str(&body).unwrap()
+        };
+        assert_eq!(parsed, case["output"], "{}", case["name"]);
+    }
+    let cases: Vec<Value> = serde_json::from_str(include_str!("modern-protocol.json")).unwrap();
+    for case in cases {
+        let (status, body) = request(&app, &token, &case["headers"], &case["body"]).await;
+        assert_eq!(status, case["answer"]["status"], "{}", case["body"]);
+        let parsed = if body.is_empty() {
+            Value::Null
+        } else {
+            serde_json::from_str(&body).unwrap()
+        };
+        assert_eq!(parsed, case["answer"]["body"], "{}", case["body"]);
+    }
+}
+
+#[tokio::test]
+async fn absent_grant_revoked_expired_and_disabled_cannot_list_or_call() {
+    let (dir, state, grant, token, _) = fixture().await;
+    let off = crate::router(state.clone());
+    let app = crate::router(state.clone().with_mcp_oauth(dir.path()));
+    let request_headers = modern("tools/list", "");
+    let body = modern_body("tools/list", "", Value::Null);
+    let expired = state
+        .store
+        .mcp_issue_tokens(
+            &grant.client_id,
+            &grant.grant_id,
+            "http://localhost/mcp",
+            &SCOPES.map(str::to_owned),
+            now_ms() - 3_600_001,
+        )
+        .await
+        .unwrap()
+        .access_token;
+    assert_eq!(
+        request(
+            &off,
+            &token,
+            &json!({"origin":"https://other.example.test"}),
+            &body
+        )
+        .await
+        .0,
+        404
+    );
+    for bearer in ["", "fixture-ungranted", &expired] {
+        assert_eq!(request(&app, bearer, &request_headers, &body).await.0, 401);
+        assert_eq!(
+            request(
+                &app,
+                bearer,
+                &modern("tools/call", "list_threads"),
+                &modern_body("tools/call", "list_threads", json!({}))
+            )
+            .await
+            .0,
+            401
+        );
+    }
+    state
+        .store
+        .mcp_revoke_connection(&grant.owner_id, &grant.grant_id, now_ms())
+        .await
+        .unwrap();
+    assert_eq!(request(&app, &token, &request_headers, &body).await.0, 401);
+    assert_eq!(
+        request(
+            &app,
+            &token,
+            &modern("tools/call", "list_threads"),
+            &modern_body("tools/call", "list_threads", json!({}))
+        )
+        .await
+        .0,
+        401
+    );
+}
+
+#[tokio::test]
+async fn pinned_read_thread_visibility_and_old_archive_refresh() {
+    use orkestr_v2_contracts::{ArchivedImportRequest, ArchivedMessage, OwnerId};
+    let (dir, state, grant, token, conversation) = fixture().await;
+    let data: Value = serde_json::from_str(include_str!("visibility.json")).unwrap();
+    let owner = OwnerId(uuid::Uuid::parse_str(&grant.owner_id).unwrap());
+    let credential = "ab".repeat(32);
+    let messages: Vec<ArchivedMessage> = serde_json::from_value(data["archived"].clone()).unwrap();
+
+    // Older archives retained the source but did not prove visibility.
+    let mut unclassified = messages[1].clone();
+    unclassified.source_position = 3;
+    unclassified.source_kind = Some("webui".into());
+    let import = |source: &str, messages| ArchivedImportRequest {
+        source_instance: source.into(),
+        source_thread_id: "thread-fixture".into(),
+        snapshot_id: "fixture-visibility-snapshot".into(),
+        messages,
+    };
+    let mut ambiguous = messages[0].clone();
+    ambiguous.source_kind = Some("v1:0:thread_bridge_message:".into());
+    assert!(matches!(
+        state
+            .store
+            .import_archived_history(
+                &credential,
+                &owner,
+                &conversation,
+                &import(
+                    "mcp-visibility-v1:staged/fixture-visibility-snapshot",
+                    vec![ambiguous]
+                ),
+            )
+            .await,
+        Err(orkestr_v2_store_sqlite::history_import::HistoryError::Invalid)
+    ));
+    state
+        .store
+        .import_archived_history(
+            &credential,
+            &owner,
+            &conversation,
+            &import("fixture-v1", vec![unclassified]),
+        )
+        .await
+        .unwrap();
+    let app = crate::router(state.clone().with_mcp_oauth(dir.path()));
+    let tool = "read_thread";
+    let (_, wire) = request(
+        &app,
+        &token,
+        &modern("tools/call", tool),
+        &modern_body("tools/call", tool, json!({"thread_id":"thread-fixture"})),
+    )
+    .await;
+    assert!(!wire.contains("Internal user"));
+
+    state
+        .store
+        .import_archived_history(
+            &credential,
+            &owner,
+            &conversation,
+            &import("mcp-visibility-v1:fixture-snapshot", messages.clone()),
+        )
+        .await
+        .unwrap();
+    let owner_page = state
+        .store
+        .archived_history_page(&credential, &owner, &conversation, 0, 100)
+        .await
+        .unwrap();
+    assert_eq!(owner_page.entries.len(), 3);
+    for case in data["cases"].as_array().unwrap() {
+        let (_, wire) = request(
+            &app,
+            &token,
+            &modern("tools/call", tool),
+            &modern_body("tools/call", tool, case["input"].clone()),
+        )
+        .await;
+        let result = &serde_json::from_str::<Value>(&wire).unwrap()["result"];
+        assert_eq!(result["isError"] == true, case["isError"] == true);
+        let actual: Value =
+            serde_json::from_str(result["content"][0]["text"].as_str().unwrap()).unwrap();
+        assert_eq!(actual, case["expected"], "{}", case["input"]);
+    }
+    // Insert the hidden snapshot first. The legacy archive digest is
+    // identical, so an import receipt alone cannot establish MCP visibility.
+    let rows = |name| serde_json::from_value(data["refresh_rows"][name].clone()).unwrap();
+    for (name, rows) in [
+        ("hidden", rows("hidden")),
+        ("visible", messages),
+        ("attributed", rows("attributed")),
+        ("reattributed", rows("reattributed")),
+        ("actors", rows("actors")),
+        ("delegated", rows("delegated")),
+        ("sources", rows("sources")),
+    ] {
+        state
+            .store
+            .import_archived_history(
+                &credential,
+                &owner,
+                &conversation,
+                &ArchivedImportRequest {
+                    source_instance: format!("mcp-visibility-v1:staged/{name}"),
+                    source_thread_id: "thread-fixture".into(),
+                    snapshot_id: name.into(),
+                    messages: rows,
+                },
+            )
+            .await
+            .unwrap();
+    }
+    let publish = |name: &str, checks: &Value| {
+        let mut body = checks.clone();
+        body["source_thread_id"] = "thread-fixture".into();
+        body["snapshot_id"] = name.into();
+        app.clone().oneshot(
+            Request::put(format!(
+                "/api/v2/conversations/{conversation}/archived-history/mcp-visibility"
+            ))
+            .header("host", "localhost")
+            .header(header::AUTHORIZATION, format!("Bearer {credential}"))
+            .header(header::CONTENT_TYPE, "application/json")
+            .body(Body::from(body.to_string()))
+            .unwrap(),
+        )
+    };
+    for case in data["refreshes"].as_array().unwrap() {
+        let name = case["snapshot"].as_str().unwrap();
+        let expected = &data["refresh_checks"][name];
+        if name == "visible" {
+            assert_eq!(
+                publish("hidden", expected).await.unwrap().status(),
+                StatusCode::CONFLICT,
+            );
+        }
+        let same_content = match name {
+            "reattributed" => Some("attributed"),
+            "delegated" => Some("actors"),
+            _ => None,
+        };
+        if let Some(original) = same_content {
+            let original = &data["refresh_checks"][original];
+            assert_eq!(original["checksum"], expected["checksum"]);
+            assert_ne!(original["visible_checksum"], expected["visible_checksum"]);
+            assert_eq!(
+                publish(name, original).await.unwrap().status(),
+                StatusCode::CONFLICT,
+            );
+        }
+        let response = publish(name, expected).await.unwrap();
+        assert_eq!(response.status(), StatusCode::OK);
+        let receipt: Value =
+            serde_json::from_slice(&to_bytes(response.into_body(), 16_384).await.unwrap()).unwrap();
+        assert_eq!(receipt["source"]["last_snapshot_id"], name);
+        assert_eq!(receipt["visible_count"], expected["visible_count"]);
+        assert_eq!(receipt["visible_checksum"], expected["visible_checksum"]);
+        for expected in case["cases"].as_array().unwrap() {
+            let (_, wire) = request(
+                &app,
+                &token,
+                &modern("tools/call", tool),
+                &modern_body("tools/call", tool, expected["input"].clone()),
+            )
+            .await;
+            let result = &serde_json::from_str::<Value>(&wire).unwrap()["result"];
+            let actual: Value =
+                serde_json::from_str(result["content"][0]["text"].as_str().unwrap()).unwrap();
+            assert_eq!(
+                actual, expected["expected"],
+                "{name}, {}",
+                expected["input"]
+            );
+            assert_eq!(result["isError"] == true, expected["isError"] == true);
+        }
+    }
+}
+
+#[tokio::test]
+async fn file_admission_recovers_before_and_after_publication() {
+    use orkestr_v2_store_sqlite::mcp_oauth::{SendError, SendRequest};
+    use sqlx::{sqlite::SqliteConnectOptions, Connection, SqliteConnection};
+    let (dir, state, grant, token, _) = fixture().await;
+    let resource = "http://localhost/mcp";
+    let thread = "thread-fixture";
+    let id = "f.synthetic-file";
+    let request = |text| SendRequest {
+        thread_id: thread,
+        request_id: id,
+        text,
+        deliver_to_whatsapp: true,
+    };
+    let denied = state
+        .store
+        .mcp_send_file(&token, resource, request(" "), now_ms(), |_| async {
+            panic!("failed admission must leave the file staged")
+        })
+        .await;
+    assert!(matches!(
+        denied,
+        Err(SendError::Code("bridge_message_invalid"))
+    ));
+    let principal = state
+        .store
+        .mcp_principal(&token, resource, now_ms())
+        .await
+        .unwrap()
+        .unwrap();
+    assert!(!state
+        .store
+        .mcp_has_file_admission(&principal, thread, id)
+        .await
+        .unwrap());
+    let mut db = SqliteConnection::connect_with(
+        &SqliteConnectOptions::new()
+            .filename(dir.path().join("core.sqlite3"))
+            .read_only(true),
+    )
+    .await
+    .unwrap();
+    let chat_file = dir.path().join("chat-file.txt");
+    for after_publish in [false, true] {
+        let (interrupted, interruption) = tokio::sync::oneshot::channel();
+        let upload = state.store.mcp_send_file(
+            &token,
+            resource,
+            request("Synthetic file notice"),
+            now_ms(),
+            |_| async {
+                // This independent connection cannot see an uncommitted admission.
+                assert_eq!(file_delivery_state(&mut db).await, (1, 0));
+                if after_publish {
+                    std::fs::write(&chat_file, "fixture file").unwrap();
+                }
+                interrupted.send(()).unwrap();
+                std::future::pending::<Result<(), &'static str>>().await
+            },
+        );
+        tokio::select! {
+            outcome = upload => panic!("upload completed before interruption: {outcome:?}"),
+            result = interruption => result.unwrap(),
+        }
+        assert_eq!(chat_file.exists(), after_publish);
+        assert_eq!(file_delivery_state(&mut db).await, (1, 0));
+        state
+            .store
+            .mcp_upsert_grant(&Grant {
+                files: FilePermission::None,
+                ..grant.clone()
+            })
+            .await
+            .unwrap();
+        assert!(matches!(
+            state
+                .store
+                .mcp_send_file(&token, resource, request(""), now_ms(), |_| async {
+                    panic!("a denied replay cannot publish or change the file");
+                })
+                .await,
+            Err(SendError::Code("bridge_files_not_granted"))
+        ));
+        assert_eq!(chat_file.exists(), after_publish);
+        assert_eq!(file_delivery_state(&mut db).await, (1, 0));
+        state.store.mcp_upsert_grant(&grant).await.unwrap();
+    }
+    let completed = state
+        .store
+        .mcp_send_file(&token, resource, request(""), now_ms(), |_| async {
+            assert_eq!(std::fs::read_to_string(&chat_file).unwrap(), "fixture file");
+            Ok(())
+        })
+        .await
+        .unwrap();
+    let retry = state
+        .store
+        .mcp_send_file(&token, resource, request(""), now_ms(), |_| async {
+            panic!("a replay must use the original file")
+        })
+        .await
+        .unwrap();
+    assert!(completed.duplicate);
+    assert!(retry.duplicate);
+    assert_eq!(retry.message_id, completed.message_id);
+    assert_eq!(file_delivery_state(&mut db).await, (1, 1));
+}
+
+async fn file_delivery_state(db: &mut sqlx::SqliteConnection) -> (i64, i64) {
+    sqlx::query_as(
+        "SELECT count(m.id),count(i.message_id) FROM messages m
+         LEFT JOIN reasoning_inbox i ON i.message_id=m.id WHERE m.text='Synthetic file notice'",
+    )
+    .fetch_one(db)
+    .await
+    .unwrap()
+}
+
+#[tokio::test]
+async fn wait_deadline_runs_while_the_request_body_is_arriving() {
+    let (dir, state, _, token, _) = fixture().await;
+    let app = crate::router(state.with_mcp_oauth(dir.path()));
+    tokio::time::pause();
+    let received_at = Instant::now();
+    let body = Body::from_stream(async_stream::stream! {
+        tokio::time::sleep(Duration::from_secs(60)).await;
+        yield Ok::<_, Infallible>(modern_body("tools/call", "wait_for_reply",
+            json!({"thread_id":"thread-fixture","message_id":"fixture-message","timeout_seconds":45})).to_string());
+    });
+    let response = app
+        .oneshot(
+            Request::post(PATH)
+                .header("host", "localhost")
+                .header(header::AUTHORIZATION, format!("Bearer {token}"))
+                .header(header::CONTENT_TYPE, "application/json")
+                .body(body)
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(response.status(), StatusCode::REQUEST_TIMEOUT);
+    assert!(
+        (Duration::from_millis(44_999)..=Duration::from_secs(45)).contains(&received_at.elapsed())
+    );
+}
+
+#[tokio::test]
+async fn pinned_fixture_operation_errors_and_core_writes() {
+    let (dir, state, grant, token, conversation) = fixture().await;
+    let cases: Vec<Value> = serde_json::from_str(include_str!("operations.json")).unwrap();
+    let quota_case = cases
+        .iter()
+        .find(|case| case["tool"] == "get_provider_quotas")
+        .unwrap();
+    let snapshot = json!({"quota":{"codex":{},"claude":{},"staleAfterMs":21600000,
+        "generatedAt":quota_case["expected"]["snapshotGeneratedAt"]}});
+    let (state, quota) = quota_fixture(dir.path(), state, &grant.owner_id, snapshot).await;
+    let app = crate::router(state.clone().with_mcp_oauth(dir.path()));
+    let mut ids = std::collections::HashMap::<String, String>::new();
+    let mut sent = None;
+    for case in cases {
+        let tool = case["tool"].as_str().unwrap();
+        let mut input = case["input"].clone();
+        if let Some(actual) = input["message_id"].as_str().and_then(|id| ids.get(id)) {
+            input["message_id"] = actual.clone().into();
+        }
+        let deny_files = case["expected"]["error"] == "bridge_files_not_granted";
+        if deny_files {
+            state
+                .store
+                .mcp_upsert_grant(&Grant {
+                    files: FilePermission::None,
+                    ..grant.clone()
+                })
+                .await
+                .unwrap();
+        }
+        let (status, result) = request(
+            &app,
+            &token,
+            &modern("tools/call", tool),
+            &modern_body("tools/call", tool, input),
+        )
+        .await;
+        if deny_files {
+            state.store.mcp_upsert_grant(&grant).await.unwrap();
+        }
+        assert_eq!(status, 200, "{tool}: {result}");
+        let result = serde_json::from_str::<Value>(&result).unwrap();
+        let result = &result["result"];
+        let output =
+            serde_json::from_str::<Value>(result["content"][0]["text"].as_str().unwrap()).unwrap();
+        let mut expected = case["expected"].clone();
+        if case["isError"] == true {
+            assert_eq!(result["isError"], true, "{tool}");
+        } else {
+            assert_ne!(result["isError"], true, "{tool}: {result}");
+            assert_eq!(result["structuredContent"], output, "{tool}");
+            if matches!(tool, "comment_on_thread" | "send_message") {
+                let expected_id = expected["messageId"].as_str().unwrap();
+                let actual = output["messageId"].as_str().unwrap();
+                uuid::Uuid::parse_str(actual).unwrap();
+                let mapped = ids
+                    .entry(expected_id.into())
+                    .or_insert_with(|| actual.into());
+                assert_eq!(mapped.as_str(), actual, "{tool} retry");
+                expected["messageId"] = mapped.clone().into();
+                if tool == "send_message" {
+                    sent = Some(actual.to_owned());
+                }
+            }
+            if tool == "get_provider_quotas" {
+                let generated = output["generatedAt"]
+                    .as_str()
+                    .unwrap()
+                    .parse::<jiff::Timestamp>()
+                    .unwrap()
+                    .as_millisecond();
+                assert!((now_ms() - generated).abs() < 5_000);
+                expected["generatedAt"] = output["generatedAt"].clone();
+            }
+        }
+        assert_eq!(output, expected, "{tool}");
+    }
+    quota.abort();
+    let page = state
+        .store
+        .mcp_bridge_journal(&grant.owner_id, "", 100)
+        .await
+        .unwrap();
+    assert!(page
+        .events
+        .iter()
+        .any(|e| Some(e.message_id.as_str()) == sent.as_deref()));
+    let message = sent.unwrap();
+    let completed = accept_synthetic_reply(&state, &grant, &conversation, &message).await;
+    let (_, reply) = request(
+        &app,
+        &token,
+        &modern("tools/call", "wait_for_reply"),
+        &modern_body(
+            "tools/call",
+            "wait_for_reply",
+            json!({"thread_id":"thread-fixture","message_id":message,"timeout_seconds":1}),
+        ),
+    )
+    .await;
+    let answer = &serde_json::from_str::<Value>(&reply).unwrap()["result"]["structuredContent"];
+    assert_eq!(answer["status"], "answered", "{reply}");
+    assert_eq!(answer["reply"]["messageId"], completed);
+    assert_eq!(answer["reply"]["text"], "Synthetic accepted reply");
+    let payload = state
+        .store
+        .accepted_results_authenticated(&"ab".repeat(32), &conversation, 0, 1)
+        .await
+        .unwrap()
+        .results[0]
+        .payload_id
+        .clone()
+        .unwrap();
+    let cursor = state
+        .store
+        .mcp_bridge_journal(&grant.owner_id, "", 1)
+        .await
+        .unwrap()
+        .current_cursor;
+    let owner = orkestr_v2_contracts::OwnerId(grant.owner_id.parse().unwrap());
+    for _ in 0..2 {
+        state
+            .store
+            .remove_provider_payload(&owner, &conversation, &payload)
+            .await
+            .unwrap();
+    }
+    let (_, reply) = request(
+        &app,
+        &token,
+        &modern("tools/call", "read_changes"),
+        &modern_body("tools/call", "read_changes", json!({"cursor":cursor})),
+    )
+    .await;
+    let response: Value = serde_json::from_str(&reply).unwrap();
+    let changes = response["result"]["structuredContent"]["events"]
+        .as_array()
+        .unwrap();
+    assert_eq!(changes.len(), 1, "{reply}");
+    assert_eq!(changes[0]["type"], "message.deleted");
+    assert_eq!(changes[0]["messageId"], completed);
+}
+
+async fn accept_synthetic_reply(
+    state: &AppState,
+    grant: &Grant,
+    conversation: &ConversationId,
+    message: &str,
+) -> String {
+    use orkestr_v2_application::runtime::{
+        DispatchClaimResult, NativeSessionConfirmation, ProductionSupervisorConfig,
+        ProductionTakeover, ProviderEvent, ProviderEventInput, ProviderKind, RuntimeStore,
+    };
+    use orkestr_v2_contracts::{ExecutionAcceptanceRequest, OwnerId};
+    use orkestr_v2_store_sqlite::ExecutionConsumption;
+    let owner = OwnerId(grant.owner_id.parse().unwrap());
+    let worker = state
+        .store
+        .authorize_supervisor(
+            &"ab".repeat(32),
+            ProductionSupervisorConfig {
+                provider: ProviderKind::Codex,
+                namespace: "fixture-subscription".into(),
+                supervisor_key: "fixture-supervisor".into(),
+                takeover: ProductionTakeover::First,
+            },
+        )
+        .await
+        .unwrap();
+    let binding = worker
+        .ensure_role_bindings(&owner, conversation)
+        .await
+        .unwrap()
+        .deep;
+    let binding = worker
+        .confirm_native_session(NativeSessionConfirmation {
+            session_id: binding.session_id,
+            expected_generation: binding.generation,
+            native_session_id: "fixture-native".into(),
+            protocol_version: "codex-rpc-1".into(),
+            source_event_key: "fixture-ready".into(),
+        })
+        .await
+        .unwrap();
+    let claim = worker
+        .claim_next(
+            &owner,
+            conversation,
+            &binding.session_id,
+            Duration::from_secs(60),
+        )
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(claim.message_id.to_string(), message);
+    let run = worker
+        .admit_run(
+            &claim,
+            &binding.session_id,
+            binding.generation,
+            "fixture-run",
+        )
+        .await
+        .unwrap();
+    let DispatchClaimResult::Reserved(reservation) = worker
+        .claim_provider_dispatch(&run, "fixture-reserve")
+        .await
+        .unwrap()
+    else {
+        panic!("expected a dispatch reservation")
+    };
+    assert!(matches!(
+        worker.consume_execution(&reservation).await.unwrap(),
+        ExecutionConsumption::Dispatch(_)
+    ));
+    let mut completion = None;
+    for (index, event) in [
+        ProviderEvent::Started,
+        ProviderEvent::Progress("Synthetic accepted reply".into()),
+        ProviderEvent::CompletedProposal { synthetic: false },
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let admission = &run.provider;
+        completion = Some(
+            worker
+                .append_provider_event(
+                    &owner,
+                    admission,
+                    &ProviderEventInput {
+                        run_id: admission.run.run_id.clone(),
+                        session_id: admission.run.session_id.clone(),
+                        lease_generation: admission.run.lease_generation,
+                        dispatch_fence: admission.run.dispatch_fence,
+                        sequence: index as u64 + 1,
+                        event,
+                    },
+                )
+                .await
+                .unwrap()
+                .event_id,
+        );
+    }
+    let completion = completion.unwrap();
+    let status = state
+        .store
+        .execution_status(&owner, conversation)
+        .await
+        .unwrap()
+        .unwrap();
+    state
+        .store
+        .accept_execution(
+            &owner,
+            conversation,
+            &ExecutionAcceptanceRequest {
+                run_id: run.provider.run.run_id,
+                completion_event_id: completion.clone(),
+                expected_revision: status.revision,
+                request_key: "fixture-accept".into(),
+            },
+        )
+        .await
+        .unwrap();
+    completion.to_string()
+}
+
+async fn quota_fixture(
+    dir: &std::path::Path,
+    state: AppState,
+    owner: &str,
+    snapshot: Value,
+) -> (AppState, tokio::task::JoinHandle<()>) {
+    use std::os::unix::fs::OpenOptionsExt as _;
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let path = dir.join("quota.json");
+    serde_json::to_writer(
+        std::fs::OpenOptions::new().write(true).create_new(true).mode(0o600).open(&path).unwrap(),
+        &json!({"v1_url":format!("http://{}", listener.local_addr().unwrap()), "bearer_token":"a".repeat(24),
+            "owner_id":owner,"legacy_owner_id":"fixture-owner"}),
+    ).unwrap();
+    let mock = Router::new().route(
+        "/api/quota/providers",
+        get(move || async { axum::Json(snapshot) }),
+    );
+    let task = tokio::spawn(async move { axum::serve(listener, mock).await.unwrap() });
+    (state.with_provider_quota_file(&path).unwrap(), task)
+}

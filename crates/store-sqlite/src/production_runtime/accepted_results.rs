@@ -42,6 +42,30 @@ pub(crate) async fn accepted_quote(
         .await
 }
 
+pub(super) async fn accepted_visible_message_for_payload(
+    tx: &mut sqlx::SqliteConnection,
+    owner: &OwnerId,
+    conversation: &ConversationId,
+    payload: &PayloadId,
+) -> sqlx::Result<Option<String>> {
+    let accepted = accepted_sql();
+    sqlx::query_as::<_, (String, String)>(&format!(
+        "SELECT answer.completion_event_id,p.text FROM ({accepted} {ONE_CONVERSATION}) answer
+         JOIN production_payloads p ON p.id=answer.payload_id WHERE p.id=? AND p.text IS NOT NULL"
+    ))
+    .bind(owner.to_string())
+    .bind(conversation.to_string())
+    .bind(payload.to_string())
+    .fetch_optional(tx)
+    .await
+    .map(|pair| {
+        pair.and_then(|(id, text)| {
+            let visible = crate::mcp_oauth::js_trim(&text);
+            (!visible.is_empty() && visible != "NO_REPLY").then_some(id)
+        })
+    })
+}
+
 /// Accepted final payloads of a bounded set of owner-scoped opening runs.
 /// The ledger still checks each result against its request's conversation.
 pub(crate) async fn accepted_question_sources(

@@ -2,9 +2,12 @@
 //! provenance: it never admits input, starts execution or replays effects.
 //! Retires: W4-09
 use crate::*;
-use axum::extract::{
-    rejection::{JsonRejection, QueryRejection},
-    DefaultBodyLimit, Path, Query,
+use axum::{
+    extract::{
+        rejection::{JsonRejection, QueryRejection},
+        DefaultBodyLimit, Path, Query,
+    },
+    routing::put,
 };
 use orkestr_v2_store_sqlite::HistoryError;
 
@@ -27,6 +30,10 @@ pub(crate) fn router() -> Router<AppState> {
         .route(
             "/api/v2/conversations/{id}/archived-history/status",
             get(status),
+        )
+        .route(
+            "/api/v2/conversations/{id}/archived-history/mcp-visibility",
+            put(select_mcp_refresh),
         )
         .layer(DefaultBodyLimit::max(ARCHIVED_REQUEST_MAX))
 }
@@ -117,6 +124,22 @@ pub(crate) async fn status(
         .await
         .map_err(failure)?;
     Ok(Json(result).into_response())
+}
+
+async fn select_mcp_refresh(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    Path(id): Path<String>,
+    body: Result<Json<ArchivedMcpRefresh>, JsonRejection>,
+) -> Result<Response, Error> {
+    let (owner, credential) = owner_credential(&state, &headers).await?;
+    let Json(request) = body.map_err(|_| invalid())?;
+    let receipt = state
+        .store
+        .select_archived_mcp_refresh(&credential, &owner, &conversation(&id)?, &request)
+        .await
+        .map_err(failure)?;
+    Ok(Json(receipt).into_response())
 }
 
 pub(crate) async fn read(

@@ -1,0 +1,25 @@
+{
+  "additionalProperties": false,
+  "properties": {
+    "message_id": {
+      "maxLength": 128,
+      "minLength": 1,
+      "type": "string"
+    },
+    "thread_id": {
+      "maxLength": 128,
+      "minLength": 1,
+      "type": "string"
+    },
+    "timeout_seconds": {
+      "maximum": 45,
+      "minimum": 1,
+      "type": "integer"
+    }
+  },
+  "required": [
+    "thread_id",
+    "message_id"
+  ],
+  "type": "object"
+}

@@ -8,6 +8,8 @@ use orkestr_v2_contracts::{ledger::WhatsappLedgerReply, MessageRequest, OwnerInp
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(crate) enum IntakeRoute {
     Internal,
+    Mcp,
+    McpFile,
     Messages,
     WebComposer,
 }
@@ -110,7 +112,18 @@ pub(crate) async fn admit_with_request_source_in(
     let (input, reply_to) = resolved
         .as_ref()
         .map_or((input, reply_to), |(input, quote)| (input, quote.as_ref()));
-    let admission = admit_in_transaction(&mut *tx, owner, conversation, input).await?;
+    let admission = if matches!(route, IntakeRoute::Mcp | IntakeRoute::McpFile) {
+        super::admit_delegated_in_transaction(
+            &mut *tx,
+            owner,
+            conversation,
+            input,
+            route == IntakeRoute::McpFile,
+        )
+        .await?
+    } else {
+        admit_in_transaction(&mut *tx, owner, conversation, input).await?
+    };
     if let (Some((hash, kind, service)), false) = (source, admission.duplicate) {
         sqlx::query("INSERT INTO message_request_sources(message_id,owner_id,session_kind,credential_hash,service_credential_id,owner_input_source) VALUES(?,?,?,?,?,?)")
                 .bind(admission.receipt.message_id.to_string()).bind(owner.to_string())

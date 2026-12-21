@@ -57,7 +57,7 @@ def _v2_import(args):
     manifest, messages = v1_export.load(args.bundle)
     return _with_client(args, lambda client: history_import.import_thread(
         client, manifest, messages, args.thread, conversation=args.conversation,
-        create_name=args.create_name, apply=args.apply))
+        create_name=args.create_name, apply=args.apply, refresh_mcp_visibility=args.refresh_mcp_visibility))
 
 
 def _v2_status(args):
@@ -116,6 +116,8 @@ def parser():
     target.add_argument('--conversation')
     target.add_argument('--create-name')
     imp.add_argument('--apply', action='store_true')
+    imp.add_argument('--refresh-mcp-visibility', action='store_true',
+                     help='refresh delegated history from a new V1 export for an existing conversation')
     remote(imp)
     imp.set_defaults(run=_v2_import)
 
