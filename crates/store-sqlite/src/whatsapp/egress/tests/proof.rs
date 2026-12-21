@@ -752,3 +752,131 @@ async fn a_delegated_reply_is_planned_under_the_cut_and_refused_when_managed_wit
     .await;
     assert!(again.is_err(), "a send is planned at most once");
 }
+
+/// The full MCP-delegated acceptance path (`delegated::accepted`): planned
+/// under an open cut, refused for a managed binding outside any cut, and the
+/// plain send for an unmanaged one.
+#[tokio::test]
+async fn a_delegated_acceptance_is_planned_under_the_cut_or_refused_when_managed() {
+    use sqlx::sqlite::SqliteConnectOptions;
+    use sqlx::Connection;
+    for mode in ["plain", "managed_without_cut", "planned"] {
+        let case = Case::new().await;
+        match mode {
+            "managed_without_cut" => enroll(&case).await,
+            "planned" => {
+                enroll(&case).await;
+                let mut tx = case.store.begin_writer().await.unwrap();
+                open_whatsapp_export_cut_in(
+                    &mut tx,
+                    &case.route.account_id,
+                    7,
+                    MANIFEST,
+                    &[ExportCohort {
+                        route: case.route.clone(),
+                        legacy_thread: "v1-thread".into(),
+                        producer_starts: [
+                            ("legacy_outbox".into(), 1),
+                            ("legacy_rediscovery".into(), 0),
+                            ("core".into(), 0),
+                        ]
+                        .into(),
+                    }],
+                )
+                .await
+                .unwrap();
+                tx.commit().await.unwrap();
+            }
+            _ => {}
+        }
+        // The delegated run, grant and input the acceptance reads.
+        let mut db = SqliteConnection::connect_with(
+            &SqliteConnectOptions::new()
+                .filename(&case.db_path)
+                .foreign_keys(false),
+        )
+        .await
+        .unwrap();
+        let route = sqlx::query(
+            "SELECT context_id,incarnation_id,owner_id,conversation_id,permission_revision
+             FROM automatic_reply_routes WHERE id=?",
+        )
+        .bind(case.producer.route_id().to_string())
+        .fetch_one(&mut db)
+        .await
+        .unwrap();
+        let owner: String = route.get("owner_id");
+        let conversation: String = route.get("conversation_id");
+        let revision: i64 = route.get("permission_revision");
+        sqlx::query(
+            "INSERT INTO delegated_agent_grants(grant_id,owner_id,agent_id,client_id,client_name,
+               issuer,auth_method,observe,reply,message,whatsapp_read,origin,created_at_ms,expires_at_ms)
+             VALUES('grant-1',?,'agent','client','Client','orkestr','orkestr-oauth','\"all\"','\"all\"',
+               '\"all\"','[]','consent',1,32503680000000)",
+        )
+        .bind(&owner)
+        .execute(&mut db)
+        .await
+        .unwrap();
+        sqlx::query(
+            "INSERT INTO production_runs(id,context_id,incarnation_id,owner_id,conversation_id,session_id,
+               native_session_id,provider_kind,binding_generation,message_id,event_id,scope_sequence,
+               claim_generation,request_key,input_digest,lease_generation,dispatch_fence,lease_deadline_ms,
+               attempt,state,dispatch_state)
+             VALUES('run-1',?,?,?,?,'session-1','native-1','codex',1,'message-1','event-1',1,1,'key-1',
+               'digest-1',1,1,0,1,'starting','quarantined')",
+        )
+        .bind(route.get::<&str, _>("context_id"))
+        .bind(route.get::<&str, _>("incarnation_id"))
+        .bind(&owner)
+        .bind(&conversation)
+        .execute(&mut db)
+        .await
+        .unwrap();
+        sqlx::query(
+            "UPDATE automatic_reply_inputs SET source_namespace='b9e8a836-4197-4a2b-9533-645cfedd180a',
+               source_identity='message-1',provenance_json=?",
+        )
+        .bind(
+            json!({"grant":"grant-1","permissionRevision":revision,
+                   "binding":"fixture-binding","bindingGeneration":1})
+            .to_string(),
+        )
+        .execute(&mut db)
+        .await
+        .unwrap();
+        let mut tx = case.store.begin_writer().await.unwrap();
+        super::super::delegated::accepted(
+            &mut tx,
+            &owner,
+            &conversation,
+            "run-1",
+            "effect-1",
+            "hello",
+        )
+        .await
+        .unwrap();
+        tx.commit().await.unwrap();
+        let sends: i64 = sqlx::query_scalar("SELECT count(*) FROM whatsapp_sends")
+            .fetch_one(&mut db)
+            .await
+            .unwrap();
+        let plans: i64 =
+            sqlx::query_scalar("SELECT count(*) FROM whatsapp_export_plans WHERE producer='core'")
+                .fetch_one(&mut db)
+                .await
+                .unwrap();
+        let mapped: i64 = sqlx::query_scalar(
+            "SELECT count(*) FROM whatsapp_export_parts m JOIN whatsapp_sends s USING(send_id)
+             WHERE s.source_effect_id LIKE 'delegated-%'",
+        )
+        .fetch_one(&mut db)
+        .await
+        .unwrap();
+        match mode {
+            "plain" => assert_eq!((sends, plans, mapped), (1, 0, 0), "{mode}"),
+            "managed_without_cut" => assert_eq!((sends, plans, mapped), (0, 0, 0), "{mode}"),
+            _ => assert_eq!((sends, plans, mapped), (1, 1, 1), "{mode}"),
+        }
+    }
+}

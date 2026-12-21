@@ -9,19 +9,21 @@
 //! disconnect retires the grant and the attempt becomes `terminal_unknown`,
 //! which is never dispatched again.
 
-use super::authority::short;
+use super::authority::{short, EgressAuthority};
 use super::EgressHandle;
 use crate::whatsapp::automatic_reply_transport::ReplyTransport;
 use crate::whatsapp::leaf_link::LeafLinks;
 use orkestr_v2_application::runtime::RuntimeStoreError;
 use orkestr_v2_store_sqlite::whatsapp_egress::DispatchCandidate;
-use orkestr_v2_store_sqlite::Store;
+use orkestr_v2_store_sqlite::{AutomaticReplyProducer, Store};
 use std::collections::BTreeSet;
 use std::time::Duration;
 use tokio::sync::watch;
 
 pub(super) const TICK: Duration = Duration::from_millis(250);
 const PAGE: u16 = 64;
+/// Pages one pass may read while refused bindings are skipped.
+const MAX_PAGES: usize = 16;
 
 /// Why a send is held back before any attempt is reserved.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
@@ -84,6 +86,47 @@ impl Dispatcher {
         }
     }
 
+    /// The sends this pass may dispatch, each with its binding's producer.
+    /// A refused binding keeps its queued send, so it is excluded from the
+    /// next page: a page full of held bindings must not hide the sends behind it.
+    async fn admitted<'a>(
+        &mut self,
+        authority: &'a EgressAuthority,
+    ) -> Result<Vec<(DispatchCandidate, &'a AutomaticReplyProducer)>, RuntimeStoreError> {
+        let mut held: Vec<String> = Vec::new();
+        let mut admitted = Vec::new();
+        for _ in 0..MAX_PAGES {
+            let page = self
+                .store
+                .whatsapp_dispatch_candidates(self.shared.account(), PAGE, &held)
+                .await?;
+            let full = page.len() >= usize::from(PAGE);
+            let mut refused = false;
+            for candidate in page {
+                let binding = candidate.scope.binding_id.clone();
+                let refusal = match self.admit(&candidate).await {
+                    Err(refusal) => Some(refusal),
+                    Ok(()) => match authority.producer(&binding) {
+                        Some(producer) => {
+                            admitted.push((candidate, producer));
+                            None
+                        }
+                        None => Some(Refusal::RouteUnbound),
+                    },
+                };
+                if let Some(refusal) = refusal {
+                    self.report(&binding, refusal);
+                    held.push(binding);
+                    refused = true;
+                }
+            }
+            if !(full && refused) {
+                break;
+            }
+        }
+        Ok(admitted)
+    }
+
     /// One pass; returns the number of sends handed to the leaf.
     pub(super) async fn pass(&mut self) -> usize {
         let Some(authority) = self.shared.authority() else {
@@ -100,11 +143,7 @@ impl Dispatcher {
         let Some(peer) = link.sender_peer() else {
             return 0;
         };
-        let candidates = match self
-            .store
-            .whatsapp_dispatch_candidates(self.shared.account(), PAGE)
-            .await
-        {
+        let candidates = match self.admitted(authority.as_ref()).await {
             Ok(candidates) => candidates,
             Err(error) => {
                 eprintln!("whatsapp_egress candidates_unavailable reason={error:?}");
@@ -112,16 +151,8 @@ impl Dispatcher {
             }
         };
         let mut sent = 0;
-        for candidate in candidates {
+        for (candidate, producer) in candidates {
             let binding = candidate.scope.binding_id.clone();
-            if let Err(refusal) = self.admit(&candidate).await {
-                self.report(&binding, refusal);
-                continue;
-            }
-            let Some(producer) = authority.producer(&binding) else {
-                self.report(&binding, Refusal::RouteUnbound);
-                continue;
-            };
             let transport = ReplyTransport::new(
                 &self.store,
                 authority.store(),

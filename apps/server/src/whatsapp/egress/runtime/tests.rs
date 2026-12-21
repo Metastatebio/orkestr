@@ -227,6 +227,45 @@ impl Harness {
         ids.into_iter().next().unwrap()
     }
 
+    /// `count` queued sends of bindings outside the manifest, older than
+    /// anything else: the dispatcher refuses them and they stay queued.
+    async fn add_held_sends(&self, count: usize) {
+        let mut db = self.db().await;
+        let mut tx = db.begin().await.unwrap();
+        for n in 0..count {
+            for sql in [
+                "INSERT INTO whatsapp_ingress_bindings(binding_id,account_id,chat_id,chat_kind,owner_id,
+                    conversation_id,state,pending_limit)
+                 SELECT 'held-'||?1,account_id,'held-'||?1||'@g.us',chat_kind,owner_id,conversation_id,
+                    'enabled',8 FROM whatsapp_ingress_bindings WHERE binding_id=?2",
+                "INSERT INTO whatsapp_egress_bindings(binding_id,owner_id,conversation_id,account_id,
+                    chat_id,chat_kind,generation,enabled)
+                 SELECT 'held-'||?1,owner_id,conversation_id,account_id,'held-'||?1||'@g.us',chat_kind,1,1
+                 FROM whatsapp_egress_bindings WHERE binding_id=?2",
+                "INSERT INTO automatic_reply_inputs(id,owner_id,conversation_id,source_namespace,
+                    source_identity,provenance_json,dormant,held)
+                 SELECT 'held-input-'||?1,owner_id,conversation_id,'fixture','held-'||?1,'{}',0,0
+                 FROM whatsapp_ingress_bindings WHERE binding_id=?2",
+                "INSERT INTO whatsapp_sends(send_id,binding_id,binding_generation,permission_revision,
+                    automatic_reply_input_id,owner_id,conversation_id,account_id,chat_id,chat_kind,
+                    source_effect_id,part_index,sequence,action_json,action_sha256,state,created_ms,updated_ms)
+                 SELECT 'held-send-'||?1,'held-'||?1,1,0,'held-input-'||?1,owner_id,conversation_id,
+                    account_id,'held-'||?1||'@g.us',chat_kind,'held-effect-'||?1,0,1,
+                    '{\"type\":\"message\",\"text\":\"held\"}',?3,'queued',1000,1000
+                 FROM whatsapp_egress_bindings WHERE binding_id=?2",
+            ] {
+                sqlx::query(sql)
+                    .bind(n as i64)
+                    .bind(BINDING)
+                    .bind("e".repeat(64))
+                    .execute(&mut *tx)
+                    .await
+                    .unwrap();
+            }
+        }
+        tx.commit().await.unwrap();
+    }
+
     async fn sends(&self) -> BTreeMap<String, i64> {
         self.store
             .whatsapp_route_report(ACCOUNT)
@@ -1049,7 +1088,6 @@ async fn a_chat_created_after_the_cut_gets_its_own_route_and_grant() {
     let authority = wait_authority(&route).await;
     let shared = route.egress().unwrap().shared().clone();
 
-    register_default_egress_policy(ACCOUNT, None);
     assert!(!whatsapp_chat_enrollable(&h.store, ACCOUNT).await.unwrap());
 
     let template: ManifestEgressPolicy = serde_json::from_value(json!({
@@ -1108,6 +1146,26 @@ async fn a_chat_created_after_the_cut_gets_its_own_route_and_grant() {
         .unwrap();
     assert!(authority.producer("fixture-binding-new").is_some());
     assert!(shared.bindings().contains_key("fixture-binding-new"));
-    register_default_egress_policy(ACCOUNT, None);
+    route.shutdown().await;
+}
+
+#[tokio::test]
+async fn refused_bindings_do_not_starve_the_candidate_page() {
+    let h = Harness::new().await;
+    let route = h.start().await;
+    let authority = wait_authority(&route).await;
+    h.grant(&route, &authority).await;
+    // More refused sends than one page holds, all older than the valid one.
+    h.add_held_sends(70).await;
+    let id = h.queue_planned(&authority, 1, "behind the held ones").await;
+    let (mut leaf, _) = h.connect().await;
+    let send = next_send(&mut leaf).await;
+    assert_eq!(send["send_id"].as_str(), Some(id.as_str()));
+    report(&mut leaf, accepted(&send, "true_fixture_PG")).await;
+    until(&h, "accepted", 1).await;
+    // The held sends were never written and stay queued.
+    assert_eq!(h.sends().await.get("queued").copied(), Some(70));
+    quiet(&mut leaf, 800).await;
+    drop(leaf);
     route.shutdown().await;
 }
