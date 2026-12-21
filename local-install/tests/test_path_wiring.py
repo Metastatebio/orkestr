@@ -20,7 +20,7 @@ import recovery
 
 class PathWiringTests(unittest.TestCase):
     def setUp(self):
-        self.temp = tempfile.TemporaryDirectory(prefix="v2-path-wiring-")
+        self.temp = tempfile.TemporaryDirectory(prefix="v2-path-wiring-", dir="/tmp")
         self.addCleanup(self.temp.cleanup)
         self.root = Path(self.temp.name).resolve()
         self.target = self.root / "new-home"

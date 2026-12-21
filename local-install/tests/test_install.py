@@ -25,7 +25,7 @@ SPEC.loader.exec_module(builder)
 
 class InstallTests(unittest.TestCase):
     def setUp(self):
-        self.temp = tempfile.TemporaryDirectory(prefix="v2-install-fixture-")
+        self.temp = tempfile.TemporaryDirectory(prefix="v2-install-fixture-", dir="/tmp")
         self.addCleanup(self.temp.cleanup)
         self.root = Path(self.temp.name).resolve()
         self.binary = self.root / "fake-server"
@@ -107,6 +107,21 @@ class InstallTests(unittest.TestCase):
         report = subprocess.run([str(entrypoint), "doctor", "--home", str(at_limit)],
                                 capture_output=True, text=True, timeout=5, check=True)
         self.assertEqual(json.loads(report.stdout)["home"], str(at_limit))
+
+    def test_overlong_control_path_is_refused_before_port_probe_or_home_creation(self):
+        short = tempfile.TemporaryDirectory(prefix="v2i-", dir="/tmp")
+        self.addCleanup(short.cleanup)
+        base = Path(os.path.realpath(short.name))
+        overhead = len(os.fsencode(base / "control/launcher.sock")) + 1
+        over_limit = base / ("x" * (100 - overhead))
+        self.assertEqual(len(os.fsencode(over_limit / "control/launcher.sock")), 100)
+        self.port.stop()
+        self.addCleanup(self.port.start)
+        with patch.object(state, "free_port", side_effect=AssertionError("free_port ran before control_path")) as probe:
+            with self.assertRaisesRegex(RuntimeError, "home too long for portable POSIX control socket"):
+                state.initialize(over_limit, self.package, 48123)
+        probe.assert_not_called()
+        self.assertFalse(over_limit.exists())
 
     def test_root_refusal(self):
         with patch.object(os, "getuid", return_value=0), self.assertRaisesRegex(RuntimeError, "unprivileged"):
