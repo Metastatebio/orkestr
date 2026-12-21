@@ -184,43 +184,21 @@ async fn reset(
         )
         .await
         .map_err(failure)?;
-    let broker = state.desktop_broker.as_ref().ok_or_else(unavailable)?;
-    // A Core lease: Core is the lease authority, so Core checks the holder's lease itself (live,
-    // not expired, not idle) and asks the browser engine for the fixed restart without the
-    // token; the older runtime restarts a Core desk only for Core's operator credential.
-    let core = crate::desktop_authority::core_lease(&fence.v1_lease_id);
-    if core {
-        state
-            .store
-            .core_desktop_lease_live(
-                DesktopCaller::Owner {
-                    credential: &credential,
-                    owner: &owner,
-                },
-                &conversation,
-                &slug,
-                &request.fencing_token,
-                crate::desktop_http::idle_cutoff(crate::desktop_http::row_idle_release_ms(
-                    &state, &slug,
-                )),
-            )
-            .await
-            .map_err(|_| {
-                Error(
-                    StatusCode::CONFLICT,
-                    "desktop_lease_lost",
-                    "Desktop lease is no longer held",
-                )
-            })?;
+    if crate::desktop_authority::core_lease(&fence.v1_lease_id) {
+        return Err(Error(
+            StatusCode::CONFLICT,
+            "desktop_reset_core_lease",
+            "Reset is unavailable while Core owns the desktop lease",
+        ));
     }
+    let broker = state.desktop_broker.as_ref().ok_or_else(unavailable)?;
     let shared = state
         .store
         .desktop_sharing(&credential, &owner)
         .await
         .map_err(failure)?
         .share_all_desks;
-    if !core
-        && !shared
+    if !shared
         && !broker
             .granted_slugs(&fence.v1_thread_id)
             .await
@@ -233,18 +211,14 @@ async fn reset(
             "Desk access has changed",
         ));
     }
-    // Fixed restart only. V1 rechecks the current lease/token (its own leases) and lifecycle
+    // Fixed restart only. V1 rechecks the current lease/token and lifecycle
     // policy; no force, cleanup, arbitrary URL, or client-selected thread.
     let (status, _) = broker
         .write_within(
             std::time::Duration::from_secs(45),
             "POST",
             &format!("/api/browsers/{slug}/restart"),
-            if core {
-                json!({"threadId":fence.v1_thread_id})
-            } else {
-                json!({"threadId":fence.v1_thread_id,"fencingToken":request.fencing_token})
-            },
+            json!({"threadId":fence.v1_thread_id,"fencingToken":request.fencing_token}),
             1024 * 1024,
         )
         .await
