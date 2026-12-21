@@ -1,5 +1,5 @@
 //! Accepted replies retain canonical provenance, without inventing chat messages.
-use orkestr_v2_contracts::{AcceptedResult, AcceptedResults, ProviderPayload};
+use orkestr_v2_contracts::{AcceptedResult, AcceptedResults, ProviderPayload, RunUpdate};
 
 pub fn valid_page(page: &AcceptedResults, conversation: &str, after: i64) -> bool {
     after >= 0
@@ -65,4 +65,34 @@ pub fn bound_payload(row: &AcceptedResult, conversation: &str, payload: &Provide
         && payload.conversation_id.to_string() == conversation
         && payload.run_id == row.run_id
         && row.payload_id.as_ref() == Some(&payload.payload_id)
+}
+
+/// Reply and update rows used by the transcript and its payload reader.
+pub struct RowProjection {
+    pub replies: Vec<AcceptedResult>,
+    pub updates: Vec<RunUpdate>,
+    pub update_reader_rows: Vec<AcceptedResult>,
+}
+
+pub fn project_rows(
+    mut replies: Vec<AcceptedResult>,
+    anchored_reply: Option<&AcceptedResult>,
+    updates: &[RunUpdate],
+    oldest_input: Option<i64>,
+) -> RowProjection {
+    if let Some(reply) = anchored_reply {
+        if !replies
+            .iter()
+            .any(|row| row.acceptance_sequence == reply.acceptance_sequence)
+        {
+            replies.push(reply.clone());
+        }
+    }
+    let updates = crate::run_updates::shown(updates, &replies, oldest_input);
+    let update_reader_rows = updates.iter().map(crate::run_updates::reader_row).collect();
+    RowProjection {
+        replies,
+        updates,
+        update_reader_rows,
+    }
 }
