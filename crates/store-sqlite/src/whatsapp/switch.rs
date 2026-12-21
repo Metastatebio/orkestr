@@ -14,7 +14,9 @@ use std::collections::{BTreeMap, BTreeSet};
 
 mod binding;
 pub(super) mod owner;
+mod policies;
 pub use binding::{BindingEnrollment, EnrolledBinding};
+pub use policies::{ManifestEgressPolicy, PolicyEnrollment};
 #[cfg(test)]
 mod tests;
 
@@ -55,6 +57,9 @@ pub struct ManifestBinding {
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub label_owner: bool,
     pub aliases: Vec<ManifestAlias>,
+    /// The reviewed egress policy Core enrolls when it takes the binding over.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub egress_policy: Option<ManifestEgressPolicy>,
 }
 
 #[derive(Clone, Copy, Debug, Deserialize, Serialize, PartialEq, Eq)]
@@ -244,6 +249,10 @@ impl RouteManifest {
                     .is_some_and(|path| !super::chat_rules::valid_path(path))
                 || binding.aliases.is_empty()
                 || binding.aliases.len() > MAX_ALIASES
+                || binding
+                    .egress_policy
+                    .as_ref()
+                    .is_some_and(|policy| !policy.valid())
             {
                 return Err(StoreError::Invalid);
             }

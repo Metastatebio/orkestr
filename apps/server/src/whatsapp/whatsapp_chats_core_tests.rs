@@ -218,6 +218,7 @@ async fn core_fixture() -> CoreFixture {
             attachments_enabled: true,
             instructions_path: None,
             label_owner: false,
+            egress_policy: None,
             aliases: vec![ManifestAlias {
                 sender_id: "synthetic-owner".into(),
                 participant_id: OWNER_PARTICIPANT.into(),

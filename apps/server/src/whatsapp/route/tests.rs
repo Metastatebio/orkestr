@@ -495,3 +495,49 @@ async fn route_listener_posts_the_expired_unknown_without_a_later_send() {
     assert_eq!(count().await.unwrap(), 1);
     route.shutdown().await;
 }
+
+#[tokio::test]
+async fn the_cut_enrolls_manifest_policies_and_a_legacy_start_does_not() {
+    let f = Fixture::new().await;
+    let path = f.pki.path("manifest.json");
+    let mut manifest: Value = serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
+    manifest["bindings"][0]["egress_policy"] = json!({
+        "selector_sha256": "c".repeat(64), "owner_only_verified": true,
+        "has_listed_participants": false, "progress_updates": true, "deep_heartbeat": true,
+        "work_notices": false, "deep_updates": null, "local_reply_mirror": true,
+        "connected_assistant_label": null, "goal_footer_default": false,
+        "reply_prefix": "fixture:", "max_reply_chars": null, "append_debug_footer": true,
+        "footer_suppressed": false, "acknowledgement": null
+    });
+    std::fs::write(&path, manifest.to_string()).unwrap();
+    let scope = orkestr_v2_store_sqlite::whatsapp_egress::SendScope {
+        binding_id: "fixture-binding".into(),
+        account_id: ACCOUNT.into(),
+        chat_id: CHAT.into(),
+        chat_kind: "group".into(),
+    };
+
+    f.select("legacy");
+    f.start().await.shutdown().await;
+    assert_eq!(f.owner().await.as_deref(), Some("legacy"));
+    let policy = f.store.whatsapp_egress_policy(&scope).await.unwrap();
+    assert_eq!(policy.revision, 0);
+
+    f.select("core");
+    let route = f.start().await;
+    assert!(route.listening());
+    let policy = f.store.whatsapp_egress_policy(&scope).await.unwrap();
+    assert_eq!(policy.revision, 1);
+    assert_eq!(
+        policy.settings.presentation.reply_prefix.as_deref(),
+        Some("fixture:")
+    );
+    route.shutdown().await;
+    // A restart keeps the enrolled policy.
+    let route = f.start().await;
+    assert_eq!(
+        f.store.whatsapp_egress_policy(&scope).await.unwrap(),
+        policy
+    );
+    route.shutdown().await;
+}

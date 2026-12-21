@@ -104,6 +104,7 @@ pub(crate) fn binding(
         attachments_enabled: config.attachments(),
         instructions_path: None,
         label_owner: false,
+        egress_policy: None,
         aliases: config
             .allowed_principals()
             .iter()

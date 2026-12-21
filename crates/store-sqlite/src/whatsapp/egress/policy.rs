@@ -51,7 +51,7 @@ impl Default for EgressPresentation {
 }
 
 impl EgressPresentation {
-    fn valid(&self) -> bool {
+    pub(crate) fn valid(&self) -> bool {
         self.connected_assistant_label
             .as_ref()
             .is_none_or(|value| (1..=40).contains(&value.chars().count()))
@@ -171,6 +171,57 @@ pub async fn enroll_whatsapp_egress_policy_in(
     };
     write_policy(tx, &binding, revision, settings, &reviewed).await?;
     Ok(revision)
+}
+
+/// Re-enroll the reviewed policy with a new switch point when Core takes a
+/// binding over again: the next revision, in the switch's writer transaction.
+/// Queued sends of the binding are refused like on any policy write.
+pub(crate) async fn restart_whatsapp_egress_policy_in(
+    tx: &mut SqliteConnection,
+    route: &SendScope,
+    settings: &EgressSettings,
+    selector_digest: &str,
+) -> Result<i64> {
+    if !valid_digest(selector_digest) || !settings.presentation.valid() {
+        return Err(RuntimeStoreError::InvalidInput);
+    }
+    let binding = binding_in(tx, route).await?;
+    let current = policy_in(tx, &binding).await?;
+    if current.revision == 0 {
+        return Err(RuntimeStoreError::Fenced);
+    }
+    let revision = next_revision(current.revision)?;
+    let reviewed = canonical_digest(&(1, selector_digest, settings))?;
+    write_policy(tx, &binding, revision, settings, &reviewed).await?;
+    Ok(revision)
+}
+
+/// The stored policy of the binding's current generation and its reviewed
+/// selector digest, if any.
+pub(crate) async fn whatsapp_egress_policy_in(
+    tx: &mut SqliteConnection,
+    route: &SendScope,
+) -> Result<(EgressPolicy, Option<String>)> {
+    let binding = binding_in(tx, route).await?;
+    let policy = policy_in(tx, &binding).await?;
+    let digest: Option<String> = sqlx::query_scalar(
+        "SELECT reviewed_selector_digest FROM whatsapp_egress_policies
+         WHERE binding_id=? AND binding_generation=?",
+    )
+    .bind(&route.binding_id)
+    .bind(binding.get::<i64, _>("generation"))
+    .fetch_optional(tx)
+    .await
+    .map_err(db)?;
+    Ok((policy, digest))
+}
+
+/// The digest `enroll_whatsapp_egress_policy_in` stores for a reviewed policy.
+pub(crate) fn reviewed_policy_digest(
+    selector_digest: &str,
+    settings: &EgressSettings,
+) -> Result<String> {
+    canonical_digest(&(1, selector_digest, settings))
 }
 
 impl Store {

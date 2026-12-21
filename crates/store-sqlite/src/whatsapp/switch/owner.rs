@@ -1,5 +1,6 @@
 //! Account-wide ownership moves and the fences applied at handoff.
-use super::{epoch_after, scalar, wire_id, RouteOwner, SwitchOutcome};
+use super::policies::{enroll_manifest_policies_in, PolicyEnrollment};
+use super::{epoch_after, scalar, wire_id, RouteManifest, RouteOwner, SwitchOutcome};
 use crate::whatsapp::egress::{retire_sender, SenderPeer};
 use crate::{db, Store};
 use orkestr_v2_application::{runtime::RuntimeStoreError, Result, StoreError};
@@ -31,6 +32,26 @@ impl Store {
         let outcome = switch_route(&mut tx, account_id, from, to).await?;
         tx.commit().await.map_err(db)?;
         Ok(outcome)
+    }
+
+    /// Give the manifest's account to Core and enroll the manifest's egress
+    /// policies in the same transaction. A refused move writes nothing.
+    pub async fn switch_whatsapp_route_to_core(
+        &self,
+        manifest: &RouteManifest,
+    ) -> Result<(SwitchOutcome, PolicyEnrollment)> {
+        manifest.validate()?;
+        let account = manifest.account_id.as_str();
+        let mut tx = self.pool.begin_with("BEGIN IMMEDIATE").await.map_err(db)?;
+        let outcome = switch_route(&mut tx, account, RouteOwner::Legacy, RouteOwner::Core).await?;
+        let moved = match outcome {
+            SwitchOutcome::Switched { .. } => true,
+            SwitchOutcome::Unchanged { .. } => false,
+            SwitchOutcome::Refused { .. } => return Ok((outcome, PolicyEnrollment::default())),
+        };
+        let policies = enroll_manifest_policies_in(&mut tx, manifest, moved).await?;
+        tx.commit().await.map_err(db)?;
+        Ok((outcome, policies))
     }
 
     /// Retire the previous process's grants and reverse every Core-owned route

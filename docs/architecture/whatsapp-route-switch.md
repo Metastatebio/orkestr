@@ -30,7 +30,8 @@ defines its schema.
   leaf pin rotation. Enrollment disables the transport under a Legacy owner,
   including an already enabled row. Check configured chat rules are readable
   as Core. Retire the previous process's sender grant
-  and bind the listener. Then move ownership to Core and drain held inputs.
+  and bind the listener. Then move ownership to Core, enroll the manifest's
+  egress policies in the same transaction (below) and drain held inputs.
 - **Legacy startup.** Read the selector's mode and reverse every
   Core-owned account in one transaction, retiring previous sender grants first.
   This step runs before Core reads the manifest and works without listener
@@ -54,6 +55,33 @@ reason=<code>`. Codes include `config_invalid`, `manifest_invalid`,
 `concurrent_switch`, `disabled` and `store_unavailable`. A drain error emits
 `ALERT whatsapp_route_drain_failed binding=<id8>` and the listener stays up.
 A failure to list bindings emits the same alert with `binding=unknown`.
+
+## Egress policies
+
+A manifest binding can carry `egress_policy`: the reviewed audience bits and
+presentation of its adapter binding and relay group, and the SHA-256 of the
+reviewed adapter selector (`ManifestEgressPolicy` in the
+[route switch Store module](../../crates/store-sqlite/src/whatsapp/switch/policies.rs)).
+All of its fields are required; optional values are `null`. The field
+contributes to the manifest digest only when present.
+
+Core enrolls the policies in the transaction that gives it the account, never
+under a Legacy owner. The switch point is the conversation's latest message
+sequence and the current time; observers adopt nothing at or before it, so
+nothing Legacy answered is answered again.
+
+- A binding without a policy for its generation gets revision 1, or the next
+  revision after an earlier generation's.
+- A new Legacy-to-Core move with a stored policy enrolls the reviewed policy
+  again under the next revision with a fresh switch point.
+- A restart while Core owns the account keeps the stored policy. A stored
+  policy that differs from the manifest is kept and alerted, never
+  overwritten.
+
+The line `whatsapp_egress policies created=… restarted=… kept=… drifted=…
+missing=…` follows the route line. Each missing or differing binding emits
+`ALERT whatsapp_egress_policy_missing|drifted binding=<id8>`. The egress
+runtime refuses to send for a manifest binding without a policy.
 
 ## Fences and recovery
 

@@ -11,7 +11,7 @@ use crate::whatsapp::leaf_link::LeafHandle;
 use crate::whatsapp::listener::{ListenerConfig, WhatsAppListener};
 use orkestr_v2_application::{Result as StoreResult, StoreError};
 use orkestr_v2_store_sqlite::whatsapp_switch::{
-    EnrollReceipt, ReversalOutcome, RouteManifest, RouteOwner, SwitchOutcome,
+    EnrollReceipt, PolicyEnrollment, ReversalOutcome, RouteManifest, RouteOwner, SwitchOutcome,
 };
 use orkestr_v2_store_sqlite::Store;
 use serde::Deserialize;
@@ -346,17 +346,24 @@ async fn apply_core(
     )
     .await
     .map_err(|_| "listener_failed")?;
-    let switched =
-        retry_store(|| store.switch_whatsapp_route(account, RouteOwner::Legacy, RouteOwner::Core))
-            .await;
+    let switched = retry_store(|| store.switch_whatsapp_route_to_core(&manifest)).await;
     let counts = match switched {
-        Ok(SwitchOutcome::Switched {
-            cancelled_sends,
-            unsettled_ingress,
-            ..
-        }) => Ok((cancelled_sends, unsettled_ingress)),
-        Ok(SwitchOutcome::Unchanged { .. }) => Ok((0, 0)),
-        Ok(SwitchOutcome::Refused { reason }) => Err(reason),
+        Ok((
+            SwitchOutcome::Switched {
+                cancelled_sends,
+                unsettled_ingress,
+                ..
+            },
+            policies,
+        )) => {
+            log_policies(&policies);
+            Ok((cancelled_sends, unsettled_ingress))
+        }
+        Ok((SwitchOutcome::Unchanged { .. }, policies)) => {
+            log_policies(&policies);
+            Ok((0, 0))
+        }
+        Ok((SwitchOutcome::Refused { reason }, _)) => Err(reason),
         Err(error) => Err(switch_error(error)),
     };
     let (cancelled_sends, unsettled_ingress) = match counts {
@@ -379,6 +386,28 @@ async fn apply_core(
         Some(listener),
         Some(egress),
     ))
+}
+
+/// One line for the manifest's egress policies, and one alert per binding
+/// whose policy is missing or differs from the stored one.
+fn log_policies(policies: &PolicyEnrollment) {
+    eprintln!(
+        "whatsapp_egress policies created={} restarted={} kept={} drifted={} missing={}",
+        policies.created,
+        policies.restarted,
+        policies.kept,
+        policies.drifted.len(),
+        policies.missing.len()
+    );
+    for (reason, bindings) in [
+        ("missing", &policies.missing),
+        ("drifted", &policies.drifted),
+    ] {
+        for binding in bindings {
+            let short: String = binding.chars().take(8).collect();
+            eprintln!("ALERT whatsapp_egress_policy_{reason} binding={short}");
+        }
+    }
 }
 
 fn switch_error(error: StoreError) -> &'static str {
