@@ -50,6 +50,7 @@ async fn owner_input(lab: &Lab, key: &str, words: &str) -> Uuid {
                 continuation_source_run_id: None,
                 author: Some(InputAuthor::Owner),
                 retry_of: None,
+                local_origin: None,
                 whatsapp_ledger_reply: None,
                 owner_input_source: Some(OwnerInputSource::WebComposer),
             },

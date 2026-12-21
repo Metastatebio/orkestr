@@ -175,6 +175,63 @@ impl NativeAttachHolds {
         })
     }
 
+    /// Recent Root-written receipts, including intervals entirely between observer passes.
+    pub(crate) fn intervals(
+        &self,
+        conversation: &ConversationId,
+        now_ms: i64,
+    ) -> std::io::Result<Vec<orkestr_v2_store_sqlite::whatsapp_egress::NativeHoldInterval>> {
+        use orkestr_v2_store_sqlite::whatsapp_egress::NativeHoldInterval;
+
+        crate::release_interruption::protected_directory(&self.dir, self.owner_uid)
+            .map_err(|_| std::io::Error::other(REFUSED))?;
+        let prefix = format!("{conversation}.hold-");
+        // The largest permitted input age is seven days. Include the
+        // longest attach that could overlap its admission.
+        let after = now_ms.saturating_sub(7 * 24 * 60 * 60 * 1000 + MAX_HOLD_AGE_MS);
+        let mut intervals = Vec::new();
+        for entry in std::fs::read_dir(&self.dir)? {
+            let name = entry?.file_name();
+            let Some(start) = name
+                .to_str()
+                .and_then(|name| name.strip_prefix(&prefix)?.strip_suffix(".json"))
+                .and_then(|id| id.parse::<i64>().ok())
+                .filter(|start| *start > after && *start <= now_ms.saturating_add(CLOCK_SKEW_MS))
+            else {
+                continue;
+            };
+            let name = name.to_str().expect("checked filename");
+            let Some(raw) =
+                crate::release_interruption::read_root_record(&self.dir, self.owner_uid, name)
+                    .map_err(|_| std::io::Error::other(REFUSED))?
+            else {
+                continue;
+            };
+            let interval: NativeHoldInterval =
+                serde_json::from_slice(&raw).map_err(|_| std::io::Error::other(REFUSED))?;
+            if interval.started_ms != start || &interval.conversation_id != conversation {
+                return Err(std::io::Error::other(REFUSED));
+            }
+            intervals.push(interval);
+        }
+        // An older Root helper writes only the current hold. Make that active
+        // interval visible from the same authority during an upgrade.
+        if let Some(active) = self.active(conversation, now_ms) {
+            if !intervals
+                .iter()
+                .any(|receipt| receipt.started_ms == active.acquired_at_ms)
+            {
+                intervals.push(NativeHoldInterval {
+                    conversation_id: conversation.clone(),
+                    started_ms: active.acquired_at_ms,
+                    expires_ms: active.expires_at_ms,
+                    released_ms: None,
+                });
+            }
+        }
+        Ok(intervals)
+    }
+
     /// The conversation's last ended attach, or None.
     pub(crate) fn ended(&self, conversation: &ConversationId, now_ms: i64) -> Option<Ended> {
         let raw = self.read(conversation, "ended.json", now_ms)?;

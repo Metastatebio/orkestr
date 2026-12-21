@@ -1,0 +1,32 @@
+#!/usr/bin/python3 -ISB
+"""Return the exact bytes of the read-only coordinator lane export."""
+
+import json
+import os
+import pwd
+import stat
+
+MAX_FILE_BYTES = 2_000_000
+
+
+def read_lanes(path):
+    owners = {0}
+    try:
+        owners.add(pwd.getpwnam("orkestr").pw_uid)
+    except KeyError:
+        pass
+    try:
+        fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK | os.O_CLOEXEC)
+        with os.fdopen(fd, "rb") as stream:
+            info = os.fstat(stream.fileno())
+            if (not stat.S_ISREG(info.st_mode) or info.st_uid not in owners
+                    or info.st_mode & 0o022 or not 1 <= info.st_size <= MAX_FILE_BYTES):
+                return None
+            raw = stream.read(MAX_FILE_BYTES + 1)
+            return raw.hex() if len(raw) == info.st_size else None
+    except OSError:
+        return None
+
+
+if __name__ == "__main__":
+    print(json.dumps({"file": read_lanes("/areas/coordinator-lanes/lanes.json")}))

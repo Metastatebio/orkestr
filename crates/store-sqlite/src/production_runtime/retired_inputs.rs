@@ -25,6 +25,7 @@ impl Store {
             || request.reason == InputDisposition::COORDINATOR_ATTACHED
             || request.reason == WHATSAPP_TASK_SOURCE
             || request.reason == WHATSAPP_GOAL_SOURCE
+            || request.reason == crate::whatsapp_ingress::command::WHATSAPP_COMMAND
             || request.request_key.starts_with("coordinator_attached:")
             || request
                 .request_key

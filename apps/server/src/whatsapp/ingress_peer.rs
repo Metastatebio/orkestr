@@ -3,6 +3,7 @@
 //! registers its writer in `LeafLinks`, and `group_result` frames answer them.
 
 use super::automatic_reply_transport::record_provider_ack;
+use crate::whatsapp::egress::refusals::{CoreRefusal, ObservedRefusal};
 use crate::whatsapp::leaf_link::{FrameWriter, LeafLink, LeafLinks};
 use orkestr_v2_application::{runtime::RuntimeStoreError, Result, StoreError};
 use orkestr_v2_contracts::whatsapp_transport::group::GroupEnvelopeV1;
@@ -42,6 +43,21 @@ pub async fn serve_whatsapp_ingress_peer<S>(
 where
     S: AsyncRead + AsyncWrite + Unpin + Send + 'static,
 {
+    serve_whatsapp_ingress_peer_reporting(stream, store, links, None).await
+}
+
+/// [`serve_whatsapp_ingress_peer`] that also reports each input refused
+/// before it has a sequence (an unknown or revoked sender, media on a binding
+/// whose attachments are off) for the egress refusal answer.
+pub async fn serve_whatsapp_ingress_peer_reporting<S>(
+    stream: TlsStream<S>,
+    store: Store,
+    links: LeafLinks,
+    refusals: Option<RefusalReports>,
+) -> io::Result<()>
+where
+    S: AsyncRead + AsyncWrite + Unpin + Send + 'static,
+{
     let certificates = stream
         .get_ref()
         .1
@@ -59,10 +75,14 @@ where
             session: None,
             links,
             link: None,
+            refusals,
         },
     )
     .await
 }
+
+/// Where the peer reports inputs refused before they have a sequence.
+pub type RefusalReports = tokio::sync::mpsc::UnboundedSender<ObservedRefusal>;
 
 struct Peer {
     store: Store,
@@ -71,6 +91,7 @@ struct Peer {
     links: LeafLinks,
     /// Registered once the session is granted; removed when the connection ends.
     link: Option<Arc<LeafLink>>,
+    refusals: Option<RefusalReports>,
 }
 
 #[derive(Deserialize)]
@@ -141,7 +162,7 @@ impl Peer {
             }
             // An acknowledged completion can be sent as an RPC. The original
             // W3-02 leaf reports the same envelope without awaiting a response.
-            "complete_inbound" if bytes.is_empty() => self.report(decode(value)?).await,
+            "complete_inbound" if bytes.is_empty() => self.completion(decode(value)?).await,
             _ => Err(StoreError::Invalid),
         }
     }
@@ -236,6 +257,13 @@ impl Peer {
         };
         let media_limits = media.and_then(intake::media_limits);
         if media.is_some() && (!allow_media || media_limits.is_none()) {
+            if !allow_media && matches!(event.change, ChangeKind::Message) && !event.replay_only {
+                self.report(
+                    &binding_id,
+                    &event.provider_message_id,
+                    CoreRefusal::AttachmentsOff,
+                );
+            }
             return Ok(Value::Null);
         }
         let wire_scope = Scope {
@@ -273,7 +301,27 @@ impl Peer {
                     retry_after_ms: INGRESS_RETRY_MS,
                 });
             }
-            Err(StoreError::NotFound) => return Ok(Value::Null),
+            Err(StoreError::NotFound) => {
+                if matches!(event.change, ChangeKind::Message) && !event.replay_only {
+                    let known = self
+                        .store
+                        .whatsapp_ingress_sender(wire_scope.binding_id.as_str(), sender.as_str())
+                        .await?;
+                    let refusal = match known {
+                        None => Some(CoreRefusal::UnknownSender),
+                        Some(false) => Some(CoreRefusal::RevokedSender),
+                        Some(true) => None,
+                    };
+                    if let Some(refusal) = refusal {
+                        self.report(
+                            wire_scope.binding_id.as_str(),
+                            &event.provider_message_id,
+                            refusal,
+                        );
+                    }
+                }
+                return Ok(Value::Null);
+            }
             Err(error) => return Err(error),
         };
         let receipt = reserved
@@ -290,7 +338,18 @@ impl Peer {
         })
     }
 
-    async fn report(&self, report: EnvelopeV1) -> Result<Value> {
+    fn report(&self, binding_id: &str, provider_message_id: &WireId, refusal: CoreRefusal) {
+        if let Some(reports) = &self.refusals {
+            // A closed receiver only means nobody answers refusals now.
+            let _ = reports.send(ObservedRefusal {
+                binding_id: binding_id.to_owned(),
+                provider_message_id: provider_message_id.as_str().to_owned(),
+                refusal,
+            });
+        }
+    }
+
+    async fn completion(&self, report: EnvelopeV1) -> Result<Value> {
         match report {
             EnvelopeV1::InboundEvent {
                 scope: wire_scope,
@@ -462,7 +521,7 @@ async fn read_frames<R: AsyncRead + Unpin>(
                     .map_err(|_| io::Error::from(ErrorKind::InvalidData))?;
             } else {
                 let report = decode(value).map_err(|_| io::Error::from(ErrorKind::InvalidData))?;
-                peer.report(report)
+                peer.completion(report)
                     .await
                     .map_err(|_| io::Error::from(ErrorKind::InvalidData))?;
             }

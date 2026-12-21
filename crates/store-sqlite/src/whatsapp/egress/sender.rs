@@ -52,6 +52,14 @@ impl SenderPeer {
     }
 }
 
+#[derive(Debug)]
+pub struct SendMetadata {
+    pub scope: SendScope,
+    pub owner: orkestr_v2_contracts::OwnerId,
+    pub conversation: orkestr_v2_contracts::ConversationId,
+    pub effect: String,
+}
+
 impl Store {
     pub async fn record_whatsapp_sender_session(
         &self,
@@ -106,6 +114,61 @@ impl Store {
     pub async fn install_whatsapp_sender(&self, peer: &SenderPeer) -> Result<()> {
         let mut tx = self.begin_writer().await?;
         install_sender(&mut tx, peer).await?;
+        tx.commit().await.map_err(db)
+    }
+
+    /// Read the send's exact scope and effect before rendering an admission decision.
+    pub async fn whatsapp_send_metadata(
+        &self,
+        credential: &str,
+        producer: &AutomaticReplyProducer,
+        peer: &SenderPeer,
+        send_id: &str,
+    ) -> Result<SendMetadata> {
+        let mut tx = self.pool.begin().await.map_err(db)?;
+        let row = dispatch_authority(self, &mut tx, credential, producer, peer, send_id).await?;
+        Ok(SendMetadata {
+            scope: scope(&row),
+            owner: orkestr_v2_contracts::OwnerId(
+                row.get::<&str, _>("owner_id")
+                    .parse()
+                    .map_err(|_| RuntimeStoreError::Unavailable)?,
+            ),
+            conversation: orkestr_v2_contracts::ConversationId(
+                row.get::<&str, _>("conversation_id")
+                    .parse()
+                    .map_err(|_| RuntimeStoreError::Unavailable)?,
+            ),
+            effect: row.get("source_effect_id"),
+        })
+    }
+
+    /// Withdraw this and later unsent parts of an expired work export.
+    pub async fn refuse_whatsapp_work_send(
+        &self,
+        credential: &str,
+        producer: &AutomaticReplyProducer,
+        peer: &SenderPeer,
+        send_id: &str,
+    ) -> Result<()> {
+        let mut tx = self.begin_writer().await?;
+        let row = dispatch_authority(self, &mut tx, credential, producer, peer, send_id).await?;
+        let effect = row.get::<&str, _>("source_effect_id");
+        if !matches!(
+            parse_effect(effect),
+            Some(("work_notice" | "post_work_status", _))
+        ) {
+            return Err(RuntimeStoreError::Fenced);
+        }
+        sqlx::query(
+            "UPDATE whatsapp_sends SET state='refused',retry_at_ms=NULL,updated_ms=max(updated_ms,unixepoch()*1000)
+             WHERE binding_id=? AND binding_generation=? AND source_effect_id=?
+               AND state IN ('queued','retry_wait')",
+        )
+        .bind(row.get::<&str, _>("binding_id"))
+        .bind(row.get::<i64, _>("binding_generation"))
+        .bind(effect)
+        .execute(&mut *tx).await.map_err(db)?;
         tx.commit().await.map_err(db)
     }
 

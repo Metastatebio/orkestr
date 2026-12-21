@@ -1,8 +1,22 @@
 //! Real ordinary Store capabilities and fake owned Unix sockets; no registration.
 #[path = "../src/runtime/automatic_reply_transport.rs"]
 mod automatic_reply_transport;
+#[path = "automatic_reply_transport/egress_answers.rs"]
+mod egress_answers;
+#[path = "automatic_reply_transport/egress_apply.rs"]
+mod egress_apply;
+#[path = "automatic_reply_transport/egress_observer_extras.rs"]
+mod egress_observer_extras;
+#[path = "automatic_reply_transport/egress_restart.rs"]
+mod egress_restart;
+#[path = "automatic_reply_transport/egress_rj.rs"]
+mod egress_rj;
+#[path = "automatic_reply_transport/egress_sources.rs"]
+mod egress_sources;
 #[path = "automatic_reply_transport/fixture.rs"]
 mod fixture;
+#[path = "automatic_reply_transport/ingress_commands.rs"]
+mod ingress_commands;
 use automatic_reply_transport::*;
 use fixture::{Case, MEDIA};
 use orkestr_v2_application::runtime::RuntimeStoreError;
@@ -10,6 +24,7 @@ use orkestr_v2_contracts::{AutomaticReplyHoldReason, AutomaticReplySendState, Ev
 use orkestr_v2_server::automatic_reply_transport::{FrozenReply as WhatsAppReply, ReplyTransport};
 use orkestr_v2_store_sqlite::{whatsapp_egress::SenderPeer, Store};
 use serde_json::{json, Value};
+use sqlx::Connection;
 use std::{
     io::{Read, Write},
     os::unix::net::UnixStream,
@@ -510,5 +525,106 @@ async fn whatsapp_unknown_cannot_replay_or_release_media_after_restart() {
         Err(RuntimeStoreError::Fenced)
     ));
     assert_eq!(writes.len(), 1);
+    c.cleanup().await;
+}
+
+#[tokio::test]
+async fn terminal_file_failure_queues_one_not_sent_line() {
+    let c = Case::new(true).await;
+    let scope = c.provision_whatsapp().await;
+    let text = c.export_attachment().await;
+    let peer = c.install_peer().await;
+    let transport = whatsapp(&c, &peer);
+    ready(&transport, &peer, 1).await;
+    let ids = transport
+        .queue(&WhatsAppReply {
+            owner: &c.owner,
+            conversation: &c.conversation,
+            scope: &scope,
+            input_id: c.input,
+            effect: &EventId(Uuid::new_v4()),
+            text: &text,
+        })
+        .await
+        .unwrap();
+    let mut writes = Vec::new();
+    let send = send_whatsapp(&transport, &ids[0], &mut writes).await;
+    let refusal = json!({
+        "schema_version": 1, "kind": "failure", "account_id": peer.account_id,
+        "session_epoch": send["session_epoch"], "observed_at_ms": "20",
+        "code": "invalid_attachment",
+        "failed": {
+            "operation": "send", "scope": send["scope"], "send_id": send["send_id"],
+            "attempt_id": send["attempt_id"], "dispatch": "not_attempted",
+        },
+    });
+    let wire = json_bytes(&refusal);
+    transport.observe(&wire).await.unwrap();
+    transport.observe(&wire).await.unwrap();
+    let mut db = sqlx::SqliteConnection::connect_with(
+        &sqlx::sqlite::SqliteConnectOptions::new().filename(c.root.join("core.sqlite3")),
+    )
+    .await
+    .unwrap();
+    let rows: Vec<String> = sqlx::query_scalar(
+        "SELECT json_extract(action_json,'$.text') FROM whatsapp_sends
+         WHERE source_effect_id LIKE 'whatsapp-egress:reply_files_not_sent:%'",
+    )
+    .fetch_all(&mut db)
+    .await
+    .unwrap();
+    assert_eq!(
+        rows,
+        ["Not sent on WhatsApp: fixture.txt (could not be sent). It is in the Orkestr app."]
+    );
+    db.close().await.unwrap();
+    c.cleanup().await;
+}
+
+#[tokio::test]
+async fn pre_send_admission_withdraws_work_after_its_approval_is_missing() {
+    use orkestr_v2_server::whatsapp_egress::{kinds, producer};
+    use orkestr_v2_store_sqlite::whatsapp_egress::SendScope;
+
+    let c = Case::new(true).await;
+    let scope = c.provision_whatsapp().await;
+    let scope = SendScope {
+        binding_id: scope.binding_id.into(),
+        account_id: scope.account_id.into(),
+        chat_id: scope.chat_id.into(),
+        chat_kind: "group".into(),
+    };
+    let peer = c.install_peer().await;
+    let transport = whatsapp(&c, &peer);
+    ready(&transport, &peer, 1).await;
+    let output = producer::Output {
+        kind: kinds::kind("work_notice").unwrap(),
+        export_id: Uuid::new_v4(),
+        parts: vec!["synthetic work update".into()],
+        quote: None,
+        document: None,
+    };
+    let sends = producer::enqueue(&c.bound, &c.token, &c.producer, &scope, &output)
+        .await
+        .unwrap();
+    assert!(matches!(
+        transport
+            .send(&sends[0], |_| panic!("withdrawn work was written"))
+            .await,
+        Err(RuntimeStoreError::Fenced)
+    ));
+    let rows = c
+        .bound
+        .whatsapp_egress_outputs(
+            &c.token,
+            &c.producer,
+            &scope,
+            &[output.effect(&output.export_id.to_string())],
+        )
+        .await
+        .unwrap();
+    assert_eq!(rows.len(), 1);
+    assert_eq!(rows[0].state, "refused");
+    assert!(!rows[0].attempted);
     c.cleanup().await;
 }

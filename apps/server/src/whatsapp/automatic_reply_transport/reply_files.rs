@@ -1,6 +1,8 @@
 use super::*;
 use orkestr_v2_contracts::whatsapp_transport::{Attachment, MediaKind, SendAction};
-use orkestr_v2_contracts::{agent_attachment_ref, AttachmentState, AGENT_ATTACHMENT_FILES_MAX};
+use orkestr_v2_contracts::{
+    agent_attachment_ref, AttachmentReference, AttachmentState, AGENT_ATTACHMENT_FILES_MAX,
+};
 use orkestr_v2_store_sqlite::whatsapp_egress::{AttachmentClaim, FileCustody, ReplyPart};
 use rustix::fs::{open, openat, Mode, OFlags};
 use sha2::{Digest, Sha256};
@@ -19,14 +21,36 @@ pub(super) async fn prepare_parts(
         parts.push(message(text, None, None)?);
     }
     let mut total = 0;
-    for (manifest, reference) in files {
+    parts.extend(
+        stage_files(
+            store,
+            credential,
+            export_root,
+            (reply.owner, reply.conversation),
+            &reply.effect.to_string(),
+            &files,
+            &mut total,
+        )
+        .await?,
+    );
+    Ok(parts)
+}
+
+/// Stage marked agent files as verified file parts of the output `effect`.
+/// `total` carries the byte budget across calls for one output.
+pub(crate) async fn stage_files(
+    store: &Store,
+    credential: &str,
+    export_root: &Path,
+    (owner, conversation): (&OwnerId, &ConversationId),
+    effect: &str,
+    files: &[(Uuid, Uuid)],
+    total: &mut u64,
+) -> Result<Vec<ReplyPart>> {
+    let mut parts = Vec::with_capacity(files.len());
+    for &(manifest, reference) in files {
         let manifest = store
-            .agent_attachment_manifest_authenticated(
-                credential,
-                reply.owner,
-                reply.conversation,
-                manifest,
-            )
+            .agent_attachment_manifest_authenticated(credential, owner, conversation, manifest)
             .await
             .map_err(|_| RuntimeStoreError::Fenced)?;
         let item = manifest
@@ -35,49 +59,79 @@ pub(super) async fn prepare_parts(
             .find(|item| item.reference_id == reference && item.state == AttachmentState::Available)
             .filter(|item| item.is_valid() && item.byte_length > 0)
             .ok_or(RuntimeStoreError::Fenced)?;
-        total += item.byte_length;
-        if total > MAX_BINARY as u64 {
+        *total += item.byte_length;
+        if *total > MAX_BINARY as u64 {
             return Err(RuntimeStoreError::InvalidInput);
         }
-
-        // Stable across replay of the same output, independent of the run and sender epoch.
-        let token = format!(
-            "{:x}",
-            Sha256::digest(format!("whatsapp-reply-file:{}:{reference}", reply.effect))
-        );
-        let object_key = format!(
-            "{}/{}{}",
-            reply.conversation,
-            item.sha256,
-            crate::message_attachments::extension(&item.media_type, &item.filename)
-        );
-        let file = FileCustody {
-            source_reference_id: reference.to_string(),
-            object_key,
-            content_ref: token,
-            byte_length: item.byte_length as i64,
-            sha256: item.sha256,
-        };
-        let attachment = Attachment {
-            attachment_id: wire_id(&file.source_reference_id)?,
-            content_ref: wire_id(&file.content_ref)?,
-            filename: item.filename,
-            media_kind: match item.media_type.as_str() {
-                "image/jpeg" | "image/png" | "image/gif" | "image/webp" => MediaKind::Image,
-                _ => MediaKind::Document,
-            },
-            media_type: item.media_type,
-            size_bytes: decimal(file.byte_length)?,
-            sha256: file
-                .sha256
-                .clone()
-                .try_into()
-                .map_err(|_| RuntimeStoreError::InvalidInput)?,
-        };
-        verified_export(export_root, &file, &attachment, true)?;
-        parts.push(message(String::new(), Some(attachment), Some(file))?);
+        parts.push(file_part(export_root, effect, conversation, &item)?);
     }
     Ok(parts)
+}
+
+/// The file part of the Core attachment `item` of `conversation`, after its
+/// delivery copy in `export_root` matched its size and digest. `effect` is the
+/// output's durable effect; the content reference is stable across replay.
+pub(crate) fn file_part(
+    export_root: &Path,
+    effect: &str,
+    conversation: &ConversationId,
+    item: &AttachmentReference,
+) -> Result<ReplyPart> {
+    let (attachment, file) = file_envelope(effect, conversation, item)?;
+    verified_export(export_root, &file, &attachment, true)?;
+    message(String::new(), Some(attachment), Some(file))
+}
+
+/// Build the send part after the delivery copy was verified during rendering.
+pub(crate) fn prepared_file_part(
+    effect: &str,
+    conversation: &ConversationId,
+    item: &AttachmentReference,
+) -> Result<ReplyPart> {
+    let (attachment, file) = file_envelope(effect, conversation, item)?;
+    message(String::new(), Some(attachment), Some(file))
+}
+
+fn file_envelope(
+    effect: &str,
+    conversation: &ConversationId,
+    item: &AttachmentReference,
+) -> Result<(Attachment, FileCustody)> {
+    let reference = item.reference_id;
+    let token = format!(
+        "{:x}",
+        Sha256::digest(format!("whatsapp-reply-file:{effect}:{reference}"))
+    );
+    let object_key = format!(
+        "{conversation}/{}{}",
+        item.sha256,
+        crate::message_attachments::extension(&item.media_type, &item.filename)
+    );
+    let file = FileCustody {
+        source_reference_id: reference.to_string(),
+        object_key,
+        content_ref: token,
+        byte_length: i64::try_from(item.byte_length)
+            .map_err(|_| RuntimeStoreError::InvalidInput)?,
+        sha256: item.sha256.clone(),
+    };
+    let attachment = Attachment {
+        attachment_id: wire_id(&file.source_reference_id)?,
+        content_ref: wire_id(&file.content_ref)?,
+        filename: item.filename.clone(),
+        media_kind: match item.media_type.as_str() {
+            "image/jpeg" | "image/png" | "image/gif" | "image/webp" => MediaKind::Image,
+            _ => MediaKind::Document,
+        },
+        media_type: item.media_type.clone(),
+        size_bytes: decimal(file.byte_length)?,
+        sha256: file
+            .sha256
+            .clone()
+            .try_into()
+            .map_err(|_| RuntimeStoreError::InvalidInput)?,
+    };
+    Ok((attachment, file))
 }
 
 pub(super) fn markers(text: &str) -> Result<(String, Vec<(Uuid, Uuid)>)> {
