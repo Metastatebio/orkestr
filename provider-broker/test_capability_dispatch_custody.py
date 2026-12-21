@@ -1,10 +1,12 @@
 """Regression fixtures for the Root-only dispatch guard and source custody."""
+from argparse import Namespace
 import http.server
 import json
 import os
 from pathlib import Path
 import socket
 import socketserver
+import sys
 import tempfile
 import threading
 import time
@@ -160,6 +162,9 @@ class DispatchGatewayTests(unittest.TestCase):
         self.settle_calls, self.admissions, self.claims, self.events = [], [], [], []
         self.receipts, self.misses = {}, set()
         self.watcher_scope = None
+        self.watcher_core_read = True
+        self.operator_alerts = False
+        self.alert_status = "committed"
         self.gateway = self.lab.gateway
         test = self
 
@@ -218,6 +223,15 @@ class DispatchGatewayTests(unittest.TestCase):
             if headers[dispatch.SETTLE_TOKEN_HEADER] != '7' * 64:
                 return 401, {}
             receipt['outcome'] = call['outcome']
+            if 'operator_alerts' in call:
+                receipt['alert_status'] = self.alert_status
+                if self.alert_status == 'refused':
+                    receipt['outcome'] = 'failed'
+                else:
+                    receipt['alert_post_ids'] = {
+                        alert['event_id']: str(uuid.uuid5(uuid.NAMESPACE_URL, alert['event_id']))
+                        for alert in call['operator_alerts']
+                    }
             return 200, receipt
         if path != dispatch.START or not headers.get(gateway.GRANT_HEADER) or not headers.get(dispatch.BROKER_HEADER):
             return 401, {}
@@ -241,7 +255,8 @@ class DispatchGatewayTests(unittest.TestCase):
         self.receipts[call['invocation']] = {'deadline_at_ms': call['deadline_at_ms'], 'outcome': 'running'}
         return 200, {**reply, 'state': 'start', 'id': call['invocation'], 'operation': call['operation'],
                      'package': call['package'], 'deadline_at_ms': call['deadline_at_ms'], 'credentials': [],
-                     'settle_token': '7' * 64, 'core_read': '9' * 64 if self.watcher_scope else None}
+                     'settle_token': '7' * 64, 'core_read': '9' * 64 if self.watcher_scope and self.watcher_core_read else None,
+                     'operator_alerts': self.operator_alerts}
 
     def invoke(self):
         caller = {**fixtures.scope(), 'run_id': fixtures.FOREIGN, 'dispatch_fence': 7}
@@ -322,11 +337,80 @@ class DispatchGatewayTests(unittest.TestCase):
             restarted.reconcile()
             self.assertEqual(self.pending(), [])
 
+    def test_operator_alert_payload_is_retried_verbatim_without_rerunning(self):
+        self.operator_alerts = True
+        notice = {'event_id': 'fixture:batch', 'text': '🔔 2 alerts\n\nSample queue\n\nNext notice'}
+        runner = self.gateway.runner
+        prepare = runner.prepare
+
+        def alert_plan(*args, **kwargs):
+            plan = prepare(*args, **kwargs)
+            plan.operator_alerts = True
+            return plan
+
+        self.settle_status = 503
+        with patch.object(runner, 'prepare', side_effect=alert_plan), patch.object(
+                runner, 'run', return_value=('succeeded', {'operator_alerts': [notice]})) as run:
+            first = self.invoke()
+            self.assertFalse(first['settled'])
+            self.assertEqual(first['result'], {})
+            [pending] = self.pending()
+            self.assertEqual((pending / 'record.json').stat().st_mode & 0o777, 0o600)
+            self.settle_status = 200
+            self.journal.reconcile()
+            self.assertEqual(self.settle_calls[0], self.settle_calls[1])
+            self.assertEqual(self.settle_calls[1]['operator_alerts'], [notice])
+            self.assertEqual(self.pending(), [])
+            replay = self.invoke()
+            self.assertEqual(replay['alert_status'], 'committed')
+            self.assertEqual(replay['alert_post_ids'], {
+                notice['event_id']: str(uuid.uuid5(uuid.NAMESPACE_URL, notice['event_id'])),
+            })
+            run.assert_called_once()
+        self.assertNotIn('Sample queue', json.dumps(self.lab.audit()))
+
+    def test_owner_delivery_reply_names_the_refused_effect(self):
+        self.operator_alerts = True
+        notice = {'event_id': 'owner:' + 'c' * 64, 'text': 'Notice for an archived route thread'}
+        runner = self.gateway.runner
+        prepare = runner.prepare
+
+        def alert_plan(*args, **kwargs):
+            plan = prepare(*args, **kwargs)
+            plan.operator_alerts = True
+            return plan
+
+        self.alert_status = 'refused'
+        with patch.object(gateway, 'OWNER_DELIVERY_WATCHER', fixtures.LOOKUP), \
+                patch.object(runner, 'prepare', side_effect=alert_plan), \
+                patch.object(runner, 'run', return_value=('succeeded', {'operator_alerts': [notice]})):
+            refused = self.invoke()
+        self.assertEqual((refused['outcome'], refused['alert_status']), ('failed', 'refused'))
+        self.assertEqual(refused['alert_refused'], [notice['event_id']])
+        self.assertNotIn('alert_post_ids', refused)
+
+        # A batch the gateway itself refuses is named for the ingress too.
+        self.receipts.clear()
+        mismatched = {'operator_alerts': [notice], 'owner_delivery_target': fixtures.FOREIGN}
+        with patch.object(gateway, 'OWNER_DELIVERY_WATCHER', fixtures.LOOKUP), \
+                patch.object(runner, 'prepare', side_effect=alert_plan), \
+                patch.object(runner, 'run', return_value=('succeeded', mismatched)):
+            invalid = self.lab.serve(gateway.CALL, fixtures.call(), request_key='mcp:mismatched',
+                                     caller={**fixtures.scope(), 'run_id': fixtures.FOREIGN, 'dispatch_fence': 7})
+        self.assertEqual(invalid['result'], {'kind': 'capability_alert_invalid'})
+        self.assertEqual(invalid['alert_refused'], [notice['event_id']])
+
+    def test_operator_alert_rejects_mixed_plain_and_prerendered_fields(self):
+        batch = {'event_id': 'fixture:batch', 'text': 'Sample queue'}
+        self.assertTrue(dispatch.valid_operator_alerts([batch]))
+        self.assertFalse(dispatch.valid_operator_alerts([{**batch, 'severity': 'warn', 'title': 'Also plain'}]))
+
     def test_watcher_claim_starts_and_settles_same_attempt(self):
         capability = 'example.watcher'
-        self.lab.add_package(capability, {'check': {'permissions': ['core:read:conversation'],
+        permissions = ['core:read:conversation', 'fs:read:receipts']
+        self.lab.add_package(capability, {'check': {'permissions': permissions,
                                                    'input_schema': 'unused.json'}},
-                             ['core:read:conversation'], {'unused.json': {}})
+                             permissions, {'unused.json': {}})
         entry = self.lab.entries[capability]
         entry['operations'] = {}
         root = Path(entry['root'])
@@ -336,6 +420,14 @@ class DispatchGatewayTests(unittest.TestCase):
         manifest.write_text(json.dumps(reviewed))
         entry['files'][gateway.MANIFEST]['sha256'] = fixtures.digest(manifest.read_bytes())
         self.lab.write_inventory()
+        receipts = self.root / 'receipts.sqlite3'
+        receipts.touch()
+        unrelated = self.root / 'unrelated.txt'
+        unrelated.touch()
+        self.gateway.runner.read_only_files = {
+            'receipts': {'db.sqlite3': str(receipts)},
+            'unrelated': {'other.txt': str(unrelated)},
+        }
         with socket.socket(socket.AF_UNIX) as read_peer:
             path = self.root / 'core-read.sock'
             read_peer.bind(str(path))
@@ -360,7 +452,130 @@ class DispatchGatewayTests(unittest.TestCase):
         self.assertEqual(self.settle_calls[0]['outcome'], 'succeeded')
         [unit] = self.lab.launched()
         self.assertTrue(any(argument.startswith('--property=LoadCredential=core-read:') for argument in unit))
+        evidence_mounts = [argument for argument in unit if ':/areas/' in argument]
+        self.assertEqual(len(evidence_mounts), 1)
+        self.assertRegex(evidence_mounts[0],
+                         r'^--property=BindReadOnlyPaths=/proc/\d+/fd/\d+:/areas/receipts/db\.sqlite3:norbind$')
         self.assertEqual(self.pending(), [])
+
+    def test_carried_owner_spool_settles_only_after_real_gateway_receipt(self):
+        package = Path(__file__).resolve().parents[1] / 'capabilities/platform.owner-notify/bin'
+        with patch.object(sys, 'path', [str(package), *sys.path]):
+            from custody import open_router
+            from receipt_transport import DeliveryQueue, ReceiptTransport
+            from router import delivery_result
+            from importlib.machinery import SourceFileLoader
+            from importlib.util import module_from_spec, spec_from_loader
+            loader = SourceFileLoader('fixture_owner_ingress', str(package / 'notice-ingress'))
+            ingress = module_from_spec(spec_from_loader(loader.name, loader))
+            loader.exec_module(ingress)
+
+        state = self.root / 'router'
+        state.mkdir()
+        (state / 'state.json').write_text(json.dumps({'carried': {'active': True, 'sent_at': 1}}))
+        target = fixtures.CONVERSATION
+        conf = {'threadId': 'fixture-thread'}
+        queue = DeliveryQueue(state / 'delivery', conf['threadId'], target)
+        transport = ReceiptTransport(queue.submit, queue.lookup)
+        router = open_router(state, [], {}, {}, transport)
+        for index in range(32):
+            args = Namespace(key=f'fixture:gateway:{index}', title=f'Fixture outage {index:02}',
+                             severity='warn', body='', summary='⚠' * 200, link='', email_subject='')
+            self.assertTrue(router.enqueue(args, conf).startswith('queued'))
+        self.assertEqual(router.flush(conf, wait=0, retry_only=False), 1)
+        batch = queue.claim()
+        event = batch['effect']['event_id']
+        urgent = Namespace(key='fixture:gateway:urgent', title='Critical owner notice', severity='crit',
+                           body='', summary='Review the observation.', link='', email_subject='')
+        self.assertTrue(router.enqueue(urgent, conf).startswith('queued'))
+
+        capability = gateway.OWNER_DELIVERY_WATCHER
+        permissions = [gateway.OPERATOR_ALERT_PERMISSION, gateway.OWNER_NOTICE_PERMISSION]
+        self.lab.add_package(capability, {'watch': {'permissions': permissions,
+                                                    'input_schema': 'unused.json'}},
+                             permissions, {'unused.json': {}})
+        entry = self.lab.entries[capability]
+        entry['operations'] = {}
+        manifest_path = Path(entry['root']) / gateway.MANIFEST
+        manifest = json.loads(manifest_path.read_bytes())
+        manifest.update(kind='watcher', operations=[])
+        manifest_path.write_text(json.dumps(manifest))
+        entry['files'][gateway.MANIFEST]['sha256'] = fixtures.digest(manifest_path.read_bytes())
+        self.lab.write_inventory()
+        self.gateway.runner.identities[capability] = 'nobody'
+        self.watcher_core_read = False
+        self.operator_alerts = True
+        self.watcher_scope = {'owner': fixtures.OWNER, 'conversation': fixtures.CONVERSATION,
+                              'run': str(uuid.uuid4()), 'fence': 2, 'watcher': str(uuid.uuid4())}
+        binding = {'owner': fixtures.OWNER, 'conversation': fixtures.CONVERSATION,
+                   'id': capability, 'version': fixtures.VERSION, 'target': target, 'operation': 'watch'}
+
+        path = self.root / 'owner-notice.sock'
+        runner_result = ('succeeded', {'operator_alerts': [batch['effect']], 'owner_delivery_target': target})
+        with socket.socket(socket.AF_UNIX, socket.SOCK_SEQPACKET) as server:
+            server.bind(str(path))
+            os.chown(path, 0, 65534)
+            path.chmod(0o660)
+            server.listen()
+            server.settimeout(4)
+            self.gateway.runner.owner_notice_peer = {'socket': str(path), 'gid': 65534}
+
+            # Simulate lost acknowledgment after actual private Core settlement.
+            with patch.object(self.gateway, 'confirm_owner_delivery'):
+                with patch.object(self.gateway.runner, 'run', return_value=runner_result):
+                    first = self.gateway.run_watcher(binding)
+            self.assertEqual(first['alert_status'], 'committed')
+            self.assertEqual(queue.claim(), batch)
+
+            def confirm():
+                peer, _ = server.accept()
+                with peer:
+                    ingress.handle(peer, {}, router.enqueue, queue)
+
+            def run_with_confirmation():
+                worker = threading.Thread(target=confirm)
+                worker.start()
+                try:
+                    return self.gateway.run_watcher(binding)
+                finally:
+                    worker.join()
+
+            replay = run_with_confirmation()
+            self.assertTrue(replay['replayed'])
+            self.assertEqual(replay['alert_post_ids'], {event: first['alert_post_ids'][event]})
+            self.assertEqual(len(self.settle_calls), 1)
+
+            posted = [batch['effect']]
+            for _ in range(32):
+                reopened = open_router(state, [], {}, {}, transport)
+                self.assertEqual(reopened.flush(conf, wait=0, retry_only=False), 0)
+                self.assertIsNone(queue.claim())
+                if reopened.flush(conf, wait=0, retry_only=False) == 0:
+                    break
+                waiting = queue.claim()
+                self.assertIsNotNone(waiting)
+                effect = waiting['effect']
+                self.assertLess(len(delivery_result(effect, target)), gateway.MAX_RESULT)
+                self.watcher_scope['run'] = str(uuid.uuid4())
+                result = ('succeeded', {'operator_alerts': [effect], 'owner_delivery_target': target})
+                with patch.object(self.gateway.runner, 'run', return_value=result):
+                    settled = run_with_confirmation()
+                self.assertEqual(settled['alert_status'], 'committed')
+                self.assertEqual(queue.lookup('core', effect['event_id'].removeprefix('owner:'))['provider_id'],
+                                 settled['alert_post_ids'][effect['event_id']])
+                posted.append(effect)
+            else:
+                self.fail('owner notice backlog did not drain through the gateway')
+
+        self.assertGreater(len(posted), 2)
+        self.assertIn(urgent.title, posted[1]['text'])
+        self.assertIn('carried', reopened.load_state())
+        self.assertEqual([call['operator_alerts'] for call in self.settle_calls], [[effect] for effect in posted])
+        self.assertEqual(len({effect['event_id'] for effect in posted}), len(posted))
+        combined = '\n'.join(effect['text'] for effect in posted)
+        for index in range(32):
+            self.assertEqual(combined.count(f'Fixture outage {index:02}'), 1)
+        self.assertEqual(combined.count(urgent.title), 1)
 
 
 class DispatchReadinessTests(unittest.TestCase):

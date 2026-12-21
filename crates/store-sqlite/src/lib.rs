@@ -20,6 +20,8 @@ pub use notification::{operator_alerts, push_subscriptions};
 use runtime_support::replay;
 pub use runtime_support::{model_rejection_rollback, steering_rollback};
 use source::{intake, source_context, source_continuation, source_receipts};
+#[cfg(target_os = "linux")]
+pub use sqlite::delivery_evidence;
 pub use sqlite::store_diagnostics;
 use sqlite::{change_feed, paths, snapshot_page};
 #[cfg(test)]

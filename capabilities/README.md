@@ -97,9 +97,19 @@ v1 sets these rules for each operation:
   `$CREDENTIALS_DIRECTORY/<secret-name>` for operations with
   `credential:read:granted`.
 - Host configuration maps `fs:read:<area>` and `fs:write:<area>` to
-  `/areas/<area>` in the runner. Declared state mounts at `/state`.
+  `/areas/<area>` in the runner. Use `read_only_files` for an `fs:read:<area>`
+  that needs specific files. Each area maps runner-relative file names to
+  exact host file paths. The runner pins regular files without following
+  symlinks and mounts each one read-only under `/areas/<area>`. Watchers
+  can use these file areas alongside the Core read socket. For SQLite WAL
+  evidence, use `mode=ro` and bind the required `-wal` and `-shm` sidecars
+  under their original names when the source requires them. Use
+  `immutable=1` for immutable artifacts. Declared state mounts at `/state`.
   Each `net:egress:<name>` maps to one literal destination IP and TCP port.
-  Other permission classes, including `core:*`, remain unavailable.
+  `core:deliver:operator-alert` permits a successful runner to return an
+  `operator_alerts` array alongside its result. An entry can carry the exact
+  text of one prerendered batch. The broker passes this array
+  to Core only in settlement. See [private dispatch](../docs/v2/capability-dispatch.md#operator-post-effect).
 
 ## Desk and attachment capabilities (ORK-921 W1-07)
 
@@ -126,3 +136,24 @@ credentials stay in Host. Run the checks from the repository root.
 python3 -B -I -S -m unittest discover -s tests/capabilities -p test_platform_monitors.py
 python3 -B -I -S tests/capabilities/run_capability_tests.py
 ```
+
+### Alert monitor policy replays
+
+The six alert monitor packages carry the pinned Host policy for their
+observations and notification decisions. The replay suite exercises the
+policies with synthetic evidence, isolated state directories and recording
+adapters. It compares notification payloads and state bytes against recorded
+Host results. Set `ORKESTR_PARITY_HOST_CHECKOUT` to a Host Git checkout with the
+source commits in the package pins to run the legacy code on the same inputs.
+
+```sh
+PYTHONDONTWRITEBYTECODE=1 python3 -I -S -B capabilities/tests/test_alert_monitor_ports.py
+```
+
+The replay covers verified delivery and handback evidence, provider session
+metadata, carried state and transport outcomes. Delivery SLO and latency use
+the scoped Core intake and post projections together with the mounted external
+receipts. Owner notice replay also exercises the private gateway settlement and
+the router's retry after losing a committed post acknowledgment. The Host pair
+must enroll the exact mounts, dedicated identities and reviewed routes before
+cutover.

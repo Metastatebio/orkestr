@@ -69,9 +69,10 @@ scope. Link failures to their alert cases so the owning thread can investigate.
 ## Consequences
 
 Callers use a stable capability ID and operation as package versions change.
-Hook authors must tolerate replay. During migration, compare alerts and
-effects in shadow before turning on a new watcher or hook. Keep compatibility
-wrappers until generated grants and skills cover existing callers.
+Hook authors must tolerate replay. Compare alerts and effects on isolated
+fixtures before replacing legacy capabilities. For the host capability cut,
+replace the qualified wrappers and activate the generated grants and schedules
+in one release for all eligible chats.
 
 ## How we check it
 
@@ -81,9 +82,9 @@ wrappers until generated grants and skills cover existing callers.
 - Restart Core in an isolated test with a pending watcher and hook. Verify
   timer recovery, hook replay without duplicate effects, and an alert on
   exhausted delivery. Verify health and last run in both read surfaces.
-- During cutover, measure business host-tool calls through the gateway.
-  Target at least 95% for seven days with no increase in failed or refused
-  calls. Compare old and shadow alert sets over the same period.
+- In the cut rehearsal, exercise the same synthetic inputs across both routes
+  and check effect uniqueness before and after route reversal. Accept the live
+  release with one check in the dedicated test chat.
 
 ## Registry lifecycle authority
 
@@ -121,6 +122,58 @@ and to occur in the previous accepted lock. It requires a fresh probe for
 executable capabilities and reactivates the predecessor with chat grants
 closed. Reapplying the displaced version requires the same reviewed package
 bytes under the accepted lock and fresh health evidence before activation.
+
+Every Product release installs its own capability packages. The release
+producer stamps each package as `<major>.<minor>.<patch * 1000000 + sequence>`,
+where the sequence counts the commits reachable from the release source. Core's
+semantic-version ordering therefore sees each release as strictly newer. For
+each settled capability the train proposes the candidate package's
+`orkestr.json` and reviews it with the release commit as `source_commit`. It then
+installs the candidate lock's package evidence, reports a fresh healthy probe,
+activates the version and issues its chat grants again. Install replaces a
+running predecessor without a prior disable. Core drains the predecessor, keeps
+it disabled as the rollback target and answers
+`409 capability_invocations_pending` while one of its invocations settles; the
+train retries. A lower version is refused with
+`409 capability_version_downgrade`. To roll a release back, the train disables
+the new version and restores the predecessor with the signed rollback action.
+
+Core stores `approved_permissions_sha256` with each owner approval. It is the
+SHA-256 of compact JSON with sorted keys and sorted unique values:
+`{"grants":[chat scopes],"kind":kind,"operations":{name:[permissions]},"owner":thread,"permissions":[...],"secrets":[...],"state":null|{"backup":bool},"subscribes":[hook events]}`.
+A T2 review without an owner approval keeps the predecessor's approval only
+when the new manifest has the same digest and the predecessor is installed or
+active, not disabled and not nominated for retirement. The review still needs
+the coordinator. Core records a fresh approval's owner key ID and, for a
+carried approval, `owner_approval_carried_from` with the audit sequence and
+owner key ID of the original owner-signed review. A rotated or revoked owner
+key ends the carry. Any change to the covered scope needs a new owner
+signature.
+
+An upgrade review that keeps its predecessor's approved scope can replace the
+online independent and coordinator signatures with a release statement. The
+train still signs the action. The independent reviewer and the coordinator each
+sign `orkestr-capability-release-v1/<role>\n<statement>`, where the statement
+is JSON with `audience`, `issuer_policy_revision`, `source_commit` (the Product
+release commit), `ops_head` (the Host operations commit), `release_lock_sha256`,
+`signed_at_ms` (within the last 24 hours, at most one minute ahead),
+`expires_at_ms` (at most 24 hours after signing) and `capabilities`:
+`[{id, version, manifest_sha256, package_manifest_sha256, approved_permissions_sha256}]`. Core verifies
+both signatures with the issuer keys and requires an unexpired statement for
+the issuer policy's audience and revision. It must list this capability's ID
+and version exactly once, with Core's SHA-256 of the full proposed manifest
+(grant overlay applied) and its scope digest, and match the review's source
+commit. Core accepts it only when the owner approval carries forward, records
+the statement text in the review, and requires its release lock at install. Reviews
+that need a fresh owner approval keep the online signatures. The train
+overlays the predecessor's approved grant scope onto the packaged manifest
+before it proposes the version. Core computes the digest from the proposed
+manifest, so the overlay keeps the scope unchanged. The review then carries the
+packaged `orkestr.json` as `package_manifest`. Core applies the proposed grant
+scope to that file, requires the result to equal the proposed manifest and
+records the file's SHA-256 as `package_manifest_sha256`, which install evidence
+must name. Core refuses a repeated JSON key in a proposed or packaged manifest,
+as the broker does, instead of keeping its last value.
 
 For retirement, the train publishes the exact capability version's verified
 teardown and state custody record. Core compares the signed retirement against
@@ -175,6 +228,6 @@ root when a stop is unconfirmed. Settlement requires a completed stop and an
 empty invocation cgroup. The Root audit records an unknown outcome when the
 broker cannot establish those facts.
 
-The production broker currently refuses dispatch. Core invocation authorization,
-scoped settlement, credential delivery and recovery of unconfirmed units are
-part of the dispatch binding.
+The sealed release selects dispatch version 1 explicitly alongside registry
+lock operations. Core invocation authorization, scoped settlement, credential
+delivery and recovery of unconfirmed units are part of the dispatch binding.

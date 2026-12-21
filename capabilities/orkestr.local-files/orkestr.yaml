@@ -1,0 +1,25 @@
+schema_version: 1
+id: orkestr.local-files
+kind: host_tool
+version: 1.0.0
+lifecycle: proposed
+owner:
+  thread: thread:orkestr-rust
+grants:
+  default: deny
+  chats: []
+permissions: [core:read:grant-state, fs:read:grant-projection]
+operations:
+  - name: plan
+    permissions: [core:read:grant-state, fs:read:grant-projection]
+    input_schema: schemas/plan.json
+trigger: null
+subscribes: []
+alert_route:
+  default: info
+  to: owner_thread
+  escalate: owner_digest
+health:
+  probe: bin/health
+  interval: 10m
+  stale_after: 30m

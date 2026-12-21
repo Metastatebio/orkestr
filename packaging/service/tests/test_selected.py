@@ -31,8 +31,8 @@ class ProxyPlan(unittest.TestCase):
 
 @unittest.skipUnless(os.geteuid()==0,'explicit root synthetic custody test')
 class Selected(unittest.TestCase):
-    def setUp(self):
-        self.root=Path(tempfile.mkdtemp(prefix='sv-',dir='/root'))
+    def setUp(self, *, parent='/root'):
+        self.root=Path(tempfile.mkdtemp(prefix='sv-',dir=parent))
         self.addCleanup(lambda:shutil.rmtree(self.root))
         r=self.root
         for name in ('home','home/data','home/provider-home','workspace','state','authdir'):
@@ -550,5 +550,103 @@ class Selected(unittest.TestCase):
     def test_bad_custody(self):
         selected.prepare(self.plan);(self.root/'release/package/server').chmod(0o777)
         with self.assertRaises(Exception):self.validate()
+
+@unittest.skipUnless(os.geteuid() == 0, 'Root selected plan and resource namespace fixture')
+class CapabilityPlan(unittest.TestCase):
+    def setUp(self):
+        Selected.setUp(self, parent='/')
+        self.source = Selected.current_source(self)
+        root, plan = self.root, self.plan
+        root.chmod(0o755)
+        uid, gid = plan['uid'], plan['gid']
+        authority_uid, source_uid = 62131, 62133
+        provider = root / 'provider'
+        provider.mkdir(mode=0o700)
+        os.chown(provider, uid, gid)
+        for name in ('home', 'home/data', 'bootstrap'):
+            os.chown(root / name, authority_uid, gid)
+        auth = Path(plan['auth_file'])
+        os.chown(auth.parent, source_uid, source_uid)
+        os.chown(auth, source_uid, source_uid)
+        auth_target = provider / '.codex/auth.json'
+        auth_target.parent.mkdir(mode=0o700)
+        auth_target.touch(mode=0o600)
+        os.chown(auth_target.parent, uid, gid)
+        os.chown(auth_target, uid, gid)
+        grants = root / 'grants'
+        grants.mkdir(mode=0o700)
+        os.chown(grants, authority_uid, gid)
+        code_host = root / 'code-mode-host'
+        code_host.write_bytes(HEADER + b'synthetic-code-mode-host')
+        plan.update(authority_uid=authority_uid, authority_gid=gid, executor_uid=uid, executor_gid=gid,
+                    provider_home=str(provider), auth_file=str(auth_target),
+                    code_mode_host=str(code_host), code_mode_host_sha256=sha(code_host),
+                    managed_operations=True,
+                    managed_host={'providers': True, 'environment': {'HOME': str(provider), 'PATH': '/usr/bin:/bin'}},
+                    agent_timer_grants={'source': str(grants), 'target': str(provider / 'grants')})
+
+        # Match the staged plan's split resource view and versioned watcher pin.
+        resources = []
+        for kind, source, target in (
+                ('codex_auth', auth, plan['auth_file']),
+                ('agent_timer_grants', grants, plan['agent_timer_grants']['target'])):
+            info = source.stat()
+            resources.append(dict(kind=kind, source=str(source), target=target,
+                                  uid=info.st_uid, gid=info.st_gid, device=info.st_dev, inode=info.st_ino))
+        home = auth.parent.stat()
+        receipts = str(root / 'resource-receipts')
+        contract = dict(format='orkestr-resource-namespace-v1', owner_id=plan['owner_id'],
+                        authority_uid=authority_uid, authority_gid=gid, executor_uid=uid, executor_gid=gid,
+                        source_owner_uid=source_uid, resources=resources, denials=[], receipt_directory=receipts,
+                        source_homes=[dict(path=str(auth.parent), device=home.st_dev, inode=home.st_ino, gid=home.st_gid)])
+        contract_path = root / 'resources.json'
+        contract_path.write_text(json.dumps(contract, sort_keys=True, separators=(',', ':')))
+        contract_path.chmod(0o400)
+        plan['resource_namespace'] = dict(path=str(contract_path), sha256=sha(contract_path), receipt_directory=receipts)
+
+        watcher = dict(owner=plan['owner_id'], conversation=plan['conversation_id'], id='fixture.watcher',
+                       version='1.0.0', target='33333333-3333-4333-8333-333333333333', operation='watch')
+        plan['capability_gateway'] = dict(installed=str(root / 'installed.json'), dispatch_version=1,
+                                          watchers=[watcher], runner={'systemd_run': '/usr/bin/systemd-run',
+                                                                      'systemctl': '/usr/bin/systemctl'})
+        plan['capability_registry'] = dict(
+            lock_operations=True, live_runners={watcher['id']: dict(target=watcher['target'], package_sha256='a' * 64)})
+
+    def run_plan(self):
+        plan_path = self.root / 'plan.json'
+        plan_path.write_bytes(selected.encoded(self.plan))
+        plan_path.chmod(0o400)
+        return subprocess.run(
+            [sys.executable, '-I', '-S', '-B', selected.__file__, '--plan', str(plan_path)],
+            capture_output=True, text=True, timeout=60,
+            env={'PATH': '/usr/bin:/bin', 'HOME': str(self.root), 'PYTHONDONTWRITEBYTECODE': '1'})
+
+    def test_selected_cli_seals_registry_and_gateway(self):
+        result = self.run_plan()
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(result.stderr, '')
+        output = Path(self.plan['output'])
+        response = json.loads(result.stdout)
+        receipt = json.loads((output / 'release.json').read_bytes())
+        self.assertEqual(receipt['source_commit'], self.source)
+        self.assertFalse(response['activated'])
+        self.assertFalse(receipt['activated'])
+        self.assertFalse(receipt['provider_invoked'])
+        self.assertFalse(receipt['credential_contents_read'])
+        self.assertEqual(response['manifest_sha256'], sha(output / 'package/manifest.json'))
+        self.assertEqual(response['receipt_sha256'], sha(output / 'release.json'))
+        for name, key in (('beta.json', 'capability_registry'), ('service.json', 'capability_gateway')):
+            packaged = json.loads((output / 'package' / name).read_bytes())
+            self.assertEqual(packaged[key], self.plan[key])
+
+    def test_selected_cli_reports_dispatch_refusal_and_removes_unpublished_package(self):
+        self.plan['capability_registry']['live_runners']['fixture.watcher']['target'] = 'synthetic-private-value'
+        result = self.run_plan()
+        self.assertEqual(result.returncode, 2)
+        self.assertEqual(result.stdout, '')
+        self.assertEqual(result.stderr, 'persistent selected service preparation refused; no activation\n'
+                                        'reason=capability_dispatch_registry_mismatch\n')
+        self.assertFalse(Path(self.plan['output']).exists())
+
 
 if __name__=='__main__':unittest.main()

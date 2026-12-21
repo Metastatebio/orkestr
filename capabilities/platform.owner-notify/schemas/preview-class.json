@@ -1,0 +1,39 @@
+{
+  "type": "object",
+  "properties": {
+    "key": {
+      "type": "string",
+      "minLength": 1
+    },
+    "title": {
+      "type": "string",
+      "minLength": 1
+    },
+    "severity": {
+      "enum": [
+        "info",
+        "ok",
+        "warn",
+        "crit"
+      ]
+    },
+    "route": {
+      "enum": [
+        "immediate",
+        "digest"
+      ]
+    },
+    "report": {
+      "type": "boolean"
+    },
+    "no_class": {
+      "type": "boolean"
+    }
+  },
+  "required": [
+    "key",
+    "title",
+    "severity"
+  ],
+  "additionalProperties": false
+}

@@ -258,6 +258,8 @@ class Package:
             require(self.identity_split,'capability_gateway_configuration')
             from .capability_gateway import validate_configuration
             validate_configuration(value['capability_gateway'],value)
+        from .capability_gateway import validate_dispatch_selection
+        validate_dispatch_selection(value.get('capability_gateway', {}), self.beta.get('capability_registry', {}))
         if 'desk_login' in value:
             selected=value['desk_login']
             require(self.identity_split and type(selected) is dict and set(selected)=={'path','sha256'} and
@@ -293,10 +295,14 @@ class Package:
         require(set(beta) - {"roles", "legacy_companions", "workspace_exec", "additional_workspace_exec", "max_active_windows",
                              "window_max_minutes", "conversation_window_max_minutes",
                              "host_full_access", "managed_host", "claude", "conversation_workspaces", "provider_routing", "codex_default_model", "identity_split", "deploy_maintenance_marker",
-                             "release_interruption_dir", "native_attach_dir"} == {"schema_version", "owner_id", "conversation_id", "manager_socket",
+                             "release_interruption_dir", "native_attach_dir", "capability_registry"} == {"schema_version", "owner_id", "conversation_id", "manager_socket",
                 "launcher", "launcher_sha256", "workspace", "namespace", "supervisor_key"}
                 and type(beta["schema_version"]) is int and beta["schema_version"] == 1,
                 "beta_format")
+        registry = beta.get("capability_registry", {})
+        require(type(registry) is dict and set(registry) <= {"lock_operations", "live_runners"}
+                and type(registry.get("lock_operations", False)) is bool
+                and type(registry.get("live_runners", {})) is dict, "beta_capability_registry")
         require(type(beta.get("legacy_companions", False)) is bool, "beta_legacy_companions")
         if "deploy_maintenance_marker" in beta:
             marker = Path(live_map_path(beta["deploy_maintenance_marker"]))
@@ -502,6 +508,7 @@ class Package:
         return self.runtime["port"] + 1 if self.runtime["port"] < 65535 else None
 
     def environment(self):
+        dispatch = self.runtime.get('capability_gateway', {}).get('dispatch_version')
         return {"PATH": "/usr/bin:/bin", "LANG": "C.UTF-8", "HOME": str(self.home if getattr(self, "identity_split", False) else self.provider_home),
                 "ORKESTR_V2_HOME": str(self.data), "ORKESTR_V2_BIND": f"127.0.0.1:{self.runtime['port']}",
                 "ORKESTR_V2_BETA_CONFIG": str(self.root / "beta.json"),
@@ -511,6 +518,7 @@ class Package:
                    if self.runtime.get("trusted_loopback_proxy") else {}),
                 **({'ORKESTR_V2_DESK_LOGIN_ENABLED':'1'} if 'desk_login' in self.runtime else {}),
                 **({'ORKESTR_V2_CAPABILITY_GATEWAY_ENABLED':'1'} if 'capability_gateway' in self.runtime else {}),
+                **({'ORKESTR_V2_CAPABILITY_DISPATCH_VERSION':str(dispatch)} if dispatch is not None else {}),
                 **({'ORKESTR_V2_MANAGED_OPERATIONS_ENABLED':'1'} if self.runtime.get('managed_operations') else {}),
                 **({'ORKESTR_V2_MANAGED_WORKERS_ENABLED':'1'} if self.runtime.get('managed_workers') else {}),
                 **({'ORKESTR_V2_MANAGED_WORKER_EXECUTION_BUDGET_MS':str(self.runtime['managed_worker_execution_budget_ms'])}

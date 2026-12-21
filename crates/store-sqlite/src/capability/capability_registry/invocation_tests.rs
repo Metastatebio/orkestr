@@ -372,6 +372,7 @@ async fn capability_registry_read_routes_obey_receipt_scope_and_revocation() {
         "core:read:result-text",
         "core:read:timer",
         "core:read:all-post-parents",
+        "core:read:delivery-intakes",
         "core:read:handoff-status"
     ]);
     manifest["permissions"] = reviewed.clone();
@@ -553,6 +554,7 @@ async fn capability_registry_read_routes_obey_receipt_scope_and_revocation() {
         Route::Conversation,
         Route::Bindings,
         Route::RunHealth,
+        Route::SessionHealthStreaks,
         Route::DeadlineCuts,
         Route::Windows,
         Route::WindowQueue,
@@ -592,7 +594,10 @@ async fn capability_registry_read_routes_obey_receipt_scope_and_revocation() {
             ));
         }
         match route {
-            Route::Conversations | Route::Bindings | Route::RunHealth => {
+            Route::Conversations
+            | Route::Bindings
+            | Route::RunHealth
+            | Route::SessionHealthStreaks => {
                 assert!(result["items"].as_array().unwrap().len() >= 2)
             }
             Route::Activity => {
@@ -778,6 +783,27 @@ async fn capability_registry_read_routes_obey_receipt_scope_and_revocation() {
     .fetch_one(&lab.store.pool)
     .await
     .unwrap();
+    let mut delivery = request(Route::DeliveryIntakes, false);
+    delivery.query.conversation = Some(chat.clone());
+    assert_eq!(
+        lab.store.capability_read(metadata_token, &delivery).await,
+        Err(ResourceError::NotFound)
+    );
+    let intakes = lab.store.capability_read(token, &delivery).await.unwrap();
+    let intake = intakes["items"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|row| row["message_id"] == parent_message)
+        .unwrap();
+    assert_eq!(intake["event_id"], parent_event);
+    assert_eq!(intake["sequence"], parent_sequence);
+    assert!(intake["runs"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .any(|run| run["run_id"] == turn.run.run_id.to_string() && run["role"] == "deep"));
+    assert!(intake.get("text").is_none());
     for key in [
         "legacy-coordinator-post",
         "coordinator-input:explicit:answer",
@@ -909,6 +935,23 @@ async fn capability_registry_read_routes_obey_receipt_scope_and_revocation() {
     assert_eq!(failed["failure_streak"], 1);
     assert!(failed["latest_failure"]["event_id"].is_string());
     assert_eq!(failed["streak_truncated"], false);
+    let session_health = lab
+        .store
+        .capability_read(token, &request(Route::SessionHealthStreaks, false))
+        .await
+        .unwrap();
+    let session_failure = session_health["items"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|row| row["conversation_id"] == other.to_string())
+        .unwrap();
+    assert_eq!(session_failure["failure_streak"], 1);
+    assert_eq!(
+        session_failure["latest_failure"]["event_id"],
+        failed["latest_failure"]["event_id"]
+    );
+    assert!(session_failure["latest_failure"]["occurred_at"].is_string());
     check_current_input(&lab.store, &lab.owner, &chat, token).await;
     let handoff = lab
         .store
@@ -1736,6 +1779,7 @@ async fn authenticated_dispatch_fences_replay_and_settlement() {
         scope: call.scope,
         invocation: call.invocation,
         outcome: InvocationOutcome::TimedOut,
+        operator_alerts: Vec::new(),
         stop: StopEvidence {
             unit: format!("orkestr-cap-{}.service", call.invocation),
             boot_id: boot,
@@ -1788,4 +1832,192 @@ async fn authenticated_dispatch_fences_replay_and_settlement() {
             .await,
         Err(ResourceError::Conflict("capability_invocation_settled"))
     ));
+}
+
+#[tokio::test]
+async fn dispatch_operator_alert_is_atomic_and_deduplicated() {
+    use crate::{capability_registry::dispatch::*, conversation_resources::now_ms};
+    use serde_json::json;
+
+    let mut lab = setup().await;
+    lab.store = lab.store.with_capability_lock_operations(true);
+    let chat = lab.conversation.clone();
+    let destination = conversation(&lab, "operator-route").await;
+    lab.store.save_session(BROWSER, &lab.owner).await.unwrap();
+    let mut proposal = sample("host_tool", "1.0.0", &chat);
+    let mut manifest = serde_json::to_value(&proposal.manifest).unwrap();
+    manifest["owner"]["thread"] = json!(format!("thread:{destination}"));
+    manifest["permissions"] = json!(["core:read:conversation", "core:deliver:operator-alert"]);
+    manifest["operations"][0]["permissions"] = json!(["core:deliver:operator-alert"]);
+    manifest["operations"].as_array_mut().unwrap().push(json!({
+        "name":"inspect", "permissions":["core:read:conversation"], "input_schema":"lookup.json"
+    }));
+    proposal.manifest = serde_json::from_value(manifest).unwrap();
+    let package = install(&lab.store, &proposal).await;
+    health(&lab.store, &proposal, &package, ProbeResult::Healthy)
+        .await
+        .unwrap();
+    change(&lab.store, &proposal, LifecycleAction::Activate)
+        .await
+        .unwrap();
+    grant(&lab.store, &proposal, &chat, true).await.unwrap();
+    let issued = lab
+        .store
+        .issue_agent_timer_grant(&lab.token, &lab.owner, &chat)
+        .await
+        .unwrap();
+    let (_, turn) = asking_turn(&lab, &chat, "dispatch-operator-alert").await;
+    let broker = DispatchBroker {
+        deployment: Uuid::new_v4(),
+        id: Uuid::new_v4(),
+        owner: lab.owner.clone(),
+    };
+    let boot = Uuid::new_v4();
+    let bearer = "ab".repeat(32);
+    let mut call = DispatchStart {
+        scope: DispatchScope {
+            owner: lab.owner.clone(),
+            conversation: chat.clone(),
+            run: Uuid::parse_str(&turn.run.run_id.to_string()).unwrap(),
+            fence: i64::try_from(turn.run.dispatch_fence).unwrap(),
+            watcher: None,
+        },
+        invocation: Uuid::new_v4(),
+        id: proposal.manifest.v1().id.clone(),
+        version: proposal.manifest.v1().version.clone(),
+        operation: serde_json::from_value(json!("lookup")).unwrap(),
+        schema: Some(serde_json::from_value(json!("lookup.json")).unwrap()),
+        schema_sha256: Some(proof("schema")),
+        snapshot_sha256: proof("payload"),
+        argument_sha256: proof("arguments"),
+        package,
+        deadline_at_ms: now_ms() + 12_000,
+        watcher_target: None,
+        replay_only: false,
+        recovery_sha256: Some(proof("recovery")),
+    };
+    let item = json!({"event_id":"fixture:opened", "severity":"warn", "title":"Sample  queue", "summary":"Needs  review"});
+    let other = json!({"event_id":"fixture:second", "severity":"info", "title":"Other sample"});
+    let expected = ["committed", "committed", "refused", "refused", "refused"];
+    let mut committed_post = None;
+    for (index, status) in expected.into_iter().enumerate() {
+        call.invocation = Uuid::new_v4();
+        if index == 3 {
+            call.operation = serde_json::from_value(json!("inspect")).unwrap();
+        } else if index == 4 {
+            call.operation = serde_json::from_value(json!("lookup")).unwrap();
+        }
+        let DispatchAuthorization::Start {
+            settle_token,
+            operator_alerts,
+            ..
+        } = lab
+            .store
+            .start_capability_dispatch(&broker, &bearer, &issued.grant, &call, boot)
+            .await
+            .unwrap()
+        else {
+            panic!("expected a new invocation")
+        };
+        assert_eq!(operator_alerts, index != 3);
+        if index == 4 {
+            grant(&lab.store, &proposal, &chat, false).await.unwrap();
+            grant(&lab.store, &proposal, &chat, true).await.unwrap();
+        }
+        let mut changed = item.clone();
+        changed["title"] = json!("changed text");
+        let mut settlement = DispatchSettle {
+            scope: call.scope.clone(),
+            invocation: call.invocation,
+            outcome: InvocationOutcome::Succeeded,
+            operator_alerts: if index == 2 {
+                vec![
+                    serde_json::from_value(other.clone()).unwrap(),
+                    serde_json::from_value(changed).unwrap(),
+                ]
+            } else if index >= 3 {
+                vec![serde_json::from_value(other.clone()).unwrap()]
+            } else {
+                vec![serde_json::from_value(item.clone()).unwrap()]
+            },
+            stop: StopEvidence {
+                unit: format!("orkestr-cap-{}.service", call.invocation),
+                boot_id: boot,
+                admission_closed: true,
+                cgroup_empty: true,
+                observed_at_ms: now_ms(),
+            },
+        };
+        let check = |receipt| {
+            let DispatchSettlement::Receipt(receipt) = receipt else {
+                panic!("expected a dispatch receipt");
+            };
+            assert_eq!(receipt.alert_status.as_deref(), Some(status));
+            if status == "committed" {
+                assert_eq!(receipt.outcome, "succeeded");
+                let posts = receipt.alert_post_ids.unwrap();
+                assert_eq!(posts.len(), 1);
+                Some(posts["fixture:opened"])
+            } else {
+                assert_eq!(receipt.outcome, "failed");
+                assert!(receipt.alert_post_ids.is_none());
+                None
+            }
+        };
+        let (first, replay) = tokio::join!(
+            lab.store
+                .settle_capability_dispatch(&settle_token, &settlement),
+            lab.store
+                .settle_capability_dispatch(&settle_token, &settlement),
+        );
+        let post = check(first.unwrap());
+        assert_eq!(check(replay.unwrap()), post);
+        if index == 0 {
+            committed_post = post;
+        } else if status == "committed" {
+            assert_eq!(post, committed_post);
+        }
+        let mut replay_call = call.clone();
+        replay_call.replay_only = true;
+        let replayed = lab
+            .store
+            .start_capability_dispatch(&broker, &bearer, &issued.grant, &replay_call, boot)
+            .await;
+        if index == 4 {
+            assert!(matches!(
+                replayed,
+                Err(ResourceError::Conflict("capability_request_id_conflict"))
+            ));
+        } else {
+            let DispatchAuthorization::Recorded(replayed) = replayed.unwrap() else {
+                panic!("expected recorded admission");
+            };
+            assert_eq!(check(DispatchSettlement::Receipt(replayed)), post);
+        }
+        settlement.operator_alerts.clear();
+        assert!(matches!(
+            lab.store
+                .settle_capability_dispatch(&settle_token, &settlement)
+                .await,
+            Err(ResourceError::Conflict(
+                "capability_operator_alert_conflict"
+            ))
+        ));
+    }
+    let posts: Vec<(String, String, String, String)> = sqlx::query_as(
+        "SELECT conversation_id,author,label,text FROM conversation_posts WHERE request_key LIKE 'cap-notify:%'",
+    ).fetch_all(&lab.store.pool).await.unwrap();
+    assert_eq!(
+        posts,
+        vec![(
+            destination.to_string(),
+            "operator".into(),
+            "Operator".into(),
+            "⚠️ Sample queue\nNeeds review".into()
+        )]
+    );
+    let effects: i64 = sqlx::query_scalar(
+        "SELECT count(*) FROM capability_effects WHERE effect_key LIKE 'cap-notify:%' AND committed_at_ms IS NOT NULL",
+    ).fetch_one(&lab.store.pool).await.unwrap();
+    assert_eq!(effects, 1);
 }

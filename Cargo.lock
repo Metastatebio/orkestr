@@ -4234,6 +4234,7 @@ dependencies = [
  "base64 0.22.1",
  "hmac",
  "jiff",
+ "libc",
  "libsqlite3-sys",
  "orkestr-v2-application",
  "orkestr-v2-contracts",

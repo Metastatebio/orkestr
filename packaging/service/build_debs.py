@@ -290,27 +290,32 @@ def reviewed_payload(checkout: Path, source: str, row: dict, validator: Path,
         'review_sha256': expected_row['review_sha256'],
     }
     if validated['kind'] in {'host_tool', 'watcher'}:
-        deb.require('orkestr.json' not in payload, 'Debian package file ownership conflict')
-        # Core hashes the validator's compact serialization of the manifest.
-        payload['orkestr.json'] = (normalized, 0o644)
-        operations = {}
-        if validated['kind'] == 'host_tool':
-            operations = {operation['name']: {key: operation[key] for key in ('permissions', 'input_schema')}
-                          for operation in validated['operations']}
-        descriptor = {'id': capability_id, 'version': version, 'permissions': validated['permissions'],
-                      'secrets': validated.get('secrets', []), 'state': (validated.get('state') or {}).get('path'),
-                      'operations': operations,
-                      'files': {name: {'sha256': deb.sha(content), 'executable': mode == 0o755}
-                                for name, (content, mode) in payload.items()}}
-        # Match the broker's canonical installed-payload descriptor. The
-        # packaging receipt retains its separate reviewed-file inventory hash.
-        raw = json.dumps(descriptor, sort_keys=True, separators=(',', ':'), ensure_ascii=False).encode()
-        evidence['capability_dispatch'] = {
-            'payload_sha256': deb.sha(raw),
-            'schema_sha256': {operation['input_schema']: inventory[operation['input_schema']]['sha256']
-                              for operation in operations.values()},
-        }
+        evidence['capability_dispatch'] = dispatch_record(validated, normalized, payload)
     return payload, evidence
+
+
+def dispatch_record(validated: dict, normalized: bytes, payload: deb.Payload) -> dict:
+    """Add Core's normalized manifest to a dispatchable payload and return its dispatch evidence."""
+    deb.require('orkestr.json' not in payload, 'Debian package file ownership conflict')
+    # Core hashes the validator's compact serialization of the manifest.
+    payload['orkestr.json'] = (normalized, 0o644)
+    operations = {}
+    if validated['kind'] == 'host_tool':
+        operations = {operation['name']: {key: operation[key] for key in ('permissions', 'input_schema')}
+                      for operation in validated['operations']}
+    descriptor = {'id': validated['id'], 'version': validated['version'], 'permissions': validated['permissions'],
+                  'secrets': validated.get('secrets', []), 'state': (validated.get('state') or {}).get('path'),
+                  'operations': operations,
+                  'files': {name: {'sha256': deb.sha(content), 'executable': mode == 0o755}
+                            for name, (content, mode) in payload.items()}}
+    # Match the broker's canonical installed-payload descriptor. The
+    # packaging receipt retains its separate reviewed-file inventory hash.
+    raw = json.dumps(descriptor, sort_keys=True, separators=(',', ':'), ensure_ascii=False).encode()
+    return {
+        'payload_sha256': deb.sha(raw),
+        'schema_sha256': {operation['input_schema']: deb.sha(payload[operation['input_schema']][0])
+                          for operation in operations.values()},
+    }
 
 
 def verify_approval(checkout: Path, source: str, manifest: PurePosixPath, selected: list[str],

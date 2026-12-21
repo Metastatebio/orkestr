@@ -48,6 +48,25 @@ subprocess.run([sys.argv[3], '--no-block', 'stop', sys.argv[4]],
 """
 
 
+def valid_operator_alerts(alerts):
+    if type(alerts) is not list or len(alerts) > 8:
+        return False
+    required = {'event_id', 'severity', 'title'}
+    optional = {'summary', 'body', 'link'}
+    for alert in alerts:
+        if type(alert) is not dict or not all(type(value) is str for value in alert.values()):
+            return False
+        if alert.keys() == {'event_id', 'text'}:
+            continue
+        if not (required <= alert.keys() <= required | optional
+                and alert['severity'] in ('info', 'warn', 'crit', 'ok')):
+            return False
+    try:
+        return len(canonical(alerts)) <= 6000
+    except Refused:
+        return False
+
+
 def millis():
     return time.time_ns() // 1_000_000
 
@@ -213,13 +232,20 @@ class Journal:
             raise
         return Entry(self, path, fd)
 
-    def reconcile(self):
+    def close(self):
+        if self.scan is not None:
+            self.scan.close()
+            self.scan = None
+
+    def reconcile(self, stopping=None):
         # Continue from the previous directory position, even if early entries
         # keep failing. scandir avoids materializing the full directory.
         try:
             if self.scan is None:
                 self.scan = os.scandir(self.path)
             for _ in range(RECOVERY_BATCH):
+                if stopping is not None and stopping.is_set():
+                    return
                 path = next(self.scan, None)
                 if path is None:
                     self.scan = None
@@ -236,9 +262,7 @@ class Journal:
                 except (OSError, Refused, subprocess.SubprocessError, ValueError, KeyError, TypeError):
                     continue
         except OSError:
-            if self.scan is not None:
-                self.scan.close()
-                self.scan = None
+            self.close()
 
 
 class Entry:
@@ -274,7 +298,7 @@ class Entry:
         directory_sync(self.journal.path)
         return record
 
-    def finish(self, record, result):
+    def finish(self, record, result, operator_alerts=()):
         runner = self.journal.runner
         call = record['call']
         unit = runner.unit_name(call['invocation'])
@@ -288,11 +312,14 @@ class Entry:
             record.update(phase='stopped', result=result,
                           stop={'unit': unit, 'boot_id': identifier(BOOT_ID.read_text().strip()),
                                 'admission_closed': True, 'cgroup_empty': True, 'observed_at_ms': observed})
+            if result == 'succeeded' and operator_alerts:
+                record['operator_alerts'] = operator_alerts
             self.save(record)
         token = record.get('settle_token')
         require(token is not None, 'capability_settlement_unknown')
         try:
-            settled = self.journal.core.settle_dispatch(call, record['result'], record['stop'], token)
+            args = {'operator_alerts': record['operator_alerts']} if 'operator_alerts' in record else {}
+            settled = self.journal.core.settle_dispatch(call, record['result'], record['stop'], token, **args)
         except SettlementConflict:
             if not record.get('conflict_alerted'):
                 invocation = identifier(call['invocation'])
@@ -302,7 +329,9 @@ class Entry:
                 self.save(record)
             raise
         self.retire(record)
-        return record['result'], settled
+        effects = settled if isinstance(settled, dict) else {}
+        outcome = 'failed' if effects.get('alert_status') == 'refused' else record['result']
+        return outcome, bool(settled), effects
 
     def retire(self, record):
         runner = self.journal.runner
@@ -311,6 +340,7 @@ class Entry:
         # Persist confirmation before cleanup so an interrupted cleanup never
         # sends a different outcome or needs the settlement authority again.
         record.pop('settle_token', None)
+        record.pop('operator_alerts', None)
         record['phase'] = 'settled'
         self.save(record)
         runner.disarm(unit)

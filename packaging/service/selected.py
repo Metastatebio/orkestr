@@ -90,7 +90,7 @@ def pair_bytes(plan):
 
 OPTIONAL = {'resource_namespace', 'agent_timer_grants', 'qualification_record', 'deploy_maintenance_marker', 'release_interruption_dir', 'native_attach_dir', 'managed_host', 'operator_recovery', 'desk_login', 'managed_operations', 'managed_limits', 'managed_workers', 'managed_worker_execution_budget_ms', 'capability_gateway', 'attachment_export_dir', 'password_rotation_ready', 'authority_uid', 'authority_gid', 'executor_uid', 'executor_gid', 'provider_home', 'roles', 'preserve_state', 'workspace_exec', 'additional_workspace_exec', 'max_active_windows', 'host_full_access',
             'window_max_minutes', 'conversation_window_max_minutes', 'conversation_workspaces', 'provider_routing',
-            'codex_default_model', 'code_mode_host', 'code_mode_host_sha256', 'claude', 'claude_quota_projection', 'codex_quota_projection', 'live_map', 'desktop_broker', 'provider_quota', 'timer_config', 'whatsapp_chats', 'v1_chat_icons_dir', 'metrics_port', 'trusted_loopback_proxy'}
+            'codex_default_model', 'code_mode_host', 'code_mode_host_sha256', 'claude', 'claude_quota_projection', 'codex_quota_projection', 'live_map', 'desktop_broker', 'provider_quota', 'timer_config', 'whatsapp_chats', 'v1_chat_icons_dir', 'metrics_port', 'trusted_loopback_proxy', 'capability_registry'}
 CLAUDE_PATHS = ('executable', 'account', 'workspace', 'home', 'temporary')
 # Account selection stays with the Claude account reference, never the env.
 CLAUDE_FORBIDDEN_ENV = {'ANTHROPIC_API_KEY', 'ANTHROPIC_AUTH_TOKEN', 'CLAUDE_CODE_OAUTH_TOKEN',
@@ -464,6 +464,8 @@ def prepare(plan):
             for key in ('deploy_maintenance_marker', 'release_interruption_dir', 'native_attach_dir', 'window_max_minutes', 'conversation_window_max_minutes', 'conversation_workspaces', 'provider_routing', 'codex_default_model'):
                 if key in plan:
                     beta[key]=plan[key]
+            if 'capability_registry' in plan:
+                beta['capability_registry']=plan['capability_registry']
             for access_key in ('host_full_access', 'managed_host'):
                 if access_key in plan: beta[access_key]=plan[access_key]
             if 'live_map' in plan:
@@ -552,5 +554,13 @@ if __name__=='__main__':
         args=p.parse_args();trusted(args.plan)
         require(args.plan.stat().st_size<=32768,'bounded operator plan required')
         print(json.dumps(prepare(json.loads(args.plan.read_bytes()))))
-    except Exception:
-        sys.stderr.write('persistent selected service preparation refused; no activation\n');sys.exit(2)
+    except Exception as error:
+        sys.stderr.write('persistent selected service preparation refused; no activation\n')
+        # The exact-source loader has removed these modules from sys.modules.
+        # Their Refused types carry fixed codes. Other exceptions may contain input.
+        if type(error).__name__ == 'Refused' and type(error).__module__ in {
+                'codex_service.contract', 'codex_bounded.trust'} and len(error.args) == 1:
+            code = error.args[0]
+            if type(code) is str and re.fullmatch(r'[a-z][a-z0-9_]{0,95}', code):
+                sys.stderr.write(f'reason={code}\n')
+        sys.exit(2)

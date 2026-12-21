@@ -117,6 +117,7 @@ pub(super) async fn project(
         ))
         .bind(owner).bind(after).bind(fetch).bind(state).fetch_all(tx).await,
         Route::RunHealth => telemetry::run_health(tx, owner, after, fetch, since).await,
+        Route::SessionHealthStreaks => telemetry::session_health_streaks(tx, owner, after, fetch).await,
         Route::DeadlineCuts => {
             let rows = telemetry::deadline_cuts(
                 tx, owner, after, fetch, since, can_read_inputs.then_some(scope.conversation_id.as_str())
@@ -153,6 +154,10 @@ pub(super) async fn project(
             return one(rows.into_iter().next().map(|(_, item)| item));
         }
         Route::Inputs => return sparse::inputs(tx, owner, chat, request, since).await,
+        Route::DeliveryIntakes => {
+            let conversation = request.query.conversation.as_ref().ok_or(ResourceError::Invalid)?;
+            return sparse::delivery_intakes(tx, owner, &conversation.to_string(), request, since).await;
+        }
         Route::Posts => return operations::posts(tx, scope, request, since, can_read_operator_posts).await,
         Route::Activity => telemetry::activity(tx, owner, after, fetch, since).await,
         Route::Message => {

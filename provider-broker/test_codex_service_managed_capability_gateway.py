@@ -13,7 +13,9 @@ from pathlib import Path
 import shutil
 import socket
 import socketserver
+import sqlite3
 import stat
+import struct
 import sys
 import tempfile
 import threading
@@ -365,6 +367,59 @@ class DiscoveryTests(unittest.TestCase):
         self.assertEqual((row['version'], row['callable'], row['operations'], row['reason']),
                          ('1.3.0', False, [], 'capability_installed_version_mismatch'))
 
+    def test_release_upgrade_admits_the_current_lock_and_refuses_the_predecessor(self):
+        lab = Lab(self)
+        lab.grant(LOOKUP)
+        self.assertEqual(lab.serve(gateway.CALL, call(), request_key='mcp:first-release')['outcome'], 'succeeded')
+        # The next release installs the same capability at a higher release version.
+        upgraded = '1.2.3000007'
+        with patch.object(sys.modules[__name__], 'VERSION', upgraded):
+            lab.add_package(LOOKUP, {'lookup': {'permissions': ['fs:read:fixture-data'],
+                                                'input_schema': 'schemas/lookup.json'}},
+                            permissions=['fs:read:fixture-data'], schemas={'schemas/lookup.json': LOOKUP_SCHEMA})
+        lab.entries[LOOKUP]['package']['version'] = upgraded
+        lab.write_inventory()
+        lab.core.register(LOOKUP, version=upgraded, package=lab.entries[LOOKUP]['package'])
+        result = lab.serve(gateway.CALL, call(version=upgraded), request_key='mcp:second-release')
+        self.assertEqual(result['outcome'], 'succeeded')
+        with self.assertRaisesRegex(Refused, 'capability_version_mismatch'):
+            lab.serve(gateway.CALL, call(), request_key='mcp:previous-release')
+        self.assertEqual(len(lab.launched()), 2)
+
+    def test_release_rollback_restores_the_previous_lock_and_inventory(self):
+        lab = Lab(self)
+        lab.grant(LOOKUP)
+        previous_entries = json.loads(json.dumps(lab.entries))
+        previous_lock = json.loads(lab.accepted.read_text())['current']
+        self.assertEqual(lab.serve(gateway.CALL, call(), request_key='mcp:previous')['outcome'], 'succeeded')
+        upgraded = '1.2.3000007'
+        with patch.object(sys.modules[__name__], 'VERSION', upgraded):
+            lab.add_package(LOOKUP, {'lookup': {'permissions': ['fs:read:fixture-data'],
+                                                'input_schema': 'schemas/lookup.json'}},
+                            permissions=['fs:read:fixture-data'], schemas={'schemas/lookup.json': LOOKUP_SCHEMA})
+        package = lab.entries[LOOKUP]['package']
+        package.update(version=upgraded, release_lock_sha256='f' * 64, package_sha256='9' * 64)
+        lab.write_inventory()
+        release_lock = {**json.loads(lab.accepted.read_text())['current'], 'lock_sha256': 'f' * 64}
+        lab.accepted.write_text(json.dumps({'current': release_lock, 'previous': previous_lock}))
+        lab.core.register(LOOKUP, version=upgraded, package=package)
+        self.assertEqual(lab.serve(gateway.CALL, call(version=upgraded), request_key='mcp:release')['outcome'],
+                         'succeeded')
+
+        # Rollback restores the previous inventory under the previous lock.
+        lab.entries = previous_entries
+        lab.inventory.write_text(json.dumps({'format': gateway.INVENTORY_FORMAT, 'capabilities': lab.entries}))
+        lab.accepted.write_text(json.dumps({'current': previous_lock, 'previous': release_lock}))
+        lab.core.register(LOOKUP, package=lab.entries[LOOKUP]['package'])
+        self.assertEqual(lab.serve(gateway.CALL, call(), request_key='mcp:rolled-back')['outcome'], 'succeeded')
+        with self.assertRaisesRegex(Refused, 'capability_version_mismatch'):
+            lab.serve(gateway.CALL, call(version=upgraded), request_key='mcp:release-after-rollback')
+        # The restored inventory is refused while the released lock is current.
+        lab.accepted.write_text(json.dumps({'current': release_lock, 'previous': previous_lock}))
+        with self.assertRaisesRegex(Refused, 'capability_package_changed'):
+            lab.serve(gateway.CALL, call(), request_key='mcp:stale-inventory')
+        self.assertEqual(len(lab.launched()), 3)
+
     def test_helper_drift_marks_discovery_not_callable_even_with_a_dispatch_route(self):
         lab = Lab(self)
         lab.grant(LOOKUP)
@@ -712,6 +767,21 @@ class DispatchTests(unittest.TestCase):
             lab.serve(gateway.CALL, call())
         self.assertEqual(lab.core.authorize_calls, [])
 
+    def test_qualification_checks_the_accepted_predecessor_without_changing_it(self):
+        lab = Lab(self)
+        lab.grant(LOOKUP)
+        candidate = json.loads(lab.accepted.read_bytes())['current']
+        previous = {'lock_sha256': '3' * 64, 'packages': []}
+        accepted = json.dumps({'current': previous, 'previous': previous})
+        lab.accepted.write_text(accepted)
+        pending = lab.accepted.with_name('qualifying-releases.json')
+        pending.write_text(json.dumps({'current': candidate, 'previous': candidate}))
+        with self.assertRaisesRegex(Refused, 'capability_package_changed'):
+            lab.serve(gateway.CALL, call())
+        pending.write_text(json.dumps({'current': candidate, 'previous': previous}))
+        self.assertEqual(lab.serve(gateway.CALL, call())['outcome'], 'succeeded')
+        self.assertEqual(lab.accepted.read_text(), accepted)
+
     def test_inventory_permissions_cannot_change_independently_of_the_lock(self):
         lab = Lab(self)
         lab.grant(LOOKUP)
@@ -730,6 +800,78 @@ class DispatchTests(unittest.TestCase):
         with self.assertRaisesRegex(Refused, 'capability_runner_area_custody'):
             lab.serve(gateway.CALL, call())
         self.assertEqual(lab.launched(), [])
+
+    def test_owner_delivery_returns_post_ids_and_core_refusals_to_ingress(self):
+        committed, refused = 'owner:' + 'a' * 64, 'owner:' + 'b' * 64
+        post = '44444444-4444-4444-8444-444444444444'
+        sent = []
+
+        class Peer:
+            def __init__(self, *_args):
+                pass
+
+            def __enter__(self):
+                return self
+
+            def __exit__(self, *_exc):
+                return False
+
+            def settimeout(self, _seconds):
+                pass
+
+            def connect(self, _path):
+                pass
+
+            def getsockopt(self, *_args):
+                return struct.pack('3i', 1, 0, 0)
+
+            def sendall(self, raw):
+                sent.append(json.loads(raw))
+
+            def recv(self, _limit):
+                return b'{"status":"accepted"}'
+
+        lab = Lab(self, {'owner_notice_peer': {'socket': '/run/fixture-notice.sock', 'gid': 200}})
+        with patch.object(gateway.socket, 'socket', Peer), \
+                patch.object(gateway.dispatch, 'protected_directories'):
+            lab.gateway.confirm_owner_delivery({'alert_post_ids': {committed: post}, 'alert_refused': [refused]})
+        self.assertEqual(sent, [{'event_id': committed, 'post_id': post},
+                                {'event_id': refused, 'status': 'rejected'}])
+        self.assertEqual(gateway.owner_delivery_events([{'event_id': refused, 'text': 'x'}]), [refused])
+        for malformed in ([{'event_id': 'fixture:batch', 'text': 'x'}], [{'text': 'x'}], {'event_id': refused}):
+            self.assertEqual(gateway.owner_delivery_events(malformed), [])
+    def test_exact_database_mount_skips_sidecars_removed_at_last_close(self):
+        folder = tempfile.TemporaryDirectory(prefix='capability-evidence-')
+        self.addCleanup(folder.cleanup)
+        database = Path(folder.name) / 'evidence.sqlite3'
+        files = {'evidence.sqlite3': str(database), 'evidence.sqlite3-wal': str(database) + '-wal',
+                 'evidence.sqlite3-shm': str(database) + '-shm'}
+        lab = Lab(self, {'areas': {}, 'read_only_files': {'fixture-data': files}})
+        lab.grant(LOOKUP)
+
+        def bound(request_key):
+            self.assertEqual(lab.serve(gateway.CALL, call(), request_key=request_key)['outcome'], 'succeeded')
+            return sorted(item.split(':')[1] for item in lab.launched()[-1]
+                          if item.startswith('--property=BindReadOnlyPaths=/proc/'))
+
+        writer = sqlite3.connect(database)
+        writer.execute('PRAGMA journal_mode=WAL')
+        writer.execute('CREATE TABLE receipts(id)')
+        writer.commit()
+        self.assertEqual(bound('mcp:open-writer'), ['/areas/fixture-data/' + name for name in sorted(files)])
+        writer.close()
+        self.assertEqual(sorted(path.name for path in database.parent.iterdir()), ['evidence.sqlite3'])
+        self.assertEqual(bound('mcp:closed-writer'), ['/areas/fixture-data/evidence.sqlite3'])
+        database.unlink()
+        with self.assertRaisesRegex(Refused, 'capability_runner_area_custody'):
+            lab.serve(gateway.CALL, call(), request_key='mcp:missing-database')
+        self.assertEqual(len(lab.launched()), 2)
+        mounts = (('area/db', ('/srv/db', False, gateway._pin_regular_file)),
+                  ('area/db-wal', ('/srv/other-wal', False, gateway._pin_regular_file)),
+                  ('area/notes', ('/srv/notes', False, gateway._pin_regular_file)))
+        self.assertTrue(gateway._removed_sidecar('area/db-shm', '/srv/db-shm', mounts))
+        self.assertFalse(gateway._removed_sidecar('area/db-wal', '/srv/other-wal', mounts))
+        self.assertFalse(gateway._removed_sidecar('area/notes', '/srv/notes', mounts))
 
     def test_egress_enforcement_failure_prevents_launch(self):
         lab = Lab(self)
@@ -973,6 +1115,87 @@ class ConfigurationTests(unittest.TestCase):
     VALUE = {'installed': '/var/lib/orkestr/capabilities/installed.json',
              'runner': {'systemd_run': '/usr/bin/systemd-run', 'systemctl': '/usr/bin/systemctl'}}
 
+    def test_exact_file_map_rejects_conflicting_or_unsafe_paths(self):
+        runner = self.VALUE['runner']
+        invalid = [
+            {'read_only_files': {'evidence': {}}},
+            {'read_only_files': {'state': {'db': '/srv/receipt'}}},
+            {'read_only_files': {'evidence': {'../db': '/srv/receipt'}}},
+            {'read_only_files': {'evidence': {'db': '/srv/receipt:%n'}}},
+            {'read_only_files': {'evidence': {'db': '/srv/receipt', 'db/wal': '/srv/wal'}}},
+            {'read_only_files': {'evidence': {'db': '/srv/receipt'}}, 'areas': {'evidence': '/srv'}},
+        ]
+        for update in invalid:
+            with self.subTest(update=update), self.assertRaisesRegex(Refused, 'capability_runner_configuration'):
+                gateway.validate_runner({**runner, **update})
+
+    def test_exact_file_descriptor_refuses_symlinks_and_special_files(self):
+        with tempfile.TemporaryDirectory() as root:
+            folder = Path(root)
+            source = folder / 'receipt'
+            source.write_bytes(b'first inode')
+            link = folder / 'link'
+            link.symlink_to(source)
+            parent_link = folder / 'parent-link'
+            parent_link.symlink_to(folder)
+            fifo = folder / 'fifo'
+            os.mkfifo(fifo)
+            for path in (link, folder, parent_link / 'receipt', fifo, folder / 'missing'):
+                with self.subTest(path=path.name), self.assertRaises(OSError):
+                    gateway._pin_regular_file(path)
+            fd = gateway._pin_regular_file(source)
+            try:
+                source.unlink()
+                source.write_bytes(b'replacement inode')
+                self.assertEqual(Path(f'/proc/self/fd/{fd}').read_bytes(), b'first inode')
+            finally:
+                os.close(fd)
+
+    def test_core_read_keeps_existing_credential_only_binding(self):
+        runner = gateway.SystemdRunner({
+            **self.VALUE['runner'], 'credential_socket': '/run/fixture-credentials.sock',
+            'core_read_peer': {'socket': '/run/fixture-read.sock', 'uid': 100, 'gid': 100},
+            'read_only_files': {'receipts': {'db': '/srv/fixture.sqlite3'}},
+        })
+        permissions = ['core:read:conversation', 'credential:read:granted']
+        package = SimpleNamespace(id=LOOKUP, secrets=('fixture-credential',), state=None,
+                                  operation=lambda *_args, **_kwargs: {'permissions': permissions})
+        plan = runner.prepare(package, 'lookup')
+        self.assertTrue(plan.core_read)
+        self.assertEqual(plan.credentials, package.secrets)
+        permissions.append('fs:read:receipts')
+        with self.assertRaisesRegex(Refused, 'capability_read_runner_isolation'):
+            runner.prepare(package, 'lookup')
+
+    def test_scoped_stateful_watcher_mounts_exact_evidence_and_owner_notice(self):
+        runner = gateway.SystemdRunner({
+            **self.VALUE['runner'], 'identities': {LOOKUP: 'orkestr-cap-fixture'},
+            'core_read_peer': {'socket': '/run/fixture-read.sock', 'uid': 100, 'gid': 100},
+            'owner_notice_peer': {'socket': '/run/fixture-notice.sock', 'gid': 200},
+            'read_only_files': {'receipts': {'db': '/srv/fixture.sqlite3'}},
+        })
+        permissions = ['core:read:conversation', 'fs:read:receipts', gateway.OWNER_NOTICE_PERMISSION]
+        package = SimpleNamespace(id=LOOKUP, version='1.0.0', secrets=(),
+                                  state='/var/lib/orkestr/cap/' + LOOKUP,
+                                  operation=lambda *_args, **_kwargs: {'permissions': permissions})
+        with patch.object(runner, 'dedicated_identity', return_value=(300, 400)):
+            plan = runner.prepare(package, 'watch', watcher=True)
+            self.assertTrue(plan.core_read and plan.owner_notice)
+            self.assertEqual([(name, write) for name, (_, write, _) in plan.mounts],
+                             [('receipts/db', False), ('state', True)])
+            snapshot = SimpleNamespace(root=Path('/srv/fixture/root'), gate=Path('/srv/fixture/admission'))
+            _, command = runner.command(plan, snapshot, [], FOREIGN, CONVERSATION, 1000, 100,
+                {'files': {}, 'core_read': True, 'socket': '/run/fixture-read.sock', 'uid': 100, 'gid': 100,
+                 'owner_notice': runner.owner_notice_peer})
+            self.assertIn('--property=SupplementaryGroups=100 200', command)
+            self.assertIn('--property=BindReadOnlyPaths=/run/fixture-notice.sock:' + gateway.OWNER_NOTICE_SOCKET,
+                          command)
+            with self.assertRaisesRegex(Refused, 'capability_permission_unsupported'):
+                runner.prepare(package, 'watch')
+        runner.identities.clear()
+        with self.assertRaisesRegex(Refused, 'capability_runner_identity'):
+            runner.prepare(package, 'watch', watcher=True)
+
     def test_closed_configuration(self):
         gateway.validate_configuration(self.VALUE, self.RUNTIME)
         for runtime in ({}, {'managed_operations': True}, {'agent_timer_grants': self.RUNTIME['agent_timer_grants']}):
@@ -988,19 +1211,29 @@ class ConfigurationTests(unittest.TestCase):
         self.assertIsNone(gateway.configured(SimpleNamespace(runtime={})))
 
     def test_dispatch_configuration_requires_a_supported_code_version(self):
-        for version in (1, True, None, '1'):
-            value = {**self.VALUE, 'dispatch_version': version}
-            runtime = {**self.RUNTIME, 'capability_gateway': value}
+        value = {**self.VALUE, 'dispatch_version': 1}
+        self.assertEqual(gateway.validate_configuration(value, self.RUNTIME), value)
+        for version in (2, True, None, '1'):
             with self.subTest(version=version), self.assertRaisesRegex(Refused, 'capability_dispatch_unavailable'):
-                gateway.configured(SimpleNamespace(runtime=runtime))
+                gateway.validate_configuration({**self.VALUE, 'dispatch_version': version}, self.RUNTIME)
 
-        # A future version must explicitly match the version compiled into the adapter.
-        with patch.object(gateway.CoreHttp, 'DISPATCH_VERSION', 1):
-            value = {**self.VALUE, 'dispatch_version': 1}
-            self.assertEqual(gateway.validate_configuration(value, self.RUNTIME), value)
-            for version in (2, True, None, '1'):
-                with self.subTest(version=version), self.assertRaisesRegex(Refused, 'capability_dispatch_unavailable'):
-                    gateway.validate_configuration({**self.VALUE, 'dispatch_version': version}, self.RUNTIME)
+    def test_sealed_registry_must_match_every_dispatch_watcher(self):
+        binding = {'id': LOOKUP, 'target': CONVERSATION}
+        value = {**self.VALUE, 'dispatch_version': 1, 'watchers': [binding]}
+        registry = {'lock_operations': True, 'live_runners': {
+            LOOKUP: {'target': CONVERSATION, 'package_sha256': digest(b'fixture')},
+        }}
+        gateway.validate_dispatch_selection(value, registry)
+        gateway.validate_dispatch_selection(self.VALUE, {})
+        gateway.validate_dispatch_selection({}, {'lock_operations': True, 'live_runners': {}})
+        for unversioned in ({}, self.VALUE):
+            with self.subTest(unversioned=unversioned), self.assertRaisesRegex(
+                    Refused, 'capability_dispatch_registry_mismatch'):
+                gateway.validate_dispatch_selection(unversioned, registry)
+        for invalid in ({}, {'lock_operations': True}, {**registry, 'lock_operations': False},
+                        {**registry, 'live_runners': {LOOKUP: {'target': FOREIGN}}}):
+            with self.subTest(invalid=invalid), self.assertRaisesRegex(Refused, 'capability_dispatch_registry_mismatch'):
+                gateway.validate_dispatch_selection(value, invalid)
 
 
 @unittest.skipUnless(os.geteuid() == 0, 'Root-owned installed inventory custody')

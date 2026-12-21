@@ -1,0 +1,82 @@
+{
+  "schema": 1,
+  "id": "platform.owner-notify",
+  "version": "1.0.0",
+  "task": "W1-11e",
+  "epic": "ORK-921",
+  "host_row": "ops/owner-alerts-20261110",
+  "source_repo": "Metastatebio/orkestr-personal",
+  "source_commit": "be0785413c81a102cb2ff9bd7d3b9dc65479234d",
+  "source_tree": "4afb3ebd5775ee1df4d58f9f2cac1402281cbeb4",
+  "disposition": "proposed",
+  "files": [
+    {
+      "path": "bin/health",
+      "payload_sha256": "206862b78b64c1b8c637fed25a477006d5bef59e2d14ebed5be721744f9033b8"
+    },
+    {
+      "path": "bin/preview-class",
+      "payload_sha256": "3b18aba4e56b94759ad12e67504580a140a811be5ae91e0e1bc223b3a5a287c8",
+      "source_path": "ops/owner-alerts-20261110/usr/local/bin/orkestr-notify",
+      "source_commit": "be0785413c81a102cb2ff9bd7d3b9dc65479234d",
+      "source_sha256": "9bf07b09ceb6783a8527738f2881327e52525f940dfb91c36e27036c4718bf15",
+      "patched": true
+    },
+    {
+      "path": "schemas/preview-class.json",
+      "payload_sha256": "8dde9fb5948d655a5b03652b80a9a0033e6afd7434d7d7bb3ef20a2bba60f75e"
+    },
+    {
+      "path": "bin/deliver-immediate",
+      "payload_sha256": "fb5f3389ffe7257c002e86bd26a511c5b3f0717089726ca76f4c1612d27e96d2"
+    },
+    {
+      "path": "schemas/deliver-immediate.json",
+      "payload_sha256": "7c7c18810a490d8803e1a6cc453eb8bfb125698d4ab4ac7a5c59e6485d8e56e1"
+    },
+    {
+      "path": "bin/post_policy.py",
+      "source_path": "ops/owner-alerts-20261110/usr/local/lib/orkestr-provenance/post_policy.py",
+      "source_commit": "be0785413c81a102cb2ff9bd7d3b9dc65479234d",
+      "source_sha256": "9f90696a7d7cb4565fc468d542a7373bc2f448c1c959ac30eb6e45a75fd8fa58",
+      "payload_sha256": "f872a910c322a1842890dd82579fc2d1e1f4511d837d361d2596378ed7c68a68",
+      "patched": true
+    },
+    {
+      "path": "bin/router.py",
+      "payload_sha256": "0d72efe5263757dc427af36ba14d96a2fe444e2b0210b2e6c0ae51844fb1ee06",
+      "source_path": "ops/owner-alerts-20261110/usr/local/bin/orkestr-notify",
+      "source_commit": "be0785413c81a102cb2ff9bd7d3b9dc65479234d",
+      "source_sha256": "9bf07b09ceb6783a8527738f2881327e52525f940dfb91c36e27036c4718bf15",
+      "patched": true
+    },
+    {
+      "path": "bin/deliver-batch",
+      "payload_sha256": "ec670941305fa94c986808a99516101aac072da123edab2690ff6a414a80b9fe"
+    },
+    {
+      "path": "schemas/deliver-batch.json",
+      "payload_sha256": "72ec620ac5866bc3e54faa57413e063a0e50376a44ed5b4a8fab84e865e43ed9"
+    },
+    {
+      "path": "bin/custody.py",
+      "payload_sha256": "fe494eb4b7ccdda3af1631cf9de110abe0b3ea172d2dfb7e620aee1601f4d760"
+    },
+    {
+      "path": "bin/enqueue",
+      "payload_sha256": "332d34619b3f1473a97b6f015147fe526e386e1094c271a5fa4430571ef5f65c"
+    },
+    {
+      "path": "bin/notice-ingress",
+      "payload_sha256": "b10c162c0dfc0b8f1b74d359ab1ae9999253862b6c9482c92e5559654f4a3342"
+    },
+    {
+      "path": "bin/receipt_transport.py",
+      "payload_sha256": "089094dd5631354f51161360213666f04b3bde9a0092bc90899ca85df7dea143"
+    },
+    {
+      "path": "schemas/enqueue.json",
+      "payload_sha256": "d073f015b4de40cf1e87c1149cb0d01e37fce8351f5cb2d4d069b16244466090"
+    }
+  ]
+}

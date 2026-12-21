@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Bind a landed Product source, authenticated image pair and its five stage packages."""
+"""Bind a landed Product source, its image pair, five stage packages and enrolled capability packages."""
 import argparse
 import json
 from pathlib import Path
@@ -17,6 +17,7 @@ HERE = Path(__file__).resolve().parent
 sys.path[:0] = [str(HERE), str(HERE.parent / 'service')]
 import artifact_custody as custody
 import build_debs
+import capability_packages as capabilities
 import deb
 
 PRODUCT_PACKAGES = {
@@ -38,6 +39,26 @@ def verify_image_policy(source, policy):
         or (not legacy and native and ((rollback and queue) or (not rollback and push)))
     ), 'unexpected image input policy')
     return legacy
+
+
+def verify_enrollment_policy(policy, pins):
+    """Only a protected integration push candidate can carry enrolled capability packages."""
+    deb.require(not pins or ('debian' in policy and policy.get('rollback_baseline', False) is False
+                             and policy['event'] == 'push'),
+                'capability enrollment requires an integration push candidate')
+
+
+def add_capabilities(checkout, source, pins, native, work, tools=None):
+    """Return enrolled capability rows built from the landed source, or none."""
+    if not pins:
+        return None, [], []
+    if native is not None:
+        image = json.loads((native / 'packages.json').read_bytes())['packages']
+        deb.require(not {row['package'] for row in image} & {capabilities.package_name(name) for name in pins},
+                    'enrolled capability is also an image package')
+    capabilities.require_full_history(checkout)
+    validator, scanner = tools or capabilities.prepare_tools(checkout, work / 'capability-tools')
+    return capabilities.produce(checkout, source, pins, validator, scanner, work)
 
 
 def repeat_baseline(checkout, source, bundle, work):
@@ -80,6 +101,8 @@ def verify_packages(directory, checkout, source, pair, pair_dir, version):
 def produce(repo, source, output):
     policy = json.loads((HERE / 'image-inputs.json').read_bytes())[source]
     legacy = verify_image_policy(source, policy)
+    pins = capabilities.enrolled(source)
+    verify_enrollment_policy(policy, pins)
     policy.update(head=source, branch='integration', job='linux-image-amd64', repository_id=1500528200,
                   workflow_id=457789284, workflow_path='.github/workflows/v2-image.yml')
     log = custody.verify_job(build_debs.REPOSITORY, repo, policy)
@@ -110,11 +133,17 @@ def produce(repo, source, output):
                 acceptance = json.loads((packages / 'apt-acceptance.json').read_bytes())
                 deb.require(acceptance['repeat_product_digest_match'] is True, 'missing image repeat-build check')
             rows = verify_packages(packages, checkout, source, pair, pair_dir, version)
+            built, capability_rows, probes = add_capabilities(checkout, source, pins,
+                                                              None if legacy else packages, work)
         finally:
             subprocess.run(['git', '-C', repo, 'worktree', 'remove', '--force', checkout],
                            check=True, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
         for row in rows:
             shutil.copyfile(packages / row['filename'], result / row['filename'])
+        for row in capability_rows:
+            shutil.copyfile(built / row['filename'], result / row['filename'])
+        rows = sorted(rows + capability_rows, key=lambda row: row['package'])
+        deb.verify_install_set([(result / row['filename'], row) for row in rows])
         catalog = {'format': deb.CATALOG, 'packages': rows}
         (result / 'packages.json').write_bytes(deb.json_bytes(catalog))
         receipt = {'format': 'orkestr-product-producer-inputs-v1', 'source_commit': source,
@@ -122,6 +151,9 @@ def produce(repo, source, output):
                                  'workflow_sha256', 'event', 'run_branch', 'head')},
                    'image_uploads': inputs, 'legacy_baseline': legacy,
                    'catalog_sha256': deb.file_sha(result / 'packages.json')}
+        if pins:
+            # The Host collector compares this with the enrollment at the producer head.
+            receipt.update(capability_enrollment=pins, capability_probes=probes)
         (result / 'producer-inputs.json').write_bytes(custody.json_bytes(receipt))
         result.rename(output)
 
@@ -137,7 +169,7 @@ def main():
     except (OSError, ValueError, KeyError, TypeError, RuntimeError, subprocess.SubprocessError,
             BadZipFile, URLError, tarfile.TarError):
         parser.exit(2, 'Product producer refused the reviewed source, image job or package bytes\n')
-    print('Verified five Product package archives and retained image inputs')
+    print('Verified five Product package archives, enrolled capability packages and retained image inputs')
 
 
 if __name__ == '__main__':

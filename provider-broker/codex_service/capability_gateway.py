@@ -76,6 +76,32 @@ MAX_SCHEMA = 65536
 MAX_SCHEMA_DEPTH = 16
 MAX_ARGUMENTS = 8192
 MAX_RESULT = 6000
+OPERATOR_ALERT_PERMISSION = 'core:deliver:operator-alert'
+OWNER_NOTICE_PERMISSION = 'host:deliver:owner-notice'
+OWNER_NOTICE_SOCKET = '/run/orkestr/owner-notice.sock'
+DELIVERY_READERS = {'platform.delivery-slo', 'platform.latency-report'}
+DELIVERY_READER = 'usr/libexec/orkestr-delivery-evidence'
+DELIVERY_MOUNTS = 'usr/libexec/orkestr-delivery-mounts.json'
+DELIVERY_PYTHON_IMPORTS = """
+import argparse, ast, fcntl, hashlib, http.client, json, pathlib, re
+import socket, struct, sys, sysconfig, tempfile, uuid, zoneinfo
+import encodings.ascii, encodings.idna, encodings.latin_1
+
+parser = argparse.ArgumentParser(description='Delivery watcher')
+parser.add_argument('fixture', help='probe the scoped runtime')
+parser.parse_args(['fixture'])
+parser.format_help()
+zoneinfo.ZoneInfo('Europe/Berlin')
+stdlib = pathlib.Path(sysconfig.get_path('stdlib'))
+files = sorted({
+    str(pathlib.Path(module.__file__).relative_to(stdlib))
+    for module in list(sys.modules.values())
+    if getattr(module, '__file__', None) and pathlib.Path(module.__file__).is_relative_to(stdlib)
+})
+print(json.dumps([str(stdlib), files]))
+"""
+OWNER_DELIVERY_WATCHER = 'platform.owner-notify-delivery'
+OWNER_ENQUEUE = 'platform.owner-notify'
 # One 16 KiB managed HTTP frame carries the value as escaped text and, when
 # it fits, again as structured content.
 MAX_REPLY = 6000
@@ -245,7 +271,7 @@ def discovery_status(reason=None):
 class CoreHttp:
     """Private Core transport. Authenticate Core before writing any header."""
 
-    DISPATCH_VERSION = None
+    DISPATCH_VERSION = 1
 
     def __init__(self, path, grants, authority_uid, timeout=CORE_TIMEOUT_S, selected=None):
         self.path, self.grants = Path(path), grants
@@ -353,16 +379,49 @@ class CoreHttp:
                 'capability_authorization_reply')
         return reply
 
-    def settle_dispatch(self, call, outcome, stop, token):
-        reply = self._request('POST', dispatch.SETTLE, settle_token=token,
-                              value={'scope': call['scope'], 'invocation': call['invocation'],
-                                     'outcome': outcome, 'stop': stop})
+    def settle_dispatch(self, call, outcome, stop, token, operator_alerts=None):
+        value = {'scope': call['scope'], 'invocation': call['invocation'], 'outcome': outcome, 'stop': stop}
+        if operator_alerts:
+            value['operator_alerts'] = operator_alerts
+        reply = self._request('POST', dispatch.SETTLE, settle_token=token, value=value)
         if reply in ({'state': 'no_receipt'}, {'state': 'abandoned'}):
             return False
+        if operator_alerts:
+            effects = alert_receipt(reply)
+            require(type(reply) is dict and reply.get('deadline_at_ms') == call['deadline_at_ms']
+                    and set(reply) == {'outcome', 'deadline_at_ms'} | effects.keys()
+                    and effects and ('alert_post_ids' not in effects
+                        or set(effects['alert_post_ids']) == {alert['event_id'] for alert in operator_alerts}),
+                    'capability_settlement_unknown')
+            return effects
         require(type(reply) is dict and set(reply) == {'outcome', 'deadline_at_ms'}
                 and reply['outcome'] == outcome and reply['deadline_at_ms'] == call['deadline_at_ms'],
                 'capability_settlement_unknown')
         return True
+
+
+def owner_delivery_events(alerts):
+    """The owner delivery event IDs of an alert list, or none when any entry is malformed."""
+    if type(alerts) is not list or not all(
+            type(alert) is dict and type(alert.get('event_id')) is str
+            and re.fullmatch(r'owner:[a-f0-9]{64}', alert['event_id']) for alert in alerts):
+        return []
+    return [alert['event_id'] for alert in alerts]
+
+
+def alert_receipt(receipt):
+    if type(receipt) is not dict or 'alert_status' not in receipt:
+        return {}
+    outcome, status = receipt.get('outcome'), receipt['alert_status']
+    require((outcome, status) in (('succeeded', 'committed'), ('failed', 'refused')),
+            'capability_settlement_unknown')
+    effects = {'alert_status': status}
+    if 'alert_post_ids' in receipt:
+        posts = receipt['alert_post_ids']
+        require(status == 'committed' and type(posts) is dict and 1 <= len(posts) <= 8,
+                'capability_settlement_unknown')
+        effects['alert_post_ids'] = {event: identifier(post) for event, post in posts.items()}
+    return effects
 
 
 # --- Installed packages --------------------------------------------------------
@@ -379,6 +438,36 @@ def _pin_directory(path):
     except BaseException:
         os.close(handle)
         raise
+
+
+def _pin_regular_file(path):
+    path = Path(path)
+    parent = _pin_directory(path.parent)
+    try:
+        fd = os.open(path.name, os.O_PATH | os.O_NOFOLLOW | os.O_CLOEXEC, dir_fd=parent)
+    finally:
+        os.close(parent)
+    try:
+        if not stat.S_ISREG(os.fstat(fd).st_mode):
+            raise OSError('capability file mount requires a regular file')
+    except BaseException:
+        os.close(fd)
+        raise
+    return fd
+
+
+SQLITE_SIDECARS = ('-wal', '-shm')
+
+
+def _removed_sidecar(target, path, mounts):
+    """Whether an absent exact file is a SQLite sidecar of a mounted database.
+
+    SQLite removes both sidecars when the last writer closes the database. The
+    database itself must be mounted from the matching source path.
+    """
+    sources = {name: source for name, (source, _, pin) in mounts if pin is _pin_regular_file}
+    return any(target.endswith(suffix) and sources.get(target[:-len(suffix)]) is not None
+               and sources[target[:-len(suffix)]] + suffix == path for suffix in SQLITE_SIDECARS)
 
 
 def _read_protected(path, maximum, custody):
@@ -502,9 +591,11 @@ class Package:
 
     def operation(self, name, watcher=False):
         if watcher:
-            require(not self.operations and not self.state and not self.secrets
+            require(not self.operations and not self.secrets
                     and self.files.get('bin/' + name, {}).get('executable') is True
-                    and all(p.startswith('core:read:') for p in self.permissions), 'capability_operation_not_found')
+                    and all(p.startswith(('core:read:', 'fs:read:'))
+                            or p in (OPERATOR_ALERT_PERMISSION, OWNER_NOTICE_PERMISSION)
+                            for p in self.permissions), 'capability_operation_not_found')
             return {'name': name, 'permissions': self.permissions, 'input_schema': None}
         operation = self.operations.get(name)
         require(operation is not None, 'capability_operation_not_found')
@@ -587,6 +678,16 @@ class Installed:
         raw, _ = _read_protected(self.accepted, MAX_INVENTORY, self.custody)
         record = _json(raw, 'capability_package_changed')
         selected = record.get('current') if type(record) is dict else None
+        qualifying = self.accepted.with_name('qualifying-releases.json')
+        if os.path.lexists(qualifying):
+            pending_raw, _ = _read_protected(qualifying, MAX_INVENTORY, self.custody)
+            pending = _json(pending_raw, 'capability_package_changed')
+            require(type(selected) is dict and type(selected.get('lock_sha256')) is str
+                    and type(pending) is dict and set(pending) == {'current', 'previous'}
+                    and all(type(value) is dict for value in pending.values())
+                    and selected.get('lock_sha256') in {value.get('lock_sha256') for value in pending.values()},
+                    'capability_package_changed')
+            selected = pending['current']
         require(type(selected) is dict and selected.get('lock_sha256') == package.evidence['release_lock_sha256']
                 and type(selected.get('packages')) is list and any(
                     type(item) is dict and item.get('sha256') == package.evidence['package_sha256']
@@ -737,40 +838,60 @@ class Plan:
         self.package, self.operation = package, operation
         self.mounts, self.endpoints = tuple(mounts), tuple(endpoints)
         self.credentials, self.identity = tuple(credentials), identity
+        self.operator_alerts = False
+        self.owner_notice = False
+        self.watcher = False
 
 
 class SystemdRunner:
     """One bounded, isolated transient unit per invocation (runner ABI v1)."""
 
-    FIELDS = frozenset({'systemd_run', 'systemctl', 'areas', 'egress', 'identities',
-                        'credential_socket', 'core_read_peer'})
+    FIELDS = frozenset({'systemd_run', 'systemctl', 'areas', 'read_only_files', 'egress', 'identities',
+                        'credential_socket', 'core_read_peer', 'owner_notice_peer'})
     environment = RUNNER_ENV
+    delivery_python = Path('/usr/bin/python3')
     unit_name = staticmethod(lambda invocation: unit_name(invocation))
 
-    def __init__(self, config, custody=_root_custody):
+    def __init__(self, config, custody=_root_custody, delivery_reader=None):
         validate_runner(config)
         self.systemd_run, self.systemctl = config['systemd_run'], config['systemctl']
         self.nft, self.custody = NFT, custody
         self.areas = dict(config.get('areas', {}))
+        self.read_only_files = {area: dict(files) for area, files in config.get('read_only_files', {}).items()}
         self.egress = {name: (ipaddress.ip_address(row['address']), row['port'])
                        for name, row in config.get('egress', {}).items()}
         self.identities = dict(config.get('identities', {}))
         self.credential_socket = config.get('credential_socket')
         self.core_read_peer = config.get('core_read_peer')
+        self.owner_notice_peer = config.get('owner_notice_peer')
+        self.delivery_reader = delivery_reader
         self.unconfirmed = {}
 
     def prepare(self, package, name, watcher=False):
         mounts, endpoints, credentials, core_read = {}, set(), [], False
-        for permission in package.operation(name, watcher=watcher)['permissions']:
+        permissions = package.operation(name, watcher=watcher)['permissions']
+        owner_enqueue = not watcher and package.id == OWNER_ENQUEUE and name == 'enqueue'
+        for permission in permissions:
             kind, verb, target = permission.split(':')
             if kind == 'fs' and verb in ('read', 'write'):
-                require(target in self.areas, 'capability_permission_unsupported')
-                mounts[target] = (self.areas[target], verb == 'write' or mounts.get(target, ('', False))[1])
+                if verb == 'read' and target in self.read_only_files:
+                    for relative, source in self.read_only_files[target].items():
+                        mounts[target + '/' + relative] = (source, False, _pin_regular_file)
+                else:
+                    require(not watcher and target in self.areas, 'capability_permission_unsupported')
+                    writable = verb == 'write' or mounts.get(target, ('', False))[1]
+                    mounts[target] = (self.areas[target], writable, _pin_directory)
             elif kind == 'net' and verb == 'egress':
                 require(target in self.egress, 'capability_permission_unsupported')
                 endpoints.add(self.egress[target])
             elif kind == 'core' and verb == 'read' and self.core_read_peer is not None:
                 core_read = True
+            elif permission == OPERATOR_ALERT_PERMISSION:
+                # The sandbox gets no additional mounts or credential for this effect.
+                continue
+            elif permission == OWNER_NOTICE_PERMISSION:
+                require((watcher or owner_enqueue) and self.owner_notice_peer is not None,
+                        'capability_permission_unsupported')
             elif permission == 'credential:read:granted':
                 require(self.credential_socket is not None, 'capability_credentials_unavailable')
                 credentials = list(package.secrets)
@@ -778,15 +899,30 @@ class SystemdRunner:
                 raise Refused('capability_permission_unsupported')
         user = self.identities.get(package.id)
         identity = self.dedicated_identity(user) if user is not None else None
-        if package.state is not None:
-            mounts['state'] = (package.state, True)
-        require(identity is not None or not endpoints and all(not writable for _, writable in mounts.values()),
+        if package.state is not None and not owner_enqueue:
+            mounts['state'] = (package.state, True, _pin_directory)
+        require(identity is not None or not endpoints and all(not writable for _, writable, _ in mounts.values()),
                 'capability_runner_identity')
-        require(not core_read or not endpoints and not mounts and identity is None,
-                'capability_read_runner_isolation')
+        if core_read:
+            exact_files_only = all(pin is _pin_regular_file for _, _, pin in mounts.values())
+            stateful_watcher = (watcher and identity is not None and package.state is not None
+                                and all(target == 'state' or pin is _pin_regular_file
+                                        for target, (_, _, pin) in mounts.items())
+                                and not credentials)
+            require(not endpoints and (stateful_watcher or
+                    identity is None and (not mounts or exact_files_only and not credentials)),
+                    'capability_read_runner_isolation')
         plan = Plan(package, name, mounts.items(), sorted(endpoints, key=lambda x: (x[0].version, x[0], x[1])),
                     credentials, identity)
         plan.core_read = core_read
+        plan.operator_alerts = OPERATOR_ALERT_PERMISSION in permissions
+        plan.owner_notice = OWNER_NOTICE_PERMISSION in permissions
+        if plan.owner_notice:
+            delivery_runner = watcher and package.id == OWNER_DELIVERY_WATCHER and plan.operator_alerts
+            producer = not plan.operator_alerts and (
+                owner_enqueue or watcher and package.state is not None)
+            require(identity is not None and not endpoints and not credentials and (delivery_runner or producer),
+                    'capability_owner_notice_isolation')
         plan.watcher = watcher
         return plan
 
@@ -802,6 +938,68 @@ class SystemdRunner:
                 'capability_runner_identity')
         return account.pw_uid, account.pw_gid
 
+    def delivery_runtime(self, root, mounts):
+        """Stage the paired Store reader, its mount identities and its Python runtime."""
+        require(self.delivery_reader is not None, 'capability_runner_unavailable')
+        source, digest = self.delivery_reader
+        self.custody(source)
+        destination = root / DELIVERY_READER
+        require(not destination.exists(), 'capability_package_custody')
+        destination.parent.mkdir(parents=True, exist_ok=True)
+        shutil.copyfile(source, destination)
+        with destination.open('rb') as binary:
+            require(hashlib.file_digest(binary, 'sha256').hexdigest() == digest,
+                    'capability_package_changed')
+        destination.chmod(0o555)
+
+        identities = {}
+        for target, (fd, writable) in mounts:
+            if target.startswith('delivery-evidence/'):
+                info = os.fstat(fd)
+                require(not writable and stat.S_ISREG(info.st_mode), 'capability_runner_area_custody')
+                identities['/areas/' + target] = [info.st_dev, info.st_ino]
+        with (root / DELIVERY_MOUNTS).open('xb') as manifest:
+            manifest.write(canonical(identities))
+        (root / DELIVERY_MOUNTS).chmod(0o444)
+
+        for target, path in self.delivery_runtime_files().items():
+            path = path.resolve(strict=True)
+            self.custody(path)
+            staged = root / target.relative_to('/')
+            staged.parent.mkdir(parents=True, exist_ok=True)
+            with staged.open('xb') as output, path.open('rb') as source_file:
+                shutil.copyfileobj(source_file, output)
+            staged.chmod(0o555 if os.access(path, os.X_OK) else 0o444)
+
+    def delivery_runtime_files(self):
+        arch = os.uname().machine
+        loaders = {'x86_64': '/lib64/ld-linux-x86-64.so.2',
+                   'aarch64': '/lib/ld-linux-aarch64.so.1'}
+        require(arch in loaders, 'capability_runner_unavailable')
+        libraries = ('libc.so.6', 'libm.so.6', 'libgcc_s.so.1', 'libz.so.1', 'libexpat.so.1',
+                     'libbz2.so.1.0', 'liblzma.so.5', 'libssl.so.3', 'libcrypto.so.3', 'libuuid.so.1')
+        interpreter = self.delivery_python.resolve(strict=True)
+        self.custody(interpreter)
+        try:
+            raw = subprocess.check_output([interpreter, '-I', '-S', '-B', '-c', DELIVERY_PYTHON_IMPORTS],
+                                          env=RUNNER_ENV, timeout=5, stderr=subprocess.DEVNULL)
+            stdlib, modules = _json(raw, 'capability_runner_unavailable')
+        except (OSError, ValueError, subprocess.SubprocessError):
+            raise Refused('capability_runner_unavailable') from None
+        require(stdlib == '/usr/lib/' + interpreter.name and type(modules) is list and len(modules) <= 128,
+                'capability_runner_unavailable')
+        paths = {Path(path): Path(path) for path in (
+            loaders[arch], '/usr/share/zoneinfo/Europe/Berlin',
+            *('/lib/' + arch + '-linux-gnu/' + lib for lib in libraries),
+        )}
+        paths[Path('/usr/bin/python3')] = interpreter
+        for module in modules:
+            _match(PACKAGE_PATH, module, 256, 'capability_runner_unavailable')
+            path = Path(stdlib) / module
+            require(path.suffix in ('.py', '.so'), 'capability_runner_unavailable')
+            paths[path] = path
+        return paths
+
     def command(self, plan, snapshot, mounts, invocation, conversation, deadline_ms, remaining_ms, delivery=None):
         unit = unit_name(invocation)
         gate = _literal_path(str(snapshot.gate), 'capability_runner_configuration')
@@ -812,6 +1010,8 @@ class SystemdRunner:
                       'TemporaryFileSystem=/tmp:mode=1777,nosuid,nodev,noexec /var/tmp:mode=1777,nosuid,nodev,noexec',
                       'InaccessiblePaths=-+/proc -+/sys', 'NoExecPaths=-+/areas -+/state',
                       'ConditionPathExists=' + gate, 'ExecCondition=%s %d %s' % (ADMISSION, deadline_ms, gate)]
+        if plan.watcher and plan.package.id in DELIVERY_READERS:
+            self.delivery_runtime(snapshot.root, mounts)
         if plan.identity is None:
             properties.append('DynamicUser=yes')
         else:
@@ -819,10 +1019,16 @@ class SystemdRunner:
         if delivery is not None:
             timer = dispatch.guard_name(unit) + '.timer'
             properties.extend(('BindsTo=' + timer, 'After=' + timer, 'KillSignal=SIGKILL'))
+        peers = []
         if delivery is not None and delivery.get('core_read'):
+            peers.append((delivery['socket'], dispatch.RUNNER_SOCKET, delivery['gid']))
+        if delivery is not None and delivery.get('owner_notice'):
+            peer = delivery['owner_notice']
+            peers.append((peer['socket'], OWNER_NOTICE_SOCKET, peer['gid']))
+        if peers:
             properties.extend(('PrivateNetwork=yes', 'RestrictAddressFamilies=AF_UNIX', 'IPAddressDeny=any',
-                               'BindReadOnlyPaths=' + delivery['socket'] + ':' + dispatch.RUNNER_SOCKET,
-                               'SupplementaryGroups=' + str(delivery['gid'])))
+                               'SupplementaryGroups=' + ' '.join(map(str, sorted({p[2] for p in peers})))))
+            properties.extend('BindReadOnlyPaths=' + source + ':' + destination for source, destination, _ in peers)
         elif plan.endpoints:
             properties.append('RestrictAddressFamilies=AF_INET AF_INET6')
         else:
@@ -893,12 +1099,22 @@ class SystemdRunner:
             self.custody(self.systemctl)
             if plan.endpoints:
                 self.custody(self.nft)
-            for target, (path, writable) in plan.mounts:
+            for target, (path, writable, pin) in plan.mounts:
                 try:
-                    fd = _pin_directory(path)
+                    if plan.watcher and target == 'state':
+                        dispatch.protected_directories(Path(path).parent, 0)
+                    fd = pin(path)
+                except FileNotFoundError:
+                    if pin is _pin_regular_file and _removed_sidecar(target, path, plan.mounts):
+                        continue
+                    raise Refused('capability_runner_area_custody') from None
                 except OSError:
                     raise Refused('capability_runner_area_custody') from None
                 mounts.append((target, (fd, writable)))
+                if plan.watcher and target == 'state':
+                    info = os.fstat(fd)
+                    require((info.st_uid, info.st_gid) == plan.identity and stat.S_IMODE(info.st_mode) == 0o700,
+                            'capability_runner_area_custody')
             if plan.endpoints:
                 self.firewall(plan.identity[0], plan.endpoints, remaining / 1000,
                               invocation if delivery is not None else None)
@@ -1030,6 +1246,14 @@ class SystemdRunner:
         delivery = {'files': {}}
         token = authorization.get('core_read')
         require((token is not None) == plan.core_read, reason)
+        if plan.owner_notice:
+            peer = self.owner_notice_peer
+            path = Path(peer['socket'])
+            dispatch.protected_directories(path.parent, 0)
+            info = path.lstat()
+            require(stat.S_ISSOCK(info.st_mode) and info.st_uid == 0 and info.st_gid == peer['gid']
+                    and stat.S_IMODE(info.st_mode) == 0o660, 'capability_owner_notice_unavailable')
+            delivery['owner_notice'] = peer
         values = {}
         if token is not None:
             peer = self.core_read_peer
@@ -1206,25 +1430,60 @@ class Gateway:
         self.timeout_ms, self.clock = timeout_ms, clock
         self.slots = threading.BoundedSemaphore(slots)
         self.journal = None if recovery_only else journal
+        self.lock = threading.Lock()
+        self.stopping = threading.Event()
+        self.workers = []
+        self.jobs = []
+        self.watcher_job = None
+        workers = []
         if journal is not None:
-            threading.Thread(target=self.reconcile, args=(journal,),
-                             name='capability-recovery', daemon=True).start()
-            if watchers and self.journal is not None:
-                threading.Thread(target=self.watch, args=(watchers,), name='capability-watchers', daemon=True).start()
+            workers.append(threading.Thread(target=self.reconcile, args=(journal,),
+                                           name='capability-recovery', daemon=True))
+        if watchers and self.journal is not None:
+            workers.append(threading.Thread(target=self.watch, args=(watchers,),
+                                           name='capability-watchers', daemon=True))
+        try:
+            for worker in workers:
+                worker.start()
+                self.workers.append(worker)
+        except RuntimeError:
+            self.close()
+            raise
+
+    def close(self):
+        with self.lock:
+            self.stopping.set()
+            jobs = list(self.jobs)
+            watcher = self.watcher_job
+        deadline = time.monotonic() + 2 * STOP_BUDGET_S
+        if watcher is not None:
+            watcher.cancel()
+        for job in jobs:
+            if job.thread.is_alive():
+                job.cancel()
+        workers = [*self.workers, *(job.thread for job in jobs)]
+        for worker in workers:
+            worker.join(max(0, deadline - time.monotonic()))
+        require(not any(worker.is_alive() for worker in workers), 'capability_gateway_shutdown')
 
     def reconcile(self, journal):
-        while True:
-            journal.reconcile()
-            time.sleep(2)
+        try:
+            while not self.stopping.is_set():
+                journal.reconcile(self.stopping)
+                self.stopping.wait(2)
+        finally:
+            journal.close()
 
     def watch(self, watchers):
-        while True:
+        while not self.stopping.is_set():
             for binding in watchers:
+                if self.stopping.is_set():
+                    return
                 try:
                     self.run_watcher(binding)
                 except (OSError, Refused, subprocess.SubprocessError):
                     continue
-            time.sleep(2)
+            self.stopping.wait(2)
 
     def run_watcher(self, binding):
         if not self.slots.acquire(blocking=False):
@@ -1249,16 +1508,43 @@ class Gateway:
             invocation = scope['run_id']
             snapshot = package.snapshot(plan.operation, invocation, self.audit.directory, watcher=True)
             job = Job(self, None, scope, None, None, claim['deadline_at_ms'])
+            with self.lock:
+                if self.stopping.is_set():
+                    job.cancel()
+                self.watcher_job = job
             audit = {'provider': 'watcher', 'conversation_id': scope['conversation_id'],
                      'capability': package.id, 'version': package.version, 'operation': plan.operation,
                      'argument_sha256': hashlib.sha256(b'{}').hexdigest()}
             started = time.monotonic()
-            self.call_dispatch(scope, package, plan, snapshot, invocation, b'{}', audit, job,
-                               lambda: int((time.monotonic() - started) * 1000))
+            result = self.call_dispatch(scope, package, plan, snapshot, invocation, b'{}', audit, job,
+                                        lambda: int((time.monotonic() - started) * 1000))
+            if package.id == OWNER_DELIVERY_WATCHER:
+                self.confirm_owner_delivery(result)
+            return result
         finally:
+            with self.lock:
+                self.watcher_job = None
             if snapshot is not None and not snapshot.retained:
                 shutil.rmtree(snapshot.directory)
             self.slots.release()
+
+    def confirm_owner_delivery(self, result):
+        """Return each committed post ID or Core refusal to the owner notice ingress."""
+        frames = [{'event_id': event, 'post_id': identifier(post)}
+                  for event, post in result.get('alert_post_ids', {}).items()]
+        frames += [{'event_id': event, 'status': 'rejected'} for event in result.get('alert_refused', ())]
+        for frame in frames:
+            require(re.fullmatch(r'owner:[a-f0-9]{64}', frame['event_id']) is not None,
+                    'capability_owner_delivery_event')
+            path = Path(self.runner.owner_notice_peer['socket'])
+            dispatch.protected_directories(path.parent, 0)
+            with socket.socket(socket.AF_UNIX, socket.SOCK_SEQPACKET) as peer:
+                peer.settimeout(4)
+                peer.connect(str(path))
+                _, uid, _ = struct.unpack('3i', peer.getsockopt(socket.SOL_SOCKET, socket.SO_PEERCRED, 12))
+                require(uid == 0, 'capability_owner_notice_unavailable')
+                peer.sendall(canonical(frame))
+                require(peer.recv(64) == b'{"status":"accepted"}', 'capability_owner_delivery_unconfirmed')
 
     def advertisements(self):
         return advertisements()
@@ -1267,7 +1553,11 @@ class Gateway:
         request(tool, arguments)
         conversation_of(scope)
         job = Job(self, tool, scope, arguments, request_key, deadline_ms)
-        job.thread.start()
+        with self.lock:
+            require(not self.stopping.is_set(), 'capability_gateway_shutdown')
+            self.jobs = [active for active in self.jobs if active.thread.is_alive()]
+            job.thread.start()
+            self.jobs.append(job)
         return job
 
     def serve(self, tool, scope, arguments, request_key, job):
@@ -1362,6 +1652,7 @@ class Gateway:
             snapshot = package.snapshot(operation, invocation, self.audit.directory)
             if self.journal is not None:
                 return self.call_dispatch(scope, package, plan, snapshot, invocation, raw, record, job, elapsed)
+            require(not plan.operator_alerts, 'capability_dispatch_unavailable')
             authorization = self.core.authorize(conversation, {
                 'request_id': invocation, 'timeout_ms': self.timeout_ms, 'id': package.id,
                 'version': package.version, 'operation': operation,
@@ -1464,7 +1755,9 @@ class Gateway:
                     return self.recorded(invocation, authorization, audit, elapsed)
                 require(authorization.get('state') == 'start' and authorization.get('id') == invocation
                         and authorization.get('operation') == plan.operation and authorization.get('package') == package.evidence
-                        and authorization.get('deadline_at_ms') == deadline, 'capability_authorization_reply')
+                        and authorization.get('deadline_at_ms') == deadline
+                        and authorization.get('operator_alerts', False) is plan.operator_alerts,
+                        'capability_authorization_reply')
                 record['settle_token'] = _hex(authorization.get('settle_token'), 64,
                                               'capability_authorization_reply')
                 entry.save(record)
@@ -1482,22 +1775,41 @@ class Gateway:
                 if job.dispatched:
                     raise Refused('capability_runner_unknown') from None
                 raise error
+            operator_alerts, refused = [], []
+            if outcome == 'succeeded' and 'operator_alerts' in result:
+                operator_alerts = result.pop('operator_alerts')
+                target = result.pop('owner_delivery_target', None)
+                valid = dispatch.valid_operator_alerts(operator_alerts) and plan.operator_alerts
+                if package.id == OWNER_DELIVERY_WATCHER:
+                    valid = valid and target == scope.get('watcher_target') and len(operator_alerts) == 1
+                if not valid:
+                    refused = owner_delivery_events(operator_alerts)
+                    outcome, result, operator_alerts = 'failed', {'kind': 'capability_alert_invalid'}, []
             snapshot.retained = True
-            settled = True
+            settled, effects = False, {}
             try:
-                outcome, settled = entry.finish(record, outcome)
+                outcome, settled, effects = entry.finish(record, outcome, operator_alerts)
             except (OSError, Refused, subprocess.SubprocessError):
-                settled = False
+                pass
             self._audit(audit, invocation, outcome, None if settled else 'capability_settlement_unknown', elapsed())
-            return {'kind': 'capability_result', 'invocation': invocation, 'outcome': outcome,
-                    'settled': settled, 'result': result}
+            reply = {'kind': 'capability_result', 'invocation': invocation, 'outcome': outcome,
+                     'settled': settled, 'result': result}
+            reply.update(effects)
+            if effects.get('alert_status') == 'refused':
+                refused = owner_delivery_events(operator_alerts)
+            if settled and refused and package.id == OWNER_DELIVERY_WATCHER:
+                # The owner notice ingress hands a refused batch to the legacy route.
+                reply['alert_refused'] = refused
+            return reply
 
     def recorded(self, invocation, reply, audit, elapsed):
         receipt = reply.get('receipt')
         require(reply.get('state') == 'recorded' and type(receipt) is dict
                 and receipt.get('outcome') in (*OUTCOMES, 'running'), 'capability_authorization_reply')
         self._audit(audit, invocation, 'replayed', None, elapsed())
-        return {'kind': 'capability_receipt', 'invocation': invocation, 'outcome': receipt['outcome'], 'replayed': True}
+        result = {'kind': 'capability_receipt', 'invocation': invocation, 'outcome': receipt['outcome'], 'replayed': True}
+        result.update(alert_receipt(receipt))
+        return result
 
     def _audit_refusal(self, record, invocation, reason, duration, outcome='refused'):
         self._audit(record, invocation, outcome, reason, duration)
@@ -1537,6 +1849,19 @@ def validate_runner(value):
     for name, path in areas.items():
         _match(label, name, 64, reason)
         _literal_path(path, reason)
+    read_only_files = value.get('read_only_files', {})
+    require(type(read_only_files) is dict and len(read_only_files) <= 64
+            and 'state' not in read_only_files and not areas.keys() & read_only_files.keys(), reason)
+    file_count = 0
+    for name, files in read_only_files.items():
+        _match(label, name, 64, reason)
+        require(type(files) is dict and 0 < len(files) <= 256, reason)
+        file_count += len(files)
+        require(file_count <= 256, reason)
+        for target, source in files.items():
+            _match(PACKAGE_PATH, target, 256, reason)
+            require(not any(str(parent) in files for parent in Path(target).parents), reason)
+            _literal_path(source, reason)
     egress = value.get('egress', {})
     require(type(egress) is dict and len(egress) <= 64, reason)
     for name, target in egress.items():
@@ -1565,6 +1890,12 @@ def validate_runner(value):
         require(type(peer) is dict and set(peer) == {'socket', 'uid', 'gid'}
                 and all(type(peer[key]) is int and 0 < peer[key] < 2**32 - 1 for key in ('uid', 'gid')), reason)
         _literal_path(peer['socket'], reason)
+    if 'owner_notice_peer' in value:
+        peer = value['owner_notice_peer']
+        require(type(peer) is dict and set(peer) == {'socket', 'gid'}
+                and type(peer['gid']) is int and 0 < peer['gid'] < 2**32 - 1, reason)
+        _literal_path(peer['socket'], reason)
+        require(peer['socket'] != value.get('core_read_peer', {}).get('socket'), reason)
     return value
 
 
@@ -1592,6 +1923,23 @@ def validate_configuration(value, runtime):
     return value
 
 
+def validate_dispatch_selection(gateway, registry):
+    reason = 'capability_dispatch_registry_mismatch'
+    require(type(registry) is dict, reason)
+    runners = registry.get('live_runners', {})
+    require(type(runners) is dict, reason)
+    if 'dispatch_version' not in gateway:
+        require(not runners, reason)
+        return
+    require(registry.get('lock_operations') is True, reason)
+    watchers = gateway.get('watchers', [])
+    require(set(runners) == {row['id'] for row in watchers}, reason)
+    for row in watchers:
+        pin = runners[row['id']]
+        require(type(pin) is dict and set(pin) == {'target', 'package_sha256'} and pin['target'] == row['target'], reason)
+        _hex(pin['package_sha256'], 64, reason)
+
+
 def configured(package):
     """The gateway selected by the sealed service runtime, or None."""
     runtime = getattr(package, 'runtime', {})
@@ -1600,7 +1948,8 @@ def configured(package):
     value = validate_configuration(runtime['capability_gateway'], runtime)
     core = CoreHttp(package.data / CORE_SOCKET, runtime['agent_timer_grants']['source'], package.authority_uid)
     core.selected = value.get('dispatch_version')
-    runner = SystemdRunner(value['runner'])
+    runner = SystemdRunner(value['runner'], delivery_reader=(package.root / 'server',
+                                                           package.manifest['files']['server']))
     journal_path = package.ledger_directory / 'capability-dispatch'
     journal = dispatch.Journal(journal_path, core, runner) \
         if core.selected is not None or journal_path.exists() else None

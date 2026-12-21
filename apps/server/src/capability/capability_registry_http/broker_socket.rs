@@ -52,9 +52,8 @@ pub async fn serve_gateway_discovery(
         }
     }
     let listener = bind(home, SOCKET_NAME, uid, 0o600)?;
-    let version = (gateway_enabled && recovery)
-        .then_some(orkestr_v2_store_sqlite::capability_registry::read::DISPATCH_VERSION)
-        .flatten();
+    let version = super::selected_dispatch_version()
+        .filter(|_| gateway_enabled && recovery && state.store.capability_runner_enabled());
     let read = if version.is_some() {
         Some(bind(home, READ_SOCKET, uid, 0o660)?)
     } else {

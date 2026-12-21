@@ -70,6 +70,12 @@ fn review_evidence(proposed: &RegisteredCapability) -> ReviewEvidence {
         independent_review: 30,
         coordinator_review: Some(31),
         owner_approval: Some(Uuid::from_u128(42)),
+        approved_permissions_sha256: None,
+        owner_approval_key_id: None,
+        owner_approval_carried_from: None,
+        release_statement: None,
+        package_manifest: None,
+        package_manifest_sha256: None,
     }
 }
 
@@ -143,6 +149,7 @@ async fn signed_action(
         independent_signature: Some(sign(1, "independent")),
         coordinator_signature: Some(sign(2, "coordinator")),
         owner_signature: Some(sign(3, "owner")),
+        release_statement: None,
         payload,
     };
     (issuer_policy(&keys[0], 1, &[]), signed)
@@ -446,20 +453,7 @@ async fn version_review_is_exact_and_permission_increases_need_review() {
         .await,
         Err(EVIDENCE)
     ));
-    assert!(matches!(
-        change(
-            &store,
-            &second,
-            LifecycleAction::Install {
-                evidence: package.clone()
-            }
-        )
-        .await,
-        Err(TRANSITION)
-    ));
-    change(&store, &first, LifecycleAction::Disable)
-        .await
-        .unwrap();
+    // A newer version installs over the active predecessor, which stays disabled.
     change(
         &store,
         &second,
@@ -830,6 +824,831 @@ async fn train_rollback_restores_predecessor_and_requires_state_and_fresh_health
     .unwrap();
     assert_eq!(reapplied.status.lifecycle, CapabilityLifecycle::Installed);
     assert_eq!(reapplied.status.health, CapabilityHealth::Unknown);
+}
+
+/// A release-stamped T2 watcher: `1.0.<release sequence>` with the given extra permissions.
+fn release(chat: &ConversationId, sequence: u64, extra: &[&str]) -> CapabilityProposal {
+    let mut proposal = sample("watcher", &format!("1.0.{sequence}"), chat);
+    let mut body = serde_json::to_value(&proposal.manifest).unwrap();
+    let mut permissions = vec![
+        json!("core:read:fixture"),
+        json!("fs:read:fixture-evidence"),
+    ];
+    permissions.extend(extra.iter().map(|permission| json!(permission)));
+    body["permissions"] = Value::Array(permissions);
+    body["state"] = json!({"path":"/var/lib/orkestr/cap/example.watcher","backup":true});
+    proposal.manifest = serde_json::from_value(body).unwrap();
+    proposal
+}
+
+/// Propose and review one release version, as the train does before install.
+async fn review_release(
+    store: &Store,
+    proposal: &CapabilityProposal,
+    sequence: u64,
+    owner_approval: Option<Uuid>,
+) -> Result<(RegisteredCapability, PackageEvidence)> {
+    let proposed = store.propose_capability(BROWSER, proposal).await?;
+    let source_commit: SourceCommit = format!("{sequence:040x}").try_into().unwrap();
+    let evidence = ReviewEvidence {
+        source_commit: source_commit.clone(),
+        owner_approval,
+        ..review_evidence(&proposed)
+    };
+    let reviewed = change(store, proposal, LifecycleAction::Review { evidence }).await?;
+    let package = PackageEvidence {
+        version: proposal.manifest.v1().version.clone(),
+        manifest_sha256: proposed.manifest_sha256,
+        source_commit,
+        package_sha256: proof(&format!("package r{sequence}")),
+        release_lock_sha256: proof(&format!("release lock r{sequence}")),
+    };
+    Ok((reviewed, package))
+}
+
+/// The train's post-settle sequence for one release: install over the running
+/// predecessor, report health, activate and issue the chat grants again.
+async fn install_release(
+    store: &Store,
+    proposal: &CapabilityProposal,
+    package: &PackageEvidence,
+    chat: &ConversationId,
+) -> Result<RegisteredCapability> {
+    let evidence = package.clone();
+    change(store, proposal, LifecycleAction::Install { evidence }).await?;
+    health(store, proposal, package, ProbeResult::Healthy).await?;
+    let active = change(store, proposal, LifecycleAction::Activate).await?;
+    grant(store, proposal, chat, true).await?;
+    Ok(active)
+}
+
+async fn row_state(store: &Store, proposal: &CapabilityProposal) -> (String, bool) {
+    let manifest = proposal.manifest.v1();
+    sqlx::query_as("SELECT lifecycle, current_install FROM capability_versions WHERE capability_id=? AND version=?")
+        .bind(manifest.id.as_str())
+        .bind(manifest.version.as_str())
+        .fetch_one(&store.pool)
+        .await
+        .unwrap()
+}
+
+/// Whether the sealed live runner pin selects this version, and its live watcher timers.
+async fn live_lane(store: &Store, owner: &OwnerId, proposal: &CapabilityProposal) -> (bool, i64) {
+    let manifest = proposal.manifest.v1();
+    let mut tx = store.pool.begin().await.unwrap();
+    let row = version(&mut tx, owner, &manifest.id, &manifest.version)
+        .await
+        .unwrap();
+    let qualified = store.live_runner(&row, manifest).unwrap().is_some();
+    let timers = sqlx::query_scalar(
+        "SELECT count(*) FROM capability_watch_timers WHERE capability_seq=? AND shadow=0",
+    )
+    .bind(row.seq)
+    .fetch_one(&mut *tx)
+    .await
+    .unwrap();
+    (qualified, timers)
+}
+
+#[test]
+fn approved_permission_digest_is_canonical() {
+    let manifest: CapabilityManifest = serde_json::from_value(json!({
+        "schema_version": 1, "id": "example.tool", "version": "1.0.6161", "kind": "host_tool",
+        "owner": {"thread": "thread:sample-maintainer"},
+        "grants": {"default": "deny", "chats": ["chat:fixture-b", "chat:fixture-a"]},
+        "permissions": ["fs:read:fixture", "credential:read:granted", "core:read:fixture"],
+        "secrets": ["fixture-login"],
+        "alert_route": {"default": "info", "to": "owner_thread", "escalate": "owner_digest"},
+        "health": {"probe": "fixture/probe", "interval": "10s", "stale_after": "1m"},
+        "operations": [
+            {"name": "lookup", "permissions": ["core:read:fixture"], "input_schema": "lookup.json"},
+            {"name": "fetch", "permissions": ["fs:read:fixture", "credential:read:granted"],
+             "input_schema": "fetch.json"}
+        ]
+    }))
+    .unwrap();
+    // The release producer's Python reference computes the same digests.
+    assert_eq!(
+        lifecycle::approved_permissions(manifest.v1())
+            .unwrap()
+            .as_str(),
+        "6398418d3ec1d5cb9163319b8128812d531ee67b27d590961e113643502a665c"
+    );
+    let hook: CapabilityManifest = serde_json::from_value(json!({
+        "schema_version": 1, "id": "example.hook", "version": "1.0.6161", "kind": "hook",
+        "owner": {"thread": "thread:sample-maintainer"},
+        "grants": {"default": "deny", "chats": []},
+        "permissions": ["core:read:fixture"],
+        "state": {"path": "/var/lib/orkestr/cap/example.hook", "backup": true},
+        "alert_route": {"default": "info", "to": "owner_thread", "escalate": "owner_digest"},
+        "health": {"probe": "fixture/probe", "interval": "10s", "stale_after": "1m"},
+        "subscribes": ["fixture.received"]
+    }))
+    .unwrap();
+    assert_eq!(
+        lifecycle::approved_permissions(hook.v1()).unwrap().as_str(),
+        "00b42c5eb72c9bad1e89bf832a526741f17266b619d3daa80fd5cfcb8ebf7887"
+    );
+}
+
+/// Change a release manifest's JSON.
+fn edited(proposal: &CapabilityProposal, edit: impl FnOnce(&mut Value)) -> CapabilityProposal {
+    let mut body = serde_json::to_value(&proposal.manifest).unwrap();
+    edit(&mut body);
+    CapabilityProposal {
+        proposing_chat: proposal.proposing_chat.clone(),
+        manifest: serde_json::from_value(body).unwrap(),
+    }
+}
+
+/// Review without an owner approval or owner signature, under these issuers.
+async fn review_without_owner(
+    store: &Store,
+    proposal: &CapabilityProposal,
+    sequence: u64,
+    issuers: Option<CapabilityIssuers>,
+) -> Result<RegisteredCapability> {
+    let proposed = store.propose_capability(BROWSER, proposal).await?;
+    let evidence = ReviewEvidence {
+        source_commit: format!("{sequence:040x}").try_into().unwrap(),
+        owner_approval: None,
+        ..review_evidence(&proposed)
+    };
+    let (default, mut signed) =
+        signed_action(store, proposal, LifecycleAction::Review { evidence }).await;
+    signed.owner_signature = None;
+    store
+        .apply_capability_train_action(
+            &issuers.unwrap_or(default),
+            &signed,
+            async |_| Ok(()),
+            |_, _| Ok(()),
+            || Ok(()),
+        )
+        .await
+}
+
+/// The first release, approved once by the owner and running.
+async fn approved_release(store: &Store, chat: &ConversationId) -> CapabilityProposal {
+    let first = release(chat, 6161, &[]);
+    let (_, package) = review_release(store, &first, 6161, Some(Uuid::from_u128(42)))
+        .await
+        .unwrap();
+    install_release(store, &first, &package, chat)
+        .await
+        .unwrap();
+    first
+}
+
+#[tokio::test]
+async fn scope_changes_need_a_fresh_owner_signature() {
+    let (_scratch, store, chat, _) = fixture().await;
+    approved_release(&store, &chat).await;
+    let unchanged = release(&chat, 6170, &[]);
+    let carried = review_without_owner(&store, &unchanged, 6170, None)
+        .await
+        .unwrap();
+    assert_eq!(
+        carried.review.unwrap().owner_approval,
+        Some(Uuid::from_u128(42))
+    );
+
+    // Moving operator posts to another conversation is a new scope.
+    let redirected = edited(&release(&chat, 6175, &[]), |body| {
+        body["owner"]["thread"] = json!("thread:some-other-group")
+    });
+    assert!(matches!(
+        review_without_owner(&store, &redirected, 6175, None).await,
+        Err(EVIDENCE)
+    ));
+    // So is turning the watcher into a hook with the same permissions.
+    let hook = edited(&release(&chat, 6180, &[]), |body| {
+        body["kind"] = json!("hook");
+        body.as_object_mut().unwrap().remove("trigger");
+        body["subscribes"] = json!(["fixture.received"]);
+    });
+    assert!(matches!(
+        review_without_owner(&store, &hook, 6180, None).await,
+        Err(EVIDENCE)
+    ));
+    let (reviewed, _) = review_release_again(&store, &hook, 6180, Some(Uuid::from_u128(44)))
+        .await
+        .unwrap();
+    let fresh = reviewed.review.unwrap();
+    assert_eq!(fresh.owner_approval, Some(Uuid::from_u128(44)));
+    assert!(fresh.owner_approval_key_id.is_some());
+    assert!(fresh.owner_approval_carried_from.is_none());
+}
+
+/// The proposed registry entry for this version, proposing it once.
+async fn proposed(store: &Store, proposal: &CapabilityProposal) -> RegisteredCapability {
+    let manifest = proposal.manifest.v1();
+    match store.propose_capability(BROWSER, proposal).await {
+        Ok(proposed) => proposed,
+        Err(ResourceError::Conflict("capability_version_exists")) => store
+            .capability_registry(BROWSER, 0)
+            .await
+            .unwrap()
+            .entries
+            .into_iter()
+            .map(|entry| entry.capability)
+            .find(|capability| capability.status.version == manifest.version)
+            .unwrap(),
+        Err(error) => panic!("propose failed: {error:?}"),
+    }
+}
+
+type StatementEdit = fn(&mut Value);
+
+/// A release statement for one capability version, signed by these seeds.
+fn statement(
+    proposal: &CapabilityProposal,
+    sequence: u64,
+    lock: &EvidenceDigest,
+    signers: (u8, u8),
+    edit: StatementEdit,
+) -> SignedReleaseStatement {
+    let manifest = proposal.manifest.v1();
+    let scope = lifecycle::approved_permissions(manifest).unwrap();
+    let mut body = json!({
+        "audience": "fixture", "issuer_policy_revision": 1,
+        "source_commit": format!("{sequence:040x}"), "ops_head": "b".repeat(40),
+        "release_lock_sha256": lock, "signed_at_ms": now_ms() - 1_000,
+        "expires_at_ms": now_ms() + 3_600_000,
+        "capabilities": [{"id": manifest.id, "version": manifest.version,
+                          "manifest_sha256": crate::digest(&json(&proposal.manifest).unwrap()),
+                          "package_manifest_sha256": crate::digest(&json(&proposal.manifest).unwrap()),
+                          "approved_permissions_sha256": scope}]
+    });
+    edit(&mut body);
+    let text = body.to_string();
+    let sign = |seed: u8, role: &str| {
+        let key = Ed25519KeyPair::from_seed_unchecked(&[seed; 32]).unwrap();
+        hex(key
+            .sign(format!("orkestr-capability-release-v1/{role}\n{text}").as_bytes())
+            .as_ref())
+    };
+    SignedReleaseStatement {
+        independent_signature: sign(signers.0, "independent"),
+        coordinator_signature: sign(signers.1, "coordinator"),
+        statement: text,
+    }
+}
+
+/// Review with the train signature and a release statement only.
+async fn review_with_statement(
+    store: &Store,
+    proposal: &CapabilityProposal,
+    sequence: u64,
+    release: SignedReleaseStatement,
+) -> Result<RegisteredCapability> {
+    let proposed = proposed(store, proposal).await;
+    let evidence = ReviewEvidence {
+        source_commit: format!("{sequence:040x}").try_into().unwrap(),
+        owner_approval: None,
+        ..review_evidence(&proposed)
+    };
+    let (issuers, mut signed) =
+        signed_action(store, proposal, LifecycleAction::Review { evidence }).await;
+    signed.independent_signature = None;
+    signed.coordinator_signature = None;
+    signed.owner_signature = None;
+    signed.release_statement = Some(release);
+    store
+        .apply_capability_train_action(
+            &issuers,
+            &signed,
+            async |_| Ok(()),
+            |_, _| Ok(()),
+            || Ok(()),
+        )
+        .await
+}
+
+#[tokio::test]
+async fn release_statement_co_signs_a_carried_upgrade() {
+    let (_scratch, store, chat, _) = fixture().await;
+    approved_release(&store, &chat).await;
+    let second = release(&chat, 6175, &[]);
+    let lock = proof("release lock r6175");
+    let refused: [(&str, StatementEdit); 11] = [
+        ("version", |body| {
+            body["capabilities"][0]["version"] = json!("1.0.6176")
+        }),
+        ("digest", |body| {
+            body["capabilities"][0]["approved_permissions_sha256"] = json!("c".repeat(64))
+        }),
+        ("source", |body| {
+            body["source_commit"] = json!(format!("{:040x}", 6176))
+        }),
+        ("expired", |body| {
+            body["signed_at_ms"] = json!(now_ms() - 7_200_000);
+            body["expires_at_ms"] = json!(now_ms() - 1);
+        }),
+        ("over a day", |body| {
+            body["expires_at_ms"] = json!(now_ms() + 25 * 3_600_000)
+        }),
+        ("audience", |body| body["audience"] = json!("other")),
+        ("other capability", |body| {
+            body["capabilities"][0]["id"] = json!("example.other")
+        }),
+        ("other manifest", |body| {
+            body["capabilities"][0]["manifest_sha256"] = json!("d".repeat(64))
+        }),
+        ("other package manifest", |body| {
+            body["capabilities"][0]["package_manifest_sha256"] = json!("e".repeat(64))
+        }),
+        // The validity window cannot overflow into an unbounded statement.
+        ("signed at the minimum", |body| {
+            body["signed_at_ms"] = json!(i64::MIN)
+        }),
+        ("signed in the future", |body| {
+            body["signed_at_ms"] = json!(now_ms() + 120_000)
+        }),
+    ];
+    for (name, edit) in refused {
+        let release = statement(&second, 6175, &lock, (2, 3), edit);
+        let result = review_with_statement(&store, &second, 6175, release).await;
+        assert!(matches!(result, Err(EVIDENCE)), "{name}: {result:?}");
+    }
+    // A statement signed by any other key is refused.
+    for signers in [(9, 3), (2, 9)] {
+        let release = statement(&second, 6175, &lock, signers, |_| ());
+        assert!(matches!(
+            review_with_statement(&store, &second, 6175, release).await,
+            Err(EVIDENCE)
+        ));
+    }
+
+    let release = statement(&second, 6175, &lock, (2, 3), |_| ());
+    let signed_statement = release.statement.clone();
+    let reviewed = review_with_statement(&store, &second, 6175, release)
+        .await
+        .unwrap();
+    let review = reviewed.review.unwrap();
+    assert_eq!(review.owner_approval, Some(Uuid::from_u128(42)));
+    assert!(review.owner_approval_carried_from.is_some());
+    let accepted = review.release_statement.unwrap();
+    assert_eq!(accepted.release_lock_sha256, lock);
+    assert_eq!(accepted.ops_head.as_str(), "b".repeat(40));
+    assert_eq!(accepted.statement, signed_statement);
+    assert_eq!(
+        accepted.statement_sha256.as_str(),
+        crate::digest(&signed_statement)
+    );
+
+    // Install needs the statement's release lock.
+    let package = PackageEvidence {
+        version: second.manifest.v1().version.clone(),
+        manifest_sha256: reviewed.manifest_sha256,
+        source_commit: review.source_commit,
+        package_sha256: proof("package r6175"),
+        release_lock_sha256: proof("another lock"),
+    };
+    assert!(matches!(
+        change(
+            &store,
+            &second,
+            LifecycleAction::Install {
+                evidence: package.clone()
+            }
+        )
+        .await,
+        Err(EVIDENCE)
+    ));
+    let package = PackageEvidence {
+        release_lock_sha256: lock,
+        ..package
+    };
+    let active = install_release(&store, &second, &package, &chat)
+        .await
+        .unwrap();
+    assert_eq!(active.status.lifecycle, CapabilityLifecycle::Active);
+}
+
+#[tokio::test]
+async fn release_statement_binds_the_full_proposed_manifest() {
+    let (_scratch, store, chat, _) = fixture().await;
+    approved_release(&store, &chat).await;
+    let changes: [(u64, StatementEdit); 2] = [
+        (6177, |body| body["health"]["stale_after"] = json!("5m")),
+        (6178, |body| body["trigger"]["schedule"] = json!("*:0/5")),
+    ];
+    for (sequence, change) in changes {
+        // The statement signs the manifest as built; the train proposes a
+        // different health probe or schedule with the same approved scope.
+        let signed_for = release(&chat, sequence, &[]);
+        let proposed = edited(&signed_for, change);
+        assert_eq!(
+            lifecycle::approved_permissions(proposed.manifest.v1()).unwrap(),
+            lifecycle::approved_permissions(signed_for.manifest.v1()).unwrap()
+        );
+        let release = statement(&signed_for, sequence, &proof("lock"), (2, 3), |_| ());
+        assert!(matches!(
+            review_with_statement(&store, &proposed, sequence, release).await,
+            Err(EVIDENCE)
+        ));
+    }
+}
+
+/// Carried review of a proposal built from this packaged `orkestr.json`.
+async fn review_packaged(
+    store: &Store,
+    proposal: &CapabilityProposal,
+    sequence: u64,
+    packaged: &str,
+) -> Result<RegisteredCapability> {
+    let proposed = proposed(store, proposal).await;
+    let evidence = ReviewEvidence {
+        source_commit: format!("{sequence:040x}").try_into().unwrap(),
+        owner_approval: None,
+        package_manifest: Some(packaged.to_owned()),
+        ..review_evidence(&proposed)
+    };
+    let (issuers, mut signed) =
+        signed_action(store, proposal, LifecycleAction::Review { evidence }).await;
+    signed.owner_signature = None;
+    store
+        .apply_capability_train_action(
+            &issuers,
+            &signed,
+            async |_| Ok(()),
+            |_, _| Ok(()),
+            || Ok(()),
+        )
+        .await
+}
+
+#[tokio::test]
+async fn install_names_the_packaged_manifest_under_the_grant_overlay() {
+    let (_scratch, store, chat, _) = fixture().await;
+    approved_release(&store, &chat).await;
+    // The package ships without chat grants; the train proposes it with the
+    // predecessor's approved grant scope added.
+    let overlaid = release(&chat, 6175, &[]);
+    let raw = |edit: StatementEdit| {
+        let mut body = serde_json::to_value(&overlaid.manifest).unwrap();
+        body["grants"]["chats"] = json!([]);
+        edit(&mut body);
+        body.to_string()
+    };
+    let packaged = raw(|_| ());
+    // A packaged file that differs in anything but the grant scope is refused,
+    // and so is a repeated key even when its last copy would match.
+    let refused: [(&str, String); 5] = [
+        (
+            "health",
+            raw(|body| body["health"]["stale_after"] = json!("5m")),
+        ),
+        (
+            "permissions",
+            raw(|body| body["permissions"] = json!(["core:read:fixture"])),
+        ),
+        ("not a manifest", "{\"grants\":{}}".into()),
+        (
+            "repeated permissions",
+            packaged.replacen(
+                "\"permissions\":[",
+                "\"permissions\":[\"root:write:fixture\"],\"permissions\":[",
+                1,
+            ),
+        ),
+        (
+            "repeated owner",
+            packaged.replacen(
+                "\"owner\":{",
+                "\"owner\":{\"thread\":\"thread:other\"},\"owner\":{",
+                1,
+            ),
+        ),
+    ];
+    for (name, packaged) in refused {
+        let result = review_packaged(&store, &overlaid, 6175, &packaged).await;
+        assert!(matches!(result, Err(EVIDENCE)), "{name}: {result:?}");
+    }
+    let reviewed = review_packaged(&store, &overlaid, 6175, &packaged)
+        .await
+        .unwrap();
+    let review = reviewed.review.clone().unwrap();
+    assert_eq!(review.owner_approval, Some(Uuid::from_u128(42)));
+    assert!(review.package_manifest.is_none());
+    let package_manifest = review.package_manifest_sha256.unwrap();
+    assert_eq!(package_manifest.as_str(), crate::digest(&packaged));
+    assert_ne!(package_manifest, reviewed.manifest_sha256);
+
+    // Install evidence must name the packaged file, not the overlaid manifest.
+    let package = PackageEvidence {
+        version: overlaid.manifest.v1().version.clone(),
+        manifest_sha256: reviewed.manifest_sha256.clone(),
+        source_commit: review.source_commit,
+        package_sha256: proof("package r6175"),
+        release_lock_sha256: proof("release lock r6175"),
+    };
+    assert!(matches!(
+        change(
+            &store,
+            &overlaid,
+            LifecycleAction::Install {
+                evidence: package.clone()
+            }
+        )
+        .await,
+        Err(EVIDENCE)
+    ));
+    let package = PackageEvidence {
+        manifest_sha256: package_manifest,
+        ..package
+    };
+    let active = install_release(&store, &overlaid, &package, &chat)
+        .await
+        .unwrap();
+    assert_eq!(active.status.lifecycle, CapabilityLifecycle::Active);
+}
+
+#[tokio::test]
+async fn core_alone_records_approval_provenance() {
+    let (_scratch, store, chat, _) = fixture().await;
+    approved_release(&store, &chat).await;
+    let second = release(&chat, 6175, &[]);
+    let proposed = proposed(&store, &second).await;
+    let origin = CarriedApproval {
+        audit_sequence: 1,
+        owner_key_id: proof("owner key"),
+    };
+    let release = ReleaseReview {
+        statement_sha256: proof("statement"),
+        ops_head: "b".repeat(40).try_into().unwrap(),
+        release_lock_sha256: proof("lock"),
+        statement: "{}".into(),
+    };
+    for evidence in [
+        ReviewEvidence {
+            owner_approval_key_id: Some(proof("owner key")),
+            ..review_evidence(&proposed)
+        },
+        ReviewEvidence {
+            owner_approval_carried_from: Some(origin),
+            ..review_evidence(&proposed)
+        },
+        ReviewEvidence {
+            release_statement: Some(release),
+            ..review_evidence(&proposed)
+        },
+        ReviewEvidence {
+            package_manifest_sha256: Some(proof("packaged")),
+            ..review_evidence(&proposed)
+        },
+    ] {
+        assert!(matches!(
+            change(&store, &second, LifecycleAction::Review { evidence }).await,
+            Err(EVIDENCE)
+        ));
+    }
+}
+
+#[tokio::test]
+async fn fresh_approval_still_needs_online_signatures() {
+    let (_scratch, store, chat, _) = fixture().await;
+    approved_release(&store, &chat).await;
+    let wider = release(&chat, 6180, &["net:egress:fixture-site"]);
+    let release = statement(&wider, 6180, &proof("release lock"), (2, 3), |_| ());
+    assert!(matches!(
+        review_with_statement(&store, &wider, 6180, release).await,
+        Err(EVIDENCE)
+    ));
+    let (reviewed, _) = review_release_again(&store, &wider, 6180, Some(Uuid::from_u128(45)))
+        .await
+        .unwrap();
+    let review = reviewed.review.unwrap();
+    assert_eq!(review.owner_approval, Some(Uuid::from_u128(45)));
+    assert!(review.release_statement.is_none());
+}
+
+#[tokio::test]
+async fn train_overlays_the_approved_grant_scope_before_propose() {
+    let (_scratch, store, chat, _) = fixture().await;
+    approved_release(&store, &chat).await;
+    // The packaged manifest grants no chats. Without the overlay its scope differs.
+    let packaged = edited(&release(&chat, 6175, &[]), |body| {
+        body["grants"]["chats"] = json!([])
+    });
+    assert!(matches!(
+        review_without_owner(&store, &packaged, 6175, None).await,
+        Err(EVIDENCE)
+    ));
+    // With the predecessor's approved grant scope overlaid, the approval carries.
+    let overlaid = release(&chat, 6176, &[]);
+    let reviewed = review_without_owner(&store, &overlaid, 6176, None)
+        .await
+        .unwrap();
+    assert_eq!(
+        reviewed.review.unwrap().owner_approval,
+        Some(Uuid::from_u128(42))
+    );
+}
+
+#[tokio::test]
+async fn owner_stop_and_key_changes_end_the_carried_approval() {
+    // An owner disable or retirement nomination stops the carry.
+    for stop in [
+        LifecycleAction::Disable,
+        LifecycleAction::NominateRetirement,
+    ] {
+        let (_scratch, store, chat, _) = fixture().await;
+        let first = approved_release(&store, &chat).await;
+        change(&store, &first, stop).await.unwrap();
+        assert!(matches!(
+            review_without_owner(&store, &release(&chat, 6175, &[]), 6175, None).await,
+            Err(EVIDENCE)
+        ));
+    }
+
+    // A rotated or revoked owner key ends it too.
+    let train = Ed25519KeyPair::from_seed_unchecked(&[1; 32]).unwrap();
+    let key = |seed| {
+        hex(Ed25519KeyPair::from_seed_unchecked(&[seed; 32])
+            .unwrap()
+            .public_key()
+            .as_ref())
+    };
+    let policy = |owner: String, revoked: Vec<String>| {
+        CapabilityIssuers::from_config(
+            &json!({
+                "audience": "fixture", "repository": "fixture/product", "revision": 1,
+                "revoked_key_ids": revoked, "train": hex(train.public_key().as_ref()),
+                "independent": key(2), "coordinator": key(3), "owner": owner,
+            })
+            .to_string(),
+        )
+        .unwrap()
+    };
+    let rotated = policy(key(6), Vec::new());
+    let revoked = policy(key(4), vec![crate::digest(&key(4))]);
+    for (sequence, issuers) in [(6175, rotated), (6176, revoked)] {
+        let (_scratch, store, chat, _) = fixture().await;
+        approved_release(&store, &chat).await;
+        assert!(matches!(
+            review_without_owner(
+                &store,
+                &release(&chat, sequence, &[]),
+                sequence,
+                Some(issuers)
+            )
+            .await,
+            Err(EVIDENCE)
+        ));
+    }
+}
+
+#[tokio::test]
+async fn consecutive_releases_upgrade_in_place_and_roll_back() {
+    let (scratch, store, chat, owner) = fixture().await;
+    let approval = Uuid::from_u128(42);
+
+    // The hard switch records the owner's T2 approval once.
+    let first = release(&chat, 6161, &[]);
+    let (reviewed, first_package) = review_release(&store, &first, 6161, Some(approval))
+        .await
+        .unwrap();
+    assert_eq!(reviewed.required_tier, ReviewTier::T2);
+    let first_review = reviewed.review.unwrap();
+    let scope = first_review.approved_permissions_sha256.clone().unwrap();
+    assert!(first_review.owner_approval_key_id.is_some());
+    assert!(first_review.owner_approval_carried_from.is_none());
+    let active = install_release(&store, &first, &first_package, &chat)
+        .await
+        .unwrap();
+    assert_eq!(active.status.lifecycle, CapabilityLifecycle::Active);
+
+    // The next release's staging rebinds the live runner pin to its package
+    // before the train installs it. The running predecessor stops qualifying.
+    let second = release(&chat, 6175, &[]);
+    let runner = runner::LiveRunner {
+        package_sha256: proof("package r6175"),
+        target: Uuid::from_u128(7),
+    };
+    store.close().await;
+    let store = Store::open(&scratch.db())
+        .await
+        .unwrap()
+        .with_capability_lock_operations(true)
+        .with_live_capability_runners(runner::LiveRunners::from([(
+            second.manifest.v1().id.clone(),
+            runner,
+        )]));
+    assert_eq!(live_lane(&store, &owner, &first).await, (false, 1));
+
+    // It keeps the approval for the same permissions, secrets and grant
+    // scopes, and installs over the running predecessor.
+    let (reviewed, second_package) = review_release(&store, &second, 6175, None).await.unwrap();
+    let carried = reviewed.review.unwrap();
+    assert_eq!(carried.owner_approval, Some(approval));
+    assert_eq!(carried.approved_permissions_sha256, Some(scope.clone()));
+    // The carried approval names the owner-signed review it comes from.
+    let origin = carried.owner_approval_carried_from.unwrap();
+    assert_eq!(
+        Some(origin.owner_key_id),
+        first_review.owner_approval_key_id
+    );
+    assert!(carried.owner_approval_key_id.is_none());
+    let signed_review: i64 = sqlx::query_scalar(
+        "SELECT max(a.seq) FROM capability_audit a JOIN capability_versions v ON v.seq=a.capability_seq
+         WHERE v.version='1.0.6161' AND a.event='reviewed'",
+    )
+    .fetch_one(&store.pool)
+    .await
+    .unwrap();
+    assert_eq!(origin.audit_sequence, signed_review);
+    let active = install_release(&store, &second, &second_package, &chat)
+        .await
+        .unwrap();
+    assert_eq!(active.status.lifecycle, CapabilityLifecycle::Active);
+    assert_eq!(active.package, Some(second_package.clone()));
+    assert_eq!(row_state(&store, &first).await, ("disabled".into(), false));
+    assert_eq!(row_state(&store, &second).await, ("active".into(), true));
+    assert_eq!(live_lane(&store, &owner, &first).await, (false, 0));
+    assert_eq!(live_lane(&store, &owner, &second).await, (true, 1));
+
+    // A manual downgrade is still refused.
+    let older = release(&chat, 6170, &[]);
+    let (_, older_package) = review_release(&store, &older, 6170, None).await.unwrap();
+    assert!(matches!(
+        change(
+            &store,
+            &older,
+            LifecycleAction::Install {
+                evidence: older_package
+            }
+        )
+        .await,
+        Err(ResourceError::Conflict("capability_version_downgrade"))
+    ));
+    assert_eq!(row_state(&store, &second).await, ("active".into(), true));
+
+    // A changed permission set needs a fresh owner approval.
+    let wider = release(&chat, 6180, &["net:egress:fixture-site"]);
+    assert!(matches!(
+        review_release(&store, &wider, 6180, None).await,
+        Err(EVIDENCE)
+    ));
+    let (reviewed, _) = review_release_again(&store, &wider, 6180, Some(Uuid::from_u128(43)))
+        .await
+        .unwrap();
+    let fresh = reviewed.review.unwrap();
+    assert_eq!(fresh.owner_approval, Some(Uuid::from_u128(43)));
+    assert_ne!(fresh.approved_permissions_sha256, Some(scope));
+
+    // Rolling the release back restores the previous release's package.
+    change(&store, &second, LifecycleAction::Disable)
+        .await
+        .unwrap();
+    let evidence = PackageRollbackEvidence {
+        replacing_lock_sha256: second_package.release_lock_sha256.clone(),
+        restored_package: first_package.clone(),
+        restored_state: retirement(first_package.clone()).archive,
+        healthy_at_ms: Some(now_ms()),
+    };
+    let restored = change(&store, &first, LifecycleAction::Rollback { evidence })
+        .await
+        .unwrap();
+    assert_eq!(restored.status.lifecycle, CapabilityLifecycle::Active);
+    assert_eq!(restored.package, Some(first_package));
+    grant(&store, &first, &chat, true).await.unwrap();
+    assert_eq!(row_state(&store, &first).await, ("active".into(), true));
+    assert_eq!(row_state(&store, &second).await, ("disabled".into(), false));
+}
+
+/// Review a version that was already proposed by an earlier, refused review.
+async fn review_release_again(
+    store: &Store,
+    proposal: &CapabilityProposal,
+    sequence: u64,
+    owner_approval: Option<Uuid>,
+) -> Result<(RegisteredCapability, PackageEvidence)> {
+    let manifest = proposal.manifest.v1();
+    let proposed = store
+        .capability_registry(BROWSER, 0)
+        .await?
+        .entries
+        .into_iter()
+        .map(|entry| entry.capability)
+        .find(|capability| capability.status.version == manifest.version)
+        .ok_or(ResourceError::NotFound)?;
+    let source_commit: SourceCommit = format!("{sequence:040x}").try_into().unwrap();
+    let evidence = ReviewEvidence {
+        source_commit: source_commit.clone(),
+        owner_approval,
+        ..review_evidence(&proposed)
+    };
+    let reviewed = change(store, proposal, LifecycleAction::Review { evidence }).await?;
+    let package = PackageEvidence {
+        version: manifest.version.clone(),
+        manifest_sha256: proposed.manifest_sha256,
+        source_commit,
+        package_sha256: proof(&format!("package r{sequence}")),
+        release_lock_sha256: proof(&format!("release lock r{sequence}")),
+    };
+    Ok((reviewed, package))
 }
 
 #[tokio::test]

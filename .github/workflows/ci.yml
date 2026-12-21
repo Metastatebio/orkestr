@@ -216,6 +216,12 @@ jobs:
         run: |
           python3 -B -I -S -m unittest discover -s tests/capabilities -p test_platform_monitors.py -v
           python3 -B -I -S tests/capabilities/run_capability_tests.py
+      - name: Release capability packages build and pass the staged-layout probe
+        env:
+          PYTHONDONTWRITEBYTECODE: '1'
+        run: |
+          python3 -B -I -S packaging/release/test_artifact_custody.py -v
+          python3 -B -I -S packaging/release/test_capability_packages.py -v
       - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6.5.0
         with:
           node-version: "22"
