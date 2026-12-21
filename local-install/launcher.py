@@ -10,6 +10,7 @@ import socket
 import sys
 
 from helper import Client, require, start, stop
+from install_state import control_path
 from install_state import (config, free_port, initialize, locked, package, private_home,
                            sha256, unprivileged, upgrade)
 
@@ -43,12 +44,6 @@ def child_environment(home, root, port):
         env["ORKESTR_V2_UI_DIST"] = str(root / "ui")
         env["ORKESTR_V2_ORIGIN"] = f"http://127.0.0.1:{port}"
     return env
-
-
-def control_path(home):
-    path = home / "control" / "launcher.sock"
-    require(len(os.fsencode(path)) < 100, "home too long for portable POSIX control socket; choose shorter path")
-    return path
 
 
 def serve(home):

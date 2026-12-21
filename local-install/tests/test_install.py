@@ -83,6 +83,28 @@ class InstallTests(unittest.TestCase):
             self.install()
         self.assertEqual(marker.read_text(), "synthetic existing state")
 
+    def test_install_checks_control_socket_path_before_creating_home(self):
+        overhead = len(os.fsencode(self.root / "control/launcher.sock")) + 1
+        multibyte = "ä"
+        over_limit = self.root / ("x" * (100 - overhead - len(os.fsencode(multibyte))) + multibyte)
+        at_limit = self.root / ("y" * (99 - overhead))
+        self.assertEqual(len(os.fsencode(over_limit / "control/launcher.sock")), 100)
+        self.assertEqual(len(os.fsencode(at_limit / "control/launcher.sock")), 99)
+
+        entrypoint = self.package / "bin/orkestr-v2"
+        refused = subprocess.run(
+            [str(entrypoint), "install", "--package", str(self.package), "--home", str(over_limit),
+             "--port", "48123"], capture_output=True, text=True, timeout=5,
+        )
+        self.assertEqual(refused.returncode, 1, refused.stdout)
+        self.assertIn("home too long for portable POSIX control socket", refused.stderr)
+        self.assertFalse(over_limit.exists())
+
+        state.initialize(at_limit, self.package, 48123)
+        report = subprocess.run([str(entrypoint), "doctor", "--home", str(at_limit)],
+                                capture_output=True, text=True, timeout=5, check=True)
+        self.assertEqual(json.loads(report.stdout)["home"], str(at_limit))
+
     def test_root_refusal(self):
         with patch.object(os, "getuid", return_value=0), self.assertRaisesRegex(RuntimeError, "unprivileged"):
             self.install()
