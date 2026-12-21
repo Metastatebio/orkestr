@@ -2,7 +2,7 @@
 
 ## Purpose
 
-Forward WhatsApp Web observations to Core and dispatch Core's supplied text and attachment bytes through the pinned browser library.
+Forward WhatsApp Web observations to Core and dispatch Core's supplied text and attachment bytes through the pinned browser library. On Core's request, create a WhatsApp group or read a group's members.
 
 ## Entry points
 
@@ -19,7 +19,7 @@ The configuration is a JSON file with `"format": "orkestr-whatsapp-leaf-v1"`. Ev
 | `core.ca_certificate`, `core.client_certificate`, `core.client_private_key` | PEM files. The key must be a regular file, not a link, owned by the service user, with no group or other permissions. The certificate must match the key |
 | `profile.directory`, `profile.client_id`, `profile.chrome_executable` | Existing LocalAuth `dataPath`, client ID and Chrome executable |
 | `ack_correlation_directory` | Owner-only directory for ACK correlations |
-| `recovery.state_directory` | Owner-only directory for inbound cursors |
+| `recovery.state_directory` | Owner-only directory for inbound cursors and the `group-journal` subdirectory |
 | `recovery.cut_cursor` | Handover cursor file, or `null` |
 | `recovery.max_messages_per_chat` | Messages fetched per chat after each ready, from 1 to 500. Use 100 for the WhatsApp hard switch |
 
@@ -37,7 +37,7 @@ One connection carries one Core grant. The public handle's `signal` aborts when 
 
 The runtime validates inbound commands using the generated [JSON Schema](../../crates/contracts/schema/whatsapp-transport-v1.json) and uses the generated [TypeScript bindings](../../tests/contracts/whatsapp/v1/bindings.mts). The local stream frames an unsigned big-endian 32-bit JSON length and 32-bit binary length, followed by UTF-8 JSON and the binary segment. The JSON ceiling is 256 KiB and the binary ceiling is 64 MiB per frame. Attachment bytes travel in their own scoped requests, outside the five v1 envelopes.
 
-Core sends the v1 `send` envelope on that stream and receives the leaf's v1 reports. Leaf calls use `{"kind":"request","id":…, "method":…, "value":…}` and Core replies with `{"kind":"response","id":…, "ok":…, "value":…}`.
+Core sends the v1 `send` envelope on that stream and receives the leaf's v1 reports. It also sends `group_command` frames from the separate group contract, validated against its [JSON Schema](../../crates/contracts/schema/whatsapp-group-v1.json) and typed by the [group bindings](../../tests/contracts/whatsapp/v1/group-bindings.mts). The leaf answers each command with exactly one `group_result` frame carrying the same `command_id`, account and session epoch, written like a report with no response expected. Both directions use the same framing with an empty binary segment. A `create_group` command also needs a title of 1 to 100 characters without control characters or surrounding whitespace, 1 to 16 unique participants and admins that are participants. A frame that breaks the schema or these rules closes the connection like any other invalid frame. Leaf calls use `{"kind":"request","id":…, "method":…, "value":…}` and Core replies with `{"kind":"response","id":…, "ok":…, "value":…}`.
 
 | Method | Input | Successful response value |
 | --- | --- | --- |
@@ -136,9 +136,25 @@ After the cut, that alert is a rollback trigger.
 
 The leaf verifies attachment byte counts and SHA-256 digests and forwards the text or caption unchanged. Core supplies permitted MIME types and media limits. To preserve scoped Legacy ingress, its grants use the existing 10 MiB image and 16 MiB document limits and deny audio, video and voice notes. The leaf reports an attachment refusal separately from the original caption. It attempts each requested provider operation once. The browser library's read call marks an entire chat, so the leaf reports a scoped mark-read request as unsupported. Sticker egress requires byte conversion by the library and is also unsupported.
 
+### Group commands
+
+The leaf refuses a command for another account or session epoch with `session_fence_mismatch` and a command before the session is ready with `session_unavailable`, both with dispatch `not_attempted` and without a provider call. `group_metadata` reads one group and reports its members with the provider's admin flag (admin or super admin) and its creator, or `null` when the provider does not report one. A chat that is unknown or not a group gives `provider_rejected` with `not_attempted`.
+
+`create_group` commands run one at a time; metadata reads run alongside them. Each request is idempotent per account and request ID through the journal in `<recovery.state_directory>/group-journal`. The leaf creates that directory with mode 0700 when it is missing and refuses to start when it is not an owner-only directory owned by the service user. Each request has one file, named by the SHA-256 of the account and request ID, holding the format `orkestr-whatsapp-group-journal-v1`, the request ID, the SHA-256 of the title and sorted participants, the admins, the state `creating` or `created`, the attempt start time in milliseconds, the chat ID, the reported members and the setup outcome. The leaf writes it to a temporary file with mode 0600, syncs it, links or renames it into place and syncs the directory.
+
+A request is never created twice:
+
+- The leaf records `creating` durably before it calls the provider.
+- A repeat of a `created` request is answered from the journal (`source: journal`).
+- The same request ID with another title or participants gives `provider_rejected` with `not_attempted`.
+- A request whose earlier attempt has no recorded result is never created again. The leaf reads the account's groups back up to four times, 2 seconds apart. Exactly one group with ID `<digits>[-<digits>]@g.us` must have the exact title, a creation time at most 5 seconds before the attempt started, every requested participant as a member and the account's own WID as creator, and must not be recorded for another request. That group is recorded as `created` and answered with `source: lookup`. Zero or several matches, or failed reads, give `failed` with dispatch `unknown`, and the record stays for a later retry.
+- A new attempt runs the group create job in the page. A failure in its `prepared` stage, before anything is sent to WhatsApp, removes the record and gives `provider_rejected` with `not_attempted`. Any other failure, an unrecognized result or a call that outlasts the deadline leads to one read-back, and without a match to `failed` with dispatch `unknown` (`transport_timeout` after the deadline). A result that arrives after the deadline is not used.
+
+The page job creates the group with ephemeral messages off, announcements on and no restriction, approval or member-add mode. After `created` is recorded, the leaf promotes the requested admins and lets every member post. It tries each step once, stops at the first failure, records the outcome in the journal and never retries a create because of it. The reported members come from a read of the group after that setup. If the read fails, the requested participants stand in, with the promoted admins and the account itself marked as admins. The provider reports group creators as phone-number WIDs; the account's own LID maps to its own WID.
+
 ## How to test
 
-Use Node 22.23.1 and OpenSSL. Run the following in `transports/whatsapp-web`. The tests use a mock WhatsApp library and short-lived synthetic TLS identities. The launcher tests run a synthetic Core over mutual TLS. They cover reconnects, ACK correlation and re-reports across epochs, inbound recovery with live ordering and cut generations, gap change reports, exit codes and configuration validation.
+Use Node 22.23.1 and OpenSSL. Run the following in `transports/whatsapp-web`. The tests use a mock WhatsApp library and short-lived synthetic TLS identities. The launcher tests run a synthetic Core over mutual TLS. They cover reconnects, ACK correlation and re-reports across epochs, inbound recovery with live ordering and cut generations, gap change reports, exit codes and configuration validation. The group tests drive the command handler with a mock provider through lost results, crashes after the journal write, ambiguous read-backs and failures before dispatch, and check that no request is created twice.
 
 ```sh
 npm ci --no-audit
