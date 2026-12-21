@@ -16,6 +16,28 @@ use conversation::{ConversationNav, SelectedConversation};
 
 const SIDEBAR_COLLAPSED_KEY: &str = "orkestr.v2.sidebarCollapsed";
 
+fn initial_tab(route: Option<&Route>) -> Tab {
+    match route {
+        Some(Route::Conversation { tab, .. }) => *tab,
+        Some(Route::ConversationInput { .. }) => Tab::History,
+        Some(Route::Host { .. }) => Tab::Host,
+        Some(Route::VirtualDesks) => Tab::VirtualDesks,
+        Some(Route::OrkestrSettings) => Tab::OrkestrSettings,
+        Some(Route::Credentials) => Tab::Credentials,
+        Some(Route::Sites) => Tab::Sites,
+        Some(Route::Apps) => Tab::Apps,
+        Some(route) if route.is_task_center() => Tab::Ledger,
+        _ => Tab::Chat,
+    }
+}
+
+fn initial_host_range(route: Option<&Route>) -> HostMetricsRange {
+    match route {
+        Some(Route::Host { range, .. }) => *range,
+        _ => HostMetricsRange::Hour1,
+    }
+}
+
 /// Navigation changes presentation only. Work admission remains an explicit action.
 #[component]
 pub fn Workspace(
@@ -46,23 +68,9 @@ pub fn Workspace(
             .filter(Route::is_task_center)
             .unwrap_or(Route::Ledger)
     });
-    let mut tab = use_signal(|| match &initial {
-        Some(Route::Conversation { tab, .. }) => *tab,
-        Some(Route::ConversationInput { .. }) => Tab::History,
-        Some(Route::Host { .. }) => Tab::Host,
-        Some(Route::VirtualDesks) => Tab::VirtualDesks,
-        Some(Route::OrkestrSettings) => Tab::OrkestrSettings,
-        Some(Route::Credentials) => Tab::Credentials,
-        Some(Route::Sites) => Tab::Sites,
-        Some(Route::Apps) => Tab::Apps,
-        Some(route) if route.is_task_center() => Tab::Ledger,
-        _ => Tab::Chat,
-    });
+    let mut tab = use_signal(|| initial_tab(initial.as_ref()));
     let mut host_charts = use_signal(|| matches!(initial, Some(Route::Host { charts: true, .. })));
-    let host_range = use_signal(|| match &initial {
-        Some(Route::Host { range, .. }) => *range,
-        _ => HostMetricsRange::Hour1,
-    });
+    let host_range = use_signal(|| initial_host_range(initial.as_ref()));
     // Sidebar rows of the last poll, to open a V1 chat named by the URL at once.
     let mut rows_seen = use_signal(Vec::<SidebarEntry>::new);
     let mut sidebar = use_signal(|| false);
