@@ -9,6 +9,35 @@ use tower::ServiceExt;
 const CONTRACT: &str =
     include_str!("../../../../tests/contracts/whatsapp/v1/adapter-core-routes.json");
 
+#[tokio::test]
+async fn core_refuses_malformed_adapter_post_bodies() {
+    use crate::conversation_resources_http::tests::{case, send};
+
+    let case = case().await;
+    let contract: Value = serde_json::from_str(CONTRACT).unwrap();
+    let malformed = contract["malformed_bodies"].as_array().unwrap();
+    assert!(!malformed.is_empty());
+    let auth = case.auth();
+    for row in malformed {
+        let path = case.path(row["path"].as_str().unwrap());
+        let (status, error) = send(
+            &case.state,
+            "POST",
+            &path,
+            &[&auth],
+            row["body"].as_str().unwrap(),
+        )
+        .await;
+        assert_eq!(
+            (status, error["code"].as_str()),
+            (400, Some("invalid_input")),
+            "{}: {error}",
+            row["name"]
+        );
+    }
+    case.finish().await;
+}
+
 async fn unauthenticated(state: &crate::AppState, method: &str, path: &str) -> (u16, Value) {
     let body = if method == "POST" {
         Body::from("{}")
