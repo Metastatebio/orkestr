@@ -721,6 +721,48 @@ fn redirect_rules_follow_v1() {
     );
 }
 
+/// Metastatebio/orkestr-personal host/caddy/staged/v1-public-ui-switch/
+/// export_v1_mcp_oauth.py writes this handoff from a
+/// synthetic V1 home; its test compares its output with this copy.
+#[tokio::test]
+async fn operator_import_accepts_the_v1_handoff_exporter_output() {
+    let root = std::env::temp_dir().join(format!("mcp-oauth-handoff-{}", Uuid::new_v4()));
+    std::fs::create_dir(&root).unwrap();
+    let database = root.join("core.sqlite3");
+    let store = Store::open(&database).await.unwrap();
+    store.setup("synthetic", "hash").await.unwrap();
+    store.close().await;
+    let handoff = include_str!("v1-handoff.json");
+    let line = super::import_v1(&database, handoff.as_bytes())
+        .await
+        .unwrap();
+    assert_eq!(
+        line,
+        "clients=1 grants=1 tokens=2 skipped_grants=2 skipped_tokens=1 journal_changes=3"
+    );
+    // The same export again is a no-op for the journal and keeps the tokens.
+    let again = super::import_v1(&database, handoff.as_bytes())
+        .await
+        .unwrap();
+    assert!(again.ends_with(" journal_changes=0"), "{again}");
+    let store = Store::open(&database).await.unwrap();
+    let owner = store.mcp_single_owner().await.unwrap().unwrap();
+    let page = store.mcp_bridge_journal(&owner, "", 100).await.unwrap();
+    let handoff: Value = serde_json::from_str(handoff).unwrap();
+    let journal = &handoff["journal"];
+    assert_eq!(
+        page.current_cursor,
+        format!(
+            "{}:{}",
+            journal["epoch"].as_str().unwrap(),
+            journal["current"]
+        )
+    );
+    assert_eq!(page.events.len(), 3);
+    store.close().await;
+    let _ = std::fs::remove_dir_all(&root);
+}
+
 #[tokio::test]
 async fn operator_import_reads_one_json_object_and_prints_counts() {
     let root = std::env::temp_dir().join(format!("mcp-oauth-import-{}", Uuid::new_v4()));
