@@ -34,6 +34,70 @@ async fn accepted_history_is_scoped_removable_and_survives_reopen() {
         )
         .await
         .unwrap();
+    use crate::mcp_oauth::{
+        agent_id_for_client, grant_id_for_agent, CommentError, CommentRequest, FilePermission,
+        Grant, Permission, GRANT_TTL_MS,
+    };
+    let owner = f.owner.to_string();
+    let conversation = f.conversation.to_string();
+    sqlx::query(
+        "INSERT INTO conversation_lineage
+         (owner_id,conversation_id,source_instance,source_thread_id,recorded_at_ms)
+         VALUES (?,?,'fixture-instance','fixture-thread',1)",
+    )
+    .bind(&owner)
+    .bind(&conversation)
+    .execute(&f.store.pool)
+    .await
+    .unwrap();
+    let now = 1_797_638_400_000;
+    let client = "mcp_fixture";
+    let resource = "https://example.test/mcp";
+    let agent = agent_id_for_client(client);
+    let grant = Grant {
+        grant_id: grant_id_for_agent(&agent),
+        owner_id: owner,
+        agent_id: agent,
+        client_id: client.into(),
+        client_name: "Fixture assistant".into(),
+        observe: Permission::All,
+        reply: Permission::All,
+        message: Permission::All,
+        files: FilePermission::None,
+        whatsapp_read: vec![],
+        created_at_ms: now,
+        expires_at_ms: now + GRANT_TTL_MS,
+    };
+    f.store.mcp_upsert_grant(&grant).await.unwrap();
+    let tokens = f
+        .store
+        .mcp_issue_tokens(
+            client,
+            &grant.grant_id,
+            resource,
+            &["threads:comment".into()],
+            now,
+        )
+        .await
+        .unwrap();
+    let cause = done.event_id.to_string();
+    let comment = |request_id| {
+        f.store.mcp_bridge_comment(
+            &tokens.access_token,
+            resource,
+            CommentRequest {
+                thread_id: "fixture-thread",
+                request_id,
+                text: "Synthetic comment",
+                caused_by_message_id: Some(&cause),
+            },
+            now + 1,
+        )
+    };
+    assert!(matches!(
+        comment("before-accept").await,
+        Err(CommentError::CauseInvalid)
+    ));
     let revision = f
         .store
         .execution_status(&f.owner, &f.conversation)
@@ -55,6 +119,8 @@ async fn accepted_history_is_scoped_removable_and_survives_reopen() {
         )
         .await
         .unwrap();
+    assert!(!comment("after-accept").await.unwrap().duplicate);
+    assert!(comment("after-accept").await.unwrap().duplicate);
     let reopened = Store::open(&f.root.join("core.sqlite3")).await.unwrap();
     let page = reopened
         .accepted_results_authenticated(&f.token, &f.conversation, 0, 1)
@@ -127,6 +193,10 @@ async fn accepted_history_is_scoped_removable_and_survives_reopen() {
         .remove_provider_payload(&f.owner, &f.conversation, payload)
         .await
         .unwrap();
+    assert!(matches!(
+        comment("after-removal").await,
+        Err(CommentError::CauseInvalid)
+    ));
     let removed = reopened
         .accepted_results_authenticated(&f.token, &f.conversation, 0, 1)
         .await
