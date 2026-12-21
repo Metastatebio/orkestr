@@ -59,6 +59,23 @@ class CandidateTests(unittest.TestCase):
         with self.assertRaisesRegex(RuntimeError,'web identity'):
             self.assemble()
 
+    def test_incorrect_receipt_byte_counts_are_refused_with_unchanged_files(self):
+        server = self.value['server']
+        web = self.value['web']
+        index = web['files']['index.html']
+        for name, metadata, error in (
+            ('server', server, 'server identity mismatch'),
+            ('index.html', index, 'web identity mismatch'),
+        ):
+            with self.subTest(file=name), patch.dict(metadata, bytes=metadata['bytes'] + 1):
+                # Keep the web receipt internally consistent, so the file size
+                # must be checked against the actual artifact.
+                with patch.dict(web, inventory_sha256=receipt.digest(web['files'])):
+                    self.paired.write_text(json.dumps(self.value))
+                    with self.assertRaisesRegex(RuntimeError, error):
+                        self.assemble()
+                self.assertFalse((self.root / 'candidate').exists())
+
     def test_debug_or_fixture_features_refused(self):
         for key,value in [('profile','debug'),('features',['fixture-test-controls'])]:
             original=self.value['server'][key];self.value['server'][key]=value
@@ -133,6 +150,12 @@ class CandidateTests(unittest.TestCase):
         self.assertEqual(value['build_contract']['wasm_bindgen'],'0.2.129')
         self.assertNotIn(str(self.root),json.dumps(value))
         self.assertEqual(value['server']['features'],[])
+        self.assertEqual(value['server']['bytes'], len(self.binary.read_bytes()))
+        self.assertEqual({name: row['bytes'] for name, row in value['web']['files'].items()}, {
+            'app.wasm': len(b'synthetic not executed'),
+            'index.html': len(b'synthetic'),
+            'manifest.json': len(b'{"synthetic":true}'),
+        })
 
     def test_untracked_source_refused(self):
         with patch.object(receipt,'git',side_effect=['a'*40,'?? source.rs']):
