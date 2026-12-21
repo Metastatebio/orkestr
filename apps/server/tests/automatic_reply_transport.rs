@@ -741,3 +741,73 @@ async fn send_retries_under_a_new_attempt_when_transmit_fails_before_any_write()
     db.close().await.unwrap();
     c.cleanup().await;
 }
+
+#[tokio::test]
+async fn a_write_that_ran_is_never_retried_and_ends_terminal_unknown() {
+    let c = Case::new(true).await;
+    let scope = c.provision_whatsapp().await;
+    let reply = WhatsAppReply {
+        owner: &c.owner,
+        conversation: &c.conversation,
+        scope: &scope,
+        input_id: c.input,
+        effect: &EventId(Uuid::new_v4()),
+        text: "written then failed",
+    };
+    let peer = c.install_peer().await;
+    let transport = whatsapp(&c, &peer);
+    ready(&transport, &peer, 1).await;
+    let ids = transport.queue(&reply).await.unwrap();
+    // The write closure runs (the leaf observes the bytes) and then reports a
+    // failure: whether the frame arrived is unknown, so it must never be retried.
+    let mut writes = Vec::new();
+    let first = transport
+        .send(&ids[0], |bytes| {
+            writes.push(bytes.to_vec());
+            Err(std::io::Error::from(std::io::ErrorKind::BrokenPipe))
+        })
+        .await;
+    assert!(matches!(first, Ok(Err(_))), "the failed write is surfaced");
+    assert_eq!(writes.len(), 1);
+    // Even after the backoff a retry would have been due, nothing is redispatched.
+    tokio::time::sleep(Duration::from_millis(1200)).await;
+    assert!(matches!(
+        transport
+            .send(&ids[0], |_| panic!("a written attempt was retried"))
+            .await,
+        Err(RuntimeStoreError::Fenced)
+    ));
+    // The dropped link settles the attempt as unknown; a new connection still
+    // cannot send it again.
+    transport.disconnected().await.unwrap();
+    let replacement = c.install_peer().await;
+    let current = whatsapp(&c, &replacement);
+    ready(&current, &replacement, 1).await;
+    assert!(matches!(
+        current
+            .send(&ids[0], |_| panic!("a written attempt was retried"))
+            .await,
+        Err(RuntimeStoreError::Fenced)
+    ));
+    let mut db = sqlx::SqliteConnection::connect_with(
+        &sqlx::sqlite::SqliteConnectOptions::new().filename(c.root.join("core.sqlite3")),
+    )
+    .await
+    .unwrap();
+    let attempts: Vec<(String,)> =
+        sqlx::query_as("SELECT state FROM whatsapp_send_attempts WHERE send_id=?")
+            .bind(&ids[0])
+            .fetch_all(&mut db)
+            .await
+            .unwrap();
+    assert_eq!(attempts.len(), 1, "no second attempt was reserved");
+    let (state,): (String,) = sqlx::query_as("SELECT state FROM whatsapp_sends WHERE send_id=?")
+        .bind(&ids[0])
+        .fetch_one(&mut db)
+        .await
+        .unwrap();
+    assert_eq!(state, "terminal_unknown");
+    assert_eq!(writes.len(), 1);
+    db.close().await.unwrap();
+    c.cleanup().await;
+}
