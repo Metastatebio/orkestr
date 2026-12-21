@@ -297,7 +297,7 @@ pub fn AcceptedReplies(
     let loaded_targets = rows.as_ref().map_or_else(
         |_| BTreeMap::new(),
         |rows| {
-            crate::reply_quote_view::loaded_targets(rows, &silent.read(), &answers, &update_answers)
+            chat_timeline::project_quote_targets(rows, &silent.read(), &answers, &update_answers)
         },
     );
     let focused = question_anchor.as_ref().and_then(|target| {

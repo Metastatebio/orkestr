@@ -1,6 +1,7 @@
 //! Display canonical input and accepted results in event order without inventing messages.
 //! Conversation posts (assistant-side messages from outside a run) follow the
 //! event they were written after, ordered by creation time among themselves.
+use crate::accepted_payloads::Answer;
 use orkestr_v2_contracts::{
     AcceptedResult, ConversationPost, Message, MessageRevisionKind, MessageRevisionNotice,
     MessageRevisionSource, ReplyTo, RunUpdate,
@@ -153,6 +154,44 @@ impl QuoteAuthor {
             Self::Other => "Participant",
         }
     }
+}
+
+/// Only rows with visible text can serve as quote targets.
+pub fn project_quote_targets(
+    rows: &[Row],
+    silent: &BTreeSet<i64>,
+    answers: &BTreeMap<i64, Answer>,
+    updates: &BTreeMap<i64, Answer>,
+) -> BTreeMap<String, String> {
+    let visible_text = |answer: Option<&Answer>| {
+        matches!(
+            answer,
+            Some(Answer::Read(Some(text))) if !crate::payload::silent_assistant_reply(text)
+        )
+    };
+    let visible = rows
+        .iter()
+        .filter(|row| row.is_replyable() && !row.is_silenced(silent))
+        .filter(|row| match row {
+            Row::Reply(row) => visible_text(answers.get(&row.acceptance_sequence)),
+            Row::Update(row) => visible_text(updates.get(&row.sequence)),
+            _ => true,
+        });
+    let mut targets = BTreeMap::new();
+    for row in visible {
+        let id = row.quote_id();
+        // A quoted update can become the final answer while the owner replies.
+        // Its payload still identifies the same text under the final row.
+        if let Row::Reply(AcceptedResult {
+            payload_id: Some(payload),
+            ..
+        }) = row
+        {
+            targets.insert(payload.to_string(), id.clone());
+        }
+        targets.insert(id.clone(), id);
+    }
+    targets
 }
 
 /// A quote can jump only to a currently visible original.
