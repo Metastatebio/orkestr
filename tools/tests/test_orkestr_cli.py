@@ -9,6 +9,7 @@ from pathlib import Path
 import tempfile
 import threading
 import unittest
+from unittest.mock import patch
 
 TOOLS = Path(__file__).resolve().parents[1]
 SPEC = importlib.util.spec_from_file_location('orkestr_cli', TOOLS / 'orkestr_cli.py')
@@ -22,6 +23,8 @@ TOKEN = 'ef' * 32
 
 class FakeV2(http.server.BaseHTTPRequestHandler):
     calls = []
+    redirect_status = None
+    redirect_location = '/redirect-target'
 
     def log_message(self, *_):
         pass
@@ -34,9 +37,16 @@ class FakeV2(http.server.BaseHTTPRequestHandler):
         self.end_headers()
         self.wfile.write(raw)
 
+    def _redirect(self):
+        self.send_response(self.redirect_status)
+        self.send_header('Location', self.redirect_location)
+        self.end_headers()
+
     def do_GET(self):
         FakeV2.calls.append(('GET', self.path, dict(self.headers), None))
         if self.path == f'/api/v2/conversations/{CONVERSATION}/desktops':
+            if self.redirect_status:
+                return self._redirect()
             if self.headers.get('X-Orkestr-Desktop-Grant') != GRANT:
                 return self._reply(401, {'code': 'unauthorized'})
             return self._reply(200, {'desktops': [{'slug': 'synthetic-desk', 'state': 'idle'}]})
@@ -47,6 +57,8 @@ class FakeV2(http.server.BaseHTTPRequestHandler):
         body = json.loads(self.rfile.read(length) or b'null')
         FakeV2.calls.append(('POST', self.path, dict(self.headers), body))
         if self.path == f'/api/v2/conversations/{CONVERSATION}/posts':
+            if self.redirect_status:
+                return self._redirect()
             if self.headers.get('Authorization') != f'Bearer {TOKEN}':
                 return self._reply(401, {'code': 'unauthorized'})
             return self._reply(201, {'id': 'post-1', 'request_key': body['request_key']})
@@ -133,6 +145,31 @@ class ThinCliTests(unittest.TestCase):
         self.assertEqual(result['conversation'], CONVERSATION)
         self.assertEqual(result['desktops']['desktops'][0]['slug'], 'synthetic-desk')
         self.assertNotIn(GRANT, out + err)
+
+    def test_native_commands_refuse_redirects_at_the_core_endpoint(self):
+        grant = self.private_file('grant', GRANT)
+        credential = self.private_file('credential', TOKEN)
+        common = ['--v2-url', self.url, '--conversation', CONVERSATION]
+        commands = (
+            ('GET', 'desktops', ['whereiam', *common, '--grant-file', grant]),
+            ('POST', 'posts', ['post', *common, '--credential-file', credential,
+                               '--author', 'agent', '--text', 'Synthetic update']),
+        )
+        for status, location in ((302, '/redirect-target'), (307, '/redirect-target'),
+                                 (302, 'http://[::1')):
+            for method, route, argv in commands:
+                with self.subTest(status=status, method=method, location=location):
+                    FakeV2.calls.clear()
+                    with patch.multiple(FakeV2, redirect_status=status, redirect_location=location):
+                        code, out, err = run_cli(argv)
+                    self.assertEqual([(call[0], call[1]) for call in FakeV2.calls],
+                                     [(method, f'/api/v2/conversations/{CONVERSATION}/{route}')])
+                    self.assertEqual(code, 2)
+                    self.assertEqual(out, '')
+                    self.assertEqual(last_json(err), {'ok': False, 'code': 'unexpected_redirect',
+                                                      'status': status})
+                    self.assertNotIn(GRANT, err)
+                    self.assertNotIn(TOKEN, err)
 
     def test_whereiam_reads_grant_variable_and_refuses_shared_file(self):
         code, out, _ = run_cli(['whereiam', '--v2-url', self.url, '--conversation', CONVERSATION],
