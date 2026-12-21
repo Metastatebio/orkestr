@@ -52,12 +52,40 @@ class DormantRestoreTests(unittest.TestCase):
 
     def test_incomplete_copy_stays_dormant_and_can_rollback(self):
         snapshot, target = self.prepare()
-        with patch('shutil.copyfile', side_effect=OSError('synthetic copy failure')):
-            with self.assertRaises(OSError):
+        marker = target / 'control/restore-dormant.json'
+        data = target / 'data'
+        snapshot_bytes = (snapshot / 'core.sqlite3').read_bytes()
+        before = {name: (target / name).read_bytes() for name in ('install.json', 'control/bootstrap.token')}
+
+        def partial_copy(source, destination):
+            self.assertEqual(source, snapshot / 'core.sqlite3')
+            self.assertEqual(destination, data / '.restore-stage')
+            self.assertTrue(marker.is_file())
+            destination.write_bytes(snapshot_bytes[:64])
+            raise OSError('synthetic copy failure')
+
+        with patch('shutil.copyfile', side_effect=partial_copy):
+            with self.assertRaisesRegex(OSError, 'synthetic copy failure'):
                 recovery.restore_apply(target, snapshot)
-        self.assertTrue((target / 'control/restore-dormant.json').exists())
+        self.assertTrue(marker.is_file())
+        self.assertEqual(list(data.iterdir()), [])
+        with patch.object(launcher, 'start') as start:
+            with self.assertRaisesRegex(RuntimeError, 'dormant'):
+                launcher.serve(target)
+        start.assert_not_called()
+
         recovery.restore_rollback(target)
-        self.assertEqual(list((target / 'data').iterdir()), [])
+        self.assertFalse(marker.exists())
+        self.assertEqual(list(data.iterdir()), [])
+        self.assertEqual((snapshot / 'core.sqlite3').read_bytes(), snapshot_bytes)
+        for name, contents in before.items():
+            self.assertEqual((target / name).read_bytes(), contents)
+
+        recovery.restore_apply(target, snapshot)
+        self.assertEqual((data / 'core.sqlite3').read_bytes(), snapshot_bytes)
+        recovery.restore_rollback(target)
+        self.assertFalse(marker.exists())
+        self.assertEqual(list(data.iterdir()), [])
 
     def test_different_release_and_nonempty_target_refused(self):
         snapshot, target = self.prepare()
