@@ -1175,3 +1175,40 @@ async fn refused_bindings_do_not_starve_the_candidate_page() {
     drop(leaf);
     route.shutdown().await;
 }
+
+/// The registry writer canonicalizes the manifest's owner: an uppercase UUID
+/// in the manifest finds the entry the readers look up by `OwnerId`.
+#[tokio::test]
+async fn an_uppercase_owner_id_in_the_manifest_registers_the_default_policy() {
+    use orkestr_v2_store_sqlite::whatsapp_switch::whatsapp_chat_enrollable;
+    let h = Harness::new().await;
+    let path = h.pki.path("manifest.json");
+    let mut manifest: Value = serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
+    let upper = manifest["owner_id"].as_str().unwrap().to_uppercase();
+    assert_ne!(upper, manifest["owner_id"].as_str().unwrap());
+    manifest["owner_id"] = json!(upper);
+    manifest["default_egress_policy"] = json!({
+        "selector_sha256": "d".repeat(64), "owner_only_verified": true,
+        "has_listed_participants": false, "progress_updates": true, "deep_heartbeat": true,
+        "work_notices": false, "deep_updates": null, "local_reply_mirror": true,
+        "connected_assistant_label": null, "goal_footer_default": false,
+        "reply_prefix": null, "max_reply_chars": null, "append_debug_footer": false,
+        "footer_suppressed": false, "acknowledgement": null
+    });
+    std::fs::write(&path, manifest.to_string()).unwrap();
+    let route = h.start().await;
+    assert!(
+        route.egress().is_some(),
+        "the cut must start with an uppercase owner id"
+    );
+    let (owner, _) = h
+        .store
+        .credentials("synthetic-owner")
+        .await
+        .unwrap()
+        .unwrap();
+    assert!(whatsapp_chat_enrollable(&h.store, &owner, ACCOUNT)
+        .await
+        .unwrap());
+    route.shutdown().await;
+}

@@ -382,12 +382,14 @@ async fn apply_core(
         .take()
         .and_then(|value| serde_json::from_value(value).ok())
         .ok_or("handover_invalid")?;
-    manifest.validate().map_err(store_reason)?;
+    let canonical_owner = manifest.validate().map_err(store_reason)?;
     handover
         .validate(&manifest)
         .map_err(|_| "handover_invalid")?;
+    // The readers use `OwnerId::to_string()`; an uppercase or simple-form
+    // UUID in the manifest must find the same entry.
     orkestr_v2_store_sqlite::whatsapp_switch::register_default_egress_policy(
-        &manifest.owner_id,
+        &canonical_owner.to_string(),
         &manifest.account_id,
         manifest.default_egress_policy.clone(),
     );
