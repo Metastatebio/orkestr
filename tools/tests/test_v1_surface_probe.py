@@ -150,25 +150,39 @@ class CliContractFixtureTests(unittest.TestCase):
         self.assertEqual(missing, [], 'add a legacy-* probe for each retired family')
 
     def test_retired_aliases_return_their_replacement_without_delegating(self):
-        spec = importlib.util.spec_from_file_location('orkestr_cli', TOOLS / 'orkestr_cli.py')
-        cli = importlib.util.module_from_spec(spec)
-        spec.loader.exec_module(cli)
-        for row in cli.command_map():
-            if row['status'] != 'retired':
-                continue
-            alias = row['command']
-            with self.subTest(alias=alias):
-                result = subprocess.run(
-                    [sys.executable, '-I', '-S', '-B', str(TOOLS / 'orkestr_cli.py'),
-                     alias, '--help'],
-                    capture_output=True, text=True, timeout=5,
-                )
-                self.assertEqual(result.returncode, 64)
-                self.assertEqual(result.stdout, '')
-                self.assertEqual(json.loads(result.stderr), {
-                    'ok': False, 'code': 'v1_cli_retired', 'command': alias,
-                    'replacement': row['replacement'], 'note': row['note'],
-                })
+        # Pin the user-visible contract independently of the CLI route table.
+        retired = {
+            ('desktop', 'desktops'): ('orkestr desk', 'the chat desktop grant replaces owner-wide desk commands'),
+            ('timers',): ('orkestr timer', 'agent timers of the running chat; owner timers in the web app'),
+            ('send',): ('orkestr ask TARGET --text TEXT, or the web app composer', 'thread-to-thread asks use the thread-ask grant'),
+            ('api-session', 'api'): ('orkestr post --conversation UUID', 'posts name the conversation; there is no cwd binding'),
+            ('whatsapp', 'wa'): ('web app: New WhatsApp chat (POST /api/v2/whatsapp-chats)', 'chat creation and binding are Core requests'),
+            ('create', 'thread', 'threads', 'worker', 'task-agent', 'task_agent'): ('web app conversations and workers', 'V2 conversations are created in Core'),
+            ('list', 'status', 'instances', 'instance'): ('web app sidebar (GET /api/v2/sidebar)', ''),
+            ('wake', 'sleep', 'reset', 'hard-reset', 'hard_reset', 'safe-reset', 'safe_reset', 'interrupt', 'switch'): ('web app Stop and settings', 'V2 runs are admitted by Core'),
+            ('watch', 'watches'): ('web app live view (GET /api/v2/live)', ''),
+            ('setup', 'setups', 'init', 'connect'): ('web app setup (GET /api/v2/setup)', ''),
+            ('security',): ('web app sign-in (single sign-on)', 'browser pairing challenges are retired'),
+            ('secret', 'secrets', 'vault'): ('orkestr-cred / web app vault (GET /api/v2/vault)', ''),
+            ('mailboxes', 'mailbox'): ('mailbox capability', 'owned by the mailbox migration'),
+            ('jobs', 'job', 'run'): ('agent timers and Core runs', 'V1 agent jobs are retired'),
+            ('update', 'rollback', 'release-train', 'service', 'services', 'start', 'stop', 'restart', 'logs', 'serve'): ('the release train and host service control', 'not a chat operation'),
+            ('doctor', 'settings', 'version', 'codex', 'jira', 'tenant-slice', 'tenant-slices', 'vm-slice', 'vm-slices'): ('web app status pages and host tools', ''),
+        }
+        for aliases, (replacement, note) in retired.items():
+            for alias in aliases:
+                with self.subTest(alias=alias):
+                    result = subprocess.run(
+                        [sys.executable, '-I', '-S', '-B', str(TOOLS / 'orkestr_cli.py'),
+                         alias, '--help'],
+                        capture_output=True, text=True, timeout=5,
+                    )
+                    self.assertEqual(result.returncode, 64)
+                    self.assertEqual(result.stdout, '')
+                    self.assertEqual(json.loads(result.stderr), {
+                        'ok': False, 'code': 'v1_cli_retired', 'command': alias,
+                        'replacement': replacement, 'note': note,
+                    })
 
 
 if __name__ == '__main__':
