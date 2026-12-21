@@ -38,7 +38,7 @@ if step=='pull' and state.get('volume_during_pull'):
 if step=='pull' and state.get('context_during_pull'):
     state['endpoint']=state['context_during_pull']
 if step=='run' and state.get('fail')!=step:
-    state['existing_container']=True
+    state['existing_container']=args[args.index('--name')+1]
 state_file.write_text(json.dumps(state))
 print('synthetic-private-diagnostic',file=sys.stderr)
 if state.get('fail')==step: sys.exit(7)
@@ -47,7 +47,7 @@ elif kind=='curl': sys.exit(0)
 elif args[0]=='context': print(state.get('endpoint','unix:///synthetic/docker.sock'))
 elif args[0]=='info': print(state.get('platform','linux|x86_64'))
 elif args[0]=='container':
-    if state.get('existing_container'): print('orkestr')
+    if state.get('existing_container'): print(state['existing_container'])
     for name in state.get('other_containers',[]): print(name)
 elif args[0]=='volume':
     if state.get('existing_volume') and any(state['existing_volume'] in arg for arg in args):
@@ -170,7 +170,7 @@ class LocalInstaller(unittest.TestCase):
                     self.assertIsNone(call['context'])
 
     def test_existing_container_or_either_volume_is_preserved(self):
-        for state in ({'existing_container': True}, {'existing_volume': 'orkestr-state'},
+        for state in ({'existing_container': 'orkestr'}, {'existing_volume': 'orkestr-state'},
                       {'existing_volume': 'orkestr-credentials'}):
             with self.subTest(state=state):
                 result, after = self.run_install(state)
@@ -199,7 +199,7 @@ class LocalInstaller(unittest.TestCase):
         first, installed = self.run_install({})
         self.assertEqual(first.returncode, 0, first.stderr)
         self.assertEqual([call[1] for call in self.mutations(installed)], ['pull', 'run'])
-        self.assertTrue(installed['existing_container'])
+        self.assertEqual(installed['existing_container'], 'orkestr')
         installed.pop('calls')
         installed.pop('engine_calls')
         second, checked = self.run_install(installed)
