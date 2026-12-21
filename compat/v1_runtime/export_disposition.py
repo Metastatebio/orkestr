@@ -34,6 +34,15 @@ def digest(text):
     return hashlib.sha256(text.encode()).hexdigest()
 
 
+def open_existing_ledger(path, *, writable=False, immutable=False):
+    """Open an existing ledger after the caller validates its custody."""
+    mode = "rw" if writable else "ro"
+    if immutable:
+        mode = "ro&immutable=1"
+    db = sqlite3.connect(path.resolve().as_uri() + "?mode=" + mode, uri=True, timeout=5)
+    return db
+
+
 def connect(path, writable=False):
     path = Path(path)
     require(not path.is_symlink() and path.is_file(), "existing_regular_ledger_required")
@@ -41,8 +50,7 @@ def connect(path, writable=False):
             "ledger_permissions")
     require(path.parent.stat().st_uid == os.geteuid() and not path.parent.stat().st_mode & 0o022,
             "ledger_parent_permissions")
-    mode = "rw" if writable else "ro"
-    db = sqlite3.connect(path.resolve().as_uri() + "?mode=" + mode, uri=True, timeout=5)
+    db = open_existing_ledger(path, writable=writable)
     db.row_factory = sqlite3.Row
     db.execute("PRAGMA synchronous=FULL")
     return db

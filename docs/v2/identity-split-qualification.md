@@ -8,7 +8,7 @@ be single-link, canonical Root-owned regular files, mode 0400, under protected
 Root-owned ancestors. JSON shapes, sizes, duplicate keys and hashes are checked.
 No Core or provider API can author a record.
 
-`codex_service.qualification_publish.publish(package, phase, evidence)` is a
+`codex_service.qualification_publish.publish(package, phase, evidence, *, whatsapp_layout=None)` is a
 Root-only atomic publication port for a reviewed private operator finalizer.
 It verifies the package, all evidence and the initial persistent hold before
 rename and directory fsync. It never invents workflow or migration receipts.
@@ -25,7 +25,8 @@ but cannot admit windows, launch providers, run commands, or release egress.
 Changing its record cannot promote that manager. Losing its hold stops it.
 
 `qualified_runtime` additionally requires exact production profile/business
-resource proofs and all eight consumer migration proofs. A fresh manager starts Core under a persistent Root hold. If an already
+resource proofs and the complete consumer migration proofs for its WhatsApp
+layout. A fresh manager starts Core under a persistent Root hold. If an already
 qualified runtime restarts with no operator hold, it creates its own Root-owned
 nonce hold using exclusive creation. After the actual child ACK it removes only
 that exact nonce/inode, then permits normal progress. It never adopts or clears
@@ -73,9 +74,18 @@ maintenance-hold proof. `instance` additionally requires provider accounts,
 business resources, profile parity and production IPC preflight. Exact private
 IPC leaves, tmux sockets and legacy groups belong in the private preflight.
 
-`consumers` requires exactly `root-posts`, `v2-canary`, `claude-canary`,
-`timer-handoff`, `new-chat`, `root-source`, `agent-timer-grants`, and `wa-adapter`.
-These prove the held credential migration transaction, not later canary success.
+`subject.whatsapp_layout` declares `legacy` or `switched`. Omission means
+`legacy` and preserves the original v1 record and evidence bytes. If present,
+the field is part of the exact subject in the `boundary`, `instance`, and
+`consumers` envelopes and typed proofs. This binds the layout even during
+`core_held_bootstrap`, which has no consumer proofs. The `code` subject is
+layout-independent.
+
+Both layouts require `root-posts`, `v2-canary`, `claude-canary`, `timer-handoff`,
+`new-chat`, `root-source`, and `agent-timer-grants`. `legacy` also requires
+`wa-adapter`. The switched consumer inventory excludes all `wa-adapter`
+receipts, credentials and pins. These proofs cover the held credential migration
+transaction. Later canary success is outside their scope.
 
 The disposable Root test `test_split_qualification.py` exercises actual manager
 startup, dropped authority ELF-generated ACK and denial boundaries. Its synthetic

@@ -69,6 +69,7 @@ pub use restricted::{
 };
 pub use sidebar::{EventTime, SidebarConversation, SidebarConversations};
 pub use whatsapp::egress as whatsapp_egress;
+pub use whatsapp::switch as whatsapp_switch;
 pub use whatsapp_chats::WhatsAppChatIdentity;
 #[path = "runtime_support/fixture_runtime/mod.rs"]
 pub mod fixture_runtime;
@@ -182,6 +183,7 @@ pub struct Store {
     /// connection; shared by every handle of the same pool).
     changes: ChangeFeed,
     capability_registry: std::sync::Arc<CapabilityRegistryControls>,
+    whatsapp_chat_rules: std::sync::Arc<whatsapp::chat_rules::ChatRules>,
 }
 fn db(error: impl std::any::Any) -> StoreError {
     crate::store_diagnostics::unavailable(&error, concat!(module_path!(), "::db"));
@@ -202,9 +204,9 @@ async fn migrate_without_temp_files(options: SqliteConnectOptions) -> OpenResult
     let mut connection = sqlx::SqliteConnection::connect_with(&migration_options(options))
         .await
         .map_err(OpenError::db)?;
-    let migrated = sqlx::migrate!("./migrations").run(&mut connection).await;
+    let migrated = preflight::apply(&mut connection).await;
     let closed = connection.close().await;
-    migrated.map_err(OpenError::db)?;
+    migrated?;
     closed.map_err(OpenError::db)
 }
 fn digest(s: &str) -> String {
@@ -312,6 +314,7 @@ impl Store {
             goal_completion_pilot: None,
             changes,
             capability_registry: Default::default(),
+            whatsapp_chat_rules: Default::default(),
         })
     }
 

@@ -133,6 +133,7 @@ pub(super) fn footer_request(
         author: Some(author),
         retry_of: None,
         owner_input_source: source,
+        local_origin: None,
         whatsapp_ledger_reply: Some(evidence),
     }
 }

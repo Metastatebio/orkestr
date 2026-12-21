@@ -1152,6 +1152,9 @@ async fn reviewed_down_step_restores_the_0143_schema() {
     let mut conn = sqlx::SqliteConnection::connect(&format!("sqlite://{}", path.display()))
         .await
         .unwrap();
+    crate::whatsapp_egress::tests::downgrade_empty_delivery_proof(&mut conn)
+        .await
+        .unwrap();
     downgrade_empty_mcp_oauth(&mut conn).await;
     let left: i64 = sqlx::query_scalar(
         "SELECT count(*) FROM sqlite_schema WHERE name LIKE 'mcp_oauth%' OR name LIKE 'mcp_bridge%' OR name = 'delegated_agent_grants'",

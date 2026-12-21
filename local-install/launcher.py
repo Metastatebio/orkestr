@@ -3,7 +3,6 @@
 import argparse
 import json
 import os
-import platform
 from pathlib import Path
 import signal
 import socket
@@ -12,7 +11,7 @@ import sys
 from helper import Client, require, start, stop
 from install_state import control_path
 from install_state import (config, free_port, initialize, locked, package, private_home,
-                           sha256, unprivileged, upgrade)
+                           require_host_platform, sha256, unprivileged, upgrade)
 
 
 def release(home):
@@ -55,8 +54,7 @@ def serve(home):
                 not (home / "control/restore-dormant.json").is_symlink(),
                 "dormant restore prohibits activation; rollback required")
         current, root, manifest = release(home)
-        require(manifest["target"] == f"{platform.system().lower()}-{platform.machine().lower()}",
-                "package platform does not match host; no child started")
+        require_host_platform(manifest)
         free_port(current["port"])
         path = control_path(home)
         require(not path.is_symlink(), "control socket symlink refused")

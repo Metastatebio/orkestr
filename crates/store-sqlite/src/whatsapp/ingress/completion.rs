@@ -293,7 +293,7 @@ impl Store {
         item: &Event,
     ) -> Result<IngressReceipt> {
         let conversation = binding.destination()?.1;
-        drain(&mut tx, binding_id, &mut binding).await?;
+        drain(&mut tx, binding_id, &mut binding, &self.whatsapp_chat_rules).await?;
         let result = event_by_id(&mut tx, binding_id, &item.event_id)
             .await?
             .receipt()?
@@ -326,7 +326,7 @@ impl Store {
         .map_err(db)?
         .ok_or(StoreError::NotFound)?;
         let conversation = binding.destination()?.1;
-        let settled = drain(&mut tx, binding_id, &mut binding).await?;
+        let settled = drain(&mut tx, binding_id, &mut binding, &self.whatsapp_chat_rules).await?;
         self.commit_inbox(tx, &conversation).await.map_err(db)?;
         self.changes.wake_acceptance();
         Ok(settled)
@@ -433,11 +433,17 @@ fn bounded_payload(change: &InboundChange) -> Result<String> {
 }
 
 fn content_digest(change: &InboundChange) -> Result<String> {
-    let words = words(change);
     let ordered_refs: Vec<_> = media::attachments(change)
         .iter()
         .map(|attachment| (&attachment.attachment_id, &attachment.content_ref))
         .collect();
+    content_digest_for(words(change), &ordered_refs)
+}
+
+pub(super) fn content_digest_for(
+    words: &str,
+    ordered_refs: &[(&WireId, &WireId)],
+) -> Result<String> {
     let content = serde_json::to_string(&(words, ordered_refs)).map_err(|_| StoreError::Invalid)?;
     Ok(crate::digest(&content))
 }
@@ -539,6 +545,7 @@ pub(super) async fn drain(
     tx: &mut Transaction<'_, Sqlite>,
     binding_id: &str,
     binding: &mut Binding,
+    rules: &super::super::chat_rules::ChatRules,
 ) -> Result<Vec<IngressReceipt>> {
     let mut settled = Vec::new();
     if binding.state == "paused"
@@ -582,7 +589,9 @@ pub(super) async fn drain(
                 break;
             }
             let mut attempt = tx.begin().await.map_err(db)?;
-            match apply::commit_input(&mut attempt, binding_id, binding, &item, &change).await? {
+            match apply::commit_input(&mut attempt, binding_id, binding, &item, &change, rules)
+                .await?
+            {
                 IngressDisposition::Held { reason } => {
                     attempt.rollback().await.map_err(db)?;
                     write_hold(tx, binding_id, &item, reason, payload, digest).await?;
@@ -609,7 +618,12 @@ pub(super) async fn drain(
             }
             _ => None,
         };
-        if let Some(message_id) = owner_message {
+        // A command never reaches task intake: Core answers it itself.
+        let command = match owner_message {
+            Some(message_id) => super::command::is_command(tx, message_id).await?,
+            None => false,
+        };
+        if let (Some(message_id), false) = (owner_message, command) {
             let (owner, conversation) = binding.destination()?;
             let words: String = sqlx::query_scalar("SELECT text FROM messages WHERE id=?")
                 .bind(message_id.to_string())

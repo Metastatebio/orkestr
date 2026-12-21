@@ -4,6 +4,7 @@
 use super::super::super::observation_tests::input;
 use super::super::super::thread_asks::tests::{finish, owner_input};
 use super::*;
+use crate::history_import::timers::authority::TEST_TIMER_CLOCK_MS;
 
 async fn fire(f: &Case, namespace: Uuid, due_ms: i64) {
     sqlx::query("UPDATE dormant_timers SET next_due_ms=? WHERE namespace=?")
@@ -174,6 +175,16 @@ async fn the_newest_text_wins_and_a_repeat_of_it_is_a_no_op() {
 
 #[tokio::test]
 async fn a_text_change_retires_the_queued_version_and_schedules_one_replacement() {
+    const HOUR_START_MS: i64 = 1_768_474_800_000; // Noon in Berlin, 2026-01-15.
+    for minute in 0..60 {
+        let now = HOUR_START_MS + minute * 60_000 + 1_000;
+        TEST_TIMER_CLOCK_MS
+            .scope(now, replace_queued_occurrence(HOUR_START_MS))
+            .await;
+    }
+}
+
+async fn replace_queued_occurrence(hour_start_ms: i64) {
     let f = setup().await;
     let c = conversation(&f, "text-keeps-due").await;
     let g = grant(&f, &c).await;
@@ -184,17 +195,20 @@ async fn a_text_change_retires_the_queued_version_and_schedules_one_replacement(
         text: "Old daily text.".into(),
         ..rule.clone()
     };
-    let watcher = f
-        .store
-        .upsert_agent_timer(&g, &c, &recurring)
+    let watcher = TEST_TIMER_CLOCK_MS
+        .scope(
+            hour_start_ms - 30 * 60_000,
+            f.store.upsert_agent_timer(&g, &c, &recurring),
+        )
         .await
         .unwrap()
         .timer
         .namespace;
     finish(&f, &c, &set, "Set.", "set").await;
-    // An owner turn is running; the timer fires and its input is queued.
+    // A stored occurrence at the raw hour can fire before its spread time.
+    // Use this hour's slot so editing its text cannot consume the next slot.
     let running = owner_turn(&f, &c, "busy").await;
-    fire(&f, watcher, 1).await;
+    fire(&f, watcher, hour_start_ms).await;
     let planned = next_due(&f, watcher).await;
     let gen = generation(&f, watcher).await;
     let revision: i64 = sqlx::query_scalar("SELECT revision FROM dormant_timers WHERE namespace=?")

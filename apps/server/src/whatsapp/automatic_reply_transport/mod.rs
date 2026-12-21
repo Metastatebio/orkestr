@@ -1,9 +1,10 @@
 //! Translate authorized Core replies and authenticated WhatsApp egress observations.
 //!
 //! The connection owner supplies the exclusive authenticated peer and owns
-//! shutdown on a partial frame. This module has no listener or account enrollment.
+//! shutdown on a partial frame. The route switch owns the listener and account enrollment.
 
 mod reply_files;
+mod sender_hooks;
 #[cfg(test)]
 mod tests;
 
@@ -15,12 +16,13 @@ use orkestr_v2_contracts::whatsapp_transport::{
 use orkestr_v2_contracts::{ConversationId, EventId, OwnerId};
 use orkestr_v2_store_sqlite::{
     whatsapp_egress::{
-        CorrelatedOutcome, DeliveryState, Dispatch, ProviderAck, SendScope, SenderPeer,
-        SenderStatus,
+        AckCorrelation, CorrelatedOutcome, DeliveryState, Dispatch, ProviderAck, SendScope,
+        SenderPeer, SenderStatus,
     },
     AutomaticReplyProducer, Store,
 };
 use reply_files::prepare_parts;
+pub(crate) use reply_files::{file_part, prepared_file_part};
 use std::io;
 use uuid::Uuid;
 
@@ -46,6 +48,7 @@ pub struct ReplyTransport<'a> {
     credential: &'a str,
     peer: SenderPeer,
     export_root: &'a std::path::Path,
+    work_notices: Option<super::egress::observer::work::SharedNotices>,
 }
 
 impl<'a> ReplyTransport<'a> {
@@ -64,7 +67,16 @@ impl<'a> ReplyTransport<'a> {
             credential,
             peer,
             export_root,
+            work_notices: None,
         }
+    }
+
+    pub fn with_work_notices(
+        mut self,
+        notices: super::egress::observer::work::SharedNotices,
+    ) -> Self {
+        self.work_notices = Some(notices);
+        self
     }
 
     pub async fn queue(&self, reply: &FrozenReply<'_>) -> Result<Vec<String>> {
@@ -88,6 +100,7 @@ impl<'a> ReplyTransport<'a> {
         id: &str,
         write: impl FnOnce(&[u8]) -> io::Result<()>,
     ) -> Result<io::Result<()>> {
+        self.admit_work_send(id).await?;
         let pending = self
             .producer_store
             .begin_whatsapp_attempt(self.credential, self.producer, &self.peer, id, None)
@@ -123,25 +136,7 @@ impl<'a> ReplyTransport<'a> {
             let ack: orkestr_v2_contracts::whatsapp_transport::ProviderAckObservation =
                 serde_json::from_value(observation).map_err(|_| RuntimeStoreError::InvalidInput)?;
             self.check_peer(&ack.account_id, &ack.session_epoch)?;
-            if ack.binding_id.is_some() != ack.send_id.is_some()
-                || ack.send_id.is_some() != ack.attempt_id.is_some()
-            {
-                return Err(RuntimeStoreError::InvalidInput);
-            }
-            // Every raw ACK joins by exact provider id. A correlated v1 receipt
-            // establishes the mapping before a raw ACK can settle the send.
-            return self
-                .store
-                .record_whatsapp_provider_ack(
-                    &self.peer,
-                    &ProviderAck {
-                        chat_id: ack.chat_id.into(),
-                        provider_message_id: ack.provider_message_id.into(),
-                        observed_ms: number(&ack.observed_at_ms)?,
-                        ack: ack.ack,
-                    },
-                )
-                .await;
+            return record_provider_ack(self.store, &self.peer, ack).await;
         }
         let envelope =
             serde_json::from_value(observation).map_err(|_| RuntimeStoreError::InvalidInput)?;
@@ -199,16 +194,22 @@ impl<'a> ReplyTransport<'a> {
                                 | FailureCode::TransportTimeout
                         ),
                 };
+                let scope = store_scope(&scope);
                 self.store
                     .record_whatsapp_outcome(
                         &self.peer,
-                        &store_scope(&scope),
+                        &scope,
                         send_id.as_str(),
                         attempt_id.as_str(),
                         number(&observed_at_ms)?,
                         &outcome,
                     )
-                    .await
+                    .await?;
+                if dispatch == DispatchState::NotAttempted {
+                    self.queue_file_failure(&scope, send_id.as_str(), attempt_id.as_str())
+                        .await?;
+                }
+                Ok(())
             }
             EnvelopeV1::Session {
                 account_id,
@@ -264,6 +265,41 @@ fn wire_id(value: &str) -> Result<WireId> {
         .try_into()
         .map_err(|_| RuntimeStoreError::InvalidInput)
 }
+pub(super) async fn record_provider_ack(
+    store: &Store,
+    peer: &SenderPeer,
+    ack: orkestr_v2_contracts::whatsapp_transport::ProviderAckObservation,
+) -> Result<()> {
+    if !ack.has_valid_correlation() {
+        return Err(RuntimeStoreError::InvalidInput);
+    }
+    let raw = ProviderAck {
+        chat_id: ack.chat_id.into(),
+        provider_message_id: ack.provider_message_id.into(),
+        observed_ms: number(&ack.observed_at_ms)?,
+        ack: ack.ack,
+    };
+    // The leaf's durable correlation binds the provider id to the exact
+    // attempt when Core lost the send result. Every ACK then joins by
+    // exact provider id.
+    match (ack.binding_id, ack.send_id, ack.attempt_id) {
+        (Some(binding_id), Some(send_id), Some(attempt_id)) => {
+            store
+                .record_whatsapp_correlated_ack(
+                    peer,
+                    &AckCorrelation {
+                        binding_id: binding_id.into(),
+                        send_id: send_id.into(),
+                        attempt_id: attempt_id.into(),
+                    },
+                    &raw,
+                )
+                .await
+        }
+        _ => store.record_whatsapp_provider_ack(peer, &raw).await,
+    }
+}
+
 fn number(value: &Decimal) -> Result<i64> {
     value
         .as_str()

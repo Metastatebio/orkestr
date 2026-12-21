@@ -236,6 +236,9 @@ async fn whatsapp_ingress_0142_forward_and_inverse_preserve_retained_input() {
 }
 
 pub(crate) async fn downgrade_empty_ingress(conn: &mut sqlx::SqliteConnection) {
+    crate::whatsapp_egress::tests::downgrade_empty_delivery_proof(conn)
+        .await
+        .unwrap();
     crate::whatsapp_egress::tests::downgrade_empty_egress(conn).await;
     let guards: serde_json::Value = serde_json::from_str(include_str!(
         "../../../migrations-down/0142_whatsapp_ingress.guards.json"
@@ -587,6 +590,9 @@ mod review_regressions {
     use orkestr_v2_contracts::whatsapp_transport::{FailureCode, InboundChange};
     use orkestr_v2_contracts::MAX_QUEUED_WINDOW_REQUESTS;
 
+    #[cfg(unix)]
+    mod adapter_intake;
+
     async fn start_session(store: &Store) -> Session<'static> {
         Session {
             peer_id: "peer-a",
@@ -644,6 +650,43 @@ mod review_regressions {
     const REFUSED: IngressDisposition = IngressDisposition::Refused {
         reason: RefusalReason::UnsupportedInput,
     };
+
+    #[tokio::test]
+    async fn configured_rules_freeze_with_the_admitted_message() {
+        let dir = crate::capability_registry::tests::Scratch::new();
+        let path = dir.db();
+        let (store, owner, conversation, session) = setup(&path).await;
+        let rules = path.with_file_name("rules.md");
+        std::fs::write(&rules, b"abc").unwrap();
+        let manifest = serde_json::from_value(serde_json::json!({
+            "format": "orkestr-whatsapp-route-manifest-v1", "account_id": "account-a",
+            "peer_id": "a".repeat(64), "owner_id": owner.to_string(),
+            "bindings": [{"binding_id": group().binding_id, "chat_id": group().chat_id,
+                "chat_kind": "group", "conversation_id": conversation.to_string(), "pending_limit": 2,
+                "attachments_enabled": true, "instructions_path": rules,
+                "aliases": [{"sender_id":"owner","participant_id":"owner","role":"owner","label":"Owner"}]}]
+        })).unwrap();
+        store.configure_whatsapp_route_rules(&manifest).unwrap();
+        let source = fixture_input("rules", "provider-rules", "owner", EventKind::Message);
+        let sequence = reserve(&store, &session, &source).await.sequence;
+        let input = completion(&source, sequence, message("synthetic question"));
+        let first = complete(&store, &session, &input).await.unwrap();
+        let IngressDisposition::Admitted { message_id, .. } = &first.disposition else {
+            panic!("expected admission: {first:?}");
+        };
+        std::fs::write(&rules, b"edited").unwrap();
+        assert_eq!(complete(&store, &session, &input).await.unwrap(), first);
+        let saved: String = sqlx::query_scalar("SELECT text FROM messages WHERE id=?")
+            .bind(message_id.to_string())
+            .fetch_one(&store.pool)
+            .await
+            .unwrap();
+        assert!(saved.starts_with("[Chat rules vba7816bf8f01: "), "{saved}");
+        assert!(
+            saved.ends_with("\n\n[WhatsApp: Owner]\n\nOwner: synthetic question"),
+            "{saved}"
+        );
+    }
 
     #[tokio::test]
     async fn invalid_media_settles_and_replays_across_restart() {
@@ -946,3 +989,8 @@ mod review_regressions {
         assert_eq!(bodies, [edit_body]);
     }
 }
+
+mod commands;
+
+#[path = "tests/recovery.rs"]
+mod recovery;

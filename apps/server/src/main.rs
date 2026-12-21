@@ -46,6 +46,10 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         runtime.shutdown_timeout(std::time::Duration::from_secs(2));
         return result;
     }
+    if arguments == ["--whatsapp-egress-blockers"] {
+        println!("{}", orkestr_v2_server::whatsapp_egress_blocker_count());
+        return Ok(());
+    }
     if let Some(output) = build_identity::version_output(&arguments)? {
         println!("{output}");
         return Ok(());
@@ -287,6 +291,12 @@ async fn serve() -> Result<(), Box<dyn std::error::Error>> {
     if let Some(path) = std::env::var_os(orkestr_v2_server::whatsapp_chats::CONFIG_ENV) {
         state = state.with_whatsapp_chats_file(&PathBuf::from(path))?;
     }
+    // Shared by the Core WhatsApp route and the new-chat routes.
+    let whatsapp_leaf = orkestr_v2_server::whatsapp_leaf_link::LeafHandle::default();
+    #[cfg(unix)]
+    if std::env::var_os(orkestr_v2_server::whatsapp_route::ROUTE_ENV).is_some() {
+        state = state.with_whatsapp_leaf(whatsapp_leaf.clone());
+    }
     // Deep turns without chat rules (web-created conversations) learn the
     // reply attachment command and never link host paths (ORK-794).
     if let Some(rules) = state.deep_house_rules() {
@@ -408,6 +418,11 @@ async fn serve() -> Result<(), Box<dyn std::error::Error>> {
             }
         }
     };
+    // Optional host selector for the Core WhatsApp route; a refusal never stops startup.
+    #[cfg(unix)]
+    let whatsapp_route =
+        orkestr_v2_server::whatsapp_route::WhatsAppRoute::from_env(store.clone(), whatsapp_leaf)
+            .await;
     let mut app = router_with_google_catalog(state, catalog);
     if let Some(dist) = std::env::var_os("ORKESTR_V2_UI_DIST") {
         app = orkestr_v2_server::with_static_ui(app, &PathBuf::from(dist))?;
@@ -476,6 +491,10 @@ async fn serve() -> Result<(), Box<dyn std::error::Error>> {
     #[cfg(target_os = "linux")]
     if let Some(postfix) = postfix {
         postfix.shutdown().await;
+    }
+    #[cfg(unix)]
+    if let Some(route) = whatsapp_route {
+        route.shutdown().await;
     }
     registry_sweep.abort();
     #[cfg(target_os = "linux")]

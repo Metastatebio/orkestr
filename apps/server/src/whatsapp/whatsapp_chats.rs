@@ -203,6 +203,10 @@ pub(crate) struct WhatsAppChats {
 }
 
 impl WhatsAppChats {
+    pub(crate) fn rules_dir(&self) -> Option<&str> {
+        self.rules_dir.as_deref()
+    }
+
     /// The agent grant and tool settings, when configured.
     pub(crate) fn agent_timers(&self) -> Option<&AgentTimers> {
         self.agent_timers.as_ref()
@@ -281,6 +285,24 @@ impl WhatsAppChats {
 
     pub(crate) fn participant_count(&self) -> u32 {
         self.participants.len() as u32
+    }
+
+    /// Owner numbers added to and promoted in every new group.
+    pub(crate) fn participants(&self) -> &[String] {
+        &self.participants
+    }
+
+    /// Principals allowed to instruct a new chat: its owner aliases.
+    pub(crate) fn allowed_principals(&self) -> &[String] {
+        &self.allowed_principals
+    }
+
+    pub(crate) fn max_outstanding_inputs(&self) -> u32 {
+        self.max_outstanding_inputs
+    }
+
+    pub(crate) fn attachments(&self) -> bool {
+        self.attachments
     }
 }
 

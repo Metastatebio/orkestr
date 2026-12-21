@@ -342,23 +342,37 @@ pub(super) async fn inputs(
     let (owner, credential) = owner_credential(&s, &headers).await?;
     let conversation = conversation(&id)?;
     let (after, limit) = (query.after_sequence.unwrap_or(0), query.limit.unwrap_or(50));
-    let rows = s
-        .store
-        .conversation_timer_inputs(&credential, &owner, &conversation, after, limit)
+    let caller = (credential.as_str(), &owner);
+    Ok(Json(
+        inputs_document(&s.store, caller, conversation, (after, limit), ledger).await?,
+    ))
+}
+
+/// The timer inputs document for an authenticated owner, with task ledger
+/// system continuations when `ledger` is set.
+pub(crate) async fn inputs_document(
+    store: &Store,
+    (credential, owner): (&str, &OwnerId),
+    conversation: ConversationId,
+    (after, limit): (i64, u16),
+    ledger: bool,
+) -> Result<Inputs, Error> {
+    let rows = store
+        .conversation_timer_inputs(credential, owner, &conversation, after, limit)
         .await
         .map_err(error)?;
     let timers: Vec<Input> = rows.into_iter().map(input).collect();
     let inputs = if ledger {
-        let caller = (credential.as_str(), &owner);
-        super::ledger_inputs::merged(&s.store, caller, &conversation, after, limit, timers).await?
+        let caller = (credential, owner);
+        super::ledger_inputs::merged(store, caller, &conversation, after, limit, timers).await?
     } else {
         timers
             .into_iter()
             .map(super::ledger_inputs::InputRow::Timer)
             .collect()
     };
-    Ok(Json(Inputs {
+    Ok(Inputs {
         conversation_id: conversation,
         inputs,
-    }))
+    })
 }

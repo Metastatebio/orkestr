@@ -27,7 +27,7 @@ pub enum TransportFailure {
 }
 
 pub enum ReplyStart {
-    Writing(ReplyWrite),
+    Writing(Box<ReplyWrite>),
     Replay(AutomaticReplySendReceipt),
     ReconciliationRequired,
 }
@@ -92,7 +92,7 @@ pub async fn reserve_and_consume(
     {
         AutomaticReplyConsumption::Deliver(delivery) => {
             writer.delivery = Some(delivery);
-            Ok(ReplyStart::Writing(writer))
+            Ok(ReplyStart::Writing(Box::new(writer)))
         }
         AutomaticReplyConsumption::ReconciliationRequired => Ok(ReplyStart::ReconciliationRequired),
     }

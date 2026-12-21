@@ -260,12 +260,22 @@ jobs:
           npm ci --prefix ci/browser-dependencies --ignore-scripts --no-audit
           ln -s ci/browser-dependencies/node_modules node_modules
       - name: Type-check generated WhatsApp transport bindings
-        run: node_modules/.bin/tsc --strict --noEmit tests/contracts/whatsapp/v1/bindings.mts tests/contracts/whatsapp/v1/ingress-bindings.mts
+        run: node_modules/.bin/tsc --strict --noEmit tests/contracts/whatsapp/v1/bindings.mts tests/contracts/whatsapp/v1/ingress-bindings.mts tests/contracts/whatsapp/v1/group-bindings.mts
       - name: Verify WhatsApp transport bindings and exchange fixtures
         run: |
           python3 -I -S -B tests/contracts/whatsapp/v1/generate_bindings.py --check
           python3 -I -S -B tests/contracts/whatsapp/v1/check_exchange.py
           python3 -I -S -B tests/contracts/whatsapp/v1/check_rendering_adapter.py
+          python3 -I -S -B tests/contracts/whatsapp/v1/egress/gen_adapter_exports.py --check
+          python3 -I -S -B tests/contracts/whatsapp/v1/egress/gen_notices.py --check
+          python3 -I -S -B tests/contracts/whatsapp/v1/egress/gen_commands.py --check
+          python3 -I -S -B tests/contracts/whatsapp/v1/egress/gen_answers.py --check
+          python3 -I -S -B tests/contracts/whatsapp/v1/egress/gen_inrun.py --check
+          python3 -I -S -B tests/contracts/whatsapp/v1/egress/gen_recovery.py --check
+          python3 -I -S -B tests/contracts/whatsapp/v1/egress/gen_reply_files.py --check
+          python3 -I -S -B tests/contracts/whatsapp/v1/egress/gen_work_notices.py --check
+          python3 -I -S -B tests/contracts/whatsapp/v1/egress/gen_local_reply_mirror.py --check
+          python3 -I -S -B tests/contracts/whatsapp/v1/egress/gen_ingress.py --check
           node tests/contracts/whatsapp/v1/check_exchange.mts
       - name: Build and verify the WhatsApp Web transport
         working-directory: transports/whatsapp-web

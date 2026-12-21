@@ -6,7 +6,7 @@ import path from 'node:path';
 import { pathToFileURL, fileURLToPath } from 'node:url';
 import { browserLease, digest, provenance } from './support.mjs';
 import { fixtureSource } from './worker-artifacts.mjs';
-import { WorkerFixture, deadline } from './worker-fixture.mjs';
+import { WorkerFixture, deadline } from './fixtures/worker-fixture.mjs';
 import { click, fill } from './worker-support.mjs';
 import { workerScenarios } from './worker-scenarios.mjs';
 
@@ -36,7 +36,7 @@ const report = { schema_version: 1, status: 'running', started_at: new Date().to
     browser_launched: false, existing_pages_accessed: false }, cases: [], cleanup: {} };
 const here = path.dirname(fileURLToPath(import.meta.url));
 report.harness_sha256 = Object.fromEntries(await Promise.all(
-  ['worker-runner.mjs', 'worker-artifacts.mjs', 'worker-fixture.mjs', 'worker-fixture.py',
+  ['worker-runner.mjs', 'worker-artifacts.mjs', 'fixtures/worker-fixture.mjs', 'fixtures/worker-fixture.py',
     'worker-support.mjs', 'worker-scenarios.mjs', 'support.mjs'].map(async name =>
     [name, digest(await fs.readFile(path.join(here, name)))])));
 const controller = new AbortController();

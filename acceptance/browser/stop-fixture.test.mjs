@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
-import {stopFixture} from './stop-fixture.mjs';
+import {stopFixture} from './fixtures/stop-fixture.mjs';
 async function isolated(run){const root=await fs.mkdtemp(path.join(os.tmpdir(),'orkestr-v2-browser-stop-'));try{await fs.writeFile(path.join(root,'browser-stop.marker'),'synthetic-browser-stop-v1\n');await run(root,await stopFixture({workspace:root}));}finally{await fs.rm(root,{recursive:true,force:true});}}
 test('barriers use existing synthetic peer protocol and cannot reconfigure a live fixture',()=>isolated(async(root,fixture)=>{
   await fixture.configure('terminal');assert.equal(await fs.readFile(path.join(root,'stop-mode'),'utf8'),'terminal');

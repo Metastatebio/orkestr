@@ -25,6 +25,7 @@ fn quote_request(key: &str, words: &str, source: Uuid) -> MessageRequest {
         expected_provider_generation: None,
         continuation_source_run_id: None,
         retry_of: None,
+        local_origin: None,
         whatsapp_ledger_reply: None,
     }
 }

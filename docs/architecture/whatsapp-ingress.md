@@ -80,12 +80,30 @@ requires the original provider event.
   existing authorization. Native footer-backed answer authority depends on
   the reviewed output delivery join.
 
+## Commands and refusals
+
+- A message without attachments or quote whose body is a chat command
+  (`/help`, `/status`, `/model`, `/switch`, `/caps`, `/goal`, `/task`,
+  `/tasks`, and `/lanes` in a chat granted `orkestr.coordinator-lanes`) is
+  committed with its author and receipt, and its inbox row is retired with
+  reason `whatsapp_command` in the same transaction. It gets no queue intent
+  and no task intake. The capture is the adapter's intake rule
+  (`gen_ingress.py` pins it); member access changes are refused first.
+- `Store::whatsapp_ingress_commands` lists the captured commands in binding
+  sequence. The in-process status, caps, goals and tasks entry points accept
+  only a command the binding's verified owner sent.
+- `Store::whatsapp_ingress_refusals` lists refused messages. The egress
+  refusal answerer maps each Core refusal point to the adapter's intake code
+  and queues the relay's refusal text.
+
 ## Rollout review
 
 Release 0141, then 0142, then 0143 in separate steps. Migration 0142 provisions
 empty tables. Its guarded rollback is available only before any new row is
-written. The ingress peer is a Core handler for an authenticated Web transport
-listener. Core startup does not bind or enroll it.
+written. The ingress peer serves each connection of the mutual-TLS leaf
+listener. The [route switch](whatsapp-route-switch.md) enrolls every binding of
+the account at once and binds the listener only while Core owns the account.
+Without the route selector, Core startup binds and enrolls nothing.
 
 Before enabling a route, review the following differences against its V1
 policy and verify the corresponding data and transport support.

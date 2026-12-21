@@ -1,6 +1,12 @@
 //! WhatsApp ingress over the transport's authenticated local framed stream.
+//! The same connection carries Core's commands to the leaf: a granted session
+//! registers its writer in `LeafLinks`, and `group_result` frames answer them.
 
-use orkestr_v2_application::{Result, StoreError};
+use super::automatic_reply_transport::record_provider_ack;
+use crate::whatsapp::egress::refusals::{CoreRefusal, ObservedRefusal};
+use crate::whatsapp::leaf_link::{FrameWriter, LeafLink, LeafLinks};
+use orkestr_v2_application::{runtime::RuntimeStoreError, Result, StoreError};
+use orkestr_v2_contracts::whatsapp_transport::group::GroupEnvelopeV1;
 use orkestr_v2_contracts::whatsapp_transport::ingress::{
     ChangeKind, GrantSession, InboundDeferred, InboundRoute, ObserveInbound, SessionGrant,
     StageInboundAttachment, MAX_CONTROL_BYTES, MAX_MEDIA_BYTES,
@@ -9,6 +15,7 @@ use orkestr_v2_contracts::whatsapp_transport::{
     ChatKind, Decimal, EnvelopeV1, FailedOperation, MediaKind, ProviderAckObservation, Scope,
     WireId,
 };
+use orkestr_v2_store_sqlite::whatsapp_egress::SenderPeer;
 use orkestr_v2_store_sqlite::whatsapp_ingress::{
     self as intake, BindingScope, EventKind, Observation, Session,
 };
@@ -18,7 +25,8 @@ use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
 use std::io::{self, ErrorKind};
 use std::num::NonZeroU16;
-use tokio::io::{AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt};
+use std::sync::Arc;
+use tokio::io::{AsyncRead, AsyncReadExt, AsyncWrite};
 use tokio_rustls::server::TlsStream;
 
 const FRAME_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(30);
@@ -27,9 +35,28 @@ const INGRESS_RETRY_MS: NonZeroU16 = NonZeroU16::new(1_000).unwrap();
 /// Serve one already authenticated TLS connection from the WhatsApp Web leaf.
 /// The listener must require client certificates. Core looks up the leaf by
 /// the lowercase hexadecimal SHA-256 of the verified leaf certificate's DER.
-pub async fn serve_whatsapp_ingress_peer<S>(stream: TlsStream<S>, store: Store) -> io::Result<()>
+pub async fn serve_whatsapp_ingress_peer<S>(
+    stream: TlsStream<S>,
+    store: Store,
+    links: LeafLinks,
+) -> io::Result<()>
 where
-    S: AsyncRead + AsyncWrite + Unpin,
+    S: AsyncRead + AsyncWrite + Unpin + Send + 'static,
+{
+    serve_whatsapp_ingress_peer_reporting(stream, store, links, None).await
+}
+
+/// [`serve_whatsapp_ingress_peer`] that also reports each input refused
+/// before it has a sequence (an unknown or revoked sender, media on a binding
+/// whose attachments are off) for the egress refusal answer.
+pub async fn serve_whatsapp_ingress_peer_reporting<S>(
+    stream: TlsStream<S>,
+    store: Store,
+    links: LeafLinks,
+    refusals: Option<RefusalReports>,
+) -> io::Result<()>
+where
+    S: AsyncRead + AsyncWrite + Unpin + Send + 'static,
 {
     let certificates = stream
         .get_ref()
@@ -46,15 +73,25 @@ where
             store,
             peer,
             session: None,
+            links,
+            link: None,
+            refusals,
         },
     )
     .await
 }
 
+/// Where the peer reports inputs refused before they have a sequence.
+pub type RefusalReports = tokio::sync::mpsc::UnboundedSender<ObservedRefusal>;
+
 struct Peer {
     store: Store,
     peer: String,
     session: Option<SessionGrant>,
+    links: LeafLinks,
+    /// Registered once the session is granted; removed when the connection ends.
+    link: Option<Arc<LeafLink>>,
+    refusals: Option<RefusalReports>,
 }
 
 #[derive(Deserialize)]
@@ -73,7 +110,12 @@ enum RequestKind {
 }
 
 impl Peer {
-    async fn request(&mut self, inbound: Request, bytes: Vec<u8>) -> Result<Value> {
+    async fn request(
+        &mut self,
+        inbound: Request,
+        bytes: Vec<u8>,
+        writer: &FrameWriter,
+    ) -> Result<Value> {
         let Request {
             kind: RequestKind::Request,
             id: _,
@@ -85,13 +127,20 @@ impl Peer {
                 let request: GrantSession = decode(value)?;
                 let epoch = self
                     .store
-                    .begin_whatsapp_session(&self.peer, request.account_id.as_str())
+                    .begin_whatsapp_leaf_session(&self.peer, request.account_id.as_str())
                     .await?;
                 let session = SessionGrant {
                     account_id: request.account_id,
                     session_epoch: decimal(epoch)?,
                 };
                 let result = as_json(&session)?;
+                let link = Arc::new(LeafLink::new(
+                    session.account_id.clone(),
+                    session.session_epoch.clone(),
+                    writer.clone(),
+                ));
+                self.links.register(link.clone());
+                self.link = Some(link);
                 self.session = Some(session);
                 Ok(result)
             }
@@ -113,7 +162,7 @@ impl Peer {
             }
             // An acknowledged completion can be sent as an RPC. The original
             // W3-02 leaf reports the same envelope without awaiting a response.
-            "complete_inbound" if bytes.is_empty() => self.report(decode(value)?).await,
+            "complete_inbound" if bytes.is_empty() => self.completion(decode(value)?).await,
             _ => Err(StoreError::Invalid),
         }
     }
@@ -130,14 +179,52 @@ impl Peer {
         })
     }
 
-    fn accept_provider_ack(&self, ack: ProviderAckObservation) -> Result<()> {
-        self.session(&ack.account_id, &ack.session_epoch)?;
-        if !ack.has_valid_correlation() {
+    /// A leaf result for a command Core wrote on this session.
+    fn group_result(&self, envelope: GroupEnvelopeV1) -> Result<()> {
+        let GroupEnvelopeV1::GroupResult {
+            account_id,
+            session_epoch,
+            command_id,
+            result,
+            ..
+        } = envelope
+        else {
             return Err(StoreError::Invalid);
+        };
+        self.session(&account_id, &session_epoch)?;
+        let link = self.link.as_ref().ok_or(StoreError::NotFound)?;
+        if !link.resolve(&command_id, result) {
+            // The command already timed out on the Core side.
+            eprintln!("whatsapp_leaf group_result_unmatched");
         }
-        // This peer only owns ingress. Outbound settlement needs the egress
-        // attempt join, so consume these observations without creating state.
         Ok(())
+    }
+
+    fn close(&mut self) {
+        if let Some(link) = self.link.take() {
+            self.links.remove(&link);
+        }
+    }
+
+    async fn accept_provider_ack(&self, ack: ProviderAckObservation) -> Result<()> {
+        self.session(&ack.account_id, &ack.session_epoch)?;
+        let peer = self.sender_peer().ok_or(StoreError::Invalid)?;
+        match record_provider_ack(&self.store, &peer, ack).await {
+            // Correlations can outlive an attempt or a retired transport epoch.
+            // Conflicts are already held durably by the evidence writer.
+            Ok(()) | Err(RuntimeStoreError::Fenced | RuntimeStoreError::Conflict) => Ok(()),
+            Err(RuntimeStoreError::InvalidInput) => Err(StoreError::Invalid),
+            Err(_) => Err(StoreError::Unavailable),
+        }
+    }
+
+    fn sender_peer(&self) -> Option<SenderPeer> {
+        let session = self.session.as_ref()?;
+        Some(SenderPeer {
+            account_id: session.account_id.as_str().to_owned(),
+            grant_id: self.peer.clone(),
+            epoch: session.session_epoch.as_str().parse().ok()?,
+        })
     }
 
     async fn observe(&self, event: ObserveInbound) -> Result<Value> {
@@ -170,6 +257,13 @@ impl Peer {
         };
         let media_limits = media.and_then(intake::media_limits);
         if media.is_some() && (!allow_media || media_limits.is_none()) {
+            if !allow_media && matches!(event.change, ChangeKind::Message) && !event.replay_only {
+                self.report(
+                    &binding_id,
+                    &event.provider_message_id,
+                    CoreRefusal::AttachmentsOff,
+                );
+            }
             return Ok(Value::Null);
         }
         let wire_scope = Scope {
@@ -207,7 +301,27 @@ impl Peer {
                     retry_after_ms: INGRESS_RETRY_MS,
                 });
             }
-            Err(StoreError::NotFound) => return Ok(Value::Null),
+            Err(StoreError::NotFound) => {
+                if matches!(event.change, ChangeKind::Message) && !event.replay_only {
+                    let known = self
+                        .store
+                        .whatsapp_ingress_sender(wire_scope.binding_id.as_str(), sender.as_str())
+                        .await?;
+                    let refusal = match known {
+                        None => Some(CoreRefusal::UnknownSender),
+                        Some(false) => Some(CoreRefusal::RevokedSender),
+                        Some(true) => None,
+                    };
+                    if let Some(refusal) = refusal {
+                        self.report(
+                            wire_scope.binding_id.as_str(),
+                            &event.provider_message_id,
+                            refusal,
+                        );
+                    }
+                }
+                return Ok(Value::Null);
+            }
             Err(error) => return Err(error),
         };
         let receipt = reserved
@@ -224,7 +338,18 @@ impl Peer {
         })
     }
 
-    async fn report(&self, report: EnvelopeV1) -> Result<Value> {
+    fn report(&self, binding_id: &str, provider_message_id: &WireId, refusal: CoreRefusal) {
+        if let Some(reports) = &self.refusals {
+            // A closed receiver only means nobody answers refusals now.
+            let _ = reports.send(ObservedRefusal {
+                binding_id: binding_id.to_owned(),
+                provider_message_id: provider_message_id.as_str().to_owned(),
+                refusal,
+            });
+        }
+    }
+
+    async fn completion(&self, report: EnvelopeV1) -> Result<Value> {
         match report {
             EnvelopeV1::InboundEvent {
                 scope: wire_scope,
@@ -333,9 +458,24 @@ fn as_json(value: &impl serde::Serialize) -> Result<Value> {
     serde_json::to_value(value).map_err(|_| StoreError::Unavailable)
 }
 
-async fn serve_frames<S: AsyncRead + AsyncWrite + Unpin>(
-    mut stream: S,
+async fn serve_frames<S: AsyncRead + AsyncWrite + Unpin + Send + 'static>(
+    stream: S,
     mut peer: Peer,
+) -> io::Result<()> {
+    let (mut reader, writer) = tokio::io::split(stream);
+    let writer = FrameWriter::new(writer);
+    let served = read_frames(&mut reader, &writer, &mut peer).await;
+    peer.close();
+    if let Some(sender) = peer.sender_peer() {
+        peer.store.retire_whatsapp_sender(&sender).await.ok();
+    }
+    served
+}
+
+async fn read_frames<R: AsyncRead + Unpin>(
+    stream: &mut R,
+    writer: &FrameWriter,
+    peer: &mut Peer,
 ) -> io::Result<()> {
     loop {
         // An idle healthy browser session can stay connected. Once the first
@@ -362,21 +502,26 @@ async fn serve_frames<S: AsyncRead + AsyncWrite + Unpin>(
                 let mut bytes = vec![0; media_len];
                 stream.read_exact(&mut bytes).await?;
                 let id = request.id.clone();
-                let result = peer.request(request, bytes).await;
+                let result = peer.request(request, bytes, writer).await;
                 let response = match result {
                     Ok(value) => json!({"kind":"response","id":id,"ok":true,"value":value}),
                     Err(_) => json!({"kind":"response","id":id,"ok":false}),
                 };
-                write_frame(&mut stream, &response).await?;
+                writer.write(&response).await?;
             } else if media_len != 0 {
                 return Err(io::Error::from(ErrorKind::InvalidData));
-            } else if kind == Some("provider_ack") {
+            } else if kind == Some("group_result") {
                 decode(value)
-                    .and_then(|ack| peer.accept_provider_ack(ack))
+                    .and_then(|envelope| peer.group_result(envelope))
+                    .map_err(|_| io::Error::from(ErrorKind::InvalidData))?;
+            } else if kind == Some("provider_ack") {
+                let ack = decode(value).map_err(|_| io::Error::from(ErrorKind::InvalidData))?;
+                peer.accept_provider_ack(ack)
+                    .await
                     .map_err(|_| io::Error::from(ErrorKind::InvalidData))?;
             } else {
                 let report = decode(value).map_err(|_| io::Error::from(ErrorKind::InvalidData))?;
-                peer.report(report)
+                peer.completion(report)
                     .await
                     .map_err(|_| io::Error::from(ErrorKind::InvalidData))?;
             }
@@ -386,17 +531,6 @@ async fn serve_frames<S: AsyncRead + AsyncWrite + Unpin>(
             .await
             .map_err(|_| io::Error::from(ErrorKind::TimedOut))??;
     }
-}
-
-async fn write_frame<S: AsyncWrite + Unpin>(stream: &mut S, value: &Value) -> io::Result<()> {
-    let value = serde_json::to_vec(value).map_err(|_| io::Error::from(ErrorKind::InvalidData))?;
-    if value.len() > MAX_CONTROL_BYTES {
-        return Err(io::Error::from(ErrorKind::InvalidData));
-    }
-    stream.write_u32(value.len() as u32).await?;
-    stream.write_u32(0).await?;
-    stream.write_all(&value).await?;
-    stream.flush().await
 }
 
 #[cfg(test)]

@@ -9,6 +9,7 @@ pub use service::PostfixService;
 use self::legacy::{Binding, Legacy, Receipt};
 use self::reader::RustInbox;
 use axum::body::Bytes;
+use orkestr_v2_mail_reader::profile::DiscoveryEnv;
 use orkestr_v2_store_sqlite::postfix_mail::{Consumer, Delivery, Reservation};
 use orkestr_v2_store_sqlite::Store;
 use serde::{Deserialize, Serialize};
@@ -191,7 +192,7 @@ impl Dispatcher {
                 let inbox = self.rust_inbox(&expected.binding)?.clone();
                 let key = expected.custody_key.clone();
                 let projection = tokio::task::spawn_blocking(move || {
-                    inbox.deliver(&key, &raw, attachment_policy)
+                    inbox.deliver(&DiscoveryEnv::from_process(), &key, &raw, attachment_policy)
                 })
                 .await
                 .map_err(|_| DispatchError::Configuration)??;
@@ -219,7 +220,8 @@ impl Dispatcher {
             return Err(DispatchError::Binding);
         }
         if request.consumer == Target::Rust {
-            self.rust_inbox(&binding)?.verify()?;
+            self.rust_inbox(&binding)?
+                .verify(&DiscoveryEnv::from_process())?;
         }
         let route = binding.route_key();
         for (custody_key, dedupe_key) in self

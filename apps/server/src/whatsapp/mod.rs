@@ -2,8 +2,14 @@
 
 #[cfg(unix)]
 pub mod automatic_reply_transport;
+pub mod egress;
 pub mod ingress_peer;
+pub mod leaf_link;
+#[cfg(unix)]
+pub mod listener;
 pub mod rendering;
+#[cfg(unix)]
+pub mod route;
 pub mod whatsapp_chats;
 pub(crate) mod whatsapp_chats_http;
 

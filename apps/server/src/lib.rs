@@ -21,6 +21,8 @@ mod tracker;
 mod whatsapp;
 #[cfg(unix)]
 pub use whatsapp::automatic_reply_transport;
+#[cfg(unix)]
+pub use whatsapp::route as whatsapp_route;
 
 pub use capability::google_registry_metadata;
 pub use capability::mcp_oauth::import_v1 as import_v1_mcp_oauth;
@@ -85,9 +87,14 @@ use tracker::{
     tracker_actions_http, tracker_automation_http, tracker_http, tracker_mail_runtime,
     tracker_mail_sources,
 };
-pub use whatsapp::ingress_peer::serve_whatsapp_ingress_peer;
+pub use whatsapp::ingress_peer::{
+    serve_whatsapp_ingress_peer, serve_whatsapp_ingress_peer_reporting, RefusalReports,
+};
 use whatsapp::whatsapp_chats_http;
-pub use whatsapp::{rendering as whatsapp_rendering, whatsapp_chats};
+pub use whatsapp::{
+    egress as whatsapp_egress, leaf_link as whatsapp_leaf_link, rendering as whatsapp_rendering,
+    whatsapp_chats,
+};
 
 use axum::{
     extract::{DefaultBodyLimit, State},
@@ -142,6 +149,8 @@ pub struct AppState {
     v1_chat_icons: Option<Arc<std::path::PathBuf>>,
     /// "New WhatsApp chat": owner numbers, accounts and the adapter client.
     whatsapp_chats: Option<Arc<whatsapp_chats::WhatsAppChats>>,
+    /// The Core WhatsApp route's account and leaf sessions, when configured.
+    whatsapp_leaf: Option<whatsapp::leaf_link::LeafHandle>,
     /// Linked V1 timers created per owner request (idempotent create).
     v1_timers: v1_manage_http::CreatedTimers,
     /// Whether this installation can run a conversation's turns on Claude.
@@ -383,8 +392,20 @@ impl AppState {
         mut self,
         path: &std::path::Path,
     ) -> Result<Self, &'static str> {
-        self.whatsapp_chats = Some(Arc::new(whatsapp_chats::WhatsAppChats::load(path)?));
+        let chats = whatsapp_chats::WhatsAppChats::load(path)?;
+        if let Some(dir) = chats.rules_dir() {
+            self.store
+                .configure_whatsapp_new_chat_rules(dir.into())
+                .map_err(|_| "whatsapp_rules_already_configured")?;
+        }
+        self.whatsapp_chats = Some(Arc::new(chats));
         Ok(self)
+    }
+    /// Trusted startup only: the Core WhatsApp route's shared leaf handle.
+    /// New chats use it while the route owner is Core.
+    pub fn with_whatsapp_leaf(mut self, leaf: whatsapp::leaf_link::LeafHandle) -> Self {
+        self.whatsapp_leaf = Some(leaf);
+        self
     }
     /// The Deep house rules (ORK-794) from the configured agent grants: the
     /// reply attachment command for turns that carry no chat rules. The server
@@ -494,6 +515,7 @@ impl AppState {
             attachment_ingest: None,
             v1_chat_icons: None,
             whatsapp_chats: None,
+            whatsapp_leaf: None,
             password_rotation_ready: false,
             provider_policy: None,
             vault_reader: Arc::default(),
@@ -790,12 +812,17 @@ fn only_desktop_acquire_and_heartbeat_get_the_long_deadline() {
 pub fn router(state: AppState) -> Router {
     router_with_google_catalog(state, google_registry_metadata::RegistryCatalog::empty())
 }
+/// Counts compiled WhatsApp egress decisions for offline hard-switch preparation.
+pub fn whatsapp_egress_blocker_count() -> usize {
+    whatsapp::egress::kinds::switch_blockers().count()
+}
+
 pub fn router_with_google_catalog(
     state: AppState,
     catalog: google_registry_metadata::RegistryCatalog,
 ) -> Router {
     Router::new()
-        .route("/api/v2/health",get(|State(state): State<AppState>| async move { Json(serde_json::json!({"status":"ok","product":"orkestr-v2","contract_version":0,"fixture_mode":false,"features":native_attach_http::features(&state,&["message_author","message_revisions_v1","message_retries_v1","thread_asks","agent_timers","source_receipts_v1","root_intake_v1","fast_run_receipts_v1","provider_quotas_v1","provider_sign_in_v1","local_files_v1","local_file_writes_waiting_v1","vault_v1","held_input_lookup_v1","credentials_v1","sites_v1","app_links_v1","history_before_v1","request_metrics_v1","workspace_files_v1","run_updates_v1","live_channel_v1","browser_devices_v1","task_ledger_v1","ledger_needs_you_v2","whatsapp_needs_you_v1","whatsapp_activity_v1"]),"build":build_identity::identity(),"deployment":deployment_identity::identity()})) }))
+        .route("/api/v2/health",get(|State(state): State<AppState>| async move { Json(serde_json::json!({"status":"ok","product":"orkestr-v2","contract_version":0,"fixture_mode":false,"features":native_attach_http::features(&state,&["message_author","message_local_origin_spans_v1","message_revisions_v1","message_retries_v1","thread_asks","agent_timers","source_receipts_v1","root_intake_v1","fast_run_receipts_v1","provider_quotas_v1","provider_sign_in_v1","local_files_v1","local_file_writes_waiting_v1","vault_v1","held_input_lookup_v1","credentials_v1","sites_v1","app_links_v1","history_before_v1","request_metrics_v1","workspace_files_v1","run_updates_v1","live_channel_v1","browser_devices_v1","task_ledger_v1","ledger_needs_you_v2","whatsapp_needs_you_v1","whatsapp_activity_v1"]),"build":build_identity::identity(),"deployment":deployment_identity::identity()})) }))
         .route("/api/v2/setup",get(auth::setup_status).post(auth::setup))
         .route("/api/v2/session",post(auth::session))
         .route("/api/v2/machine/session",post(auth::session))

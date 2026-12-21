@@ -21,6 +21,13 @@ pub enum CorrelatedOutcome {
     },
 }
 
+/// Core IDs the leaf stored with the provider ID before it reported the send.
+pub struct AckCorrelation {
+    pub binding_id: String,
+    pub send_id: String,
+    pub attempt_id: String,
+}
+
 /// Raw provider ACK as emitted on the local authenticated connection.
 pub struct ProviderAck {
     pub chat_id: String,
@@ -146,6 +153,40 @@ impl Store {
         finish_evidence(tx, Some(send), outcome).await
     }
 
+    /// The attachment of an exact, terminally unsent attempt. Uncertainty
+    /// and policy-withdrawn parts cannot produce a not-sent message.
+    pub async fn whatsapp_unsent_file_action(
+        &self,
+        peer: &SenderPeer,
+        route: &SendScope,
+        send: &str,
+        attempt: &str,
+    ) -> Result<Option<String>> {
+        let mut tx = self.pool.begin().await.map_err(db)?;
+        current_peer(&mut tx, peer, false).await?;
+        sqlx::query_scalar(
+            "SELECT s.action_json FROM whatsapp_sends s
+             JOIN whatsapp_send_files f USING(send_id)
+             JOIN whatsapp_send_attempts a USING(send_id)
+             JOIN whatsapp_egress_bindings b USING(binding_id)
+             WHERE (s.send_id,s.binding_id,s.account_id,s.chat_id,s.chat_kind)=(?1,?2,?3,?4,?5)
+               AND s.state='refused' AND b.enabled=1 AND b.generation=s.binding_generation
+               AND a.attempt_id=?6 AND a.sender_epoch=?7 AND a.state='not_attempted'
+               AND NOT EXISTS(SELECT 1 FROM whatsapp_send_attempts newer WHERE newer.send_id=s.send_id
+                              AND newer.attempt_number>a.attempt_number)",
+        )
+        .bind(send)
+        .bind(&route.binding_id)
+        .bind(&route.account_id)
+        .bind(&route.chat_id)
+        .bind(&route.chat_kind)
+        .bind(attempt)
+        .bind(peer.epoch)
+        .fetch_optional(&mut *tx)
+        .await
+        .map_err(db)
+    }
+
     /// Keep early observations and match only an exact account/chat/provider id.
     /// The current peer may reconcile a known ID previously sent by an older epoch.
     pub async fn record_whatsapp_provider_ack(
@@ -218,6 +259,82 @@ impl Store {
             }
         }
         finish_evidence(tx, send.as_deref(), outcome).await
+    }
+}
+
+impl Store {
+    /// A provider ACK carrying the leaf's durable correlation for an attempt
+    /// whose result Core lost, possibly under an earlier epoch. Core binds the
+    /// provider ID to that exact attempt once and then joins the ACK by provider
+    /// ID. A different provider ID, or a positive ACK for an attempt recorded as
+    /// not sent, is contradictory evidence and holds the send.
+    pub async fn record_whatsapp_correlated_ack(
+        &self,
+        peer: &SenderPeer,
+        correlation: &AckCorrelation,
+        ack: &ProviderAck,
+    ) -> Result<()> {
+        if ![
+            correlation.binding_id.as_str(),
+            correlation.send_id.as_str(),
+            correlation.attempt_id.as_str(),
+            ack.chat_id.as_str(),
+            ack.provider_message_id.as_str(),
+        ]
+        .into_iter()
+        .all(valid_id)
+            || ack.observed_ms < 0
+        {
+            return Err(RuntimeStoreError::InvalidInput);
+        }
+        let mut tx = self.begin_writer().await?;
+        current_peer(&mut tx, peer, false).await?;
+        let row = sqlx::query(
+            "SELECT a.provider_message_id,a.state FROM whatsapp_send_attempts a
+             JOIN whatsapp_sends s USING(send_id)
+             WHERE a.attempt_id=? AND a.send_id=? AND a.account_id=? AND a.chat_id=?
+               AND s.binding_id=?",
+        )
+        .bind(correlation.attempt_id.as_str())
+        .bind(correlation.send_id.as_str())
+        .bind(peer.account_id.as_str())
+        .bind(ack.chat_id.as_str())
+        .bind(correlation.binding_id.as_str())
+        .fetch_optional(&mut *tx)
+        .await
+        .map_err(db)?
+        .ok_or(RuntimeStoreError::Fenced)?;
+        let bound: Option<String> = row.get("provider_message_id");
+        let state: String = row.get("state");
+        let consistent = match bound.as_deref() {
+            Some(existing) => existing == ack.provider_message_id,
+            None if matches!(state.as_str(), "in_flight" | "unknown") => sqlx::query(
+                "UPDATE whatsapp_send_attempts SET provider_message_id=?,
+                        updated_ms=max(updated_ms,unixepoch()*1000)
+                     WHERE attempt_id=? AND provider_message_id IS NULL",
+            )
+            .bind(ack.provider_message_id.as_str())
+            .bind(correlation.attempt_id.as_str())
+            .execute(&mut *tx)
+            .await
+            .map_err(db)
+            .map(|_| true)
+            .or_else(|error| match error {
+                RuntimeStoreError::Conflict => Ok(false),
+                other => Err(other),
+            })?,
+            None => !matches!(ack.ack, 1..=4),
+        };
+        if !consistent {
+            return finish_evidence(
+                tx,
+                Some(correlation.send_id.as_str()),
+                Err(RuntimeStoreError::Conflict),
+            )
+            .await;
+        }
+        tx.commit().await.map_err(db)?;
+        self.record_whatsapp_provider_ack(peer, ack).await
     }
 }
 
