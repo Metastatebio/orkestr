@@ -1,10 +1,13 @@
 """Real HTTP failures must not weaken pinned provider verification."""
 import contextlib
+import hashlib
 import http.server
 import importlib.util
 import io
 import json
 from pathlib import Path
+import stat
+import tarfile
 import tempfile
 import threading
 import unittest
@@ -162,6 +165,39 @@ class ProviderDownloadTests(unittest.TestCase):
                     providers.main()
                 self.assertEqual(opened.call_count, 2)
                 self.assertEqual(list(output.iterdir()), [])
+
+    def test_verified_public_fallback_installs_the_selected_native_binary(self):
+        routes = (
+            ('x86_64', 'codex-x86_64-unknown-linux-musl.tar.gz', b'\x3e\x00'),
+            ('aarch64', 'codex-aarch64-unknown-linux-musl.tar.gz', b'\xb7\x00'),
+        )
+        for machine, asset, elf_machine in routes:
+            with self.subTest(machine=machine), tempfile.TemporaryDirectory() as root:
+                binary = b'\x7fELF\x02\x01' + bytes(12) + elf_machine + b'synthetic binary'
+                archive = io.BytesIO()
+                with tarfile.open(fileobj=archive, mode='w:gz') as bundle:
+                    member = tarfile.TarInfo('payload/codex-' + machine)
+                    member.size = len(binary)
+                    bundle.addfile(member, io.BytesIO(binary))
+                payload = archive.getvalue()
+                url = providers.CODEX + asset
+                digest = hashlib.sha256(payload).hexdigest()
+                output = Path(root) / 'providers'
+                failure = urllib.error.HTTPError(url, 403, 'Forbidden', {}, None)
+                with (
+                    patch.object(providers, 'Path', side_effect=lambda path: output if path == '/artifacts/providers' else Path(path)),
+                    patch.object(providers.platform, 'machine', return_value=machine),
+                    patch.object(providers, 'assets', return_value=[('codex', url, 'sha256', digest)]) as selected,
+                    patch.object(providers.urllib.request, 'urlopen', side_effect=[failure, io.BytesIO(payload)]) as opened,
+                    patch('sys.stderr', new=io.StringIO()),
+                ):
+                    providers.main()
+                selected.assert_called_once_with(machine)
+                self.assertEqual(opened.call_count, 2)
+                self.assertEqual(opened.call_args.args, (url,))
+                self.assertEqual(list(output.iterdir()), [output / 'codex'])
+                self.assertEqual((output / 'codex').read_bytes(), binary)
+                self.assertEqual(stat.S_IMODE((output / 'codex').stat().st_mode), 0o555)
 
     def test_api_response_never_bypasses_existing_digest(self):
         url = next(iter(providers.GITHUB_ASSET_IDS))
