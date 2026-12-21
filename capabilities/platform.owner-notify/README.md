@@ -1,9 +1,5 @@
 # platform.owner-notify
 
-Previews the Host alert-class routing override. Pass a notice as JSON on stdin
-and supply the reviewed rules with the runner's `ORKESTR_ALERT_CLASSES`
-binding. The preview has no delivery side effects.
-
 `deliver-immediate` requests a plain operator post in the conversation bound
 to the installed capability. `deliver-batch` requests one post containing the
 exact text of an already-rendered batch within the dispatch output limit.

@@ -270,6 +270,18 @@ identity and `agent_timer_grants`.
   `orkestr_capability_call` refuses with `capability_dispatch_unavailable`
   before a runner exists. Discovery uses the protected socket and the train's
   verified inventory.
+- **Route gate for watchers.** The optional `capability_gateway.route`
+  (`{"file": <absolute path>, "rows": {<watcher id>: <row>}}`) names a host
+  file that it shares with the legacy units the listed watchers replace. The
+  file looks like `{"format":"orkestr-monitor-route-v1","mode":"legacy"|"core"}`.
+  It may also carry `changed_at_ms` and `changed_by`. The watcher loop reads
+  it once per pass. It claims a listed watcher only while the file is a
+  regular root-owned file that group and others cannot write, sits in a
+  directory with the same two properties, is valid, and says `core`. In every other case, including a missing file, the loop skips
+  the claim, and Core keeps the run due. The first pass after the file says
+  `core` claims that run once, because `overlap: skip` folds any missed slots
+  into one. Watchers that are not listed run as before. Each listed ID must
+  also appear in `watchers`.
 
 The train publishes the root-owned `orkestr-installed-capabilities-v2`
 inventory and records the payload digest alongside the artifact digest in

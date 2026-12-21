@@ -38,7 +38,7 @@ ENTRIES = {
     "platform.chat-session-health": "watch", "platform.chat-fresh-session": "watch",
     "platform.deadline-continuation": "watch", "platform.delivery-slo": "watch",
     "platform.latency-report": "watch", "platform.window-queue-watch": "watch",
-    "platform.owner-notify": "preview-class", "orkestr.chat-file": "check-file",
+    "platform.owner-notify": "deliver-immediate", "orkestr.chat-file": "check-file",
     "orkestr.coordinator-tools": "inspect", "orkestr.local-files": "plan",
     "orkestr.model-switch": "inspect", "orkestr.facts": "chat-label",
 }
@@ -108,7 +108,6 @@ class Rewrites(unittest.TestCase):
             "platform.alert-class-report/report": {"since_days": 1},
             "platform.owner-notify/deliver-batch": {"event_id": "fixture:batch", "text": "Batch text"},
             "platform.owner-notify/deliver-immediate": {"event_id": "fixture:open", "title": "Notice", "severity": "info"},
-            "platform.owner-notify/preview-class": {"key": "fixture", "title": "Alert", "severity": "warn"},
         }
         for operation, arguments in examples.items():
             with self.subTest(operation=operation):
@@ -425,25 +424,6 @@ class Rewrites(unittest.TestCase):
             self.assertEqual(item["input_kind"], oracle("automatic-host-result-fixture", "v1_agent"))
         with self.assertRaises(tool.ReadRefused):
             tool.classify({**rows[0], "stale_handback": {"verdict": "unrecognized"}})
-
-    def test_alert_class_preview_respects_overrides_and_urgency(self):
-        tool = load("platform.owner-notify")
-        classes = [{"name": "retry", "title": "Retry for input", "key": "^queue:"}]
-        alert = {"severity": "warn", "title": "Retry for input", "key": "queue:fixture"}
-        if HOST:
-            oracle = host_defs(OWNER, {"match_class"}, re=re, load_classes=lambda: classes)["match_class"]
-        for overrides, name, route in [
-            ({}, "retry", "digest"), ({"key": "unmatched"}, None, None),
-            ({"severity": "crit"}, None, None), ({"title": "Retry for input?"}, None, None),
-            ({"report": True}, None, "immediate"), ({"route": "immediate"}, None, "immediate"),
-            ({"no_class": True}, None, None),
-        ]:
-            with self.subTest(overrides=overrides):
-                notice = alert | overrides
-                result = tool.preview_class(notice, classes)
-                self.assertEqual(result, {"alert_class": name, "route_override": route})
-                if HOST:
-                    self.assertEqual(result["alert_class"], (oracle(SimpleNamespace(**notice)) or {}).get("name"))
 
     def test_chat_file_local_checks_and_symlink_refusal(self):
         tool = load("orkestr.chat-file")
