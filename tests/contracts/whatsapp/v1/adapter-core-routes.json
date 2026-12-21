@@ -133,5 +133,13 @@
     {"title": "Third sample", "status": "active"},
     {"title": "Updated sample", "status": "active"},
     {"title": "Second sample", "status": "done"}
+  ],
+  "malformed_bodies": [
+    {"name": "truncated message JSON", "path": "/messages", "body": "{", "adapter_refuses_shape": true},
+    {"name": "message array", "path": "/messages", "body": "[]", "adapter_refuses_shape": true},
+    {"name": "message without required fields", "path": "/messages", "body": "{}", "adapter_refuses_shape": false},
+    {"name": "render scalar", "path": "/settings/render", "body": "42", "adapter_refuses_shape": true},
+    {"name": "render missing text", "path": "/settings/render", "body": "{}", "adapter_refuses_shape": false},
+    {"name": "render non-text input", "path": "/settings/render", "body": "{\"text\":7}", "adapter_refuses_shape": false}
   ]
 }
