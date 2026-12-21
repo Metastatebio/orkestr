@@ -29,7 +29,11 @@ if kind=='docker':
         state.setdefault('engine_calls',[]).append({'step':step,'host':host,'context':context,'endpoint':endpoint})
 elif kind=='curl': step='page'
 else: step='host'
+if step=='host' and state.get('hang_start_delay'):
+    # Start the first Docker probe late in a whole-second Bash clock tick.
+    time.sleep((0.7 - time.time()) % 1)
 if state.get('hang')==step:
+    time.sleep(state.get('hang_start_delay', 0))
     state['hung_pid']=os.getpid()
     state_file.write_text(json.dumps(state))
     time.sleep(30)
@@ -224,10 +228,16 @@ class LocalInstaller(unittest.TestCase):
     def test_hung_context_engine_pull_and_start_are_bounded_and_reaped(self):
         for step in ('context', 'info', 'pull', 'run'):
             with self.subTest(step=step):
+                state = {'hang': step}
+                if step == 'context':
+                    state['hang_start_delay'] = 0.6
                 started = time.monotonic()
-                result, state = self.run_install({'hang': step}, '--timeout', '1')
+                # Bash's whole-second clock can consume the first tick almost
+                # immediately. Give the fixture a full second to record its PID.
+                result, state = self.run_install(state, '--timeout', '2')
                 self.assertEqual(result.returncode, 2)
                 self.assertLess(time.monotonic() - started, 5)
+                self.assertIn('hung_pid', state, 'Expected Docker to reach the simulated hang')
                 with self.assertRaises(ProcessLookupError):
                     os.kill(state['hung_pid'], 0)
                 self.assertNotIn('Setup page answered', result.stdout)
