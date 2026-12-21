@@ -49,6 +49,51 @@ class CandidateTests(unittest.TestCase):
         docker=json.loads((self.root/'candidate/docker/artifact-manifest.json').read_text())
         self.assertEqual(docker['server_source_commit_declared'],docker['ui_source_commit_declared'])
 
+    def test_failed_archive_write_leaves_the_destination_available_for_retry(self):
+        import archive
+        self.assemble()
+        root = self.root / 'candidate'
+        output = self.root / 'candidate.tar.gz'
+        before = set(self.root.iterdir())
+        addfile = archive.tarfile.TarFile.addfile
+
+        def interrupt(tar, *args):
+            addfile(tar, *args)
+            self.assertFalse(output.exists(), 'incomplete archive became visible')
+            raise OSError('synthetic archive write failure')
+
+        with patch.object(archive.tarfile.TarFile, 'addfile', interrupt):
+            with self.assertRaisesRegex(OSError, 'synthetic archive write failure'):
+                archive.archive(root, output)
+        self.assertEqual(set(self.root.iterdir()), before)
+        result = archive.archive(root, output)
+        self.assertEqual(result['bytes'], output.stat().st_size)
+        self.assertEqual(result['archive_sha256'], receipt.sha(output))
+        self.assertEqual(result['candidate_manifest_sha256'], receipt.sha(root / 'candidate.json'))
+        self.assertEqual(set(self.root.iterdir()), before | {output})
+
+    def test_archive_preserves_an_output_created_during_compression(self):
+        import archive
+        self.assemble()
+        output = self.root / 'candidate.tar.gz'
+        before = set(self.root.iterdir())
+        file_bytes = b'competing archive fixture'
+        addfile = archive.tarfile.TarFile.addfile
+        created = False
+
+        def create_destination(tar, *args):
+            nonlocal created
+            if not created:
+                output.write_bytes(file_bytes)
+                created = True
+            addfile(tar, *args)
+
+        with patch.object(archive.tarfile.TarFile, 'addfile', create_destination):
+            with self.assertRaises(FileExistsError):
+                archive.archive(self.root / 'candidate', output)
+        self.assertEqual(output.read_bytes(), file_bytes)
+        self.assertEqual(set(self.root.iterdir()), before | {output})
+
     def test_server_and_web_tamper_refused_before_output(self):
         self.binary.write_bytes(b'tamper')
         with self.assertRaisesRegex(RuntimeError,'server identity'):
