@@ -220,9 +220,12 @@ async fn policies_enroll_with_the_switch_point_and_survive_restarts() {
     assert_eq!((receipt.created, receipt.kept), (0, 2));
     assert_eq!(f.stored(0).await, first);
 
-    // A changed manifest policy is reported and never overwrites.
+    // A changed manifest policy is reported and never overwrites. The restart
+    // enrolls the changed manifest before it asks for the switch, as the
+    // route selector does.
     let mut changed = f.manifest.clone();
     changed.bindings[0].egress_policy = Some(policy("other:"));
+    f.store.enroll_whatsapp_route(&changed).await.unwrap();
     let (_, receipt) = f
         .store
         .switch_whatsapp_route_to_core(&changed)
@@ -280,4 +283,215 @@ async fn a_refused_move_enrolls_no_policy() {
         .await
         .unwrap();
     assert_eq!(policies, 0);
+}
+
+fn member() -> ManifestAlias {
+    ManifestAlias {
+        sender_id: "member@c.us".into(),
+        participant_id: "member".into(),
+        role: ManifestRole::Member,
+        label: "Member".into(),
+    }
+}
+
+#[tokio::test]
+async fn a_policy_that_contradicts_its_binding_refuses_before_any_write() {
+    let f = Fixture::new().await;
+    f.store.enroll_whatsapp_route(&f.manifest).await.unwrap();
+    let listed = ManifestEgressPolicy {
+        has_listed_participants: true,
+        ..policy("fixture:")
+    };
+
+    let refused =
+        |manifest: &RouteManifest| matches!(manifest.validate(), Err(StoreError::Invalid));
+    // A listed member alias, or the owner's label kept for denied
+    // participants, contradicts "no listed participants".
+    let mut with_member = f.manifest.clone();
+    with_member.bindings[0].aliases.push(member());
+    assert!(refused(&with_member));
+    with_member.bindings[0].egress_policy = Some(listed.clone());
+    assert!(with_member.validate().is_ok());
+    let mut labelled = f.manifest.clone();
+    labelled.bindings[0].label_owner = true;
+    assert!(refused(&labelled));
+    labelled.bindings[0].egress_policy = Some(listed.clone());
+    assert!(labelled.validate().is_ok());
+    // An owner-only attestation needs a group.
+    let mut direct = f.manifest.clone();
+    direct.bindings[0].chat_kind = ManifestChatKind::Direct;
+    assert!(refused(&direct));
+    direct.bindings[0].egress_policy = Some(ManifestEgressPolicy {
+        owner_only_verified: false,
+        ..policy("fixture:")
+    });
+    assert!(direct.validate().is_ok());
+
+    // The switch refuses the contradiction before it writes anything.
+    let switched = f
+        .store
+        .switch_whatsapp_route_to_core(&with_member_without(&f))
+        .await;
+    assert!(matches!(switched, Err(StoreError::Invalid)));
+    let policies: i64 = sqlx::query_scalar("SELECT count(*) FROM whatsapp_egress_policies")
+        .fetch_one(&f.store.pool)
+        .await
+        .unwrap();
+    assert_eq!(policies, 0);
+    assert_eq!(
+        f.store
+            .whatsapp_route_report(ACCOUNT)
+            .await
+            .unwrap()
+            .owner
+            .as_deref(),
+        Some("legacy")
+    );
+}
+
+/// The fixture manifest with a member alias but the owner-only policy.
+fn with_member_without(f: &Fixture) -> RouteManifest {
+    let mut manifest = f.manifest.clone();
+    manifest.bindings[0].aliases.push(member());
+    manifest
+}
+
+impl Fixture {
+    /// The owner changes the reply prefix through the console path.
+    async fn owner_edit(&self, index: usize, prefix: &str) {
+        let token = "browser:owner-edit".to_string();
+        let _ = self.store.save_session(&token, &self.owner).await;
+        let current = self.stored(index).await;
+        let mut settings = current.settings.clone();
+        settings.presentation.reply_prefix = Some(prefix.into());
+        let update = self
+            .store
+            .update_whatsapp_egress_policy(
+                &token,
+                &self.route(index),
+                current.revision,
+                &settings,
+                None,
+            )
+            .await
+            .unwrap();
+        assert_eq!(
+            update,
+            crate::whatsapp::egress::PolicyUpdate::Applied(current.revision + 1)
+        );
+    }
+}
+
+#[tokio::test]
+async fn an_owner_edit_wins_over_the_manifest_and_is_not_drift() {
+    let f = Fixture::new().await;
+    f.message(0, 4).await;
+    f.store.enroll_whatsapp_route(&f.manifest).await.unwrap();
+    f.store
+        .switch_whatsapp_route_to_core(&f.manifest)
+        .await
+        .unwrap();
+    f.owner_edit(0, "owner:").await;
+    let edited = f.stored(0).await;
+    assert_eq!(edited.revision, 2);
+
+    // Every restart, in the route selector's order, keeps the edit quietly.
+    for _ in 0..2 {
+        f.store.enroll_whatsapp_route(&f.manifest).await.unwrap();
+        let (outcome, receipt) = f
+            .store
+            .switch_whatsapp_route_to_core(&f.manifest)
+            .await
+            .unwrap();
+        assert!(matches!(outcome, SwitchOutcome::Unchanged { .. }));
+        assert_eq!(
+            (receipt.owner_edited, receipt.kept, receipt.restarted),
+            (1, 1, 0)
+        );
+        assert!(receipt.drifted.is_empty() && receipt.overridden.is_empty());
+        assert_eq!(f.stored(0).await, edited);
+    }
+
+    // A re-cut advances the switch point and the revision but keeps the
+    // owner's settings, and alerts that the manifest says something else.
+    assert!(matches!(
+        f.store
+            .switch_all_whatsapp_routes_to_legacy()
+            .await
+            .unwrap(),
+        ReversalOutcome::Reversed { .. }
+    ));
+    f.message(0, 20).await;
+    let (outcome, receipt) = f
+        .store
+        .switch_whatsapp_route_to_core(&f.manifest)
+        .await
+        .unwrap();
+    assert!(matches!(outcome, SwitchOutcome::Switched { .. }));
+    assert_eq!(
+        (receipt.owner_edited, receipt.restarted),
+        (1, 1),
+        "{receipt:?}"
+    );
+    assert_eq!(receipt.overridden, vec!["fixture-binding-0".to_string()]);
+    let recut = f.stored(0).await;
+    assert_eq!(recut.revision, 3);
+    assert_eq!(
+        recut.settings.presentation.reply_prefix.as_deref(),
+        Some("owner:")
+    );
+    assert_eq!(recut.settings.presentation.switched_sequence, 20);
+    assert!(recut.settings.presentation.switched_ms >= edited.settings.presentation.switched_ms);
+
+    // The kept edit still counts as the owner's: a restart is quiet, and a
+    // second owner edit is still accepted at the new revision.
+    let (_, receipt) = f
+        .store
+        .switch_whatsapp_route_to_core(&f.manifest)
+        .await
+        .unwrap();
+    assert_eq!((receipt.owner_edited, receipt.drifted.len()), (1, 0));
+    f.owner_edit(0, "again:").await;
+    assert_eq!(f.stored(0).await.revision, 4);
+}
+
+#[tokio::test]
+async fn a_policy_the_store_refuses_is_reported_as_its_own_reason() {
+    let f = Fixture::new().await;
+    f.store.enroll_whatsapp_route(&f.manifest).await.unwrap();
+    f.store
+        .switch_whatsapp_route_to_core(&f.manifest)
+        .await
+        .unwrap();
+    f.store
+        .switch_all_whatsapp_routes_to_legacy()
+        .await
+        .unwrap();
+    // A stored policy of a newer binding generation than the live one.
+    sqlx::query("UPDATE whatsapp_egress_policies SET binding_generation=99 WHERE binding_id='fixture-binding-0'")
+        .execute(&f.store.pool)
+        .await
+        .unwrap();
+    let (outcome, receipt) = f
+        .store
+        .switch_whatsapp_route_to_core(&f.manifest)
+        .await
+        .unwrap();
+    assert_eq!(
+        outcome,
+        SwitchOutcome::Refused {
+            reason: "policy_conflict"
+        }
+    );
+    assert_eq!(receipt, PolicyEnrollment::default());
+    // The whole move rolled back.
+    assert_eq!(
+        f.store
+            .whatsapp_route_report(ACCOUNT)
+            .await
+            .unwrap()
+            .owner
+            .as_deref(),
+        Some("legacy")
+    );
 }

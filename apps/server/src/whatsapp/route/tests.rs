@@ -541,3 +541,62 @@ async fn the_cut_enrolls_manifest_policies_and_a_legacy_start_does_not() {
     );
     route.shutdown().await;
 }
+
+fn policy_json() -> Value {
+    json!({
+        "selector_sha256": "c".repeat(64), "owner_only_verified": true,
+        "has_listed_participants": false, "progress_updates": true, "deep_heartbeat": true,
+        "work_notices": false, "deep_updates": null, "local_reply_mirror": true,
+        "connected_assistant_label": null, "goal_footer_default": false,
+        "reply_prefix": "fixture:", "max_reply_chars": null, "append_debug_footer": true,
+        "footer_suppressed": false, "acknowledgement": null
+    })
+}
+
+#[tokio::test]
+async fn a_policy_that_contradicts_its_binding_keeps_core_off() {
+    let f = Fixture::new().await;
+    let path = f.pki.path("manifest.json");
+    let mut manifest: Value = serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
+    // Owner-only, yet the binding lists a member.
+    manifest["bindings"][0]["egress_policy"] = policy_json();
+    manifest["bindings"][0]["aliases"]
+        .as_array_mut()
+        .unwrap()
+        .push(json!({"sender_id":"member@c.us","participant_id":"member","role":"member","label":"Member"}));
+    std::fs::write(&path, manifest.to_string()).unwrap();
+    f.select("core");
+    let route = f.start().await;
+    assert!(!route.listening());
+    // The manifest is refused before anything is enrolled.
+    assert_eq!(f.owner().await, None);
+    route.shutdown().await;
+}
+
+#[tokio::test]
+async fn a_policy_the_store_refuses_keeps_the_move_rolled_back() {
+    let f = Fixture::new().await;
+    let path = f.pki.path("manifest.json");
+    let mut manifest: Value = serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
+    manifest["bindings"][0]["egress_policy"] = policy_json();
+    std::fs::write(&path, manifest.to_string()).unwrap();
+    f.select("core");
+    f.start().await.shutdown().await;
+    f.select("legacy");
+    f.start().await.shutdown().await;
+    use sqlx::sqlite::{SqliteConnectOptions, SqlitePoolOptions};
+    let db = SqlitePoolOptions::new()
+        .connect_with(SqliteConnectOptions::new().filename(f.pki.path("core.sqlite3")))
+        .await
+        .unwrap();
+    // A stored policy of a newer binding generation than the live one.
+    sqlx::query("UPDATE whatsapp_egress_policies SET binding_generation=99")
+        .execute(&db)
+        .await
+        .unwrap();
+    f.select("core");
+    let route = f.start().await;
+    assert!(!route.listening());
+    assert_eq!(f.owner().await.as_deref(), Some("legacy"));
+    route.shutdown().await;
+}

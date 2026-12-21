@@ -40,6 +40,12 @@ fn scope() -> SendScope {
 
 impl Harness {
     async fn new() -> Self {
+        Self::with_manifest_policy(false).await
+    }
+
+    /// `manifest_policy`: the binding carries a reviewed `egress_policy`, which
+    /// the switch enrolls; otherwise tests write the policy directly.
+    async fn with_manifest_policy(manifest_policy: bool) -> Self {
         let pki = Pki::new();
         let store = Store::open(&pki.path("core.sqlite3")).await.unwrap();
         let conversation = store
@@ -61,6 +67,19 @@ impl Harness {
                 "aliases": [{"sender_id":"owner@c.us","participant_id":"owner","role":"owner","label":"Owner"}]
             }]
         });
+        let mut manifest = manifest;
+        if manifest_policy {
+            manifest["bindings"][0]["egress_policy"] = json!({
+                "selector_sha256": "a".repeat(64),
+                "owner_only_verified": false, "has_listed_participants": true,
+                "progress_updates": true, "deep_heartbeat": true, "work_notices": false,
+                "deep_updates": null, "local_reply_mirror": true,
+                "connected_assistant_label": null, "goal_footer_default": false,
+                "reply_prefix": "fixture:", "max_reply_chars": null,
+                "append_debug_footer": true, "footer_suppressed": false,
+                "acknowledgement": null
+            });
+        }
         std::fs::write(pki.path("manifest.json"), manifest.to_string()).unwrap();
         let harness = Self { pki, store, token };
         harness.select("core");
@@ -138,6 +157,14 @@ impl Harness {
         enroll_whatsapp_egress_policy_in(&mut tx, &scope(), generation, &settings, &"a".repeat(64))
             .await
             .unwrap();
+        tx.commit().await.unwrap();
+        self.open_cut().await;
+    }
+
+    /// Stand-in for M3's cut, for a policy the switch enrolled.
+    async fn open_cut(&self) {
+        let mut db = self.db().await;
+        let mut tx = db.begin().await.unwrap();
         open_whatsapp_export_cut_in(
             &mut tx,
             ACCOUNT,
@@ -804,4 +831,48 @@ mod credential {
             Err("unsupported egress configuration")
         );
     }
+}
+
+#[tokio::test]
+async fn a_manifest_policy_enrolled_by_the_switch_drives_dispatch() {
+    // No policy is written by hand: the Core start enrolls the manifest's.
+    let h = Harness::with_manifest_policy(true).await;
+    let route = h.start().await;
+    let authority = wait_authority(&route).await;
+    let policy = h.store.whatsapp_egress_policy(&scope()).await.unwrap();
+    assert_eq!(policy.revision, 1);
+    assert_eq!(
+        policy.settings.presentation.reply_prefix.as_deref(),
+        Some("fixture:")
+    );
+    assert!(!policy.settings.owner_only());
+    h.grant(&route, &authority).await;
+    h.open_cut().await;
+    let id = h
+        .queue_planned(&authority, 1, "from the manifest policy")
+        .await;
+    let (mut leaf, _) = h.connect().await;
+    let send = next_send(&mut leaf).await;
+    assert_eq!(send["send_id"].as_str(), Some(id.as_str()));
+    report(&mut leaf, accepted(&send, "true_fixture_MP")).await;
+    until(&h, "accepted", 1).await;
+    drop(leaf);
+    route.shutdown().await;
+
+    // The restart, in the route selector's order, keeps the same policy
+    // revision, so a send queued after it still goes out.
+    let route = h.start().await;
+    let authority = wait_authority(&route).await;
+    assert_eq!(
+        h.store.whatsapp_egress_policy(&scope()).await.unwrap(),
+        policy
+    );
+    let again = h.queue_planned(&authority, 2, "after the restart").await;
+    let (mut leaf, _) = h.connect().await;
+    let send = next_send(&mut leaf).await;
+    assert_eq!(send["send_id"].as_str(), Some(again.as_str()));
+    report(&mut leaf, accepted(&send, "true_fixture_MP2")).await;
+    until(&h, "accepted", 2).await;
+    drop(leaf);
+    route.shutdown().await;
 }

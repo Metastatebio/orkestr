@@ -12,16 +12,26 @@
 //!   belongs to an earlier cut, so the reviewed policy is enrolled again
 //!   under the next revision with a fresh switch point.
 //! - A restart while Core already owns the account keeps the stored policy.
-//!   A stored policy that differs from the manifest is kept and reported,
-//!   never overwritten.
+//!   A policy enrollment wrote that differs from the manifest is kept and
+//!   reported as drift, never overwritten.
+//! - An owner's own edit (`update_whatsapp_egress_policy`) wins over the
+//!   manifest. A restart keeps it and does not call it drift. A re-cut keeps
+//!   its settings and only advances the switch point, and alerts when the
+//!   manifest's policy differs from the owner's. Core keeps no record of the
+//!   manifest policy an edit replaced (that needs a column), so a manifest
+//!   change under an owner edit is reported at the next re-cut, not at each
+//!   restart. A changed manifest also changes the handover fence, which
+//!   refuses the binding's carried sends.
+//! - A manifest policy that contradicts its own binding is refused before
+//!   any write (see `ManifestEgressPolicy::consistent_with`).
 //! - A manifest binding without a policy is reported; the egress runtime
 //!   refuses to send for it.
-use super::{db, ManifestBinding, RouteManifest};
+use super::{db, ManifestBinding, ManifestChatKind, ManifestRole, RouteManifest};
 use crate::whatsapp::egress::{
     enroll_whatsapp_egress_policy_in, restart_whatsapp_egress_policy_in, reviewed_policy_digest,
-    whatsapp_egress_policy_in, EgressPresentation, EgressSettings, SendScope,
+    whatsapp_egress_policy_in, EgressPresentation, EgressSettings, SendScope, StoredPolicy,
 };
-use orkestr_v2_application::{runtime::RuntimeStoreError, Result, StoreError};
+use orkestr_v2_application::{runtime::RuntimeStoreError, StoreError};
 use serde::{Deserialize, Serialize};
 use sqlx::SqliteConnection;
 
@@ -73,6 +83,23 @@ impl ManifestEgressPolicy {
         }
     }
 
+    /// Whether the audience bits agree with the facts the same manifest
+    /// binding states. Core cannot read the leaf's membership at the switch,
+    /// so it refuses what the manifest itself contradicts:
+    /// - `has_listed_participants=false` while the binding lists a member
+    ///   alias or keeps the owner's label for denied participants;
+    /// - `owner_only_verified=true` for a direct chat, because an owner-only
+    ///   attestation comes from a group membership check.
+    pub(super) fn consistent_with(&self, binding: &ManifestBinding) -> bool {
+        let lists_participants = binding.label_owner
+            || binding
+                .aliases
+                .iter()
+                .any(|alias| alias.role == ManifestRole::Member);
+        (self.has_listed_participants || !lists_participants)
+            && (!self.owner_only_verified || binding.chat_kind == ManifestChatKind::Group)
+    }
+
     pub(super) fn valid(&self) -> bool {
         self.selector_sha256.len() == 64
             && self
@@ -90,8 +117,26 @@ pub struct PolicyEnrollment {
     pub created: usize,
     pub restarted: usize,
     pub kept: usize,
+    /// Owner edits that stand (kept at a restart or across a re-cut).
+    pub owner_edited: usize,
+    /// Enrolled policies the manifest no longer matches (kept, alerted).
     pub drifted: Vec<String>,
+    /// A re-cut kept the owner's edit although the manifest's policy differs.
+    pub overridden: Vec<String>,
     pub missing: Vec<String>,
+}
+
+/// Why enrollment stopped.
+pub(super) enum EnrollFailure {
+    /// The Store or the binding refused the policy: the move must not commit.
+    Refused(&'static str),
+    Store(StoreError),
+}
+
+impl From<StoreError> for EnrollFailure {
+    fn from(error: StoreError) -> Self {
+        Self::Store(error)
+    }
 }
 
 fn route(manifest: &RouteManifest, binding: &ManifestBinding) -> SendScope {
@@ -103,11 +148,13 @@ fn route(manifest: &RouteManifest, binding: &ManifestBinding) -> SendScope {
     }
 }
 
-fn store_error(error: RuntimeStoreError) -> StoreError {
+fn store_error(error: RuntimeStoreError) -> EnrollFailure {
     match error {
-        RuntimeStoreError::InvalidInput => StoreError::Invalid,
-        RuntimeStoreError::Fenced | RuntimeStoreError::Conflict => StoreError::Conflict,
-        _ => StoreError::Unavailable,
+        RuntimeStoreError::InvalidInput => EnrollFailure::Refused("policy_invalid"),
+        RuntimeStoreError::Fenced | RuntimeStoreError::Conflict => {
+            EnrollFailure::Refused("policy_conflict")
+        }
+        _ => EnrollFailure::Store(StoreError::Unavailable),
     }
 }
 
@@ -117,7 +164,7 @@ pub(super) async fn enroll_manifest_policies_in(
     tx: &mut SqliteConnection,
     manifest: &RouteManifest,
     moved: bool,
-) -> Result<PolicyEnrollment> {
+) -> std::result::Result<PolicyEnrollment, EnrollFailure> {
     let mut receipt = PolicyEnrollment::default();
     let switched_ms: i64 =
         sqlx::query_scalar("SELECT CAST((julianday('now')-2440587.5)*86400000 AS INTEGER)")
@@ -130,15 +177,25 @@ pub(super) async fn enroll_manifest_policies_in(
             continue;
         };
         let route = route(manifest, binding);
-        let (stored, digest) = whatsapp_egress_policy_in(tx, &route)
+        let StoredPolicy {
+            policy: stored,
+            reviewed,
+            owner_edited,
+        } = whatsapp_egress_policy_in(tx, &route)
             .await
             .map_err(store_error)?;
+        let presentation = &stored.settings.presentation;
+        // The manifest's policy at the stored switch point.
+        let same = policy.settings(presentation.switched_sequence, presentation.switched_ms);
         if stored.revision > 0 && !moved {
-            let presentation = &stored.settings.presentation;
-            let same = policy.settings(presentation.switched_sequence, presentation.switched_ms);
-            let reviewed =
+            if owner_edited {
+                // The owner's edit wins; it is not drift.
+                receipt.owner_edited += 1;
+                continue;
+            }
+            let digest =
                 reviewed_policy_digest(&policy.selector_sha256, &same).map_err(store_error)?;
-            if stored.settings == same && digest.as_deref() == Some(reviewed.as_str()) {
+            if stored.settings == same && reviewed.as_deref() == Some(digest.as_str()) {
                 receipt.kept += 1;
             } else {
                 receipt.drifted.push(binding.binding_id.clone());
@@ -152,9 +209,23 @@ pub(super) async fn enroll_manifest_policies_in(
         .fetch_one(&mut *tx)
         .await
         .map_err(db)?;
+        if stored.revision > 0 && owner_edited {
+            // A re-cut needs a fresh switch point but keeps the owner's edit.
+            let mut settings = stored.settings.clone();
+            settings.presentation.switched_sequence = sequence;
+            settings.presentation.switched_ms = switched_ms;
+            restart_whatsapp_egress_policy_in(tx, &route, &settings, None)
+                .await
+                .map_err(store_error)?;
+            receipt.owner_edited += 1;
+            if stored.settings != same {
+                receipt.overridden.push(binding.binding_id.clone());
+            }
+            continue;
+        }
         let settings = policy.settings(sequence, switched_ms);
         if stored.revision > 0 {
-            restart_whatsapp_egress_policy_in(tx, &route, &settings, &policy.selector_sha256)
+            restart_whatsapp_egress_policy_in(tx, &route, &settings, Some(&policy.selector_sha256))
                 .await
                 .map_err(store_error)?;
             receipt.restarted += 1;

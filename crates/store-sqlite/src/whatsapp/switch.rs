@@ -256,6 +256,14 @@ impl RouteManifest {
             {
                 return Err(StoreError::Invalid);
             }
+            // The audience bits must agree with the binding they describe.
+            if binding
+                .egress_policy
+                .as_ref()
+                .is_some_and(|policy| !policy.consistent_with(binding))
+            {
+                return Err(StoreError::Invalid);
+            }
             let mut senders = BTreeSet::new();
             let mut participants = BTreeMap::new();
             let mut owners = BTreeSet::new();

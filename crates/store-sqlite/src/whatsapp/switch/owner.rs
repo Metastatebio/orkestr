@@ -1,5 +1,5 @@
 //! Account-wide ownership moves and the fences applied at handoff.
-use super::policies::{enroll_manifest_policies_in, PolicyEnrollment};
+use super::policies::{enroll_manifest_policies_in, EnrollFailure, PolicyEnrollment};
 use super::{epoch_after, scalar, wire_id, RouteManifest, RouteOwner, SwitchOutcome};
 use crate::whatsapp::egress::{retire_sender, SenderPeer};
 use crate::{db, Store};
@@ -35,7 +35,9 @@ impl Store {
     }
 
     /// Give the manifest's account to Core and enroll the manifest's egress
-    /// policies in the same transaction. A refused move writes nothing.
+    /// policies in the same transaction. A refused move writes nothing, and a
+    /// policy the Store refuses (`policy_invalid`, `policy_conflict`) refuses
+    /// the whole move.
     pub async fn switch_whatsapp_route_to_core(
         &self,
         manifest: &RouteManifest,
@@ -49,7 +51,18 @@ impl Store {
             SwitchOutcome::Unchanged { .. } => false,
             SwitchOutcome::Refused { .. } => return Ok((outcome, PolicyEnrollment::default())),
         };
-        let policies = enroll_manifest_policies_in(&mut tx, manifest, moved).await?;
+        let policies = match enroll_manifest_policies_in(&mut tx, manifest, moved).await {
+            Ok(policies) => policies,
+            // A policy the Store refuses rolls the whole move back and says why,
+            // so it is not mistaken for a concurrent switch.
+            Err(EnrollFailure::Refused(reason)) => {
+                return Ok((
+                    SwitchOutcome::Refused { reason },
+                    PolicyEnrollment::default(),
+                ))
+            }
+            Err(EnrollFailure::Store(error)) => return Err(error),
+        };
         tx.commit().await.map_err(db)?;
         Ok((outcome, policies))
     }
