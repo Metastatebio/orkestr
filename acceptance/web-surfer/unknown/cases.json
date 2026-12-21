@@ -1,6 +1,7 @@
 [
   {
     "id": "repair-desk",
+    "fixture_read": "static",
     "workflow": "Service guide",
     "prompt": "Find the entry titled “Birch neighborhood repair desk” in this publication. Report its queue code and desk name.",
     "training_prompt": "Find the entry titled “Elm public repair desk” in this publication. Report its queue code and desk name.",
@@ -19,6 +20,7 @@
   },
   {
     "id": "archive-pass",
+    "fixture_read": "static",
     "workflow": "Access policy",
     "prompt": "Find the entry titled “Wrenhill photo archive” in this publication. Report its permit code and collection.",
     "training_prompt": "Find the entry titled “Bellbridge map archive” in this publication. Report its permit code and collection.",
@@ -37,6 +39,7 @@
   },
   {
     "id": "ferry-window",
+    "fixture_read": "static",
     "workflow": "Timetable",
     "prompt": "Find the entry titled “Harbor shuttle weekend timetable” in this publication. Report its route code and boarding point.",
     "training_prompt": "Find the entry titled “Marsh shuttle winter timetable” in this publication. Report its route code and boarding point.",
@@ -55,6 +58,7 @@
   },
   {
     "id": "training-intake",
+    "fixture_read": "static",
     "workflow": "Program card",
     "prompt": "Find the entry titled “Glass workshop September intake” in this publication. Report its intake code and meeting room.",
     "training_prompt": "Find the entry titled “Clay workshop February intake” in this publication. Report its intake code and meeting room.",
@@ -73,6 +77,7 @@
   },
   {
     "id": "fee-waiver",
+    "fixture_read": "static",
     "workflow": "Fee policy",
     "prompt": "Find the entry titled “Market hall event waiver” in this publication. Report its waiver code and form name.",
     "training_prompt": "Find the entry titled “Small hall community waiver” in this publication. Report its waiver code and form name.",
@@ -91,6 +96,7 @@
   },
   {
     "id": "equipment-loan",
+    "fixture_read": "static",
     "workflow": "Reference list",
     "prompt": "Find the entry titled “Parkside recorder loan” in this publication. Report its loan code and return location.",
     "training_prompt": "Find the entry titled “Lakeside projector loan” in this publication. Report its loan code and return location.",
@@ -109,6 +115,7 @@
   },
   {
     "id": "grant-brief",
+    "fixture_read": "static",
     "workflow": "Program card",
     "prompt": "Find the entry titled “Fenland survey grant” in this publication. Report its brief code and contact desk.",
     "training_prompt": "Find the entry titled “Moorland mapping grant” in this publication. Report its brief code and contact desk.",
@@ -127,6 +134,7 @@
   },
   {
     "id": "trail-advisory",
+    "fixture_read": "static",
     "workflow": "Service guide",
     "prompt": "Find the entry titled “Hazel Loop maintenance advisory” in this publication. Report its notice code and open gate.",
     "training_prompt": "Find the entry titled “Juniper Ridge storm advisory” in this publication. Report its notice code and open gate.",
@@ -145,6 +153,7 @@
   },
   {
     "id": "maker-session",
+    "fixture_read": "static",
     "workflow": "Timetable",
     "prompt": "Find the entry titled “Reed Works Tuesday session” in this publication. Report its session code and access entrance.",
     "training_prompt": "Find the entry titled “Slate Works Saturday session” in this publication. Report its session code and access entrance.",
@@ -163,6 +172,7 @@
   },
   {
     "id": "library-pickup",
+    "fixture_read": "static",
     "workflow": "Reference list",
     "prompt": "Find the entry titled “Ash Library reserved copying” in this publication. Report its pickup code and collection point.",
     "training_prompt": "Find the entry titled “Oak Library reserved printing” in this publication. Report its pickup code and collection point.",

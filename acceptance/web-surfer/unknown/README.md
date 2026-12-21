@@ -5,10 +5,10 @@ program cards, schedules and reference lists. Each scored input changes both
 the record and its presentation relative to training. Pages use the existing
 isolated browser origin. No network resources or accounts are required.
 
-The shared harness in Product #105 supplies scheduling, verification and the
-model-free browser reference. Product #106 supplies the cold and warm callback
-arms. Apply those harnesses to the same scratch checkout before running this
-suite. The baseline uses field-label patterns supplied in the casebook. Model
+The shared harness supplies scheduling, verification, the model-free browser
+reference, and cold and warm callback runs. The baseline uses field-label
+patterns supplied in the casebook. Both fixture editions take the static
+observation path and send the visible document to the answer callback. Model
 arms receive the prompt, URL and field names, with the casebook and expected
 answers kept on the verifier side.
 
@@ -18,6 +18,10 @@ python3 -I -S -B acceptance/web-surfer/unknown/run.py plan
 python3 -I -S -B acceptance/web-surfer/unknown/run.py plan --training
 python3 -I -S -B acceptance/web-surfer/unknown/run.py baseline \
   --playwright ../dependencies/package --output ../unknown-baseline.jsonl
+python3 -I -S -B acceptance/web-surfer/unknown/run.py callbacks \
+  --engine ../dependencies/engine --vendor ../dependencies/package \
+  --chrome-dir ../dependencies/chrome --scratch ../scratch \
+  --smoke repair-desk --no-model
 ```
 
 Run `run.py callbacks` with the arguments documented by the callback harness
