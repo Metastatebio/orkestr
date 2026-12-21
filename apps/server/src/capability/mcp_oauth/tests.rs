@@ -1009,7 +1009,8 @@ async fn operator_import_repeat_without_journal_retires_what_v1_spent_or_revoked
 async fn operator_import_refuses_unknown_fields_inside_records() {
     let (root, database) = import_database("mcp-oauth-strict").await;
     let handoff: Value = serde_json::from_str(V1_HANDOFF).unwrap();
-    let cases: [(&str, fn(&mut Value)); 5] = [
+    type Change = fn(&mut Value);
+    let cases: [(&str, Change); 5] = [
         ("token revokedAt", |h| {
             h["oauth"]["tokens"][0]["revokedAt"] = json!("2026-12-21T00:00:00.000Z")
         }),
