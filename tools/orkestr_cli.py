@@ -172,33 +172,59 @@ def whereiam(argv, environ=os.environ):
     return {'conversation': conversation, 'desktops': desks}
 
 
+def post_arguments(argv):
+    text_sources = {'--text', '--text-file', '--stdin'}
+    valid = text_sources | {'--v2-url', '--conversation', '--author', '--credential-file', '--request-key', '--label'}
+    options = {}
+    arguments = iter(argv)
+    for argument in arguments:
+        name, separator, value = argument.partition('=')
+        if name not in valid or name in options:
+            raise CliError(0, 'invalid_post_arguments')
+        if name == '--stdin':
+            if separator:
+                raise CliError(0, 'invalid_post_arguments')
+            value = True
+        elif not separator:
+            value = next(arguments, None)
+            if value is None or value.partition('=')[0] in valid:
+                raise CliError(0, 'invalid_post_arguments')
+        options[name] = value
+    if len(text_sources.intersection(options)) > 1:
+        raise CliError(0, 'invalid_post_arguments')
+    return options
+
+
 def post(argv, stdin=sys.stdin):
-    base = base_url(flag(argv, '--v2-url'))
-    conversation = conversation_id(flag(argv, '--conversation'))
-    author = flag(argv, '--author') or ''
+    options = post_arguments(argv)
+    base = base_url(options.get('--v2-url'))
+    conversation = conversation_id(options.get('--conversation'))
+    author = options.get('--author')
     if author not in {'coordinator', 'operator', 'agent'}:
         raise CliError(0, 'invalid_author')
-    credential_file = flag(argv, '--credential-file')
+    credential_file = options.get('--credential-file')
     if not credential_file:
         raise CliError(0, 'credential_file_required')
     token = private_text(credential_file, 'credential_file_must_be_private')
     if len(token) != 64 or any(c not in '0123456789abcdefABCDEF' for c in token):
         raise CliError(0, 'credential_invalid')
-    text_file = flag(argv, '--text-file')
-    if flag(argv, '--text') is not None:
-        text = flag(argv, '--text')
-    elif text_file:
-        text = Path(text_file).read_text()
-    elif '--stdin' in argv:
+    if '--text' in options:
+        text = options['--text']
+    elif '--text-file' in options:
+        try:
+            text = Path(options['--text-file']).read_text()
+        except (OSError, ValueError):
+            raise CliError(0, 'text_file_unreadable') from None
+    elif '--stdin' in options:
         text = stdin.read()
     else:
         raise CliError(0, 'text_required')
     if not text.strip():
         raise CliError(0, 'text_required')
-    key = flag(argv, '--request-key') or f'orkestr-cli-{uuid.uuid4()}'
+    key = options.get('--request-key') or f'orkestr-cli-{uuid.uuid4()}'
     body = {'request_key': key, 'author': author, 'text': text}
-    if flag(argv, '--label'):
-        body['label'] = flag(argv, '--label')
+    if options.get('--label'):
+        body['label'] = options['--label']
     print(json.dumps({'request_key': key}), file=sys.stderr)
     status, result = call(f'{base}/api/v2/conversations/{conversation}/posts', 'POST',
                           {'Authorization': f'Bearer {token}'}, body)
