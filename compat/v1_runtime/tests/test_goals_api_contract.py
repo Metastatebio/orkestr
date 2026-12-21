@@ -6,6 +6,7 @@ import threading
 from types import SimpleNamespace
 import unittest
 from unittest.mock import patch
+from uuid import UUID
 
 from v2.compat.v1_runtime import goals_command
 from v2.compat.v1_runtime.goals_tasks_client import GOALS, GoalsTasksClient, command_id
@@ -91,8 +92,11 @@ class GoalsContractTests(unittest.TestCase):
                 reply = self.call(text)
                 self.assertTrue(reply.startswith(step["reply"]), reply)
                 self.assertEqual(reply, self.call(text))
-                self.assertEqual(self.requests(), [("POST", GOALS + "/sources", registration),
-                                                   ("POST", GOALS + "/commands", sent)] * 2)
+                requests = self.requests()
+                self.assertEqual(requests, [("POST", GOALS + "/sources", registration),
+                                            ("POST", GOALS + "/commands", sent)] * 2)
+                for _, path, body in requests:
+                    self.assertNotEqual(UUID(body["command_id"]).int, 0, path)
 
     def test_core_rejections_and_missing_routes(self):
         cases = (
