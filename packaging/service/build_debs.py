@@ -383,7 +383,7 @@ def build(checkout: Path, source: str, bundle: Path, output: Path, plan_file: Pa
                and not name.endswith('_fixture.py') and not name.endswith(('/deb.py', '/build_debs.py', '/capability_review.py'))]
     deb.require(all(any(name.startswith(area + '/') for name in sources) for area in SOURCE_AREAS),
                 'product Python source inventory is incomplete')
-    if 'packaging/service/prepare.py' in sources:
+    if not legacy_baseline and 'packaging/service/prepare.py' in sources:
         sources.append(PUBLIC_ORIGIN_SOURCE)
     license_name = 'copyright'
     source_files = from_tree(checkout, source, ['LICENSE', *sources])
