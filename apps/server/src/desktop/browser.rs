@@ -113,6 +113,11 @@ pub(crate) async fn guard(
         // The HTML form carries a single-use token bound to the owner session.
         return same_origin(state, headers);
     }
+    if path == crate::mcp_oauth::REVOKE_FORM && *method == Method::POST {
+        // The HTML form carries the session's CSRF token in its body, which
+        // the handler checks with `form_token_matches`.
+        return same_origin(state, headers);
+    }
     if path == SESSION_PATH && *method == Method::POST {
         // Credentials bootstrap browser authority; there is no CSRF token before login.
         same_origin(state, headers)?;
@@ -129,6 +134,15 @@ pub(crate) async fn guard(
         }
     }
     Ok(())
+}
+/// The request's browser-session CSRF token, for a hidden field of a
+/// same-origin HTML form. It is the value the web app sends in `x-orkestr-csrf`.
+pub(crate) fn form_token(headers: &HeaderMap) -> Option<String> {
+    token(headers).ok().map(|token| csrf(&token))
+}
+/// Whether a form field holds the CSRF token of the request's browser session.
+pub(crate) fn form_token_matches(headers: &HeaderMap, supplied: &str) -> bool {
+    !supplied.is_empty() && form_token(headers).is_some_and(|expected| equal(supplied, &expected))
 }
 /// A browser session token: 32 bytes (256 bits) from the operating system's
 /// random source, as 64 lower-case hex characters (the cookie format `token()`

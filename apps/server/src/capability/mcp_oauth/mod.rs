@@ -11,7 +11,9 @@
 //!   the client's redirect with a single-use code and `iss`.
 //! - [`TOKEN`]: PKCE (S256) code exchange and refresh-token rotation.
 //! - [`REVOKE`]: RFC 7009 revocation.
-//! - [`CONNECTIONS`]: the owner's connections and their revocation.
+//! - [`CONNECTIONS`]: the owner's connections and their revocation, as JSON
+//!   for API callers or, for a browser asking for HTML, as an owner page whose
+//!   Disconnect buttons post to [`REVOKE_FORM`].
 //!
 //! Clients are registered ones or Client ID Metadata Documents (public PKCE
 //! clients only). Redirect URIs must be HTTPS on the configured hosts. Codes,
@@ -54,6 +56,7 @@ pub(crate) const TOKEN: &str = "/mcp-oauth/token";
 pub(crate) const REVOKE: &str = "/mcp-oauth/revoke";
 pub(crate) const CONNECTIONS: &str = "/api/v2/mcp-oauth/connections";
 const REVOKE_CONNECTION: &str = "/api/v2/mcp-oauth/connections/{grant}/revoke";
+pub(crate) const REVOKE_FORM: &str = "/api/v2/mcp-oauth/connections/revoke";
 
 pub(crate) fn disabled_route(state: &AppState, request: &axum::extract::Request) -> bool {
     runtime(state).is_none()
@@ -75,6 +78,7 @@ pub(crate) fn disabled_route(state: &AppState, request: &axum::extract::Request)
                         | REVOKE
                         | CONNECTIONS
                         | REVOKE_CONNECTION
+                        | REVOKE_FORM
                 )
             })
 }
@@ -98,6 +102,7 @@ pub(crate) fn router() -> Router<AppState> {
         .route(REVOKE, post(revoke))
         .route(CONNECTIONS, get(connections))
         .route(REVOKE_CONNECTION, post(revoke_connection))
+        .route(REVOKE_FORM, post(revoke_form))
         .merge(bridge::router())
 }
 
@@ -1174,9 +1179,16 @@ async fn revoke(State(state): State<AppState>, headers: HeaderMap, body: Bytes) 
     }
 }
 
-async fn connections(State(state): State<AppState>, headers: HeaderMap) -> Result<Response, Error> {
+async fn connections(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    RawQuery(query): RawQuery,
+) -> Result<Response, Error> {
     if runtime(&state).is_none() {
         return Ok(not_found());
+    }
+    if wants_html(&headers) {
+        return Ok(connections_page(&state, &headers, query.as_deref()).await);
     }
     let owner = crate::owner(&state, &headers).await?;
     let rows = state
@@ -1198,6 +1210,136 @@ async fn connections(State(state): State<AppState>, headers: HeaderMap) -> Resul
         })
         .collect();
     Ok(Json(json!({"connections": list})).into_response())
+}
+
+/// A browser navigation asks for HTML; API callers ask for JSON or send no
+/// `Accept` header and keep the JSON answer.
+fn wants_html(headers: &HeaderMap) -> bool {
+    headers
+        .get_all(header::ACCEPT)
+        .iter()
+        .filter_map(|value| value.to_str().ok())
+        .any(|value| value.contains("text/html"))
+}
+
+const CONNECTIONS_TITLE: &str = "Connected assistants";
+
+fn utc_minute(ms: i64) -> String {
+    jiff::Timestamp::from_millisecond(ms)
+        .map(|time| time.strftime("%Y-%m-%d %H:%M UTC").to_string())
+        .unwrap_or_else(|_| "unknown".into())
+}
+
+/// The owner page: each live connection with a Disconnect form carrying the
+/// session's CSRF token. It is never cached or framed and posts only to Core.
+async fn connections_page(state: &AppState, headers: &HeaderMap, query: Option<&str>) -> Response {
+    let (Ok(owner), Some(form_token)) = (
+        crate::browser::owner(state, headers).await,
+        crate::browser::form_token(headers),
+    ) else {
+        return private(message(
+            StatusCode::UNAUTHORIZED,
+            CONNECTIONS_TITLE,
+            "Sign in to Orkestr in this browser first, then open this page again.",
+        ));
+    };
+    let Ok(rows) = state
+        .store
+        .mcp_connections(&owner.to_string(), now_ms())
+        .await
+    else {
+        return private(message(
+            StatusCode::SERVICE_UNAVAILABLE,
+            CONNECTIONS_TITLE,
+            "Try again.",
+        ));
+    };
+    let revoked = query
+        .and_then(pairs)
+        .is_some_and(|query| field(&query, "revoked") == "1");
+    let mut body = String::new();
+    if revoked {
+        body.push_str("<p role=\"status\"><strong>Access revoked.</strong></p>");
+    }
+    body.push_str(
+        "<p>These assistants can use your Orkestr conversations. Disconnecting one ends its \
+access at once. It must ask for your consent again to reconnect.</p>",
+    );
+    if rows.is_empty() {
+        body.push_str("<p>No assistant is connected.</p>");
+    } else {
+        body.push_str("<ul>");
+        for row in rows {
+            body.push_str(&format!(
+                "<li><strong>{name}</strong><br>Connected {created}. Access until {expires}.\
+<form method=\"post\" action=\"{REVOKE_FORM}\"><input type=\"hidden\" name=\"grant_id\" value=\"{grant}\">\
+<input type=\"hidden\" name=\"csrf_token\" value=\"{token}\">\
+<button type=\"submit\">Disconnect {name}</button></form></li>",
+                name = escape(&row.client_name),
+                created = utc_minute(row.created_at_ms),
+                expires = utc_minute(row.expires_at_ms),
+                grant = escape(&row.grant_id),
+                token = escape(&form_token),
+            ));
+        }
+        body.push_str("</ul>");
+    }
+    private(page(StatusCode::OK, CONNECTIONS_TITLE, &body, "'self'"))
+}
+
+/// Owner pages that show account state are never stored by a cache.
+fn private(mut response: Response) -> Response {
+    response
+        .headers_mut()
+        .insert(header::CACHE_CONTROL, HeaderValue::from_static("no-store"));
+    response
+}
+
+/// The Disconnect form of the owner page. The guard checked `Origin` and
+/// `Host`; this checks the owner session and the session-bound form token,
+/// revokes the grant the same way as the JSON route and returns to the page.
+async fn revoke_form(State(state): State<AppState>, headers: HeaderMap, body: Bytes) -> Response {
+    if runtime(&state).is_none() {
+        return not_found();
+    }
+    let Some(form) = std::str::from_utf8(&body).ok().and_then(pairs) else {
+        return private(message(
+            StatusCode::BAD_REQUEST,
+            CONNECTIONS_TITLE,
+            "The request is too large.",
+        ));
+    };
+    let Ok(owner) = crate::browser::owner(&state, &headers).await else {
+        return private(message(
+            StatusCode::UNAUTHORIZED,
+            CONNECTIONS_TITLE,
+            "Sign in to Orkestr first.",
+        ));
+    };
+    if !crate::browser::form_token_matches(&headers, field(&form, "csrf_token")) {
+        return private(message(
+            StatusCode::FORBIDDEN,
+            CONNECTIONS_TITLE,
+            "Disconnect from the Orkestr page.",
+        ));
+    }
+    match state
+        .store
+        .mcp_revoke_connection(&owner.to_string(), field(&form, "grant_id"), now_ms())
+        .await
+    {
+        Ok(true) => private(redirect(&format!("{CONNECTIONS}?revoked=1"))),
+        Ok(false) => private(message(
+            StatusCode::NOT_FOUND,
+            CONNECTIONS_TITLE,
+            "Unknown connection.",
+        )),
+        Err(_) => private(message(
+            StatusCode::SERVICE_UNAVAILABLE,
+            CONNECTIONS_TITLE,
+            "Try again.",
+        )),
+    }
 }
 
 async fn revoke_connection(

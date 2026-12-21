@@ -323,6 +323,7 @@ async fn every_route_is_off_without_configuration() {
         ("POST", super::DECIDE),
         ("GET", super::CONNECTIONS),
         ("POST", "/api/v2/mcp-oauth/connections/fixture/revoke"),
+        ("POST", super::REVOKE_FORM),
     ] {
         let request = Request::builder()
             .method(method)
@@ -337,6 +338,272 @@ async fn every_route_is_off_without_configuration() {
             "{uri}"
         );
     }
+    lab.finish().await;
+}
+
+async fn active(store: &Store, access: &str) -> bool {
+    store
+        .mcp_principal(access, "http://localhost/mcp", super::now_ms())
+        .await
+        .unwrap()
+        .is_some()
+}
+
+/// One request with exactly the given headers (no CSRF header is added).
+async fn browser(
+    lab: &Lab,
+    method: &str,
+    uri: &str,
+    headers: &[(&str, &str)],
+    form: Option<String>,
+) -> (u16, axum::http::HeaderMap, String) {
+    let mut request = Request::builder()
+        .method(method)
+        .uri(uri)
+        .header("host", "localhost");
+    for (name, value) in headers {
+        request = request.header(*name, *value);
+    }
+    let request = match form {
+        Some(form) => request
+            .header("content-type", "application/x-www-form-urlencoded")
+            .body(Body::from(form)),
+        None => request.body(Body::empty()),
+    }
+    .unwrap();
+    let response = lab.app.clone().oneshot(request).await.unwrap();
+    let status = response.status().as_u16();
+    let headers = response.headers().clone();
+    let bytes = axum::body::to_bytes(response.into_body(), 1 << 20)
+        .await
+        .unwrap();
+    (status, headers, String::from_utf8(bytes.to_vec()).unwrap())
+}
+
+#[tokio::test]
+async fn owner_page_lists_and_disconnects_assistants_with_a_session_bound_form() {
+    let lab = Lab::new(true, Value::Null).await;
+    let now = super::now_ms();
+    let grant = oauth::Grant {
+        grant_id: "grant_page_fixture".into(),
+        owner_id: lab.owner.clone(),
+        agent_id: "page_fixture".into(),
+        client_id: "page_fixture".into(),
+        client_name: "<b>Fixture & \"Co\"</b>".into(),
+        observe: oauth::Permission::All,
+        reply: oauth::Permission::All,
+        message: oauth::Permission::All,
+        files: oauth::FilePermission::All,
+        whatsapp_read: Vec::new(),
+        created_at_ms: now,
+        expires_at_ms: now + oauth::GRANT_TTL_MS,
+    };
+    lab.store.mcp_upsert_grant(&grant).await.unwrap();
+    let access = lab
+        .store
+        .mcp_issue_tokens(
+            &grant.client_id,
+            &grant.grant_id,
+            "http://localhost/mcp",
+            &oauth::SCOPES.map(str::to_owned),
+            now,
+        )
+        .await
+        .unwrap()
+        .access_token;
+    let session = format!("orkestr_v2_session={COOKIE}");
+    let session = session.as_str();
+    let other_session = format!("orkestr_v2_session={OTHER_COOKIE}");
+    let other_session = other_session.as_str();
+    let csrf = |cookie: &str| {
+        format!(
+            "{:x}",
+            Sha256::digest(format!("orkestr-v2-browser-csrf-v1:{cookie}").as_bytes())
+        )
+    };
+    let html = "text/html,application/xhtml+xml;q=0.9";
+
+    // A browser without a session sees no connection.
+    let (status, headers, page) =
+        browser(&lab, "GET", super::CONNECTIONS, &[("accept", html)], None).await;
+    assert_eq!(status, 401, "{page}");
+    assert_eq!(headers["cache-control"], "no-store");
+    assert!(!page.contains("grant_page_fixture") && !page.contains("Fixture"));
+
+    // The owner's browser gets the page; API callers keep the JSON answer.
+    let (status, headers, page) = browser(
+        &lab,
+        "GET",
+        super::CONNECTIONS,
+        &[("accept", html), ("cookie", session)],
+        None,
+    )
+    .await;
+    assert_eq!(status, 200, "{page}");
+    assert!(headers["content-type"]
+        .to_str()
+        .unwrap()
+        .starts_with("text/html"));
+    assert_eq!(headers["cache-control"], "no-store");
+    assert_eq!(headers["x-frame-options"], "DENY");
+    let policy = headers["content-security-policy"].to_str().unwrap();
+    assert!(policy.contains("frame-ancestors 'none'"), "{policy}");
+    assert!(policy.ends_with("form-action 'self'"), "{policy}");
+    assert!(
+        page.contains("&lt;b&gt;Fixture &amp; &quot;Co&quot;&lt;/b&gt;"),
+        "{page}"
+    );
+    assert!(!page.contains("<b>Fixture"));
+    assert!(page.contains(&format!(
+        "<form method=\"post\" action=\"{}\">",
+        super::REVOKE_FORM
+    )));
+    assert!(page.contains("name=\"grant_id\" value=\"grant_page_fixture\""));
+    let token = page
+        .split("name=\"csrf_token\" value=\"")
+        .nth(1)
+        .unwrap()
+        .split('"')
+        .next()
+        .unwrap()
+        .to_owned();
+    assert_eq!(token, csrf(COOKIE), "the form carries the session's token");
+    assert!(!page.contains(&access));
+    assert!(!page.contains("Access revoked."));
+    for accept in [None, Some("application/json")] {
+        let mut headers = vec![("cookie", session)];
+        headers.extend(accept.map(|accept| ("accept", accept)));
+        let (status, _, text) = browser(&lab, "GET", super::CONNECTIONS, &headers, None).await;
+        assert_eq!(status, 200);
+        let listed: Value = serde_json::from_str(&text).unwrap();
+        assert_eq!(listed["connections"][0]["grant_id"], "grant_page_fixture");
+    }
+
+    // Refused forms change nothing.
+    let form =
+        |grant: &str, token: &str| format!("grant_id={}&csrf_token={}", enc(grant), enc(token));
+    let origin = ("origin", "http://localhost");
+    for (headers, body, status) in [
+        (
+            vec![origin, ("cookie", session)],
+            format!("grant_id={}", grant.grant_id),
+            403,
+        ),
+        (
+            vec![origin, ("cookie", session)],
+            form(&grant.grant_id, ""),
+            403,
+        ),
+        (
+            vec![origin, ("cookie", session)],
+            form(&grant.grant_id, &csrf(OTHER_COOKIE)),
+            403,
+        ),
+        (
+            vec![origin, ("cookie", other_session)],
+            form(&grant.grant_id, &token),
+            403,
+        ),
+        (
+            vec![
+                ("origin", "https://other.example.test"),
+                ("cookie", session),
+            ],
+            form(&grant.grant_id, &token),
+            403,
+        ),
+        (
+            vec![("cookie", session)],
+            form(&grant.grant_id, &token),
+            403,
+        ),
+        (vec![origin], form(&grant.grant_id, &token), 401),
+        (
+            vec![origin, ("cookie", "orkestr_v2_session=not-a-session")],
+            form(&grant.grant_id, &token),
+            401,
+        ),
+        (
+            vec![origin, ("cookie", session)],
+            form("grant_unknown", &token),
+            404,
+        ),
+    ] {
+        let (got, headers, text) = browser(
+            &lab,
+            "POST",
+            super::REVOKE_FORM,
+            &headers,
+            Some(body.clone()),
+        )
+        .await;
+        assert_eq!(got, status, "{body}: {text}");
+        assert!(headers.get("location").is_none(), "{body}");
+        assert!(active(&lab.store, &access).await, "{body}");
+    }
+    let (status, _, _) = browser(
+        &lab,
+        "GET",
+        super::REVOKE_FORM,
+        &[("cookie", session)],
+        None,
+    )
+    .await;
+    assert_eq!(status, 405);
+    // The JSON route keeps requiring the CSRF header: the exemption is exact.
+    let (status, _, _) = browser(
+        &lab,
+        "POST",
+        &format!("{}/{}/revoke", super::CONNECTIONS, grant.grant_id),
+        &[origin, ("cookie", session)],
+        Some(form(&grant.grant_id, &token)),
+    )
+    .await;
+    assert_eq!(status, 403);
+    assert!(active(&lab.store, &access).await);
+
+    // The owner's Disconnect revokes every token of the grant and returns to the page.
+    let (status, headers, _) = browser(
+        &lab,
+        "POST",
+        super::REVOKE_FORM,
+        &[origin, ("cookie", session)],
+        Some(form(&grant.grant_id, &token)),
+    )
+    .await;
+    assert_eq!(status, 303);
+    assert_eq!(
+        headers["location"],
+        format!("{}?revoked=1", super::CONNECTIONS)
+    );
+    assert_eq!(headers["cache-control"], "no-store");
+    assert!(!active(&lab.store, &access).await);
+    assert!(lab
+        .store
+        .mcp_connections(&lab.owner, super::now_ms())
+        .await
+        .unwrap()
+        .is_empty());
+    let (status, _, page) = browser(
+        &lab,
+        "GET",
+        &format!("{}?revoked=1", super::CONNECTIONS),
+        &[("accept", html), ("cookie", session)],
+        None,
+    )
+    .await;
+    assert_eq!(status, 200);
+    assert!(page.contains("Access revoked."), "{page}");
+    assert!(page.contains("No assistant is connected."), "{page}");
+    let (status, _, _) = browser(
+        &lab,
+        "POST",
+        super::REVOKE_FORM,
+        &[origin, ("cookie", session)],
+        Some(form(&grant.grant_id, &token)),
+    )
+    .await;
+    assert_eq!(status, 404, "a revoked connection is gone");
     lab.finish().await;
 }
 
