@@ -88,6 +88,39 @@ class InstallTests(unittest.TestCase):
             self.install()
         self.assertFalse(self.home.exists())
 
+    def foreign_package(self):
+        source = self.root / 'foreign'
+        builder.assemble(self.binary, source, '0.2.0-fixture', 'b' * 40)
+        manifest_path = source / 'manifest.json'
+        manifest = json.loads(manifest_path.read_text())
+        manifest['target'] = 'linux-fixturearch'
+        manifest_path.write_text(json.dumps(manifest))
+        return source
+
+    def test_install_checks_package_platform_before_creating_a_home(self):
+        source = self.foreign_package()
+        self.assertEqual(state.package(source)[1]['target'], 'linux-fixturearch')
+        with self.assertRaisesRegex(RuntimeError, 'package platform does not match host'):
+            state.initialize(self.home, source, 48123)
+        self.assertFalse(self.home.exists())
+        self.install()
+        self.assertEqual(launcher.identity(self.home)['version'], '0.1.0-fixture')
+
+    def test_upgrade_checks_package_platform_before_selecting_a_release(self):
+        self.install()
+        current = (self.home / 'install.json').read_bytes()
+        releases = set((self.home / 'releases').iterdir())
+        bootstrap = (self.home / 'control/bootstrap.token').read_bytes()
+        with self.assertRaisesRegex(RuntimeError, 'package platform does not match host'):
+            state.upgrade(self.home, self.foreign_package())
+        self.assertEqual((self.home / 'install.json').read_bytes(), current)
+        self.assertEqual(set((self.home / 'releases').iterdir()), releases)
+        self.assertEqual((self.home / 'control/bootstrap.token').read_bytes(), bootstrap)
+        compatible = self.root / 'compatible'
+        builder.assemble(self.binary, compatible, '0.2.0-fixture', 'b' * 40)
+        state.upgrade(self.home, compatible)
+        self.assertEqual(launcher.identity(self.home)['version'], '0.2.0-fixture')
+
     def test_package_tamper_and_invalid_version_rejected(self):
         with self.assertRaisesRegex(RuntimeError, "version"):
             builder.assemble(self.binary, self.root / "bad", "../bad", "a" * 40)

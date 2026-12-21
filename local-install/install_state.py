@@ -5,6 +5,7 @@ import hashlib
 import json
 import os
 from pathlib import Path, PurePosixPath
+import platform
 import re
 import secrets
 import shutil
@@ -193,8 +194,14 @@ def free_port(port):
         raise RuntimeError("loopback port unavailable; occupant will not be stopped") from error
 
 
+def require_host_platform(manifest):
+    target = f"{platform.system().lower()}-{platform.machine().lower()}"
+    require(manifest["target"] == target, "package platform does not match host")
+
+
 def add_release(home, source):
     source, manifest = package(source)
+    require_host_platform(manifest)
     release = sha256(source / "manifest.json")
     target = home / "releases" / release
     if target.exists():
@@ -218,8 +225,9 @@ def add_release(home, source):
 
 def initialize(raw, source, port):
     unprivileged()
-    source, _ = package(source)
+    source, manifest = package(source)
     home = fresh_path(raw, (source,))
+    require_host_platform(manifest)
     free_port(port)
     home.mkdir(mode=0o700)
     # Failure leaves a fresh diagnostic directory; never delete user state automatically.
