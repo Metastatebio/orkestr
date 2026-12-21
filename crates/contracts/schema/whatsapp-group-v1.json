@@ -1,0 +1,303 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "GroupEnvelopeV1",
+  "oneOf": [
+    {
+      "description": "Core → leaf.",
+      "type": "object",
+      "properties": {
+        "account_id": {
+          "$ref": "#/$defs/WireId"
+        },
+        "command": {
+          "$ref": "#/$defs/GroupCommand"
+        },
+        "command_id": {
+          "$ref": "#/$defs/WireId"
+        },
+        "kind": {
+          "type": "string",
+          "const": "group_command"
+        },
+        "schema_version": {
+          "$ref": "#/$defs/VersionV1"
+        },
+        "session_epoch": {
+          "$ref": "#/$defs/Decimal"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "kind",
+        "schema_version",
+        "account_id",
+        "session_epoch",
+        "command_id",
+        "command"
+      ]
+    },
+    {
+      "description": "Leaf → Core, exactly one per received command.",
+      "type": "object",
+      "properties": {
+        "account_id": {
+          "$ref": "#/$defs/WireId"
+        },
+        "command_id": {
+          "$ref": "#/$defs/WireId"
+        },
+        "kind": {
+          "type": "string",
+          "const": "group_result"
+        },
+        "observed_at_ms": {
+          "$ref": "#/$defs/Decimal"
+        },
+        "result": {
+          "$ref": "#/$defs/GroupResult"
+        },
+        "schema_version": {
+          "$ref": "#/$defs/VersionV1"
+        },
+        "session_epoch": {
+          "$ref": "#/$defs/Decimal"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "kind",
+        "schema_version",
+        "account_id",
+        "session_epoch",
+        "command_id",
+        "observed_at_ms",
+        "result"
+      ]
+    }
+  ],
+  "$defs": {
+    "Decimal": {
+      "type": "string",
+      "pattern": "^(0|[1-9][0-9]{0,18})$(?![\\s\\S])"
+    },
+    "DispatchState": {
+      "type": "string",
+      "enum": [
+        "not_attempted",
+        "confirmed_not_sent",
+        "unknown"
+      ]
+    },
+    "FailureCode": {
+      "type": "string",
+      "enum": [
+        "unsupported_message_class",
+        "invalid_attachment",
+        "session_unavailable",
+        "session_fence_mismatch",
+        "authentication_required",
+        "transport_timeout",
+        "provider_rejected",
+        "transport_unavailable"
+      ]
+    },
+    "GroupCommand": {
+      "oneOf": [
+        {
+          "description": "Create a group with `participants` and promote `admins` (a subset).",
+          "type": "object",
+          "properties": {
+            "admins": {
+              "type": "array",
+              "items": {
+                "$ref": "#/$defs/WireId"
+              }
+            },
+            "participants": {
+              "type": "array",
+              "items": {
+                "$ref": "#/$defs/WireId"
+              }
+            },
+            "request_id": {
+              "$ref": "#/$defs/WireId"
+            },
+            "title": {
+              "type": "string"
+            },
+            "type": {
+              "type": "string",
+              "const": "create_group"
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "type",
+            "request_id",
+            "title",
+            "participants",
+            "admins"
+          ]
+        },
+        {
+          "description": "Read a group's current members.",
+          "type": "object",
+          "properties": {
+            "chat_id": {
+              "$ref": "#/$defs/WireId"
+            },
+            "type": {
+              "type": "string",
+              "const": "group_metadata"
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "type",
+            "chat_id"
+          ]
+        }
+      ]
+    },
+    "GroupMember": {
+      "type": "object",
+      "properties": {
+        "admin": {
+          "type": "boolean"
+        },
+        "participant_id": {
+          "$ref": "#/$defs/WireId"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "participant_id",
+        "admin"
+      ]
+    },
+    "GroupResult": {
+      "oneOf": [
+        {
+          "description": "`create_group` succeeded: the group of this request and its members.",
+          "type": "object",
+          "properties": {
+            "chat_id": {
+              "$ref": "#/$defs/WireId"
+            },
+            "members": {
+              "type": "array",
+              "items": {
+                "$ref": "#/$defs/GroupMember"
+              }
+            },
+            "request_id": {
+              "$ref": "#/$defs/WireId"
+            },
+            "source": {
+              "$ref": "#/$defs/GroupSource"
+            },
+            "state": {
+              "type": "string",
+              "const": "created"
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "state",
+            "request_id",
+            "chat_id",
+            "source",
+            "members"
+          ]
+        },
+        {
+          "description": "`group_metadata` read the group. `creator_id` is absent when the\nprovider does not report it.",
+          "type": "object",
+          "properties": {
+            "chat_id": {
+              "$ref": "#/$defs/WireId"
+            },
+            "creator_id": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/WireId"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "members": {
+              "type": "array",
+              "items": {
+                "$ref": "#/$defs/GroupMember"
+              }
+            },
+            "state": {
+              "type": "string",
+              "const": "metadata"
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "state",
+            "chat_id",
+            "members"
+          ]
+        },
+        {
+          "description": "The command did not complete. `unknown` means a group may exist; the\nleaf keeps the journal entry and Core must not treat it as absent.",
+          "type": "object",
+          "properties": {
+            "code": {
+              "$ref": "#/$defs/FailureCode"
+            },
+            "dispatch": {
+              "$ref": "#/$defs/DispatchState"
+            },
+            "state": {
+              "type": "string",
+              "const": "failed"
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "state",
+            "code",
+            "dispatch"
+          ]
+        }
+      ]
+    },
+    "GroupSource": {
+      "oneOf": [
+        {
+          "description": "The provider created the group for this command.",
+          "type": "string",
+          "const": "provider"
+        },
+        {
+          "description": "The leaf journal already held the group for this request.",
+          "type": "string",
+          "const": "journal"
+        },
+        {
+          "description": "An earlier attempt's group was found by its exact title, creator and time.",
+          "type": "string",
+          "const": "lookup"
+        }
+      ]
+    },
+    "VersionV1": {
+      "type": "integer",
+      "format": "uint8",
+      "const": 1,
+      "maximum": 255,
+      "minimum": 0
+    },
+    "WireId": {
+      "type": "string",
+      "pattern": "^[!-~]{1,256}$(?![\\s\\S])"
+    }
+  }
+}

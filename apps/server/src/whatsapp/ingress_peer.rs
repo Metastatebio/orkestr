@@ -1,7 +1,11 @@
 //! WhatsApp ingress over the transport's authenticated local framed stream.
+//! The same connection carries Core's commands to the leaf: a granted session
+//! registers its writer in `LeafLinks`, and `group_result` frames answer them.
 
 use super::automatic_reply_transport::record_provider_ack;
+use crate::whatsapp::leaf_link::{FrameWriter, LeafLink, LeafLinks};
 use orkestr_v2_application::{runtime::RuntimeStoreError, Result, StoreError};
+use orkestr_v2_contracts::whatsapp_transport::group::GroupEnvelopeV1;
 use orkestr_v2_contracts::whatsapp_transport::ingress::{
     ChangeKind, GrantSession, InboundDeferred, InboundRoute, ObserveInbound, SessionGrant,
     StageInboundAttachment, MAX_CONTROL_BYTES, MAX_MEDIA_BYTES,
@@ -20,7 +24,8 @@ use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
 use std::io::{self, ErrorKind};
 use std::num::NonZeroU16;
-use tokio::io::{AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt};
+use std::sync::Arc;
+use tokio::io::{AsyncRead, AsyncReadExt, AsyncWrite};
 use tokio_rustls::server::TlsStream;
 
 const FRAME_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(30);
@@ -29,9 +34,13 @@ const INGRESS_RETRY_MS: NonZeroU16 = NonZeroU16::new(1_000).unwrap();
 /// Serve one already authenticated TLS connection from the WhatsApp Web leaf.
 /// The listener must require client certificates. Core looks up the leaf by
 /// the lowercase hexadecimal SHA-256 of the verified leaf certificate's DER.
-pub async fn serve_whatsapp_ingress_peer<S>(stream: TlsStream<S>, store: Store) -> io::Result<()>
+pub async fn serve_whatsapp_ingress_peer<S>(
+    stream: TlsStream<S>,
+    store: Store,
+    links: LeafLinks,
+) -> io::Result<()>
 where
-    S: AsyncRead + AsyncWrite + Unpin,
+    S: AsyncRead + AsyncWrite + Unpin + Send + 'static,
 {
     let certificates = stream
         .get_ref()
@@ -48,6 +57,8 @@ where
             store,
             peer,
             session: None,
+            links,
+            link: None,
         },
     )
     .await
@@ -57,6 +68,9 @@ struct Peer {
     store: Store,
     peer: String,
     session: Option<SessionGrant>,
+    links: LeafLinks,
+    /// Registered once the session is granted; removed when the connection ends.
+    link: Option<Arc<LeafLink>>,
 }
 
 #[derive(Deserialize)]
@@ -75,7 +89,12 @@ enum RequestKind {
 }
 
 impl Peer {
-    async fn request(&mut self, inbound: Request, bytes: Vec<u8>) -> Result<Value> {
+    async fn request(
+        &mut self,
+        inbound: Request,
+        bytes: Vec<u8>,
+        writer: &FrameWriter,
+    ) -> Result<Value> {
         let Request {
             kind: RequestKind::Request,
             id: _,
@@ -94,6 +113,13 @@ impl Peer {
                     session_epoch: decimal(epoch)?,
                 };
                 let result = as_json(&session)?;
+                let link = Arc::new(LeafLink::new(
+                    session.account_id.clone(),
+                    session.session_epoch.clone(),
+                    writer.clone(),
+                ));
+                self.links.register(link.clone());
+                self.link = Some(link);
                 self.session = Some(session);
                 Ok(result)
             }
@@ -130,6 +156,33 @@ impl Peer {
             account_id: current.account_id.as_str(),
             epoch: number(epoch)?,
         })
+    }
+
+    /// A leaf result for a command Core wrote on this session.
+    fn group_result(&self, envelope: GroupEnvelopeV1) -> Result<()> {
+        let GroupEnvelopeV1::GroupResult {
+            account_id,
+            session_epoch,
+            command_id,
+            result,
+            ..
+        } = envelope
+        else {
+            return Err(StoreError::Invalid);
+        };
+        self.session(&account_id, &session_epoch)?;
+        let link = self.link.as_ref().ok_or(StoreError::NotFound)?;
+        if !link.resolve(&command_id, result) {
+            // The command already timed out on the Core side.
+            eprintln!("whatsapp_leaf group_result_unmatched");
+        }
+        Ok(())
+    }
+
+    fn close(&mut self) {
+        if let Some(link) = self.link.take() {
+            self.links.remove(&link);
+        }
     }
 
     async fn accept_provider_ack(&self, ack: ProviderAckObservation) -> Result<()> {
@@ -346,19 +399,23 @@ fn as_json(value: &impl serde::Serialize) -> Result<Value> {
     serde_json::to_value(value).map_err(|_| StoreError::Unavailable)
 }
 
-async fn serve_frames<S: AsyncRead + AsyncWrite + Unpin>(
-    mut stream: S,
+async fn serve_frames<S: AsyncRead + AsyncWrite + Unpin + Send + 'static>(
+    stream: S,
     mut peer: Peer,
 ) -> io::Result<()> {
-    let result = read_frames(&mut stream, &mut peer).await;
+    let (mut reader, writer) = tokio::io::split(stream);
+    let writer = FrameWriter::new(writer);
+    let served = read_frames(&mut reader, &writer, &mut peer).await;
+    peer.close();
     if let Some(sender) = peer.sender_peer() {
         peer.store.retire_whatsapp_sender(&sender).await.ok();
     }
-    result
+    served
 }
 
-async fn read_frames<S: AsyncRead + AsyncWrite + Unpin>(
-    mut stream: S,
+async fn read_frames<R: AsyncRead + Unpin>(
+    stream: &mut R,
+    writer: &FrameWriter,
     peer: &mut Peer,
 ) -> io::Result<()> {
     loop {
@@ -386,14 +443,18 @@ async fn read_frames<S: AsyncRead + AsyncWrite + Unpin>(
                 let mut bytes = vec![0; media_len];
                 stream.read_exact(&mut bytes).await?;
                 let id = request.id.clone();
-                let result = peer.request(request, bytes).await;
+                let result = peer.request(request, bytes, writer).await;
                 let response = match result {
                     Ok(value) => json!({"kind":"response","id":id,"ok":true,"value":value}),
                     Err(_) => json!({"kind":"response","id":id,"ok":false}),
                 };
-                write_frame(&mut stream, &response).await?;
+                writer.write(&response).await?;
             } else if media_len != 0 {
                 return Err(io::Error::from(ErrorKind::InvalidData));
+            } else if kind == Some("group_result") {
+                decode(value)
+                    .and_then(|envelope| peer.group_result(envelope))
+                    .map_err(|_| io::Error::from(ErrorKind::InvalidData))?;
             } else if kind == Some("provider_ack") {
                 let ack = decode(value).map_err(|_| io::Error::from(ErrorKind::InvalidData))?;
                 peer.accept_provider_ack(ack)
@@ -411,17 +472,6 @@ async fn read_frames<S: AsyncRead + AsyncWrite + Unpin>(
             .await
             .map_err(|_| io::Error::from(ErrorKind::TimedOut))??;
     }
-}
-
-async fn write_frame<S: AsyncWrite + Unpin>(stream: &mut S, value: &Value) -> io::Result<()> {
-    let value = serde_json::to_vec(value).map_err(|_| io::Error::from(ErrorKind::InvalidData))?;
-    if value.len() > MAX_CONTROL_BYTES {
-        return Err(io::Error::from(ErrorKind::InvalidData));
-    }
-    stream.write_u32(value.len() as u32).await?;
-    stream.write_u32(0).await?;
-    stream.write_all(&value).await?;
-    stream.flush().await
 }
 
 #[cfg(test)]

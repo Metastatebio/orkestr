@@ -88,6 +88,33 @@ python3 -I -S -B tests/contracts/whatsapp/v1/check_exchange.py
 node tests/contracts/whatsapp/v1/check_exchange.mts
 ```
 
+## Group commands
+
+[`whatsapp_transport::group`](../../crates/contracts/src/whatsapp_transport/group.rs)
+is a separate versioned contract next to the five envelopes, which it leaves
+unchanged. Its [JSON Schema](../../crates/contracts/schema/whatsapp-group-v1.json)
+generates `group-bindings.mts` and `group-bindings.py`, and the checks above
+run them against `group-exchange.json`.
+
+| Kind | Direction | Content |
+| --- | --- | --- |
+| `group_command` | Core → Leaf | Account, session epoch, command ID and one command: `create_group` with request ID, title, participants and admins, or `group_metadata` with the chat ID |
+| `group_result` | Leaf → Core | The same account, epoch and command ID, observation time and one result: `created` with request ID, chat ID, source and members, `metadata` with chat ID, creator and members, or `failed` with a failure code and dispatch state |
+
+- The leaf answers every command with exactly one result. A command for
+  another epoch is `failed` with `session_fence_mismatch` and `not_attempted`.
+- `create_group` is idempotent per account and request ID. The leaf journals
+  the attempt durably before it calls the provider and answers a repeat from
+  that journal (`source: journal`). After an attempt whose result was lost, it
+  first looks for a group with the exact title that the account itself created
+  after the attempt time. Exactly one match is the request's group
+  (`source: lookup`). Several matches, or no proof either way, give `failed`
+  with dispatch `unknown`, and the leaf never creates a second group for that
+  request.
+- Core sends titles of 1 to 100 characters without control characters or
+  surrounding whitespace, 1 to 16 unique participants, and admins that are
+  participants. Members carry the provider's admin flag.
+
 ## Source and deployment evidence
 
 The snapshot used Product integration `904095d9b`, Legacy `9ba33a202` and

@@ -282,6 +282,24 @@ impl WhatsAppChats {
     pub(crate) fn participant_count(&self) -> u32 {
         self.participants.len() as u32
     }
+
+    /// Owner numbers added to and promoted in every new group.
+    pub(crate) fn participants(&self) -> &[String] {
+        &self.participants
+    }
+
+    /// Principals allowed to instruct a new chat: its owner aliases.
+    pub(crate) fn allowed_principals(&self) -> &[String] {
+        &self.allowed_principals
+    }
+
+    pub(crate) fn max_outstanding_inputs(&self) -> u32 {
+        self.max_outstanding_inputs
+    }
+
+    pub(crate) fn attachments(&self) -> bool {
+        self.attachments
+    }
 }
 
 /// A stage that did not complete: a stable code for the owner and the log.
