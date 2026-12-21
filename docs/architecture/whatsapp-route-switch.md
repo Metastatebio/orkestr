@@ -74,14 +74,35 @@ nothing Legacy answered is answered again.
   revision after an earlier generation's.
 - A new Legacy-to-Core move with a stored policy enrolls the reviewed policy
   again under the next revision with a fresh switch point.
-- A restart while Core owns the account keeps the stored policy. A stored
-  policy that differs from the manifest is kept and alerted, never
-  overwritten.
+- A restart while Core owns the account keeps the stored policy. A policy
+  enrollment wrote that differs from the manifest is kept and alerted as
+  drift, never overwritten.
+- **An owner's own edit wins.** An edit through the console
+  (`update_whatsapp_egress_policy`) stores a different reviewed digest than
+  enrollment, which is how Core tells them apart. A restart keeps the edit
+  and counts it as `owner_edited`, not as drift. A re-cut keeps the owner's
+  settings, advances only the switch point and the revision, and alerts
+  `whatsapp_egress_policy_manifest_overridden` for a binding whose manifest
+  policy differs. Core keeps no record of the manifest policy an edit
+  replaced (that needs a column), so a manifest change under an owner edit is
+  reported at the next re-cut and not at every restart. A changed manifest
+  also changes the handover fence, which refuses the binding's carried sends.
+- **The manifest must agree with itself.** Core cannot read the leaf's
+  membership at the switch, so `validate` refuses a policy that contradicts
+  its binding: `has_listed_participants=false` with a `member` alias or
+  `label_owner`, and `owner_only_verified=true` for a direct chat (an
+  owner-only attestation comes from a group membership check). The Host
+  emitter must derive both bits from the same facts.
+- **A refused policy refuses the move.** A policy the Store refuses rolls the
+  whole move back with `whatsapp_route_refused reason=policy_conflict` (or
+  `policy_invalid`), not `concurrent_switch`.
 
-The line `whatsapp_egress policies created=… restarted=… kept=… drifted=…
-missing=…` follows the route line. Each missing or differing binding emits
-`ALERT whatsapp_egress_policy_missing|drifted binding=<id8>`. The egress
-runtime refuses to send for a manifest binding without a policy.
+The line `whatsapp_egress policies created=… restarted=… kept=…
+owner_edited=… drifted=… overridden=… missing=…` follows the route line. Each
+missing, differing or overridden binding emits
+`ALERT whatsapp_egress_policy_missing|drifted|manifest_overridden
+binding=<id8>`. The egress runtime refuses to send for a manifest binding
+without a policy.
 
 ## Fences and recovery
 

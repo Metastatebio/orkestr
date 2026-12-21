@@ -19,6 +19,11 @@ use tokio::sync::watch;
 /// Private egress configuration, delivered like the timer configuration.
 pub const CONFIG_ENV: &str = "ORKESTR_V2_WHATSAPP_EGRESS_CONFIG";
 
+/// The egress files are checked with the timer's reader; its messages name the
+/// timer, so every file refusal is reported under the egress name instead.
+const EGRESS_FILE: &str =
+    "egress configuration and credential files must be canonical, private (0600), unaliased and owned by the data-home owner";
+
 const HEARTBEAT: Duration = Duration::from_secs(20);
 const RENEW_CREDENTIAL: Duration = Duration::from_secs(6 * 3600);
 const RETRY: Duration = Duration::from_secs(5);
@@ -45,7 +50,7 @@ pub enum EgressCredential {
 }
 
 impl EgressCredential {
-    fn read(&self) -> Result<String, &'static str> {
+    pub(super) fn read(&self) -> Result<String, &'static str> {
         match self {
             Self::Token(token) => Ok(token.clone()),
             Self::Config {
@@ -53,15 +58,17 @@ impl EgressCredential {
                 path,
                 timer_config,
             } => {
-                let config: Config = serde_json::from_slice(&crate::timer_bootstrap::private_file(
-                    path, home, 4096,
-                )?)
+                let config: Config = serde_json::from_slice(
+                    &crate::timer_bootstrap::private_file(path, home, 4096)
+                        .map_err(|_| EGRESS_FILE)?,
+                )
                 .map_err(|_| "invalid egress configuration")?;
                 if config.schema_version != 1 {
                     return Err("unsupported egress configuration");
                 }
                 let bytes =
-                    crate::timer_bootstrap::private_file(&config.machine_token_file, home, 128)?;
+                    crate::timer_bootstrap::private_file(&config.machine_token_file, home, 128)
+                        .map_err(|_| EGRESS_FILE)?;
                 let token = String::from_utf8(bytes)
                     .map_err(|_| "invalid egress machine credential")?
                     .trim()

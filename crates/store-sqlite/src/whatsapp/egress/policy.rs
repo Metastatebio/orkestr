@@ -173,16 +173,21 @@ pub async fn enroll_whatsapp_egress_policy_in(
     Ok(revision)
 }
 
-/// Re-enroll the reviewed policy with a new switch point when Core takes a
-/// binding over again: the next revision, in the switch's writer transaction.
-/// Queued sends of the binding are refused like on any policy write.
+/// Re-enroll a policy with a new switch point when Core takes a binding over
+/// again: the next revision, in the switch's writer transaction. Queued sends
+/// of the binding are refused like on any policy write.
+///
+/// `selector_digest` is the manifest's reviewed selector for a policy that
+/// enrollment wrote. `None` re-writes an owner's own edit unchanged except for
+/// the switch point, and keeps it recognizable as the owner's.
 pub(crate) async fn restart_whatsapp_egress_policy_in(
     tx: &mut SqliteConnection,
     route: &SendScope,
     settings: &EgressSettings,
-    selector_digest: &str,
+    selector_digest: Option<&str>,
 ) -> Result<i64> {
-    if !valid_digest(selector_digest) || !settings.presentation.valid() {
+    if selector_digest.is_some_and(|digest| !valid_digest(digest)) || !settings.presentation.valid()
+    {
         return Err(RuntimeStoreError::InvalidInput);
     }
     let binding = binding_in(tx, route).await?;
@@ -191,29 +196,51 @@ pub(crate) async fn restart_whatsapp_egress_policy_in(
         return Err(RuntimeStoreError::Fenced);
     }
     let revision = next_revision(current.revision)?;
-    let reviewed = canonical_digest(&(1, selector_digest, settings))?;
+    let reviewed = match selector_digest {
+        Some(selector) => canonical_digest(&(1, selector, settings))?,
+        None => owner_policy_digest(route, binding.get("generation"), settings)?,
+    };
     write_policy(tx, &binding, revision, settings, &reviewed).await?;
     Ok(revision)
 }
 
-/// The stored policy of the binding's current generation and its reviewed
-/// selector digest, if any.
+/// The stored policy of a binding, the digest it was reviewed under and
+/// whether it is the owner's own edit.
+pub(crate) struct StoredPolicy {
+    pub policy: EgressPolicy,
+    pub reviewed: Option<String>,
+    /// Written by `update_whatsapp_egress_policy` (or kept from it across a
+    /// re-cut) rather than by manifest enrollment. The two write different
+    /// reviewed digests: the owner's covers the route and generation, the
+    /// manifest's covers the selector.
+    pub owner_edited: bool,
+}
+
+/// The stored policy of the binding's current generation.
 pub(crate) async fn whatsapp_egress_policy_in(
     tx: &mut SqliteConnection,
     route: &SendScope,
-) -> Result<(EgressPolicy, Option<String>)> {
+) -> Result<StoredPolicy> {
     let binding = binding_in(tx, route).await?;
     let policy = policy_in(tx, &binding).await?;
-    let digest: Option<String> = sqlx::query_scalar(
+    let generation: i64 = binding.get("generation");
+    let reviewed: Option<String> = sqlx::query_scalar(
         "SELECT reviewed_selector_digest FROM whatsapp_egress_policies
          WHERE binding_id=? AND binding_generation=?",
     )
     .bind(&route.binding_id)
-    .bind(binding.get::<i64, _>("generation"))
+    .bind(generation)
     .fetch_optional(tx)
     .await
     .map_err(db)?;
-    Ok((policy, digest))
+    let owner_edited = policy.revision > 0
+        && reviewed.as_deref()
+            == Some(owner_policy_digest(route, generation, &policy.settings)?.as_str());
+    Ok(StoredPolicy {
+        policy,
+        reviewed,
+        owner_edited,
+    })
 }
 
 /// The digest `enroll_whatsapp_egress_policy_in` stores for a reviewed policy.
@@ -222,6 +249,15 @@ pub(crate) fn reviewed_policy_digest(
     settings: &EgressSettings,
 ) -> Result<String> {
     canonical_digest(&(1, selector_digest, settings))
+}
+
+/// The digest `update_whatsapp_egress_policy` stores for an owner's edit.
+fn owner_policy_digest(
+    route: &SendScope,
+    generation: i64,
+    settings: &EgressSettings,
+) -> Result<String> {
+    canonical_digest(&(1, route, generation, settings))
 }
 
 impl Store {
@@ -309,8 +345,7 @@ impl Store {
             }
         }
         let revision = next_revision(current.revision)?;
-        let reviewed =
-            canonical_digest(&(1, route, binding.get::<i64, _>("generation"), settings))?;
+        let reviewed = owner_policy_digest(route, binding.get("generation"), settings)?;
         write_policy(&mut tx, &binding, revision, settings, &reviewed).await?;
         tx.commit().await.map_err(db)?;
         Ok(PolicyUpdate::Applied(revision))

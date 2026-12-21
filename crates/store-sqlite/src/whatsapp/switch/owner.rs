@@ -4,7 +4,7 @@
 //! reversal seals the cut's inventory in its transaction; a refused seal
 //! still commits the reversal, and every later Legacy start retries the seal
 //! under the unchanged fence.
-use super::policies::{enroll_manifest_policies_in, PolicyEnrollment};
+use super::policies::{enroll_manifest_policies_in, EnrollFailure, PolicyEnrollment};
 use super::{
     epoch_after, scalar, wire_id, Handback, Handover, RouteManifest, RouteOwner, SwitchOutcome,
 };
@@ -126,7 +126,18 @@ impl Store {
         {
             return refused("handover_changed");
         }
-        let policies = enroll_manifest_policies_in(&mut tx, manifest, moved).await?;
+        let policies = match enroll_manifest_policies_in(&mut tx, manifest, moved).await {
+            Ok(policies) => policies,
+            // A policy the Store refuses rolls the whole move back and says why,
+            // so it is not mistaken for a concurrent switch.
+            Err(EnrollFailure::Refused(reason)) => {
+                return Ok((
+                    SwitchOutcome::Refused { reason },
+                    PolicyEnrollment::default(),
+                ))
+            }
+            Err(EnrollFailure::Store(error)) => return Err(error),
+        };
         tx.commit().await.map_err(db)?;
         Ok((outcome, policies))
     }

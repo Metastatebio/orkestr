@@ -167,8 +167,8 @@ fn work_notice(kind: &Kind) -> bool {
 /// The single reply-path choke point: every group of an output is committed
 /// as one export plan of the account's open cut, in one transaction, so the
 /// reversal inventory is complete by construction. A binding without an open
-/// cut membership queues nothing (`Fenced`): the store's `unmanaged()` check
-/// refuses the plain reply path for it.
+/// cut membership takes the plain reply path, which the store's `unmanaged()`
+/// check refuses once the binding has a policy or an open cut.
 pub(crate) async fn queue_groups(
     store: &Store,
     credential: &str,
@@ -177,10 +177,18 @@ pub(crate) async fn queue_groups(
     output: &Output,
     groups: Vec<ExportGroup>,
 ) -> Result<Vec<String>> {
-    let context = store
+    let Some(context) = store
         .whatsapp_export_context(&scope.account_id, &scope.binding_id)
         .await?
-        .ok_or(RuntimeStoreError::Fenced)?;
+    else {
+        // No open cut membership: there is no inventory to keep. The plain
+        // reply path is the Store's `unmanaged()` path, which refuses a
+        // binding that has an egress policy or an open cut, so a switched
+        // binding never gets here with output.
+        return store
+            .queue_whatsapp_reply_groups(credential, producer, scope, &groups)
+            .await;
+    };
     let (name, cursor) = if rediscoverable(output.kind) {
         let start = *context
             .starts

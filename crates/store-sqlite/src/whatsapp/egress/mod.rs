@@ -52,6 +52,7 @@ pub use policy::{
 };
 pub(crate) use policy::{
     restart_whatsapp_egress_policy_in, reviewed_policy_digest, whatsapp_egress_policy_in,
+    StoredPolicy,
 };
 pub use queue::{FileCustody, ReplyPart};
 pub use recovery::{RecoveryAttempt, RecoveryEvidence, RecoveryRun, EXPIRED_RETIREMENT};

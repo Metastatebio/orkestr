@@ -6,7 +6,7 @@
 //! all in one transaction. The switch preconditions therefore keep holding for
 //! every enabled binding of the account.
 use super::owner::runtime;
-use super::policies::enroll_default_policy_in;
+use super::policies::{enroll_default_policy_in, EnrollFailure};
 use super::ManifestEgressPolicy;
 use super::{
     enroll_aliases, enroll_binding, enroll_egress, wire_id, ManifestAlias, ManifestBinding,
@@ -131,7 +131,12 @@ impl Store {
                 chat_id: binding.chat_id.clone(),
                 chat_kind: binding.chat_kind.as_str().into(),
             };
-            enroll_default_policy_in(&mut tx, &route, &binding.conversation_id, &template).await?;
+            enroll_default_policy_in(&mut tx, &route, &binding.conversation_id, &template)
+                .await
+                .map_err(|failure| match failure {
+                    EnrollFailure::Refused(_) => StoreError::Conflict,
+                    EnrollFailure::Store(error) => error,
+                })?;
             append_core_chat_in(&mut tx, account_id, &route)
                 .await
                 .map_err(runtime)?;

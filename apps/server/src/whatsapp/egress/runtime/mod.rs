@@ -30,6 +30,14 @@ use std::sync::{Arc, RwLock};
 use tokio::sync::watch;
 use tokio::task::JoinHandle;
 
+/// For M3 (PR2), before `egress_permission` is removed: the handover fence
+/// covers only the owner, the account and the manifest, and a reversal does
+/// not touch `automatic_reply_routes`. A reversal followed by a re-cut with the
+/// same manifest would re-enable the previous grant without the new cut's grant.
+/// Add the cut generation to the fence, or disable the account's egress routes
+/// in `switch_all_whatsapp_routes_to_legacy`, and consider deriving the fence
+/// in the Store from the enrolled manifest digest. Not built here.
+///
 /// Runtime pieces the switched layout needs before Core can carry the
 /// account's output, with the reason each is still missing.
 pub const RUNTIME_BLOCKERS: &[(&str, &str)] = &[];
