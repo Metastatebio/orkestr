@@ -1,0 +1,167 @@
+[
+ {
+  "value": "https://app.orkestr.de",
+  "core": true,
+  "host": true
+ },
+ {
+  "value": "https://app.example.test",
+  "core": true,
+  "host": true
+ },
+ {
+  "value": "https://app.example.test:8443",
+  "core": true,
+  "host": true
+ },
+ {
+  "value": "https://a-b.example.test",
+  "core": true,
+  "host": true
+ },
+ {
+  "value": "https://localhost",
+  "core": true,
+  "host": true
+ },
+ {
+  "value": "https://127.0.0.1",
+  "core": true,
+  "host": true
+ },
+ {
+  "value": "https://127.0.0.1:9443",
+  "core": true,
+  "host": true
+ },
+ {
+  "value": "https://App.orkestr.de",
+  "core": false,
+  "host": false
+ },
+ {
+  "value": "HTTPS://app.orkestr.de",
+  "core": false,
+  "host": false
+ },
+ {
+  "value": "https://app.orkestr.de:443",
+  "core": false,
+  "host": false
+ },
+ {
+  "value": "https://app.orkestr.de:0443",
+  "core": false,
+  "host": false
+ },
+ {
+  "value": "https://app.orkestr.de:08443",
+  "core": false,
+  "host": false
+ },
+ {
+  "value": "https://app.orkestr.de:65536",
+  "core": false,
+  "host": false
+ },
+ {
+  "value": "https://app.orkestr.de:",
+  "core": false,
+  "host": false
+ },
+ {
+  "value": "https://app.orkestr.de/",
+  "core": false,
+  "host": false
+ },
+ {
+  "value": "https://app.orkestr.de/mcp",
+  "core": false,
+  "host": false
+ },
+ {
+  "value": "https://app.orkestr.de?x=1",
+  "core": false,
+  "host": false
+ },
+ {
+  "value": "https://app.orkestr.de#f",
+  "core": false,
+  "host": false
+ },
+ {
+  "value": "https://user@app.orkestr.de",
+  "core": false,
+  "host": false
+ },
+ {
+  "value": "http://app.orkestr.de",
+  "core": false,
+  "host": false
+ },
+ {
+  "value": " https://app.orkestr.de",
+  "core": false,
+  "host": false
+ },
+ {
+  "value": "https://app.orkestr.de ",
+  "core": false,
+  "host": false
+ },
+ {
+  "value": "https://bücher.example",
+  "core": false,
+  "host": false
+ },
+ {
+  "value": "https://1.2.3",
+  "core": false,
+  "host": false
+ },
+ {
+  "value": "https://127.000.0.1",
+  "core": false,
+  "host": false
+ },
+ {
+  "value": "https://0x7f.0.0.1",
+  "core": false,
+  "host": false
+ },
+ {
+  "value": "https://a.0x1",
+  "core": false,
+  "host": false
+ },
+ {
+  "value": "https://",
+  "core": false,
+  "host": false
+ },
+ {
+  "value": "app.orkestr.de",
+  "core": false,
+  "host": false
+ },
+ {
+  "value": "https://app.orkestr.de.",
+  "core": true,
+  "host": false
+ },
+ {
+  "value": "https://a_b.example.test",
+  "core": true,
+  "host": false
+ },
+ {
+  "value": "https://xn--bcher-kva.example",
+  "core": true,
+  "host": false
+ },
+ {
+  "value": "https://[::1]",
+  "core": true,
+  "host": false
+ }
+]
