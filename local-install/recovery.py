@@ -3,6 +3,9 @@
 # Migration and activation remain gated.
 from contextlib import closing
 import json
+import os
+import shutil
+import stat
 import time
 from pathlib import Path
 import sqlite3
@@ -12,6 +15,7 @@ from install_state import (config, files, fresh_path, locked, package, private_h
                            sha256, unprivileged, write_json)
 
 SNAPSHOT_FORMAT = "orkestr-v2-local-recovery-v1"
+RESTORE_STAGE = ".restore-stage"
 
 
 def readonly(path, immutable=False):
@@ -106,19 +110,19 @@ def restore_apply(raw_home, snapshot):
         write_json(marker, {"format": "orkestr-v2-dormant-restore-v1", "release": current["release"],
                             "database_sha256": manifest["files"]["core.sqlite3"],
                             "activation": "unsupported; rollback only", "auth": "opaque database preserved; target bootstrap unchanged"})
-        import shutil
-        import os
-        stage = data / ".restore-stage"
+        stage = data / RESTORE_STAGE
+        # A terminated process can leave partial bytes behind. Set the mode
+        # before copying so they are private even when cleanup cannot run.
+        with os.fdopen(os.open(stage, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600), 'wb') as stream:
+            os.fchmod(stream.fileno(), 0o600)
         try:
             shutil.copyfile(root / "core.sqlite3", stage)
-            stage.chmod(0o600)
             require(sha256(stage) == manifest["files"]["core.sqlite3"], "restore copied database checksum mismatch")
             with closing(readonly(stage, immutable=True)) as database:
                 integrity(database)
             os.replace(stage, data / "core.sqlite3")
         finally:
-            if stage.exists():
-                stage.unlink()
+            stage.unlink(missing_ok=True)
     return {"status": "restored dormant; activation prohibited", "compatibility": "same exact package only"}
 
 
@@ -134,10 +138,17 @@ def restore_rollback(raw_home):
                 receipt["release"] == config(home)["release"], "dormant receipt release mismatch")
         data = home / "data"
         contents = set(path.name for path in data.iterdir())
-        require(contents <= {"core.sqlite3"}, "unexpected data files; rollback refused")
-        database = data / "core.sqlite3"
-        if contents:
-            require(not database.is_symlink() and sha256(database) == receipt["database_sha256"],
+        if contents == {RESTORE_STAGE}:
+            stage = data / RESTORE_STAGE
+            info = stage.lstat()
+            require(stat.S_ISREG(info.st_mode) and info.st_uid == os.getuid() and info.st_nlink == 1,
+                    "invalid dormant restore staging file; rollback refused")
+            stage.unlink()
+        elif contents:
+            require(contents == {"core.sqlite3"}, "unexpected data files; rollback refused")
+            database = data / "core.sqlite3"
+            require(not database.is_symlink() and database.is_file() and
+                    sha256(database) == receipt["database_sha256"],
                     "restored database changed; rollback refused")
             database.unlink()
         marker.unlink()
