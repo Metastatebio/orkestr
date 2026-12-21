@@ -1,0 +1,2674 @@
+{
+ "cases": [
+  {
+   "attachments": true,
+   "enabled": true,
+   "expect": {
+    "attachments": [],
+    "calls": [],
+    "raised": false,
+    "split": {
+     "found": [],
+     "text": "Plain answer.\n\n\n\nStill plain."
+    },
+    "text": "Plain answer.\n\n\n\nStill plain."
+   },
+   "exports": [],
+   "manifests": {},
+   "name": "no_markers",
+   "text": "Plain answer.\n\n\n\nStill plain."
+  },
+  {
+   "attachments": true,
+   "enabled": true,
+   "expect": {
+    "attachments": [],
+    "calls": [],
+    "raised": false,
+    "split": {
+     "found": [],
+     "text": "See [orkestr-attachment manifest=dddddddd-0000-4000-8000-000000000001 reference=eeeeeeee-0000-4000-8000-000000000001] inline."
+    },
+    "text": "See [orkestr-attachment manifest=dddddddd-0000-4000-8000-000000000001 reference=eeeeeeee-0000-4000-8000-000000000001] inline."
+   },
+   "exports": [],
+   "manifests": {
+    "dddddddd-0000-4000-8000-000000000001": {
+     "conversation_id": "c0c0c0c0-0000-4000-8000-000000000001",
+     "manifest_id": "dddddddd-0000-4000-8000-000000000001",
+     "owner_id": "0a0a0a0a-0000-4000-8000-000000000001",
+     "references": [
+      {
+       "byte_length": 17,
+       "filename": "file-1.txt",
+       "media_type": "text/plain",
+       "message_id": null,
+       "reference_id": "eeeeeeee-0000-4000-8000-000000000001",
+       "sha256": "4eac5a7249ce633b396486d23709557d27241146ef991d99e5aa44ec51466cab",
+       "state": "available"
+      },
+      {
+       "byte_length": 17,
+       "filename": "file-2.txt",
+       "media_type": "text/plain",
+       "message_id": null,
+       "reference_id": "eeeeeeee-0000-4000-8000-000000000002",
+       "sha256": "e381ef2a8f42e324a9678cce8c7989414b7a43cdbe33b2649c81aadb9e5ea3e0",
+       "state": "available"
+      }
+     ],
+     "schema_version": 1
+    }
+   },
+   "name": "inline_marker_kept",
+   "text": "See [orkestr-attachment manifest=dddddddd-0000-4000-8000-000000000001 reference=eeeeeeee-0000-4000-8000-000000000001] inline."
+  },
+  {
+   "attachments": true,
+   "enabled": true,
+   "expect": {
+    "attachments": [],
+    "calls": [],
+    "raised": false,
+    "split": {
+     "found": [],
+     "text": "Text\n[orkestr-attachment manifest=00000000-0000-0000-0000-000000000000 reference=eeeeeeee-0000-4000-8000-000000000001]\n"
+    },
+    "text": "Text\n[orkestr-attachment manifest=00000000-0000-0000-0000-000000000000 reference=eeeeeeee-0000-4000-8000-000000000001]\n"
+   },
+   "exports": [],
+   "manifests": {},
+   "name": "nil_marker_unchanged",
+   "text": "Text\n[orkestr-attachment manifest=00000000-0000-0000-0000-000000000000 reference=eeeeeeee-0000-4000-8000-000000000001]\n"
+  },
+  {
+   "attachments": true,
+   "enabled": true,
+   "expect": {
+    "attachments": [],
+    "calls": [],
+    "raised": false,
+    "split": {
+     "found": [],
+     "text": "Text\n[orkestr-attachment manifest=dddddddd-0000-4000-8000-000000000001 reference=00000000-0000-0000-0000-000000000000]"
+    },
+    "text": "Text\n[orkestr-attachment manifest=dddddddd-0000-4000-8000-000000000001 reference=00000000-0000-0000-0000-000000000000]"
+   },
+   "exports": [],
+   "manifests": {},
+   "name": "nil_reference_unchanged",
+   "text": "Text\n[orkestr-attachment manifest=dddddddd-0000-4000-8000-000000000001 reference=00000000-0000-0000-0000-000000000000]"
+  },
+  {
+   "attachments": true,
+   "enabled": true,
+   "expect": {
+    "attachments": [
+     {
+      "filename": "file-1.txt",
+      "id": "eeeeeeee-0000-4000-8000-000000000001",
+      "mimetype": "text/plain",
+      "sha256": "4eac5a7249ce633b396486d23709557d27241146ef991d99e5aa44ec51466cab",
+      "size": 17
+     }
+    ],
+    "calls": [
+     "dddddddd-0000-4000-8000-000000000001"
+    ],
+    "raised": false,
+    "split": {
+     "found": [
+      [
+       "dddddddd-0000-4000-8000-000000000001",
+       "eeeeeeee-0000-4000-8000-000000000001",
+       null
+      ]
+     ],
+     "text": "Here it is.\n\nDone."
+    },
+    "text": "Here it is.\n\nDone."
+   },
+   "exports": [
+    {
+     "reference_id": "eeeeeeee-0000-4000-8000-000000000001",
+     "valid": true
+    }
+   ],
+   "manifests": {
+    "dddddddd-0000-4000-8000-000000000001": {
+     "conversation_id": "c0c0c0c0-0000-4000-8000-000000000001",
+     "manifest_id": "dddddddd-0000-4000-8000-000000000001",
+     "owner_id": "0a0a0a0a-0000-4000-8000-000000000001",
+     "references": [
+      {
+       "byte_length": 17,
+       "filename": "file-1.txt",
+       "media_type": "text/plain",
+       "message_id": null,
+       "reference_id": "eeeeeeee-0000-4000-8000-000000000001",
+       "sha256": "4eac5a7249ce633b396486d23709557d27241146ef991d99e5aa44ec51466cab",
+       "state": "available"
+      },
+      {
+       "byte_length": 17,
+       "filename": "file-2.txt",
+       "media_type": "text/plain",
+       "message_id": null,
+       "reference_id": "eeeeeeee-0000-4000-8000-000000000002",
+       "sha256": "e381ef2a8f42e324a9678cce8c7989414b7a43cdbe33b2649c81aadb9e5ea3e0",
+       "state": "available"
+      }
+     ],
+     "schema_version": 1
+    }
+   },
+   "name": "one_file",
+   "text": "Here it is.\n\n\n\n[orkestr-attachment manifest=dddddddd-0000-4000-8000-000000000001 reference=eeeeeeee-0000-4000-8000-000000000001]\n\n\nDone.\n"
+  },
+  {
+   "attachments": true,
+   "enabled": true,
+   "expect": {
+    "attachments": [
+     {
+      "filename": "file-1.txt",
+      "id": "eeeeeeee-0000-4000-8000-000000000001",
+      "mimetype": "text/plain",
+      "sha256": "4eac5a7249ce633b396486d23709557d27241146ef991d99e5aa44ec51466cab",
+      "size": 17
+     },
+     {
+      "filename": "file-2.txt",
+      "id": "eeeeeeee-0000-4000-8000-000000000002",
+      "mimetype": "text/plain",
+      "sha256": "e381ef2a8f42e324a9678cce8c7989414b7a43cdbe33b2649c81aadb9e5ea3e0",
+      "size": 17
+     }
+    ],
+    "calls": [
+     "dddddddd-0000-4000-8000-000000000001"
+    ],
+    "raised": false,
+    "split": {
+     "found": [
+      [
+       "dddddddd-0000-4000-8000-000000000001",
+       "eeeeeeee-0000-4000-8000-000000000001",
+       null
+      ],
+      [
+       "dddddddd-0000-4000-8000-000000000001",
+       "eeeeeeee-0000-4000-8000-000000000002",
+       "second.txt"
+      ]
+     ],
+     "text": "Both:"
+    },
+    "text": "Both:"
+   },
+   "exports": [
+    {
+     "reference_id": "eeeeeeee-0000-4000-8000-000000000001",
+     "valid": true
+    },
+    {
+     "reference_id": "eeeeeeee-0000-4000-8000-000000000002",
+     "valid": true
+    }
+   ],
+   "manifests": {
+    "dddddddd-0000-4000-8000-000000000001": {
+     "conversation_id": "c0c0c0c0-0000-4000-8000-000000000001",
+     "manifest_id": "dddddddd-0000-4000-8000-000000000001",
+     "owner_id": "0a0a0a0a-0000-4000-8000-000000000001",
+     "references": [
+      {
+       "byte_length": 17,
+       "filename": "file-1.txt",
+       "media_type": "text/plain",
+       "message_id": null,
+       "reference_id": "eeeeeeee-0000-4000-8000-000000000001",
+       "sha256": "4eac5a7249ce633b396486d23709557d27241146ef991d99e5aa44ec51466cab",
+       "state": "available"
+      },
+      {
+       "byte_length": 17,
+       "filename": "file-2.txt",
+       "media_type": "text/plain",
+       "message_id": null,
+       "reference_id": "eeeeeeee-0000-4000-8000-000000000002",
+       "sha256": "e381ef2a8f42e324a9678cce8c7989414b7a43cdbe33b2649c81aadb9e5ea3e0",
+       "state": "available"
+      }
+     ],
+     "schema_version": 1
+    }
+   },
+   "name": "two_files_one_manifest_read",
+   "text": "Both:\n[orkestr-attachment manifest=dddddddd-0000-4000-8000-000000000001 reference=eeeeeeee-0000-4000-8000-000000000001]\n[orkestr-attachment manifest=dddddddd-0000-4000-8000-000000000001 reference=eeeeeeee-0000-4000-8000-000000000002 name=\"second.txt\"]"
+  },
+  {
+   "attachments": true,
+   "enabled": true,
+   "expect": {
+    "attachments": [
+     {
+      "filename": "file-1.txt",
+      "id": "eeeeeeee-0000-4000-8000-000000000001",
+      "mimetype": "text/plain",
+      "sha256": "4eac5a7249ce633b396486d23709557d27241146ef991d99e5aa44ec51466cab",
+      "size": 17
+     }
+    ],
+    "calls": [
+     "dddddddd-0000-4000-8000-000000000001"
+    ],
+    "raised": false,
+    "split": {
+     "found": [
+      [
+       "dddddddd-0000-4000-8000-000000000001",
+       "eeeeeeee-0000-4000-8000-000000000001",
+       null
+      ]
+     ],
+     "text": "Text"
+    },
+    "text": "Text"
+   },
+   "exports": [
+    {
+     "reference_id": "eeeeeeee-0000-4000-8000-000000000001",
+     "valid": true
+    }
+   ],
+   "manifests": {
+    "dddddddd-0000-4000-8000-000000000001": {
+     "conversation_id": "c0c0c0c0-0000-4000-8000-000000000001",
+     "manifest_id": "dddddddd-0000-4000-8000-000000000001",
+     "owner_id": "0a0a0a0a-0000-4000-8000-000000000001",
+     "references": [
+      {
+       "byte_length": 17,
+       "filename": "file-1.txt",
+       "media_type": "text/plain",
+       "message_id": null,
+       "reference_id": "eeeeeeee-0000-4000-8000-000000000001",
+       "sha256": "4eac5a7249ce633b396486d23709557d27241146ef991d99e5aa44ec51466cab",
+       "state": "available"
+      },
+      {
+       "byte_length": 17,
+       "filename": "file-2.txt",
+       "media_type": "text/plain",
+       "message_id": null,
+       "reference_id": "eeeeeeee-0000-4000-8000-000000000002",
+       "sha256": "e381ef2a8f42e324a9678cce8c7989414b7a43cdbe33b2649c81aadb9e5ea3e0",
+       "state": "available"
+      }
+     ],
+     "schema_version": 1
+    }
+   },
+   "name": "repeated_marker",
+   "text": "[orkestr-attachment manifest=dddddddd-0000-4000-8000-000000000001 reference=eeeeeeee-0000-4000-8000-000000000001]\n[orkestr-attachment manifest=dddddddd-0000-4000-8000-000000000001 reference=eeeeeeee-0000-4000-8000-000000000001]\nText"
+  },
+  {
+   "attachments": true,
+   "enabled": true,
+   "expect": {
+    "attachments": [
+     {
+      "filename": "file-1.txt",
+      "id": "eeeeeeee-0000-4000-8000-000000000001",
+      "mimetype": "text/plain",
+      "sha256": "4eac5a7249ce633b396486d23709557d27241146ef991d99e5aa44ec51466cab",
+      "size": 17
+     }
+    ],
+    "calls": [
+     "dddddddd-0000-4000-8000-000000000001"
+    ],
+    "raised": false,
+    "split": {
+     "found": [
+      [
+       "dddddddd-0000-4000-8000-000000000001",
+       "eeeeeeee-0000-4000-8000-000000000001",
+       null
+      ]
+     ],
+     "text": "Text"
+    },
+    "text": "Text"
+   },
+   "exports": [
+    {
+     "reference_id": "eeeeeeee-0000-4000-8000-000000000001",
+     "valid": true
+    }
+   ],
+   "manifests": {
+    "dddddddd-0000-4000-8000-000000000001": {
+     "conversation_id": "c0c0c0c0-0000-4000-8000-000000000001",
+     "manifest_id": "dddddddd-0000-4000-8000-000000000001",
+     "owner_id": "0a0a0a0a-0000-4000-8000-000000000001",
+     "references": [
+      {
+       "byte_length": 17,
+       "filename": "file-1.txt",
+       "media_type": "text/plain",
+       "message_id": null,
+       "reference_id": "eeeeeeee-0000-4000-8000-000000000001",
+       "sha256": "4eac5a7249ce633b396486d23709557d27241146ef991d99e5aa44ec51466cab",
+       "state": "available"
+      },
+      {
+       "byte_length": 17,
+       "filename": "file-2.txt",
+       "media_type": "text/plain",
+       "message_id": null,
+       "reference_id": "eeeeeeee-0000-4000-8000-000000000002",
+       "sha256": "e381ef2a8f42e324a9678cce8c7989414b7a43cdbe33b2649c81aadb9e5ea3e0",
+       "state": "available"
+      }
+     ],
+     "schema_version": 1
+    }
+   },
+   "name": "uppercase_ids",
+   "text": "[orkestr-attachment manifest=DDDDDDDD-0000-4000-8000-000000000001 reference=EEEEEEEE-0000-4000-8000-000000000001]\nText"
+  },
+  {
+   "attachments": true,
+   "enabled": true,
+   "expect": {
+    "attachments": [
+     {
+      "filename": "file-1.txt",
+      "id": "eeeeeeee-0000-4000-8000-000000000001",
+      "mimetype": "text/plain",
+      "sha256": "4eac5a7249ce633b396486d23709557d27241146ef991d99e5aa44ec51466cab",
+      "size": 17
+     }
+    ],
+    "calls": [
+     "dddddddd-0000-4000-8000-000000000001"
+    ],
+    "raised": false,
+    "split": {
+     "found": [
+      [
+       "dddddddd-0000-4000-8000-000000000001",
+       "eeeeeeee-0000-4000-8000-000000000001",
+       "padded.txt"
+      ]
+     ],
+     "text": "Text"
+    },
+    "text": "Text"
+   },
+   "exports": [
+    {
+     "reference_id": "eeeeeeee-0000-4000-8000-000000000001",
+     "valid": true
+    }
+   ],
+   "manifests": {
+    "dddddddd-0000-4000-8000-000000000001": {
+     "conversation_id": "c0c0c0c0-0000-4000-8000-000000000001",
+     "manifest_id": "dddddddd-0000-4000-8000-000000000001",
+     "owner_id": "0a0a0a0a-0000-4000-8000-000000000001",
+     "references": [
+      {
+       "byte_length": 17,
+       "filename": "file-1.txt",
+       "media_type": "text/plain",
+       "message_id": null,
+       "reference_id": "eeeeeeee-0000-4000-8000-000000000001",
+       "sha256": "4eac5a7249ce633b396486d23709557d27241146ef991d99e5aa44ec51466cab",
+       "state": "available"
+      },
+      {
+       "byte_length": 17,
+       "filename": "file-2.txt",
+       "media_type": "text/plain",
+       "message_id": null,
+       "reference_id": "eeeeeeee-0000-4000-8000-000000000002",
+       "sha256": "e381ef2a8f42e324a9678cce8c7989414b7a43cdbe33b2649c81aadb9e5ea3e0",
+       "state": "available"
+      }
+     ],
+     "schema_version": 1
+    }
+   },
+   "name": "padded_marker_line",
+   "text": "Text\n \t[orkestr-attachment manifest=dddddddd-0000-4000-8000-000000000001 reference=eeeeeeee-0000-4000-8000-000000000001 kind=\"file\" name=\"\" name=\"padded.txt\"] \t\r\n"
+  },
+  {
+   "attachments": true,
+   "enabled": true,
+   "expect": {
+    "attachments": [],
+    "calls": [],
+    "raised": false,
+    "split": {
+     "found": [],
+     "text": "Text\n[orkestr-attachment manifest=dddddddd-0000-4000-8000-000000000001 reference=eeeeeeee-0000-4000-8000-000000000001] x"
+    },
+    "text": "Text\n[orkestr-attachment manifest=dddddddd-0000-4000-8000-000000000001 reference=eeeeeeee-0000-4000-8000-000000000001] x"
+   },
+   "exports": [],
+   "manifests": {
+    "dddddddd-0000-4000-8000-000000000001": {
+     "conversation_id": "c0c0c0c0-0000-4000-8000-000000000001",
+     "manifest_id": "dddddddd-0000-4000-8000-000000000001",
+     "owner_id": "0a0a0a0a-0000-4000-8000-000000000001",
+     "references": [
+      {
+       "byte_length": 17,
+       "filename": "file-1.txt",
+       "media_type": "text/plain",
+       "message_id": null,
+       "reference_id": "eeeeeeee-0000-4000-8000-000000000001",
+       "sha256": "4eac5a7249ce633b396486d23709557d27241146ef991d99e5aa44ec51466cab",
+       "state": "available"
+      },
+      {
+       "byte_length": 17,
+       "filename": "file-2.txt",
+       "media_type": "text/plain",
+       "message_id": null,
+       "reference_id": "eeeeeeee-0000-4000-8000-000000000002",
+       "sha256": "e381ef2a8f42e324a9678cce8c7989414b7a43cdbe33b2649c81aadb9e5ea3e0",
+       "state": "available"
+      }
+     ],
+     "schema_version": 1
+    }
+   },
+   "name": "marker_trailing_text_kept",
+   "text": "Text\n[orkestr-attachment manifest=dddddddd-0000-4000-8000-000000000001 reference=eeeeeeee-0000-4000-8000-000000000001] x"
+  },
+  {
+   "attachments": true,
+   "enabled": true,
+   "expect": {
+    "attachments": [],
+    "calls": [],
+    "raised": false,
+    "split": {
+     "found": [],
+     "text": "Text\n[orkestr-attachment manifest=dddddddd-0000-4000-8000-000000000001  reference=eeeeeeee-0000-4000-8000-000000000001]"
+    },
+    "text": "Text\n[orkestr-attachment manifest=dddddddd-0000-4000-8000-000000000001  reference=eeeeeeee-0000-4000-8000-000000000001]"
+   },
+   "exports": [],
+   "manifests": {},
+   "name": "marker_bad_separator_kept",
+   "text": "Text\n[orkestr-attachment manifest=dddddddd-0000-4000-8000-000000000001  reference=eeeeeeee-0000-4000-8000-000000000001]"
+  },
+  {
+   "attachments": true,
+   "enabled": true,
+   "expect": {
+    "attachments": [],
+    "calls": [
+     "dddddddd-0000-4000-8000-000000000007"
+    ],
+    "raised": false,
+    "split": {
+     "found": [
+      [
+       "dddddddd-0000-4000-8000-000000000007",
+       "eeeeeeee-0000-4000-8000-000000000007",
+       "report.pdf"
+      ]
+     ],
+     "text": "Report:"
+    },
+    "text": "Report:\n\nNot sent on WhatsApp: report.pdf (unavailable). It is in the Orkestr app."
+   },
+   "exports": [],
+   "manifests": {
+    "dddddddd-0000-4000-8000-000000000007": "not_found"
+   },
+   "name": "not_found_named",
+   "text": "Report:\n[orkestr-attachment manifest=dddddddd-0000-4000-8000-000000000007 reference=eeeeeeee-0000-4000-8000-000000000007 name=\"report.pdf\"]"
+  },
+  {
+   "attachments": true,
+   "enabled": true,
+   "expect": {
+    "attachments": [],
+    "calls": [
+     "dddddddd-0000-4000-8000-000000000007"
+    ],
+    "raised": false,
+    "split": {
+     "found": [
+      [
+       "dddddddd-0000-4000-8000-000000000007",
+       "eeeeeeee-0000-4000-8000-000000000007",
+       null
+      ]
+     ],
+     "text": "Report:"
+    },
+    "text": "Report:\n\nNot sent on WhatsApp: file (unavailable). It is in the Orkestr app."
+   },
+   "exports": [],
+   "manifests": {
+    "dddddddd-0000-4000-8000-000000000007": "not_found"
+   },
+   "name": "not_found_unnamed",
+   "text": "Report:\n[orkestr-attachment manifest=dddddddd-0000-4000-8000-000000000007 reference=eeeeeeee-0000-4000-8000-000000000007]"
+  },
+  {
+   "attachments": true,
+   "enabled": true,
+   "expect": {
+    "attachments": [],
+    "calls": [
+     "dddddddd-0000-4000-8000-000000000007"
+    ],
+    "raised": false,
+    "split": {
+     "found": [
+      [
+       "dddddddd-0000-4000-8000-000000000007",
+       "eeeeeeee-0000-4000-8000-000000000007",
+       null
+      ]
+     ],
+     "text": "x"
+    },
+    "text": "x\n\nNot sent on WhatsApp: file (unavailable). It is in the Orkestr app."
+   },
+   "exports": [],
+   "manifests": {
+    "dddddddd-0000-4000-8000-000000000007": "not_found"
+   },
+   "name": "name_too_long",
+   "text": "x\n[orkestr-attachment manifest=dddddddd-0000-4000-8000-000000000007 reference=eeeeeeee-0000-4000-8000-000000000007 name=\"nnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnn\"]"
+  },
+  {
+   "attachments": true,
+   "enabled": true,
+   "expect": {
+    "attachments": [],
+    "calls": [
+     "dddddddd-0000-4000-8000-000000000007"
+    ],
+    "raised": false,
+    "split": {
+     "found": [
+      [
+       "dddddddd-0000-4000-8000-000000000007",
+       "eeeeeeee-0000-4000-8000-000000000007",
+       "üüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüü"
+      ]
+     ],
+     "text": "x"
+    },
+    "text": "x\n\nNot sent on WhatsApp: üüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüü (unavailable). It is in the Orkestr app."
+   },
+   "exports": [],
+   "manifests": {
+    "dddddddd-0000-4000-8000-000000000007": "not_found"
+   },
+   "name": "name_at_limit",
+   "text": "x\n[orkestr-attachment manifest=dddddddd-0000-4000-8000-000000000007 reference=eeeeeeee-0000-4000-8000-000000000007 name=\"üüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüü\"]"
+  },
+  {
+   "attachments": true,
+   "enabled": true,
+   "expect": {
+    "attachments": [],
+    "calls": [
+     "dddddddd-0000-4000-8000-000000000007"
+    ],
+    "raised": false,
+    "split": {
+     "found": [
+      [
+       "dddddddd-0000-4000-8000-000000000007",
+       "eeeeeeee-0000-4000-8000-000000000007",
+       " "
+      ]
+     ],
+     "text": ""
+    },
+    "text": "Not sent on WhatsApp: file (unavailable). It is in the Orkestr app."
+   },
+   "exports": [],
+   "manifests": {
+    "dddddddd-0000-4000-8000-000000000007": "not_found"
+   },
+   "name": "only_markers_not_found",
+   "text": "[orkestr-attachment manifest=dddddddd-0000-4000-8000-000000000007 reference=eeeeeeee-0000-4000-8000-000000000007 name=\" \"]"
+  },
+  {
+   "attachments": true,
+   "enabled": true,
+   "expect": {
+    "attachments": [],
+    "calls": [
+     "dddddddd-0000-4000-8000-000000000003"
+    ],
+    "raised": false,
+    "split": {
+     "found": [
+      [
+       "dddddddd-0000-4000-8000-000000000003",
+       "eeeeeeee-0000-4000-8000-000000000001",
+       "m.txt"
+      ]
+     ],
+     "text": "x"
+    },
+    "text": "x\n\nNot sent on WhatsApp: m.txt (unavailable). It is in the Orkestr app."
+   },
+   "exports": [
+    {
+     "reference_id": "eeeeeeee-0000-4000-8000-000000000001",
+     "valid": true
+    }
+   ],
+   "manifests": {
+    "dddddddd-0000-4000-8000-000000000003": {
+     "conversation_id": "c0c0c0c0-0000-4000-8000-000000000002",
+     "manifest_id": "dddddddd-0000-4000-8000-000000000003",
+     "owner_id": "0a0a0a0a-0000-4000-8000-000000000001",
+     "references": [
+      {
+       "byte_length": 17,
+       "filename": "file-1.txt",
+       "media_type": "text/plain",
+       "message_id": null,
+       "reference_id": "eeeeeeee-0000-4000-8000-000000000001",
+       "sha256": "4eac5a7249ce633b396486d23709557d27241146ef991d99e5aa44ec51466cab",
+       "state": "available"
+      }
+     ],
+     "schema_version": 1
+    }
+   },
+   "name": "other_conversation",
+   "text": "x\n[orkestr-attachment manifest=dddddddd-0000-4000-8000-000000000003 reference=eeeeeeee-0000-4000-8000-000000000001 name=\"m.txt\"]"
+  },
+  {
+   "attachments": true,
+   "enabled": true,
+   "expect": {
+    "attachments": [],
+    "calls": [
+     "dddddddd-0000-4000-8000-000000000004"
+    ],
+    "raised": false,
+    "split": {
+     "found": [
+      [
+       "dddddddd-0000-4000-8000-000000000004",
+       "eeeeeeee-0000-4000-8000-000000000001",
+       null
+      ]
+     ],
+     "text": "x"
+    },
+    "text": "x\n\nNot sent on WhatsApp: file (unavailable). It is in the Orkestr app."
+   },
+   "exports": [
+    {
+     "reference_id": "eeeeeeee-0000-4000-8000-000000000001",
+     "valid": true
+    }
+   ],
+   "manifests": {
+    "dddddddd-0000-4000-8000-000000000004": {
+     "conversation_id": "c0c0c0c0-0000-4000-8000-000000000001",
+     "manifest_id": "dddddddd-0000-4000-8000-000000000005",
+     "owner_id": "0a0a0a0a-0000-4000-8000-000000000001",
+     "references": [
+      {
+       "byte_length": 17,
+       "filename": "file-1.txt",
+       "media_type": "text/plain",
+       "message_id": null,
+       "reference_id": "eeeeeeee-0000-4000-8000-000000000001",
+       "sha256": "4eac5a7249ce633b396486d23709557d27241146ef991d99e5aa44ec51466cab",
+       "state": "available"
+      }
+     ],
+     "schema_version": 1
+    }
+   },
+   "name": "manifest_id_mismatch",
+   "text": "x\n[orkestr-attachment manifest=dddddddd-0000-4000-8000-000000000004 reference=eeeeeeee-0000-4000-8000-000000000001]"
+  },
+  {
+   "attachments": true,
+   "enabled": true,
+   "expect": {
+    "attachments": [],
+    "calls": [
+     "dddddddd-0000-4000-8000-000000000001"
+    ],
+    "raised": false,
+    "split": {
+     "found": [
+      [
+       "dddddddd-0000-4000-8000-000000000001",
+       "eeeeeeee-0000-4000-8000-000000000009",
+       "gone.txt"
+      ]
+     ],
+     "text": "x"
+    },
+    "text": "x\n\nNot sent on WhatsApp: gone.txt (unavailable). It is in the Orkestr app."
+   },
+   "exports": [],
+   "manifests": {
+    "dddddddd-0000-4000-8000-000000000001": {
+     "conversation_id": "c0c0c0c0-0000-4000-8000-000000000001",
+     "manifest_id": "dddddddd-0000-4000-8000-000000000001",
+     "owner_id": "0a0a0a0a-0000-4000-8000-000000000001",
+     "references": [
+      {
+       "byte_length": 17,
+       "filename": "file-1.txt",
+       "media_type": "text/plain",
+       "message_id": null,
+       "reference_id": "eeeeeeee-0000-4000-8000-000000000001",
+       "sha256": "4eac5a7249ce633b396486d23709557d27241146ef991d99e5aa44ec51466cab",
+       "state": "available"
+      },
+      {
+       "byte_length": 17,
+       "filename": "file-2.txt",
+       "media_type": "text/plain",
+       "message_id": null,
+       "reference_id": "eeeeeeee-0000-4000-8000-000000000002",
+       "sha256": "e381ef2a8f42e324a9678cce8c7989414b7a43cdbe33b2649c81aadb9e5ea3e0",
+       "state": "available"
+      }
+     ],
+     "schema_version": 1
+    }
+   },
+   "name": "reference_missing",
+   "text": "x\n[orkestr-attachment manifest=dddddddd-0000-4000-8000-000000000001 reference=eeeeeeee-0000-4000-8000-000000000009 name=\"gone.txt\"]"
+  },
+  {
+   "attachments": true,
+   "enabled": true,
+   "expect": {
+    "attachments": [],
+    "calls": [
+     "dddddddd-0000-4000-8000-000000000002"
+    ],
+    "raised": false,
+    "split": {
+     "found": [
+      [
+       "dddddddd-0000-4000-8000-000000000002",
+       "eeeeeeee-0000-4000-8000-000000000010",
+       null
+      ]
+     ],
+     "text": "x"
+    },
+    "text": "x\n\nNot sent on WhatsApp: file-10.txt (unavailable). It is in the Orkestr app."
+   },
+   "exports": [],
+   "manifests": {
+    "dddddddd-0000-4000-8000-000000000002": {
+     "conversation_id": "c0c0c0c0-0000-4000-8000-000000000001",
+     "manifest_id": "dddddddd-0000-4000-8000-000000000002",
+     "owner_id": "0a0a0a0a-0000-4000-8000-000000000001",
+     "references": [
+      {
+       "byte_length": 18,
+       "filename": "file-10.txt",
+       "media_type": "text/plain",
+       "message_id": null,
+       "reference_id": "eeeeeeee-0000-4000-8000-000000000010",
+       "sha256": "6f9fce908265749be7ea233a9ed503a42fe353515ba7cccee4c4d7c8034af654",
+       "state": "removed"
+      },
+      {
+       "byte_length": 18,
+       "filename": "a/b.txt",
+       "media_type": "text/plain",
+       "message_id": null,
+       "reference_id": "eeeeeeee-0000-4000-8000-000000000011",
+       "sha256": "98d6161c942445dbe49eb3f0c1fad59ad9c9e27a047630ea83249073ac1833df",
+       "state": "available"
+      },
+      {
+       "byte_length": 0,
+       "filename": "file-12.txt",
+       "media_type": "text/plain",
+       "message_id": null,
+       "reference_id": "eeeeeeee-0000-4000-8000-000000000012",
+       "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+       "state": "available"
+      },
+      {
+       "byte_length": 18,
+       "filename": "file-13.txt",
+       "media_type": "text/plain",
+       "message_id": null,
+       "reference_id": "eeeeeeee-0000-4000-8000-000000000013",
+       "sha256": "73B34CEBDEC6A106EB34C69DD05D6EBDDD15A5D32DB41AA0EA052DBC22B2FB42",
+       "state": "available"
+      },
+      {
+       "byte_length": 18,
+       "filename": " ",
+       "media_type": "text/plain",
+       "message_id": null,
+       "reference_id": "eeeeeeee-0000-4000-8000-000000000014",
+       "sha256": "853fd0e7187cade5dbbe14c90048f0a8e6c9723f4e286df6f240a5fd8d833ebd",
+       "state": "available"
+      },
+      {
+       "byte_length": 68157440,
+       "filename": "file-15.txt",
+       "media_type": "text/plain",
+       "message_id": null,
+       "reference_id": "eeeeeeee-0000-4000-8000-000000000015",
+       "sha256": "25631f11bd18756ec0029380ec886af0c8824dc6b2706bbdb1d9451c7cf45f42",
+       "state": "available"
+      },
+      {
+       "byte_length": 18,
+       "filename": "llllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllll",
+       "media_type": "text/plain",
+       "message_id": null,
+       "reference_id": "eeeeeeee-0000-4000-8000-000000000016",
+       "sha256": "46bd99c1367a01f821c58a3a7ce8b1f6308244fbbb386842d4f61f822f68c6ca",
+       "state": "available"
+      }
+     ],
+     "schema_version": 1
+    }
+   },
+   "name": "reference_removed",
+   "text": "x\n[orkestr-attachment manifest=dddddddd-0000-4000-8000-000000000002 reference=eeeeeeee-0000-4000-8000-000000000010]"
+  },
+  {
+   "attachments": true,
+   "enabled": true,
+   "expect": {
+    "attachments": [],
+    "calls": [
+     "dddddddd-0000-4000-8000-000000000002"
+    ],
+    "raised": false,
+    "split": {
+     "found": [
+      [
+       "dddddddd-0000-4000-8000-000000000002",
+       "eeeeeeee-0000-4000-8000-000000000011",
+       null
+      ]
+     ],
+     "text": "x"
+    },
+    "text": "x\n\nNot sent on WhatsApp: a/b.txt (unavailable). It is in the Orkestr app."
+   },
+   "exports": [],
+   "manifests": {
+    "dddddddd-0000-4000-8000-000000000002": {
+     "conversation_id": "c0c0c0c0-0000-4000-8000-000000000001",
+     "manifest_id": "dddddddd-0000-4000-8000-000000000002",
+     "owner_id": "0a0a0a0a-0000-4000-8000-000000000001",
+     "references": [
+      {
+       "byte_length": 18,
+       "filename": "file-10.txt",
+       "media_type": "text/plain",
+       "message_id": null,
+       "reference_id": "eeeeeeee-0000-4000-8000-000000000010",
+       "sha256": "6f9fce908265749be7ea233a9ed503a42fe353515ba7cccee4c4d7c8034af654",
+       "state": "removed"
+      },
+      {
+       "byte_length": 18,
+       "filename": "a/b.txt",
+       "media_type": "text/plain",
+       "message_id": null,
+       "reference_id": "eeeeeeee-0000-4000-8000-000000000011",
+       "sha256": "98d6161c942445dbe49eb3f0c1fad59ad9c9e27a047630ea83249073ac1833df",
+       "state": "available"
+      },
+      {
+       "byte_length": 0,
+       "filename": "file-12.txt",
+       "media_type": "text/plain",
+       "message_id": null,
+       "reference_id": "eeeeeeee-0000-4000-8000-000000000012",
+       "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+       "state": "available"
+      },
+      {
+       "byte_length": 18,
+       "filename": "file-13.txt",
+       "media_type": "text/plain",
+       "message_id": null,
+       "reference_id": "eeeeeeee-0000-4000-8000-000000000013",
+       "sha256": "73B34CEBDEC6A106EB34C69DD05D6EBDDD15A5D32DB41AA0EA052DBC22B2FB42",
+       "state": "available"
+      },
+      {
+       "byte_length": 18,
+       "filename": " ",
+       "media_type": "text/plain",
+       "message_id": null,
+       "reference_id": "eeeeeeee-0000-4000-8000-000000000014",
+       "sha256": "853fd0e7187cade5dbbe14c90048f0a8e6c9723f4e286df6f240a5fd8d833ebd",
+       "state": "available"
+      },
+      {
+       "byte_length": 68157440,
+       "filename": "file-15.txt",
+       "media_type": "text/plain",
+       "message_id": null,
+       "reference_id": "eeeeeeee-0000-4000-8000-000000000015",
+       "sha256": "25631f11bd18756ec0029380ec886af0c8824dc6b2706bbdb1d9451c7cf45f42",
+       "state": "available"
+      },
+      {
+       "byte_length": 18,
+       "filename": "llllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllll",
+       "media_type": "text/plain",
+       "message_id": null,
+       "reference_id": "eeeeeeee-0000-4000-8000-000000000016",
+       "sha256": "46bd99c1367a01f821c58a3a7ce8b1f6308244fbbb386842d4f61f822f68c6ca",
+       "state": "available"
+      }
+     ],
+     "schema_version": 1
+    }
+   },
+   "name": "reference_bad_name",
+   "text": "x\n[orkestr-attachment manifest=dddddddd-0000-4000-8000-000000000002 reference=eeeeeeee-0000-4000-8000-000000000011]"
+  },
+  {
+   "attachments": true,
+   "enabled": true,
+   "expect": {
+    "attachments": [],
+    "calls": [
+     "dddddddd-0000-4000-8000-000000000002"
+    ],
+    "raised": false,
+    "split": {
+     "found": [
+      [
+       "dddddddd-0000-4000-8000-000000000002",
+       "eeeeeeee-0000-4000-8000-000000000012",
+       null
+      ]
+     ],
+     "text": "x"
+    },
+    "text": "x\n\nNot sent on WhatsApp: file-12.txt (unavailable). It is in the Orkestr app."
+   },
+   "exports": [],
+   "manifests": {
+    "dddddddd-0000-4000-8000-000000000002": {
+     "conversation_id": "c0c0c0c0-0000-4000-8000-000000000001",
+     "manifest_id": "dddddddd-0000-4000-8000-000000000002",
+     "owner_id": "0a0a0a0a-0000-4000-8000-000000000001",
+     "references": [
+      {
+       "byte_length": 18,
+       "filename": "file-10.txt",
+       "media_type": "text/plain",
+       "message_id": null,
+       "reference_id": "eeeeeeee-0000-4000-8000-000000000010",
+       "sha256": "6f9fce908265749be7ea233a9ed503a42fe353515ba7cccee4c4d7c8034af654",
+       "state": "removed"
+      },
+      {
+       "byte_length": 18,
+       "filename": "a/b.txt",
+       "media_type": "text/plain",
+       "message_id": null,
+       "reference_id": "eeeeeeee-0000-4000-8000-000000000011",
+       "sha256": "98d6161c942445dbe49eb3f0c1fad59ad9c9e27a047630ea83249073ac1833df",
+       "state": "available"
+      },
+      {
+       "byte_length": 0,
+       "filename": "file-12.txt",
+       "media_type": "text/plain",
+       "message_id": null,
+       "reference_id": "eeeeeeee-0000-4000-8000-000000000012",
+       "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+       "state": "available"
+      },
+      {
+       "byte_length": 18,
+       "filename": "file-13.txt",
+       "media_type": "text/plain",
+       "message_id": null,
+       "reference_id": "eeeeeeee-0000-4000-8000-000000000013",
+       "sha256": "73B34CEBDEC6A106EB34C69DD05D6EBDDD15A5D32DB41AA0EA052DBC22B2FB42",
+       "state": "available"
+      },
+      {
+       "byte_length": 18,
+       "filename": " ",
+       "media_type": "text/plain",
+       "message_id": null,
+       "reference_id": "eeeeeeee-0000-4000-8000-000000000014",
+       "sha256": "853fd0e7187cade5dbbe14c90048f0a8e6c9723f4e286df6f240a5fd8d833ebd",
+       "state": "available"
+      },
+      {
+       "byte_length": 68157440,
+       "filename": "file-15.txt",
+       "media_type": "text/plain",
+       "message_id": null,
+       "reference_id": "eeeeeeee-0000-4000-8000-000000000015",
+       "sha256": "25631f11bd18756ec0029380ec886af0c8824dc6b2706bbdb1d9451c7cf45f42",
+       "state": "available"
+      },
+      {
+       "byte_length": 18,
+       "filename": "llllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllll",
+       "media_type": "text/plain",
+       "message_id": null,
+       "reference_id": "eeeeeeee-0000-4000-8000-000000000016",
+       "sha256": "46bd99c1367a01f821c58a3a7ce8b1f6308244fbbb386842d4f61f822f68c6ca",
+       "state": "available"
+      }
+     ],
+     "schema_version": 1
+    }
+   },
+   "name": "reference_empty",
+   "text": "x\n[orkestr-attachment manifest=dddddddd-0000-4000-8000-000000000002 reference=eeeeeeee-0000-4000-8000-000000000012]"
+  },
+  {
+   "attachments": true,
+   "enabled": true,
+   "expect": {
+    "attachments": [],
+    "calls": [
+     "dddddddd-0000-4000-8000-000000000002"
+    ],
+    "raised": false,
+    "split": {
+     "found": [
+      [
+       "dddddddd-0000-4000-8000-000000000002",
+       "eeeeeeee-0000-4000-8000-000000000013",
+       null
+      ]
+     ],
+     "text": "x"
+    },
+    "text": "x\n\nNot sent on WhatsApp: file-13.txt (unavailable). It is in the Orkestr app."
+   },
+   "exports": [],
+   "manifests": {
+    "dddddddd-0000-4000-8000-000000000002": {
+     "conversation_id": "c0c0c0c0-0000-4000-8000-000000000001",
+     "manifest_id": "dddddddd-0000-4000-8000-000000000002",
+     "owner_id": "0a0a0a0a-0000-4000-8000-000000000001",
+     "references": [
+      {
+       "byte_length": 18,
+       "filename": "file-10.txt",
+       "media_type": "text/plain",
+       "message_id": null,
+       "reference_id": "eeeeeeee-0000-4000-8000-000000000010",
+       "sha256": "6f9fce908265749be7ea233a9ed503a42fe353515ba7cccee4c4d7c8034af654",
+       "state": "removed"
+      },
+      {
+       "byte_length": 18,
+       "filename": "a/b.txt",
+       "media_type": "text/plain",
+       "message_id": null,
+       "reference_id": "eeeeeeee-0000-4000-8000-000000000011",
+       "sha256": "98d6161c942445dbe49eb3f0c1fad59ad9c9e27a047630ea83249073ac1833df",
+       "state": "available"
+      },
+      {
+       "byte_length": 0,
+       "filename": "file-12.txt",
+       "media_type": "text/plain",
+       "message_id": null,
+       "reference_id": "eeeeeeee-0000-4000-8000-000000000012",
+       "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+       "state": "available"
+      },
+      {
+       "byte_length": 18,
+       "filename": "file-13.txt",
+       "media_type": "text/plain",
+       "message_id": null,
+       "reference_id": "eeeeeeee-0000-4000-8000-000000000013",
+       "sha256": "73B34CEBDEC6A106EB34C69DD05D6EBDDD15A5D32DB41AA0EA052DBC22B2FB42",
+       "state": "available"
+      },
+      {
+       "byte_length": 18,
+       "filename": " ",
+       "media_type": "text/plain",
+       "message_id": null,
+       "reference_id": "eeeeeeee-0000-4000-8000-000000000014",
+       "sha256": "853fd0e7187cade5dbbe14c90048f0a8e6c9723f4e286df6f240a5fd8d833ebd",
+       "state": "available"
+      },
+      {
+       "byte_length": 68157440,
+       "filename": "file-15.txt",
+       "media_type": "text/plain",
+       "message_id": null,
+       "reference_id": "eeeeeeee-0000-4000-8000-000000000015",
+       "sha256": "25631f11bd18756ec0029380ec886af0c8824dc6b2706bbdb1d9451c7cf45f42",
+       "state": "available"
+      },
+      {
+       "byte_length": 18,
+       "filename": "llllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllll",
+       "media_type": "text/plain",
+       "message_id": null,
+       "reference_id": "eeeeeeee-0000-4000-8000-000000000016",
+       "sha256": "46bd99c1367a01f821c58a3a7ce8b1f6308244fbbb386842d4f61f822f68c6ca",
+       "state": "available"
+      }
+     ],
+     "schema_version": 1
+    }
+   },
+   "name": "reference_upper_digest",
+   "text": "x\n[orkestr-attachment manifest=dddddddd-0000-4000-8000-000000000002 reference=eeeeeeee-0000-4000-8000-000000000013]"
+  },
+  {
+   "attachments": true,
+   "enabled": true,
+   "expect": {
+    "attachments": [],
+    "calls": [
+     "dddddddd-0000-4000-8000-000000000002"
+    ],
+    "raised": false,
+    "split": {
+     "found": [
+      [
+       "dddddddd-0000-4000-8000-000000000002",
+       "eeeeeeee-0000-4000-8000-000000000015",
+       null
+      ]
+     ],
+     "text": "x"
+    },
+    "text": "x\n\nNot sent on WhatsApp: file-15.txt (over 64 MB). It is in the Orkestr app."
+   },
+   "exports": [],
+   "manifests": {
+    "dddddddd-0000-4000-8000-000000000002": {
+     "conversation_id": "c0c0c0c0-0000-4000-8000-000000000001",
+     "manifest_id": "dddddddd-0000-4000-8000-000000000002",
+     "owner_id": "0a0a0a0a-0000-4000-8000-000000000001",
+     "references": [
+      {
+       "byte_length": 18,
+       "filename": "file-10.txt",
+       "media_type": "text/plain",
+       "message_id": null,
+       "reference_id": "eeeeeeee-0000-4000-8000-000000000010",
+       "sha256": "6f9fce908265749be7ea233a9ed503a42fe353515ba7cccee4c4d7c8034af654",
+       "state": "removed"
+      },
+      {
+       "byte_length": 18,
+       "filename": "a/b.txt",
+       "media_type": "text/plain",
+       "message_id": null,
+       "reference_id": "eeeeeeee-0000-4000-8000-000000000011",
+       "sha256": "98d6161c942445dbe49eb3f0c1fad59ad9c9e27a047630ea83249073ac1833df",
+       "state": "available"
+      },
+      {
+       "byte_length": 0,
+       "filename": "file-12.txt",
+       "media_type": "text/plain",
+       "message_id": null,
+       "reference_id": "eeeeeeee-0000-4000-8000-000000000012",
+       "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+       "state": "available"
+      },
+      {
+       "byte_length": 18,
+       "filename": "file-13.txt",
+       "media_type": "text/plain",
+       "message_id": null,
+       "reference_id": "eeeeeeee-0000-4000-8000-000000000013",
+       "sha256": "73B34CEBDEC6A106EB34C69DD05D6EBDDD15A5D32DB41AA0EA052DBC22B2FB42",
+       "state": "available"
+      },
+      {
+       "byte_length": 18,
+       "filename": " ",
+       "media_type": "text/plain",
+       "message_id": null,
+       "reference_id": "eeeeeeee-0000-4000-8000-000000000014",
+       "sha256": "853fd0e7187cade5dbbe14c90048f0a8e6c9723f4e286df6f240a5fd8d833ebd",
+       "state": "available"
+      },
+      {
+       "byte_length": 68157440,
+       "filename": "file-15.txt",
+       "media_type": "text/plain",
+       "message_id": null,
+       "reference_id": "eeeeeeee-0000-4000-8000-000000000015",
+       "sha256": "25631f11bd18756ec0029380ec886af0c8824dc6b2706bbdb1d9451c7cf45f42",
+       "state": "available"
+      },
+      {
+       "byte_length": 18,
+       "filename": "llllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllll",
+       "media_type": "text/plain",
+       "message_id": null,
+       "reference_id": "eeeeeeee-0000-4000-8000-000000000016",
+       "sha256": "46bd99c1367a01f821c58a3a7ce8b1f6308244fbbb386842d4f61f822f68c6ca",
+       "state": "available"
+      }
+     ],
+     "schema_version": 1
+    }
+   },
+   "name": "reference_too_large",
+   "text": "x\n[orkestr-attachment manifest=dddddddd-0000-4000-8000-000000000002 reference=eeeeeeee-0000-4000-8000-000000000015]"
+  },
+  {
+   "attachments": true,
+   "enabled": true,
+   "expect": {
+    "attachments": [],
+    "calls": [
+     "dddddddd-0000-4000-8000-000000000002"
+    ],
+    "raised": false,
+    "split": {
+     "found": [
+      [
+       "dddddddd-0000-4000-8000-000000000002",
+       "eeeeeeee-0000-4000-8000-000000000016",
+       null
+      ]
+     ],
+     "text": "x"
+    },
+    "text": "x\n\nNot sent on WhatsApp: llllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllll (unavailable). It is in the Orkestr app."
+   },
+   "exports": [],
+   "manifests": {
+    "dddddddd-0000-4000-8000-000000000002": {
+     "conversation_id": "c0c0c0c0-0000-4000-8000-000000000001",
+     "manifest_id": "dddddddd-0000-4000-8000-000000000002",
+     "owner_id": "0a0a0a0a-0000-4000-8000-000000000001",
+     "references": [
+      {
+       "byte_length": 18,
+       "filename": "file-10.txt",
+       "media_type": "text/plain",
+       "message_id": null,
+       "reference_id": "eeeeeeee-0000-4000-8000-000000000010",
+       "sha256": "6f9fce908265749be7ea233a9ed503a42fe353515ba7cccee4c4d7c8034af654",
+       "state": "removed"
+      },
+      {
+       "byte_length": 18,
+       "filename": "a/b.txt",
+       "media_type": "text/plain",
+       "message_id": null,
+       "reference_id": "eeeeeeee-0000-4000-8000-000000000011",
+       "sha256": "98d6161c942445dbe49eb3f0c1fad59ad9c9e27a047630ea83249073ac1833df",
+       "state": "available"
+      },
+      {
+       "byte_length": 0,
+       "filename": "file-12.txt",
+       "media_type": "text/plain",
+       "message_id": null,
+       "reference_id": "eeeeeeee-0000-4000-8000-000000000012",
+       "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+       "state": "available"
+      },
+      {
+       "byte_length": 18,
+       "filename": "file-13.txt",
+       "media_type": "text/plain",
+       "message_id": null,
+       "reference_id": "eeeeeeee-0000-4000-8000-000000000013",
+       "sha256": "73B34CEBDEC6A106EB34C69DD05D6EBDDD15A5D32DB41AA0EA052DBC22B2FB42",
+       "state": "available"
+      },
+      {
+       "byte_length": 18,
+       "filename": " ",
+       "media_type": "text/plain",
+       "message_id": null,
+       "reference_id": "eeeeeeee-0000-4000-8000-000000000014",
+       "sha256": "853fd0e7187cade5dbbe14c90048f0a8e6c9723f4e286df6f240a5fd8d833ebd",
+       "state": "available"
+      },
+      {
+       "byte_length": 68157440,
+       "filename": "file-15.txt",
+       "media_type": "text/plain",
+       "message_id": null,
+       "reference_id": "eeeeeeee-0000-4000-8000-000000000015",
+       "sha256": "25631f11bd18756ec0029380ec886af0c8824dc6b2706bbdb1d9451c7cf45f42",
+       "state": "available"
+      },
+      {
+       "byte_length": 18,
+       "filename": "llllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllll",
+       "media_type": "text/plain",
+       "message_id": null,
+       "reference_id": "eeeeeeee-0000-4000-8000-000000000016",
+       "sha256": "46bd99c1367a01f821c58a3a7ce8b1f6308244fbbb386842d4f61f822f68c6ca",
+       "state": "available"
+      }
+     ],
+     "schema_version": 1
+    }
+   },
+   "name": "reference_long_name",
+   "text": "x\n[orkestr-attachment manifest=dddddddd-0000-4000-8000-000000000002 reference=eeeeeeee-0000-4000-8000-000000000016]"
+  },
+  {
+   "attachments": true,
+   "enabled": true,
+   "expect": {
+    "attachments": [],
+    "calls": [
+     "dddddddd-0000-4000-8000-000000000002"
+    ],
+    "raised": false,
+    "split": {
+     "found": [
+      [
+       "dddddddd-0000-4000-8000-000000000002",
+       "eeeeeeee-0000-4000-8000-000000000014",
+       null
+      ]
+     ],
+     "text": "x"
+    },
+    "text": "x\n\nNot sent on WhatsApp: file (unavailable). It is in the Orkestr app."
+   },
+   "exports": [],
+   "manifests": {
+    "dddddddd-0000-4000-8000-000000000002": {
+     "conversation_id": "c0c0c0c0-0000-4000-8000-000000000001",
+     "manifest_id": "dddddddd-0000-4000-8000-000000000002",
+     "owner_id": "0a0a0a0a-0000-4000-8000-000000000001",
+     "references": [
+      {
+       "byte_length": 18,
+       "filename": "file-10.txt",
+       "media_type": "text/plain",
+       "message_id": null,
+       "reference_id": "eeeeeeee-0000-4000-8000-000000000010",
+       "sha256": "6f9fce908265749be7ea233a9ed503a42fe353515ba7cccee4c4d7c8034af654",
+       "state": "removed"
+      },
+      {
+       "byte_length": 18,
+       "filename": "a/b.txt",
+       "media_type": "text/plain",
+       "message_id": null,
+       "reference_id": "eeeeeeee-0000-4000-8000-000000000011",
+       "sha256": "98d6161c942445dbe49eb3f0c1fad59ad9c9e27a047630ea83249073ac1833df",
+       "state": "available"
+      },
+      {
+       "byte_length": 0,
+       "filename": "file-12.txt",
+       "media_type": "text/plain",
+       "message_id": null,
+       "reference_id": "eeeeeeee-0000-4000-8000-000000000012",
+       "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+       "state": "available"
+      },
+      {
+       "byte_length": 18,
+       "filename": "file-13.txt",
+       "media_type": "text/plain",
+       "message_id": null,
+       "reference_id": "eeeeeeee-0000-4000-8000-000000000013",
+       "sha256": "73B34CEBDEC6A106EB34C69DD05D6EBDDD15A5D32DB41AA0EA052DBC22B2FB42",
+       "state": "available"
+      },
+      {
+       "byte_length": 18,
+       "filename": " ",
+       "media_type": "text/plain",
+       "message_id": null,
+       "reference_id": "eeeeeeee-0000-4000-8000-000000000014",
+       "sha256": "853fd0e7187cade5dbbe14c90048f0a8e6c9723f4e286df6f240a5fd8d833ebd",
+       "state": "available"
+      },
+      {
+       "byte_length": 68157440,
+       "filename": "file-15.txt",
+       "media_type": "text/plain",
+       "message_id": null,
+       "reference_id": "eeeeeeee-0000-4000-8000-000000000015",
+       "sha256": "25631f11bd18756ec0029380ec886af0c8824dc6b2706bbdb1d9451c7cf45f42",
+       "state": "available"
+      },
+      {
+       "byte_length": 18,
+       "filename": "llllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllll",
+       "media_type": "text/plain",
+       "message_id": null,
+       "reference_id": "eeeeeeee-0000-4000-8000-000000000016",
+       "sha256": "46bd99c1367a01f821c58a3a7ce8b1f6308244fbbb386842d4f61f822f68c6ca",
+       "state": "available"
+      }
+     ],
+     "schema_version": 1
+    }
+   },
+   "name": "blank_filename_missing_copy",
+   "text": "x\n[orkestr-attachment manifest=dddddddd-0000-4000-8000-000000000002 reference=eeeeeeee-0000-4000-8000-000000000014]"
+  },
+  {
+   "attachments": true,
+   "enabled": true,
+   "expect": {
+    "attachments": [
+     {
+      "filename": " ",
+      "id": "eeeeeeee-0000-4000-8000-000000000014",
+      "mimetype": "text/plain",
+      "sha256": "853fd0e7187cade5dbbe14c90048f0a8e6c9723f4e286df6f240a5fd8d833ebd",
+      "size": 18
+     }
+    ],
+    "calls": [
+     "dddddddd-0000-4000-8000-000000000002"
+    ],
+    "raised": false,
+    "split": {
+     "found": [
+      [
+       "dddddddd-0000-4000-8000-000000000002",
+       "eeeeeeee-0000-4000-8000-000000000014",
+       null
+      ]
+     ],
+     "text": "x"
+    },
+    "text": "x"
+   },
+   "exports": [
+    {
+     "reference_id": "eeeeeeee-0000-4000-8000-000000000014",
+     "valid": true
+    }
+   ],
+   "manifests": {
+    "dddddddd-0000-4000-8000-000000000002": {
+     "conversation_id": "c0c0c0c0-0000-4000-8000-000000000001",
+     "manifest_id": "dddddddd-0000-4000-8000-000000000002",
+     "owner_id": "0a0a0a0a-0000-4000-8000-000000000001",
+     "references": [
+      {
+       "byte_length": 18,
+       "filename": "file-10.txt",
+       "media_type": "text/plain",
+       "message_id": null,
+       "reference_id": "eeeeeeee-0000-4000-8000-000000000010",
+       "sha256": "6f9fce908265749be7ea233a9ed503a42fe353515ba7cccee4c4d7c8034af654",
+       "state": "removed"
+      },
+      {
+       "byte_length": 18,
+       "filename": "a/b.txt",
+       "media_type": "text/plain",
+       "message_id": null,
+       "reference_id": "eeeeeeee-0000-4000-8000-000000000011",
+       "sha256": "98d6161c942445dbe49eb3f0c1fad59ad9c9e27a047630ea83249073ac1833df",
+       "state": "available"
+      },
+      {
+       "byte_length": 0,
+       "filename": "file-12.txt",
+       "media_type": "text/plain",
+       "message_id": null,
+       "reference_id": "eeeeeeee-0000-4000-8000-000000000012",
+       "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+       "state": "available"
+      },
+      {
+       "byte_length": 18,
+       "filename": "file-13.txt",
+       "media_type": "text/plain",
+       "message_id": null,
+       "reference_id": "eeeeeeee-0000-4000-8000-000000000013",
+       "sha256": "73B34CEBDEC6A106EB34C69DD05D6EBDDD15A5D32DB41AA0EA052DBC22B2FB42",
+       "state": "available"
+      },
+      {
+       "byte_length": 18,
+       "filename": " ",
+       "media_type": "text/plain",
+       "message_id": null,
+       "reference_id": "eeeeeeee-0000-4000-8000-000000000014",
+       "sha256": "853fd0e7187cade5dbbe14c90048f0a8e6c9723f4e286df6f240a5fd8d833ebd",
+       "state": "available"
+      },
+      {
+       "byte_length": 68157440,
+       "filename": "file-15.txt",
+       "media_type": "text/plain",
+       "message_id": null,
+       "reference_id": "eeeeeeee-0000-4000-8000-000000000015",
+       "sha256": "25631f11bd18756ec0029380ec886af0c8824dc6b2706bbdb1d9451c7cf45f42",
+       "state": "available"
+      },
+      {
+       "byte_length": 18,
+       "filename": "llllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllll",
+       "media_type": "text/plain",
+       "message_id": null,
+       "reference_id": "eeeeeeee-0000-4000-8000-000000000016",
+       "sha256": "46bd99c1367a01f821c58a3a7ce8b1f6308244fbbb386842d4f61f822f68c6ca",
+       "state": "available"
+      }
+     ],
+     "schema_version": 1
+    }
+   },
+   "name": "blank_filename_sent",
+   "text": "x\n[orkestr-attachment manifest=dddddddd-0000-4000-8000-000000000002 reference=eeeeeeee-0000-4000-8000-000000000014]"
+  },
+  {
+   "attachments": true,
+   "enabled": true,
+   "expect": {
+    "attachments": [
+     {
+      "filename": "file-20.txt",
+      "id": "eeeeeeee-0000-4000-8000-000000000020",
+      "mimetype": "text/plain",
+      "sha256": "80a3721188e40218b08b26776bc53bdae81e4784fff71d71450a197319cba113",
+      "size": 41943040
+     }
+    ],
+    "calls": [
+     "dddddddd-0000-4000-8000-000000000006"
+    ],
+    "raised": false,
+    "split": {
+     "found": [
+      [
+       "dddddddd-0000-4000-8000-000000000006",
+       "eeeeeeee-0000-4000-8000-000000000020",
+       null
+      ],
+      [
+       "dddddddd-0000-4000-8000-000000000006",
+       "eeeeeeee-0000-4000-8000-000000000021",
+       null
+      ]
+     ],
+     "text": "Big:"
+    },
+    "text": "Big:\n\nNot sent on WhatsApp: file-21.txt (over 64 MB). It is in the Orkestr app."
+   },
+   "exports": [
+    {
+     "reference_id": "eeeeeeee-0000-4000-8000-000000000020",
+     "valid": true
+    }
+   ],
+   "manifests": {
+    "dddddddd-0000-4000-8000-000000000006": {
+     "conversation_id": "c0c0c0c0-0000-4000-8000-000000000001",
+     "manifest_id": "dddddddd-0000-4000-8000-000000000006",
+     "owner_id": "0a0a0a0a-0000-4000-8000-000000000001",
+     "references": [
+      {
+       "byte_length": 41943040,
+       "filename": "file-20.txt",
+       "media_type": "text/plain",
+       "message_id": null,
+       "reference_id": "eeeeeeee-0000-4000-8000-000000000020",
+       "sha256": "80a3721188e40218b08b26776bc53bdae81e4784fff71d71450a197319cba113",
+       "state": "available"
+      },
+      {
+       "byte_length": 31457280,
+       "filename": "file-21.txt",
+       "media_type": "text/plain",
+       "message_id": null,
+       "reference_id": "eeeeeeee-0000-4000-8000-000000000021",
+       "sha256": "75c91b29d5522c8a97c779e50bc33f11e07ed37b2baa31c8c727016e92915c1d",
+       "state": "available"
+      }
+     ],
+     "schema_version": 1
+    }
+   },
+   "name": "total_over_limit",
+   "text": "Big:\n[orkestr-attachment manifest=dddddddd-0000-4000-8000-000000000006 reference=eeeeeeee-0000-4000-8000-000000000020]\n[orkestr-attachment manifest=dddddddd-0000-4000-8000-000000000006 reference=eeeeeeee-0000-4000-8000-000000000021]"
+  },
+  {
+   "attachments": true,
+   "enabled": true,
+   "expect": {
+    "attachments": [],
+    "calls": [
+     "dddddddd-0000-4000-8000-000000000001"
+    ],
+    "raised": false,
+    "split": {
+     "found": [
+      [
+       "dddddddd-0000-4000-8000-000000000001",
+       "eeeeeeee-0000-4000-8000-000000000001",
+       null
+      ]
+     ],
+     "text": "x"
+    },
+    "text": "x\n\nNot sent on WhatsApp: file-1.txt (unavailable). It is in the Orkestr app."
+   },
+   "exports": [],
+   "manifests": {
+    "dddddddd-0000-4000-8000-000000000001": {
+     "conversation_id": "c0c0c0c0-0000-4000-8000-000000000001",
+     "manifest_id": "dddddddd-0000-4000-8000-000000000001",
+     "owner_id": "0a0a0a0a-0000-4000-8000-000000000001",
+     "references": [
+      {
+       "byte_length": 17,
+       "filename": "file-1.txt",
+       "media_type": "text/plain",
+       "message_id": null,
+       "reference_id": "eeeeeeee-0000-4000-8000-000000000001",
+       "sha256": "4eac5a7249ce633b396486d23709557d27241146ef991d99e5aa44ec51466cab",
+       "state": "available"
+      },
+      {
+       "byte_length": 17,
+       "filename": "file-2.txt",
+       "media_type": "text/plain",
+       "message_id": null,
+       "reference_id": "eeeeeeee-0000-4000-8000-000000000002",
+       "sha256": "e381ef2a8f42e324a9678cce8c7989414b7a43cdbe33b2649c81aadb9e5ea3e0",
+       "state": "available"
+      }
+     ],
+     "schema_version": 1
+    }
+   },
+   "name": "copy_missing",
+   "text": "x\n[orkestr-attachment manifest=dddddddd-0000-4000-8000-000000000001 reference=eeeeeeee-0000-4000-8000-000000000001]"
+  },
+  {
+   "attachments": true,
+   "enabled": true,
+   "expect": {
+    "attachments": [],
+    "calls": [
+     "dddddddd-0000-4000-8000-000000000001"
+    ],
+    "raised": false,
+    "split": {
+     "found": [
+      [
+       "dddddddd-0000-4000-8000-000000000001",
+       "eeeeeeee-0000-4000-8000-000000000001",
+       null
+      ]
+     ],
+     "text": "x"
+    },
+    "text": "x\n\nNot sent on WhatsApp: file-1.txt (unavailable). It is in the Orkestr app."
+   },
+   "exports": [
+    {
+     "reference_id": "eeeeeeee-0000-4000-8000-000000000001",
+     "valid": false
+    }
+   ],
+   "manifests": {
+    "dddddddd-0000-4000-8000-000000000001": {
+     "conversation_id": "c0c0c0c0-0000-4000-8000-000000000001",
+     "manifest_id": "dddddddd-0000-4000-8000-000000000001",
+     "owner_id": "0a0a0a0a-0000-4000-8000-000000000001",
+     "references": [
+      {
+       "byte_length": 17,
+       "filename": "file-1.txt",
+       "media_type": "text/plain",
+       "message_id": null,
+       "reference_id": "eeeeeeee-0000-4000-8000-000000000001",
+       "sha256": "4eac5a7249ce633b396486d23709557d27241146ef991d99e5aa44ec51466cab",
+       "state": "available"
+      },
+      {
+       "byte_length": 17,
+       "filename": "file-2.txt",
+       "media_type": "text/plain",
+       "message_id": null,
+       "reference_id": "eeeeeeee-0000-4000-8000-000000000002",
+       "sha256": "e381ef2a8f42e324a9678cce8c7989414b7a43cdbe33b2649c81aadb9e5ea3e0",
+       "state": "available"
+      }
+     ],
+     "schema_version": 1
+    }
+   },
+   "name": "copy_wrong_bytes",
+   "text": "x\n[orkestr-attachment manifest=dddddddd-0000-4000-8000-000000000001 reference=eeeeeeee-0000-4000-8000-000000000001]"
+  },
+  {
+   "attachments": true,
+   "enabled": true,
+   "expect": {
+    "attachments": [
+     {
+      "filename": "file-30.txt",
+      "id": "eeeeeeee-0000-4000-8000-000000000030",
+      "mimetype": "text/plain",
+      "sha256": "e0b792c17f56b813fb3dbe567e37610046e4fa4d20add380559f23594a4e9f36",
+      "size": 18
+     },
+     {
+      "filename": "file-31.txt",
+      "id": "eeeeeeee-0000-4000-8000-000000000031",
+      "mimetype": "text/plain",
+      "sha256": "e4a99794d5b508afa35c5c26675c03b5c9f36a884b12b234161abbe0e2c40a8a",
+      "size": 18
+     },
+     {
+      "filename": "file-32.txt",
+      "id": "eeeeeeee-0000-4000-8000-000000000032",
+      "mimetype": "text/plain",
+      "sha256": "afced27a7b3bbc3b78a447d5502fab102740a498569dff8a742a2beadf2664c8",
+      "size": 18
+     },
+     {
+      "filename": "file-33.txt",
+      "id": "eeeeeeee-0000-4000-8000-000000000033",
+      "mimetype": "text/plain",
+      "sha256": "78ef3ae2ec45f0ed15bfc51e5a671667c6999d351f7474cb7c5ee497ece40c59",
+      "size": 18
+     },
+     {
+      "filename": "file-34.txt",
+      "id": "eeeeeeee-0000-4000-8000-000000000034",
+      "mimetype": "text/plain",
+      "sha256": "3ede9a5f10a9b7097fada0ccd6ded8d2725eefaa396d056ae285a5f82bd43227",
+      "size": 18
+     },
+     {
+      "filename": "file-35.txt",
+      "id": "eeeeeeee-0000-4000-8000-000000000035",
+      "mimetype": "text/plain",
+      "sha256": "8e5d004dbb05184069c17c16db06df66e2b3461c7e52900eb20914936d8389aa",
+      "size": 18
+     },
+     {
+      "filename": "file-36.txt",
+      "id": "eeeeeeee-0000-4000-8000-000000000036",
+      "mimetype": "text/plain",
+      "sha256": "35726adf96a6ba9efd3dd74400f3dfd47c5f49dfadaa6f7459432804df0fcd5b",
+      "size": 18
+     },
+     {
+      "filename": "file-37.txt",
+      "id": "eeeeeeee-0000-4000-8000-000000000037",
+      "mimetype": "text/plain",
+      "sha256": "c4ae6e3f9b208b004dac3ff60466c6a847da7ceba0af4ba30b0a831bb9d25c72",
+      "size": 18
+     }
+    ],
+    "calls": [
+     "dddddddd-0000-4000-8000-000000000008"
+    ],
+    "raised": false,
+    "split": {
+     "found": [
+      [
+       "dddddddd-0000-4000-8000-000000000008",
+       "eeeeeeee-0000-4000-8000-000000000030",
+       null
+      ],
+      [
+       "dddddddd-0000-4000-8000-000000000008",
+       "eeeeeeee-0000-4000-8000-000000000031",
+       null
+      ],
+      [
+       "dddddddd-0000-4000-8000-000000000008",
+       "eeeeeeee-0000-4000-8000-000000000032",
+       null
+      ],
+      [
+       "dddddddd-0000-4000-8000-000000000008",
+       "eeeeeeee-0000-4000-8000-000000000033",
+       null
+      ],
+      [
+       "dddddddd-0000-4000-8000-000000000008",
+       "eeeeeeee-0000-4000-8000-000000000034",
+       null
+      ],
+      [
+       "dddddddd-0000-4000-8000-000000000008",
+       "eeeeeeee-0000-4000-8000-000000000035",
+       null
+      ],
+      [
+       "dddddddd-0000-4000-8000-000000000008",
+       "eeeeeeee-0000-4000-8000-000000000036",
+       null
+      ],
+      [
+       "dddddddd-0000-4000-8000-000000000008",
+       "eeeeeeee-0000-4000-8000-000000000037",
+       null
+      ],
+      [
+       "dddddddd-0000-4000-8000-000000000008",
+       "eeeeeeee-0000-4000-8000-000000000038",
+       null
+      ]
+     ],
+     "text": "Many:"
+    },
+    "text": "Many:\n\nNot sent on WhatsApp: file (more than 8 files). It is in the Orkestr app."
+   },
+   "exports": [
+    {
+     "reference_id": "eeeeeeee-0000-4000-8000-000000000030",
+     "valid": true
+    },
+    {
+     "reference_id": "eeeeeeee-0000-4000-8000-000000000031",
+     "valid": true
+    },
+    {
+     "reference_id": "eeeeeeee-0000-4000-8000-000000000032",
+     "valid": true
+    },
+    {
+     "reference_id": "eeeeeeee-0000-4000-8000-000000000033",
+     "valid": true
+    },
+    {
+     "reference_id": "eeeeeeee-0000-4000-8000-000000000034",
+     "valid": true
+    },
+    {
+     "reference_id": "eeeeeeee-0000-4000-8000-000000000035",
+     "valid": true
+    },
+    {
+     "reference_id": "eeeeeeee-0000-4000-8000-000000000036",
+     "valid": true
+    },
+    {
+     "reference_id": "eeeeeeee-0000-4000-8000-000000000037",
+     "valid": true
+    },
+    {
+     "reference_id": "eeeeeeee-0000-4000-8000-000000000038",
+     "valid": true
+    }
+   ],
+   "manifests": {
+    "dddddddd-0000-4000-8000-000000000008": {
+     "conversation_id": "c0c0c0c0-0000-4000-8000-000000000001",
+     "manifest_id": "dddddddd-0000-4000-8000-000000000008",
+     "owner_id": "0a0a0a0a-0000-4000-8000-000000000001",
+     "references": [
+      {
+       "byte_length": 18,
+       "filename": "file-30.txt",
+       "media_type": "text/plain",
+       "message_id": null,
+       "reference_id": "eeeeeeee-0000-4000-8000-000000000030",
+       "sha256": "e0b792c17f56b813fb3dbe567e37610046e4fa4d20add380559f23594a4e9f36",
+       "state": "available"
+      },
+      {
+       "byte_length": 18,
+       "filename": "file-31.txt",
+       "media_type": "text/plain",
+       "message_id": null,
+       "reference_id": "eeeeeeee-0000-4000-8000-000000000031",
+       "sha256": "e4a99794d5b508afa35c5c26675c03b5c9f36a884b12b234161abbe0e2c40a8a",
+       "state": "available"
+      },
+      {
+       "byte_length": 18,
+       "filename": "file-32.txt",
+       "media_type": "text/plain",
+       "message_id": null,
+       "reference_id": "eeeeeeee-0000-4000-8000-000000000032",
+       "sha256": "afced27a7b3bbc3b78a447d5502fab102740a498569dff8a742a2beadf2664c8",
+       "state": "available"
+      },
+      {
+       "byte_length": 18,
+       "filename": "file-33.txt",
+       "media_type": "text/plain",
+       "message_id": null,
+       "reference_id": "eeeeeeee-0000-4000-8000-000000000033",
+       "sha256": "78ef3ae2ec45f0ed15bfc51e5a671667c6999d351f7474cb7c5ee497ece40c59",
+       "state": "available"
+      },
+      {
+       "byte_length": 18,
+       "filename": "file-34.txt",
+       "media_type": "text/plain",
+       "message_id": null,
+       "reference_id": "eeeeeeee-0000-4000-8000-000000000034",
+       "sha256": "3ede9a5f10a9b7097fada0ccd6ded8d2725eefaa396d056ae285a5f82bd43227",
+       "state": "available"
+      },
+      {
+       "byte_length": 18,
+       "filename": "file-35.txt",
+       "media_type": "text/plain",
+       "message_id": null,
+       "reference_id": "eeeeeeee-0000-4000-8000-000000000035",
+       "sha256": "8e5d004dbb05184069c17c16db06df66e2b3461c7e52900eb20914936d8389aa",
+       "state": "available"
+      },
+      {
+       "byte_length": 18,
+       "filename": "file-36.txt",
+       "media_type": "text/plain",
+       "message_id": null,
+       "reference_id": "eeeeeeee-0000-4000-8000-000000000036",
+       "sha256": "35726adf96a6ba9efd3dd74400f3dfd47c5f49dfadaa6f7459432804df0fcd5b",
+       "state": "available"
+      },
+      {
+       "byte_length": 18,
+       "filename": "file-37.txt",
+       "media_type": "text/plain",
+       "message_id": null,
+       "reference_id": "eeeeeeee-0000-4000-8000-000000000037",
+       "sha256": "c4ae6e3f9b208b004dac3ff60466c6a847da7ceba0af4ba30b0a831bb9d25c72",
+       "state": "available"
+      },
+      {
+       "byte_length": 18,
+       "filename": "file-38.txt",
+       "media_type": "text/plain",
+       "message_id": null,
+       "reference_id": "eeeeeeee-0000-4000-8000-000000000038",
+       "sha256": "15c898941aabff89f30d4f353d0198176f006fcd65f24213292da39750d29516",
+       "state": "available"
+      }
+     ],
+     "schema_version": 1
+    }
+   },
+   "name": "nine_files",
+   "text": "Many:\n[orkestr-attachment manifest=dddddddd-0000-4000-8000-000000000008 reference=eeeeeeee-0000-4000-8000-000000000030]\n[orkestr-attachment manifest=dddddddd-0000-4000-8000-000000000008 reference=eeeeeeee-0000-4000-8000-000000000031]\n[orkestr-attachment manifest=dddddddd-0000-4000-8000-000000000008 reference=eeeeeeee-0000-4000-8000-000000000032]\n[orkestr-attachment manifest=dddddddd-0000-4000-8000-000000000008 reference=eeeeeeee-0000-4000-8000-000000000033]\n[orkestr-attachment manifest=dddddddd-0000-4000-8000-000000000008 reference=eeeeeeee-0000-4000-8000-000000000034]\n[orkestr-attachment manifest=dddddddd-0000-4000-8000-000000000008 reference=eeeeeeee-0000-4000-8000-000000000035]\n[orkestr-attachment manifest=dddddddd-0000-4000-8000-000000000008 reference=eeeeeeee-0000-4000-8000-000000000036]\n[orkestr-attachment manifest=dddddddd-0000-4000-8000-000000000008 reference=eeeeeeee-0000-4000-8000-000000000037]\n[orkestr-attachment manifest=dddddddd-0000-4000-8000-000000000008 reference=eeeeeeee-0000-4000-8000-000000000038]"
+  },
+  {
+   "attachments": true,
+   "enabled": false,
+   "expect": {
+    "attachments": [],
+    "calls": [],
+    "raised": false,
+    "split": {
+     "found": [
+      [
+       "dddddddd-0000-4000-8000-000000000001",
+       "eeeeeeee-0000-4000-8000-000000000001",
+       null
+      ],
+      [
+       "dddddddd-0000-4000-8000-000000000001",
+       "eeeeeeee-0000-4000-8000-000000000002",
+       "second.txt"
+      ]
+     ],
+     "text": "x"
+    },
+    "text": "x\n\nNot sent on WhatsApp: file (sending files is paused). It is in the Orkestr app.\nNot sent on WhatsApp: second.txt (sending files is paused). It is in the Orkestr app."
+   },
+   "exports": [
+    {
+     "reference_id": "eeeeeeee-0000-4000-8000-000000000001",
+     "valid": true
+    }
+   ],
+   "manifests": {
+    "dddddddd-0000-4000-8000-000000000001": {
+     "conversation_id": "c0c0c0c0-0000-4000-8000-000000000001",
+     "manifest_id": "dddddddd-0000-4000-8000-000000000001",
+     "owner_id": "0a0a0a0a-0000-4000-8000-000000000001",
+     "references": [
+      {
+       "byte_length": 17,
+       "filename": "file-1.txt",
+       "media_type": "text/plain",
+       "message_id": null,
+       "reference_id": "eeeeeeee-0000-4000-8000-000000000001",
+       "sha256": "4eac5a7249ce633b396486d23709557d27241146ef991d99e5aa44ec51466cab",
+       "state": "available"
+      },
+      {
+       "byte_length": 17,
+       "filename": "file-2.txt",
+       "media_type": "text/plain",
+       "message_id": null,
+       "reference_id": "eeeeeeee-0000-4000-8000-000000000002",
+       "sha256": "e381ef2a8f42e324a9678cce8c7989414b7a43cdbe33b2649c81aadb9e5ea3e0",
+       "state": "available"
+      }
+     ],
+     "schema_version": 1
+    }
+   },
+   "name": "paused",
+   "text": "x\n[orkestr-attachment manifest=dddddddd-0000-4000-8000-000000000001 reference=eeeeeeee-0000-4000-8000-000000000001]\n[orkestr-attachment manifest=dddddddd-0000-4000-8000-000000000001 reference=eeeeeeee-0000-4000-8000-000000000002 name=\"second.txt\"]"
+  },
+  {
+   "attachments": false,
+   "enabled": true,
+   "expect": {
+    "attachments": [],
+    "calls": [],
+    "raised": false,
+    "split": {
+     "found": [
+      [
+       "dddddddd-0000-4000-8000-000000000001",
+       "eeeeeeee-0000-4000-8000-000000000002",
+       "second.txt"
+      ]
+     ],
+     "text": "x"
+    },
+    "text": "x\n\nNot sent on WhatsApp: second.txt (this chat takes no files). It is in the Orkestr app."
+   },
+   "exports": [
+    {
+     "reference_id": "eeeeeeee-0000-4000-8000-000000000002",
+     "valid": true
+    }
+   ],
+   "manifests": {
+    "dddddddd-0000-4000-8000-000000000001": {
+     "conversation_id": "c0c0c0c0-0000-4000-8000-000000000001",
+     "manifest_id": "dddddddd-0000-4000-8000-000000000001",
+     "owner_id": "0a0a0a0a-0000-4000-8000-000000000001",
+     "references": [
+      {
+       "byte_length": 17,
+       "filename": "file-1.txt",
+       "media_type": "text/plain",
+       "message_id": null,
+       "reference_id": "eeeeeeee-0000-4000-8000-000000000001",
+       "sha256": "4eac5a7249ce633b396486d23709557d27241146ef991d99e5aa44ec51466cab",
+       "state": "available"
+      },
+      {
+       "byte_length": 17,
+       "filename": "file-2.txt",
+       "media_type": "text/plain",
+       "message_id": null,
+       "reference_id": "eeeeeeee-0000-4000-8000-000000000002",
+       "sha256": "e381ef2a8f42e324a9678cce8c7989414b7a43cdbe33b2649c81aadb9e5ea3e0",
+       "state": "available"
+      }
+     ],
+     "schema_version": 1
+    }
+   },
+   "name": "no_files_binding",
+   "text": "x\n[orkestr-attachment manifest=dddddddd-0000-4000-8000-000000000001 reference=eeeeeeee-0000-4000-8000-000000000002 name=\"second.txt\"]"
+  },
+  {
+   "attachments": true,
+   "enabled": true,
+   "expect": {
+    "calls": [
+     "dddddddd-0000-4000-8000-000000000001"
+    ],
+    "error": "unexpected_status:503",
+    "raised": true,
+    "split": {
+     "found": [
+      [
+       "dddddddd-0000-4000-8000-000000000001",
+       "eeeeeeee-0000-4000-8000-000000000001",
+       null
+      ]
+     ],
+     "text": "x"
+    }
+   },
+   "exports": [],
+   "manifests": {
+    "dddddddd-0000-4000-8000-000000000001": "transient"
+   },
+   "name": "transient_raises",
+   "text": "x\n[orkestr-attachment manifest=dddddddd-0000-4000-8000-000000000001 reference=eeeeeeee-0000-4000-8000-000000000001]"
+  },
+  {
+   "attachments": true,
+   "enabled": true,
+   "expect": {
+    "calls": [
+     "dddddddd-0000-4000-8000-000000000001",
+     "dddddddd-0000-4000-8000-000000000007"
+    ],
+    "error": "unexpected_status:503",
+    "raised": true,
+    "split": {
+     "found": [
+      [
+       "dddddddd-0000-4000-8000-000000000001",
+       "eeeeeeee-0000-4000-8000-000000000001",
+       null
+      ],
+      [
+       "dddddddd-0000-4000-8000-000000000007",
+       "eeeeeeee-0000-4000-8000-000000000007",
+       null
+      ]
+     ],
+     "text": "x"
+    }
+   },
+   "exports": [
+    {
+     "reference_id": "eeeeeeee-0000-4000-8000-000000000001",
+     "valid": true
+    }
+   ],
+   "manifests": {
+    "dddddddd-0000-4000-8000-000000000001": {
+     "conversation_id": "c0c0c0c0-0000-4000-8000-000000000001",
+     "manifest_id": "dddddddd-0000-4000-8000-000000000001",
+     "owner_id": "0a0a0a0a-0000-4000-8000-000000000001",
+     "references": [
+      {
+       "byte_length": 17,
+       "filename": "file-1.txt",
+       "media_type": "text/plain",
+       "message_id": null,
+       "reference_id": "eeeeeeee-0000-4000-8000-000000000001",
+       "sha256": "4eac5a7249ce633b396486d23709557d27241146ef991d99e5aa44ec51466cab",
+       "state": "available"
+      },
+      {
+       "byte_length": 17,
+       "filename": "file-2.txt",
+       "media_type": "text/plain",
+       "message_id": null,
+       "reference_id": "eeeeeeee-0000-4000-8000-000000000002",
+       "sha256": "e381ef2a8f42e324a9678cce8c7989414b7a43cdbe33b2649c81aadb9e5ea3e0",
+       "state": "available"
+      }
+     ],
+     "schema_version": 1
+    },
+    "dddddddd-0000-4000-8000-000000000007": "transient"
+   },
+   "name": "transient_after_file",
+   "text": "x\n[orkestr-attachment manifest=dddddddd-0000-4000-8000-000000000001 reference=eeeeeeee-0000-4000-8000-000000000001]\n[orkestr-attachment manifest=dddddddd-0000-4000-8000-000000000007 reference=eeeeeeee-0000-4000-8000-000000000007]"
+  },
+  {
+   "attachments": true,
+   "enabled": false,
+   "expect": {
+    "attachments": [],
+    "calls": [],
+    "raised": false,
+    "split": {
+     "found": [
+      [
+       "dddddddd-0000-4000-8000-000000000007",
+       "eeeeeeee-0000-4000-8000-000000000007",
+       null
+      ]
+     ],
+     "text": "x"
+    },
+    "text": "x\n\nNot sent on WhatsApp: file (sending files is paused). It is in the Orkestr app."
+   },
+   "exports": [],
+   "manifests": {
+    "dddddddd-0000-4000-8000-000000000007": "transient"
+   },
+   "name": "paused_never_reads",
+   "text": "x\n[orkestr-attachment manifest=dddddddd-0000-4000-8000-000000000007 reference=eeeeeeee-0000-4000-8000-000000000007]"
+  },
+  {
+   "attachments": true,
+   "enabled": true,
+   "expect": {
+    "attachments": [
+     {
+      "filename": "file-40.txt",
+      "id": "eeeeeeee-0000-4000-8000-000000000040",
+      "mimetype": "image/png",
+      "sha256": "98c8e492e33d7568bc9873ac357b6f3f5db97ff795800d3ef7c78906d8662390",
+      "size": 18
+     },
+     {
+      "filename": "file-41.txt",
+      "id": "eeeeeeee-0000-4000-8000-000000000041",
+      "mimetype": "text/html",
+      "sha256": "d79d85ac4ca8e0ca00b7b8ce53a84a545554936e258e7871eeecc71a164645dd",
+      "size": 18
+     },
+     {
+      "filename": "file-42.txt",
+      "id": "eeeeeeee-0000-4000-8000-000000000042",
+      "mimetype": "application/octet-stream",
+      "sha256": "4cb671dc962348e4d77b86fb652d2f9bbe32ff32d7a1b647ccdc6d31c4d73c17",
+      "size": 18
+     },
+     {
+      "filename": "file-43.txt",
+      "id": "eeeeeeee-0000-4000-8000-000000000043",
+      "mimetype": "application/octet-stream",
+      "sha256": "8c182d7c46d2427f53611569086ee84499dbfd9db241125572c60fd30b58e10a",
+      "size": 18
+     },
+     {
+      "filename": "file-44.txt",
+      "id": "eeeeeeee-0000-4000-8000-000000000044",
+      "mimetype": "application/octet-stream",
+      "sha256": "76b2c93a77e6cdf437e72b367514757796b075e2c8154b714bf88e4b586558d9",
+      "size": 18
+     },
+     {
+      "filename": "file-45.txt",
+      "id": "eeeeeeee-0000-4000-8000-000000000045",
+      "mimetype": "application/vnd.oasis.opendocument.text",
+      "sha256": "e957eff78481d2435fbcfd979dc410537202c166c09abe2c5709d45bd2c18110",
+      "size": 18
+     },
+     {
+      "filename": "file-46.txt",
+      "id": "eeeeeeee-0000-4000-8000-000000000046",
+      "mimetype": "k/x",
+      "sha256": "487be7c304840081d6e94a57a789b5cd5124d6b0ad374a1cde3617212f4356a5",
+      "size": 18
+     }
+    ],
+    "calls": [
+     "dddddddd-0000-4000-8000-000000000009"
+    ],
+    "raised": false,
+    "split": {
+     "found": [
+      [
+       "dddddddd-0000-4000-8000-000000000009",
+       "eeeeeeee-0000-4000-8000-000000000040",
+       null
+      ],
+      [
+       "dddddddd-0000-4000-8000-000000000009",
+       "eeeeeeee-0000-4000-8000-000000000041",
+       null
+      ],
+      [
+       "dddddddd-0000-4000-8000-000000000009",
+       "eeeeeeee-0000-4000-8000-000000000042",
+       null
+      ],
+      [
+       "dddddddd-0000-4000-8000-000000000009",
+       "eeeeeeee-0000-4000-8000-000000000043",
+       null
+      ],
+      [
+       "dddddddd-0000-4000-8000-000000000009",
+       "eeeeeeee-0000-4000-8000-000000000044",
+       null
+      ],
+      [
+       "dddddddd-0000-4000-8000-000000000009",
+       "eeeeeeee-0000-4000-8000-000000000045",
+       null
+      ],
+      [
+       "dddddddd-0000-4000-8000-000000000009",
+       "eeeeeeee-0000-4000-8000-000000000046",
+       null
+      ]
+     ],
+     "text": "Types:"
+    },
+    "text": "Types:"
+   },
+   "exports": [
+    {
+     "reference_id": "eeeeeeee-0000-4000-8000-000000000040",
+     "valid": true
+    },
+    {
+     "reference_id": "eeeeeeee-0000-4000-8000-000000000041",
+     "valid": true
+    },
+    {
+     "reference_id": "eeeeeeee-0000-4000-8000-000000000042",
+     "valid": true
+    },
+    {
+     "reference_id": "eeeeeeee-0000-4000-8000-000000000043",
+     "valid": true
+    },
+    {
+     "reference_id": "eeeeeeee-0000-4000-8000-000000000044",
+     "valid": true
+    },
+    {
+     "reference_id": "eeeeeeee-0000-4000-8000-000000000045",
+     "valid": true
+    },
+    {
+     "reference_id": "eeeeeeee-0000-4000-8000-000000000046",
+     "valid": true
+    }
+   ],
+   "manifests": {
+    "dddddddd-0000-4000-8000-000000000009": {
+     "conversation_id": "c0c0c0c0-0000-4000-8000-000000000001",
+     "manifest_id": "dddddddd-0000-4000-8000-000000000009",
+     "owner_id": "0a0a0a0a-0000-4000-8000-000000000001",
+     "references": [
+      {
+       "byte_length": 18,
+       "filename": "file-40.txt",
+       "media_type": "Image/PNG",
+       "message_id": null,
+       "reference_id": "eeeeeeee-0000-4000-8000-000000000040",
+       "sha256": "98c8e492e33d7568bc9873ac357b6f3f5db97ff795800d3ef7c78906d8662390",
+       "state": "available"
+      },
+      {
+       "byte_length": 18,
+       "filename": "file-41.txt",
+       "media_type": "text/html; charset=utf-8",
+       "message_id": null,
+       "reference_id": "eeeeeeee-0000-4000-8000-000000000041",
+       "sha256": "d79d85ac4ca8e0ca00b7b8ce53a84a545554936e258e7871eeecc71a164645dd",
+       "state": "available"
+      },
+      {
+       "byte_length": 18,
+       "filename": "file-42.txt",
+       "media_type": "weird",
+       "message_id": null,
+       "reference_id": "eeeeeeee-0000-4000-8000-000000000042",
+       "sha256": "4cb671dc962348e4d77b86fb652d2f9bbe32ff32d7a1b647ccdc6d31c4d73c17",
+       "state": "available"
+      },
+      {
+       "byte_length": 18,
+       "filename": "file-43.txt",
+       "media_type": "",
+       "message_id": null,
+       "reference_id": "eeeeeeee-0000-4000-8000-000000000043",
+       "sha256": "8c182d7c46d2427f53611569086ee84499dbfd9db241125572c60fd30b58e10a",
+       "state": "available"
+      },
+      {
+       "byte_length": 18,
+       "filename": "file-44.txt",
+       "media_type": "a/b/c",
+       "message_id": null,
+       "reference_id": "eeeeeeee-0000-4000-8000-000000000044",
+       "sha256": "76b2c93a77e6cdf437e72b367514757796b075e2c8154b714bf88e4b586558d9",
+       "state": "available"
+      },
+      {
+       "byte_length": 18,
+       "filename": "file-45.txt",
+       "media_type": "application/vnd.oasis.opendocument.text",
+       "message_id": null,
+       "reference_id": "eeeeeeee-0000-4000-8000-000000000045",
+       "sha256": "e957eff78481d2435fbcfd979dc410537202c166c09abe2c5709d45bd2c18110",
+       "state": "available"
+      },
+      {
+       "byte_length": 18,
+       "filename": "file-46.txt",
+       "media_type": "K/x",
+       "message_id": null,
+       "reference_id": "eeeeeeee-0000-4000-8000-000000000046",
+       "sha256": "487be7c304840081d6e94a57a789b5cd5124d6b0ad374a1cde3617212f4356a5",
+       "state": "available"
+      }
+     ],
+     "schema_version": 1
+    }
+   },
+   "name": "media_types",
+   "text": "Types:\n[orkestr-attachment manifest=dddddddd-0000-4000-8000-000000000009 reference=eeeeeeee-0000-4000-8000-000000000040]\n[orkestr-attachment manifest=dddddddd-0000-4000-8000-000000000009 reference=eeeeeeee-0000-4000-8000-000000000041]\n[orkestr-attachment manifest=dddddddd-0000-4000-8000-000000000009 reference=eeeeeeee-0000-4000-8000-000000000042]\n[orkestr-attachment manifest=dddddddd-0000-4000-8000-000000000009 reference=eeeeeeee-0000-4000-8000-000000000043]\n[orkestr-attachment manifest=dddddddd-0000-4000-8000-000000000009 reference=eeeeeeee-0000-4000-8000-000000000044]\n[orkestr-attachment manifest=dddddddd-0000-4000-8000-000000000009 reference=eeeeeeee-0000-4000-8000-000000000045]\n[orkestr-attachment manifest=dddddddd-0000-4000-8000-000000000009 reference=eeeeeeee-0000-4000-8000-000000000046]"
+  },
+  {
+   "attachments": true,
+   "enabled": true,
+   "expect": {
+    "attachments": [
+     {
+      "filename": "file-1.txt",
+      "id": "eeeeeeee-0000-4000-8000-000000000001",
+      "mimetype": "text/plain",
+      "sha256": "4eac5a7249ce633b396486d23709557d27241146ef991d99e5aa44ec51466cab",
+      "size": 17
+     }
+    ],
+    "calls": [
+     "dddddddd-0000-4000-8000-000000000001"
+    ],
+    "raised": false,
+    "split": {
+     "found": [
+      [
+       "dddddddd-0000-4000-8000-000000000001",
+       "eeeeeeee-0000-4000-8000-000000000001",
+       null
+      ]
+     ],
+     "text": "Lead"
+    },
+    "text": "Lead"
+   },
+   "exports": [
+    {
+     "reference_id": "eeeeeeee-0000-4000-8000-000000000001",
+     "valid": true
+    }
+   ],
+   "manifests": {
+    "dddddddd-0000-4000-8000-000000000001": {
+     "conversation_id": "c0c0c0c0-0000-4000-8000-000000000001",
+     "manifest_id": "dddddddd-0000-4000-8000-000000000001",
+     "owner_id": "0a0a0a0a-0000-4000-8000-000000000001",
+     "references": [
+      {
+       "byte_length": 17,
+       "filename": "file-1.txt",
+       "media_type": "text/plain",
+       "message_id": null,
+       "reference_id": "eeeeeeee-0000-4000-8000-000000000001",
+       "sha256": "4eac5a7249ce633b396486d23709557d27241146ef991d99e5aa44ec51466cab",
+       "state": "available"
+      },
+      {
+       "byte_length": 17,
+       "filename": "file-2.txt",
+       "media_type": "text/plain",
+       "message_id": null,
+       "reference_id": "eeeeeeee-0000-4000-8000-000000000002",
+       "sha256": "e381ef2a8f42e324a9678cce8c7989414b7a43cdbe33b2649c81aadb9e5ea3e0",
+       "state": "available"
+      }
+     ],
+     "schema_version": 1
+    }
+   },
+   "name": "python_whitespace_strip",
+   "text": "\u001c Lead\n[orkestr-attachment manifest=dddddddd-0000-4000-8000-000000000001 reference=eeeeeeee-0000-4000-8000-000000000001]\n "
+  },
+  {
+   "attachments": true,
+   "enabled": true,
+   "expect": {
+    "attachments": [
+     {
+      "filename": "file-1.txt",
+      "id": "eeeeeeee-0000-4000-8000-000000000001",
+      "mimetype": "text/plain",
+      "sha256": "4eac5a7249ce633b396486d23709557d27241146ef991d99e5aa44ec51466cab",
+      "size": 17
+     }
+    ],
+    "calls": [
+     "dddddddd-0000-4000-8000-000000000001"
+    ],
+    "raised": false,
+    "split": {
+     "found": [
+      [
+       "dddddddd-0000-4000-8000-000000000001",
+       "eeeeeeee-0000-4000-8000-000000000001",
+       null
+      ]
+     ],
+     "text": "﻿Lead\n﻿"
+    },
+    "text": "﻿Lead\n﻿"
+   },
+   "exports": [
+    {
+     "reference_id": "eeeeeeee-0000-4000-8000-000000000001",
+     "valid": true
+    }
+   ],
+   "manifests": {
+    "dddddddd-0000-4000-8000-000000000001": {
+     "conversation_id": "c0c0c0c0-0000-4000-8000-000000000001",
+     "manifest_id": "dddddddd-0000-4000-8000-000000000001",
+     "owner_id": "0a0a0a0a-0000-4000-8000-000000000001",
+     "references": [
+      {
+       "byte_length": 17,
+       "filename": "file-1.txt",
+       "media_type": "text/plain",
+       "message_id": null,
+       "reference_id": "eeeeeeee-0000-4000-8000-000000000001",
+       "sha256": "4eac5a7249ce633b396486d23709557d27241146ef991d99e5aa44ec51466cab",
+       "state": "available"
+      },
+      {
+       "byte_length": 17,
+       "filename": "file-2.txt",
+       "media_type": "text/plain",
+       "message_id": null,
+       "reference_id": "eeeeeeee-0000-4000-8000-000000000002",
+       "sha256": "e381ef2a8f42e324a9678cce8c7989414b7a43cdbe33b2649c81aadb9e5ea3e0",
+       "state": "available"
+      }
+     ],
+     "schema_version": 1
+    }
+   },
+   "name": "bom_not_stripped",
+   "text": "﻿Lead\n[orkestr-attachment manifest=dddddddd-0000-4000-8000-000000000001 reference=eeeeeeee-0000-4000-8000-000000000001]\n﻿"
+  },
+  {
+   "attachments": true,
+   "enabled": true,
+   "expect": {
+    "attachments": [
+     {
+      "filename": "file-1.txt",
+      "id": "eeeeeeee-0000-4000-8000-000000000001",
+      "mimetype": "text/plain",
+      "sha256": "4eac5a7249ce633b396486d23709557d27241146ef991d99e5aa44ec51466cab",
+      "size": 17
+     }
+    ],
+    "calls": [
+     "dddddddd-0000-4000-8000-000000000001"
+    ],
+    "raised": false,
+    "split": {
+     "found": [
+      [
+       "dddddddd-0000-4000-8000-000000000001",
+       "eeeeeeee-0000-4000-8000-000000000001",
+       null
+      ]
+     ],
+     "text": "Line one\r\nLine two"
+    },
+    "text": "Line one\r\nLine two"
+   },
+   "exports": [
+    {
+     "reference_id": "eeeeeeee-0000-4000-8000-000000000001",
+     "valid": true
+    }
+   ],
+   "manifests": {
+    "dddddddd-0000-4000-8000-000000000001": {
+     "conversation_id": "c0c0c0c0-0000-4000-8000-000000000001",
+     "manifest_id": "dddddddd-0000-4000-8000-000000000001",
+     "owner_id": "0a0a0a0a-0000-4000-8000-000000000001",
+     "references": [
+      {
+       "byte_length": 17,
+       "filename": "file-1.txt",
+       "media_type": "text/plain",
+       "message_id": null,
+       "reference_id": "eeeeeeee-0000-4000-8000-000000000001",
+       "sha256": "4eac5a7249ce633b396486d23709557d27241146ef991d99e5aa44ec51466cab",
+       "state": "available"
+      },
+      {
+       "byte_length": 17,
+       "filename": "file-2.txt",
+       "media_type": "text/plain",
+       "message_id": null,
+       "reference_id": "eeeeeeee-0000-4000-8000-000000000002",
+       "sha256": "e381ef2a8f42e324a9678cce8c7989414b7a43cdbe33b2649c81aadb9e5ea3e0",
+       "state": "available"
+      }
+     ],
+     "schema_version": 1
+    }
+   },
+   "name": "crlf_lines",
+   "text": "Line one\r\n[orkestr-attachment manifest=dddddddd-0000-4000-8000-000000000001 reference=eeeeeeee-0000-4000-8000-000000000001]\r\nLine two"
+  }
+ ],
+ "conversation": "c0c0c0c0-0000-4000-8000-000000000001",
+ "generator": "tests/contracts/whatsapp/v1/egress/gen_reply_files.py",
+ "source": "compat/v1_runtime/reply_files.py (split, prepare, read_export, mimetype)"
+}

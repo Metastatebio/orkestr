@@ -79,14 +79,24 @@ impl Store {
         let updated = if change.enabled {
             let manifest = row.manifest()?;
             let eligible_chat = chat_ref(conversation);
+            let declared = &manifest.v1().grants.chats;
+            let whatsapp_owner_scope = matches!(id.as_str(), core_calls::MODEL | core_calls::LANES)
+                && declared
+                    .iter()
+                    .any(|chat| chat.as_str() == "chat:whatsapp-owner")
+                && sqlx::query_scalar::<_, bool>(
+                    "SELECT EXISTS(SELECT 1 FROM whatsapp_ingress_bindings
+                        WHERE owner_id=? AND conversation_id=? AND state='enabled')",
+                )
+                .bind(owner.to_string())
+                .bind(&conversation_id)
+                .fetch_one(&mut *tx)
+                .await
+                .map_err(unavailable)?;
             if !row.current_install
                 || row.lifecycle()? == CapabilityLifecycle::Retired
-                || !manifest
-                    .v1()
-                    .grants
-                    .chats
-                    .iter()
-                    .any(|chat| chat.as_str() == eligible_chat)
+                || !(whatsapp_owner_scope
+                    || declared.iter().any(|chat| chat.as_str() == eligible_chat))
                 || unavailable_conversation(&mut tx, &owner, &conversation_id).await?
             {
                 return Err(ResourceError::Conflict("capability_grant_scope"));

@@ -17,7 +17,12 @@ use axum::extract::{
 use orkestr_v2_contracts::runtime::RunState;
 use orkestr_v2_contracts::ExecutionWindowStatus;
 use orkestr_v2_store_sqlite::{ResourceError, SidebarConversation};
-use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
+use std::collections::{HashMap, HashSet};
+
+use projection::{apply_visibility, compose};
+
+#[cfg(test)]
+use std::collections::{BTreeMap, BTreeSet};
 
 pub(crate) fn router() -> Router<AppState> {
     Router::new()
@@ -158,247 +163,261 @@ pub(crate) fn linked_thread(
         .filter(|t| valid_v1_thread_id(t))
 }
 
-/// Build the page. Pure: every input was read before.
-#[allow(clippy::too_many_arguments)]
-pub(crate) fn compose(
-    native: Vec<Native>,
-    linked: LinkedSource<'_>,
-    v1_marks: &BTreeMap<String, i64>,
-    previews: &HashMap<String, SidebarPreview>,
-    coordinator: &HashSet<String>,
-    v1_status: SidebarV1Status,
-    truncated: bool,
-    observed_at_ms: i64,
-) -> SidebarPage {
-    let registry: HashMap<&str, &V1Thread> = match &linked {
-        LinkedSource::Registry(threads) => threads.iter().map(|t| (t.id.as_str(), t)).collect(),
-        _ => HashMap::new(),
-    };
-    let delegated = match &linked {
-        LinkedSource::Registry(threads) => delegations(threads),
-        _ => HashMap::new(),
-    };
-    // V1 thread -> native entry it was imported into or delegated to.
-    let mut imported: HashMap<String, String> = HashMap::new();
-    for n in &native {
-        if let Some(thread) = linked_thread(&n.row, &delegated) {
-            imported
-                .entry(thread)
-                .or_insert_with(|| format!("v2:{}", n.row.conversation_id));
-        }
-    }
-    let mut entries: Vec<(SidebarEntry, Option<String>)> = Vec::new();
-    for n in native {
-        let row = n.row;
-        let thread = linked_thread(&row, &delegated);
-        let whatsapp = thread
-            .as_deref()
-            .and_then(|t| registry.get(t))
-            .and_then(|record| record.whatsapp_group());
-        // Durable lineage first; the V1 registry fills a link not yet recorded.
-        let parent = row
-            .lineage
-            .as_ref()
-            .and_then(|l| l.source_parent_thread_id.clone())
-            .or_else(|| {
-                let record = registry.get(thread.as_deref()?)?;
-                (record.kind.as_deref() != Some("task-agent"))
-                    .then(|| record.parent.clone())
-                    .flatten()
-            });
-        let last = [
-            row.last_event_at.as_deref(),
-            row.last_archived_at.as_deref(),
-        ]
-        .into_iter()
-        .flatten()
-        .filter_map(crate::live_map::timestamp_ms)
-        .filter(|t| *t > 0)
-        .max();
-        let preview = row
-            .preview
-            .as_ref()
-            .and_then(|(author, text)| sidebar_v1::preview(*author, text));
-        entries.push((
-            SidebarEntry {
-                key: format!("v2:{}", row.conversation_id),
-                source: SidebarSource::V2,
-                name: sidebar_v1::display(&row.name, SIDEBAR_NAME_MAX),
-                conversation_id: Some(row.conversation_id),
-                v1_thread_id: thread,
-                parent_key: None,
-                last_activity_ms: last,
-                preview,
-                unread: row.unread,
-                activity: n.activity,
-                read_only: false,
-                coordinator: false,
-                read_marker: row.sequence.max(0),
-                whatsapp,
-                hidden: false,
-            },
-            parent,
-        ));
-    }
-    match linked {
-        LinkedSource::Registry(threads) => {
-            for thread in sidebar_v1::listed(threads, &|id| imported.contains_key(id)) {
-                let mark = v1_marks.get(&thread.id).copied();
-                let unread = u32::from(
-                    thread.last_role.as_deref() == Some("assistant")
-                        && mark.is_some_and(|m| thread.last_cursor > m),
-                );
-                entries.push((
-                    SidebarEntry {
-                        key: format!("v1:{}", thread.id),
-                        source: SidebarSource::V1,
-                        name: thread.name.clone(),
-                        conversation_id: None,
-                        v1_thread_id: Some(thread.id.clone()),
-                        parent_key: None,
-                        last_activity_ms: thread.last_activity_ms,
-                        preview: previews.get(&thread.id).cloned(),
-                        unread,
-                        activity: SidebarActivity {
-                            deep: thread.working,
-                            ..Default::default()
-                        },
-                        read_only: true,
-                        coordinator: coordinator.contains(&thread.id),
-                        read_marker: thread.last_cursor,
-                        whatsapp: thread.whatsapp_group(),
-                        hidden: false,
-                    },
-                    thread.parent.clone(),
-                ));
-            }
-        }
-        LinkedSource::Map(views) => {
-            let ids: HashSet<&str> = views
-                .iter()
-                .filter_map(|v| v.thread_id.as_deref())
-                .collect();
-            let mut seen = HashSet::new();
-            for view in views {
-                let Some(id) = view.thread_id.as_deref().filter(|t| valid_v1_thread_id(t)) else {
-                    continue;
-                };
-                if imported.contains_key(id) || !seen.insert(id) {
-                    continue;
-                }
-                let name = view
-                    .name
-                    .as_deref()
-                    .map(|n| sidebar_v1::display(n, SIDEBAR_NAME_MAX))
-                    .filter(|n| !n.is_empty())
-                    .unwrap_or_else(|| id.to_owned());
-                entries.push((
-                    SidebarEntry {
-                        key: format!("v1:{id}"),
-                        source: SidebarSource::V1,
-                        name,
-                        conversation_id: None,
-                        v1_thread_id: Some(id.to_owned()),
-                        parent_key: None,
-                        last_activity_ms: view
-                            .sessions
-                            .iter()
-                            .filter_map(|s| s.last_activity_ms)
-                            .filter(|t| *t > 0)
-                            .max(),
-                        preview: None,
-                        unread: 0,
-                        activity: SidebarActivity::default(),
-                        read_only: true,
-                        coordinator: coordinator.contains(id),
-                        read_marker: 0,
-                        whatsapp: None,
-                        hidden: false,
-                    },
-                    sidebar_v1::encoded_parent(id, &|p| ids.contains(p)),
-                ));
-            }
-        }
-        LinkedSource::None => {}
-    }
-    let keys: HashSet<String> = entries.iter().map(|(e, _)| e.key.clone()).collect();
-    let mut out: Vec<SidebarEntry> = entries
-        .into_iter()
-        .map(|(mut entry, parent)| {
-            entry.parent_key = parent
-                .and_then(|p| {
-                    imported
-                        .get(&p)
-                        .cloned()
-                        .or_else(|| Some(format!("v1:{p}")))
-                })
-                .filter(|p| *p != entry.key && keys.contains(p));
-            entry
-        })
-        .collect();
-    out.sort_by(|a, b| {
-        b.last_activity_ms
-            .cmp(&a.last_activity_ms)
-            .then_with(|| a.name.to_lowercase().cmp(&b.name.to_lowercase()))
-            .then_with(|| a.key.cmp(&b.key))
-    });
-    let truncated = truncated || out.len() > SIDEBAR_MAX_ENTRIES;
-    out.truncate(SIDEBAR_MAX_ENTRIES);
-    // A parent cut by truncation leaves its children at the top level.
-    let kept: HashSet<String> = out.iter().map(|e| e.key.clone()).collect();
-    for entry in &mut out {
-        if entry.parent_key.as_ref().is_some_and(|p| !kept.contains(p)) {
-            entry.parent_key = None;
-        }
-    }
-    SidebarPage {
-        schema_version: 1,
-        observed_at_ms,
-        v1_status,
-        entries: out,
-        truncated,
-        hidden_count: 0,
-        main_goals: Default::default(),
-    }
-}
+mod projection {
+    //! Compose and filter a sidebar page from already-loaded conversation data.
 
-/// Marks the entries the owner hid as system chats, and their sub-chats.
-/// An entry is hidden by its own key or by the V1 thread it stands for
-/// (`v1:<thread>`), so a hidden V1 chat stays hidden after it moves to V2.
-/// Without `include`, hidden entries leave the page and are only counted.
-pub(crate) fn apply_visibility(page: &mut SidebarPage, hidden: &BTreeSet<String>, include: bool) {
-    let own = |e: &SidebarEntry| {
-        hidden.contains(&e.key)
-            || e.v1_thread_id
-                .as_ref()
-                .is_some_and(|t| hidden.contains(&format!("v1:{t}")))
-    };
-    let parents: HashMap<String, Option<String>> = page
-        .entries
-        .iter()
-        .map(|e| (e.key.clone(), e.parent_key.clone()))
-        .collect();
-    let marked: HashSet<String> = page
-        .entries
-        .iter()
-        .filter(|e| own(e))
-        .map(|e| e.key.clone())
-        .collect();
-    for entry in &mut page.entries {
-        // Bounded walk up the parent chain (parent links may form a cycle).
-        let mut key = Some(entry.key.clone());
-        for _ in 0..16 {
-            let Some(current) = key else { break };
-            if marked.contains(&current) {
-                entry.hidden = true;
-                break;
+    use super::{delegations, linked_thread, LinkedSource, Native};
+    use crate::sidebar_v1::V1Thread;
+    use crate::*;
+    use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
+
+    /// Build the page. Pure: every input was read before.
+    #[allow(clippy::too_many_arguments)]
+    pub(super) fn compose(
+        native: Vec<Native>,
+        linked: LinkedSource<'_>,
+        v1_marks: &BTreeMap<String, i64>,
+        previews: &HashMap<String, SidebarPreview>,
+        coordinator: &HashSet<String>,
+        v1_status: SidebarV1Status,
+        truncated: bool,
+        observed_at_ms: i64,
+    ) -> SidebarPage {
+        let registry: HashMap<&str, &V1Thread> = match &linked {
+            LinkedSource::Registry(threads) => threads.iter().map(|t| (t.id.as_str(), t)).collect(),
+            _ => HashMap::new(),
+        };
+        let delegated = match &linked {
+            LinkedSource::Registry(threads) => delegations(threads),
+            _ => HashMap::new(),
+        };
+        // V1 thread -> native entry it was imported into or delegated to.
+        let mut imported: HashMap<String, String> = HashMap::new();
+        for n in &native {
+            if let Some(thread) = linked_thread(&n.row, &delegated) {
+                imported
+                    .entry(thread)
+                    .or_insert_with(|| format!("v2:{}", n.row.conversation_id));
             }
-            key = parents.get(&current).cloned().flatten();
+        }
+        let mut entries: Vec<(SidebarEntry, Option<String>)> = Vec::new();
+        for n in native {
+            let row = n.row;
+            let thread = linked_thread(&row, &delegated);
+            let whatsapp = thread
+                .as_deref()
+                .and_then(|t| registry.get(t))
+                .and_then(|record| record.whatsapp_group());
+            // Durable lineage first; the V1 registry fills a link not yet recorded.
+            let parent = row
+                .lineage
+                .as_ref()
+                .and_then(|l| l.source_parent_thread_id.clone())
+                .or_else(|| {
+                    let record = registry.get(thread.as_deref()?)?;
+                    (record.kind.as_deref() != Some("task-agent"))
+                        .then(|| record.parent.clone())
+                        .flatten()
+                });
+            let last = [
+                row.last_event_at.as_deref(),
+                row.last_archived_at.as_deref(),
+            ]
+            .into_iter()
+            .flatten()
+            .filter_map(crate::live_map::timestamp_ms)
+            .filter(|t| *t > 0)
+            .max();
+            let preview = row
+                .preview
+                .as_ref()
+                .and_then(|(author, text)| sidebar_v1::preview(*author, text));
+            entries.push((
+                SidebarEntry {
+                    key: format!("v2:{}", row.conversation_id),
+                    source: SidebarSource::V2,
+                    name: sidebar_v1::display(&row.name, SIDEBAR_NAME_MAX),
+                    conversation_id: Some(row.conversation_id),
+                    v1_thread_id: thread,
+                    parent_key: None,
+                    last_activity_ms: last,
+                    preview,
+                    unread: row.unread,
+                    activity: n.activity,
+                    read_only: false,
+                    coordinator: false,
+                    read_marker: row.sequence.max(0),
+                    whatsapp,
+                    hidden: false,
+                },
+                parent,
+            ));
+        }
+        match linked {
+            LinkedSource::Registry(threads) => {
+                for thread in sidebar_v1::listed(threads, &|id| imported.contains_key(id)) {
+                    let mark = v1_marks.get(&thread.id).copied();
+                    let unread = u32::from(
+                        thread.last_role.as_deref() == Some("assistant")
+                            && mark.is_some_and(|m| thread.last_cursor > m),
+                    );
+                    entries.push((
+                        SidebarEntry {
+                            key: format!("v1:{}", thread.id),
+                            source: SidebarSource::V1,
+                            name: thread.name.clone(),
+                            conversation_id: None,
+                            v1_thread_id: Some(thread.id.clone()),
+                            parent_key: None,
+                            last_activity_ms: thread.last_activity_ms,
+                            preview: previews.get(&thread.id).cloned(),
+                            unread,
+                            activity: SidebarActivity {
+                                deep: thread.working,
+                                ..Default::default()
+                            },
+                            read_only: true,
+                            coordinator: coordinator.contains(&thread.id),
+                            read_marker: thread.last_cursor,
+                            whatsapp: thread.whatsapp_group(),
+                            hidden: false,
+                        },
+                        thread.parent.clone(),
+                    ));
+                }
+            }
+            LinkedSource::Map(views) => {
+                let ids: HashSet<&str> = views
+                    .iter()
+                    .filter_map(|v| v.thread_id.as_deref())
+                    .collect();
+                let mut seen = HashSet::new();
+                for view in views {
+                    let Some(id) = view.thread_id.as_deref().filter(|t| valid_v1_thread_id(t))
+                    else {
+                        continue;
+                    };
+                    if imported.contains_key(id) || !seen.insert(id) {
+                        continue;
+                    }
+                    let name = view
+                        .name
+                        .as_deref()
+                        .map(|n| sidebar_v1::display(n, SIDEBAR_NAME_MAX))
+                        .filter(|n| !n.is_empty())
+                        .unwrap_or_else(|| id.to_owned());
+                    entries.push((
+                        SidebarEntry {
+                            key: format!("v1:{id}"),
+                            source: SidebarSource::V1,
+                            name,
+                            conversation_id: None,
+                            v1_thread_id: Some(id.to_owned()),
+                            parent_key: None,
+                            last_activity_ms: view
+                                .sessions
+                                .iter()
+                                .filter_map(|s| s.last_activity_ms)
+                                .filter(|t| *t > 0)
+                                .max(),
+                            preview: None,
+                            unread: 0,
+                            activity: SidebarActivity::default(),
+                            read_only: true,
+                            coordinator: coordinator.contains(id),
+                            read_marker: 0,
+                            whatsapp: None,
+                            hidden: false,
+                        },
+                        sidebar_v1::encoded_parent(id, &|p| ids.contains(p)),
+                    ));
+                }
+            }
+            LinkedSource::None => {}
+        }
+        let keys: HashSet<String> = entries.iter().map(|(e, _)| e.key.clone()).collect();
+        let mut out: Vec<SidebarEntry> = entries
+            .into_iter()
+            .map(|(mut entry, parent)| {
+                entry.parent_key = parent
+                    .and_then(|p| {
+                        imported
+                            .get(&p)
+                            .cloned()
+                            .or_else(|| Some(format!("v1:{p}")))
+                    })
+                    .filter(|p| *p != entry.key && keys.contains(p));
+                entry
+            })
+            .collect();
+        out.sort_by(|a, b| {
+            b.last_activity_ms
+                .cmp(&a.last_activity_ms)
+                .then_with(|| a.name.to_lowercase().cmp(&b.name.to_lowercase()))
+                .then_with(|| a.key.cmp(&b.key))
+        });
+        let truncated = truncated || out.len() > SIDEBAR_MAX_ENTRIES;
+        out.truncate(SIDEBAR_MAX_ENTRIES);
+        // A parent cut by truncation leaves its children at the top level.
+        let kept: HashSet<String> = out.iter().map(|e| e.key.clone()).collect();
+        for entry in &mut out {
+            if entry.parent_key.as_ref().is_some_and(|p| !kept.contains(p)) {
+                entry.parent_key = None;
+            }
+        }
+        SidebarPage {
+            schema_version: 1,
+            observed_at_ms,
+            v1_status,
+            entries: out,
+            truncated,
+            hidden_count: 0,
+            main_goals: Default::default(),
         }
     }
-    page.hidden_count = page.entries.iter().filter(|e| e.hidden).count() as u32;
-    if !include {
-        page.entries.retain(|e| !e.hidden);
+
+    /// Marks the entries the owner hid as system chats, and their sub-chats.
+    /// An entry is hidden by its own key or by the V1 thread it stands for
+    /// (`v1:<thread>`), so a hidden V1 chat stays hidden after it moves to V2.
+    /// Without `include`, hidden entries leave the page and are only counted.
+    pub(super) fn apply_visibility(
+        page: &mut SidebarPage,
+        hidden: &BTreeSet<String>,
+        include: bool,
+    ) {
+        let own = |e: &SidebarEntry| {
+            hidden.contains(&e.key)
+                || e.v1_thread_id
+                    .as_ref()
+                    .is_some_and(|t| hidden.contains(&format!("v1:{t}")))
+        };
+        let parents: HashMap<String, Option<String>> = page
+            .entries
+            .iter()
+            .map(|e| (e.key.clone(), e.parent_key.clone()))
+            .collect();
+        let marked: HashSet<String> = page
+            .entries
+            .iter()
+            .filter(|e| own(e))
+            .map(|e| e.key.clone())
+            .collect();
+        for entry in &mut page.entries {
+            // Bounded walk up the parent chain (parent links may form a cycle).
+            let mut key = Some(entry.key.clone());
+            for _ in 0..16 {
+                let Some(current) = key else { break };
+                if marked.contains(&current) {
+                    entry.hidden = true;
+                    break;
+                }
+                key = parents.get(&current).cloned().flatten();
+            }
+        }
+        page.hidden_count = page.entries.iter().filter(|e| e.hidden).count() as u32;
+        if !include {
+            page.entries.retain(|e| !e.hidden);
+        }
     }
 }
 

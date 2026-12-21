@@ -489,47 +489,29 @@ async fn start_page(State(state): State<AppState>, headers: HeaderMap) -> Respon
             &back,
         );
     }
+    start_form(
+        &connect,
+        session,
+        |id| config::DEFAULT_CAPABILITIES.contains(&id),
+        None,
+    )
+}
+
+fn start_form(
+    connect: &GoogleConnect,
+    session: [u8; 32],
+    checked: impl Fn(&str) -> bool,
+    error: Option<&str>,
+) -> Response {
     let Some(ticket) = connect.flows.ticket(session) else {
         return page::message(
             StatusCode::TOO_MANY_REQUESTS,
             "Connect Google",
             "Too many start pages are open. Try again in a few minutes.",
-            &back,
+            &format!("{}/", connect.config.app_origin),
         );
     };
-    let mut boxes = String::new();
-    for id in &connect.config.allowed {
-        let checked = if config::DEFAULT_CAPABILITIES.contains(id) {
-            " checked"
-        } else {
-            ""
-        };
-        boxes.push_str(&format!(
-            "<label><input type=\"checkbox\" name=\"capability\" value=\"{id}\"{checked}> {}</label>",
-            page::escape(page_label(id)),
-        ));
-    }
-    page::html(
-        StatusCode::OK,
-        "Connect Google",
-        &format!(
-            "<p>Choose what Orkestr may do with your Google account. Google asks you to confirm exactly this access.</p><form method=\"get\" action=\"{GO}\"><input type=\"hidden\" name=\"ticket\" value=\"{}\">{boxes}<label>Google account (optional) <input type=\"email\" name=\"login_hint\" autocomplete=\"email\"></label><button type=\"submit\">Continue to Google</button></form><p>The grant is kept in Orkestr's private vault. No chat can use it until you allow one.</p>",
-            page::escape(&ticket),
-        ),
-    )
-}
-
-fn page_label(id: &str) -> &'static str {
-    match id {
-        "gmail_read" => "Gmail: read messages",
-        "gmail_actions" => "Gmail: archive, mark and label",
-        "gmail_send" => "Gmail: send messages you approve",
-        "gmail_drafts" => "Gmail: create and send drafts you approve",
-        "calendar_read" => "Calendar: read events",
-        "calendar_actions" => "Calendar: change events you own",
-        "drive_file" => "Drive: only files used with Orkestr",
-        _ => "Unknown",
-    }
+    page::start_form(&connect.config.allowed, &ticket, checked, error)
 }
 
 async fn start_from_page(
@@ -570,11 +552,16 @@ async fn start_from_page(
         .filter(|(k, _)| k == "capability")
         .map(|(_, v)| v.clone())
         .collect();
+    let correct = |text| {
+        start_form(
+            &connect,
+            session,
+            |id| requested.iter().any(|choice| choice == id),
+            Some(text),
+        )
+    };
     if requested.is_empty() {
-        return refuse(
-            StatusCode::UNPROCESSABLE_ENTITY,
-            "Choose at least one kind of access.",
-        );
+        return correct("Choose at least one kind of access.");
     }
     let capabilities = match connect.config.select(&requested) {
         Ok(capabilities) => capabilities,
@@ -586,10 +573,7 @@ async fn start_from_page(
         }
     };
     let Ok(hint) = login_hint(hint) else {
-        return refuse(
-            StatusCode::UNPROCESSABLE_ENTITY,
-            "That Google account address is not valid.",
-        );
+        return correct("That Google account address is not valid.");
     };
     match connect.start(owner, capabilities, hint) {
         Ok((_, url, _)) => page::see_other(&url),
@@ -785,7 +769,7 @@ async fn callback(State(state): State<AppState>, RawQuery(query): RawQuery) -> R
             &format!(
                 "<p>Orkestr may now use <strong>{}</strong> for: {}.</p><p>The grant is kept in Orkestr's private vault.</p><p><a href=\"{}\">Back to Orkestr</a></p>",
                 page::escape(&account),
-                page::escape(&capabilities.iter().map(|c| page_label(c)).collect::<Vec<_>>().join(", ")),
+                page::escape(&capabilities.iter().map(|c| page::capability_label(c)).collect::<Vec<_>>().join(", ")),
                 page::escape(&back),
             ),
         ),

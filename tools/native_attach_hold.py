@@ -46,6 +46,7 @@ ENDED_FORMAT = 'orkestr-native-attach-ended-v1'
 TTL_MS = 120_000
 RENEW_MS = 15_000
 RENEWAL_GRACE_MS = 5 * 60_000
+MAX_HOLD_AGE_MS = 8 * 60 * 60_000
 TAKEOVER_WAIT_MS = 10_000
 DEFAULT_NATIVE_CONFIG = '/etc/orkestr/v2-native-attach.json'
 LOWER_UUID = re.compile(r'[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}')
@@ -124,6 +125,16 @@ def is_attach_process(pid, proc_root='/proc'):
     return bool(match) and match.group(1) == '0' and (cli or tool)
 
 
+def write_interval(directory, record, gid, released_at=None):
+    conversation = record['conversation_id']
+    start = record['acquired_at_ms']
+    expires = min(record['expires_at_ms'], record['renewed_at_ms'] + RENEWAL_GRACE_MS,
+                  start + MAX_HOLD_AGE_MS)
+    value = {'conversation_id': conversation, 'started_ms': start, 'expires_ms': expires,
+             'released_ms': min(expires, max(start, released_at)) if released_at is not None else None}
+    write_atomic(os.path.join(directory, f'{conversation}.hold-{start}.json'), value, gid)
+
+
 def acquire_hold(directory, native, conversation_id, now, sleep, gid=None, kill=os.kill, takeover=False,
                  self_pid=None, is_attach=is_attach_process):
     """Creates the hold. Refuses while another live terminal holds it, unless takeover,
@@ -165,6 +176,7 @@ def acquire_hold(directory, native, conversation_id, now, sleep, gid=None, kill=
         'expires_at_ms': at + TTL_MS,
     }
     write_atomic(hold_paths(directory, conversation_id)[0], record, gid)
+    write_interval(directory, record, gid)
     return record
 
 
@@ -180,6 +192,7 @@ def renew_hold(directory, record, now, gid=None):
     at = now()
     record.update(renewed_at_ms=at, expires_at_ms=at + TTL_MS)
     write_atomic(hold_paths(directory, record['conversation_id'])[0], record, gid)
+    write_interval(directory, record, gid)
     return True
 
 
@@ -212,6 +225,7 @@ def release_hold(directory, record, now, gid=None, audit_log='', reason='exited'
             pass
     if _ours(read_hold(directory, record['conversation_id'], at), record):
         try:
+            write_interval(directory, record, gid, released_at=at)
             os.unlink(hold)
         except OSError:
             pass

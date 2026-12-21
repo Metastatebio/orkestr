@@ -191,7 +191,21 @@ pub fn DesktopResourceRow(
                                     let result=crate::transport::request::<Value>("POST",&format!("/api/v2/conversations/{conversation}/desktops/{slug}/reset"),json!({"fencing_token":fence,"confirm":true}),&csrf,"").await;
                                     if !session_scope.read().is_current(owner) {return;}
                                     busy.set(false);
-                                    match result {Ok(_)=>{status.set("Desk runtime reset.".into());onchanged.call(());},Err(e) if e.status==401=>onexpired.call(()),Err(e)=>{uncertain.set(true);status.set(e.message);}}
+                                    match result {
+                                        Ok(_) => {
+                                            status.set("Desk runtime reset.".into());
+                                            onchanged.call(());
+                                        }
+                                        Err(error) if error.status == 401 => onexpired.call(()),
+                                        Err(error) => {
+                                            if !(error.status == 409
+                                                && error.code.as_deref() == Some("desktop_reset_core_lease"))
+                                            {
+                                                uncertain.set(true);
+                                            }
+                                            status.set(error.message);
+                                        }
+                                    }
                                 });
                             }
                         }, "Confirm reset" }

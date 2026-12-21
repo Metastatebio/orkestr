@@ -46,6 +46,10 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         runtime.shutdown_timeout(std::time::Duration::from_secs(2));
         return result;
     }
+    if arguments == ["--whatsapp-egress-blockers"] {
+        println!("{}", orkestr_v2_server::whatsapp_egress_blocker_count());
+        return Ok(());
+    }
     if let Some(output) = build_identity::version_output(&arguments)? {
         println!("{output}");
         return Ok(());

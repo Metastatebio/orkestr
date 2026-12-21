@@ -4,6 +4,7 @@
 //! shutdown on a partial frame. The route switch owns the listener and account enrollment.
 
 mod reply_files;
+mod sender_hooks;
 #[cfg(test)]
 mod tests;
 
@@ -21,6 +22,7 @@ use orkestr_v2_store_sqlite::{
     AutomaticReplyProducer, Store,
 };
 use reply_files::prepare_parts;
+pub(crate) use reply_files::{file_part, prepared_file_part};
 use std::io;
 use uuid::Uuid;
 
@@ -46,6 +48,7 @@ pub struct ReplyTransport<'a> {
     credential: &'a str,
     peer: SenderPeer,
     export_root: &'a std::path::Path,
+    work_notices: Option<super::egress::observer::work::SharedNotices>,
 }
 
 impl<'a> ReplyTransport<'a> {
@@ -64,7 +67,16 @@ impl<'a> ReplyTransport<'a> {
             credential,
             peer,
             export_root,
+            work_notices: None,
         }
+    }
+
+    pub fn with_work_notices(
+        mut self,
+        notices: super::egress::observer::work::SharedNotices,
+    ) -> Self {
+        self.work_notices = Some(notices);
+        self
     }
 
     pub async fn queue(&self, reply: &FrozenReply<'_>) -> Result<Vec<String>> {
@@ -88,6 +100,7 @@ impl<'a> ReplyTransport<'a> {
         id: &str,
         write: impl FnOnce(&[u8]) -> io::Result<()>,
     ) -> Result<io::Result<()>> {
+        self.admit_work_send(id).await?;
         let pending = self
             .producer_store
             .begin_whatsapp_attempt(self.credential, self.producer, &self.peer, id, None)
@@ -181,16 +194,22 @@ impl<'a> ReplyTransport<'a> {
                                 | FailureCode::TransportTimeout
                         ),
                 };
+                let scope = store_scope(&scope);
                 self.store
                     .record_whatsapp_outcome(
                         &self.peer,
-                        &store_scope(&scope),
+                        &scope,
                         send_id.as_str(),
                         attempt_id.as_str(),
                         number(&observed_at_ms)?,
                         &outcome,
                     )
-                    .await
+                    .await?;
+                if dispatch == DispatchState::NotAttempted {
+                    self.queue_file_failure(&scope, send_id.as_str(), attempt_id.as_str())
+                        .await?;
+                }
+                Ok(())
             }
             EnvelopeV1::Session {
                 account_id,

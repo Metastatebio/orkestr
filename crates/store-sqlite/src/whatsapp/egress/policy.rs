@@ -11,6 +11,64 @@ pub struct EgressSettings {
     pub progress_updates: bool,
     pub deep_heartbeat: bool,
     pub work_notices: bool,
+    #[serde(default)]
+    pub presentation: EgressPresentation,
+}
+
+/// Presentation values imported from the reviewed binding and relay group.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct EgressPresentation {
+    pub deep_updates: Option<bool>,
+    pub local_reply_mirror: bool,
+    pub connected_assistant_label: Option<String>,
+    pub goal_footer_default: bool,
+    pub reply_prefix: Option<String>,
+    pub max_reply_chars: Option<i64>,
+    pub append_debug_footer: bool,
+    pub footer_suppressed: bool,
+    pub acknowledgement: Option<serde_json::Value>,
+    pub switched_sequence: i64,
+    pub switched_ms: i64,
+}
+
+impl Default for EgressPresentation {
+    fn default() -> Self {
+        Self {
+            deep_updates: None,
+            local_reply_mirror: true,
+            connected_assistant_label: None,
+            goal_footer_default: false,
+            reply_prefix: None,
+            max_reply_chars: None,
+            append_debug_footer: true,
+            footer_suppressed: false,
+            acknowledgement: None,
+            switched_sequence: 0,
+            switched_ms: 0,
+        }
+    }
+}
+
+impl EgressPresentation {
+    fn valid(&self) -> bool {
+        self.connected_assistant_label
+            .as_ref()
+            .is_none_or(|value| (1..=40).contains(&value.chars().count()))
+            && self
+                .reply_prefix
+                .as_ref()
+                .is_none_or(|value| value.len() <= 64)
+            && self
+                .max_reply_chars
+                .is_none_or(|value| (1000..=60000).contains(&value))
+            && self
+                .acknowledgement
+                .as_ref()
+                .is_none_or(|value| value.is_object() && value.to_string().len() <= 4096)
+            && self.switched_sequence >= 0
+            && self.switched_ms >= 0
+    }
 }
 
 impl EgressSettings {
@@ -32,6 +90,7 @@ impl EgressSettings {
             progress_updates: flag("progress_updates", false)?,
             deep_heartbeat: flag("deep_heartbeat", true)?,
             work_notices,
+            presentation: EgressPresentation::default(),
         })
     }
 
@@ -83,7 +142,7 @@ pub async fn enroll_whatsapp_egress_policy_in(
     settings: &EgressSettings,
     selector_digest: &str,
 ) -> Result<i64> {
-    if !valid_digest(selector_digest) {
+    if !valid_digest(selector_digest) || !settings.presentation.valid() {
         return Err(RuntimeStoreError::InvalidInput);
     }
     let binding = binding_in(tx, route).await?;
@@ -100,9 +159,9 @@ pub async fn enroll_whatsapp_egress_policy_in(
         if old.get::<i64, _>("binding_generation") >= generation {
             if old.get::<i64, _>("binding_generation") == generation
                 && old.get::<&str, _>("reviewed_selector_digest") == reviewed
-                && policy(&old).settings == *settings
+                && policy(&old)?.settings == *settings
             {
-                return Ok(policy(&old).revision);
+                return Ok(policy(&old)?.revision);
             }
             return Err(RuntimeStoreError::Conflict);
         }
@@ -165,6 +224,14 @@ impl Store {
         }
         if current.revision != expected_revision {
             return Err(RuntimeStoreError::Conflict);
+        }
+        let presentation = &settings.presentation;
+        let old = &current.settings.presentation;
+        if !presentation.valid()
+            || presentation.switched_sequence != old.switched_sequence
+            || presentation.switched_ms != old.switched_ms
+        {
+            return Err(RuntimeStoreError::InvalidInput);
         }
         // Unrelated changes may preserve an attestation. Removing the last
         // listed participant can only enable it after another metadata check.
@@ -233,11 +300,20 @@ pub(super) async fn policy_in(
     .fetch_optional(tx)
     .await
     .map_err(db)?;
-    Ok(row.as_ref().map_or_else(EgressPolicy::shared, policy))
+    row.as_ref()
+        .map(policy)
+        .transpose()
+        .map(|policy| policy.unwrap_or_else(EgressPolicy::shared))
 }
 
-fn policy(row: &SqliteRow) -> EgressPolicy {
-    EgressPolicy {
+fn policy(row: &SqliteRow) -> Result<EgressPolicy> {
+    let acknowledgement = row
+        .get::<Option<String>, _>("acknowledgement_json")
+        .as_deref()
+        .map(serde_json::from_str)
+        .transpose()
+        .map_err(|_| RuntimeStoreError::Unavailable)?;
+    Ok(EgressPolicy {
         revision: row.get("revision"),
         settings: EgressSettings {
             owner_only_verified: row.get("owner_only_verified"),
@@ -245,8 +321,21 @@ fn policy(row: &SqliteRow) -> EgressPolicy {
             progress_updates: row.get("progress_updates"),
             deep_heartbeat: row.get("deep_heartbeat"),
             work_notices: row.get("work_notices"),
+            presentation: EgressPresentation {
+                deep_updates: row.get("deep_updates"),
+                local_reply_mirror: row.get("local_reply_mirror"),
+                connected_assistant_label: row.get("connected_assistant_label"),
+                goal_footer_default: row.get("goal_footer_default"),
+                reply_prefix: row.get("reply_prefix"),
+                max_reply_chars: row.get("max_reply_chars"),
+                append_debug_footer: row.get("append_debug_footer"),
+                footer_suppressed: row.get("footer_suppressed"),
+                acknowledgement,
+                switched_sequence: row.get("switched_sequence"),
+                switched_ms: row.get("switched_ms"),
+            },
         },
-    }
+    })
 }
 
 fn next_revision(revision: i64) -> Result<i64> {
@@ -261,17 +350,27 @@ async fn write_policy(
     reviewed: &str,
 ) -> Result<()> {
     let binding_id: &str = binding.get("binding_id");
+    let presentation = &settings.presentation;
     sqlx::query(
         "INSERT INTO whatsapp_egress_policies
          (binding_id,owner_id,conversation_id,binding_generation,revision,owner_only_verified,
-          has_listed_participants,progress_updates,deep_heartbeat,work_notices,reviewed_selector_digest)
-         VALUES(?,?,?,?,?,?,?,?,?,?,?)
+          has_listed_participants,progress_updates,deep_heartbeat,work_notices,reviewed_selector_digest,
+          deep_updates,local_reply_mirror,connected_assistant_label,goal_footer_default,reply_prefix,
+          max_reply_chars,append_debug_footer,footer_suppressed,acknowledgement_json,switched_sequence,
+          switched_ms,updated_ms)
+         VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,max(?,unixepoch()*1000))
          ON CONFLICT(binding_id) DO UPDATE SET owner_id=excluded.owner_id,
           conversation_id=excluded.conversation_id,binding_generation=excluded.binding_generation,
           revision=excluded.revision,owner_only_verified=excluded.owner_only_verified,
           has_listed_participants=excluded.has_listed_participants,progress_updates=excluded.progress_updates,
           deep_heartbeat=excluded.deep_heartbeat,work_notices=excluded.work_notices,
-          reviewed_selector_digest=excluded.reviewed_selector_digest",
+          reviewed_selector_digest=excluded.reviewed_selector_digest,
+          deep_updates=excluded.deep_updates,local_reply_mirror=excluded.local_reply_mirror,
+          connected_assistant_label=excluded.connected_assistant_label,goal_footer_default=excluded.goal_footer_default,
+          reply_prefix=excluded.reply_prefix,max_reply_chars=excluded.max_reply_chars,
+          append_debug_footer=excluded.append_debug_footer,footer_suppressed=excluded.footer_suppressed,
+          acknowledgement_json=excluded.acknowledgement_json,switched_sequence=excluded.switched_sequence,
+          switched_ms=excluded.switched_ms,updated_ms=max(updated_ms,excluded.updated_ms)",
     )
     .bind(binding_id)
     .bind(binding.get::<&str, _>("owner_id"))
@@ -284,6 +383,18 @@ async fn write_policy(
     .bind(settings.deep_heartbeat)
     .bind(settings.work_notices)
     .bind(reviewed)
+    .bind(presentation.deep_updates)
+    .bind(presentation.local_reply_mirror)
+    .bind(&presentation.connected_assistant_label)
+    .bind(presentation.goal_footer_default)
+    .bind(&presentation.reply_prefix)
+    .bind(presentation.max_reply_chars)
+    .bind(presentation.append_debug_footer)
+    .bind(presentation.footer_suppressed)
+    .bind(presentation.acknowledgement.as_ref().map(serde_json::Value::to_string))
+    .bind(presentation.switched_sequence)
+    .bind(presentation.switched_ms)
+    .bind(presentation.switched_ms)
     .execute(&mut *tx)
     .await
     .map_err(db)?;

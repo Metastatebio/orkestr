@@ -4225,6 +4225,7 @@ dependencies = [
  "tokio",
  "tokio-rustls",
  "tower",
+ "unicode-segmentation",
  "uuid",
  "webpki-roots",
 ]

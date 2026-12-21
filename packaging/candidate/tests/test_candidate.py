@@ -2,8 +2,9 @@
 import hashlib
 import io
 import json
-from pathlib import Path
+from pathlib import Path, PurePosixPath
 import sys
+import tarfile
 import tempfile
 from types import SimpleNamespace
 import unittest
@@ -48,6 +49,51 @@ class CandidateTests(unittest.TestCase):
         docker=json.loads((self.root/'candidate/docker/artifact-manifest.json').read_text())
         self.assertEqual(docker['server_source_commit_declared'],docker['ui_source_commit_declared'])
 
+    def test_failed_archive_write_leaves_the_destination_available_for_retry(self):
+        import archive
+        self.assemble()
+        root = self.root / 'candidate'
+        output = self.root / 'candidate.tar.gz'
+        before = set(self.root.iterdir())
+        addfile = archive.tarfile.TarFile.addfile
+
+        def interrupt(tar, *args):
+            addfile(tar, *args)
+            self.assertFalse(output.exists(), 'incomplete archive became visible')
+            raise OSError('synthetic archive write failure')
+
+        with patch.object(archive.tarfile.TarFile, 'addfile', interrupt):
+            with self.assertRaisesRegex(OSError, 'synthetic archive write failure'):
+                archive.archive(root, output)
+        self.assertEqual(set(self.root.iterdir()), before)
+        result = archive.archive(root, output)
+        self.assertEqual(result['bytes'], output.stat().st_size)
+        self.assertEqual(result['archive_sha256'], receipt.sha(output))
+        self.assertEqual(result['candidate_manifest_sha256'], receipt.sha(root / 'candidate.json'))
+        self.assertEqual(set(self.root.iterdir()), before | {output})
+
+    def test_archive_preserves_an_output_created_during_compression(self):
+        import archive
+        self.assemble()
+        output = self.root / 'candidate.tar.gz'
+        before = set(self.root.iterdir())
+        file_bytes = b'competing archive fixture'
+        addfile = archive.tarfile.TarFile.addfile
+        created = False
+
+        def create_destination(tar, *args):
+            nonlocal created
+            if not created:
+                output.write_bytes(file_bytes)
+                created = True
+            addfile(tar, *args)
+
+        with patch.object(archive.tarfile.TarFile, 'addfile', create_destination):
+            with self.assertRaises(FileExistsError):
+                archive.archive(self.root / 'candidate', output)
+        self.assertEqual(output.read_bytes(), file_bytes)
+        self.assertEqual(set(self.root.iterdir()), before | {output})
+
     def test_server_and_web_tamper_refused_before_output(self):
         self.binary.write_bytes(b'tamper')
         with self.assertRaisesRegex(RuntimeError,'server identity'):
@@ -58,6 +104,23 @@ class CandidateTests(unittest.TestCase):
         (self.ui/'manifest.json').write_text('tamper')
         with self.assertRaisesRegex(RuntimeError,'web identity'):
             self.assemble()
+
+    def test_incorrect_receipt_byte_counts_are_refused_with_unchanged_files(self):
+        server = self.value['server']
+        web = self.value['web']
+        index = web['files']['index.html']
+        for name, metadata, error in (
+            ('server', server, 'server identity mismatch'),
+            ('index.html', index, 'web identity mismatch'),
+        ):
+            with self.subTest(file=name), patch.dict(metadata, bytes=metadata['bytes'] + 1):
+                # Keep the web receipt internally consistent, so the file size
+                # must be checked against the actual artifact.
+                with patch.dict(web, inventory_sha256=receipt.digest(web['files'])):
+                    self.paired.write_text(json.dumps(self.value))
+                    with self.assertRaisesRegex(RuntimeError, error):
+                        self.assemble()
+                self.assertFalse((self.root / 'candidate').exists())
 
     def test_debug_or_fixture_features_refused(self):
         for key,value in [('profile','debug'),('features',['fixture-test-controls'])]:
@@ -133,6 +196,12 @@ class CandidateTests(unittest.TestCase):
         self.assertEqual(value['build_contract']['wasm_bindgen'],'0.2.129')
         self.assertNotIn(str(self.root),json.dumps(value))
         self.assertEqual(value['server']['features'],[])
+        self.assertEqual(value['server']['bytes'], len(self.binary.read_bytes()))
+        self.assertEqual({name: row['bytes'] for name, row in value['web']['files'].items()}, {
+            'app.wasm': len(b'synthetic not executed'),
+            'index.html': len(b'synthetic'),
+            'manifest.json': len(b'{"synthetic":true}'),
+        })
 
     def test_untracked_source_refused(self):
         with patch.object(receipt,'git',side_effect=['a'*40,'?? source.rs']):
@@ -239,3 +308,36 @@ class CandidateTests(unittest.TestCase):
         b=archive.archive(self.root/'candidate',self.root/'b.tar.gz')
         self.assertEqual(a,b)
         with self.assertRaises(RuntimeError):archive.archive(self.root/'candidate',self.root/'a.tar.gz')
+
+
+    def test_archive_has_normalized_entry_types_and_modes(self):
+        import archive
+
+        manifest = self.assemble()
+        root = self.root / 'candidate'
+        output = self.root / 'candidate.tar.gz'
+        archive.archive(root, output)
+
+        files = {f'candidate/{name}' for name in manifest['files']} | {'candidate/candidate.json'}
+        directories = {
+            str(parent) for name in files for parent in PurePosixPath(name).parents
+            if len(parent.parts) > 1
+        }
+        executables = {
+            'candidate/native/bin/orkestr-v2',
+            'candidate/native/server/orkestr-v2-server',
+            'candidate/docker/server',
+        }
+        self.assertLessEqual(executables, files)
+        with tarfile.open(output, 'r:gz') as envelope:
+            entries = envelope.getmembers()
+            self.assertCountEqual([entry.name for entry in entries], files | directories)
+            for entry in entries:
+                with self.subTest(entry=entry.name):
+                    if entry.name in directories:
+                        self.assertTrue(entry.isdir())
+                        self.assertEqual(entry.mode, 0o755)
+                    else:
+                        self.assertTrue(entry.isfile())
+                        self.assertEqual(entry.mode, 0o755 if entry.name in executables else 0o644)
+                    self.assertEqual((entry.uid, entry.gid, entry.mtime), (0, 0, 0))

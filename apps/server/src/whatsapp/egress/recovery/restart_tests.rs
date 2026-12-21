@@ -1,0 +1,225 @@
+//! Recovery decisions with a live row and a row rebuilt from Core evidence.
+
+use super::*;
+use crate::whatsapp::egress::{
+    identity::{uuid5, NOTICE},
+    observer::{
+        notices::{final_export, restore},
+        EgressLedger,
+    },
+};
+use orkestr_v2_store_sqlite::whatsapp_egress::{
+    EgressRecord, RecoveryAttempt, RecoveryEvidence, RecoveryRun,
+};
+
+fn attempt(n: u64, admitted_ms: i64) -> RecoveryAttempt {
+    RecoveryAttempt {
+        message_id: ident(1, n),
+        event_id: ident(2, n),
+        sequence: n as i64,
+        request_key: format!("input:{n}"),
+        text: "Synthetic request".into(),
+        admitted_ms,
+        inbox_state: "queued".into(),
+        retirement: None,
+        retired_ms: None,
+        queue_state: Some("dispatched".into()),
+        queued_ms: Some(admitted_ms),
+        hold_ms: None,
+        window_id: Some(ident(3, n)),
+        window_state: Some("closed".into()),
+        window_reconciled: false,
+        window_deadline_ms: Some(admitted_ms + 120_000),
+        window_ended_ms: Some(admitted_ms + 120_000),
+        retry_of: None,
+        source_run_id: None,
+        source_provider: None,
+        provider_generation: None,
+    }
+}
+
+fn evidence(attempts: Vec<RecoveryAttempt>) -> RecoveryEvidence {
+    RecoveryEvidence {
+        attempts,
+        runs: vec![],
+        waiting_behind: false,
+        waited_until_ms: None,
+    }
+}
+
+fn rebuild(core: &RecoveryEvidence, ledger: &EgressLedger) -> InputState {
+    let mut row = InputState {
+        remote_id: core.attempts[0].message_id.clone(),
+        ..InputState::default()
+    };
+    restore::apply(&mut row, core, ledger);
+    if final_export(ledger, &row.remote_id) {
+        row.phase = "completed".into();
+    }
+    row
+}
+
+async fn step(
+    row: &mut InputState,
+    core: &RecoveryEvidence,
+    now: f64,
+) -> (Outcome, Vec<Value>, Vec<NoticeExport>) {
+    let attempt = core.attempts.last().unwrap();
+    let mut stub = Stub {
+        snapshot: json!({
+            "window": {"window_id": attempt.window_id,
+                       "state": attempt.window_state, "work_deadline_ms": attempt.window_deadline_ms},
+            "queue": [{"state": attempt.queue_state, "input_event_id": attempt.event_id}],
+            "retire": {&attempt.message_id: "retired"}
+        }),
+        now,
+        ..Stub::default()
+    };
+    let deep = core
+        .runs
+        .first()
+        .map(|run| json!({"run_id": run.run_id, "phase": "cancelled"}));
+    let seen = Observation {
+        deep,
+        ids: core.runs.iter().map(|run| run.run_id.clone()).collect(),
+        caught_up: true,
+    };
+    let binding = Binding::default();
+    let mut pass = Pass::new(&mut stub, &binding, now);
+    let result = pass.drive(row, &seen).await;
+    let exports = pass.exports;
+    (result, stub.calls, exports)
+}
+
+#[tokio::test]
+async fn restart_keeps_the_wait_limit_for_a_queued_successor() {
+    let mut root = attempt(1, 1_000);
+    root.queue_state = Some("queued".into());
+    let evidence = evidence(vec![root]);
+    let ledger = EgressLedger::default();
+    let mut uninterrupted = rebuild(&evidence, &ledger);
+    let until = 121.0 + RETIRE_WAIT_S;
+    let pending = step(&mut uninterrupted, &evidence, until - 1.0).await;
+    assert!(pending.1.is_empty() && pending.2.is_empty());
+    let next = step(&mut uninterrupted, &evidence, until).await;
+    assert_eq!(next.0, Outcome::Refused("window_setup_failed".into()));
+
+    let mut restarted = rebuild(&evidence, &ledger);
+    assert_eq!(step(&mut restarted, &evidence, until).await, next);
+}
+
+#[test]
+fn queue_age_starts_after_the_preceding_turn_stops() {
+    let mut root = attempt(1, 1_000);
+    root.window_id = None;
+    root.queue_state = Some("queued".into());
+    let mut evidence = evidence(vec![root]);
+    evidence.waiting_behind = true;
+    assert!(!restore::pending_expired(&evidence, 120_000));
+    evidence.waiting_behind = false;
+    evidence.waited_until_ms = Some(120_000);
+    assert!(!restore::pending_expired(&evidence, 120_000));
+    assert!(restore::pending_expired(&evidence, 120_001));
+    let first = rebuild(&evidence, &EgressLedger::default());
+    drop(first);
+    assert_eq!(
+        rebuild(&evidence, &EgressLedger::default()).waiting_behind_at,
+        Some(120.0)
+    );
+}
+
+#[tokio::test]
+async fn retry_link_preserves_backoff_and_ended_confirmation() {
+    for linked in [false, true] {
+        let root = attempt(1, 1_000);
+        let mut retry = attempt(2, 1_000);
+        retry.retry_of = Some(root.message_id.clone());
+        let evidence = evidence(if linked {
+            vec![root, retry]
+        } else {
+            vec![root]
+        });
+        let ledger = EgressLedger::default();
+        let mut uninterrupted = rebuild(&evidence, &ledger);
+        let expected = 121.0 + if linked { RETRY_BACKOFF_S[1] } else { 0.0 } + ENDED_CONFIRM_S;
+
+        let pending = step(&mut uninterrupted, &evidence, expected - 1.0).await;
+        assert!(pending.1.is_empty() && pending.2.is_empty());
+        let next = step(&mut uninterrupted, &evidence, expected).await;
+        assert_eq!(next.1.len(), 1);
+        assert_eq!(
+            uninterrupted.readmitted.as_ref().unwrap()["attempt"],
+            if linked { 2 } else { 1 }
+        );
+
+        let mut restarted = rebuild(&evidence, &ledger);
+        assert_eq!(step(&mut restarted, &evidence, expected).await, next);
+        assert_eq!(restarted.readmitted, uninterrupted.readmitted);
+    }
+}
+
+#[tokio::test]
+async fn continuation_and_original_age_survive_the_second_attempt() {
+    let root = attempt(1, 1_000);
+    let mut next = attempt(2, 85_000_000);
+    let source = ident(4, 1);
+    next.source_run_id = Some(source.clone());
+    next.source_provider = Some("codex".into());
+    next.provider_generation = Some(3);
+    let mut evidence = evidence(vec![root, next]);
+    evidence.runs.push(RecoveryRun {
+        run_id: ident(4, 2),
+        terminal_ms: Some(85_120_000),
+    });
+    let ledger = EgressLedger::default();
+    let mut uninterrupted = rebuild(&evidence, &ledger);
+    assert_eq!(
+        uninterrupted.continuation_guard.as_ref().unwrap()["source_run_id"],
+        source
+    );
+    assert_eq!(
+        uninterrupted.continuation_guard.as_ref().unwrap()["provider_generation"],
+        3
+    );
+    let now = 1.0 + MAX_AGE_S;
+    let next = step(&mut uninterrupted, &evidence, now).await;
+    assert_eq!(
+        uninterrupted.settled.as_ref().unwrap()["outcome"],
+        "suppressed"
+    );
+    assert!(next.1.is_empty() && next.2.is_empty());
+
+    let mut restarted = rebuild(&evidence, &ledger);
+    assert_eq!(step(&mut restarted, &evidence, now).await, next);
+    assert_eq!(restarted.settled, uninterrupted.settled);
+    assert!(restarted.continued());
+}
+
+#[tokio::test]
+async fn queued_refusal_is_already_complete_on_rebuild() {
+    let evidence = evidence(vec![attempt(1, 1_000)]);
+    let id = uuid5(NOTICE, &evidence.attempts[0].message_id).to_string();
+    let mut uninterrupted = rebuild(&evidence, &EgressLedger::default());
+    uninterrupted.phase = "completed".into();
+    let ledger = EgressLedger::from_records([EgressRecord {
+        send_id: "notice".into(),
+        effect: format!("whatsapp-egress:refusal_notice:{id}"),
+        kind: Some("refusal_notice".into()),
+        identity: Some(id.clone()),
+        source_namespace: NOTICE.to_string(),
+        source_identity: id,
+        sequence: 1,
+        part_index: 0,
+        output_parts: None,
+        state: "queued".into(),
+        created_ms: 1_800_000,
+        updated_ms: 1_800_000,
+        attempted: false,
+        accepted_ms: None,
+        delivered_ms: None,
+    }]);
+    let mut restarted = rebuild(&evidence, &ledger);
+    let next = step(&mut uninterrupted, &evidence, 1801.0).await;
+    assert_eq!(next.0, Outcome::Completed);
+    assert_eq!(step(&mut restarted, &evidence, 1801.0).await, next);
+}

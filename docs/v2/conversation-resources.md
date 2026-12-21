@@ -268,9 +268,10 @@ For a Core desk:
   the desk by a chat whose binding reaches it. The silent chat keeps its task reservation for the usual grace
   after a step. Another chat then gets a higher fencing version, and the old
   token opens nothing.
-- **Reset.** `POST .../reset` with a Core lease checks that lease in Core
-  (live, not expired, not idle; else `409 desktop_lease_lost`). Core then asks
-  V1 for the fixed restart with its operator credential and without the token.
+- **Reset.** `POST .../reset` with a Core lease requires the current fencing
+  token. After validating the fence, Core returns `409 desktop_reset_core_lease`.
+  The lease stays active and Core sends no broker restart. The holder can
+  still release the reservation with the same token.
 - **View.** `GET /api/v2/desktops/{slug}/view/...` proxies the desk's web
   client over HTTP and WebSocket to its loopback `web_port`. The owner may
   view with the browser session, which must send the configured Origin on a

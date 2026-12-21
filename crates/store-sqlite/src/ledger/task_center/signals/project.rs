@@ -91,12 +91,6 @@ fn populate(row: &Candidate, now: i64, signal: &mut NeglectSignal) -> Result<boo
     let due = fields
         .as_ref()
         .and_then(|f| advisory_due(&f.next_check, now));
-    let intentional = fields
-        .as_ref()
-        .is_some_and(|f| matches!(f.wait, RecordedWait::Conditions { .. }));
-    let no_check = fields
-        .as_ref()
-        .is_some_and(|f| matches!(f.next_check, AdvisoryCheck::NoCheckNeeded));
     let timed = row
         .detail
         .as_deref()
@@ -108,7 +102,40 @@ fn populate(row: &Candidate, now: i64, signal: &mut NeglectSignal) -> Result<boo
             return Ok(false);
         }
     }
-    let suppressed = if row.paused {
+    let suppressed = suppression_reason(row, kind, fields.as_ref(), due, timed, timer_pending, now);
+    let mut rationale = rationale.to_owned();
+    if kind == SignalKind::RunningWithoutVerifiedProgress {
+        rationale.push_str(&format!(" The progress clock began at {since}."));
+    }
+    if let Some(suppression) = suppressed {
+        rationale.push(' ');
+        rationale.push_str(suppression);
+    }
+    signal.kind = kind;
+    signal.state = if suppressed.is_some() {
+        SignalState::Suppressed
+    } else {
+        SignalState::Raised
+    };
+    signal.reason = reason.into();
+    signal.rationale = rationale;
+    signal.evidence = evidence;
+    signal.suggested_next_action = action.into();
+    Ok(true)
+}
+
+fn suppression_reason(
+    row: &Candidate,
+    kind: SignalKind,
+    fields: Option<&WorkFields>,
+    due: Option<bool>,
+    timed: Option<i64>,
+    timer_pending: bool,
+    now: i64,
+) -> Option<&'static str> {
+    let intentional = fields.is_some_and(|f| matches!(f.wait, RecordedWait::Conditions { .. }));
+    let no_check = fields.is_some_and(|f| matches!(f.next_check, AdvisoryCheck::NoCheckNeeded));
+    if row.paused {
         Some("The task or objective is paused.")
     } else if row.release_cut {
         Some("The conversation is within release-cut grace.")
@@ -147,26 +174,7 @@ fn populate(row: &Candidate, now: i64, signal: &mut NeglectSignal) -> Result<boo
         Some("Core has yet to record two separated lease observations after the threshold.")
     } else {
         None
-    };
-    let mut rationale = rationale.to_owned();
-    if kind == SignalKind::RunningWithoutVerifiedProgress {
-        rationale.push_str(&format!(" The progress clock began at {since}."));
     }
-    if let Some(suppression) = suppressed {
-        rationale.push(' ');
-        rationale.push_str(suppression);
-    }
-    signal.kind = kind;
-    signal.state = if suppressed.is_some() {
-        SignalState::Suppressed
-    } else {
-        SignalState::Raised
-    };
-    signal.reason = reason.into();
-    signal.rationale = rationale;
-    signal.evidence = evidence;
-    signal.suggested_next_action = action.into();
-    Ok(true)
 }
 
 fn timestamp(ms: i64) -> Result<Timestamp, &'static str> {

@@ -1,6 +1,7 @@
 //! Leaf router. Deep owns registration under existing auth/origin/CSRF guard.
 mod calendar;
 mod conversation;
+pub(crate) use conversation::inputs_document as timer_inputs_document;
 pub mod durable;
 mod ledger_inputs;
 mod owner_controller;

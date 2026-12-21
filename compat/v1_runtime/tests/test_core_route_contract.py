@@ -6,8 +6,10 @@ same contract, so a route the adapter calls cannot go missing in Core.
 import ast
 import json
 from pathlib import Path
+from threading import Lock
 from types import SimpleNamespace
 import unittest
+from unittest.mock import Mock
 
 from v2.compat.v1_runtime import goals_tasks_client, rust_client
 from v2.compat.v1_runtime.rust_client import ClientError, RustClient
@@ -19,6 +21,10 @@ SAMPLE = "00000000-0000-4000-8000-000000000009"
 
 def contract_routes(name):
     return {(route["method"], route["path"]) for route in CONTRACT[name]}
+
+
+def example_path(path):
+    return path.replace("{uuid}", SAMPLE).replace("{key}", "sample-key")
 
 
 def allowlisted_routes():
@@ -52,12 +58,32 @@ class CoreRouteContractTests(unittest.TestCase):
     def test_the_allowlist_accepts_every_contract_route(self):
         client = SimpleNamespace(prefix=CONTRACT["prefix"].replace("{id}", SAMPLE))
         for method, path in contract_routes("routes") | contract_routes("dynamic_routes"):
-            suffix = path.replace("{uuid}", SAMPLE).replace("{key}", "sample-key")
+            suffix = example_path(path)
             with self.subTest(method=method, path=path):
                 self.assertEqual(RustClient._path(client, method, suffix), client.prefix + suffix)
-        for method, suffix in (("POST", "/ledger/whatsapp/goals"), ("GET", "/ledger/whatsapp/goals/sources")):
-            with self.assertRaises(ClientError):
-                RustClient._path(client, method, suffix)
+
+    def test_the_allowlist_refuses_wrong_methods_from_the_shared_contract(self):
+        client = SimpleNamespace(prefix=CONTRACT["prefix"].replace("{id}", SAMPLE))
+        routes = contract_routes("wrong_method_routes")
+        self.assertTrue(routes)
+        for method, path in routes:
+            with self.subTest(method=method, path=path), self.assertRaisesRegex(ClientError, "^route_refused$"):
+                RustClient._path(client, method, example_path(path))
+
+    def test_query_string_contract(self):
+        queries = CONTRACT["query_strings"]
+        client = SimpleNamespace(prefix=CONTRACT["prefix"].replace("{id}", SAMPLE))
+        for kind, routes in queries.items():
+            for route in routes:
+                suffix = (route["path"] + "?" + route["query"]).replace("{uuid}", SAMPLE)
+                method = route["method"]
+                with self.subTest(kind=kind, method=method, suffix=suffix):
+                    if kind != "adapter_refused":
+                        self.assertEqual(RustClient._path(client, method, suffix), client.prefix + suffix)
+                    else:
+                        with self.assertRaises(ClientError) as error:
+                            RustClient._path(client, method, suffix)
+                        self.assertEqual(error.exception.code, "query_refused")
 
     def test_goals_and_tasks_calls_are_in_the_contract(self):
         routes = contract_routes("routes")
@@ -65,6 +91,34 @@ class CoreRouteContractTests(unittest.TestCase):
             self.assertIn(("GET", resource), routes)
             for action in ("/sources", "/commands"):
                 self.assertIn(("POST", resource + action), routes)
+
+
+    def test_malformed_post_body_contract(self):
+        rows = CONTRACT["malformed_bodies"]
+        self.assertTrue(rows)
+        for row in rows:
+            with self.subTest(case=row["name"]):
+                suffix = row["path"]
+                client = SimpleNamespace(
+                    _lock=Lock(), prefix=CONTRACT["prefix"].replace("{id}", SAMPLE),
+                    ensure_login=Mock(), _wire=Mock(), _scoped_response=Mock(side_effect=lambda body: body),
+                )
+                client._path = RustClient._path.__get__(client)
+                try:
+                    body = json.loads(row["body"])
+                except json.JSONDecodeError:
+                    body = row["body"]
+                if row["adapter_refuses_shape"]:
+                    with self.assertRaisesRegex(ClientError, "^request_shape_refused$"):
+                        RustClient.request(client, "POST", suffix, body)
+                    client.ensure_login.assert_not_called()
+                    client._wire.assert_not_called()
+                else:
+                    error = {"code": "invalid_input"}
+                    client._wire.return_value = (400, error, {})
+                    self.assertEqual(RustClient.request(client, "POST", suffix, body, allowed=(400,)), (400, error))
+                    client.ensure_login.assert_called_once_with(mutation=True)
+                    client._wire.assert_called_once_with("POST", client.prefix + suffix, body, (400,))
 
 
 if __name__ == "__main__":

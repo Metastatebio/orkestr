@@ -1,7 +1,8 @@
 """Reply outcomes for V1-local input: synthetic ids only, loopback HTTP."""
+import json
 import unittest
 
-from v2.compat.v1_runtime import config as config_module, local_reply_mirror, participants
+from v2.compat.v1_runtime import config as config_module, intake, local_reply_mirror, participants
 from v2.compat.v1_runtime.ledger import Ledger
 from v2.compat.v1_runtime.worker import Worker
 
@@ -177,6 +178,24 @@ class LocalReplyMirrorTests(Harness):
         self.assertIn("Your reply is returned to that sender in Orkestr and also posted to the group, marked as a "
                       "reply to Connected assistant.", text)
         self.assertNotIn("not posted", text)
+
+    def test_large_local_intake_sends_one_body_and_keeps_the_exact_request(self):
+        raw = "[Replying to a note]\n\n" + "x" * 22_000
+        self.assertEqual(self.post(1, body=self.local(label="Ässistant", text=raw))[0], 202)
+        ledger = self.binding(1).ledger
+        data = ledger.next_input()
+        data["reply_to"] = {"message_id": "fixture-note"}
+        peer = Peer()
+        peer.features = {intake.AUTHOR_FEATURE, intake.LOCAL_ORIGIN_FEATURE}
+        intake.admit(Worker(peer, ledger, legacy_companions=True), data, merge_burst=False)
+        [request] = [body for route, body in peer.mutations if route == "/messages"]
+        wire = json.dumps(request, allow_nan=False, separators=(",", ":")).encode()
+        self.assertLess(len(wire), 32 * 1024)
+        spans = request["local_origin"]["request_spans"]
+        self.assertEqual(len(spans), 2)
+        prompt = request["text"].encode()
+        self.assertEqual(b"".join(prompt[start:end] for start, end in spans).decode(), raw)
+        self.assertEqual(wire.count(b"x" * 22_000), 1)
 
     def test_external_content_gets_no_request_excerpt(self):
         self.post(1, body=self.local(role="external", source="mailbox_route", label="Mailbox route", sender=None,

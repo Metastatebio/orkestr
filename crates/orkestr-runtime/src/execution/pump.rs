@@ -121,25 +121,7 @@ impl Provider for CodexOutput {
                             frame.to_string().into_bytes()
                         }
                         Ok(None) => {
-                            if serde_json::from_slice::<serde_json::Value>(&bytes)
-                                .ok()
-                                .is_some_and(|v| v["method"] == "BrokerPrepared")
-                            {
-                                if let Some(steering) = self.steering.as_mut() {
-                                    steering.prepare(broker)?;
-                                } else if let Some(tool) = self.tool_write.as_mut() {
-                                    tool.prepare(broker)?;
-                                } else if let Some(tool) = self.workspace_write.as_mut() {
-                                    tool.prepare(broker)?;
-                                } else if let Some(tool) = self.desk_write.as_mut() {
-                                    tool.prepare(broker)?;
-                                } else {
-                                    self.writing
-                                        .as_mut()
-                                        .ok_or(Blocker::Protocol)?
-                                        .prepare(broker)?;
-                                }
-                            }
+                            self.acknowledge_prepared_frame(&bytes)?;
                             return Ok(None);
                         }
                         Err(error) => {
@@ -179,6 +161,32 @@ impl Provider for CodexOutput {
             Ok(None)
         } else {
             Ok(self.stream.next_event())
+        }
+    }
+}
+
+impl CodexOutput {
+    fn acknowledge_prepared_frame(&mut self, bytes: &[u8]) -> Result<(), Blocker> {
+        if !serde_json::from_slice::<serde_json::Value>(bytes)
+            .ok()
+            .is_some_and(|frame| frame["method"] == "BrokerPrepared")
+        {
+            return Ok(());
+        }
+        let broker = self.broker.as_mut().ok_or(Blocker::Protocol)?;
+        if let Some(steering) = self.steering.as_mut() {
+            steering.prepare(broker)
+        } else if let Some(tool) = self.tool_write.as_mut() {
+            tool.prepare(broker)
+        } else if let Some(tool) = self.workspace_write.as_mut() {
+            tool.prepare(broker)
+        } else if let Some(tool) = self.desk_write.as_mut() {
+            tool.prepare(broker)
+        } else {
+            self.writing
+                .as_mut()
+                .ok_or(Blocker::Protocol)?
+                .prepare(broker)
         }
     }
 }

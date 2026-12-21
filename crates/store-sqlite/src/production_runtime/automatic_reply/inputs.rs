@@ -34,11 +34,32 @@ impl Store {
         source_namespace: Uuid,
         identity: &str,
     ) -> Result<AutomaticReplyInputReceipt> {
+        let mut tx = self.begin_writer().await?;
+        let receipt = self
+            .register_automatic_reply_input_in(
+                &mut tx,
+                credential,
+                producer,
+                source_namespace,
+                identity,
+            )
+            .await?;
+        tx.commit().await.map_err(db)?;
+        Ok(receipt)
+    }
+
+    pub(crate) async fn register_automatic_reply_input_in(
+        &self,
+        tx: &mut SqliteConnection,
+        credential: &str,
+        producer: &AutomaticReplyProducer,
+        source_namespace: Uuid,
+        identity: &str,
+    ) -> Result<AutomaticReplyInputReceipt> {
         if source_namespace.is_nil() || !text(identity, 512) {
             return Err(RuntimeStoreError::InvalidInput);
         }
-        let mut tx = self.begin_writer().await?;
-        producer_in(self, &mut tx, credential, producer).await?;
+        producer_in(self, tx, credential, producer).await?;
         let old=sqlx::query("SELECT * FROM automatic_reply_inputs WHERE owner_id=? AND source_namespace=? AND source_identity=?")
             .bind(producer.context.owner.to_string()).bind(source_namespace.to_string()).bind(identity).fetch_optional(&mut *tx).await.map_err(db)?;
         if let Some(row) = old {
@@ -59,7 +80,6 @@ impl Store {
         let id = Uuid::new_v4();
         sqlx::query("INSERT INTO automatic_reply_inputs(id,owner_id,conversation_id,source_namespace,source_identity,route_id,route_generation,provenance_json,dormant,held) VALUES(?,?,?,?,?,?,?,'{}',0,0)")
             .bind(id.to_string()).bind(producer.context.owner.to_string()).bind(producer.conversation.to_string()).bind(source_namespace.to_string()).bind(identity).bind(producer.route.to_string()).bind(producer.generation).execute(&mut *tx).await.map_err(db)?;
-        tx.commit().await.map_err(db)?;
         Ok(AutomaticReplyInputReceipt {
             input_id: id,
             conversation_id: producer.conversation.clone(),

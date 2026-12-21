@@ -1,0 +1,837 @@
+{
+ "source": "Legacy v1-live-connectors-20261217 packages/connectors/src: whatsapp-scoped-relay-reply-files.js",
+ "generator": "tests/contracts/whatsapp/v1/egress/gen_relay_reply_files.mjs",
+ "notSentExample": "Not sent on WhatsApp: file (unavailable). It is in the Orkestr app.",
+ "maxBytes": 67108864,
+ "cases": [
+  {
+   "name": "sent_first_try",
+   "polls": 5,
+   "sends": {},
+   "snapshots": [
+    "a"
+   ],
+   "attachments": [
+    {
+     "id": "a",
+     "filename": "a.pdf",
+     "size": 10
+    }
+   ],
+   "expect": [
+    {
+     "sends": [
+      {
+       "role": "file:a",
+       "file": "a.bin"
+      }
+     ],
+     "error": null
+    },
+    {
+     "sends": [],
+     "error": null
+    },
+    {
+     "sends": [],
+     "error": null
+    },
+    {
+     "sends": [],
+     "error": null
+    },
+    {
+     "sends": [],
+     "error": null
+    }
+   ]
+  },
+  {
+   "name": "fails_three_times",
+   "polls": 5,
+   "sends": {
+    "file:a": [
+     "fail",
+     "fail",
+     "fail"
+    ]
+   },
+   "snapshots": [
+    "a"
+   ],
+   "attachments": [
+    {
+     "id": "a",
+     "filename": "report.pdf",
+     "size": 10
+    }
+   ],
+   "expect": [
+    {
+     "sends": [
+      {
+       "role": "file:a",
+       "file": "a.bin"
+      }
+     ],
+     "error": "group_reply_unconfirmed"
+    },
+    {
+     "sends": [
+      {
+       "role": "file:a",
+       "file": "a.bin"
+      }
+     ],
+     "error": "group_reply_unconfirmed"
+    },
+    {
+     "sends": [
+      {
+       "role": "file:a",
+       "file": "a.bin"
+      },
+      {
+       "role": "not-sent:a",
+       "text": "Not sent on WhatsApp: report.pdf (could not be sent). It is in the Orkestr app."
+      }
+     ],
+     "error": null
+    },
+    {
+     "sends": [],
+     "error": null
+    },
+    {
+     "sends": [],
+     "error": null
+    }
+   ]
+  },
+  {
+   "name": "throws_then_succeeds",
+   "polls": 5,
+   "sends": {
+    "file:a": [
+     "throw",
+     "ok"
+    ]
+   },
+   "snapshots": [
+    "a"
+   ],
+   "attachments": [
+    {
+     "id": "a",
+     "filename": "a.pdf",
+     "size": 10
+    }
+   ],
+   "expect": [
+    {
+     "sends": [
+      {
+       "role": "file:a",
+       "file": "a.bin"
+      }
+     ],
+     "error": "transport failed"
+    },
+    {
+     "sends": [
+      {
+       "role": "file:a",
+       "file": "a.bin"
+      }
+     ],
+     "error": null
+    },
+    {
+     "sends": [],
+     "error": null
+    },
+    {
+     "sends": [],
+     "error": null
+    },
+    {
+     "sends": [],
+     "error": null
+    }
+   ]
+  },
+  {
+   "name": "fails_twice_then_succeeds",
+   "polls": 5,
+   "sends": {
+    "file:a": [
+     "fail",
+     "throw",
+     "ok"
+    ]
+   },
+   "snapshots": [
+    "a"
+   ],
+   "attachments": [
+    {
+     "id": "a",
+     "filename": "a.pdf",
+     "size": 10
+    }
+   ],
+   "expect": [
+    {
+     "sends": [
+      {
+       "role": "file:a",
+       "file": "a.bin"
+      }
+     ],
+     "error": "group_reply_unconfirmed"
+    },
+    {
+     "sends": [
+      {
+       "role": "file:a",
+       "file": "a.bin"
+      }
+     ],
+     "error": "transport failed"
+    },
+    {
+     "sends": [
+      {
+       "role": "file:a",
+       "file": "a.bin"
+      }
+     ],
+     "error": null
+    },
+    {
+     "sends": [],
+     "error": null
+    },
+    {
+     "sends": [],
+     "error": null
+    }
+   ]
+  },
+  {
+   "name": "missing_copy",
+   "polls": 5,
+   "sends": {},
+   "snapshots": [],
+   "attachments": [
+    {
+     "id": "a",
+     "filename": "gone.txt",
+     "size": 10
+    }
+   ],
+   "expect": [
+    {
+     "sends": [
+      {
+       "role": "not-sent:a",
+       "text": "Not sent on WhatsApp: gone.txt (unavailable). It is in the Orkestr app."
+      }
+     ],
+     "error": null
+    },
+    {
+     "sends": [],
+     "error": null
+    },
+    {
+     "sends": [],
+     "error": null
+    },
+    {
+     "sends": [],
+     "error": null
+    },
+    {
+     "sends": [],
+     "error": null
+    }
+   ]
+  },
+  {
+   "name": "missing_copy_too_large",
+   "polls": 5,
+   "sends": {},
+   "snapshots": [],
+   "attachments": [
+    {
+     "id": "a",
+     "filename": "big.iso",
+     "size": 67108865
+    }
+   ],
+   "expect": [
+    {
+     "sends": [
+      {
+       "role": "not-sent:a",
+       "text": "Not sent on WhatsApp: big.iso (over 64 MB). It is in the Orkestr app."
+      }
+     ],
+     "error": null
+    },
+    {
+     "sends": [],
+     "error": null
+    },
+    {
+     "sends": [],
+     "error": null
+    },
+    {
+     "sends": [],
+     "error": null
+    },
+    {
+     "sends": [],
+     "error": null
+    }
+   ]
+  },
+  {
+   "name": "missing_copy_at_limit",
+   "polls": 5,
+   "sends": {},
+   "snapshots": [],
+   "attachments": [
+    {
+     "id": "a",
+     "filename": "edge.iso",
+     "size": 67108864
+    }
+   ],
+   "expect": [
+    {
+     "sends": [
+      {
+       "role": "not-sent:a",
+       "text": "Not sent on WhatsApp: edge.iso (unavailable). It is in the Orkestr app."
+      }
+     ],
+     "error": null
+    },
+    {
+     "sends": [],
+     "error": null
+    },
+    {
+     "sends": [],
+     "error": null
+    },
+    {
+     "sends": [],
+     "error": null
+    },
+    {
+     "sends": [],
+     "error": null
+    }
+   ]
+  },
+  {
+   "name": "missing_copy_no_size",
+   "polls": 5,
+   "sends": {},
+   "snapshots": [],
+   "attachments": [
+    {
+     "id": "a",
+     "filename": "x.txt"
+    }
+   ],
+   "expect": [
+    {
+     "sends": [
+      {
+       "role": "not-sent:a",
+       "text": "Not sent on WhatsApp: x.txt (unavailable). It is in the Orkestr app."
+      }
+     ],
+     "error": null
+    },
+    {
+     "sends": [],
+     "error": null
+    },
+    {
+     "sends": [],
+     "error": null
+    },
+    {
+     "sends": [],
+     "error": null
+    },
+    {
+     "sends": [],
+     "error": null
+    }
+   ]
+  },
+  {
+   "name": "notice_send_fails_once",
+   "polls": 5,
+   "sends": {
+    "not-sent:a": [
+     "fail"
+    ]
+   },
+   "snapshots": [],
+   "attachments": [
+    {
+     "id": "a",
+     "filename": "gone.txt",
+     "size": 10
+    }
+   ],
+   "expect": [
+    {
+     "sends": [
+      {
+       "role": "not-sent:a",
+       "text": "Not sent on WhatsApp: gone.txt (unavailable). It is in the Orkestr app."
+      }
+     ],
+     "error": null
+    },
+    {
+     "sends": [],
+     "error": null
+    },
+    {
+     "sends": [],
+     "error": null
+    },
+    {
+     "sends": [],
+     "error": null
+    },
+    {
+     "sends": [],
+     "error": null
+    }
+   ]
+  },
+  {
+   "name": "notice_send_throws",
+   "polls": 5,
+   "sends": {
+    "not-sent:a": [
+     "throw"
+    ]
+   },
+   "snapshots": [],
+   "attachments": [
+    {
+     "id": "a",
+     "filename": "gone.txt",
+     "size": 10
+    }
+   ],
+   "expect": [
+    {
+     "sends": [
+      {
+       "role": "not-sent:a",
+       "text": "Not sent on WhatsApp: gone.txt (unavailable). It is in the Orkestr app."
+      }
+     ],
+     "error": null
+    },
+    {
+     "sends": [],
+     "error": null
+    },
+    {
+     "sends": [],
+     "error": null
+    },
+    {
+     "sends": [],
+     "error": null
+    },
+    {
+     "sends": [],
+     "error": null
+    }
+   ]
+  },
+  {
+   "name": "second_file_waits_for_first",
+   "polls": 5,
+   "sends": {
+    "file:a": [
+     "fail",
+     "fail",
+     "fail"
+    ]
+   },
+   "snapshots": [
+    "a",
+    "b"
+   ],
+   "attachments": [
+    {
+     "id": "a",
+     "filename": "a.pdf",
+     "size": 10
+    },
+    {
+     "id": "b",
+     "filename": "b.pdf",
+     "size": 10
+    }
+   ],
+   "expect": [
+    {
+     "sends": [
+      {
+       "role": "file:a",
+       "file": "a.bin"
+      }
+     ],
+     "error": "group_reply_unconfirmed"
+    },
+    {
+     "sends": [
+      {
+       "role": "file:a",
+       "file": "a.bin"
+      }
+     ],
+     "error": "group_reply_unconfirmed"
+    },
+    {
+     "sends": [
+      {
+       "role": "file:a",
+       "file": "a.bin"
+      },
+      {
+       "role": "not-sent:a",
+       "text": "Not sent on WhatsApp: a.pdf (could not be sent). It is in the Orkestr app."
+      },
+      {
+       "role": "file:b",
+       "file": "b.bin"
+      }
+     ],
+     "error": null
+    },
+    {
+     "sends": [],
+     "error": null
+    },
+    {
+     "sends": [],
+     "error": null
+    }
+   ]
+  },
+  {
+   "name": "mixed_files",
+   "polls": 5,
+   "sends": {},
+   "snapshots": [
+    "b"
+   ],
+   "attachments": [
+    {
+     "id": "a",
+     "filename": "gone.txt",
+     "size": 10
+    },
+    {
+     "id": "b",
+     "filename": "b.png",
+     "size": 10
+    },
+    {
+     "id": "c",
+     "filename": "c.zip",
+     "size": 73400320
+    }
+   ],
+   "expect": [
+    {
+     "sends": [
+      {
+       "role": "not-sent:a",
+       "text": "Not sent on WhatsApp: gone.txt (unavailable). It is in the Orkestr app."
+      },
+      {
+       "role": "file:b",
+       "file": "b.bin"
+      },
+      {
+       "role": "not-sent:c",
+       "text": "Not sent on WhatsApp: c.zip (over 64 MB). It is in the Orkestr app."
+      }
+     ],
+     "error": null
+    },
+    {
+     "sends": [],
+     "error": null
+    },
+    {
+     "sends": [],
+     "error": null
+    },
+    {
+     "sends": [],
+     "error": null
+    },
+    {
+     "sends": [],
+     "error": null
+    }
+   ]
+  },
+  {
+   "name": "name_line_breaks",
+   "polls": 5,
+   "sends": {},
+   "snapshots": [],
+   "attachments": [
+    {
+     "id": "a",
+     "filename": "two\r\n\nlines\rname.txt",
+     "size": 1
+    }
+   ],
+   "expect": [
+    {
+     "sends": [
+      {
+       "role": "not-sent:a",
+       "text": "Not sent on WhatsApp: two lines name.txt (unavailable). It is in the Orkestr app."
+      }
+     ],
+     "error": null
+    },
+    {
+     "sends": [],
+     "error": null
+    },
+    {
+     "sends": [],
+     "error": null
+    },
+    {
+     "sends": [],
+     "error": null
+    },
+    {
+     "sends": [],
+     "error": null
+    }
+   ]
+  },
+  {
+   "name": "name_empty",
+   "polls": 5,
+   "sends": {},
+   "snapshots": [],
+   "attachments": [
+    {
+     "id": "a",
+     "filename": "",
+     "size": 1
+    }
+   ],
+   "expect": [
+    {
+     "sends": [
+      {
+       "role": "not-sent:a",
+       "text": "Not sent on WhatsApp: file (unavailable). It is in the Orkestr app."
+      }
+     ],
+     "error": null
+    },
+    {
+     "sends": [],
+     "error": null
+    },
+    {
+     "sends": [],
+     "error": null
+    },
+    {
+     "sends": [],
+     "error": null
+    },
+    {
+     "sends": [],
+     "error": null
+    }
+   ]
+  },
+  {
+   "name": "name_long",
+   "polls": 5,
+   "sends": {},
+   "snapshots": [],
+   "attachments": [
+    {
+     "id": "a",
+     "filename": "nnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnn.txt",
+     "size": 1
+    }
+   ],
+   "expect": [
+    {
+     "sends": [
+      {
+       "role": "not-sent:a",
+       "text": "Not sent on WhatsApp: nnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnn (unavailable). It is in the Orkestr app."
+      }
+     ],
+     "error": null
+    },
+    {
+     "sends": [],
+     "error": null
+    },
+    {
+     "sends": [],
+     "error": null
+    },
+    {
+     "sends": [],
+     "error": null
+    },
+    {
+     "sends": [],
+     "error": null
+    }
+   ]
+  },
+  {
+   "name": "name_cut_in_surrogate",
+   "polls": 5,
+   "sends": {},
+   "snapshots": [],
+   "attachments": [
+    {
+     "id": "a",
+     "filename": "nnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnn😀tail.txt",
+     "size": 1
+    }
+   ],
+   "expect": [
+    {
+     "sends": [
+      {
+       "role": "not-sent:a",
+       "text": "Not sent on WhatsApp: nnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnn� (unavailable). It is in the Orkestr app."
+      }
+     ],
+     "error": null
+    },
+    {
+     "sends": [],
+     "error": null
+    },
+    {
+     "sends": [],
+     "error": null
+    },
+    {
+     "sends": [],
+     "error": null
+    },
+    {
+     "sends": [],
+     "error": null
+    }
+   ]
+  },
+  {
+   "name": "name_unicode",
+   "polls": 5,
+   "sends": {},
+   "snapshots": [],
+   "attachments": [
+    {
+     "id": "a",
+     "filename": "Bericht über Ödland – ğüşı.pdf",
+     "size": 1
+    }
+   ],
+   "expect": [
+    {
+     "sends": [
+      {
+       "role": "not-sent:a",
+       "text": "Not sent on WhatsApp: Bericht über Ödland – ğüşı.pdf (unavailable). It is in the Orkestr app."
+      }
+     ],
+     "error": null
+    },
+    {
+     "sends": [],
+     "error": null
+    },
+    {
+     "sends": [],
+     "error": null
+    },
+    {
+     "sends": [],
+     "error": null
+    },
+    {
+     "sends": [],
+     "error": null
+    }
+   ]
+  },
+  {
+   "name": "no_media_root",
+   "polls": 5,
+   "sends": {},
+   "snapshots": [],
+   "attachments": [
+    {
+     "id": "a",
+     "filename": "a.pdf",
+     "size": 10
+    }
+   ],
+   "mediaRoot": false,
+   "expect": [
+    {
+     "sends": [],
+     "error": null
+    },
+    {
+     "sends": [],
+     "error": null
+    },
+    {
+     "sends": [],
+     "error": null
+    },
+    {
+     "sends": [],
+     "error": null
+    },
+    {
+     "sends": [],
+     "error": null
+    }
+   ]
+  }
+ ]
+}

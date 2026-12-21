@@ -172,6 +172,67 @@ mod web_replies {
     };
 
     #[test]
+    fn quote_targets_keep_visible_text_and_map_a_final_payload_to_its_reply() {
+        use super::{input, post, reply, Row};
+        use orkestr_v2_ui::{accepted_payloads::Answer, chat_timeline::project_quote_targets};
+        use std::collections::{BTreeMap, BTreeSet};
+
+        let final_reply = reply(5);
+        let completion = final_reply.completion_event_id.to_string();
+        let payload = final_reply.payload_id.as_ref().unwrap().to_string();
+        let mut deleted = input(2);
+        deleted.id = "deleted".into();
+        deleted.revisions.deleted = true;
+        let update = |sequence, number| {
+            Row::Update(
+                serde_json::from_value(super::json!({
+                    "run_id": "00000000-0000-4000-8000-000000000001",
+                    "payload_id": format!("00000000-0000-4000-8000-0000000000{number:02}"),
+                    "sequence": sequence, "observed_at_ms": 1000, "payload_removed": false,
+                    "final_answer": false,
+                }))
+                .unwrap(),
+            )
+        };
+        let visible_update = update(3, 10);
+        let visible_id = visible_update.quote_id();
+        let notice = post(5, 15, 20);
+        let post_id = notice.id.to_string();
+        let rows = [
+            Row::Input(input(1)),
+            Row::Input(deleted),
+            visible_update,
+            update(4, 11),
+            Row::Reply(final_reply),
+            Row::Post(notice),
+            update(6, 12),
+            update(7, 13),
+            update(8, 14),
+        ];
+        let read = |text: &str| Answer::Read(Some(text.into()));
+        assert_eq!(
+            project_quote_targets(
+                &rows,
+                &BTreeSet::from([8]),
+                &BTreeMap::from([(5, read("final reply"))]),
+                &BTreeMap::from([
+                    (3, read("visible update")),
+                    (4, read("NO_REPLY")),
+                    (6, Answer::Failed),
+                    (8, read("suppressed update")),
+                ]),
+            ),
+            BTreeMap::from([
+                ("synthetic-message".into(), "synthetic-message".into()),
+                (visible_id.clone(), visible_id),
+                (completion.clone(), completion.clone()),
+                (payload, completion),
+                (post_id.clone(), post_id),
+            ]),
+        );
+    }
+
+    #[test]
     fn canonical_quote_header_hides_and_only_a_loaded_original_can_be_opened() {
         use orkestr_v2_ui::chat_timeline::loaded_quote_target;
         use std::collections::BTreeMap;

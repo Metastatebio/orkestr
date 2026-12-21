@@ -1,0 +1,3650 @@
+{
+ "chat_language": [
+  {
+   "lang": "en",
+   "recent": []
+  },
+  {
+   "lang": "tr",
+   "recent": [
+    "tr"
+   ]
+  },
+  {
+   "lang": "tr",
+   "recent": [
+    "en",
+    "tr"
+   ]
+  },
+  {
+   "lang": "en",
+   "recent": [
+    "tr",
+    "en"
+   ]
+  },
+  {
+   "lang": "de",
+   "recent": [
+    "de",
+    "de",
+    "tr"
+   ]
+  },
+  {
+   "lang": "de",
+   "recent": [
+    "tr",
+    "de",
+    "tr",
+    "de"
+   ]
+  },
+  {
+   "lang": "de",
+   "recent": [
+    "en",
+    "tr",
+    "de"
+   ]
+  },
+  {
+   "lang": "tr",
+   "recent": [
+    "de",
+    "en",
+    "tr",
+    "en",
+    "tr"
+   ]
+  },
+  {
+   "lang": "en",
+   "recent": [
+    "tr",
+    "tr",
+    "tr",
+    "en",
+    "en",
+    "en",
+    "de",
+    "de"
+   ]
+  },
+  {
+   "lang": "en",
+   "recent": [
+    "de",
+    "de",
+    "de",
+    "tr",
+    "tr",
+    "en",
+    "en",
+    "en"
+   ]
+  },
+  {
+   "lang": "en",
+   "recent": [
+    "en"
+   ]
+  },
+  {
+   "lang": "en",
+   "recent": [
+    "de",
+    "tr",
+    "en"
+   ]
+  }
+ ],
+ "chat_roles": [
+  {
+   "remembered": true,
+   "role": null
+  },
+  {
+   "remembered": true,
+   "role": "owner"
+  },
+  {
+   "remembered": true,
+   "role": "member"
+  },
+  {
+   "remembered": true,
+   "role": "v1_owner"
+  },
+  {
+   "remembered": true,
+   "role": "v1_external"
+  },
+  {
+   "remembered": false,
+   "role": "v1_agent"
+  },
+  {
+   "remembered": false,
+   "role": "assistant"
+  },
+  {
+   "remembered": false,
+   "role": "timer"
+  }
+ ],
+ "continuation": [
+  {
+   "kind": "continue",
+   "lang": "tr",
+   "recent": [
+    "tr"
+   ],
+   "result": "Yeni bir turda devam ediliyor: önceki tur bitmeden zaman sınırına ulaştı.",
+   "text": "ok"
+  },
+  {
+   "kind": "continue",
+   "lang": "de",
+   "recent": [
+    "de"
+   ],
+   "result": "Es geht in einem neuen Durchgang weiter: Der vorherige Durchgang hat sein Zeitlimit erreicht, bevor er fertig war.",
+   "text": "ok"
+  },
+  {
+   "kind": "continue",
+   "lang": "en",
+   "recent": [],
+   "result": "Continuing in a new turn: the previous turn reached its time limit before it finished.",
+   "text": "ok"
+  },
+  {
+   "kind": "release_continue",
+   "lang": "de",
+   "recent": [
+    "en"
+   ],
+   "result": "Orkestr wurde aktualisiert, während diese Aufgabe lief. Es geht in einem neuen Durchgang weiter.",
+   "text": "Kannst du das bitte machen?"
+  },
+  {
+   "kind": "release_continue",
+   "lang": "tr",
+   "recent": [],
+   "result": "Bu görev çalışırken Orkestr güncellendi. Yeni bir turda devam ediliyor.",
+   "text": "Merhaba, bunu yapar mısın?"
+  },
+  {
+   "kind": "release_continue",
+   "lang": "en",
+   "recent": [
+    "tr",
+    "tr"
+   ],
+   "result": "Orkestr was updated while this task was running. Continuing it in a new turn.",
+   "text": "Hello, can you please do this?"
+  },
+  {
+   "kind": "server_continue",
+   "lang": "de",
+   "recent": [
+    "de",
+    "tr",
+    "de"
+   ],
+   "result": "Deine Nachricht wurde vor dem Abschluss durch einen Serverfehler unterbrochen. Sie wird jetzt in einem neuen Durchgang erneut versucht.",
+   "text": "ok"
+  },
+  {
+   "kind": "server_continue",
+   "lang": "tr",
+   "recent": [
+    "de"
+   ],
+   "result": "Mesajın bir sunucu hatası nedeniyle bitmeden kesildi. Şimdi yeni bir turda yeniden deneniyor.",
+   "text": "Merhaba, bunu yapar mısın?"
+  },
+  {
+   "kind": "server_continue",
+   "lang": "en",
+   "recent": [],
+   "result": "Your message was interrupted by a server error before it finished. It is being retried now in a new turn.",
+   "text": "Hello, can you please do this?"
+  },
+  {
+   "kind": "model_recovery",
+   "lang": "tr",
+   "recent": [
+    "tr"
+   ],
+   "rejected": "gpt-x.2",
+   "result": "Model gpt-x.2 is unavailable. I switched this whole chat to claude-y.1 and retried your message. The chat will keep this model setting until you change it.",
+   "target": "claude-y.1",
+   "text": "Merhaba, bunu yapar mısın?"
+  },
+  {
+   "kind": "model_recovery",
+   "lang": "de",
+   "recent": [],
+   "rejected": "unknown",
+   "result": "Model unknown is unavailable. I switched this whole chat to gpt-x.3 and retried your message. The chat will keep this model setting until you change it.",
+   "target": "gpt-x.3",
+   "text": "Kannst du das bitte machen?"
+  },
+  {
+   "kind": "model_recovery",
+   "lang": "en",
+   "recent": [],
+   "rejected": "gpt-x.2",
+   "result": "Model gpt-x.2 is unavailable. I switched this whole chat to gpt-x.3 and retried your message. The chat will keep this model setting until you change it.",
+   "target": "gpt-x.3",
+   "text": "Hello, can you please do this?"
+  }
+ ],
+ "detect": [
+  {
+   "lang": "en",
+   "text": "Hello, can you please check the report for me?"
+  },
+  {
+   "lang": "en",
+   "text": "Thanks! That is what I wanted."
+  },
+  {
+   "lang": null,
+   "text": "ok"
+  },
+  {
+   "lang": "en",
+   "text": "OK THANKS"
+  },
+  {
+   "lang": "en",
+   "text": "Why is this not working?"
+  },
+  {
+   "lang": "tr",
+   "text": "Merhaba, bu raporu kontrol eder misin?"
+  },
+  {
+   "lang": "tr",
+   "text": "Teşekkürler abi, çok güzel olmuş."
+  },
+  {
+   "lang": "tr",
+   "text": "Şimdi değil, sonra bak lütfen."
+  },
+  {
+   "lang": "tr",
+   "text": "ığüşöç"
+  },
+  {
+   "lang": "tr",
+   "text": "İstanbul'a gidiyorum"
+  },
+  {
+   "lang": "tr",
+   "text": "BİR ŞEY YOK"
+  },
+  {
+   "lang": null,
+   "text": "Tamam"
+  },
+  {
+   "lang": "de",
+   "text": "Kannst du mir bitte den Bericht schicken?"
+  },
+  {
+   "lang": "de",
+   "text": "Danke, das ist sehr gut."
+  },
+  {
+   "lang": "de",
+   "text": "Straße"
+  },
+  {
+   "lang": null,
+   "text": "Ärger"
+  },
+  {
+   "lang": "de",
+   "text": "Mädchen"
+  },
+  {
+   "lang": null,
+   "text": "STRASSE und so"
+  },
+  {
+   "lang": "de",
+   "text": "I think das ist gut"
+  },
+  {
+   "lang": null,
+   "text": "Please bitte lütfen"
+  },
+  {
+   "lang": null,
+   "text": "the und ve"
+  },
+  {
+   "lang": null,
+   "text": "was was was"
+  },
+  {
+   "lang": null,
+   "text": "Thank you, danke, teşekkürler"
+  },
+  {
+   "lang": "de",
+   "text": "ja ja ja the"
+  },
+  {
+   "lang": null,
+   "text": "ja ja the the"
+  },
+  {
+   "lang": null,
+   "text": "ja ja ja the the"
+  },
+  {
+   "lang": null,
+   "text": ""
+  },
+  {
+   "lang": null,
+   "text": "   \n\t "
+  },
+  {
+   "lang": null,
+   "text": "\u001c\u001d\u001e\u001f"
+  },
+  {
+   "lang": null,
+   "text": "👍"
+  },
+  {
+   "lang": "de",
+   "text": "danke gut 🙏"
+  },
+  {
+   "lang": null,
+   "text": "🙏 danke 🙏 schön"
+  },
+  {
+   "lang": null,
+   "text": "123 456"
+  },
+  {
+   "lang": "en",
+   "text": "the2and3is"
+  },
+  {
+   "lang": "en",
+   "text": "the_and"
+  },
+  {
+   "lang": null,
+   "text": "isn't it"
+  },
+  {
+   "lang": "en",
+   "text": "isn't it the"
+  },
+  {
+   "lang": null,
+   "text": "bir²ve"
+  },
+  {
+   "lang": "tr",
+   "text": "bir٣ve"
+  },
+  {
+   "lang": "tr",
+   "text": "birⒶve"
+  },
+  {
+   "lang": "tr",
+   "text": "biŕ ve"
+  },
+  {
+   "lang": "de",
+   "text": "café und ich"
+  },
+  {
+   "lang": "tr",
+   "text": "Bİr ve"
+  },
+  {
+   "lang": "tr",
+   "text": "ıı"
+  },
+  {
+   "lang": "de",
+   "text": "ß"
+  },
+  {
+   "lang": null,
+   "text": "ẞ"
+  },
+  {
+   "lang": null,
+   "text": "Ä Ö Ü"
+  },
+  {
+   "lang": "tr",
+   "text": "çok çok"
+  },
+  {
+   "lang": "de",
+   "text": "für dich"
+  },
+  {
+   "lang": "de",
+   "text": "ich bin müde, aber Straße"
+  },
+  {
+   "lang": null,
+   "text": "Ok, das ist the plan"
+  },
+  {
+   "lang": "tr",
+   "text": "Abi this is çok önemli"
+  },
+  {
+   "lang": "en",
+   "text": "ﬁne the and"
+  },
+  {
+   "lang": "en",
+   "text": "ΟΔΟΣ the and"
+  },
+  {
+   "lang": null,
+   "text": "ｔｈｅ ａｎｄ"
+  },
+  {
+   "lang": "en",
+   "text": "THE AND"
+  },
+  {
+   "lang": "en",
+   "text": "I I"
+  },
+  {
+   "lang": "tr",
+   "text": "İ İ"
+  },
+  {
+   "lang": "en",
+   "text": "the​and"
+  },
+  {
+   "lang": "en",
+   "text": "the and"
+  },
+  {
+   "lang": "en",
+   "text": "नमस्ते the and"
+  },
+  {
+   "lang": null,
+   "text": "theʰand"
+  },
+  {
+   "lang": null,
+   "text": "theⅫand"
+  },
+  {
+   "lang": "en",
+   "text": "ǅe the and"
+  },
+  {
+   "lang": "tr",
+   "text": "vė biṙ da"
+  },
+  {
+   "lang": "tr",
+   "text": "ğ̆ ğ"
+  },
+  {
+   "lang": "tr",
+   "text": "Merhaba! Bugün saat 15:00'te toplantı var mı?"
+  },
+  {
+   "lang": "de",
+   "text": "Kannst du das bis morgen machen? Danke!"
+  },
+  {
+   "lang": "en",
+   "text": "Could you send me the file when you have a minute?"
+  },
+  {
+   "lang": "en",
+   "text": "[WhatsApp: Team] the and is"
+  }
+ ],
+ "language_for": [
+  {
+   "lang": "de",
+   "origin": null,
+   "recent": [
+    "tr",
+    "tr"
+   ],
+   "text": "Danke, das ist gut"
+  },
+  {
+   "lang": "tr",
+   "origin": "timer",
+   "recent": [
+    "tr",
+    "tr"
+   ],
+   "text": "Danke, das ist gut"
+  },
+  {
+   "lang": "tr",
+   "origin": null,
+   "recent": [
+    "tr",
+    "tr"
+   ],
+   "text": "ok"
+  },
+  {
+   "lang": "en",
+   "origin": null,
+   "recent": [],
+   "text": "ok"
+  },
+  {
+   "lang": "de",
+   "origin": null,
+   "recent": [
+    "de"
+   ],
+   "text": null
+  },
+  {
+   "lang": "tr",
+   "origin": null,
+   "recent": [
+    "de",
+    "tr"
+   ],
+   "text": ""
+  },
+  {
+   "lang": "en",
+   "origin": "v1_local",
+   "recent": [
+    "en"
+   ],
+   "text": "Merhaba, bu nasıl?"
+  },
+  {
+   "lang": "tr",
+   "origin": null,
+   "recent": [
+    "en",
+    "de"
+   ],
+   "text": "Merhaba, bu nasıl?"
+  },
+  {
+   "lang": "en",
+   "origin": "timer",
+   "recent": [],
+   "text": "the and is"
+  },
+  {
+   "lang": "en",
+   "origin": null,
+   "recent": [
+    "de",
+    "en"
+   ],
+   "text": "was was"
+  }
+ ],
+ "localize": [
+  {
+   "lang": "en",
+   "result": "I received your message, but a technical problem kept me from answering it. I have reported it to the operator.",
+   "text": "I received your message, but a technical problem kept me from answering it. I have reported it to the operator."
+  },
+  {
+   "lang": "tr",
+   "result": "Mesajınızı aldım ama teknik bir sorun nedeniyle yanıt veremedim; konuyu operatöre ilettim.",
+   "text": "I received your message, but a technical problem kept me from answering it. I have reported it to the operator."
+  },
+  {
+   "lang": "de",
+   "result": "Deine Nachricht ist angekommen, aber wegen eines technischen Problems konnte ich sie nicht beantworten. Ich habe es an den Betreiber weitergegeben.",
+   "text": "I received your message, but a technical problem kept me from answering it. I have reported it to the operator."
+  },
+  {
+   "lang": "en",
+   "result": "Technical failure (%(reason)s): this message was not processed. The operator was alerted; resend it if it is urgent.",
+   "text": "Technical failure (%(reason)s): this message was not processed. The operator was alerted; resend it if it is urgent."
+  },
+  {
+   "lang": "tr",
+   "result": "Technical failure (%(reason)s): this message was not processed. The operator was alerted; resend it if it is urgent.",
+   "text": "Technical failure (%(reason)s): this message was not processed. The operator was alerted; resend it if it is urgent."
+  },
+  {
+   "lang": "de",
+   "result": "Technical failure (%(reason)s): this message was not processed. The operator was alerted; resend it if it is urgent.",
+   "text": "Technical failure (%(reason)s): this message was not processed. The operator was alerted; resend it if it is urgent."
+  },
+  {
+   "lang": "en",
+   "result": "Your message is still unanswered: the assistant could not be started for %(minutes)d minutes (the server is busy or a start-up step kept failing), although I tried %(attempts)d times. Nothing of it has run. I have reported it to the operator.",
+   "text": "Your message is still unanswered: the assistant could not be started for %(minutes)d minutes (the server is busy or a start-up step kept failing), although I tried %(attempts)d times. Nothing of it has run. I have reported it to the operator."
+  },
+  {
+   "lang": "tr",
+   "result": "Your message is still unanswered: the assistant could not be started for %(minutes)d minutes (the server is busy or a start-up step kept failing), although I tried %(attempts)d times. Nothing of it has run. I have reported it to the operator.",
+   "text": "Your message is still unanswered: the assistant could not be started for %(minutes)d minutes (the server is busy or a start-up step kept failing), although I tried %(attempts)d times. Nothing of it has run. I have reported it to the operator."
+  },
+  {
+   "lang": "de",
+   "result": "Your message is still unanswered: the assistant could not be started for %(minutes)d minutes (the server is busy or a start-up step kept failing), although I tried %(attempts)d times. Nothing of it has run. I have reported it to the operator.",
+   "text": "Your message is still unanswered: the assistant could not be started for %(minutes)d minutes (the server is busy or a start-up step kept failing), although I tried %(attempts)d times. Nothing of it has run. I have reported it to the operator."
+  },
+  {
+   "lang": "en",
+   "result": "The task was interrupted before it finished (%(reason)s). It may already have done part of the work, so nothing is retried or re-sent automatically. Tell me \"try again\" to retry it.",
+   "text": "The task was interrupted before it finished (%(reason)s). It may already have done part of the work, so nothing is retried or re-sent automatically. Tell me \"try again\" to retry it."
+  },
+  {
+   "lang": "tr",
+   "result": "The task was interrupted before it finished (%(reason)s). It may already have done part of the work, so nothing is retried or re-sent automatically. Tell me \"try again\" to retry it.",
+   "text": "The task was interrupted before it finished (%(reason)s). It may already have done part of the work, so nothing is retried or re-sent automatically. Tell me \"try again\" to retry it."
+  },
+  {
+   "lang": "de",
+   "result": "The task was interrupted before it finished (%(reason)s). It may already have done part of the work, so nothing is retried or re-sent automatically. Tell me \"try again\" to retry it.",
+   "text": "The task was interrupted before it finished (%(reason)s). It may already have done part of the work, so nothing is retried or re-sent automatically. Tell me \"try again\" to retry it."
+  },
+  {
+   "lang": "en",
+   "result": "⏰ %(label)s was interrupted before it finished (%(reason)s). It may already have done part of its work, so it is not retried automatically. Its later scheduled runs are not affected; the operator was alerted.",
+   "text": "⏰ %(label)s was interrupted before it finished (%(reason)s). It may already have done part of its work, so it is not retried automatically. Its later scheduled runs are not affected; the operator was alerted."
+  },
+  {
+   "lang": "tr",
+   "result": "⏰ %(label)s was interrupted before it finished (%(reason)s). It may already have done part of its work, so it is not retried automatically. Its later scheduled runs are not affected; the operator was alerted.",
+   "text": "⏰ %(label)s was interrupted before it finished (%(reason)s). It may already have done part of its work, so it is not retried automatically. Its later scheduled runs are not affected; the operator was alerted."
+  },
+  {
+   "lang": "de",
+   "result": "⏰ %(label)s was interrupted before it finished (%(reason)s). It may already have done part of its work, so it is not retried automatically. Its later scheduled runs are not affected; the operator was alerted.",
+   "text": "⏰ %(label)s was interrupted before it finished (%(reason)s). It may already have done part of its work, so it is not retried automatically. Its later scheduled runs are not affected; the operator was alerted."
+  },
+  {
+   "lang": "en",
+   "result": "⏰ %(label)s failed (%(reason)s) and produced no result this time. Its later scheduled runs are not affected; the operator was alerted.",
+   "text": "⏰ %(label)s failed (%(reason)s) and produced no result this time. Its later scheduled runs are not affected; the operator was alerted."
+  },
+  {
+   "lang": "tr",
+   "result": "⏰ %(label)s failed (%(reason)s) and produced no result this time. Its later scheduled runs are not affected; the operator was alerted.",
+   "text": "⏰ %(label)s failed (%(reason)s) and produced no result this time. Its later scheduled runs are not affected; the operator was alerted."
+  },
+  {
+   "lang": "de",
+   "result": "⏰ %(label)s failed (%(reason)s) and produced no result this time. Its later scheduled runs are not affected; the operator was alerted.",
+   "text": "⏰ %(label)s failed (%(reason)s) and produced no result this time. Its later scheduled runs are not affected; the operator was alerted."
+  },
+  {
+   "lang": "en",
+   "result": "stopped by a model-capacity error",
+   "text": "stopped by a model-capacity error"
+  },
+  {
+   "lang": "tr",
+   "result": "model kapasite hatası nedeniyle durdu",
+   "text": "stopped by a model-capacity error"
+  },
+  {
+   "lang": "de",
+   "result": "durch einen Modell-Kapazitätsfehler gestoppt",
+   "text": "stopped by a model-capacity error"
+  },
+  {
+   "lang": "en",
+   "result": "\n\nThis also covers the %(count)d message(s) you sent while it was running.",
+   "text": "\n\nThis also covers the %(count)d message(s) you sent while it was running."
+  },
+  {
+   "lang": "tr",
+   "result": "\n\nThis also covers the %(count)d message(s) you sent while it was running.",
+   "text": "\n\nThis also covers the %(count)d message(s) you sent while it was running."
+  },
+  {
+   "lang": "de",
+   "result": "\n\nThis also covers the %(count)d message(s) you sent while it was running.",
+   "text": "\n\nThis also covers the %(count)d message(s) you sent while it was running."
+  },
+  {
+   "lang": "en",
+   "result": "Continuing in a new turn: the previous turn reached its time limit before it finished.",
+   "text": "Continuing in a new turn: the previous turn reached its time limit before it finished."
+  },
+  {
+   "lang": "tr",
+   "result": "Yeni bir turda devam ediliyor: önceki tur bitmeden zaman sınırına ulaştı.",
+   "text": "Continuing in a new turn: the previous turn reached its time limit before it finished."
+  },
+  {
+   "lang": "de",
+   "result": "Es geht in einem neuen Durchgang weiter: Der vorherige Durchgang hat sein Zeitlimit erreicht, bevor er fertig war.",
+   "text": "Continuing in a new turn: the previous turn reached its time limit before it finished."
+  },
+  {
+   "lang": "en",
+   "result": "↩ Reply to %(label)s (request via Orkestr)",
+   "text": "↩ Reply to %(label)s (request via Orkestr)"
+  },
+  {
+   "lang": "tr",
+   "result": "↩ Reply to %(label)s (request via Orkestr)",
+   "text": "↩ Reply to %(label)s (request via Orkestr)"
+  },
+  {
+   "lang": "de",
+   "result": "↩ Reply to %(label)s (request via Orkestr)",
+   "text": "↩ Reply to %(label)s (request via Orkestr)"
+  },
+  {
+   "lang": "en",
+   "result": "↩ Reply to a connected assistant%(label)s, relayed, not typed by the owner",
+   "text": "↩ Reply to a connected assistant%(label)s, relayed, not typed by the owner"
+  },
+  {
+   "lang": "tr",
+   "result": "↩ Reply to a connected assistant%(label)s, relayed, not typed by the owner",
+   "text": "↩ Reply to a connected assistant%(label)s, relayed, not typed by the owner"
+  },
+  {
+   "lang": "de",
+   "result": "↩ Reply to a connected assistant%(label)s, relayed, not typed by the owner",
+   "text": "↩ Reply to a connected assistant%(label)s, relayed, not typed by the owner"
+  },
+  {
+   "lang": "en",
+   "result": "📎 In the Orkestr app: %(files)s",
+   "text": "📎 In the Orkestr app: %(files)s"
+  },
+  {
+   "lang": "tr",
+   "result": "📎 In the Orkestr app: %(files)s",
+   "text": "📎 In the Orkestr app: %(files)s"
+  },
+  {
+   "lang": "de",
+   "result": "📎 In the Orkestr app: %(files)s",
+   "text": "📎 In the Orkestr app: %(files)s"
+  },
+  {
+   "lang": "en",
+   "result": "Your message was interrupted by a server error before it finished. It is being retried now in a new turn.",
+   "text": "Your message was interrupted by a server error before it finished. It is being retried now in a new turn."
+  },
+  {
+   "lang": "tr",
+   "result": "Mesajın bir sunucu hatası nedeniyle bitmeden kesildi. Şimdi yeni bir turda yeniden deneniyor.",
+   "text": "Your message was interrupted by a server error before it finished. It is being retried now in a new turn."
+  },
+  {
+   "lang": "de",
+   "result": "Deine Nachricht wurde vor dem Abschluss durch einen Serverfehler unterbrochen. Sie wird jetzt in einem neuen Durchgang erneut versucht.",
+   "text": "Your message was interrupted by a server error before it finished. It is being retried now in a new turn."
+  },
+  {
+   "lang": "en",
+   "result": "Orkestr was updated while this task was running. Continuing it in a new turn.",
+   "text": "Orkestr was updated while this task was running. Continuing it in a new turn."
+  },
+  {
+   "lang": "tr",
+   "result": "Bu görev çalışırken Orkestr güncellendi. Yeni bir turda devam ediliyor.",
+   "text": "Orkestr was updated while this task was running. Continuing it in a new turn."
+  },
+  {
+   "lang": "de",
+   "result": "Orkestr wurde aktualisiert, während diese Aufgabe lief. Es geht in einem neuen Durchgang weiter.",
+   "text": "Orkestr was updated while this task was running. Continuing it in a new turn."
+  },
+  {
+   "lang": "en",
+   "result": "Your message went to the running task, but I could not confirm that it arrived. The operator was alerted; if the reply does not cover it, resend it.",
+   "text": "Your message went to the running task, but I could not confirm that it arrived. The operator was alerted; if the reply does not cover it, resend it."
+  },
+  {
+   "lang": "tr",
+   "result": "Mesajın çalışan göreve gönderildi ama ulaştığını doğrulayamadım. Operatöre bildirildi; yanıt bunu kapsamazsa tekrar gönder.",
+   "text": "Your message went to the running task, but I could not confirm that it arrived. The operator was alerted; if the reply does not cover it, resend it."
+  },
+  {
+   "lang": "de",
+   "result": "Deine Nachricht ging an die laufende Aufgabe, aber ich konnte nicht bestätigen, dass sie angekommen ist. Der Betreiber wurde benachrichtigt; falls die Antwort sie nicht abdeckt, sende sie erneut.",
+   "text": "Your message went to the running task, but I could not confirm that it arrived. The operator was alerted; if the reply does not cover it, resend it."
+  },
+  {
+   "lang": "en",
+   "result": "Your message could not be added to the running task, and I could not confirm it as a separate request either. The operator was alerted; if the reply does not cover it, resend it.",
+   "text": "Your message could not be added to the running task, and I could not confirm it as a separate request either. The operator was alerted; if the reply does not cover it, resend it."
+  },
+  {
+   "lang": "tr",
+   "result": "Mesajın çalışan göreve eklenemedi ve ayrı bir istek olarak da doğrulanamadı. Operatöre bildirildi; yanıt bunu kapsamazsa tekrar gönder.",
+   "text": "Your message could not be added to the running task, and I could not confirm it as a separate request either. The operator was alerted; if the reply does not cover it, resend it."
+  },
+  {
+   "lang": "de",
+   "result": "Deine Nachricht konnte der laufenden Aufgabe nicht hinzugefügt und auch nicht als eigene Anfrage bestätigt werden. Der Betreiber wurde benachrichtigt; falls die Antwort sie nicht abdeckt, sende sie erneut.",
+   "text": "Your message could not be added to the running task, and I could not confirm it as a separate request either. The operator was alerted; if the reply does not cover it, resend it."
+  },
+  {
+   "lang": "en",
+   "result": "The model provider declined this message under its content policy (%(model)s), so there is no answer to it.",
+   "text": "The model provider declined this message under its content policy (%(model)s), so there is no answer to it."
+  },
+  {
+   "lang": "tr",
+   "result": "The model provider declined this message under its content policy (%(model)s), so there is no answer to it.",
+   "text": "The model provider declined this message under its content policy (%(model)s), so there is no answer to it."
+  },
+  {
+   "lang": "de",
+   "result": "The model provider declined this message under its content policy (%(model)s), so there is no answer to it.",
+   "text": "The model provider declined this message under its content policy (%(model)s), so there is no answer to it."
+  },
+  {
+   "lang": "en",
+   "result": "Still working on it, %(minutes)d minutes so far. No new progress in the last 10 minutes.",
+   "text": "Still working on it, %(minutes)d minutes so far. No new progress in the last 10 minutes."
+  },
+  {
+   "lang": "tr",
+   "result": "Still working on it, %(minutes)d minutes so far. No new progress in the last 10 minutes.",
+   "text": "Still working on it, %(minutes)d minutes so far. No new progress in the last 10 minutes."
+  },
+  {
+   "lang": "de",
+   "result": "Still working on it, %(minutes)d minutes so far. No new progress in the last 10 minutes.",
+   "text": "Still working on it, %(minutes)d minutes so far. No new progress in the last 10 minutes."
+  },
+  {
+   "lang": "en",
+   "result": "ℹ️ This task stopped before completion was confirmed. Earlier progress does not confirm success. Check any saved changes before retrying to avoid duplicates.",
+   "text": "ℹ️ This task stopped before completion was confirmed. Earlier progress does not confirm success. Check any saved changes before retrying to avoid duplicates."
+  },
+  {
+   "lang": "tr",
+   "result": "ℹ️ Bu görevin tamamlandığı doğrulanmadan görev durdu. Önceki ilerleme mesajı başarılı olduğunu doğrulamaz. Tekrar kaydetmemek için yeniden denemeden önce kaydedilen değişiklikleri kontrol et.",
+   "text": "ℹ️ This task stopped before completion was confirmed. Earlier progress does not confirm success. Check any saved changes before retrying to avoid duplicates."
+  },
+  {
+   "lang": "de",
+   "result": "ℹ️ Diese Aufgabe wurde beendet, bevor ihr Abschluss bestätigt war. Frühere Fortschrittsmeldungen bestätigen keinen Erfolg. Prüfe gespeicherte Änderungen vor einem erneuten Versuch, um Duplikate zu vermeiden.",
+   "text": "ℹ️ This task stopped before completion was confirmed. Earlier progress does not confirm success. Check any saved changes before retrying to avoid duplicates."
+  },
+  {
+   "lang": "en",
+   "result": "🧠 Still working… %(minutes)d min so far, the full answer follows.",
+   "text": "🧠 Still working… %(minutes)d min so far, the full answer follows."
+  },
+  {
+   "lang": "tr",
+   "result": "🧠 Still working… %(minutes)d min so far, the full answer follows.",
+   "text": "🧠 Still working… %(minutes)d min so far, the full answer follows."
+  },
+  {
+   "lang": "de",
+   "result": "🧠 Still working… %(minutes)d min so far, the full answer follows.",
+   "text": "🧠 Still working… %(minutes)d min so far, the full answer follows."
+  },
+  {
+   "lang": "en",
+   "result": "⏸️ %(owner)s is working in this chat's terminal right now. Your message waits and is answered as soon as they are done.",
+   "text": "⏸️ %(owner)s is working in this chat's terminal right now. Your message waits and is answered as soon as they are done."
+  },
+  {
+   "lang": "tr",
+   "result": "⏸️ %(owner)s is working in this chat's terminal right now. Your message waits and is answered as soon as they are done.",
+   "text": "⏸️ %(owner)s is working in this chat's terminal right now. Your message waits and is answered as soon as they are done."
+  },
+  {
+   "lang": "de",
+   "result": "⏸️ %(owner)s is working in this chat's terminal right now. Your message waits and is answered as soon as they are done.",
+   "text": "⏸️ %(owner)s is working in this chat's terminal right now. Your message waits and is answered as soon as they are done."
+  },
+  {
+   "lang": "en",
+   "result": "⏸️ The owner is working in this chat's terminal right now. Your message waits and is answered as soon as they are done.",
+   "text": "⏸️ The owner is working in this chat's terminal right now. Your message waits and is answered as soon as they are done."
+  },
+  {
+   "lang": "tr",
+   "result": "⏸️ Sohbet sahibi şu anda bu sohbetin terminalinde çalışıyor. Mesajınız bekliyor; işi biter bitmez yanıtlanacak.",
+   "text": "⏸️ The owner is working in this chat's terminal right now. Your message waits and is answered as soon as they are done."
+  },
+  {
+   "lang": "de",
+   "result": "⏸️ Der Inhaber dieses Chats arbeitet gerade im Terminal. Deine Nachricht wartet und wird beantwortet, sobald das erledigt ist.",
+   "text": "⏸️ The owner is working in this chat's terminal right now. Your message waits and is answered as soon as they are done."
+  },
+  {
+   "lang": "en",
+   "result": "🧠 Still on it… %(minutes)d min so far. An earlier task is finishing first, then the full answer follows.",
+   "text": "🧠 Still on it… %(minutes)d min so far. An earlier task is finishing first, then the full answer follows."
+  },
+  {
+   "lang": "tr",
+   "result": "🧠 Still on it… %(minutes)d min so far. An earlier task is finishing first, then the full answer follows.",
+   "text": "🧠 Still on it… %(minutes)d min so far. An earlier task is finishing first, then the full answer follows."
+  },
+  {
+   "lang": "de",
+   "result": "🧠 Still on it… %(minutes)d min so far. An earlier task is finishing first, then the full answer follows.",
+   "text": "🧠 Still on it… %(minutes)d min so far. An earlier task is finishing first, then the full answer follows."
+  },
+  {
+   "lang": "en",
+   "result": "I cannot confirm that this task is still running (%(state)s, %(minutes)d minutes so far). The result is still pending, and the operator was alerted.",
+   "text": "I cannot confirm that this task is still running (%(state)s, %(minutes)d minutes so far). The result is still pending, and the operator was alerted."
+  },
+  {
+   "lang": "tr",
+   "result": "I cannot confirm that this task is still running (%(state)s, %(minutes)d minutes so far). The result is still pending, and the operator was alerted.",
+   "text": "I cannot confirm that this task is still running (%(state)s, %(minutes)d minutes so far). The result is still pending, and the operator was alerted."
+  },
+  {
+   "lang": "de",
+   "result": "I cannot confirm that this task is still running (%(state)s, %(minutes)d minutes so far). The result is still pending, and the operator was alerted.",
+   "text": "I cannot confirm that this task is still running (%(state)s, %(minutes)d minutes so far). The result is still pending, and the operator was alerted."
+  },
+  {
+   "lang": "en",
+   "result": "Mesajınızı aldım ama teknik bir sorun nedeniyle yanıt veremedim; konuyu operatöre ilettim.",
+   "text": "Mesajınızı aldım ama teknik bir sorun nedeniyle yanıt veremedim; konuyu operatöre ilettim."
+  },
+  {
+   "lang": "tr",
+   "result": "Mesajınızı aldım ama teknik bir sorun nedeniyle yanıt veremedim; konuyu operatöre ilettim.",
+   "text": "Mesajınızı aldım ama teknik bir sorun nedeniyle yanıt veremedim; konuyu operatöre ilettim."
+  },
+  {
+   "lang": "de",
+   "result": "Mesajınızı aldım ama teknik bir sorun nedeniyle yanıt veremedim; konuyu operatöre ilettim.",
+   "text": "Mesajınızı aldım ama teknik bir sorun nedeniyle yanıt veremedim; konuyu operatöre ilettim."
+  },
+  {
+   "lang": "en",
+   "result": "Es geht in einem neuen Durchgang weiter: Der vorherige Durchgang hat sein Zeitlimit erreicht, bevor er fertig war.",
+   "text": "Es geht in einem neuen Durchgang weiter: Der vorherige Durchgang hat sein Zeitlimit erreicht, bevor er fertig war."
+  },
+  {
+   "lang": "tr",
+   "result": "Es geht in einem neuen Durchgang weiter: Der vorherige Durchgang hat sein Zeitlimit erreicht, bevor er fertig war.",
+   "text": "Es geht in einem neuen Durchgang weiter: Der vorherige Durchgang hat sein Zeitlimit erreicht, bevor er fertig war."
+  },
+  {
+   "lang": "de",
+   "result": "Es geht in einem neuen Durchgang weiter: Der vorherige Durchgang hat sein Zeitlimit erreicht, bevor er fertig war.",
+   "text": "Es geht in einem neuen Durchgang weiter: Der vorherige Durchgang hat sein Zeitlimit erreicht, bevor er fertig war."
+  },
+  {
+   "lang": "en",
+   "result": "Continuing in a new turn: the previous turn reached its time limit before it finished. ",
+   "text": "Continuing in a new turn: the previous turn reached its time limit before it finished. "
+  },
+  {
+   "lang": "tr",
+   "result": "Continuing in a new turn: the previous turn reached its time limit before it finished. ",
+   "text": "Continuing in a new turn: the previous turn reached its time limit before it finished. "
+  },
+  {
+   "lang": "de",
+   "result": "Continuing in a new turn: the previous turn reached its time limit before it finished. ",
+   "text": "Continuing in a new turn: the previous turn reached its time limit before it finished. "
+  },
+  {
+   "lang": "en",
+   "result": " Your message went to the running task, but I could not confirm that it arrived. The operator was alerted; if the reply does not cover it, resend it.",
+   "text": " Your message went to the running task, but I could not confirm that it arrived. The operator was alerted; if the reply does not cover it, resend it."
+  },
+  {
+   "lang": "tr",
+   "result": " Your message went to the running task, but I could not confirm that it arrived. The operator was alerted; if the reply does not cover it, resend it.",
+   "text": " Your message went to the running task, but I could not confirm that it arrived. The operator was alerted; if the reply does not cover it, resend it."
+  },
+  {
+   "lang": "de",
+   "result": " Your message went to the running task, but I could not confirm that it arrived. The operator was alerted; if the reply does not cover it, resend it.",
+   "text": " Your message went to the running task, but I could not confirm that it arrived. The operator was alerted; if the reply does not cover it, resend it."
+  },
+  {
+   "lang": "en",
+   "result": "ORKESTR WAS UPDATED WHILE THIS TASK WAS RUNNING. CONTINUING IT IN A NEW TURN.",
+   "text": "ORKESTR WAS UPDATED WHILE THIS TASK WAS RUNNING. CONTINUING IT IN A NEW TURN."
+  },
+  {
+   "lang": "tr",
+   "result": "ORKESTR WAS UPDATED WHILE THIS TASK WAS RUNNING. CONTINUING IT IN A NEW TURN.",
+   "text": "ORKESTR WAS UPDATED WHILE THIS TASK WAS RUNNING. CONTINUING IT IN A NEW TURN."
+  },
+  {
+   "lang": "de",
+   "result": "ORKESTR WAS UPDATED WHILE THIS TASK WAS RUNNING. CONTINUING IT IN A NEW TURN.",
+   "text": "ORKESTR WAS UPDATED WHILE THIS TASK WAS RUNNING. CONTINUING IT IN A NEW TURN."
+  },
+  {
+   "lang": "en",
+   "result": "Hello there",
+   "text": "Hello there"
+  },
+  {
+   "lang": "tr",
+   "result": "Hello there",
+   "text": "Hello there"
+  },
+  {
+   "lang": "de",
+   "result": "Hello there",
+   "text": "Hello there"
+  },
+  {
+   "lang": "en",
+   "result": "",
+   "text": ""
+  },
+  {
+   "lang": "tr",
+   "result": "",
+   "text": ""
+  },
+  {
+   "lang": "de",
+   "result": "",
+   "text": ""
+  },
+  {
+   "lang": "en",
+   "result": "Noted.",
+   "text": "Noted."
+  },
+  {
+   "lang": "tr",
+   "result": "Noted.",
+   "text": "Noted."
+  },
+  {
+   "lang": "de",
+   "result": "Noted.",
+   "text": "Noted."
+  },
+  {
+   "lang": "en",
+   "result": "Model gpt-x.2 is not available for chats. Choose another model and send the message again.",
+   "text": "Model gpt-x.2 is not available for chats. Choose another model and send the message again."
+  },
+  {
+   "lang": "tr",
+   "result": "Model gpt-x.2 is not available for chats. Choose another model and send the message again.",
+   "text": "Model gpt-x.2 is not available for chats. Choose another model and send the message again."
+  },
+  {
+   "lang": "de",
+   "result": "Model gpt-x.2 is not available for chats. Choose another model and send the message again.",
+   "text": "Model gpt-x.2 is not available for chats. Choose another model and send the message again."
+  },
+  {
+   "lang": "en",
+   "result": "100% done",
+   "text": "100% done"
+  },
+  {
+   "lang": "tr",
+   "result": "100% done",
+   "text": "100% done"
+  },
+  {
+   "lang": "de",
+   "result": "100% done",
+   "text": "100% done"
+  }
+ ],
+ "model_unavailable": [
+  {
+   "model": "gpt-x.2",
+   "text": "Model gpt-x.2 is not available for chats. Choose another model and send the message again."
+  },
+  {
+   "model": "unknown",
+   "text": "Model unknown is not available for chats. Choose another model and send the message again."
+  },
+  {
+   "model": "claude-opus-5",
+   "text": "Model claude-opus-5 is not available for chats. Choose another model and send the message again."
+  }
+ ],
+ "refusal": [
+  {
+   "lang": "en",
+   "reason": "window_refused",
+   "technical": true,
+   "text": "Technical failure (window_refused): this message was not processed. The operator was alerted; resend it if it is urgent."
+  },
+  {
+   "lang": "tr",
+   "reason": "window_refused",
+   "technical": true,
+   "text": "Teknik hata (window_refused): bu mesaj işlenemedi. Operatöre bildirildi; acilse tekrar gönder."
+  },
+  {
+   "lang": "de",
+   "reason": "window_refused",
+   "technical": true,
+   "text": "Technischer Fehler (window_refused): Diese Nachricht wurde nicht verarbeitet. Der Betreiber wurde benachrichtigt; sende sie erneut, falls es dringend ist."
+  },
+  {
+   "lang": "en",
+   "reason": "window_refused",
+   "technical": false,
+   "text": "I received your message, but a technical problem kept me from answering it. I have reported it to the operator."
+  },
+  {
+   "lang": "tr",
+   "reason": "window_refused",
+   "technical": false,
+   "text": "Mesajınızı aldım ama teknik bir sorun nedeniyle yanıt veremedim; konuyu operatöre ilettim."
+  },
+  {
+   "lang": "de",
+   "reason": "window_refused",
+   "technical": false,
+   "text": "Deine Nachricht ist angekommen, aber wegen eines technischen Problems konnte ich sie nicht beantworten. Ich habe es an den Betreiber weitergegeben."
+  },
+  {
+   "lang": "en",
+   "reason": "upstream_refused:422",
+   "technical": true,
+   "text": "Technical failure (upstream_refused:422): this message was not processed. The operator was alerted; resend it if it is urgent."
+  },
+  {
+   "lang": "tr",
+   "reason": "upstream_refused:422",
+   "technical": true,
+   "text": "Teknik hata (upstream_refused:422): bu mesaj işlenemedi. Operatöre bildirildi; acilse tekrar gönder."
+  },
+  {
+   "lang": "de",
+   "reason": "upstream_refused:422",
+   "technical": true,
+   "text": "Technischer Fehler (upstream_refused:422): Diese Nachricht wurde nicht verarbeitet. Der Betreiber wurde benachrichtigt; sende sie erneut, falls es dringend ist."
+  },
+  {
+   "lang": "en",
+   "reason": "upstream_refused:422",
+   "technical": false,
+   "text": "I received your message, but a technical problem kept me from answering it. I have reported it to the operator."
+  },
+  {
+   "lang": "tr",
+   "reason": "upstream_refused:422",
+   "technical": false,
+   "text": "Mesajınızı aldım ama teknik bir sorun nedeniyle yanıt veremedim; konuyu operatöre ilettim."
+  },
+  {
+   "lang": "de",
+   "reason": "upstream_refused:422",
+   "technical": false,
+   "text": "Deine Nachricht ist angekommen, aber wegen eines technischen Problems konnte ich sie nicht beantworten. Ich habe es an den Betreiber weitergegeben."
+  },
+  {
+   "lang": "en",
+   "reason": "deep_run_failed:provider",
+   "technical": true,
+   "text": "Technical failure (deep_run_failed:provider): this message was not processed. The operator was alerted; resend it if it is urgent."
+  },
+  {
+   "lang": "tr",
+   "reason": "deep_run_failed:provider",
+   "technical": true,
+   "text": "Teknik hata (deep_run_failed:provider): bu mesaj işlenemedi. Operatöre bildirildi; acilse tekrar gönder."
+  },
+  {
+   "lang": "de",
+   "reason": "deep_run_failed:provider",
+   "technical": true,
+   "text": "Technischer Fehler (deep_run_failed:provider): Diese Nachricht wurde nicht verarbeitet. Der Betreiber wurde benachrichtigt; sende sie erneut, falls es dringend ist."
+  },
+  {
+   "lang": "en",
+   "reason": "deep_run_failed:provider",
+   "technical": false,
+   "text": "I received your message, but a technical problem kept me from answering it. I have reported it to the operator."
+  },
+  {
+   "lang": "tr",
+   "reason": "deep_run_failed:provider",
+   "technical": false,
+   "text": "Mesajınızı aldım ama teknik bir sorun nedeniyle yanıt veremedim; konuyu operatöre ilettim."
+  },
+  {
+   "lang": "de",
+   "reason": "deep_run_failed:provider",
+   "technical": false,
+   "text": "Deine Nachricht ist angekommen, aber wegen eines technischen Problems konnte ich sie nicht beantworten. Ich habe es an den Betreiber weitergegeben."
+  },
+  {
+   "lang": "en",
+   "reason": "Zeitüberschreitung — ✓",
+   "technical": true,
+   "text": "Technical failure (Zeitüberschreitung — ✓): this message was not processed. The operator was alerted; resend it if it is urgent."
+  },
+  {
+   "lang": "tr",
+   "reason": "Zeitüberschreitung — ✓",
+   "technical": true,
+   "text": "Teknik hata (Zeitüberschreitung — ✓): bu mesaj işlenemedi. Operatöre bildirildi; acilse tekrar gönder."
+  },
+  {
+   "lang": "de",
+   "reason": "Zeitüberschreitung — ✓",
+   "technical": true,
+   "text": "Technischer Fehler (Zeitüberschreitung — ✓): Diese Nachricht wurde nicht verarbeitet. Der Betreiber wurde benachrichtigt; sende sie erneut, falls es dringend ist."
+  },
+  {
+   "lang": "en",
+   "reason": "Zeitüberschreitung — ✓",
+   "technical": false,
+   "text": "I received your message, but a technical problem kept me from answering it. I have reported it to the operator."
+  },
+  {
+   "lang": "tr",
+   "reason": "Zeitüberschreitung — ✓",
+   "technical": false,
+   "text": "Mesajınızı aldım ama teknik bir sorun nedeniyle yanıt veremedim; konuyu operatöre ilettim."
+  },
+  {
+   "lang": "de",
+   "reason": "Zeitüberschreitung — ✓",
+   "technical": false,
+   "text": "Deine Nachricht ist angekommen, aber wegen eines technischen Problems konnte ich sie nicht beantworten. Ich habe es an den Betreiber weitergegeben."
+  },
+  {
+   "lang": "en",
+   "reason": "",
+   "technical": true,
+   "text": "Technical failure (): this message was not processed. The operator was alerted; resend it if it is urgent."
+  },
+  {
+   "lang": "tr",
+   "reason": "",
+   "technical": true,
+   "text": "Teknik hata (): bu mesaj işlenemedi. Operatöre bildirildi; acilse tekrar gönder."
+  },
+  {
+   "lang": "de",
+   "reason": "",
+   "technical": true,
+   "text": "Technischer Fehler (): Diese Nachricht wurde nicht verarbeitet. Der Betreiber wurde benachrichtigt; sende sie erneut, falls es dringend ist."
+  },
+  {
+   "lang": "en",
+   "reason": "",
+   "technical": false,
+   "text": "I received your message, but a technical problem kept me from answering it. I have reported it to the operator."
+  },
+  {
+   "lang": "tr",
+   "reason": "",
+   "technical": false,
+   "text": "Mesajınızı aldım ama teknik bir sorun nedeniyle yanıt veremedim; konuyu operatöre ilettim."
+  },
+  {
+   "lang": "de",
+   "reason": "",
+   "technical": false,
+   "text": "Deine Nachricht ist angekommen, aber wegen eines technischen Problems konnte ich sie nicht beantworten. Ich habe es an den Betreiber weitergegeben."
+  }
+ ],
+ "refuse": [
+  {
+   "input": {
+    "reason": "window_refused",
+    "role": "member",
+    "text": "Hello, can you please do this?"
+   },
+   "lang": "en",
+   "name": "member_plain",
+   "refusal": "window_refused",
+   "technical": false,
+   "text": "I received your message, but a technical problem kept me from answering it. I have reported it to the operator."
+  },
+  {
+   "input": {
+    "reason": "upstream_refused:422",
+    "role": "owner",
+    "text": "Merhaba, bunu yapar mısın?"
+   },
+   "lang": "tr",
+   "name": "owner_technical_tr",
+   "refusal": "upstream_refused:422",
+   "technical": true,
+   "text": "Teknik hata (upstream_refused:422): bu mesaj işlenemedi. Operatöre bildirildi; acilse tekrar gönder."
+  },
+  {
+   "input": {
+    "owner_only": true,
+    "reason": "window_setup_failed",
+    "text": "Kannst du das bitte machen?"
+   },
+   "lang": "de",
+   "name": "roleless_owner_only_de",
+   "refusal": "window_setup_failed",
+   "technical": true,
+   "text": "Technischer Fehler (window_setup_failed): Diese Nachricht wurde nicht verarbeitet. Der Betreiber wurde benachrichtigt; sende sie erneut, falls es dringend ist."
+  },
+  {
+   "input": {
+    "reason": "window_refused",
+    "recent": [
+     "de",
+     "tr",
+     "de"
+    ],
+    "text": "ok"
+   },
+   "lang": "de",
+   "name": "roleless_shared_chat",
+   "refusal": "window_refused",
+   "technical": false,
+   "text": "Deine Nachricht ist angekommen, aber wegen eines technischen Problems konnte ich sie nicht beantworten. Ich habe es an den Betreiber weitergegeben."
+  },
+  {
+   "input": {
+    "reason": "intake_receipt",
+    "role": "v1_external",
+    "text": "Merhaba, bunu yapar mısın?"
+   },
+   "lang": "tr",
+   "name": "v1_external_short",
+   "refusal": "intake_receipt",
+   "technical": false,
+   "text": "Mesajınızı aldım ama teknik bir sorun nedeniyle yanıt veremedim; konuyu operatöre ilettim."
+  },
+  {
+   "input": {
+    "reason": "intake_receipt",
+    "role": "v1_owner",
+    "text": "Hello, can you please do this?"
+   },
+   "lang": "en",
+   "name": "v1_owner_technical",
+   "refusal": "intake_receipt",
+   "technical": true,
+   "text": "Technical failure (intake_receipt): this message was not processed. The operator was alerted; resend it if it is urgent."
+  },
+  {
+   "input": {
+    "reason": "execution_requires_review",
+    "role": "owner",
+    "text": "Kannst du das bitte machen?"
+   },
+   "lang": "de",
+   "name": "withheld_reason_owner",
+   "refusal": "execution_requires_review",
+   "technical": true,
+   "text": "Die Aufgabe wurde vor dem Abschluss unterbrochen (execution_requires_review). Sie hat womöglich schon einen Teil erledigt, deshalb wird nichts automatisch wiederholt oder erneut gesendet. Schreib \"nochmal versuchen\", um sie erneut auszuführen."
+  },
+  {
+   "input": {
+    "reason": "deep_run_cancelled",
+    "retry_withheld": "run_started",
+    "role": "member",
+    "text": "Hello, can you please do this?"
+   },
+   "lang": "en",
+   "name": "withheld_retry_member",
+   "refusal": "deep_run_cancelled",
+   "technical": false,
+   "text": "I received your message, but a technical problem kept me from answering it. I have reported it to the operator."
+  },
+  {
+   "input": {
+    "continued": {
+     "cause": "deadline"
+    },
+    "reason": "deep_run_cancelled",
+    "recent": [
+     "tr",
+     "en",
+     "tr"
+    ],
+    "role": "owner",
+    "text": "ok"
+   },
+   "lang": "tr",
+   "name": "withheld_continued_owner_chat_tr",
+   "refusal": "deep_run_cancelled",
+   "technical": true,
+   "text": "Görev bitmeden yarıda kesildi (deep_run_cancelled). İşin bir kısmını zaten yapmış olabilir, bu yüzden hiçbir şey otomatik olarak yeniden denenmiyor veya yeniden gönderilmiyor. Yeniden denemek için \"tekrar dene\" yaz."
+  },
+  {
+   "input": {
+    "reason": "continuation_provider_changed",
+    "role": "member",
+    "text": "Merhaba, bunu yapar mısın?"
+   },
+   "lang": "tr",
+   "name": "withheld_reason_member",
+   "refusal": "continuation_provider_changed",
+   "technical": false,
+   "text": "Mesajınızı aldım ama teknik bir sorun nedeniyle yanıt veremedim; konuyu operatöre ilettim."
+  },
+  {
+   "input": {
+    "origin": "timer",
+    "reason": "deep_run_failed:provider",
+    "recent": [
+     "de"
+    ],
+    "text": "Scheduled timer: Rapor",
+    "timer_label": "Günlük rapor 🌅"
+   },
+   "lang": "de",
+   "name": "timer_failure_de",
+   "refusal": "deep_run_failed:provider",
+   "technical": true,
+   "text": "⏰ Günlük rapor 🌅 ist fehlgeschlagen (deep_run_failed:provider) und hat diesmal kein Ergebnis geliefert. Spätere geplante Läufe sind nicht betroffen; der Betreiber wurde benachrichtigt."
+  },
+  {
+   "input": {
+    "origin": "timer",
+    "reason": "window_ended_without_deep",
+    "recent": [
+     "en",
+     "tr",
+     "tr"
+    ],
+    "retry_withheld": "run_started",
+    "text": "Scheduled timer"
+   },
+   "lang": "tr",
+   "name": "timer_interrupted_default_label",
+   "refusal": "window_ended_without_deep",
+   "technical": true,
+   "text": "⏰ Scheduled task bitmeden yarıda kesildi (window_ended_without_deep). İşinin bir kısmını zaten yapmış olabilir, bu yüzden otomatik olarak yeniden denenmiyor. Sonraki planlı çalışmalar etkilenmez; operatöre bildirildi."
+  },
+  {
+   "input": {
+    "origin": "timer",
+    "reason": "window_refused",
+    "recent": [],
+    "text": "Kannst du das bitte machen?",
+    "timer_label": ""
+   },
+   "lang": "en",
+   "name": "timer_empty_label",
+   "refusal": "window_refused",
+   "technical": true,
+   "text": "⏰ Scheduled task failed (window_refused) and produced no result this time. Its later scheduled runs are not affected; the operator was alerted."
+  },
+  {
+   "input": {
+    "origin": "timer",
+    "post": true,
+    "reason": "window_refused",
+    "recent": [
+     "tr"
+    ],
+    "text": "post",
+    "timer_label": "Post"
+   },
+   "lang": "tr",
+   "name": "timer_post_generic",
+   "refusal": "window_refused",
+   "technical": true,
+   "text": "Teknik hata (window_refused): bu mesaj işlenemedi. Operatöre bildirildi; acilse tekrar gönder."
+  },
+  {
+   "input": {
+    "digest": true,
+    "origin": "timer",
+    "reason": "window_refused",
+    "recent": [
+     "de",
+     "de"
+    ],
+    "retry_withheld": "run_exists",
+    "text": "Scheduled digest"
+   },
+   "lang": "de",
+   "name": "timer_digest_withheld",
+   "refusal": "window_refused",
+   "technical": true,
+   "text": "Die Aufgabe wurde vor dem Abschluss unterbrochen (window_refused). Sie hat womöglich schon einen Teil erledigt, deshalb wird nichts automatisch wiederholt oder erneut gesendet. Schreib \"nochmal versuchen\", um sie erneut auszuführen."
+  },
+  {
+   "input": {
+    "exhausted": {
+     "attempts": 5,
+     "minutes": 9
+    },
+    "reason": "window_setup_failed",
+    "role": "member",
+    "text": "Merhaba, bunu yapar mısın?"
+   },
+   "lang": "tr",
+   "name": "setup_exhausted_member",
+   "refusal": "window_setup_failed",
+   "technical": false,
+   "text": "Mesajınız hâlâ yanıtsız: asistan 9 dakika boyunca başlatılamadı (sunucu yoğun ya da bir başlatma adımı başarısız olmaya devam etti); 5 kez denedim. Mesajınızın hiçbir kısmı çalıştırılmadı; konuyu operatöre ilettim."
+  },
+  {
+   "input": {
+    "continued": {
+     "cause": "release"
+    },
+    "exhausted": {
+     "attempts": 4,
+     "minutes": 3
+    },
+    "reason": "window_setup_failed",
+    "role": "owner",
+    "text": "Hello, can you please do this?"
+   },
+   "lang": "en",
+   "name": "setup_exhausted_withheld_owner",
+   "refusal": "window_setup_failed",
+   "technical": true,
+   "text": "The task was interrupted before it finished (window_setup_failed). It may already have done part of the work, so nothing is retried or re-sent automatically. Tell me \"try again\" to retry it."
+  },
+  {
+   "input": {
+    "exhausted": {
+     "attempts": 5,
+     "minutes": 12
+    },
+    "origin": "timer",
+    "reason": "window_setup_failed",
+    "recent": [
+     "en"
+    ],
+    "text": "Scheduled timer: x",
+    "timer_label": "Weekly"
+   },
+   "lang": "en",
+   "name": "setup_exhausted_timer",
+   "refusal": "window_setup_failed",
+   "technical": true,
+   "text": "⏰ Weekly failed (window_setup_failed) and produced no result this time. Its later scheduled runs are not affected; the operator was alerted."
+  },
+  {
+   "input": {
+    "carried": 1,
+    "reason": "deep_run_failed:provider",
+    "role": "owner",
+    "steered": 2,
+    "text": "Hello, can you please do this?"
+   },
+   "lang": "en",
+   "name": "steered_and_carried_owner",
+   "refusal": "deep_run_failed:provider",
+   "technical": true,
+   "text": "Technical failure (deep_run_failed:provider): this message was not processed. The operator was alerted; resend it if it is urgent.\n\nThis also covers the 3 message(s) you sent while it was running."
+  },
+  {
+   "input": {
+    "carried": 1,
+    "reason": "window_refused",
+    "role": "member",
+    "text": "Merhaba, bunu yapar mısın?"
+   },
+   "lang": "tr",
+   "name": "carried_only_member_tr",
+   "refusal": "window_refused",
+   "technical": false,
+   "text": "Mesajınızı aldım ama teknik bir sorun nedeniyle yanıt veremedim; konuyu operatöre ilettim.\n\nBu, görev çalışırken gönderdiğin 1 mesaj için de geçerli."
+  },
+  {
+   "input": {
+    "exhausted": {
+     "attempts": 5,
+     "minutes": 1
+    },
+    "reason": "window_setup_failed",
+    "role": "member",
+    "steered": 1,
+    "text": "Kannst du das bitte machen?"
+   },
+   "lang": "de",
+   "name": "steered_setup_de",
+   "refusal": "window_setup_failed",
+   "technical": false,
+   "text": "Deine Nachricht ist noch unbeantwortet: Der Assistent konnte 1 Minuten lang nicht gestartet werden (der Server ist ausgelastet oder ein Startschritt schlug immer wieder fehl), obwohl ich es 5-mal versucht habe. Davon wurde nichts ausgeführt. Ich habe es an den Betreiber weitergegeben.\n\nDas gilt auch für die 1 Nachricht(en), die du währenddessen gesendet hast."
+  },
+  {
+   "input": {
+    "notice": {
+     "template": "stopped_after_answer"
+    },
+    "reason": "answered_by_progress",
+    "role": "owner",
+    "steered": 1,
+    "text": "Hello, can you please do this?"
+   },
+   "lang": "en",
+   "name": "notice_stopped_after_answer",
+   "refusal": "answered_by_progress",
+   "technical": true,
+   "text": "ℹ️ This task stopped before completion was confirmed. Earlier progress does not confirm success. Check any saved changes before retrying to avoid duplicates.\n\nThis also covers the 1 message(s) you sent while it was running."
+  },
+  {
+   "input": {
+    "notice": {
+     "model": "gpt-x.2",
+     "provider": "codex",
+     "template": "policy",
+     "text": "The model provider declined this message under its content policy (gpt-x.2), so there is no answer to it.",
+     "values": {
+      "model": "gpt-x.2"
+     }
+    },
+    "reason": "provider_policy_refusal",
+    "role": "member",
+    "text": "Kannst du das bitte machen?"
+   },
+   "lang": "de",
+   "name": "notice_policy_de",
+   "refusal": "provider_policy_refusal",
+   "technical": false,
+   "text": "Der Modellanbieter hat diese Nachricht wegen seiner Inhaltsrichtlinie abgelehnt (gpt-x.2), daher gibt es keine Antwort."
+  },
+  {
+   "input": {
+    "notice": {
+     "model": "gpt-x.2",
+     "provider": "codex",
+     "template": "policy",
+     "text": "The model provider declined this message under its content policy (gpt-x.2), so there is no answer to it.",
+     "values": {
+      "model": "gpt-x.2"
+     }
+    },
+    "origin": "timer",
+    "reason": "provider_policy_refusal",
+    "recent": [
+     "tr"
+    ],
+    "text": "Scheduled timer: x",
+    "timer_label": "x"
+   },
+   "lang": "tr",
+   "name": "notice_policy_timer_tr",
+   "refusal": "provider_policy_refusal",
+   "technical": true,
+   "text": "Model sağlayıcısı bu mesajı içerik politikası gereği yanıtlamayı reddetti (gpt-x.2), bu yüzden bir yanıt yok."
+  },
+  {
+   "input": {
+    "notice": {
+     "text": "Your message went to the running task, but I could not confirm that it arrived. The operator was alerted; if the reply does not cover it, resend it."
+    },
+    "reason": "steer_delivery_unknown",
+    "role": "owner",
+    "text": "Merhaba, bunu yapar mısın?"
+   },
+   "lang": "tr",
+   "name": "notice_steer_unknown_tr",
+   "refusal": "steer_delivery_unknown",
+   "technical": true,
+   "text": "Mesajın çalışan göreve gönderildi ama ulaştığını doğrulayamadım. Operatöre bildirildi; yanıt bunu kapsamazsa tekrar gönder."
+  },
+  {
+   "input": {
+    "notice": {
+     "text": "Your message could not be added to the running task, and I could not confirm it as a separate request either. The operator was alerted; if the reply does not cover it, resend it."
+    },
+    "reason": "steer_queued_unretired",
+    "role": "owner",
+    "text": "Kannst du das bitte machen?"
+   },
+   "lang": "de",
+   "name": "notice_steer_queued_de",
+   "refusal": "steer_queued_unretired",
+   "technical": true,
+   "text": "Deine Nachricht konnte der laufenden Aufgabe nicht hinzugefügt und auch nicht als eigene Anfrage bestätigt werden. Der Betreiber wurde benachrichtigt; falls die Antwort sie nicht abdeckt, sende sie erneut."
+  },
+  {
+   "input": {
+    "notice": {
+     "text": "Your message went to the running task, but I could not confirm that it arrived. The operator was alerted; if the reply does not cover it, resend it."
+    },
+    "reason": "steer_hold_expired",
+    "role": "owner",
+    "steered": 2,
+    "text": "Hello, can you please do this?"
+   },
+   "lang": "en",
+   "name": "notice_steer_unknown_en",
+   "refusal": "steer_hold_expired",
+   "technical": true,
+   "text": "Your message went to the running task, but I could not confirm that it arrived. The operator was alerted; if the reply does not cover it, resend it.\n\nThis also covers the 2 message(s) you sent while it was running."
+  },
+  {
+   "input": {
+    "alert_model": "gpt-x.2",
+    "notice": {
+     "text": "Model gpt-x.2 is not available for chats. Choose another model and send the message again."
+    },
+    "reason": "model_unavailable:gpt-x.2",
+    "role": "member",
+    "steered": 2,
+    "text": "Merhaba, bunu yapar mısın?"
+   },
+   "lang": "tr",
+   "name": "notice_model_unavailable_tr",
+   "refusal": "model_unavailable:gpt-x.2",
+   "technical": false,
+   "text": "Model gpt-x.2 is not available for chats. Choose another model and send the message again.\n\nBu, görev çalışırken gönderdiğin 2 mesaj için de geçerli."
+  },
+  {
+   "input": {
+    "notice": {
+     "template": "no_such_template",
+     "text": "Plain words, kept as they are."
+    },
+    "reason": "window_refused",
+    "role": "owner",
+    "text": "Kannst du das bitte machen?"
+   },
+   "lang": "de",
+   "name": "notice_unknown_template_text",
+   "refusal": "window_refused",
+   "technical": true,
+   "text": "Plain words, kept as they are."
+  },
+  {
+   "input": {
+    "notice": {
+     "template": "activity_missing",
+     "values": {
+      "minutes": 31,
+      "state": "çalışmıyor"
+     }
+    },
+    "reason": "window_refused",
+    "role": "owner",
+    "text": "Merhaba, bunu yapar mısın?"
+   },
+   "lang": "tr",
+   "name": "notice_template_values",
+   "refusal": "window_refused",
+   "technical": true,
+   "text": "Bu görevin hâlâ çalıştığını doğrulayamıyorum (çalışmıyor, şu ana kadar 31 dakika). Sonuç hâlâ bekleniyor; operatöre bildirildi."
+  },
+  {
+   "input": {
+    "model_capacity": true,
+    "reason": "deep_run_failed:provider",
+    "role": "owner",
+    "text": "Merhaba, bunu yapar mısın?"
+   },
+   "lang": "tr",
+   "name": "capacity_owner_tr",
+   "refusal": "deep_run_failed:provider",
+   "technical": true,
+   "text": "Teknik hata (model kapasite hatası nedeniyle durdu): bu mesaj işlenemedi. Operatöre bildirildi; acilse tekrar gönder."
+  },
+  {
+   "input": {
+    "model_capacity": true,
+    "reason": "window_refused",
+    "role": "owner",
+    "text": "Hello, can you please do this?"
+   },
+   "lang": "en",
+   "name": "capacity_non_deep_reason",
+   "refusal": "window_refused",
+   "technical": true,
+   "text": "Technical failure (window_refused): this message was not processed. The operator was alerted; resend it if it is urgent."
+  },
+  {
+   "input": {
+    "model_capacity": true,
+    "origin": "timer",
+    "reason": "deep_run_cancelled",
+    "recent": [
+     "de"
+    ],
+    "text": "Scheduled timer: y",
+    "timer_label": "Abend"
+   },
+   "lang": "de",
+   "name": "capacity_timer_de",
+   "refusal": "deep_run_cancelled",
+   "technical": true,
+   "text": "⏰ Abend ist fehlgeschlagen (durch einen Modell-Kapazitätsfehler gestoppt) und hat diesmal kein Ergebnis geliefert. Spätere geplante Läufe sind nicht betroffen; der Betreiber wurde benachrichtigt."
+  },
+  {
+   "input": {
+    "model_capacity": true,
+    "reason": "deep_run_cancelled",
+    "retry_withheld": "hold_unknown",
+    "role": "owner",
+    "text": "Hello, can you please do this?"
+   },
+   "lang": "en",
+   "name": "capacity_withheld_owner_en",
+   "refusal": "deep_run_cancelled",
+   "technical": true,
+   "text": "The task was interrupted before it finished (stopped by a model-capacity error). It may already have done part of the work, so nothing is retried or re-sent automatically. Tell me \"try again\" to retry it."
+  },
+  {
+   "input": {
+    "model_capacity": true,
+    "reason": "deep_run_failed:provider",
+    "role": "member",
+    "text": "Kannst du das bitte machen?"
+   },
+   "lang": "de",
+   "name": "capacity_member_short",
+   "refusal": "deep_run_failed:provider",
+   "technical": false,
+   "text": "Deine Nachricht ist angekommen, aber wegen eines technischen Problems konnte ich sie nicht beantworten. Ich habe es an den Betreiber weitergegeben."
+  },
+  {
+   "input": {
+    "reason": "deep_run_failed:ğüş✓ğüş✓ğüş✓ğüş✓ğüş✓ğüş✓ğüş✓ğüş✓ğüş✓ğüş✓ğüş✓ğüş✓ğüş✓ğüş✓ğüş✓ğüş✓ğüş✓ğüş✓ğüş✓ğüş✓ğüş✓ğüş✓ğüş✓ğüş✓ğüş✓ğüş✓ğüş✓ğüş✓ğüş✓ğüş✓ğüş✓ğüş✓ğüş✓ğüş✓ğüş✓ğüş✓ğüş✓ğüş✓ğüş✓ğüş✓ğüş✓ğüş✓ğüş✓ğüş✓ğüş✓ğüş✓ğüş✓ğüş✓ğüş✓ğüş✓ğüş✓ğüş✓ğüş✓ğüş✓ğüş✓ğüş✓ğüş✓ğüş✓ğüş✓ğüş✓",
+    "role": "owner",
+    "text": "Hello, can you please do this?"
+   },
+   "lang": "en",
+   "name": "long_reason_truncated",
+   "refusal": "deep_run_failed:ğüş✓ğüş✓ğüş✓ğüş✓ğüş✓ğüş✓ğüş✓ğüş✓ğüş✓ğüş✓ğüş✓ğüş✓ğüş✓ğüş✓ğüş✓ğüş✓ğüş✓ğüş✓ğüş✓ğüş✓ğüş✓ğüş✓ğüş✓ğüş✓ğüş✓ğüş✓ğüş✓ğüş✓ğüş✓ğüş✓ğüş✓ğüş✓ğüş✓ğüş✓ğüş✓ğüş✓ğüş✓ğüş✓ğüş✓ğüş✓ğüş✓ğüş✓ğüş✓ğüş✓ğüş✓ğüş✓",
+   "technical": true,
+   "text": "Technical failure (deep_run_failed:ğüş✓ğüş✓ğüş✓ğüş✓ğüş✓ğüş✓ğüş✓ğüş✓ğüş✓ğüş✓ğüş✓ğüş✓ğüş✓ğüş✓ğüş✓ğüş✓ğüş✓ğüş✓ğüş✓ğüş✓ğüş✓ğüş✓ğüş✓ğüş✓ğüş✓ğüş✓ğüş✓ğüş✓ğüş✓ğüş✓ğüş✓ğüş✓ğüş✓ğüş✓ğüş✓ğüş✓ğüş✓ğüş✓ğüş✓ğüş✓ğüş✓ğüş✓ğüş✓ğüş✓ğüş✓ğüş✓): this message was not processed. The operator was alerted; resend it if it is urgent."
+  },
+  {
+   "input": {
+    "reason": "",
+    "role": "owner",
+    "text": "Kannst du das bitte machen?"
+   },
+   "lang": "de",
+   "name": "empty_reason",
+   "refusal": "refused",
+   "technical": true,
+   "text": "Technischer Fehler (refused): Diese Nachricht wurde nicht verarbeitet. Der Betreiber wurde benachrichtigt; sende sie erneut, falls es dringend ist."
+  },
+  {
+   "input": {
+    "reason": "window_refused",
+    "recent": [
+     "tr",
+     "tr",
+     "tr"
+    ],
+    "role": "owner",
+    "text": "Kannst du das bitte machen?"
+   },
+   "lang": "de",
+   "name": "own_text_beats_chat",
+   "refusal": "window_refused",
+   "technical": true,
+   "text": "Technischer Fehler (window_refused): Diese Nachricht wurde nicht verarbeitet. Der Betreiber wurde benachrichtigt; sende sie erneut, falls es dringend ist."
+  },
+  {
+   "input": {
+    "origin": "timer",
+    "reason": "window_refused",
+    "recent": [
+     "en",
+     "tr"
+    ],
+    "text": "Kannst du das bitte machen?",
+    "timer_label": "T"
+   },
+   "lang": "tr",
+   "name": "timer_text_ignored",
+   "refusal": "window_refused",
+   "technical": true,
+   "text": "⏰ T başarısız oldu (window_refused) ve bu sefer sonuç üretmedi. Sonraki planlı çalışmalar etkilenmez; operatöre bildirildi."
+  }
+ ],
+ "remember": [
+  {
+   "steps": [
+    {
+     "lang": "de",
+     "recent": [
+      "de"
+     ],
+     "text": "Danke, das ist gut"
+    },
+    {
+     "lang": "de",
+     "recent": [
+      "de"
+     ],
+     "text": "ok"
+    },
+    {
+     "lang": "tr",
+     "recent": [
+      "de",
+      "tr"
+     ],
+     "text": "Merhaba, bu nasıl?"
+    },
+    {
+     "lang": "en",
+     "recent": [
+      "de",
+      "tr",
+      "en"
+     ],
+     "text": "the and is"
+    }
+   ]
+  },
+  {
+   "steps": [
+    {
+     "lang": "tr",
+     "recent": [
+      "tr"
+     ],
+     "text": "Teşekkürler abi"
+    },
+    {
+     "lang": "de",
+     "recent": [
+      "tr",
+      "de"
+     ],
+     "text": "Straße"
+    },
+    {
+     "lang": "de",
+     "recent": [
+      "tr",
+      "de",
+      "de"
+     ],
+     "text": "ich bin da"
+    },
+    {
+     "lang": "de",
+     "recent": [
+      "tr",
+      "de",
+      "de",
+      "en"
+     ],
+     "text": "please do it"
+    },
+    {
+     "lang": "tr",
+     "recent": [
+      "tr",
+      "de",
+      "de",
+      "en",
+      "tr"
+     ],
+     "text": "çok iyi"
+    },
+    {
+     "lang": "tr",
+     "recent": [
+      "tr",
+      "de",
+      "de",
+      "en",
+      "tr"
+     ],
+     "text": "was was"
+    },
+    {
+     "lang": "en",
+     "recent": [
+      "tr",
+      "de",
+      "de",
+      "en",
+      "tr",
+      "en"
+     ],
+     "text": "Hello you"
+    },
+    {
+     "lang": "de",
+     "recent": [
+      "tr",
+      "de",
+      "de",
+      "en",
+      "tr",
+      "en",
+      "de"
+     ],
+     "text": "und ich"
+    },
+    {
+     "lang": "tr",
+     "recent": [
+      "tr",
+      "de",
+      "de",
+      "en",
+      "tr",
+      "en",
+      "de",
+      "tr"
+     ],
+     "text": "evet tamam"
+    },
+    {
+     "lang": "de",
+     "recent": [
+      "de",
+      "de",
+      "en",
+      "tr",
+      "en",
+      "de",
+      "tr",
+      "de"
+     ],
+     "text": "Mädchen"
+    },
+    {
+     "lang": "tr",
+     "recent": [
+      "de",
+      "en",
+      "tr",
+      "en",
+      "de",
+      "tr",
+      "de",
+      "tr"
+     ],
+     "text": "ğğ"
+    }
+   ]
+  },
+  {
+   "steps": [
+    {
+     "lang": "en",
+     "recent": [],
+     "text": ""
+    },
+    {
+     "lang": "en",
+     "recent": [],
+     "text": "👍"
+    },
+    {
+     "lang": "en",
+     "recent": [],
+     "text": "ok"
+    },
+    {
+     "lang": "en",
+     "recent": [],
+     "text": "Tamam"
+    }
+   ]
+  }
+ ],
+ "render": [
+  {
+   "lang": "en",
+   "template": "failure",
+   "text": "I received your message, but a technical problem kept me from answering it. I have reported it to the operator.",
+   "values": {}
+  },
+  {
+   "lang": "tr",
+   "template": "failure",
+   "text": "Mesajınızı aldım ama teknik bir sorun nedeniyle yanıt veremedim; konuyu operatöre ilettim.",
+   "values": {}
+  },
+  {
+   "lang": "de",
+   "template": "failure",
+   "text": "Deine Nachricht ist angekommen, aber wegen eines technischen Problems konnte ich sie nicht beantworten. Ich habe es an den Betreiber weitergegeben.",
+   "values": {}
+  },
+  {
+   "lang": "en",
+   "template": "failure",
+   "text": "I received your message, but a technical problem kept me from answering it. I have reported it to the operator.",
+   "values": {
+    "unused": "ignored"
+   }
+  },
+  {
+   "lang": "tr",
+   "template": "failure",
+   "text": "Mesajınızı aldım ama teknik bir sorun nedeniyle yanıt veremedim; konuyu operatöre ilettim.",
+   "values": {
+    "unused": "ignored"
+   }
+  },
+  {
+   "lang": "de",
+   "template": "failure",
+   "text": "Deine Nachricht ist angekommen, aber wegen eines technischen Problems konnte ich sie nicht beantworten. Ich habe es an den Betreiber weitergegeben.",
+   "values": {
+    "unused": "ignored"
+   }
+  },
+  {
+   "lang": "en",
+   "template": "failure_owner",
+   "text": "Technical failure (deep_run_failed:provider): this message was not processed. The operator was alerted; resend it if it is urgent.",
+   "values": {
+    "reason": "deep_run_failed:provider"
+   }
+  },
+  {
+   "lang": "tr",
+   "template": "failure_owner",
+   "text": "Teknik hata (deep_run_failed:provider): bu mesaj işlenemedi. Operatöre bildirildi; acilse tekrar gönder.",
+   "values": {
+    "reason": "deep_run_failed:provider"
+   }
+  },
+  {
+   "lang": "de",
+   "template": "failure_owner",
+   "text": "Technischer Fehler (deep_run_failed:provider): Diese Nachricht wurde nicht verarbeitet. Der Betreiber wurde benachrichtigt; sende sie erneut, falls es dringend ist.",
+   "values": {
+    "reason": "deep_run_failed:provider"
+   }
+  },
+  {
+   "lang": "en",
+   "template": "failure_owner",
+   "text": "Technical failure (zaman aşımı — Straße ✓ 🚀): this message was not processed. The operator was alerted; resend it if it is urgent.",
+   "values": {
+    "reason": "zaman aşımı — Straße ✓ 🚀",
+    "unused": "ignored"
+   }
+  },
+  {
+   "lang": "tr",
+   "template": "failure_owner",
+   "text": "Teknik hata (zaman aşımı — Straße ✓ 🚀): bu mesaj işlenemedi. Operatöre bildirildi; acilse tekrar gönder.",
+   "values": {
+    "reason": "zaman aşımı — Straße ✓ 🚀",
+    "unused": "ignored"
+   }
+  },
+  {
+   "lang": "de",
+   "template": "failure_owner",
+   "text": "Technischer Fehler (zaman aşımı — Straße ✓ 🚀): Diese Nachricht wurde nicht verarbeitet. Der Betreiber wurde benachrichtigt; sende sie erneut, falls es dringend ist.",
+   "values": {
+    "reason": "zaman aşımı — Straße ✓ 🚀",
+    "unused": "ignored"
+   }
+  },
+  {
+   "lang": "en",
+   "template": "setup_unavailable",
+   "text": "Your message is still unanswered: the assistant could not be started for 17 minutes (the server is busy or a start-up step kept failing), although I tried 4 times. Nothing of it has run. I have reported it to the operator.",
+   "values": {
+    "attempts": 4,
+    "minutes": 17
+   }
+  },
+  {
+   "lang": "tr",
+   "template": "setup_unavailable",
+   "text": "Mesajınız hâlâ yanıtsız: asistan 17 dakika boyunca başlatılamadı (sunucu yoğun ya da bir başlatma adımı başarısız olmaya devam etti); 4 kez denedim. Mesajınızın hiçbir kısmı çalıştırılmadı; konuyu operatöre ilettim.",
+   "values": {
+    "attempts": 4,
+    "minutes": 17
+   }
+  },
+  {
+   "lang": "de",
+   "template": "setup_unavailable",
+   "text": "Deine Nachricht ist noch unbeantwortet: Der Assistent konnte 17 Minuten lang nicht gestartet werden (der Server ist ausgelastet oder ein Startschritt schlug immer wieder fehl), obwohl ich es 4-mal versucht habe. Davon wurde nichts ausgeführt. Ich habe es an den Betreiber weitergegeben.",
+   "values": {
+    "attempts": 4,
+    "minutes": 17
+   }
+  },
+  {
+   "lang": "en",
+   "template": "setup_unavailable",
+   "text": "Your message is still unanswered: the assistant could not be started for -5 minutes (the server is busy or a start-up step kept failing), although I tried 0 times. Nothing of it has run. I have reported it to the operator.",
+   "values": {
+    "attempts": 0,
+    "minutes": -5,
+    "unused": "ignored"
+   }
+  },
+  {
+   "lang": "tr",
+   "template": "setup_unavailable",
+   "text": "Mesajınız hâlâ yanıtsız: asistan -5 dakika boyunca başlatılamadı (sunucu yoğun ya da bir başlatma adımı başarısız olmaya devam etti); 0 kez denedim. Mesajınızın hiçbir kısmı çalıştırılmadı; konuyu operatöre ilettim.",
+   "values": {
+    "attempts": 0,
+    "minutes": -5,
+    "unused": "ignored"
+   }
+  },
+  {
+   "lang": "de",
+   "template": "setup_unavailable",
+   "text": "Deine Nachricht ist noch unbeantwortet: Der Assistent konnte -5 Minuten lang nicht gestartet werden (der Server ist ausgelastet oder ein Startschritt schlug immer wieder fehl), obwohl ich es 0-mal versucht habe. Davon wurde nichts ausgeführt. Ich habe es an den Betreiber weitergegeben.",
+   "values": {
+    "attempts": 0,
+    "minutes": -5,
+    "unused": "ignored"
+   }
+  },
+  {
+   "lang": "en",
+   "template": "interrupted_owner",
+   "text": "The task was interrupted before it finished (deep_run_failed:provider). It may already have done part of the work, so nothing is retried or re-sent automatically. Tell me \"try again\" to retry it.",
+   "values": {
+    "reason": "deep_run_failed:provider"
+   }
+  },
+  {
+   "lang": "tr",
+   "template": "interrupted_owner",
+   "text": "Görev bitmeden yarıda kesildi (deep_run_failed:provider). İşin bir kısmını zaten yapmış olabilir, bu yüzden hiçbir şey otomatik olarak yeniden denenmiyor veya yeniden gönderilmiyor. Yeniden denemek için \"tekrar dene\" yaz.",
+   "values": {
+    "reason": "deep_run_failed:provider"
+   }
+  },
+  {
+   "lang": "de",
+   "template": "interrupted_owner",
+   "text": "Die Aufgabe wurde vor dem Abschluss unterbrochen (deep_run_failed:provider). Sie hat womöglich schon einen Teil erledigt, deshalb wird nichts automatisch wiederholt oder erneut gesendet. Schreib \"nochmal versuchen\", um sie erneut auszuführen.",
+   "values": {
+    "reason": "deep_run_failed:provider"
+   }
+  },
+  {
+   "lang": "en",
+   "template": "interrupted_owner",
+   "text": "The task was interrupted before it finished (zaman aşımı — Straße ✓ 🚀). It may already have done part of the work, so nothing is retried or re-sent automatically. Tell me \"try again\" to retry it.",
+   "values": {
+    "reason": "zaman aşımı — Straße ✓ 🚀",
+    "unused": "ignored"
+   }
+  },
+  {
+   "lang": "tr",
+   "template": "interrupted_owner",
+   "text": "Görev bitmeden yarıda kesildi (zaman aşımı — Straße ✓ 🚀). İşin bir kısmını zaten yapmış olabilir, bu yüzden hiçbir şey otomatik olarak yeniden denenmiyor veya yeniden gönderilmiyor. Yeniden denemek için \"tekrar dene\" yaz.",
+   "values": {
+    "reason": "zaman aşımı — Straße ✓ 🚀",
+    "unused": "ignored"
+   }
+  },
+  {
+   "lang": "de",
+   "template": "interrupted_owner",
+   "text": "Die Aufgabe wurde vor dem Abschluss unterbrochen (zaman aşımı — Straße ✓ 🚀). Sie hat womöglich schon einen Teil erledigt, deshalb wird nichts automatisch wiederholt oder erneut gesendet. Schreib \"nochmal versuchen\", um sie erneut auszuführen.",
+   "values": {
+    "reason": "zaman aşımı — Straße ✓ 🚀",
+    "unused": "ignored"
+   }
+  },
+  {
+   "lang": "en",
+   "template": "timer_interrupted",
+   "text": "⏰ Daily report was interrupted before it finished (deep_run_failed:provider). It may already have done part of its work, so it is not retried automatically. Its later scheduled runs are not affected; the operator was alerted.",
+   "values": {
+    "label": "Daily report",
+    "reason": "deep_run_failed:provider"
+   }
+  },
+  {
+   "lang": "tr",
+   "template": "timer_interrupted",
+   "text": "⏰ Daily report bitmeden yarıda kesildi (deep_run_failed:provider). İşinin bir kısmını zaten yapmış olabilir, bu yüzden otomatik olarak yeniden denenmiyor. Sonraki planlı çalışmalar etkilenmez; operatöre bildirildi.",
+   "values": {
+    "label": "Daily report",
+    "reason": "deep_run_failed:provider"
+   }
+  },
+  {
+   "lang": "de",
+   "template": "timer_interrupted",
+   "text": "⏰ Daily report wurde vor dem Abschluss unterbrochen (deep_run_failed:provider). Er hat womöglich schon einen Teil erledigt, deshalb wird er nicht automatisch wiederholt. Spätere geplante Läufe sind nicht betroffen; der Betreiber wurde benachrichtigt.",
+   "values": {
+    "label": "Daily report",
+    "reason": "deep_run_failed:provider"
+   }
+  },
+  {
+   "lang": "en",
+   "template": "timer_interrupted",
+   "text": "⏰ 42 was interrupted before it finished (zaman aşımı — Straße ✓ 🚀). It may already have done part of its work, so it is not retried automatically. Its later scheduled runs are not affected; the operator was alerted.",
+   "values": {
+    "label": 42,
+    "reason": "zaman aşımı — Straße ✓ 🚀",
+    "unused": "ignored"
+   }
+  },
+  {
+   "lang": "tr",
+   "template": "timer_interrupted",
+   "text": "⏰ 42 bitmeden yarıda kesildi (zaman aşımı — Straße ✓ 🚀). İşinin bir kısmını zaten yapmış olabilir, bu yüzden otomatik olarak yeniden denenmiyor. Sonraki planlı çalışmalar etkilenmez; operatöre bildirildi.",
+   "values": {
+    "label": 42,
+    "reason": "zaman aşımı — Straße ✓ 🚀",
+    "unused": "ignored"
+   }
+  },
+  {
+   "lang": "de",
+   "template": "timer_interrupted",
+   "text": "⏰ 42 wurde vor dem Abschluss unterbrochen (zaman aşımı — Straße ✓ 🚀). Er hat womöglich schon einen Teil erledigt, deshalb wird er nicht automatisch wiederholt. Spätere geplante Läufe sind nicht betroffen; der Betreiber wurde benachrichtigt.",
+   "values": {
+    "label": 42,
+    "reason": "zaman aşımı — Straße ✓ 🚀",
+    "unused": "ignored"
+   }
+  },
+  {
+   "lang": "en",
+   "template": "timer_failure",
+   "text": "⏰ Daily report failed (deep_run_failed:provider) and produced no result this time. Its later scheduled runs are not affected; the operator was alerted.",
+   "values": {
+    "label": "Daily report",
+    "reason": "deep_run_failed:provider"
+   }
+  },
+  {
+   "lang": "tr",
+   "template": "timer_failure",
+   "text": "⏰ Daily report başarısız oldu (deep_run_failed:provider) ve bu sefer sonuç üretmedi. Sonraki planlı çalışmalar etkilenmez; operatöre bildirildi.",
+   "values": {
+    "label": "Daily report",
+    "reason": "deep_run_failed:provider"
+   }
+  },
+  {
+   "lang": "de",
+   "template": "timer_failure",
+   "text": "⏰ Daily report ist fehlgeschlagen (deep_run_failed:provider) und hat diesmal kein Ergebnis geliefert. Spätere geplante Läufe sind nicht betroffen; der Betreiber wurde benachrichtigt.",
+   "values": {
+    "label": "Daily report",
+    "reason": "deep_run_failed:provider"
+   }
+  },
+  {
+   "lang": "en",
+   "template": "timer_failure",
+   "text": "⏰ 42 failed (zaman aşımı — Straße ✓ 🚀) and produced no result this time. Its later scheduled runs are not affected; the operator was alerted.",
+   "values": {
+    "label": 42,
+    "reason": "zaman aşımı — Straße ✓ 🚀",
+    "unused": "ignored"
+   }
+  },
+  {
+   "lang": "tr",
+   "template": "timer_failure",
+   "text": "⏰ 42 başarısız oldu (zaman aşımı — Straße ✓ 🚀) ve bu sefer sonuç üretmedi. Sonraki planlı çalışmalar etkilenmez; operatöre bildirildi.",
+   "values": {
+    "label": 42,
+    "reason": "zaman aşımı — Straße ✓ 🚀",
+    "unused": "ignored"
+   }
+  },
+  {
+   "lang": "de",
+   "template": "timer_failure",
+   "text": "⏰ 42 ist fehlgeschlagen (zaman aşımı — Straße ✓ 🚀) und hat diesmal kein Ergebnis geliefert. Spätere geplante Läufe sind nicht betroffen; der Betreiber wurde benachrichtigt.",
+   "values": {
+    "label": 42,
+    "reason": "zaman aşımı — Straße ✓ 🚀",
+    "unused": "ignored"
+   }
+  },
+  {
+   "lang": "en",
+   "template": "reason_model_capacity",
+   "text": "stopped by a model-capacity error",
+   "values": {}
+  },
+  {
+   "lang": "tr",
+   "template": "reason_model_capacity",
+   "text": "model kapasite hatası nedeniyle durdu",
+   "values": {}
+  },
+  {
+   "lang": "de",
+   "template": "reason_model_capacity",
+   "text": "durch einen Modell-Kapazitätsfehler gestoppt",
+   "values": {}
+  },
+  {
+   "lang": "en",
+   "template": "reason_model_capacity",
+   "text": "stopped by a model-capacity error",
+   "values": {
+    "unused": "ignored"
+   }
+  },
+  {
+   "lang": "tr",
+   "template": "reason_model_capacity",
+   "text": "model kapasite hatası nedeniyle durdu",
+   "values": {
+    "unused": "ignored"
+   }
+  },
+  {
+   "lang": "de",
+   "template": "reason_model_capacity",
+   "text": "durch einen Modell-Kapazitätsfehler gestoppt",
+   "values": {
+    "unused": "ignored"
+   }
+  },
+  {
+   "lang": "en",
+   "template": "steered",
+   "text": "\n\nThis also covers the 3 message(s) you sent while it was running.",
+   "values": {
+    "count": 3
+   }
+  },
+  {
+   "lang": "tr",
+   "template": "steered",
+   "text": "\n\nBu, görev çalışırken gönderdiğin 3 mesaj için de geçerli.",
+   "values": {
+    "count": 3
+   }
+  },
+  {
+   "lang": "de",
+   "template": "steered",
+   "text": "\n\nDas gilt auch für die 3 Nachricht(en), die du währenddessen gesendet hast.",
+   "values": {
+    "count": 3
+   }
+  },
+  {
+   "lang": "en",
+   "template": "steered",
+   "text": "\n\nThis also covers the 1 message(s) you sent while it was running.",
+   "values": {
+    "count": 1,
+    "unused": "ignored"
+   }
+  },
+  {
+   "lang": "tr",
+   "template": "steered",
+   "text": "\n\nBu, görev çalışırken gönderdiğin 1 mesaj için de geçerli.",
+   "values": {
+    "count": 1,
+    "unused": "ignored"
+   }
+  },
+  {
+   "lang": "de",
+   "template": "steered",
+   "text": "\n\nDas gilt auch für die 1 Nachricht(en), die du währenddessen gesendet hast.",
+   "values": {
+    "count": 1,
+    "unused": "ignored"
+   }
+  },
+  {
+   "lang": "en",
+   "template": "continue",
+   "text": "Continuing in a new turn: the previous turn reached its time limit before it finished.",
+   "values": {}
+  },
+  {
+   "lang": "tr",
+   "template": "continue",
+   "text": "Yeni bir turda devam ediliyor: önceki tur bitmeden zaman sınırına ulaştı.",
+   "values": {}
+  },
+  {
+   "lang": "de",
+   "template": "continue",
+   "text": "Es geht in einem neuen Durchgang weiter: Der vorherige Durchgang hat sein Zeitlimit erreicht, bevor er fertig war.",
+   "values": {}
+  },
+  {
+   "lang": "en",
+   "template": "continue",
+   "text": "Continuing in a new turn: the previous turn reached its time limit before it finished.",
+   "values": {
+    "unused": "ignored"
+   }
+  },
+  {
+   "lang": "tr",
+   "template": "continue",
+   "text": "Yeni bir turda devam ediliyor: önceki tur bitmeden zaman sınırına ulaştı.",
+   "values": {
+    "unused": "ignored"
+   }
+  },
+  {
+   "lang": "de",
+   "template": "continue",
+   "text": "Es geht in einem neuen Durchgang weiter: Der vorherige Durchgang hat sein Zeitlimit erreicht, bevor er fertig war.",
+   "values": {
+    "unused": "ignored"
+   }
+  },
+  {
+   "lang": "en",
+   "template": "local_reply_header",
+   "text": "↩ Reply to Daily report (request via Orkestr)",
+   "values": {
+    "label": "Daily report"
+   }
+  },
+  {
+   "lang": "tr",
+   "template": "local_reply_header",
+   "text": "↩ Daily report için yanıt (istek Orkestr üzerinden)",
+   "values": {
+    "label": "Daily report"
+   }
+  },
+  {
+   "lang": "de",
+   "template": "local_reply_header",
+   "text": "↩ Antwort an Daily report (Anfrage über Orkestr)",
+   "values": {
+    "label": "Daily report"
+   }
+  },
+  {
+   "lang": "en",
+   "template": "local_reply_header",
+   "text": "↩ Reply to 42 (request via Orkestr)",
+   "values": {
+    "label": 42,
+    "unused": "ignored"
+   }
+  },
+  {
+   "lang": "tr",
+   "template": "local_reply_header",
+   "text": "↩ 42 için yanıt (istek Orkestr üzerinden)",
+   "values": {
+    "label": 42,
+    "unused": "ignored"
+   }
+  },
+  {
+   "lang": "de",
+   "template": "local_reply_header",
+   "text": "↩ Antwort an 42 (Anfrage über Orkestr)",
+   "values": {
+    "label": 42,
+    "unused": "ignored"
+   }
+  },
+  {
+   "lang": "en",
+   "template": "connected_assistant_reply_header",
+   "text": "↩ Reply to a connected assistant (Ayşe), relayed, not typed by the owner",
+   "values": {
+    "label": " (Ayşe)"
+   }
+  },
+  {
+   "lang": "tr",
+   "template": "connected_assistant_reply_header",
+   "text": "↩ Bağlı asistana (Ayşe) yanıt. İstek aktarıldı, sohbet sahibi yazmadı.",
+   "values": {
+    "label": " (Ayşe)"
+   }
+  },
+  {
+   "lang": "de",
+   "template": "connected_assistant_reply_header",
+   "text": "↩ Antwort an einen verbundenen Assistenten (Ayşe), weitergeleitet, nicht vom Inhaber getippt",
+   "values": {
+    "label": " (Ayşe)"
+   }
+  },
+  {
+   "lang": "en",
+   "template": "connected_assistant_reply_header",
+   "text": "↩ Reply to a connected assistant42, relayed, not typed by the owner",
+   "values": {
+    "label": 42,
+    "unused": "ignored"
+   }
+  },
+  {
+   "lang": "tr",
+   "template": "connected_assistant_reply_header",
+   "text": "↩ Bağlı asistana42 yanıt. İstek aktarıldı, sohbet sahibi yazmadı.",
+   "values": {
+    "label": 42,
+    "unused": "ignored"
+   }
+  },
+  {
+   "lang": "de",
+   "template": "connected_assistant_reply_header",
+   "text": "↩ Antwort an einen verbundenen Assistenten42, weitergeleitet, nicht vom Inhaber getippt",
+   "values": {
+    "label": 42,
+    "unused": "ignored"
+   }
+  },
+  {
+   "lang": "en",
+   "template": "local_reply_files",
+   "text": "📎 In the Orkestr app: report.pdf",
+   "values": {
+    "files": "report.pdf"
+   }
+  },
+  {
+   "lang": "tr",
+   "template": "local_reply_files",
+   "text": "📎 Orkestr uygulamasında: report.pdf",
+   "values": {
+    "files": "report.pdf"
+   }
+  },
+  {
+   "lang": "de",
+   "template": "local_reply_files",
+   "text": "📎 In der Orkestr-App: report.pdf",
+   "values": {
+    "files": "report.pdf"
+   }
+  },
+  {
+   "lang": "en",
+   "template": "local_reply_files",
+   "text": "📎 In the Orkestr app: rapor.pdf, Übersicht.xlsx",
+   "values": {
+    "files": "rapor.pdf, Übersicht.xlsx",
+    "unused": "ignored"
+   }
+  },
+  {
+   "lang": "tr",
+   "template": "local_reply_files",
+   "text": "📎 Orkestr uygulamasında: rapor.pdf, Übersicht.xlsx",
+   "values": {
+    "files": "rapor.pdf, Übersicht.xlsx",
+    "unused": "ignored"
+   }
+  },
+  {
+   "lang": "de",
+   "template": "local_reply_files",
+   "text": "📎 In der Orkestr-App: rapor.pdf, Übersicht.xlsx",
+   "values": {
+    "files": "rapor.pdf, Übersicht.xlsx",
+    "unused": "ignored"
+   }
+  },
+  {
+   "lang": "en",
+   "template": "server_continue",
+   "text": "Your message was interrupted by a server error before it finished. It is being retried now in a new turn.",
+   "values": {}
+  },
+  {
+   "lang": "tr",
+   "template": "server_continue",
+   "text": "Mesajın bir sunucu hatası nedeniyle bitmeden kesildi. Şimdi yeni bir turda yeniden deneniyor.",
+   "values": {}
+  },
+  {
+   "lang": "de",
+   "template": "server_continue",
+   "text": "Deine Nachricht wurde vor dem Abschluss durch einen Serverfehler unterbrochen. Sie wird jetzt in einem neuen Durchgang erneut versucht.",
+   "values": {}
+  },
+  {
+   "lang": "en",
+   "template": "server_continue",
+   "text": "Your message was interrupted by a server error before it finished. It is being retried now in a new turn.",
+   "values": {
+    "unused": "ignored"
+   }
+  },
+  {
+   "lang": "tr",
+   "template": "server_continue",
+   "text": "Mesajın bir sunucu hatası nedeniyle bitmeden kesildi. Şimdi yeni bir turda yeniden deneniyor.",
+   "values": {
+    "unused": "ignored"
+   }
+  },
+  {
+   "lang": "de",
+   "template": "server_continue",
+   "text": "Deine Nachricht wurde vor dem Abschluss durch einen Serverfehler unterbrochen. Sie wird jetzt in einem neuen Durchgang erneut versucht.",
+   "values": {
+    "unused": "ignored"
+   }
+  },
+  {
+   "lang": "en",
+   "template": "release_continue",
+   "text": "Orkestr was updated while this task was running. Continuing it in a new turn.",
+   "values": {}
+  },
+  {
+   "lang": "tr",
+   "template": "release_continue",
+   "text": "Bu görev çalışırken Orkestr güncellendi. Yeni bir turda devam ediliyor.",
+   "values": {}
+  },
+  {
+   "lang": "de",
+   "template": "release_continue",
+   "text": "Orkestr wurde aktualisiert, während diese Aufgabe lief. Es geht in einem neuen Durchgang weiter.",
+   "values": {}
+  },
+  {
+   "lang": "en",
+   "template": "release_continue",
+   "text": "Orkestr was updated while this task was running. Continuing it in a new turn.",
+   "values": {
+    "unused": "ignored"
+   }
+  },
+  {
+   "lang": "tr",
+   "template": "release_continue",
+   "text": "Bu görev çalışırken Orkestr güncellendi. Yeni bir turda devam ediliyor.",
+   "values": {
+    "unused": "ignored"
+   }
+  },
+  {
+   "lang": "de",
+   "template": "release_continue",
+   "text": "Orkestr wurde aktualisiert, während diese Aufgabe lief. Es geht in einem neuen Durchgang weiter.",
+   "values": {
+    "unused": "ignored"
+   }
+  },
+  {
+   "lang": "en",
+   "template": "steer_unknown",
+   "text": "Your message went to the running task, but I could not confirm that it arrived. The operator was alerted; if the reply does not cover it, resend it.",
+   "values": {}
+  },
+  {
+   "lang": "tr",
+   "template": "steer_unknown",
+   "text": "Mesajın çalışan göreve gönderildi ama ulaştığını doğrulayamadım. Operatöre bildirildi; yanıt bunu kapsamazsa tekrar gönder.",
+   "values": {}
+  },
+  {
+   "lang": "de",
+   "template": "steer_unknown",
+   "text": "Deine Nachricht ging an die laufende Aufgabe, aber ich konnte nicht bestätigen, dass sie angekommen ist. Der Betreiber wurde benachrichtigt; falls die Antwort sie nicht abdeckt, sende sie erneut.",
+   "values": {}
+  },
+  {
+   "lang": "en",
+   "template": "steer_unknown",
+   "text": "Your message went to the running task, but I could not confirm that it arrived. The operator was alerted; if the reply does not cover it, resend it.",
+   "values": {
+    "unused": "ignored"
+   }
+  },
+  {
+   "lang": "tr",
+   "template": "steer_unknown",
+   "text": "Mesajın çalışan göreve gönderildi ama ulaştığını doğrulayamadım. Operatöre bildirildi; yanıt bunu kapsamazsa tekrar gönder.",
+   "values": {
+    "unused": "ignored"
+   }
+  },
+  {
+   "lang": "de",
+   "template": "steer_unknown",
+   "text": "Deine Nachricht ging an die laufende Aufgabe, aber ich konnte nicht bestätigen, dass sie angekommen ist. Der Betreiber wurde benachrichtigt; falls die Antwort sie nicht abdeckt, sende sie erneut.",
+   "values": {
+    "unused": "ignored"
+   }
+  },
+  {
+   "lang": "en",
+   "template": "steer_queued",
+   "text": "Your message could not be added to the running task, and I could not confirm it as a separate request either. The operator was alerted; if the reply does not cover it, resend it.",
+   "values": {}
+  },
+  {
+   "lang": "tr",
+   "template": "steer_queued",
+   "text": "Mesajın çalışan göreve eklenemedi ve ayrı bir istek olarak da doğrulanamadı. Operatöre bildirildi; yanıt bunu kapsamazsa tekrar gönder.",
+   "values": {}
+  },
+  {
+   "lang": "de",
+   "template": "steer_queued",
+   "text": "Deine Nachricht konnte der laufenden Aufgabe nicht hinzugefügt und auch nicht als eigene Anfrage bestätigt werden. Der Betreiber wurde benachrichtigt; falls die Antwort sie nicht abdeckt, sende sie erneut.",
+   "values": {}
+  },
+  {
+   "lang": "en",
+   "template": "steer_queued",
+   "text": "Your message could not be added to the running task, and I could not confirm it as a separate request either. The operator was alerted; if the reply does not cover it, resend it.",
+   "values": {
+    "unused": "ignored"
+   }
+  },
+  {
+   "lang": "tr",
+   "template": "steer_queued",
+   "text": "Mesajın çalışan göreve eklenemedi ve ayrı bir istek olarak da doğrulanamadı. Operatöre bildirildi; yanıt bunu kapsamazsa tekrar gönder.",
+   "values": {
+    "unused": "ignored"
+   }
+  },
+  {
+   "lang": "de",
+   "template": "steer_queued",
+   "text": "Deine Nachricht konnte der laufenden Aufgabe nicht hinzugefügt und auch nicht als eigene Anfrage bestätigt werden. Der Betreiber wurde benachrichtigt; falls die Antwort sie nicht abdeckt, sende sie erneut.",
+   "values": {
+    "unused": "ignored"
+   }
+  },
+  {
+   "lang": "en",
+   "template": "policy",
+   "text": "The model provider declined this message under its content policy (gpt-x.2), so there is no answer to it.",
+   "values": {
+    "model": "gpt-x.2"
+   }
+  },
+  {
+   "lang": "tr",
+   "template": "policy",
+   "text": "Model sağlayıcısı bu mesajı içerik politikası gereği yanıtlamayı reddetti (gpt-x.2), bu yüzden bir yanıt yok.",
+   "values": {
+    "model": "gpt-x.2"
+   }
+  },
+  {
+   "lang": "de",
+   "template": "policy",
+   "text": "Der Modellanbieter hat diese Nachricht wegen seiner Inhaltsrichtlinie abgelehnt (gpt-x.2), daher gibt es keine Antwort.",
+   "values": {
+    "model": "gpt-x.2"
+   }
+  },
+  {
+   "lang": "en",
+   "template": "policy",
+   "text": "The model provider declined this message under its content policy (claude-ü), so there is no answer to it.",
+   "values": {
+    "model": "claude-ü",
+    "unused": "ignored"
+   }
+  },
+  {
+   "lang": "tr",
+   "template": "policy",
+   "text": "Model sağlayıcısı bu mesajı içerik politikası gereği yanıtlamayı reddetti (claude-ü), bu yüzden bir yanıt yok.",
+   "values": {
+    "model": "claude-ü",
+    "unused": "ignored"
+   }
+  },
+  {
+   "lang": "de",
+   "template": "policy",
+   "text": "Der Modellanbieter hat diese Nachricht wegen seiner Inhaltsrichtlinie abgelehnt (claude-ü), daher gibt es keine Antwort.",
+   "values": {
+    "model": "claude-ü",
+    "unused": "ignored"
+   }
+  },
+  {
+   "lang": "en",
+   "template": "activity_running",
+   "text": "Still working on it, 17 minutes so far. No new progress in the last 10 minutes.",
+   "values": {
+    "minutes": 17
+   }
+  },
+  {
+   "lang": "tr",
+   "template": "activity_running",
+   "text": "Hâlâ üzerinde çalışılıyor, şu ana kadar 17 dakika. Son 10 dakikada yeni bir ilerleme yok.",
+   "values": {
+    "minutes": 17
+   }
+  },
+  {
+   "lang": "de",
+   "template": "activity_running",
+   "text": "Ich arbeite noch daran, bisher 17 Minuten. In den letzten 10 Minuten gab es keinen neuen Fortschritt.",
+   "values": {
+    "minutes": 17
+   }
+  },
+  {
+   "lang": "en",
+   "template": "activity_running",
+   "text": "Still working on it, -5 minutes so far. No new progress in the last 10 minutes.",
+   "values": {
+    "minutes": -5,
+    "unused": "ignored"
+   }
+  },
+  {
+   "lang": "tr",
+   "template": "activity_running",
+   "text": "Hâlâ üzerinde çalışılıyor, şu ana kadar -5 dakika. Son 10 dakikada yeni bir ilerleme yok.",
+   "values": {
+    "minutes": -5,
+    "unused": "ignored"
+   }
+  },
+  {
+   "lang": "de",
+   "template": "activity_running",
+   "text": "Ich arbeite noch daran, bisher -5 Minuten. In den letzten 10 Minuten gab es keinen neuen Fortschritt.",
+   "values": {
+    "minutes": -5,
+    "unused": "ignored"
+   }
+  },
+  {
+   "lang": "en",
+   "template": "stopped_after_answer",
+   "text": "ℹ️ This task stopped before completion was confirmed. Earlier progress does not confirm success. Check any saved changes before retrying to avoid duplicates.",
+   "values": {}
+  },
+  {
+   "lang": "tr",
+   "template": "stopped_after_answer",
+   "text": "ℹ️ Bu görevin tamamlandığı doğrulanmadan görev durdu. Önceki ilerleme mesajı başarılı olduğunu doğrulamaz. Tekrar kaydetmemek için yeniden denemeden önce kaydedilen değişiklikleri kontrol et.",
+   "values": {}
+  },
+  {
+   "lang": "de",
+   "template": "stopped_after_answer",
+   "text": "ℹ️ Diese Aufgabe wurde beendet, bevor ihr Abschluss bestätigt war. Frühere Fortschrittsmeldungen bestätigen keinen Erfolg. Prüfe gespeicherte Änderungen vor einem erneuten Versuch, um Duplikate zu vermeiden.",
+   "values": {}
+  },
+  {
+   "lang": "en",
+   "template": "stopped_after_answer",
+   "text": "ℹ️ This task stopped before completion was confirmed. Earlier progress does not confirm success. Check any saved changes before retrying to avoid duplicates.",
+   "values": {
+    "unused": "ignored"
+   }
+  },
+  {
+   "lang": "tr",
+   "template": "stopped_after_answer",
+   "text": "ℹ️ Bu görevin tamamlandığı doğrulanmadan görev durdu. Önceki ilerleme mesajı başarılı olduğunu doğrulamaz. Tekrar kaydetmemek için yeniden denemeden önce kaydedilen değişiklikleri kontrol et.",
+   "values": {
+    "unused": "ignored"
+   }
+  },
+  {
+   "lang": "de",
+   "template": "stopped_after_answer",
+   "text": "ℹ️ Diese Aufgabe wurde beendet, bevor ihr Abschluss bestätigt war. Frühere Fortschrittsmeldungen bestätigen keinen Erfolg. Prüfe gespeicherte Änderungen vor einem erneuten Versuch, um Duplikate zu vermeiden.",
+   "values": {
+    "unused": "ignored"
+   }
+  },
+  {
+   "lang": "en",
+   "template": "deep_heartbeat",
+   "text": "🧠 Still working… 17 min so far, the full answer follows.",
+   "values": {
+    "minutes": 17
+   }
+  },
+  {
+   "lang": "tr",
+   "template": "deep_heartbeat",
+   "text": "🧠 Hâlâ çalışıyorum… şu ana kadar 17 dk, tam yanıt gelecek.",
+   "values": {
+    "minutes": 17
+   }
+  },
+  {
+   "lang": "de",
+   "template": "deep_heartbeat",
+   "text": "🧠 Ich arbeite noch… bisher 17 Min., die vollständige Antwort folgt.",
+   "values": {
+    "minutes": 17
+   }
+  },
+  {
+   "lang": "en",
+   "template": "deep_heartbeat",
+   "text": "🧠 Still working… -5 min so far, the full answer follows.",
+   "values": {
+    "minutes": -5,
+    "unused": "ignored"
+   }
+  },
+  {
+   "lang": "tr",
+   "template": "deep_heartbeat",
+   "text": "🧠 Hâlâ çalışıyorum… şu ana kadar -5 dk, tam yanıt gelecek.",
+   "values": {
+    "minutes": -5,
+    "unused": "ignored"
+   }
+  },
+  {
+   "lang": "de",
+   "template": "deep_heartbeat",
+   "text": "🧠 Ich arbeite noch… bisher -5 Min., die vollständige Antwort folgt.",
+   "values": {
+    "minutes": -5,
+    "unused": "ignored"
+   }
+  },
+  {
+   "lang": "en",
+   "template": "native_attach_held",
+   "text": "⏸️ Can is working in this chat's terminal right now. Your message waits and is answered as soon as they are done.",
+   "values": {
+    "owner": "Can"
+   }
+  },
+  {
+   "lang": "tr",
+   "template": "native_attach_held",
+   "text": "⏸️ Can şu anda bu sohbetin terminalinde çalışıyor. Mesajınız bekliyor; işi biter bitmez yanıtlanacak.",
+   "values": {
+    "owner": "Can"
+   }
+  },
+  {
+   "lang": "de",
+   "template": "native_attach_held",
+   "text": "⏸️ Can arbeitet gerade im Terminal dieses Chats. Deine Nachricht wartet und wird beantwortet, sobald das erledigt ist.",
+   "values": {
+    "owner": "Can"
+   }
+  },
+  {
+   "lang": "en",
+   "template": "native_attach_held",
+   "text": "⏸️ Ayşe Öz is working in this chat's terminal right now. Your message waits and is answered as soon as they are done.",
+   "values": {
+    "owner": "Ayşe Öz",
+    "unused": "ignored"
+   }
+  },
+  {
+   "lang": "tr",
+   "template": "native_attach_held",
+   "text": "⏸️ Ayşe Öz şu anda bu sohbetin terminalinde çalışıyor. Mesajınız bekliyor; işi biter bitmez yanıtlanacak.",
+   "values": {
+    "owner": "Ayşe Öz",
+    "unused": "ignored"
+   }
+  },
+  {
+   "lang": "de",
+   "template": "native_attach_held",
+   "text": "⏸️ Ayşe Öz arbeitet gerade im Terminal dieses Chats. Deine Nachricht wartet und wird beantwortet, sobald das erledigt ist.",
+   "values": {
+    "owner": "Ayşe Öz",
+    "unused": "ignored"
+   }
+  },
+  {
+   "lang": "en",
+   "template": "native_attach_held_unnamed",
+   "text": "⏸️ The owner is working in this chat's terminal right now. Your message waits and is answered as soon as they are done.",
+   "values": {}
+  },
+  {
+   "lang": "tr",
+   "template": "native_attach_held_unnamed",
+   "text": "⏸️ Sohbet sahibi şu anda bu sohbetin terminalinde çalışıyor. Mesajınız bekliyor; işi biter bitmez yanıtlanacak.",
+   "values": {}
+  },
+  {
+   "lang": "de",
+   "template": "native_attach_held_unnamed",
+   "text": "⏸️ Der Inhaber dieses Chats arbeitet gerade im Terminal. Deine Nachricht wartet und wird beantwortet, sobald das erledigt ist.",
+   "values": {}
+  },
+  {
+   "lang": "en",
+   "template": "native_attach_held_unnamed",
+   "text": "⏸️ The owner is working in this chat's terminal right now. Your message waits and is answered as soon as they are done.",
+   "values": {
+    "unused": "ignored"
+   }
+  },
+  {
+   "lang": "tr",
+   "template": "native_attach_held_unnamed",
+   "text": "⏸️ Sohbet sahibi şu anda bu sohbetin terminalinde çalışıyor. Mesajınız bekliyor; işi biter bitmez yanıtlanacak.",
+   "values": {
+    "unused": "ignored"
+   }
+  },
+  {
+   "lang": "de",
+   "template": "native_attach_held_unnamed",
+   "text": "⏸️ Der Inhaber dieses Chats arbeitet gerade im Terminal. Deine Nachricht wartet und wird beantwortet, sobald das erledigt ist.",
+   "values": {
+    "unused": "ignored"
+   }
+  },
+  {
+   "lang": "en",
+   "template": "deep_heartbeat_waiting",
+   "text": "🧠 Still on it… 17 min so far. An earlier task is finishing first, then the full answer follows.",
+   "values": {
+    "minutes": 17
+   }
+  },
+  {
+   "lang": "tr",
+   "template": "deep_heartbeat_waiting",
+   "text": "🧠 Hâlâ üzerindeyim… şu ana kadar 17 dk. Önce önceki bir görev bitiyor, ardından tam yanıt gelecek.",
+   "values": {
+    "minutes": 17
+   }
+  },
+  {
+   "lang": "de",
+   "template": "deep_heartbeat_waiting",
+   "text": "🧠 Ich bin dran… bisher 17 Min. Zuerst wird eine frühere Aufgabe fertig, dann folgt die vollständige Antwort.",
+   "values": {
+    "minutes": 17
+   }
+  },
+  {
+   "lang": "en",
+   "template": "deep_heartbeat_waiting",
+   "text": "🧠 Still on it… -5 min so far. An earlier task is finishing first, then the full answer follows.",
+   "values": {
+    "minutes": -5,
+    "unused": "ignored"
+   }
+  },
+  {
+   "lang": "tr",
+   "template": "deep_heartbeat_waiting",
+   "text": "🧠 Hâlâ üzerindeyim… şu ana kadar -5 dk. Önce önceki bir görev bitiyor, ardından tam yanıt gelecek.",
+   "values": {
+    "minutes": -5,
+    "unused": "ignored"
+   }
+  },
+  {
+   "lang": "de",
+   "template": "deep_heartbeat_waiting",
+   "text": "🧠 Ich bin dran… bisher -5 Min. Zuerst wird eine frühere Aufgabe fertig, dann folgt die vollständige Antwort.",
+   "values": {
+    "minutes": -5,
+    "unused": "ignored"
+   }
+  },
+  {
+   "lang": "en",
+   "template": "activity_missing",
+   "text": "I cannot confirm that this task is still running (no run observed, 17 minutes so far). The result is still pending, and the operator was alerted.",
+   "values": {
+    "minutes": 17,
+    "state": "no run observed"
+   }
+  },
+  {
+   "lang": "tr",
+   "template": "activity_missing",
+   "text": "Bu görevin hâlâ çalıştığını doğrulayamıyorum (no run observed, şu ana kadar 17 dakika). Sonuç hâlâ bekleniyor; operatöre bildirildi.",
+   "values": {
+    "minutes": 17,
+    "state": "no run observed"
+   }
+  },
+  {
+   "lang": "de",
+   "template": "activity_missing",
+   "text": "Ich kann nicht bestätigen, dass diese Aufgabe noch läuft (no run observed, bisher 17 Minuten). Das Ergebnis steht noch aus; der Betreiber wurde benachrichtigt.",
+   "values": {
+    "minutes": 17,
+    "state": "no run observed"
+   }
+  },
+  {
+   "lang": "en",
+   "template": "activity_missing",
+   "text": "I cannot confirm that this task is still running (7, -5 minutes so far). The result is still pending, and the operator was alerted.",
+   "values": {
+    "minutes": -5,
+    "state": 7,
+    "unused": "ignored"
+   }
+  },
+  {
+   "lang": "tr",
+   "template": "activity_missing",
+   "text": "Bu görevin hâlâ çalıştığını doğrulayamıyorum (7, şu ana kadar -5 dakika). Sonuç hâlâ bekleniyor; operatöre bildirildi.",
+   "values": {
+    "minutes": -5,
+    "state": 7,
+    "unused": "ignored"
+   }
+  },
+  {
+   "lang": "de",
+   "template": "activity_missing",
+   "text": "Ich kann nicht bestätigen, dass diese Aufgabe noch läuft (7, bisher -5 Minuten). Das Ergebnis steht noch aus; der Betreiber wurde benachrichtigt.",
+   "values": {
+    "minutes": -5,
+    "state": 7,
+    "unused": "ignored"
+   }
+  }
+ ],
+ "tables": {
+  "chat_roles": [
+   null,
+   "owner",
+   "member",
+   "v1_owner",
+   "v1_external"
+  ],
+  "continue_notices": {
+   "continue": "Continuing in a new turn: the previous turn reached its time limit before it finished.",
+   "release_continue": "Orkestr was updated while this task was running. Continuing it in a new turn.",
+   "server_continue": "Your message was interrupted by a server error before it finished. It is being retried now in a new turn."
+  },
+  "languages": [
+   "en",
+   "tr",
+   "de"
+  ],
+  "letters": {
+   "de": "ßä",
+   "tr": "ğşıçİĞŞ"
+  },
+  "model_recovery": {
+   "model_recovery": "Model %s is unavailable. I switched this whole chat to %s and retried your message. The chat will keep this model setting until you change it.",
+   "model_unavailable": "Model %s is not available for chats. Choose another model and send the message again."
+  },
+  "recent": 8,
+  "silent_final_acknowledgement": "Noted.",
+  "template_order": [
+   "failure",
+   "failure_owner",
+   "setup_unavailable",
+   "interrupted_owner",
+   "timer_interrupted",
+   "timer_failure",
+   "reason_model_capacity",
+   "steered",
+   "continue",
+   "local_reply_header",
+   "connected_assistant_reply_header",
+   "local_reply_files",
+   "server_continue",
+   "release_continue",
+   "steer_unknown",
+   "steer_queued",
+   "policy",
+   "activity_running",
+   "stopped_after_answer",
+   "deep_heartbeat",
+   "native_attach_held",
+   "native_attach_held_unnamed",
+   "deep_heartbeat_waiting",
+   "activity_missing"
+  ],
+  "templates": {
+   "activity_missing": {
+    "de": "Ich kann nicht bestätigen, dass diese Aufgabe noch läuft (%(state)s, bisher %(minutes)d Minuten). Das Ergebnis steht noch aus; der Betreiber wurde benachrichtigt.",
+    "en": "I cannot confirm that this task is still running (%(state)s, %(minutes)d minutes so far). The result is still pending, and the operator was alerted.",
+    "tr": "Bu görevin hâlâ çalıştığını doğrulayamıyorum (%(state)s, şu ana kadar %(minutes)d dakika). Sonuç hâlâ bekleniyor; operatöre bildirildi."
+   },
+   "activity_running": {
+    "de": "Ich arbeite noch daran, bisher %(minutes)d Minuten. In den letzten 10 Minuten gab es keinen neuen Fortschritt.",
+    "en": "Still working on it, %(minutes)d minutes so far. No new progress in the last 10 minutes.",
+    "tr": "Hâlâ üzerinde çalışılıyor, şu ana kadar %(minutes)d dakika. Son 10 dakikada yeni bir ilerleme yok."
+   },
+   "connected_assistant_reply_header": {
+    "de": "↩ Antwort an einen verbundenen Assistenten%(label)s, weitergeleitet, nicht vom Inhaber getippt",
+    "en": "↩ Reply to a connected assistant%(label)s, relayed, not typed by the owner",
+    "tr": "↩ Bağlı asistana%(label)s yanıt. İstek aktarıldı, sohbet sahibi yazmadı."
+   },
+   "continue": {
+    "de": "Es geht in einem neuen Durchgang weiter: Der vorherige Durchgang hat sein Zeitlimit erreicht, bevor er fertig war.",
+    "en": "Continuing in a new turn: the previous turn reached its time limit before it finished.",
+    "tr": "Yeni bir turda devam ediliyor: önceki tur bitmeden zaman sınırına ulaştı."
+   },
+   "deep_heartbeat": {
+    "de": "🧠 Ich arbeite noch… bisher %(minutes)d Min., die vollständige Antwort folgt.",
+    "en": "🧠 Still working… %(minutes)d min so far, the full answer follows.",
+    "tr": "🧠 Hâlâ çalışıyorum… şu ana kadar %(minutes)d dk, tam yanıt gelecek."
+   },
+   "deep_heartbeat_waiting": {
+    "de": "🧠 Ich bin dran… bisher %(minutes)d Min. Zuerst wird eine frühere Aufgabe fertig, dann folgt die vollständige Antwort.",
+    "en": "🧠 Still on it… %(minutes)d min so far. An earlier task is finishing first, then the full answer follows.",
+    "tr": "🧠 Hâlâ üzerindeyim… şu ana kadar %(minutes)d dk. Önce önceki bir görev bitiyor, ardından tam yanıt gelecek."
+   },
+   "failure": {
+    "de": "Deine Nachricht ist angekommen, aber wegen eines technischen Problems konnte ich sie nicht beantworten. Ich habe es an den Betreiber weitergegeben.",
+    "en": "I received your message, but a technical problem kept me from answering it. I have reported it to the operator.",
+    "tr": "Mesajınızı aldım ama teknik bir sorun nedeniyle yanıt veremedim; konuyu operatöre ilettim."
+   },
+   "failure_owner": {
+    "de": "Technischer Fehler (%(reason)s): Diese Nachricht wurde nicht verarbeitet. Der Betreiber wurde benachrichtigt; sende sie erneut, falls es dringend ist.",
+    "en": "Technical failure (%(reason)s): this message was not processed. The operator was alerted; resend it if it is urgent.",
+    "tr": "Teknik hata (%(reason)s): bu mesaj işlenemedi. Operatöre bildirildi; acilse tekrar gönder."
+   },
+   "interrupted_owner": {
+    "de": "Die Aufgabe wurde vor dem Abschluss unterbrochen (%(reason)s). Sie hat womöglich schon einen Teil erledigt, deshalb wird nichts automatisch wiederholt oder erneut gesendet. Schreib \"nochmal versuchen\", um sie erneut auszuführen.",
+    "en": "The task was interrupted before it finished (%(reason)s). It may already have done part of the work, so nothing is retried or re-sent automatically. Tell me \"try again\" to retry it.",
+    "tr": "Görev bitmeden yarıda kesildi (%(reason)s). İşin bir kısmını zaten yapmış olabilir, bu yüzden hiçbir şey otomatik olarak yeniden denenmiyor veya yeniden gönderilmiyor. Yeniden denemek için \"tekrar dene\" yaz."
+   },
+   "local_reply_files": {
+    "de": "📎 In der Orkestr-App: %(files)s",
+    "en": "📎 In the Orkestr app: %(files)s",
+    "tr": "📎 Orkestr uygulamasında: %(files)s"
+   },
+   "local_reply_header": {
+    "de": "↩ Antwort an %(label)s (Anfrage über Orkestr)",
+    "en": "↩ Reply to %(label)s (request via Orkestr)",
+    "tr": "↩ %(label)s için yanıt (istek Orkestr üzerinden)"
+   },
+   "native_attach_held": {
+    "de": "⏸️ %(owner)s arbeitet gerade im Terminal dieses Chats. Deine Nachricht wartet und wird beantwortet, sobald das erledigt ist.",
+    "en": "⏸️ %(owner)s is working in this chat's terminal right now. Your message waits and is answered as soon as they are done.",
+    "tr": "⏸️ %(owner)s şu anda bu sohbetin terminalinde çalışıyor. Mesajınız bekliyor; işi biter bitmez yanıtlanacak."
+   },
+   "native_attach_held_unnamed": {
+    "de": "⏸️ Der Inhaber dieses Chats arbeitet gerade im Terminal. Deine Nachricht wartet und wird beantwortet, sobald das erledigt ist.",
+    "en": "⏸️ The owner is working in this chat's terminal right now. Your message waits and is answered as soon as they are done.",
+    "tr": "⏸️ Sohbet sahibi şu anda bu sohbetin terminalinde çalışıyor. Mesajınız bekliyor; işi biter bitmez yanıtlanacak."
+   },
+   "policy": {
+    "de": "Der Modellanbieter hat diese Nachricht wegen seiner Inhaltsrichtlinie abgelehnt (%(model)s), daher gibt es keine Antwort.",
+    "en": "The model provider declined this message under its content policy (%(model)s), so there is no answer to it.",
+    "tr": "Model sağlayıcısı bu mesajı içerik politikası gereği yanıtlamayı reddetti (%(model)s), bu yüzden bir yanıt yok."
+   },
+   "reason_model_capacity": {
+    "de": "durch einen Modell-Kapazitätsfehler gestoppt",
+    "en": "stopped by a model-capacity error",
+    "tr": "model kapasite hatası nedeniyle durdu"
+   },
+   "release_continue": {
+    "de": "Orkestr wurde aktualisiert, während diese Aufgabe lief. Es geht in einem neuen Durchgang weiter.",
+    "en": "Orkestr was updated while this task was running. Continuing it in a new turn.",
+    "tr": "Bu görev çalışırken Orkestr güncellendi. Yeni bir turda devam ediliyor."
+   },
+   "server_continue": {
+    "de": "Deine Nachricht wurde vor dem Abschluss durch einen Serverfehler unterbrochen. Sie wird jetzt in einem neuen Durchgang erneut versucht.",
+    "en": "Your message was interrupted by a server error before it finished. It is being retried now in a new turn.",
+    "tr": "Mesajın bir sunucu hatası nedeniyle bitmeden kesildi. Şimdi yeni bir turda yeniden deneniyor."
+   },
+   "setup_unavailable": {
+    "de": "Deine Nachricht ist noch unbeantwortet: Der Assistent konnte %(minutes)d Minuten lang nicht gestartet werden (der Server ist ausgelastet oder ein Startschritt schlug immer wieder fehl), obwohl ich es %(attempts)d-mal versucht habe. Davon wurde nichts ausgeführt. Ich habe es an den Betreiber weitergegeben.",
+    "en": "Your message is still unanswered: the assistant could not be started for %(minutes)d minutes (the server is busy or a start-up step kept failing), although I tried %(attempts)d times. Nothing of it has run. I have reported it to the operator.",
+    "tr": "Mesajınız hâlâ yanıtsız: asistan %(minutes)d dakika boyunca başlatılamadı (sunucu yoğun ya da bir başlatma adımı başarısız olmaya devam etti); %(attempts)d kez denedim. Mesajınızın hiçbir kısmı çalıştırılmadı; konuyu operatöre ilettim."
+   },
+   "steer_queued": {
+    "de": "Deine Nachricht konnte der laufenden Aufgabe nicht hinzugefügt und auch nicht als eigene Anfrage bestätigt werden. Der Betreiber wurde benachrichtigt; falls die Antwort sie nicht abdeckt, sende sie erneut.",
+    "en": "Your message could not be added to the running task, and I could not confirm it as a separate request either. The operator was alerted; if the reply does not cover it, resend it.",
+    "tr": "Mesajın çalışan göreve eklenemedi ve ayrı bir istek olarak da doğrulanamadı. Operatöre bildirildi; yanıt bunu kapsamazsa tekrar gönder."
+   },
+   "steer_unknown": {
+    "de": "Deine Nachricht ging an die laufende Aufgabe, aber ich konnte nicht bestätigen, dass sie angekommen ist. Der Betreiber wurde benachrichtigt; falls die Antwort sie nicht abdeckt, sende sie erneut.",
+    "en": "Your message went to the running task, but I could not confirm that it arrived. The operator was alerted; if the reply does not cover it, resend it.",
+    "tr": "Mesajın çalışan göreve gönderildi ama ulaştığını doğrulayamadım. Operatöre bildirildi; yanıt bunu kapsamazsa tekrar gönder."
+   },
+   "steered": {
+    "de": "\n\nDas gilt auch für die %(count)d Nachricht(en), die du währenddessen gesendet hast.",
+    "en": "\n\nThis also covers the %(count)d message(s) you sent while it was running.",
+    "tr": "\n\nBu, görev çalışırken gönderdiğin %(count)d mesaj için de geçerli."
+   },
+   "stopped_after_answer": {
+    "de": "ℹ️ Diese Aufgabe wurde beendet, bevor ihr Abschluss bestätigt war. Frühere Fortschrittsmeldungen bestätigen keinen Erfolg. Prüfe gespeicherte Änderungen vor einem erneuten Versuch, um Duplikate zu vermeiden.",
+    "en": "ℹ️ This task stopped before completion was confirmed. Earlier progress does not confirm success. Check any saved changes before retrying to avoid duplicates.",
+    "tr": "ℹ️ Bu görevin tamamlandığı doğrulanmadan görev durdu. Önceki ilerleme mesajı başarılı olduğunu doğrulamaz. Tekrar kaydetmemek için yeniden denemeden önce kaydedilen değişiklikleri kontrol et."
+   },
+   "timer_failure": {
+    "de": "⏰ %(label)s ist fehlgeschlagen (%(reason)s) und hat diesmal kein Ergebnis geliefert. Spätere geplante Läufe sind nicht betroffen; der Betreiber wurde benachrichtigt.",
+    "en": "⏰ %(label)s failed (%(reason)s) and produced no result this time. Its later scheduled runs are not affected; the operator was alerted.",
+    "tr": "⏰ %(label)s başarısız oldu (%(reason)s) ve bu sefer sonuç üretmedi. Sonraki planlı çalışmalar etkilenmez; operatöre bildirildi."
+   },
+   "timer_interrupted": {
+    "de": "⏰ %(label)s wurde vor dem Abschluss unterbrochen (%(reason)s). Er hat womöglich schon einen Teil erledigt, deshalb wird er nicht automatisch wiederholt. Spätere geplante Läufe sind nicht betroffen; der Betreiber wurde benachrichtigt.",
+    "en": "⏰ %(label)s was interrupted before it finished (%(reason)s). It may already have done part of its work, so it is not retried automatically. Its later scheduled runs are not affected; the operator was alerted.",
+    "tr": "⏰ %(label)s bitmeden yarıda kesildi (%(reason)s). İşinin bir kısmını zaten yapmış olabilir, bu yüzden otomatik olarak yeniden denenmiyor. Sonraki planlı çalışmalar etkilenmez; operatöre bildirildi."
+   }
+  },
+  "withheld_reasons": [
+   "execution_requires_review",
+   "continuation_admission_requires_review",
+   "continuation_lineage_unknown",
+   "continuation_provider_changed"
+  ],
+  "words": {
+   "de": [
+    "aber",
+    "auch",
+    "auf",
+    "bin",
+    "bist",
+    "bitte",
+    "danke",
+    "dann",
+    "das",
+    "dem",
+    "den",
+    "der",
+    "dich",
+    "die",
+    "dir",
+    "doch",
+    "dort",
+    "du",
+    "ein",
+    "eine",
+    "einen",
+    "es",
+    "für",
+    "gemacht",
+    "gibt",
+    "gut",
+    "habe",
+    "hast",
+    "hat",
+    "hier",
+    "ich",
+    "ihr",
+    "im",
+    "in",
+    "ist",
+    "ja",
+    "jetzt",
+    "kann",
+    "kannst",
+    "mache",
+    "machen",
+    "mal",
+    "mich",
+    "mir",
+    "mit",
+    "nein",
+    "nicht",
+    "noch",
+    "nur",
+    "oder",
+    "schon",
+    "sehr",
+    "sie",
+    "sind",
+    "und",
+    "uns",
+    "von",
+    "warum",
+    "was",
+    "wenn",
+    "wie",
+    "wir",
+    "wo",
+    "zu"
+   ],
+   "en": [
+    "and",
+    "are",
+    "be",
+    "can",
+    "could",
+    "did",
+    "do",
+    "does",
+    "for",
+    "has",
+    "have",
+    "hello",
+    "hi",
+    "how",
+    "i",
+    "is",
+    "it",
+    "just",
+    "my",
+    "no",
+    "not",
+    "now",
+    "of",
+    "ok",
+    "okay",
+    "our",
+    "please",
+    "should",
+    "thank",
+    "thanks",
+    "that",
+    "the",
+    "this",
+    "to",
+    "was",
+    "we",
+    "were",
+    "what",
+    "when",
+    "where",
+    "why",
+    "will",
+    "with",
+    "would",
+    "yes",
+    "you",
+    "your"
+   ],
+   "tr": [
+    "abi",
+    "acaba",
+    "ama",
+    "artık",
+    "bak",
+    "bana",
+    "ben",
+    "bence",
+    "bir",
+    "biz",
+    "bu",
+    "bunu",
+    "da",
+    "daha",
+    "de",
+    "değil",
+    "evet",
+    "gibi",
+    "güzel",
+    "hangi",
+    "hayır",
+    "hemen",
+    "hep",
+    "hiç",
+    "hocam",
+    "ile",
+    "iyi",
+    "için",
+    "kadar",
+    "lütfen",
+    "merhaba",
+    "mi",
+    "misin",
+    "mu",
+    "musun",
+    "mü",
+    "mı",
+    "mısın",
+    "nasıl",
+    "ne",
+    "neden",
+    "nerede",
+    "o",
+    "olan",
+    "olarak",
+    "oldu",
+    "olur",
+    "sana",
+    "sağol",
+    "sen",
+    "siz",
+    "sonra",
+    "tamam",
+    "teşekkür",
+    "teşekkürler",
+    "var",
+    "ve",
+    "yap",
+    "yapar",
+    "yaptım",
+    "yok",
+    "çok",
+    "önce",
+    "şimdi",
+    "şu",
+    "şunu"
+   ]
+  }
+ }
+}
