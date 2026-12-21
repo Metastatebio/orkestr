@@ -1,8 +1,12 @@
 //! Apply the host's WhatsApp ownership selector at Core startup.
 //!
 //! A Core cut enrolls the manifest and binds the leaf listener before moving
-//! ownership. A reversal moves every Core-owned route before reading the
-//! manifest. The selector is active only when its environment variable is set.
+//! ownership; the move opens the route file's `handover` export cut in the
+//! same transaction. A reversal moves every Core-owned route before reading
+//! the manifest and seals the cut's inventory with the route file's
+//! `handback`; a refused seal leaves the reversal in place and every later
+//! Legacy start retries it. The selector is active only when its environment
+//! variable is set.
 //! The `LeafHandle` shares the manifest's account and the listener's leaf
 //! sessions with the HTTP routes. Only a Core owner starts the account's
 //! egress runtime, and only with a configured egress credential.
@@ -10,8 +14,10 @@ use crate::whatsapp::egress::runtime::{EgressCredential, EgressRuntime, EgressSh
 use crate::whatsapp::leaf_link::LeafHandle;
 use crate::whatsapp::listener::{ListenerConfig, WhatsAppListener};
 use orkestr_v2_application::{Result as StoreResult, StoreError};
+use orkestr_v2_store_sqlite::whatsapp_egress::SealStatus;
 use orkestr_v2_store_sqlite::whatsapp_switch::{
-    EnrollReceipt, PolicyEnrollment, ReversalOutcome, RouteManifest, RouteOwner, SwitchOutcome,
+    EnrollReceipt, Handback, Handover, PolicyEnrollment, ReversalOutcome, RouteManifest,
+    RouteOwner, SwitchOutcome,
 };
 use orkestr_v2_store_sqlite::Store;
 use serde::Deserialize;
@@ -33,6 +39,10 @@ struct RouteConfig {
     mode: RouteOwner,
     manifest: Option<Value>,
     listener: Option<Value>,
+    /// The cut's handover, required with `mode=core`.
+    handover: Option<Value>,
+    /// The rollback's handback, read with `mode=legacy`.
+    handback: Option<Value>,
     #[serde(flatten)]
     extra: Map<String, Value>,
 }
@@ -52,6 +62,8 @@ pub struct Applied {
     pub cancelled_sends: u64,
     pub unsettled_ingress: i64,
     pub listening: bool,
+    /// The reversal seal of the manifest's account, when it has an export cut.
+    pub seal: Option<SealStatus>,
 }
 
 /// What a Core owner needs to carry the account's output.
@@ -242,26 +254,38 @@ pub async fn apply_with_egress(
     leaf: &LeafHandle,
     options: &EgressOptions,
 ) -> Result<Started, &'static str> {
-    let config: RouteConfig = read_json(path).ok_or("config_invalid")?;
+    let mut config: RouteConfig = read_json(path).ok_or("config_invalid")?;
     if config.mode == RouteOwner::Core {
         return apply_core(store, config, leaf, options).await;
     }
 
-    let (cancelled_sends, unsettled_ingress) =
-        match retry_store(|| store.switch_all_whatsapp_routes_to_legacy())
+    let handback = match config.handback.take() {
+        None => None,
+        Some(value) => match serde_json::from_value::<Handback>(value) {
+            Ok(handback) if handback.valid() => Some(handback),
+            _ => {
+                eprintln!("ALERT whatsapp_route_handback_invalid");
+                None
+            }
+        },
+    };
+    let (cancelled_sends, unsettled_ingress, seals) =
+        match retry_store(|| store.switch_all_whatsapp_routes_to_legacy(handback.as_ref()))
             .await
             .map_err(switch_error)?
         {
             ReversalOutcome::Reversed {
                 cancelled_sends,
                 unsettled_ingress,
-            } => (cancelled_sends, unsettled_ingress),
+                seals,
+            } => (cancelled_sends, unsettled_ingress, seals),
             ReversalOutcome::Refused { reason } => return Err(reason),
         };
-    let enrollment = match config.manifest_path().and_then(read_json::<RouteManifest>) {
+    let manifest = config.manifest_path().and_then(read_json::<RouteManifest>);
+    let enrollment = match &manifest {
         Some(manifest) => {
             leaf.set_account(&manifest.account_id);
-            enroll(store, &manifest).await
+            enroll(store, manifest).await
         }
         None => Err("manifest_invalid"),
     };
@@ -272,6 +296,30 @@ pub async fn apply_with_egress(
             None
         }
     };
+    let seal = match manifest
+        .as_ref()
+        .map(|manifest| manifest.account_id.as_str())
+    {
+        Some(account) => match seals.into_iter().find(|(sealed, _)| sealed == account) {
+            Some((_, status)) => Some(status),
+            // A Legacy start after a refused seal retries it under the
+            // unchanged fence.
+            None => match retry_store(|| store.seal_whatsapp_reversal(account, handback.as_ref()))
+                .await
+            {
+                Ok(SealStatus::NoCut) => None,
+                Ok(status) => Some(status),
+                Err(_) => {
+                    eprintln!("ALERT whatsapp_reversal_seal_failed reason=store_unavailable");
+                    None
+                }
+            },
+        },
+        None => None,
+    };
+    if let Some(status) = &seal {
+        log_seal(status);
+    }
     Ok((
         Applied {
             owner: RouteOwner::Legacy,
@@ -280,10 +328,29 @@ pub async fn apply_with_egress(
             cancelled_sends,
             unsettled_ingress,
             listening: false,
+            seal,
         },
         None,
         None,
     ))
+}
+
+/// `whatsapp_reversal_seal generation=… seal=sealed:<digest12>|refused:<reason>`;
+/// a refusal also raises an alert and keeps Legacy stopped on the host.
+fn log_seal(status: &SealStatus) {
+    let generation = match status {
+        SealStatus::Sealed { generation, .. } | SealStatus::Refused { generation, .. } => {
+            *generation
+        }
+        SealStatus::NoCut => return,
+    };
+    eprintln!(
+        "whatsapp_reversal_seal generation={generation} seal={}",
+        status.label()
+    );
+    if let SealStatus::Refused { reason, .. } = status {
+        eprintln!("ALERT whatsapp_reversal_seal_refused reason={reason}");
+    }
 }
 
 async fn apply_core(
@@ -294,6 +361,7 @@ async fn apply_core(
 ) -> Result<Started, &'static str> {
     if config.format.as_ref().and_then(Value::as_str) != Some(ROUTE_FORMAT)
         || !config.extra.is_empty()
+        || config.handback.is_some()
     {
         return Err("config_invalid");
     }
@@ -308,6 +376,15 @@ async fn apply_core(
         .filter(|path| path.is_absolute())
         .ok_or("config_invalid")?;
     let manifest: RouteManifest = read_json(path).ok_or("manifest_invalid")?;
+    let handover: Handover = config
+        .handover
+        .take()
+        .and_then(|value| serde_json::from_value(value).ok())
+        .ok_or("handover_invalid")?;
+    manifest.validate().map_err(store_reason)?;
+    handover
+        .validate(&manifest)
+        .map_err(|_| "handover_invalid")?;
     let enrollment = enroll(store, &manifest).await?;
     store
         .configure_whatsapp_route_rules(&manifest)
@@ -336,8 +413,15 @@ async fn apply_core(
         &owner,
         account,
         &enrollment.manifest_sha256,
+        handover.cut_generation,
     );
-    let egress = EgressShared::new(account, fence, options.export_root.clone(), bindings);
+    let egress = EgressShared::new(
+        account,
+        fence,
+        handover.cut_generation,
+        options.export_root.clone(),
+        bindings,
+    );
     let listener = WhatsAppListener::bind_with_egress(
         &listener,
         store.clone(),
@@ -346,7 +430,7 @@ async fn apply_core(
     )
     .await
     .map_err(|_| "listener_failed")?;
-    let switched = retry_store(|| store.switch_whatsapp_route_to_core(&manifest)).await;
+    let switched = retry_store(|| store.switch_whatsapp_route_with_cut(&manifest, &handover)).await;
     let counts = match switched {
         Ok((
             SwitchOutcome::Switched {
@@ -382,6 +466,7 @@ async fn apply_core(
             cancelled_sends,
             unsettled_ingress,
             listening: true,
+            seal: None,
         },
         Some(listener),
         Some(egress),

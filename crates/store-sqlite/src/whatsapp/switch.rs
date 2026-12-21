@@ -13,6 +13,7 @@ use sqlx::{Row, SqliteConnection};
 use std::collections::{BTreeMap, BTreeSet};
 
 mod binding;
+mod handover;
 pub(super) mod owner;
 mod policies;
 pub use binding::{BindingEnrollment, EnrolledBinding};
@@ -20,7 +21,10 @@ pub use policies::{ManifestEgressPolicy, PolicyEnrollment};
 #[cfg(test)]
 mod tests;
 
-pub use owner::ReversalOutcome;
+#[cfg(test)]
+pub(crate) use handover::fixture_handover;
+pub use handover::{Handback, HandbackBinding, Handover, HandoverBinding};
+pub use owner::{Preseal, ReversalOutcome};
 
 pub const MANIFEST_FORMAT: &str = "orkestr-whatsapp-route-manifest-v1";
 const MAX_BINDINGS: usize = 512;

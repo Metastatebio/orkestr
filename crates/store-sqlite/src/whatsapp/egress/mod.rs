@@ -1,6 +1,7 @@
 //! Durable send authority and evidence for the Core-owned WhatsApp sender.
 
 mod attachment;
+mod coverage;
 pub(crate) mod delegated;
 mod dispatch;
 mod evidence;
@@ -22,13 +23,19 @@ use sqlx::{sqlite::SqliteRow, Row, SqliteConnection};
 use uuid::Uuid;
 
 pub use attachment::AttachmentClaim;
+pub(crate) use coverage::{
+    handover_cut_matches_in, open_cut_in, open_cut_member_in, open_handover_cut_in,
+    seal_latest_cut_in, unchanged_handback_in,
+};
+pub use coverage::{OpenCut, SealStatus, CORE_PRODUCER, LEGACY_OUTBOX, LEGACY_REDISCOVERY};
 pub use dispatch::DispatchCandidate;
 pub use evidence::{AckCorrelation, CorrelatedOutcome, DeliveryState, ProviderAck};
 pub(crate) use hold_receipts::release_stop_hold;
 pub use hold_receipts::NativeHoldInterval;
 pub use inventory::{
-    seal_whatsapp_reversal_in, ExportDisposition, ExportReceipt, ProducerCoverage, ProducerFence,
-    ReversalInventory, ReversalPolicy, SealedReversal,
+    seal_whatsapp_reversal_in, seal_with_reason_in, ExportDisposition, ExportReceipt,
+    ProducerCoverage, ProducerFence, ReversalInventory, ReversalPolicy, SealRefusal,
+    SealedReversal,
 };
 pub use ledger::{parse_effect, EgressRecord, IngressInput, MAX_EFFECTS, MAX_LEDGER_PAGE};
 pub(crate) use local_origins::record_local_origin;

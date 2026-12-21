@@ -3,8 +3,8 @@
 //!
 //! Every Core start authorizes a new egress incarnation, and re-binding a
 //! route to it advances the route generation and the permission revision.
-//! The grant records the handover it was given under: the owner, the account
-//! and the reviewed manifest (the fence). On a re-bind:
+//! The grant records the handover it was given under: the owner, the account,
+//! the reviewed manifest and the export cut generation (the fence). On a re-bind:
 //!
 //! - **Same fence, still granted, Core still owns the account.** The grant
 //!   carries to the new generation under the next revision, and every live
@@ -23,14 +23,21 @@ use orkestr_v2_contracts::{
 
 const GRANT_PREFIX: &str = "whatsapp-egress-grant:";
 
-/// The handover a grant belongs to: owner, account and reviewed manifest.
-pub fn whatsapp_egress_fence(owner: &OwnerId, account: &str, manifest_sha256: &str) -> String {
+/// The handover a grant belongs to: owner, account, reviewed manifest and
+/// export cut generation.
+pub fn whatsapp_egress_fence(
+    owner: &OwnerId,
+    account: &str,
+    manifest_sha256: &str,
+    cut_generation: i64,
+) -> String {
     crate::digest(
         &serde_json::json!([
-            "orkestr-whatsapp-egress-fence-v1",
+            "orkestr-whatsapp-egress-fence-v2",
             owner,
             account,
-            manifest_sha256
+            manifest_sha256,
+            cut_generation
         ])
         .to_string(),
     )
@@ -326,12 +333,16 @@ impl Store {
     }
 
     /// The owner-approved cut's grant: enable the route of a bound manifest
-    /// binding under `fence`, while Core owns its account. A repeat under the
-    /// same fence and generation returns the recorded revision.
+    /// binding under `fence`, while Core owns its account and the binding is
+    /// a member of the open export cut `cut_generation`. A repeat under the
+    /// same fence and generation returns the recorded revision. A route whose
+    /// grant under this fence no longer holds was revoked and is refused.
     pub async fn grant_whatsapp_egress_route(
         &self,
         credential: &str,
         producer: &AutomaticReplyProducer,
+        binding_id: &str,
+        cut_generation: i64,
         fence: &str,
     ) -> Result<i64> {
         let c = self.context()?;
@@ -341,10 +352,24 @@ impl Store {
         }
         let mut tx = self.begin_writer().await?;
         super::super::automatic_reply::producer_in(self, &mut tx, credential, producer).await?;
-        if !core_owned(&mut tx, producer.account_scope()).await? {
+        let account = producer.account_scope();
+        if !core_owned(&mut tx, account).await? {
             return Err(RuntimeStoreError::Fenced);
         }
+        let (owner, conversation) = producer.owner_conversation();
         let route = producer.route_id();
+        let member = crate::whatsapp::egress::open_cut_member_in(
+            &mut tx,
+            account,
+            cut_generation,
+            binding_id,
+        )
+        .await?;
+        if member.as_ref() != Some(&(owner.clone(), conversation.clone()))
+            || route != super::whatsapp_egress_route_id(&c.owner, account, binding_id)
+        {
+            return Err(RuntimeStoreError::Fenced);
+        }
         let row = sqlx::query(
             "SELECT generation,permission_revision,enabled FROM automatic_reply_routes WHERE id=?",
         )
@@ -360,7 +385,19 @@ impl Store {
         if granted_under(&mut tx, route, &current, fence).await? {
             return Ok(current.permission_revision);
         }
-        let (_, conversation) = producer.owner_conversation();
+        let earlier: bool = sqlx::query_scalar(
+            "SELECT EXISTS(SELECT 1 FROM automatic_reply_permissions
+             WHERE route_id=? AND substr(request_key,1,?)=?)",
+        )
+        .bind(route.to_string())
+        .bind((GRANT_PREFIX.len() + fence.len() + 1) as i64)
+        .bind(format!("{GRANT_PREFIX}{fence}:"))
+        .fetch_one(&mut *tx)
+        .await
+        .map_err(db)?;
+        if earlier {
+            return Err(RuntimeStoreError::Fenced);
+        }
         let conversation = ConversationId(conversation.parse().map_err(db)?);
         let revision = record_grant(
             &mut tx,

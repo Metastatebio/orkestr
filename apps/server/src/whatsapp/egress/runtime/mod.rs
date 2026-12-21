@@ -55,6 +55,8 @@ pub struct EgressShared {
     /// The reviewed handover the routes are granted under (owner, account,
     /// manifest); a grant carries across restarts only under the same fence.
     fence: String,
+    /// The export cut the routes are granted for (the handover's generation).
+    cut_generation: i64,
     export_root: PathBuf,
     /// Every manifest binding and its conversation. Only these get a route.
     bindings: BTreeMap<String, ConversationId>,
@@ -65,12 +67,14 @@ impl EgressShared {
     pub fn new(
         account: &str,
         fence: String,
+        cut_generation: i64,
         export_root: PathBuf,
         bindings: BTreeMap<String, ConversationId>,
     ) -> EgressHandle {
         Arc::new(Self {
             account: account.to_owned(),
             fence,
+            cut_generation,
             export_root,
             bindings,
             authority: RwLock::new(None),
@@ -83,6 +87,10 @@ impl EgressShared {
 
     pub fn fence(&self) -> &str {
         &self.fence
+    }
+
+    pub fn cut_generation(&self) -> i64 {
+        self.cut_generation
     }
 
     pub fn bindings(&self) -> &BTreeMap<String, ConversationId> {

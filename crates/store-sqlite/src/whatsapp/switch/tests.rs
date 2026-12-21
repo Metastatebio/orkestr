@@ -835,12 +835,13 @@ async fn rehearsal_outbound_is_exactly_once_across_reconnect_cut_and_reversal() 
     assert_eq!(send_state(&f, &c).await, "queued");
     assert_eq!(
         f.store
-            .switch_all_whatsapp_routes_to_legacy()
+            .switch_all_whatsapp_routes_to_legacy(None)
             .await
             .unwrap(),
         ReversalOutcome::Reversed {
             cancelled_sends: 1,
             unsettled_ingress: 0,
+            seals: vec![],
         }
     );
     assert_eq!(send_state(&f, &b).await, "terminal_unknown");
@@ -1017,12 +1018,13 @@ async fn reversal_cancels_retry_wait_and_records_evidence() {
 
     assert_eq!(
         f.store
-            .switch_all_whatsapp_routes_to_legacy()
+            .switch_all_whatsapp_routes_to_legacy(None)
             .await
             .unwrap(),
         ReversalOutcome::Reversed {
             cancelled_sends: 1,
-            unsettled_ingress: 0
+            unsettled_ingress: 0,
+            seals: vec![],
         }
     );
     let other = f
@@ -1048,12 +1050,13 @@ async fn reversal_cancels_retry_wait_and_records_evidence() {
     );
     assert_eq!(
         f.store
-            .switch_all_whatsapp_routes_to_legacy()
+            .switch_all_whatsapp_routes_to_legacy(None)
             .await
             .unwrap(),
         ReversalOutcome::Reversed {
             cancelled_sends: 0,
-            unsettled_ingress: 0
+            unsettled_ingress: 0,
+            seals: vec![],
         }
     );
 }

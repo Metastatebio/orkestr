@@ -1,7 +1,17 @@
 //! Account-wide ownership moves and the fences applied at handoff.
+//!
+//! The move to Core opens the handover's export cut in its transaction. The
+//! reversal seals the cut's inventory in its transaction; a refused seal
+//! still commits the reversal, and every later Legacy start retries the seal
+//! under the unchanged fence.
 use super::policies::{enroll_manifest_policies_in, PolicyEnrollment};
-use super::{epoch_after, scalar, wire_id, RouteManifest, RouteOwner, SwitchOutcome};
-use crate::whatsapp::egress::{retire_sender, SenderPeer};
+use super::{
+    epoch_after, scalar, wire_id, Handback, Handover, RouteManifest, RouteOwner, SwitchOutcome,
+};
+use crate::whatsapp::egress::{
+    handover_cut_matches_in, open_cut_in, open_handover_cut_in, retire_sender, seal_latest_cut_in,
+    unchanged_handback_in, ExportDisposition, ReversalInventory, SealStatus, SendScope, SenderPeer,
+};
 use crate::{db, Store};
 use orkestr_v2_application::{runtime::RuntimeStoreError, Result, StoreError};
 use sqlx::{Row, SqliteConnection};
@@ -11,10 +21,33 @@ pub enum ReversalOutcome {
     Reversed {
         cancelled_sends: u64,
         unsettled_ingress: i64,
+        /// The seal attempt of every reversed account that had an export cut.
+        seals: Vec<(String, SealStatus)>,
     },
     Refused {
         reason: &'static str,
     },
+}
+
+/// What a reversal now would seal, computed in a writer transaction that is
+/// always rolled back.
+#[derive(Debug, Default, PartialEq, Eq)]
+pub struct Preseal {
+    pub seal_ready: bool,
+    /// The refusal of the would-be reversal or seal, when not ready.
+    pub reason: Option<&'static str>,
+    pub cut_generation: Option<i64>,
+    pub sent: usize,
+    pub silent: usize,
+    pub unsent: usize,
+}
+
+fn runtime(error: RuntimeStoreError) -> StoreError {
+    match error {
+        RuntimeStoreError::InvalidInput => StoreError::Invalid,
+        RuntimeStoreError::Conflict => StoreError::Conflict,
+        _ => StoreError::Unavailable,
+    }
 }
 
 impl Store {
@@ -34,29 +67,72 @@ impl Store {
         Ok(outcome)
     }
 
-    /// Give the manifest's account to Core and enroll the manifest's egress
-    /// policies in the same transaction. A refused move writes nothing.
-    pub async fn switch_whatsapp_route_to_core(
+    /// Give the manifest's account to Core, open the handover's export cut
+    /// and enroll the manifest's egress policies in one transaction. A
+    /// restart while Core owns the account re-checks the stored cut against
+    /// the handover. A refused move writes nothing.
+    pub async fn switch_whatsapp_route_with_cut(
         &self,
         manifest: &RouteManifest,
+        handover: &Handover,
     ) -> Result<(SwitchOutcome, PolicyEnrollment)> {
         manifest.validate()?;
+        handover.validate(manifest)?;
         let account = manifest.account_id.as_str();
         let mut tx = self.pool.begin_with("BEGIN IMMEDIATE").await.map_err(db)?;
         let outcome = switch_route(&mut tx, account, RouteOwner::Legacy, RouteOwner::Core).await?;
+        let refused = |reason| {
+            Ok((
+                SwitchOutcome::Refused { reason },
+                PolicyEnrollment::default(),
+            ))
+        };
         let moved = match outcome {
             SwitchOutcome::Switched { .. } => true,
             SwitchOutcome::Unchanged { .. } => false,
             SwitchOutcome::Refused { .. } => return Ok((outcome, PolicyEnrollment::default())),
         };
+        if moved {
+            let routes: Vec<(SendScope, String)> = manifest
+                .bindings
+                .iter()
+                .map(|binding| {
+                    (
+                        SendScope {
+                            binding_id: binding.binding_id.clone(),
+                            account_id: account.to_owned(),
+                            chat_id: binding.chat_id.clone(),
+                            chat_kind: binding.chat_kind.as_str().into(),
+                        },
+                        binding.conversation_id.clone(),
+                    )
+                })
+                .collect();
+            match open_handover_cut_in(&mut tx, account, handover, &routes).await {
+                Ok(()) => {}
+                Err(RuntimeStoreError::InvalidInput) => return refused("handover_invalid"),
+                Err(RuntimeStoreError::Conflict) => return refused("handover_conflict"),
+                Err(RuntimeStoreError::Fenced) => return refused("cut_unsealed"),
+                Err(error) => return Err(runtime(error)),
+            }
+        } else if !handover_cut_matches_in(&mut tx, account, handover)
+            .await
+            .map_err(runtime)?
+        {
+            return refused("handover_changed");
+        }
         let policies = enroll_manifest_policies_in(&mut tx, manifest, moved).await?;
         tx.commit().await.map_err(db)?;
         Ok((outcome, policies))
     }
 
     /// Retire the previous process's grants and reverse every Core-owned route
-    /// in one transaction. This needs only the requested owner.
-    pub async fn switch_all_whatsapp_routes_to_legacy(&self) -> Result<ReversalOutcome> {
+    /// in one transaction, sealing each account's export cut with
+    /// `handback`. This needs only the requested owner.
+    pub async fn switch_all_whatsapp_routes_to_legacy(
+        &self,
+        handback: Option<&Handback>,
+    ) -> Result<ReversalOutcome> {
         let mut tx = self.pool.begin_with("BEGIN IMMEDIATE").await.map_err(db)?;
         let accounts: Vec<String> = sqlx::query_scalar(
             "SELECT account_id FROM whatsapp_sender_accounts WHERE owner_kind='core' ORDER BY account_id",
@@ -65,6 +141,7 @@ impl Store {
         .await
         .map_err(db)?;
         let (mut cancelled_sends, mut unsettled_ingress) = (0, 0);
+        let mut seals = Vec::new();
         for account in accounts {
             retire_stale_sender(&mut tx, &account).await?;
             match switch_route(&mut tx, &account, RouteOwner::Core, RouteOwner::Legacy).await? {
@@ -81,12 +158,50 @@ impl Store {
                 }
                 SwitchOutcome::Unchanged { .. } => return Err(StoreError::Conflict),
             }
+            let status = seal_latest_cut_in(&mut tx, &account, handback)
+                .await
+                .map_err(runtime)?;
+            if status != SealStatus::NoCut {
+                seals.push((account, status));
+            }
         }
         tx.commit().await.map_err(db)?;
         Ok(ReversalOutcome::Reversed {
             cancelled_sends,
             unsettled_ingress,
+            seals,
         })
+    }
+
+    /// Seal the account's latest cut under the unchanged reversal fence, for
+    /// a Legacy start after a refused seal. An already sealed cut returns its
+    /// digest; a Core-owned account is refused `not_fenced`.
+    pub async fn seal_whatsapp_reversal(
+        &self,
+        account: &str,
+        handback: Option<&Handback>,
+    ) -> Result<SealStatus> {
+        if !wire_id(account) {
+            return Err(StoreError::Invalid);
+        }
+        let mut tx = self.pool.begin_with("BEGIN IMMEDIATE").await.map_err(db)?;
+        let status = seal_latest_cut_in(&mut tx, account, handback)
+            .await
+            .map_err(runtime)?;
+        tx.commit().await.map_err(db)?;
+        Ok(status)
+    }
+
+    /// Rehearse the reversal and its seal for a Core-owned account with the
+    /// cut's own outbox starts as the handback, then roll everything back.
+    pub async fn whatsapp_preseal(&self, account: &str) -> Result<Preseal> {
+        if !wire_id(account) {
+            return Err(StoreError::Invalid);
+        }
+        let mut tx = self.pool.begin_with("BEGIN IMMEDIATE").await.map_err(db)?;
+        let result = preseal_in(&mut tx, account).await;
+        tx.rollback().await.map_err(db)?;
+        result
     }
 
     /// A starting Core process retires the previous process's persisted grant.
@@ -95,6 +210,71 @@ impl Store {
         let retired = retire_stale_sender(&mut tx, account_id).await?;
         tx.commit().await.map_err(db)?;
         Ok(retired)
+    }
+}
+
+async fn preseal_in(tx: &mut SqliteConnection, account: &str) -> Result<Preseal> {
+    let not_ready = |reason, cut_generation| {
+        Ok(Preseal {
+            reason: Some(reason),
+            cut_generation,
+            ..Preseal::default()
+        })
+    };
+    let owner: Option<String> =
+        sqlx::query_scalar("SELECT owner_kind FROM whatsapp_sender_accounts WHERE account_id=?")
+            .bind(account)
+            .fetch_optional(&mut *tx)
+            .await
+            .map_err(db)?;
+    if owner.as_deref() != Some("core") {
+        return not_ready("owner_not_core", None);
+    }
+    let Some(cut) = open_cut_in(tx, account).await.map_err(runtime)? else {
+        return not_ready("cut_missing", None);
+    };
+    let generation = Some(cut.generation);
+    if retire_stale_sender(tx, account).await.is_err() {
+        return not_ready("peer_conflict", generation);
+    }
+    match switch_route(tx, account, RouteOwner::Core, RouteOwner::Legacy).await? {
+        SwitchOutcome::Switched { .. } => {}
+        SwitchOutcome::Refused { reason } => return not_ready(reason, generation),
+        SwitchOutcome::Unchanged { .. } => return not_ready("owner_not_core", generation),
+    }
+    let handback = unchanged_handback_in(tx, account).await.map_err(runtime)?;
+    match seal_latest_cut_in(tx, account, handback.as_ref())
+        .await
+        .map_err(runtime)?
+    {
+        SealStatus::Sealed { generation, .. } => {
+            let json: String = sqlx::query_scalar(
+                "SELECT inventory_json FROM whatsapp_reversal_inventories
+                 WHERE account_id=? AND cut_generation=?",
+            )
+            .bind(account)
+            .bind(generation)
+            .fetch_one(&mut *tx)
+            .await
+            .map_err(db)?;
+            let inventory: ReversalInventory =
+                serde_json::from_str(&json).map_err(|_| StoreError::Unavailable)?;
+            let mut preseal = Preseal {
+                seal_ready: true,
+                cut_generation: Some(generation),
+                ..Preseal::default()
+            };
+            for receipt in &inventory.receipts {
+                match receipt.disposition {
+                    ExportDisposition::Sent { .. } => preseal.sent += 1,
+                    ExportDisposition::Silent { .. } => preseal.silent += 1,
+                    ExportDisposition::Unsent { .. } => preseal.unsent += 1,
+                }
+            }
+            Ok(preseal)
+        }
+        SealStatus::Refused { reason, .. } => not_ready(reason, generation),
+        SealStatus::NoCut => not_ready("cut_missing", None),
     }
 }
 

@@ -95,6 +95,9 @@ pub struct SealedReversal {
     pub digest: String,
 }
 
+/// Why a seal was refused. Every reason leaves the reversal itself in place.
+pub type SealRefusal = &'static str;
+
 /// Seal inside the same writer transaction that retires the sender, cancels
 /// pending sends and advances the transport epoch for the Legacy route.
 pub async fn seal_whatsapp_reversal_in(
@@ -106,40 +109,115 @@ pub async fn seal_whatsapp_reversal_in(
     producer_fences: &[ProducerFence],
     coverage: &[ProducerCoverage],
 ) -> Result<SealedReversal> {
-    require_fence(tx, account, fenced_epoch).await?;
-    let (reviewed, cohort) = cut_in(tx, account, generation).await?;
+    seal_with_reason_in(
+        tx,
+        account,
+        generation,
+        manifest_digest,
+        fenced_epoch,
+        producer_fences,
+        coverage,
+    )
+    .await
+    .map_err(|reason| match reason {
+        "not_fenced" | "binding_moved" | "cut_missing" => RuntimeStoreError::Fenced,
+        "store_unavailable" => RuntimeStoreError::Unavailable,
+        _ => RuntimeStoreError::Conflict,
+    })
+}
+
+/// [`seal_whatsapp_reversal_in`], naming the first refused condition.
+pub async fn seal_with_reason_in(
+    tx: &mut SqliteConnection,
+    account: &str,
+    generation: i64,
+    manifest_digest: &str,
+    fenced_epoch: i64,
+    producer_fences: &[ProducerFence],
+    coverage: &[ProducerCoverage],
+) -> std::result::Result<SealedReversal, SealRefusal> {
+    require_fence(tx, account, fenced_epoch)
+        .await
+        .map_err(|_| "not_fenced")?;
+    let inventory = inventory_in(
+        tx,
+        account,
+        generation,
+        manifest_digest,
+        fenced_epoch,
+        producer_fences,
+        coverage,
+    )
+    .await?;
+    if let Some(sealed) = read_seal(tx, account, generation).await.map_err(store)? {
+        if sealed.inventory.fenced_epoch != fenced_epoch
+            || sealed.inventory.coverage != inventory.coverage
+            || sealed.inventory.producer_fences != inventory.producer_fences
+        {
+            return Err("seal_conflict");
+        }
+        return Ok(sealed);
+    }
+    let encoded = canonical(&inventory).map_err(store)?;
+    let digest = crate::digest(&encoded);
+    sqlx::query("INSERT INTO whatsapp_reversal_inventories VALUES(?,?,?,?,?)")
+        .bind(account)
+        .bind(generation)
+        .bind(fenced_epoch)
+        .bind(&digest)
+        .bind(&encoded)
+        .execute(tx)
+        .await
+        .map_err(|_| "store_unavailable")?;
+    Ok(SealedReversal { inventory, digest })
+}
+
+/// The inventory a seal would write now, without the reversal fence. A
+/// generation that is already sealed returns its stored inventory.
+pub(crate) async fn inventory_in(
+    tx: &mut SqliteConnection,
+    account: &str,
+    generation: i64,
+    manifest_digest: &str,
+    fenced_epoch: i64,
+    producer_fences: &[ProducerFence],
+    coverage: &[ProducerCoverage],
+) -> std::result::Result<ReversalInventory, SealRefusal> {
+    let (reviewed, cohort) = cut_in(tx, account, generation)
+        .await
+        .map_err(|_| "cut_missing")?;
     if reviewed != manifest_digest {
-        return Err(RuntimeStoreError::Conflict);
+        return Err("manifest_mismatch");
     }
     let mut coverage = coverage.to_vec();
     coverage.sort();
     let mut producer_fences = producer_fences.to_vec();
     producer_fences.sort();
-    if let Some(sealed) = read_seal(tx, account, generation).await? {
-        if sealed.inventory.fenced_epoch != fenced_epoch
-            || sealed.inventory.coverage != coverage
+    if let Some(sealed) = read_seal(tx, account, generation).await.map_err(store)? {
+        if sealed.inventory.coverage != coverage
             || sealed.inventory.producer_fences != producer_fences
         {
-            return Err(RuntimeStoreError::Conflict);
+            return Err("seal_conflict");
         }
-        return Ok(sealed);
+        return Ok(sealed.inventory);
     }
-    let mut windows = checked_coverage(&cohort, &producer_fences, &coverage)?;
+    let mut windows =
+        checked_coverage(&cohort, &producer_fences, &coverage).map_err(|_| "coverage_invalid")?;
     let mut policies = Vec::with_capacity(cohort.len());
     for binding in &cohort {
         require_mapped_sends(tx, account, generation, binding).await?;
         let route = &binding.cohort.route;
-        let current = binding_in(tx, route).await?;
+        let current = binding_in(tx, route).await.map_err(|_| "binding_moved")?;
         if current.get::<i64, _>("generation") != binding.generation
             || current.get::<&str, _>("owner_id") != binding.owner
             || current.get::<&str, _>("conversation_id") != binding.conversation
         {
-            return Err(RuntimeStoreError::Fenced);
+            return Err("binding_moved");
         }
         policies.push(ReversalPolicy {
             scope: route.clone(),
             binding_generation: binding.generation,
-            policy: policy_in(tx, &current).await?,
+            policy: policy_in(tx, &current).await.map_err(store)?,
         });
     }
     let plans: Vec<(String, String)> = sqlx::query_as(
@@ -150,29 +228,32 @@ pub async fn seal_whatsapp_reversal_in(
     .bind(generation)
     .fetch_all(&mut *tx)
     .await
-    .map_err(db)?;
+    .map_err(|_| "store_unavailable")?;
     let mut receipts = Vec::with_capacity(plans.len());
     let mut legacy_keys = BTreeSet::new();
     for (id, json) in plans {
-        let plan: Plan = decode(&json)?;
+        let plan: Plan = decode(&json).map_err(|_| "plan_invalid")?;
         let key = &plan.source.key;
         let (window, missing) = windows
             .get_mut(&(key.binding_id.clone(), key.producer.clone()))
-            .ok_or(RuntimeStoreError::Conflict)?;
+            .ok_or("export_uncovered")?;
         if plan.version != 1
             || plan.source.cut_generation != generation
             || !cohort.contains(&plan.binding)
-            || plan.source.source_cursor <= plan.binding.cohort.producer_starts[&key.producer]
-            || plan.source.source_cursor > window.through
-            || !missing.remove(&key.export_id)
-            || id != canonical_digest(&(1, account, key))?
+            || id != canonical_digest(&(1, account, key)).map_err(store)?
             || !legacy_keys.insert((
                 key.binding_id.clone(),
                 plan.source.parent_public_message_id.clone(),
                 key.export_id.clone(),
             ))
         {
-            return Err(RuntimeStoreError::Conflict);
+            return Err("plan_invalid");
+        }
+        if plan.source.source_cursor <= plan.binding.cohort.producer_starts[&key.producer]
+            || plan.source.source_cursor > window.through
+            || !missing.remove(&key.export_id)
+        {
+            return Err("export_uncovered");
         }
         let disposition = whole_export(tx, &id, &plan).await?;
         receipts.push(ExportReceipt {
@@ -185,9 +266,9 @@ pub async fn seal_whatsapp_reversal_in(
         });
     }
     if windows.values().any(|(_, missing)| !missing.is_empty()) {
-        return Err(RuntimeStoreError::Conflict);
+        return Err("export_unplanned");
     }
-    let inventory = ReversalInventory {
+    Ok(ReversalInventory {
         version: 1,
         account_id: account.to_owned(),
         cut_generation: generation,
@@ -197,19 +278,11 @@ pub async fn seal_whatsapp_reversal_in(
         coverage,
         policies,
         receipts,
-    };
-    let encoded = canonical(&inventory)?;
-    let digest = crate::digest(&encoded);
-    sqlx::query("INSERT INTO whatsapp_reversal_inventories VALUES(?,?,?,?,?)")
-        .bind(account)
-        .bind(generation)
-        .bind(fenced_epoch)
-        .bind(&digest)
-        .bind(&encoded)
-        .execute(tx)
-        .await
-        .map_err(db)?;
-    Ok(SealedReversal { inventory, digest })
+    })
+}
+
+fn store(_: RuntimeStoreError) -> SealRefusal {
+    "store_unavailable"
 }
 
 impl Store {
@@ -339,15 +412,17 @@ async fn require_mapped_sends(
     account: &str,
     generation: i64,
     binding: &CutBinding,
-) -> Result<()> {
-    let invalid: bool = sqlx::query_scalar(
+) -> std::result::Result<(), SealRefusal> {
+    let (unmapped, pending): (bool, bool) = sqlx::query_as(
         "SELECT EXISTS(SELECT 1 FROM whatsapp_sends s
-         LEFT JOIN whatsapp_export_parts m USING(send_id)
-         LEFT JOIN whatsapp_export_plans p USING(plan_id)
-         WHERE s.binding_id=? AND s.sequence>? AND
-            (p.plan_id IS NULL OR (p.account_id,p.cut_generation,p.binding_id,p.binding_generation)
-                                 !=(?,?,s.binding_id,s.binding_generation)
-             OR s.binding_generation!=? OR s.state IN ('queued','retry_wait','in_flight')))",
+             LEFT JOIN whatsapp_export_parts m USING(send_id)
+             LEFT JOIN whatsapp_export_plans p USING(plan_id)
+             WHERE s.binding_id=?1 AND s.sequence>?2 AND
+                (p.plan_id IS NULL OR (p.account_id,p.cut_generation,p.binding_id,p.binding_generation)
+                                     !=(?3,?4,s.binding_id,s.binding_generation)
+                 OR s.binding_generation!=?5)),
+                EXISTS(SELECT 1 FROM whatsapp_sends s WHERE s.binding_id=?1 AND s.sequence>?2
+                 AND s.state IN ('queued','retry_wait','in_flight'))",
     )
     .bind(&binding.cohort.route.binding_id)
     .bind(binding.after_send_sequence)
@@ -356,9 +431,12 @@ async fn require_mapped_sends(
     .bind(binding.generation)
     .fetch_one(tx)
     .await
-    .map_err(db)?;
-    if invalid {
-        return Err(RuntimeStoreError::Conflict);
+    .map_err(|_| "store_unavailable")?;
+    if unmapped {
+        return Err("unmapped_send");
+    }
+    if pending {
+        return Err("sends_pending");
     }
     Ok(())
 }
@@ -367,21 +445,21 @@ async fn whole_export(
     tx: &mut SqliteConnection,
     id: &str,
     plan: &Plan,
-) -> Result<ExportDisposition> {
+) -> std::result::Result<ExportDisposition, SealRefusal> {
     let rows = sqlx::query(
         "SELECT m.ordinal,s.*,f.source_reference_id,f.object_key,f.content_ref,f.byte_length,f.sha256
          FROM whatsapp_export_parts m JOIN whatsapp_sends s USING(send_id)
          LEFT JOIN whatsapp_send_files f USING(send_id) WHERE m.plan_id=? ORDER BY m.ordinal",
-    ).bind(id).fetch_all(&mut *tx).await.map_err(db)?;
+    ).bind(id).fetch_all(&mut *tx).await.map_err(|_| "store_unavailable")?;
     if rows.len() != plan.slots.len() {
-        return Err(RuntimeStoreError::Conflict);
+        return Err("export_partial");
     }
     if rows.is_empty() {
-        let (terminal, cause) = plan.silence.clone().ok_or(RuntimeStoreError::Conflict)?;
+        let (terminal, cause) = plan.silence.clone().ok_or("plan_invalid")?;
         return Ok(ExportDisposition::Silent { terminal, cause });
     }
     if plan.silence.is_some() {
-        return Err(RuntimeStoreError::Conflict);
+        return Err("plan_invalid");
     }
     let mut provider_ids = Vec::new();
     let mut confirmed_ms = 0;
@@ -407,9 +485,11 @@ async fn whole_export(
             || row.get::<&str, _>("action_sha256") != slot.action_digest
             || crate::digest(row.get("action_json")) != slot.action_digest
             || file != slot.file
-            || row.get::<bool, _>("evidence_conflict")
         {
-            return Err(RuntimeStoreError::Conflict);
+            return Err("plan_invalid");
+        }
+        if row.get::<bool, _>("evidence_conflict") {
+            return Err("evidence_conflict");
         }
         if let Some((id, ms)) = part_acceptance(tx, row).await? {
             provider_ids.push(id);
@@ -422,27 +502,30 @@ async fn whole_export(
             confirmed_ms,
         });
     }
+    if !provider_ids.is_empty() {
+        return Err("export_partial");
+    }
     let current: Option<i64> =
         sqlx::query_scalar("SELECT revision FROM whatsapp_egress_policies WHERE binding_id=?")
             .bind(&plan.source.key.binding_id)
             .fetch_optional(tx)
             .await
-            .map_err(db)?;
-    if provider_ids.is_empty() && current.unwrap_or(0) == plan.policy_revision {
-        let adoption_ref = plan
-            .source
-            .adoption_ref
-            .clone()
-            .ok_or(RuntimeStoreError::Conflict)?;
-        return Ok(ExportDisposition::Unsent { adoption_ref });
+            .map_err(|_| "store_unavailable")?;
+    if current.unwrap_or(0) != plan.policy_revision {
+        return Err("policy_moved");
     }
-    Err(RuntimeStoreError::Conflict)
+    let adoption_ref = plan
+        .source
+        .adoption_ref
+        .clone()
+        .ok_or("unsent_without_adoption")?;
+    Ok(ExportDisposition::Unsent { adoption_ref })
 }
 
 async fn part_acceptance(
     tx: &mut SqliteConnection,
     row: &SqliteRow,
-) -> Result<Option<(String, i64)>> {
+) -> std::result::Result<Option<(String, i64)>, SealRefusal> {
     let attempts = sqlx::query(
         "SELECT a.state,a.provider_message_id,
             (SELECT min(e.received_ms) FROM whatsapp_send_evidence e
@@ -458,7 +541,7 @@ async fn part_acceptance(
     .bind(row.get::<&str, _>("send_id"))
     .fetch_all(tx)
     .await
-    .map_err(db)?;
+    .map_err(|_| "store_unavailable")?;
     let mut acceptance = None;
     for attempt in attempts {
         match attempt.get::<&str, _>("state") {
@@ -469,16 +552,16 @@ async fn part_acceptance(
                     attempt.get("provider_message_id"),
                     attempt.get("accepted_ms"),
                 ) else {
-                    return Err(RuntimeStoreError::Conflict);
+                    return Err("evidence_conflict");
                 };
                 acceptance = Some((provider, ms));
             }
-            _ => return Err(RuntimeStoreError::Conflict),
+            _ => return Err("unknown_attempt"),
         }
     }
     match (row.get::<&str, _>("state"), acceptance) {
         ("accepted" | "delivered" | "read", Some(evidence)) => Ok(Some(evidence)),
         ("refused", None) => Ok(None),
-        _ => Err(RuntimeStoreError::Conflict),
+        _ => Err("unknown_attempt"),
     }
 }

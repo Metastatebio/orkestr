@@ -186,9 +186,10 @@ async fn policies_enroll_with_the_switch_point_and_survive_restarts() {
     // Legacy enrollment writes no policy.
     assert_eq!(f.stored(0).await.revision, 0);
 
+    let cut = fixture_handover(&f.manifest, 1);
     let (outcome, receipt) = f
         .store
-        .switch_whatsapp_route_to_core(&f.manifest)
+        .switch_whatsapp_route_with_cut(&f.manifest, &cut)
         .await
         .unwrap();
     assert!(matches!(outcome, SwitchOutcome::Switched { .. }));
@@ -213,7 +214,7 @@ async fn policies_enroll_with_the_switch_point_and_survive_restarts() {
     f.message(0, 12).await;
     let (outcome, receipt) = f
         .store
-        .switch_whatsapp_route_to_core(&f.manifest)
+        .switch_whatsapp_route_with_cut(&f.manifest, &cut)
         .await
         .unwrap();
     assert!(matches!(outcome, SwitchOutcome::Unchanged { .. }));
@@ -225,25 +226,34 @@ async fn policies_enroll_with_the_switch_point_and_survive_restarts() {
     changed.bindings[0].egress_policy = Some(policy("other:"));
     let (_, receipt) = f
         .store
-        .switch_whatsapp_route_to_core(&changed)
+        .switch_whatsapp_route_with_cut(&changed, &cut)
         .await
         .unwrap();
     assert_eq!(receipt.drifted, vec!["fixture-binding-0".to_string()]);
     assert_eq!(receipt.kept, 1);
     assert_eq!(f.stored(0).await, first);
 
-    // A reversal and a new cut fix a fresh switch point under the next revision.
+    // A reversal seals the cut; a new cut fixes a fresh switch point under
+    // the next revision.
+    let ReversalOutcome::Reversed { seals, .. } = f
+        .store
+        .switch_all_whatsapp_routes_to_legacy(Some(&cut.unchanged_handback()))
+        .await
+        .unwrap()
+    else {
+        panic!("reversal refused");
+    };
     assert!(matches!(
-        f.store
-            .switch_all_whatsapp_routes_to_legacy()
-            .await
-            .unwrap(),
-        ReversalOutcome::Reversed { .. }
+        seals.as_slice(),
+        [(
+            _,
+            crate::whatsapp::egress::SealStatus::Sealed { generation: 1, .. }
+        )]
     ));
     f.message(0, 15).await;
     let (outcome, receipt) = f
         .store
-        .switch_whatsapp_route_to_core(&f.manifest)
+        .switch_whatsapp_route_with_cut(&f.manifest, &fixture_handover(&f.manifest, 2))
         .await
         .unwrap();
     assert!(matches!(outcome, SwitchOutcome::Switched { .. }));
@@ -265,7 +275,7 @@ async fn a_refused_move_enrolls_no_policy() {
         .unwrap();
     let (outcome, receipt) = f
         .store
-        .switch_whatsapp_route_to_core(&f.manifest)
+        .switch_whatsapp_route_with_cut(&f.manifest, &fixture_handover(&f.manifest, 1))
         .await
         .unwrap();
     assert_eq!(

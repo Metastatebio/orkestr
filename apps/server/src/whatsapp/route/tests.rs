@@ -45,9 +45,22 @@ impl Fixture {
     }
 
     fn select(&self, mode: &str) {
+        self.select_cut(mode, 7);
+    }
+
+    fn select_cut(&self, mode: &str, cut: i64) {
         let config = json!({
             "format": ROUTE_FORMAT,
             "mode": mode,
+            "handback": (mode == "legacy").then(|| json!({
+                "cut_generation": cut,
+                "bindings": {"fixture-binding": {"legacy_outbox": 0}},
+            })),
+            "handover": {
+                "cut_generation": cut,
+                "manifest_scope_sha256": "5".repeat(64),
+                "bindings": {"fixture-binding": {"legacy_thread": "fixture-thread", "legacy_outbox": 0}},
+            },
             "manifest": self.pki.path("manifest.json"),
             "listener": {
                 "socket": self.pki.path("leaf.sock"),
@@ -206,7 +219,8 @@ async fn route_cut_reversal_and_repeat_keep_inbound_exactly_once() {
     reversed.shutdown().await;
 
     // Repeat the cut: the leaf replays both events and Core returns the same receipts.
-    f.select("core");
+    // A re-cut needs a new cut: the reversal sealed the old one.
+    f.select_cut("core", 8);
     let repeated = f.start().await;
     let mut leaf = f.pki.connect(&socket, Some("leaf")).await.unwrap();
     let grant = call(

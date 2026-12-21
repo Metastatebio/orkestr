@@ -6,9 +6,9 @@ use super::*;
 use crate::whatsapp::leaf_link::LeafHandle;
 use crate::whatsapp::listener::tests::{call, Pki};
 use crate::whatsapp::route::{EgressOptions, WhatsAppRoute, ROUTE_FORMAT};
+use orkestr_v2_application::runtime::RuntimeStoreError;
 use orkestr_v2_store_sqlite::whatsapp_egress::{
-    enroll_whatsapp_egress_policy_in, open_whatsapp_export_cut_in, EgressSettings, ExportBody,
-    ExportCohort, ExportGroup, ExportKey, ExportSource, ReplyPart, SendScope,
+    ExportBody, ExportGroup, ExportKey, ExportSource, ReplyPart, SendScope,
 };
 use serde_json::{json, Value};
 use sqlx::{sqlite::SqliteConnectOptions, Connection, SqliteConnection};
@@ -58,6 +58,14 @@ impl Harness {
                 "binding_id": BINDING, "chat_id": CHAT, "chat_kind": "group",
                 "conversation_id": conversation.to_string(), "pending_limit": 8,
                 "attachments_enabled": true,
+                "egress_policy": {
+                    "selector_sha256": "c".repeat(64), "owner_only_verified": true,
+                    "has_listed_participants": false, "progress_updates": true, "deep_heartbeat": true,
+                    "work_notices": false, "deep_updates": null, "local_reply_mirror": true,
+                    "connected_assistant_label": null, "goal_footer_default": false,
+                    "reply_prefix": "fixture:", "max_reply_chars": null, "append_debug_footer": false,
+                    "footer_suppressed": false, "acknowledgement": null
+                },
                 "aliases": [{"sender_id":"owner@c.us","participant_id":"owner","role":"owner","label":"Owner"}]
             }]
         });
@@ -71,6 +79,11 @@ impl Harness {
         let config = json!({
             "format": ROUTE_FORMAT,
             "mode": mode,
+            "handover": {
+                "cut_generation": CUT,
+                "manifest_scope_sha256": "5".repeat(64),
+                "bindings": {BINDING: {"legacy_thread": "fixture-thread", "legacy_outbox": 0}},
+            },
             "manifest": self.pki.path("manifest.json"),
             "listener": {
                 "socket": self.pki.path("leaf.sock"),
@@ -112,47 +125,12 @@ impl Harness {
             .grant_whatsapp_egress_route(
                 authority.credential(),
                 authority.producer(BINDING).unwrap(),
+                BINDING,
+                CUT,
                 &fence,
             )
             .await
             .unwrap();
-    }
-
-    /// Stand-in for the switch: the reviewed policy and the export cut.
-    async fn enroll_policy_and_cut(&self) {
-        let mut db = self.db().await;
-        let mut tx = db.begin().await.unwrap();
-        let generation: i64 = sqlx::query_scalar(
-            "SELECT grant_generation FROM whatsapp_ingress_bindings WHERE binding_id=?",
-        )
-        .bind(BINDING)
-        .fetch_one(&mut *tx)
-        .await
-        .unwrap();
-        let mut settings = EgressSettings::default();
-        settings.presentation.reply_prefix = Some("fixture:".into());
-        enroll_whatsapp_egress_policy_in(&mut tx, &scope(), generation, &settings, &"a".repeat(64))
-            .await
-            .unwrap();
-        open_whatsapp_export_cut_in(
-            &mut tx,
-            ACCOUNT,
-            CUT,
-            &"b".repeat(64),
-            &[ExportCohort {
-                route: scope(),
-                legacy_thread: "fixture-thread".into(),
-                producer_starts: [
-                    ("legacy_outbox".into(), 0),
-                    ("legacy_rediscovery".into(), 0),
-                    ("reply".into(), 0),
-                ]
-                .into(),
-            }],
-        )
-        .await
-        .unwrap();
-        tx.commit().await.unwrap();
     }
 
     /// One planned single-part reply under the cut.
@@ -173,7 +151,7 @@ impl Harness {
         let source = ExportSource {
             key: ExportKey {
                 binding_id: BINDING.into(),
-                producer: "reply".into(),
+                producer: "core".into(),
                 export_id: export.clone(),
             },
             cut_generation: CUT,
@@ -322,7 +300,6 @@ async fn planned_sends_dispatch_in_order_and_settle_by_receipt() {
     let route = h.start().await;
     let authority = wait_authority(&route).await;
     h.grant(&route, &authority).await;
-    h.enroll_policy_and_cut().await;
     let first = h.queue_planned(&authority, 1, "first").await;
     let second = h.queue_planned(&authority, 2, "second").await;
     let (mut leaf, epoch) = h.connect().await;
@@ -352,7 +329,6 @@ async fn a_retryable_refusal_retries_the_same_send_under_a_new_attempt() {
     let route = h.start().await;
     let authority = wait_authority(&route).await;
     h.grant(&route, &authority).await;
-    h.enroll_policy_and_cut().await;
     let id = h.queue_planned(&authority, 1, "retry me").await;
     let (mut leaf, _) = h.connect().await;
     let send = next_send(&mut leaf).await;
@@ -381,7 +357,6 @@ async fn a_restart_mid_send_never_resends_and_a_late_correlated_ack_settles() {
     let route = h.start().await;
     let authority = wait_authority(&route).await;
     h.grant(&route, &authority).await;
-    h.enroll_policy_and_cut().await;
     let first = h.queue_planned(&authority, 1, "in flight at restart").await;
     let second = h.queue_planned(&authority, 2, "after the restart").await;
     let (mut leaf, _) = h.connect().await;
@@ -425,7 +400,6 @@ async fn a_restart_delivers_a_queued_send_exactly_once() {
     let route = h.start().await;
     let authority = wait_authority(&route).await;
     h.grant(&route, &authority).await;
-    h.enroll_policy_and_cut().await;
     let id = h
         .queue_planned(&authority, 1, "queued before restart")
         .await;
@@ -450,11 +424,15 @@ async fn a_restart_delivers_a_queued_send_exactly_once() {
 #[tokio::test]
 async fn a_manifest_binding_without_policy_refuses_to_send() {
     let h = Harness::new().await;
+    let path = h.pki.path("manifest.json");
+    let mut manifest: Value = serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
+    manifest["bindings"][0]["egress_policy"] = Value::Null;
+    std::fs::write(&path, manifest.to_string()).unwrap();
     let route = h.start().await;
     let authority = wait_authority(&route).await;
     h.grant(&route, &authority).await;
-    // Without a policy the binding is unmanaged, so the Store accepts an
-    // unplanned reply; the runtime still refuses to dispatch it.
+    // The open cut makes the binding managed, so the Store refuses an
+    // unplanned reply even without a policy; nothing is queued.
     let producer = authority.producer(BINDING).unwrap();
     let input = authority
         .store()
@@ -467,7 +445,7 @@ async fn a_manifest_binding_without_policy_refuses_to_send() {
         .await
         .unwrap()
         .input_id;
-    authority
+    let refused = authority
         .store()
         .queue_whatsapp_reply(
             authority.credential(),
@@ -481,10 +459,11 @@ async fn a_manifest_binding_without_policy_refuses_to_send() {
             }],
         )
         .await
-        .unwrap();
+        .expect_err("an open cut refuses an unplanned reply");
+    assert!(matches!(refused, RuntimeStoreError::Fenced));
     let (mut leaf, epoch) = h.connect().await;
     quiet(&mut leaf, 1500).await;
-    assert_eq!(h.sends().await.get("queued").copied(), Some(1));
+    assert_eq!(h.sends().await.get("queued").copied(), None);
 
     // A report this grant cannot settle is dropped; the connection stays up.
     report(
@@ -548,7 +527,6 @@ async fn a_changed_manifest_refuses_the_queued_send_at_restart() {
     let route = h.start().await;
     let authority = wait_authority(&route).await;
     h.grant(&route, &authority).await;
-    h.enroll_policy_and_cut().await;
     h.queue_planned(&authority, 1, "queued under the old manifest")
         .await;
     drop(authority);

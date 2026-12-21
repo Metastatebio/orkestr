@@ -23,6 +23,31 @@ async fn core_account(f: &super::super::tests::Case, owner_kind: &str) {
     .unwrap();
 }
 
+/// An open export cut whose cohort holds `binding-a` for the fixture's
+/// conversation.
+async fn open_cut(f: &super::super::tests::Case, generation: i64) {
+    let cohort = serde_json::json!([{
+        "cohort": {
+            "route": {"binding_id": "binding-a", "account_id": ACCOUNT,
+                      "chat_id": "chat-a@g.us", "chat_kind": "group"},
+            "legacy_thread": "thread-a",
+            "producer_starts": {"core": 0, "legacy_outbox": 0, "legacy_rediscovery": 0}
+        },
+        "generation": 1,
+        "owner": f.owner.to_string(),
+        "conversation": f.conversation.to_string(),
+        "after_send_sequence": 0
+    }]);
+    sqlx::query("INSERT INTO whatsapp_export_cuts VALUES(?,?,?,?)")
+        .bind(ACCOUNT)
+        .bind(generation)
+        .bind("c".repeat(64))
+        .bind(cohort.to_string())
+        .execute(&f.store.pool)
+        .await
+        .unwrap();
+}
+
 async fn route_row(f: &super::super::tests::Case, route: Uuid) -> (i64, i64, bool) {
     sqlx::query_as(
         "SELECT generation,permission_revision,enabled FROM automatic_reply_routes WHERE id=?",
@@ -44,7 +69,7 @@ async fn input_generation(f: &super::super::tests::Case, input: Uuid) -> i64 {
 #[tokio::test]
 async fn egress_context_is_reserved_and_replaces_only_an_expired_predecessor() {
     let f = super::super::tests::setup().await;
-    let fence = whatsapp_egress_fence(&f.owner, ACCOUNT, &"a".repeat(64));
+    let fence = whatsapp_egress_fence(&f.owner, ACCOUNT, &"a".repeat(64), 1);
     let egress = f
         .store
         .authorize_whatsapp_egress_supervisor(&f.token)
@@ -102,8 +127,9 @@ async fn egress_context_is_reserved_and_replaces_only_an_expired_predecessor() {
 async fn a_granted_route_carries_its_grant_and_inputs_under_the_same_fence_only() {
     let f = super::super::tests::setup().await;
     core_account(&f, "core").await;
-    let fence = whatsapp_egress_fence(&f.owner, ACCOUNT, &"a".repeat(64));
-    let other = whatsapp_egress_fence(&f.owner, ACCOUNT, &"b".repeat(64));
+    open_cut(&f, 1).await;
+    let fence = whatsapp_egress_fence(&f.owner, ACCOUNT, &"a".repeat(64), 1);
+    let other = whatsapp_egress_fence(&f.owner, ACCOUNT, &"b".repeat(64), 1);
     let egress = f
         .store
         .authorize_whatsapp_egress_supervisor(&f.token)
@@ -114,15 +140,22 @@ async fn a_granted_route_carries_its_grant_and_inputs_under_the_same_fence_only(
         .await
         .unwrap();
     let route = bound.producer.route_id();
+    // Only a member of the open cut is granted.
+    assert!(matches!(
+        egress
+            .grant_whatsapp_egress_route(&f.token, &bound.producer, "binding-a", 2, &fence)
+            .await,
+        Err(RuntimeStoreError::Fenced)
+    ));
     let granted = egress
-        .grant_whatsapp_egress_route(&f.token, &bound.producer, &fence)
+        .grant_whatsapp_egress_route(&f.token, &bound.producer, "binding-a", 1, &fence)
         .await
         .unwrap();
     assert_eq!(granted, 1);
     // A repeat under the same fence is idempotent.
     assert_eq!(
         egress
-            .grant_whatsapp_egress_route(&f.token, &bound.producer, &fence)
+            .grant_whatsapp_egress_route(&f.token, &bound.producer, "binding-a", 1, &fence)
             .await
             .unwrap(),
         1
@@ -172,13 +205,13 @@ async fn a_granted_route_carries_its_grant_and_inputs_under_the_same_fence_only(
     // A grant under the new fence does not carry once Legacy owns the
     // account, and Legacy refuses new grants.
     third
-        .grant_whatsapp_egress_route(&f.token, &refused.producer, &other)
+        .grant_whatsapp_egress_route(&f.token, &refused.producer, "binding-a", 1, &other)
         .await
         .unwrap();
     core_account(&f, "legacy").await;
     assert!(matches!(
         third
-            .grant_whatsapp_egress_route(&f.token, &refused.producer, &other)
+            .grant_whatsapp_egress_route(&f.token, &refused.producer, "binding-a", 1, &other)
             .await,
         Err(RuntimeStoreError::Fenced)
     ));
@@ -193,4 +226,62 @@ async fn a_granted_route_carries_its_grant_and_inputs_under_the_same_fence_only(
         .await
         .unwrap();
     assert_eq!(route_row(&f, route).await, (4, 6, false));
+}
+
+#[tokio::test]
+async fn a_revoked_route_is_not_granted_again_under_the_same_fence() {
+    let f = super::super::tests::setup().await;
+    core_account(&f, "core").await;
+    open_cut(&f, 1).await;
+    let fence = whatsapp_egress_fence(&f.owner, ACCOUNT, &"a".repeat(64), 1);
+    let egress = f
+        .store
+        .authorize_whatsapp_egress_supervisor(&f.token)
+        .await
+        .unwrap();
+    let bound = egress
+        .bind_whatsapp_egress_route(&f.token, &f.conversation, "binding-a", ACCOUNT, &fence)
+        .await
+        .unwrap();
+    egress
+        .grant_whatsapp_egress_route(&f.token, &bound.producer, "binding-a", 1, &fence)
+        .await
+        .unwrap();
+    // The owner revokes the route; a restart under the same cut keeps it off.
+    sqlx::query("UPDATE automatic_reply_routes SET enabled=0 WHERE id=?")
+        .bind(bound.producer.route_id().to_string())
+        .execute(&f.store.pool)
+        .await
+        .unwrap();
+    egress.retire_whatsapp_egress_supervisor().await.unwrap();
+    let second = f
+        .store
+        .authorize_whatsapp_egress_supervisor(&f.token)
+        .await
+        .unwrap();
+    let rebound = second
+        .bind_whatsapp_egress_route(&f.token, &f.conversation, "binding-a", ACCOUNT, &fence)
+        .await
+        .unwrap();
+    assert!(matches!(
+        second
+            .grant_whatsapp_egress_route(&f.token, &rebound.producer, "binding-a", 1, &fence)
+            .await,
+        Err(RuntimeStoreError::Fenced)
+    ));
+    assert!(!route_row(&f, bound.producer.route_id()).await.2);
+    // A sealed cut grants nothing.
+    let next = whatsapp_egress_fence(&f.owner, ACCOUNT, &"a".repeat(64), 2);
+    sqlx::query("INSERT INTO whatsapp_reversal_inventories VALUES(?,1,1,?,'{}')")
+        .bind(ACCOUNT)
+        .bind("d".repeat(64))
+        .execute(&f.store.pool)
+        .await
+        .unwrap();
+    assert!(matches!(
+        second
+            .grant_whatsapp_egress_route(&f.token, &rebound.producer, "binding-a", 1, &next)
+            .await,
+        Err(RuntimeStoreError::Fenced)
+    ));
 }
