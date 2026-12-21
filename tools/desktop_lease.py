@@ -37,6 +37,17 @@ GRANT_HEADER = 'X-Orkestr-Desktop-Grant'
 LOST_EXIT = 75
 
 
+class CoreResponseProcessor(request.HTTPErrorProcessor):
+    def http_response(self, req, response):
+        # Reject any 3xx before urllib reads its Location header.
+        if 300 <= response.status < 400:
+            raise error.HTTPError(req.full_url, response.status, response.reason,
+                                  response.headers, response)
+        return super().http_response(req, response)
+
+    https_response = http_response
+
+
 class LeaseError(RuntimeError):
     def __init__(self, status, code):
         super().__init__(f'{status}:{code}')
@@ -72,11 +83,14 @@ class Client:
             headers['Content-Type'] = 'application/json'
         req = request.Request(self.base + path, data=data, method=method, headers=headers)
         try:
-            with request.urlopen(req, timeout=self.timeout) as response:
+            with request.build_opener(CoreResponseProcessor()).open(req, timeout=self.timeout) as response:
                 raw = response.read()
         except error.HTTPError as failure:
             try:
-                code = str(json.loads(failure.read()).get('code') or 'http_error')[:64]
+                if 300 <= failure.code < 400:
+                    code = 'unexpected_redirect'
+                else:
+                    code = str(json.loads(failure.read()).get('code') or 'http_error')[:64]
             except (ValueError, AttributeError):
                 code = 'http_error'
             finally:
