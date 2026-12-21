@@ -14,6 +14,7 @@
         endpoint, machine Bearer from a private file).
 
 <server option> is the Core base URL flag the grant-scoped tools share.
+`whereiam` and `post` require the final Core origin and refuse HTTP redirects.
   orkestr desk ...    desktop_lease.py (the chat's desktop grant)
   orkestr timer ...   agent_timer.py (the chat's agent-timer grant)
   orkestr ask ...     thread_ask.py (the chat's thread-ask grant)
@@ -94,6 +95,11 @@ class CliError(RuntimeError):
         self.status, self.code = status, code
 
 
+class CoreRedirectHandler(request.HTTPRedirectHandler):
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        return None
+
+
 def refuse(code, exit_code, **fields):
     print(json.dumps({'ok': False, 'code': code, **fields}, sort_keys=True), file=sys.stderr)
     return exit_code
@@ -144,12 +150,15 @@ def call(url, method, headers, body=None, timeout=30):
         headers['Content-Type'] = 'application/json'
     req = request.Request(url, data=data, method=method, headers=headers)
     try:
-        with request.urlopen(req, timeout=timeout) as response:
+        with request.build_opener(CoreRedirectHandler()).open(req, timeout=timeout) as response:
             raw = response.read()
             status = response.status
     except error.HTTPError as failure:
         try:
-            code = str(json.loads(failure.read()).get('code') or 'http_error')[:64]
+            if 300 <= failure.code < 400:
+                code = 'unexpected_redirect'
+            else:
+                code = str(json.loads(failure.read()).get('code') or 'http_error')[:64]
         except (ValueError, AttributeError):
             code = 'http_error'
         finally:
