@@ -98,7 +98,7 @@ class MountTopologyTests(unittest.TestCase):
 
 class PathGuardTests(unittest.TestCase):
     def setUp(self):
-        self.temp = tempfile.TemporaryDirectory(prefix="v2-path-identity-")
+        self.temp = tempfile.TemporaryDirectory(prefix="v2-path-identity-", dir="/tmp")
         self.addCleanup(self.temp.cleanup)
         self.root = Path(self.temp.name).resolve()
         self.protected = self.root / "protected"
@@ -274,7 +274,7 @@ def private_mount_child(root, parent_namespace):
 def private_mount_probe():
     """Parent owns temporary directories; only the isolated child may mount them."""
     parent_namespace = os.readlink("/proc/self/ns/mnt")
-    with tempfile.TemporaryDirectory(prefix="v2-private-bind-probe-") as directory:
+    with tempfile.TemporaryDirectory(prefix="v2-private-bind-probe-", dir="/tmp") as directory:
         root = Path(directory).resolve()
         for relative in ("protected space/descendant", "protected space/mounted", "alias/deep", "other/deep"):
             (root / relative).mkdir(parents=True, mode=0o700)

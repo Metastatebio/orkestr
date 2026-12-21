@@ -14,7 +14,16 @@ pub use alerts::DispatchAlert;
 pub use recovery::{AbandonEvidence, DispatchAbandon, DispatchSettlement};
 
 pub(super) const OPERATOR_ALERT_PERMISSION: &str = "core:deliver:operator-alert";
-const OWNER_NOTICE_PERMISSION: &str = "host:deliver:owner-notice";
+pub(super) const OWNER_NOTICE_PERMISSION: &str = "host:deliver:owner-notice";
+
+/// A permission a scheduled watcher may hold: a read, or an effect that reaches only
+/// the owner or the operator. The runner mounts only exact pinned files for a watcher.
+pub(super) fn watcher_permission(permission: &str) -> bool {
+    permission.starts_with("core:read:")
+        || permission.starts_with("fs:read:")
+        || permission == OPERATOR_ALERT_PERMISSION
+        || permission == OWNER_NOTICE_PERMISSION
+}
 
 const MAX_DISPATCH_MS: i64 = 25_000;
 pub const BROKER_HEADER: &str = "x-orkestr-capability-broker";
@@ -359,12 +368,11 @@ impl Store {
                     && call.schema.is_none()
                     && call.schema_sha256.is_none()
                     && call.argument_sha256.as_str() == crate::digest("{}")
-                    && manifest.v1().permissions.iter().all(|p| {
-                        p.as_str().starts_with("core:read:")
-                            || p.as_str().starts_with("fs:read:")
-                            || p.as_str() == OPERATOR_ALERT_PERMISSION
-                            || p.as_str() == OWNER_NOTICE_PERMISSION
-                    }) =>
+                    && manifest
+                        .v1()
+                        .permissions
+                        .iter()
+                        .all(|p| watcher_permission(p.as_str())) =>
             {
                 (&manifest.v1().permissions, None)
             }

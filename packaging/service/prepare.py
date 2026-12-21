@@ -2,6 +2,7 @@
 """Prepare a fresh persistent HTTP service package; never start or grant execution."""
 import argparse
 import hashlib
+import importlib.util
 import json
 import os
 from pathlib import Path
@@ -10,43 +11,19 @@ import shutil
 import stat
 import sys
 
-sys.path.insert(0,str(Path(__file__).resolve().parent))
+TOOLS = Path(__file__).resolve().parent
+# The checkout owns the policy in oss/. Sealed packages ship it beside prepare.py.
+PUBLIC_ORIGIN_SOURCE = (TOOLS.parent / 'oss' if TOOLS.name == 'service' else TOOLS) / 'public_origin.py'
+if not PUBLIC_ORIGIN_SOURCE.is_file():
+    raise ImportError('browser-origin policy missing from service tools')
+sys.path.insert(0, str(TOOLS))
 from closure import elf_files, pin, python_files, require
 from beta_config import MAX_BETA_CONFIG_BYTES, validate as validate_beta_config
 
-
-# The browser origin the server trusts (ORKESTR_V2_ORIGIN). The same rule is
-# copied in packaging/oss/public_origin.py (ORKESTR_PUBLIC_URL); a parity
-# test keeps the two identical. It lives here because prepare.py ships alone
-# in <package>/tools with start.py, closure.py and beta_config.py.
-# Accepted, in the exact form browsers send as Origin: http on 127.0.0.1 with
-# any port except 80 (omitted by browsers), or https://<host>[:<port>] with a
-# lower-case DNS name or IPv4 address and no :443. Never a path, user name,
-# query or fragment.
-_LOOPBACK = re.compile(r'http://127\.0\.0\.1:([1-9][0-9]{0,4})')
-_LABEL = r'[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?'
-_HTTPS = re.compile(r'https://(' + _LABEL + r'(?:\.' + _LABEL + r')*)(?::([1-9][0-9]{0,4}))?')
-
-
-def canonical_origin(value):
-    """Return the canonical origin for value, or None when it is not allowed.
-
-    Normalizes only what browsers normalize: scheme and host case, a single
-    trailing slash and an explicit :443 on https."""
-    if type(value) is not str or not value.isascii() or len(value) > 255:
-        return None
-    if value.endswith('/'):
-        value = value[:-1]
-    loopback = _LOOPBACK.fullmatch(value)
-    if loopback:
-        port = int(loopback.group(1))
-        return value if port <= 65535 and port != 80 else None
-    lowered = value.lower()
-    secure = _HTTPS.fullmatch(lowered)
-    if (not secure or (secure.group(2) and int(secure.group(2)) > 65535)
-            or secure.group(1) == '0.0.0.0'):
-        return None
-    return lowered[:-len(':443')] if secure.group(2) == '443' else lowered
+_origin_spec = importlib.util.spec_from_file_location('public_origin', PUBLIC_ORIGIN_SOURCE)
+_origin_policy = importlib.util.module_from_spec(_origin_spec)
+_origin_spec.loader.exec_module(_origin_policy)
+canonical_origin = _origin_policy.canonical_origin
 
 
 def inventory(root):
@@ -64,8 +41,7 @@ def settings(home, origin, port, uid, package, gid=None):
     require(home.is_absolute() and package.is_absolute(),'absolute home/package required')
     require(home.resolve()==home and package.resolve()==package,'canonical home/package required')
     require(not home.is_relative_to(package) and not package.is_relative_to(home),'home/package overlap')
-    # canonical_origin() above is the one rule (copied for ORKESTR_PUBLIC_URL in Docker): https,
-    # or http on any 127.0.0.1 port, already in the exact form browsers send.
+    # Service plans require the browser's exact wire spelling.
     require(type(origin) is str and canonical_origin(origin)==origin,
             'exact HTTPS origin or 127.0.0.1 loopback origin required')
     require(type(port) is int and 1024<=port<=65535,'unprivileged loopback port required')
@@ -120,7 +96,9 @@ def prepare(pair, pair_sha, binary, ui, output, home, origin, port, uid, beta_co
         shutil.copyfile(binary,output/'server');(output/'server').chmod(0o500)
         shutil.copytree(ui,output/'ui')
         tools=output/'tools';tools.mkdir()
-        for name in ('start.py','closure.py','prepare.py','beta_config.py'):shutil.copyfile(Path(__file__).parent/name,tools/name)
+        for name in ('start.py','closure.py','prepare.py','beta_config.py'):
+            shutil.copyfile(TOOLS / name, tools / name)
+        shutil.copyfile(PUBLIC_ORIGIN_SOURCE, tools / PUBLIC_ORIGIN_SOURCE.name)
         (output/'paired-artifacts.json').write_bytes(pair.read_bytes())
         require(inventory(output/'ui')==value['web']['files'] and pin(output/'server')['sha256']==value['server']['sha256'],'copied artifact mismatch')
         # A root preparer publishes group-readable files to the dropped service.
