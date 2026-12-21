@@ -31,6 +31,36 @@ class ServiceTests(unittest.TestCase):
         with patch.object(prepare,'elf_files',return_value=dependencies),patch.object(prepare,'python_files',return_value={}):
             return prepare.prepare(self.pair,digest,self.binary,self.ui,self.out,self.root/'home','https://beta.example.invalid',19822,995)
 
+    def test_selected_preparer_starts_from_extracted_service_tools(self):
+        import build_debs
+        import deb
+
+        def synthetic_pair(_checkout, _bundle, target, _source, _version):
+            (target / 'bin').mkdir(parents=True)
+            (target / 'bin/orkestr-v2-server').write_bytes(b'Fixture server')
+            (target / 'paired-artifacts.json').write_bytes(b'{}')
+            (target / 'ui').mkdir()
+            (target / 'ui/index.html').write_bytes(b'Fixture UI')
+            return {'build_contract': {'required_glibc': '2.36'}, 'web': {'files': ['index.html']}}, 'amd64'
+
+        checkout = Path(__file__).resolve().parents[3]
+        source = build_debs.git(checkout, 'rev-parse', 'HEAD').decode().strip()
+        output = self.root / 'debs'
+        with patch.object(build_debs, 'verify_pair', side_effect=synthetic_pair), \
+                patch.object(build_debs, 'capability_selection', return_value=(set(), {})):
+            catalog = build_debs.build(checkout, source, self.root / 'bundle', output)
+        service, = (row for row in catalog['packages'] if row['package'] == 'orkestr-service-tools')
+        extracted = self.root / 'extracted'
+        subprocess.run(['dpkg-deb', '-x', output / service['filename'], extracted], check=True, timeout=60)
+        selected = extracted / service['compatibility_paths']['service_preparer'].lstrip('/')
+        result = subprocess.run([sys.executable, '-I', '-S', '-B', selected, '--help'], cwd=self.root,
+                                capture_output=True, text=True, timeout=60)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn('usage:', result.stdout)
+        origin = 'packaging/oss/public_origin.py'
+        installed_origin = extracted / deb.STAGE / 'tools' / origin
+        self.assertEqual(installed_origin.read_bytes(), build_debs.git(checkout, 'show', f'{source}:{origin}'))
+
     def test_exact_pair_and_explicit_environment_without_parent_credentials(self):
         with patch.dict('os.environ',{'PROVIDER_KEY':'synthetic'},clear=True):path=self.assemble()
         plan=json.loads(path.read_text());env=plan['settings']['environment']

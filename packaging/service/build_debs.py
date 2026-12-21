@@ -30,6 +30,7 @@ SEMVER = re.compile(r'(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)'
 CAPABILITY = re.compile(r'[a-z][a-z0-9_-]*(?:\.[a-z][a-z0-9_-]*)*')
 PROPOSED_STATUS = 'proposed (not packaged)'
 SOURCE_AREAS = ('provider-broker', 'packaging/service', 'compat/v1_runtime')
+PUBLIC_ORIGIN_SOURCE = 'packaging/oss/public_origin.py'
 # The accepted pre-W2-05 rollback source has legacy manifests without receipts.
 LEGACY_BASELINE = '44d4ee72c97c3a8c4479d2b931fb1c68afbfde23'
 LEGACY_MANIFEST_INVENTORY = '9a646efe5cf217cfeb3209db905c38671e9dee89c0d4e922aa6a8ca05979cef3'
@@ -382,6 +383,8 @@ def build(checkout: Path, source: str, bundle: Path, output: Path, plan_file: Pa
                and not name.endswith('_fixture.py') and not name.endswith(('/deb.py', '/build_debs.py', '/capability_review.py'))]
     deb.require(all(any(name.startswith(area + '/') for name in sources) for area in SOURCE_AREAS),
                 'product Python source inventory is incomplete')
+    if 'packaging/service/prepare.py' in sources:
+        sources.append(PUBLIC_ORIGIN_SOURCE)
     license_name = 'copyright'
     source_files = from_tree(checkout, source, ['LICENSE', *sources])
     provenance = {'repository': REPOSITORY, 'source_commit': source, 'source_date_epoch': epoch,
@@ -417,7 +420,8 @@ def build(checkout: Path, source: str, bundle: Path, output: Path, plan_file: Pa
         }, {'broker_entry': 'provider-broker/server.py'}, provenance,
              'python3 (>= 3.12), bubblewrap, util-linux, ca-certificates')
         emit('service-tools', package_version, 'all', 'tools', {
-            name: data for name, data in source_files.items() if name.startswith('packaging/service/')
+            name: data for name, data in source_files.items()
+            if name.startswith('packaging/service/') or name == PUBLIC_ORIGIN_SOURCE
         }, {'service_preparer': 'packaging/service/selected.py'}, provenance, 'python3 (>= 3.12)')
         emit('wa-adapter', package_version, 'all', 'adapter', {
             **{'v2/' + name: data for name, data in source_files.items() if name.startswith('compat/v1_runtime/')},
