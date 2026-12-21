@@ -7,11 +7,16 @@ use serde_json::{json, Value};
 #[derive(Debug, Clone)]
 pub struct Failure {
     pub status: u16,
+    pub code: Option<String>,
     pub message: String,
 }
 impl From<String> for Failure {
     fn from(message: String) -> Self {
-        Self { status: 0, message }
+        Self {
+            status: 0,
+            code: None,
+            message,
+        }
     }
 }
 
@@ -25,6 +30,19 @@ pub struct BrowserSession {
 struct Response {
     status: u16,
     body: Value,
+}
+
+impl Response {
+    fn failure(&self) -> Failure {
+        Failure {
+            status: self.status,
+            code: self.body["code"].as_str().map(str::to_owned),
+            message: self.body["message"]
+                .as_str()
+                .unwrap_or("API request rejected")
+                .into(),
+        }
+    }
 }
 
 pub async fn request<T: DeserializeOwned>(
@@ -43,13 +61,7 @@ pub async fn request<T: DeserializeOwned>(
         )
     })?;
     if !(200..300).contains(&response.status) {
-        return Err(Failure {
-            status: response.status,
-            message: response.body["message"]
-                .as_str()
-                .unwrap_or("API request rejected")
-                .into(),
-        });
+        return Err(response.failure());
     }
     serde_json::from_value(response.body)
         .map_err(|_| Failure::from("Unexpected API contract".to_string()))
@@ -73,13 +85,7 @@ pub async fn request_status<T: DeserializeOwned>(
         )
     })?;
     if !(200..300).contains(&response.status) {
-        return Err(Failure {
-            status: response.status,
-            message: response.body["message"]
-                .as_str()
-                .unwrap_or("API request rejected")
-                .into(),
-        });
+        return Err(response.failure());
     }
     serde_json::from_value(response.body)
         .map(|value| (response.status, value))
