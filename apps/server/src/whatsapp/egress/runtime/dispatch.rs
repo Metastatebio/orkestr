@@ -17,6 +17,7 @@ use orkestr_v2_application::runtime::RuntimeStoreError;
 use orkestr_v2_store_sqlite::whatsapp_egress::DispatchCandidate;
 use orkestr_v2_store_sqlite::{AutomaticReplyProducer, Store};
 use std::collections::BTreeSet;
+use std::sync::Arc;
 use std::time::Duration;
 use tokio::sync::watch;
 
@@ -89,10 +90,10 @@ impl Dispatcher {
     /// The sends this pass may dispatch, each with its binding's producer.
     /// A refused binding keeps its queued send, so it is excluded from the
     /// next page: a page full of held bindings must not hide the sends behind it.
-    async fn admitted<'a>(
+    async fn admitted(
         &mut self,
-        authority: &'a EgressAuthority,
-    ) -> Result<Vec<(DispatchCandidate, &'a AutomaticReplyProducer)>, RuntimeStoreError> {
+        authority: &EgressAuthority,
+    ) -> Result<Vec<(DispatchCandidate, Arc<AutomaticReplyProducer>)>, RuntimeStoreError> {
         let mut held: Vec<String> = Vec::new();
         let mut admitted = Vec::new();
         for _ in 0..MAX_PAGES {
