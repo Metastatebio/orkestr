@@ -805,6 +805,142 @@ class Channel:
             clean["model"] = self.requested_model
         return clean
 
+    def _provider_notification(self, frame):
+        # Never pass server tool/approval requests through as notifications.
+        if frame.get("method") == "turn/plan/updated":
+            params = frame.get("params")
+            self.observe_effects("turn/plan/updated", params)
+            return self.plan_snapshot(params)
+        require(isinstance(frame.get("method"), str) and "params" in frame,
+                Failure.PROVIDER_OUTER)
+        self.observe_effects(frame["method"], frame["params"])
+        if frame["method"] == "account/rateLimits/updated":
+            # Account-wide usage metadata: never forwarded, and it cannot
+            # start, renew, finish or cancel a turn.
+            if self.quota_observer is not None and self.owner_id is not None:
+                try:
+                    self.quota_observer(self.owner_id, frame["params"])
+                except Refused:
+                    raise  # Preserve stop/control signals delivered during metadata I/O.
+                except Exception:
+                    pass  # Quota metadata cannot fail a turn.
+            return None
+        if frame["method"] == "thread/settings/updated":
+            return self.observed_model(frame["params"])
+        item_event = frame["method"] in ("item/started", "item/completed")
+        if item_event:
+            params = frame["params"]
+            require(isinstance(params, dict) and isinstance(params.get("item"), dict),
+                    Failure.TURN_SCHEMA)
+            if params["item"].get("type") != "agentMessage":
+                # Tool items remain metadata, never an execution grant. The
+                # first model item of a turn yields one closed activity
+                # marker (no item content) for Runtime's stall watchdog.
+                return self.activity_marker(params)
+        if not item_event and frame["method"] not in (
+                "turn/started", "turn/completed", "item/agentMessage/delta", "model/rerouted"):
+            return None
+        foreign = frame["params"].get("threadId") if isinstance(frame["params"], dict) else None
+        if (self.sandbox[1] == "dangerFullAccess" and self.native is not None
+                and isinstance(foreign, str) and foreign and foreign != self.native):
+            # Host full access runs the operator's Codex with its own
+            # features, e.g. spawn_agent sub-agents. Their thread events are
+            # internal to this turn: never forwarded, never fatal.
+            return None
+        require(self.committed, Failure.BEFORE_COMMIT)
+        require(not self.terminal, {
+            "turn/started": Failure.LATE_TURN_STARTED,
+            "turn/completed": Failure.LATE_TURN_COMPLETED,
+            "item/agentMessage/delta": Failure.LATE_AGENT_DELTA,
+        }.get(frame["method"], Failure.PROTOCOL))
+        params = frame["params"]
+        require(isinstance(params, dict), Failure.TURN_SCHEMA)
+        require(params.get("threadId") == self.native, Failure.FOREIGN_THREAD)
+        if "threadId" in params:
+            require(params["threadId"] == self.native)
+        if frame["method"] == "item/agentMessage/delta":
+            require(identifier(params.get("turnId")) and isinstance(params.get("delta"), str)
+                    and len(params["delta"].encode()) <= MAX_DELTA_BYTES, Failure.TURN_SCHEMA)
+            turn_id = params["turnId"]
+            clean = {k: params[k] for k in ("threadId", "turnId", "delta")}
+            if "itemId" in params:
+                require(identifier(params["itemId"]), Failure.TURN_SCHEMA)
+                clean["itemId"] = params["itemId"]
+        elif frame["method"] == "model/rerouted":
+            require(identifier(params.get("turnId")) and reported_model(params.get("toModel")), Failure.TURN_SCHEMA)
+            turn_id = params["turnId"]
+            clean = {k: params[k] for k in ("threadId", "turnId", "toModel")}
+            self.model_rerouted = True
+        elif item_event:
+            item = params["item"]
+            require(identifier(params.get("turnId")), Failure.TURN_SCHEMA)
+            turn_id = params["turnId"]
+            clean = {"threadId": self.native, "turnId": turn_id,
+                     "item": agent_item(item)}
+            if withheld(item):
+                require(turn_id not in self.retired_turns, Failure.RETIRED_TURN)
+                require(self.turn is None or turn_id == self.turn, Failure.TURN_MISMATCH)
+                self.withheld = True
+                return None
+        else:
+            turn = params.get("turn")
+            require(isinstance(turn, dict), Failure.TURN_SCHEMA)
+            turn_id = turn.get("id")
+            require(identifier(turn_id) and turn.get("status") in
+                    ("inProgress", "completed", "failed", "interrupted"), Failure.TURN_SCHEMA)
+            clean = {"threadId": self.native, "turn": {"id": turn_id, "status": turn["status"]}}
+            if frame["method"] == "turn/completed" and "items" in turn:
+                require(isinstance(turn["items"], list) and len(turn["items"]) <= 128
+                        and all(isinstance(item, dict) for item in turn["items"])
+                        and turn.get("itemsView", "full") in ("full", "summary", "notLoaded"),
+                        Failure.TURN_SCHEMA)
+                answers = [item for item in turn["items"] if item.get("type") == "agentMessage"]
+                clean["turn"]["items"] = [agent_item(item) for item in answers if not withheld(item)]
+                self.withheld = self.withheld or len(clean["turn"]["items"]) < len(answers)
+                clean["turn"]["itemsView"] = turn.get("itemsView", "full")
+                if any(item.get("type") not in BENIGN_ITEMS for item in turn["items"]):
+                    self.side_effects = True
+            if frame["method"] == "turn/completed" and self.withheld:
+                # A withheld answer: closed `policy` evidence instead of
+                # the answer; never a capacity retry on another model. An
+                # interrupted turn stays interrupted (Runtime keeps an owner
+                # stop a stop) but carries the class, so a stall interrupt
+                # that raced the withheld answer is never retried.
+                status = "interrupted" if turn["status"] == "interrupted" else "failed"
+                clean["turn"].update(status=status, error={"class": "policy"},
+                                     sideEffects=self.side_effects)
+            elif frame["method"] == "turn/completed" and turn["status"] in ("failed", "interrupted"):
+                # Closed evidence only: Runtime may retry a capacity failure
+                # (or its own stall interrupt) once on a fallback model,
+                # never after a side effect.
+                if turn["status"] == "failed":
+                    error = turn.get("error")
+                    if policy_error(error):
+                        clean["turn"]["error"] = {"class": "policy"}
+                    elif (self.unavailable_turn == turn_id
+                          or unavailable_model_error(error, self.requested_model or self.reported_model)):
+                        clean["turn"]["error"] = self.model_rejection(turn.get("items", ()))
+                    elif self.capacity or capacity_error(error):
+                        clean["turn"]["error"] = {"class": "capacity"}
+                clean["turn"]["sideEffects"] = self.side_effects
+        require(turn_id not in self.retired_turns, Failure.RETIRED_TURN)
+        if self.turn is not None:
+            require(turn_id == self.turn, Failure.TURN_MISMATCH)
+        else:
+            self.turn = turn_id
+        if frame["method"] == "turn/completed":
+            require(self.offline_route is None or self.offline_route.pending is None)
+            if self.cancelled_tool:
+                require(self.cancelled and clean["turn"]["status"] == "interrupted")
+            require(clean["turn"]["status"] in ("completed", "failed", "interrupted"))
+            if clean["turn"]["status"] == "completed" and not self.model_rerouted:
+                evidence = rollout_effort(self.rollout_path, self.rollout_position, turn_id)
+                if evidence is not None:
+                    clean["answerModelEvidence"] = evidence
+            self.terminal = True
+        frame = {"method": frame["method"], "params": clean}
+        return {"method": "BrokerOutput", "params": {"owned_handle": self.handle, "frame": frame}}
+
     def provider(self, frame):
         require(isinstance(frame, dict), Failure.PROVIDER_OUTER)
         if frame.get("method") == "item/tool/call":
@@ -815,140 +951,7 @@ class Channel:
             clean = self.offline_route.receive(frame, self.native, self.turn)
             return {"method": "BrokerOutput", "params": {"owned_handle": self.handle, "frame": clean}}
         if "id" not in frame:
-            # Never pass server tool/approval requests through as notifications.
-            if frame.get("method") == "turn/plan/updated":
-                params = frame.get("params")
-                self.observe_effects("turn/plan/updated", params)
-                return self.plan_snapshot(params)
-            require(isinstance(frame.get("method"), str) and "params" in frame,
-                    Failure.PROVIDER_OUTER)
-            self.observe_effects(frame["method"], frame["params"])
-            if frame["method"] == "account/rateLimits/updated":
-                # Account-wide usage metadata: never forwarded, and it cannot
-                # start, renew, finish or cancel a turn.
-                if self.quota_observer is not None and self.owner_id is not None:
-                    try:
-                        self.quota_observer(self.owner_id, frame["params"])
-                    except Refused:
-                        raise  # Preserve stop/control signals delivered during metadata I/O.
-                    except Exception:
-                        pass  # Quota metadata cannot fail a turn.
-                return None
-            if frame["method"] == "thread/settings/updated":
-                return self.observed_model(frame["params"])
-            item_event = frame["method"] in ("item/started", "item/completed")
-            if item_event:
-                params = frame["params"]
-                require(isinstance(params, dict) and isinstance(params.get("item"), dict),
-                        Failure.TURN_SCHEMA)
-                if params["item"].get("type") != "agentMessage":
-                    # Tool items remain metadata, never an execution grant. The
-                    # first model item of a turn yields one closed activity
-                    # marker (no item content) for Runtime's stall watchdog.
-                    return self.activity_marker(params)
-            if not item_event and frame["method"] not in (
-                    "turn/started", "turn/completed", "item/agentMessage/delta", "model/rerouted"):
-                return None
-            foreign = frame["params"].get("threadId") if isinstance(frame["params"], dict) else None
-            if (self.sandbox[1] == "dangerFullAccess" and self.native is not None
-                    and isinstance(foreign, str) and foreign and foreign != self.native):
-                # Host full access runs the operator's Codex with its own
-                # features, e.g. spawn_agent sub-agents. Their thread events are
-                # internal to this turn: never forwarded, never fatal.
-                return None
-            require(self.committed, Failure.BEFORE_COMMIT)
-            require(not self.terminal, {
-                "turn/started": Failure.LATE_TURN_STARTED,
-                "turn/completed": Failure.LATE_TURN_COMPLETED,
-                "item/agentMessage/delta": Failure.LATE_AGENT_DELTA,
-            }.get(frame["method"], Failure.PROTOCOL))
-            params = frame["params"]
-            require(isinstance(params, dict), Failure.TURN_SCHEMA)
-            require(params.get("threadId") == self.native, Failure.FOREIGN_THREAD)
-            if "threadId" in params:
-                require(params["threadId"] == self.native)
-            if frame["method"] == "item/agentMessage/delta":
-                require(identifier(params.get("turnId")) and isinstance(params.get("delta"), str)
-                        and len(params["delta"].encode()) <= MAX_DELTA_BYTES, Failure.TURN_SCHEMA)
-                turn_id = params["turnId"]
-                clean = {k: params[k] for k in ("threadId", "turnId", "delta")}
-                if "itemId" in params:
-                    require(identifier(params["itemId"]), Failure.TURN_SCHEMA)
-                    clean["itemId"] = params["itemId"]
-            elif frame["method"] == "model/rerouted":
-                require(identifier(params.get("turnId")) and reported_model(params.get("toModel")), Failure.TURN_SCHEMA)
-                turn_id = params["turnId"]
-                clean = {k: params[k] for k in ("threadId", "turnId", "toModel")}
-                self.model_rerouted = True
-            elif item_event:
-                item = params["item"]
-                require(identifier(params.get("turnId")), Failure.TURN_SCHEMA)
-                turn_id = params["turnId"]
-                clean = {"threadId": self.native, "turnId": turn_id,
-                         "item": agent_item(item)}
-                if withheld(item):
-                    require(turn_id not in self.retired_turns, Failure.RETIRED_TURN)
-                    require(self.turn is None or turn_id == self.turn, Failure.TURN_MISMATCH)
-                    self.withheld = True
-                    return None
-            else:
-                turn = params.get("turn")
-                require(isinstance(turn, dict), Failure.TURN_SCHEMA)
-                turn_id = turn.get("id")
-                require(identifier(turn_id) and turn.get("status") in
-                        ("inProgress", "completed", "failed", "interrupted"), Failure.TURN_SCHEMA)
-                clean = {"threadId": self.native, "turn": {"id": turn_id, "status": turn["status"]}}
-                if frame["method"] == "turn/completed" and "items" in turn:
-                    require(isinstance(turn["items"], list) and len(turn["items"]) <= 128
-                            and all(isinstance(item, dict) for item in turn["items"])
-                            and turn.get("itemsView", "full") in ("full", "summary", "notLoaded"),
-                            Failure.TURN_SCHEMA)
-                    answers = [item for item in turn["items"] if item.get("type") == "agentMessage"]
-                    clean["turn"]["items"] = [agent_item(item) for item in answers if not withheld(item)]
-                    self.withheld = self.withheld or len(clean["turn"]["items"]) < len(answers)
-                    clean["turn"]["itemsView"] = turn.get("itemsView", "full")
-                    if any(item.get("type") not in BENIGN_ITEMS for item in turn["items"]):
-                        self.side_effects = True
-                if frame["method"] == "turn/completed" and self.withheld:
-                    # A withheld answer: closed `policy` evidence instead of
-                    # the answer; never a capacity retry on another model. An
-                    # interrupted turn stays interrupted (Runtime keeps an owner
-                    # stop a stop) but carries the class, so a stall interrupt
-                    # that raced the withheld answer is never retried.
-                    status = "interrupted" if turn["status"] == "interrupted" else "failed"
-                    clean["turn"].update(status=status, error={"class": "policy"},
-                                         sideEffects=self.side_effects)
-                elif frame["method"] == "turn/completed" and turn["status"] in ("failed", "interrupted"):
-                    # Closed evidence only: Runtime may retry a capacity failure
-                    # (or its own stall interrupt) once on a fallback model,
-                    # never after a side effect.
-                    if turn["status"] == "failed":
-                        error = turn.get("error")
-                        if policy_error(error):
-                            clean["turn"]["error"] = {"class": "policy"}
-                        elif (self.unavailable_turn == turn_id
-                              or unavailable_model_error(error, self.requested_model or self.reported_model)):
-                            clean["turn"]["error"] = self.model_rejection(turn.get("items", ()))
-                        elif self.capacity or capacity_error(error):
-                            clean["turn"]["error"] = {"class": "capacity"}
-                    clean["turn"]["sideEffects"] = self.side_effects
-            require(turn_id not in self.retired_turns, Failure.RETIRED_TURN)
-            if self.turn is not None:
-                require(turn_id == self.turn, Failure.TURN_MISMATCH)
-            else:
-                self.turn = turn_id
-            if frame["method"] == "turn/completed":
-                require(self.offline_route is None or self.offline_route.pending is None)
-                if self.cancelled_tool:
-                    require(self.cancelled and clean["turn"]["status"] == "interrupted")
-                require(clean["turn"]["status"] in ("completed", "failed", "interrupted"))
-                if clean["turn"]["status"] == "completed" and not self.model_rerouted:
-                    evidence = rollout_effort(self.rollout_path, self.rollout_position, turn_id)
-                    if evidence is not None:
-                        clean["answerModelEvidence"] = evidence
-                self.terminal = True
-            frame = {"method": frame["method"], "params": clean}
-            return {"method": "BrokerOutput", "params": {"owned_handle": self.handle, "frame": frame}}
+            return self._provider_notification(frame)
         require(self.pending is not None, Failure.UNEXPECTED_RESPONSE)
         outer, inner, kind = self.pending
         if kind == "turn/interrupt" and isinstance(frame, dict) and set(frame) == {"id", "error"}:
