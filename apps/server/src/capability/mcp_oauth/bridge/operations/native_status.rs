@@ -80,10 +80,7 @@ impl Role {
             run_id: status.run_id.as_ref().map(|run| run.0.to_string()),
             observed_at_ms: status.observed_at_ms,
             last_progress_at_ms: status.progress.as_ref().map(|p| p.observed_at_ms),
-            failure: status
-                .failure
-                .as_ref()
-                .map(|f| failure_class(&f.class).into()),
+            failure: status.failure.as_ref().map(|f| failure_class(&f.class)),
             provider: models
                 .and_then(|m| m.provider)
                 .map(|p| {
