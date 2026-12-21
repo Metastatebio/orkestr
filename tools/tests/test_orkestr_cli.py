@@ -173,6 +173,52 @@ class ThinCliTests(unittest.TestCase):
         code, _, _ = run_cli(base + ['--text-file', text_file])
         self.assertEqual((code, FakeV2.calls[-1][3]['text']), (0, 'from file'))
 
+    def test_post_refuses_ambiguous_or_malformed_arguments_before_sending(self):
+        credential = self.private_file('credential', TOKEN)
+        text_file = self.private_file('text', 'from file')
+        base = ['post', '--v2-url', self.url, '--conversation', CONVERSATION,
+                '--credential-file', credential, '--author', 'operator']
+        for extra in (
+            ['--text', 'inline', '--stdin'],
+            ['--text-file', text_file, '--stdin'],
+            ['--text', 'inline', '--text-file', text_file],
+            ['--text=first', '--text=second'],
+            ['--stdin', '--stdin'],
+            ['--stdin=yes'],
+            ['--conversation', CONVERSATION, '--text=repeat destination'],
+            ['--text'],
+            ['--text=misspelled option', '--lable', 'example'],
+        ):
+            with self.subTest(extra=extra):
+                code, out, err = run_cli(base + extra, stdin=io.StringIO('from stdin'))
+                self.assertEqual((code, out, last_json(err)['code']), (2, '', 'invalid_post_arguments'))
+                self.assertEqual(FakeV2.calls, [])
+
+    def test_post_accepts_a_literal_option_as_inline_text(self):
+        credential = self.private_file('credential', TOKEN)
+        base = ['post', f'--v2-url={self.url}', '--conversation', CONVERSATION,
+                '--credential-file', credential, '--author', 'operator']
+        for extra, expected in (
+            (['--text=--stdin'], '--stdin'),
+            (['--text', '--list-item'], '--list-item'),
+            (['--text', '--author'], '--author'),
+            (['--text', '--stdin'], '--stdin'),
+            (['--text', '--label=literal', '--label', 'actual'], '--label=literal'),
+        ):
+            with self.subTest(extra=extra):
+                code, _, err = run_cli(base + extra)
+                self.assertEqual(code, 0, err)
+                self.assertEqual(FakeV2.calls[-1][3]['text'], expected)
+
+    def test_post_refuses_unreadable_text_without_printing_its_path(self):
+        credential = self.private_file('credential', TOKEN)
+        missing = str(Path(self.tmp.name) / 'missing-text')
+        code, out, err = run_cli(['post', '--v2-url', self.url, '--conversation', CONVERSATION,
+                                  '--credential-file', credential, '--author', 'operator', '--text-file', missing])
+        self.assertEqual((code, out, last_json(err)['code']), (2, '', 'text_file_unreadable'))
+        self.assertNotIn(missing, err)
+        self.assertEqual(FakeV2.calls, [])
+
     def test_post_refusals(self):
         credential = self.private_file('credential', TOKEN)
         shared = self.private_file('shared', TOKEN, mode=0o640)
