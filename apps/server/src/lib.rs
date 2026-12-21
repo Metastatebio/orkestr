@@ -21,6 +21,8 @@ mod tracker;
 mod whatsapp;
 #[cfg(unix)]
 pub use whatsapp::automatic_reply_transport;
+#[cfg(unix)]
+pub use whatsapp::route as whatsapp_route;
 
 pub use capability::google_registry_metadata;
 pub use capability::mcp_oauth::import_v1 as import_v1_mcp_oauth;

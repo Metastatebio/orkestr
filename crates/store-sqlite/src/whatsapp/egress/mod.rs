@@ -14,8 +14,11 @@ use sqlx::{sqlite::SqliteRow, Row, SqliteConnection};
 use uuid::Uuid;
 
 pub use attachment::AttachmentClaim;
-pub use evidence::{CorrelatedOutcome, DeliveryState, ProviderAck};
+pub use evidence::{AckCorrelation, CorrelatedOutcome, DeliveryState, ProviderAck};
 pub use queue::{FileCustody, ReplyPart};
+#[cfg(test)]
+pub(crate) use sender::TEST_UNKNOWN_RELEASE_TIMEOUT_MS;
+pub(in crate::whatsapp) use sender::{install_sender, retire_sender};
 pub use sender::{Dispatch, PendingDispatch, SenderPeer, SenderStatus};
 
 const MAX_FRAME: usize = 256 * 1024;

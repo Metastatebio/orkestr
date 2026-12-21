@@ -69,6 +69,7 @@ pub use restricted::{
 };
 pub use sidebar::{EventTime, SidebarConversation, SidebarConversations};
 pub use whatsapp::egress as whatsapp_egress;
+pub use whatsapp::switch as whatsapp_switch;
 pub use whatsapp_chats::WhatsAppChatIdentity;
 #[path = "runtime_support/fixture_runtime/mod.rs"]
 pub mod fixture_runtime;

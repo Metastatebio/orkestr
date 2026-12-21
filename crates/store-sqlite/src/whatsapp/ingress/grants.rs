@@ -1,4 +1,5 @@
 use super::*;
+use crate::whatsapp::{egress::SenderPeer, switch::owner::retire_stale_sender};
 
 pub struct AccountGrant<'a> {
     pub account_id: &'a str,
@@ -85,6 +86,26 @@ impl Store {
 
     /// Issue a new fence for an authenticated peer. Core owns epoch allocation.
     pub async fn begin_whatsapp_session(&self, peer_id: &str, account_id: &str) -> Result<u64> {
+        self.begin_whatsapp_session_inner(peer_id, account_id, false)
+            .await
+    }
+
+    /// The local leaf shares one fence for inbound events and send evidence.
+    pub async fn begin_whatsapp_leaf_session(
+        &self,
+        peer_id: &str,
+        account_id: &str,
+    ) -> Result<u64> {
+        self.begin_whatsapp_session_inner(peer_id, account_id, true)
+            .await
+    }
+
+    async fn begin_whatsapp_session_inner(
+        &self,
+        peer_id: &str,
+        account_id: &str,
+        leaf: bool,
+    ) -> Result<u64> {
         let mut tx = self.pool.begin_with("BEGIN IMMEDIATE").await.map_err(db)?;
         let previous: String = sqlx::query_scalar(
             "SELECT session_epoch FROM whatsapp_transport_accounts WHERE account_id=? AND peer_id=? AND enabled=1",
@@ -96,14 +117,34 @@ impl Store {
         .map_err(db)?
         .ok_or(StoreError::NotFound)?;
         let epoch = next(&previous)?;
+        let sender = leaf && sqlx::query_scalar(
+            "SELECT EXISTS(SELECT 1 FROM whatsapp_sender_accounts WHERE account_id=? AND owner_kind='core')",
+        ).bind(account_id).fetch_one(&mut *tx).await.map_err(db)?;
+        if sender {
+            retire_stale_sender(&mut tx, account_id).await?;
+        }
         sqlx::query("UPDATE whatsapp_transport_accounts SET session_epoch=?,session_active=1 WHERE account_id=?")
             .bind(&epoch)
             .bind(account_id)
             .execute(&mut *tx)
             .await
             .map_err(db)?;
+        let epoch = counter(&epoch)?;
+        if sender {
+            let epoch = i64::try_from(epoch).map_err(|_| StoreError::Unavailable)?;
+            crate::whatsapp::egress::install_sender(
+                &mut tx,
+                &SenderPeer {
+                    account_id: account_id.to_owned(),
+                    grant_id: peer_id.to_owned(),
+                    epoch,
+                },
+            )
+            .await
+            .map_err(|_| StoreError::Unavailable)?;
+        }
         tx.commit().await.map_err(db)?;
-        counter(&epoch)
+        Ok(epoch)
     }
 
     /// Create a paused binding. Its physical scope and Core destination are immutable.
