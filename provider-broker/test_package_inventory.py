@@ -151,20 +151,34 @@ for entry in sys.argv[1:]:
     assert Path(module.__file__).resolve() == package / path, (name, module.__file__)
 """, *(f"{name}={path}" for name, path in imports.items()))
 
-                # Preserve the generated scripts' imports and binding, stopping at main.
-                for module in ("broker", "controller"):
-                    with (package / f"codex_bounded/{module}.py").open("a") as stream:
-                        stream.write(
-                            "\n\ndef main(root, *args):\n"
-                            "    import json\n"
-                            f"    print(json.dumps([{module!r}, str(root), list(args)]))\n"
-                        )
                 for filename, (content, argv, expected) in wrappers.items():
                     with self.subTest(wrapper=filename):
                         script = package / filename
                         script.write_bytes(content)
-                        output = self.run_isolated(package, str(script), *argv)
                         target = "controller" if filename == "controller.py" else "broker"
+                        output = self.run_isolated(package, "-c", """
+from importlib import import_module
+from inspect import signature
+import json
+from pathlib import Path
+from runpy import run_path
+import sys
+
+target, script, *argv = sys.argv[1:]
+sys.path.insert(0, str(Path.cwd()))
+module = import_module(f"codex_bounded.{target}")
+main = module.main
+assert callable(main), f"{module.__name__}.main is not callable"
+main_signature = signature(main)
+
+def record_call(root, *args):
+    main_signature.bind(root, *args)
+    print(json.dumps([target, str(root), list(args)]))
+
+module.main = record_call
+sys.argv = [script, *argv]
+run_path(script, run_name="__main__")
+""", target, str(script), *argv)
                         self.assertEqual(json.loads(output), [target, str(package), expected])
 
 
