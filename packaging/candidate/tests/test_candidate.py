@@ -2,8 +2,9 @@
 import hashlib
 import io
 import json
-from pathlib import Path
+from pathlib import Path, PurePosixPath
 import sys
+import tarfile
 import tempfile
 from types import SimpleNamespace
 import unittest
@@ -239,3 +240,36 @@ class CandidateTests(unittest.TestCase):
         b=archive.archive(self.root/'candidate',self.root/'b.tar.gz')
         self.assertEqual(a,b)
         with self.assertRaises(RuntimeError):archive.archive(self.root/'candidate',self.root/'a.tar.gz')
+
+
+    def test_archive_has_normalized_entry_types_and_modes(self):
+        import archive
+
+        manifest = self.assemble()
+        root = self.root / 'candidate'
+        output = self.root / 'candidate.tar.gz'
+        archive.archive(root, output)
+
+        files = {f'candidate/{name}' for name in manifest['files']} | {'candidate/candidate.json'}
+        directories = {
+            str(parent) for name in files for parent in PurePosixPath(name).parents
+            if len(parent.parts) > 1
+        }
+        executables = {
+            'candidate/native/bin/orkestr-v2',
+            'candidate/native/server/orkestr-v2-server',
+            'candidate/docker/server',
+        }
+        self.assertLessEqual(executables, files)
+        with tarfile.open(output, 'r:gz') as envelope:
+            entries = envelope.getmembers()
+            self.assertCountEqual([entry.name for entry in entries], files | directories)
+            for entry in entries:
+                with self.subTest(entry=entry.name):
+                    if entry.name in directories:
+                        self.assertTrue(entry.isdir())
+                        self.assertEqual(entry.mode, 0o755)
+                    else:
+                        self.assertTrue(entry.isfile())
+                        self.assertEqual(entry.mode, 0o755 if entry.name in executables else 0o644)
+                    self.assertEqual((entry.uid, entry.gid, entry.mtime), (0, 0, 0))
