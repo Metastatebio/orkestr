@@ -959,6 +959,56 @@ class DispatchTests(unittest.TestCase):
 
 
 class CoreCallTests(unittest.TestCase):
+    def claimed_call(self, core_call, run):
+        temporary = tempfile.TemporaryDirectory()
+        self.addCleanup(temporary.cleanup)
+        root = Path(temporary.name)
+        snapshot = SimpleNamespace(directory=root / 'snapshot', retained=False)
+        snapshot.directory.mkdir()
+        capability = 'orkestr.coordinator-lanes'
+        package = SimpleNamespace(
+            id=capability, version=VERSION, evidence=evidence(),
+            operation=lambda name: {'name': name},
+            schema=lambda _: {'type': 'object', 'additionalProperties': False},
+            snapshot=lambda *_: snapshot,
+        )
+        claim = {
+            'id': '55555555-5555-4555-8555-555555555555', 'owner': OWNER,
+            'conversation': CONVERSATION, 'capability': capability, 'operation': 'read',
+            'arguments': {}, 'package': package.evidence,
+            'deadline_ms': int(time.time() * 1000) + 60_000,
+            'claim': '66666666-6666-4666-8666-666666666666',
+        }
+        core = SimpleNamespace(core_call=core_call)
+        runner = SimpleNamespace(prepare=lambda *_: SimpleNamespace(), run=run)
+        installed = SimpleNamespace(get=lambda *_: package)
+        service = gateway.Gateway(core, installed, runner, gateway.Audit(root / 'audit'))
+        return service, claim
+
+    def test_claim_returning_during_shutdown_settles_as_cancelled(self):
+        settlements = []
+        launched = []
+
+        def core_call(path, value):
+            if path == gateway.CORE_CALL_CLAIM:
+                # Close starts while the claim request is still in flight.
+                service.close()
+                return {'claim': claim}
+            settlements.append((path, value))
+            return {'settled': True}
+
+        def run(plan, snapshot, invocation, conversation, arguments, deadline, job):
+            gateway.require(not job.cancelled.is_set(), 'capability_call_cancelled')
+            launched.append(invocation)
+            return 'succeeded', {}
+
+        service, claim = self.claimed_call(core_call, run)
+        service.run_core_call()
+        self.assertEqual(launched, [])
+        self.assertEqual(settlements, [(gateway.CORE_CALL_SETTLE, {
+            'id': claim['id'], 'claim': claim['claim'], 'outcome': 'cancelled', 'result': None,
+        })])
+
     def test_core_call_poller_starts_and_joins_with_gateway(self):
         claimed = threading.Event()
         journal_closed = threading.Event()

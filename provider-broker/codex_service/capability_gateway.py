@@ -1552,6 +1552,7 @@ class Gateway:
                 self.core_call_job = job
             outcome, result = 'failed', None
             try:
+                require(not job.cancelled.is_set(), 'capability_call_cancelled')
                 package = self.installed.get(claim['capability'], claim['package'].get('version'))
                 require(package.evidence == claim['package'], 'capability_package_custody')
                 operation = package.operation(claim['operation'])['name']
@@ -1568,9 +1569,11 @@ class Gateway:
                                   invocation=invocation, outcome='dispatching', reason=None, duration_ms=0)
                 outcome, result = self.runner.run(plan, snapshot, invocation, conversation,
                                                   canonical(claim['arguments']), deadline, job)
-            except (OSError, Refused, subprocess.SubprocessError):
+            except (OSError, Refused, subprocess.SubprocessError) as error:
                 if job.dispatched and unit_name(invocation) in self.runner.unconfirmed:
                     return
+                if reason_of(error) == 'capability_call_cancelled':
+                    outcome = 'cancelled'
             if result is not None and len(canonical(result)) > MAX_CORE_CALL_RESULT:
                 outcome, result = 'failed', None
             settlement = {'id': invocation, 'claim': claim_id, 'outcome': outcome, 'result': result}
