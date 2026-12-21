@@ -4,16 +4,24 @@
   "query_strings": {
     "accepted": [
       {"method": "GET", "path": "", "query": "after=0&limit=1"},
-      {"method": "GET", "path": "/events", "query": "after=7&limit=100"},
-      {"method": "GET", "path": "/execution", "query": "run_id={uuid}"},
-      {"method": "GET", "path": "/fast/execution", "query": "run_id={uuid}"},
+      {"method": "GET", "path": "/events", "query": "after=0&limit=100"},
+      {"method": "GET", "path": "/execution", "query": "run_id={uuid}", "core_status": 404, "core_fields": {"code": "not_found"}},
+      {"method": "GET", "path": "/fast/execution", "query": "run_id={uuid}", "core_status": 404, "core_fields": {"code": "not_found"}},
       {"method": "GET", "path": "/accepted-results", "query": "after_sequence=0&limit=20"},
-      {"method": "GET", "path": "/held-inputs", "query": "after_sequence=0&limit=1&message_id={uuid}"},
+      {"method": "GET", "path": "/held-inputs", "query": "after_sequence=0&limit=1", "core_fields": {"held": [], "next_after_sequence": null}},
+      {"method": "GET", "path": "/held-inputs", "query": "message_id={uuid}", "core_fields": {"held": [], "next_after_sequence": null}},
       {"method": "GET", "path": "/timer-inputs", "query": "after_sequence=0&limit=10&include=ledger"},
-      {"method": "GET", "path": "/settings", "query": "include_goal_footer=true&include_default_model=true"},
+      {"method": "GET", "path": "/settings", "query": "include_goal_footer=true", "core_fields": {"goal_footer": true}, "core_omits": ["default_model"]},
+      {"method": "GET", "path": "/settings", "query": "include_default_model=true", "core_omits": ["goal_footer"]},
       {"method": "GET", "path": "/timer-digests", "query": "limit=1"},
       {"method": "GET", "path": "/posts", "query": "pending=true&limit=2"},
       {"method": "GET", "path": "/thread-ask-inputs", "query": "after_sequence=0&limit=10"}
+    ],
+    "core_refused": [
+      {"method": "GET", "path": "/held-inputs", "query": "after_sequence=0&limit=1&message_id={uuid}", "core_status": 400, "core_fields": {"code": "invalid_query"}}
+    ],
+    "core_ignores": [
+      {"method": "GET", "path": "/settings", "query": "include_goal_footer=true&include_default_model=true", "core_omits": ["goal_footer", "default_model"]}
     ],
     "adapter_refused": [
       {"method": "GET", "path": "/events", "query": "after=0&after=1"},

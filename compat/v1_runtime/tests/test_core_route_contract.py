@@ -67,7 +67,7 @@ class CoreRouteContractTests(unittest.TestCase):
                 suffix = (route["path"] + "?" + route["query"]).replace("{uuid}", SAMPLE)
                 method = route["method"]
                 with self.subTest(kind=kind, method=method, suffix=suffix):
-                    if kind == "accepted":
+                    if kind != "adapter_refused":
                         self.assertEqual(RustClient._path(client, method, suffix), client.prefix + suffix)
                     else:
                         with self.assertRaises(ClientError) as error:

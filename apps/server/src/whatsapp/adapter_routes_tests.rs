@@ -1,5 +1,6 @@
 //! Core routes every conversation route the WhatsApp adapter may call. The
 //! adapter tests keep the same contract equal to the adapter's allowlist.
+use crate::conversation_resources_http::tests::{case, send};
 use crate::timer_capabilities_http::tests::fixture;
 use axum::body::{to_bytes, Body};
 use axum::http::{header, Request};
@@ -63,28 +64,73 @@ async fn core_routes_every_adapter_conversation_route() {
 }
 
 #[tokio::test]
-async fn adapter_query_strings_reach_the_same_core_routes() {
-    let case = fixture::running(false).await;
+async fn adapter_query_strings_have_the_documented_core_outcomes() {
+    let case = case().await;
+    let (status, body) = send(
+        &case.state,
+        "PUT",
+        &case.path("/settings?include_goal_footer=true"),
+        &[&case.auth()],
+        r#"{"expected_revision":0,"provider":"codex","honor_no_reply":true,"goal_footer":true}"#,
+    )
+    .await;
+    assert_eq!((status, body["goal_footer"].as_bool()), (200, Some(true)));
+
     let contract: Value = serde_json::from_str(CONTRACT).unwrap();
-    let prefix = contract["prefix"]
-        .as_str()
-        .unwrap()
-        .replace("{id}", &case.conversation.to_string());
-    for route in contract["query_strings"]["accepted"].as_array().unwrap() {
-        let method = route["method"].as_str().unwrap();
-        let bare = format!("{prefix}{}", route["path"].as_str().unwrap());
-        let query = route["query"]
-            .as_str()
-            .unwrap()
-            .replace("{uuid}", &case.conversation.to_string());
-        let with_query = format!("{bare}?{query}");
-        let (baseline, _) = unauthenticated(&case.state, method, &bare).await;
-        let (status, body) = unauthenticated(&case.state, method, &with_query).await;
-        assert_eq!(status, baseline, "{method} {with_query}: {body}");
-        assert!(
-            status != 405 && !(status == 404 && body["message"] == "Endpoint not found"),
-            "{method} {with_query}: {status} {body}"
-        );
+    let sample = uuid::Uuid::new_v4().to_string();
+    for kind in ["accepted", "core_refused", "core_ignores"] {
+        for route in contract["query_strings"][kind].as_array().unwrap() {
+            let resource = route["path"].as_str().unwrap();
+            let query = route["query"].as_str().unwrap().replace("{uuid}", &sample);
+            let path = case.path(&format!("{resource}?{query}"));
+            let request = Request::builder()
+                .method(route["method"].as_str().unwrap())
+                .uri(&path)
+                .header(header::HOST, "127.0.0.1:19882")
+                .header(
+                    header::COOKIE,
+                    format!("orkestr_v2_session={}", case.cookie),
+                )
+                .body(Body::empty())
+                .unwrap();
+            let response = crate::router(case.state.clone())
+                .oneshot(request)
+                .await
+                .unwrap();
+            assert_eq!(
+                u64::from(response.status().as_u16()),
+                route["core_status"].as_u64().unwrap_or(200),
+                "{kind} {path}",
+            );
+            if resource == "/events" {
+                assert_eq!(
+                    response.headers()[header::CONTENT_TYPE],
+                    "text/event-stream"
+                );
+                continue;
+            }
+            let bytes = to_bytes(response.into_body(), 1 << 20).await.unwrap();
+            let value: Value = serde_json::from_slice(&bytes).unwrap();
+            if let Some(fields) = route["core_fields"].as_object() {
+                for (field, expected) in fields {
+                    assert_eq!(value.get(field), Some(expected), "{kind} {path}: {field}");
+                }
+            }
+            if let Some(fields) = route["core_omits"].as_array() {
+                for field in fields {
+                    assert!(
+                        value.get(field.as_str().unwrap()).is_none(),
+                        "{kind} {path}: {value}"
+                    );
+                }
+            }
+            if query == "include_default_model=true" {
+                assert_eq!(
+                    value["default_model"],
+                    orkestr_v2_store_sqlite::codex_default_model()
+                );
+            }
+        }
     }
     case.finish().await;
 }
