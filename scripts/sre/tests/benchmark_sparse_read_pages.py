@@ -1,4 +1,8 @@
-"""Measure index candidates for bounded capability read pages in synthetic SQLite."""
+"""Measure event-selection work for bounded read pages in synthetic SQLite.
+
+The fixture mirrors the production candidate scan and cursor edge. It excludes
+message and result joins, JSON projections and cursor encoding.
+"""
 
 from collections import Counter
 import json
@@ -8,10 +12,12 @@ import time
 BUDGET = 2_000
 LIMIT = 8
 CUTOFF = 1_767_225_600  # 2026-01-01T00:00:00Z
+SPARSE_COUNT = 24_000
+DENSE_COUNTS = (24_000, 240_000)
 SCHEMA = """
 CREATE TABLE events (
-    sequence INTEGER PRIMARY KEY, owner_id TEXT, conversation_id TEXT,
-    kind TEXT, schema_version INTEGER, occurred_at TEXT
+    sequence INTEGER PRIMARY KEY, id TEXT, owner_id TEXT, conversation_id TEXT,
+    message_id TEXT, kind TEXT, schema_version INTEGER, occurred_at TEXT
 );
 CREATE INDEX events_chat_sequence ON events(conversation_id, sequence);
 CREATE INDEX capability_read_inputs ON events(conversation_id, sequence)
@@ -24,7 +30,7 @@ QUERIES = {
         "kind='message_accepted' AND unixepoch(occurred_at,'subsec')>=:cutoff",
         'fixture_input_time',
         """CREATE INDEX fixture_input_time ON events
-            (owner_id, conversation_id, unixepoch(occurred_at,'subsec'), sequence)
+            (owner_id, conversation_id, sequence, unixepoch(occurred_at,'subsec'))
             WHERE kind='message_accepted'""",
     ),
     'accepted_results': (
@@ -39,19 +45,21 @@ QUERIES = {
 }
 
 
-def fixture(db):
+def fixture(db, count=SPARSE_COUNT, *, dense=False):
     db.executescript(SCHEMA)
-    rows = []
-    for seq in range(1, 24_001):
-        owner = 'other-owner' if seq % 17 == 0 else 'fixture-owner'
-        chat = 'other-chat' if seq % 19 == 0 else 'fixture-chat'
-        accepted = seq % 3991 == 0 or 20_600 <= seq < 20_670
-        kind = 'execution_accepted' if accepted else 'message_accepted'
-        recent = seq % 3277 == 0 or 16_600 <= seq < 16_670
-        stamp = '2026-01-02T00:00:00.001Z' if recent else '2025-12-31T23:59:59.999Z'
-        schema = 8 if seq % 13 == 0 else 9
-        rows.append((seq, owner, chat, kind, schema, stamp))
-    db.executemany('INSERT INTO events VALUES (?,?,?,?,?,?)', rows)
+
+    def rows():
+        for seq in range(1, count + 1):
+            owner = 'other-owner' if not dense and seq % 17 == 0 else 'fixture-owner'
+            chat = 'other-chat' if not dense and seq % 19 == 0 else 'fixture-chat'
+            accepted = not dense and (seq % 3991 == 0 or 20_600 <= seq < 20_670)
+            kind = 'execution_accepted' if accepted else 'message_accepted'
+            recent = dense or seq % 3277 == 0 or 16_600 <= seq < 16_670
+            stamp = '2026-01-02T00:00:00.001Z' if recent else '2025-12-31T23:59:59.999Z'
+            schema = 8 if seq % 13 == 0 else 9
+            yield (seq, f'event-{seq}', owner, chat, f'message-{seq}', kind, schema, stamp)
+
+    db.executemany('INSERT INTO events VALUES (?,?,?,?,?,?,?,?)', rows())
     db.commit()
 
 
@@ -69,8 +77,9 @@ def measure(db, sql, params, work, label):
 
 def page_sql(case, indexed):
     sequence_index, kinds, predicate, result_index, _ = QUERIES[case]
-    scan = f"""SELECT sequence, owner_id, kind, schema_version, occurred_at
-                 FROM events INDEXED BY {sequence_index}
+    scan_index = f'INDEXED BY {sequence_index}' if kinds else ''
+    scan = f"""SELECT id,sequence,owner_id,conversation_id,message_id,occurred_at,kind,schema_version
+                 FROM events {scan_index}
                 WHERE conversation_id=:chat AND sequence<:before {kinds}
                 ORDER BY sequence DESC LIMIT :budget"""
     projection = 'FROM candidates WHERE owner_id=:owner'
@@ -79,24 +88,28 @@ def page_sql(case, indexed):
             WHERE owner_id=:owner AND conversation_id=:chat AND sequence<:before
               AND sequence>=(SELECT sequence FROM edge)"""
     return f"""WITH candidates AS MATERIALIZED ({scan}),
-        edge AS MATERIALIZED (SELECT min(sequence) AS sequence FROM candidates),
+        edge AS MATERIALIZED (SELECT sequence FROM candidates ORDER BY sequence ASC LIMIT 1),
         items AS MATERIALIZED (SELECT sequence {projection} AND {predicate}
                                ORDER BY sequence DESC LIMIT :fetch)
         SELECT sequence, 1 FROM items
         UNION ALL
         SELECT edge.sequence, 0 FROM edge
         WHERE (SELECT count(*) FROM candidates)=:budget AND EXISTS(
-          SELECT 1 FROM events INDEXED BY {sequence_index}
+          SELECT 1 FROM events {scan_index}
           WHERE conversation_id=:chat AND sequence<edge.sequence {kinds}
         )
         ORDER BY 1 DESC"""
 
 
+def page_params(owner, chat, before):
+    return {'owner': owner, 'chat': chat, 'before': before, 'cutoff': CUTOFF,
+            'budget': BUDGET, 'fetch': LIMIT + 1}
+
+
 def read_pages(db, case, indexed, owner, chat):
     sql = page_sql(case, indexed)
     work, pages = Counter(), []
-    params = {'owner': owner, 'chat': chat, 'before': 24_001, 'cutoff': CUTOFF,
-              'budget': BUDGET, 'fetch': LIMIT + 1}
+    params = page_params(owner, chat, SPARSE_COUNT + 1)
     plan = [row[3] for row in db.execute('EXPLAIN QUERY PLAN ' + sql, params)]
     while True:
         previous_total = work['vm_steps']
@@ -156,12 +169,42 @@ def benchmark(db, case):
     assert any(not items and resume is not None for items, _, resume in before_pages), before_pages
     assert any(after is not None for _, after, _ in before_pages), before_pages
     print(json.dumps({
-        'case': case, 'pages': len(before_pages), 'scopes_checked': len(scopes),
+        'case': case, 'measurement': 'event selection only',
+        'pages': len(before_pages), 'scopes_checked': len(scopes),
         'baseline': {'plan': before_plan, **before_work},
         'candidate': {'plan': after_plan, **after_work},
         'scratch_index_bytes': added_pages * db.execute('PRAGMA page_size').fetchone()[0],
         'scratch_create_ms': round(build_ms, 2), 'scratch_drop_ms': round(drop_ms, 2),
     }, sort_keys=True))
+
+
+def benchmark_dense_inputs():
+    case = 'newest_inputs'
+    _, _, _, index, create = QUERIES[case]
+    samples = []
+    for count in DENSE_COUNTS:
+        with sqlite3.connect(':memory:') as db:
+            fixture(db, count, dense=True)
+            params = page_params('fixture-owner', 'fixture-chat', count + 1)
+            work = Counter()
+            baseline = measure(db, page_sql(case, False), params, work, 'baseline')
+            db.execute(create)
+            sql = page_sql(case, True)
+            plan = [row[3] for row in db.execute('EXPLAIN QUERY PLAN ' + sql, params)]
+            assert any(index in line and 'sequence>?' in line and 'sequence<?' in line
+                       for line in plan), plan
+            candidate = measure(db, sql, params, work, 'candidate')
+            assert baseline == candidate
+            assert [sequence for sequence, item in candidate if item] == list(
+                range(count, count - LIMIT - 1, -1))
+            samples.append(dict(work))
+            print(json.dumps({'case': 'dense_newest_inputs_first_page', 'events': count,
+                              'measurement': 'event selection only',
+                              'vm_steps': dict(work)}, sort_keys=True))
+    for arm in samples[0]:
+        # A taller B-tree can change seek cost slightly. The VM work must not
+        # scale with the number of matching timestamps outside the page.
+        assert samples[-1][arm] <= samples[0][arm] + 100, samples
 
 
 def main():
@@ -174,6 +217,7 @@ def main():
         fixture(db)
         for case in QUERIES:
             benchmark(db, case)
+    benchmark_dense_inputs()
 
 
 if __name__ == '__main__':
