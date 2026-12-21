@@ -21,7 +21,13 @@ impl Store {
         }
         let proposing_chat = proposal.proposing_chat.as_ref().map(ToString::to_string);
         let previous = current(&mut tx, &owner, &manifest.id).await?;
-        let tier = tier(manifest, proposing_chat.as_deref(), previous.as_ref())?;
+        let kind_change = kind_changes(&mut tx, &owner.to_string(), manifest).await?;
+        let tier = tier(
+            manifest,
+            proposing_chat.as_deref(),
+            previous.as_ref(),
+            kind_change,
+        )?;
         let seq: i64 = sqlx::query_scalar(
             "INSERT INTO capability_versions(owner_id,capability_id,version,manifest,manifest_sha256,proposing_conversation_id,required_tier,lifecycle)
              VALUES(?,?,?,?,?,?,?,'proposed') ON CONFLICT(owner_id,capability_id,version) DO NOTHING RETURNING seq",
@@ -157,10 +163,12 @@ impl Store {
                 ) =>
             {
                 let previous = current(tx, owner, id).await?;
+                let kind_change = kind_changes(tx, &owner.to_string(), manifest).await?;
                 let tier = tier(
                     manifest,
                     row.proposing_conversation_id.as_deref(),
                     previous.as_ref(),
+                    kind_change,
                 )?;
                 let scope = approved_permissions(manifest)?;
                 // Core alone records the approval scope and its provenance.
@@ -392,10 +400,38 @@ impl Store {
     }
 }
 
+/// Whether any other version of this capability ID, in any lifecycle state, declares a
+/// different kind. Every version of an ID shares its state directory, and a retired
+/// version's state stays on disk, so a kind change could hand one kind's state (for
+/// example a confined watcher's copy of host evidence) to a chat-invoked tool.
+async fn kind_changes(
+    tx: &mut Transaction<'_, Sqlite>,
+    owner: &str,
+    manifest: &ManifestV1,
+) -> Result<bool> {
+    let others: Vec<String> = sqlx::query_scalar(
+        "SELECT manifest FROM capability_versions WHERE owner_id=? AND capability_id=? AND version<>?",
+    )
+    .bind(owner)
+    .bind(manifest.id.as_str())
+    .bind(manifest.version.as_str())
+    .fetch_all(&mut **tx)
+    .await
+    .map_err(unavailable)?;
+    for raw in others {
+        let other: CapabilityManifest = serde_json::from_str(&raw).map_err(unavailable)?;
+        if std::mem::discriminant(&other.v1().kind) != std::mem::discriminant(&manifest.kind) {
+            return Ok(true);
+        }
+    }
+    Ok(false)
+}
+
 fn tier(
     manifest: &ManifestV1,
     proposing_chat: Option<&str>,
     previous: Option<&VersionRow>,
+    kind_change: bool,
 ) -> Result<ReviewTier> {
     let previous = previous.map(VersionRow::manifest).transpose()?;
     let new_secret = manifest.secrets.iter().any(|name| {
@@ -433,7 +469,8 @@ fn tier(
         })
         .max()
         .unwrap_or(ReviewTier::T0);
-    if new_secret || declared_tier == ReviewTier::T2 {
+    // A kind change between versions of one ID always needs the owner.
+    if new_secret || kind_change || declared_tier == ReviewTier::T2 {
         return Ok(ReviewTier::T2);
     }
     let proposing_scope = proposing_chat.map(|chat| format!("chat:{chat}"));
@@ -650,7 +687,18 @@ async fn install(
     now: i64,
 ) -> Result<()> {
     let review: ReviewEvidence = parse_json(row.review.as_deref().ok_or(EVIDENCE)?)?;
-    let tier = tier(manifest, row.proposing_conversation_id.as_deref(), previous)?;
+    let owner: String = sqlx::query_scalar("SELECT owner_id FROM capability_versions WHERE seq=?")
+        .bind(row.seq)
+        .fetch_one(&mut **tx)
+        .await
+        .map_err(unavailable)?;
+    let kind_change = kind_changes(tx, &owner, manifest).await?;
+    let tier = tier(
+        manifest,
+        row.proposing_conversation_id.as_deref(),
+        previous,
+        kind_change,
+    )?;
     if row.required_tier < tier as i64
         || !matches_review(&review, row, tier)
         || evidence.version != manifest.version

@@ -1944,3 +1944,78 @@ async fn the_six_switched_packages_review_at_t1_without_the_owner() {
     }
     store.close().await;
 }
+
+#[tokio::test]
+async fn a_kind_change_between_versions_needs_the_owner() {
+    let (_scratch, store, chat, _owner) = fixture().await;
+    let stateful = |kind: &str, id: &str, sequence: u64, permissions: Value| {
+        edited(&shaped(&chat, kind, id, sequence, permissions), |body| {
+            body["state"] = json!({"path": format!("/var/lib/orkestr/cap/{id}"), "backup": true});
+        })
+    };
+    // A confined watcher that could copy host evidence into its state directory.
+    let watcher = stateful(
+        "watcher",
+        "probe.carry",
+        7200,
+        json!(["core:read:fixture", "fs:read:fixture-evidence"]),
+    );
+    let proposed = store.propose_capability(BROWSER, &watcher).await.unwrap();
+    assert_eq!(proposed.required_tier, ReviewTier::T1);
+    // Later host-tool versions of the same ID would get that state directory and are
+    // each T1 on their own permissions; the kind change makes them T2.
+    for (sequence, permissions) in [
+        (7201, json!(["net:egress:fixture-site"])),
+        (7202, json!(["core:deliver:operator-alert"])),
+    ] {
+        let tool = stateful("host_tool", "probe.carry", sequence, permissions);
+        let proposed = store.propose_capability(BROWSER, &tool).await.unwrap();
+        assert_eq!(proposed.required_tier, ReviewTier::T2, "{sequence}");
+        assert!(matches!(
+            review_t1(&store, &tool, &proposed, sequence, |_| ()).await,
+            Err(EVIDENCE)
+        ));
+    }
+    // The earlier watcher now has other-kind versions too, so its review needs the owner.
+    assert!(matches!(
+        review_t1(&store, &watcher, &proposed, 7200, |_| ()).await,
+        Err(EVIDENCE)
+    ));
+    // The reverse order is refused the same way.
+    let tool = stateful(
+        "host_tool",
+        "probe.reverse",
+        7210,
+        json!(["core:deliver:operator-alert"]),
+    );
+    let proposed = store.propose_capability(BROWSER, &tool).await.unwrap();
+    assert_eq!(proposed.required_tier, ReviewTier::T1);
+    let watcher = stateful(
+        "watcher",
+        "probe.reverse",
+        7211,
+        json!(["core:read:fixture", "fs:read:fixture-evidence"]),
+    );
+    let proposed = store.propose_capability(BROWSER, &watcher).await.unwrap();
+    assert_eq!(proposed.required_tier, ReviewTier::T2);
+    // Versions that keep their kind keep their tier.
+    let next = stateful(
+        "watcher",
+        "probe.same",
+        7220,
+        json!(["core:read:fixture", "fs:read:fixture-evidence"]),
+    );
+    store.propose_capability(BROWSER, &next).await.unwrap();
+    let later = stateful(
+        "watcher",
+        "probe.same",
+        7221,
+        json!(["core:read:fixture", "fs:read:fixture-evidence"]),
+    );
+    let proposed = store.propose_capability(BROWSER, &later).await.unwrap();
+    assert_eq!(proposed.required_tier, ReviewTier::T1);
+    review_t1(&store, &later, &proposed, 7221, |_| ())
+        .await
+        .unwrap();
+    store.close().await;
+}
