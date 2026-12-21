@@ -6,6 +6,7 @@ import os
 import re
 import secrets
 import stat
+import unicodedata
 import uuid
 from enum import IntEnum
 from pathlib import Path
@@ -322,6 +323,42 @@ def accept_plan_snapshots(params):
 def identifier(value):
     return isinstance(value, str) and 0 < len(value) <= 512
 
+
+
+def tool_request_id(value):
+    # Codex numbers server requests from 0 in each app-server process.
+    return (type(value) is int and 0 <= value < 2**53) or (
+        isinstance(value, str) and 0 < len(value.encode()) <= 128
+        and not any(unicodedata.category(char) == 'Cc' for char in value)
+    )
+
+
+def validate_tool_result(frame, pending_id):
+    exact(frame, ('id', 'result'))
+    require(tool_request_id(pending_id) and type(frame['id']) is type(pending_id)
+            and frame['id'] == pending_id)
+    result = frame['result']
+    exact(result, ('contentItems', 'success'))
+    require(type(result['success']) is bool)
+    items = result['contentItems']
+    require(isinstance(items, list) and len(items) == 1)
+    exact(items[0], ('type', 'text'))
+    text = items[0]['text']
+    require(items[0]['type'] == 'inputText' and isinstance(text, str) and len(text.encode()) <= 8192)
+    return {'id': pending_id, 'result': {'contentItems': [{'type': 'inputText', 'text': text}],
+                                        'success': result['success']}}
+
+
+def validate_tool_submission(envelope, owned_handle, pending_id):
+    """Validate the outer tool-result frame without granting tool authority."""
+    exact(envelope, ('id', 'method', 'params'))
+    require(tool_request_id(envelope['id']) and envelope['method'] == 'ToolResult')
+    params = envelope['params']
+    exact(params, ('owned_handle', 'frame'))
+    require(identifier(owned_handle) and params['owned_handle'] == owned_handle)
+    frame = validate_tool_result(params['frame'], pending_id)
+    return {'id': envelope['id'], 'method': 'ToolResult',
+            'params': {'owned_handle': owned_handle, 'frame': frame}}
 
 # Core stores at most this many bytes of one progress payload
 # (MAX_PROVIDER_PROGRESS_BYTES). A longer reply is cut, never refused: a refusal
