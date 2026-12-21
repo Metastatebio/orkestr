@@ -95,9 +95,15 @@ class CliError(RuntimeError):
         self.status, self.code = status, code
 
 
-class CoreRedirectHandler(request.HTTPRedirectHandler):
-    def redirect_request(self, req, fp, code, msg, headers, newurl):
-        return None
+class CoreResponseProcessor(request.HTTPErrorProcessor):
+    def http_response(self, req, response):
+        # Reject the response before urllib interprets its Location header.
+        if 300 <= response.status < 400:
+            raise error.HTTPError(req.full_url, response.status, response.reason,
+                                  response.headers, response)
+        return super().http_response(req, response)
+
+    https_response = http_response
 
 
 def refuse(code, exit_code, **fields):
@@ -150,7 +156,7 @@ def call(url, method, headers, body=None, timeout=30):
         headers['Content-Type'] = 'application/json'
     req = request.Request(url, data=data, method=method, headers=headers)
     try:
-        with request.build_opener(CoreRedirectHandler()).open(req, timeout=timeout) as response:
+        with request.build_opener(CoreResponseProcessor()).open(req, timeout=timeout) as response:
             raw = response.read()
             status = response.status
     except error.HTTPError as failure:

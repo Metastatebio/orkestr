@@ -24,6 +24,7 @@ TOKEN = 'ef' * 32
 class FakeV2(http.server.BaseHTTPRequestHandler):
     calls = []
     redirect_status = None
+    redirect_location = '/redirect-target'
 
     def log_message(self, *_):
         pass
@@ -38,7 +39,7 @@ class FakeV2(http.server.BaseHTTPRequestHandler):
 
     def _redirect(self):
         self.send_response(self.redirect_status)
-        self.send_header('Location', '/redirect-target')
+        self.send_header('Location', self.redirect_location)
         self.end_headers()
 
     def do_GET(self):
@@ -154,11 +155,12 @@ class ThinCliTests(unittest.TestCase):
             ('POST', 'posts', ['post', *common, '--credential-file', credential,
                                '--author', 'agent', '--text', 'Synthetic update']),
         )
-        for status in (302, 307):
+        for status, location in ((302, '/redirect-target'), (307, '/redirect-target'),
+                                 (302, 'http://[::1')):
             for method, route, argv in commands:
-                with self.subTest(status=status, method=method):
+                with self.subTest(status=status, method=method, location=location):
                     FakeV2.calls.clear()
-                    with patch.object(FakeV2, 'redirect_status', status):
+                    with patch.multiple(FakeV2, redirect_status=status, redirect_location=location):
                         code, out, err = run_cli(argv)
                     self.assertEqual([(call[0], call[1]) for call in FakeV2.calls],
                                      [(method, f'/api/v2/conversations/{CONVERSATION}/{route}')])
