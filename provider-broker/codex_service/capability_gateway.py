@@ -1626,7 +1626,8 @@ class Gateway:
                     require(reply == {'settled': True}, 'capability_settlement_unknown')
                     break
                 except Refused:
-                    if dispatch.millis() >= deadline:
+                    # Core can still record cancellation after the invocation deadline.
+                    if outcome != 'cancelled' and dispatch.millis() >= deadline:
                         break
         finally:
             with self.lock:

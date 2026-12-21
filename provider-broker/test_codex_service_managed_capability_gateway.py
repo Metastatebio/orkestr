@@ -1033,16 +1033,21 @@ class CoreCallTests(unittest.TestCase):
             return 'cancelled', None
 
         service, claim = self.claimed_call(core_call, run)
+        invocation_lifetime_s = 6
+        start_ms = claim['deadline_ms'] - invocation_lifetime_s * 1000
         worker = threading.Thread(target=service.run_core_call)
         service.workers.append(worker)
-        with patch.object(gateway.time, 'monotonic', lambda: clock.now):
+        with (patch.object(gateway.time, 'monotonic', lambda: clock.now),
+              patch.object(gateway.dispatch, 'millis', lambda: start_ms + int(clock.now * 1000))):
             worker.start()
             try:
                 self.assertTrue(running.wait(5))
             finally:
                 service.close()
+        self.assertGreaterEqual(settlements[0], invocation_lifetime_s)
+        self.assertLess(settlements[0], service.shutdown_deadline - gateway.SHUTDOWN_JOIN_MARGIN_S)
         self.assertEqual(len(settlements), 2)
-        self.assertLess(settlements[-1], 2 * gateway.STOP_BUDGET_S)
+        self.assertLess(settlements[-1], service.shutdown_deadline)
 
     def test_core_call_poller_starts_and_joins_with_gateway(self):
         claimed = threading.Event()
