@@ -78,7 +78,10 @@ enum Phase {
     Pending,
     /// The callback arrived and the exchange is running.
     Claimed,
-    Settled(Outcome),
+    Settled {
+        at: Instant,
+        outcome: Outcome,
+    },
 }
 
 struct Flow {
@@ -150,10 +153,20 @@ pub(crate) struct Flows {
 }
 
 impl Flows {
-    fn purge(flows: &mut HashMap<String, Flow>, now: Instant) {
+    fn make_room(flows: &mut HashMap<String, Flow>, now: Instant) {
         flows.retain(|_, flow| flow.expires + TOMBSTONE > now);
         if flows.len() >= MAX_FLOWS {
-            flows.retain(|_, flow| !matches!(flow.phase, Phase::Settled(_)));
+            let oldest = flows
+                .iter()
+                .filter_map(|(id, flow)| match &flow.phase {
+                    Phase::Settled { at, .. } => Some((*at, id)),
+                    _ => None,
+                })
+                .min()
+                .map(|(_, id)| id.clone());
+            if let Some(id) = oldest {
+                flows.remove(&id);
+            }
         }
     }
 
@@ -176,7 +189,7 @@ impl Flows {
             .map_or(0, |d| d.as_millis() as i64)
             + ttl.as_millis() as i64;
         let mut flows = self.flows.lock().ok()?;
-        Self::purge(&mut flows, now);
+        Self::make_room(&mut flows, now);
         if flows.len() >= MAX_FLOWS {
             return None;
         }
@@ -217,10 +230,13 @@ impl Flows {
             return Err(Rejection::Replayed);
         }
         if flow.expires <= now {
-            flow.phase = Phase::Settled(Outcome::Failed {
-                code: Rejection::Expired.code(),
-                tokens: TokenFate::NotIssued,
-            });
+            flow.phase = Phase::Settled {
+                at: now,
+                outcome: Outcome::Failed {
+                    code: Rejection::Expired.code(),
+                    tokens: TokenFate::NotIssued,
+                },
+            };
             return Err(Rejection::Expired);
         }
         flow.phase = Phase::Claimed;
@@ -238,7 +254,10 @@ impl Flows {
     pub(crate) fn settle(&self, id: &str, outcome: Outcome) {
         if let Ok(mut flows) = self.flows.lock() {
             if let Some(flow) = flows.get_mut(id) {
-                flow.phase = Phase::Settled(outcome);
+                flow.phase = Phase::Settled {
+                    at: Instant::now(),
+                    outcome,
+                };
             }
         }
     }
@@ -255,16 +274,15 @@ impl Flows {
             Phase::Pending if flow.expires <= now => ("expired", None),
             Phase::Pending => ("pending", None),
             Phase::Claimed => ("completing", None),
-            Phase::Settled(outcome @ Outcome::Granted { .. }) => ("granted", Some(outcome.clone())),
-            Phase::Settled(outcome @ Outcome::Denied { .. }) => ("denied", Some(outcome.clone())),
-            Phase::Settled(outcome @ Outcome::Failed { code, .. }) => (
-                if *code == Rejection::Expired.code() {
-                    "expired"
-                } else {
-                    "failed"
-                },
-                Some(outcome.clone()),
-            ),
+            Phase::Settled { outcome, .. } => {
+                let status = match outcome {
+                    Outcome::Granted { .. } => "granted",
+                    Outcome::Denied { .. } => "denied",
+                    Outcome::Failed { code, .. } if *code == Rejection::Expired.code() => "expired",
+                    Outcome::Failed { .. } => "failed",
+                };
+                (status, Some(outcome.clone()))
+            }
         };
         Some(View {
             status,
@@ -358,6 +376,58 @@ mod tests {
             flows.claim(&format!("ork2g1.{}", "A".repeat(43))).err(),
             Some(Rejection::Mismatch)
         );
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn starting_at_capacity_evicts_only_the_oldest_completed_result() {
+        let flows = Flows::default();
+        let start = || flows.start(owner(), vec![], vec![], None, Duration::from_secs(60));
+        let outcome = Outcome::Failed {
+            code: "fixture_refused",
+            tokens: TokenFate::NotIssued,
+        };
+        let newer_result = start().unwrap();
+        let older_result = start().unwrap();
+        flows.claim(&newer_result.state).unwrap();
+        flows.claim(&older_result.state).unwrap();
+        flows.settle(&older_result.id, outcome.clone());
+        tokio::time::advance(Duration::from_secs(1)).await;
+        flows.settle(&newer_result.id, outcome.clone());
+        let pending = start().unwrap();
+        let completing = start().unwrap();
+        flows.claim(&completing.state).unwrap();
+        for _ in 4..MAX_FLOWS {
+            start().unwrap();
+        }
+
+        let admitted = start().unwrap();
+        assert_eq!(flows.flows.lock().unwrap().len(), MAX_FLOWS);
+        assert!(flows.view(&owner(), &older_result.id).is_none());
+        assert_eq!(
+            flows.view(&owner(), &newer_result.id).unwrap().outcome,
+            Some(outcome)
+        );
+        assert_eq!(
+            flows.claim(&newer_result.state).err(),
+            Some(Rejection::Replayed)
+        );
+        assert_eq!(flows.view(&owner(), &pending.id).unwrap().status, "pending");
+        assert_eq!(
+            flows.view(&owner(), &completing.id).unwrap().status,
+            "completing"
+        );
+        assert_eq!(
+            flows.claim(&completing.state).err(),
+            Some(Rejection::Replayed)
+        );
+        assert_eq!(
+            flows.view(&owner(), &admitted.id).unwrap().status,
+            "pending"
+        );
+        start().unwrap();
+        assert!(flows.view(&owner(), &newer_result.id).is_none());
+        assert!(start().is_none());
+        assert_eq!(flows.flows.lock().unwrap().len(), MAX_FLOWS);
     }
 
     #[tokio::test(start_paused = true)]
