@@ -5,8 +5,9 @@ import hashlib
 import json
 import os
 from pathlib import Path
-import sqlite3
 import stat
+
+from .export_disposition import open_existing_ledger
 
 MAX_JSON_BYTES = 16 * 1024 * 1024
 MAX_RECORDS = 10_000
@@ -271,7 +272,7 @@ def stopped_ledger(path):
     # WAL snapshot here; immutable SQLite never writes database side files.
     for suffix in ("-journal", "-wal"):
         require(not os.path.lexists(str(path) + suffix), "ledger_recovery_required")
-    return closing(sqlite3.connect(path.resolve().as_uri() + "?mode=ro&immutable=1", uri=True))
+    return closing(open_existing_ledger(path, immutable=True))
 
 
 def review_from_registry(registry, request):

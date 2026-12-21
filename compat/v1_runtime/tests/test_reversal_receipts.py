@@ -1,6 +1,8 @@
+from contextlib import closing
 from io import BytesIO
 import json
 from pathlib import Path
+import sqlite3
 import tempfile
 from types import SimpleNamespace
 import unittest
@@ -193,6 +195,27 @@ class ReversalReceipts(unittest.TestCase):
         request["bindings"][BINDING]["binding_generation"] = 2
         with self.assertRaisesRegex(ValueError, "ledger_binding_generation"):
             receipts.review_from_registry(registry, request)
+
+    def test_stopped_ledger_preserves_readonly_uri_and_timeout(self):
+        path = self.path.with_name("ledger #1?review.sqlite3")
+        self.path.rename(path)
+        before = self.snapshot()
+        with closing(sqlite3.connect(path)) as writer:
+            writer.execute("BEGIN EXCLUSIVE")
+            with receipts.stopped_ledger(path) as db:
+                self.assertEqual(db.execute("PRAGMA busy_timeout").fetchone(), (5000,))
+                self.assertEqual(db.execute("SELECT COUNT(*) FROM inputs").fetchone(), (0,))
+                with self.assertRaisesRegex(sqlite3.OperationalError, "readonly"):
+                    db.execute("DELETE FROM inputs")
+        with self.assertRaises(sqlite3.ProgrammingError):
+            db.execute("SELECT 1")
+        self.assertEqual(self.snapshot(), before)
+        for suffix in ("-journal", "-wal"):
+            sidecar = path.with_name(path.name + suffix)
+            sidecar.touch()
+            with self.assertRaisesRegex(ValueError, "ledger_recovery_required"):
+                receipts.stopped_ledger(path)
+            sidecar.unlink()
 
     def test_rejects_oversized_input_before_json_parsing(self):
         with patch.object(receipts, "MAX_JSON_BYTES", 32):
