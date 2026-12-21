@@ -31,6 +31,15 @@ async fn unauthenticated(state: &crate::AppState, method: &str, path: &str) -> (
     )
 }
 
+fn sample_route(route: &Value, prefix: &str, sample: &str) -> String {
+    let path = route["path"]
+        .as_str()
+        .unwrap()
+        .replace("{uuid}", sample)
+        .replace("{key}", "sample-key");
+    format!("{prefix}{path}")
+}
+
 #[tokio::test]
 async fn core_routes_every_adapter_conversation_route() {
     let case = fixture::running(false).await;
@@ -46,12 +55,7 @@ async fn core_routes_every_adapter_conversation_route() {
     let mut checked = 0;
     for route in routes {
         let method = route["method"].as_str().unwrap();
-        let path = route["path"]
-            .as_str()
-            .unwrap()
-            .replace("{uuid}", &sample)
-            .replace("{key}", "sample-key");
-        let path = format!("{prefix}{path}");
+        let path = sample_route(route, &prefix, &sample);
         let (status, value) = unauthenticated(&case.state, method, &path).await;
         // Unrouted paths reach the API fallback; a wrong method gets 405.
         let unrouted = status == 405 || (status == 404 && value["message"] == "Endpoint not found");
@@ -59,5 +63,13 @@ async fn core_routes_every_adapter_conversation_route() {
         checked += 1;
     }
     assert!(checked > 30, "{checked}");
+    let wrong_methods = contract["wrong_method_routes"].as_array().unwrap();
+    assert!(!wrong_methods.is_empty());
+    for route in wrong_methods {
+        let method = route["method"].as_str().unwrap();
+        let path = sample_route(route, &prefix, &sample);
+        let (status, value) = unauthenticated(&case.state, method, &path).await;
+        assert_eq!(status, 405, "{method} {path}: {value}");
+    }
     case.finish().await;
 }

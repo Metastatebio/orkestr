@@ -43,6 +43,13 @@
     {"method": "POST", "path": "/posts/{uuid}/delivered"},
     {"method": "POST", "path": "/timer-digests/{uuid}/delivered"}
   ],
+  "wrong_method_routes": [
+    {"method": "POST", "path": "/ledger/whatsapp/goals"},
+    {"method": "GET", "path": "/ledger/whatsapp/goals/sources"},
+    {"method": "GET", "path": "/ledger/whatsapp/tasks/commands"},
+    {"method": "GET", "path": "/posts/{uuid}/delivered"},
+    {"method": "POST", "path": "/steering/{key}"}
+  ],
   "goal_commands": [
     {
       "text": "/goal add Sample | done when Public sample",
