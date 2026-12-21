@@ -21,6 +21,10 @@ def contract_routes(name):
     return {(route["method"], route["path"]) for route in CONTRACT[name]}
 
 
+def example_path(path):
+    return path.replace("{uuid}", SAMPLE).replace("{key}", "sample-key")
+
+
 def allowlisted_routes():
     """The fixed routes `RustClient._path` accepts, read from its source."""
     tree = ast.parse(Path(rust_client.__file__).read_text(encoding="utf-8"))
@@ -52,12 +56,17 @@ class CoreRouteContractTests(unittest.TestCase):
     def test_the_allowlist_accepts_every_contract_route(self):
         client = SimpleNamespace(prefix=CONTRACT["prefix"].replace("{id}", SAMPLE))
         for method, path in contract_routes("routes") | contract_routes("dynamic_routes"):
-            suffix = path.replace("{uuid}", SAMPLE).replace("{key}", "sample-key")
+            suffix = example_path(path)
             with self.subTest(method=method, path=path):
                 self.assertEqual(RustClient._path(client, method, suffix), client.prefix + suffix)
-        for method, suffix in (("POST", "/ledger/whatsapp/goals"), ("GET", "/ledger/whatsapp/goals/sources")):
-            with self.assertRaises(ClientError):
-                RustClient._path(client, method, suffix)
+
+    def test_the_allowlist_refuses_wrong_methods_from_the_shared_contract(self):
+        client = SimpleNamespace(prefix=CONTRACT["prefix"].replace("{id}", SAMPLE))
+        routes = contract_routes("wrong_method_routes")
+        self.assertTrue(routes)
+        for method, path in routes:
+            with self.subTest(method=method, path=path), self.assertRaisesRegex(ClientError, "^route_refused$"):
+                RustClient._path(client, method, example_path(path))
 
     def test_goals_and_tasks_calls_are_in_the_contract(self):
         routes = contract_routes("routes")
