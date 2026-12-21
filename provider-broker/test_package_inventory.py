@@ -1,12 +1,18 @@
 """A fast inventory walk retains Root custody and fresh per-check observations."""
+import json
 import os
 from pathlib import Path
+import shutil
+import subprocess
+import sys
 import tempfile
 from types import SimpleNamespace
 import unittest
+from unittest.mock import patch
 
 from codex_service.package import Package
 from codex_service.contract import Refused
+from codex_bounded.configuration import FILES, ROLE_FILES, ROLES
 from codex_bounded.trust import Refused as CustodyRefused
 
 
@@ -86,6 +92,80 @@ class PackageInventoryTests(unittest.TestCase):
         os.mkfifo(original, 0o600)
         with self.assertRaises((Refused, CustodyRefused)):
             self.check()
+
+
+class BoundedImportClosureTests(unittest.TestCase):
+    def run_isolated(self, package, *arguments):
+        result = subprocess.run(
+            [sys.executable, "-I", "-S", "-B", *arguments],
+            cwd=package, capture_output=True, text=True, timeout=15,
+        )
+        self.assertEqual(result.returncode, 0, result.stderr)
+        return result.stdout
+
+    def test_bounded_packages_import_with_only_their_shipped_modules(self):
+        source = Path(__file__).resolve().parent
+        with patch.object(sys, "path", [str(source.parent / "packaging"), *sys.path]):
+            from selected_codex import entrypoint
+            from selected_codex_roles import launcher
+
+        for inventory in (FILES, ROLE_FILES):
+            with self.subTest(two_roles=inventory is ROLE_FILES), tempfile.TemporaryDirectory() as directory:
+                package = Path(directory)
+                wrappers = {"controller.py": (entrypoint("controller"), ("check",), ["check"])}
+                if inventory is FILES:
+                    wrappers["launcher.py"] = (entrypoint("broker"), (), [])
+                else:
+                    for role in ROLES:
+                        wrappers[f"launcher-{role}.py"] = (launcher(role), (), [role])
+                self.assertEqual(
+                    set(wrappers), {path for path in inventory if "/" not in path and path.endswith(".py")},
+                )
+
+                imports = {}
+                for relative in sorted(inventory):
+                    area, _, name = relative.partition("/")
+                    if not name.endswith(".py"):
+                        continue
+                    origin = source / (name if area == "broker" else relative)
+                    target = package / relative
+                    target.parent.mkdir(exist_ok=True)
+                    shutil.copyfile(origin, target)
+                    module = name.removesuffix(".py")
+                    if area != "broker":
+                        module = area if module == "__init__" else f"{area}.{module}"
+                    imports[module] = relative
+
+                self.run_isolated(package, "-c", """
+from importlib import import_module
+from pathlib import Path
+import sys
+
+package = Path.cwd()
+sys.path.insert(0, str(package))
+from codex_bounded.broker import modules
+modules(package)
+for entry in sys.argv[1:]:
+    name, path = entry.split("=", 1)
+    module = import_module(name)
+    assert Path(module.__file__).resolve() == package / path, (name, module.__file__)
+""", *(f"{name}={path}" for name, path in imports.items()))
+
+                # Preserve the generated scripts' imports and binding, stopping at main.
+                for module in ("broker", "controller"):
+                    with (package / f"codex_bounded/{module}.py").open("a") as stream:
+                        stream.write(
+                            "\n\ndef main(root, *args):\n"
+                            "    import json\n"
+                            f"    print(json.dumps([{module!r}, str(root), list(args)]))\n"
+                        )
+                for filename, (content, argv, expected) in wrappers.items():
+                    with self.subTest(wrapper=filename):
+                        script = package / filename
+                        script.write_bytes(content)
+                        output = self.run_isolated(package, str(script), *argv)
+                        target = "controller" if filename == "controller.py" else "broker"
+                        self.assertEqual(json.loads(output), [target, str(package), expected])
 
 
 if __name__ == '__main__':
