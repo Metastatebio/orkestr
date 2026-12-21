@@ -18,6 +18,7 @@ pub(super) struct OwnerMessage {
     web_composer: bool,
     adapter_input: bool,
     native_whatsapp_label: Option<String>,
+    native_whatsapp_digest: Option<String>,
     /// The input a web answer admitted (`continue_web.rs`, key `ledger:`).
     ledger_input: bool,
 }
@@ -28,12 +29,27 @@ pub(super) async fn owner_message(
     conversation: &str,
     message: Uuid,
 ) -> Result<OwnerMessage> {
-    let row = sqlx::query("SELECT m.text,(SELECT w.author_label FROM whatsapp_ingress_events w
-        JOIN whatsapp_ingress_bindings b ON b.binding_id=w.binding_id
-        WHERE w.message_id=m.id AND w.state='admitted' AND w.author_role='owner'
-        AND b.owner_id=m.owner_id AND b.conversation_id=m.conversation_id) AS native_whatsapp_label,(SELECT CAST(ROUND(unixepoch(e.occurred_at,'subsec')*1000) AS INTEGER) FROM events e WHERE e.message_id=m.id AND e.kind='message_accepted') AS accepted_ms,s.session_kind,s.service_credential_id,s.owner_input_source,substr(m.request_key,1,7)='ledger:' AS ledger_input FROM messages m JOIN message_authors a ON a.message_id=m.id AND a.author='owner' LEFT JOIN message_request_sources s ON s.message_id=m.id AND s.owner_id=m.owner_id WHERE m.id=? AND m.owner_id=? AND m.conversation_id=? AND m.actor_kind='owner'")
-        .bind(message.to_string()).bind(owner).bind(conversation)
-        .fetch_optional(&mut *c).await.map_err(unavailable)?;
+    let row = sqlx::query(
+        "SELECT m.text,w.author_label AS native_whatsapp_label,w.content_sha256 AS native_whatsapp_digest,
+                (SELECT CAST(ROUND(unixepoch(e.occurred_at,'subsec')*1000) AS INTEGER)
+                 FROM events e WHERE e.message_id=m.id AND e.kind='message_accepted') AS accepted_ms,
+                s.session_kind,s.service_credential_id,s.owner_input_source,
+                substr(m.request_key,1,7)='ledger:' AS ledger_input
+         FROM messages m
+         JOIN message_authors a ON a.message_id=m.id AND a.author='owner'
+         LEFT JOIN message_request_sources s ON s.message_id=m.id AND s.owner_id=m.owner_id
+         LEFT JOIN whatsapp_ingress_events w
+           ON w.message_id=m.id AND w.state='admitted' AND w.author_role='owner'
+           AND EXISTS(SELECT 1 FROM whatsapp_ingress_bindings b WHERE b.binding_id=w.binding_id
+                      AND b.owner_id=m.owner_id AND b.conversation_id=m.conversation_id)
+         WHERE m.id=? AND m.owner_id=? AND m.conversation_id=? AND m.actor_kind='owner'",
+    )
+    .bind(message.to_string())
+    .bind(owner)
+    .bind(conversation)
+    .fetch_optional(&mut *c)
+    .await
+    .map_err(unavailable)?;
     let Some(row) = row else {
         // An id Core does not know in this conversation (a transport or V1
         // message id, or another chat's message) is not a refused owner
@@ -65,13 +81,15 @@ pub(super) async fn owner_message(
         adapter_credential: service_credential_id,
         adapter_input,
         native_whatsapp_label: row.get("native_whatsapp_label"),
+        native_whatsapp_digest: row.get("native_whatsapp_digest"),
     })
 }
 
 impl OwnerMessage {
     pub(super) fn captured_whatsapp_command(&self) -> Option<CapturedCommand> {
         let label = self.native_whatsapp_label.as_deref()?;
-        capture_rendered(&self.text, label, AuthorRole::Owner)
+        let ingress_digest = self.native_whatsapp_digest.as_deref()?;
+        capture_rendered(&self.text, label, AuthorRole::Owner, ingress_digest)
     }
 
     pub(super) fn require_adapter_credential(&self, service: &str) -> Result<()> {

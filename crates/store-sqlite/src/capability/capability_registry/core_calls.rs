@@ -114,8 +114,8 @@ impl Store {
         let owner = request.owner.to_string();
         let conversation = request.conversation.to_string();
         let message = request.message.to_string();
-        let source: Option<(i64, String, String)> = sqlx::query_as(
-            "SELECT b.generation,m.text,e.author_label FROM whatsapp_ingress_events e
+        let source: Option<(i64, String, String, String)> = sqlx::query_as(
+            "SELECT b.generation,m.text,e.author_label,e.content_sha256 FROM whatsapp_ingress_events e
              JOIN messages m ON m.id=e.message_id
              JOIN whatsapp_ingress_bindings i USING(binding_id)
              JOIN whatsapp_egress_bindings b USING(binding_id)
@@ -138,11 +138,11 @@ impl Store {
         .fetch_optional(&mut *tx)
         .await
         .map_err(unavailable)?;
-        let Some((generation, text, author_label)) = source else {
+        let Some((generation, text, author_label, ingress_digest)) = source else {
             return Ok(CoreCallStatus::Unavailable);
         };
         if matches!(request.source, CallSource::Command)
-            && crate::whatsapp_ingress::host_call_kind(&text, &author_label)
+            && crate::whatsapp_ingress::host_call_kind(&text, &author_label, &ingress_digest)
                 != Some(request.capability)
         {
             return Ok(CoreCallStatus::Unavailable);

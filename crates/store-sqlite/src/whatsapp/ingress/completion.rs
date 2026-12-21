@@ -433,11 +433,17 @@ fn bounded_payload(change: &InboundChange) -> Result<String> {
 }
 
 fn content_digest(change: &InboundChange) -> Result<String> {
-    let words = words(change);
     let ordered_refs: Vec<_> = media::attachments(change)
         .iter()
         .map(|attachment| (&attachment.attachment_id, &attachment.content_ref))
         .collect();
+    content_digest_for(words(change), &ordered_refs)
+}
+
+pub(super) fn content_digest_for(
+    words: &str,
+    ordered_refs: &[(&WireId, &WireId)],
+) -> Result<String> {
     let content = serde_json::to_string(&(words, ordered_refs)).map_err(|_| StoreError::Invalid)?;
     Ok(crate::digest(&content))
 }

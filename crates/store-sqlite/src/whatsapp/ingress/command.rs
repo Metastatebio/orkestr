@@ -130,6 +130,7 @@ pub(crate) fn capture_rendered(
     text: &str,
     label: &str,
     role: AuthorRole,
+    ingress_digest: &str,
 ) -> Option<CapturedCommand> {
     let text = crate::production_runtime::fast_rules::leading_line(text)
         .and_then(|line| text[line.len()..].strip_prefix("\n\n"))
@@ -139,16 +140,26 @@ pub(crate) fn capture_rendered(
         AuthorRole::Owner => rest,
         AuthorRole::Member => rest.strip_suffix(apply::member_note(label).as_str())?,
     };
-    let body = body
-        .strip_prefix(apply::author_prefix(label).as_str())
-        .unwrap_or(body);
+    // Owner labels are conditional. The ingress digest identifies the original
+    // body even when its first words also match the rendered author prefix.
+    let unlabelled = body.strip_prefix(apply::author_prefix(label).as_str());
+    let body = [Some(body), unlabelled]
+        .into_iter()
+        .flatten()
+        .find(|body| {
+            completion::content_digest_for(body, &[]).is_ok_and(|digest| digest == ingress_digest)
+        })?;
     // `/lanes` was captured only where its grant enabled it.
     capture_body(body, false, true)
 }
 
 /// The host-tool authority carried by the exact retired owner command.
-pub(crate) fn host_call_kind(text: &str, author_label: &str) -> Option<&'static str> {
-    let capture = capture_rendered(text, author_label, AuthorRole::Owner)?;
+pub(crate) fn host_call_kind(
+    text: &str,
+    author_label: &str,
+    ingress_digest: &str,
+) -> Option<&'static str> {
+    let capture = capture_rendered(text, author_label, AuthorRole::Owner, ingress_digest)?;
     match capture.kind {
         CommandKind::Lanes => Some(LANES_CAPABILITY),
         CommandKind::Switch => {
@@ -344,7 +355,7 @@ impl Store {
     ) -> Result<Vec<IngressCommand>> {
         let rows = sqlx::query(
             "SELECT e.binding_id,b.conversation_id,e.message_id,e.provider_message_id,e.sequence,
-                    e.author_role,e.author_label,m.text
+                    e.author_role,e.author_label,e.content_sha256,m.text
              FROM whatsapp_ingress_events e
              JOIN whatsapp_ingress_bindings b ON b.binding_id=e.binding_id
              JOIN messages m ON m.id=e.message_id AND m.owner_id=b.owner_id
@@ -369,7 +380,9 @@ impl Store {
             };
             let label: String = row.get("author_label");
             let text: String = row.get("text");
-            let command = capture_rendered(&text, &label, role).ok_or(StoreError::Unavailable)?;
+            let ingress_digest: &str = row.get("content_sha256");
+            let command = capture_rendered(&text, &label, role, ingress_digest)
+                .ok_or(StoreError::Unavailable)?;
             commands.push(IngressCommand {
                 binding_id: row.get("binding_id"),
                 conversation: ConversationId(crate::parse(row.get("conversation_id"))?),

@@ -208,6 +208,7 @@ async fn captured_commands_never_reach_the_model_and_survive_restart() {
 #[test]
 fn capture_follows_the_adapter_rule() {
     use super::super::command::{capture, capture_body, host_call_kind};
+    use super::super::completion::content_digest_for;
     let switch = |text: &str| CapturedCommand {
         kind: CommandKind::Switch,
         text: text.into(),
@@ -225,15 +226,81 @@ fn capture_follows_the_adapter_rule() {
     );
     assert_eq!(capture_body("/goals", false, false), None);
     assert_eq!(
-        host_call_kind("[WhatsApp: Owner]\n\n/lanes", "Owner"),
+        host_call_kind(
+            "[WhatsApp: Owner]\n\n/lanes",
+            "Owner",
+            &content_digest_for("/lanes", &[]).unwrap()
+        ),
         Some(LANES_CAPABILITY)
     );
     assert_eq!(
-        host_call_kind("[WhatsApp: Owner]\n\nOwner: /model", "Owner"),
+        host_call_kind(
+            "[WhatsApp: Owner]\n\nOwner: /model",
+            "Owner",
+            &content_digest_for("/model", &[]).unwrap()
+        ),
         Some("orkestr.whatsapp-model-switch")
     );
     assert_eq!(
-        host_call_kind("[WhatsApp: Owner]\n\nOther: /lanes", "Owner"),
+        host_call_kind(
+            "[WhatsApp: Owner]\n\nOther: /lanes",
+            "Owner",
+            &content_digest_for("/lanes", &[]).unwrap()
+        ),
         None
+    );
+}
+
+#[tokio::test]
+async fn whatsapp_capture_distinguishes_identically_rendered_owner_commands() {
+    let dir = crate::capability_registry::tests::Scratch::new();
+    let path = dir.db();
+    let (store, owner, _, session) = setup(&path).await;
+    sqlx::query(
+        "DELETE FROM whatsapp_ingress_aliases WHERE role='member';
+         UPDATE whatsapp_ingress_aliases SET label='/model detail' WHERE role='owner'",
+    )
+    .execute(&store.pool)
+    .await
+    .unwrap();
+
+    let unlabelled = "/model detail: /model history";
+    let labelled = "/model history";
+    let first = send(&store, &session, "first", "owner", unlabelled, None).await;
+    store
+        .grant_whatsapp_alias(
+            &owner,
+            group().binding_id,
+            &AliasGrant {
+                sender_id: "member@lid",
+                participant_id: "member",
+                role: AuthorRole::Member,
+                label: "Participant",
+            },
+        )
+        .await
+        .unwrap();
+    let second = send(&store, &session, "second", "owner", labelled, None).await;
+    for disposition in [&first, &second] {
+        let text: String = sqlx::query_scalar("SELECT text FROM messages WHERE id=?")
+            .bind(message(disposition).to_string())
+            .fetch_one(&store.pool)
+            .await
+            .unwrap();
+        assert_eq!(text, format!("[WhatsApp: /model detail]\n\n{unlabelled}"));
+    }
+    store.close().await;
+
+    let store = Store::open(&path).await.unwrap();
+    let commands = store
+        .whatsapp_ingress_commands(&owner, group().binding_id, 0, 32)
+        .await
+        .unwrap();
+    assert_eq!(
+        commands
+            .iter()
+            .map(|command| (command.message_id.clone(), command.command.text.as_str()))
+            .collect::<Vec<_>>(),
+        [(message(&first), unlabelled), (message(&second), labelled)]
     );
 }
