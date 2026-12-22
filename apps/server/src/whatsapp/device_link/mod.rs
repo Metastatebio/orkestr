@@ -11,8 +11,8 @@ use serde_json::{json, Value};
 use std::path::PathBuf;
 
 const DEFAULT_SOCKET: &str = "/run/orkestr-wa-relink/control.sock";
-const PAGE: &str = "/settings/whatsapp-device-link";
-const API: &str = "/api/v2/whatsapp-device-link";
+const PAGE: &str = "/api/v2/whatsapp-device-link";
+const API: &str = PAGE;
 const PAGE_POLICY: &str = "default-src 'none'; script-src 'self'; style-src 'unsafe-inline'; connect-src 'self'; img-src blob:; frame-ancestors 'none'; base-uri 'none'; form-action 'none'";
 const QR_POLICY: &str = "sandbox; default-src 'none'; frame-ancestors 'none'; base-uri 'none'";
 
@@ -87,6 +87,8 @@ struct Bridge {
     id: String,
     label: String,
     pair_code: bool,
+    #[serde(default)]
+    manual_start: bool,
 }
 
 #[derive(Deserialize, serde::Serialize)]
@@ -107,6 +109,7 @@ enum Phase {
 #[derive(Deserialize, serde::Serialize)]
 struct BridgeStatus {
     phase: Phase,
+    attempt: Option<String>,
     active: bool,
     health_known: bool,
     authenticated: bool,
@@ -156,6 +159,16 @@ fn host_error(code: Option<&str>) -> Error {
             "relink_in_progress",
             "Device linking is already in progress.",
         ),
+        Some("attempt_changed") => Error(
+            status,
+            "attempt_changed",
+            "The WhatsApp linking attempt has changed.",
+        ),
+        Some("restore_pending" | "stop_incomplete") => Error(
+            status,
+            "busy",
+            "The bridge is still restoring its services.",
+        ),
         Some("bridge_not_ready") => Error(
             status,
             "bridge_not_ready",
@@ -190,7 +203,12 @@ fn valid_bridge(id: &str) -> bool {
 }
 
 #[cfg(unix)]
-async fn host_request(host: &Host, bridge: Option<&str>, op: &str) -> Result<Value, Error> {
+async fn host_request(
+    host: &Host,
+    bridge: Option<&str>,
+    op: &str,
+    attempt: Option<&str>,
+) -> Result<Value, Error> {
     use tokio::{
         io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt, BufReader},
         net::UnixStream,
@@ -202,8 +220,10 @@ async fn host_request(host: &Host, bridge: Option<&str>, op: &str) -> Result<Val
             return None;
         }
         let mut stream = BufReader::new(stream);
-        let mut request =
-            serde_json::to_vec(&json!({"version": 1, "op": op, "bridge": bridge})).ok()?;
+        let mut request = serde_json::to_vec(&json!({
+            "version": 1, "op": op, "bridge": bridge, "attempt": attempt
+        }))
+        .ok()?;
         request.push(b'\n');
         stream.get_mut().write_all(&request).await.ok()?;
         let mut line = Vec::new();
@@ -230,15 +250,45 @@ async fn host_request(host: &Host, bridge: Option<&str>, op: &str) -> Result<Val
 }
 
 #[cfg(not(unix))]
-async fn host_request(_host: &Host, _bridge: Option<&str>, _op: &str) -> Result<Value, Error> {
+async fn host_request(
+    _host: &Host,
+    _bridge: Option<&str>,
+    _op: &str,
+    _attempt: Option<&str>,
+) -> Result<Value, Error> {
     Err(unavailable())
 }
 
-async fn for_bridge(host: &Host, bridge: &str, op: &str) -> Result<Value, Error> {
+fn valid_attempt(attempt: &str) -> bool {
+    attempt.len() == 32
+        && attempt
+            .bytes()
+            .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
+}
+
+fn attempt_header(headers: &HeaderMap) -> Result<&str, Error> {
+    let mut values = headers.get_all("x-orkestr-relink-attempt").iter();
+    let attempt = values.next().and_then(|value| value.to_str().ok());
+    match attempt {
+        Some(id) if valid_attempt(id) && values.next().is_none() => Ok(id),
+        _ => Err(Error(
+            StatusCode::BAD_REQUEST,
+            "invalid_attempt",
+            "A current WhatsApp linking attempt is required.",
+        )),
+    }
+}
+
+async fn for_bridge(
+    host: &Host,
+    bridge: &str,
+    op: &str,
+    attempt: Option<&str>,
+) -> Result<Value, Error> {
     if !valid_bridge(bridge) {
         return Err(host_error(Some("unknown_bridge")));
     }
-    host_request(host, Some(bridge), op).await
+    host_request(host, Some(bridge), op, attempt).await
 }
 
 async fn bridges(
@@ -247,7 +297,7 @@ async fn bridges(
     headers: HeaderMap,
 ) -> Result<Json<BridgeList>, Error> {
     browser::password_session(&state, &headers).await?;
-    let value = host_request(&host, None, "status").await?;
+    let value = host_request(&host, None, "status", None).await?;
     let list: BridgeList = serde_json::from_value(value).map_err(|_| unavailable())?;
     if list.bridges.iter().any(|bridge| !valid_bridge(&bridge.id)) {
         return Err(unavailable());
@@ -262,10 +312,16 @@ async fn status(
     headers: HeaderMap,
 ) -> Result<Json<BridgeStatus>, Error> {
     browser::password_session(&state, &headers).await?;
-    let value = for_bridge(&host, &bridge, "status").await?;
-    Ok(Json(
-        serde_json::from_value(value).map_err(|_| unavailable())?,
-    ))
+    let value = for_bridge(&host, &bridge, "status", None).await?;
+    let status: BridgeStatus = serde_json::from_value(value).map_err(|_| unavailable())?;
+    if !matches!(
+        (&status.phase, status.attempt.as_deref()),
+        (Phase::Restricted, None) | (Phase::Restoring, None)
+    ) && !status.attempt.as_deref().is_some_and(valid_attempt)
+    {
+        return Err(unavailable());
+    }
+    Ok(Json(status))
 }
 
 async fn qr(
@@ -275,7 +331,8 @@ async fn qr(
     headers: HeaderMap,
 ) -> Result<impl IntoResponse, Error> {
     browser::password_session(&state, &headers).await?;
-    let value = for_bridge(&host, &bridge, "qr").await?;
+    let value = for_bridge(&host, &bridge, "qr", Some(attempt_header(&headers)?)).await?;
+    browser::password_session(&state, &headers).await?;
     let qr: Qr = serde_json::from_value(value).map_err(|_| unavailable())?;
     Ok((
         [
@@ -307,10 +364,16 @@ async fn action(
         "pair-code" => "pair-code",
         _ => return Err(host_error(Some("unknown_bridge"))),
     };
-    let value = for_bridge(&host, &bridge, op).await?;
+    let attempt = if op == "start" {
+        None
+    } else {
+        Some(attempt_header(&headers)?)
+    };
+    let value = for_bridge(&host, &bridge, op, attempt).await?;
     if op != "pair-code" {
         return Ok(StatusCode::NO_CONTENT.into_response());
     }
+    browser::password_session(&state, &headers).await?;
     let code: PairCode = serde_json::from_value(value).map_err(|_| unavailable())?;
     if !(6..=16).contains(&code.code.len())
         || !code

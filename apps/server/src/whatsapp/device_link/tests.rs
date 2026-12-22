@@ -13,6 +13,7 @@ use tower::ServiceExt;
 const OWNER: &str = "example.test";
 const ORIGIN: &str = "http://example.test";
 const BRIDGE: &str = "fixture";
+const ATTEMPT: &str = "1234567890abcdef1234567890abcdef";
 const QR: &str = "<svg xmlns=\"http://www.w3.org/2000/svg\"/>";
 const MACHINE: &str = "synthetic-machine-session";
 
@@ -27,6 +28,10 @@ struct Fixture {
 
 impl Fixture {
     async fn new() -> Self {
+        Self::with_origin(ORIGIN).await
+    }
+
+    async fn with_origin(origin: &str) -> Self {
         let directory = std::env::temp_dir().join(format!("device-link-{}", Uuid::new_v4()));
         std::fs::create_dir(&directory).unwrap();
         let store = Store::open(&directory.join("test.sqlite")).await.unwrap();
@@ -45,7 +50,7 @@ impl Fixture {
         let state = AppState::new(
             store,
             "fixture-bootstrap-only-for-test-server".into(),
-            ORIGIN.into(),
+            origin.into(),
         )
         .unwrap();
         let login = browser::login(
@@ -91,7 +96,7 @@ impl Fixture {
                         "ok": true, "bridges": [{"id": BRIDGE, "label": "Fixture", "pair_code": true}]
                     }),
                     Some("status") => json!({
-                        "ok": true, "phase": "linking", "active": true, "authenticated": false,
+                        "ok": true, "phase": "linking", "attempt": ATTEMPT, "active": true, "authenticated": false,
                         "ready": false, "health_known": true, "qr_available": true,
                         "unused_secret": "fixture-value-must-not-be-returned",
                     }),
@@ -108,6 +113,10 @@ impl Fixture {
             }
         });
         let router = routes(Host { socket, uid })
+            .route(
+                "/api/v2/browser/session",
+                post(browser::login).get(browser::session),
+            )
             .layer(middleware::from_fn_with_state(state.clone(), guard))
             .layer(middleware::from_fn(response_shaping::shape))
             .layer(middleware::from_fn(never_cache_qr))
@@ -225,7 +234,11 @@ async fn every_action_requires_same_origin_and_session_csrf() {
     ];
     for op in ["start", "finish", "pair-code", "abort"] {
         let path = format!("{API}/{BRIDGE}/{op}");
-        let response = f.request("POST", &path, &owner).await;
+        let mut headers = owner.to_vec();
+        if op != "start" {
+            headers.push(("x-orkestr-relink-attempt", ATTEMPT));
+        }
+        let response = f.request("POST", &path, &headers).await;
         assert_eq!(response.headers()[header::CACHE_CONTROL], "no-store");
         assert_eq!(
             response.status(),
@@ -240,7 +253,68 @@ async fn every_action_requires_same_origin_and_session_csrf() {
     assert_eq!(calls.len(), 4);
     assert_eq!(
         calls[0],
-        json!({"version": 1, "op": "start", "bridge": BRIDGE})
+        json!({"version": 1, "op": "start", "bridge": BRIDGE, "attempt": null})
+    );
+    for call in &calls[1..] {
+        assert_eq!(call["attempt"], ATTEMPT);
+    }
+}
+
+#[tokio::test]
+async fn abort_requires_one_valid_attempt_before_calling_host() {
+    let f = Fixture::new().await;
+    let path = format!("{API}/{BRIDGE}/abort");
+    for values in [vec![], vec!["wrong"], vec![ATTEMPT, ATTEMPT]] {
+        let mut headers = vec![
+            ("cookie", f.cookie.as_str()),
+            ("origin", ORIGIN),
+            ("x-orkestr-csrf", f.csrf.as_str()),
+        ];
+        for value in values {
+            headers.push(("x-orkestr-relink-attempt", value));
+        }
+        assert_eq!(
+            f.request("POST", &path, &headers).await.status(),
+            StatusCode::BAD_REQUEST
+        );
+    }
+    assert!(f.calls.lock().await.is_empty());
+}
+
+#[tokio::test]
+#[ignore = "requires Node and the pinned Puppeteer browser"]
+async fn browser_login_and_settings_navigation() {
+    let socket = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let origin = format!("http://{}", socket.local_addr().unwrap());
+    let fixture = Fixture::with_origin(&origin).await;
+    let settings = include_str!("../../../../ui/src/orkestr_settings_view.rs");
+    let link = settings
+        .lines()
+        .find(|line| line.contains(r#""WhatsApp device link""#))
+        .and_then(|line| line.split('"').nth(1))
+        .unwrap();
+    let settings_html =
+        format!(r#"<h1>Orkestr settings</h1><a href="{link}">WhatsApp device link</a>"#);
+    let router = fixture
+        .router
+        .clone()
+        .route("/", get(move || async move { Html(settings_html) }));
+    let server = tokio::spawn(async move { axum::serve(socket, router).await.unwrap() });
+    let script =
+        std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../ui/tests/device_link.test.mjs");
+    let result = tokio::process::Command::new("node")
+        .args(["--test", "--test-name-pattern=real Core browser login"])
+        .arg(script)
+        .env("ORKESTR_DEVICE_LINK_FIXTURE_URL", &origin)
+        .output()
+        .await
+        .unwrap();
+    server.abort();
+    assert!(
+        result.status.success(),
+        "{}{}",
+        String::from_utf8_lossy(&result.stdout),
+        String::from_utf8_lossy(&result.stderr),
     );
 }
 
@@ -249,7 +323,11 @@ async fn qr_bytes_are_owner_only_and_never_cacheable() {
     let f = Fixture::new().await;
     let path = format!("{API}/{BRIDGE}/qr");
     let cookie = ("cookie", f.cookie.as_str());
-    for headers in [vec![cookie], vec![cookie, ("if-none-match", "*")]] {
+    let attempt = ("x-orkestr-relink-attempt", ATTEMPT);
+    for headers in [
+        vec![cookie, attempt],
+        vec![cookie, attempt, ("if-none-match", "*")],
+    ] {
         let response = f.request("GET", &path, &headers).await;
         assert_eq!(response.status(), StatusCode::OK);
         assert_eq!(response.headers()[header::CACHE_CONTROL], "no-store");
@@ -274,7 +352,7 @@ async fn qr_bytes_are_owner_only_and_never_cacheable() {
         ),
         (
             format!("{API}/missing/qr"),
-            vec![cookie],
+            vec![cookie, attempt],
             StatusCode::CONFLICT,
         ),
     ] {

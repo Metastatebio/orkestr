@@ -80,7 +80,7 @@ jobs:
           bash apps/ui/scripts/bundle.sh
           wait "$server_build"
       - name: Browser tracker recovery and request boundary unit tests
-        run: node --test apps/ui/tests/tracker_client.test.mjs apps/ui/tests/accepted_payload_request.test.mjs apps/ui/tests/selected_conversation.test.mjs apps/ui/tests/request.test.mjs apps/ui/tests/vault_reveal.test.mjs apps/ui/tests/local_setup.test.mjs apps/ui/tests/provider_quota.test.mjs apps/ui/tests/sidebar_resize.test.mjs apps/ui/tests/live_channel.test.mjs apps/ui/tests/execution_poll.test.mjs ci/headless-login.test.mjs ci/headless-logout.test.mjs
+        run: node --test apps/ui/tests/device_link.test.mjs apps/ui/tests/tracker_client.test.mjs apps/ui/tests/accepted_payload_request.test.mjs apps/ui/tests/selected_conversation.test.mjs apps/ui/tests/request.test.mjs apps/ui/tests/vault_reveal.test.mjs apps/ui/tests/local_setup.test.mjs apps/ui/tests/provider_quota.test.mjs apps/ui/tests/sidebar_resize.test.mjs apps/ui/tests/live_channel.test.mjs apps/ui/tests/execution_poll.test.mjs ci/headless-login.test.mjs ci/headless-logout.test.mjs
       - name: Local account first-run form and existing-owner sign-in
         run: node ci/headless-local-account.mjs
       - name: MCP OAuth consent and callback in Chromium

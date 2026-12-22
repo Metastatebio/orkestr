@@ -18,7 +18,7 @@ pub fn OrkestrSettings(
                 h2 { "Your account" }
                 p { class: "settings-scope", "Applies to your owner account in every chat." }
                 crate::owner_password_view::OwnerPassword { csrf: csrf.clone(), session_scope, onexpired }
-                a { href: "/settings/whatsapp-device-link", "WhatsApp device link" }
+                a { href: "/api/v2/whatsapp-device-link", "WhatsApp device link" }
                 // Passwords, tokens and API keys have their own page (ORK-826).
                 div { class: "credentials-entry", role: "group", "aria-label": "Credentials",
                     h3 { "Credentials" }
