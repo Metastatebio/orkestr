@@ -42,7 +42,12 @@ impl Fixture {
         store.setup("owner", &hash).await.unwrap();
         let (owner, _) = store.credentials("owner").await.unwrap().unwrap();
         store.save_session(MACHINE, &owner).await.unwrap();
-        let state = AppState::new(store, "fixture-bootstrap".into(), ORIGIN.into()).unwrap();
+        let state = AppState::new(
+            store,
+            "fixture-bootstrap-only-for-test-server".into(),
+            ORIGIN.into(),
+        )
+        .unwrap();
         let login = browser::login(
             State(state.clone()),
             auth_limits::Peer::default(),
