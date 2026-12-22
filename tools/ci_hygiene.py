@@ -172,6 +172,29 @@ def read_allowlist(ref):
     return Counter(map(tuple, entries))
 
 
+def renamed_paths(base, head):
+    """Map each path renamed between the commits to its new path."""
+    fields = git("diff", "--name-status", "-z", "--find-renames", "-l0", base, head, "--").split(b"\0")
+    renamed, index = {}, 0
+    while index < len(fields) and fields[index]:
+        status = fields[index].decode()
+        if status[:1] in {"R", "C"}:
+            if status[:1] == "R":
+                renamed[os.fsdecode(fields[index + 1])] = os.fsdecode(fields[index + 2])
+            index += 3
+        else:
+            index += 2
+    return renamed
+
+
+def follow_renames(entries, renamed):
+    """An existing exception moves with its file; its rule and fingerprint stay."""
+    moved = Counter()
+    for (rule, path, *rest), count in entries.items():
+        moved[(rule, renamed.get(path, path), *rest)] += count
+    return moved
+
+
 def show_findings(title, entries):
     for entry, count in sorted(entries.items()):
         rule, path, *_ = entry
@@ -200,7 +223,7 @@ def main():
     after_allowlist = read_allowlist(head)
     after_lint = lint_baseline(head)
     if using_base_policy:
-        before_allowlist = read_allowlist(base)
+        before_allowlist = follow_renames(read_allowlist(base), renamed_paths(base, head))
         before_lint = lint_baseline(base)
     else:
         # On the adoption PR and its integration push, derive the allowance
