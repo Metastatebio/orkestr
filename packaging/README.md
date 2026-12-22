@@ -14,6 +14,7 @@ Builds and verifies release artifacts: directory package, OSS Docker image, desk
 ## Depends on / used by
 
 Depends on: `local-install/`, built binaries from `apps/`. Used by: CI release jobs and the release train.
+A push to `integration` that changes this directory runs the image, browser and Rust workflows that release preparation requires for the exact source commit.
 
 ## Invariants
 
