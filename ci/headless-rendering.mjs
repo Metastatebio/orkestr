@@ -20,6 +20,7 @@ const server = spawn(process.env.V2_SERVER, [], { env: {
   PATH: process.env.PATH, LANG: 'C.UTF-8', ORKESTR_V2_HOME: home,
   ORKESTR_V2_BIND: '127.0.0.1:47100', ORKESTR_V2_BOOTSTRAP_TOKEN: bootstrap,
   ORKESTR_V2_UI_DIST: process.env.UI_BUNDLE_DIR,
+  ORKESTR_V2_WA_RELINK_SOCKET: join(home, "fixture-absent-wa-relink.sock"),
 }, stdio: ['ignore', 'ignore', 'pipe'] });
 // Do not print server output, cookies, credentials or request headers.
 server.stderr.resume();

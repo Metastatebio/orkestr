@@ -1,0 +1,50 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>WhatsApp device link</title>
+  <style>
+    :root { color-scheme: light; background: #fff; color: #141414; font: 16px/1.5 system-ui, sans-serif; }
+    main { max-width: 34rem; margin: 3rem auto; padding: 0 1.25rem 2rem; }
+    a { color: #26613d; }
+    h1 { font-size: clamp(1.75rem, 5vw, 2.4rem); margin: 1.4rem 0 .45rem; line-height: 1.15; }
+    p { margin: .55rem 0; }
+    button, select { font: inherit; padding: .5rem .85rem; border: 1px solid #6c756f; border-radius: .45rem; background: #fff; color: #141414; }
+    button { cursor: pointer; }
+    button:disabled { opacity: .58; cursor: default; }
+    #start { background: #20643d; border-color: #20643d; color: #fff; }
+    #bridge-field, .actions { margin: 1rem 0; }
+    .actions > button { margin: 0 .35rem .35rem 0; }
+    figure { text-align: center; margin: 1.25rem 0; }
+    img { display: block; width: min(100%, 28rem); aspect-ratio: 1; margin: 0 auto; background: #fff; }
+    figcaption { color: #434b45; font-variant-numeric: tabular-nums; }
+    #code { font: 600 1.4rem ui-monospace, monospace; letter-spacing: .12em; }
+    #error { color: #902c2c; }
+    @media (max-width: 35rem) { main { margin-top: 1.5rem; } }
+  </style>
+  <script defer src="/api/v2/whatsapp-device-link/page.js"></script>
+</head>
+<body>
+  <main>
+    <a href="/#settings">Back to Orkestr settings</a>
+    <h1>WhatsApp device link</h1>
+    <p>Settings → Linked devices → Link a device → scan</p>
+    <p id="bridge-label" hidden></p>
+    <div id="bridge-field" hidden><label for="bridge">Bridge</label> <select id="bridge"></select></div>
+    <p id="status" role="status">Checking bridge status…</p>
+    <figure id="qr" hidden>
+      <img id="image" alt="WhatsApp device linking QR code">
+      <figcaption id="age"></figcaption>
+    </figure>
+    <div class="actions">
+      <button id="start" type="button" disabled>Start</button>
+      <button id="pair" type="button" hidden>Get pairing code</button>
+      <button id="abort" type="button" hidden>Abort</button>
+    </div>
+    <p id="code" role="status" hidden></p>
+    <p id="error" role="alert" hidden></p>
+    <noscript>Enable JavaScript to link a device.</noscript>
+  </main>
+</body>
+</html>

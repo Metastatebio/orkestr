@@ -3,10 +3,10 @@ on:
   push:
     branches: [integration]
     # Release producer changes can be selected as an exact source for the train.
-    paths: ['apps/**', 'crates/**', 'capabilities/**', 'provider-broker/**', 'compat/**', 'ci/**', 'acceptance/browser/**', 'packaging/**', 'local-install/**', 'tools/**', 'tests/**', 'vendor/**', 'Cargo.*', 'rust-toolchain.toml', '.github/workflows/v2-browser.yml', '.github/workflows/v2-image.yml', '.github/workflows/v2-rust.yml', 'scripts/security/cargo-*', 'scripts/security/dependency-*']
+    paths: ['apps/**', 'ui/owner/**', 'crates/**', 'capabilities/**', 'provider-broker/**', 'compat/**', 'ci/**', 'acceptance/browser/**', 'packaging/**', 'local-install/**', 'tools/**', 'tests/**', 'vendor/**', 'Cargo.*', 'rust-toolchain.toml', '.github/workflows/v2-browser.yml', '.github/workflows/v2-image.yml', '.github/workflows/v2-rust.yml', 'scripts/security/cargo-*', 'scripts/security/dependency-*']
   pull_request:
     branches: [integration, 'v2/**', 'ork-921/w4-02-mail-acceptance']
-    paths: ['apps/**', 'crates/**', 'ci/**', 'acceptance/browser/**', 'vendor/**', 'Cargo.*', 'rust-toolchain.toml', '.github/workflows/v2-browser.yml']
+    paths: ['apps/**', 'ui/owner/**', 'crates/**', 'ci/**', 'acceptance/browser/**', 'vendor/**', 'Cargo.*', 'rust-toolchain.toml', '.github/workflows/v2-browser.yml']
     # Draft PRs skip the job; ready_for_review starts the full run.
     types: [opened, synchronize, reopened, ready_for_review]
   merge_group:
@@ -80,7 +80,7 @@ jobs:
           bash apps/ui/scripts/bundle.sh
           wait "$server_build"
       - name: Browser tracker recovery and request boundary unit tests
-        run: node --test apps/ui/tests/tracker_client.test.mjs apps/ui/tests/accepted_payload_request.test.mjs apps/ui/tests/selected_conversation.test.mjs apps/ui/tests/request.test.mjs apps/ui/tests/vault_reveal.test.mjs apps/ui/tests/local_setup.test.mjs apps/ui/tests/provider_quota.test.mjs apps/ui/tests/sidebar_resize.test.mjs apps/ui/tests/live_channel.test.mjs apps/ui/tests/execution_poll.test.mjs ci/headless-login.test.mjs ci/headless-logout.test.mjs
+        run: node --test apps/ui/tests/device_link.test.mjs apps/ui/tests/tracker_client.test.mjs apps/ui/tests/accepted_payload_request.test.mjs apps/ui/tests/selected_conversation.test.mjs apps/ui/tests/request.test.mjs apps/ui/tests/vault_reveal.test.mjs apps/ui/tests/local_setup.test.mjs apps/ui/tests/provider_quota.test.mjs apps/ui/tests/sidebar_resize.test.mjs apps/ui/tests/live_channel.test.mjs apps/ui/tests/execution_poll.test.mjs ci/headless-login.test.mjs ci/headless-logout.test.mjs
       - name: Local account first-run form and existing-owner sign-in
         run: node ci/headless-local-account.mjs
       - name: MCP OAuth consent and callback in Chromium

@@ -938,6 +938,7 @@ pub fn router_with_google_catalog(
         .merge(v1_manage_http::router())
         .merge(v1_workers_http::router())
         .merge(whatsapp_chats_http::router())
+        .merge(whatsapp::device_link::router())
         .merge(restricted_http::router())
         .merge(google_registry_metadata::router(catalog))
         .merge(vault_http::router())
@@ -954,5 +955,6 @@ pub fn router_with_google_catalog(
         .layer(DefaultBodyLimit::max(40 * 1024))
         .layer(middleware::from_fn_with_state(state.clone(),guard))
         .layer(middleware::from_fn(response_shaping::shape))
+        .layer(middleware::from_fn(whatsapp::device_link::never_cache_qr))
         .with_state(state)
 }

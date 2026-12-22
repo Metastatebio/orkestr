@@ -139,6 +139,16 @@ export async function needsYouAfterChat(browser, origin, home) {
     assert.equal(receipt.response, undefined);
     assert.equal(receipt.continuation, undefined);
     console.log('PASS: Needs you clears recorded and scoped chat answers, keeps blocking and unrelated questions, and clears optional requests on demand');
+
+    // The setup and login in headless-rendering supply the real path-scoped cookie.
+    await page.click('.global-settings');
+    const link = 'a[href="/api/v2/whatsapp-device-link"]';
+    await page.waitForSelector(link, { visible: true });
+    const script = page.waitForResponse(response => response.url() === `${origin}/api/v2/whatsapp-device-link/page.js`);
+    const [opened] = await Promise.all([page.waitForNavigation(), page.click(link)]);
+    assert.equal(opened.status(), 200);
+    assert.equal((await script).status(), 200);
+    assert.equal(await page.$eval('h1', heading => heading.textContent), 'WhatsApp device link');
   } finally {
     await page.close();
   }

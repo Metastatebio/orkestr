@@ -21,6 +21,7 @@ purposes, declared owners, languages and tracked file counts.
 - [`tests/`](map/tests.md)
 - [`tools/`](map/tools.md)
 - [`transports/`](map/transports.md)
+- [`ui/`](map/ui.md)
 - [`vendor/`](map/vendor.md)
 
 ## Other entry points
