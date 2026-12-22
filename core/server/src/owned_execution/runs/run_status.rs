@@ -34,4 +34,5 @@ async fn read(
 }
 
 #[cfg(test)]
+#[path = "run_status/tests.rs"]
 mod tests;

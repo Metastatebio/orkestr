@@ -553,18 +553,13 @@ pub(super) fn selected_config(
     Ok(config)
 }
 
-#[path = "operator_provider_policy.rs"]
 pub(super) mod operator_provider_policy;
-#[path = "provider_handoff.rs"]
 mod provider_handoff;
 pub(crate) use provider_handoff::HandoffError;
-#[path = "native_reset.rs"]
 mod native_reset;
 pub(crate) use native_reset::NativeResetError;
-#[path = "stranded.rs"]
 mod stranded;
 pub(crate) use stranded::ReconcileError;
 
 #[cfg(test)]
-#[path = "controller_tests.rs"]
 mod tests;

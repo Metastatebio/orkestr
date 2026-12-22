@@ -314,7 +314,6 @@ mod work_deadline_tests {
 }
 
 #[cfg(all(test, unix))]
-#[path = "superseded_source_tests.rs"]
 mod superseded_source_tests;
 
 #[cfg(test)]
