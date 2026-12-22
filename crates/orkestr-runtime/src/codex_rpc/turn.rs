@@ -34,6 +34,7 @@ pub struct TurnStream {
     plan: Option<Vec<LedgerAgentPlanItem>>,
     /// A capacity fallback retry of the same run: Core already holds Started.
     suppress_started: bool,
+    model_attempt_started: bool,
     /// A capacity/overload terminal withheld from Core until Runtime decides
     /// on the one fallback retry. `true`: the broker proved no side effect.
     capacity_hold: Option<bool>,
@@ -73,6 +74,7 @@ impl TurnStream {
             models: Default::default(),
             plan: None,
             suppress_started: false,
+            model_attempt_started: false,
             capacity_hold: None,
             activity: false,
             model_replay_fenced: false,
@@ -156,6 +158,7 @@ impl TurnStream {
         }
         let mut next = Self::new(&self.thread, request)?;
         next.suppress_started = true;
+        next.model_attempt_started = true;
         Ok(next)
     }
     /// `Some(side_effect_free)` while a capacity terminal is withheld.
@@ -184,13 +187,13 @@ impl TurnStream {
             None
         }
     }
-    pub(crate) fn report_model(&mut self, model: Option<&str>) {
-        self.models.initialize(model);
-    }
     pub(crate) fn take_model_observation(
         &mut self,
     ) -> Option<orkestr_v2_contracts::ExecutionModelObservation> {
         self.models.take()
+    }
+    pub(crate) fn take_model_attempt_start(&mut self) -> bool {
+        std::mem::take(&mut self.model_attempt_started)
     }
     pub(crate) fn renewal_quiescent(&self) -> bool {
         !self.poisoned
@@ -285,10 +288,8 @@ impl TurnStream {
     }
     fn observe_model(&mut self, value: &Value) {
         if let Some(model) = value.get("model").and_then(Value::as_str) {
-            self.models.confirm(Some(model));
-            if let Some(effort) = value.get("reasoningEffort").and_then(Value::as_str) {
-                self.models.confirm_effort(model, effort);
-            }
+            let effort = value.get("reasoningEffort").and_then(Value::as_str);
+            self.models.confirm(model, effort);
         }
     }
     fn decode(&mut self, line: &str) -> Result<(), Blocker> {
@@ -352,7 +353,11 @@ impl TurnStream {
                 return Err(Blocker::Protocol);
             }
             self.acknowledged = true;
-            self.observe_model(&value["result"]);
+            // A late acknowledgement can fill a gap, but completion already
+            // had the chance to report the answering model.
+            if self.terminal.is_none() || self.models.current().is_none() {
+                self.observe_model(&value["result"]);
+            }
             return Ok(());
         }
         let method = text(&value, "method")?;
@@ -415,7 +420,8 @@ impl TurnStream {
             if self.terminal.is_some() {
                 return Err(Blocker::Protocol);
             }
-            return self.models.reroute(text(params, "toModel")?);
+            self.models.reroute(text(params, "toModel")?)?;
+            return Ok(());
         }
         if matches!(
             method,
@@ -428,8 +434,8 @@ impl TurnStream {
             if method == "item/agentMessage/delta" || method == "item/started" {
                 self.activity = true;
             }
-            if let Some(snapshot) = self.text.receive(method, params)? {
-                self.models.answered();
+            if let Some(snapshot) = self.text.receive(method, params, self.models.attempt())? {
+                self.models.answered(self.text.reply_model_attempt(), false);
                 self.queue(ProviderEvent::Progress(snapshot))?;
             }
             return Ok(());
@@ -505,12 +511,9 @@ impl TurnStream {
                 self.observe_model(evidence);
             }
             if let Some(snapshot) = self.text.finish(turn)? {
-                self.models.answered();
                 self.queue(ProviderEvent::Progress(snapshot))?;
             }
-            // Some providers acknowledge after the last text delta. Finalize
-            // the prior answer's evidence before making completion visible.
-            self.models.finish_answer();
+            self.models.answered(self.text.reply_model_attempt(), true);
         }
         if capacity && !self.stop_adopted {
             // Withheld: Runtime retries once on the fallback model or delivers
@@ -530,17 +533,32 @@ impl TurnStream {
         self.queue(event)
     }
     fn model_unavailable(&mut self, error: &Value) -> ProviderEvent {
-        if let Some(model) = error["model"].as_str().filter(|model| {
+        use orkestr_v2_contracts::{valid_observed_model, ExecutionFailureClass::ModelUnavailable};
+        // Older brokers used `model` for the request identity.
+        let requested = error["requestedModel"]
+            .as_str()
+            .or_else(|| error["model"].as_str());
+        let Some(requested) = requested.filter(|model| {
             !self.model_replay_fenced
                 && !self.interrupt_claimed
                 && !self.activity
-                && !self.suppress_started  // a capacity fallback already retried this run
+                && !self.suppress_started
+                && self.models.attempt() == 0
                 && !self.text.asked_question()
-                && orkestr_v2_contracts::valid_observed_model(model)
-        }) {
-            self.models.record_refused(model.to_owned());
+                && valid_observed_model(model)
+        }) else {
+            return ProviderEvent::FailedWith(ModelUnavailable);
+        };
+        if self.terminal.is_none() {
+            if let Some(reported) = error["reportedModel"].as_str().filter(|model| {
+                valid_observed_model(model) && model.eq_ignore_ascii_case(requested)
+            }) {
+                self.models.record_refused(reported.to_owned());
+            }
         }
-        ProviderEvent::FailedWith(orkestr_v2_contracts::ExecutionFailureClass::ModelUnavailable)
+        ProviderEvent::ModelRejected {
+            requested_model: requested.to_owned(),
+        }
     }
 }
 

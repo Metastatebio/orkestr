@@ -17,7 +17,7 @@ impl Store {
             }
             context.authenticate(&mut tx).await?;
         }
-        let row = sqlx::query("SELECT run_id,text FROM production_payloads WHERE id=? AND owner_id=? AND conversation_id=?")
+        let row = sqlx::query("SELECT p.run_id,p.text FROM production_payloads p JOIN production_observations o ON o.event_id=p.event_id AND o.kind='progress' WHERE p.id=? AND p.owner_id=? AND p.conversation_id=?")
             .bind(id.to_string()).bind(owner.to_string()).bind(conversation.to_string())
             .fetch_optional(&mut *tx).await.map_err(db)?.ok_or(RuntimeStoreError::NotFound)?;
         Ok(ProviderPayload {
@@ -49,7 +49,7 @@ impl Store {
         }
         let mut found = Vec::with_capacity(ids.len());
         for id in ids {
-            let row = sqlx::query("SELECT run_id,text FROM production_payloads WHERE id=? AND owner_id=? AND conversation_id=?")
+            let row = sqlx::query("SELECT p.run_id,p.text FROM production_payloads p JOIN production_observations o ON o.event_id=p.event_id AND o.kind='progress' WHERE p.id=? AND p.owner_id=? AND p.conversation_id=?")
                 .bind(id.to_string()).bind(owner.to_string()).bind(conversation.to_string())
                 .fetch_optional(&mut *tx).await.map_err(db)?;
             if let Some(row) = row {
@@ -110,7 +110,7 @@ impl Store {
                 }
             }
         }
-        let changed = sqlx::query("UPDATE production_payloads SET text=NULL WHERE id=? AND owner_id=? AND conversation_id=?")
+        let changed = sqlx::query("UPDATE production_payloads SET text=NULL WHERE id=? AND owner_id=? AND conversation_id=? AND EXISTS(SELECT 1 FROM production_observations o WHERE o.event_id=production_payloads.event_id AND o.kind='progress')")
             .bind(id.to_string()).bind(owner.to_string()).bind(conversation.to_string()).execute(&mut *tx).await.map_err(db)?.rows_affected();
         if changed != 1 {
             return Err(RuntimeStoreError::NotFound);

@@ -58,12 +58,12 @@ Stop races and actual provider result acceptance are unexecuted in this slice.
 
 ## Opt-in channel hook
 
-`Channel(workspace, expected_native=None, offline_python=False)` now exposes the
-trusted constructor flag. Only opted-in Worker metadata accepts experimentalApi
-true and the exact singleton advertisement on thread/start or thread/resume.
-The flag is never read from browser/OpenOwnedSession JSON or environment. The separate Worker entry selects it; default
-entrypoints do not. The opt-in immutable broker inventory includes `offline_tool.py` and `offline_route.py`; default package
-imports do not require them.
+`Channel(workspace, expected_native=None, offline_python=False)` takes a trusted
+constructor flag. The Worker entry selects it and accepts the exact singleton
+tool advertisement on thread/start or thread/resume. Owned channels use
+`experimentalApi` to receive Codex model evidence. The Worker entry still requires
+the flag for its tool profile. The opt-in immutable broker inventory includes
+`offline_tool.py` and `offline_route.py`.
 
 Active native tool calls are forwarded in sanitized BrokerOutput. One pending
 call and at most 128 unique typed request IDs/call IDs are retained per child.

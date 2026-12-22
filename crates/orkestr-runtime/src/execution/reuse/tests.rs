@@ -6,7 +6,8 @@ use crate::containment::ChildDirectories;
 use host_identity::HostIdentity;
 use orkestr_v2_application::{runtime::*, IntakeStore};
 use orkestr_v2_contracts::{
-    ConversationId, ExecutionAcceptanceRequest, ExecutionPhase, MessageInput, OwnerId,
+    ConversationId, ConversationProvider, ConversationSettingsUpdate, ExecutionAcceptanceRequest,
+    ExecutionPhase, MessageInput, OwnerId,
 };
 use orkestr_v2_store_sqlite::ExecutionConsumption;
 use std::{
@@ -84,7 +85,7 @@ impl Case {
         )
         .unwrap();
         let launcher = self.root.join("synthetic-launcher");
-        std::fs::write(&launcher, format!("#!/usr/bin/python3\nimport sys\nsys.path.insert(0,{})\nfrom server import main\nraise SystemExit(main({}))\n",
+        std::fs::write(&launcher, format!("#!/usr/bin/python3 -ISB\nimport sys\nsys.path.insert(0,{})\nfrom server import main\nraise SystemExit(main({}))\n",
             serde_json::to_string(&repository.join("provider-broker")).unwrap(), serde_json::to_string(&config).unwrap())).unwrap();
         std::fs::set_permissions(&launcher, std::fs::Permissions::from_mode(0o700)).unwrap();
         let binding = self
@@ -239,6 +240,30 @@ impl Case {
             .await
             .unwrap();
     }
+    async fn set_model(&self, expected_revision: i64, model: Option<&str>) -> i64 {
+        self.store
+            .update_conversation_settings(
+                &"ab".repeat(32),
+                &self.owner,
+                &self.conversation,
+                &ConversationSettingsUpdate {
+                    expected_revision,
+                    provider: ConversationProvider::Codex,
+                    model: model.map(str::to_owned),
+                    reasoning_effort: None,
+                    honor_no_reply: true,
+                    reply_prefix: None,
+                    reply_footer: None,
+                    review_before_accepting: false,
+                    deep_grouping: None,
+                    parallel_deep: None,
+                    goal_footer: None,
+                },
+            )
+            .await
+            .unwrap()
+            .revision
+    }
     fn trace(&self) -> Vec<serde_json::Value> {
         std::fs::read_to_string(self.root.join("workspace/synthetic-peer.jsonl"))
             .unwrap()
@@ -339,6 +364,62 @@ async fn exercise(cancel_before_transfer: bool) {
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn accepted_new_capability_transfers_same_child_and_retires_old_authority() {
     exercise(false).await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn reused_channel_records_only_each_turns_native_model_and_effort() {
+    let case = Case::new("models").await;
+    std::fs::write(case.root.join("workspace/model-reuse"), "").unwrap();
+    let ready = case.ready().await;
+    let revision = case.set_model(0, Some("synthetic-changed")).await;
+    let (binding, claim) = case.claim(1).await;
+    let capability = case.consume(&binding, &claim, 1).await;
+    let (mut authority, mut pump) = ready.attach(case.bound.clone(), capability).unwrap();
+    let mut observations = Vec::new();
+    for number in 1..=3 {
+        case.complete(&mut pump).await;
+        let models = case
+            .store
+            .execution_status(&case.owner, &case.conversation)
+            .await
+            .unwrap()
+            .unwrap()
+            .models
+            .unwrap();
+        observations.push((
+            models.resolved_model,
+            models.actual_model,
+            models.actual_reasoning_effort,
+        ));
+        case.accept(number).await;
+        if number == 1 {
+            case.set_model(revision, None).await;
+        }
+        if number < 3 {
+            let (binding, claim) = case.claim(number + 1).await;
+            let capability = case.consume(&binding, &claim, number + 1).await;
+            (authority, pump) = pump.attach_next(case.bound.clone(), capability).unwrap();
+        }
+    }
+    assert_eq!(
+        case.trace()
+            .iter()
+            .filter(|row| row["kind"] == "spawn")
+            .count(),
+        1
+    );
+    drop(pump);
+    drop(authority);
+    case.cleanup().await;
+    let reported = (
+        Some("synthetic-changed".into()),
+        Some("synthetic-changed".into()),
+        Some("low".into()),
+    );
+    assert_eq!(
+        observations,
+        vec![reported.clone(), reported, (None, None, None)]
+    );
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]

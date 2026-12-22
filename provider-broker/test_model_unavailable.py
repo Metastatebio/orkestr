@@ -64,7 +64,7 @@ class ModelRejectionTests(unittest.TestCase):
                                                         "willRetry": False, "error": error}})
         self.assertNotIn("error", failed(channel, error))
         channel = started()
-        channel.requested_model, channel.reported_model = None, MODEL
+        channel.requested_model, channel.thread_model = None, MODEL
         self.assertNotIn("error", failed(channel, error))
 
     def test_immediate_rpc_error_preserves_only_closed_evidence(self):
@@ -73,12 +73,21 @@ class ModelRejectionTests(unittest.TestCase):
             channel.provider({"id": 5, "error": UNAVAILABLE})
         clean = channel.provider({"id": 4, "error": UNAVAILABLE})
         self.assertEqual(clean["result"]["frame"]["error"],
-                         {"code": 0, "message": "Model unavailable", "class": "model_unavailable", "model": MODEL})
+                         {"code": 0, "message": "Model unavailable", "class": "model_unavailable", "requestedModel": MODEL, "reportedModel": MODEL})
         self.assertTrue(channel.terminal)
         self.assertIsNone(channel.pending)
 
+    def test_code_only_rejection_retains_request_identity_without_a_provider_model(self):
+        error = {"code": "model_not_found"}
+        channel = started(ack=False)
+        immediate = channel.provider({"id": 4, "error": error})["result"]["frame"]["error"]
+        self.assertEqual(immediate, {"code": 0, "message": "Model unavailable",
+                                     "class": "model_unavailable", "requestedModel": MODEL})
+        self.assertEqual(failed(started(), error)["error"],
+                         {"class": "model_unavailable", "requestedModel": MODEL})
+
     def test_completed_failure_has_model_evidence_only_before_activity(self):
-        self.assertEqual(failed(started(), UNAVAILABLE)["error"], {"class": "model_unavailable", "model": MODEL})
+        self.assertEqual(failed(started(), UNAVAILABLE)["error"], {"class": "model_unavailable", "requestedModel": MODEL, "reportedModel": MODEL})
         channel = started()
         channel.provider(item("commandExecution"))
         self.assertEqual(failed(channel, UNAVAILABLE)["error"], {"class": "model_unavailable"})
@@ -88,4 +97,6 @@ class ModelRejectionTests(unittest.TestCase):
             channel = started()
             channel.provider({"method": "error", "params": {"threadId": "synthetic-native", "turnId": turn_id,
                                                             "willRetry": False, "error": UNAVAILABLE}})
-            self.assertEqual("error" in failed(channel), classified)
+            error = failed(channel).get("error")
+            self.assertEqual(error, {"class": "model_unavailable", "requestedModel": MODEL,
+                                     "reportedModel": MODEL} if classified else None)

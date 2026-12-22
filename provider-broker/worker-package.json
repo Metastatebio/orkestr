@@ -10,7 +10,7 @@
     "worker_server.py": "4e72364ed920739f614dbed2f986c9bd069941f74bc8c87fa5a6ae62c3682694",
     "server.py": "59959b39da32284feea310e4595870a2e5aa9f47dd09382c3accb2386e3e1abe",
     "configuration.py": "1fba545e87e0834d2b3ba36a2c1249ca825631dfa5d6b29cd1b7fa573a8d22ec",
-    "protocol.py": "8247933333fe65546f550031e70f4bde8dbe097f34d2058f75cbb3b0b12dfd42",
+    "protocol.py": "795265d593897b0763fc1d379ecd9bba8e82aa994572af5e3aa88764f09b9c43",
     "transport.py": "d57b1fef4c91127cdc6d0862a9aad3fabfd9f6c917dc2b8fc471920b5c18e7a7",
     "reaping.py": "4632be4e94cef92a0b8a2970bad0a55a1925d07d7926eb05a6af32ef512954d7",
     "offline_tool.py": "dd125f237c1bc4e485a9f5b4100ed061afb29d92dfd17d2cfe0cad8bc1d75c36",

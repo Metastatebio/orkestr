@@ -6,7 +6,7 @@
   "apps/ui/tests": 65,
   "crates/contracts/src": 80,
   "crates/orkestr-runtime/src/containment": 27,
-  "crates/orkestr-runtime/src/execution": 33,
+  "crates/orkestr-runtime/src/execution": 32,
   "crates/store-sqlite/src/ledger": 127,
   "crates/store-sqlite/src/production_runtime": 97,
   "crates/store-sqlite/src/production_runtime/execution_window": 89

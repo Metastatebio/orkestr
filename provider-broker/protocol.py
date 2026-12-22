@@ -158,7 +158,7 @@ def rollout_position(path):
         return None
 
 
-def rollout_effort(path, position, turn):
+def rollout_model_evidence(path, position, turn):
     if position is None:
         return None
     expected, offset = position
@@ -182,9 +182,11 @@ def rollout_effort(path, position, turn):
             if not isinstance(fields, dict) or fields.get("turn_id") != turn:
                 continue
             model, effort = fields.get("model"), fields.get("effort")
-            if not reported_model(model) or effort not in CODEX_EFFORTS:
+            if not reported_model(model):
                 return None
-            observed = {"model": model, "reasoningEffort": effort}
+            observed = {"model": model}
+            if effort in CODEX_EFFORTS:
+                observed["reasoningEffort"] = effort
             if evidence is not None and evidence != observed:
                 return None
             evidence = observed
@@ -254,10 +256,12 @@ _MISSING_NAMED_MODEL = re.compile(
 
 
 def unavailable_model_error(error, requested):
+    """Project a closed rejection and any model named by the native error."""
     if not isinstance(error, dict):
-        return False
+        return None
     data = error.get("data")
     classified = False
+    reported = None
     for value in (error, data, data.get("error") if isinstance(data, dict) else None):
         if not isinstance(value, dict):
             continue
@@ -270,13 +274,19 @@ def unavailable_model_error(error, requested):
             models.extend(named.groups())
         if requested and any(isinstance(model, str) and model and model.lower() != requested.lower()
                              for model in models):
-            return False
+            return None
+        reported = reported or next((model for model in models if reported_model(model)), None)
         if value is error and match:
             classified = True
         if value.get("code") == "model_not_found" or value.get("codexErrorInfo") in (
                 "modelNotFound", "model_not_found"):
             classified = True
-    return classified
+    if classified:
+        evidence = {"class": "model_unavailable"}
+        if reported is not None:
+            evidence["reportedModel"] = reported
+        return evidence
+    return None
 
 
 def policy_error(error):
@@ -528,9 +538,8 @@ class Channel:
         self.retired_turns = set()
         self.last_turn_inner = 0
         self.requested_model = None
-        self.requested_effort = None
-        self.reported_model = None
-        self.reported_effort = None
+        # Thread settings help classify model errors, independently of turn evidence.
+        self.thread_model = None
         self.model_observed = False
         self.rollout_sessions = rollout_sessions
         self.rollout_path = None
@@ -662,7 +671,6 @@ class Channel:
             require(frame["id"] > self.last_turn_inner)
             self.last_turn_inner = frame["id"]
             self.requested_model = frame["params"].get("model")
-            self.requested_effort = frame["params"].get("effort")
             self.model_observed = False
             self.side_effects = False
             self.capacity = False
@@ -697,8 +705,9 @@ class Channel:
             exact(params, ("clientInfo", "capabilities"))
             exact(params["clientInfo"], ("name", "title", "version"))
             require(all(identifier(v) for v in params["clientInfo"].values()))
-            require(params["capabilities"] == {"experimentalApi": self.tool_enabled}
-                    and params["capabilities"]["experimentalApi"] is self.tool_enabled)
+            exact(params["capabilities"], ("experimentalApi",))
+            experimental = params["capabilities"]["experimentalApi"]
+            require(type(experimental) is bool and (experimental or not self.tool_enabled))
         elif kind == "account/read":
             require(self.stage == "initialized" and params == {"refreshToken": False}
                     and params["refreshToken"] is False)
@@ -768,17 +777,15 @@ class Channel:
             return None
         settings = params.get("threadSettings")
         model = settings.get("model") if isinstance(settings, dict) else None
-        expected = self.requested_model or self.reported_model
-        if not reported_model(model) or model != expected \
+        if not reported_model(model) or self.requested_model not in (None, model) \
                 or settings.get("modelProvider") != "openai":
             return None
         effort = settings.get("effort")
-        self.reported_model = model
-        self.reported_effort = effort if effort in CODEX_EFFORTS else None
+        self.thread_model = model
         self.model_observed = True
         observation = {"threadId": self.native, "requestId": self.last_turn_inner, "model": model}
-        if self.reported_effort is not None and self.requested_effort in (None, self.reported_effort):
-            observation["reasoningEffort"] = self.reported_effort
+        if effort in CODEX_EFFORTS:
+            observation["reasoningEffort"] = effort
         return {"method": "BrokerOutput", "params": {"owned_handle": self.handle, "frame": {
             "method": "model/observed", "params": observation}}}
 
@@ -826,21 +833,25 @@ class Channel:
             if params.get("willRetry") is False:
                 if capacity_error(error):
                     self.capacity = True
-                if (thread == self.native and identifier(params.get("turnId"))
-                        and unavailable_model_error(error, self.requested_model or self.reported_model)):
-                    self.unavailable_turn = params["turnId"]
+                if thread == self.native and identifier(params.get("turnId")):
+                    rejection = unavailable_model_error(error, self.requested_model or self.thread_model)
+                    if rejection is not None:
+                        prior = self.notified_model_rejection(params["turnId"])
+                        self.unavailable_turn = (params["turnId"], {**(prior or {}), **rejection})
             return
         if side_effect(method, params):
             self.side_effects = True
 
-    def model_rejection(self, items=()):
-        clean = {"class": "model_unavailable"}
+    def notified_model_rejection(self, turn_id):
+        if self.unavailable_turn is not None and self.unavailable_turn[0] == turn_id:
+            return self.unavailable_turn[1]
+        return None
+
+    def model_rejection(self, evidence, items=()):
         if (not items and not self.side_effects and not self.model_rerouted and not self.activity
                 and not self.cancelled and reported_model(self.requested_model)):
-            # Use only the admitted request's model. Its presence is evidence
-            # that this attempt did no work, not a string copied from an error.
-            clean["model"] = self.requested_model
-        return clean
+            return {**evidence, "requestedModel": self.requested_model}
+        return {"class": "model_unavailable"}
 
     def _provider_notification(self, frame):
         # Never pass server tool/approval requests through as notifications.
@@ -952,11 +963,13 @@ class Channel:
                 # never after a side effect.
                 if turn["status"] == "failed":
                     error = turn.get("error")
+                    notified = self.notified_model_rejection(turn_id)
+                    rejection = unavailable_model_error(error, self.requested_model or self.thread_model)
                     if policy_error(error):
                         clean["turn"]["error"] = {"class": "policy"}
-                    elif (self.unavailable_turn == turn_id
-                          or unavailable_model_error(error, self.requested_model or self.reported_model)):
-                        clean["turn"]["error"] = self.model_rejection(turn.get("items", ()))
+                    elif notified or rejection:
+                        evidence = {**(notified or {}), **(rejection or {})}
+                        clean["turn"]["error"] = self.model_rejection(evidence, turn.get("items", ()))
                     elif self.capacity or capacity_error(error):
                         clean["turn"]["error"] = {"class": "capacity"}
                 clean["turn"]["sideEffects"] = self.side_effects
@@ -971,7 +984,7 @@ class Channel:
                 require(self.cancelled and clean["turn"]["status"] == "interrupted")
             require(clean["turn"]["status"] in ("completed", "failed", "interrupted"))
             if clean["turn"]["status"] == "completed" and not self.model_rerouted:
-                evidence = rollout_effort(self.rollout_path, self.rollout_position, turn_id)
+                evidence = rollout_model_evidence(self.rollout_path, self.rollout_position, turn_id)
                 if evidence is not None:
                     clean["answerModelEvidence"] = evidence
             self.terminal = True
@@ -1001,8 +1014,9 @@ class Channel:
             self.pending = None
             return {"id": outer, "result": {"owned_handle": self.handle, "frame": {
                 "id": inner, "error": {"code": code if type(code) is int else 0}}}}
-        if (kind == "turn/start" and set(frame) == {"id", "error"}
-                and unavailable_model_error(frame["error"], self.requested_model or self.reported_model)):
+        rejection = (unavailable_model_error(frame["error"], self.requested_model or self.thread_model)
+                     if kind == "turn/start" and set(frame) == {"id", "error"} else None)
+        if rejection is not None:
             require(type(frame["id"]) is type(inner) and frame["id"] == inner,
                     Failure.RESPONSE_CORRELATION)
             require(self.turn is None and not self.terminal, Failure.TURN_SCHEMA)
@@ -1010,7 +1024,7 @@ class Channel:
             self.terminal = True
             return {"id": outer, "result": {"owned_handle": self.handle, "frame": {
                 "id": inner, "error": {"code": 0, "message": "Model unavailable",
-                                       **self.model_rejection()}}}}
+                                       **self.model_rejection(rejection)}}}}
         exact(frame, ("id", "result"))
         require(type(frame["id"]) is type(inner) and frame["id"] == inner,
                 Failure.RESPONSE_CORRELATION)
@@ -1053,10 +1067,8 @@ class Channel:
                      "sandbox": {"type": "readOnly", "networkAccess": False}
                      if self.sandbox[1] == "readOnly" else {"type": "dangerFullAccess"}}}
             if reported_model(result.get("model")):
-                self.reported_model = result["model"]
+                self.thread_model = result["model"]
                 frame["result"]["model"] = result["model"]
-                effort = result.get("reasoningEffort")
-                self.reported_effort = effort if effort in CODEX_EFFORTS else None
         elif kind == "turn/start":
             require(isinstance(result.get("turn"), dict))
             require(identifier(result["turn"].get("id")))
@@ -1064,11 +1076,11 @@ class Channel:
             require(self.turn is None or self.turn == result["turn"]["id"])
             self.turn = result["turn"]["id"]
             frame = {"id": inner, "result": {"turn": {"id": self.turn, "status": "inProgress"}}}
-            if (self.reported_model is not None and self.reported_effort is not None
-                    and self.requested_model in (None, self.reported_model)
-                    and self.requested_effort in (None, self.reported_effort)):
-                frame["result"]["model"] = self.reported_model
-                frame["result"]["reasoningEffort"] = self.reported_effort
+            if reported_model(result.get("model")):
+                frame["result"]["model"] = result["model"]
+                effort = result.get("reasoningEffort")
+                if effort in CODEX_EFFORTS:
+                    frame["result"]["reasoningEffort"] = effort
         elif kind == "turn/steer":
             require(not self.terminal and not self.cancelled)
             exact(result, ("turnId",))

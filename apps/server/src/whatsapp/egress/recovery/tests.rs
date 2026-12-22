@@ -411,6 +411,34 @@ async fn timelines_match_the_pinned_adapter() {
     );
 }
 
+#[tokio::test]
+async fn model_recovery_uses_the_request_identity_from_the_failure() {
+    let fixture = fixture();
+    let mut timeline = fixture["timelines"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|timeline| timeline["name"] == "model_unavailable_owner_retried")
+        .unwrap()
+        .clone();
+    for step in timeline["steps"].as_array_mut().unwrap() {
+        let deep = &mut step["deep"];
+        if let Some(models) = deep.get_mut("models").and_then(Value::as_object_mut) {
+            if let Some(requested) = models.remove("refused_model") {
+                deep["failure"]["requested_model"] = requested;
+            }
+        }
+    }
+    let constants = &fixture["constants"];
+    replay(
+        &timeline,
+        constants["t0"].as_f64().unwrap(),
+        constants["conversation"].as_str().unwrap(),
+    )
+    .await
+    .unwrap();
+}
+
 #[test]
 fn constants_match_the_pinned_adapter() {
     let fixture = fixture();

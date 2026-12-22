@@ -112,6 +112,69 @@ async fn model_evidence_is_replay_stable_and_does_not_advance_canonical_run_stat
 }
 
 #[tokio::test]
+async fn clearing_model_evidence_publishes_unknown_and_replay_preserves_new_evidence() {
+    let f = setup().await;
+    let p = consumed(&f).await;
+    let resolved = model(ExecutionModelSource::Resolved, "previous-model");
+    let old = ExecutionModelObservation {
+        reasoning_effort: Some("high".into()),
+        ..model(ExecutionModelSource::Answer, "previous-model")
+    };
+    f.handle
+        .observe_provider_model(&p, &resolved, "model:1")
+        .await
+        .unwrap();
+    f.handle
+        .observe_provider_model(&p, &old, "model:2")
+        .await
+        .unwrap();
+    let status = async || {
+        f.store
+            .execution_status(&f.owner, &f.conversation)
+            .await
+            .unwrap()
+            .unwrap()
+    };
+    let prior = status().await;
+    let mut wrong = p.clone();
+    wrong.run.dispatch_fence += 1;
+    assert!(f
+        .handle
+        .clear_provider_model_evidence(&wrong, "model:2")
+        .await
+        .is_err());
+    f.handle
+        .clear_provider_model_evidence(&p, "model:2")
+        .await
+        .unwrap();
+    let cleared = status().await;
+    assert_eq!(cleared.phase, prior.phase);
+    assert_eq!(cleared.revision, prior.revision + 1);
+    let models = cleared.models.unwrap();
+    assert_eq!(models.provider, prior.models.unwrap().provider);
+    assert_eq!(models.resolved_model, None);
+    assert_eq!(models.actual_model, None);
+    assert_eq!(models.actual_reasoning_effort, None);
+
+    let next = model(ExecutionModelSource::Resolved, "new-model");
+    f.handle
+        .observe_provider_model(&p, &next, "model:3")
+        .await
+        .unwrap();
+    let updated = status().await;
+    f.handle
+        .clear_provider_model_evidence(&p, "model:2")
+        .await
+        .unwrap();
+    let replayed = status().await;
+    assert_eq!(replayed.revision, updated.revision);
+    let models = replayed.models.unwrap();
+    assert_eq!(models.resolved_model.as_deref(), Some("new-model"));
+    assert_eq!(models.actual_model, None);
+    assert_eq!(models.actual_reasoning_effort, None);
+}
+
+#[tokio::test]
 async fn model_metadata_requires_the_original_issued_provider_envelope() {
     let f = setup().await;
     let p = consumed(&f).await;

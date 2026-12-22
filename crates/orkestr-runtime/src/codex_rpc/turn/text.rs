@@ -41,6 +41,7 @@ enum Phase {
 struct Item {
     id: Option<String>,
     text: String,
+    model_attempt: Option<usize>,
     phase: Option<Phase>,
     boundary: bool,
     completed: bool,
@@ -110,6 +111,7 @@ impl TurnText {
         self.items.push(Item {
             id: id.map(str::to_owned),
             text: String::new(),
+            model_attempt: None,
             phase: None,
             boundary: false,
             completed: false,
@@ -184,6 +186,7 @@ impl TurnText {
         &mut self,
         method: &str,
         params: &Value,
+        model_attempt: usize,
     ) -> Result<Option<String>, Blocker> {
         if method == "item/agentMessage/delta" {
             let delta = params
@@ -204,6 +207,9 @@ impl TurnText {
                 let room = MAX_PROVIDER_PROGRESS_BYTES.saturating_sub(item.text.len());
                 let kept = clip(delta, room);
                 item.clipped = kept.len() < delta.len();
+                if !kept.trim().is_empty() {
+                    item.model_attempt.get_or_insert(model_attempt);
+                }
                 item.text.push_str(kept);
             }
             // With an item lifecycle only a completed item (or the turn's final
@@ -259,6 +265,9 @@ impl TurnText {
         }
         item.phase = phase.or(item.phase);
         item.question = question;
+        if !text.trim().is_empty() {
+            item.model_attempt.get_or_insert(model_attempt);
+        }
         if completed {
             // A completed snapshot must agree with all observed deltas. A model
             // may provide a full completed item without streaming any deltas.
@@ -397,70 +406,61 @@ impl TurnText {
         Ok(())
     }
 
+    fn primary_item(&self, lifecycle: bool) -> Option<usize> {
+        let eligible = |item: &Item| {
+            (!lifecycle || item.completed) && !item.question && !item.text.trim().is_empty()
+        };
+        self.final_item
+            .or_else(|| {
+                self.items
+                    .iter()
+                    .rposition(|item| eligible(item) && item.phase.is_none())
+            })
+            .or_else(|| self.items.iter().rposition(eligible))
+    }
+
+    pub(super) fn reply_model_attempt(&self) -> Option<usize> {
+        let lifecycle = self.items.iter().any(|item| item.boundary);
+        if let Some(index) = self.primary_item(lifecycle) {
+            return self.items[index].model_attempt;
+        }
+        // If questions supply the entire reply, use the last visible one.
+        self.with_open_questions("")?;
+        self.items
+            .iter()
+            .rev()
+            .find(|item| item.question && item.completed && !item.text.trim().is_empty())?
+            .model_attempt
+    }
+
     pub(super) fn finish(&mut self, turn: &Value) -> Result<Option<String>, Blocker> {
         self.terminal_items(turn)?;
-        if self.items.is_empty() {
-            // The turn completed with tool work but no message at all: say so
-            // explicitly rather than failing or leaving the owner without a reply.
-            return Ok(Some(NO_TEXT_NOTICE.to_owned()));
-        }
         let lifecycle = self.items.iter().any(|item| item.boundary);
-        let index = if lifecycle {
-            // An abandoned stream attempt is superseded by the later completed
-            // item(s); only an item still open at the end of the turn is
-            // missing evidence.
-            if (0..self.items.len())
+        // Only an item still open at the end of the turn is missing evidence.
+        if lifecycle
+            && (0..self.items.len())
                 .any(|index| !self.items[index].completed && !self.abandoned(index))
-            {
-                return Err(refused("agent message never completed"));
+        {
+            return Err(refused("agent message never completed"));
+        }
+        let Some(index) = self.primary_item(lifecycle) else {
+            if !lifecycle && !self.items.is_empty() {
+                return Err(Blocker::Protocol);
             }
-            match self.final_item.or_else(|| {
-                self.items.iter().rposition(|item| {
-                    item.completed
-                        && item.phase.is_none()
-                        && !item.question
-                        && !item.text.trim().is_empty()
-                })
-            }) {
-                Some(index) => index,
-                // A completed turn with commentary but no final answer (V1 shows
-                // the last message): use the last non-empty agent message, marked.
-                None => {
-                    let last = self.items.iter().rposition(|item| {
-                        item.completed && !item.question && !item.text.trim().is_empty()
-                    });
-                    let reply = match last {
-                        Some(last) => {
-                            let prefix = format!("{NO_FINAL_NOTE}\n\n");
-                            let item = &self.items[last];
-                            let room = MAX_PROVIDER_PROGRESS_BYTES - prefix.len();
-                            format!("{prefix}{}", fit(&item.text, room, item.clipped))
-                        }
-                        // Only questions: they are the reply.
-                        None if !self.open_questions("").is_empty() => {
-                            match self.with_open_questions("") {
-                                Some(text) => text.trim_start().to_owned(),
-                                None => NO_TEXT_NOTICE.to_owned(),
-                            }
-                        }
-                        None => NO_TEXT_NOTICE.to_owned(),
-                    };
-                    return Ok(Some(match (last, self.with_open_questions(&reply)) {
-                        (Some(_), Some(text)) => text,
-                        _ => reply,
-                    }));
-                }
-            }
-        } else {
-            // Legacy missing-phase/ID streams retain only their last message;
-            // known commentary/partial phases are never promoted to an answer.
-            self.items
-                .iter()
-                .rposition(|item| !item.text.trim().is_empty())
-                .ok_or(Blocker::Protocol)?
+            // A turn may only have asked questions or completed tool work.
+            let reply = self.with_open_questions("").map_or_else(
+                || NO_TEXT_NOTICE.to_owned(),
+                |text| text.trim_start().to_owned(),
+            );
+            return Ok(Some(reply));
         };
-        if self.items[index].text.trim().is_empty() {
-            return Err(Blocker::Protocol);
+        if lifecycle && self.final_item.is_none() && self.items[index].phase.is_some() {
+            // When commentary supplies the reply, mark it as a last update.
+            let prefix = format!("{NO_FINAL_NOTE}\n\n");
+            let item = &self.items[index];
+            let room = MAX_PROVIDER_PROGRESS_BYTES - prefix.len();
+            let reply = format!("{prefix}{}", fit(&item.text, room, item.clipped));
+            return Ok(Some(self.with_open_questions(&reply).unwrap_or(reply)));
         }
         // A cut answer leaves no room for the open questions.
         let open = if self.items[index].clipped {

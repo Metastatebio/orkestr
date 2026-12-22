@@ -167,7 +167,8 @@ async fn failure_class_is_closed_replay_stable_and_only_on_failed_status() {
     assert_eq!(
         status.failure,
         Some(ExecutionFailure {
-            class: ExecutionFailureClass::Quota
+            class: ExecutionFailureClass::Quota,
+            requested_model: None,
         })
     );
     assert!(status.is_valid());

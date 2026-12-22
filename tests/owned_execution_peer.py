@@ -44,6 +44,8 @@ for line in sys.stdin:
             "thread": {"modelProvider": "openai", "id": "synthetic-http-native",
                        "ephemeral": False, "cwd": os.getcwd()},
             "approvalPolicy": "never", "sandbox": {"type": "readOnly"}}}
+        if Path("model-reuse").exists():
+            reply["result"].update(model="gpt-6.1-sol", reasoningEffort="high")
         record("ready")
     elif method == "turn/start":
         turn += 1
@@ -51,6 +53,16 @@ for line in sys.stdin:
         assert frame["params"]["input"][0]["text"] == text
         record("turn")
         reply = {"id": frame["id"], "result": {"turn": {"id": f"synthetic-turn-{turn}", "status": "inProgress"}}}
+        if Path("model-reuse").exists():
+            if turn == 1:
+                assert frame["params"]["model"] == "synthetic-changed"
+                emit({"method": "thread/settings/updated", "params": {"threadId": "synthetic-http-native",
+                    "threadSettings": {"model": "synthetic-changed", "modelProvider": "openai", "effort": "low"}}})
+            else:
+                # With no owner override, Core requests its configured default.
+                assert frame["params"]["model"] == "gpt-6.1-sol"
+                if turn == 2:
+                    reply["result"].update(model="synthetic-changed", reasoningEffort="low")
     else:
         assert method == "initialized"
     if reply is not None:

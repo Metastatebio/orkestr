@@ -9,8 +9,7 @@ pub(super) enum TurnErrorClass {
     ModelUnavailable,
 }
 
-/// Read only the broker's closed evidence. A model on a rejection is the
-/// exact request's model and is present only when the broker saw no work.
+/// Read only the broker's closed evidence for a terminal failure.
 pub(super) fn error_class(turn: &Value) -> Result<TurnErrorClass, Blocker> {
     use TurnErrorClass as Class;
     match turn.get("error") {
@@ -19,12 +18,13 @@ pub(super) fn error_class(turn: &Value) -> Result<TurnErrorClass, Blocker> {
             Some("capacity") if error.len() == 1 => Ok(Class::Capacity),
             Some("policy") if error.len() == 1 => Ok(Class::Policy),
             Some("model_unavailable")
-                if error.len() == 1
-                    || (error.len() == 2
-                        && error
-                            .get("model")
-                            .and_then(Value::as_str)
-                            .is_some_and(orkestr_v2_contracts::valid_observed_model)) =>
+                if error.iter().all(|(key, value)| {
+                    key == "class"
+                        || (matches!(key.as_str(), "requestedModel" | "reportedModel" | "model")
+                            && value
+                                .as_str()
+                                .is_some_and(orkestr_v2_contracts::valid_observed_model))
+                }) =>
             {
                 Ok(Class::ModelUnavailable)
             }
@@ -41,7 +41,32 @@ mod tests {
     use serde_json::json;
 
     #[test]
-    fn immediate_rejection_emits_the_class_and_exact_model_without_started() {
+    fn immediate_rejection_uses_reported_model_for_evidence_without_started() {
+        let mut turn = TurnStream::new("thread", 1).unwrap();
+        turn.receive(
+            &json!({"id":1,"error":{"code":0,"message":"Model unavailable",
+                "class":"model_unavailable","requestedModel":"gpt-example",
+                "reportedModel":"GPT-example"}})
+            .to_string(),
+        )
+        .unwrap();
+        assert_eq!(
+            turn.next_event(),
+            Some(ProviderEvent::ModelRejected {
+                requested_model: "gpt-example".into()
+            })
+        );
+        let observation = turn.take_model_observation().unwrap();
+        assert_eq!(
+            observation.source,
+            orkestr_v2_contracts::ExecutionModelSource::Refused
+        );
+        assert_eq!(observation.model, "GPT-example");
+        assert!(turn.finish().is_ok());
+    }
+
+    #[test]
+    fn legacy_rejection_model_is_only_request_identity() {
         let mut turn = TurnStream::new("thread", 1).unwrap();
         turn.receive(
             &json!({"id":1,"error":{"code":0,"message":"Model unavailable",
@@ -51,10 +76,11 @@ mod tests {
         .unwrap();
         assert_eq!(
             turn.next_event(),
-            Some(ProviderEvent::FailedWith(ModelUnavailable))
+            Some(ProviderEvent::ModelRejected {
+                requested_model: "gpt-example".into()
+            })
         );
-        assert_eq!(turn.take_model_observation().unwrap().model, "gpt-example");
-        assert!(turn.finish().is_ok());
+        assert!(turn.take_model_observation().is_none());
     }
 
     #[test]
@@ -67,7 +93,7 @@ mod tests {
         turn.fence_model_replay();
         turn.receive(
             &json!({"method":"turn/completed","params":{"threadId":"thread",
-                "turn":{"id":"turn","status":"failed","error":{"class":"model_unavailable","model":"gpt-example"}}}})
+                "turn":{"id":"turn","status":"failed","error":{"class":"model_unavailable","requestedModel":"gpt-example","reportedModel":"gpt-example"}}}})
             .to_string(),
         )
         .unwrap();

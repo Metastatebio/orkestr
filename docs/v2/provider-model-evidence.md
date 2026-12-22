@@ -15,33 +15,29 @@ the underlying run cancelled; its original policy failure stays visible in
 exact-run status, the UI and the adapter's single frozen refusal notice.
 
 Schema 72 stores bounded model observations under the exact issued provider
-admission, with their own replay keys and sequence. They advance the execution
-revision but never the canonical provider event ordinal, dispatch, cancellation,
-acceptance, or retirement state. Requested settings are not answering evidence.
+admission, with their own replay keys and sequence. Model evidence updates
+advance the execution revision independently of canonical provider events,
+dispatch, cancellation, acceptance, and retirement.
 
 Claude `system/init.model` records the initialized model; assistant text records
-its native `message.model`; a refusal records its declining model. The Codex
-native thread-start/resume model is retained for turns using that default, or
-overriding with exactly that native-reported model (Codex sends no settings
-update for an unchanged value), and
-scoped `model/rerouted` notifications update the model attached to subsequent
-assistant output. For a different explicit Codex override, a native
-`thread/settings/updated` notification can confirm the model. Codex 0.163
-emits that notification only to clients that opted into its experimental API,
-which ordinary Deep/Fast channels do not, so such an override remains
-unreported. A fresh Fast thread therefore starts with the Fast turn's explicit
-model (the same value its dispatch will request, read from the same launch
-settings); the native start reply then reports that model and the matching
-turn override is confirmed. A resumed thread never names a model. The broker accepts
-only the owned thread, a live committed request and a native model matching that
-request's override; it strips all other settings and adds the current request
-ID. Runtime checks that exact request and thread, and records answering evidence
-only when native assistant text follows. A late confirmation cannot overwrite a
-native reroute or complete a run. Requested effort is never inferred as observed
-effort. An unconfirmed per-turn override, missing native model, or
-legacy run remains explicitly unreported. Merely initializing or rerouting is
-not evidence that a model answered. Different initialized and answering values
-remain distinct in the UI; reply footers use only the exact answering run.
+its native `message.model`; a refusal records its declining model. Each Codex
+turn starts with empty model and effort evidence. The broker forwards model
+evidence from the current native turn acknowledgement, a settings update on
+the owned thread for a live committed request, or a matching turn context in
+the trusted native rollout. The broker opts into experimental notifications
+to receive `thread/settings/updated` and checks any explicit model override
+against the reported settings. Runtime checks the request and thread and
+pairs the reported evidence with native assistant text. Late evidence can
+fill in or correct an existing answer. Scoped `model/rerouted` notifications
+take precedence for subsequent output. The selected reply keeps the model of
+the item supplying its text, and the original initialization remains visible
+through a reroute. A capacity retry opens a new turn and clears the superseded
+turn's published evidence. A model can be reported without effort.
+Reply footers use the exact producing run's evidence and display `?` when
+Codex supplies no model evidence for the current attempt.
+
+For a clean model rejection, the failure carries the original `requested_model`
+for recovery. Only a model named by the native error can supply refusal evidence.
 
 Synthetic tests exercise policy-window cleanup over real HTTP, unknown model
 reporting, reroutes, foreign identities, replay stability, and refusal notices.

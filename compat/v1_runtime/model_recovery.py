@@ -169,7 +169,7 @@ def handle(worker, data, deep, ids, caught_up, now=None):
     if not caught_up:
         return True
     models = deep.get("models") or {}
-    rejected = models.get("refused_model")
+    rejected = (deep.get("failure") or {}).get("requested_model") or models.get("refused_model")
     known = next((m for m in (rejected, models.get("resolved_model"), data.get("model_recovery_target"))
                   if model_name(m)), "unknown")
     admission = data["window"]

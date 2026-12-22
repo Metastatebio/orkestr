@@ -57,6 +57,11 @@ pub(super) fn metadata(frame: &[u8], workspace: &Path) -> Result<Vec<u8>, Error>
         return serde_json::to_vec(&value).map_err(|_| Error::InvalidFrame);
     }
     let mut validation = inner.clone();
+    if validation["method"] == "initialize"
+        && validation.pointer("/params/capabilities/experimentalApi") == Some(&Value::Bool(true))
+    {
+        validation["params"]["capabilities"]["experimentalApi"] = Value::Bool(false);
+    }
     if validation.get("method").and_then(Value::as_str) == Some("thread/resume") {
         let params = validation
             .get_mut("params")
@@ -100,8 +105,7 @@ pub(super) fn metadata(frame: &[u8], workspace: &Path) -> Result<Vec<u8>, Error>
             }
         }
     }
-    // Only the broker envelope adds the fixed provider field. The raw setup
-    // whitelist remains unchanged; forward the original pinned envelope.
+    // Validate the shared raw setup shape and forward the original broker frame.
     validate_metadata(
         &serde_json::to_vec(&validation).map_err(|_| Error::InvalidFrame)?,
         workspace,

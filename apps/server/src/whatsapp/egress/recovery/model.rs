@@ -64,7 +64,9 @@ impl<C: CoreView> Pass<'_, C> {
             return Ok(true);
         }
         let models = field(Some(deep), "models");
-        let rejected = text(models, "refused_model").map(str::to_owned);
+        let rejected = text(field(Some(deep), "failure"), "requested_model")
+            .or_else(|| text(models, "refused_model"))
+            .map(str::to_owned);
         let known = [
             rejected.as_deref(),
             text(models, "resolved_model"),

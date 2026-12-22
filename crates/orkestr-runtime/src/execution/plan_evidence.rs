@@ -82,6 +82,7 @@ impl PlanEvidence {
                 ProviderEvent::CompletedProposal { .. }
                     | ProviderEvent::Failed
                     | ProviderEvent::FailedWith(_)
+                    | ProviderEvent::ModelRejected { .. }
                     | ProviderEvent::Stopped
                     | ProviderEvent::Lost
             )

@@ -1,11 +1,11 @@
-"""Native settings are evidence for one committed override, never authority."""
+"""Native model evidence is scoped to the current committed turn."""
 import copy
 import json
 import os
 from pathlib import Path
 import tempfile
 import unittest
-from protocol import rollout_position
+from protocol import rollout_model_evidence, rollout_position
 from test_protocol import opened, ready, request, turn
 
 
@@ -28,6 +28,17 @@ def committed():
 
 
 class ModelObservationTests(unittest.TestCase):
+    def test_native_turn_context_reports_model_without_effort(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            rollout = Path(tmp) / "rollout.jsonl"
+            before = rollout_position(rollout)
+            rollout.write_text(json.dumps({"type": "turn_context", "payload": {
+                "turn_id": "synthetic-turn", "model": "synthetic-sol"}}) + "\n")
+            rollout.chmod(0o600)
+            self.assertEqual(rollout_model_evidence(rollout, before, "synthetic-turn"),
+                             {"model": "synthetic-sol"})
+            self.assertIsNone(rollout_model_evidence(rollout, before, "foreign-turn"))
+
     def test_completed_turn_reads_its_native_effort_instead_of_the_resumed_default(self):
         with tempfile.TemporaryDirectory() as tmp:
             sessions = Path(tmp) / "sessions"
@@ -103,24 +114,53 @@ class ModelObservationTests(unittest.TestCase):
             self.assertFalse(channel.terminal)
             self.assertIsNone(channel.provider(settings()), "bounded to one confirmation")
 
-    def test_ack_uses_matching_native_defaults_and_never_uses_an_unconfirmed_override(self):
-        for requested, effort in ((None, "high"), ("high", "high"), ("xhigh", None)):
-            channel, _ = opened()
-            ready(channel, model="synthetic-native-default", reasoningEffort="high")
-            frame = turn()
-            if requested is not None:
-                frame["params"]["effort"] = requested
-            request(channel, frame, "CommitExecution", 6)
-            reply = channel.provider({"id": 4, "result": {"turn": {
-                "id": "synthetic-turn", "status": "inProgress"}}})
-            self.assertEqual(reply["result"]["frame"]["result"].get("reasoningEffort"), effort)
-
-    def test_uncommitted_default_foreign_invalid_late_and_cancelled_are_ignored(self):
+    def test_ack_uses_only_model_and_effort_reported_for_this_turn(self):
         channel, _ = opened()
-        ready(channel)
+        ready(channel, model="synthetic-sol", reasoningEffort="high")
+        for index, evidence in enumerate((
+            {},
+            {"model": "synthetic-luna", "reasoningEffort": "low"},
+            {},
+        )):
+            with self.subTest(index=index):
+                turn_id = f"synthetic-turn-{index}"
+                frame = turn()
+                frame["id"] = 4 + index
+                frame["params"]["clientUserMessageId"] = turn_id
+                request(channel, frame, "CommitExecution", 6 + index)
+                reply = channel.provider({"id": frame["id"], "result": {
+                    "turn": {"id": turn_id, "status": "inProgress"}, **evidence}})
+                channel.provider({"method": "turn/completed", "params": {"threadId": "synthetic-native",
+                    "turn": {"id": turn_id, "status": "completed"}}})
+                self.assertEqual(reply["result"]["frame"]["result"], {
+                    "turn": {"id": turn_id, "status": "inProgress"}, **evidence})
+
+    def test_override_settings_are_not_replayed_in_the_next_ack(self):
+        channel = committed()
+        self.assertIsNotNone(channel.provider(settings()))
+        channel.provider({"id": 4, "result": {"turn": {"id": "synthetic-turn", "status": "inProgress"}}})
+        channel.provider({"method": "turn/completed", "params": {"threadId": "synthetic-native",
+            "turn": {"id": "synthetic-turn", "status": "completed"}}})
+        frame = turn()
+        frame["id"] = 5
+        frame["params"]["clientUserMessageId"] = "synthetic-next"
+        request(channel, frame, "CommitExecution", 7)
+        next_turn = {"id": "synthetic-next", "status": "inProgress"}
+        reply = channel.provider({"id": 5, "result": {"turn": next_turn}})
+        self.assertEqual(reply["result"]["frame"]["result"], {"turn": next_turn})
+
+    def test_current_native_settings_can_report_a_changed_model_without_an_override(self):
+        channel, _ = opened()
+        ready(channel, model="synthetic-sol", reasoningEffort="high")
         self.assertIsNone(channel.provider(settings()))
         request(channel, turn(), "CommitExecution", 6)
-        self.assertIsNone(channel.provider(settings()), "no configured override to confirm")
+        observed = channel.provider(settings())
+        self.assertIsNotNone(observed)
+        self.assertEqual(observed["params"]["frame"]["params"], {
+            "threadId": "synthetic-native", "requestId": 4,
+            "model": "synthetic-luna", "reasoningEffort": "low"})
+
+    def test_foreign_invalid_late_and_cancelled_settings_are_ignored(self):
         cases = [settings(threadId="foreign"), settings(threadSettings=None)]
         for key, value in [("model", "old-default"), ("model", "private\nvalue"),
                            ("modelProvider", "foreign"), ("modelProvider", None)]:
