@@ -80,10 +80,14 @@ def main():
     # The first PR derives existing exceptions from the trusted pre-rule tree.
     # Later PRs use the approved counts and can lower or remove them.
     before = read_allowlist(base) if git("ls-tree", base, "--", SCANNER) else oversized(base)
-    # A directory moved as a whole keeps the allowance it had before the move.
+    # A directory moved as a whole takes its allowance to the new path; the old
+    # path returns to the limit.
     allowed = dict(before)
-    for target, source in moved_directories(base, head, before).items():
+    moved = moved_directories(base, head, before)
+    for target, source in moved.items():
         allowed.setdefault(target, before[source])
+    for source in set(moved.values()) - set(moved):
+        allowed.pop(source, None)
     actual = oversized(head)
     recorded = read_allowlist(head)
     grew = {path: count for path, count in actual.items() if count > allowed.get(path, LIMIT)}

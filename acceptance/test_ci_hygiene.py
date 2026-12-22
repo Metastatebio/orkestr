@@ -162,6 +162,15 @@ class RustModuleSizeTests(unittest.TestCase):
         self.assertEqual(result.returncode, 1)
         self.assertIn('core/big/src: 28 Rust sources, maximum 27', result.stderr)
 
+    def test_old_path_returns_to_the_limit_after_a_move(self):
+        self.git('mv', 'crates', 'core')
+        for index in range(27):
+            self.write(f'crates/big/src/fresh_{index}.rs', f'pub fn fresh_{index}() {{}}\n')
+        self.allow({'core/big/src': 27, 'crates/big/src': 27})
+        result = self.check_tree(self.commit())
+        self.assertEqual(result.returncode, 1)
+        self.assertIn('crates/big/src: 27 Rust sources, maximum 25', result.stderr)
+
     def test_partial_move_gets_no_allowance(self):
         self.write('crates/big/src/item_27.rs', 'pub fn item_27() {}\n')
         self.allow({'crates/big/src': 28})
