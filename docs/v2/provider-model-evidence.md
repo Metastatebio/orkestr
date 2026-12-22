@@ -26,22 +26,19 @@ overriding with exactly that native-reported model (Codex sends no settings
 update for an unchanged value), and
 scoped `model/rerouted` notifications update the model attached to subsequent
 assistant output. For a different explicit Codex override, a native
-`thread/settings/updated` notification can confirm the model. Codex 0.163
-emits that notification only to clients that opted into its experimental API,
-which ordinary Deep/Fast channels do not, so such an override remains
-unreported. A fresh Fast thread therefore starts with the Fast turn's explicit
-model (the same value its dispatch will request, read from the same launch
-settings); the native start reply then reports that model and the matching
-turn override is confirmed. A resumed thread never names a model. The broker accepts
-only the owned thread, a live committed request and a native model matching that
-request's override; it strips all other settings and adds the current request
-ID. Runtime checks that exact request and thread, and records answering evidence
-only when native assistant text follows. A late confirmation cannot overwrite a
-native reroute or complete a run. Requested effort is never inferred as observed
-effort. An unconfirmed per-turn override, missing native model, or
-legacy run remains explicitly unreported. Merely initializing or rerouting is
-not evidence that a model answered. Different initialized and answering values
-remain distinct in the UI; reply footers use only the exact answering run.
+`thread/settings/updated` notification can confirm the model. The owned broker
+channel opts into Codex's experimental notifications to receive it. A fresh
+Fast thread starts with its explicit model so Codex can also confirm it in the
+native start reply. A resume request omits the model. The broker accepts the
+notification only for the owned thread and a live committed request whose
+expected model matches the native report. It forwards the model, any matching
+observed effort, and the current request ID. Runtime checks the request and
+thread and pairs the evidence with native assistant text. A late confirmation
+can fill in an existing answer but cannot overwrite a native reroute. At
+completion the broker can also read a matching context record from a trusted
+native rollout. A model can be reported when effort is absent. Unconfirmed
+per-turn overrides and legacy runs without evidence remain unreported. Reply
+footers use the exact producing run's evidence.
 
 Synthetic tests exercise policy-window cleanup over real HTTP, unknown model
 reporting, reroutes, foreign identities, replay stability, and refusal notices.

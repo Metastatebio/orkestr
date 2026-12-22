@@ -289,6 +289,7 @@ impl TurnStream {
             if let Some(effort) = value.get("reasoningEffort").and_then(Value::as_str) {
                 self.models.confirm_effort(model, effort);
             }
+            self.models.finish_answer();
         }
     }
     fn decode(&mut self, line: &str) -> Result<(), Blocker> {

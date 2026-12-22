@@ -122,7 +122,7 @@ def main():
             reply = None
             if method == "initialize":
                 capabilities = frame["params"].get("capabilities", {}) or {}
-                assert bool(capabilities.get("experimentalApi", False)) == (role == "worker")
+                assert capabilities == {"experimentalApi": True}
                 reply = {"userAgent": "synthetic", "platformFamily": "unix",
                          "platformOs": "linux", "codexHome": "synthetic-private"}
             elif method == "account/read":

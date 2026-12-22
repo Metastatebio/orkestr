@@ -158,7 +158,7 @@ def rollout_position(path):
         return None
 
 
-def rollout_effort(path, position, turn):
+def rollout_model_evidence(path, position, turn):
     if position is None:
         return None
     expected, offset = position
@@ -182,9 +182,11 @@ def rollout_effort(path, position, turn):
             if not isinstance(fields, dict) or fields.get("turn_id") != turn:
                 continue
             model, effort = fields.get("model"), fields.get("effort")
-            if not reported_model(model) or effort not in CODEX_EFFORTS:
+            if not reported_model(model):
                 return None
-            observed = {"model": model, "reasoningEffort": effort}
+            observed = {"model": model}
+            if effort in CODEX_EFFORTS:
+                observed["reasoningEffort"] = effort
             if evidence is not None and evidence != observed:
                 return None
             evidence = observed
@@ -697,8 +699,9 @@ class Channel:
             exact(params, ("clientInfo", "capabilities"))
             exact(params["clientInfo"], ("name", "title", "version"))
             require(all(identifier(v) for v in params["clientInfo"].values()))
-            require(params["capabilities"] == {"experimentalApi": self.tool_enabled}
-                    and params["capabilities"]["experimentalApi"] is self.tool_enabled)
+            exact(params["capabilities"], ("experimentalApi",))
+            experimental = params["capabilities"]["experimentalApi"]
+            require(type(experimental) is bool and (experimental or not self.tool_enabled))
         elif kind == "account/read":
             require(self.stage == "initialized" and params == {"refreshToken": False}
                     and params["refreshToken"] is False)
@@ -971,7 +974,7 @@ class Channel:
                 require(self.cancelled and clean["turn"]["status"] == "interrupted")
             require(clean["turn"]["status"] in ("completed", "failed", "interrupted"))
             if clean["turn"]["status"] == "completed" and not self.model_rerouted:
-                evidence = rollout_effort(self.rollout_path, self.rollout_position, turn_id)
+                evidence = rollout_model_evidence(self.rollout_path, self.rollout_position, turn_id)
                 if evidence is not None:
                     clean["answerModelEvidence"] = evidence
             self.terminal = True
@@ -1064,11 +1067,10 @@ class Channel:
             require(self.turn is None or self.turn == result["turn"]["id"])
             self.turn = result["turn"]["id"]
             frame = {"id": inner, "result": {"turn": {"id": self.turn, "status": "inProgress"}}}
-            if (self.reported_model is not None and self.reported_effort is not None
-                    and self.requested_model in (None, self.reported_model)
-                    and self.requested_effort in (None, self.reported_effort)):
+            if self.reported_model is not None and self.requested_model in (None, self.reported_model):
                 frame["result"]["model"] = self.reported_model
-                frame["result"]["reasoningEffort"] = self.reported_effort
+                if self.reported_effort is not None and self.requested_effort in (None, self.reported_effort):
+                    frame["result"]["reasoningEffort"] = self.reported_effort
         elif kind == "turn/steer":
             require(not self.terminal and not self.cancelled)
             exact(result, ("turnId",))

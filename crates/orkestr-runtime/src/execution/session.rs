@@ -357,7 +357,10 @@ impl PreparingCodex {
                 channel.require_prepared()?;
             }
             self.channel = Some(channel);
-            let initialize = self.rpc.initialize()?;
+            let mut initialize = self.rpc.initialize()?;
+            // Codex publishes thread/settings/updated only to experimental
+            // clients. Subscribe on the owned broker channel for model evidence.
+            initialize["params"]["capabilities"]["experimentalApi"] = serde_json::json!(true);
             self.queue(initialize)?;
             self.phase = Phase::Initialize;
             return Ok(false);

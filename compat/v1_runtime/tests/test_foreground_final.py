@@ -27,7 +27,8 @@ class ForegroundFinalTests(fixture.IntakeBase):
         data = self.ledger.next_input()
         run = self.peer.runs[0, "deep"]
         run["phase"] = "awaiting_acceptance"
-        run["models"] = {"provider": "codex", "actual_model": "synthetic-model"}
+        run["models"] = {"provider": "codex", "actual_model": "synthetic-turn-model",
+                         "actual_reasoning_effort": "high"}
         self.peer.request("POST", "/accept", body={
             "run_id": run["run_id"],
             "completion_event_id": run["acceptance_candidate"]["completion_event_id"],
@@ -88,7 +89,8 @@ class ForegroundFinalTests(fixture.IntakeBase):
         finals = [m for m in self.ledger.messages() if m["role"] == "assistant"]
         self.assertEqual(len(finals), 1)
         self.assertEqual(finals[0]["runId"], run)
-        self.assertEqual(finals[0]["model"], "synthetic-model")
+        self.assertEqual((finals[0]["provider"], finals[0]["model"], finals[0]["observedReasoningEffort"]),
+                         ("codex", "synthetic-turn-model", "high"))
         self.assertFalse(self.mutations("/accept"))
 
     def test_stop_during_foreground_does_not_start_background_discovery(self):

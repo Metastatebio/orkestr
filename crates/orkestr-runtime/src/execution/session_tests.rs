@@ -1,7 +1,7 @@
 //! Same owned synthetic broker child from actual Core setup through durable output.
 use super::*;
 use orkestr_v2_application::{runtime::*, IntakeStore};
-use orkestr_v2_contracts::MessageInput;
+use orkestr_v2_contracts::{ConversationProvider, ConversationSettingsUpdate, MessageInput};
 use orkestr_v2_store_sqlite::{ExecutionConsumption, Store};
 use std::os::unix::fs::PermissionsExt;
 use std::time::{Duration, Instant};
@@ -61,6 +61,12 @@ for line in sys.stdin:
         let source = source.replace(" r=json.loads(line)", " r=json.loads(line)\n with open('native-methods.log','a') as log: log.write(r['method']+'\\n')");
         let source = if stop_mode == 0 {
             source.replace(
+                " if m=='initialize': reply=",
+                " if m=='initialize':\n  model_notifications=f['params']['capabilities']['experimentalApi']\n  reply=",
+            ).replace(
+                " if m=='turn/start':\n  for frame in [",
+                " if m=='turn/start':\n  assert f['params']['model']=='synthetic-turn-model'\n  if model_notifications: emit({'method':'thread/settings/updated','params':{'threadId':'synthetic-native','threadSettings':{'model':'synthetic-turn-model','modelProvider':'openai','effort':'high'}}})\n  for frame in [",
+            ).replace(
                 "   {'method':'item/agentMessage/delta'",
                 "   {'method':'turn/plan/updated','params':{'threadId':'synthetic-native','turnId':'t1','plan':[{'step':'Review sample','status':'inProgress'}]}},\n   {'method':'item/agentMessage/delta'",
             )
@@ -124,6 +130,29 @@ for line in frames():"#,
         .0;
     let token = "ab".repeat(32);
     store.save_session(&token, &owner).await.unwrap();
+    if real_broker && stop_mode == 0 {
+        store
+            .update_conversation_settings(
+                &token,
+                &owner,
+                &conversation,
+                &ConversationSettingsUpdate {
+                    expected_revision: 0,
+                    provider: ConversationProvider::Codex,
+                    model: Some("synthetic-turn-model".into()),
+                    reasoning_effort: None,
+                    honor_no_reply: true,
+                    reply_prefix: None,
+                    reply_footer: None,
+                    review_before_accepting: false,
+                    deep_grouping: None,
+                    parallel_deep: None,
+                    goal_footer: None,
+                },
+            )
+            .await
+            .unwrap();
+    }
     let bound = store
         .authorize_supervisor(
             &token,
@@ -609,6 +638,16 @@ for line in frames():"#,
         assert_eq!(
             bound.run_plan_high_water(&result.provider).await.unwrap(),
             i64::from(real_broker)
+        );
+        let models = status.models.unwrap();
+        assert_eq!(models.provider, Some(ConversationProvider::Codex));
+        assert_eq!(
+            models.actual_model.as_deref(),
+            real_broker.then_some("synthetic-turn-model")
+        );
+        assert_eq!(
+            models.actual_reasoning_effort.as_deref(),
+            real_broker.then_some("high")
         );
     }
     authority.revoke().unwrap();

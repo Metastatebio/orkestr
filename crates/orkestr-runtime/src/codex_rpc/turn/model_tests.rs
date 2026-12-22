@@ -79,6 +79,21 @@ fn observed() -> Value {
         "requestId":1,"model":"native-confirmed-model","reasoningEffort":"high"}})
 }
 #[test]
+fn late_native_confirmation_identifies_the_answer_already_observed() {
+    let mut stream = active(None);
+    answer(&mut stream, "first");
+    assert!(stream.take_model_observation().is_none());
+
+    stream.receive(&observed().to_string()).unwrap();
+    let resolved = stream.take_model_observation().unwrap();
+    assert_eq!(resolved.source, ExecutionModelSource::Resolved);
+    let actual = stream.take_model_observation().unwrap();
+    assert_eq!(actual.source, ExecutionModelSource::Answer);
+    assert_eq!(actual.model, "native-confirmed-model");
+    assert_eq!(actual.reasoning_effort.as_deref(), Some("high"));
+}
+
+#[test]
 fn broker_confirmed_override_before_ack_reports_answer_only_after_native_text() {
     let mut stream = TurnStream::new("thread-owned", 1).unwrap();
     stream.receive(&observed().to_string()).unwrap();
