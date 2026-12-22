@@ -72,6 +72,27 @@ class RepositoryHygieneTests(unittest.TestCase):
         self.assertEqual(result.returncode, 1)
         self.assertIn("hygiene violation: backup 'docs/design.md.orig'", result.stderr)
 
+    def test_existing_exception_follows_a_renamed_file(self):
+        self.write('docs/report.md.bak', 'backup')
+        self.write('ci/hygiene/allowlist.json', json.dumps([['backup', 'docs/report.md.bak']]))
+        self.base = self.commit()
+        (self.repo / 'archive').mkdir()
+        self.git('mv', 'docs/report.md.bak', 'archive/report.md.bak')
+        self.write('ci/hygiene/allowlist.json', json.dumps([['backup', 'archive/report.md.bak']]))
+        result = self.check_tree(self.commit())
+        self.assertEqual(result.returncode, 0, result.stderr)
+
+    def test_copied_file_does_not_inherit_an_exception(self):
+        self.write('docs/report.md.bak', 'backup')
+        self.write('ci/hygiene/allowlist.json', json.dumps([['backup', 'docs/report.md.bak']]))
+        self.base = self.commit()
+        self.write('archive/report.md.bak', 'backup')
+        self.write('ci/hygiene/allowlist.json', json.dumps(
+            [['backup', 'archive/report.md.bak'], ['backup', 'docs/report.md.bak']]))
+        result = self.check_tree(self.commit())
+        self.assertEqual(result.returncode, 1)
+        self.assertIn("allowlist grew: backup 'archive/report.md.bak'", result.stderr)
+
     def test_candidate_cannot_allowlist_a_new_violation(self):
         path = 'docs/report.md.bak'
         self.write(path, 'backup')

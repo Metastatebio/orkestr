@@ -40,6 +40,8 @@ fixtures beside their Rust consumers preserves relative `include_str!` paths.
 SQLite entries also carry a fingerprint of the line with the call. Remove an
 entry when changing or deleting a path resolves the violation. The check
 rejects new entries, including duplicate entries that increase a count.
+An entry follows its file through a Git rename with the same rule and
+fingerprint; a copy or a new file does not inherit it.
 
 Run the check locally with committed changes, using the integration commit
 that your candidate is based on.

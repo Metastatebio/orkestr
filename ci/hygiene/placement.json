@@ -33,6 +33,7 @@
     "capabilities/desk/browser-desk",
     "ci",
     "tests",
-    "transports/whatsapp-web"
+    "transports/whatsapp-web",
+    "ui"
   ]
 }
