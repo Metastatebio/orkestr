@@ -1,7 +1,7 @@
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
 import {createHash} from 'node:crypto';
-import {fakeDirectory} from '../../../../ci/local-files-fake-directory.mjs';
+import {fakeDirectory} from '../../../ci/local-files-fake-directory.mjs';
 import {FolderError, LIMITS, hashFiles, listFolder, packageFiles, packageName, readFile, splitPath, writeFile} from './folder.mjs';
 
 const tree = () => ({'b.txt': 'bravo', 'a.txt': 'alpha', 'empty.txt': '', docs: {'plan.md': '# Plan\n', deep: {'x.bin': new Uint8Array([0, 1, 2])}}});

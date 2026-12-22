@@ -2,7 +2,7 @@
 set -euo pipefail
 # Run from anywhere; keep Cargo under the host's authorized wrapper.
 ui_dir=$(cd -- "$(dirname -- "$0")/.." && pwd)
-workspace_dir=$(cd -- "$ui_dir/../../core" && pwd)
+workspace_dir=$(cd -- "$ui_dir/../core" && pwd)
 : "${V2_CARGO:?Set V2_CARGO to the authorized Cargo wrapper}"
 : "${CARGO_TARGET_DIR:?Set an absolute lane target directory}"
 : "${UI_BUNDLE_DIR:?Set an empty absolute public output directory}"

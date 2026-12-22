@@ -1,6 +1,6 @@
 # Locked web bundle candidate
 
-`apps/ui/scripts/bundle.sh` builds the web feature with the authorized Cargo
+`ui/scripts/bundle.sh` builds the web feature with the authorized Cargo
 wrapper, `--release --offline --locked`, then runs exactly wasm-bindgen CLI
 0.2.129, matching the existing workspace lock. No dx CLI is required for this
 minimal web entrypoint. It generates `index.html`, web-target JavaScript glue and
@@ -15,12 +15,12 @@ V2_CARGO=/absolute/path/to/authorized/v2-cargo \
 CARGO_TARGET_DIR=/absolute/path/to/lane-target \
 ORKESTR_V2_HOME=/absolute/path/to/isolated-home \
 UI_BUNDLE_DIR=/absolute/path/to/new-public-dist \
-apps/ui/scripts/bundle.sh
+ui/scripts/bundle.sh
 ```
 
 The exact CLI was installed in an isolated V2 tool directory using the pinned Cargo wrapper and `cargo install wasm-bindgen-cli --version 0.2.129 --locked`. Operators must provide that directory on PATH; the script never installs tools or changes the product lock. Release bundle size and generated Dioxus bootstrap must be verified separately.
 
-The UI lane reported 19 bridge cases at source `221549c0`, including a synthetic same-origin smoke. That smoke uses a tiny empty WASM and is not generated glue, a Dioxus render, or browser cookie/DOM acceptance. The integrated cookie/CSRF bridge previously passed 18 tests; `bash -n apps/ui/scripts/bundle.sh` passes.
+The UI lane reported 19 bridge cases at source `221549c0`, including a synthetic same-origin smoke. That smoke uses a tiny empty WASM and is not generated glue, a Dioxus render, or browser cookie/DOM acceptance. The integrated cookie/CSRF bridge previously passed 18 tests; `bash -n ui/scripts/bundle.sh` passes.
 
 Once the exact CLI is available through an approved tool path, run the command,
 then separately validate the generated assets against the integrated server's

@@ -1,7 +1,7 @@
 [package]
 name = "orkestr-v2-ui"
-# Member of the Core workspace until the UI moves to ui/.
-workspace = "../../core"
+# Member of the Core workspace (core/Cargo.toml).
+workspace = "../core"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
@@ -16,7 +16,7 @@ web = ["dioxus/web", "dioxus/mounted", "dep:web-sys"]
 mobile = ["dioxus/mobile"]
 
 [dependencies]
-orkestr-v2-contracts = { path = "../../core/contracts" }
+orkestr-v2-contracts = { path = "../core/contracts" }
 serde.workspace = true
 serde_json.workspace = true
 uuid.workspace = true

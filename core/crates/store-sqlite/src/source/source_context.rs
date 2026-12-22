@@ -113,7 +113,7 @@ pub(crate) const NOT_OWNER_STOP_SQL: &str = "(sc.request_revision IS NULL OR sc.
 ///   or `forced-release…`;
 /// - `operator`: an operator Stop, `lead-…` or `lead:…`;
 /// - `owner`: the owner's web UI Stop button, whose key is its
-///   `crypto.randomUUID()` (apps/ui transport::key), a canonical lowercase
+///   `crypto.randomUUID()` (ui transport::key), a canonical lowercase
 ///   UUID; WhatsApp has no V2 Stop;
 /// - `other`: any other guarded key.
 pub(crate) fn stop_origin(guarded: bool, key: &str) -> &'static str {

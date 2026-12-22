@@ -15,7 +15,7 @@ lease. Preparing artifacts does not require holding a browser lease.
 ## Inputs
 
 Build the ordinary server with default features and the UI using its reviewed
-`apps/ui/scripts/bundle.sh`. Follow the host's build wrapper and target-directory
+`ui/scripts/bundle.sh`. Follow the host's build wrapper and target-directory
 policy. The server must expose authenticated browser sessions, static assets,
 `GET /api/v2/resources`, and the conversation execution GET returning 204 when no
 observation exists. Stubbed HTTP routes cannot qualify the native-route checks.

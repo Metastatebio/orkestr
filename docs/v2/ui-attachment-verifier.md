@@ -3,7 +3,7 @@
 Compatibility source: Core `9788ef14d0d86ecdaa5dde14522761194064cfb4`,
 `contracts/src/attachments.rs` and pure Store `attachment_integrity.rs`.
 
-New isolated modules under `apps/ui/src/attachments/` consume the JSON shape
+New isolated modules under `ui/src/attachments/` consume the JSON shape
 without changing shared DTOs or dependencies. `referenceFor` rejects invalid
 metadata, duplicate UUID identities, foreign owner/conversation/manifest and
 missing references. Limits match the pinned ABI: 128 references, 16 MiB aggregate,
@@ -31,7 +31,7 @@ hung reader itself. Its generation must change on owner/session/selection change
 Metadata presentation must use text nodes, never HTML. Integrity against a
 manifest does not independently establish provenance.
 
-Validation: `node --test apps/ui/src/attachments/*.test.mjs` passes 15 tests,
+Validation: `node --test ui/src/attachments/*.test.mjs` passes 15 tests,
 including empty/binary content, corruption/truncation/oversize, aggregate/count
 limits, the full 16 MiB boundary, tombstones, foreign scope/reference, and delayed
 read/hash scope changes, zero-byte and one-byte chunk flood refusal, and

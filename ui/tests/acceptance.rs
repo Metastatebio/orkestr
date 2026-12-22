@@ -2,7 +2,7 @@ use orkestr_v2_contracts::*;
 use orkestr_v2_ui::{acceptance::Acceptances, decode_stream, execution::Execution, is_replay_item};
 fn proposal() -> ConversationEvent {
     let mut value: serde_json::Value = serde_json::from_str(include_str!(
-        "../../../fixtures/provider-observed-progress.json"
+        "../../fixtures/provider-observed-progress.json"
     ))
     .unwrap();
     value["schema_version"] = 5.into();
@@ -132,8 +132,7 @@ fn production_variants_reach_conversation_reconciliation_not_fixture_only_filter
         ),
         (
             "execution_accepted",
-            serde_json::from_str(include_str!("../../../fixtures/execution-accepted.json"))
-                .unwrap(),
+            serde_json::from_str(include_str!("../../fixtures/execution-accepted.json")).unwrap(),
         ),
     ] {
         let item =

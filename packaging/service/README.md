@@ -14,7 +14,7 @@ status, wrapper/toolchain/lock digests, complete explicit allowlisted build env,
 exact argv and isolated target paths. Do not relabel previous artifacts.
 
 Use the admitted `V2_CARGO` wrapper, offline/locked default-feature **release**
-server, then the canonical UI `apps/ui/scripts/bundle.sh` with
+server, then the canonical UI `ui/scripts/bundle.sh` with
 `UI_EXECUTION_CONTROLS=1`, `UI_SERVER_CANDIDATE=<same-full-commit>` and fresh
 `UI_BUNDLE_DIR`. Set `ORKESTR_V2_BUILD_IDENTITY` separately to the exact server
 and web component records for that commit/version. Record native profile

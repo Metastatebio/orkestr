@@ -14,7 +14,7 @@ The Rust Core workspace: the Core server, the shared contracts, the storage, run
 
 ## Depends on / used by
 
-Depends on: locked crates.io dependencies and `vendor/`. The web app in `apps/ui` is a workspace member through its `package.workspace` pointer. Used by: `packaging/`, `acceptance/`, `ci/`, `tests/`, `provider-broker/` and `compat/` (over HTTP and the built binary).
+Depends on: locked crates.io dependencies and `vendor/`. The web app in `ui` is a workspace member through its `package.workspace` pointer. Used by: `packaging/`, `acceptance/`, `ci/`, `tests/`, `provider-broker/` and `compat/` (over HTTP and the built binary).
 
 ## Invariants
 

@@ -110,7 +110,7 @@ in between.
   it is open, and each time the Sites page opens. After a `404` (an older
   server) or a `401` it stops the periodic reads; opening the Sites page
   tries again. A failed read never signs the owner out.
-- The request bridge (`apps/ui/src/request.js`) admits only
+- The request bridge (`ui/src/request.js`) admits only
   `GET /api/v2/sites`; the app never requests a site itself.
 
 ## 4. Tests
@@ -119,7 +119,7 @@ in between.
   custody) and `sites_http/tests.rs` (the route through the real router and
   guard: refused sessions, missing and refused files, the logged refusal,
   `sites_v1`).
-- UI: `apps/ui/tests/sites.rs`, `tests/route.rs`, `tests/request.test.mjs`,
+- UI: `ui/tests/sites.rs`, `tests/route.rs`, `tests/request.test.mjs`,
   `tests/selected_conversation.test.mjs`.
 - Browser: `ci/headless-sites.mjs` with `headless-sites-mock.mjs`, run by
   `headless-workspace.mjs` at desktop and phone widths (screenshots

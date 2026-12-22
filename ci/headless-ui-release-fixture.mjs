@@ -4,7 +4,7 @@ import {createServer,request} from 'node:http';
 import {readFile} from 'node:fs/promises';
 import {join} from 'node:path';
 import {gzipSync} from 'node:zlib';
-import {sha} from '../apps/ui/scripts/release_contract.mjs';
+import {sha} from '../ui/scripts/release_contract.mjs';
 
 export const latch=()=>{let release;const promise=new Promise(resolve=>release=resolve);return{promise,release};};
 const CSP="default-src 'self'; script-src 'self' 'unsafe-inline' 'unsafe-eval' 'wasm-unsafe-eval'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; connect-src 'self'; object-src 'none'; frame-ancestors 'none'";

@@ -12,7 +12,7 @@ authorize a production promotion.
 
 ## Public bytes and compatibility
 
-`apps/ui/scripts/ui_release.mjs manifest` inventories a completed bundle. The
+`ui/scripts/ui_release.mjs manifest` inventories a completed bundle. The
 canonical `orkestr-ui-release-v1` document contains the exact UI source commit,
 an explicit sorted list of compatible backend source commits, API contract
 version, required server features, fixed JS/WASM entrypoints and every file's
@@ -21,7 +21,7 @@ approval, credential, filesystem location or runtime receipt in this document.
 
 The backend-source allowlist is a reviewed build input; there is no default
 personal deployment or moving branch. Source-controlled
-`apps/ui/release_requirements.json` declares required API features. A UI using
+`ui/release_requirements.json` declares required API features. A UI using
 provider quota data must require `provider_quotas_v1`; a backend without that
 feature is rejected. A supported quota API returning `unconfigured` or
 `unavailable` remains a supported API, not evidence of a numeric quota.
@@ -47,11 +47,11 @@ Run from the repository root with an already built UI bundle. All example
 identities are fake. The manifest output must be outside the bundle.
 
 ```sh
-node apps/ui/scripts/ui_release.mjs manifest \
+node ui/scripts/ui_release.mjs manifest \
   --bundle /tmp/example-ui-bundle \
   --source aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa \
   --backend-sources bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb \
-  --requirements apps/ui/release_requirements.json \
+  --requirements ui/release_requirements.json \
   --output /tmp/example-ui-manifest.json
 ```
 
@@ -83,7 +83,7 @@ names are a sorted unique list. The observed tuple must come from the live
 qualified package, not from the UI branch's separately built server artifact.
 
 ```sh
-node apps/ui/scripts/ui_release.mjs snapshot \
+node ui/scripts/ui_release.mjs snapshot \
   --bundle /tmp/example-ui-bundle \
   --manifest /tmp/example-ui-manifest.json \
   --approved-backend /tmp/example-approved-backend.json \

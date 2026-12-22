@@ -26,7 +26,7 @@ Set `CI=true`, `ORKESTR_RUN_WASM_1GB=1`, `V2_SERVER`, `UI_BUNDLE_DIR`,
 `EXPECTED_CANDIDATE_COMMIT` (full 40 hex) and a private `ACCEPTANCE_REPORT`.
 Build server and web with their full embedded build-identity records for the
 same source. Use the project's authorized Cargo wrapper to build the UI's
-`web,execution-controls` release bundle via `apps/ui/scripts/bundle.sh`.
+`web,execution-controls` release bundle via `ui/scripts/bundle.sh`.
 The harness checks both source stamps and records every bundle asset hash.
 Requirements match `manual-browser-large-upload.md`, plus Caddy. No public
 listeners, real credentials, desktop profiles or business providers are used.

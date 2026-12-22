@@ -39,7 +39,7 @@ slice; a macOS simulator build remains blocked, rather than passed or waived.
 
 ## Component and transport boundaries
 
-Source is implemented in `apps/ui`. Separate shell/navigation, conversation,
+Source is implemented in `ui`. Separate shell/navigation, conversation,
 composer, run/status presentation and transport/projection modules. Use
 Assistant, Projects, Attention, History and Settings navigation. A project
 opens its canonical conversation; fast/deep/worker details appear under Work
@@ -184,7 +184,7 @@ backwards watermarks, mismatched conversations and nonadvancing cursors.
 
 These are source changes, not compiled UI acceptance. At source checkpoint
 `bfa9e21dc51fc69449fea7732b05ec2ccaafb7b5`, the UI author ran
-`node --test apps/ui/tests/*.test.mjs`: 13 passed (seven HTTP bridge and six
+`node --test ui/tests/*.test.mjs`: 13 passed (seven HTTP bridge and six
 SSE bridge cases). The last two SSE cases cover coalesced backlog and oversized
 complete frames. Independent source review applies to the earlier
 `8d4049dcf67922d583eb0c21231105922ce52b26` with eleven authored Node cases;

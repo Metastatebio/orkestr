@@ -189,6 +189,7 @@ class CandidateTests(unittest.TestCase):
 
     def test_complete_receipt_has_only_public_metadata(self):
         with patch.object(receipt,'git',side_effect=['a'*40,'']), \
+             patch.object(receipt,'web_command',return_value='ui/scripts/bundle.sh'), \
              patch.object(receipt,'schema',return_value={'0001_fixture.sql':'b'*64}), \
              patch.object(receipt.subprocess,'run',return_value=SimpleNamespace(stdout=b'synthetic-toolchain')):
             value=receipt.seal(self.root,self.binary,self.ui,'a'*40,'2.0.0-rc.1','release',[],'2.34')
@@ -237,6 +238,7 @@ class CandidateTests(unittest.TestCase):
             self.assertNotIn('UI_EXECUTION_CONTROLS',kwargs['env'])
             self.assertNotIn('UI_SERVER_CANDIDATE',kwargs['env'])
         with patch.object(receipt,'git',side_effect=['a'*40,'']), \
+             patch.object(receipt,'web_command',return_value='ui/scripts/bundle.sh'), \
              patch.object(receipt,'seal',return_value=self.value), \
              patch.object(build_pair.subprocess,'run',side_effect=fake_run) as run, \
              patch.dict(build_pair.os.environ,{'OPENAI_API_KEY':'synthetic excluded'}):
@@ -244,7 +246,7 @@ class CandidateTests(unittest.TestCase):
         self.assertEqual(run.call_count,2)
         self.assertEqual(run.call_args_list[0].args[0][1:],['build','--release','--offline','--locked','-p','orkestr-v2-server'])
         self.assertEqual(run.call_args_list[0].kwargs['cwd'],checkout.resolve())
-        self.assertTrue(run.call_args_list[1].args[0][1].endswith('apps/ui/scripts/bundle.sh'))
+        self.assertTrue(run.call_args_list[1].args[0][1].endswith('ui/scripts/bundle.sh'))
 
     def test_build_runs_cargo_in_the_core_workspace_of_a_moved_checkout(self):
         import build_pair
@@ -261,6 +263,7 @@ class CandidateTests(unittest.TestCase):
             else:
                 (out/'ui').mkdir()
         with patch.object(receipt,'git',side_effect=['a'*40,'']), \
+             patch.object(receipt,'web_command',return_value='ui/scripts/bundle.sh'), \
              patch.object(receipt,'seal',return_value=self.value), \
              patch.object(build_pair.subprocess,'run',side_effect=fake_run) as run:
             build_pair.build(checkout,out,'a'*40,'2.0.0-rc.1',wrapper,cargo,rustup,'2.34')
@@ -269,6 +272,7 @@ class CandidateTests(unittest.TestCase):
     def test_controls_receipt_is_explicit_and_bound_to_server_source(self):
         args=(self.root,self.binary,self.ui,'a'*40,'2.0.0-rc.1','release',[],'2.34')
         with patch.object(receipt,'git',side_effect=['a'*40,'']*2), \
+             patch.object(receipt,'web_command',return_value='ui/scripts/bundle.sh'), \
              patch.object(receipt,'schema',return_value={'0001_fixture.sql':'b'*64}), \
              patch.object(receipt.subprocess,'run',return_value=SimpleNamespace(stdout=b'toolchain')):
             ordinary=receipt.seal(*args)
@@ -296,6 +300,7 @@ class CandidateTests(unittest.TestCase):
                 target=out/'target/release';target.mkdir(parents=True)
                 (target/'orkestr-v2-server').write_bytes(self.binary.read_bytes())
         with patch.object(receipt,'git',side_effect=['a'*40,'']), \
+             patch.object(receipt,'web_command',return_value='ui/scripts/bundle.sh'), \
              patch.object(receipt,'seal',return_value=self.value) as seal, \
              patch.object(build_pair.subprocess,'run',side_effect=fake_run) as run:
             build_pair.build(checkout,out,'a'*40,'2.0.0-rc.1',wrapper,cargo,rustup,'2.34',execution_controls=True)
@@ -318,6 +323,7 @@ class CandidateTests(unittest.TestCase):
                 target=out/'target/release';target.mkdir(parents=True)
                 (target/'orkestr-v2-server').write_bytes(self.binary.read_bytes())
         with patch.object(receipt,'git',side_effect=['a'*40,'']), \
+             patch.object(receipt,'web_command',return_value='ui/scripts/bundle.sh'), \
              patch.object(receipt,'seal',return_value=self.value), \
              patch.object(build_pair.subprocess,'run',side_effect=fake_run):
             build_pair.build(checkout,out,'a'*40,'2.0.0-rc.1',wrapper,cargo,rustup,'2.34',bindgen_bin=bindgen)

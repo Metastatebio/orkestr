@@ -46,7 +46,7 @@ def build(checkout, output, source, version, wrapper, cargo_home, rustup_home, g
     workspace = checkout/'core' if (checkout/'core/Cargo.toml').is_file() else checkout
     subprocess.run([str(wrapper),'build','--release','--offline','--locked','-p','orkestr-v2-server'],
                    cwd=workspace,env=env,check=True)
-    subprocess.run(['bash',str(checkout/'apps/ui/scripts/bundle.sh')],cwd=checkout,env=env,check=True)
+    subprocess.run(['bash',str(checkout/receipt.web_command(checkout,source))],cwd=checkout,env=env,check=True)
     shutil.copy2(output/'target/release/orkestr-v2-server',output/'server')
     value = receipt.seal(checkout,output/'server',output/'ui',source,version,'release',[],glibc,execution_controls=execution_controls)
     (output/'paired-artifacts.json').write_text(json.dumps(value,sort_keys=True,indent=2)+'\n')

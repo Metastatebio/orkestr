@@ -18,7 +18,7 @@ not work performed by package verification. The workflow insertion fragment is
 Use a clean checkout at the exact integration commit, an authorized `V2_CARGO`
 wrapper, preinstalled toolchain/offline caches, and a fresh output outside the
 checkout. The script sequentially builds the default-feature release server and
-calls the canonical `apps/ui/scripts/bundle.sh`. That script pins
+calls the canonical `ui/scripts/bundle.sh`. That script pins
 wasm-bindgen 0.2.129 and release/offline/locked wasm32 web features. This helper
 installs nothing and makes no build-capacity/admission decision.
 

@@ -1,7 +1,7 @@
 # Intake UI manifest handoff
 
-The authored crate-local manifest is `apps/ui/Cargo.toml`. Coordinator-owned
-root change requested: add `apps/ui` to `Cargo.toml` workspace members, then
+The authored crate-local manifest is `ui/Cargo.toml`. Coordinator-owned
+root change requested: add `ui` to `Cargo.toml` workspace members, then
 resolve the authoritative shared lock only after the current owner migration/
 review gate permits it. This lane does not create a separate workspace or lock.
 

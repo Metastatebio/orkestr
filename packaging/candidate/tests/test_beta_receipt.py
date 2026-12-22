@@ -22,6 +22,8 @@ class BetaReceiptTests(unittest.TestCase):
         self.checkout.mkdir()
         migrations = self.checkout / 'core/crates/store-sqlite/migrations'
         migrations.mkdir(parents=True)
+        (self.checkout / 'ui/scripts').mkdir(parents=True)
+        (self.checkout / 'ui/scripts/bundle.sh').write_text('# synthetic recipe\n')
         self.migration_hashes = {}
         for version in (1, 129, 131, 132, 133, 134, 135):
             name = f'{version:04}_fixture.sql'
@@ -70,6 +72,22 @@ class BetaReceiptTests(unittest.TestCase):
                  '-c', 'commit.gpgsign=false', 'commit', '--quiet', '-m', 'Earlier root layout')
         earlier = self.git('rev-parse', 'HEAD')
         self.assertEqual(receipt.schema(self.checkout, earlier), self.migration_hashes)
+
+    def test_web_command_follows_the_source_layout(self):
+        self.assertEqual(receipt.web_command(self.checkout, self.source), 'ui/scripts/bundle.sh')
+        self.assertEqual(self.seal()['build_contract']['web_command'], 'ui/scripts/bundle.sh')
+        (self.checkout / 'apps/ui').mkdir(parents=True)
+        self.git('mv', 'ui/scripts', 'apps/ui/scripts')
+        self.git('-c', 'user.name=Synthetic Fixture', '-c', 'user.email=fixture@example.invalid',
+                 '-c', 'commit.gpgsign=false', 'commit', '--quiet', '-m', 'Earlier apps layout')
+        earlier = self.git('rev-parse', 'HEAD')
+        self.assertEqual(receipt.web_command(self.checkout, earlier), 'apps/ui/scripts/bundle.sh')
+        self.assertEqual(receipt.web_command(self.checkout, self.source), 'ui/scripts/bundle.sh')
+        self.git('rm', '-rq', 'apps')
+        self.git('-c', 'user.name=Synthetic Fixture', '-c', 'user.email=fixture@example.invalid',
+                 '-c', 'commit.gpgsign=false', 'commit', '--quiet', '-m', 'No recipe')
+        with self.assertRaises(SystemExit):
+            receipt.web_command(self.checkout, self.git('rev-parse', 'HEAD'))
 
     def test_beta_and_existing_rc_versions_seal_without_relabeling(self):
         for version in ('2.0.0-beta.1', '2.0.0-beta.2', '2.0.0-beta.3', '2.0.0-beta.4', '2.0.0-beta.5', '2.0.0-beta.6', '2.0.0-rc.1', '2.0.0-rc.42'):

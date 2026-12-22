@@ -5,7 +5,7 @@ import {cp,mkdir,mkdtemp,readFile,realpath,rm,writeFile} from 'node:fs/promises'
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import puppeteer from 'puppeteer';
-import {createManifest,prepareSnapshot} from '../apps/ui/scripts/ui_release.mjs';
+import {createManifest,prepareSnapshot} from '../ui/scripts/ui_release.mjs';
 import {A,startMock} from './headless-workspace-mock.mjs';
 import {latch,proxyFixture} from './headless-ui-release-fixture.mjs';
 import {uiBuildNotice} from './headless-ui-build-notice.mjs';

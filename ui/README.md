@@ -18,7 +18,8 @@ Depends on: `orkestr-v2-contracts`. Talks to `core/server` over HTTP. Rendered b
 
 - No business rules or persistent state in the client.
 - The release bundle matches `release_requirements.json`.
+- `ui` is a member of the Core workspace in `core/Cargo.toml` and uses its lock.
 
 ## How to test
 
-`cargo test --locked --manifest-path core/Cargo.toml -p orkestr-v2-ui` and `node --test apps/ui/tests/*.test.mjs`
+`cargo test --locked --manifest-path core/Cargo.toml -p orkestr-v2-ui` and `node --test ui/tests/*.test.mjs`

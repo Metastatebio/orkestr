@@ -7,7 +7,7 @@ import sys
 
 HEADINGS = ("Purpose", "Entry points", "Depends on / used by", "Invariants", "How to test")
 # Directories whose child directories are documented areas of their own.
-NESTED = ("apps", "core", "core/crates")
+NESTED = ("core", "core/crates")
 
 
 def documented_directories(files):

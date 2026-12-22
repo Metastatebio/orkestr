@@ -110,7 +110,7 @@ absent in between.
 - **What the page says when there are no links:**
   - with no file or an empty list, that the host lists none yet;
   - with a refused file, a short notice in plain words, never the code.
-- **Request bridge.** `apps/ui/src/request.js` admits only
+- **Request bridge.** `ui/src/request.js` admits only
   `GET /api/v2/app-links`. The app never requests a link itself.
 
 ## 4. Tests
@@ -119,7 +119,7 @@ absent in between.
   validation and custody. `app_links_http/tests.rs` runs the route through the
   real router and guard: refused sessions, missing and refused files, the
   logged refusal, and `app_links_v1`.
-- **UI:** `apps/ui/tests/app_links.rs`, `tests/route.rs`,
+- **UI:** `ui/tests/app_links.rs`, `tests/route.rs`,
   `tests/request.test.mjs` and `tests/selected_conversation.test.mjs`.
 - **Browser:** `ci/headless-apps.mjs` with `headless-apps-mock.mjs`. It is
   run by `headless-workspace.mjs` at desktop and phone widths and saves the

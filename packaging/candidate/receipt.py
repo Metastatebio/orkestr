@@ -53,6 +53,17 @@ def git(root, *args):
 MIGRATION_PREFIXES = ('core/crates/store-sqlite/migrations/', 'crates/store-sqlite/migrations/')
 
 
+# Web bundle recipe in the source's layout: ui/ after the UI left apps/, apps/ui/ before.
+WEB_COMMANDS = ('ui/scripts/bundle.sh', 'apps/ui/scripts/bundle.sh')
+
+
+def web_command(root, source):
+    for command in WEB_COMMANDS:
+        if git(root, 'ls-tree', '--name-only', source, command):
+            return command
+    raise SystemExit('source web bundle recipe required')
+
+
 def schema(root, source):
     for prefix in MIGRATION_PREFIXES:
         names = git(root, 'ls-tree', '-r', '--name-only', source, prefix).splitlines()
@@ -91,7 +102,7 @@ def seal(checkout, binary, ui, source, version, profile, features, required_glib
                     'target': 'wasm32-unknown-unknown', 'features': ['web'], 'default_features': False},
             'schema': {'migrations': schema(checkout, source), 'automatic_start_migrations': True},
             'build_contract': {'wrapper': 'V2_CARGO', 'server_flags': ['--offline', '--locked'],
-                               'web_command': 'apps/ui/scripts/bundle.sh', 'wasm_bindgen': '0.2.129',
+                               'web_command': web_command(checkout, source), 'wasm_bindgen': '0.2.129',
                                'rust_toolchain_sha256': hashlib.sha256(subprocess.run(
                                    ['git','-C',str(checkout),'show',source+':rust-toolchain.toml'],
                                    check=True,capture_output=True).stdout).hexdigest(),

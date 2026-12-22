@@ -84,7 +84,7 @@ def build_server(target, offline, target_dir):
 def build_ui(ui_dir, target_dir):
     env = {**os.environ, "CARGO_TARGET_DIR": str(target_dir), "UI_BUNDLE_DIR": str(ui_dir),
            "V2_CARGO": os.environ.get("V2_CARGO", "cargo")}
-    run(["bash", str(WORKSPACE / "apps" / "ui" / "scripts" / "bundle.sh")], env=env)
+    run(["bash", str(WORKSPACE / "ui" / "scripts" / "bundle.sh")], env=env)
     return ui_dir
 
 

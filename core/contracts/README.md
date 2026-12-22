@@ -13,7 +13,7 @@ Version 0 HTTP and capability contracts shared by Core, the web app and tools: r
 
 ## Depends on / used by
 
-Depends on: `serde`, `uuid` only. Used by: every other crate, `core/server`, `apps/ui`; `capabilities/` manifests are validated against it.
+Depends on: `serde`, `uuid` only. Used by: every other crate, `core/server`, `ui`; `capabilities/` manifests are validated against it.
 
 ## Invariants
 

@@ -187,7 +187,7 @@ class LocalOriginTests(unittest.TestCase):
         dockerfile = (HERE / 'Dockerfile').read_text()
         stage = dockerfile.split('FROM dependencies AS dependency-build', 1)[1].split('\nFROM ', 1)[0]
         build_py, bundle_sh = (HERE / 'build.py').read_text(), (
-            HERE.parents[1] / 'apps/ui/scripts/bundle.sh').read_text()
+            HERE.parents[1] / 'ui/scripts/bundle.sh').read_text()
         # Same cargo invocations as the real build, or the layer cannot be reused.
         self.assertIn("'cargo', 'build', '--release', '--offline', '--locked', '-p', 'orkestr-v2-server'", build_py)
         self.assertIn('cargo build --release --offline --locked -p orkestr-v2-server', stage)

@@ -2,7 +2,7 @@ import {test} from 'node:test';
 import assert from 'node:assert/strict';
 import {createServer} from 'node:http';
 import {encryptedUploadMock} from './headless-encrypted-uploads.mjs';
-import {encryptedUploadClient} from '../apps/ui/src/attachments/encrypted_upload.mjs';
+import {encryptedUploadClient} from '../ui/src/attachments/encrypted_upload.mjs';
 
 test('headless peer receives encrypted chunks and verifies bytes before composer receipt', async()=>{
   const conversation='00000000-0000-4000-8000-00000000000a';

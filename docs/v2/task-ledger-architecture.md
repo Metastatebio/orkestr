@@ -295,7 +295,7 @@ These are proposed module locations, not claims that the files already exist.
 | `core/crates/store-sqlite/migrations/` | Additive schema changes and indexes |
 | `core/server/src/ledger/` | Authenticated API, agent tools and ledger queries |
 | `core/server/src/window_runtime/` | Continuation admission, queue linkage and run observations |
-| `apps/ui/src/ledger/` | Global ledger, thread task view and request forms |
+| `ui/src/ledger/` | Global ledger, thread task view and request forms |
 | Existing `packages/connectors/` WhatsApp path | Correlation, command intake and delivery integration |
 | Existing connected-assistant MCP facade | Scoped ledger reads and writes with preserved actor identity |
 

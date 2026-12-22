@@ -1,7 +1,7 @@
 # Installable web app (service worker)
 
 The V2 UI bundle includes a web app manifest, icons and a service worker
-(`apps/ui/scripts/pwa_assets.mjs`, run by `bundle.sh`). Installing needs a
+(`ui/scripts/pwa_assets.mjs`, run by `bundle.sh`). Installing needs a
 secure context: https, or `http://127.0.0.1`. For another address see
 [another address](public-address.md).
 

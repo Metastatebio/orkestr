@@ -37,7 +37,7 @@ def main():
     import shutil
     shutil.copy2(Path(env['CARGO_TARGET_DIR']) / 'release/orkestr-v2-server', OUT / 'server')
     env['ORKESTR_V2_BUILD_IDENTITY'] = f'ORKESTR_V2_BUILD_IDENTITY_V1|web|{version}|{source}|END'
-    run(['bash', str(ROOT / 'apps/ui/scripts/bundle.sh')], cwd=ROOT, env=env)
+    run(['bash', str(ROOT / 'ui/scripts/bundle.sh')], cwd=ROOT, env=env)
     sys.path.insert(0, str(ROOT / 'packaging/candidate'))
     import receipt
     pair = receipt.seal(ROOT, OUT / 'server', OUT / 'ui', source, version, 'release', [],

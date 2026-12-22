@@ -59,7 +59,7 @@ crates/runtime         provider adapters, supervision and scheduling
 crates/plugins         manifests, connection/binding registry and brokers
 core/server            Axum composition root and authenticated API
 apps/cli               local start/doctor/export/import commands
-apps/ui                shared Dioxus UI; web and mobile feature targets
+ui                shared Dioxus UI; web and mobile feature targets
 ```
 
 The domain does not import SQLx, Axum, Dioxus or connector implementations. Application code depends on domain and abstract ports; adapters implement those ports. Server composes implementations. UI imports contracts, not the database or privileged runtime. Avoid creating a crate for every noun; add boundaries only where tests and ownership justify them.

@@ -6,7 +6,7 @@ The retained log contains no failing DOM or network capture. The original
 failure remains evidence; this change neither reruns it nor establishes its cause.
 
 Conversation's Send callback and history synchronization/replay callbacks write
-one status signal (`apps/ui/src/views.rs`). A successful receipt notice can
+one status signal (`ui/src/views.rs`). A successful receipt notice can
 therefore be replaced by a history notice before the browser assertion observes
 it. This is a source-supported race hypothesis, not a proved diagnosis of that run.
 A later passing run alone does not resolve the missing evidence.

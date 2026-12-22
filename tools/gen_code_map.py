@@ -11,7 +11,7 @@ OUTPUT = "docs/architecture/MAP.md"
 AREA_DIR = "docs/architecture/map"
 REGENERATE = "python3 -I -S -B tools/gen_code_map.py"
 # Directories whose child directories get their own rows.
-NESTED = ("apps", "core", "core/crates")
+NESTED = ("core", "core/crates")
 LANGUAGES = {
     ".rs": "Rust", ".py": "Python", ".pyi": "Python", ".mjs": "JS/TS", ".js": "JS/TS",
     ".cjs": "JS/TS", ".ts": "JS/TS", ".tsx": "JS/TS", ".sh": "Shell", ".md": "Markdown",

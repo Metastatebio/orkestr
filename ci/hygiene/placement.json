@@ -1,6 +1,5 @@
 {
   "rust": [
-    "apps",
     "core",
     "ui"
   ],
@@ -25,7 +24,6 @@
   ],
   "web": [
     "acceptance/browser",
-    "apps/ui/tests",
     "capabilities/desk/browser-desk",
     "ci",
     "tests",

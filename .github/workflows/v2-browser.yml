@@ -3,10 +3,10 @@ on:
   push:
     branches: [integration]
     # Release producer changes can be selected as an exact source for the train.
-    paths: ['apps/**', 'core/**', 'capabilities/**', 'provider-broker/**', 'compat/**', 'ci/**', 'acceptance/browser/**', 'packaging/**', 'local-install/**', 'tools/**', 'tests/**', 'rust-toolchain.toml', '.github/workflows/v2-browser.yml', '.github/workflows/v2-image.yml', '.github/workflows/v2-rust.yml', 'scripts/security/cargo-*', 'scripts/security/dependency-*']
+    paths: ['ui/**', 'core/**', 'capabilities/**', 'provider-broker/**', 'compat/**', 'ci/**', 'acceptance/browser/**', 'packaging/**', 'local-install/**', 'tools/**', 'tests/**', 'rust-toolchain.toml', '.github/workflows/v2-browser.yml', '.github/workflows/v2-image.yml', '.github/workflows/v2-rust.yml', 'scripts/security/cargo-*', 'scripts/security/dependency-*']
   pull_request:
     branches: [integration, 'v2/**', 'ork-921/w4-02-mail-acceptance']
-    paths: ['apps/**', 'core/**', 'ci/**', 'acceptance/browser/**', 'rust-toolchain.toml', '.github/workflows/v2-browser.yml']
+    paths: ['ui/**', 'core/**', 'ci/**', 'acceptance/browser/**', 'rust-toolchain.toml', '.github/workflows/v2-browser.yml']
     # Draft PRs skip the job; ready_for_review starts the full run.
     types: [opened, synchronize, reopened, ready_for_review]
   merge_group:
@@ -77,20 +77,20 @@ jobs:
           # use different target/profile directories, so neither waits on the other.
           cargo +1.99.1 build --manifest-path core/Cargo.toml --offline --locked -p orkestr-v2-server &
           server_build=$!
-          bash apps/ui/scripts/bundle.sh
+          bash ui/scripts/bundle.sh
           wait "$server_build"
       - name: Browser tracker recovery and request boundary unit tests
-        run: node --test apps/ui/tests/tracker_client.test.mjs apps/ui/tests/accepted_payload_request.test.mjs apps/ui/tests/selected_conversation.test.mjs apps/ui/tests/request.test.mjs apps/ui/tests/vault_reveal.test.mjs apps/ui/tests/local_setup.test.mjs apps/ui/tests/provider_quota.test.mjs apps/ui/tests/sidebar_resize.test.mjs apps/ui/tests/live_channel.test.mjs apps/ui/tests/execution_poll.test.mjs ci/headless-login.test.mjs ci/headless-logout.test.mjs
+        run: node --test ui/tests/tracker_client.test.mjs ui/tests/accepted_payload_request.test.mjs ui/tests/selected_conversation.test.mjs ui/tests/request.test.mjs ui/tests/vault_reveal.test.mjs ui/tests/local_setup.test.mjs ui/tests/provider_quota.test.mjs ui/tests/sidebar_resize.test.mjs ui/tests/live_channel.test.mjs ui/tests/execution_poll.test.mjs ci/headless-login.test.mjs ci/headless-logout.test.mjs
       - name: Local account first-run form and existing-owner sign-in
         run: node ci/headless-local-account.mjs
       - name: MCP OAuth consent and callback in Chromium
         run: node ci/headless-mcp-oauth.mjs
       - name: Bounded encrypted upload and composer tests
-        run: node --test apps/ui/src/attachments/encrypted_upload.test.mjs apps/ui/src/attachments/encrypted_composer.test.mjs apps/ui/src/attachments/message_files.test.mjs apps/ui/tests/composer_tools.test.mjs apps/ui/tests/pasted_text.test.mjs ci/headless-encrypted-uploads.test.mjs
+        run: node --test ui/src/attachments/encrypted_upload.test.mjs ui/src/attachments/encrypted_composer.test.mjs ui/src/attachments/message_files.test.mjs ui/tests/composer_tools.test.mjs ui/tests/pasted_text.test.mjs ci/headless-encrypted-uploads.test.mjs
       - name: Local folder worker with a synthetic directory handle
-        run: node --test apps/ui/src/local_files/folder.test.mjs apps/ui/src/local_files/relay.test.mjs apps/ui/src/local_files/panel.test.mjs
+        run: node --test ui/src/local_files/folder.test.mjs ui/src/local_files/relay.test.mjs ui/src/local_files/panel.test.mjs
       - name: UI release inventory and backend compatibility contract
-        run: node --test apps/ui/tests/ui_release.test.mjs apps/ui/tests/asset_base.test.mjs apps/ui/tests/ui_build_probe.test.mjs
+        run: node --test ui/tests/ui_release.test.mjs ui/tests/asset_base.test.mjs ui/tests/ui_build_probe.test.mjs
       - name: Mounted UI promotion and rollback with retained assets
         env:
           SCREENSHOT_DIR: ${{ runner.temp }}/v2-screenshots
@@ -109,7 +109,7 @@ jobs:
         run: node ci/headless-live-channel.mjs
       - name: Request deep link header at desktop and phone widths
         run: |
-          node --test apps/ui/tests/scroll_pin.test.mjs
+          node --test ui/tests/scroll_pin.test.mjs
           node ci/headless-request-header.mjs
       - name: Configured workspace and application shell rendering
         env:

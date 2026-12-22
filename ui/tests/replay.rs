@@ -1,18 +1,18 @@
 use orkestr_v2_contracts::{ConversationEvent, ConversationSnapshot};
 use orkestr_v2_ui::{replay_sequence, Projection};
 fn snapshot() -> ConversationSnapshot {
-    serde_json::from_str(include_str!("../../../fixtures/conversation-snapshot.json")).unwrap()
+    serde_json::from_str(include_str!("../../fixtures/conversation-snapshot.json")).unwrap()
 }
 fn metadata() -> serde_json::Value {
     serde_json::from_str(include_str!(
-        "../../../fixtures/fixture-provider-observed.json"
+        "../../fixtures/fixture-provider-observed.json"
     ))
     .unwrap()
 }
 #[test]
 fn legacy_fixture_roundtrips_unchanged_and_matches_original_sse() {
     let value: serde_json::Value =
-        serde_json::from_str(include_str!("../../../fixtures/event.json")).unwrap();
+        serde_json::from_str(include_str!("../../fixtures/event.json")).unwrap();
     let event: ConversationEvent = serde_json::from_value(value.clone()).unwrap();
     assert_eq!(serde_json::to_value(&event).unwrap(), value);
     let mut view = Projection::default();
@@ -153,13 +153,13 @@ fn production_cancellation_and_confirmed_stop_validate_without_control_authority
     view.page(snapshot()).unwrap();
     for (raw, name, schema, notice) in [
         (
-            include_str!("../../../fixtures/production-cancellation-requested.json"),
+            include_str!("../../fixtures/production-cancellation-requested.json"),
             "cancellation_requested",
             6,
             "Stop requested; confirmation pending.",
         ),
         (
-            include_str!("../../../fixtures/production-provider-stopped.json"),
+            include_str!("../../fixtures/production-provider-stopped.json"),
             "provider_stopped",
             7,
             "Cancelled; provider stop confirmed.",
@@ -212,7 +212,7 @@ fn production_cancellation_and_confirmed_stop_validate_without_control_authority
         assert!(serde_json::from_value::<ConversationEvent>(bad).is_err());
     }
     let mut wire: serde_json::Value = serde_json::from_str(include_str!(
-        "../../../fixtures/production-cancellation-requested.json"
+        "../../fixtures/production-cancellation-requested.json"
     ))
     .unwrap();
     wire["payload_ref_or_safe_payload"]["outcome"] = "not_dispatched".into();
@@ -227,7 +227,7 @@ fn production_cancellation_and_confirmed_stop_validate_without_control_authority
 #[test]
 fn removable_progress_reference_is_schema8_only_and_never_inline_text() {
     let wire: serde_json::Value = serde_json::from_str(include_str!(
-        "../../../fixtures/provider-observed-progress.json"
+        "../../fixtures/provider-observed-progress.json"
     ))
     .unwrap();
     let event: ConversationEvent = serde_json::from_value(wire.clone()).unwrap();
@@ -272,7 +272,7 @@ fn removable_progress_reference_is_schema8_only_and_never_inline_text() {
 #[test]
 fn only_explicit_valid_owner_acceptance_presents_accepted_completion() {
     let wire: serde_json::Value =
-        serde_json::from_str(include_str!("../../../fixtures/execution-accepted.json")).unwrap();
+        serde_json::from_str(include_str!("../../fixtures/execution-accepted.json")).unwrap();
     let event: ConversationEvent = serde_json::from_value(wire.clone()).unwrap();
     let mut view = Projection::default();
     view.page(snapshot()).unwrap();

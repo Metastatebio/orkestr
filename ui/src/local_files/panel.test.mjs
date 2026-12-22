@@ -7,7 +7,7 @@ import {createHash, randomUUID} from 'node:crypto';
 import {DENIED, folderState} from './folder_state.mjs';
 import {FOLDER_FILES_SHOWN, mountLocalFiles, pickerFailure} from './panel.mjs';
 import {setTitleMark} from '../title_marks.mjs';
-import {fakeDirectory} from '../../../../ci/local-files-fake-directory.mjs';
+import {fakeDirectory} from '../../../ci/local-files-fake-directory.mjs';
 
 const CONVERSATION = '00000000-0000-4000-8000-00000000000a';
 

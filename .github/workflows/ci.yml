@@ -230,7 +230,7 @@ jobs:
           git ls-files -z '*.js' '*.mjs' | while IFS= read -r -d '' file; do
             case "$file" in
               # Dioxus evaluates these scripts inside async functions.
-              apps/ui/src/*.js)
+              ui/src/*.js)
                 node --input-type=module --check < "$file" 2>/dev/null ||
                   { printf 'async function bridge() {\n'; cat "$file"; printf '\n}\n'; } | node --check
                 ;;
