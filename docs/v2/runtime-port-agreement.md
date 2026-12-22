@@ -6,11 +6,11 @@ unchanged. Message/event/reasoning-inbox/outbox admission is untouched.
 
 ## Exact locations and dependencies
 
-- Shared types: `crates/contracts/src/runtime.rs`, Rust
+- Shared types: `core/contracts/src/runtime.rs`, Rust
   `orkestr_v2_contracts::runtime`, `RUNTIME_PORT_VERSION = 1`.
 - Typed UUIDs: `orkestr_v2_contracts::{OwnerId, ConversationId, SessionId, RunId,
   MessageId, EventId}`; provider-native strings never replace these IDs.
-- Async port: `crates/application/src/runtime.rs`, Rust
+- Async port: `core/crates/application/src/runtime.rs`, Rust
   `orkestr_v2_application::runtime::{RuntimeStore, SessionStore}`. Both names
   refer to the same `async_trait`, Send + Sync trait, not competing stores.
 - Application adds only `async-trait = "=0.1.89"`. Runtime protocol parsing may

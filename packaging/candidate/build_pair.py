@@ -43,7 +43,7 @@ def build(checkout, output, source, version, wrapper, cargo_home, rustup_home, g
     if execution_controls:
         env.update(UI_EXECUTION_CONTROLS='1', UI_SERVER_CANDIDATE=source)
     subprocess.run([str(wrapper),'build','--release','--offline','--locked','-p','orkestr-v2-server'],
-                   cwd=checkout,env=env,check=True)
+                   cwd=checkout/'core',env=env,check=True)
     subprocess.run(['bash',str(checkout/'apps/ui/scripts/bundle.sh')],cwd=checkout,env=env,check=True)
     shutil.copy2(output/'target/release/orkestr-v2-server',output/'server')
     value = receipt.seal(checkout,output/'server',output/'ui',source,version,'release',[],glibc,execution_controls=execution_controls)

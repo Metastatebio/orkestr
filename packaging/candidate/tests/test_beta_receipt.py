@@ -20,7 +20,7 @@ class BetaReceiptTests(unittest.TestCase):
         self.root = Path(temporary.name)
         self.checkout = self.root / 'source'
         self.checkout.mkdir()
-        migrations = self.checkout / 'crates/store-sqlite/migrations'
+        migrations = self.checkout / 'core/crates/store-sqlite/migrations'
         migrations.mkdir(parents=True)
         self.migration_hashes = {}
         for version in (1, 129, 131, 132, 133, 134, 135):
@@ -42,6 +42,7 @@ class BetaReceiptTests(unittest.TestCase):
         git('-c', 'user.name=Synthetic Fixture', '-c', 'user.email=fixture@example.invalid',
             '-c', 'commit.gpgsign=false', 'commit', '--quiet', '-m', 'Synthetic source')
         self.source = git('rev-parse', 'HEAD')
+        self.git = git
         self.binary = self.root / 'server'
         self.binary.write_bytes(b'\x7fELF\x02\x01' + b'\0' * 12 + b'\x3e\0never executed')
         self.binary.chmod(0o755)
@@ -60,6 +61,15 @@ class BetaReceiptTests(unittest.TestCase):
         self.paired.write_text(json.dumps(value))
         return package.assemble(self.binary, self.ui, self.paired, self.output,
                                 'python@sha256:' + 'c' * 64, 19842)
+
+    def test_schema_records_the_same_migrations_from_core_and_earlier_root_layouts(self):
+        self.assertEqual(receipt.schema(self.checkout, self.source), self.migration_hashes)
+        (self.checkout / 'crates').mkdir()
+        self.git('mv', 'core/crates/store-sqlite', 'crates/store-sqlite')
+        self.git('-c', 'user.name=Synthetic Fixture', '-c', 'user.email=fixture@example.invalid',
+                 '-c', 'commit.gpgsign=false', 'commit', '--quiet', '-m', 'Earlier root layout')
+        earlier = self.git('rev-parse', 'HEAD')
+        self.assertEqual(receipt.schema(self.checkout, earlier), self.migration_hashes)
 
     def test_beta_and_existing_rc_versions_seal_without_relabeling(self):
         for version in ('2.0.0-beta.1', '2.0.0-beta.2', '2.0.0-beta.3', '2.0.0-beta.4', '2.0.0-beta.5', '2.0.0-beta.6', '2.0.0-rc.1', '2.0.0-rc.42'):

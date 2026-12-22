@@ -1,6 +1,6 @@
 # Attachment HTTP transfer
 
-The new `apps/server/src/message/attachment_transfer/` subtree belongs to the HTTP
+The new `core/server/src/message/attachment_transfer/` subtree belongs to the HTTP
 adapter. Core owns DTOs, integrity validation, schema and persisted byte storage;
 UI owns its client, Migration owns the independent archive oracle. Coordinator
 owns module/router registration and shared AppState/auth mounting.

@@ -10,7 +10,8 @@ else
   rustup toolchain install 1.99.1 --profile minimal
   cargo_args=()
 fi
-cargo +1.99.1 build --locked -p orkestr-v2-contracts --example capability_contract \
+workspace=$(cd -- "$(dirname -- "$0")/../../core" && pwd)
+cargo +1.99.1 build --manifest-path "$workspace/Cargo.toml" --locked -p orkestr-v2-contracts --example capability_contract \
   --target-dir "$work/capability-target" "${cargo_args[@]}"
 
 case "$architecture" in

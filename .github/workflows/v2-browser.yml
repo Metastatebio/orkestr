@@ -3,10 +3,10 @@ on:
   push:
     branches: [integration]
     # Release producer changes can be selected as an exact source for the train.
-    paths: ['apps/**', 'crates/**', 'capabilities/**', 'provider-broker/**', 'compat/**', 'ci/**', 'acceptance/browser/**', 'packaging/**', 'local-install/**', 'tools/**', 'tests/**', 'vendor/**', 'Cargo.*', 'rust-toolchain.toml', '.github/workflows/v2-browser.yml', '.github/workflows/v2-image.yml', '.github/workflows/v2-rust.yml', 'scripts/security/cargo-*', 'scripts/security/dependency-*']
+    paths: ['apps/**', 'core/**', 'capabilities/**', 'provider-broker/**', 'compat/**', 'ci/**', 'acceptance/browser/**', 'packaging/**', 'local-install/**', 'tools/**', 'tests/**', 'rust-toolchain.toml', '.github/workflows/v2-browser.yml', '.github/workflows/v2-image.yml', '.github/workflows/v2-rust.yml', 'scripts/security/cargo-*', 'scripts/security/dependency-*']
   pull_request:
     branches: [integration, 'v2/**', 'ork-921/w4-02-mail-acceptance']
-    paths: ['apps/**', 'crates/**', 'ci/**', 'acceptance/browser/**', 'vendor/**', 'Cargo.*', 'rust-toolchain.toml', '.github/workflows/v2-browser.yml']
+    paths: ['apps/**', 'core/**', 'ci/**', 'acceptance/browser/**', 'rust-toolchain.toml', '.github/workflows/v2-browser.yml']
     # Draft PRs skip the job; ready_for_review starts the full run.
     types: [opened, synchronize, reopened, ready_for_review]
   merge_group:
@@ -55,7 +55,7 @@ jobs:
       - name: Restore Rust dependency cache
         uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
-          workspaces: . -> ../v2-target
+          workspaces: core -> ../../v2-target
           cache-directories: ${{ runner.temp }}/bindgen
           save-if: ${{ github.ref == 'refs/heads/integration' }}
       - name: Install wasm-bindgen CLI
@@ -71,11 +71,11 @@ jobs:
           ./node_modules/.bin/puppeteer browsers install chrome
       - name: Build actual server and release bundle
         run: |
-          cargo +1.99.1 fetch --locked
+          cargo +1.99.1 fetch --manifest-path core/Cargo.toml --locked
           # Side by side: the wasm-release build ends in one long single-threaded
           # LTO unit, which leaves cores free for the server's debug build. The two
           # use different target/profile directories, so neither waits on the other.
-          cargo +1.99.1 build --offline --locked -p orkestr-v2-server &
+          cargo +1.99.1 build --manifest-path core/Cargo.toml --offline --locked -p orkestr-v2-server &
           server_build=$!
           bash apps/ui/scripts/bundle.sh
           wait "$server_build"

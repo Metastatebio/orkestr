@@ -17,17 +17,18 @@ class DependencyInputsTests(unittest.TestCase):
         self.scratch = tempfile.TemporaryDirectory()
         self.addCleanup(self.scratch.cleanup)
         self.root = Path(self.scratch.name).resolve()
-        self.manifest = self.root / 'crates/example/Cargo.toml'
+        self.workspace = self.root / 'core'
+        self.manifest = self.workspace / 'crates/example/Cargo.toml'
         self.target = self.manifest.parent / 'src/lib.rs'
-        for path, data in ((self.root / 'Cargo.toml', '[workspace]'),
-                           (self.root / 'Cargo.lock', 'version = 4'),
+        for path, data in ((self.workspace / 'Cargo.toml', '[workspace]'),
+                           (self.workspace / 'Cargo.lock', 'version = 4'),
                            (self.manifest, '[package]\nname="example"'),
                            (self.target, 'pub fn original() {}'),
                            (self.root / 'ci/browser-dependencies/package.json', '{"name":"example"}'),
                            (self.root / 'ci/browser-dependencies/package-lock.json', '{"lockfileVersion":3}')):
             path.parent.mkdir(parents=True, exist_ok=True)
             path.write_text(data)
-        self.metadata = {'workspace_root': str(self.root), 'packages': [
+        self.metadata = {'workspace_root': str(self.workspace), 'packages': [
             {'manifest_path': str(self.manifest), 'targets': [{'src_path': str(self.target)}]}]}
 
     def snapshot(self, name):
@@ -45,12 +46,12 @@ class DependencyInputsTests(unittest.TestCase):
         self.target.write_text('pub fn completely_different() { panic!("new source"); }')
         after = self.snapshot('after')
         self.assertEqual(before, after)
-        self.assertEqual(after['crates/example/src/lib.rs'], b'')
+        self.assertEqual(after['core/crates/example/src/lib.rs'], b'')
 
     def test_each_manifest_and_lockfile_change_invalidates_inputs(self):
         before = self.snapshot('before')
-        for index, name in enumerate(('Cargo.toml', 'Cargo.lock',
-                                      'crates/example/Cargo.toml',
+        for index, name in enumerate(('core/Cargo.toml', 'core/Cargo.lock',
+                                      'core/crates/example/Cargo.toml',
                                       'ci/browser-dependencies/package.json', 'ci/browser-dependencies/package-lock.json')):
             path = self.root / name
             path.write_text(path.read_text() + '\n')
@@ -68,7 +69,12 @@ class DependencyInputsTests(unittest.TestCase):
         config = self.root / '.cargo/config.toml'
         config.parent.mkdir()
         config.write_text('[net]\noffline=true\n')
-        self.assertNotEqual(selected, self.snapshot('configured'))
+        configured = self.snapshot('configured')
+        self.assertNotEqual(selected, configured)
+        workspace_config = self.workspace / '.cargo/config.toml'
+        workspace_config.parent.mkdir()
+        workspace_config.write_text('[net]\noffline=true\n')
+        self.assertNotEqual(configured, self.snapshot('workspace-configured'))
 
     def test_symlink_and_outside_repository_inputs_are_refused(self):
         actual = self.manifest.with_suffix('.actual')
@@ -84,18 +90,18 @@ class DependencyInputsTests(unittest.TestCase):
                 self.snapshot('outside')
 
     def test_local_path_patch_is_available_without_copying_real_source(self):
-        vendor = self.root / 'vendor/patched'
+        vendor = self.workspace / 'vendor/patched'
         source = vendor / 'src/lib.rs'
         source.parent.mkdir(parents=True)
         source.write_text('pub fn original() {}')
         manifest = vendor / 'Cargo.toml'
         manifest.write_text('[package]\nname="patched"\nversion="0.1.0"\n')
-        (self.root / 'Cargo.toml').write_text(
+        (self.workspace / 'Cargo.toml').write_text(
             '[workspace]\n[patch.crates-io]\npatched={path="vendor/patched"}\n')
         # The real --no-deps metadata has no patched package entry.
         before = self.snapshot('patched-before')
-        self.assertEqual(before['vendor/patched/Cargo.toml'], manifest.read_bytes())
-        self.assertEqual(before['vendor/patched/src/lib.rs'], b'')
+        self.assertEqual(before['core/vendor/patched/Cargo.toml'], manifest.read_bytes())
+        self.assertEqual(before['core/vendor/patched/src/lib.rs'], b'')
         source.write_text('pub fn changed() { panic!("source is not a download input"); }')
         self.assertEqual(before, self.snapshot('patched-source-changed'))
         manifest.write_text(manifest.read_text() + '[dependencies]\nserde="1"\n')

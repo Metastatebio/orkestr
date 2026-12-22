@@ -6,7 +6,7 @@
 mod fast_execution;
 #[path = "support/fast_process.rs"]
 mod fixture;
-#[path = "../../../crates/orkestr-runtime/src/execution/reuse/host_identity.rs"]
+#[path = "../../crates/orkestr-runtime/src/execution/reuse/host_identity.rs"]
 mod host_identity;
 use fast_execution::{FastStart, LiveFast, PreparingFast};
 use fixture::Case;

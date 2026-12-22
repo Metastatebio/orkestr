@@ -8,7 +8,7 @@ purposes, declared owners, languages and tracked file counts.
 - [`capabilities/`](map/capabilities.md)
 - [`ci/`](map/ci.md)
 - [`compat/`](map/compat.md)
-- [`crates/`](map/crates.md)
+- [`core/`](map/core.md)
 - [`docs/`](map/docs.md)
 - [`fixtures/`](map/fixtures.md)
 - [`local-install/`](map/local-install.md)
@@ -21,7 +21,6 @@ purposes, declared owners, languages and tracked file counts.
 - [`tests/`](map/tests.md)
 - [`tools/`](map/tools.md)
 - [`transports/`](map/transports.md)
-- [`vendor/`](map/vendor.md)
 
 ## Other entry points
 

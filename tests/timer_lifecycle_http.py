@@ -291,7 +291,7 @@ def migration_inventory(connection):
 
 
 def canonical_migrations():
-    migrations = Path(__file__).resolve().parents[1] / "crates/store-sqlite/migrations"
+    migrations = Path(__file__).resolve().parents[1] / "core/crates/store-sqlite/migrations"
     return sorted((int(path.name.split("_", 1)[0]),
                    hashlib.sha384(path.read_bytes()).hexdigest(), 1)
                   for path in migrations.glob("*.sql"))

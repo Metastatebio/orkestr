@@ -5,6 +5,6 @@
   ["capabilities/orkestr.chat-rules/src/install.sh", "725da2b075cbefadffaf9afd9a6171b3ea985cbd98d384ee4dc2a9b34085b973"],
   ["capabilities/orkestr.sites/src/keycloak_sites_client.py", "9bf99c270e7dba7f8f90cbe6946e8dcafc1c255da24a3ccbc032499c52ec9f7e"],
   ["capabilities/platform.manager-stall-sampler/manager_stall_sampler.py", "578504a45da9e672e551b8de60b553eb24e5da71d70c9aab952b1c1a32d83abe"],
-  ["crates/store-sqlite/src/lib.rs", "cb22d3d8b5bdb747edd0327726dac4157fddbbb95a8f9c4974826612b59ebc11"],
+  ["core/crates/store-sqlite/src/lib.rs", "cb22d3d8b5bdb747edd0327726dac4157fddbbb95a8f9c4974826612b59ebc11"],
   ["provider-broker/codex_service/capability_gateway.py", "3f4c57f8d909524435c0fd6b94b009a55e5135f132eed5fe731afeddcfc4ca23"]
 ]

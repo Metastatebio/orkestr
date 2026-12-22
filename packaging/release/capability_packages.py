@@ -11,7 +11,6 @@ import stat
 import subprocess
 import sys
 import tempfile
-import tomllib
 
 HERE = Path(__file__).resolve().parent
 sys.path[:0] = [str(HERE.parent / 'service')]
@@ -224,8 +223,7 @@ def build(checkout: Path, source: str, pins: dict[str, dict], validator: Path, s
     tree = build_debs.source_tree(checkout, source)
     sequence = release_sequence(checkout, source)
     epoch = int(build_debs.git(checkout, 'show', '-s', '--format=%ct', source))
-    version = tomllib.loads(build_debs.git(checkout, 'show', f'{source}:Cargo.toml').decode())[
-        'workspace']['package']['version']
+    version = build_debs.workspace_version(checkout, source)
     provenance = {'repository': build_debs.REPOSITORY, 'source_commit': source, 'source_date_epoch': epoch,
                   'source_version': version, 'apt_origin': build_debs.ORIGIN}
     license_file = build_debs.from_tree(checkout, source, ['LICENSE'])['LICENSE']

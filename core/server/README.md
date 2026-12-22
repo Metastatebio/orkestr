@@ -35,4 +35,4 @@ Depends on: `orkestr-runtime`, `orkestr-v2-store-sqlite`, `orkestr-v2-applicatio
 
 ## How to test
 
-`cargo test --locked -p orkestr-v2-server`
+`cargo test --locked --manifest-path core/Cargo.toml -p orkestr-v2-server`

@@ -1,4 +1,4 @@
-// Differential fixture for apps/server/src/whatsapp/egress/refusals.rs.
+// Differential fixture for core/server/src/whatsapp/egress/refusals.rs.
 //
 // Runs the pinned scoped relay refusal decision of
 // whatsapp-scoped-relay-remote.js (definiteRefusal, scopedRelayInputMaxAgeMs,

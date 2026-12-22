@@ -13,7 +13,7 @@ Version 0 HTTP and capability contracts shared by Core, the web app and tools: r
 
 ## Depends on / used by
 
-Depends on: `serde`, `uuid` only. Used by: every other crate, `apps/server`, `apps/ui`; `capabilities/` manifests are validated against it.
+Depends on: `serde`, `uuid` only. Used by: every other crate, `core/server`, `apps/ui`; `capabilities/` manifests are validated against it.
 
 ## Invariants
 
@@ -22,4 +22,4 @@ Depends on: `serde`, `uuid` only. Used by: every other crate, `apps/server`, `ap
 
 ## How to test
 
-`cargo test --locked -p orkestr-v2-contracts`
+`cargo test --locked --manifest-path core/Cargo.toml -p orkestr-v2-contracts`

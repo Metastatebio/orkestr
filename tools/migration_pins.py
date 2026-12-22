@@ -10,7 +10,7 @@ import sqlite3
 import sys
 import time
 
-STORE = Path(__file__).resolve().parents[1] / 'crates/store-sqlite'
+STORE = Path(__file__).resolve().parents[1] / 'core/crates/store-sqlite'
 STEM = r'([0-9]{4,})_[a-z0-9_]+'
 FORWARD = re.compile(STEM + r'\.sql')
 COMPANION = re.compile(STEM + r'\.(down\.sql|sha384|guards\.json)')

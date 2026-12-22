@@ -12,7 +12,7 @@
     ".github/dependency-required-checks.json",
     "ci/browser-dependencies/package.json",
     "ci/browser-dependencies/package-lock.json",
-    "Cargo.lock",
+    "core/Cargo.lock",
     "scripts/security/**"
   ],
   "activationPrerequisites": [

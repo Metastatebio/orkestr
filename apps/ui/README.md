@@ -12,7 +12,7 @@ The web app: a Dioxus UI compiled to WebAssembly and served by Core. It is clien
 
 ## Depends on / used by
 
-Depends on: `orkestr-v2-contracts`. Talks to `apps/server` over HTTP. Rendered by the headless suites in `ci/` and `acceptance/browser/`.
+Depends on: `orkestr-v2-contracts`. Talks to `core/server` over HTTP. Rendered by the headless suites in `ci/` and `acceptance/browser/`.
 
 ## Invariants
 
@@ -21,4 +21,4 @@ Depends on: `orkestr-v2-contracts`. Talks to `apps/server` over HTTP. Rendered b
 
 ## How to test
 
-`cargo test --locked -p orkestr-v2-ui` and `node --test apps/ui/tests/*.test.mjs`
+`cargo test --locked --manifest-path core/Cargo.toml -p orkestr-v2-ui` and `node --test apps/ui/tests/*.test.mjs`

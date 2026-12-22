@@ -11,7 +11,7 @@ Application storage port: the traits Core uses to admit and read work. Adapters 
 
 ## Depends on / used by
 
-Depends on: `orkestr-v2-contracts`, `async-trait`. Used by: `crates/store-sqlite`, `crates/orkestr-runtime`, `crates/restricted`, `apps/server`.
+Depends on: `orkestr-v2-contracts`, `async-trait`. Used by: `core/crates/store-sqlite`, `core/crates/orkestr-runtime`, `core/crates/restricted`, `core/server`.
 
 ## Invariants
 
@@ -20,4 +20,4 @@ Depends on: `orkestr-v2-contracts`, `async-trait`. Used by: `crates/store-sqlite
 
 ## How to test
 
-`cargo test --locked -p orkestr-v2-application`
+`cargo test --locked --manifest-path core/Cargo.toml -p orkestr-v2-application`

@@ -11,7 +11,7 @@ In-memory event-driven domain starter: records and validation for a replay-safe 
 
 ## Depends on / used by
 
-Depends on: `serde` only. Used by: `crates/store-sqlite`.
+Depends on: `serde` only. Used by: `core/crates/store-sqlite`.
 
 ## Invariants
 
@@ -20,4 +20,4 @@ Depends on: `serde` only. Used by: `crates/store-sqlite`.
 
 ## How to test
 
-`cargo test --locked -p orkestr-v2-domain`
+`cargo test --locked --manifest-path core/Cargo.toml -p orkestr-v2-domain`

@@ -8,7 +8,7 @@ import { osvJson, queryAdvisories } from "./dependency-advisories.mjs";
 import { blocksCargoRelease, mergeAliases, minimizeCargoAdvisory, parseCargoLock, validateCargoPolicy } from "./cargo-policy.mjs";
 
 export const scannerVersion = "orkestr-osv-cargo-lock-v1";
-export const lockPath = "Cargo.lock";
+export const lockPath = "core/Cargo.lock";
 const policyUrl = new URL("./cargo-policy.json", import.meta.url);
 
 export async function verifyCargoSnapshot(root, commit, policyCommit) {

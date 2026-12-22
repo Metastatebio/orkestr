@@ -23,8 +23,9 @@ public and private deployment boundary.
 
 ## Source layout
 
-- [apps/server](apps/server) and [apps/ui](apps/ui) contain Core and the web app.
-- [crates](crates) contains shared Rust libraries and SQLite migrations.
+- [core](core) contains the Rust Core workspace: the server, contracts, shared
+  libraries and SQLite migrations.
+- [apps/ui](apps/ui) contains the web app.
 - [provider-broker](provider-broker) and [compat](compat) contain the Python
   provider broker and transport adapters.
 - [packaging](packaging) and [local-install](local-install) build and install

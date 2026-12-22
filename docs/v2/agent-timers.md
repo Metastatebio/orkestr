@@ -224,7 +224,7 @@ release with this change is live.
 The same grant authenticates the reply attachment tool
 (`tools/reply_attach.py`), so with `agent_timers` configured the server
 makes sure of a grant for every conversation, not only new WhatsApp chats
-(`apps/server/src/conversation/conversation_grants.rs`):
+(`core/server/src/conversation/conversation_grants.rs`):
 
 - "New conversation" in the web app and a new project issue and install it
   at creation; a replayed creation keeps it.
@@ -243,7 +243,7 @@ file left stale by a rotation elsewhere is replaced with the next input.
 
 A Deep turn that carries no chat rules line (a conversation without a
 WhatsApp binding) starts with a short house rules note
-(`crates/orkestr-runtime/src/execution/house_rules.rs`): never answer with a
+(`core/crates/orkestr-runtime/src/execution/house_rules.rs`): never answer with a
 link or path to a host file, this conversation's reply attachment command,
 and its local folder command (run it in the agent's own shell, `--timeout
 600` for a write, ask before writing many files). Generated chat rules of a

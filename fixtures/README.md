@@ -11,7 +11,7 @@ Synthetic JSON fixtures for contract, execution and migration tests. They contai
 
 ## Depends on / used by
 
-Depends on: nothing. Used by: `crates/contracts` tests, `acceptance/`, `migration/`.
+Depends on: nothing. Used by: `core/contracts` tests, `acceptance/`, `migration/`.
 
 ## Invariants
 

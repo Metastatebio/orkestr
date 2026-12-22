@@ -69,7 +69,7 @@ impl Case {
 
     async fn ready(&self) -> ReadyCodex {
         let repository = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
-            .join("../..")
+            .join("../../..")
             .canonicalize()
             .unwrap();
         let native = self.root.join("synthetic-native");
@@ -361,7 +361,7 @@ async fn native_compaction_refusal_after_capacity_continuation_settles_once() {
     assert!(!serialized.contains("Synthetic compaction failure"));
     assert!(!serialized.contains("Synthetic provider details"));
     let adapter = std::process::Command::new("python3")
-        .current_dir(std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../.."))
+        .current_dir(std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../.."))
         .env("PYTHONDONTWRITEBYTECODE", "1")
         .args([
             "-B",

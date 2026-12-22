@@ -46,7 +46,7 @@ impl Case {
             "workspace":root.join("workspace"),"home":root.join("home"),"temporary":root.join("tmp")}).to_string()).unwrap();
         std::fs::set_permissions(&config, std::fs::Permissions::from_mode(0o600)).unwrap();
         let modules = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
-            .join("../../provider-broker")
+            .join("../../../provider-broker")
             .canonicalize()
             .unwrap();
         let launcher = root.join("launcher");

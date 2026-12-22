@@ -68,7 +68,7 @@ impl Case {
     }
     async fn ready(&self) -> ReadyCodex {
         let repository = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
-            .join("../..")
+            .join("../../..")
             .canonicalize()
             .unwrap();
         let native = self.root.join("synthetic-native");

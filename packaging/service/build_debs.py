@@ -57,6 +57,15 @@ def deb_version(version: str) -> str:
     return version.replace('-', '~', 1) if '-' in version.split('+', 1)[0] else version
 
 
+def workspace_version(checkout: Path, source: str) -> str:
+    """Version of the source's Cargo workspace: `core/Cargo.toml`, or the root manifest
+    for sources from before the workspace moved into `core/`."""
+    for name in ('core/Cargo.toml', 'Cargo.toml'):
+        if git(checkout, 'ls-tree', '--name-only', source, '--', name).strip():
+            return tomllib.loads(git(checkout, 'show', f'{source}:{name}').decode())['workspace']['package']['version']
+    raise deb.Rejected('source has no Cargo workspace manifest')
+
+
 def from_tree(checkout: Path, source: str, selected: list[str]) -> deb.Payload:
     raw = git(checkout, 'archive', '--format=tar', source, '--', *selected)
     files = {}
@@ -363,8 +372,7 @@ def build(checkout: Path, source: str, bundle: Path, output: Path, plan_file: Pa
           validator: Path | None = None, gitleaks: Path | None = None, *,
           legacy_baseline: bool = False) -> dict:
     require_source(checkout, source)
-    metadata = tomllib.loads(git(checkout, 'show', f'{source}:Cargo.toml').decode())
-    version = metadata['workspace']['package']['version']
+    version = workspace_version(checkout, source)
     epoch = int(git(checkout, 'show', '-s', '--format=%ct', source))
     package_version = f'{deb_version(version)}+git.{epoch}.{source}-1'
     tree = source_tree(checkout, source)

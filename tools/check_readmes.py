@@ -1,12 +1,13 @@
 #!/usr/bin/env python3
-"""Fail when a top-level, crate or app directory lacks a README with the five required headings."""
+"""Fail when a top-level, Core, crate or app directory lacks a README with the five required headings."""
 from pathlib import Path
 import re
 import subprocess
 import sys
 
 HEADINGS = ("Purpose", "Entry points", "Depends on / used by", "Invariants", "How to test")
-NESTED = ("crates", "apps")
+# Directories whose child directories are documented areas of their own.
+NESTED = ("apps", "core", "core/crates")
 
 
 def documented_directories(files):
@@ -16,8 +17,10 @@ def documented_directories(files):
         if len(parts) < 2 or parts[0].startswith("."):
             continue
         found.add(parts[0])
-        if parts[0] in NESTED and len(parts) > 2:
-            found.add(f"{parts[0]}/{parts[1]}")
+        for parent in NESTED:
+            depth = parent.count("/") + 1
+            if "/".join(parts[:depth]) == parent and len(parts) > depth + 1:
+                found.add("/".join(parts[:depth + 1]))
     return sorted(found)
 
 

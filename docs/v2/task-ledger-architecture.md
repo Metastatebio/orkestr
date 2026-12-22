@@ -289,12 +289,12 @@ These are proposed module locations, not claims that the files already exist.
 
 | Location | Responsibility |
 | --- | --- |
-| `crates/contracts/src/ledger/` | Shared task, request, response, event, command and receipt types |
-| `crates/application/` | Ledger application/storage ports and command invariants |
-| `crates/store-sqlite/src/ledger/` | Transactions, queries, reconciliation, deduplication and migration logic |
-| `crates/store-sqlite/migrations/` | Additive schema changes and indexes |
-| `apps/server/src/ledger/` | Authenticated API, agent tools and ledger queries |
-| `apps/server/src/window_runtime/` | Continuation admission, queue linkage and run observations |
+| `core/contracts/src/ledger/` | Shared task, request, response, event, command and receipt types |
+| `core/crates/application/` | Ledger application/storage ports and command invariants |
+| `core/crates/store-sqlite/src/ledger/` | Transactions, queries, reconciliation, deduplication and migration logic |
+| `core/crates/store-sqlite/migrations/` | Additive schema changes and indexes |
+| `core/server/src/ledger/` | Authenticated API, agent tools and ledger queries |
+| `core/server/src/window_runtime/` | Continuation admission, queue linkage and run observations |
 | `apps/ui/src/ledger/` | Global ledger, thread task view and request forms |
 | Existing `packages/connectors/` WhatsApp path | Correlation, command intake and delivery integration |
 | Existing connected-assistant MCP facade | Scoped ledger reads and writes with preserved actor identity |

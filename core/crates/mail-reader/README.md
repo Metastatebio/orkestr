@@ -11,7 +11,7 @@ Read-only job-mail ingestion from a desktop mail client's local store (Thunderbi
 
 ## Depends on / used by
 
-Depends on: `orkestr-v2-contracts`. Used by: `apps/server`.
+Depends on: `orkestr-v2-contracts`. Used by: `core/server`.
 
 ## Invariants
 
@@ -20,7 +20,7 @@ Depends on: `orkestr-v2-contracts`. Used by: `apps/server`.
 
 ## How to test
 
-`cargo test --locked -p orkestr-v2-mail-reader`
+`cargo test --locked --manifest-path core/Cargo.toml -p orkestr-v2-mail-reader`
 
 ## Details
 

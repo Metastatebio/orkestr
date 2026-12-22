@@ -7,7 +7,7 @@ on:
     types: [opened, synchronize, reopened, ready_for_review]
   push:
     branches: [integration, 'ci/image-cache/**']
-    paths: ['apps/**', 'crates/**', 'capabilities/**', 'provider-broker/**', 'compat/**', 'ci/**', 'packaging/**', 'local-install/**', 'tools/**', 'tests/**', 'vendor/**', 'Cargo.*', 'rust-toolchain.toml', '.github/workflows/v2-image.yml']
+    paths: ['apps/**', 'core/**', 'capabilities/**', 'provider-broker/**', 'compat/**', 'ci/**', 'packaging/**', 'local-install/**', 'tools/**', 'tests/**', 'rust-toolchain.toml', '.github/workflows/v2-image.yml']
   merge_group:
     types: [checks_requested]
     branches: [integration]
@@ -92,7 +92,7 @@ jobs:
             BUILD_JOBS=4
           push: false
           target: tooling
-          cache-from: type=gha,version=2,scope=v2-image-v1-amd64-${{ hashFiles('packaging/oss/Dockerfile', 'rust-toolchain.toml', 'Cargo.lock', 'ci/browser-dependencies/package-lock.json') }},timeout=2m
+          cache-from: type=gha,version=2,scope=v2-image-v1-amd64-${{ hashFiles('packaging/oss/Dockerfile', 'rust-toolchain.toml', 'core/Cargo.lock', 'ci/browser-dependencies/package-lock.json') }},timeout=2m
       - name: Verify fail-fast gates and cross-source tooling reuse
         env:
           SOURCE: ${{ github.event.pull_request.head.sha || github.sha }}
@@ -120,7 +120,7 @@ jobs:
           target: runtime
           load: true
           tags: orkestr-v2:fresh
-          cache-from: type=gha,version=2,scope=v2-image-v1-amd64-${{ hashFiles('packaging/oss/Dockerfile', 'rust-toolchain.toml', 'Cargo.lock', 'ci/browser-dependencies/package-lock.json') }},timeout=2m
+          cache-from: type=gha,version=2,scope=v2-image-v1-amd64-${{ hashFiles('packaging/oss/Dockerfile', 'rust-toolchain.toml', 'core/Cargo.lock', 'ci/browser-dependencies/package-lock.json') }},timeout=2m
       - name: Export the paired candidate bundle
         uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
         with:
@@ -134,7 +134,7 @@ jobs:
           push: false
           target: bundle
           outputs: type=local,dest=${{ runner.temp }}/bundle
-          cache-from: type=gha,version=2,scope=v2-image-v1-amd64-${{ hashFiles('packaging/oss/Dockerfile', 'rust-toolchain.toml', 'Cargo.lock', 'ci/browser-dependencies/package-lock.json') }},timeout=2m
+          cache-from: type=gha,version=2,scope=v2-image-v1-amd64-${{ hashFiles('packaging/oss/Dockerfile', 'rust-toolchain.toml', 'core/Cargo.lock', 'ci/browser-dependencies/package-lock.json') }},timeout=2m
       - name: Server binary stays within the importer's per-member bound (ORK-918)
         run: python3 -B -I -S tools/binary_size_budget.py "$RUNNER_TEMP/bundle"
         env:
@@ -232,7 +232,7 @@ jobs:
             BUILD_JOBS=4
           push: false
           target: dependency-build
-          cache-from: type=gha,version=2,scope=v2-image-v1-amd64-${{ hashFiles('packaging/oss/Dockerfile', 'rust-toolchain.toml', 'Cargo.lock', 'ci/browser-dependencies/package-lock.json') }},timeout=2m
+          cache-from: type=gha,version=2,scope=v2-image-v1-amd64-${{ hashFiles('packaging/oss/Dockerfile', 'rust-toolchain.toml', 'core/Cargo.lock', 'ci/browser-dependencies/package-lock.json') }},timeout=2m
           cache-to: type=local,dest=${{ runner.temp }}/cache-preview,mode=min
       - name: Admit cache export within the measured free allowance
         id: cache-budget
@@ -256,8 +256,8 @@ jobs:
             BUILD_JOBS=4
           push: false
           target: dependency-build
-          cache-from: type=gha,version=2,scope=v2-image-v1-amd64-${{ hashFiles('packaging/oss/Dockerfile', 'rust-toolchain.toml', 'Cargo.lock', 'ci/browser-dependencies/package-lock.json') }},timeout=2m
-          cache-to: type=gha,version=2,scope=v2-image-v1-amd64-${{ hashFiles('packaging/oss/Dockerfile', 'rust-toolchain.toml', 'Cargo.lock', 'ci/browser-dependencies/package-lock.json') }},mode=min,timeout=5m,ignore-error=true
+          cache-from: type=gha,version=2,scope=v2-image-v1-amd64-${{ hashFiles('packaging/oss/Dockerfile', 'rust-toolchain.toml', 'core/Cargo.lock', 'ci/browser-dependencies/package-lock.json') }},timeout=2m
+          cache-to: type=gha,version=2,scope=v2-image-v1-amd64-${{ hashFiles('packaging/oss/Dockerfile', 'rust-toolchain.toml', 'core/Cargo.lock', 'ci/browser-dependencies/package-lock.json') }},mode=min,timeout=5m,ignore-error=true
       - name: Finish resource sampling
         if: always()
         run: |
@@ -357,7 +357,7 @@ jobs:
             BUILD_JOBS=4
           push: false
           target: tooling
-          cache-from: type=gha,version=2,scope=v2-image-v1-arm64-${{ hashFiles('packaging/oss/Dockerfile', 'rust-toolchain.toml', 'Cargo.lock', 'ci/browser-dependencies/package-lock.json') }},timeout=2m
+          cache-from: type=gha,version=2,scope=v2-image-v1-arm64-${{ hashFiles('packaging/oss/Dockerfile', 'rust-toolchain.toml', 'core/Cargo.lock', 'ci/browser-dependencies/package-lock.json') }},timeout=2m
       - name: Verify fail-fast gates and cross-source tooling reuse
         env:
           SOURCE: ${{ github.event.pull_request.head.sha || github.sha }}
@@ -385,7 +385,7 @@ jobs:
           target: runtime
           load: true
           tags: orkestr-v2:fresh
-          cache-from: type=gha,version=2,scope=v2-image-v1-arm64-${{ hashFiles('packaging/oss/Dockerfile', 'rust-toolchain.toml', 'Cargo.lock', 'ci/browser-dependencies/package-lock.json') }},timeout=2m
+          cache-from: type=gha,version=2,scope=v2-image-v1-arm64-${{ hashFiles('packaging/oss/Dockerfile', 'rust-toolchain.toml', 'core/Cargo.lock', 'ci/browser-dependencies/package-lock.json') }},timeout=2m
       - name: Export the paired candidate bundle
         uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
         with:
@@ -399,7 +399,7 @@ jobs:
           push: false
           target: bundle
           outputs: type=local,dest=${{ runner.temp }}/bundle
-          cache-from: type=gha,version=2,scope=v2-image-v1-arm64-${{ hashFiles('packaging/oss/Dockerfile', 'rust-toolchain.toml', 'Cargo.lock', 'ci/browser-dependencies/package-lock.json') }},timeout=2m
+          cache-from: type=gha,version=2,scope=v2-image-v1-arm64-${{ hashFiles('packaging/oss/Dockerfile', 'rust-toolchain.toml', 'core/Cargo.lock', 'ci/browser-dependencies/package-lock.json') }},timeout=2m
       - name: Server binary stays within the importer's per-member bound (ORK-918)
         run: python3 -B -I -S tools/binary_size_budget.py "$RUNNER_TEMP/bundle"
         env:
@@ -497,7 +497,7 @@ jobs:
             BUILD_JOBS=4
           push: false
           target: dependency-build
-          cache-from: type=gha,version=2,scope=v2-image-v1-arm64-${{ hashFiles('packaging/oss/Dockerfile', 'rust-toolchain.toml', 'Cargo.lock', 'ci/browser-dependencies/package-lock.json') }},timeout=2m
+          cache-from: type=gha,version=2,scope=v2-image-v1-arm64-${{ hashFiles('packaging/oss/Dockerfile', 'rust-toolchain.toml', 'core/Cargo.lock', 'ci/browser-dependencies/package-lock.json') }},timeout=2m
           cache-to: type=local,dest=${{ runner.temp }}/cache-preview,mode=min
       - name: Admit cache export within the measured free allowance
         id: cache-budget
@@ -521,8 +521,8 @@ jobs:
             BUILD_JOBS=4
           push: false
           target: dependency-build
-          cache-from: type=gha,version=2,scope=v2-image-v1-arm64-${{ hashFiles('packaging/oss/Dockerfile', 'rust-toolchain.toml', 'Cargo.lock', 'ci/browser-dependencies/package-lock.json') }},timeout=2m
-          cache-to: type=gha,version=2,scope=v2-image-v1-arm64-${{ hashFiles('packaging/oss/Dockerfile', 'rust-toolchain.toml', 'Cargo.lock', 'ci/browser-dependencies/package-lock.json') }},mode=min,timeout=5m,ignore-error=true
+          cache-from: type=gha,version=2,scope=v2-image-v1-arm64-${{ hashFiles('packaging/oss/Dockerfile', 'rust-toolchain.toml', 'core/Cargo.lock', 'ci/browser-dependencies/package-lock.json') }},timeout=2m
+          cache-to: type=gha,version=2,scope=v2-image-v1-arm64-${{ hashFiles('packaging/oss/Dockerfile', 'rust-toolchain.toml', 'core/Cargo.lock', 'ci/browser-dependencies/package-lock.json') }},mode=min,timeout=5m,ignore-error=true
       - name: Finish resource sampling
         if: always()
         run: |

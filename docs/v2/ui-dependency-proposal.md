@@ -11,7 +11,7 @@ Exact new external direct dependency:
 dioxus = { version = "=0.7.3", default-features = false, features = ["macro", "html", "signals", "hooks", "launch", "document"] }
 ```
 
-Existing dependencies: `orkestr-v2-contracts` at `../../crates/contracts`,
+Existing dependencies: `orkestr-v2-contracts` at `../../core/contracts`,
 `serde.workspace = true`, and `serde_json.workspace = true`. Package version,
 edition and license inherit the workspace. No `gloo-timers` dependency is
 requested: the earlier timer proposal was superseded by a platform bridge

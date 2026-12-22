@@ -25,7 +25,7 @@ delivery watchers over their sealed external evidence mounts.
 
 ## Depends on / used by
 
-Depends on: `orkestr-v2-contracts`, `orkestr-v2-domain`, `orkestr-v2-application`, `sqlx` (patched copy in `vendor/`). Used by: `crates/orkestr-runtime`, `crates/restricted`, `apps/server`.
+Depends on: `orkestr-v2-contracts`, `orkestr-v2-domain`, `orkestr-v2-application`, `sqlx` (patched copy in `core/vendor/`). Used by: `core/crates/orkestr-runtime`, `core/crates/restricted`, `core/server`.
 
 ## Invariants
 
@@ -37,4 +37,4 @@ Depends on: `orkestr-v2-contracts`, `orkestr-v2-domain`, `orkestr-v2-application
 
 ## How to test
 
-`cargo test --locked -p orkestr-v2-store-sqlite`
+`cargo test --locked --manifest-path core/Cargo.toml -p orkestr-v2-store-sqlite`

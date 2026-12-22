@@ -1,6 +1,6 @@
 # WhatsApp rendering in Core
 
-The [WhatsApp renderer](../../apps/server/src/whatsapp/rendering/mod.rs)
+The [WhatsApp renderer](../../core/server/src/whatsapp/rendering/mod.rs)
 takes a verified destination, shared conversation settings, and scoped
 Core snapshots. It returns the destination scope and final UTF-8 bytes
 with any displayed Needs you references. The dispatcher can persist the
@@ -44,7 +44,7 @@ PYTHONDONTWRITEBYTECODE=1 python3 -I -S -B tests/contracts/whatsapp/v1/check_ren
 node tests/contracts/whatsapp/v1/check_rendering_legacy.mjs /path/to/legacy/connectors
 ```
 
-The [Core render result](../../crates/contracts/src/whatsapp_transport/rendering.rs)
+The [Core render result](../../core/contracts/src/whatsapp_transport/rendering.rs)
 carries a deliverable scope, audience, text and optional ledger references,
 or a silent receipt. The dispatch producer owns persistent receipt identity,
 part sizing, queue admission, and retries. The synthetic leaf check passes

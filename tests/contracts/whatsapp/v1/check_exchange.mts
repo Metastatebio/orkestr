@@ -20,7 +20,7 @@ type Schema = {
 
 const load = (path: string) => JSON.parse(readFileSync(new URL(path, import.meta.url), "utf8"));
 const schema: Schema & { $defs: Record<string, Schema> } =
-  load("../../../../crates/contracts/schema/whatsapp-transport-v1.json");
+  load("../../../../core/contracts/schema/whatsapp-transport-v1.json");
 
 function matches(rule: Schema, wire: unknown, defs = schema.$defs): boolean {
   if (rule.$ref) return matches(defs[rule.$ref.replace("#/$defs/", "")], wire, defs);
@@ -103,7 +103,7 @@ for (const [name, wire] of Object.entries<Record<string, unknown>>(load("./unkno
 
 // Group commands: one result per command ID, and a retried request keeps its group.
 const groupSchema: Schema & { $defs: Record<string, Schema> } =
-  load("../../../../crates/contracts/schema/whatsapp-group-v1.json");
+  load("../../../../core/contracts/schema/whatsapp-group-v1.json");
 function decodeGroup(wire: unknown): GroupEnvelopeV1 {
   assert(matches(groupSchema, wire, groupSchema.$defs));
   return wire as GroupEnvelopeV1;

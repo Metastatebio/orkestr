@@ -257,7 +257,7 @@ sys.stdout.buffer.write(Worker.with_rules(worker, {}, text).encode('utf-8'))
     /// to the installed SRC's v2 directory to run against that exact release.
     fn adapter(path: Option<&Path>, text: &str) -> Vec<u8> {
         let root = std::env::var_os("ORKESTR_TEST_ADAPTER_ROOT").map_or_else(
-            || Path::new(env!("CARGO_MANIFEST_DIR")).join("../.."),
+            || Path::new(env!("CARGO_MANIFEST_DIR")).join("../../.."),
             PathBuf::from,
         );
         let output = Command::new("python3")

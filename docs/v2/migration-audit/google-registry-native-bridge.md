@@ -1,6 +1,6 @@
 # Native Google registry metadata integration seam
 
-The isolated server leaf is `apps/server/src/capability/google_registry_metadata/`.
+The isolated server leaf is `core/server/src/capability/google_registry_metadata/`.
 It implements the passive status-v1 DTO in `google-registry-request-contract.md`;
 it does not register itself or establish connector readiness.
 

@@ -1,6 +1,6 @@
 # Private fixture supervisor composition
 
-The source gate is `crates/orkestr-runtime/tests/fixture_composition/`:
+The source gate is `core/crates/orkestr-runtime/tests/fixture_composition/`:
 `supervisor.rs` owns the private support type and `cases.rs` exercises actual
 SQLite transactions plus explicit FakeProvider I/O. Neither file is exported by
 the runtime library, server, browser or normal supervisor. There is no new shared

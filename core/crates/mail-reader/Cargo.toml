@@ -9,7 +9,7 @@ publish = false
 # store (Thunderbird Maildir or mbox) and the recipe-driven job-mail
 # classifier. No network, no credentials, no writes to the mail store.
 [dependencies]
-orkestr-v2-contracts = { path = "../contracts" }
+orkestr-v2-contracts = { path = "../../contracts" }
 serde.workspace = true
 serde_json.workspace = true
 sha2.workspace = true

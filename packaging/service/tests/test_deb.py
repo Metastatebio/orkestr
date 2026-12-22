@@ -89,6 +89,18 @@ class CapabilityIntakeTest(unittest.TestCase):
             row = build_debs.make_plan(self.checkout, source, validator)['capabilities'][0]
         return build_debs.reviewed_payload(self.checkout, source, row, validator, self.scanner)
 
+    def test_workspace_version_reads_core_and_earlier_root_layouts(self):
+        with self.assertRaisesRegex(deb.Rejected, 'no Cargo workspace manifest'):
+            build_debs.workspace_version(self.checkout, self.source)
+        (self.checkout / 'Cargo.toml').write_text('[workspace.package]\nversion = "1.0.0"\n')
+        root_layout = self.commit_source()
+        (self.checkout / 'core').mkdir()
+        self.git('mv', 'Cargo.toml', 'core/Cargo.toml')
+        (self.checkout / 'core/Cargo.toml').write_text('[workspace.package]\nversion = "1.0.1"\n')
+        core_layout = self.commit_source()
+        self.assertEqual(build_debs.workspace_version(self.checkout, root_layout), '1.0.0')
+        self.assertEqual(build_debs.workspace_version(self.checkout, core_layout), '1.0.1')
+
     def test_exact_source_plan_packages_every_runtime_manifest(self):
         fixture = 'capabilities/fixtures/example/orkestr.yaml'
         tree = build_debs.source_tree(self.checkout, self.source) | {fixture}

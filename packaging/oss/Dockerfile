@@ -49,7 +49,7 @@ RUN python3 -I -S -B /src/packaging/oss/dependency_inputs.py /src /dependency-in
 FROM tooling AS dependencies
 ENV RUSTUP_TOOLCHAIN=1.99.1
 COPY --from=dependency-inputs /dependency-inputs /dependencies
-RUN cd /dependencies && cargo fetch --locked \
+RUN cd /dependencies/core && cargo fetch --locked \
     && npm --prefix /dependencies/ci/browser-dependencies ci --ignore-scripts --no-audit --no-fund
 
 # Compile every locked registry and vendored dependency once, from stub workspace
@@ -63,10 +63,10 @@ RUN cd /dependencies && cargo fetch --locked \
 FROM dependencies AS dependency-build
 ENV RUSTUP_TOOLCHAIN=1.99.1
 COPY --from=dependency-inputs /dependency-inputs /src
-COPY --from=source /src/vendor /src/vendor
-RUN find /src -path /src/vendor -prune -o -type f \( -name main.rs -o -name build.rs \) -empty \
+COPY --from=source /src/core/vendor /src/core/vendor
+RUN find /src -path /src/core/vendor -prune -o -type f \( -name main.rs -o -name build.rs \) -empty \
       -exec sh -c 'echo "fn main() { }" > "$1"' _ {} \; \
-    && cd /src \
+    && cd /src/core \
     && cargo build --release --offline --locked -p orkestr-v2-server \
     && cargo build --profile wasm-release --offline --locked -p orkestr-v2-ui \
          --no-default-features --features web,execution-controls --target wasm32-unknown-unknown \

@@ -54,7 +54,7 @@ JSON HTTP commands and authenticated SSE against the actual server.
 
 Core's published intake contract is pinned to
 `e2de7312093fdffcd7a8b6111efa546af89bf929` (PR #78): DTOs in
-`crates/contracts/src/lib.rs`, routes/auth in `docs/v2/api-v0-intake.md`, and
+`core/contracts/src/lib.rs`, routes/auth in `docs/v2/api-v0-intake.md`, and
 synthetic JSON examples in `fixtures/*.json`. API `contract_version: 0`,
 event `schema_version: 1`, and SQLite migration `0001_intake.sql` are separate
 version axes. The intake contract provides:

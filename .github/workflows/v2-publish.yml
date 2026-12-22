@@ -25,7 +25,7 @@ jobs:
         run: |
           set -euo pipefail
           test "$(docker info --format '{{.Architecture}}')" = x86_64
-          version=$(python3 -I -S -B -c "import tomllib;print(tomllib.load(open('Cargo.toml','rb'))['workspace']['package']['version'])")
+          version=$(python3 -I -S -B -c "import tomllib;print(tomllib.load(open('core/Cargo.toml','rb'))['workspace']['package']['version'])")
           python3 -I -S -B packaging/oss/publish_tags.py "$GITHUB_REF_NAME" "$version" "$GITHUB_REPOSITORY"
           python3 -I -S -B -m unittest discover -s packaging/oss/tests -v
       - name: Build from the anonymous public tag commit
@@ -73,7 +73,7 @@ jobs:
         run: |
           set -euo pipefail
           test "$(docker info --format '{{.Architecture}}')" = aarch64
-          version=$(python3 -I -S -B -c "import tomllib;print(tomllib.load(open('Cargo.toml','rb'))['workspace']['package']['version'])")
+          version=$(python3 -I -S -B -c "import tomllib;print(tomllib.load(open('core/Cargo.toml','rb'))['workspace']['package']['version'])")
           python3 -I -S -B packaging/oss/publish_tags.py "$GITHUB_REF_NAME" "$version" "$GITHUB_REPOSITORY"
           python3 -I -S -B -m unittest discover -s packaging/oss/tests -v
       - name: Build from the anonymous public tag commit

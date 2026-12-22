@@ -1,4 +1,5 @@
 /target/
+/core/target/
 *.sqlite
 *.sqlite-shm
 *.sqlite-wal

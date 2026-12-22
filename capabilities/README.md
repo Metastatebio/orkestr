@@ -12,7 +12,7 @@ Generic capability packages (skills, watchers, hooks, host tools) with their `or
 
 ## Depends on / used by
 
-Depends on: `crates/contracts` (manifest validator). Used by: Core's capability registry and the broker's capability gateway in `provider-broker/`.
+Depends on: `core/contracts` (manifest validator). Used by: Core's capability registry and the broker's capability gateway in `provider-broker/`.
 
 ## Invariants
 
@@ -21,11 +21,11 @@ Depends on: `crates/contracts` (manifest validator). Used by: Core's capability 
 
 ## How to test
 
-`cargo run --locked -p orkestr-v2-contracts --example capability_contract -- capabilities/<package>/orkestr.yaml`
+`cargo run --locked --manifest-path core/Cargo.toml -p orkestr-v2-contracts --example capability_contract -- capabilities/<package>/orkestr.yaml`
 
 ## Details
 
-The [v1 manifest contract](../crates/contracts/src/capability/) implements
+The [v1 manifest contract](../core/contracts/src/capability/) implements
 [ADR 0003](../docs/architecture/0003-capability-model.md). Put `orkestr.yaml`
 in the capability directory. The [four synthetic fixtures](../tests/contracts/capability/v1/)
 show the manifest for each kind and the corresponding Codex and Claude metadata.
@@ -56,14 +56,14 @@ The samples describe a simulated granted session. Core owns effective grants.
 Run these commands from the repository root.
 
 ```sh
-cargo run --locked -p orkestr-v2-contracts --example capability_contract -- PATH/orkestr.yaml
-cargo test --locked -p orkestr-v2-contracts
+cargo run --locked --manifest-path core/Cargo.toml -p orkestr-v2-contracts --example capability_contract -- PATH/orkestr.yaml
+cargo test --locked --manifest-path core/Cargo.toml -p orkestr-v2-contracts
 ```
 
 Refresh the JSON Schemas and provider sample with the generation test.
 
 ```sh
-ORKESTR_CAPABILITY_OUTPUT_ROOT="$PWD" cargo test --locked -p orkestr-v2-contracts --lib generates_stable_schemas_and_scoped_samples
+ORKESTR_CAPABILITY_OUTPUT_ROOT="$PWD" cargo test --locked --manifest-path core/Cargo.toml -p orkestr-v2-contracts --lib generates_stable_schemas_and_scoped_samples
 ```
 
 Set the output root to a separate directory to generate copies. With no

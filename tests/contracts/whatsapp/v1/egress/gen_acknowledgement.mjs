@@ -1,4 +1,4 @@
-// Differential fixture for apps/server/src/whatsapp/egress/acknowledgement.rs.
+// Differential fixture for core/server/src/whatsapp/egress/acknowledgement.rs.
 //
 // Runs the pinned relay acknowledgement code on synthetic inputs and records
 // acknowledgement.json:

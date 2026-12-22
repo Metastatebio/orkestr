@@ -43,7 +43,7 @@ at the end is empty: switching earlier silently drops those outputs.
    terminal outcome on a final settles the input and supersedes its unsent
    progress.
 
-Core reproduces stages 1 and 3 in `apps/server/src/whatsapp/egress/`:
+Core reproduces stages 1 and 3 in `core/server/src/whatsapp/egress/`:
 `adapter_exports` (pseudo timer exports), `notices`, `commands` and `text`
 (Python string rules) for stage 1, `relay` for stage 3, and the existing
 `rendering` module for footers and finals. `replies::reply_final` composes

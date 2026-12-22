@@ -1,7 +1,7 @@
 # Durable timer authority proposal
 
 Core reserves schema 0033. New leaf:
-`crates/store-sqlite/src/history_import/timers/authority/`.
+`core/crates/store-sqlite/src/history_import/timers/authority/`.
 Authoritative SQL registration and trusted issuer construction remain Core-owned.
 No shared server registration or production timer is changed.
 

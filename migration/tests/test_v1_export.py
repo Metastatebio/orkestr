@@ -65,7 +65,7 @@ class V1ExportTests(unittest.TestCase):
 
     def test_pinned_mcp_visibility_and_actors_survive_archive_mapping(self):
         repository = CLI.parent.parent
-        path = repository / 'apps/server/src/capability/mcp_oauth/bridge/visibility.json'
+        path = repository / 'core/server/src/capability/mcp_oauth/bridge/visibility.json'
         fixture = json.loads(path.read_text())
 
         def mapped(messages):
@@ -92,7 +92,7 @@ class V1ExportTests(unittest.TestCase):
 
     def test_pinned_mcp_sources_export_from_sqlite_without_quarantine(self):
         repository = CLI.parent.parent
-        path = repository / 'apps/server/src/capability/mcp_oauth/bridge/visibility.json'
+        path = repository / 'core/server/src/capability/mcp_oauth/bridge/visibility.json'
         fixture = json.loads(path.read_text())
         self.home.thread('thread-fixture')
         self.home.db.executemany(

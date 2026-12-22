@@ -1,4 +1,4 @@
-// Differential fixture for the relay half of apps/server/src/whatsapp/egress/reply_files.rs.
+// Differential fixture for the relay half of core/server/src/whatsapp/egress/reply_files.rs.
 //
 // Drives the pinned relay reply-file loop (whatsapp-scoped-relay-reply-files.js,
 // createRelayReplyFiles().deliver) over scripted polls with an in-memory SQLite

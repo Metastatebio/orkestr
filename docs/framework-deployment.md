@@ -2,7 +2,7 @@
 
 Orkestr is split into two deployable layers:
 
-- NestJS API in `apps/server`.
+- NestJS API in `core/server`.
 - Static web app served from `dist/web/browser`.
 - Angular source in `apps/web/src` for contributors who change the UI.
 

@@ -1,7 +1,7 @@
 import { createHash } from 'node:crypto';
 import Ajv2020 from 'ajv/dist/2020.js';
-import schema from '../../../crates/contracts/schema/whatsapp-transport-v1.json' with { type: 'json' };
-import groupSchema from '../../../crates/contracts/schema/whatsapp-group-v1.json' with { type: 'json' };
+import schema from '../../../core/contracts/schema/whatsapp-transport-v1.json' with { type: 'json' };
+import groupSchema from '../../../core/contracts/schema/whatsapp-group-v1.json' with { type: 'json' };
 import type { EnvelopeV1, Scope } from '../../../tests/contracts/whatsapp/v1/bindings.mjs';
 import type { GroupEnvelopeV1, GroupEnvelopeV1GroupCommand } from '../../../tests/contracts/whatsapp/v1/group-bindings.mjs';
 
