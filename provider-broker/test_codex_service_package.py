@@ -76,6 +76,19 @@ class LiveMapPathTests(unittest.TestCase):
                          "/var/lib/orkestr-provider-quota/codex.json")
 
 
+class WhatsAppEnvironmentTests(unittest.TestCase):
+    def test_whatsapp_paths_use_the_existing_path_validation(self):
+        stub = object.__new__(Package)
+        stub.provider_home, stub.data, stub.root = Path("/p"), Path("/d"), Path("/r")
+        stub.runtime = {"port": 19842, "trusted_origin": "https://example.invalid"}
+        stub.live_map = None
+        for name in ("ORKESTR_V2_WHATSAPP_ROUTE", "ORKESTR_V2_WHATSAPP_EGRESS_CONFIG"):
+            for path in ("", "relative.json", "/var/../config.json", "/config\n.json"):
+                with self.subTest(name=name, path=path), patch.dict(os.environ, {name: path}, clear=True):
+                    with self.assertRaisesRegex(Refused, "live_map_path"):
+                        stub.environment()
+
+
 class TrustedOriginTests(unittest.TestCase):
     def test_https_and_loopback_http_on_any_port_are_trusted(self):
         for origin in ("https://orkestr.example.test", "https://orkestr.example.test:8443",
@@ -326,6 +339,37 @@ class PackageTests(unittest.TestCase):
             self.assertTrue(manager.close())
         self.assertFalse(exists(identity))
         self.assertFalse((self.fixture.endpoint / "control.sock").exists())
+
+    def test_manager_forwards_only_configured_whatsapp_paths_to_core(self):
+        paths = {
+            "ORKESTR_V2_WHATSAPP_ROUTE": "/var/lib/synthetic/route.json",
+            "ORKESTR_V2_WHATSAPP_EGRESS_CONFIG": "/var/lib/synthetic/egress.json",
+        }
+        unrelated = "ORKESTR_V2_WHATSAPP_UNRELATED"
+        report = self.fixture.home / "data/synthetic-peer.json"
+        for configured in ({}, paths):
+            with self.subTest(configured=bool(configured)):
+                report.unlink(missing_ok=True)
+                manager = Manager(self.root, self.receipt["manifest_sha256"])
+                try:
+                    with patch.dict(os.environ, {**configured, unrelated: "synthetic"}, clear=True):
+                        manager.start()
+                    deadline = time.monotonic() + 4
+                    while not report.exists() and time.monotonic() < deadline:
+                        manager.once()
+                    self.assertTrue(report.exists())
+                    proc = Path("/proc") / str(manager.child.pid)
+                    self.assertEqual((proc / "exe").resolve(), self.root / "server")
+                    expected = {key.encode(): value.encode() for key, value in configured.items()}
+                    keys = {key.encode() for key in (*paths, unrelated)}
+                    observed = {}
+                    for entry in (proc / "environ").read_bytes().split(b"\0"):
+                        key, _, value = entry.partition(b"=")
+                        if key in keys:
+                            observed[key] = value
+                    self.assertEqual(observed, expected)
+                finally:
+                    self.assertTrue(manager.close())
 
     def test_singleton_and_replaced_socket_refuse_without_unlink(self):
         manager = Manager(self.root, self.receipt["manifest_sha256"])

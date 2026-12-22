@@ -19,7 +19,7 @@ from .custody import OwnedSocket, StateLock
 from .egress import Endpoint, Window
 from .ledger import Ledger
 from .manager_launch_release import forget_window, prune as prune_launch_releases, released as launch_released
-from .package import Package
+from .package import Package, whatsapp_environment
 
 # Idle pace of the control loop. A waiting control request is accepted at once;
 # custody housekeeping (server exit, descendant tree walk over /proc, window
@@ -85,6 +85,9 @@ class Manager:
 
     def start(self):
         require(not self.closed and self.child is None, "manager_already_started")
+        environment = {"PATH": "/usr/bin:/bin", "LANG": "C.UTF-8", **whatsapp_environment()}
+        if "ORKESTR_V2_POSTFIX_CONFIG" in os.environ:
+            environment["ORKESTR_V2_POSTFIX_CONFIG"] = os.environ["ORKESTR_V2_POSTFIX_CONFIG"]
         require(ctypes.CDLL(None, use_errno=True).prctl(36, 1, 0, 0, 0) == 0, "root_subreaper")
         package = self.package
         from .qualification import start
@@ -99,9 +102,6 @@ class Manager:
             groups = [g for g in os.getgrouplist(pwd.getpwuid(package.uid).pw_name, package.gid)
                       if g != package.gid]
         # Retain trusted server diagnostics; contained provider stderr remains closed.
-        environment = {"PATH": "/usr/bin:/bin", "LANG": "C.UTF-8"}
-        if "ORKESTR_V2_POSTFIX_CONFIG" in os.environ:
-            environment["ORKESTR_V2_POSTFIX_CONFIG"] = os.environ["ORKESTR_V2_POSTFIX_CONFIG"]
         self.child = subprocess.Popen(command, env=environment,
             cwd="/", user=package.authority_uid, group=package.authority_gid, extra_groups=groups, close_fds=True,
             stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=None,

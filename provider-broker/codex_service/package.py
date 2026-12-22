@@ -91,6 +91,8 @@ V1_CHAT_ICONS_ENV = "ORKESTR_V2_V1_CHAT_ICONS_DIR"
 # Private "New WhatsApp chat" file (adapter token, owner numbers); the server
 # validates and reads it, the package never does.
 WHATSAPP_CHATS_ENV = "ORKESTR_V2_WHATSAPP_CHATS_CONFIG"
+WHATSAPP_ROUTE_ENV = "ORKESTR_V2_WHATSAPP_ROUTE"
+WHATSAPP_EGRESS_CONFIG_ENV = "ORKESTR_V2_WHATSAPP_EGRESS_CONFIG"
 # Local-only request metrics (Prometheus text and JSON) on the loopback port
 # after the API port. The public proxy only forwards the API port; a busy
 # metrics port is logged by the server and never blocks startup.
@@ -100,12 +102,19 @@ ACCESS_LOG_ENV = "ORKESTR_V2_ACCESS_LOG"
 
 
 def live_map_path(value):
-    """Optional operator-selected live-map JSON. Read-only by the server; never package input."""
+    """Validate the path of an external server configuration."""
     require(type(value) is str and value.startswith("/") and 1 < len(value) <= 4096
             and "\0" not in value and ".." not in Path(value).parts
             and not any(ord(c) < 32 for c in value), "live_map_path")
     return value
 
+
+
+def whatsapp_environment():
+    """Forward only the two operator-selected paths. Core reads the files."""
+    return {name: live_map_path(os.environ[name])
+            for name in (WHATSAPP_ROUTE_ENV, WHATSAPP_EGRESS_CONFIG_ENV)
+            if name in os.environ}
 
 
 def trusted_origin(origin):
@@ -539,6 +548,7 @@ class Package:
                    if getattr(self, "timer_config", None) else {}),
                 **({WHATSAPP_CHATS_ENV: self.whatsapp_chats}
                    if getattr(self, "whatsapp_chats", None) else {}),
+                **whatsapp_environment(),
                 **({V1_CHAT_ICONS_ENV: self.v1_chat_icons_dir}
                    if getattr(self, "v1_chat_icons_dir", None) else {}),
                 **({CODEX_QUOTA_FILE_ENV: self.codex_quota_file}
