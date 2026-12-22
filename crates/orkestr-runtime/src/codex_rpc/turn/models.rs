@@ -1,4 +1,4 @@
-//! Native model evidence; an unconfirmed per-turn override stays unreported.
+//! Model evidence reported by the provider for one native turn.
 use orkestr_v2_contracts::{ExecutionModelObservation, ExecutionModelSource};
 use std::collections::VecDeque;
 
@@ -6,36 +6,32 @@ use std::collections::VecDeque;
 pub(super) struct Models {
     current: Option<String>,
     effort: Option<String>,
+    rerouted: bool,
     answered: Option<ExecutionModelObservation>,
     answers_current_model: bool,
     pending: VecDeque<ExecutionModelObservation>,
 }
 
 impl Models {
-    pub(super) fn confirm(&mut self, model: Option<&str>) {
-        // Never replace a resolved default or a later native reroute.
-        if self.current.is_none() {
-            self.initialize(model);
+    pub(super) fn confirm(&mut self, model: &str, effort: Option<&str>) {
+        if self.rerouted || !orkestr_v2_contracts::valid_observed_model(model) {
+            return;
         }
-    }
-    pub(super) fn initialize(&mut self, model: Option<&str>) {
-        self.current = model
-            .filter(|m| orkestr_v2_contracts::valid_observed_model(m))
-            .map(str::to_owned);
-        if let Some(model) = &self.current {
+        if self.current.as_deref() != Some(model) {
+            self.current = Some(model.to_owned());
+            self.effort = None;
             self.pending.push_back(ExecutionModelObservation {
                 source: ExecutionModelSource::Resolved,
-                model: model.clone(),
+                model: model.to_owned(),
                 reasoning_effort: None,
             });
         }
-    }
-    pub(super) fn confirm_effort(&mut self, model: &str, effort: &str) {
-        if self.current.as_deref() == Some(model)
-            && orkestr_v2_contracts::CODEX_EFFORTS.contains(&effort)
+        if let Some(effort) =
+            effort.filter(|effort| orkestr_v2_contracts::CODEX_EFFORTS.contains(effort))
         {
             self.effort = Some(effort.to_owned());
         }
+        self.finish_answer();
     }
     pub(super) fn reroute(&mut self, model: &str) -> Result<(), crate::ports::Blocker> {
         if !orkestr_v2_contracts::valid_observed_model(model) {
@@ -43,6 +39,7 @@ impl Models {
         }
         self.current = Some(model.to_owned());
         self.effort = None;
+        self.rerouted = true;
         self.answers_current_model = false;
         Ok(())
     }

@@ -184,9 +184,6 @@ impl TurnStream {
             None
         }
     }
-    pub(crate) fn report_model(&mut self, model: Option<&str>) {
-        self.models.initialize(model);
-    }
     pub(crate) fn take_model_observation(
         &mut self,
     ) -> Option<orkestr_v2_contracts::ExecutionModelObservation> {
@@ -285,11 +282,8 @@ impl TurnStream {
     }
     fn observe_model(&mut self, value: &Value) {
         if let Some(model) = value.get("model").and_then(Value::as_str) {
-            self.models.confirm(Some(model));
-            if let Some(effort) = value.get("reasoningEffort").and_then(Value::as_str) {
-                self.models.confirm_effort(model, effort);
-            }
-            self.models.finish_answer();
+            let effort = value.get("reasoningEffort").and_then(Value::as_str);
+            self.models.confirm(model, effort);
         }
     }
     fn decode(&mut self, line: &str) -> Result<(), Blocker> {
@@ -353,7 +347,11 @@ impl TurnStream {
                 return Err(Blocker::Protocol);
             }
             self.acknowledged = true;
-            self.observe_model(&value["result"]);
+            // A late acknowledgement can fill a gap, but completion already
+            // had the chance to report the answering model.
+            if self.terminal.is_none() || self.models.current().is_none() {
+                self.observe_model(&value["result"]);
+            }
             return Ok(());
         }
         let method = text(&value, "method")?;

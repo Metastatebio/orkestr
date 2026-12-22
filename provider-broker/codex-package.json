@@ -4,7 +4,7 @@
   "files": {
     "server.py": "59959b39da32284feea310e4595870a2e5aa9f47dd09382c3accb2386e3e1abe",
     "configuration.py": "1fba545e87e0834d2b3ba36a2c1249ca825631dfa5d6b29cd1b7fa573a8d22ec",
-    "protocol.py": "345c8a36bd50ac8bd20faa6beea817e1730c7c1db7284758b5bd6da79880f1d2",
+    "protocol.py": "f8cf0cc2a99eca3bb031a1c1c458a8f1dd3b592d387135a47ca27e46c1f7760f",
     "transport.py": "d57b1fef4c91127cdc6d0862a9aad3fabfd9f6c917dc2b8fc471920b5c18e7a7",
     "codex_bootstrap.py": "04bf9751c1da6d5366380ce6589afb27cb5b1c8671425681dbb5a21778843276",
     "reaping.py": "4632be4e94cef92a0b8a2970bad0a55a1925d07d7926eb05a6af32ef512954d7",

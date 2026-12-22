@@ -530,9 +530,8 @@ class Channel:
         self.retired_turns = set()
         self.last_turn_inner = 0
         self.requested_model = None
-        self.requested_effort = None
-        self.reported_model = None
-        self.reported_effort = None
+        # Thread settings help classify model errors, independently of turn evidence.
+        self.thread_model = None
         self.model_observed = False
         self.rollout_sessions = rollout_sessions
         self.rollout_path = None
@@ -664,7 +663,6 @@ class Channel:
             require(frame["id"] > self.last_turn_inner)
             self.last_turn_inner = frame["id"]
             self.requested_model = frame["params"].get("model")
-            self.requested_effort = frame["params"].get("effort")
             self.model_observed = False
             self.side_effects = False
             self.capacity = False
@@ -771,17 +769,15 @@ class Channel:
             return None
         settings = params.get("threadSettings")
         model = settings.get("model") if isinstance(settings, dict) else None
-        expected = self.requested_model or self.reported_model
-        if not reported_model(model) or model != expected \
+        if not reported_model(model) or self.requested_model not in (None, model) \
                 or settings.get("modelProvider") != "openai":
             return None
         effort = settings.get("effort")
-        self.reported_model = model
-        self.reported_effort = effort if effort in CODEX_EFFORTS else None
+        self.thread_model = model
         self.model_observed = True
         observation = {"threadId": self.native, "requestId": self.last_turn_inner, "model": model}
-        if self.reported_effort is not None and self.requested_effort in (None, self.reported_effort):
-            observation["reasoningEffort"] = self.reported_effort
+        if effort in CODEX_EFFORTS:
+            observation["reasoningEffort"] = effort
         return {"method": "BrokerOutput", "params": {"owned_handle": self.handle, "frame": {
             "method": "model/observed", "params": observation}}}
 
@@ -830,7 +826,7 @@ class Channel:
                 if capacity_error(error):
                     self.capacity = True
                 if (thread == self.native and identifier(params.get("turnId"))
-                        and unavailable_model_error(error, self.requested_model or self.reported_model)):
+                        and unavailable_model_error(error, self.requested_model or self.thread_model)):
                     self.unavailable_turn = params["turnId"]
             return
         if side_effect(method, params):
@@ -958,7 +954,7 @@ class Channel:
                     if policy_error(error):
                         clean["turn"]["error"] = {"class": "policy"}
                     elif (self.unavailable_turn == turn_id
-                          or unavailable_model_error(error, self.requested_model or self.reported_model)):
+                          or unavailable_model_error(error, self.requested_model or self.thread_model)):
                         clean["turn"]["error"] = self.model_rejection(turn.get("items", ()))
                     elif self.capacity or capacity_error(error):
                         clean["turn"]["error"] = {"class": "capacity"}
@@ -1005,7 +1001,7 @@ class Channel:
             return {"id": outer, "result": {"owned_handle": self.handle, "frame": {
                 "id": inner, "error": {"code": code if type(code) is int else 0}}}}
         if (kind == "turn/start" and set(frame) == {"id", "error"}
-                and unavailable_model_error(frame["error"], self.requested_model or self.reported_model)):
+                and unavailable_model_error(frame["error"], self.requested_model or self.thread_model)):
             require(type(frame["id"]) is type(inner) and frame["id"] == inner,
                     Failure.RESPONSE_CORRELATION)
             require(self.turn is None and not self.terminal, Failure.TURN_SCHEMA)
@@ -1056,10 +1052,8 @@ class Channel:
                      "sandbox": {"type": "readOnly", "networkAccess": False}
                      if self.sandbox[1] == "readOnly" else {"type": "dangerFullAccess"}}}
             if reported_model(result.get("model")):
-                self.reported_model = result["model"]
+                self.thread_model = result["model"]
                 frame["result"]["model"] = result["model"]
-                effort = result.get("reasoningEffort")
-                self.reported_effort = effort if effort in CODEX_EFFORTS else None
         elif kind == "turn/start":
             require(isinstance(result.get("turn"), dict))
             require(identifier(result["turn"].get("id")))
@@ -1067,10 +1061,11 @@ class Channel:
             require(self.turn is None or self.turn == result["turn"]["id"])
             self.turn = result["turn"]["id"]
             frame = {"id": inner, "result": {"turn": {"id": self.turn, "status": "inProgress"}}}
-            if self.reported_model is not None and self.requested_model in (None, self.reported_model):
-                frame["result"]["model"] = self.reported_model
-                if self.reported_effort is not None and self.requested_effort in (None, self.reported_effort):
-                    frame["result"]["reasoningEffort"] = self.reported_effort
+            if reported_model(result.get("model")):
+                frame["result"]["model"] = result["model"]
+                effort = result.get("reasoningEffort")
+                if effort in CODEX_EFFORTS:
+                    frame["result"]["reasoningEffort"] = effort
         elif kind == "turn/steer":
             require(not self.terminal and not self.cancelled)
             exact(result, ("turnId",))

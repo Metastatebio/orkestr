@@ -11,7 +11,7 @@
 //! asks the fallback model to inspect state and finish without repeating any
 //! external action; the failed turn's calls and outputs stay in the native
 //! thread's history. Anything else delivers the closed `provider` failure.
-use super::pump::{native_model_evidence, CodexOutput};
+use super::pump::CodexOutput;
 use crate::{
     capacity_fallback::{self, CapacityFallback},
     containment::{ConsumedTurn, ExecutionScope},
@@ -237,7 +237,7 @@ impl CodexOutput {
             .current_model()
             .map(str::to_owned)
             .or(requested)
-            .or_else(|| self.native_model.clone());
+            .or_else(|| self.thread_model.clone());
         let to = from
             .as_deref()
             .and_then(|from| policy.fallback_for(self.admission.role, from))
@@ -316,7 +316,7 @@ impl CodexOutput {
             .request()
             .checked_add(1)
             .ok_or(Blocker::Protocol)?;
-        let mut next = self.stream.fallback_retry(request, continuation)?;
+        let next = self.stream.fallback_retry(request, continuation)?;
         let frame = retry_frame(original, request, from, to, stalled, continuation)?;
         let writing = if self.capacity.actual_fd {
             Some(super::provider_write::PendingWrite::new(&frame)?)
@@ -343,10 +343,6 @@ impl CodexOutput {
                 lineage,
             })
             .map_err(|_| Blocker::Protocol)?;
-        next.report_model(native_model_evidence(
-            self.native_model.as_deref(),
-            Some(to),
-        ));
         // Codex keeps a turn override for later turns: the next turn that
         // has no owner model asks for the model this turn started on again.
         self.capacity.restore_model = Some(from.to_owned());

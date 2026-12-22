@@ -4,10 +4,9 @@ use serde_json::json;
 
 fn active(model: Option<&str>) -> TurnStream {
     let mut stream = TurnStream::new("thread-owned", 1).unwrap();
-    stream.report_model(model);
     stream
         .receive(
-            &json!({"id":1,"result":{"turn":{"id":"turn-owned","status":"inProgress"}}})
+            &json!({"id":1,"result":{"model":model,"turn":{"id":"turn-owned","status":"inProgress"}}})
                 .to_string(),
         )
         .unwrap();
@@ -73,6 +72,33 @@ fn terminal_native_context_attaches_effort_to_the_answer_already_observed() {
     assert_eq!(actual.source, ExecutionModelSource::Answer);
     assert_eq!(actual.model, "native-model");
     assert_eq!(actual.reasoning_effort.as_deref(), Some("high"));
+}
+
+#[test]
+fn terminal_native_context_can_correct_the_model_and_effort_reported_at_start() {
+    let mut stream = TurnStream::new("thread-owned", 1).unwrap();
+    stream
+        .receive(
+            &json!({"id":1,"result":{"model":"native-initial","reasoningEffort":"high",
+                "turn":{"id":"turn-owned","status":"inProgress"}}})
+            .to_string(),
+        )
+        .unwrap();
+    answer(&mut stream, "first");
+    while stream.take_model_observation().is_some() {}
+    stream
+        .receive(
+            &json!({"method":"turn/completed","params":{"threadId":"thread-owned",
+                "turn":{"id":"turn-owned","status":"completed"},"answerModelEvidence":{
+                    "model":"native-changed","reasoningEffort":"low"}}})
+            .to_string(),
+        )
+        .unwrap();
+    let actual = std::iter::from_fn(|| stream.take_model_observation())
+        .find(|observation| observation.source == ExecutionModelSource::Answer)
+        .unwrap();
+    assert_eq!(actual.model, "native-changed");
+    assert_eq!(actual.reasoning_effort.as_deref(), Some("low"));
 }
 fn observed() -> Value {
     json!({"method":"model/observed","params":{"threadId":"thread-owned",
@@ -184,35 +210,31 @@ fn optional_confirmation_is_ignored_when_foreign_malformed_terminal_or_cancelled
     }
 }
 #[test]
-fn confirmation_cannot_overwrite_a_native_default_or_rerouted_model() {
-    for rerouted in [false, true] {
-        let mut stream = active(if rerouted {
-            None
-        } else {
-            Some("native-default")
-        });
-        stream.take_model_observation();
-        if rerouted {
-            stream
-                .receive(
-                    &json!({"method":"model/rerouted","params":{"threadId":"thread-owned",
+fn settings_and_completion_cannot_overwrite_a_native_reroute() {
+    let mut stream = active(Some("native-initial"));
+    stream.take_model_observation();
+    stream
+        .receive(
+            &json!({"method":"model/rerouted","params":{"threadId":"thread-owned",
                 "turnId":"turn-owned","toModel":"native-rerouted"}})
-                    .to_string(),
-                )
-                .unwrap();
-        }
-        stream.receive(&observed().to_string()).unwrap();
-        assert!(stream.take_model_observation().is_none());
-        answer(&mut stream, "first");
-        assert_eq!(
-            stream.take_model_observation().unwrap().model,
-            if rerouted {
-                "native-rerouted"
-            } else {
-                "native-default"
-            }
-        );
-    }
+            .to_string(),
+        )
+        .unwrap();
+    stream.receive(&observed().to_string()).unwrap();
+    assert!(stream.take_model_observation().is_none());
+    answer(&mut stream, "first");
+    let actual = stream.take_model_observation().unwrap();
+    assert_eq!(actual.model, "native-rerouted");
+    assert_eq!(actual.reasoning_effort, None);
+    stream
+        .receive(
+            &json!({"method":"turn/completed","params":{"threadId":"thread-owned",
+                "turn":{"id":"turn-owned","status":"completed"},"answerModelEvidence":{
+                    "model":"native-initial","reasoningEffort":"high"}}})
+            .to_string(),
+        )
+        .unwrap();
+    assert!(stream.take_model_observation().is_none());
 }
 #[test]
 fn foreign_or_late_reroute_cannot_change_this_run() {

@@ -110,10 +110,6 @@ impl CodexPump {
         );
         let writing = super::provider_write::PendingWrite::new(&frame)
             .map_err(SubmissionFailure::Protocol)?;
-        let requested_model = frame
-            .pointer("/params/model")
-            .and_then(serde_json::Value::as_str)
-            .map(str::to_owned);
         let scope = execution_scope(&capability).map_err(SubmissionFailure::Transport)?;
         let fence = Arc::new(
             super::fence::StoreFence::from_consumed(store, &capability)
@@ -133,7 +129,7 @@ impl CodexPump {
             .reattach_turn(&self.source.scope, turn, fence.clone())
             .map_err(|failure| SubmissionFailure::Transport(failure.cause))?;
         let pump = Self::new(child, scope, provider, stream)
-            .with_native_model(self.source.native_model.clone(), requested_model.as_deref())
+            .with_thread_model(self.source.thread_model.clone())
             .with_broker(channel)
             .with_provider_write(Some(writing))
             .with_capacity_retry(&frame);

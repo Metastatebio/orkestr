@@ -25,7 +25,7 @@ pub(super) struct CodexOutput {
     pub(super) workspace_write: Option<super::workspace_result::WorkspaceResultWrite>,
     pub(super) desk_write: Option<super::desk_result::DeskResultWrite>,
     pub(super) writing: Option<super::provider_write::PendingWrite>,
-    pub(super) native_model: Option<String>,
+    pub(super) thread_model: Option<String>,
     pub(super) models: super::model_evidence::ModelEvidence,
     plans: super::plan_evidence::PlanEvidence,
     pub(super) capacity: super::capacity::CapacityRetry,
@@ -191,20 +191,6 @@ impl CodexOutput {
     }
 }
 
-/// The native thread-start/resume model answers a turn that uses the thread
-/// default, or that overrides with exactly that native-reported model (Codex
-/// sends no settings update for an unchanged value). Any other override stays
-/// unreported until the native itself confirms or reroutes it.
-pub(super) fn native_model_evidence<'a>(
-    native: Option<&'a str>,
-    requested: Option<&str>,
-) -> Option<&'a str> {
-    match requested {
-        None => native,
-        Some(requested) => native.filter(|native| *native == requested),
-    }
-}
-
 /// Private composition only. The caller transfers its already attached owned
 /// child; neither this pump nor its protocol parser can acquire/start a turn.
 /// PendingObservation retains original admission, sequence and body on Busy or
@@ -245,7 +231,7 @@ impl CodexPump {
                 workspace_write: None,
                 desk_write: None,
                 steering: None,
-                native_model: None,
+                thread_model: None,
                 models: Default::default(),
                 plans: Default::default(),
                 capacity: Default::default(),
@@ -265,18 +251,9 @@ impl CodexPump {
         self
     }
     /// `requested` is the turn's explicit model override, if any. The native
-    /// thread-start/resume model is evidence for a turn using that default or
-    /// overriding with exactly the same native-reported model; any other
-    /// override stays unreported until the native confirms it.
-    pub(super) fn with_native_model(
-        mut self,
-        model: Option<String>,
-        requested: Option<&str>,
-    ) -> Self {
-        self.source
-            .stream
-            .report_model(native_model_evidence(model.as_deref(), requested));
-        self.source.native_model = model;
+    /// Retain the thread-start/resume model for capacity fallback selection.
+    pub(super) fn with_thread_model(mut self, model: Option<String>) -> Self {
+        self.source.thread_model = model;
         self
     }
     pub(super) fn with_provider_write(

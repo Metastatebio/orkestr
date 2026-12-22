@@ -20,25 +20,18 @@ revision but never the canonical provider event ordinal, dispatch, cancellation,
 acceptance, or retirement state. Requested settings are not answering evidence.
 
 Claude `system/init.model` records the initialized model; assistant text records
-its native `message.model`; a refusal records its declining model. The Codex
-native thread-start/resume model is retained for turns using that default, or
-overriding with exactly that native-reported model (Codex sends no settings
-update for an unchanged value), and
-scoped `model/rerouted` notifications update the model attached to subsequent
-assistant output. For a different explicit Codex override, a native
-`thread/settings/updated` notification can confirm the model. The owned broker
-channel opts into Codex's experimental notifications to receive it. A fresh
-Fast thread starts with its explicit model so Codex can also confirm it in the
-native start reply. A resume request omits the model. The broker accepts the
-notification only for the owned thread and a live committed request whose
-expected model matches the native report. It forwards the model, any matching
-observed effort, and the current request ID. Runtime checks the request and
-thread and pairs the evidence with native assistant text. A late confirmation
-can fill in an existing answer but cannot overwrite a native reroute. At
-completion the broker can also read a matching context record from a trusted
-native rollout. A model can be reported when effort is absent. Unconfirmed
-per-turn overrides and legacy runs without evidence remain unreported. Reply
-footers use the exact producing run's evidence.
+its native `message.model`; a refusal records its declining model. Each Codex
+turn starts with empty model and effort evidence. The broker forwards model
+evidence from the current native turn acknowledgement, a settings update on
+the owned thread for a live committed request, or a matching turn context in
+the trusted native rollout. The broker opts into experimental notifications
+to receive `thread/settings/updated` and checks any explicit model override
+against the reported settings. Runtime checks the request and thread and
+pairs the reported evidence with native assistant text. Late evidence can
+fill in or correct an existing answer. Scoped `model/rerouted` notifications
+take precedence for subsequent output. A model can be reported without
+effort. Reply footers use the exact producing run's evidence and display
+`?` when no answering model was reported.
 
 Synthetic tests exercise policy-window cleanup over real HTTP, unknown model
 reporting, reroutes, foreign identities, replay stability, and refusal notices.

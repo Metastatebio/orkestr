@@ -64,7 +64,7 @@ class ModelRejectionTests(unittest.TestCase):
                                                         "willRetry": False, "error": error}})
         self.assertNotIn("error", failed(channel, error))
         channel = started()
-        channel.requested_model, channel.reported_model = None, MODEL
+        channel.requested_model, channel.thread_model = None, MODEL
         self.assertNotIn("error", failed(channel, error))
 
     def test_immediate_rpc_error_preserves_only_closed_evidence(self):
