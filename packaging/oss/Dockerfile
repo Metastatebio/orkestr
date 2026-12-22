@@ -68,7 +68,7 @@ RUN find /src -path /src/core/vendor -prune -o -type f \( -name main.rs -o -name
       -exec sh -c 'echo "fn main() { }" > "$1"' _ {} \; \
     && cd /src/core \
     && cargo build --release --offline --locked -p orkestr-v2-server \
-    && cargo build --profile wasm-release --offline --locked -p orkestr-v2-ui \
+    && cargo build --config "build.rustflags=['--remap-path-prefix=/src/=']" --profile wasm-release --offline --locked -p orkestr-v2-ui \
          --no-default-features --features web,execution-controls --target wasm32-unknown-unknown \
     && packages=$(cargo metadata --no-deps --format-version 1 --offline --locked \
          | python3 -I -S -B -c "import json,sys;print(' '.join('-p ' + p['name'] for p in json.load(sys.stdin)['packages']))") \

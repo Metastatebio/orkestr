@@ -3,6 +3,8 @@ set -euo pipefail
 # Run from anywhere; keep Cargo under the host's authorized wrapper.
 ui_dir=$(cd -- "$(dirname -- "$0")/.." && pwd)
 workspace_dir=$(cd -- "$ui_dir/../core" && pwd)
+repo_dir=$(cd -- "$ui_dir/.." && pwd)
+case "$repo_dir" in *"'"*) echo "Refusing a checkout path with a quote: $repo_dir" >&2; exit 2;; esac
 : "${V2_CARGO:?Set V2_CARGO to the authorized Cargo wrapper}"
 : "${CARGO_TARGET_DIR:?Set an absolute lane target directory}"
 : "${UI_BUNDLE_DIR:?Set an empty absolute public output directory}"
@@ -18,7 +20,9 @@ if [[ ${UI_EXECUTION_CONTROLS:-0} == 1 ]]; then
     features=web,execution-controls
 fi
 # wasm-release (core/Cargo.toml): size-optimized, LTO, one codegen unit.
-"$V2_CARGO" build --profile wasm-release --offline --locked -p orkestr-v2-ui --no-default-features --features "$features" --target wasm32-unknown-unknown
+# ui/ is outside the core/ workspace root, so rustc sees absolute source paths;
+# remap them to repository-relative ones so the WASM does not depend on the checkout location.
+"$V2_CARGO" build --config "build.rustflags=['--remap-path-prefix=$repo_dir/=']" --profile wasm-release --offline --locked -p orkestr-v2-ui --no-default-features --features "$features" --target wasm32-unknown-unknown
 mkdir -- "$UI_BUNDLE_DIR"
 # The name and producers sections are debugging metadata only (about a
 # third of the download); browsers do not need them to run the bundle.
