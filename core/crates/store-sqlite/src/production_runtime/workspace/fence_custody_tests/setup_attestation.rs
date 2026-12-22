@@ -2,7 +2,7 @@
 use super::*;
 use std::time::Instant;
 
-/// The server's readiness budget for one setup (owned_execution/bootstrap.rs).
+/// The server's readiness budget for one setup (owned_execution/setup/bootstrap.rs).
 const READINESS_BUDGET: Duration = Duration::from_secs(15);
 /// Fewer fences than one real readiness handshake makes: the broker open,
 /// then a flush, a poll and an enqueue for each of initialize, initialized,

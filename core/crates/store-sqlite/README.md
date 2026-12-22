@@ -20,6 +20,11 @@ The authoritative SQLite adapter for Core state: conversations, posts, attachmen
 | `src/notification/`, `src/whatsapp/` | Alerts, push subscriptions and WhatsApp conversation identity |
 | `src/sqlite/`, `src/history_import/` | Database opening and diagnostics, change feeds and historical import |
 
+`src/ledger/` and `src/production_runtime/` keep their files in topic folders, for
+example `ledger/requests/`, `ledger/system_tests/` and `production_runtime/timers/`.
+The folders group files only: each module keeps its path, set with `#[path]` in
+`src/ledger/mod.rs` and `src/production_runtime.rs`.
+
 `src/sqlite/delivery_evidence.rs` serves fixed read-only queries for the two
 delivery watchers over their sealed external evidence mounts.
 
