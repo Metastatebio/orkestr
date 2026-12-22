@@ -14,6 +14,7 @@ from closure import require
 # and paused-launch corrections. The original worker revision is not an
 # ancestor of the integration branch; require the qualified successor instead.
 MANAGER_BASE = 'f6fb00a461d792af22ec15c80d089c266081ca3b'
+SOURCE_LAYOUTS = ('broker', 'provider-broker', 'v2/provider-broker')
 
 
 def git(repository, *arguments):
@@ -30,10 +31,10 @@ def authority(repository, commit):
     require(not any(n in sys.modules for n in ('codex_service','codex_bounded')), 'fresh isolated packager process required')
     with tempfile.TemporaryDirectory(prefix='service-source-',dir=Path.home()) as scratch:
         root=Path(scratch);total=0
-        # Previously accepted source commits retain the pre-hoist layout.
-        source_path = 'provider-broker'
-        if not git(repository, 'ls-tree', commit, '--', source_path):
-            source_path = 'v2/provider-broker'
+        # Previously accepted source commits keep provider-broker/ at the root
+        # or, before the hoist, under v2/.
+        source_path = next((path for path in SOURCE_LAYOUTS if git(repository, 'ls-tree', commit, '--', path)),
+                           SOURCE_LAYOUTS[-1])
         listing=git(repository,'ls-tree','-rz',commit+':'+source_path)
         for row in listing.split(b'\0'):
             if not row:continue
