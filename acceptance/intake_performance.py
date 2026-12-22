@@ -283,14 +283,25 @@ def write_private(path, data):
         os.fsync(stream.fileno())
 
 
+# The Cargo lock of the source commit: core/ since the workspace move, the root before.
+LOCKFILES = ("core/Cargo.lock", "Cargo.lock")
+
+
+def source_lockfile(checkout, commit):
+    for name in LOCKFILES:
+        if subprocess.run(["git", "-C", str(checkout), "cat-file", "-e", f"{commit}:{name}"],
+                          stderr=subprocess.DEVNULL, check=False).returncode == 0:
+            return subprocess.check_output(["git", "-C", str(checkout), "show", f"{commit}:{name}"])
+    raise SystemExit("source commit has no Cargo.lock")
+
+
 def execute(args):
     require(sys.platform.startswith("linux"), reason="linux_owned_process_probe_required")
     private_directory(args.evidence_dir)
     commit = subprocess.check_output(["git", "-C", str(args.source_checkout), "rev-parse",
                                      args.source_revision + "^{commit}"], text=True).strip()
     require(commit == args.source_revision, reason="exact_source_commit_required")
-    lockfile = subprocess.check_output(["git", "-C", str(args.source_checkout), "show",
-                                       commit + ":Cargo.lock"])
+    lockfile = source_lockfile(args.source_checkout, commit)
     run_dir = Path(tempfile.mkdtemp(prefix="run-", dir=args.evidence_dir))
     binary = run_dir / "server"
     with args.binary.open("rb") as source, binary.open("xb") as target:

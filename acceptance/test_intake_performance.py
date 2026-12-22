@@ -2,6 +2,7 @@
 import io
 import json
 import os
+import subprocess
 from pathlib import Path
 import tempfile
 import threading
@@ -88,7 +89,8 @@ class EvidenceTests(unittest.TestCase):
                 secret.append(server.env["ORKESTR_V2_BOOTSTRAP_TOKEN"])
                 server.samples.append({**sample(2, 503, False), "phase": "intake"})
                 raise probe.CheckpointFailure("synthetic_failure")
-            with patch.object(probe.subprocess, "check_output", side_effect=["a" * 40, b"lock"]), \
+            with patch.object(probe.subprocess, "check_output", side_effect=["a" * 40]), \
+                    patch.object(probe, "source_lockfile", return_value=b"lock"), \
                     patch.object(probe, "workload", side_effect=fail), patch("sys.stdout", io.StringIO()):
                 self.assertEqual(probe.execute(args), 1)
             report_file, = args.evidence_dir.glob("run-*/report.json")
@@ -103,6 +105,29 @@ class EvidenceTests(unittest.TestCase):
                 artifact = report_file.with_name(name)
                 self.assertEqual(artifact.stat().st_mode & 0o777, 0o600)
                 self.assertNotIn(secret[0], artifact.read_text())
+
+
+class SourceLockfileTests(unittest.TestCase):
+    def test_lockfile_is_read_from_core_and_earlier_root_layouts(self):
+        with tempfile.TemporaryDirectory() as root:
+            checkout = Path(root)
+            def git(*args):
+                return subprocess.check_output(['git', '-C', str(checkout), *args], text=True).strip()
+            git('init', '-q')
+            git('config', 'user.name', 'Fixture'); git('config', 'user.email', 'fixture@example.invalid')
+            (checkout / 'Cargo.lock').write_text('version = 4\n')
+            git('add', '.'); git('commit', '-qm', 'root layout')
+            root_layout = git('rev-parse', 'HEAD')
+            (checkout / 'core').mkdir()
+            git('mv', 'Cargo.lock', 'core/Cargo.lock')
+            git('commit', '-qm', 'core layout')
+            core_layout = git('rev-parse', 'HEAD')
+            for commit in (root_layout, core_layout):
+                self.assertEqual(probe.source_lockfile(checkout, commit), b'version = 4\n')
+            (checkout / 'core/Cargo.lock').unlink()
+            git('commit', '-qam', 'no lock')
+            with self.assertRaises(SystemExit):
+                probe.source_lockfile(checkout, git('rev-parse', 'HEAD'))
 
 
 class ProcessTests(unittest.TestCase):
