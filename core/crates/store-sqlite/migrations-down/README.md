@@ -3,7 +3,7 @@
 Starting with migration **0136**, submit these files together in the migration PR.
 The `first-source-version` file sets this cutoff for both lint and the release train.
 
-| Path under `core/crates/store-sqlite/` | Contents |
+| Path under `crates/store-sqlite/` | Contents |
 | --- | --- |
 | `migrations/NNNN_name.sql` | Forward migration consumed by SQLx |
 | `migrations-down/NNNN_name.down.sql` | Reviewed inverse DDL in execution order |
@@ -51,5 +51,5 @@ A human reviews both directions and the guards, including where the application
 records use of the new feature. The checksum proves byte identity. The release
 train separately verifies rollback safety against the checkpoint and live
 database. The worked [0128 fixture](
-../../../../tools/tests/fixtures/migration_pins/0128_ledger_run_plans.down.sql)
+../../../tools/tests/fixtures/migration_pins/0128_ledger_run_plans.down.sql)
 uses an empty-table guard and stays outside the release inventory.
