@@ -9,8 +9,15 @@ const exec = promisify(execFile);
 const modules = ['owned_execution_http.py', 'owned_native_probe.py', 'worker_execution_http.py',
   'worker_control_http.py', 'worker_tasks_http.py', 'worker_execution_peer.py', 'worker_task_peer.py',
   'owned_execution_peer.py'].map(name => `tests/${name}`);
-const broker = ['server.py', 'configuration.py', 'protocol.py', 'plan_projection.py', 'transport.py', 'codex_bootstrap.py',
-  'reaping.py', 'codex-package.json'].map(name => `broker/${name}`);
+const brokerFiles = ['server.py', 'configuration.py', 'protocol.py', 'plan_projection.py', 'transport.py',
+  'codex_bootstrap.py', 'reaping.py', 'codex-package.json'];
+
+// The pinned commit's broker directory: broker/, or provider-broker/ in sources from before the move.
+async function brokerDirectory(fixture, environment) {
+  const kind = await exec('/usr/bin/git', ['-C', fixture.repository, 'cat-file', '-t', `${fixture.source_sha}:broker`],
+    { env: environment, encoding: 'utf8' }).catch(() => null);
+  return kind?.stdout.trim() === 'tree' ? 'broker' : 'provider-broker';
+}
 
 export async function fixtureSource(artifact) {
   const fixture = artifact.fixture;
@@ -21,6 +28,8 @@ export async function fixtureSource(artifact) {
   const environment = { PATH: '/usr/bin:/bin', LC_ALL: 'C', GIT_CONFIG_NOSYSTEM: '1',
     GIT_CONFIG_GLOBAL: '/dev/null', GIT_NO_REPLACE_OBJECTS: '1', GIT_GRAFT_FILE: '/dev/null',
     GIT_CONFIG_COUNT: '1', GIT_CONFIG_KEY_0: 'advice.graftFileDeprecated', GIT_CONFIG_VALUE_0: 'false' };
+  const directory = await brokerDirectory(fixture, environment);
+  const broker = brokerFiles.map(name => `${directory}/${name}`);
   for (const name of [...modules, ...broker]) {
     const file = path.join(fixture.path, name);
     const stat = await fs.lstat(file);
@@ -32,9 +41,9 @@ export async function fixtureSource(artifact) {
     assert.equal(digest(actual), digest(tracked.stdout), 'fixture_tracked_source_mismatch');
     hashes[name] = digest(actual);
   }
-  const inventory = JSON.parse(await fs.readFile(path.join(fixture.path, 'broker/codex-package.json')));
+  const inventory = JSON.parse(await fs.readFile(path.join(fixture.path, directory, 'codex-package.json')));
   for (const [name, sha] of Object.entries(inventory.files)) {
-    assert.equal(hashes[`broker/${name}`], sha, 'broker_inventory_mismatch');
+    assert.equal(hashes[`${directory}/${name}`], sha, 'broker_inventory_mismatch');
   }
   return { path: fixture.path, source_sha: fixture.source_sha, hashes };
 }

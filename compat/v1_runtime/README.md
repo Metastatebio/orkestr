@@ -610,7 +610,7 @@ chat and rejected model per hour in its binding ledger and health output.
 ### Shipping model-unavailable recovery
 
 Ship the Codex, Claude and Worker broker packages together. Each package
-pins `broker/protocol.py` in its `codex-package.json`,
+pins `provider-broker/protocol.py` in its `codex-package.json`,
 `claude-package.json` or `worker-package.json`. Deploy those packages, Core
 and its Rust Runtime, UI, and the `compat/v1_runtime` adapter in the same
 V2 release train. Apply migration `0135_model_unavailable.sql` after the

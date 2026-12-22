@@ -286,5 +286,7 @@ jobs:
           npm test
       - name: Workflow and scanner policy regressions
         run: node --test tests/policy/*.test.mjs
+      - name: Browser worker fixture source verifier
+        run: node --test acceptance/browser/worker-artifacts.test.mjs
       - name: Enforce workflow policy
         run: node scripts/security/workflow-policy.mjs
