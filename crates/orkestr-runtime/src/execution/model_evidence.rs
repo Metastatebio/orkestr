@@ -8,7 +8,13 @@ use std::collections::VecDeque;
 pub(super) struct ModelEvidence {
     latest: ExecutionModels,
     issued: u8,
-    pending: VecDeque<(u8, ExecutionModelObservation)>,
+    last_observation: Option<u8>,
+    pending: VecDeque<(u8, Update)>,
+}
+
+enum Update {
+    ClearAttempt,
+    Observation(ExecutionModelObservation),
 }
 
 impl ModelEvidence {
@@ -34,11 +40,13 @@ impl ModelEvidence {
             return Err(crate::ports::Blocker::Protocol);
         }
         self.issued += 1;
+        self.last_observation = Some(self.issued);
         *last = Some(value.model.clone());
         if value.source == ExecutionModelSource::Answer {
             self.latest.actual_reasoning_effort = value.reasoning_effort.clone();
         }
-        self.pending.push_back((self.issued, value));
+        self.pending
+            .push_back((self.issued, Update::Observation(value)));
         Ok(())
     }
 
@@ -46,20 +54,15 @@ impl ModelEvidence {
         !self.pending.is_empty()
     }
 
-    pub(super) fn clear_answer_effort(&mut self) -> Result<(), crate::ports::Blocker> {
-        let Some(model) = self
-            .latest
-            .actual_model
-            .as_ref()
-            .filter(|_| self.latest.actual_reasoning_effort.is_some())
-        else {
-            return Ok(());
-        };
-        self.observe(ExecutionModelObservation {
-            source: ExecutionModelSource::Answer,
-            model: model.clone(),
-            reasoning_effort: None,
-        })
+    pub(super) fn start_attempt(&mut self) {
+        if let Some(through) = self.last_observation.take() {
+            self.pending.push_back((through, Update::ClearAttempt));
+        }
+        self.latest = ExecutionModels::default();
+    }
+
+    pub(super) fn clearing_attempt(&self) -> bool {
+        matches!(self.pending.front(), Some((_, Update::ClearAttempt)))
     }
 
     pub(super) async fn flush(
@@ -67,12 +70,16 @@ impl ModelEvidence {
         store: &Store,
         admission: &ProviderAdmission,
     ) -> Result<bool, RuntimeStoreError> {
-        let Some((sequence, value)) = self.pending.front() else {
+        let Some((sequence, update)) = self.pending.front() else {
             return Ok(false);
         };
-        store
-            .observe_provider_model(admission, value, &format!("native-model:{sequence}"))
-            .await?;
+        let key = format!("native-model:{sequence}");
+        match update {
+            Update::ClearAttempt => store.clear_provider_model_evidence(admission, &key).await?,
+            Update::Observation(value) => {
+                store.observe_provider_model(admission, value, &key).await?
+            }
+        }
         self.pending.pop_front();
         Ok(true)
     }

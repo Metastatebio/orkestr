@@ -37,10 +37,9 @@ impl Models {
         if !orkestr_v2_contracts::valid_observed_model(model) {
             return Err(crate::ports::Blocker::Protocol);
         }
-        self.current = Some(model.to_owned());
-        self.effort = None;
+        *self = Self::default();
+        self.confirm(model, None);
         self.rerouted = true;
-        self.answers_current_model = false;
         Ok(())
     }
     pub(super) fn answered(&mut self) {

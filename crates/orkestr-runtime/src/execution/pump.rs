@@ -154,6 +154,9 @@ impl Provider for CodexOutput {
                 self.plans.observe(items);
             }
         }
+        if self.stream.take_model_attempt_start() {
+            self.models.start_attempt();
+        }
         while let Some(model) = self.stream.take_model_observation() {
             self.models.observe(model)?;
         }
@@ -250,7 +253,6 @@ impl CodexPump {
         self.source.broker = Some(channel);
         self
     }
-    /// `requested` is the turn's explicit model override, if any. The native
     /// Retain the thread-start/resume model for capacity fallback selection.
     pub(super) fn with_thread_model(mut self, model: Option<String>) -> Self {
         self.source.thread_model = model;
@@ -310,6 +312,10 @@ impl CodexPump {
     pub fn flush(&mut self) -> Result<(), crate::containment::Error> {
         if self.source.failed.is_some() {
             return Err(crate::containment::Error::Revoked);
+        }
+        if self.source.models.clearing_attempt() {
+            // Clear the prior attempt before sending queued retry bytes.
+            return Ok(());
         }
         match self.source.child.flush_pending_stdin(&self.source.scope) {
             Ok(_) => Ok(()),

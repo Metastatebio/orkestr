@@ -1,8 +1,10 @@
-#!/usr/bin/python3
+#!/usr/bin/env -S /usr/bin/python3 -I -S -B
 """Synthetic native peer for the capacity fallback. No provider or credentials.
 
 `capacity-mode` in the working directory selects what each turn does:
 clean   - turn 1 is overloaded before any tool call; later turns answer.
+unreported - turn 1 reports its model and effort and emits text before failing;
+             the fallback answers without reporting model or effort.
 tool    - turn 1 runs a command, then is overloaded; later turns answer.
 tool-persist - every turn runs a command, then is overloaded.
 tool-policy - as tool, but the continuation is refused during compaction.
@@ -63,15 +65,18 @@ for line in sys.stdin:
         record("turn", number=turn, model=params.get("model"), text=params["input"][0]["text"],
                message=params["clientUserMessageId"])
         tid = f"synthetic-capacity-turn-{turn}"
-        emit({"id": frame["id"], "result": {"turn": {"id": tid, "status": "inProgress"}}})
-        if params.get("model"):
+        result = {"turn": {"id": tid, "status": "inProgress"}}
+        if mode == "unreported" and turn == 1:
+            result.update(model=params["model"], reasoningEffort="high")
+        emit({"id": frame["id"], "result": result})
+        if params.get("model") and (mode != "unreported" or turn == 1):
             notify("thread/settings/updated",
                    threadSettings={"model": params["model"], "modelProvider": "openai"})
         notify("turn/started", turn={"id": tid, "status": "inProgress"})
         notify("item/started", turnId=tid, item={"type": "userMessage", "id": f"u{turn}"})
         if mode not in ("stall", "stall-stop", "busy") or turn > 1:
             notify("item/started", turnId=tid, item={"type": "reasoning", "id": f"r{turn}"})
-        overloaded = mode in ("clean", "tool", "persist", "tool-persist", "tool-policy") and (
+        overloaded = mode in ("clean", "unreported", "tool", "persist", "tool-persist", "tool-policy") and (
             mode in ("persist", "tool-persist") or turn == 1)
         if mode in ("stall", "stall-stop") and turn == 1:
             interrupt = json.loads(sys.stdin.readline())
@@ -92,6 +97,8 @@ for line in sys.stdin:
                 "phase": "final_answer"})
             notify("turn/completed", turn={"id": tid, "status": "completed"})
         elif overloaded:
+            if mode == "unreported":
+                notify("item/agentMessage/delta", turnId=tid, itemId="a1", delta="synthetic failed answer")
             if mode in ("tool", "tool-persist", "tool-policy"):
                 notify("item/started", turnId=tid, item={"type": "commandExecution", "id": "c1"})
                 notify("item/completed", turnId=tid, item={"type": "commandExecution", "id": "c1"})

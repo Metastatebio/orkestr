@@ -15,9 +15,9 @@ the underlying run cancelled; its original policy failure stays visible in
 exact-run status, the UI and the adapter's single frozen refusal notice.
 
 Schema 72 stores bounded model observations under the exact issued provider
-admission, with their own replay keys and sequence. They advance the execution
-revision but never the canonical provider event ordinal, dispatch, cancellation,
-acceptance, or retirement state. Requested settings are not answering evidence.
+admission, with their own replay keys and sequence. Model evidence updates
+advance the execution revision independently of canonical provider events,
+dispatch, cancellation, acceptance, and retirement.
 
 Claude `system/init.model` records the initialized model; assistant text records
 its native `message.model`; a refusal records its declining model. Each Codex
@@ -29,9 +29,11 @@ to receive `thread/settings/updated` and checks any explicit model override
 against the reported settings. Runtime checks the request and thread and
 pairs the reported evidence with native assistant text. Late evidence can
 fill in or correct an existing answer. Scoped `model/rerouted` notifications
-take precedence for subsequent output. A model can be reported without
-effort. Reply footers use the exact producing run's evidence and display
-`?` when no answering model was reported.
+take precedence for subsequent output. Capacity retries and scoped reroutes
+reset the in-memory evidence and clear the superseded observations from the
+run before publishing new output. A model can be reported without effort.
+Reply footers use the exact producing run's evidence and display `?` when
+Codex supplies no model evidence for the current attempt.
 
 Synthetic tests exercise policy-window cleanup over real HTTP, unknown model
 reporting, reroutes, foreign identities, replay stability, and refusal notices.

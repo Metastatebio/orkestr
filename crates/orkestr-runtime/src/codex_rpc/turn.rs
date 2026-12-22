@@ -34,6 +34,7 @@ pub struct TurnStream {
     plan: Option<Vec<LedgerAgentPlanItem>>,
     /// A capacity fallback retry of the same run: Core already holds Started.
     suppress_started: bool,
+    model_attempt_started: bool,
     /// A capacity/overload terminal withheld from Core until Runtime decides
     /// on the one fallback retry. `true`: the broker proved no side effect.
     capacity_hold: Option<bool>,
@@ -73,6 +74,7 @@ impl TurnStream {
             models: Default::default(),
             plan: None,
             suppress_started: false,
+            model_attempt_started: false,
             capacity_hold: None,
             activity: false,
             model_replay_fenced: false,
@@ -156,6 +158,7 @@ impl TurnStream {
         }
         let mut next = Self::new(&self.thread, request)?;
         next.suppress_started = true;
+        next.model_attempt_started = true;
         Ok(next)
     }
     /// `Some(side_effect_free)` while a capacity terminal is withheld.
@@ -188,6 +191,9 @@ impl TurnStream {
         &mut self,
     ) -> Option<orkestr_v2_contracts::ExecutionModelObservation> {
         self.models.take()
+    }
+    pub(crate) fn take_model_attempt_start(&mut self) -> bool {
+        std::mem::take(&mut self.model_attempt_started)
     }
     pub(crate) fn renewal_quiescent(&self) -> bool {
         !self.poisoned
@@ -414,7 +420,9 @@ impl TurnStream {
             if self.terminal.is_some() {
                 return Err(Blocker::Protocol);
             }
-            return self.models.reroute(text(params, "toModel")?);
+            self.models.reroute(text(params, "toModel")?)?;
+            self.model_attempt_started = true;
+            return Ok(());
         }
         if matches!(
             method,

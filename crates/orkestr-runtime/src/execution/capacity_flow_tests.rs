@@ -85,7 +85,7 @@ impl Case {
         )
         .unwrap();
         let launcher = self.root.join("synthetic-launcher");
-        std::fs::write(&launcher, format!("#!/usr/bin/python3\nimport sys\nsys.dont_write_bytecode = True\nsys.path.insert(0,{})\nfrom server import main\nraise SystemExit(main({}))\n",
+        std::fs::write(&launcher, format!("#!/usr/bin/env -S /usr/bin/python3 -I -S -B\nimport sys\nsys.path.insert(0,{})\nfrom server import main\nraise SystemExit(main({}))\n",
             serde_json::to_string(&repository.join("provider-broker")).unwrap(), serde_json::to_string(&config).unwrap())).unwrap();
         std::fs::set_permissions(&launcher, std::fs::Permissions::from_mode(0o700)).unwrap();
         let binding = self
@@ -274,6 +274,28 @@ async fn capacity_before_any_tool_call_retries_once_on_the_fallback_and_records_
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn unreported_capacity_retry_clears_the_failed_attempts_model_and_effort() {
+    let (case, status) = Case::run("unreported", "unreported", CapacityFallback::default()).await;
+    assert_eq!(case.turns().len(), 2);
+    assert_eq!(status.phase, ExecutionPhase::AwaitingAcceptance);
+    let payload = status.progress.as_ref().unwrap().payload_id.clone();
+    assert_eq!(
+        case.store
+            .provider_payload(&case.owner, &case.conversation, &payload)
+            .await
+            .unwrap()
+            .text
+            .as_deref(),
+        Some("synthetic fallback answer")
+    );
+    let models = status.models.unwrap();
+    case.cleanup();
+    assert_eq!(models.resolved_model, None);
+    assert_eq!(models.actual_model, None);
+    assert_eq!(models.actual_reasoning_effort, None);
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn capacity_after_a_tool_call_is_never_retried_when_continuation_is_off() {
     let policy = CapacityFallback::default().with_continuation(false);
     let (case, status) = Case::run("tool", "tool", policy).await;
@@ -364,6 +386,8 @@ async fn native_compaction_refusal_after_capacity_continuation_settles_once() {
         .current_dir(std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../.."))
         .env("PYTHONDONTWRITEBYTECODE", "1")
         .args([
+            "-I",
+            "-S",
             "-B",
             "-c",
             concat!(

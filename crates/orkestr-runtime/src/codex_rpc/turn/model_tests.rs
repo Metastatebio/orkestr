@@ -29,10 +29,11 @@ fn native_default_and_rerouted_answer_are_separate_from_execution_authority() {
         "native-reported-model"
     );
     stream.receive(&json!({"method":"model/rerouted","params":{"threadId":"thread-owned","turnId":"turn-owned","toModel":"native-rerouted-model"}}).to_string()).unwrap();
-    assert!(
-        stream.take_model_observation().is_none(),
-        "reroute is not an answer"
-    );
+    assert!(stream.take_model_attempt_start());
+    let rerouted = stream.take_model_observation().unwrap();
+    assert_eq!(rerouted.source, ExecutionModelSource::Resolved);
+    assert_eq!(rerouted.model, "native-rerouted-model");
+    assert!(stream.take_model_observation().is_none());
     answer(&mut stream, "second");
     let actual = stream.take_model_observation().unwrap();
     assert_eq!(actual.source, ExecutionModelSource::Answer);
@@ -174,6 +175,11 @@ fn acknowledged_native_effort_never_carries_over_to_a_rerouted_answer() {
             .to_string(),
         )
         .unwrap();
+    assert!(stream.take_model_attempt_start());
+    assert_eq!(
+        stream.take_model_observation().unwrap().source,
+        ExecutionModelSource::Resolved
+    );
     answer(&mut stream, "second");
     let actual = stream.take_model_observation().unwrap();
     assert_eq!(actual.model, "rerouted-model");
@@ -220,6 +226,10 @@ fn settings_and_completion_cannot_overwrite_a_native_reroute() {
             .to_string(),
         )
         .unwrap();
+    assert_eq!(
+        stream.take_model_observation().unwrap().model,
+        "native-rerouted"
+    );
     stream.receive(&observed().to_string()).unwrap();
     assert!(stream.take_model_observation().is_none());
     answer(&mut stream, "first");
