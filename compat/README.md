@@ -17,8 +17,8 @@ Depends on: Core HTTP API, Python standard library. Used by: host services (`pac
 ## Invariants
 
 - Adapters never produce replies on their own authority; Core owns state.
-- Privileged service clients require the Root-owned peer descriptor (`SERVICE_PEER.md`).
+- Privileged service clients require the Root-owned peer descriptor ([service peer transport](../docs/v2/service-peer-transport.md)).
 
 ## How to test
 
-`python3 -I -S -B tests/run_adapter_tests.py` and `python3 -I -S -B -m unittest discover -s compat/tests`
+`python3 -I -S -B tests/run_adapter_tests.py` and `python3 -I -S -B -m unittest discover -s compat/tests`. The operator alert client tests run with the alert tools: `python3 -I -S -B -m unittest discover -s tools/tests -p test_operator_alerts.py`

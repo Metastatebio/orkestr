@@ -22,8 +22,8 @@ not grant Root privileges to another service or elevate a frontend. Legacy human
 password clients remain compatibility-only; service keys and cached service
 sessions refuse missing peer configuration.
 
-Pin all four runtime files: `__init__.py`, `rust_client.py`,
-`service_session_cache.py`, and `service_peer.py`. `service_client.py` requires
+Pin all four runtime files in `compat/v1_runtime/`: `__init__.py`, `rust_client.py`,
+`service_session_cache.py`, and `service_peer.py`. `compat/service_client.py` requires
 the descriptor field in its closed config. Credential provisioning requires
 `--peer-descriptor-path` and never writes over an existing output credential.
 The Root manager's `publish_service_peer()` method is also the supported fixture
