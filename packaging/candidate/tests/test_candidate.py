@@ -243,8 +243,28 @@ class CandidateTests(unittest.TestCase):
             build_pair.build(checkout,out,'a'*40,'2.0.0-rc.1',wrapper,cargo,rustup,'2.34')
         self.assertEqual(run.call_count,2)
         self.assertEqual(run.call_args_list[0].args[0][1:],['build','--release','--offline','--locked','-p','orkestr-v2-server'])
-        self.assertEqual(run.call_args_list[0].kwargs['cwd'],checkout.resolve()/'core')
+        self.assertEqual(run.call_args_list[0].kwargs['cwd'],checkout.resolve())
         self.assertTrue(run.call_args_list[1].args[0][1].endswith('apps/ui/scripts/bundle.sh'))
+
+    def test_build_runs_cargo_in_the_core_workspace_of_a_moved_checkout(self):
+        import build_pair
+        checkout=self.root/'checkout';(checkout/'core').mkdir(parents=True)
+        (checkout/'core/Cargo.toml').write_text('[workspace]\n')
+        cargo=self.root/'cargo-cache';cargo.mkdir()
+        rustup=self.root/'rustup-cache';rustup.mkdir()
+        wrapper=self.root/'authorized-cargo';wrapper.write_text('synthetic never executed')
+        out=self.root/'build-output'
+        def fake_run(command,**kwargs):
+            if command[0]==str(wrapper):
+                target=out/'target/release';target.mkdir(parents=True)
+                (target/'orkestr-v2-server').write_bytes(self.binary.read_bytes())
+            else:
+                (out/'ui').mkdir()
+        with patch.object(receipt,'git',side_effect=['a'*40,'']), \
+             patch.object(receipt,'seal',return_value=self.value), \
+             patch.object(build_pair.subprocess,'run',side_effect=fake_run) as run:
+            build_pair.build(checkout,out,'a'*40,'2.0.0-rc.1',wrapper,cargo,rustup,'2.34')
+        self.assertEqual(run.call_args_list[0].kwargs['cwd'],checkout.resolve()/'core')
 
     def test_controls_receipt_is_explicit_and_bound_to_server_source(self):
         args=(self.root,self.binary,self.ui,'a'*40,'2.0.0-rc.1','release',[],'2.34')
