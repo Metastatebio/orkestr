@@ -2,6 +2,7 @@
 
 #[cfg(unix)]
 pub mod automatic_reply_transport;
+pub(crate) mod device_link;
 pub mod egress;
 pub mod ingress_peer;
 pub mod leaf_link;
