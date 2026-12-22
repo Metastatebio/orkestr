@@ -13,6 +13,14 @@ use std::path::PathBuf;
 const DEFAULT_SOCKET: &str = "/run/orkestr-wa-relink/control.sock";
 const PAGE: &str = "/api/v2/whatsapp-device-link";
 const API: &str = PAGE;
+const PAGE_HTML: &str = include_str!(concat!(
+    env!("CARGO_MANIFEST_DIR"),
+    "/../../ui/owner/whatsapp-device-link/page.html"
+));
+const PAGE_SCRIPT: &str = include_str!(concat!(
+    env!("CARGO_MANIFEST_DIR"),
+    "/../../ui/owner/whatsapp-device-link/page.js"
+));
 const PAGE_POLICY: &str = "default-src 'none'; script-src 'self'; style-src 'unsafe-inline'; connect-src 'self'; img-src blob:; frame-ancestors 'none'; base-uri 'none'; form-action 'none'";
 const QR_POLICY: &str = "sandbox; default-src 'none'; frame-ancestors 'none'; base-uri 'none'";
 
@@ -65,7 +73,7 @@ async fn page(State(state): State<AppState>, headers: HeaderMap) -> Result<Respo
             (header::CACHE_CONTROL, "no-store"),
             (header::REFERRER_POLICY, "no-referrer"),
         ],
-        Html(include_str!("page.html")),
+        Html(PAGE_HTML),
     )
         .into_response())
 }
@@ -77,7 +85,7 @@ async fn script(State(state): State<AppState>, headers: HeaderMap) -> Result<Res
             (header::CONTENT_TYPE, "text/javascript; charset=utf-8"),
             (header::CACHE_CONTROL, "no-store"),
         ],
-        include_str!("page.js"),
+        PAGE_SCRIPT,
     )
         .into_response())
 }

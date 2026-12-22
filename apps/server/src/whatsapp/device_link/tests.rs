@@ -188,10 +188,20 @@ async fn page_and_host_reads_require_an_owner_browser_session() {
     let headers = [("cookie", f.cookie.as_str())];
     let page = f.request("GET", PAGE, &headers).await;
     assert_eq!(page.status(), StatusCode::OK);
+    assert_eq!(page.headers()[header::CACHE_CONTROL], "no-store");
     let html = to_bytes(page.into_body(), 8192).await.unwrap();
     let html = std::str::from_utf8(&html).unwrap();
     assert!(html.contains("Settings → Linked devices → Link a device → scan"));
+    assert!(html.contains(&format!(r#"<script defer src="{PAGE}/page.js"></script>"#)));
     assert!(!html.contains(&f.csrf));
+
+    let script = f.request("GET", &format!("{PAGE}/page.js"), &headers).await;
+    assert_eq!(script.status(), StatusCode::OK);
+    assert_eq!(
+        script.headers()[header::CONTENT_TYPE],
+        "text/javascript; charset=utf-8"
+    );
+    assert_eq!(script.headers()[header::CACHE_CONTROL], "no-store");
 
     let status = f
         .request("GET", &format!("{API}/{BRIDGE}/status"), &headers)
