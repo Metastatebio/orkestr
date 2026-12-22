@@ -7,7 +7,7 @@ import stat
 
 from codex_bounded.configuration import BROKER, ISOLATION, MODULES, HOSTS
 from codex_bounded.trust import digest, metadata, private, protected, system_dependency
-from .contract import identifier, require
+from .contract import Refused, identifier, require
 from .identity import FIELDS as IDENTITY_FIELDS, bind as bind_identity
 
 MAX_RUNTIME_WINDOWS = 12
@@ -109,12 +109,35 @@ def live_map_path(value):
     return value
 
 
-
-def whatsapp_environment():
-    """Forward only the two operator-selected paths. Core reads the files."""
-    return {name: live_map_path(os.environ[name])
-            for name in (WHATSAPP_ROUTE_ENV, WHATSAPP_EGRESS_CONFIG_ENV)
-            if name in os.environ}
+def check_whatsapp_config(value, owner, size_limit, *, mode_mask, mode):
+    """Check custody of the config path without reading its contents."""
+    path = Path(live_map_path(value))
+    reason = "whatsapp_config_custody"
+    require(value == str(path) and path.anchor == "/", reason)
+    directory_flags = os.O_PATH | os.O_DIRECTORY | os.O_NOFOLLOW | os.O_CLOEXEC
+    try:
+        directory = os.open("/", directory_flags)
+        try:
+            for part in path.parts[1:-1]:
+                child = os.open(part, directory_flags, dir_fd=directory)
+                os.close(directory)
+                directory = child
+                info = os.fstat(directory)
+                require(info.st_uid in (0, owner) and not info.st_mode & 0o022, reason)
+            fd = os.open(path.name, os.O_RDONLY | os.O_NONBLOCK | os.O_NOFOLLOW | os.O_CLOEXEC,
+                         dir_fd=directory)
+            try:
+                info = os.fstat(fd)
+                require(stat.S_ISREG(info.st_mode) and info.st_nlink == 1
+                        and info.st_uid == owner and info.st_size <= size_limit
+                        and info.st_mode & mode_mask == mode, reason)
+            finally:
+                os.close(fd)
+        finally:
+            os.close(directory)
+    except OSError:
+        raise Refused(reason) from None
+    return value
 
 
 def trusted_origin(origin):
@@ -516,6 +539,20 @@ class Package:
             return self.runtime["metrics_port"]
         return self.runtime["port"] + 1 if self.runtime["port"] < 65535 else None
 
+    def whatsapp_environment(self):
+        environment = {}
+        if WHATSAPP_ROUTE_ENV in os.environ:
+            # The pilot publishes the selector as root:0644. Core caps it at 4 MiB.
+            environment[WHATSAPP_ROUTE_ENV] = check_whatsapp_config(
+                os.environ[WHATSAPP_ROUTE_ENV], 0, 4 * 1024 * 1024, mode_mask=0o022, mode=0)
+        if WHATSAPP_EGRESS_CONFIG_ENV in os.environ:
+            # Core's timer reader checks the egress config against the data-home
+            # owner, which Package has verified is the authority UID.
+            environment[WHATSAPP_EGRESS_CONFIG_ENV] = check_whatsapp_config(
+                os.environ[WHATSAPP_EGRESS_CONFIG_ENV], self.authority_uid, 4096,
+                mode_mask=0o777, mode=0o600)
+        return environment
+
     def environment(self):
         dispatch = self.runtime.get('capability_gateway', {}).get('dispatch_version')
         return {"PATH": "/usr/bin:/bin", "LANG": "C.UTF-8", "HOME": str(self.home if getattr(self, "identity_split", False) else self.provider_home),
@@ -548,7 +585,7 @@ class Package:
                    if getattr(self, "timer_config", None) else {}),
                 **({WHATSAPP_CHATS_ENV: self.whatsapp_chats}
                    if getattr(self, "whatsapp_chats", None) else {}),
-                **whatsapp_environment(),
+                **self.whatsapp_environment(),
                 **({V1_CHAT_ICONS_ENV: self.v1_chat_icons_dir}
                    if getattr(self, "v1_chat_icons_dir", None) else {}),
                 **({CODEX_QUOTA_FILE_ENV: self.codex_quota_file}

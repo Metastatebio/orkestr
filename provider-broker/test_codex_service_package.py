@@ -13,7 +13,7 @@ from codex_bounded.trust import digest, exists, process, protected, Refused as T
 from codex_service.contract import Refused
 from codex_service.custody import StateLock, OwnedSocket
 from codex_service.manager import Manager
-from codex_service.package import PROVIDER_QUOTA_ENV, CODEX_QUOTA_FILE_ENV, DESKTOP_BROKER_ENV, TIMER_CONFIG_ENV, V1_CHAT_ICONS_ENV, LIVE_MAP_ENV, METRICS_BIND_ENV, ACCESS_LOG_ENV, WHATSAPP_CHATS_ENV, Package, live_map_path, trusted_origin
+from codex_service.package import PROVIDER_QUOTA_ENV, CODEX_QUOTA_FILE_ENV, DESKTOP_BROKER_ENV, TIMER_CONFIG_ENV, V1_CHAT_ICONS_ENV, LIVE_MAP_ENV, METRICS_BIND_ENV, ACCESS_LOG_ENV, WHATSAPP_CHATS_ENV, WHATSAPP_ROUTE_ENV, WHATSAPP_EGRESS_CONFIG_ENV, Package, live_map_path, trusted_origin
 from codex_service_fixture import ServiceFixture, UID, GID
 
 
@@ -81,6 +81,7 @@ class WhatsAppEnvironmentTests(unittest.TestCase):
         stub = object.__new__(Package)
         stub.provider_home, stub.data, stub.root = Path("/p"), Path("/d"), Path("/r")
         stub.runtime = {"port": 19842, "trusted_origin": "https://example.invalid"}
+        stub.authority_uid = UID
         stub.live_map = None
         for name in ("ORKESTR_V2_WHATSAPP_ROUTE", "ORKESTR_V2_WHATSAPP_EGRESS_CONFIG"):
             for path in ("", "relative.json", "/var/../config.json", "/config\n.json"):
@@ -341,14 +342,12 @@ class PackageTests(unittest.TestCase):
         self.assertFalse((self.fixture.endpoint / "control.sock").exists())
 
     def test_manager_forwards_only_configured_whatsapp_paths_to_core(self):
-        paths = {
-            "ORKESTR_V2_WHATSAPP_ROUTE": "/var/lib/synthetic/route.json",
-            "ORKESTR_V2_WHATSAPP_EGRESS_CONFIG": "/var/lib/synthetic/egress.json",
-        }
+        route, egress = self.whatsapp_configs()
+        paths = {WHATSAPP_ROUTE_ENV: str(route), WHATSAPP_EGRESS_CONFIG_ENV: str(egress)}
         unrelated = "ORKESTR_V2_WHATSAPP_UNRELATED"
         report = self.fixture.home / "data/synthetic-peer.json"
-        for configured in ({}, paths):
-            with self.subTest(configured=bool(configured)):
+        for configured in ({}, {WHATSAPP_ROUTE_ENV: str(route)}, {WHATSAPP_EGRESS_CONFIG_ENV: str(egress)}, paths):
+            with self.subTest(configured=list(configured)):
                 report.unlink(missing_ok=True)
                 manager = Manager(self.root, self.receipt["manifest_sha256"])
                 try:
@@ -370,6 +369,63 @@ class PackageTests(unittest.TestCase):
                     self.assertEqual(observed, expected)
                 finally:
                     self.assertTrue(manager.close())
+
+    def whatsapp_configs(self):
+        directory = self.fixture.root / "whatsapp"
+        directory.mkdir(mode=0o755)
+        route, egress = directory / "route.json", directory / "egress.json"
+        for path, uid, mode in ((route, 0, 0o644), (egress, UID, 0o600)):
+            path.write_text("{}")
+            os.chown(path, uid, GID)
+            path.chmod(mode)
+        return route, egress
+
+    def test_whatsapp_paths_refuse_symlinks_nonregular_files_and_bad_custody(self):
+        route, egress = self.whatsapp_configs()
+        directory = route.parent
+        ancestor_link = directory.with_name("whatsapp-alias")
+        ancestor_link.symlink_to(directory, target_is_directory=True)
+        writable = directory / "writable"
+        writable.mkdir()
+        writable.chmod(0o777)
+        manager = Manager(self.root, self.receipt["manifest_sha256"])
+        self.addCleanup(manager.close)
+        for name, valid, owner, mode, size_limit in (
+            (WHATSAPP_ROUTE_ENV, route, 0, 0o644, 4 * 1024 * 1024),
+            (WHATSAPP_EGRESS_CONFIG_ENV, egress, UID, 0o600, 4096),
+        ):
+            link = valid.with_suffix(".link")
+            link.symlink_to(valid)
+            fifo = valid.with_suffix(".fifo")
+            os.mkfifo(fifo)
+            writable_child = writable / valid.name
+            wrong_owner = valid.with_suffix(".owner")
+            wrong_mode = valid.with_suffix(".mode")
+            oversized = valid.with_suffix(".large")
+            hardlink = valid.with_suffix(".hardlink")
+            linked = valid.with_suffix(".linked")
+            for path in (writable_child, wrong_owner, wrong_mode, oversized, linked):
+                path.touch()
+            for path in (fifo, writable_child, wrong_mode, oversized, linked):
+                os.chown(path, owner, GID)
+                path.chmod(mode)
+            os.chown(wrong_owner, UID if owner == 0 else 0, GID)
+            wrong_owner.chmod(mode)
+            wrong_mode.chmod(0o666 if owner == 0 else 0o640)
+            with oversized.open("r+b") as stream:
+                stream.truncate(size_limit + 1)
+            hardlink.hardlink_to(linked)
+            for path in (link, ancestor_link / valid.name, directory, fifo, directory / "missing",
+                         writable_child, wrong_owner, wrong_mode, oversized, hardlink,
+                         f"{directory}/./{valid.name}"):
+                with patch.dict(os.environ, {name: str(path)}, clear=True):
+                    for forward in (manager.start, manager.package.environment):
+                        with self.subTest(name=name, path=path, forward=forward.__name__), \
+                             patch("codex_service.manager.subprocess.Popen",
+                                   side_effect=AssertionError("invalid config reached launch")) as launch:
+                            with self.assertRaisesRegex(Refused, "whatsapp_config_custody"):
+                                forward()
+                            launch.assert_not_called()
 
     def test_singleton_and_replaced_socket_refuse_without_unlink(self):
         manager = Manager(self.root, self.receipt["manifest_sha256"])

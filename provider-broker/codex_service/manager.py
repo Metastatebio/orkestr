@@ -19,7 +19,7 @@ from .custody import OwnedSocket, StateLock
 from .egress import Endpoint, Window
 from .ledger import Ledger
 from .manager_launch_release import forget_window, prune as prune_launch_releases, released as launch_released
-from .package import Package, whatsapp_environment
+from .package import Package
 
 # Idle pace of the control loop. A waiting control request is accepted at once;
 # custody housekeeping (server exit, descendant tree walk over /proc, window
@@ -85,7 +85,7 @@ class Manager:
 
     def start(self):
         require(not self.closed and self.child is None, "manager_already_started")
-        environment = {"PATH": "/usr/bin:/bin", "LANG": "C.UTF-8", **whatsapp_environment()}
+        environment = {"PATH": "/usr/bin:/bin", "LANG": "C.UTF-8", **self.package.whatsapp_environment()}
         if "ORKESTR_V2_POSTFIX_CONFIG" in os.environ:
             environment["ORKESTR_V2_POSTFIX_CONFIG"] = os.environ["ORKESTR_V2_POSTFIX_CONFIG"]
         require(ctypes.CDLL(None, use_errno=True).prctl(36, 1, 0, 0, 0) == 0, "root_subreaper")
