@@ -9,8 +9,8 @@ Orkestr-authored text.
 
 ## Version 1 wire contract
 
-[`contracts::whatsapp_transport`](../../crates/contracts/src/whatsapp_transport.rs)
-defines the five envelope kinds. The [generated JSON Schema](../../crates/contracts/schema/whatsapp-transport-v1.json)
+[`contracts::whatsapp_transport`](../../core/contracts/src/whatsapp_transport.rs)
+defines the five envelope kinds. The [generated JSON Schema](../../core/contracts/schema/whatsapp-transport-v1.json)
 and [TypeScript and Python bindings](../../tests/contracts/whatsapp/v1/) travel
 with the same synthetic exchange. V1 is a closed contract. Unknown versions,
 kinds and fields fail validation. An incompatible contract change gets a new
@@ -90,9 +90,9 @@ node tests/contracts/whatsapp/v1/check_exchange.mts
 
 ## Group commands
 
-[`whatsapp_transport::group`](../../crates/contracts/src/whatsapp_transport/group.rs)
+[`whatsapp_transport::group`](../../core/contracts/src/whatsapp_transport/group.rs)
 is a separate versioned contract next to the five envelopes, which it leaves
-unchanged. Its [JSON Schema](../../crates/contracts/schema/whatsapp-group-v1.json)
+unchanged. Its [JSON Schema](../../core/contracts/schema/whatsapp-group-v1.json)
 generates `group-bindings.mts` and `group-bindings.py`, and the checks above
 run them against `group-exchange.json`.
 
@@ -119,9 +119,9 @@ run them against `group-exchange.json`.
 
 The snapshot used Product integration `904095d9b`, Legacy `9ba33a202` and
 Host main `1a8609789` on 2026-12-18 UTC. The integration HTTP module was
-`apps/server/src/whatsapp_chats_http.rs` with its state and adapter client
+`core/server/src/whatsapp_chats_http.rs` with its state and adapter client
 beside it. [Product #46](https://github.com/Metastatebio/orkestr/pull/46)
-moves it to `apps/server/src/whatsapp/whatsapp_chats_http.rs`. Its existing
+moves it to `core/server/src/whatsapp/whatsapp_chats_http.rs`. Its existing
 routes list, create, provision and archive chats. The versioned leaf envelope
 is a separate interface. The live V2 package and adapter both identify
 `931e61498c90`. The train recorded a successful deployment with previous Core

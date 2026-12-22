@@ -60,7 +60,7 @@ async fn full_whatsapp_intake_matches_adapter_bytes() {
         .configure_whatsapp_route_rules(&serde_json::from_value(manifest.clone()).unwrap())
         .unwrap();
     let adapter = std::env::var_os("ORKESTR_TEST_ADAPTER_ROOT").map_or_else(
-        || Path::new(env!("CARGO_MANIFEST_DIR")).join("../.."),
+        || Path::new(env!("CARGO_MANIFEST_DIR")).join("../../.."),
         std::path::PathBuf::from,
     );
     let body = "Synthetic question\nÜye 📎";

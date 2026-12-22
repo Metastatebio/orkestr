@@ -2,7 +2,6 @@
   "rust": [
     "apps",
     "core",
-    "crates",
     "ui"
   ],
   "python": [
@@ -14,9 +13,6 @@
     "core/crates/mail-reader/tests/fixtures",
     "core/crates/orkestr-runtime/src/containment/tests",
     "core/crates/orkestr-runtime/src/execution/claude_pump/control/tests",
-    "crates/mail-reader/tests/fixtures",
-    "crates/orkestr-runtime/src/containment/tests",
-    "crates/orkestr-runtime/src/execution/claude_pump/control/tests",
     "distribution",
     "local-install",
     "migration",

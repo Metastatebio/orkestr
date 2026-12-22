@@ -15,7 +15,7 @@ Unavailable lifecycle operations and blocked production starts remain limitation
 ## Independently authored and executed checks
 
 `acceptance/fixture_transactions.rs` was installed as
-`crates/orkestr-runtime/tests/independent_transactions.rs` in an owned archive of
+`core/crates/orkestr-runtime/tests/independent_transactions.rs` in an owned archive of
 the exact candidate. No candidate implementation, manifest or lock was changed.
 Synthetic per-test databases used the verification lane's isolated home. No HTTP
 server, inference or external channel was used.
@@ -57,7 +57,7 @@ This checkpoint supersedes the missing-facility statements above for the APIs no
 provided. Exact Core source: `44ecdb30b28e03b39ccff5509493ca937311a84d`.
 An owned archive of that complete v2 tree was used without changing its manifest
 or lock. The independent test file was installed under
-`crates/store-sqlite/tests/independent_transactions.rs` (it uses only existing
+`core/crates/store-sqlite/tests/independent_transactions.rs` (it uses only existing
 store-package dependencies). No candidate implementation was changed.
 
 Source review found no blocking issue in owner/conversation/context-scoped
@@ -111,7 +111,7 @@ this fixture evidence. Coordinator review of the authored test delta is required
 ### Independently authored process-kill checkpoint
 
 `acceptance/fixture_crash.rs` was separately authored and installed as
-`crates/store-sqlite/tests/independent_crash.rs` against the same exact 44ecdb30
+`core/crates/store-sqlite/tests/independent_crash.rs` against the same exact 44ecdb30
 archive. The child bootstraps its own synthetic fixture with public APIs and arms
 a typed checkpoint. The parent retains its Child handle, bounds marker wait to
 10 seconds, verifies exact marker bytes, then kills and reaps that child. RAII

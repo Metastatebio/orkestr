@@ -6,7 +6,7 @@ byte-pinned root-owned mode0640 file readable by the dedicated service group.
 The HTTP child receives no inherited provider environment or token file override.
 HOME, BIND, ORIGIN, UI_DIST and the bootstrap pipe remain explicit packaging inputs.
 
-The closed JSON schema is `BetaConfig` in `apps/server/src/deploy/beta_config.rs`:
+The closed JSON schema is `BetaConfig` in `core/server/src/deploy/beta_config.rs`:
 `schema_version` is 1; `owner_id` and `conversation_id` are nonnil UUIDs;
 `manager_socket`, `launcher`, `workspace` are absolute paths;
 `launcher_sha256` is lowercase64hex; `namespace` and `supervisor_key` are bounded

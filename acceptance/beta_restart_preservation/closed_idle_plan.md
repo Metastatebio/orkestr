@@ -84,7 +84,7 @@ Until those seams are published, this plan grants no CLOSED restart acceptance.
 
 ## Published-port independent successor
 
-`apps/server/src/window_runtime/closed_idle_process_tests.rs` and its two
+`core/server/src/window_runtime/closed_idle_process_tests.rs` and its two
 purpose-specific child modules target Runtime `8a26e8d9b` plus exact Core
 `16e8d9772718bf3fa96e7c0b6072eca731d9dc29` recovery delta. Runtime alone registers
 `#[cfg(test)] mod closed_idle_process_tests;`. No production registration is

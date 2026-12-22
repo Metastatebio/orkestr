@@ -1,4 +1,4 @@
-// Regenerates apps/server/src/capability/mcp_oauth/bridge/remote-status.json:
+// Regenerates core/server/src/capability/mcp_oauth/bridge/remote-status.json:
 // what the pinned V1 bridge answers in get_thread_status for a thread whose
 // work runs in native Core, for each native execution state Core can report.
 // Usage: node tests/v1_remote_status_oracle.mjs /path/to/orkestr-v1-legacy [--check]
@@ -71,7 +71,7 @@ for (const [name, deep, fast, queued] of cases) {
     out.push({ name, input: { deep: strip(deep), fast: strip(fast), queueAgeMs: deep?.queueAgeMs ?? null,
         queuedInputs: queued, observedAtMs: NOW }, expected });
 }
-const target = new URL("../apps/server/src/capability/mcp_oauth/bridge/remote-status.json", import.meta.url);
+const target = new URL("../core/server/src/capability/mcp_oauth/bridge/remote-status.json", import.meta.url);
 const text = JSON.stringify(out, null, 1) + "\n";
 if (mode === "--check") assert.equal(await readFile(target, "utf8"), text);
 else await writeFile(target, text);

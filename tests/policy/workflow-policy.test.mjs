@@ -248,7 +248,7 @@ test("proposed landing contract preserves scans and requires durable evidence ga
     assert.equal(publisher.if, "${{ always() }}");
     assert.equal(publisher.with["if-no-files-found"], "error");
   }
-  for (const file of ["ci/browser-dependencies/package.json", "ci/browser-dependencies/package-lock.json", "Cargo.lock", ".github/workflows/**", "scripts/security/**"])
+  for (const file of ["ci/browser-dependencies/package.json", "ci/browser-dependencies/package-lock.json", "core/Cargo.lock", ".github/workflows/**", "scripts/security/**"])
     assert.ok(contract.protectedPolicyPaths.includes(file));
 });
 

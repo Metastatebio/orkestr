@@ -32,7 +32,7 @@ Target dependency direction:
 ```text
 domain -> application -> adapters
 
-apps/server -> application + adapters
+core/server -> application + adapters
 apps/web    -> shared API contracts
 apps/cli    -> application API/HTTP client
 

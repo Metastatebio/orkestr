@@ -104,7 +104,7 @@ class RepositoryHygieneTests(unittest.TestCase):
     def test_valid_date_lookalike_and_isolated_sqlite_fixture_pass(self):
         self.write('docs/20260230-not-a-date.md', 'documentation')
         self.write('tests/test_fixture.py', 'sqlite3.connect(":memory:")')
-        self.write('crates/store-sqlite/src/synthetic.rs', 'Connection::open("fixture.sqlite");')
+        self.write('core/crates/store-sqlite/src/synthetic.rs', 'Connection::open("fixture.sqlite");')
         result = self.check_tree(self.commit())
         self.assertEqual(result.returncode, 0, result.stderr)
 

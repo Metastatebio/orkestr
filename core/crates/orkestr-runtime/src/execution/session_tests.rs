@@ -103,7 +103,7 @@ for line in frames():"#,
         let config = root.join("synthetic-private.json");
         std::fs::write(&config,json!({"codex_executable":provider,"codex_home":root.join("home"),"workspace":root.join("workspace"),"home":root.join("home"),"temporary":root.join("tmp")}).to_string()).unwrap();
         let modules = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
-            .join("../../provider-broker")
+            .join("../../../provider-broker")
             .canonicalize()
             .unwrap();
         let packaged_modules = root.join("broker");

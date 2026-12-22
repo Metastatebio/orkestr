@@ -9,7 +9,6 @@ import subprocess
 import sys
 import tarfile
 import tempfile
-import tomllib
 from urllib.error import URLError
 from zipfile import BadZipFile
 
@@ -122,7 +121,7 @@ def produce(repo, source, output):
                        check=True, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
         try:
             bundle = work / 'pair/bundle'
-            version = tomllib.loads((checkout / 'Cargo.toml').read_text())['workspace']['package']['version']
+            version = build_debs.workspace_version(checkout, source)
             pair_dir = work / 'sealed'
             pair, arch = build_debs.verify_pair(checkout, bundle, pair_dir, source, version)
             deb.require(arch == 'amd64', 'unexpected pair architecture')

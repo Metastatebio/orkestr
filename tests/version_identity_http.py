@@ -8,7 +8,7 @@ from owned_execution_http import Case, binary
 
 
 case = Case()
-version = tomllib.loads((Path(__file__).resolve().parents[1] / "Cargo.toml").read_text())["workspace"]["package"]["version"]
+version = tomllib.loads((Path(__file__).resolve().parents[1] / "core/Cargo.toml").read_text())["workspace"]["package"]["version"]
 try:
     absent = case.root / "version-must-not-create-home"
     environment = {"HOME": str(absent), "ORKESTR_V2_HOME": str(absent)}

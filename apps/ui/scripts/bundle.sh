@@ -2,7 +2,7 @@
 set -euo pipefail
 # Run from anywhere; keep Cargo under the host's authorized wrapper.
 ui_dir=$(cd -- "$(dirname -- "$0")/.." && pwd)
-workspace_dir=$(cd -- "$ui_dir/../.." && pwd)
+workspace_dir=$(cd -- "$ui_dir/../../core" && pwd)
 : "${V2_CARGO:?Set V2_CARGO to the authorized Cargo wrapper}"
 : "${CARGO_TARGET_DIR:?Set an absolute lane target directory}"
 : "${UI_BUNDLE_DIR:?Set an empty absolute public output directory}"
@@ -17,7 +17,7 @@ if [[ ${UI_EXECUTION_CONTROLS:-0} == 1 ]]; then
     [[ ${UI_SERVER_CANDIDATE:-} =~ ^[0-9a-f]{40}$ ]] || { echo 'Control bundle requires an exact registered matching server candidate SHA' >&2; exit 2; }
     features=web,execution-controls
 fi
-# wasm-release (workspace Cargo.toml): size-optimized, LTO, one codegen unit.
+# wasm-release (core/Cargo.toml): size-optimized, LTO, one codegen unit.
 "$V2_CARGO" build --profile wasm-release --offline --locked -p orkestr-v2-ui --no-default-features --features "$features" --target wasm32-unknown-unknown
 mkdir -- "$UI_BUNDLE_DIR"
 # The name and producers sections are debugging metadata only (about a

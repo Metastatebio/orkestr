@@ -1,6 +1,6 @@
 # Worker discovery controller handoff
 
-The new `apps/server/src/task/worker_discovery.rs` implements browser-only discovery against Core contract `d179601114d53ac4f0585cd4d30029d0ba8f9661`.
+The new `core/server/src/task/worker_discovery.rs` implements browser-only discovery against Core contract `d179601114d53ac4f0585cd4d30029d0ba8f9661`.
 
 Composition owner registration (not included in this change):
 

@@ -11,7 +11,7 @@ Restricted threads for a self-hosted OpenAI-compatible model: the model emits st
 
 ## Depends on / used by
 
-Depends on: `orkestr-v2-contracts`, `orkestr-v2-store-sqlite`, `orkestr-v2-application`. Used by: `apps/server`.
+Depends on: `orkestr-v2-contracts`, `orkestr-v2-store-sqlite`, `orkestr-v2-application`. Used by: `core/server`.
 
 ## Invariants
 
@@ -20,4 +20,4 @@ Depends on: `orkestr-v2-contracts`, `orkestr-v2-store-sqlite`, `orkestr-v2-appli
 
 ## How to test
 
-`cargo test --locked -p orkestr-v2-restricted`
+`cargo test --locked --manifest-path core/Cargo.toml -p orkestr-v2-restricted`

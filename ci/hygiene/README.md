@@ -17,7 +17,7 @@ the ownership of the current paths.
 
 | Language | Current paths retained during migration |
 | --- | --- |
-| Rust | `apps/` and `crates/` for the workspace that is moving into `core/` and `ui/` |
+| Rust | `core/` for the Core workspace and `apps/` for the web app that is moving into `ui/` |
 | Python | `provider-broker/` for the broker, `compat/` for the adapter, `tools/` for CLI and capability tools, `local-install/` and `packaging/` for distribution, `migration/` and `scripts/sre/` for release operations, and `acceptance/` and `tests/` for test harnesses |
 | TypeScript and JavaScript | Test harnesses under `acceptance/browser/`, `apps/ui/tests/`, `ci/`, and `tests/`. The two product leaves are `transports/whatsapp-web/` and `capabilities/desk/browser-desk/`. Neither leaf had source in the adoption tree. |
 

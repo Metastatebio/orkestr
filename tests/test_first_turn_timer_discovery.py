@@ -64,7 +64,7 @@ class FirstTurnTimerDiscovery(unittest.TestCase):
         with tempfile.TemporaryDirectory(prefix='first-turn-timer-') as name, \
                 http.server.ThreadingHTTPServer(('127.0.0.1', 0), Fixture) as server:
             root = Path(name)
-            shutil.copyfile(V2 / 'crates/orkestr-runtime/src/execution/house_rules.rs',
+            shutil.copyfile(V2 / 'core/crates/orkestr-runtime/src/execution/house_rules.rs',
                             root / 'house_rules.rs')
             cli = root / 'agent_timer.py'
             shutil.copyfile(V2 / 'tools/agent_timer.py', cli)

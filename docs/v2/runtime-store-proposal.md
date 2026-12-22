@@ -13,10 +13,10 @@ port while Core adds tested migrations and SQLite transactions.
 
 Locations:
 
-- `crates/contracts/src/runtime.rs`: client-safe role/session/run state enums.
-- `crates/application/src/runtime.rs`: `RuntimeStore` and server-side receipts.
-- `crates/store-sqlite/src/runtime.rs`: reserved future SQLite implementation.
-- `crates/store-sqlite/migrations/0002_runtime.sql`: reserved future migration;
+- `core/contracts/src/runtime.rs`: client-safe role/session/run state enums.
+- `core/crates/application/src/runtime.rs`: `RuntimeStore` and server-side receipts.
+- `core/crates/store-sqlite/src/runtime.rs`: reserved future SQLite implementation.
+- `core/crates/store-sqlite/migrations/0002_runtime.sql`: reserved future migration;
   do not create/apply until transaction invariants have tests and independent review.
 
 Use the `orkestr-v2-application` and `orkestr-v2-contracts` crate names. Native

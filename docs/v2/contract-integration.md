@@ -24,7 +24,7 @@ No provider call is part of workspace verification.
 ## Unresolved integration gates
 
 Core's proposed application runtime port is in
-`crates/application/src/runtime.rs`. Runtime's earlier adapter proposal is retained
+`core/crates/application/src/runtime.rs`. Runtime's earlier adapter proposal is retained
 as [runtime-adapter-port-proposal.md](runtime-adapter-port-proposal.md), alongside
 Core's [runtime-store-proposal.md](runtime-store-proposal.md), to avoid silently
 discarding either proposal during the merge. They are not two approved contracts.

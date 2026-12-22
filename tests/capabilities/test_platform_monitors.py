@@ -1,7 +1,7 @@
 """Parity, provenance and privacy checks for the platform monitoring capabilities (W1-08, ORK-921).
 
 Checks the shipped files only: no host state, no network. The manifests themselves are validated by the Rust
-contract tests (crates/contracts/tests/shipped_capabilities.rs).
+contract tests (core/contracts/tests/shipped_capabilities.rs).
 """
 import hashlib
 import json

@@ -115,7 +115,7 @@ in between.
 
 ## 4. Tests
 
-- Server: `apps/server/src/capability/sites_http/catalog.rs` (parsing and validation,
+- Server: `core/server/src/capability/sites_http/catalog.rs` (parsing and validation,
   custody) and `sites_http/tests.rs` (the route through the real router and
   guard: refused sessions, missing and refused files, the logged refusal,
   `sites_v1`).

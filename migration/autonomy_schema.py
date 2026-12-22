@@ -5,7 +5,7 @@ from pathlib import Path
 from snapshot import need, sha
 
 MIN_VERSION, MAX_VERSION = 129, 134
-MIGRATIONS = Path(__file__).resolve().parents[1] / 'crates/store-sqlite/migrations'
+MIGRATIONS = Path(__file__).resolve().parents[1] / 'core/crates/store-sqlite/migrations'
 TABLES = set('''
 conversations conversation_settings conversation_timer_pauses conversation_posts
 messages events outbox message_authors message_request_sources reasoning_inbox owner_input_retirements

@@ -20,7 +20,7 @@ fn root() -> PathBuf {
 }
 
 fn pack() -> RulePack {
-    let text = fs::read_to_string(root().join("../../recipes/job-tracker/rules.json")).unwrap();
+    let text = fs::read_to_string(root().join("../../../recipes/job-tracker/rules.json")).unwrap();
     let mut pack = RulePack::from_json(&text).unwrap();
     // Exercise agency rules with reserved synthetic mail identities. Production
     // configuration keeps its real service-domain vocabulary, never fixture people.
@@ -253,7 +253,7 @@ fn a_thunderbird_profile_is_found_scanned_and_classified_incrementally() {
 
 #[test]
 fn the_rule_pack_refuses_malformed_data() {
-    let text = fs::read_to_string(root().join("../../recipes/job-tracker/rules.json")).unwrap();
+    let text = fs::read_to_string(root().join("../../../recipes/job-tracker/rules.json")).unwrap();
     let mut value: Value = serde_json::from_str(&text).unwrap();
     value["schema"] = "other".into();
     assert!(RulePack::from_json(&value.to_string()).is_err());

@@ -22,7 +22,7 @@ kind, Core conversation, pending limit, attachment grant and reviewed sender
 aliases. Each binding names exactly one owner participant. The manifest's
 `peer_id` is the lowercase SHA-256 of the leaf client certificate's DER. The
 manifest is private host data. The
-[route switch Store module](../../crates/store-sqlite/src/whatsapp/switch.rs)
+[route switch Store module](../../core/crates/store-sqlite/src/whatsapp/switch.rs)
 defines its schema.
 
 - **Core startup.** Enroll the manifest in one transaction. Replays preserve
@@ -61,7 +61,7 @@ A failure to list bindings emits the same alert with `binding=unknown`.
 A manifest binding can carry `egress_policy`: the reviewed audience bits and
 presentation of its adapter binding and relay group, and the SHA-256 of the
 reviewed adapter selector (`ManifestEgressPolicy` in the
-[route switch Store module](../../crates/store-sqlite/src/whatsapp/switch/policies.rs)).
+[route switch Store module](../../core/crates/store-sqlite/src/whatsapp/switch/policies.rs)).
 All of its fields are required; optional values are `null`. The field
 contributes to the manifest digest only when present.
 
@@ -170,7 +170,7 @@ separately gated, as described in the [egress guide](whatsapp-egress.md).
 Core writes to the leaf over the same connection. Once Core grants a session
 epoch, the peer registers the connection's writer for the account in the
 shared leaf links
-([`leaf_link`](../../apps/server/src/whatsapp/leaf_link.rs)). Any Core
+([`leaf_link`](../../core/server/src/whatsapp/leaf_link.rs)). Any Core
 component can write a frame to the account's current session, and frames from
 several writers never interleave. Group commands
 ([contract](whatsapp-contract.md#group-commands)) wait for the leaf's result

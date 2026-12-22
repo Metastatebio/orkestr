@@ -37,7 +37,7 @@ Prior migrations are retained, not replaced.
 ## Verification boundary
 
 The executable process oracle is `tests/timer_lifecycle_http.py`, invoked by
-`apps/server/tests/timer_lifecycle.rs`. It uses fresh synthetic SQLite state,
+`core/server/tests/timer_lifecycle.rs`. It uses fresh synthetic SQLite state,
 actual cookie/Origin/CSRF HTTP and real elapsed time. It checks creator logout,
 once admission, disabled occurrence exclusion, clean restart, stale Enable
 replay, immutable authority rows across SIGKILL/re-exec, and machine revocation.

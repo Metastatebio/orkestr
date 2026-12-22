@@ -12,8 +12,8 @@ not run Cargo, install dependencies, invoke providers, or use existing sessions.
 
 ## Actual candidate capabilities
 
-Source of truth: `apps/server/src/{main,lib}.rs` and `apps/server/src/http/{auth,routes}.rs`,
-`crates/contracts/src/lib.rs`, and `tests/intake_process.py`.
+Source of truth: `core/server/src/{main,lib}.rs` and `core/server/src/http/{auth,routes}.rs`,
+`core/contracts/src/lib.rs`, and `tests/intake_process.py`.
 
 | Capability | Implemented behavior | Helper coverage |
 | --- | --- | --- |

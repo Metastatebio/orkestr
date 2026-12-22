@@ -1,4 +1,4 @@
-// Differential fixture for apps/server/src/whatsapp/egress/relay.rs.
+// Differential fixture for core/server/src/whatsapp/egress/relay.rs.
 //
 // Runs the pinned V1 scoped relay text stage (whatsapp-scoped-group-formatting.js
 // and the pseudo-timer text join of whatsapp-scoped-remote-timer-replies.js) on

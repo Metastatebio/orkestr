@@ -10,7 +10,7 @@ Declarative rule packs consumed by Core features. Today: the job-tracker mail cl
 
 ## Depends on / used by
 
-Depends on: nothing. Used by: `crates/mail-reader`.
+Depends on: nothing. Used by: `core/crates/mail-reader`.
 
 ## Invariants
 

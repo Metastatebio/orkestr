@@ -4,13 +4,13 @@ import tomllib
 
 root = Path(__file__).resolve().parents[1]
 allowed = {
-    "orkestr-domain": {"serde"},
+    "core/crates/orkestr-domain": {"serde"},
     # The capability manifest parser uses JSON values to reject duplicate keys at every depth.
-    "contracts": {"serde", "serde_json", "uuid"},
-    "application": {"orkestr-v2-contracts", "async-trait"},
+    "core/contracts": {"serde", "serde_json", "uuid"},
+    "core/crates/application": {"orkestr-v2-contracts", "async-trait"},
 }
 for crate, dependencies in allowed.items():
-    manifest = tomllib.loads((root / "crates" / crate / "Cargo.toml").read_text())
+    manifest = tomllib.loads((root / crate / "Cargo.toml").read_text())
     actual = set(manifest.get("dependencies", {}))
     assert actual <= dependencies, f"{crate}: privileged dependency {actual - dependencies}"
     assert not manifest.get("target"), f"{crate}: review target-specific dependencies explicitly"

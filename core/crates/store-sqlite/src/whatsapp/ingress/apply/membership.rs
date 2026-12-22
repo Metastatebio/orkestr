@@ -85,7 +85,7 @@ mod tests {
     use serde_json::Value;
 
     const FIXTURE: &str =
-        include_str!("../../../../../../tests/contracts/whatsapp/v1/egress/ingress.json");
+        include_str!("../../../../../../../tests/contracts/whatsapp/v1/egress/ingress.json");
 
     #[test]
     fn member_access_decisions_match_the_python_adapter() {

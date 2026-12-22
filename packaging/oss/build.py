@@ -9,6 +9,8 @@ import sys
 import tomllib
 
 ROOT = Path('/src')
+# The Rust workspace root inside the checkout.
+WORKSPACE = ROOT / 'core'
 # Native build only: the container's machine selects the server/bundle target.
 TARGETS = {'x86_64': 'x86_64-unknown-linux-gnu', 'aarch64': 'aarch64-unknown-linux-gnu'}
 OUT = Path('/artifacts')
@@ -24,14 +26,14 @@ def main():
         raise SystemExit('unsupported build architecture: Linux x86_64 or aarch64 required')
     OUT.mkdir()
     source = subprocess.check_output(['git', '-C', str(ROOT), 'rev-parse', 'HEAD'], text=True).strip()
-    version = tomllib.loads((ROOT / 'Cargo.toml').read_text())['workspace']['package']['version']
+    version = tomllib.loads((WORKSPACE / 'Cargo.toml').read_text())['workspace']['package']['version']
     env = {**os.environ, 'V2_CARGO': '/usr/local/cargo/bin/cargo',
            'UI_EXECUTION_CONTROLS': '1', 'UI_SERVER_CANDIDATE': source,
            'UI_BUNDLE_DIR': str(OUT / 'ui')}
-    run(['cargo', 'fetch', '--locked'], cwd=ROOT, env=env)
+    run(['cargo', 'fetch', '--locked'], cwd=WORKSPACE, env=env)
     env['ORKESTR_V2_BUILD_IDENTITY'] = f'ORKESTR_V2_BUILD_IDENTITY_V1|server|{version}|{source}|END'
     run(['cargo', 'build', '--release', '--offline', '--locked', '-p', 'orkestr-v2-server'],
-        cwd=ROOT, env=env)
+        cwd=WORKSPACE, env=env)
     import shutil
     shutil.copy2(Path(env['CARGO_TARGET_DIR']) / 'release/orkestr-v2-server', OUT / 'server')
     env['ORKESTR_V2_BUILD_IDENTITY'] = f'ORKESTR_V2_BUILD_IDENTITY_V1|web|{version}|{source}|END'

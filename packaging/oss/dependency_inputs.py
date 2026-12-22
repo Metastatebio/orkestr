@@ -8,7 +8,7 @@ import tomllib
 
 def create(root, output):
     root, output = Path(root).resolve(), Path(output)
-    workspace = root
+    workspace = root / 'core'
     metadata = json.loads(subprocess.check_output(
         ['cargo', 'metadata', '--no-deps', '--format-version', '1', '--offline', '--locked'],
         cwd=workspace, text=True))
@@ -54,9 +54,10 @@ def create(root, output):
             build = package.get('package', {}).get('build')
             if isinstance(build, str):
                 targets.add(relative(directory / build))
-    # Cargo discovers configuration relative to its working directory. Include
-    # it in the key rather than silently using a different registry or flags.
-    for parent in (root,):
+    # Cargo runs in the workspace and discovers configuration from there up to
+    # the checkout root. Include it in the key rather than silently using a
+    # different registry or flags.
+    for parent in (workspace, root):
         for name in ('.cargo/config', '.cargo/config.toml', 'rust-toolchain.toml'):
             path = parent / name
             if path.exists() or path.is_symlink():

@@ -5,7 +5,7 @@ import re
 import unittest
 
 ROOT = Path(__file__).resolve().parents[2]
-TABLE = ROOT / "crates/store-sqlite/src/capability/capability_registry/standby_tiers.json"
+TABLE = ROOT / "core/crates/store-sqlite/src/capability/capability_registry/standby_tiers.json"
 WATCHER_PERMISSION = re.compile(r"core:read:[a-z0-9._-]+|fs:read:[a-z0-9._-]+|core:deliver:operator-alert"
                                 r"|host:deliver:owner-notice")
 

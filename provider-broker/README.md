@@ -12,7 +12,7 @@ Trusted Python standard-library broker, separate from untrusted workers. It open
 
 ## Depends on / used by
 
-Depends on: Python standard library, installed Codex/Claude CLIs. Used by: `crates/orkestr-runtime` and `packaging/`.
+Depends on: Python standard library, installed Codex/Claude CLIs. Used by: `core/crates/orkestr-runtime` and `packaging/`.
 
 ## Invariants
 

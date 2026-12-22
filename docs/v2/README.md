@@ -51,13 +51,13 @@ Local onboarding is installation, first-admin creation, one verified provider co
 Start with a modest Cargo workspace under `v2/`:
 
 ```text
-crates/contracts       typed public IDs, DTOs, event envelopes; web-safe
+core/contracts       typed public IDs, DTOs, event envelopes; web-safe
 crates/domain          pure decisions, validation and transition rules
-crates/application     use cases and storage/runtime/capability ports
-crates/store-sqlite     transactions, migrations, outbox, snapshots
+core/crates/application     use cases and storage/runtime/capability ports
+core/crates/store-sqlite     transactions, migrations, outbox, snapshots
 crates/runtime         provider adapters, supervision and scheduling
 crates/plugins         manifests, connection/binding registry and brokers
-apps/server            Axum composition root and authenticated API
+core/server            Axum composition root and authenticated API
 apps/cli               local start/doctor/export/import commands
 apps/ui                shared Dioxus UI; web and mobile feature targets
 ```

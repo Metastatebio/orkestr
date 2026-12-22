@@ -105,7 +105,7 @@ routing remain outside these tools and are preserved by absence of live actions.
 ## Explicit runtime mapping refresh
 
 Read-only comparison at integration candidate `829a53dd`:
-`crates/contracts/src/runtime.rs` has `RUNTIME_PORT_VERSION=5` and RunState
+`core/contracts/src/runtime.rs` has `RUNTIME_PORT_VERSION=5` and RunState
 `starting`, `running`, `cancel_requested`, `cancelled`, `blocked`, `failed`,
 `awaiting_acceptance`, `succeeded`. Unlike the original pinned audit it has no
 `queued` variant and adds `awaiting_acceptance`. No conversion is inferred:

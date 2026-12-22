@@ -74,7 +74,7 @@ jobs:
       - name: Restore Rust dependency cache
         uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
-          workspaces: . -> ${{ runner.temp }}/hygiene-target
+          workspaces: core -> ${{ runner.temp }}/hygiene-target
           save-if: ${{ github.ref == 'refs/heads/integration' }}
       - name: Require explicit lifecycle in new capability manifests
         shell: bash
@@ -83,9 +83,9 @@ jobs:
             ':(glob)capabilities/**/orkestr.yaml' \
             ':(glob,exclude)capabilities/**/fixtures/**' \
             ':(glob,exclude)capabilities/**/tests/**' |
-            xargs -0 -r cargo +1.99.1 run --locked --quiet -p orkestr-v2-contracts \
+            xargs -0 -r cargo +1.99.1 run --manifest-path core/Cargo.toml --locked --quiet -p orkestr-v2-contracts \
               --example capability_contract -- --require-lifecycle
       - name: Rust format and Clippy (zero findings)
         run: |
-          cargo +1.99.1 fmt --all -- --check
-          cargo +1.99.1 clippy --locked --workspace --all-targets -- -D warnings
+          cargo +1.99.1 fmt --manifest-path core/Cargo.toml --all -- --check
+          cargo +1.99.1 clippy --manifest-path core/Cargo.toml --locked --workspace --all-targets -- -D warnings

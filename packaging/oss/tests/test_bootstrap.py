@@ -200,7 +200,7 @@ class LocalOriginTests(unittest.TestCase):
         self.assertIn('cargo clean --profile wasm-release --target wasm32-unknown-unknown --offline $packages', stage)
         self.assertIn('cargo clean --profile wasm-release --offline $packages', stage)  # host build scripts
         # Only the real vendored patch crate is copied; no commit-specific source.
-        self.assertEqual(re.findall(r'(?m)^COPY --from=source (\S+)', stage), ['/src/vendor'])
+        self.assertEqual(re.findall(r'(?m)^COPY --from=source (\S+)', stage), ['/src/core/vendor'])
         # The build stage takes the compiled target directory and nothing else from it.
         build = dockerfile.split('FROM dependencies AS build', 1)[1].split('\nFROM ', 1)[0]
         self.assertEqual(re.findall(r'(?m)^COPY --from=dependency-build (.+)$', build), ['/build/target /build/target'])

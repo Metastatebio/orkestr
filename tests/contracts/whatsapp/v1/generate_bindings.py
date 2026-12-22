@@ -5,7 +5,7 @@ import json
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
-SCHEMAS = HERE.parents[3] / "crates/contracts/schema"
+SCHEMAS = HERE.parents[3] / "core/contracts/schema"
 PRIMITIVES = {
     "string": ("string", "str"),
     "boolean": ("boolean", "bool"),

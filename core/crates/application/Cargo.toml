@@ -5,5 +5,5 @@ edition.workspace = true
 license.workspace = true
 
 [dependencies]
-orkestr-v2-contracts = { path = "../contracts" }
+orkestr-v2-contracts = { path = "../../contracts" }
 async-trait = "=0.1.89"

@@ -5,7 +5,7 @@ from pathlib import Path
 import re
 
 ROOT = Path(__file__).resolve().parents[2]
-STORE = ROOT / "crates/store-sqlite"
+STORE = ROOT / "core/crates/store-sqlite"
 MIGRATIONS = STORE / "migrations"
 INSTALL = (
     "tools/orkestr-alerts-push",

@@ -48,7 +48,7 @@ def run(args, cwd=None, extra_env=None, timeout=600):
 class ManifestTests(unittest.TestCase):
     def validator(self, path):
         binary = os.environ.get("ORKESTR_CAPABILITY_CONTRACT_BIN")
-        cmd = [binary, str(path)] if binary else ["cargo", "run", "--locked", "-q", "-p", "orkestr-v2-contracts",
+        cmd = [binary, str(path)] if binary else ["cargo", "run", "--locked", "-q", "--manifest-path", "core/Cargo.toml", "-p", "orkestr-v2-contracts",
                                                   "--example", "capability_contract", "--", str(path)]
         return run(cmd, cwd=ROOT, extra_env={"HOME": os.environ["HOME"], "CARGO_HOME": os.environ.get("CARGO_HOME", "")}
                    if not binary else None)

@@ -115,7 +115,7 @@ absent in between.
 
 ## 4. Tests
 
-- **Server:** `apps/server/src/capability/app_links_http/catalog.rs` covers parsing,
+- **Server:** `core/server/src/capability/app_links_http/catalog.rs` covers parsing,
   validation and custody. `app_links_http/tests.rs` runs the route through the
   real router and guard: refused sessions, missing and refused files, the
   logged refusal, and `app_links_v1`.

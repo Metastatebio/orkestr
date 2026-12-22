@@ -27,7 +27,7 @@ owned run, close the receiver with that lifecycle, and retain a sender after
 cleanup only for matching authenticated receipt replay. The mailbox is an
 in-process handoff, not crash recovery or an execution authority issuer.
 
-`apps/server/tests/control_dispatch.rs` uses ordinary SQLite-issued cancellation
+`core/server/tests/control_dispatch.rs` uses ordinary SQLite-issued cancellation
 receipts to check scope, replay, concurrent publishers and publication/cleanup
 races. These are mailbox tests; ordinary HTTP/provider interruption is a separate
 factory integration check. No production activation or full-release approval is

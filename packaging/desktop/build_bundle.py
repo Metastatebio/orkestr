@@ -23,6 +23,8 @@ import tarfile
 
 HERE = Path(__file__).resolve().parent
 WORKSPACE = HERE.parents[1]
+# The Rust workspace root inside the checkout.
+CARGO_WORKSPACE = WORKSPACE / "core"
 DESKTOP = WORKSPACE / "apps" / "desktop"
 sys.path.insert(0, str(HERE))
 import fetch_codex  # noqa: E402
@@ -44,7 +46,7 @@ def host_target():
 
 def workspace_version():
     import tomllib
-    return tomllib.loads((WORKSPACE / "Cargo.toml").read_text())["workspace"]["package"]["version"]
+    return tomllib.loads((CARGO_WORKSPACE / "Cargo.toml").read_text())["workspace"]["package"]["version"]
 
 
 def source_epoch():
@@ -75,7 +77,7 @@ def build_server(target, offline, target_dir):
     command = [cargo, "build", "--release", "--locked", "-p", "orkestr-v2-server", "--target", target]
     if offline:
         command.append("--offline")
-    run(command, cwd=WORKSPACE, env={**os.environ, "CARGO_TARGET_DIR": str(target_dir)})
+    run(command, cwd=CARGO_WORKSPACE, env={**os.environ, "CARGO_TARGET_DIR": str(target_dir)})
     return target_dir / target / "release" / exe("orkestr-v2-server", target)
 
 
@@ -179,7 +181,7 @@ def main(argv=None):
     target = args.target or host_target()
     out = Path(args.out).resolve()
     out.mkdir(parents=True, exist_ok=True)
-    target_dir = Path(os.environ.get("CARGO_TARGET_DIR", WORKSPACE / "target")).resolve()
+    target_dir = Path(os.environ.get("CARGO_TARGET_DIR", CARGO_WORKSPACE / "target")).resolve()
     try:
         server = Path(args.server_bin) if args.server_bin else build_server(target, args.offline, target_dir)
         if args.ui_dist:

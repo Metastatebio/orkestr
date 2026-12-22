@@ -48,9 +48,16 @@ def git(root, *args):
                           capture_output=True).stdout.strip()
 
 
+# Store migrations in the source's layout: under core/, or at the root for sources
+# from before the Rust workspace moved into core/. Receipts record file names only.
+MIGRATION_PREFIXES = ('core/crates/store-sqlite/migrations/', 'crates/store-sqlite/migrations/')
+
+
 def schema(root, source):
-    prefix = 'crates/store-sqlite/migrations/'
-    names = git(root, 'ls-tree', '-r', '--name-only', source, prefix).splitlines()
+    for prefix in MIGRATION_PREFIXES:
+        names = git(root, 'ls-tree', '-r', '--name-only', source, prefix).splitlines()
+        if names:
+            break
     require(names, 'source migration inventory required')
     result = {}
     for name in names:
