@@ -151,6 +151,20 @@ for (const name of ["ci.yml", "v2-rust.yml", "v2-browser.yml", "v2-image.yml"]) 
   });
 }
 
+test("owner UI changes trigger browser and Rust PR checks and integration builds", () => {
+  const filters = [
+    ["v2-browser.yml", ["pull_request", "push"]],
+    ["v2-rust.yml", ["pull_request", "push"]],
+    ["v2-image.yml", ["push"]],
+  ];
+  for (const [name, triggers] of filters) {
+    const workflow = load(name);
+    for (const trigger of triggers) {
+      assert.ok(workflow.on[trigger].paths.includes("ui/owner/**"), `${name} / ${trigger}`);
+    }
+  }
+});
+
 test("v2-publish.yml never cancels a publish run", () => {
   const workflow = load("v2-publish.yml");
   assert.deepEqual(Object.keys(workflow.on), ["push"]);
