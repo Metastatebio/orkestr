@@ -194,8 +194,9 @@ class LocalOriginTests(unittest.TestCase):
         self.assertIn('--profile wasm-release --offline --locked -p orkestr-v2-ui', bundle_sh)
         self.assertIn('--profile wasm-release --offline --locked -p orkestr-v2-ui', stage)
         # The same repository-relative path remapping, with the checkout at /src in both stages.
-        self.assertIn("--config \"build.rustflags=['--remap-path-prefix=$repo_dir/=']\" --profile wasm-release", bundle_sh)
-        self.assertIn("--config \"build.rustflags=['--remap-path-prefix=/src/=']\" --profile wasm-release", stage)
+        self.assertIn('--remap-path-prefix=$repo_dir/=', bundle_sh)
+        self.assertIn('CARGO_ENCODED_RUSTFLAGS=$rustflags "$V2_CARGO" build --profile wasm-release', bundle_sh)
+        self.assertIn('CARGO_ENCODED_RUSTFLAGS=--remap-path-prefix=/src/= cargo build --profile wasm-release', stage)
         self.assertIn("ROOT = Path('/src')", build_py)
         self.assertIn('--no-default-features --features web,execution-controls --target wasm32-unknown-unknown', stage)
         self.assertIn('features=web,execution-controls', bundle_sh)
