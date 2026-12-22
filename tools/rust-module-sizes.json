@@ -4,10 +4,5 @@
   "core/contracts/src": 80,
   "core/crates/orkestr-runtime/src/containment": 27,
   "core/crates/orkestr-runtime/src/execution": 33,
-  "core/crates/store-sqlite/src/ledger": 127,
-  "core/crates/store-sqlite/src/production_runtime": 97,
-  "core/crates/store-sqlite/src/production_runtime/execution_window": 89,
-  "core/server/src/owned_execution": 54,
-  "core/server/src/window_runtime": 55,
   "core/server/tests": 38
 }
