@@ -93,7 +93,7 @@ async fn exercise(commit_failure: bool) {
     };
     let authority = MetadataAuthority::new(bound.clone(), metadata).unwrap();
     let module = Path::new(env!("CARGO_MANIFEST_DIR"))
-        .join("../../../provider-broker")
+        .join("../../../broker")
         .canonicalize()
         .unwrap();
     let script = format!(

@@ -65,7 +65,7 @@ keywords. Every operation maps to exactly one V1 OAuth scope:
 `send_file_to_thread`. Its health probe fails until Core serves the
 operations, so a grant alone never makes the package callable.
 
-`provider-broker/test_codex_service_managed_connector_mcp.py` installs the
+`broker/test_codex_service_managed_connector_mcp.py` installs the
 package into the W1-04 gateway lab and proves for both providers:
 
 - An ungranted chat lists nothing, `describe` refuses and every call refuses

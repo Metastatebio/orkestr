@@ -3,10 +3,10 @@ name: Orkestr 2.0 intake checks
 on:
   push:
     branches: [integration]
-    paths: ['apps/**', 'core/**', 'capabilities/**', 'provider-broker/**', 'compat/**', 'ci/**', 'packaging/**', 'local-install/**', 'tools/**', 'tests/**', 'rust-toolchain.toml', '.github/workflows/v2-rust.yml', 'scripts/security/cargo-*', 'scripts/security/dependency-*']
+    paths: ['apps/**', 'core/**', 'capabilities/**', 'broker/**', 'compat/**', 'ci/**', 'packaging/**', 'local-install/**', 'tools/**', 'tests/**', 'rust-toolchain.toml', '.github/workflows/v2-rust.yml', 'scripts/security/cargo-*', 'scripts/security/dependency-*']
   pull_request:
     branches: [integration, 'v2/**', 'ork-921/w4-02-mail-acceptance']
-    paths: ['apps/**', 'core/**', 'provider-broker/**', 'compat/**', 'ci/**', 'packaging/**', 'local-install/**', 'tools/**', 'tests/**', 'rust-toolchain.toml', '.github/workflows/v2-rust.yml', 'scripts/security/cargo-*', 'scripts/security/dependency-*']
+    paths: ['apps/**', 'core/**', 'broker/**', 'compat/**', 'ci/**', 'packaging/**', 'local-install/**', 'tools/**', 'tests/**', 'rust-toolchain.toml', '.github/workflows/v2-rust.yml', 'scripts/security/cargo-*', 'scripts/security/dependency-*']
     # Draft PRs run only the advisory scan; ready_for_review starts the full run.
     types: [opened, synchronize, reopened, ready_for_review]
   merge_group:
@@ -120,62 +120,62 @@ jobs:
         run: python3 -B -m unittest discover -s tests -p test_ci_test_shards.py -v
       - name: Persistent manager ledger and owned-process regressions
         run: |
-          python3 -I -S -B -m unittest discover -s provider-broker -p test_codex_service_ledger.py -v
-          python3 -I -S -B -m unittest discover -s provider-broker -p test_codex_service_conversations.py -v
-          python3 -I -S -B -m unittest discover -s provider-broker -p test_codex_service_readmission.py -v
-          python3 -I -S -B -m unittest discover -s provider-broker -p test_codex_service_windows.py -v
-          python3 -I -S -B -m unittest discover -s provider-broker -p test_codex_service_clock.py -v
-          python3 -I -S -B -m unittest discover -s provider-broker -p test_codex_service_process.py -v
-          python3 -I -S -B -m unittest discover -s provider-broker -p test_codex_service_ownership_scale.py -v
-          python3 -I -S -B -m unittest discover -s provider-broker -p test_codex_service_thread_children.py -v
-          python3 -I -S -B -m unittest discover -s provider-broker -p test_codex_service_manager_busy.py -v
-          python3 -I -S -B -m unittest discover -s provider-broker -p test_codex_service_boundaries.py -v
-          python3 -I -S -B -m unittest discover -s provider-broker -p test_codex_service_bind_deadline.py -v
-          python3 -I -S -B -m unittest discover -s provider-broker -p test_codex_service_observation_deadline.py -v
-          python3 -I -S -B -m unittest discover -s provider-broker -p test_codex_service_native_state.py -v
-          python3 -I -S -B -m unittest discover -s provider-broker -p test_codex_service_exit_diagnostics.py -v
-          python3 -I -S -B -m unittest discover -s provider-broker -p test_startup_diagnostics.py -v
-          python3 -I -S -B -m unittest discover -s provider-broker -p test_codex_output_items.py -v
-          python3 -I -S -B -m unittest discover -s provider-broker -p test_protocol.py -v
-          python3 -I -S -B -m unittest discover -s provider-broker -p test_model_observation.py -v
-          python3 -I -S -B -m unittest discover -s provider-broker -p test_steer.py -v
-          python3 -I -S -B -m unittest discover -s provider-broker -p test_worker_entry.py -v
-          python3 -I -S -B -m unittest discover -s provider-broker -p test_codex_quota.py -v
-          python3 -I -S -B -m unittest discover -s provider-broker -p test_capability_route_gate.py -v
+          python3 -I -S -B -m unittest discover -s broker -p test_codex_service_ledger.py -v
+          python3 -I -S -B -m unittest discover -s broker -p test_codex_service_conversations.py -v
+          python3 -I -S -B -m unittest discover -s broker -p test_codex_service_readmission.py -v
+          python3 -I -S -B -m unittest discover -s broker -p test_codex_service_windows.py -v
+          python3 -I -S -B -m unittest discover -s broker -p test_codex_service_clock.py -v
+          python3 -I -S -B -m unittest discover -s broker -p test_codex_service_process.py -v
+          python3 -I -S -B -m unittest discover -s broker -p test_codex_service_ownership_scale.py -v
+          python3 -I -S -B -m unittest discover -s broker -p test_codex_service_thread_children.py -v
+          python3 -I -S -B -m unittest discover -s broker -p test_codex_service_manager_busy.py -v
+          python3 -I -S -B -m unittest discover -s broker -p test_codex_service_boundaries.py -v
+          python3 -I -S -B -m unittest discover -s broker -p test_codex_service_bind_deadline.py -v
+          python3 -I -S -B -m unittest discover -s broker -p test_codex_service_observation_deadline.py -v
+          python3 -I -S -B -m unittest discover -s broker -p test_codex_service_native_state.py -v
+          python3 -I -S -B -m unittest discover -s broker -p test_codex_service_exit_diagnostics.py -v
+          python3 -I -S -B -m unittest discover -s broker -p test_startup_diagnostics.py -v
+          python3 -I -S -B -m unittest discover -s broker -p test_codex_output_items.py -v
+          python3 -I -S -B -m unittest discover -s broker -p test_protocol.py -v
+          python3 -I -S -B -m unittest discover -s broker -p test_model_observation.py -v
+          python3 -I -S -B -m unittest discover -s broker -p test_steer.py -v
+          python3 -I -S -B -m unittest discover -s broker -p test_worker_entry.py -v
+          python3 -I -S -B -m unittest discover -s broker -p test_codex_quota.py -v
+          python3 -I -S -B -m unittest discover -s broker -p test_capability_route_gate.py -v
       - name: Claude broker codec, full-access and owned-cleanup regressions
         run: |
-          python3 -I -S -B -m unittest discover -s provider-broker -p 'test_claude_*.py' -v
-          python3 -I -S -B -m unittest discover -s provider-broker -p test_reaping.py -v
-          python3 -I -S -B -m unittest discover -s provider-broker -p test_host_full_access.py -v
-          python3 -I -S -B -m unittest discover -s provider-broker -p test_fast_read_only.py -v
-          python3 -I -S -B -m unittest discover -s provider-broker -p test_conversation_workspaces.py -v
+          python3 -I -S -B -m unittest discover -s broker -p 'test_claude_*.py' -v
+          python3 -I -S -B -m unittest discover -s broker -p test_reaping.py -v
+          python3 -I -S -B -m unittest discover -s broker -p test_host_full_access.py -v
+          python3 -I -S -B -m unittest discover -s broker -p test_fast_read_only.py -v
+          python3 -I -S -B -m unittest discover -s broker -p test_conversation_workspaces.py -v
       - name: Protected synthetic manager package regressions
         run: |
-          sudo /usr/bin/python3 -I -S -B -m unittest discover -s "$PWD/provider-broker" -p test_codex_service_package.py -v
-          sudo /usr/bin/python3 -I -S -B -m unittest discover -s "$PWD/provider-broker" -p test_package_inventory.py -v
-          sudo /usr/bin/python3 -I -S -B -m unittest discover -s "$PWD/provider-broker" -p test_codex_service_roles.py -v
-          sudo env PYTHONDONTWRITEBYTECODE=1 /usr/bin/python3 -I -S -B -m unittest discover -s "$PWD/provider-broker" -p test_codex_service_password_recovery.py -v
-          sudo env PYTHONDONTWRITEBYTECODE=1 /usr/bin/python3 -I -S -B -m unittest discover -s "$PWD/provider-broker" -p test_codex_service_identity.py -v
-          sudo env PYTHONDONTWRITEBYTECODE=1 /usr/bin/python3 -I -S -B -m unittest discover -s "$PWD/provider-broker" -p test_codex_service_orphans.py -v
+          sudo /usr/bin/python3 -I -S -B -m unittest discover -s "$PWD/broker" -p test_codex_service_package.py -v
+          sudo /usr/bin/python3 -I -S -B -m unittest discover -s "$PWD/broker" -p test_package_inventory.py -v
+          sudo /usr/bin/python3 -I -S -B -m unittest discover -s "$PWD/broker" -p test_codex_service_roles.py -v
+          sudo env PYTHONDONTWRITEBYTECODE=1 /usr/bin/python3 -I -S -B -m unittest discover -s "$PWD/broker" -p test_codex_service_password_recovery.py -v
+          sudo env PYTHONDONTWRITEBYTECODE=1 /usr/bin/python3 -I -S -B -m unittest discover -s "$PWD/broker" -p test_codex_service_identity.py -v
+          sudo env PYTHONDONTWRITEBYTECODE=1 /usr/bin/python3 -I -S -B -m unittest discover -s "$PWD/broker" -p test_codex_service_orphans.py -v
       - name: Protected browser target kernel proof
         run: |
-          sudo env PYTHONDONTWRITEBYTECODE=1 /usr/bin/python3 -I -S -B -m unittest discover -s "$PWD/provider-broker" -p test_privileged_browser_target.py -v
+          sudo env PYTHONDONTWRITEBYTECODE=1 /usr/bin/python3 -I -S -B -m unittest discover -s "$PWD/broker" -p test_privileged_browser_target.py -v
       - name: Managed native capabilities and scoped helper regressions
         run: |
-          sudo env PYTHONDONTWRITEBYTECODE=1 /usr/bin/python3 -I -S -B -m unittest discover -s "$PWD/provider-broker" -p 'test_codex_service_managed_*.py' -v
-          sudo env PYTHONDONTWRITEBYTECODE=1 /usr/bin/python3 -I -S -B -m unittest discover -s "$PWD/provider-broker" -p test_capability_dispatch_custody.py -v
-          sudo env PYTHONDONTWRITEBYTECODE=1 /usr/bin/python3 -I -S -B -m unittest discover -s "$PWD/provider-broker" -p test_codex_service_desk.py -v
-          sudo env PYTHONDONTWRITEBYTECODE=1 /usr/bin/python3 -I -S -B -m unittest discover -s "$PWD/provider-broker" -p test_codex_service_launch.py -v
-          sudo env PYTHONDONTWRITEBYTECODE=1 /usr/bin/python3 -I -S -B -m unittest discover -s "$PWD/provider-broker" -p test_codex_service_claude_custody.py -v
-          sudo env PYTHONDONTWRITEBYTECODE=1 /usr/bin/python3 -I -S -B -m unittest discover -s "$PWD/provider-broker" -p test_codex_service_fast_sampler.py -v
-          sudo env PYTHONDONTWRITEBYTECODE=1 /usr/bin/python3 -I -S -B -m unittest discover -s "$PWD/provider-broker" -p 'test_workspace_*.py' -v
-          sudo env PYTHONDONTWRITEBYTECODE=1 /usr/bin/python3 -I -S -B -m unittest discover -s "$PWD/provider-broker" -p test_split_qualification.py -v
-          sudo env PYTHONDONTWRITEBYTECODE=1 /usr/bin/python3 -I -S -B -m unittest discover -s "$PWD/provider-broker" -p test_resource_namespace.py -v
-          python3 -I -S -B -m unittest discover -s provider-broker -p test_resource_verification_snapshot.py -v
-          sudo env PYTHONDONTWRITEBYTECODE=1 /usr/bin/python3 -I -S -B -m unittest discover -s "$PWD/provider-broker" -p test_resource_timers.py -v
+          sudo env PYTHONDONTWRITEBYTECODE=1 /usr/bin/python3 -I -S -B -m unittest discover -s "$PWD/broker" -p 'test_codex_service_managed_*.py' -v
+          sudo env PYTHONDONTWRITEBYTECODE=1 /usr/bin/python3 -I -S -B -m unittest discover -s "$PWD/broker" -p test_capability_dispatch_custody.py -v
+          sudo env PYTHONDONTWRITEBYTECODE=1 /usr/bin/python3 -I -S -B -m unittest discover -s "$PWD/broker" -p test_codex_service_desk.py -v
+          sudo env PYTHONDONTWRITEBYTECODE=1 /usr/bin/python3 -I -S -B -m unittest discover -s "$PWD/broker" -p test_codex_service_launch.py -v
+          sudo env PYTHONDONTWRITEBYTECODE=1 /usr/bin/python3 -I -S -B -m unittest discover -s "$PWD/broker" -p test_codex_service_claude_custody.py -v
+          sudo env PYTHONDONTWRITEBYTECODE=1 /usr/bin/python3 -I -S -B -m unittest discover -s "$PWD/broker" -p test_codex_service_fast_sampler.py -v
+          sudo env PYTHONDONTWRITEBYTECODE=1 /usr/bin/python3 -I -S -B -m unittest discover -s "$PWD/broker" -p 'test_workspace_*.py' -v
+          sudo env PYTHONDONTWRITEBYTECODE=1 /usr/bin/python3 -I -S -B -m unittest discover -s "$PWD/broker" -p test_split_qualification.py -v
+          sudo env PYTHONDONTWRITEBYTECODE=1 /usr/bin/python3 -I -S -B -m unittest discover -s "$PWD/broker" -p test_resource_namespace.py -v
+          python3 -I -S -B -m unittest discover -s broker -p test_resource_verification_snapshot.py -v
+          sudo env PYTHONDONTWRITEBYTECODE=1 /usr/bin/python3 -I -S -B -m unittest discover -s "$PWD/broker" -p test_resource_timers.py -v
       - name: Native conversation workspace projection kernel regressions
         run: |
-          sudo env PYTHONDONTWRITEBYTECODE=1 /usr/bin/python3 -I -S -B -m unittest discover -s "$PWD/provider-broker" -p test_resource_native_workspaces.py -v
+          sudo env PYTHONDONTWRITEBYTECODE=1 /usr/bin/python3 -I -S -B -m unittest discover -s "$PWD/broker" -p test_resource_native_workspaces.py -v
       - name: Moved capability provenance and privacy checks
         run: |
           cargo +1.99.1 build --manifest-path core/Cargo.toml --locked -p orkestr-v2-server

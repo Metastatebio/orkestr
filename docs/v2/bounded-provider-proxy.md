@@ -92,7 +92,7 @@ TLS record or resolver error text is diagnostic output.
 
 ## No-account checks
 
-Run from `provider-broker`:
+Run from `broker`:
 
 ```sh
 python3 -B -W error::ResourceWarning -m unittest test_bounded_proxy test_bounded_dns test_bounded_role test_proxy_stale_slot test_authenticated_inventory -v

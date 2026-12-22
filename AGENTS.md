@@ -23,7 +23,7 @@ Use synthetic fixtures and the credential broker for granted secrets.
 
 The Rust Core workspace is in `core/`: the server in `core/server/`, the contracts in
 `core/contracts/` and the shared crates in `core/crates/`. The web app is in `apps/ui/`.
-The Python broker and adapters are in `provider-broker/` and `compat/`.
+The Python broker and adapters are in `broker/` and `compat/`.
 Keep persistent product state and business rules in Core and use its versioned
 API from other components. See [the architecture decisions](docs/architecture/).
 

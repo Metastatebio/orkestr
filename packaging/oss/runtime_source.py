@@ -13,10 +13,10 @@ import deb
 
 
 def retain_manager_git(checkout: Path, source: str) -> None:
-    """Keep the original ancestry and the current provider-broker Git objects."""
+    """Keep the original ancestry and the current broker Git objects."""
     commits = build_debs.git(checkout, 'rev-list', source)
     root_tree = build_debs.git(checkout, 'rev-parse', source + '^{tree}')
-    entries = build_debs.git(checkout, 'ls-tree', '-rtz', source, '--', 'provider-broker')
+    entries = build_debs.git(checkout, 'ls-tree', '-rtz', source, '--', 'broker')
     objects = [entry.split(b'\t', 1)[0].split()[2] for entry in entries.split(b'\0') if entry]
     with TemporaryDirectory(prefix='orkestr-manager-git-', dir=checkout.parent) as temp:
         git_dir = Path(temp) / '.git'

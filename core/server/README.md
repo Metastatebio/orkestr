@@ -25,7 +25,7 @@ Core: the local HTTP API (machine Bearer and browser cookie authentication), own
 
 ## Depends on / used by
 
-Depends on: `orkestr-runtime`, `orkestr-v2-store-sqlite`, `orkestr-v2-application`, `orkestr-v2-contracts`, `orkestr-v2-mail-reader`, `orkestr-v2-restricted`. Used by: `apps/ui` (HTTP only), `packaging/`, `provider-broker/`, `compat/`.
+Depends on: `orkestr-runtime`, `orkestr-v2-store-sqlite`, `orkestr-v2-application`, `orkestr-v2-contracts`, `orkestr-v2-mail-reader`, `orkestr-v2-restricted`. Used by: `apps/ui` (HTTP only), `packaging/`, `broker/`, `compat/`.
 
 ## Invariants
 

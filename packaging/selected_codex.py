@@ -9,7 +9,7 @@ import re
 import subprocess
 import sys
 
-SOURCE = Path(__file__).resolve().parents[1] / "provider-broker"
+SOURCE = Path(__file__).resolve().parents[1] / "broker"
 sys.path.insert(0, str(SOURCE))
 from codex_bounded.configuration import BROKER, FILES, HOSTS, ISOLATION, MODULES, Package
 from codex_bounded.trust import digest, metadata, private, protected, require
@@ -94,7 +94,7 @@ def prepare(plan):
     source = {}
     for directory, names in (("broker", BROKER), ("isolation", ISOLATION), ("codex_bounded", MODULES)):
         for name in names:
-            relative = "provider-broker/" + ("" if directory == "broker" else directory + "/") + name
+            relative = "broker/" + ("" if directory == "broker" else directory + "/") + name
             source[directory + "/" + name] = source_blob(repository, plan["source_commit"], relative)
             current = SOURCE / ("" if directory == "broker" else directory) / name
             require(source[directory + "/" + name] == current.read_bytes(), "same_commit_modules_required")

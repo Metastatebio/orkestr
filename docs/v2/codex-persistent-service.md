@@ -142,7 +142,7 @@ races, both directions and concurrent 64 MiB exhaustion. It invokes no provider,
 account, browser, service or network destination:
 
 ```sh
-cd provider-broker
+cd broker
 python3 -B -m unittest -v test_codex_service_ledger test_codex_service_clock test_codex_service_process
 ```
 

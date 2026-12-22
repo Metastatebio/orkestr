@@ -315,7 +315,7 @@ class SharedRuleTests(unittest.TestCase):
 
     def test_provider_broker_trusts_every_accepted_address(self):
         import sys
-        broker = str(HERE.parents[1] / 'provider-broker')
+        broker = str(HERE.parents[1] / 'broker')
         sys.path.insert(0, broker)
         try:
             from codex_service.package import trusted_origin

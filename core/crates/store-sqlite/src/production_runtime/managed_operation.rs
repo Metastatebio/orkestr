@@ -8,7 +8,7 @@ pub use native_workers::{NativeWorkerAvailability, NativeWorkerCall, NativeWorke
 
 /// Backstop on the managed operations one execution window may keep. It
 /// equals the Root manager's default `window_requests_max` backstop
-/// (`provider-broker/codex_service/managed_budget.py`, `DEFAULTS`), which
+/// (`broker/codex_service/managed_budget.py`, `DEFAULTS`), which
 /// refuses an over-budget call with a tool-level answer
 /// (`managed_window_budget_exhausted`) before it reaches Core. The manager
 /// also bounds calls in flight and paces new ones, so this is not a working

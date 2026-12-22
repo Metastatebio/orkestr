@@ -73,7 +73,7 @@ for line in sys.stdin:
     let config = root.join("config.json");
     std::fs::write(&config,serde_json::json!({"executable":native,"account":root.join("account"),"workspace":root.join("workspace"),"home":root.join("home"),"temporary":root.join("tmp")}).to_string()).unwrap();
     let modules = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR"))
-        .join("../../../provider-broker")
+        .join("../../../broker")
         .canonicalize()
         .unwrap();
     let launcher = root.join("launcher");

@@ -162,7 +162,7 @@ tests. Run ordinary nonprivileged tests normally; the protected filesystem and
 namespace cases require an explicit disposable root test invocation:
 
 ```sh
-cd provider-broker
+cd broker
 python3 -B -m unittest test_bounded_role test_bounded_proxy test_bounded_dns
 sudo env -i PATH=/usr/bin:/bin LANG=C.UTF-8 /usr/bin/python3 -B -m unittest \
   test_selected_codex test_selected_codex_peers -v

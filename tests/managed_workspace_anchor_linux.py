@@ -20,7 +20,7 @@ from types import SimpleNamespace
 import uuid
 
 ROOT = Path(__file__).resolve().parents[1]
-sys.path.insert(0, str(ROOT / 'provider-broker'))
+sys.path.insert(0, str(ROOT / 'broker'))
 from codex_bounded.trust import process
 from codex_service_fixture import ServiceFixture, UID, GID
 from codex_service.workspace_cgroup import Root, resources
@@ -86,7 +86,7 @@ def run_case(fixture, package, profile, project, core, root, kind):
     config.write_text(json.dumps(package)); config.chmod(0o600)
     bootstrap = fixture.root / 'run-anchor.py'
     bootstrap.write_text('import json,sys\nfrom pathlib import Path\nfrom types import SimpleNamespace\n'
-        'sys.path.insert(0,' + repr(str(ROOT / 'provider-broker')) + ')\n'
+        'sys.path.insert(0,' + repr(str(ROOT / 'broker')) + ')\n'
         'from codex_service.workspace_anchor import main\n'
         'value=json.loads(Path(sys.argv[1]).read_text())\n'
         'for key in ("home","ledger_directory","provider_home","root"):value[key]=Path(value[key])\n'
@@ -229,7 +229,7 @@ def main():
     try:
         package, profile, core, project = prepare(fixture, jobs); root = Root(jobs)
         report['cases'] = [run_case(fixture, package, profile, project, core, root, kind) for kind in ('normal','timeout','cancel','cancel_after_exit','activate','no_activation')]
-        report['source_files_sha256'] = {name: hashlib.sha256((ROOT/'provider-broker/codex_service'/name).read_bytes()).hexdigest()
+        report['source_files_sha256'] = {name: hashlib.sha256((ROOT/'broker/codex_service'/name).read_bytes()).hexdigest()
             for name in ('workspace_anchor.py','workspace_cgroup.py','workspace_custody.py','workspace_environment.py')}
         report['scope_memory_peak_bytes'] = int((base/'memory.peak').read_text()); report['passed'] = True
     except BaseException as error:

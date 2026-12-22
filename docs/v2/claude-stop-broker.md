@@ -52,7 +52,7 @@ No product enablement or real-account test is part of this slice.
 Run synthetic coverage with:
 
 ```sh
-python3 -B -m unittest discover -s provider-broker -p 'test_claude*.py'
+python3 -B -m unittest discover -s broker -p 'test_claude*.py'
 ```
 
 The focused tests include both evidence orders, ACK-only, terminal-only, replay,

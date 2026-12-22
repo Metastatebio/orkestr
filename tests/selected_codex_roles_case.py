@@ -16,7 +16,7 @@ from owned_execution_http import binary, wait_for
 from owned_native_probe import OwnedNativeProbe, descendants, process_start
 
 ROOT = Path(__file__).resolve().parents[1]
-sys.path.insert(0, str(ROOT / 'provider-broker'))
+sys.path.insert(0, str(ROOT / 'broker'))
 from codex_bounded.controller import Runtime
 from codex_bounded.trust import exists, process
 

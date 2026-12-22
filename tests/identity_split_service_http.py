@@ -23,7 +23,7 @@ import urllib.error
 import urllib.request
 
 ROOT=Path(__file__).resolve().parents[1]
-sys.path.insert(0,str(ROOT/'provider-broker'))
+sys.path.insert(0,str(ROOT/'broker'))
 from codex_service_fixture import ServiceFixture,UID,GID
 from test_codex_service_identity import SplitPackageTests
 from codex_bounded.trust import digest,process,exists
@@ -214,7 +214,7 @@ while True:time.sleep(1)
         for name in CLAUDE_BROKER:
             destination=package/'broker'/name
             if not destination.exists():
-                shutil.copyfile(ROOT/'provider-broker'/name,destination);destination.chmod(0o440);os.chown(destination,0,GID)
+                shutil.copyfile(ROOT/'broker'/name,destination);destination.chmod(0o440);os.chown(destination,0,GID)
             manifest['files']['broker/'+name]=digest(destination)
         for name in ('launcher-claude.py','claude-private.json'):manifest['files'][name]=digest(package/name)
         manifest_path.write_text(json.dumps(manifest))

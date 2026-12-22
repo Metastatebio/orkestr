@@ -68,7 +68,7 @@ fn turkish_reply() -> String {
 }
 
 /// The longest prefix within `max` bytes on a character boundary, as the
-/// broker cuts (`provider-broker/protocol.py` `clip_utf8`).
+/// broker cuts (`broker/protocol.py` `clip_utf8`).
 fn broker_cut(text: &str, max: usize) -> &str {
     let mut end = max.min(text.len());
     while !text.is_char_boundary(end) {

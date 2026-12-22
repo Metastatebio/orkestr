@@ -12,7 +12,7 @@ Generic capability packages (skills, watchers, hooks, host tools) with their `or
 
 ## Depends on / used by
 
-Depends on: `core/contracts` (manifest validator). Used by: Core's capability registry and the broker's capability gateway in `provider-broker/`.
+Depends on: `core/contracts` (manifest validator). Used by: Core's capability registry and the broker's capability gateway in `broker/`.
 
 ## Invariants
 
@@ -73,7 +73,7 @@ output root, the test checks the committed files against the generator.
 
 Agents call host tools through `orkestr_capability.{list,describe,call}` on
 the broker's managed MCP surface. The
-[broker gateway](../provider-broker/README.md#grant-gated-capability-gateway-ork-921-w1-04)
+[broker gateway](../broker/README.md#grant-gated-capability-gateway-ork-921-w1-04)
 checks the chat grant and the arguments before the runner starts. Runner ABI
 v1 sets these rules for each operation:
 

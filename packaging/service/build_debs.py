@@ -29,7 +29,11 @@ SEMVER = re.compile(r'(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)'
                     r'(?:-[A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)*)?(?:\+[A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)*)?')
 CAPABILITY = re.compile(r'[a-z][a-z0-9_-]*(?:\.[a-z][a-z0-9_-]*)*')
 PROPOSED_STATUS = 'proposed (not packaged)'
-SOURCE_AREAS = ('provider-broker', 'packaging/service', 'compat/v1_runtime')
+# Broker source directory, then the layout of sources from before it moved to
+# broker/ (image-inputs.json pins such sources). The installed path is the same.
+BROKER_LAYOUTS = ('broker', 'provider-broker')
+BROKER_INSTALLED = 'provider-broker'
+SERVICE_AREAS = ('packaging/service', 'compat/v1_runtime')
 PUBLIC_ORIGIN_SOURCE = 'packaging/oss/public_origin.py'
 # The accepted pre-W2-05 rollback source has legacy manifests without receipts.
 LEGACY_BASELINE = '44d4ee72c97c3a8c4479d2b931fb1c68afbfde23'
@@ -64,6 +68,19 @@ def workspace_version(checkout: Path, source: str) -> str:
         if git(checkout, 'ls-tree', '--name-only', source, '--', name).strip():
             return tomllib.loads(git(checkout, 'show', f'{source}:{name}').decode())['workspace']['package']['version']
     raise deb.Rejected('source has no Cargo workspace manifest')
+
+
+def broker_area(tree: set[str]) -> str:
+    """The source tree's broker directory: `broker/`, or `provider-broker/` before the move."""
+    found = [area for area in BROKER_LAYOUTS if any(name.startswith(area + '/') for name in tree)]
+    deb.require(len(found) == 1, 'product source needs exactly one broker directory')
+    return found[0]
+
+
+def broker_payload(source_files: deb.Payload, area: str) -> deb.Payload:
+    """Broker files at their installed path, which is `provider-broker/` for either source layout."""
+    return {BROKER_INSTALLED + name.removeprefix(area): data
+            for name, data in source_files.items() if name.startswith(area + '/')}
 
 
 def from_tree(checkout: Path, source: str, selected: list[str]) -> deb.Payload:
@@ -385,11 +402,13 @@ def build(checkout: Path, source: str, bundle: Path, output: Path, plan_file: Pa
     else:
         eligible, proposed = capability_selection(checkout, source, tree, validator)
         reviewed = capability_plan(eligible, source, plan_file)
-    sources = [name for name in sorted(tree) if name.startswith(tuple(area + '/' for area in SOURCE_AREAS))
+    broker = broker_area(tree)
+    areas = (broker, *SERVICE_AREAS)
+    sources = [name for name in sorted(tree) if name.startswith(tuple(area + '/' for area in areas))
                and name.endswith('.py') and not {'tests', 'fixtures'}.intersection(PurePosixPath(name).parts)
                and not PurePosixPath(name).name.startswith('test_')
                and not name.endswith('_fixture.py') and not name.endswith(('/deb.py', '/build_debs.py', '/capability_review.py'))]
-    deb.require(all(any(name.startswith(area + '/') for name in sources) for area in SOURCE_AREAS),
+    deb.require(all(any(name.startswith(area + '/') for name in sources) for area in areas),
                 'product Python source inventory is incomplete')
     if not legacy_baseline and 'packaging/service/prepare.py' in sources:
         sources.append(PUBLIC_ORIGIN_SOURCE)
@@ -423,9 +442,8 @@ def build(checkout: Path, source: str, bundle: Path, output: Path, plan_file: Pa
         emit('ui', package_version, arch, 'web', {
             name: ((work / 'pair/ui' / name).read_bytes(), 0o644) for name in pair['web']['files']
         }, {'web_index': 'index.html'}, paired)
-        emit('broker', package_version, 'all', 'broker', {
-            name: data for name, data in source_files.items() if name.startswith('provider-broker/')
-        }, {'broker_entry': 'provider-broker/server.py'}, provenance,
+        emit('broker', package_version, 'all', 'broker', broker_payload(source_files, broker),
+             {'broker_entry': BROKER_INSTALLED + '/server.py'}, provenance,
              'python3 (>= 3.12), bubblewrap, util-linux, ca-certificates')
         emit('service-tools', package_version, 'all', 'tools', {
             name: data for name, data in source_files.items()

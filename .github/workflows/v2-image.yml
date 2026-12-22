@@ -7,7 +7,7 @@ on:
     types: [opened, synchronize, reopened, ready_for_review]
   push:
     branches: [integration, 'ci/image-cache/**']
-    paths: ['apps/**', 'core/**', 'capabilities/**', 'provider-broker/**', 'compat/**', 'ci/**', 'packaging/**', 'local-install/**', 'tools/**', 'tests/**', 'rust-toolchain.toml', '.github/workflows/v2-image.yml']
+    paths: ['apps/**', 'core/**', 'capabilities/**', 'broker/**', 'compat/**', 'ci/**', 'packaging/**', 'local-install/**', 'tools/**', 'tests/**', 'rust-toolchain.toml', '.github/workflows/v2-image.yml']
   merge_group:
     types: [checks_requested]
     branches: [integration]

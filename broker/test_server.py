@@ -48,7 +48,7 @@ class ServerTests(unittest.TestCase):
         self.owned_case(False, worker=True)
 
     def owned_case(self, commit, stop_before_write=False, worker=False):
-        with tempfile.TemporaryDirectory(prefix="provider-broker-synthetic-") as root:
+        with tempfile.TemporaryDirectory(prefix="broker-synthetic-") as root:
             root = Path(root).resolve()
             for name in ["configuration.py", "protocol.py", "plan_projection.py",
                          "transport.py", "server.py", "reaping.py"]:

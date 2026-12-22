@@ -85,7 +85,7 @@ impl Case {
         .unwrap();
         let launcher = self.root.join("synthetic-launcher");
         std::fs::write(&launcher, format!("#!/usr/bin/python3\nimport sys\nsys.path.insert(0,{})\nfrom server import main\nraise SystemExit(main({}))\n",
-            serde_json::to_string(&repository.join("provider-broker")).unwrap(), serde_json::to_string(&config).unwrap())).unwrap();
+            serde_json::to_string(&repository.join("broker")).unwrap(), serde_json::to_string(&config).unwrap())).unwrap();
         std::fs::set_permissions(&launcher, std::fs::Permissions::from_mode(0o700)).unwrap();
         let binding = self
             .bound

@@ -20,7 +20,7 @@ ROOT=Path(__file__).resolve().parents[2]
 
 
 def publisher_module():
-    path=ROOT/'provider-broker';sys.path.insert(0,str(path))
+    path=ROOT/'broker';sys.path.insert(0,str(path))
     try:
         from codex_service import manager_service_peer
         return manager_service_peer

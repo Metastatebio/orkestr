@@ -4,7 +4,7 @@
 //! received nothing at all.
 
 /// Ends a reply cut at the progress bound. The provider broker appends the
-/// same text to a cut Claude reply (`provider-broker/protocol.py`).
+/// same text to a cut Claude reply (`broker/protocol.py`).
 pub const CLIPPED_NOTE: &str =
     "\n\n(Reply cut at the 32 KB message limit; the rest was not delivered. Ask for it as a file.)";
 

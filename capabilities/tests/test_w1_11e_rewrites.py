@@ -93,7 +93,7 @@ def host_defs(path, names, **scope):
 
 class Rewrites(unittest.TestCase):
     def test_gateway_observation_schemas_are_supported(self):
-        provider = str(ROOT.parent / "provider-broker")
+        provider = str(ROOT.parent / "broker")
         with patch.object(sys, "path", [provider, *sys.path]):
             from codex_service.capability_gateway import check_schema, validate_arguments
 

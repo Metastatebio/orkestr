@@ -17,7 +17,6 @@
     "local-install",
     "migration",
     "packaging",
-    "provider-broker",
     "release",
     "scripts/sre",
     "tests",

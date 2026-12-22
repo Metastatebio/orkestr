@@ -84,7 +84,7 @@ def prepare(plan):
     source = {}
     for directory, names in (("broker", BROKER), ("isolation", ISOLATION), ("codex_bounded", ROLE_MODULES)):
         for name in names:
-            relative = "provider-broker/" + ("" if directory == "broker" else directory + "/") + name
+            relative = "broker/" + ("" if directory == "broker" else directory + "/") + name
             source[directory + "/" + name] = source_blob(repository, plan["source_commit"], relative)
             current = SOURCE / ("" if directory == "broker" else directory) / name
             require(source[directory + "/" + name] == current.read_bytes(), "same_commit_modules_required")

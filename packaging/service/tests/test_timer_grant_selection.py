@@ -36,7 +36,7 @@ class TimerGrantSelection(unittest.TestCase):
                 timer_grants(value)
 
     def test_explicit_null_does_not_mean_no_selection(self):
-        root=Path(__file__).resolve().parents[3] / 'provider-broker'
+        root=Path(__file__).resolve().parents[3] / 'broker'
         sys.path.insert(0,str(root))
         from codex_service.resource_timers import selected
         from codex_service.contract import Refused

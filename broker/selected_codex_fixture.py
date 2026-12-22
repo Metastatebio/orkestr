@@ -27,11 +27,11 @@ class Fixture:
         self.root.chmod(0o755)
         self.repository = self.root / "repository"
         self.repository.mkdir()
-        source = ROOT / "provider-broker"
+        source = ROOT / "broker"
         for directory, names in (("", BROKER), ("isolation", ISOLATION),
                                  ("codex_bounded", ROLE_MODULES if roles else MODULES)):
             for name in names:
-                relative = Path("provider-broker") / directory / name
+                relative = Path("broker") / directory / name
                 target = self.repository / relative
                 target.parent.mkdir(parents=True, exist_ok=True)
                 target.write_bytes((source / directory / name).read_bytes())

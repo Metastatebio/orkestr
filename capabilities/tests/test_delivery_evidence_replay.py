@@ -64,7 +64,7 @@ class DeliveryEvidenceReplay(unittest.TestCase):
         server = copy_dependency(Path(READER), sources / 'server')
         with server.open('rb') as binary:
             digest = hashlib.file_digest(binary, 'sha256').hexdigest()
-        with patch.object(sys, 'path', [str(ROOT.parent / 'provider-broker'), *sys.path]):
+        with patch.object(sys, 'path', [str(ROOT.parent / 'broker'), *sys.path]):
             from codex_service.capability_gateway import DELIVERY_MOUNTS, DELIVERY_READER, SystemdRunner, _root_custody
             from codex_service.contract import Refused
 

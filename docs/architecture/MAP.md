@@ -5,6 +5,7 @@ purposes, declared owners, languages and tracked file counts.
 
 - [`acceptance/`](map/acceptance.md)
 - [`apps/`](map/apps.md)
+- [`broker/`](map/broker.md)
 - [`capabilities/`](map/capabilities.md)
 - [`ci/`](map/ci.md)
 - [`compat/`](map/compat.md)
@@ -14,7 +15,6 @@ purposes, declared owners, languages and tracked file counts.
 - [`local-install/`](map/local-install.md)
 - [`migration/`](map/migration.md)
 - [`packaging/`](map/packaging.md)
-- [`provider-broker/`](map/provider-broker.md)
 - [`recipes/`](map/recipes.md)
 - [`scripts/`](map/scripts.md)
 - [`skills/`](map/skills.md)

@@ -176,7 +176,7 @@ class CapabilityIntakeTest(unittest.TestCase):
 
         (self.checkout / 'Cargo.toml').write_text('[workspace.package]\nversion = "1.0.0"\n')
         (self.checkout / 'LICENSE').write_text('Fixture license\n')
-        for filename in ('provider-broker/server.py', 'packaging/service/selected.py', 'compat/v1_runtime/__init__.py'):
+        for filename in ('broker/server.py', 'packaging/service/selected.py', 'compat/v1_runtime/__init__.py'):
             path = self.checkout / filename
             path.parent.mkdir(parents=True)
             path.write_text('# Fixture\n')
@@ -220,7 +220,7 @@ class CapabilityIntakeTest(unittest.TestCase):
         self.assertEqual({path.name for path in reviewed_runtime.iterdir()}, {'orkestr.yaml', 'SKILL.md'})
         self.assertEqual((reviewed_runtime / 'orkestr.yaml').read_bytes(), raw)
         self.assertEqual(subprocess.check_output(['git', '-C', runtime, 'show',
-                                                  f'{source}:provider-broker/server.py']), b'# Fixture\n')
+                                                  f'{source}:broker/server.py']), b'# Fixture\n')
         excluded = (proposed_path.relative_to(self.checkout), self.directory.relative_to(self.checkout) / 'unreviewed.py')
         for path in excluded:
             oid = self.git('rev-parse', f'{source}:{path}').decode().strip()
@@ -422,6 +422,73 @@ health:
         diagnostic = str(rejected.exception)
         self.assertFalse(synthetic_id in diagnostic, 'diagnostic echoed the unvalidated ID or manifest path')
         self.assertRegex(diagnostic, r'^CAPABILITY_INVALID_RECEIPT <unvalidated-capability> .*invalid review receipt')
+
+
+class BrokerSourceLayoutTest(unittest.TestCase):
+    """The broker package installs the same files from broker/ and from the earlier provider-broker/."""
+
+    def setUp(self):
+        temporary = TemporaryDirectory()
+        self.addCleanup(temporary.cleanup)
+        self.root = Path(temporary.name)
+        self.checkout = self.root / 'checkout'
+        self.checkout.mkdir()
+        self.git('init', '-q')
+        self.git('config', 'user.name', 'Fixture')
+        self.git('config', 'user.email', 'fixture@example.invalid')
+        files = {'LICENSE': 'Fixture license\n', 'core/Cargo.toml': '[workspace.package]\nversion = "1.0.0"\n',
+                 'provider-broker/server.py': '# Server\n', 'provider-broker/codex_service/entry.py': '# Entry\n',
+                 'provider-broker/test_server.py': '# Test\n', 'provider-broker/codex_fixture.py': '# Fixture\n',
+                 'provider-broker/README.md': '# Broker\n', 'packaging/service/selected.py': '# Preparer\n',
+                 'compat/v1_runtime/__init__.py': '# Adapter\n'}
+        for name, text in files.items():
+            path = self.checkout / name
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_text(text)
+
+    def git(self, *args):
+        return subprocess.check_output(['git', '-C', self.checkout, *args])
+
+    def commit(self):
+        self.git('add', '-A')
+        self.git('commit', '-qm', 'Fixture source')
+        return self.git('rev-parse', 'HEAD').decode().strip()
+
+    def broker_package(self, source):
+        def verify_pair(_checkout, _bundle, target, _source, _version):
+            (target / 'bin').mkdir(parents=True)
+            (target / 'bin/orkestr-v2-server').write_bytes(b'Fixture server')
+            (target / 'paired-artifacts.json').write_bytes(b'{}')
+            (target / 'ui').mkdir()
+            (target / 'ui/index.html').write_bytes(b'Fixture UI')
+            return {'build_contract': {'required_glibc': '2.36'}, 'web': {'files': ['index.html']}}, 'amd64'
+
+        output = self.root / ('debian-' + source)
+        with patch.object(build_debs, 'verify_pair', side_effect=verify_pair):
+            catalog = build_debs.build(self.checkout, source, self.root / 'bundle', output)
+        row, = (row for row in catalog['packages'] if row['package'] == 'orkestr-broker')
+        deb.verify(output / row['filename'], row)
+        return row
+
+    def test_both_layouts_install_the_same_broker_files(self):
+        earlier = self.broker_package(self.commit())
+        self.git('mv', 'provider-broker', 'broker')
+        current = self.broker_package(self.commit())
+        stage = f'/{deb.STAGE}/broker'
+        self.assertEqual(set(current['files']), {f'{stage}/copyright', f'{stage}/provider-broker/server.py',
+                                                 f'{stage}/provider-broker/codex_service/entry.py'})
+        self.assertEqual(current['compatibility_paths'], {'broker_entry': f'{stage}/provider-broker/server.py'})
+        self.assertEqual((current['files'], current['compatibility_paths']),
+                         (earlier['files'], earlier['compatibility_paths']))
+
+    def test_source_needs_exactly_one_broker_directory(self):
+        (self.checkout / 'broker').mkdir()
+        (self.checkout / 'broker/server.py').write_text('# Second server\n')
+        with self.assertRaisesRegex(deb.Rejected, 'exactly one broker directory'):
+            self.broker_package(self.commit())
+        self.git('rm', '-rq', 'broker', 'provider-broker')
+        with self.assertRaisesRegex(deb.Rejected, 'exactly one broker directory'):
+            self.broker_package(self.commit())
 
 
 class DebianPackageTest(unittest.TestCase):

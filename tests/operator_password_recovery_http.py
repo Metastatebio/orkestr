@@ -22,7 +22,7 @@ import urllib.error
 import urllib.request
 
 ROOT = Path(__file__).resolve().parents[1]
-sys.path.insert(0, str(ROOT / 'provider-broker'))
+sys.path.insert(0, str(ROOT / 'broker'))
 from codex_service.password_recovery import recover
 
 UID, GID = 62011, 62013

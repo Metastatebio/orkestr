@@ -18,7 +18,7 @@ from owned_native_probe import OwnedNativeProbe
 
 binary = Path(sys.argv[1]).resolve(strict=True)
 peer = Path(__file__).with_name("owned_execution_peer.py").resolve(strict=True)
-broker = Path(__file__).resolve().parent.parent / "provider-broker"
+broker = Path(__file__).resolve().parent.parent / "broker"
 class NoRedirect(urllib.request.HTTPRedirectHandler):
     def redirect_request(self, *_args, **_kwargs):
         return None

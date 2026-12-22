@@ -11,7 +11,7 @@ Runtime protocols and capability-consuming process transport: Codex and Claude R
 
 ## Depends on / used by
 
-Depends on: `orkestr-v2-store-sqlite`, `orkestr-v2-application`, `orkestr-v2-contracts`. Used by: `core/server`. Talks to `provider-broker/` over its protocol.
+Depends on: `orkestr-v2-store-sqlite`, `orkestr-v2-application`, `orkestr-v2-contracts`. Used by: `core/server`. Talks to `broker/` over its protocol.
 
 ## Invariants
 

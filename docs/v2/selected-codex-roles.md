@@ -103,7 +103,7 @@ The protected-package suite tests role/profile substitutions, aliasing,
 missing/private descriptors, read-only auth mounts and one shared budget:
 
 ```sh
-cd provider-broker
+cd broker
 sudo env -i PATH=/usr/bin:/bin LANG=C.UTF-8 /usr/bin/python3 -B -m unittest \
   test_selected_codex_roles -v
 ```

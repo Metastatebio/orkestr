@@ -5,10 +5,14 @@ its source fingerprint as a generic credential. Independent inspection confirmed
 that the reported value equals the SHA256 of the tracked lifetime module.
 
 The trusted scanner configuration now permits only that exact fingerprint on a
-whole `reaping.py` inventory-entry line in either of these exact paths:
+whole `reaping.py` inventory-entry line in one of these exact paths:
 
-- `provider-broker/codex-package.json`
-- `provider-broker/claude-package.json`
+- `broker/codex-package.json`
+- `broker/claude-package.json`
+- `broker/worker-package.json`
+
+History scans match the same files at their earlier `provider-broker/` and
+`v2/provider-broker/` paths.
 
 The path and line conditions are combined with AND and apply only to the
 `generic-api-key` rule. A changed fingerprint needs a fresh review. Other fields,

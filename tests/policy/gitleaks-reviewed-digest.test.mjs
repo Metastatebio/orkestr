@@ -11,7 +11,10 @@ import { scanEnvironment } from "../../scripts/security/secret-scan-scope.mjs";
 const binary = process.env.ORKESTR_TEST_GITLEAKS_BINARY;
 const config = fileURLToPath(new URL("../../scripts/security/gitleaks.toml", import.meta.url));
 const lifetimeDigest = "4632be4e94cef92a0b8a2970bad0a55a1925d07d7926eb05a6af32ef512954d7";
-const manifests = ["codex", "claude", "worker"].map(kind => `provider-broker/${kind}-package.json`);
+const manifests = ["codex", "claude", "worker"].map(kind => `broker/${kind}-package.json`);
+// History keeps the same inventories at their earlier source paths.
+const earlier = ["provider-broker", "v2/provider-broker"].flatMap(root => manifests.map(name =>
+  name.replace(/^broker\//, `${root}/`)));
 const entry = value => `  "reaping.py": "${value}"`;
 // Each hex symbol occurs four times (entropy 4), above the pinned rule's 3.5.
 // This permutation also avoids its hex stopwords; random hex can contain them.
@@ -69,11 +72,12 @@ async function fixture(t) {
   };
 }
 
-test("pinned scanner exempts only the reviewed digest in the three exact inventories", { skip: !binary }, async t => {
+test("pinned scanner exempts only the reviewed digest in the exact inventories", { skip: !binary }, async t => {
   const peer = await fixture(t);
-  await peer.write(Object.fromEntries(manifests.map(name => [name, `{\n${entry(lifetimeDigest)}\n}`])));
+  const inventories = [...manifests, ...earlier];
+  await peer.write(Object.fromEntries(inventories.map(name => [name, `{\n${entry(lifetimeDigest)}\n}`])));
   const before = await peer.scan(peer.defaults);
-  assert.deepEqual(before.map(row => row.path).sort(), [...manifests].sort(), "fixture must reproduce all three false positives");
+  assert.deepEqual(before.map(row => row.path).sort(), [...inventories].sort(), "fixture must reproduce every false positive");
   assert.ok(before.every(row => row.rule === "generic-api-key"));
   assert.deepEqual(await peer.scan(), []);
 });

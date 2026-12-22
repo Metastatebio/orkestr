@@ -1,4 +1,4 @@
-# provider-broker
+# broker
 
 ## Purpose
 
@@ -21,7 +21,7 @@ Depends on: Python standard library, installed Codex/Claude CLIs. Used by: `core
 
 ## How to test
 
-`python3 -I -S -B -m unittest discover -s provider-broker -p 'test_*.py'` (CI runs selected files; some need root, see `.github/workflows/v2-rust.yml`)
+`python3 -I -S -B -m unittest discover -s broker -p 'test_*.py'` (CI runs selected files; some need root, see `.github/workflows/v2-rust.yml`)
 
 ## Details
 
@@ -105,8 +105,8 @@ open release work. Environment clearing does not close these gaps.
 Synthetic verification:
 
 ```
-python3 -m unittest discover -s provider-broker -p 'test_*.py' -v
-python3 -m py_compile provider-broker/*.py
+python3 -m unittest discover -s broker -p 'test_*.py' -v
+python3 -m py_compile broker/*.py
 ```
 
 Tests start only an owned fake executable in disposable directories, including
@@ -315,7 +315,7 @@ Fast's read-only enforcement names features of the pinned native. When
 fails until it is re-verified:
 
 1. Run `ORKESTR_TEST_CODEX_NATIVE=<new native> python3 -B -m unittest test_fast_read_only`
-   from `provider-broker`. This checks every name in `FAST_DISABLED_FEATURES`
+   from `broker`. This checks every name in `FAST_DISABLED_FEATURES`
    against `features list` (an unknown name makes the native refuse to start).
    It also checks that the Fast-only `CODEX_HOME` leaves a workspace's
    `.codex` config, rules and hooks disabled.
