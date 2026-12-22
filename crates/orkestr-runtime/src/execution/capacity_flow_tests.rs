@@ -296,6 +296,59 @@ async fn unreported_capacity_retry_clears_the_failed_attempts_model_and_effort()
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn reroute_keeps_initialization_and_attributes_the_selected_reply() {
+    for (mode, reply, rerouted_answer) in [
+        (
+            "reroute",
+            "(Ended without a final answer; last update:)\n\nsynthetic initial commentary",
+            false,
+        ),
+        ("reroute-answer", "synthetic rerouted answer", true),
+    ] {
+        let (case, status) = Case::run(mode, mode, CapacityFallback::default()).await;
+        let initial = case.turns()[0]["model"].as_str().unwrap().to_owned();
+        let payload = status.progress.as_ref().unwrap().payload_id.clone();
+        let text = case
+            .store
+            .provider_payload(&case.owner, &case.conversation, &payload)
+            .await
+            .unwrap()
+            .text;
+        case.cleanup();
+        assert_eq!(status.phase, ExecutionPhase::AwaitingAcceptance);
+        assert_eq!(text.as_deref(), Some(reply));
+        let models = status.models.unwrap();
+        let actual = if rerouted_answer {
+            "gpt-6-sol"
+        } else {
+            &initial
+        };
+        assert_eq!(models.actual_model.as_deref(), Some(actual));
+        assert_eq!(models.resolved_model.as_deref(), Some(initial.as_str()));
+        assert_eq!(
+            models.actual_reasoning_effort.as_deref(),
+            (!rerouted_answer).then_some("high")
+        );
+    }
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn unnamed_model_rejection_keeps_the_request_out_of_provider_evidence() {
+    let (case, status) = Case::run("rejected", "rejected", CapacityFallback::default()).await;
+    let turns = case.turns();
+    case.cleanup();
+    assert_eq!(turns.len(), 1);
+    assert_eq!(status.phase, ExecutionPhase::Failed);
+    let status = serde_json::to_value(status).unwrap();
+    assert_eq!(status["failure"]["class"], "model_unavailable");
+    assert!(status["progress"].is_null());
+    assert!(status["models"]["resolved_model"].is_null());
+    assert!(status["models"]["actual_model"].is_null());
+    assert!(status["models"]["refused_model"].is_null());
+    assert_eq!(status["failure"]["requested_model"], turns[0]["model"]);
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn capacity_after_a_tool_call_is_never_retried_when_continuation_is_off() {
     let policy = CapacityFallback::default().with_continuation(false);
     let (case, status) = Case::run("tool", "tool", policy).await;

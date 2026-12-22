@@ -421,7 +421,6 @@ impl TurnStream {
                 return Err(Blocker::Protocol);
             }
             self.models.reroute(text(params, "toModel")?)?;
-            self.model_attempt_started = true;
             return Ok(());
         }
         if matches!(
@@ -435,8 +434,8 @@ impl TurnStream {
             if method == "item/agentMessage/delta" || method == "item/started" {
                 self.activity = true;
             }
-            if let Some(snapshot) = self.text.receive(method, params)? {
-                self.models.answered();
+            if let Some(snapshot) = self.text.receive(method, params, self.models.attempt())? {
+                self.models.answered(self.text.reply_model_attempt(), false);
                 self.queue(ProviderEvent::Progress(snapshot))?;
             }
             return Ok(());
@@ -512,12 +511,9 @@ impl TurnStream {
                 self.observe_model(evidence);
             }
             if let Some(snapshot) = self.text.finish(turn)? {
-                self.models.answered();
                 self.queue(ProviderEvent::Progress(snapshot))?;
             }
-            // Some providers acknowledge after the last text delta. Finalize
-            // the prior answer's evidence before making completion visible.
-            self.models.finish_answer();
+            self.models.answered(self.text.reply_model_attempt(), true);
         }
         if capacity && !self.stop_adopted {
             // Withheld: Runtime retries once on the fallback model or delivers
@@ -537,17 +533,32 @@ impl TurnStream {
         self.queue(event)
     }
     fn model_unavailable(&mut self, error: &Value) -> ProviderEvent {
-        if let Some(model) = error["model"].as_str().filter(|model| {
+        use orkestr_v2_contracts::{valid_observed_model, ExecutionFailureClass::ModelUnavailable};
+        // Older brokers used `model` for the request identity.
+        let requested = error["requestedModel"]
+            .as_str()
+            .or_else(|| error["model"].as_str());
+        let Some(requested) = requested.filter(|model| {
             !self.model_replay_fenced
                 && !self.interrupt_claimed
                 && !self.activity
-                && !self.suppress_started  // a capacity fallback already retried this run
+                && !self.suppress_started
+                && self.models.attempt() == 0
                 && !self.text.asked_question()
-                && orkestr_v2_contracts::valid_observed_model(model)
-        }) {
-            self.models.record_refused(model.to_owned());
+                && valid_observed_model(model)
+        }) else {
+            return ProviderEvent::FailedWith(ModelUnavailable);
+        };
+        if self.terminal.is_none() {
+            if let Some(reported) = error["reportedModel"].as_str().filter(|model| {
+                valid_observed_model(model) && model.eq_ignore_ascii_case(requested)
+            }) {
+                self.models.record_refused(reported.to_owned());
+            }
         }
-        ProviderEvent::FailedWith(orkestr_v2_contracts::ExecutionFailureClass::ModelUnavailable)
+        ProviderEvent::ModelRejected {
+            requested_model: requested.to_owned(),
+        }
     }
 }
 

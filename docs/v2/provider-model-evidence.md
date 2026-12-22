@@ -29,11 +29,15 @@ to receive `thread/settings/updated` and checks any explicit model override
 against the reported settings. Runtime checks the request and thread and
 pairs the reported evidence with native assistant text. Late evidence can
 fill in or correct an existing answer. Scoped `model/rerouted` notifications
-take precedence for subsequent output. Capacity retries and scoped reroutes
-reset the in-memory evidence and clear the superseded observations from the
-run before publishing new output. A model can be reported without effort.
+take precedence for subsequent output. The selected reply keeps the model of
+the item supplying its text, and the original initialization remains visible
+through a reroute. A capacity retry opens a new turn and clears the superseded
+turn's published evidence. A model can be reported without effort.
 Reply footers use the exact producing run's evidence and display `?` when
 Codex supplies no model evidence for the current attempt.
+
+For a clean model rejection, the failure carries the original `requested_model`
+for recovery. Only a model named by the native error can supply refusal evidence.
 
 Synthetic tests exercise policy-window cleanup over real HTTP, unknown model
 reporting, reroutes, foreign identities, replay stability, and refusal notices.

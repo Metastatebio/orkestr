@@ -8,6 +8,9 @@ unreported - turn 1 reports its model and effort and emits text before failing;
 tool    - turn 1 runs a command, then is overloaded; later turns answer.
 tool-persist - every turn runs a command, then is overloaded.
 tool-policy - as tool, but the continuation is refused during compaction.
+reroute - the initial model writes commentary and the rerouted model stays silent.
+reroute-answer - the rerouted model writes a final answer.
+rejected - the native rejects turn/start with a model error code alone.
 persist - every turn is overloaded.
 stall   - turn 1 stays silent (as in a long 429 Retry-After sleep) until
           Runtime interrupts it; later turns answer.
@@ -65,8 +68,11 @@ for line in sys.stdin:
         record("turn", number=turn, model=params.get("model"), text=params["input"][0]["text"],
                message=params["clientUserMessageId"])
         tid = f"synthetic-capacity-turn-{turn}"
+        if mode == "rejected":
+            emit({"id": frame["id"], "error": {"code": "model_not_found"}})
+            continue
         result = {"turn": {"id": tid, "status": "inProgress"}}
-        if mode == "unreported" and turn == 1:
+        if mode in ("unreported", "reroute", "reroute-answer") and turn == 1:
             result.update(model=params["model"], reasoningEffort="high")
         emit({"id": frame["id"], "result": result})
         if params.get("model") and (mode != "unreported" or turn == 1):
@@ -89,6 +95,16 @@ for line in sys.stdin:
                 time.sleep(0.01)
             emit({"id": interrupt["id"], "result": {}})
             notify("turn/completed", turn={"id": tid, "status": "interrupted"})
+        elif mode in ("reroute", "reroute-answer"):
+            notify("item/completed", turnId=tid, item={
+                "type": "agentMessage", "id": "first", "text": "synthetic initial commentary",
+                "phase": "commentary"})
+            notify("model/rerouted", turnId=tid, toModel="gpt-6-sol")
+            if mode == "reroute-answer":
+                notify("item/completed", turnId=tid, item={
+                    "type": "agentMessage", "id": "second", "text": "synthetic rerouted answer",
+                    "phase": "final_answer"})
+            notify("turn/completed", turn={"id": tid, "status": "completed"})
         elif mode == "busy" and turn == 1:
             notify("item/started", turnId=tid, item={"type": "reasoning", "id": "busy"})
             time.sleep(2.5)

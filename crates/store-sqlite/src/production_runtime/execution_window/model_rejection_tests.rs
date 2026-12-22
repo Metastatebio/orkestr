@@ -25,18 +25,33 @@ async fn rejected_model_survives_settlement_and_the_window_closes_before_its_dea
     let fast = w.consume(&fast_admission).await.provider().clone();
     propose(&w, &fast).await;
     let deep = deep_dispatch(&w, "rejected-model").await.provider().clone();
-    w.bound
-        .append_provider_event(
-            &w.f.owner,
+    let rejected = |model: &str| {
+        observation(
             &deep,
-            &observation(
-                &deep,
-                1,
-                ProviderEvent::FailedWith(ExecutionFailureClass::ModelUnavailable),
-            ),
+            1,
+            ProviderEvent::ModelRejected {
+                requested_model: model.into(),
+            },
         )
+    };
+    let first = w
+        .bound
+        .append_provider_event(&w.f.owner, &deep, &rejected("gpt-requested"))
         .await
         .unwrap();
+    let replay = w
+        .bound
+        .append_provider_event(&w.f.owner, &deep, &rejected("gpt-requested"))
+        .await
+        .unwrap();
+    assert!(replay.duplicate);
+    assert_eq!(first.event_id, replay.event_id);
+    assert_eq!(
+        w.bound
+            .append_provider_event(&w.f.owner, &deep, &rejected("gpt-other"))
+            .await,
+        Err(RuntimeStoreError::Conflict)
+    );
     let window = w.status.window_id;
     let store = &w.f.store;
     assert_eq!(
@@ -81,10 +96,11 @@ async fn rejected_model_survives_settlement_and_the_window_closes_before_its_dea
         .unwrap();
     assert_eq!(status.phase, ExecutionPhase::Cancelled);
     assert!(status.is_valid());
-    assert_eq!(
-        status.failure.unwrap().class,
-        ExecutionFailureClass::ModelUnavailable
-    );
+    let failure = status.failure.unwrap();
+    assert_eq!(failure.class, ExecutionFailureClass::ModelUnavailable);
+    assert_eq!(failure.requested_model.as_deref(), Some("gpt-requested"));
+    assert!(status.progress.is_none());
+    assert!(status.models.unwrap().refused_model.is_none());
     store
         .recover_retired_execution_window_authenticated(
             &w.browser_credential,

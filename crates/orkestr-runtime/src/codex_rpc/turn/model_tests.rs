@@ -29,10 +29,7 @@ fn native_default_and_rerouted_answer_are_separate_from_execution_authority() {
         "native-reported-model"
     );
     stream.receive(&json!({"method":"model/rerouted","params":{"threadId":"thread-owned","turnId":"turn-owned","toModel":"native-rerouted-model"}}).to_string()).unwrap();
-    assert!(stream.take_model_attempt_start());
-    let rerouted = stream.take_model_observation().unwrap();
-    assert_eq!(rerouted.source, ExecutionModelSource::Resolved);
-    assert_eq!(rerouted.model, "native-rerouted-model");
+    assert!(!stream.take_model_attempt_start());
     assert!(stream.take_model_observation().is_none());
     answer(&mut stream, "second");
     let actual = stream.take_model_observation().unwrap();
@@ -175,11 +172,8 @@ fn acknowledged_native_effort_never_carries_over_to_a_rerouted_answer() {
             .to_string(),
         )
         .unwrap();
-    assert!(stream.take_model_attempt_start());
-    assert_eq!(
-        stream.take_model_observation().unwrap().source,
-        ExecutionModelSource::Resolved
-    );
+    assert!(!stream.take_model_attempt_start());
+    assert!(stream.take_model_observation().is_none());
     answer(&mut stream, "second");
     let actual = stream.take_model_observation().unwrap();
     assert_eq!(actual.model, "rerouted-model");
@@ -226,10 +220,8 @@ fn settings_and_completion_cannot_overwrite_a_native_reroute() {
             .to_string(),
         )
         .unwrap();
-    assert_eq!(
-        stream.take_model_observation().unwrap().model,
-        "native-rerouted"
-    );
+    assert_eq!(stream.current_model(), Some("native-rerouted"));
+    assert!(stream.take_model_observation().is_none());
     stream.receive(&observed().to_string()).unwrap();
     assert!(stream.take_model_observation().is_none());
     answer(&mut stream, "first");
@@ -258,5 +250,52 @@ fn foreign_or_late_reroute_cannot_change_this_run() {
         frame["params"][key] = json!(value);
         assert!(stream.receive(&frame.to_string()).is_err());
         assert!(stream.receive(&frame.to_string()).is_err());
+    }
+}
+
+#[test]
+fn rerouted_commentary_does_not_identify_an_earlier_unreported_final_answer() {
+    for complete_before_reroute in [true, false] {
+        let mut stream = active(None);
+        let message = |boundary: &str| {
+            json!({"method":boundary,"params":{
+            "threadId":"thread-owned","turnId":"turn-owned","item":{"id":"final",
+                "type":"agentMessage","text":"final reply","phase":"final_answer"}}})
+        };
+        let boundary = if complete_before_reroute {
+            "item/completed"
+        } else {
+            "item/started"
+        };
+        stream.receive(&message(boundary).to_string()).unwrap();
+        stream
+            .receive(
+                &json!({"method":"model/rerouted","params":{"threadId":"thread-owned",
+            "turnId":"turn-owned","toModel":"rerouted-model"}})
+                .to_string(),
+            )
+            .unwrap();
+        answer(&mut stream, "commentary");
+        while stream.next_event().is_some() {}
+        if !complete_before_reroute {
+            stream
+                .receive(&message("item/completed").to_string())
+                .unwrap();
+        }
+        stream
+            .receive(
+                &json!({"method":"turn/completed","params":{"threadId":"thread-owned",
+            "turn":{"id":"turn-owned","status":"completed"}}})
+                .to_string(),
+            )
+            .unwrap();
+        let reply = std::iter::from_fn(|| stream.next_event())
+            .filter_map(|event| match event {
+                ProviderEvent::Progress(text) => Some(text),
+                _ => None,
+            })
+            .last();
+        assert_eq!(reply.as_deref(), Some("final reply"));
+        assert!(stream.take_model_observation().is_none());
     }
 }

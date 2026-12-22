@@ -61,6 +61,9 @@ pub enum ExecutionFailureClass {
 #[serde(deny_unknown_fields)]
 pub struct ExecutionFailure {
     pub class: ExecutionFailureClass,
+    /// Original Codex request identity when a clean rejection permits model recovery.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub requested_model: Option<String>,
 }
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -142,12 +145,16 @@ impl ExecutionStatus {
                     && s.observed_at_ms <= self.observed_at_ms
             })
             && self.failure.as_ref().is_none_or(|failure| {
-                self.phase == ExecutionPhase::Failed
+                (self.phase == ExecutionPhase::Failed
                     || (self.phase == ExecutionPhase::Cancelled
                         && matches!(
                             failure.class,
                             ExecutionFailureClass::Policy | ExecutionFailureClass::ModelUnavailable
-                        ))
+                        )))
+                    && failure.requested_model.as_deref().is_none_or(|model| {
+                        failure.class == ExecutionFailureClass::ModelUnavailable
+                            && crate::valid_observed_model(model)
+                    })
             })
             && self
                 .models

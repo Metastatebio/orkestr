@@ -40,7 +40,11 @@ const PENDING_COMPLETIONS: &str = "SELECT o.event_id FROM production_observation
 /// order (the run's few classes, then each one's observation by key): left to
 /// choose, the planner walks every observation of every run, once per read of
 /// a failed or cancelled conversation.
-const FAILURE_CLASS: &str = "SELECT f.class FROM production_failure_classes f CROSS JOIN production_observations o ON o.event_id=f.event_id WHERE f.run_id=? AND o.kind='failed' AND (? OR f.class IN ('policy','model_unavailable')) ORDER BY o.run_sequence DESC LIMIT 1";
+const FAILURE: &str = "SELECT f.class,p.text FROM production_failure_classes f
+    CROSS JOIN production_observations o ON o.event_id=f.event_id
+    LEFT JOIN production_payloads p ON p.event_id=f.event_id AND p.run_id=f.run_id AND f.class='model_unavailable'
+    WHERE f.run_id=? AND o.kind='failed' AND (? OR f.class IN ('policy','model_unavailable'))
+    ORDER BY o.run_sequence DESC LIMIT 1";
 
 impl Store {
     #[allow(
@@ -155,7 +159,7 @@ impl Store {
             }
         };
         let progress = if let Some(run) = &run_id {
-            sqlx::query("SELECT p.id,CAST((julianday(e.occurred_at)-2440587.5)*86400000 AS INTEGER) AS at_ms FROM production_payloads p JOIN events e ON e.id=p.event_id WHERE p.run_id=? AND p.owner_id=? AND p.conversation_id=? ORDER BY e.sequence DESC LIMIT 1")
+            sqlx::query("SELECT p.id,CAST((julianday(e.occurred_at)-2440587.5)*86400000 AS INTEGER) AS at_ms FROM production_payloads p JOIN production_observations o ON o.event_id=p.event_id AND o.kind='progress' JOIN events e ON e.id=p.event_id WHERE p.run_id=? AND p.owner_id=? AND p.conversation_id=? ORDER BY e.sequence DESC LIMIT 1")
                 .bind(run.to_string()).bind(owner.to_string()).bind(conversation.to_string()).fetch_optional(&mut *tx).await.map_err(db)?
                 .map(|row| -> Result<_> { Ok(orkestr_v2_contracts::ExecutionProgress { payload_id: orkestr_v2_contracts::PayloadId(row.get::<String,_>("id").parse().map_err(db)?), observed_at_ms: row.get("at_ms") }) }).transpose()?
         } else {
@@ -184,14 +188,20 @@ impl Store {
         };
         let failure = match (&run_id, phase) {
             (Some(run), ExecutionPhase::Failed | ExecutionPhase::Cancelled) => {
-                sqlx::query_scalar::<_, String>(FAILURE_CLASS)
+                sqlx::query_as::<_, (String, Option<String>)>(FAILURE)
                     .bind(run.to_string())
                     .bind(phase == ExecutionPhase::Failed)
                     .fetch_optional(&mut *tx)
                     .await
                     .map_err(db)?
-                    .and_then(|class| super::observations::failure_class(&class))
-                    .map(|class| orkestr_v2_contracts::ExecutionFailure { class })
+                    .and_then(|(class, requested_model)| {
+                        super::observations::failure_class(&class).map(|class| {
+                            orkestr_v2_contracts::ExecutionFailure {
+                                class,
+                                requested_model,
+                            }
+                        })
+                    })
             }
             _ => None,
         };
@@ -299,7 +309,7 @@ mod tests {
     #[tokio::test]
     async fn failure_class_starts_from_the_runs_own_rows() {
         let f = setup().await;
-        let plan: Vec<String> = sqlx::query(&format!("EXPLAIN QUERY PLAN {FAILURE_CLASS}"))
+        let plan: Vec<String> = sqlx::query(&format!("EXPLAIN QUERY PLAN {FAILURE}"))
             .bind("run")
             .bind(true)
             .fetch_all(&f.store.pool)

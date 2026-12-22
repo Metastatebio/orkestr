@@ -28,6 +28,10 @@ pub enum ProviderEvent {
     /// Terminal failure with the provider's own closed class (auth, quota...).
     /// Same lifecycle meaning as `Failed`; the class is presentation evidence.
     FailedWith(orkestr_v2_contracts::ExecutionFailureClass),
+    /// A correlated Codex rejection before work, with the original request's model.
+    ModelRejected {
+        requested_model: String,
+    },
     Stopped,
     Lost,
 }
@@ -35,6 +39,9 @@ impl ProviderEvent {
     pub fn is_bounded(&self) -> bool {
         match self {
             Self::Progress(text) => text.len() <= MAX_PROVIDER_PROGRESS_BYTES,
+            Self::ModelRejected { requested_model } => {
+                orkestr_v2_contracts::valid_observed_model(requested_model)
+            }
             _ => true,
         }
     }

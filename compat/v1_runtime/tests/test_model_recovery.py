@@ -48,10 +48,11 @@ class RecoveryPeer(Peer):
             return status, admitted
         if route == "/execution?run_id=deep-run" and self.kind:
             models = dict(provider="codex", resolved_model=self.settings["model"] or DEFAULT)
+            failure = {"class": self.kind}
             if self.clean:
-                models["refused_model"] = models["resolved_model"]
+                failure["requested_model"] = models.pop("resolved_model")
             return 200, dict(run_id="deep-run", revision=10, phase="cancelled" if self.closed else "failed",
-                             failure={"class": self.kind}, models=models)
+                             failure=failure, models=models)
         return super().request(method, route, body, allowed)
 
 
@@ -275,7 +276,7 @@ class ModelRecoveryTests(unittest.TestCase):
         def request(method, route, body=None, allowed=(200,)):
             code, result = original(method, route, body, allowed)
             if route == "/execution?run_id=deep-run" and self.peer.windows == 1:
-                result["models"]["refused_model"] = BAD
+                result["failure"]["requested_model"] = BAD
             return code, result
 
         self.peer.request = request

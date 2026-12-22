@@ -241,6 +241,7 @@ fn failed_run_shows_closed_cause_without_provider_text() {
     status.capabilities.steer = false;
     status.failure = Some(orkestr_v2_contracts::ExecutionFailure {
         class: orkestr_v2_contracts::ExecutionFailureClass::Quota,
+        requested_model: None,
     });
     let generation = state.select(&status.conversation_id.to_string(), "");
     state.apply_status(generation, 100, status.clone()).unwrap();
@@ -258,6 +259,7 @@ fn failure_cause_requires_failed_phase() {
     let mut status = wire();
     status.failure = Some(orkestr_v2_contracts::ExecutionFailure {
         class: orkestr_v2_contracts::ExecutionFailureClass::Authentication,
+        requested_model: None,
     });
     assert!(!status.is_valid());
 }
@@ -274,6 +276,7 @@ fn failed_run_has_a_visible_owner_notice_and_other_phases_none() {
     assert!(plain.contains("Nothing was accepted"));
     status.failure = Some(orkestr_v2_contracts::ExecutionFailure {
         class: orkestr_v2_contracts::ExecutionFailureClass::Quota,
+        requested_model: None,
     });
     assert!(failure_notice(&status)
         .unwrap()
