@@ -132,8 +132,8 @@ async function news() {
     const name = typeof item.name === 'string' ? item.name.slice(0, 120) : '';
     return PLACE.test(place) && {
       title: (alert ? 'Orkestr alert' : name) || ${JSON.stringify(NOTICE_TITLE)},
-      body: alert ? name : item.kind === 'approval' ? 'Needs your approval.' : 'New answer.',
-      tag: 'orkestr-' + (alert ? 'alert-' + item.alert_id : item.kind + '-' + item.conversation_id),
+      body: alert ? name : item.kind === 'approval' ? 'Needs your approval.' : item.kind === 'answer' ? 'New answer.' : item.operator ? 'Operator alert.' : 'New message.',
+      tag: 'orkestr-' + (alert ? 'alert-' + item.alert_id : (item.kind === 'approval' ? 'approval-' : 'chat-') + item.conversation_id),
       data: {place, at: item.at_ms},
     };
   }).filter(Boolean).slice(0, 4);

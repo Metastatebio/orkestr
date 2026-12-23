@@ -1,6 +1,6 @@
 //! What the browser notifier needs to know about chats and operator alerts:
-//! which chats have a new finished answer the owner has not read, and which
-//! alerts need attention. Read-only; message text never leaves the database.
+//! which chats have a new finished answer the owner has not read or a new post
+//! (a coordinator message or an operator alert), and which alerts need attention. Read-only; message text never leaves the database.
 use crate::{db, sidebar_visibility::UNLISTED_CONVERSATIONS, Result, Store};
 use orkestr_v2_contracts::{ConversationId, OwnerId};
 use sqlx::Row;
@@ -15,6 +15,16 @@ pub enum NewAnswer {
     Unfinished,
     /// The newest finished answer.
     Finished { sequence: i64, accepted_ms: i64 },
+}
+
+/// How far a chat has come.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ChatPosition {
+    pub conversation: ConversationId,
+    /// Its current event sequence.
+    pub sequence: i64,
+    /// When its newest post was written; 0 without posts.
+    pub posted_ms: i64,
 }
 
 /// An alert that needs the owner's attention now.
@@ -66,13 +76,11 @@ impl Store {
         .collect()
     }
 
-    /// The current event sequence of every chat of the owner.
-    pub async fn push_conversation_sequences(
-        &self,
-        owner: &OwnerId,
-    ) -> Result<Vec<(ConversationId, i64)>> {
-        sqlx::query_as::<_, (String, i64)>(
-            "SELECT d.conversation_id,c.sequence FROM conversation_directory d
+    /// How far every chat of the owner has come.
+    pub async fn push_chat_positions(&self, owner: &OwnerId) -> Result<Vec<ChatPosition>> {
+        sqlx::query_as::<_, (String, i64, i64)>(
+            "SELECT d.conversation_id,c.sequence,coalesce((SELECT max(p.created_ms) FROM conversation_posts p
+               WHERE p.owner_id=d.owner_id AND p.conversation_id=d.conversation_id),0) FROM conversation_directory d
              JOIN conversations c ON c.id=d.conversation_id AND c.owner_id=d.owner_id
              WHERE d.owner_id=?",
         )
@@ -81,8 +89,33 @@ impl Store {
         .await
         .map_err(db)?
         .iter()
-        .map(|(id, sequence)| Ok((ConversationId(uuid(id)?), *sequence)))
+        .map(|(id, sequence, posted_ms)| {
+            Ok(ChatPosition {
+                conversation: ConversationId(uuid(id)?),
+                sequence: *sequence,
+                posted_ms: *posted_ms,
+            })
+        })
         .collect()
+    }
+
+    /// Whether an operator alert is among the chat's posts after `after`.
+    pub async fn push_operator_posted(
+        &self,
+        owner: &OwnerId,
+        conversation: &ConversationId,
+        after: i64,
+    ) -> Result<bool> {
+        sqlx::query_scalar(
+            "SELECT EXISTS(SELECT 1 FROM conversation_posts
+             WHERE owner_id=? AND conversation_id=? AND created_ms>? AND author='operator')",
+        )
+        .bind(owner.to_string())
+        .bind(conversation.to_string())
+        .bind(after)
+        .fetch_one(&self.pool)
+        .await
+        .map_err(db)
     }
 
     /// The answers this chat accepted after `after`.

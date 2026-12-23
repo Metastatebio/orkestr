@@ -305,14 +305,21 @@ test('a push names the chats and alerts its own server reports, and never reads 
   assert.deepEqual(w.asked, [['/api/v2/push/needs-you', 'same-origin', 'no-store']]);
   assert.deepEqual(w.shown.map(({title, body, tag, data}) => [title, body, tag, data.place]), [
     ['Travel', 'Needs your approval.', `orkestr-approval-${OTHER}`, `#conversation/${OTHER}`],
-    ['Garden', 'New answer.', `orkestr-answer-${CHAT}`, `#conversation/${CHAT}`],
+    ['Garden', 'New answer.', `orkestr-chat-${CHAT}`, `#conversation/${CHAT}`],
     ['Orkestr alert', 'WhatsApp is not connected', 'orkestr-alert-a1', '#ledger/alerts'],
   ], 'an earlier push is not announced again');
+});
+test('a post says whether it is an operator alert', async () => {
+  for (const [operator, body] of [[true, 'Operator alert.'], [false, 'New message.']]) {
+    const w = pushWorker({news: [{kind: 'post', operator, conversation_id: CHAT, name: 'Orkestr alerts', at_ms: 1, pushed_ms: 2}]});
+    await event(w, 'push', {data: null});
+    assert.deepEqual(w.shown.map((shown) => [shown.title, shown.body, shown.tag]), [['Orkestr alerts', body, `orkestr-chat-${CHAT}`]]);
+  }
 });
 test('news still on screen is not shown twice, but a push always shows something', async () => {
   const answer = {kind: 'answer', conversation_id: CHAT, name: 'Garden', at_ms: 20, pushed_ms: 30};
   const approval = {kind: 'approval', conversation_id: OTHER, name: 'Travel', at_ms: 1};
-  const approvalOpen = [`orkestr-approval-${OTHER}`, {at: 1}], answerOpen = [`orkestr-answer-${CHAT}`, {at: 20}];
+  const approvalOpen = [`orkestr-approval-${OTHER}`, {at: 1}], answerOpen = [`orkestr-chat-${CHAT}`, {at: 20}];
   const titles = async (options) => { const w = pushWorker(options); await event(w, 'push', {data: null}); return w.shown.map(({title}) => title); };
   assert.deepEqual(await titles({news: [approval, answer], open: [approvalOpen]}), ['Garden']);
   assert.deepEqual(await titles({news: [answer], open: [[answerOpen[0], {at: 19}]]}), ['Garden'], 'a newer answer replaces the older one');

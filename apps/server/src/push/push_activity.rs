@@ -1,5 +1,6 @@
-//! Notifications for finished answers and operator alerts, beside the "needs
-//! you" notifier for approvals. Runs only with `ORKESTR_PUSH=on`, and does
+//! Notifications for finished answers, posts written into a chat (coordinator
+//! messages and operator alerts) and firing alerts, beside the "needs you"
+//! notifier for approvals. Runs only with `ORKESTR_PUSH=on`, and does
 //! nothing while no device is subscribed.
 //!
 //! A push carries no data: the service worker asks this server, as the
@@ -59,24 +60,33 @@ pub enum Subject {
         conversation: ConversationId,
         sequence: i64,
     },
+    /// A message written into the chat from outside a run.
+    Post {
+        conversation: ConversationId,
+        posted_ms: i64,
+        /// It is an operator alert.
+        operator: bool,
+    },
     Alert {
         id: String,
     },
 }
 
 impl Subject {
+    fn chat(&self) -> Option<&ConversationId> {
+        match self {
+            Self::Answer { conversation, .. } | Self::Post { conversation, .. } => {
+                Some(conversation)
+            }
+            Self::Alert { .. } => None,
+        }
+    }
+
     /// Two pieces of news about the same chat or alert replace each other.
     fn same_target(&self, other: &Self) -> bool {
         match (self, other) {
-            (
-                Self::Answer { conversation, .. },
-                Self::Answer {
-                    conversation: other,
-                    ..
-                },
-            ) => conversation == other,
             (Self::Alert { id }, Self::Alert { id: other }) => id == other,
-            _ => false,
+            _ => self.chat().is_some() && self.chat() == other.chat(),
         }
     }
 }
@@ -103,6 +113,8 @@ struct AlertMark {
 struct OwnerState {
     /// The last event sequence looked at, per chat.
     seen: BTreeMap<String, i64>,
+    /// When the last post looked at was written, per chat.
+    posts: BTreeMap<String, i64>,
     alerts: BTreeMap<String, AlertMark>,
     /// News not accepted by a push service yet.
     waiting: Vec<Notice>,
@@ -141,7 +153,7 @@ pub(crate) fn announced(push: &Push, owner: &OwnerId) -> Result<Vec<Notice>, &'s
 }
 
 fn silenced(muted: &HashSet<ConversationId>, subject: &Subject) -> bool {
-    matches!(subject, Subject::Answer { conversation, .. } if muted.contains(conversation))
+    subject.chat().is_some_and(|chat| muted.contains(chat))
 }
 
 fn enqueue(waiting: &mut Vec<Notice>, notice: Notice) {
@@ -264,15 +276,19 @@ impl Activity {
 
 /// Where everything stands when an owner's first device subscribes.
 async fn baseline(store: &Store, owner: &OwnerId, now: i64) -> Result<OwnerState, &'static str> {
-    let seen = store
-        .push_conversation_sequences(owner)
+    let chats = store
+        .push_chat_positions(owner)
         .await
         .map_err(|_| UNAVAILABLE)?;
     let alerts = store.push_alerts(owner).await.map_err(|_| UNAVAILABLE)?;
     Ok(OwnerState {
-        seen: seen
-            .into_iter()
-            .map(|(conversation, sequence)| (conversation.to_string(), sequence))
+        seen: chats
+            .iter()
+            .map(|chat| (chat.conversation.to_string(), chat.sequence))
+            .collect(),
+        posts: chats
+            .iter()
+            .map(|chat| (chat.conversation.to_string(), chat.posted_ms))
             .collect(),
         alerts: alerts
             .into_iter()
@@ -289,7 +305,7 @@ async fn baseline(store: &Store, owner: &OwnerId, now: i64) -> Result<OwnerState
     })
 }
 
-/// Queue new finished answers and new alerts. Returns whether anything that
+/// Queue new finished answers, posts and alerts. Returns whether anything that
 /// must survive a restart changed: a chat merely looked at is not saved, it
 /// is looked at again.
 async fn collect(
@@ -300,11 +316,38 @@ async fn collect(
     now: i64,
 ) -> Result<bool, &'static str> {
     let mut changed = false;
-    let sequences = store
-        .push_conversation_sequences(owner)
+    let chats = store
+        .push_chat_positions(owner)
         .await
         .map_err(|_| UNAVAILABLE)?;
-    for (conversation, current) in sequences {
+    for chat in &chats {
+        let key = chat.conversation.to_string();
+        let after = mine.posts.get(&key).copied().unwrap_or(0);
+        if chat.posted_ms <= after {
+            continue;
+        }
+        let operator = store
+            .push_operator_posted(owner, &chat.conversation, after)
+            .await
+            .map_err(|_| UNAVAILABLE)?;
+        mine.posts.insert(key, chat.posted_ms);
+        changed = true;
+        let subject = Subject::Post {
+            conversation: chat.conversation.clone(),
+            posted_ms: chat.posted_ms,
+            operator,
+        };
+        if now - chat.posted_ms <= MAX_AGE_MS && !silenced(muted, &subject) {
+            let notice = Notice {
+                subject,
+                at_ms: chat.posted_ms,
+                pushed_ms: 0,
+            };
+            enqueue(&mut mine.waiting, notice);
+        }
+    }
+    for chat in chats {
+        let (conversation, current) = (chat.conversation, chat.sequence);
         let key = conversation.to_string();
         // A chat created after the baseline starts at its beginning.
         let after = mine.seen.get(&key).copied().unwrap_or(0);
@@ -394,6 +437,12 @@ async fn prune(
                     sequence,
                 } => store
                     .push_unread_name(owner, conversation, *sequence)
+                    .await
+                    .map_err(|_| UNAVAILABLE)?
+                    .is_some(),
+                // Read marks do not cover posts; only a hidden chat is left out.
+                Subject::Post { conversation, .. } => store
+                    .push_unread_name(owner, conversation, i64::MAX)
                     .await
                     .map_err(|_| UNAVAILABLE)?
                     .is_some(),

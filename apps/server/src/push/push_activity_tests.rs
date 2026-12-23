@@ -126,6 +126,23 @@ impl Phone {
         }
         database.close().await.unwrap();
     }
+    /// A post by `author` in `chat`, `ago` milliseconds before `start`.
+    async fn post(&self, chat: &ConversationId, author: &str, ago: i64) {
+        let mut database = self.database().await;
+        sqlx::query(
+            "INSERT INTO conversation_posts(id,owner_id,conversation_id,request_key,author,label,text,after_sequence,created_ms)
+             VALUES(?1,?2,?3,?1,?4,'Synthetic','A synthetic secret post',0,?5)",
+        )
+        .bind(uuid::Uuid::new_v4().to_string())
+        .bind(self.owner.to_string())
+        .bind(chat.to_string())
+        .bind(author)
+        .bind(self.start - ago)
+        .execute(&mut database)
+        .await
+        .unwrap();
+        database.close().await.unwrap();
+    }
     async fn alert(&self, name: &str, severity: &str) {
         let mut database = self.database().await;
         sqlx::query(
@@ -154,6 +171,11 @@ impl Phone {
             .into_iter()
             .map(|notice| match notice.subject {
                 Subject::Answer { conversation, .. } => conversation.to_string(),
+                Subject::Post {
+                    conversation,
+                    operator,
+                    ..
+                } => format!("{conversation} operator={operator}"),
                 Subject::Alert { id } => id,
             })
             .collect()
@@ -297,6 +319,32 @@ async fn an_alert_is_announced_when_it_starts_or_becomes_critical() {
     assert_eq!(sent(&seen), 2);
     // Still firing when the repeat time is over: announced again.
     assert_eq!(p.round(&activity, p.start + 36 * MINUTE).await, 1);
+    p.done();
+}
+
+#[tokio::test]
+async fn posts_written_into_a_chat_are_announced_and_alerts_are_marked() {
+    let p = phone().await;
+    let (port, seen) = service(vec![Some(CREATED); 3]).await;
+    let activity = p.activity(port);
+    let muted = chat(&p.store, &p.token, "Muted").await;
+    p.push.set_muted(&muted, true).unwrap();
+    p.post(&p.chat, "operator", 9_000).await;
+    p.round(&activity, p.start).await;
+    assert_eq!(p.round(&activity, p.start).await, 0, "older than the phone");
+    p.post(&p.chat, "operator", 5_000).await;
+    p.post(&p.chat, "coordinator", 4_000).await;
+    p.post(&muted, "operator", 4_000).await;
+    assert_eq!(p.round(&activity, p.start).await, 1);
+    assert_eq!(p.announced(), [format!("{} operator=true", p.chat)]);
+    assert!(!fs::read_to_string(p.root.join(STATE_FILE))
+        .unwrap()
+        .contains("secret"));
+    p.post(&p.chat, "coordinator", 1_000).await;
+    assert_eq!(p.round(&activity, p.start + 2 * MINUTE).await, 1);
+    assert_eq!(p.announced(), [format!("{} operator=false", p.chat)]);
+    assert_eq!(p.round(&activity, p.start + 4 * MINUTE).await, 0);
+    assert_eq!(sent(&seen), 2);
     p.done();
 }
 

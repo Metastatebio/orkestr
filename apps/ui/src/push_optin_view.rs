@@ -54,11 +54,11 @@ pub fn PushOptIn(csrf: String, onexpired: EventHandler<()>) -> Element {
             h3 { "Notifications" }
             match current.as_str() {
                 "on" => rsx! {
-                    p { "This device gets a notification when a chat has an answer, needs your approval, or an operator alert starts. Mute a chat under More → Chat settings." }
+                    p { "This device gets a notification when a chat has an answer or a message for you, needs your approval, or an operator alert starts. Mute a chat under More → Chat settings." }
                     button { r#type: "button", disabled: busy(), onclick: act("turnOff"), "Turn off notifications" }
                 },
                 "off" => rsx! {
-                    p { "Get a notification on this device when a chat has an answer, needs your approval, or an operator alert starts. It names the chat or alert, never what was written." }
+                    p { "Get a notification on this device when a chat has an answer or a message for you, needs your approval, or an operator alert starts. It names the chat or alert, never what was written." }
                     button { r#type: "button", disabled: busy(), onclick: act("turnOn"), "Turn on notifications" }
                 },
                 // The store did not answer: the server may or may not have it.
@@ -146,7 +146,7 @@ pub fn ChatNotifications(
                         });
                     }
                 }
-                "Notify me when this chat answers"
+                "Notify me about answers and messages in this chat"
             }
             p { class: "field-help", "On every device with notifications on. Approvals always notify." }
             if !status().is_empty() { p { role: "status", "{status}" } }

@@ -519,11 +519,11 @@ async fn one_chat_can_be_muted_by_its_owner_only() {
     let chat = case
         .state
         .store
-        .push_conversation_sequences(&owner)
+        .push_chat_positions(&owner)
         .await
         .unwrap()
         .remove(0)
-        .0;
+        .conversation;
     let path = format!("/api/v2/push/conversations/{chat}");
     let read = async || {
         let reply = send(&case.state, "GET", &path, &[cookie(&value)], "").await;

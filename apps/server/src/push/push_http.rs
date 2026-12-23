@@ -5,8 +5,8 @@
 //! logs them. Off by default until the sender (A3e) is qualified:
 //! `ORKESTR_PUSH=on` opts in; otherwise every route answers `push_disabled`
 //! and health does not list `push_v1`.
-use crate::push_activity::{announced, Subject};
-use crate::push_notify::replace_file;
+use crate::push_activity::{announced, Subject, MAX_AGE_MS};
+use crate::push_notify::{now_ms, replace_file};
 use crate::push_vapid::{b64url_decode, Vapid};
 use crate::*;
 use axum::extract::rejection::JsonRejection;
@@ -429,7 +429,7 @@ fn try_again<T>(_: T) -> Error {
 
 /// What the notifications are about, for the service worker and for the app
 /// after a tap: chats with a pending approval, then the announced answers
-/// that are still unread and the announced alerts that still fire. Signed-in
+/// that are still unread, recent posts and the announced alerts that still fire. Signed-in
 /// owner only; nothing of this is ever in a push. `at_ms` identifies one
 /// piece of news; news of the same push share `pushed_ms`. Chat names and
 /// alert titles are included, message text never is.
@@ -479,6 +479,28 @@ pub async fn needs_you(
                     }));
                 }
             }
+            // Nothing records that a post was read: it is listed for a while.
+            Subject::Post {
+                conversation,
+                operator,
+                ..
+            } if now_ms() - notice.pushed_ms <= MAX_AGE_MS => {
+                let name = store
+                    .push_unread_name(&owner, conversation, i64::MAX)
+                    .await
+                    .map_err(try_again)?;
+                if let Some(name) = name {
+                    items.push(serde_json::json!({
+                        "kind": "post",
+                        "operator": operator,
+                        "conversation_id": conversation.to_string(),
+                        "name": name,
+                        "at_ms": notice.at_ms,
+                        "pushed_ms": notice.pushed_ms,
+                    }));
+                }
+            }
+            Subject::Post { .. } => {}
             Subject::Alert { id } => {
                 if let Some(alert) = alerts.iter().find(|alert| alert.id == *id) {
                     items.push(serde_json::json!({
