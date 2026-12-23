@@ -21,7 +21,9 @@ SILENT_FINAL_ACKNOWLEDGEMENT = "Noted."
 # push work onto them, say honestly what happened, and follow the chat's
 # language. A plain chat audience (members, or any chat not verified
 # owner-only) gets a short non-technical notice that does not ask for a
-# resend; the verified owner of an owner-only chat gets the technical reason.
+# resend. The owner's notice also says whether the task continues by itself.
+# Reason codes (`deep_run_blocked`) never reach a chat: logs and the export's
+# `refusal` field keep them.
 TEMPLATES = {
     # A failed input after the one automatic retry (or when none was safe).
     "failure": {
@@ -32,11 +34,13 @@ TEMPLATES = {
               "beantworten. Ich habe es an den Betreiber weitergegeben.",
     },
     "failure_owner": {
-        "en": "Technical failure (%(reason)s): this message was not processed. The operator was alerted; "
-              "resend it if it is urgent.",
-        "tr": "Teknik hata (%(reason)s): bu mesaj işlenemedi. Operatöre bildirildi; acilse tekrar gönder.",
-        "de": "Technischer Fehler (%(reason)s): Diese Nachricht wurde nicht verarbeitet. Der Betreiber wurde "
-              "benachrichtigt; sende sie erneut, falls es dringend ist.",
+        "en": "A technical problem kept this message from being processed%(cause)s. It is not retried "
+              "automatically. The operator was alerted; resend it if it is urgent.",
+        "tr": "Teknik bir sorun nedeniyle bu mesaj işlenemedi%(cause)s. Otomatik olarak yeniden denenmeyecek. "
+              "Operatöre bildirildi; acilse tekrar gönder.",
+        "de": "Wegen eines technischen Problems wurde diese Nachricht nicht verarbeitet%(cause)s. Sie wird "
+              "nicht automatisch wiederholt. Der Betreiber wurde benachrichtigt; sende sie erneut, falls es "
+              "dringend ist.",
     },
     # Every automatic retry of an input whose window could not start failed
     # (recovery.RETRY_BACKOFF_S): nothing of it ran. One plain text for every
@@ -55,33 +59,34 @@ TEMPLATES = {
     },
     # A run that may already have acted (or needs review): never retried.
     "interrupted_owner": {
-        "en": "The task was interrupted before it finished (%(reason)s). It may already have done part of the "
-              "work, so nothing is retried or re-sent automatically. Tell me \"try again\" to retry it.",
-        "tr": "Görev bitmeden yarıda kesildi (%(reason)s). İşin bir kısmını zaten yapmış olabilir, bu yüzden hiçbir "
-              "şey otomatik olarak yeniden denenmiyor veya yeniden gönderilmiyor. Yeniden denemek için "
-              "\"tekrar dene\" yaz.",
-        "de": "Die Aufgabe wurde vor dem Abschluss unterbrochen (%(reason)s). Sie hat womöglich schon einen Teil "
-              "erledigt, deshalb wird nichts automatisch wiederholt oder erneut gesendet. Schreib "
-              "\"nochmal versuchen\", um sie erneut auszuführen.",
+        "en": "The task was interrupted before it finished%(cause)s. It is not restarted automatically, because "
+              "part of the work may already be done. If a step was still running, an answer about it may still "
+              "follow here. Write \"try again\" to run the task again.",
+        "tr": "Görev bitmeden yarıda kesildi%(cause)s. İşin bir kısmı zaten yapılmış olabileceği için otomatik "
+              "olarak yeniden başlatılmıyor. Hâlâ çalışan bir adım varsa, onunla ilgili yanıt buraya yine de "
+              "gelebilir. Görevi yeniden çalıştırmak için \"tekrar dene\" yaz.",
+        "de": "Die Aufgabe wurde vor dem Abschluss unterbrochen%(cause)s. Sie wird nicht automatisch neu "
+              "gestartet, weil ein Teil womöglich schon erledigt ist. Falls ein Schritt noch lief, kann hier "
+              "noch eine Antwort dazu folgen. Schreib \"nochmal versuchen\", um die Aufgabe erneut auszuführen.",
     },
     "timer_interrupted": {
-        "en": "\u23f0 %(label)s was interrupted before it finished (%(reason)s). It may already have done part of "
-              "its work, so it is not retried automatically. Its later scheduled runs are not affected; "
-              "the operator was alerted.",
-        "tr": "\u23f0 %(label)s bitmeden yarıda kesildi (%(reason)s). İşinin bir kısmını zaten yapmış olabilir, bu "
-              "yüzden otomatik olarak yeniden denenmiyor. Sonraki planlı çalışmalar etkilenmez; "
-              "operatöre bildirildi.",
-        "de": "\u23f0 %(label)s wurde vor dem Abschluss unterbrochen (%(reason)s). Er hat womöglich schon einen "
-              "Teil erledigt, deshalb wird er nicht automatisch wiederholt. Spätere geplante Läufe sind nicht "
+        "en": "\u23f0 %(label)s was interrupted before it finished%(cause)s. It may already have done part of its "
+              "work, so it is not retried automatically. Its later scheduled runs are not affected; the "
+              "operator was alerted.",
+        "tr": "\u23f0 %(label)s bitmeden yarıda kesildi%(cause)s. İşinin bir kısmını zaten yapmış olabilir, bu "
+              "yüzden otomatik olarak yeniden denenmiyor. Sonraki planlı çalışmalar etkilenmez; operatöre "
+              "bildirildi.",
+        "de": "\u23f0 %(label)s wurde vor dem Abschluss unterbrochen%(cause)s. Er hat womöglich schon einen Teil "
+              "erledigt, deshalb wird er nicht automatisch wiederholt. Spätere geplante Läufe sind nicht "
               "betroffen; der Betreiber wurde benachrichtigt.",
     },
     # A scheduled timer occurrence that produced no result.
     "timer_failure": {
-        "en": "\u23f0 %(label)s failed (%(reason)s) and produced no result this time. Its later scheduled runs "
-              "are not affected; the operator was alerted.",
-        "tr": "\u23f0 %(label)s başarısız oldu (%(reason)s) ve bu sefer sonuç üretmedi. Sonraki planlı "
-              "çalışmalar etkilenmez; operatöre bildirildi.",
-        "de": "\u23f0 %(label)s ist fehlgeschlagen (%(reason)s) und hat diesmal kein Ergebnis geliefert. Spätere "
+        "en": "\u23f0 %(label)s failed%(cause)s and produced no result this time. Its later scheduled runs are not "
+              "affected; the operator was alerted.",
+        "tr": "\u23f0 %(label)s başarısız oldu%(cause)s ve bu sefer sonuç üretmedi. Sonraki planlı çalışmalar "
+              "etkilenmez; operatöre bildirildi.",
+        "de": "\u23f0 %(label)s ist fehlgeschlagen%(cause)s und hat diesmal kein Ergebnis geliefert. Spätere "
               "geplante Läufe sind nicht betroffen; der Betreiber wurde benachrichtigt.",
     },
     # Shown in place of a raw `deep_run_*` reason when the provider's model
@@ -210,12 +215,12 @@ TEMPLATES = {
               "dann folgt die vollständige Antwort.",
     },
     "activity_missing": {
-        "en": "I cannot confirm that this task is still running (%(state)s, %(minutes)d minutes so far). "
-              "The result is still pending, and the operator was alerted.",
-        "tr": "Bu görevin hâlâ çalıştığını doğrulayamıyorum (%(state)s, şu ana kadar %(minutes)d dakika). "
-              "Sonuç hâlâ bekleniyor; operatöre bildirildi.",
-        "de": "Ich kann nicht bestätigen, dass diese Aufgabe noch läuft (%(state)s, bisher %(minutes)d "
-              "Minuten). Das Ergebnis steht noch aus; der Betreiber wurde benachrichtigt.",
+        "en": "I cannot confirm that this task is still running (%(minutes)d minutes so far). The result is "
+              "still pending, and the operator was alerted.",
+        "tr": "Bu görevin hâlâ çalıştığını doğrulayamıyorum (şu ana kadar %(minutes)d dakika). Sonuç hâlâ "
+              "bekleniyor; operatöre bildirildi.",
+        "de": "Ich kann nicht bestätigen, dass diese Aufgabe noch läuft (bisher %(minutes)d Minuten). Das "
+              "Ergebnis steht noch aus; der Betreiber wurde benachrichtigt.",
     },
 }
 
@@ -299,8 +304,9 @@ def localize(lang, text):
     return text
 
 
-def refusal(lang, reason, technical):
-    """The closing notice of a failed input (see the wording rules above)."""
+def refusal(lang, cause, technical):
+    """The closing notice of a failed input (see the wording rules above).
+    `cause` is `failure_cause.owner_cause`, never a reason code."""
     if technical:
-        return render(lang, "failure_owner", reason=reason)
+        return render(lang, "failure_owner", cause=cause)
     return render(lang, "failure")

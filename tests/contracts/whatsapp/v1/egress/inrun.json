@@ -4220,7 +4220,7 @@
        "reports_on": "b738d450-2e6d-5d24-8bba-848f99a5cb1a",
        "source": "rust-v2-adapter",
        "source_key": "final:e1c0a60c-b099-53fb-abd1-cb13cc10bc12",
-       "text": "I cannot confirm that this task is still running (queued, 19 minutes so far). The result is still pending, and the operator was alerted."
+       "text": "I cannot confirm that this task is still running (19 minutes so far). The result is still pending, and the operator was alerted."
       }
      ],
      "op": "observe",
@@ -4501,7 +4501,7 @@
        "reports_on": "4fdc531b-41a9-5982-8383-a368a78617ea",
        "source": "rust-v2-adapter",
        "source_key": "final:0518f11a-1a9b-500f-97ef-5879c2f577db",
-       "text": "I cannot confirm that this task is still running (starting, 90 minutes so far). The result is still pending, and the operator was alerted."
+       "text": "I cannot confirm that this task is still running (90 minutes so far). The result is still pending, and the operator was alerted."
       }
      ],
      "op": "observe",

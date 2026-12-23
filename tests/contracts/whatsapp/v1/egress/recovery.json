@@ -196,7 +196,7 @@
         "source": "rust-v2-adapter",
         "sourceInputId": "99999999-0000-4000-8000-000000000001",
         "state": "completed",
-        "text": "Görev bitmeden yarıda kesildi (model kapasite hatası nedeniyle durdu). İşin bir kısmını zaten yapmış olabilir, bu yüzden hiçbir şey otomatik olarak yeniden denenmiyor veya yeniden gönderilmiyor. Yeniden denemek için \"tekrar dene\" yaz."
+        "text": "Görev bitmeden yarıda kesildi (model kapasite hatası nedeniyle durdu). İşin bir kısmı zaten yapılmış olabileceği için otomatik olarak yeniden başlatılmıyor. Hâlâ çalışan bir adım varsa, onunla ilgili yanıt buraya yine de gelebilir. Görevi yeniden çalıştırmak için \"tekrar dene\" yaz."
        },
        "source_key": "final:99999999-0000-4000-8000-000000000001"
       }
@@ -477,7 +477,7 @@
         "source": "rust-v2-adapter",
         "sourceInputId": "99999999-0000-4000-8000-00000000000b",
         "state": "completed",
-        "text": "The task was interrupted before it finished (deep_run_lost). It may already have done part of the work, so nothing is retried or re-sent automatically. Tell me \"try again\" to retry it."
+        "text": "The task was interrupted before it finished. It is not restarted automatically, because part of the work may already be done. If a step was still running, an answer about it may still follow here. Write \"try again\" to run the task again."
        },
        "source_key": "final:99999999-0000-4000-8000-00000000000b"
       }
@@ -748,7 +748,7 @@
         "source": "rust-v2-adapter",
         "sourceInputId": "99999999-0000-4000-8000-000000000010",
         "state": "completed",
-        "text": "The task was interrupted before it finished (deep_run_cancelled). It may already have done part of the work, so nothing is retried or re-sent automatically. Tell me \"try again\" to retry it."
+        "text": "The task was interrupted before it finished. It is not restarted automatically, because part of the work may already be done. If a step was still running, an answer about it may still follow here. Write \"try again\" to run the task again."
        },
        "source_key": "final:99999999-0000-4000-8000-000000000010"
       }
@@ -1352,7 +1352,7 @@
         "source": "rust-v2-adapter",
         "sourceInputId": "99999999-0000-4000-8000-000000000021",
         "state": "completed",
-        "text": "The task was interrupted before it finished (deep_run_interrupted). It may already have done part of the work, so nothing is retried or re-sent automatically. Tell me \"try again\" to retry it."
+        "text": "The task was interrupted before it finished. It is not restarted automatically, because part of the work may already be done. If a step was still running, an answer about it may still follow here. Write \"try again\" to run the task again."
        },
        "source_key": "final:99999999-0000-4000-8000-000000000021"
       }
@@ -1522,7 +1522,7 @@
         "source": "rust-v2-adapter",
         "sourceInputId": "99999999-0000-4000-8000-000000000027",
         "state": "completed",
-        "text": "The task was interrupted before it finished (deep_run_blocked). It may already have done part of the work, so nothing is retried or re-sent automatically. Tell me \"try again\" to retry it."
+        "text": "The task was interrupted before it finished. It is not restarted automatically, because part of the work may already be done. If a step was still running, an answer about it may still follow here. Write \"try again\" to run the task again."
        },
        "source_key": "final:99999999-0000-4000-8000-000000000027"
       }
@@ -1648,7 +1648,7 @@
         "source": "rust-v2-adapter",
         "sourceInputId": "99999999-0000-4000-8000-00000000002c",
         "state": "completed",
-        "text": "The task was interrupted before it finished (deep_run_stopped). It may already have done part of the work, so nothing is retried or re-sent automatically. Tell me \"try again\" to retry it."
+        "text": "The task was interrupted before it finished. It is not restarted automatically, because part of the work may already be done. If a step was still running, an answer about it may still follow here. Write \"try again\" to run the task again."
        },
        "source_key": "final:99999999-0000-4000-8000-00000000002c"
       }
@@ -1827,7 +1827,7 @@
         "source": "rust-v2-adapter",
         "sourceInputId": "99999999-0000-4000-8000-000000000032",
         "state": "completed",
-        "text": "⏰ Daily report was interrupted before it finished (deep_run_failed). It may already have done part of its work, so it is not retried automatically. Its later scheduled runs are not affected; the operator was alerted."
+        "text": "⏰ Daily report was interrupted before it finished. It may already have done part of its work, so it is not retried automatically. Its later scheduled runs are not affected; the operator was alerted."
        },
        "source_key": "final:99999999-0000-4000-8000-000000000032"
       }
@@ -2648,7 +2648,7 @@
         "source": "rust-v2-adapter",
         "sourceInputId": "99999999-0000-4000-8000-00000000004c",
         "state": "completed",
-        "text": "Technical failure (deep_run_stopped): this message was not processed. The operator was alerted; resend it if it is urgent."
+        "text": "A technical problem kept this message from being processed. It is not retried automatically. The operator was alerted; resend it if it is urgent."
        },
        "source_key": "final:99999999-0000-4000-8000-00000000004c"
       }
@@ -5300,7 +5300,7 @@
         "source": "rust-v2-adapter",
         "sourceInputId": "99999999-0000-4000-8000-00000000006f",
         "state": "completed",
-        "text": "Technical failure (window_setup_failed): this message was not processed. The operator was alerted; resend it if it is urgent."
+        "text": "A technical problem kept this message from being processed. It is not retried automatically. The operator was alerted; resend it if it is urgent."
        },
        "source_key": "final:99999999-0000-4000-8000-00000000006f"
       }
@@ -5777,7 +5777,7 @@
         "source": "rust-v2-adapter",
         "sourceInputId": "99999999-0000-4000-8000-000000000079",
         "state": "completed",
-        "text": "Technical failure (window_setup_failed): this message was not processed. The operator was alerted; resend it if it is urgent."
+        "text": "A technical problem kept this message from being processed. It is not retried automatically. The operator was alerted; resend it if it is urgent."
        },
        "source_key": "final:99999999-0000-4000-8000-000000000079"
       }
@@ -6824,7 +6824,7 @@
         "source": "rust-v2-adapter",
         "sourceInputId": "99999999-0000-4000-8000-000000000091",
         "state": "completed",
-        "text": "Technical failure (window_setup_failed): this message was not processed. The operator was alerted; resend it if it is urgent."
+        "text": "A technical problem kept this message from being processed. It is not retried automatically. The operator was alerted; resend it if it is urgent."
        },
        "source_key": "final:99999999-0000-4000-8000-000000000091"
       }
@@ -7069,7 +7069,7 @@
         "source": "rust-v2-adapter",
         "sourceInputId": "99999999-0000-4000-8000-000000000096",
         "state": "completed",
-        "text": "The task was interrupted before it finished (window_setup_failed). It may already have done part of the work, so nothing is retried or re-sent automatically. Tell me \"try again\" to retry it."
+        "text": "The task was interrupted before it finished. It is not restarted automatically, because part of the work may already be done. If a step was still running, an answer about it may still follow here. Write \"try again\" to run the task again."
        },
        "source_key": "final:99999999-0000-4000-8000-000000000096"
       }
@@ -7384,7 +7384,7 @@
         "source": "rust-v2-adapter",
         "sourceInputId": "99999999-0000-4000-8000-00000000009b",
         "state": "completed",
-        "text": "Technical failure (window_setup_failed): this message was not processed. The operator was alerted; resend it if it is urgent."
+        "text": "A technical problem kept this message from being processed. It is not retried automatically. The operator was alerted; resend it if it is urgent."
        },
        "source_key": "final:99999999-0000-4000-8000-00000000009b"
       }
@@ -7576,7 +7576,7 @@
         "source": "rust-v2-adapter",
         "sourceInputId": "99999999-0000-4000-8000-0000000000a0",
         "state": "completed",
-        "text": "Görev bitmeden yarıda kesildi (window_setup_failed). İşin bir kısmını zaten yapmış olabilir, bu yüzden hiçbir şey otomatik olarak yeniden denenmiyor veya yeniden gönderilmiyor. Yeniden denemek için \"tekrar dene\" yaz."
+        "text": "Görev bitmeden yarıda kesildi. İşin bir kısmı zaten yapılmış olabileceği için otomatik olarak yeniden başlatılmıyor. Hâlâ çalışan bir adım varsa, onunla ilgili yanıt buraya yine de gelebilir. Görevi yeniden çalıştırmak için \"tekrar dene\" yaz."
        },
        "source_key": "final:99999999-0000-4000-8000-0000000000a0"
       }
@@ -7760,7 +7760,7 @@
         "source": "rust-v2-adapter",
         "sourceInputId": "99999999-0000-4000-8000-0000000000a5",
         "state": "completed",
-        "text": "Technical failure (window_setup_failed): this message was not processed. The operator was alerted; resend it if it is urgent."
+        "text": "A technical problem kept this message from being processed. It is not retried automatically. The operator was alerted; resend it if it is urgent."
        },
        "source_key": "final:99999999-0000-4000-8000-0000000000a5"
       }
@@ -7938,7 +7938,7 @@
         "source": "rust-v2-adapter",
         "sourceInputId": "99999999-0000-4000-8000-0000000000ab",
         "state": "completed",
-        "text": "The task was interrupted before it finished (window_setup_failed). It may already have done part of the work, so nothing is retried or re-sent automatically. Tell me \"try again\" to retry it."
+        "text": "The task was interrupted before it finished. It is not restarted automatically, because part of the work may already be done. If a step was still running, an answer about it may still follow here. Write \"try again\" to run the task again."
        },
        "source_key": "final:99999999-0000-4000-8000-0000000000ab"
       }
@@ -8303,7 +8303,7 @@
         "source": "rust-v2-adapter",
         "sourceInputId": "99999999-0000-4000-8000-0000000000b0",
         "state": "completed",
-        "text": "The task was interrupted before it finished (window_ended_without_deep). It may already have done part of the work, so nothing is retried or re-sent automatically. Tell me \"try again\" to retry it."
+        "text": "The task was interrupted before it finished. It is not restarted automatically, because part of the work may already be done. If a step was still running, an answer about it may still follow here. Write \"try again\" to run the task again."
        },
        "source_key": "final:99999999-0000-4000-8000-0000000000b0"
       }
@@ -8714,7 +8714,7 @@
         "source": "rust-v2-adapter",
         "sourceInputId": "99999999-0000-4000-8000-0000000000b5",
         "state": "completed",
-        "text": "Technical failure (upstream_refused:403): this message was not processed. The operator was alerted; resend it if it is urgent."
+        "text": "A technical problem kept this message from being processed. It is not retried automatically. The operator was alerted; resend it if it is urgent."
        },
        "source_key": "final:99999999-0000-4000-8000-0000000000b5"
       }
@@ -9277,7 +9277,7 @@
         "source": "rust-v2-adapter",
         "sourceInputId": "99999999-0000-4000-8000-0000000000bf",
         "state": "completed",
-        "text": "⏰ Wochenbericht ist fehlgeschlagen (timer_window_ended_without_run) und hat diesmal kein Ergebnis geliefert. Spätere geplante Läufe sind nicht betroffen; der Betreiber wurde benachrichtigt."
+        "text": "⏰ Wochenbericht ist fehlgeschlagen und hat diesmal kein Ergebnis geliefert. Spätere geplante Läufe sind nicht betroffen; der Betreiber wurde benachrichtigt."
        },
        "source_key": "final:99999999-0000-4000-8000-0000000000bf"
       }
@@ -9560,7 +9560,7 @@
         "role": "assistant",
         "source": "rust-v2-adapter",
         "state": "completed",
-        "text": "Görev bitmeden yarıda kesildi (deep_run_lost). İşin bir kısmını zaten yapmış olabilir, bu yüzden hiçbir şey otomatik olarak yeniden denenmiyor veya yeniden gönderilmiyor. Yeniden denemek için \"tekrar dene\" yaz."
+        "text": "Görev bitmeden yarıda kesildi. İşin bir kısmı zaten yapılmış olabileceği için otomatik olarak yeniden başlatılmıyor. Hâlâ çalışan bir adım varsa, onunla ilgili yanıt buraya yine de gelebilir. Görevi yeniden çalıştırmak için \"tekrar dene\" yaz."
        },
        "source_key": "final:99999999-0000-4000-8000-0000000000c9"
       }
@@ -12391,7 +12391,7 @@
         "source": "rust-v2-adapter",
         "sourceInputId": "99999999-0000-4000-8000-000000000117",
         "state": "completed",
-        "text": "Görev bitmeden yarıda kesildi (deep_run_stopped). İşin bir kısmını zaten yapmış olabilir, bu yüzden hiçbir şey otomatik olarak yeniden denenmiyor veya yeniden gönderilmiyor. Yeniden denemek için \"tekrar dene\" yaz."
+        "text": "Görev bitmeden yarıda kesildi. İşin bir kısmı zaten yapılmış olabileceği için otomatik olarak yeniden başlatılmıyor. Hâlâ çalışan bir adım varsa, onunla ilgili yanıt buraya yine de gelebilir. Görevi yeniden çalıştırmak için \"tekrar dene\" yaz."
        },
        "source_key": "final:99999999-0000-4000-8000-000000000117"
       }
@@ -12546,7 +12546,7 @@
         "source": "rust-v2-adapter",
         "sourceInputId": "99999999-0000-4000-8000-000000000120",
         "state": "completed",
-        "text": "The task was interrupted before it finished (deep_run_cancelled). It may already have done part of the work, so nothing is retried or re-sent automatically. Tell me \"try again\" to retry it."
+        "text": "The task was interrupted before it finished. It is not restarted automatically, because part of the work may already be done. If a step was still running, an answer about it may still follow here. Write \"try again\" to run the task again."
        },
        "source_key": "final:99999999-0000-4000-8000-000000000120"
       }
@@ -14284,7 +14284,7 @@
         "source": "rust-v2-adapter",
         "sourceInputId": "99999999-0000-4000-8000-000000000175",
         "state": "completed",
-        "text": "The task was interrupted before it finished (continuation_lineage_unknown). It may already have done part of the work, so nothing is retried or re-sent automatically. Tell me \"try again\" to retry it."
+        "text": "The task was interrupted before it finished. It is not restarted automatically, because part of the work may already be done. If a step was still running, an answer about it may still follow here. Write \"try again\" to run the task again."
        },
        "source_key": "final:99999999-0000-4000-8000-000000000175"
       }
@@ -15963,7 +15963,7 @@
         "source": "rust-v2-adapter",
         "sourceInputId": "99999999-0000-4000-8000-000000000197",
         "state": "completed",
-        "text": "Teknik hata (input_expired): bu mesaj işlenemedi. Operatöre bildirildi; acilse tekrar gönder."
+        "text": "Teknik bir sorun nedeniyle bu mesaj işlenemedi. Otomatik olarak yeniden denenmeyecek. Operatöre bildirildi; acilse tekrar gönder."
        },
        "source_key": "final:99999999-0000-4000-8000-000000000197"
       },
@@ -15999,7 +15999,7 @@
         "source": "rust-v2-adapter",
         "sourceInputId": "99999999-0000-4000-8000-0000000001a6",
         "state": "completed",
-        "text": "Teknik hata (input_expired): bu mesaj işlenemedi. Operatöre bildirildi; acilse tekrar gönder."
+        "text": "Teknik bir sorun nedeniyle bu mesaj işlenemedi. Otomatik olarak yeniden denenmeyecek. Operatöre bildirildi; acilse tekrar gönder."
        },
        "source_key": "final:99999999-0000-4000-8000-0000000001a6"
       },
@@ -16017,7 +16017,7 @@
         "source": "rust-v2-adapter",
         "sourceInputId": "99999999-0000-4000-8000-0000000001b5",
         "state": "completed",
-        "text": "Teknik hata (input_expired): bu mesaj işlenemedi. Operatöre bildirildi; acilse tekrar gönder."
+        "text": "Teknik bir sorun nedeniyle bu mesaj işlenemedi. Otomatik olarak yeniden denenmeyecek. Operatöre bildirildi; acilse tekrar gönder."
        },
        "source_key": "final:99999999-0000-4000-8000-0000000001b5"
       }

@@ -627,18 +627,18 @@
   },
   {
    "lang": "en",
-   "result": "Technical failure (%(reason)s): this message was not processed. The operator was alerted; resend it if it is urgent.",
-   "text": "Technical failure (%(reason)s): this message was not processed. The operator was alerted; resend it if it is urgent."
+   "result": "A technical problem kept this message from being processed%(cause)s. It is not retried automatically. The operator was alerted; resend it if it is urgent.",
+   "text": "A technical problem kept this message from being processed%(cause)s. It is not retried automatically. The operator was alerted; resend it if it is urgent."
   },
   {
    "lang": "tr",
-   "result": "Technical failure (%(reason)s): this message was not processed. The operator was alerted; resend it if it is urgent.",
-   "text": "Technical failure (%(reason)s): this message was not processed. The operator was alerted; resend it if it is urgent."
+   "result": "A technical problem kept this message from being processed%(cause)s. It is not retried automatically. The operator was alerted; resend it if it is urgent.",
+   "text": "A technical problem kept this message from being processed%(cause)s. It is not retried automatically. The operator was alerted; resend it if it is urgent."
   },
   {
    "lang": "de",
-   "result": "Technical failure (%(reason)s): this message was not processed. The operator was alerted; resend it if it is urgent.",
-   "text": "Technical failure (%(reason)s): this message was not processed. The operator was alerted; resend it if it is urgent."
+   "result": "A technical problem kept this message from being processed%(cause)s. It is not retried automatically. The operator was alerted; resend it if it is urgent.",
+   "text": "A technical problem kept this message from being processed%(cause)s. It is not retried automatically. The operator was alerted; resend it if it is urgent."
   },
   {
    "lang": "en",
@@ -657,48 +657,48 @@
   },
   {
    "lang": "en",
-   "result": "The task was interrupted before it finished (%(reason)s). It may already have done part of the work, so nothing is retried or re-sent automatically. Tell me \"try again\" to retry it.",
-   "text": "The task was interrupted before it finished (%(reason)s). It may already have done part of the work, so nothing is retried or re-sent automatically. Tell me \"try again\" to retry it."
+   "result": "The task was interrupted before it finished%(cause)s. It is not restarted automatically, because part of the work may already be done. If a step was still running, an answer about it may still follow here. Write \"try again\" to run the task again.",
+   "text": "The task was interrupted before it finished%(cause)s. It is not restarted automatically, because part of the work may already be done. If a step was still running, an answer about it may still follow here. Write \"try again\" to run the task again."
   },
   {
    "lang": "tr",
-   "result": "The task was interrupted before it finished (%(reason)s). It may already have done part of the work, so nothing is retried or re-sent automatically. Tell me \"try again\" to retry it.",
-   "text": "The task was interrupted before it finished (%(reason)s). It may already have done part of the work, so nothing is retried or re-sent automatically. Tell me \"try again\" to retry it."
+   "result": "The task was interrupted before it finished%(cause)s. It is not restarted automatically, because part of the work may already be done. If a step was still running, an answer about it may still follow here. Write \"try again\" to run the task again.",
+   "text": "The task was interrupted before it finished%(cause)s. It is not restarted automatically, because part of the work may already be done. If a step was still running, an answer about it may still follow here. Write \"try again\" to run the task again."
   },
   {
    "lang": "de",
-   "result": "The task was interrupted before it finished (%(reason)s). It may already have done part of the work, so nothing is retried or re-sent automatically. Tell me \"try again\" to retry it.",
-   "text": "The task was interrupted before it finished (%(reason)s). It may already have done part of the work, so nothing is retried or re-sent automatically. Tell me \"try again\" to retry it."
+   "result": "The task was interrupted before it finished%(cause)s. It is not restarted automatically, because part of the work may already be done. If a step was still running, an answer about it may still follow here. Write \"try again\" to run the task again.",
+   "text": "The task was interrupted before it finished%(cause)s. It is not restarted automatically, because part of the work may already be done. If a step was still running, an answer about it may still follow here. Write \"try again\" to run the task again."
   },
   {
    "lang": "en",
-   "result": "⏰ %(label)s was interrupted before it finished (%(reason)s). It may already have done part of its work, so it is not retried automatically. Its later scheduled runs are not affected; the operator was alerted.",
-   "text": "⏰ %(label)s was interrupted before it finished (%(reason)s). It may already have done part of its work, so it is not retried automatically. Its later scheduled runs are not affected; the operator was alerted."
+   "result": "⏰ %(label)s was interrupted before it finished%(cause)s. It may already have done part of its work, so it is not retried automatically. Its later scheduled runs are not affected; the operator was alerted.",
+   "text": "⏰ %(label)s was interrupted before it finished%(cause)s. It may already have done part of its work, so it is not retried automatically. Its later scheduled runs are not affected; the operator was alerted."
   },
   {
    "lang": "tr",
-   "result": "⏰ %(label)s was interrupted before it finished (%(reason)s). It may already have done part of its work, so it is not retried automatically. Its later scheduled runs are not affected; the operator was alerted.",
-   "text": "⏰ %(label)s was interrupted before it finished (%(reason)s). It may already have done part of its work, so it is not retried automatically. Its later scheduled runs are not affected; the operator was alerted."
+   "result": "⏰ %(label)s was interrupted before it finished%(cause)s. It may already have done part of its work, so it is not retried automatically. Its later scheduled runs are not affected; the operator was alerted.",
+   "text": "⏰ %(label)s was interrupted before it finished%(cause)s. It may already have done part of its work, so it is not retried automatically. Its later scheduled runs are not affected; the operator was alerted."
   },
   {
    "lang": "de",
-   "result": "⏰ %(label)s was interrupted before it finished (%(reason)s). It may already have done part of its work, so it is not retried automatically. Its later scheduled runs are not affected; the operator was alerted.",
-   "text": "⏰ %(label)s was interrupted before it finished (%(reason)s). It may already have done part of its work, so it is not retried automatically. Its later scheduled runs are not affected; the operator was alerted."
+   "result": "⏰ %(label)s was interrupted before it finished%(cause)s. It may already have done part of its work, so it is not retried automatically. Its later scheduled runs are not affected; the operator was alerted.",
+   "text": "⏰ %(label)s was interrupted before it finished%(cause)s. It may already have done part of its work, so it is not retried automatically. Its later scheduled runs are not affected; the operator was alerted."
   },
   {
    "lang": "en",
-   "result": "⏰ %(label)s failed (%(reason)s) and produced no result this time. Its later scheduled runs are not affected; the operator was alerted.",
-   "text": "⏰ %(label)s failed (%(reason)s) and produced no result this time. Its later scheduled runs are not affected; the operator was alerted."
+   "result": "⏰ %(label)s failed%(cause)s and produced no result this time. Its later scheduled runs are not affected; the operator was alerted.",
+   "text": "⏰ %(label)s failed%(cause)s and produced no result this time. Its later scheduled runs are not affected; the operator was alerted."
   },
   {
    "lang": "tr",
-   "result": "⏰ %(label)s failed (%(reason)s) and produced no result this time. Its later scheduled runs are not affected; the operator was alerted.",
-   "text": "⏰ %(label)s failed (%(reason)s) and produced no result this time. Its later scheduled runs are not affected; the operator was alerted."
+   "result": "⏰ %(label)s failed%(cause)s and produced no result this time. Its later scheduled runs are not affected; the operator was alerted.",
+   "text": "⏰ %(label)s failed%(cause)s and produced no result this time. Its later scheduled runs are not affected; the operator was alerted."
   },
   {
    "lang": "de",
-   "result": "⏰ %(label)s failed (%(reason)s) and produced no result this time. Its later scheduled runs are not affected; the operator was alerted.",
-   "text": "⏰ %(label)s failed (%(reason)s) and produced no result this time. Its later scheduled runs are not affected; the operator was alerted."
+   "result": "⏰ %(label)s failed%(cause)s and produced no result this time. Its later scheduled runs are not affected; the operator was alerted.",
+   "text": "⏰ %(label)s failed%(cause)s and produced no result this time. Its later scheduled runs are not affected; the operator was alerted."
   },
   {
    "lang": "en",
@@ -957,18 +957,18 @@
   },
   {
    "lang": "en",
-   "result": "I cannot confirm that this task is still running (%(state)s, %(minutes)d minutes so far). The result is still pending, and the operator was alerted.",
-   "text": "I cannot confirm that this task is still running (%(state)s, %(minutes)d minutes so far). The result is still pending, and the operator was alerted."
+   "result": "I cannot confirm that this task is still running (%(minutes)d minutes so far). The result is still pending, and the operator was alerted.",
+   "text": "I cannot confirm that this task is still running (%(minutes)d minutes so far). The result is still pending, and the operator was alerted."
   },
   {
    "lang": "tr",
-   "result": "I cannot confirm that this task is still running (%(state)s, %(minutes)d minutes so far). The result is still pending, and the operator was alerted.",
-   "text": "I cannot confirm that this task is still running (%(state)s, %(minutes)d minutes so far). The result is still pending, and the operator was alerted."
+   "result": "I cannot confirm that this task is still running (%(minutes)d minutes so far). The result is still pending, and the operator was alerted.",
+   "text": "I cannot confirm that this task is still running (%(minutes)d minutes so far). The result is still pending, and the operator was alerted."
   },
   {
    "lang": "de",
-   "result": "I cannot confirm that this task is still running (%(state)s, %(minutes)d minutes so far). The result is still pending, and the operator was alerted.",
-   "text": "I cannot confirm that this task is still running (%(state)s, %(minutes)d minutes so far). The result is still pending, and the operator was alerted."
+   "result": "I cannot confirm that this task is still running (%(minutes)d minutes so far). The result is still pending, and the operator was alerted.",
+   "text": "I cannot confirm that this task is still running (%(minutes)d minutes so far). The result is still pending, and the operator was alerted."
   },
   {
    "lang": "en",
@@ -1137,182 +1137,110 @@
  ],
  "refusal": [
   {
+   "cause": " (stopped by a model-capacity error)",
    "lang": "en",
-   "reason": "window_refused",
    "technical": true,
-   "text": "Technical failure (window_refused): this message was not processed. The operator was alerted; resend it if it is urgent."
+   "text": "A technical problem kept this message from being processed (stopped by a model-capacity error). It is not retried automatically. The operator was alerted; resend it if it is urgent."
   },
   {
+   "cause": " (stopped by a model-capacity error)",
    "lang": "tr",
-   "reason": "window_refused",
    "technical": true,
-   "text": "Teknik hata (window_refused): bu mesaj işlenemedi. Operatöre bildirildi; acilse tekrar gönder."
+   "text": "Teknik bir sorun nedeniyle bu mesaj işlenemedi (stopped by a model-capacity error). Otomatik olarak yeniden denenmeyecek. Operatöre bildirildi; acilse tekrar gönder."
   },
   {
+   "cause": " (stopped by a model-capacity error)",
    "lang": "de",
-   "reason": "window_refused",
    "technical": true,
-   "text": "Technischer Fehler (window_refused): Diese Nachricht wurde nicht verarbeitet. Der Betreiber wurde benachrichtigt; sende sie erneut, falls es dringend ist."
+   "text": "Wegen eines technischen Problems wurde diese Nachricht nicht verarbeitet (stopped by a model-capacity error). Sie wird nicht automatisch wiederholt. Der Betreiber wurde benachrichtigt; sende sie erneut, falls es dringend ist."
   },
   {
+   "cause": " (stopped by a model-capacity error)",
    "lang": "en",
-   "reason": "window_refused",
    "technical": false,
    "text": "I received your message, but a technical problem kept me from answering it. I have reported it to the operator."
   },
   {
+   "cause": " (stopped by a model-capacity error)",
    "lang": "tr",
-   "reason": "window_refused",
    "technical": false,
    "text": "Mesajınızı aldım ama teknik bir sorun nedeniyle yanıt veremedim; konuyu operatöre ilettim."
   },
   {
+   "cause": " (stopped by a model-capacity error)",
    "lang": "de",
-   "reason": "window_refused",
    "technical": false,
    "text": "Deine Nachricht ist angekommen, aber wegen eines technischen Problems konnte ich sie nicht beantworten. Ich habe es an den Betreiber weitergegeben."
   },
   {
+   "cause": " (Zeitüberschreitung — ✓)",
    "lang": "en",
-   "reason": "upstream_refused:422",
    "technical": true,
-   "text": "Technical failure (upstream_refused:422): this message was not processed. The operator was alerted; resend it if it is urgent."
+   "text": "A technical problem kept this message from being processed (Zeitüberschreitung — ✓). It is not retried automatically. The operator was alerted; resend it if it is urgent."
   },
   {
+   "cause": " (Zeitüberschreitung — ✓)",
    "lang": "tr",
-   "reason": "upstream_refused:422",
    "technical": true,
-   "text": "Teknik hata (upstream_refused:422): bu mesaj işlenemedi. Operatöre bildirildi; acilse tekrar gönder."
+   "text": "Teknik bir sorun nedeniyle bu mesaj işlenemedi (Zeitüberschreitung — ✓). Otomatik olarak yeniden denenmeyecek. Operatöre bildirildi; acilse tekrar gönder."
   },
   {
+   "cause": " (Zeitüberschreitung — ✓)",
    "lang": "de",
-   "reason": "upstream_refused:422",
    "technical": true,
-   "text": "Technischer Fehler (upstream_refused:422): Diese Nachricht wurde nicht verarbeitet. Der Betreiber wurde benachrichtigt; sende sie erneut, falls es dringend ist."
+   "text": "Wegen eines technischen Problems wurde diese Nachricht nicht verarbeitet (Zeitüberschreitung — ✓). Sie wird nicht automatisch wiederholt. Der Betreiber wurde benachrichtigt; sende sie erneut, falls es dringend ist."
   },
   {
+   "cause": " (Zeitüberschreitung — ✓)",
    "lang": "en",
-   "reason": "upstream_refused:422",
    "technical": false,
    "text": "I received your message, but a technical problem kept me from answering it. I have reported it to the operator."
   },
   {
+   "cause": " (Zeitüberschreitung — ✓)",
    "lang": "tr",
-   "reason": "upstream_refused:422",
    "technical": false,
    "text": "Mesajınızı aldım ama teknik bir sorun nedeniyle yanıt veremedim; konuyu operatöre ilettim."
   },
   {
+   "cause": " (Zeitüberschreitung — ✓)",
    "lang": "de",
-   "reason": "upstream_refused:422",
    "technical": false,
    "text": "Deine Nachricht ist angekommen, aber wegen eines technischen Problems konnte ich sie nicht beantworten. Ich habe es an den Betreiber weitergegeben."
   },
   {
+   "cause": "",
    "lang": "en",
-   "reason": "deep_run_failed:provider",
    "technical": true,
-   "text": "Technical failure (deep_run_failed:provider): this message was not processed. The operator was alerted; resend it if it is urgent."
+   "text": "A technical problem kept this message from being processed. It is not retried automatically. The operator was alerted; resend it if it is urgent."
   },
   {
+   "cause": "",
    "lang": "tr",
-   "reason": "deep_run_failed:provider",
    "technical": true,
-   "text": "Teknik hata (deep_run_failed:provider): bu mesaj işlenemedi. Operatöre bildirildi; acilse tekrar gönder."
+   "text": "Teknik bir sorun nedeniyle bu mesaj işlenemedi. Otomatik olarak yeniden denenmeyecek. Operatöre bildirildi; acilse tekrar gönder."
   },
   {
+   "cause": "",
    "lang": "de",
-   "reason": "deep_run_failed:provider",
    "technical": true,
-   "text": "Technischer Fehler (deep_run_failed:provider): Diese Nachricht wurde nicht verarbeitet. Der Betreiber wurde benachrichtigt; sende sie erneut, falls es dringend ist."
+   "text": "Wegen eines technischen Problems wurde diese Nachricht nicht verarbeitet. Sie wird nicht automatisch wiederholt. Der Betreiber wurde benachrichtigt; sende sie erneut, falls es dringend ist."
   },
   {
+   "cause": "",
    "lang": "en",
-   "reason": "deep_run_failed:provider",
    "technical": false,
    "text": "I received your message, but a technical problem kept me from answering it. I have reported it to the operator."
   },
   {
+   "cause": "",
    "lang": "tr",
-   "reason": "deep_run_failed:provider",
    "technical": false,
    "text": "Mesajınızı aldım ama teknik bir sorun nedeniyle yanıt veremedim; konuyu operatöre ilettim."
   },
   {
+   "cause": "",
    "lang": "de",
-   "reason": "deep_run_failed:provider",
-   "technical": false,
-   "text": "Deine Nachricht ist angekommen, aber wegen eines technischen Problems konnte ich sie nicht beantworten. Ich habe es an den Betreiber weitergegeben."
-  },
-  {
-   "lang": "en",
-   "reason": "Zeitüberschreitung — ✓",
-   "technical": true,
-   "text": "Technical failure (Zeitüberschreitung — ✓): this message was not processed. The operator was alerted; resend it if it is urgent."
-  },
-  {
-   "lang": "tr",
-   "reason": "Zeitüberschreitung — ✓",
-   "technical": true,
-   "text": "Teknik hata (Zeitüberschreitung — ✓): bu mesaj işlenemedi. Operatöre bildirildi; acilse tekrar gönder."
-  },
-  {
-   "lang": "de",
-   "reason": "Zeitüberschreitung — ✓",
-   "technical": true,
-   "text": "Technischer Fehler (Zeitüberschreitung — ✓): Diese Nachricht wurde nicht verarbeitet. Der Betreiber wurde benachrichtigt; sende sie erneut, falls es dringend ist."
-  },
-  {
-   "lang": "en",
-   "reason": "Zeitüberschreitung — ✓",
-   "technical": false,
-   "text": "I received your message, but a technical problem kept me from answering it. I have reported it to the operator."
-  },
-  {
-   "lang": "tr",
-   "reason": "Zeitüberschreitung — ✓",
-   "technical": false,
-   "text": "Mesajınızı aldım ama teknik bir sorun nedeniyle yanıt veremedim; konuyu operatöre ilettim."
-  },
-  {
-   "lang": "de",
-   "reason": "Zeitüberschreitung — ✓",
-   "technical": false,
-   "text": "Deine Nachricht ist angekommen, aber wegen eines technischen Problems konnte ich sie nicht beantworten. Ich habe es an den Betreiber weitergegeben."
-  },
-  {
-   "lang": "en",
-   "reason": "",
-   "technical": true,
-   "text": "Technical failure (): this message was not processed. The operator was alerted; resend it if it is urgent."
-  },
-  {
-   "lang": "tr",
-   "reason": "",
-   "technical": true,
-   "text": "Teknik hata (): bu mesaj işlenemedi. Operatöre bildirildi; acilse tekrar gönder."
-  },
-  {
-   "lang": "de",
-   "reason": "",
-   "technical": true,
-   "text": "Technischer Fehler (): Diese Nachricht wurde nicht verarbeitet. Der Betreiber wurde benachrichtigt; sende sie erneut, falls es dringend ist."
-  },
-  {
-   "lang": "en",
-   "reason": "",
-   "technical": false,
-   "text": "I received your message, but a technical problem kept me from answering it. I have reported it to the operator."
-  },
-  {
-   "lang": "tr",
-   "reason": "",
-   "technical": false,
-   "text": "Mesajınızı aldım ama teknik bir sorun nedeniyle yanıt veremedim; konuyu operatöre ilettim."
-  },
-  {
-   "lang": "de",
-   "reason": "",
    "technical": false,
    "text": "Deine Nachricht ist angekommen, aber wegen eines technischen Problems konnte ich sie nicht beantworten. Ich habe es an den Betreiber weitergegeben."
   }
@@ -1340,7 +1268,7 @@
    "name": "owner_technical_tr",
    "refusal": "upstream_refused:422",
    "technical": true,
-   "text": "Teknik hata (upstream_refused:422): bu mesaj işlenemedi. Operatöre bildirildi; acilse tekrar gönder."
+   "text": "Teknik bir sorun nedeniyle bu mesaj işlenemedi. Otomatik olarak yeniden denenmeyecek. Operatöre bildirildi; acilse tekrar gönder."
   },
   {
    "input": {
@@ -1352,7 +1280,7 @@
    "name": "roleless_owner_only_de",
    "refusal": "window_setup_failed",
    "technical": true,
-   "text": "Technischer Fehler (window_setup_failed): Diese Nachricht wurde nicht verarbeitet. Der Betreiber wurde benachrichtigt; sende sie erneut, falls es dringend ist."
+   "text": "Wegen eines technischen Problems wurde diese Nachricht nicht verarbeitet. Sie wird nicht automatisch wiederholt. Der Betreiber wurde benachrichtigt; sende sie erneut, falls es dringend ist."
   },
   {
    "input": {
@@ -1392,7 +1320,7 @@
    "name": "v1_owner_technical",
    "refusal": "intake_receipt",
    "technical": true,
-   "text": "Technical failure (intake_receipt): this message was not processed. The operator was alerted; resend it if it is urgent."
+   "text": "A technical problem kept this message from being processed. It is not retried automatically. The operator was alerted; resend it if it is urgent."
   },
   {
    "input": {
@@ -1404,7 +1332,7 @@
    "name": "withheld_reason_owner",
    "refusal": "execution_requires_review",
    "technical": true,
-   "text": "Die Aufgabe wurde vor dem Abschluss unterbrochen (execution_requires_review). Sie hat womöglich schon einen Teil erledigt, deshalb wird nichts automatisch wiederholt oder erneut gesendet. Schreib \"nochmal versuchen\", um sie erneut auszuführen."
+   "text": "Die Aufgabe wurde vor dem Abschluss unterbrochen. Sie wird nicht automatisch neu gestartet, weil ein Teil womöglich schon erledigt ist. Falls ein Schritt noch lief, kann hier noch eine Antwort dazu folgen. Schreib \"nochmal versuchen\", um die Aufgabe erneut auszuführen."
   },
   {
    "input": {
@@ -1437,7 +1365,7 @@
    "name": "withheld_continued_owner_chat_tr",
    "refusal": "deep_run_cancelled",
    "technical": true,
-   "text": "Görev bitmeden yarıda kesildi (deep_run_cancelled). İşin bir kısmını zaten yapmış olabilir, bu yüzden hiçbir şey otomatik olarak yeniden denenmiyor veya yeniden gönderilmiyor. Yeniden denemek için \"tekrar dene\" yaz."
+   "text": "Görev bitmeden yarıda kesildi. İşin bir kısmı zaten yapılmış olabileceği için otomatik olarak yeniden başlatılmıyor. Hâlâ çalışan bir adım varsa, onunla ilgili yanıt buraya yine de gelebilir. Görevi yeniden çalıştırmak için \"tekrar dene\" yaz."
   },
   {
    "input": {
@@ -1465,7 +1393,7 @@
    "name": "timer_failure_de",
    "refusal": "deep_run_failed:provider",
    "technical": true,
-   "text": "⏰ Günlük rapor 🌅 ist fehlgeschlagen (deep_run_failed:provider) und hat diesmal kein Ergebnis geliefert. Spätere geplante Läufe sind nicht betroffen; der Betreiber wurde benachrichtigt."
+   "text": "⏰ Günlük rapor 🌅 ist fehlgeschlagen und hat diesmal kein Ergebnis geliefert. Spätere geplante Läufe sind nicht betroffen; der Betreiber wurde benachrichtigt."
   },
   {
    "input": {
@@ -1483,7 +1411,7 @@
    "name": "timer_interrupted_default_label",
    "refusal": "window_ended_without_deep",
    "technical": true,
-   "text": "⏰ Scheduled task bitmeden yarıda kesildi (window_ended_without_deep). İşinin bir kısmını zaten yapmış olabilir, bu yüzden otomatik olarak yeniden denenmiyor. Sonraki planlı çalışmalar etkilenmez; operatöre bildirildi."
+   "text": "⏰ Scheduled task bitmeden yarıda kesildi. İşinin bir kısmını zaten yapmış olabilir, bu yüzden otomatik olarak yeniden denenmiyor. Sonraki planlı çalışmalar etkilenmez; operatöre bildirildi."
   },
   {
    "input": {
@@ -1497,7 +1425,7 @@
    "name": "timer_empty_label",
    "refusal": "window_refused",
    "technical": true,
-   "text": "⏰ Scheduled task failed (window_refused) and produced no result this time. Its later scheduled runs are not affected; the operator was alerted."
+   "text": "⏰ Scheduled task failed and produced no result this time. Its later scheduled runs are not affected; the operator was alerted."
   },
   {
    "input": {
@@ -1514,7 +1442,7 @@
    "name": "timer_post_generic",
    "refusal": "window_refused",
    "technical": true,
-   "text": "Teknik hata (window_refused): bu mesaj işlenemedi. Operatöre bildirildi; acilse tekrar gönder."
+   "text": "Teknik bir sorun nedeniyle bu mesaj işlenemedi. Otomatik olarak yeniden denenmeyecek. Operatöre bildirildi; acilse tekrar gönder."
   },
   {
    "input": {
@@ -1532,7 +1460,7 @@
    "name": "timer_digest_withheld",
    "refusal": "window_refused",
    "technical": true,
-   "text": "Die Aufgabe wurde vor dem Abschluss unterbrochen (window_refused). Sie hat womöglich schon einen Teil erledigt, deshalb wird nichts automatisch wiederholt oder erneut gesendet. Schreib \"nochmal versuchen\", um sie erneut auszuführen."
+   "text": "Die Aufgabe wurde vor dem Abschluss unterbrochen. Sie wird nicht automatisch neu gestartet, weil ein Teil womöglich schon erledigt ist. Falls ein Schritt noch lief, kann hier noch eine Antwort dazu folgen. Schreib \"nochmal versuchen\", um die Aufgabe erneut auszuführen."
   },
   {
    "input": {
@@ -1567,7 +1495,7 @@
    "name": "setup_exhausted_withheld_owner",
    "refusal": "window_setup_failed",
    "technical": true,
-   "text": "The task was interrupted before it finished (window_setup_failed). It may already have done part of the work, so nothing is retried or re-sent automatically. Tell me \"try again\" to retry it."
+   "text": "The task was interrupted before it finished. It is not restarted automatically, because part of the work may already be done. If a step was still running, an answer about it may still follow here. Write \"try again\" to run the task again."
   },
   {
    "input": {
@@ -1587,7 +1515,7 @@
    "name": "setup_exhausted_timer",
    "refusal": "window_setup_failed",
    "technical": true,
-   "text": "⏰ Weekly failed (window_setup_failed) and produced no result this time. Its later scheduled runs are not affected; the operator was alerted."
+   "text": "⏰ Weekly failed and produced no result this time. Its later scheduled runs are not affected; the operator was alerted."
   },
   {
    "input": {
@@ -1601,7 +1529,7 @@
    "name": "steered_and_carried_owner",
    "refusal": "deep_run_failed:provider",
    "technical": true,
-   "text": "Technical failure (deep_run_failed:provider): this message was not processed. The operator was alerted; resend it if it is urgent.\n\nThis also covers the 3 message(s) you sent while it was running."
+   "text": "A technical problem kept this message from being processed. It is not retried automatically. The operator was alerted; resend it if it is urgent.\n\nThis also covers the 3 message(s) you sent while it was running."
   },
   {
    "input": {
@@ -1779,8 +1707,7 @@
     "notice": {
      "template": "activity_missing",
      "values": {
-      "minutes": 31,
-      "state": "çalışmıyor"
+      "minutes": 31
      }
     },
     "reason": "window_refused",
@@ -1791,7 +1718,7 @@
    "name": "notice_template_values",
    "refusal": "window_refused",
    "technical": true,
-   "text": "Bu görevin hâlâ çalıştığını doğrulayamıyorum (çalışmıyor, şu ana kadar 31 dakika). Sonuç hâlâ bekleniyor; operatöre bildirildi."
+   "text": "Bu görevin hâlâ çalıştığını doğrulayamıyorum (şu ana kadar 31 dakika). Sonuç hâlâ bekleniyor; operatöre bildirildi."
   },
   {
    "input": {
@@ -1804,7 +1731,7 @@
    "name": "capacity_owner_tr",
    "refusal": "deep_run_failed:provider",
    "technical": true,
-   "text": "Teknik hata (model kapasite hatası nedeniyle durdu): bu mesaj işlenemedi. Operatöre bildirildi; acilse tekrar gönder."
+   "text": "Teknik bir sorun nedeniyle bu mesaj işlenemedi (model kapasite hatası nedeniyle durdu). Otomatik olarak yeniden denenmeyecek. Operatöre bildirildi; acilse tekrar gönder."
   },
   {
    "input": {
@@ -1817,7 +1744,7 @@
    "name": "capacity_non_deep_reason",
    "refusal": "window_refused",
    "technical": true,
-   "text": "Technical failure (window_refused): this message was not processed. The operator was alerted; resend it if it is urgent."
+   "text": "A technical problem kept this message from being processed. It is not retried automatically. The operator was alerted; resend it if it is urgent."
   },
   {
    "input": {
@@ -1848,7 +1775,7 @@
    "name": "capacity_withheld_owner_en",
    "refusal": "deep_run_cancelled",
    "technical": true,
-   "text": "The task was interrupted before it finished (stopped by a model-capacity error). It may already have done part of the work, so nothing is retried or re-sent automatically. Tell me \"try again\" to retry it."
+   "text": "The task was interrupted before it finished (stopped by a model-capacity error). It is not restarted automatically, because part of the work may already be done. If a step was still running, an answer about it may still follow here. Write \"try again\" to run the task again."
   },
   {
    "input": {
@@ -1873,7 +1800,7 @@
    "name": "long_reason_truncated",
    "refusal": "deep_run_failed:ğüş✓ğüş✓ğüş✓ğüş✓ğüş✓ğüş✓ğüş✓ğüş✓ğüş✓ğüş✓ğüş✓ğüş✓ğüş✓ğüş✓ğüş✓ğüş✓ğüş✓ğüş✓ğüş✓ğüş✓ğüş✓ğüş✓ğüş✓ğüş✓ğüş✓ğüş✓ğüş✓ğüş✓ğüş✓ğüş✓ğüş✓ğüş✓ğüş✓ğüş✓ğüş✓ğüş✓ğüş✓ğüş✓ğüş✓ğüş✓ğüş✓ğüş✓ğüş✓ğüş✓ğüş✓ğüş✓",
    "technical": true,
-   "text": "Technical failure (deep_run_failed:ğüş✓ğüş✓ğüş✓ğüş✓ğüş✓ğüş✓ğüş✓ğüş✓ğüş✓ğüş✓ğüş✓ğüş✓ğüş✓ğüş✓ğüş✓ğüş✓ğüş✓ğüş✓ğüş✓ğüş✓ğüş✓ğüş✓ğüş✓ğüş✓ğüş✓ğüş✓ğüş✓ğüş✓ğüş✓ğüş✓ğüş✓ğüş✓ğüş✓ğüş✓ğüş✓ğüş✓ğüş✓ğüş✓ğüş✓ğüş✓ğüş✓ğüş✓ğüş✓ğüş✓ğüş✓ğüş✓): this message was not processed. The operator was alerted; resend it if it is urgent."
+   "text": "A technical problem kept this message from being processed. It is not retried automatically. The operator was alerted; resend it if it is urgent."
   },
   {
    "input": {
@@ -1885,7 +1812,7 @@
    "name": "empty_reason",
    "refusal": "refused",
    "technical": true,
-   "text": "Technischer Fehler (refused): Diese Nachricht wurde nicht verarbeitet. Der Betreiber wurde benachrichtigt; sende sie erneut, falls es dringend ist."
+   "text": "Wegen eines technischen Problems wurde diese Nachricht nicht verarbeitet. Sie wird nicht automatisch wiederholt. Der Betreiber wurde benachrichtigt; sende sie erneut, falls es dringend ist."
   },
   {
    "input": {
@@ -1902,7 +1829,7 @@
    "name": "own_text_beats_chat",
    "refusal": "window_refused",
    "technical": true,
-   "text": "Technischer Fehler (window_refused): Diese Nachricht wurde nicht verarbeitet. Der Betreiber wurde benachrichtigt; sende sie erneut, falls es dringend ist."
+   "text": "Wegen eines technischen Problems wurde diese Nachricht nicht verarbeitet. Sie wird nicht automatisch wiederholt. Der Betreiber wurde benachrichtigt; sende sie erneut, falls es dringend ist."
   },
   {
    "input": {
@@ -1919,7 +1846,7 @@
    "name": "timer_text_ignored",
    "refusal": "window_refused",
    "technical": true,
-   "text": "⏰ T başarısız oldu (window_refused) ve bu sefer sonuç üretmedi. Sonraki planlı çalışmalar etkilenmez; operatöre bildirildi."
+   "text": "⏰ T başarısız oldu ve bu sefer sonuç üretmedi. Sonraki planlı çalışmalar etkilenmez; operatöre bildirildi."
   }
  ],
  "remember": [
@@ -2156,51 +2083,51 @@
   {
    "lang": "en",
    "template": "failure_owner",
-   "text": "Technical failure (deep_run_failed:provider): this message was not processed. The operator was alerted; resend it if it is urgent.",
+   "text": "A technical problem kept this message from being processed (stopped by a model-capacity error). It is not retried automatically. The operator was alerted; resend it if it is urgent.",
    "values": {
-    "reason": "deep_run_failed:provider"
+    "cause": " (stopped by a model-capacity error)"
    }
   },
   {
    "lang": "tr",
    "template": "failure_owner",
-   "text": "Teknik hata (deep_run_failed:provider): bu mesaj işlenemedi. Operatöre bildirildi; acilse tekrar gönder.",
+   "text": "Teknik bir sorun nedeniyle bu mesaj işlenemedi (stopped by a model-capacity error). Otomatik olarak yeniden denenmeyecek. Operatöre bildirildi; acilse tekrar gönder.",
    "values": {
-    "reason": "deep_run_failed:provider"
+    "cause": " (stopped by a model-capacity error)"
    }
   },
   {
    "lang": "de",
    "template": "failure_owner",
-   "text": "Technischer Fehler (deep_run_failed:provider): Diese Nachricht wurde nicht verarbeitet. Der Betreiber wurde benachrichtigt; sende sie erneut, falls es dringend ist.",
+   "text": "Wegen eines technischen Problems wurde diese Nachricht nicht verarbeitet (stopped by a model-capacity error). Sie wird nicht automatisch wiederholt. Der Betreiber wurde benachrichtigt; sende sie erneut, falls es dringend ist.",
    "values": {
-    "reason": "deep_run_failed:provider"
+    "cause": " (stopped by a model-capacity error)"
    }
   },
   {
    "lang": "en",
    "template": "failure_owner",
-   "text": "Technical failure (zaman aşımı — Straße ✓ 🚀): this message was not processed. The operator was alerted; resend it if it is urgent.",
+   "text": "A technical problem kept this message from being processed (zaman aşımı — Straße ✓ 🚀). It is not retried automatically. The operator was alerted; resend it if it is urgent.",
    "values": {
-    "reason": "zaman aşımı — Straße ✓ 🚀",
+    "cause": " (zaman aşımı — Straße ✓ 🚀)",
     "unused": "ignored"
    }
   },
   {
    "lang": "tr",
    "template": "failure_owner",
-   "text": "Teknik hata (zaman aşımı — Straße ✓ 🚀): bu mesaj işlenemedi. Operatöre bildirildi; acilse tekrar gönder.",
+   "text": "Teknik bir sorun nedeniyle bu mesaj işlenemedi (zaman aşımı — Straße ✓ 🚀). Otomatik olarak yeniden denenmeyecek. Operatöre bildirildi; acilse tekrar gönder.",
    "values": {
-    "reason": "zaman aşımı — Straße ✓ 🚀",
+    "cause": " (zaman aşımı — Straße ✓ 🚀)",
     "unused": "ignored"
    }
   },
   {
    "lang": "de",
    "template": "failure_owner",
-   "text": "Technischer Fehler (zaman aşımı — Straße ✓ 🚀): Diese Nachricht wurde nicht verarbeitet. Der Betreiber wurde benachrichtigt; sende sie erneut, falls es dringend ist.",
+   "text": "Wegen eines technischen Problems wurde diese Nachricht nicht verarbeitet (zaman aşımı — Straße ✓ 🚀). Sie wird nicht automatisch wiederholt. Der Betreiber wurde benachrichtigt; sende sie erneut, falls es dringend ist.",
    "values": {
-    "reason": "zaman aşımı — Straße ✓ 🚀",
+    "cause": " (zaman aşımı — Straße ✓ 🚀)",
     "unused": "ignored"
    }
   },
@@ -2264,79 +2191,79 @@
   {
    "lang": "en",
    "template": "interrupted_owner",
-   "text": "The task was interrupted before it finished (deep_run_failed:provider). It may already have done part of the work, so nothing is retried or re-sent automatically. Tell me \"try again\" to retry it.",
+   "text": "The task was interrupted before it finished (stopped by a model-capacity error). It is not restarted automatically, because part of the work may already be done. If a step was still running, an answer about it may still follow here. Write \"try again\" to run the task again.",
    "values": {
-    "reason": "deep_run_failed:provider"
+    "cause": " (stopped by a model-capacity error)"
    }
   },
   {
    "lang": "tr",
    "template": "interrupted_owner",
-   "text": "Görev bitmeden yarıda kesildi (deep_run_failed:provider). İşin bir kısmını zaten yapmış olabilir, bu yüzden hiçbir şey otomatik olarak yeniden denenmiyor veya yeniden gönderilmiyor. Yeniden denemek için \"tekrar dene\" yaz.",
+   "text": "Görev bitmeden yarıda kesildi (stopped by a model-capacity error). İşin bir kısmı zaten yapılmış olabileceği için otomatik olarak yeniden başlatılmıyor. Hâlâ çalışan bir adım varsa, onunla ilgili yanıt buraya yine de gelebilir. Görevi yeniden çalıştırmak için \"tekrar dene\" yaz.",
    "values": {
-    "reason": "deep_run_failed:provider"
+    "cause": " (stopped by a model-capacity error)"
    }
   },
   {
    "lang": "de",
    "template": "interrupted_owner",
-   "text": "Die Aufgabe wurde vor dem Abschluss unterbrochen (deep_run_failed:provider). Sie hat womöglich schon einen Teil erledigt, deshalb wird nichts automatisch wiederholt oder erneut gesendet. Schreib \"nochmal versuchen\", um sie erneut auszuführen.",
+   "text": "Die Aufgabe wurde vor dem Abschluss unterbrochen (stopped by a model-capacity error). Sie wird nicht automatisch neu gestartet, weil ein Teil womöglich schon erledigt ist. Falls ein Schritt noch lief, kann hier noch eine Antwort dazu folgen. Schreib \"nochmal versuchen\", um die Aufgabe erneut auszuführen.",
    "values": {
-    "reason": "deep_run_failed:provider"
+    "cause": " (stopped by a model-capacity error)"
    }
   },
   {
    "lang": "en",
    "template": "interrupted_owner",
-   "text": "The task was interrupted before it finished (zaman aşımı — Straße ✓ 🚀). It may already have done part of the work, so nothing is retried or re-sent automatically. Tell me \"try again\" to retry it.",
+   "text": "The task was interrupted before it finished (zaman aşımı — Straße ✓ 🚀). It is not restarted automatically, because part of the work may already be done. If a step was still running, an answer about it may still follow here. Write \"try again\" to run the task again.",
    "values": {
-    "reason": "zaman aşımı — Straße ✓ 🚀",
+    "cause": " (zaman aşımı — Straße ✓ 🚀)",
     "unused": "ignored"
    }
   },
   {
    "lang": "tr",
    "template": "interrupted_owner",
-   "text": "Görev bitmeden yarıda kesildi (zaman aşımı — Straße ✓ 🚀). İşin bir kısmını zaten yapmış olabilir, bu yüzden hiçbir şey otomatik olarak yeniden denenmiyor veya yeniden gönderilmiyor. Yeniden denemek için \"tekrar dene\" yaz.",
+   "text": "Görev bitmeden yarıda kesildi (zaman aşımı — Straße ✓ 🚀). İşin bir kısmı zaten yapılmış olabileceği için otomatik olarak yeniden başlatılmıyor. Hâlâ çalışan bir adım varsa, onunla ilgili yanıt buraya yine de gelebilir. Görevi yeniden çalıştırmak için \"tekrar dene\" yaz.",
    "values": {
-    "reason": "zaman aşımı — Straße ✓ 🚀",
+    "cause": " (zaman aşımı — Straße ✓ 🚀)",
     "unused": "ignored"
    }
   },
   {
    "lang": "de",
    "template": "interrupted_owner",
-   "text": "Die Aufgabe wurde vor dem Abschluss unterbrochen (zaman aşımı — Straße ✓ 🚀). Sie hat womöglich schon einen Teil erledigt, deshalb wird nichts automatisch wiederholt oder erneut gesendet. Schreib \"nochmal versuchen\", um sie erneut auszuführen.",
+   "text": "Die Aufgabe wurde vor dem Abschluss unterbrochen (zaman aşımı — Straße ✓ 🚀). Sie wird nicht automatisch neu gestartet, weil ein Teil womöglich schon erledigt ist. Falls ein Schritt noch lief, kann hier noch eine Antwort dazu folgen. Schreib \"nochmal versuchen\", um die Aufgabe erneut auszuführen.",
    "values": {
-    "reason": "zaman aşımı — Straße ✓ 🚀",
+    "cause": " (zaman aşımı — Straße ✓ 🚀)",
     "unused": "ignored"
    }
   },
   {
    "lang": "en",
    "template": "timer_interrupted",
-   "text": "⏰ Daily report was interrupted before it finished (deep_run_failed:provider). It may already have done part of its work, so it is not retried automatically. Its later scheduled runs are not affected; the operator was alerted.",
+   "text": "⏰ Daily report was interrupted before it finished (stopped by a model-capacity error). It may already have done part of its work, so it is not retried automatically. Its later scheduled runs are not affected; the operator was alerted.",
    "values": {
-    "label": "Daily report",
-    "reason": "deep_run_failed:provider"
+    "cause": " (stopped by a model-capacity error)",
+    "label": "Daily report"
    }
   },
   {
    "lang": "tr",
    "template": "timer_interrupted",
-   "text": "⏰ Daily report bitmeden yarıda kesildi (deep_run_failed:provider). İşinin bir kısmını zaten yapmış olabilir, bu yüzden otomatik olarak yeniden denenmiyor. Sonraki planlı çalışmalar etkilenmez; operatöre bildirildi.",
+   "text": "⏰ Daily report bitmeden yarıda kesildi (stopped by a model-capacity error). İşinin bir kısmını zaten yapmış olabilir, bu yüzden otomatik olarak yeniden denenmiyor. Sonraki planlı çalışmalar etkilenmez; operatöre bildirildi.",
    "values": {
-    "label": "Daily report",
-    "reason": "deep_run_failed:provider"
+    "cause": " (stopped by a model-capacity error)",
+    "label": "Daily report"
    }
   },
   {
    "lang": "de",
    "template": "timer_interrupted",
-   "text": "⏰ Daily report wurde vor dem Abschluss unterbrochen (deep_run_failed:provider). Er hat womöglich schon einen Teil erledigt, deshalb wird er nicht automatisch wiederholt. Spätere geplante Läufe sind nicht betroffen; der Betreiber wurde benachrichtigt.",
+   "text": "⏰ Daily report wurde vor dem Abschluss unterbrochen (stopped by a model-capacity error). Er hat womöglich schon einen Teil erledigt, deshalb wird er nicht automatisch wiederholt. Spätere geplante Läufe sind nicht betroffen; der Betreiber wurde benachrichtigt.",
    "values": {
-    "label": "Daily report",
-    "reason": "deep_run_failed:provider"
+    "cause": " (stopped by a model-capacity error)",
+    "label": "Daily report"
    }
   },
   {
@@ -2344,8 +2271,8 @@
    "template": "timer_interrupted",
    "text": "⏰ 42 was interrupted before it finished (zaman aşımı — Straße ✓ 🚀). It may already have done part of its work, so it is not retried automatically. Its later scheduled runs are not affected; the operator was alerted.",
    "values": {
+    "cause": " (zaman aşımı — Straße ✓ 🚀)",
     "label": 42,
-    "reason": "zaman aşımı — Straße ✓ 🚀",
     "unused": "ignored"
    }
   },
@@ -2354,8 +2281,8 @@
    "template": "timer_interrupted",
    "text": "⏰ 42 bitmeden yarıda kesildi (zaman aşımı — Straße ✓ 🚀). İşinin bir kısmını zaten yapmış olabilir, bu yüzden otomatik olarak yeniden denenmiyor. Sonraki planlı çalışmalar etkilenmez; operatöre bildirildi.",
    "values": {
+    "cause": " (zaman aşımı — Straße ✓ 🚀)",
     "label": 42,
-    "reason": "zaman aşımı — Straße ✓ 🚀",
     "unused": "ignored"
    }
   },
@@ -2364,36 +2291,36 @@
    "template": "timer_interrupted",
    "text": "⏰ 42 wurde vor dem Abschluss unterbrochen (zaman aşımı — Straße ✓ 🚀). Er hat womöglich schon einen Teil erledigt, deshalb wird er nicht automatisch wiederholt. Spätere geplante Läufe sind nicht betroffen; der Betreiber wurde benachrichtigt.",
    "values": {
+    "cause": " (zaman aşımı — Straße ✓ 🚀)",
     "label": 42,
-    "reason": "zaman aşımı — Straße ✓ 🚀",
     "unused": "ignored"
    }
   },
   {
    "lang": "en",
    "template": "timer_failure",
-   "text": "⏰ Daily report failed (deep_run_failed:provider) and produced no result this time. Its later scheduled runs are not affected; the operator was alerted.",
+   "text": "⏰ Daily report failed (stopped by a model-capacity error) and produced no result this time. Its later scheduled runs are not affected; the operator was alerted.",
    "values": {
-    "label": "Daily report",
-    "reason": "deep_run_failed:provider"
+    "cause": " (stopped by a model-capacity error)",
+    "label": "Daily report"
    }
   },
   {
    "lang": "tr",
    "template": "timer_failure",
-   "text": "⏰ Daily report başarısız oldu (deep_run_failed:provider) ve bu sefer sonuç üretmedi. Sonraki planlı çalışmalar etkilenmez; operatöre bildirildi.",
+   "text": "⏰ Daily report başarısız oldu (stopped by a model-capacity error) ve bu sefer sonuç üretmedi. Sonraki planlı çalışmalar etkilenmez; operatöre bildirildi.",
    "values": {
-    "label": "Daily report",
-    "reason": "deep_run_failed:provider"
+    "cause": " (stopped by a model-capacity error)",
+    "label": "Daily report"
    }
   },
   {
    "lang": "de",
    "template": "timer_failure",
-   "text": "⏰ Daily report ist fehlgeschlagen (deep_run_failed:provider) und hat diesmal kein Ergebnis geliefert. Spätere geplante Läufe sind nicht betroffen; der Betreiber wurde benachrichtigt.",
+   "text": "⏰ Daily report ist fehlgeschlagen (stopped by a model-capacity error) und hat diesmal kein Ergebnis geliefert. Spätere geplante Läufe sind nicht betroffen; der Betreiber wurde benachrichtigt.",
    "values": {
-    "label": "Daily report",
-    "reason": "deep_run_failed:provider"
+    "cause": " (stopped by a model-capacity error)",
+    "label": "Daily report"
    }
   },
   {
@@ -2401,8 +2328,8 @@
    "template": "timer_failure",
    "text": "⏰ 42 failed (zaman aşımı — Straße ✓ 🚀) and produced no result this time. Its later scheduled runs are not affected; the operator was alerted.",
    "values": {
+    "cause": " (zaman aşımı — Straße ✓ 🚀)",
     "label": 42,
-    "reason": "zaman aşımı — Straße ✓ 🚀",
     "unused": "ignored"
    }
   },
@@ -2411,8 +2338,8 @@
    "template": "timer_failure",
    "text": "⏰ 42 başarısız oldu (zaman aşımı — Straße ✓ 🚀) ve bu sefer sonuç üretmedi. Sonraki planlı çalışmalar etkilenmez; operatöre bildirildi.",
    "values": {
+    "cause": " (zaman aşımı — Straße ✓ 🚀)",
     "label": 42,
-    "reason": "zaman aşımı — Straße ✓ 🚀",
     "unused": "ignored"
    }
   },
@@ -2421,8 +2348,8 @@
    "template": "timer_failure",
    "text": "⏰ 42 ist fehlgeschlagen (zaman aşımı — Straße ✓ 🚀) und hat diesmal kein Ergebnis geliefert. Spätere geplante Läufe sind nicht betroffen; der Betreiber wurde benachrichtigt.",
    "values": {
+    "cause": " (zaman aşımı — Straße ✓ 🚀)",
     "label": 42,
-    "reason": "zaman aşımı — Straße ✓ 🚀",
     "unused": "ignored"
    }
   },
@@ -3224,57 +3151,51 @@
   {
    "lang": "en",
    "template": "activity_missing",
-   "text": "I cannot confirm that this task is still running (no run observed, 17 minutes so far). The result is still pending, and the operator was alerted.",
+   "text": "I cannot confirm that this task is still running (17 minutes so far). The result is still pending, and the operator was alerted.",
    "values": {
-    "minutes": 17,
-    "state": "no run observed"
+    "minutes": 17
    }
   },
   {
    "lang": "tr",
    "template": "activity_missing",
-   "text": "Bu görevin hâlâ çalıştığını doğrulayamıyorum (no run observed, şu ana kadar 17 dakika). Sonuç hâlâ bekleniyor; operatöre bildirildi.",
+   "text": "Bu görevin hâlâ çalıştığını doğrulayamıyorum (şu ana kadar 17 dakika). Sonuç hâlâ bekleniyor; operatöre bildirildi.",
    "values": {
-    "minutes": 17,
-    "state": "no run observed"
+    "minutes": 17
    }
   },
   {
    "lang": "de",
    "template": "activity_missing",
-   "text": "Ich kann nicht bestätigen, dass diese Aufgabe noch läuft (no run observed, bisher 17 Minuten). Das Ergebnis steht noch aus; der Betreiber wurde benachrichtigt.",
+   "text": "Ich kann nicht bestätigen, dass diese Aufgabe noch läuft (bisher 17 Minuten). Das Ergebnis steht noch aus; der Betreiber wurde benachrichtigt.",
    "values": {
-    "minutes": 17,
-    "state": "no run observed"
+    "minutes": 17
    }
   },
   {
    "lang": "en",
    "template": "activity_missing",
-   "text": "I cannot confirm that this task is still running (7, -5 minutes so far). The result is still pending, and the operator was alerted.",
+   "text": "I cannot confirm that this task is still running (-5 minutes so far). The result is still pending, and the operator was alerted.",
    "values": {
     "minutes": -5,
-    "state": 7,
     "unused": "ignored"
    }
   },
   {
    "lang": "tr",
    "template": "activity_missing",
-   "text": "Bu görevin hâlâ çalıştığını doğrulayamıyorum (7, şu ana kadar -5 dakika). Sonuç hâlâ bekleniyor; operatöre bildirildi.",
+   "text": "Bu görevin hâlâ çalıştığını doğrulayamıyorum (şu ana kadar -5 dakika). Sonuç hâlâ bekleniyor; operatöre bildirildi.",
    "values": {
     "minutes": -5,
-    "state": 7,
     "unused": "ignored"
    }
   },
   {
    "lang": "de",
    "template": "activity_missing",
-   "text": "Ich kann nicht bestätigen, dass diese Aufgabe noch läuft (7, bisher -5 Minuten). Das Ergebnis steht noch aus; der Betreiber wurde benachrichtigt.",
+   "text": "Ich kann nicht bestätigen, dass diese Aufgabe noch läuft (bisher -5 Minuten). Das Ergebnis steht noch aus; der Betreiber wurde benachrichtigt.",
    "values": {
     "minutes": -5,
-    "state": 7,
     "unused": "ignored"
    }
   }
@@ -3335,9 +3256,9 @@
   ],
   "templates": {
    "activity_missing": {
-    "de": "Ich kann nicht bestätigen, dass diese Aufgabe noch läuft (%(state)s, bisher %(minutes)d Minuten). Das Ergebnis steht noch aus; der Betreiber wurde benachrichtigt.",
-    "en": "I cannot confirm that this task is still running (%(state)s, %(minutes)d minutes so far). The result is still pending, and the operator was alerted.",
-    "tr": "Bu görevin hâlâ çalıştığını doğrulayamıyorum (%(state)s, şu ana kadar %(minutes)d dakika). Sonuç hâlâ bekleniyor; operatöre bildirildi."
+    "de": "Ich kann nicht bestätigen, dass diese Aufgabe noch läuft (bisher %(minutes)d Minuten). Das Ergebnis steht noch aus; der Betreiber wurde benachrichtigt.",
+    "en": "I cannot confirm that this task is still running (%(minutes)d minutes so far). The result is still pending, and the operator was alerted.",
+    "tr": "Bu görevin hâlâ çalıştığını doğrulayamıyorum (şu ana kadar %(minutes)d dakika). Sonuç hâlâ bekleniyor; operatöre bildirildi."
    },
    "activity_running": {
     "de": "Ich arbeite noch daran, bisher %(minutes)d Minuten. In den letzten 10 Minuten gab es keinen neuen Fortschritt.",
@@ -3370,14 +3291,14 @@
     "tr": "Mesajınızı aldım ama teknik bir sorun nedeniyle yanıt veremedim; konuyu operatöre ilettim."
    },
    "failure_owner": {
-    "de": "Technischer Fehler (%(reason)s): Diese Nachricht wurde nicht verarbeitet. Der Betreiber wurde benachrichtigt; sende sie erneut, falls es dringend ist.",
-    "en": "Technical failure (%(reason)s): this message was not processed. The operator was alerted; resend it if it is urgent.",
-    "tr": "Teknik hata (%(reason)s): bu mesaj işlenemedi. Operatöre bildirildi; acilse tekrar gönder."
+    "de": "Wegen eines technischen Problems wurde diese Nachricht nicht verarbeitet%(cause)s. Sie wird nicht automatisch wiederholt. Der Betreiber wurde benachrichtigt; sende sie erneut, falls es dringend ist.",
+    "en": "A technical problem kept this message from being processed%(cause)s. It is not retried automatically. The operator was alerted; resend it if it is urgent.",
+    "tr": "Teknik bir sorun nedeniyle bu mesaj işlenemedi%(cause)s. Otomatik olarak yeniden denenmeyecek. Operatöre bildirildi; acilse tekrar gönder."
    },
    "interrupted_owner": {
-    "de": "Die Aufgabe wurde vor dem Abschluss unterbrochen (%(reason)s). Sie hat womöglich schon einen Teil erledigt, deshalb wird nichts automatisch wiederholt oder erneut gesendet. Schreib \"nochmal versuchen\", um sie erneut auszuführen.",
-    "en": "The task was interrupted before it finished (%(reason)s). It may already have done part of the work, so nothing is retried or re-sent automatically. Tell me \"try again\" to retry it.",
-    "tr": "Görev bitmeden yarıda kesildi (%(reason)s). İşin bir kısmını zaten yapmış olabilir, bu yüzden hiçbir şey otomatik olarak yeniden denenmiyor veya yeniden gönderilmiyor. Yeniden denemek için \"tekrar dene\" yaz."
+    "de": "Die Aufgabe wurde vor dem Abschluss unterbrochen%(cause)s. Sie wird nicht automatisch neu gestartet, weil ein Teil womöglich schon erledigt ist. Falls ein Schritt noch lief, kann hier noch eine Antwort dazu folgen. Schreib \"nochmal versuchen\", um die Aufgabe erneut auszuführen.",
+    "en": "The task was interrupted before it finished%(cause)s. It is not restarted automatically, because part of the work may already be done. If a step was still running, an answer about it may still follow here. Write \"try again\" to run the task again.",
+    "tr": "Görev bitmeden yarıda kesildi%(cause)s. İşin bir kısmı zaten yapılmış olabileceği için otomatik olarak yeniden başlatılmıyor. Hâlâ çalışan bir adım varsa, onunla ilgili yanıt buraya yine de gelebilir. Görevi yeniden çalıştırmak için \"tekrar dene\" yaz."
    },
    "local_reply_files": {
     "de": "📎 In der Orkestr-App: %(files)s",
@@ -3445,14 +3366,14 @@
     "tr": "ℹ️ Bu görevin tamamlandığı doğrulanmadan görev durdu. Önceki ilerleme mesajı başarılı olduğunu doğrulamaz. Tekrar kaydetmemek için yeniden denemeden önce kaydedilen değişiklikleri kontrol et."
    },
    "timer_failure": {
-    "de": "⏰ %(label)s ist fehlgeschlagen (%(reason)s) und hat diesmal kein Ergebnis geliefert. Spätere geplante Läufe sind nicht betroffen; der Betreiber wurde benachrichtigt.",
-    "en": "⏰ %(label)s failed (%(reason)s) and produced no result this time. Its later scheduled runs are not affected; the operator was alerted.",
-    "tr": "⏰ %(label)s başarısız oldu (%(reason)s) ve bu sefer sonuç üretmedi. Sonraki planlı çalışmalar etkilenmez; operatöre bildirildi."
+    "de": "⏰ %(label)s ist fehlgeschlagen%(cause)s und hat diesmal kein Ergebnis geliefert. Spätere geplante Läufe sind nicht betroffen; der Betreiber wurde benachrichtigt.",
+    "en": "⏰ %(label)s failed%(cause)s and produced no result this time. Its later scheduled runs are not affected; the operator was alerted.",
+    "tr": "⏰ %(label)s başarısız oldu%(cause)s ve bu sefer sonuç üretmedi. Sonraki planlı çalışmalar etkilenmez; operatöre bildirildi."
    },
    "timer_interrupted": {
-    "de": "⏰ %(label)s wurde vor dem Abschluss unterbrochen (%(reason)s). Er hat womöglich schon einen Teil erledigt, deshalb wird er nicht automatisch wiederholt. Spätere geplante Läufe sind nicht betroffen; der Betreiber wurde benachrichtigt.",
-    "en": "⏰ %(label)s was interrupted before it finished (%(reason)s). It may already have done part of its work, so it is not retried automatically. Its later scheduled runs are not affected; the operator was alerted.",
-    "tr": "⏰ %(label)s bitmeden yarıda kesildi (%(reason)s). İşinin bir kısmını zaten yapmış olabilir, bu yüzden otomatik olarak yeniden denenmiyor. Sonraki planlı çalışmalar etkilenmez; operatöre bildirildi."
+    "de": "⏰ %(label)s wurde vor dem Abschluss unterbrochen%(cause)s. Er hat womöglich schon einen Teil erledigt, deshalb wird er nicht automatisch wiederholt. Spätere geplante Läufe sind nicht betroffen; der Betreiber wurde benachrichtigt.",
+    "en": "⏰ %(label)s was interrupted before it finished%(cause)s. It may already have done part of its work, so it is not retried automatically. Its later scheduled runs are not affected; the operator was alerted.",
+    "tr": "⏰ %(label)s bitmeden yarıda kesildi%(cause)s. İşinin bir kısmını zaten yapmış olabilir, bu yüzden otomatik olarak yeniden denenmiyor. Sonraki planlı çalışmalar etkilenmez; operatöre bildirildi."
    }
   },
   "withheld_reasons": [

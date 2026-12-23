@@ -287,18 +287,11 @@ pub fn observe(
             InRunKind::ActivityRunning,
         )
     } else {
-        let state = phase
-            .as_deref()
-            .filter(|phase| !phase.is_empty())
-            .unwrap_or("no run observed");
         (
             notices::render(
                 lang,
                 Template::ActivityMissing,
-                &[
-                    ("state", Value::Str(state)),
-                    ("minutes", Value::Int(minutes)),
-                ],
+                &[("minutes", Value::Int(minutes))],
             ),
             InRunKind::ActivityMissing,
         )

@@ -782,9 +782,9 @@
       "timer_source_id": "local-reply"
      },
      "source": "rust-v2-adapter",
-     "text": "↩ Reply to Can (request via Orkestr)\n> Please check the build status for me\n\nTechnical failure (input_expired): this message was not processed."
+     "text": "↩ Reply to Can (request via Orkestr)\n> Please check the build status for me\n\nA technical problem kept this message from being processed."
     },
-    "message_text": "Technical failure (input_expired): this message was not processed."
+    "message_text": "A technical problem kept this message from being processed."
    },
    "files": [],
    "footer": false,
@@ -798,7 +798,7 @@
    "request": "Please check the build status for me",
    "routine": true,
    "scrub_paths": false,
-   "text": "Technical failure (input_expired): this message was not processed."
+   "text": "A technical problem kept this message from being processed."
   },
   {
    "author": {
