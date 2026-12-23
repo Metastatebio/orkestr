@@ -1,0 +1,500 @@
+{
+ "cases": [
+  {
+   "line": "Goal 1: Publish the draft · +2 goals · Open: 4 tasks · 1 decision",
+   "name": "full",
+   "scrub_paths": false,
+   "summary": {
+    "extra_goals": 2,
+    "main_goal": {
+     "n": 1,
+     "title": "Publish the draft"
+    },
+    "open_decisions": 1,
+    "open_tasks": 4
+   }
+  },
+  {
+   "line": "Goal 1: Publish the draft · +2 goals · Open: 4 tasks · 1 decision",
+   "name": "full",
+   "scrub_paths": true,
+   "summary": {
+    "extra_goals": 2,
+    "main_goal": {
+     "n": 1,
+     "title": "Publish the draft"
+    },
+    "open_decisions": 1,
+    "open_tasks": 4
+   }
+  },
+  {
+   "line": "",
+   "name": "empty",
+   "scrub_paths": false,
+   "summary": {}
+  },
+  {
+   "line": "",
+   "name": "empty",
+   "scrub_paths": true,
+   "summary": {}
+  },
+  {
+   "line": "",
+   "name": "all_zero",
+   "scrub_paths": false,
+   "summary": {
+    "extra_goals": 0,
+    "main_goal": null,
+    "open_decisions": 0,
+    "open_tasks": 0
+   }
+  },
+  {
+   "line": "",
+   "name": "all_zero",
+   "scrub_paths": true,
+   "summary": {
+    "extra_goals": 0,
+    "main_goal": null,
+    "open_decisions": 0,
+    "open_tasks": 0
+   }
+  },
+  {
+   "line": "Open: 1 task · 2 decisions",
+   "name": "open_only",
+   "scrub_paths": false,
+   "summary": {
+    "open_decisions": 2,
+    "open_tasks": 1
+   }
+  },
+  {
+   "line": "Open: 1 task · 2 decisions",
+   "name": "open_only",
+   "scrub_paths": true,
+   "summary": {
+    "open_decisions": 2,
+    "open_tasks": 1
+   }
+  },
+  {
+   "line": "Goal 1: Ship · +1 goal · Open: 1 task",
+   "name": "one_goal_one_task",
+   "scrub_paths": false,
+   "summary": {
+    "extra_goals": 1,
+    "main_goal": {
+     "n": 1,
+     "title": "Ship"
+    },
+    "open_decisions": 0,
+    "open_tasks": 1
+   }
+  },
+  {
+   "line": "Goal 1: Ship · +1 goal · Open: 1 task",
+   "name": "one_goal_one_task",
+   "scrub_paths": true,
+   "summary": {
+    "extra_goals": 1,
+    "main_goal": {
+     "n": 1,
+     "title": "Ship"
+    },
+    "open_decisions": 0,
+    "open_tasks": 1
+   }
+  },
+  {
+   "line": "+3 goals · Open: 1 decision",
+   "name": "decisions_only",
+   "scrub_paths": false,
+   "summary": {
+    "extra_goals": 3,
+    "main_goal": null,
+    "open_decisions": 1,
+    "open_tasks": 0
+   }
+  },
+  {
+   "line": "+3 goals · Open: 1 decision",
+   "name": "decisions_only",
+   "scrub_paths": true,
+   "summary": {
+    "extra_goals": 3,
+    "main_goal": null,
+    "open_decisions": 1,
+    "open_tasks": 0
+   }
+  },
+  {
+   "line": "Goal 2: Hire · Open: 2 decisions",
+   "name": "core_footer_fields",
+   "scrub_paths": false,
+   "summary": {
+    "decision_refs": [
+     "R-1",
+     "R-2"
+    ],
+    "extra_goals": 0,
+    "main_goal": {
+     "n": 2,
+     "progress_text": "1 of 3",
+     "title": "Hire"
+    },
+    "open_decisions": 2,
+    "open_tasks": 0
+   }
+  },
+  {
+   "line": "Goal 2: Hire · Open: 2 decisions",
+   "name": "core_footer_fields",
+   "scrub_paths": true,
+   "summary": {
+    "decision_refs": [
+     "R-1",
+     "R-2"
+    ],
+    "extra_goals": 0,
+    "main_goal": {
+     "n": 2,
+     "progress_text": "1 of 3",
+     "title": "Hire"
+    },
+    "open_decisions": 2,
+    "open_tasks": 0
+   }
+  },
+  {
+   "line": "Goal 1: xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx… · +1 goal",
+   "name": "long_title_newline",
+   "scrub_paths": false,
+   "summary": {
+    "extra_goals": 1,
+    "main_goal": {
+     "n": 1,
+     "title": " xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\nextra"
+    }
+   }
+  },
+  {
+   "line": "Goal 1: xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx… · +1 goal",
+   "name": "long_title_newline",
+   "scrub_paths": true,
+   "summary": {
+    "extra_goals": 1,
+    "main_goal": {
+     "n": 1,
+     "title": " xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\nextra"
+    }
+   }
+  },
+  {
+   "line": "Goal 1: yyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyy",
+   "name": "title_55",
+   "scrub_paths": false,
+   "summary": {
+    "main_goal": {
+     "n": 1,
+     "title": "yyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyy"
+    }
+   }
+  },
+  {
+   "line": "Goal 1: yyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyy",
+   "name": "title_55",
+   "scrub_paths": true,
+   "summary": {
+    "main_goal": {
+     "n": 1,
+     "title": "yyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyy"
+    }
+   }
+  },
+  {
+   "line": "Goal 1: yyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyy…",
+   "name": "title_56",
+   "scrub_paths": false,
+   "summary": {
+    "main_goal": {
+     "n": 1,
+     "title": "yyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyy"
+    }
+   }
+  },
+  {
+   "line": "Goal 1: yyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyy…",
+   "name": "title_56",
+   "scrub_paths": true,
+   "summary": {
+    "main_goal": {
+     "n": 1,
+     "title": "yyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyy"
+    }
+   }
+  },
+  {
+   "line": "Goal 1: aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa…",
+   "name": "title_trailing_space_cut",
+   "scrub_paths": false,
+   "summary": {
+    "main_goal": {
+     "n": 1,
+     "title": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa bbbbbbbbbb"
+    }
+   }
+  },
+  {
+   "line": "Goal 1: aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa…",
+   "name": "title_trailing_space_cut",
+   "scrub_paths": true,
+   "summary": {
+    "main_goal": {
+     "n": 1,
+     "title": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa bbbbbbbbbb"
+    }
+   }
+  },
+  {
+   "line": "+2 goals",
+   "name": "blank_title",
+   "scrub_paths": false,
+   "summary": {
+    "extra_goals": 2,
+    "main_goal": {
+     "n": 1,
+     "title": "   \n\t "
+    }
+   }
+  },
+  {
+   "line": "+2 goals",
+   "name": "blank_title",
+   "scrub_paths": true,
+   "summary": {
+    "extra_goals": 2,
+    "main_goal": {
+     "n": 1,
+     "title": "   \n\t "
+    }
+   }
+  },
+  {
+   "line": "Goal 1: ＊Bold＊ ＿it＿ ～st～ ｀code｀ ［x］ ＞ ＠me · Open: 2 tasks",
+   "name": "markup",
+   "scrub_paths": false,
+   "summary": {
+    "main_goal": {
+     "n": 1,
+     "title": "*Bold* _it_ ~st~ `code` [x] > @me"
+    },
+    "open_tasks": 2
+   }
+  },
+  {
+   "line": "Goal 1: ＊Bold＊ ＿it＿ ～st～ ｀code｀ ［x］ ＞ ＠me · Open: 2 tasks",
+   "name": "markup",
+   "scrub_paths": true,
+   "summary": {
+    "main_goal": {
+     "n": 1,
+     "title": "*Bold* _it_ ~st~ `code` [x] > @me"
+    },
+    "open_tasks": 2
+   }
+  },
+  {
+   "line": "Goal 1: Tab herezero 🚀 Grüße · Open: 1 decision",
+   "name": "controls_and_emoji",
+   "scrub_paths": false,
+   "summary": {
+    "main_goal": {
+     "n": 1,
+     "title": "Tab\there​zero 🚀 Grüße⁦"
+    },
+    "open_decisions": 1
+   }
+  },
+  {
+   "line": "Goal 1: Tab herezero 🚀 Grüße · Open: 1 decision",
+   "name": "controls_and_emoji",
+   "scrub_paths": true,
+   "summary": {
+    "main_goal": {
+     "n": 1,
+     "title": "Tab\there​zero 🚀 Grüße⁦"
+    },
+    "open_decisions": 1
+   }
+  },
+  {
+   "line": "Goal 1: Plan: plan ＊abc.pdf (not attached)",
+   "name": "markdown_local_link",
+   "scrub_paths": false,
+   "summary": {
+    "main_goal": {
+     "n": 1,
+     "title": "[Plan](/tmp/plan%0A%2Aabc.pdf)⁦"
+    }
+   }
+  },
+  {
+   "line": "Goal 1: Plan: plan ＊abc.pdf (not attached)",
+   "name": "markdown_local_link",
+   "scrub_paths": true,
+   "summary": {
+    "main_goal": {
+     "n": 1,
+     "title": "[Plan](/tmp/plan%0A%2Aabc.pdf)⁦"
+    }
+   }
+  },
+  {
+   "line": "Goal 1: Review /home/synthetic/private.txt",
+   "name": "bare_local_path",
+   "scrub_paths": false,
+   "summary": {
+    "extra_goals": 0,
+    "main_goal": {
+     "n": 1,
+     "title": "Review /home/synthetic/private.txt"
+    },
+    "open_decisions": 0,
+    "open_tasks": 0
+   }
+  },
+  {
+   "line": "Goal 1: Review private.txt (not attached)",
+   "name": "bare_local_path",
+   "scrub_paths": true,
+   "summary": {
+    "extra_goals": 0,
+    "main_goal": {
+     "n": 1,
+     "title": "Review /home/synthetic/private.txt"
+    },
+    "open_decisions": 0,
+    "open_tasks": 0
+   }
+  },
+  {
+   "line": "Goal 4294967295: zzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzz… · +123456789 goals · Open: 987654321 tasks · 1000000 decisions",
+   "name": "big_numbers",
+   "scrub_paths": false,
+   "summary": {
+    "extra_goals": 123456789,
+    "main_goal": {
+     "n": 4294967295,
+     "title": "zzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzz"
+    },
+    "open_decisions": 1000000,
+    "open_tasks": 987654321
+   }
+  },
+  {
+   "line": "Goal 4294967295: zzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzz… · +123456789 goals · Open: 987654321 tasks · 1000000 decisions",
+   "name": "big_numbers",
+   "scrub_paths": true,
+   "summary": {
+    "extra_goals": 123456789,
+    "main_goal": {
+     "n": 4294967295,
+     "title": "zzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzz"
+    },
+    "open_decisions": 1000000,
+    "open_tasks": 987654321
+   }
+  },
+  {
+   "line": "Goal 4294967295: wwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwww… · +18446744073709551615 goals · Open: 18446744073709551615 tasks · 18446744073709551615 decisions",
+   "name": "max_counts",
+   "scrub_paths": false,
+   "summary": {
+    "extra_goals": 18446744073709551615,
+    "main_goal": {
+     "n": 4294967295,
+     "title": "wwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwww"
+    },
+    "open_decisions": 18446744073709551615,
+    "open_tasks": 18446744073709551615
+   }
+  },
+  {
+   "line": "Goal 4294967295: wwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwww… · +18446744073709551615 goals · Open: 18446744073709551615 tasks · 18446744073709551615 decisions",
+   "name": "max_counts",
+   "scrub_paths": true,
+   "summary": {
+    "extra_goals": 18446744073709551615,
+    "main_goal": {
+     "n": 4294967295,
+     "title": "wwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwww"
+    },
+    "open_decisions": 18446744073709551615,
+    "open_tasks": 18446744073709551615
+   }
+  },
+  {
+   "line": "Goal 1: Publish a sample · +1 goal · Open: 2 tasks · 1 decision",
+   "name": "baseline_goal_summary",
+   "scrub_paths": false,
+   "summary": {
+    "extra_goals": 1,
+    "main_goal": {
+     "n": 1,
+     "title": "Publish a sample"
+    },
+    "open_decisions": 1,
+    "open_tasks": 2
+   }
+  },
+  {
+   "line": "Goal 1: Publish a sample · +1 goal · Open: 2 tasks · 1 decision",
+   "name": "baseline_goal_summary",
+   "scrub_paths": true,
+   "summary": {
+    "extra_goals": 1,
+    "main_goal": {
+     "n": 1,
+     "title": "Publish a sample"
+    },
+    "open_decisions": 1,
+    "open_tasks": 2
+   }
+  },
+  {
+   "line": "Goal 1: Review /home/synthetic/private.txt",
+   "name": "baseline_path_goal_summary",
+   "scrub_paths": false,
+   "summary": {
+    "decision_refs": [],
+    "extra_goals": 0,
+    "main_goal": {
+     "n": 1,
+     "title": "Review /home/synthetic/private.txt"
+    },
+    "open_decisions": 0,
+    "open_tasks": 0
+   }
+  },
+  {
+   "line": "Goal 1: Review private.txt (not attached)",
+   "name": "baseline_path_goal_summary",
+   "scrub_paths": true,
+   "summary": {
+    "decision_refs": [],
+    "extra_goals": 0,
+    "main_goal": {
+     "n": 1,
+     "title": "Review /home/synthetic/private.txt"
+    },
+    "open_decisions": 0,
+    "open_tasks": 0
+   }
+  }
+ ],
+ "max_footer_chars": 180,
+ "title_chars": 55
+}

@@ -509,7 +509,7 @@ impl Producer {
                 conversation: tracked.conversation.clone(),
                 audience,
                 routine: policy.routine_footer(settings.goal_footer),
-                goals_line: None,
+                goals: sources::GoalsLine::ledger(),
                 agent: ExportIdentity {
                     provider: Some(settings.provider.as_str().to_owned()),
                     model: settings.model.clone(),

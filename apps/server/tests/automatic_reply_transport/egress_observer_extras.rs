@@ -6,7 +6,7 @@ use orkestr_v2_server::whatsapp_egress::{
     acknowledgement,
     adapter_exports::{Audience, ExportIdentity},
     observer::{self, replay::ReplayView, BindingPolicy, ObserverState},
-    sources::{Binding, RelaySettings},
+    sources::{Binding, GoalsLine, RelaySettings},
 };
 use orkestr_v2_server::whatsapp_rendering::DebugFooter;
 use orkestr_v2_store_sqlite::whatsapp_egress::SendScope;
@@ -48,7 +48,7 @@ async fn acknowledgement_is_queued_once_in_the_input_language() {
             conversation: c.conversation.clone(),
             audience: Audience { scrub_paths: false },
             routine: false,
-            goals_line: None,
+            goals: GoalsLine::Fixed(None),
             settings: ConversationSettings::defaults(c.conversation.clone()),
             agent: ExportIdentity::default(),
             relay: relay(),
@@ -134,7 +134,7 @@ async fn work_slice_queues_a_started_line_through_the_gate() {
         conversation: c.conversation.clone(),
         audience: Audience { scrub_paths: false },
         routine: false,
-        goals_line: None,
+        goals: GoalsLine::Fixed(None),
         settings: ConversationSettings::defaults(c.conversation.clone()),
         agent: ExportIdentity::default(),
         relay: relay(),

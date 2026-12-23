@@ -2005,7 +2005,7 @@ fn confirmation(resource: Resource, fields: &Value, added: Option<i128>) -> Stri
 }
 
 /// `goals_command.compact`: one line, markup neutralised, at most `limit` chars.
-fn compact(text: &str, limit: usize, rewrite: &dyn Fn(&str) -> String) -> String {
+pub(super) fn compact(text: &str, limit: usize, rewrite: &dyn Fn(&str) -> String) -> String {
     let rewritten = rewrite(&text.replace('`', "\u{ff40}").replace('~', "\u{ff5e}"));
     let mut flat = String::with_capacity(rewritten.len());
     for c in rewritten.chars() {

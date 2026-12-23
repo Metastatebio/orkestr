@@ -58,7 +58,7 @@ pub(super) fn binding<'a>(
             conversation: c.conversation.clone(),
             audience,
             routine: goals.is_some(),
-            goals_line: goals.map(|line| scrub(line, audience)),
+            goals: sources::GoalsLine::Fixed(goals.map(|line| scrub(line, audience))),
             settings: ConversationSettings::defaults(c.conversation.clone()),
             agent: ExportIdentity::default(),
             relay: policy.relay.clone(),

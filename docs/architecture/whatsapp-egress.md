@@ -117,6 +117,11 @@ Legacy owner nothing starts and nothing is enrolled.
     (`ORKESTR_V2_PROVIDER_QUOTA_CONFIG`; "no data" without it). The queue
     line counts the conversation's queued inputs, the host load and Core's
     own CPU use.
+  - With the routine footer on, a final, post or digest carries the goals
+    line (`Goal 1: <title> · +N goals · Open: N tasks · N decisions`). It is
+    composed from the ledger's goals summary like the adapter's
+    `goals_footer.compose`, read at most once per binding pass and only when
+    such an output is rendered.
 - **Dispatcher.** Every 250 ms it lists at most one due send per binding of
   the account. It skips sends of a binding outside the manifest, and sends of
   a manifest binding without an enrolled egress policy, so those stay queued.

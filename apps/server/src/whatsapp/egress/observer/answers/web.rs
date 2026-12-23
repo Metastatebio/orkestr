@@ -359,9 +359,9 @@ async fn drive_one<V: CoreView>(
     if let Some(last) = deep.last() {
         if let Some(text) = policy_notice(last, &watch.runs) {
             let identity = policy_identity(last);
-            return Ok(Some(vec![answer(
-                pass, watch, &text, None, identity, false,
-            )]));
+            return Ok(Some(vec![
+                answer(pass, watch, &text, None, identity, false).await,
+            ]));
         }
         let phase = phase(last).map_or("None".to_owned(), str::to_owned);
         return Ok(Some(vec![dropped(watch, &format!("deep_{phase}"))]));
@@ -484,16 +484,18 @@ async fn web_answer<V: CoreView>(
             return Ok(vec![dropped(watch, "no_reply")]);
         }
         let noted = notices::SILENT_FINAL_ACKNOWLEDGEMENT;
-        return Ok(vec![answer(pass, watch, noted, None, identity, true)]);
+        return Ok(vec![answer(pass, watch, noted, None, identity, true).await]);
     };
     // Files go with a route-path reply only; the markers still leave the text.
     let text = accepted::prepare_files(pass.binding, &text).await?.text;
     let footer = accepted::needs_you(pass.view, &text).await;
-    Ok(vec![answer(pass, watch, &text, footer, identity, false)])
+    Ok(vec![
+        answer(pass, watch, &text, footer, identity, false).await,
+    ])
 }
 
 /// `Ledger.complete_web`.
-fn answer<V>(
+async fn answer<V>(
     pass: &Pass<'_, V>,
     watch: &Watch,
     text: &str,
@@ -502,13 +504,14 @@ fn answer<V>(
     noted: bool,
 ) -> Emit {
     let binding = pass.binding;
+    let goals = binding.goals_line().await;
     let export = adapter_exports::web_answer(
         &watch.labels(),
         text,
         footer.as_ref(),
         binding.audience,
         binding.routine,
-        binding.goals_line.as_deref(),
+        goals.as_deref(),
         identity,
     );
     Emit::Pseudo {

@@ -5,7 +5,7 @@ use orkestr_v2_contracts::{ConversationPostAuthor, ConversationPostRequest, Conv
 use orkestr_v2_server::whatsapp_egress::{
     adapter_exports::{Audience, ExportIdentity},
     identity,
-    sources::{Binding, RelaySettings, SourceReport},
+    sources::{Binding, GoalsLine, RelaySettings, SourceReport},
 };
 use orkestr_v2_server::whatsapp_rendering::DebugFooter;
 use orkestr_v2_store_sqlite::{whatsapp_egress::SendScope, PostListing};
@@ -22,7 +22,7 @@ fn binding<'a>(c: &'a Case, scope: SendScope) -> Binding<'a> {
         conversation: c.conversation.clone(),
         audience: Audience { scrub_paths: true },
         routine: false,
-        goals_line: None,
+        goals: GoalsLine::Fixed(None),
         settings: ConversationSettings::defaults(c.conversation.clone()),
         agent: ExportIdentity::default(),
         relay: RelaySettings {

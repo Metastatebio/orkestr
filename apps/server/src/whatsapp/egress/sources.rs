@@ -22,6 +22,9 @@ use orkestr_v2_contracts::{
 use orkestr_v2_store_sqlite::{
     whatsapp_egress::SendScope, AutomaticReplyProducer, PostListing, Store,
 };
+use std::sync::Arc;
+use std::time::Duration;
+use tokio::sync::OnceCell;
 
 /// `worker.POST_PAGE` and the digest page the adapter reads.
 pub const POST_PAGE: u16 = 20;
@@ -81,8 +84,9 @@ pub struct Binding<'a> {
     pub audience: Audience,
     /// The routine footer setting (`Ledger.routine_footer`).
     pub routine: bool,
-    /// The goal footer line, already passed through the export scrub.
-    pub goals_line: Option<String>,
+    /// Where the goal footer line comes from; read through
+    /// [`Binding::goals_line`].
+    pub goals: GoalsLine,
     pub settings: ConversationSettings,
     /// The conversation's provider and model for digest footers.
     pub agent: ExportIdentity,
@@ -97,6 +101,26 @@ pub struct Binding<'a> {
     /// sends it only after [`super::work_notices::admit_background_post`].
     pub work_notices: bool,
 }
+
+/// Where a binding's goal footer line comes from.
+#[derive(Clone, Debug)]
+pub enum GoalsLine {
+    /// A line the caller composed, already passed through the export scrub.
+    Fixed(Option<String>),
+    /// The ledger's goals summary, read at most once per binding pass and
+    /// only when an output that carries the line is rendered.
+    Ledger(Arc<OnceCell<Option<String>>>),
+}
+
+impl GoalsLine {
+    /// A fresh ledger read for one binding pass.
+    pub fn ledger() -> Self {
+        Self::Ledger(Arc::new(OnceCell::new()))
+    }
+}
+
+/// How long a final waits for the goals summary (`goals_footer.TIMEOUT_S`).
+const GOALS_TIMEOUT: Duration = Duration::from_millis(1500);
 
 /// The relay entries as text parts and the trailing document, if any.
 pub fn split_entries(entries: Vec<Entry>) -> (Vec<String>, Option<Document>) {
@@ -184,6 +208,37 @@ impl Binding<'_> {
             quote: None,
             document,
         }))
+    }
+
+    /// The goal footer line for an output rendered now: `None` unless the
+    /// routine footer is on. A ledger line is composed from the goals
+    /// summary through the export scrub, once per binding pass; a summary
+    /// that is unavailable, late or empty gives no line, as in the adapter.
+    pub async fn goals_line(&self) -> Option<String> {
+        if !self.routine {
+            return None;
+        }
+        match &self.goals {
+            GoalsLine::Fixed(line) => line.clone(),
+            GoalsLine::Ledger(cell) => cell.get_or_init(|| self.read_goals_line()).await.clone(),
+        }
+    }
+
+    async fn read_goals_line(&self) -> Option<String> {
+        let read = self.store.ledger_whatsapp_goals_summary(
+            self.credential,
+            &self.owner,
+            &self.conversation,
+        );
+        let summary = tokio::time::timeout(GOALS_TIMEOUT, read)
+            .await
+            .ok()?
+            .ok()??;
+        let audience = self.audience;
+        let line = super::goals_footer::compose(&(&summary).into(), &|text: &str| {
+            adapter_exports::scrub(text, audience)
+        });
+        (!line.is_empty()).then_some(line)
     }
 
     /// Core sends for this binding; otherwise every source stays pending and
@@ -386,6 +441,15 @@ impl Binding<'_> {
                 None
             };
             let id = post.id;
+            // `Ledger.post` adds the goals line to every post but a question,
+            // an operator note and a work-status notice.
+            let goals = if kind.id == "post_work_status"
+                || matches!(post.author.as_str(), "assistant_question" | "operator")
+            {
+                None
+            } else {
+                self.goals_line().await
+            };
             let export = adapter_exports::post(
                 &adapter_exports::Post {
                     id,
@@ -402,7 +466,7 @@ impl Binding<'_> {
                 },
                 self.audience,
                 self.routine,
-                self.goals_line.as_deref(),
+                goals.as_deref(),
             );
             if !self.queue(self.pseudo_timer_output(kind, &export)?).await? {
                 report.fenced = true;
@@ -446,12 +510,16 @@ impl Binding<'_> {
                 RenderedReply::Deliver { text } => Some(text),
                 RenderedReply::Suppressed { .. } => None,
             };
+            let goals = match &rendered {
+                Some(_) => self.goals_line().await,
+                None => None,
+            };
             let export = adapter_exports::digest(
                 &digest.id.to_string(),
                 rendered.as_deref(),
                 self.audience,
                 self.routine,
-                self.goals_line.as_deref(),
+                goals.as_deref(),
                 self.agent.clone(),
             );
             let output = match &export {

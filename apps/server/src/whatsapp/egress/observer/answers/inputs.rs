@@ -292,7 +292,7 @@ async fn compose<V: CoreView>(
     append_needs_you(&mut body, footer.as_ref(), binding.routine);
     let mut body = scrub_twice(&body, binding.audience);
     if binding.routine {
-        append_goals(&mut body, binding.goals_line.as_deref());
+        append_goals(&mut body, binding.goals_line().await.as_deref());
     }
     let kind = kind_of(watch.kind());
     match watch.parent() {
@@ -357,6 +357,7 @@ async fn local_final<V: CoreView>(
         return Ok(None);
     }
     let footer = accepted::needs_you(pass.view, &prepared.text).await;
+    let goals = binding.goals_line().await;
     Ok(Some(Emit::Pseudo {
         files: prepared
             .files
@@ -373,7 +374,7 @@ async fn local_final<V: CoreView>(
             audience: binding.audience,
             routine: binding.routine,
             footer: footer.as_ref(),
-            goals: binding.goals_line.as_deref(),
+            goals: goals.as_deref(),
         }),
     }))
 }

@@ -1718,3 +1718,101 @@ async fn the_supervisor_restarts_a_dead_producer_and_ends_with_its_sender() {
         .expect("the supervisor ends with its sender")
         .unwrap();
 }
+
+/// With the routine goal footer on, a post carries the goals line composed
+/// from the ledger's goals summary (title scrubbed and markup neutralised),
+/// read only when the post is rendered; an operator note does not carry it.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_routine_post_carries_the_ledger_goals_line() {
+    use orkestr_v2_contracts::ledger::{
+        GoalFields, GoalSet, GoalSetTarget, GoalStatus, LedgerCommand, LedgerCommandEnvelope,
+    };
+    use orkestr_v2_contracts::{ConversationPostAuthor, ConversationPostRequest, OwnerId};
+
+    let h = Harness::with_manifest_policy(true).await;
+    let path = h.pki.path("manifest.json");
+    let mut manifest: Value = serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
+    manifest["bindings"][0]["egress_policy"]["goal_footer_default"] = json!(true);
+    std::fs::write(&path, manifest.to_string()).unwrap();
+    let route = h.start().await;
+    let _authority = wait_authority(&route).await;
+    let (_, owner, conversation) = h
+        .store
+        .whatsapp_egress_route_scope(BINDING)
+        .await
+        .unwrap()
+        .expect("egress binding");
+    let owner = OwnerId(owner.parse().unwrap());
+    let conversation = ConversationId(conversation.parse().unwrap());
+    let browser = format!("browser:{}", "cd".repeat(32));
+    h.store.save_session(&browser, &owner).await.unwrap();
+    assert!(h
+        .store
+        .ledger_enroll(&browser, &owner, &conversation, true)
+        .await
+        .unwrap());
+    h.store
+        .ledger_owner_command(
+            &browser,
+            &owner,
+            &LedgerCommandEnvelope {
+                command_id: "goal-1".into(),
+                command: LedgerCommand::GoalSet(GoalSet {
+                    target: GoalSetTarget::Create {
+                        conversation_id: conversation.clone(),
+                    },
+                    position: None,
+                    tell_thread: false,
+                    fields: GoalFields {
+                        title: "Publish the *sample*".into(),
+                        objective: "The sample is public".into(),
+                        status: GoalStatus::Active,
+                        progress: None,
+                        next_step: None,
+                    },
+                }),
+            },
+        )
+        .await
+        .unwrap();
+    let post = |key: &str, author: ConversationPostAuthor, text: &str| ConversationPostRequest {
+        request_key: key.into(),
+        author,
+        label: None,
+        text: text.into(),
+        provider: None,
+        model: None,
+        reasoning_effort: None,
+        include_needs_you_footer: false,
+    };
+    h.store
+        .create_conversation_post(
+            &h.token,
+            &owner,
+            &conversation,
+            &post(
+                "routine",
+                ConversationPostAuthor::Coordinator,
+                "Routine status.",
+            ),
+        )
+        .await
+        .unwrap();
+    let (_, text) = wait_send_text(&h, "Routine status.").await;
+    assert!(
+        text.starts_with("fixture: Routine status.\n\nGoal 1: Publish the ＊sample＊\n\n🤖 "),
+        "{text}"
+    );
+    h.store
+        .create_conversation_post(
+            &h.token,
+            &owner,
+            &conversation,
+            &post("operator", ConversationPostAuthor::Operator, "Disk check."),
+        )
+        .await
+        .unwrap();
+    let (_, text) = wait_send_text(&h, "Disk check.").await;
+    assert!(!text.contains("Goal 1:"), "{text}");
+    route.shutdown().await;
+}

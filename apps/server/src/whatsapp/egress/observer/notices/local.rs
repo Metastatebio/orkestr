@@ -86,6 +86,7 @@ pub(super) async fn output<V: CoreView>(
     }
     let footer = accepted::needs_you(pass.view, text).await;
     let binding = pass.binding;
+    let goals = binding.goals_line().await;
     let copy = mirror::copy(&mirror::GroupCopy {
         input: &input.message_id,
         request: &input.text,
@@ -99,7 +100,7 @@ pub(super) async fn output<V: CoreView>(
         audience: binding.audience,
         routine: binding.routine,
         footer: footer.as_ref(),
-        goals: binding.goals_line.as_deref(),
+        goals: goals.as_deref(),
     });
     let kind = kinds::kind("local_reply_mirror").expect("registered local mirror");
     binding.pseudo_timer_output(kind, &copy).map_err(Into::into)

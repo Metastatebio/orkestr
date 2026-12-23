@@ -348,3 +348,44 @@ async fn sidebar_goal_previews_pick_the_main_goal_for_visible_browser_threads() 
     );
     lab.finish().await;
 }
+
+#[tokio::test]
+async fn whatsapp_goals_summary_is_the_footer_for_an_owner_session_and_none_unenrolled() {
+    let lab = Lab::new().await;
+    let add = GoalSetTarget::Create {
+        conversation_id: lab.c.clone(),
+    };
+    lab.owner("create-1", owner_set(add.clone(), "An outcome"))
+        .await
+        .unwrap();
+    lab.owner("create-2", owner_set(add, "Another outcome"))
+        .await
+        .unwrap();
+    let summary = lab
+        .store()
+        .ledger_whatsapp_goals_summary(lab.case.browser(), lab.case.owner(), &lab.c)
+        .await
+        .unwrap()
+        .expect("an enrolled conversation has a summary");
+    let main = summary.main_goal.as_ref().unwrap();
+    assert_eq!(
+        (main.n, main.title.as_str()),
+        (1, "Maintain sample coverage")
+    );
+    assert_eq!(summary.extra_goals, 1);
+    let other = lab.case.conversation("Unenrolled").await;
+    assert_eq!(
+        lab.store()
+            .ledger_whatsapp_goals_summary(lab.case.browser(), lab.case.owner(), &other)
+            .await
+            .unwrap(),
+        None
+    );
+    assert!(matches!(
+        lab.store()
+            .ledger_whatsapp_goals_summary("not-a-session", lab.case.owner(), &lab.c)
+            .await,
+        Err(ResourceError::Unauthorized)
+    ));
+    lab.finish().await;
+}
