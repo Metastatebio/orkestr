@@ -157,6 +157,10 @@ fn coordinator_config_path() -> PathBuf {
         .unwrap_or_else(|| PathBuf::from("/var/lib/orkestr-coordinator/pin/coordinator-pin.json"))
 }
 
+fn push_alert(reason: &str) {
+    eprintln!("ALERT orkestr-v2-server push_unavailable; starting without notifications: {reason}");
+}
+
 async fn serve() -> Result<(), Box<dyn std::error::Error>> {
     let home =
         PathBuf::from(std::env::var("ORKESTR_V2_HOME").map_err(|_| "ORKESTR_V2_HOME is required")?);
@@ -232,15 +236,24 @@ async fn serve() -> Result<(), Box<dyn std::error::Error>> {
         Ok(_) => return Err("ORKESTR_V2_PASSWORD_ROTATION_READY must be 0 or 1".into()),
     }
     // Web Push for remembered devices: off unless ORKESTR_PUSH=on until the
-    // sender is qualified. The key is created on first use.
-    if let Some(push) = orkestr_v2_server::push_http::Push::from_env(&home)? {
+    // sender is qualified. The key is created on first use. Notifications are
+    // optional: a push problem is reported and never stops the server.
+    match orkestr_v2_server::push_http::Push::from_env(&home) {
+        Ok(None) => {}
         // Subscriptions of expired devices, or made under a key this home no
         // longer has, are removed before anything is sent.
-        orkestr_v2_server::push_http::startup(&store, &home).await?;
-        state = state.with_push(push);
+        Ok(Some(push)) => match orkestr_v2_server::push_http::startup(&store, &home).await {
+            Ok(_) => {
+                let enabled = state.clone().with_push(push);
+                match enabled.start_push_notifier(&home) {
+                    Ok(_) => state = enabled,
+                    Err(reason) => push_alert(reason),
+                }
+            }
+            Err(reason) => push_alert(reason),
+        },
+        Err(reason) => push_alert(reason),
     }
-    // Pushes for pending approvals and operator alerts; only when push is on.
-    state.start_push_notifier(&home)?;
     // Operator deploy drain: `<home>/deploy-drain.request` pauses admission.
     let deploy_drain = state.deploy_drain();
     deploy_drain.bind(&home);
