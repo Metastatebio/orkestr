@@ -1,4 +1,5 @@
 """Protected metadata and process identities; never read provider credentials."""
+import errno
 import hashlib
 import json
 import os
@@ -141,17 +142,42 @@ def process(pid):
     try:
         path = "/proc/%s" % pid
         fields = read_small(path + "/stat").decode().rsplit(")", 1)[1].split()
-        uid = os.stat(path).st_uid
-        if uid == 0:
-            # The kernel answers uid 0, without an error, for a task reaped
-            # during this stat. Only a process that is still there can own
-            # that answer; a live root process keeps it.
-            again = read_small(path + "/stat").decode().rsplit(")", 1)[1].split()
-            if again[19] != fields[19]:
-                return None
-        return {"pid": pid, "ppid": int(fields[1]), "start": int(fields[19]), "uid": uid}
+        found = {"pid": pid, "ppid": int(fields[1]), "start": int(fields[19]),
+                 "uid": os.stat(path).st_uid}
     except (OSError, ValueError, IndexError):
         return None
+    return _root_answer(found) if found["uid"] == 0 else found
+
+
+def _root_answer(found):
+    """Whether uid 0 is the process's own, or the kernel's answer for a task
+    reaped during the stat (it reports uid 0 then, without an error).
+
+    One open /proc directory names one process: once that process is reaped,
+    every read through it fails, even when its pid is in use again. A read that
+    works after the uid was taken therefore proves the uid. The identity
+    returned is the open directory's own, so a replacement under the same pid
+    is judged as itself, never as `found` and never as gone. Returns None only
+    when the kernel says that process is gone; after any other error `found`
+    stands, uid 0 included, and the caller refuses it as before."""
+    gone = (errno.ENOENT, errno.ESRCH)
+    directory = None
+    try:
+        directory = os.open("/proc/%s" % found["pid"], os.O_RDONLY | os.O_DIRECTORY | os.O_CLOEXEC)
+        uid = os.fstat(directory).st_uid
+        stat = os.open("stat", os.O_RDONLY | os.O_CLOEXEC, dir_fd=directory)
+        try:
+            fields = os.read(stat, 65536).decode().rsplit(")", 1)[1].split()
+        finally:
+            os.close(stat)
+        return {"pid": found["pid"], "ppid": int(fields[1]), "start": int(fields[19]), "uid": uid}
+    except OSError as error:
+        return None if error.errno in gone else found
+    except (ValueError, IndexError):
+        return found
+    finally:
+        if directory is not None:
+            os.close(directory)
 
 
 def exists(identity):

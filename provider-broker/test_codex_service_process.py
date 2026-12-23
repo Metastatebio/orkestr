@@ -1,4 +1,5 @@
 """Owned synthetic children only; no account, provider binary or remote network."""
+import errno
 import os
 from pathlib import Path
 import signal
@@ -182,19 +183,74 @@ class ProcessTests(unittest.TestCase):
         self.assertEqual(self.children.unrecorded, {})
         child.kill()
 
-    @unittest.skipIf(os.getuid() == 0, "needs a foreign root uid")
     def test_a_live_root_descendant_is_still_refused(self):
         import codex_bounded.trust as trust
         child, grandchild = self.bound_parent(self.children)
-        real, directory = os.stat, "/proc/%d" % grandchild
+        real_stat, real_fstat = os.stat, os.fstat
+        directory, inode = "/proc/%d" % grandchild, os.stat("/proc/%d" % grandchild).st_ino
+        self.package.uid = 65534 if os.getuid() == 0 else os.getuid()
 
         def root_owner(path, *args, **kwargs):
-            return SimpleNamespace(st_uid=0) if path == directory else real(path, *args, **kwargs)
-        with unittest.mock.patch.object(trust.os, "stat", root_owner):
+            return SimpleNamespace(st_uid=0) if path == directory else real_stat(path, *args, **kwargs)
+
+        def root_directory(fd):
+            found = real_fstat(fd)
+            return SimpleNamespace(st_uid=0) if found.st_ino == inode else found
+        with unittest.mock.patch.object(trust.os, "stat", root_owner), \
+                unittest.mock.patch.object(trust.os, "fstat", root_directory):
             with self.assertRaisesRegex(Refused, "owned_child_identity"):
                 self.children.observe()
         self.assertTrue(self.children.uncertain)
         child.kill()
+
+    def test_an_unclear_second_look_keeps_the_root_descendant_refused(self):
+        """Only a process the kernel says is gone may be skipped."""
+        import codex_bounded.trust as trust
+        child, grandchild = self.bound_parent(self.children)
+        real_stat, real_open = os.stat, os.open
+        directory = "/proc/%d" % grandchild
+        self.package.uid = 65534 if os.getuid() == 0 else os.getuid()
+
+        def root_owner(path, *args, **kwargs):
+            return SimpleNamespace(st_uid=0) if path == directory else real_stat(path, *args, **kwargs)
+        for target, code in ((directory, errno.EMFILE), ("stat", errno.EMFILE), ("stat", errno.EACCES),
+                             (directory, errno.EIO)):
+            def failing(path, *args, **kwargs):
+                if path == target:
+                    raise OSError(code, os.strerror(code))
+                return real_open(path, *args, **kwargs)
+            with self.subTest(target=target, code=code), \
+                    unittest.mock.patch.object(trust.os, "stat", root_owner), \
+                    unittest.mock.patch.object(trust.os, "open", failing):
+                self.assertEqual(trust.process(grandchild)["uid"], 0)
+                self.children.uncertain = False
+                with self.assertRaisesRegex(Refused, "owned_child_identity"):
+                    self.children.observe()
+        child.kill()
+
+    def test_a_replacement_under_the_same_pid_is_judged_as_itself(self):
+        """A reused pid is neither the reaped process nor gone, even when both
+        started in the same clock tick."""
+        import codex_bounded.trust as trust
+        current = process(os.getpid())
+        for start in (current["start"], current["start"] - 1):
+            earlier = dict(current, ppid=current["ppid"] + 1, start=start, uid=0)
+            self.assertEqual(trust._root_answer(earlier), current)
+
+    def test_an_open_proc_directory_outlives_its_process_without_naming_another(self):
+        """The kernel property the second look rests on."""
+        child = subprocess.Popen(["/usr/bin/sleep", "30"])
+        directory = os.open("/proc/%d" % child.pid, os.O_RDONLY | os.O_DIRECTORY)
+        try:
+            os.close(os.open("stat", os.O_RDONLY, dir_fd=directory))
+            child.kill()
+            child.wait(timeout=5)
+            self.assertEqual(os.fstat(directory).st_uid, 0)  # No error: the answer that misled the walk.
+            with self.assertRaises(OSError) as refused:
+                os.open("stat", os.O_RDONLY, dir_fd=directory)
+            self.assertIn(refused.exception.errno, (errno.ENOENT, errno.ESRCH))
+        finally:
+            os.close(directory)
 
     def test_host_descendant_running_as_another_uid_stays_owned(self):
         import codex_service.ownership as ownership
