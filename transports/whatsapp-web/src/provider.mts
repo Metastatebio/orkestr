@@ -96,12 +96,24 @@ class ExistingProfileAuth extends whatsapp.LocalAuth {
   override logout = async () => {};
 }
 
+/**
+ * Chrome's command-line arguments for a process running as `uid`. Chrome refuses to start
+ * as root with its own sandbox enabled ("Running as root without --no-sandbox is not
+ * supported"). As root, the leaf therefore disables Chrome's sandbox and relies on the
+ * service manager's sandbox. Any other user keeps Chrome's sandbox.
+ */
+export function chromeArgs(uid = process.getuid?.()): string[] {
+  return uid === 0 ? ['--no-sandbox'] : [];
+}
+
 export function createProvider(profile: ExistingProfile, signal: AbortSignal): Provider {
   if (!isAbsolute(profile.directory) || !isAbsolute(profile.chromeExecutable) ||
       !/^[-_a-zA-Z0-9]+$(?![\s\S])/.test(profile.clientId)) {
     throw new Error('invalid_whatsapp_profile');
   }
-  const launch = { executablePath: profile.chromeExecutable, headless: true, signal } satisfies LaunchOptions;
+  const launch = {
+    executablePath: profile.chromeExecutable, headless: true, signal, args: chromeArgs(),
+  } satisfies LaunchOptions;
   const client = new whatsapp.Client({
     authStrategy: new ExistingProfileAuth(profile, signal),
     puppeteer: launch,

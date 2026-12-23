@@ -4,7 +4,7 @@ import { LEAF_CONFIG_ENV, LeafConfigError, loadLeafConfig } from './config.mjs';
 import { GROUP_JOURNAL_DIRECTORY, GroupJournal } from './group-journal.mjs';
 import { openWhatsAppWeb, type SessionObserver } from './index.mjs';
 import { InboundRecovery } from './recovery.mjs';
-import { failureCode, supervise } from './supervisor.mjs';
+import { failureCode, failureDetail, supervise } from './supervisor.mjs';
 
 export const EXIT_OK = 0;
 /** EX_TEMPFAIL: the service manager restarts the leaf. */
@@ -43,6 +43,9 @@ export async function runLeaf({ env, signal, log, backoffMs }: LeafRun): Promise
     ready: session => inbound.ready(session),
     bound: (chatId, message) => inbound.bound(chatId, message),
     inbound: (chatId, message, final) => inbound.inbound(chatId, message, final),
+    providerFailed: (code, error, epoch) => {
+      log(`ALERT whatsapp_leaf provider_failed epoch=${epoch} code=${code} detail=${failureDetail(error)}`);
+    },
   };
   const { recovery: _, ...session } = config;
   // Stored cursors must reach disk before the process exits.

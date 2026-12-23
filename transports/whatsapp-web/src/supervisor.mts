@@ -29,6 +29,23 @@ export function failureCode(error: unknown) {
   return typeof code === 'string' && /^E[A-Z]{1,31}$(?![\s\S])/.test(code) ? code : 'unexpected_error';
 }
 
+export const FAILURE_DETAIL_LIMIT = 1000;
+
+/**
+ * An unexpected error's name and message as one quoted log value of at most
+ * `FAILURE_DETAIL_LIMIT` characters before quoting. WhatsApp IDs and runs of seven or
+ * more digits are replaced, so phone numbers stay out of the log. Stack traces are left out.
+ */
+export function failureDetail(error: unknown) {
+  const text = error instanceof Error ? `${error.name}: ${error.message}` : String(error);
+  const line = text
+    .replace(/[^\s"'@]*@(?:c\.us|g\.us|lid|s\.whatsapp\.net|broadcast|newsletter)\b/g, '<wid>')
+    .replace(/\d{7,}/g, '<digits>')
+    .replace(/[\s\p{Cc}\u2028\u2029]+/gu, ' ')
+    .trim();
+  return JSON.stringify(line.length > FAILURE_DETAIL_LIMIT ? `${line.slice(0, FAILURE_DETAIL_LIMIT)}...` : line);
+}
+
 function ended(...signals: AbortSignal[]) {
   const any = AbortSignal.any(signals);
   return any.aborted ? Promise.resolve() : new Promise<void>(resolve => {

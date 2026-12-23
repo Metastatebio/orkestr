@@ -43,6 +43,11 @@ export interface SessionObserver {
   bound?(chatId: string, message: ProviderMessage): void;
   /** A live initial message. `final` resolves true once Core's result for it is final. */
   inbound?(chatId: string, message: ProviderMessage, final: Promise<boolean>): void;
+  /**
+   * The provider failed to start, or did not report ready or authentication required within
+   * the deadline, for a reason other than a missing profile. Core received `code`.
+   */
+  providerFailed?(code: FailureCode, error: unknown, epoch: string): void;
 }
 
 /**
@@ -228,6 +233,8 @@ export class WhatsAppTransport implements ReplaySession {
     this.#startupTimer = setTimeout(() => this.#observe(() => {
       if (this.#state === 'connecting') {
         this.#failure({ operation: 'session' }, 'transport_timeout');
+        this.observer.providerFailed?.('transport_timeout',
+          new Error(`session_not_ready_within_timeout timeout_ms=${this.timeoutMs}`), this.physical.epoch);
         this.#terminal('disconnected');
       }
     }), this.timeoutMs);
@@ -241,8 +248,10 @@ export class WhatsAppTransport implements ReplaySession {
         this.#terminal('authentication_required');
         return;
       }
-      this.#failure({ operation: 'session' }, error instanceof Error && error.name === 'TimeoutError'
-        ? 'transport_timeout' : 'session_unavailable');
+      const code: FailureCode = error instanceof Error && error.name === 'TimeoutError'
+        ? 'transport_timeout' : 'session_unavailable';
+      this.#failure({ operation: 'session' }, code);
+      this.observer.providerFailed?.(code, error, this.physical.epoch);
       this.#terminal('disconnected');
     }
   }
