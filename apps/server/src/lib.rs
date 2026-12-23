@@ -939,6 +939,7 @@ pub fn router_with_google_catalog(
         .merge(v1_workers_http::router())
         .merge(whatsapp_chats_http::router())
         .merge(whatsapp::device_link::router())
+        .merge(whatsapp::presentation_http::router())
         .merge(restricted_http::router())
         .merge(google_registry_metadata::router(catalog))
         .merge(vault_http::router())

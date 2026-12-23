@@ -880,3 +880,137 @@ async fn a_delegated_acceptance_is_planned_under_the_cut_or_refused_when_managed
         }
     }
 }
+
+#[tokio::test]
+async fn a_presentation_edit_keeps_the_rest_and_loses_no_queued_send() {
+    let case = Case::new().await;
+    let (owner, _) = case
+        .store
+        .credentials("synthetic-owner")
+        .await
+        .unwrap()
+        .unwrap();
+    let conversation = case
+        .store
+        .whatsapp_egress_route_scope(&case.route.binding_id)
+        .await
+        .unwrap()
+        .unwrap()
+        .2;
+    let conversation = orkestr_v2_contracts::ConversationId(conversation.parse().unwrap());
+    let browser = "browser:presentation-fixture";
+    case.store.save_session(browser, &owner).await.unwrap();
+    let edit = PresentationEdit {
+        footer_suppressed: true,
+        reply_prefix: Some("fixture:".into()),
+        work_notices: false,
+    };
+    let correct = |session, revision| {
+        case.store
+            .correct_whatsapp_presentation(session, &conversation, revision, &edit)
+    };
+    // Without an enrolled policy there is no switch point to keep.
+    assert_eq!(
+        correct(browser, 0).await,
+        Err(PresentationRefusal::NotFound)
+    );
+
+    let mut settings = EgressSettings {
+        owner_only_verified: true,
+        progress_updates: true,
+        deep_heartbeat: true,
+        work_notices: true,
+        ..EgressSettings::default()
+    };
+    settings.presentation.goal_footer_default = true;
+    settings.presentation.switched_sequence = 3;
+    settings.presentation.switched_ms = 5;
+    let mut tx = case.store.begin_writer().await.unwrap();
+    enroll_whatsapp_egress_policy_in(&mut tx, &case.route, 1, &settings, MANIFEST)
+        .await
+        .unwrap();
+    tx.commit().await.unwrap();
+    open_cut(&case).await;
+    let queued = case
+        .handle
+        .queue_whatsapp_export(
+            &case.credential,
+            &case.producer,
+            &case.route,
+            &source(&case),
+            case.input,
+            |_| {
+                Ok(ExportBody::Output(vec![group(
+                    case.input, "export-1", "queued",
+                )]))
+            },
+        )
+        .await
+        .unwrap();
+    let state = |state: &'static str| {
+        sqlx::query("UPDATE whatsapp_sends SET state=?,retry_at_ms=NULL WHERE send_id=?")
+            .bind(state)
+            .bind(&queued[0])
+            .execute(&case.store.pool)
+    };
+    assert_eq!(
+        correct(browser, 1).await,
+        Err(PresentationRefusal::SendOpen)
+    );
+    let kept: String = sqlx::query_scalar("SELECT state FROM whatsapp_sends WHERE send_id=?")
+        .bind(&queued[0])
+        .fetch_one(&case.store.pool)
+        .await
+        .unwrap();
+    assert_eq!(kept, "queued");
+    state("refused").await.unwrap();
+
+    // Another owner's session finds no such chat.
+    let other = Uuid::new_v4();
+    let mut connection = case.store.pool.acquire().await.unwrap();
+    // Setup allows one owner; only this fixture connection skips that check.
+    for sql in [
+        "PRAGMA ignore_check_constraints=ON",
+        "INSERT INTO owners(id,username,password_hash,singleton)
+         VALUES(?,'synthetic-second-owner','synthetic-hash',2)",
+        "PRAGMA ignore_check_constraints=OFF",
+    ] {
+        let query = sqlx::query(sql);
+        let query = if sql.starts_with("INSERT") {
+            query.bind(other.to_string())
+        } else {
+            query
+        };
+        query.execute(&mut *connection).await.unwrap();
+    }
+    drop(connection);
+    let stranger = "browser:presentation-stranger";
+    case.store
+        .save_session(stranger, &orkestr_v2_contracts::OwnerId(other))
+        .await
+        .unwrap();
+    assert_eq!(
+        correct(stranger, 1).await,
+        Err(PresentationRefusal::NotFound)
+    );
+    assert_eq!(
+        correct(&case.credential, 1).await,
+        Err(PresentationRefusal::Unauthorized)
+    );
+    assert_eq!(
+        correct(browser, 2).await,
+        Err(PresentationRefusal::RevisionChanged)
+    );
+
+    let shown = correct(browser, 1).await.unwrap();
+    assert_eq!((shown.revision, shown.owner_only), (2, true));
+    settings.presentation.footer_suppressed = true;
+    settings.presentation.reply_prefix = Some("fixture:".into());
+    settings.work_notices = false;
+    let stored = case
+        .store
+        .whatsapp_egress_policy(&case.route)
+        .await
+        .unwrap();
+    assert_eq!((stored.revision, stored.settings), (2, settings));
+}
