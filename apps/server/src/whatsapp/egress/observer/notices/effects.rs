@@ -129,8 +129,9 @@ impl Effects for StoreEffects<'_> {
         {
             return Err(RuntimeStoreError::Fenced);
         }
+        // The expiry is a write already: record the current holds with it.
         self.core
-            .sync_native_holds(binding, crate::deploy_drain::now_ms())
+            .sync_native_holds(binding, &mut None, crate::deploy_drain::now_ms())
             .await?;
         let id = Uuid::parse_str(message).map_err(|_| RuntimeStoreError::InvalidInput)?;
         binding

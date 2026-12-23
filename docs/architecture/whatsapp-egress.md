@@ -97,7 +97,20 @@ Legacy owner nothing starts and nothing is enrolled.
     policy is logged as `ALERT whatsapp_egress_producer_<reason>`.
   - After every binding had a pass, and whenever the counts change, the
     producer logs `whatsapp_egress producer=ready bindings=N open=N
-    skipped=N`.
+    skipped=N`. A binding counts as open only when no stage (observer,
+    posts, digests) was refused.
+  - A queued send that still waits for its delivery state brings its
+    binding back every 30 seconds.
+  - A post or digest whose send committed but whose delivery mark did not
+    is adopted on the next pass by its source identity (the send's effect),
+    never rendered and queued again.
+  - A panic in one binding's pass is caught and logged as
+    `ALERT whatsapp_egress_producer_panicked`. That binding is skipped for a
+    growing back-off and counts as skipped, while the others keep running.
+    A supervisor restarts a producer task that ends while the runtime runs.
+    It logs `ALERT whatsapp_egress_producer_exited` and
+    `whatsapp_egress producer=down`, so no earlier ready line stands for it.
+  - Native hold intervals are recorded only when they change.
   - The debug footer carries the same lines as the Legacy relay. The writer
     line comes from the output's run or post identity. The quota lines come
     from the provider quota route's cached snapshot

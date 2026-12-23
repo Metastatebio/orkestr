@@ -10,7 +10,9 @@ use orkestr_v2_contracts::{
     EventId, ExecutionAcceptanceRequest, ExecutionWindowRequest, ExecutionWindowState, MessageId,
     MessageRequest, OwnerInputRetirementReceipt, OwnerInputRetirementRequest, Receipt, RunId,
 };
-use orkestr_v2_store_sqlite::{whatsapp_ingress::READMIT_REQUEST_PREFIX, Store};
+use orkestr_v2_store_sqlite::{
+    whatsapp_egress::NativeHoldInterval, whatsapp_ingress::READMIT_REQUEST_PREFIX, Store,
+};
 use uuid::Uuid;
 
 /// The execution authority and release evidence available to the observer.
@@ -31,14 +33,26 @@ impl<'a> CoreEffects<'a> {
         }
     }
 
-    pub(super) async fn sync_native_holds(&self, binding: &Binding<'_>, now_ms: i64) -> Result<()> {
+    /// Record the conversation's native hold intervals, only when they
+    /// differ from the ones this binding last recorded (`recorded`), so an
+    /// unchanged hold opens no write transaction.
+    pub(super) async fn sync_native_holds(
+        &self,
+        binding: &Binding<'_>,
+        recorded: &mut Option<Vec<NativeHoldInterval>>,
+        now_ms: i64,
+    ) -> Result<()> {
         if let Some(holds) = self.app.and_then(|app| app.native_attach.as_deref()) {
             let intervals = holds
                 .intervals(&binding.conversation, now_ms)
                 .map_err(|_| RuntimeStoreError::Unavailable)?;
+            if recorded.as_ref() == Some(&intervals) {
+                return Ok(());
+            }
             self.store
                 .record_whatsapp_hold_intervals(&binding.owner, &binding.conversation, &intervals)
                 .await?;
+            *recorded = Some(intervals);
         }
         Ok(())
     }

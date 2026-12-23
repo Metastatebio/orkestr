@@ -81,6 +81,11 @@ impl EgressLedger {
         }
     }
 
+    /// Whether any queued part is still waiting for its delivery state.
+    pub fn has_unsettled(&self) -> bool {
+        self.records.values().flatten().any(open_state)
+    }
+
     /// Read new sends and the parts whose state may still change.
     pub async fn refresh(&mut self, binding: &Binding<'_>) -> Result<()> {
         loop {

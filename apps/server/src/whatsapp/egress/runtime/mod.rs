@@ -25,6 +25,7 @@ mod tests;
 
 pub use authority::{EgressAuthority, EgressCredential, CONFIG_ENV};
 
+use crate::whatsapp::egress::observer::work::SharedNotices;
 use crate::whatsapp::leaf_link::LeafLinks;
 use orkestr_v2_contracts::ConversationId;
 use orkestr_v2_store_sqlite::{AutomaticReplyProducer, Store};
@@ -57,6 +58,8 @@ pub struct ProducerStats {
     pub(crate) work_reads: AtomicU64,
     /// Binding passes (observer slices, posts and digests of one binding).
     pub(crate) binding_passes: AtomicU64,
+    /// Restarts of the producer task after it ended.
+    pub(crate) restarts: AtomicU64,
 }
 
 impl ProducerStats {
@@ -66,6 +69,11 @@ impl ProducerStats {
             self.work_reads.load(Ordering::Relaxed),
             self.binding_passes.load(Ordering::Relaxed),
         )
+    }
+
+    /// Restarts of the producer task after it ended.
+    pub fn restarts(&self) -> u64 {
+        self.restarts.load(Ordering::Relaxed)
     }
 }
 
@@ -81,6 +89,13 @@ pub struct EgressShared {
     bindings: RwLock<BTreeMap<String, ConversationId>>,
     authority: RwLock<Option<Arc<EgressAuthority>>>,
     pub(crate) producer_stats: ProducerStats,
+    /// Each binding's work notices, shared by the producer's work slice
+    /// (which records them) and the dispatcher's sender (which admits a work
+    /// send only against them).
+    work_notices: std::sync::Mutex<BTreeMap<String, SharedNotices>>,
+    /// Test only: the producer task panics once at its next start.
+    #[cfg(test)]
+    pub(crate) panic_run: std::sync::atomic::AtomicBool,
 }
 
 impl EgressShared {
@@ -99,6 +114,9 @@ impl EgressShared {
             bindings: RwLock::new(bindings),
             authority: RwLock::new(None),
             producer_stats: ProducerStats::default(),
+            work_notices: std::sync::Mutex::new(BTreeMap::new()),
+            #[cfg(test)]
+            panic_run: std::sync::atomic::AtomicBool::new(false),
         })
     }
 
@@ -122,6 +140,16 @@ impl EgressShared {
     /// The producer's store work so far.
     pub fn producer_stats(&self) -> &ProducerStats {
         &self.producer_stats
+    }
+
+    /// The binding's shared work notices.
+    pub(crate) fn work_notices(&self, binding_id: &str) -> SharedNotices {
+        self.work_notices
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .entry(binding_id.to_owned())
+            .or_default()
+            .clone()
     }
 
     /// The bound bindings now: the manifest's and every chat joined later.
@@ -221,7 +249,7 @@ impl EgressRuntime {
                 credential,
                 stopped.clone(),
             )),
-            tokio::spawn(produce::run(
+            tokio::spawn(produce::supervise(
                 shared.clone(),
                 store.clone(),
                 app,

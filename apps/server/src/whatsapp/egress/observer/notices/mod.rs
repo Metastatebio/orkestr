@@ -143,8 +143,10 @@ pub async fn step_with<V: CoreView, E: Effects>(
     let evidence = pass.view.whatsapp_recovery(&head.remote_id).await?;
     let mut expired = false;
     if let Some(evidence) = &evidence {
+        let Some(latest) = evidence.attempts.last() else {
+            return Err(ObserverError::Refused("recovery_without_attempts".into()));
+        };
         restore::apply(&mut head, evidence, pass.ledger);
-        let latest = evidence.attempts.last().expect("ingress root");
         if head.phase == "completed" {
             state.rows[index] = head;
             prune(state);
@@ -280,8 +282,11 @@ async fn discover<V: CoreView>(pass: &Pass<'_, V>, state: &mut State) -> Result<
             continue;
         }
         let evidence = pass.view.whatsapp_recovery(message).await?;
-        let text = if let Some(evidence) = &evidence {
-            evidence.attempts[0].text.clone()
+        let root = evidence
+            .as_ref()
+            .and_then(|evidence| evidence.attempts.first());
+        let text = if let Some(root) = root {
+            root.text.clone()
         } else {
             let snapshot = pass.view.snapshot(Some(sequence - 1), 1).await?;
             snapshot["messages"]

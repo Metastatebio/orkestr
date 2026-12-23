@@ -13,12 +13,20 @@
 //! output or apply a Core decision.
 //!
 //! A binding is due again on the next tick after it queued an output or
-//! applied a Core action, and every two seconds while it has clock-driven
-//! work (a running Deep run, a proposal awaiting acceptance, an unresolved
-//! window or a queued input) or after a failed slice. A refused route is
+//! applied a Core action, every two seconds while it has clock-driven work
+//! (a running Deep run, a proposal awaiting acceptance, an unresolved window
+//! or a queued input) or after a failed slice, and every 30 seconds while a
+//! queued send still waits for its delivery state. A refused route is
 //! alerted ([`super::super::fence_alerts`]) and retried when the binding's
 //! fingerprint changes. A binding without a route, egress binding or policy
 //! is skipped and alerted once.
+//!
+//! A panic in one binding's pass is caught: it is alerted as
+//! `ALERT whatsapp_egress_producer_panicked`, the binding's state is dropped
+//! and the binding is skipped for a growing back-off while the others keep
+//! running. [`supervise`] restarts the whole task with an alert if it ends
+//! while the runtime still runs, and logs `whatsapp_egress producer=down`
+//! so no earlier `producer=ready` line stands for a dead producer.
 //!
 //! The observer state belongs to the authority it was built under: a new
 //! authority (a fresh incarnation with new producers) starts every binding
@@ -40,10 +48,12 @@ use crate::whatsapp::egress::relay;
 use crate::whatsapp::egress::sources::{self, RelaySettings};
 use crate::whatsapp::rendering::{DebugFooter, ProviderQuota};
 use crate::AppState;
+use futures_util::FutureExt;
 use orkestr_v2_contracts::{ConversationId, ConversationSettings, OwnerId};
 use orkestr_v2_store_sqlite::whatsapp_egress::{EgressWork, SendScope};
 use orkestr_v2_store_sqlite::{AutomaticReplyProducer, Store};
 use std::collections::{BTreeMap, BTreeSet};
+use std::panic::AssertUnwindSafe;
 use std::sync::atomic::Ordering;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
@@ -55,6 +65,15 @@ pub(super) const TICK: Duration = Duration::from_secs(1);
 pub(super) const LIVE_PASS: Duration = Duration::from_secs(2);
 /// Without any commit the work read still runs this often.
 pub(super) const QUIET_READ: Duration = Duration::from_secs(30);
+/// A binding whose queued sends wait for their delivery state is driven
+/// again this often.
+pub(super) const DELIVERY_PASS: Duration = Duration::from_secs(30);
+/// The first back-off after a binding's pass panicked; it doubles up to
+/// [`MAX_BACKOFF`].
+const FIRST_BACKOFF: Duration = Duration::from_secs(30);
+const MAX_BACKOFF: Duration = Duration::from_secs(600);
+/// The pause before the supervisor restarts an ended producer task.
+const RESTART: Duration = Duration::from_secs(5);
 
 /// What one binding pass did.
 #[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
@@ -70,6 +89,8 @@ pub(crate) struct Produced {
     pub core: usize,
     /// Slices that failed this pass.
     pub failed: usize,
+    /// A queued send still waits for its delivery state.
+    pub unsettled: bool,
 }
 
 impl Produced {
@@ -124,11 +145,46 @@ pub(super) struct Producer {
     reported: BTreeSet<(String, String)>,
     /// The last summary logged under the current authority.
     summary: Option<Summary>,
+    /// Bindings whose pass panicked: skipped until the instant, with the
+    /// current back-off.
+    backoff: BTreeMap<String, (Instant, Duration)>,
     /// The store commit revision the last work read covered.
     read_revision: Option<u64>,
     next_read: Instant,
     telemetry: Telemetry,
     started: Instant,
+    /// Test only: the binding whose next pass panics.
+    #[cfg(test)]
+    panic_next: Option<String>,
+}
+
+#[cfg(test)]
+impl Producer {
+    /// Make `binding`'s next pass panic.
+    pub(super) fn panic_next(&mut self, binding: &str) {
+        self.panic_next = Some(binding.to_owned());
+    }
+
+    /// Make every tracked binding and back-off due now.
+    pub(super) fn force_due(&mut self) {
+        let now = Instant::now();
+        for tracked in self.tracked.values_mut() {
+            tracked.due = Some(now);
+        }
+        for (until, _) in self.backoff.values_mut() {
+            *until = now;
+        }
+    }
+
+    /// The last logged `(bindings, open, skipped)`.
+    pub(super) fn last_summary(&self) -> Option<(usize, usize, usize)> {
+        self.summary
+    }
+
+    /// Whether `binding` is backed off after a panic.
+    pub(super) fn backed_off(&self, binding: &str) -> bool {
+        self.backoff.contains_key(binding)
+    }
 }
 
 impl Producer {
@@ -143,10 +199,13 @@ impl Producer {
             status: BTreeMap::new(),
             reported: BTreeSet::new(),
             summary: None,
+            backoff: BTreeMap::new(),
             read_revision: None,
             next_read: Instant::now(),
             telemetry: Telemetry::default(),
             started: Instant::now(),
+            #[cfg(test)]
+            panic_next: None,
         }
     }
 
@@ -182,6 +241,7 @@ impl Producer {
                 .tracked
                 .values()
                 .any(|tracked| tracked.due.is_some_and(|due| due <= now))
+            || self.backoff.values().any(|(until, _)| *until <= now)
     }
 
     /// One tick; returns what each driven binding queued. An idle tick
@@ -248,8 +308,18 @@ impl Producer {
                 // The authority already alerted the refused bind or grant.
                 self.report(binding_id, "route_unbound", "");
                 self.status.insert(binding_id.clone(), Status::Skipped);
+                self.backoff.remove(binding_id);
                 continue;
             };
+            if self
+                .backoff
+                .get(binding_id)
+                .is_some_and(|(until, _)| *until > now)
+            {
+                // A panicked binding counts as skipped until it passes again.
+                self.status.insert(binding_id.clone(), Status::Skipped);
+                continue;
+            }
             let drive = match self.tracked.get(binding_id) {
                 None => true,
                 Some(tracked) => {
@@ -270,25 +340,36 @@ impl Producer {
                 .producer_stats
                 .binding_passes
                 .fetch_add(1, Ordering::Relaxed);
-            let footer_inputs = pass_footer.as_mut().expect("set above");
-            match self
-                .drive(
-                    &authority,
-                    &producer,
-                    binding_id,
-                    row,
-                    footer_inputs,
-                    (now_ms, monotonic_ms),
-                )
-                .await
-            {
+            let Some(footer_inputs) = pass_footer.as_mut() else {
+                continue;
+            };
+            let driven = AssertUnwindSafe(self.drive(
+                &authority,
+                &producer,
+                binding_id,
+                row,
+                footer_inputs,
+                (now_ms, monotonic_ms),
+            ))
+            .catch_unwind()
+            .await;
+            let Ok(driven) = driven else {
+                self.panicked(binding_id, now);
+                continue;
+            };
+            self.backoff.remove(binding_id);
+            match driven {
                 Ok(done) => {
-                    let tracked = self.tracked.get_mut(binding_id).expect("driven above");
+                    let Some(tracked) = self.tracked.get_mut(binding_id) else {
+                        continue;
+                    };
                     tracked.fingerprint = Some(row.fingerprint.clone());
                     tracked.due = if done.progressed() {
                         Some(now)
                     } else if done.failed > 0 || row.live {
                         Some(now + LIVE_PASS)
+                    } else if done.unsettled {
+                        Some(now + DELIVERY_PASS)
                     } else {
                         None
                     };
@@ -337,6 +418,24 @@ impl Producer {
         produced
     }
 
+    /// A binding's pass panicked: alert it, drop its state (the observer
+    /// rebuilds it from the store) and back off before the next try.
+    fn panicked(&mut self, binding_id: &str, now: Instant) {
+        let backoff = match self.backoff.get(binding_id) {
+            Some((_, previous)) => (*previous * 2).min(MAX_BACKOFF),
+            None => FIRST_BACKOFF,
+        };
+        eprintln!(
+            "ALERT whatsapp_egress_producer_panicked binding={} backoff_s={}",
+            short(binding_id),
+            backoff.as_secs()
+        );
+        self.tracked.remove(binding_id);
+        self.backoff
+            .insert(binding_id.to_owned(), (now + backoff, backoff));
+        self.status.insert(binding_id.to_owned(), Status::Skipped);
+    }
+
     async fn drive(
         &mut self,
         authority: &EgressAuthority,
@@ -350,6 +449,11 @@ impl Producer {
             let tracked = self.track(binding_id).await?;
             self.tracked.insert(binding_id.to_owned(), tracked);
         }
+        #[cfg(test)]
+        if self.panic_next.as_deref() == Some(binding_id) {
+            self.panic_next = None;
+            panic!("injected binding pass panic");
+        }
         let Self {
             store,
             app,
@@ -358,7 +462,9 @@ impl Producer {
             ..
         } = &mut *self;
         let (store, app, shared): (&Store, &Option<AppState>, &EgressHandle) = (store, app, shared);
-        let tracked = tracked.get_mut(binding_id).expect("tracked above");
+        let Some(tracked) = tracked.get_mut(binding_id) else {
+            return Err(Skip::new("binding_missing", String::new()));
+        };
         let stored = store
             .whatsapp_egress_policy(&tracked.scope)
             .await
@@ -461,15 +567,26 @@ impl Producer {
         }
         // A refused route was alerted; the sources would only check it again.
         if !refused {
-            match binding.drive_posts().await {
-                Ok(count) => done.posts = count,
+            match binding.drive_posts_report().await {
+                Ok(report) => {
+                    done.posts = report.taken;
+                    refused |= report.fenced;
+                }
                 Err(error) => failed.push(("posts", format!("{error:?}"))),
             }
-            match binding.drive_digests().await {
-                Ok(count) => done.digests = count,
+        }
+        if !refused {
+            match binding.drive_digests_report().await {
+                Ok(report) => {
+                    done.digests = report.taken;
+                    refused |= report.fenced;
+                }
                 Err(error) => failed.push(("digests", format!("{error:?}"))),
             }
         }
+        // A refusal in any stage leaves that stage's sources pending.
+        done.open &= !refused;
+        done.unsettled = tracked.state.ledger.has_unsettled();
         done.failed = failed.len();
         if failed.is_empty() {
             self.cleared(binding_id);
@@ -482,6 +599,12 @@ impl Producer {
     }
 
     async fn track(&self, binding_id: &str) -> Result<Tracked, Skip> {
+        // The dispatcher's sender admits work sends against the same notices;
+        // a new observer state starts them empty.
+        let notices = self.shared.work_notices(binding_id);
+        *notices.lock().await = Default::default();
+        let mut state = ObserverState::default();
+        state.work.notices = notices;
         let (scope, owner, conversation) = self
             .store
             .whatsapp_egress_route_scope(binding_id)
@@ -508,7 +631,7 @@ impl Producer {
             conversation,
             revision: 0,
             policy: BindingPolicy::new(relay, 0),
-            state: ObserverState::default(),
+            state,
             fingerprint: None,
             due: None,
         })
@@ -541,16 +664,73 @@ pub(super) async fn run(
     app: Option<AppState>,
     mut stop: watch::Receiver<bool>,
 ) {
+    #[cfg(test)]
+    if shared.panic_run.swap(false, Ordering::SeqCst) {
+        panic!("injected producer task panic");
+    }
     let mut producer = Producer::new(shared, store, app);
     producer.stop = Some(stop.clone());
     let mut tick = tokio::time::interval(TICK);
     tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
     while !*stop.borrow() {
         tokio::select! {
-            _ = stop.changed() => {}
+            changed = stop.changed() => {
+                // A dropped stop sender ends the runtime too.
+                if changed.is_err() {
+                    break;
+                }
+            }
             _ = tick.tick() => {
                 producer.pass().await;
             }
+        }
+    }
+}
+
+/// Run the producer and restart it, with an alert, whenever it ends while
+/// the runtime still runs. A restarted producer reports `producer=ready`
+/// again only after its own first full pass.
+pub(super) async fn supervise(
+    shared: EgressHandle,
+    store: Store,
+    app: Option<AppState>,
+    mut stop: watch::Receiver<bool>,
+) {
+    loop {
+        let task = tokio::spawn(run(
+            shared.clone(),
+            store.clone(),
+            app.clone(),
+            stop.clone(),
+        ));
+        let ended = task.await;
+        if *stop.borrow() || stop.has_changed().is_err() {
+            break;
+        }
+        let reason = match ended {
+            Ok(()) => "returned",
+            Err(error) if error.is_panic() => "panic",
+            Err(_) => "cancelled",
+        };
+        eprintln!(
+            "ALERT whatsapp_egress_producer_exited reason={reason} restart_s={}",
+            RESTART.as_secs()
+        );
+        shared
+            .producer_stats
+            .restarts
+            .fetch_add(1, Ordering::Relaxed);
+        eprintln!(
+            "whatsapp_egress producer=down bindings={} reason={reason}",
+            shared.bindings().len()
+        );
+        tokio::select! {
+            changed = stop.changed() => {
+                if changed.is_err() || *stop.borrow() {
+                    break;
+                }
+            }
+            _ = tokio::time::sleep(RESTART) => {}
         }
     }
 }

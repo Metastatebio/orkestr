@@ -154,6 +154,8 @@ impl Dispatcher {
         let mut sent = 0;
         for (candidate, producer) in candidates {
             let binding = candidate.scope.binding_id.clone();
+            // The work notices the producer recorded admit this binding's
+            // work sends; without them every work send would be refused.
             let transport = ReplyTransport::new(
                 &self.store,
                 authority.store(),
@@ -161,7 +163,8 @@ impl Dispatcher {
                 authority.credential(),
                 peer.clone(),
                 &self.shared.export_root,
-            );
+            )
+            .with_work_notices(self.shared.work_notices(&binding));
             match transport
                 .send(&candidate.send_id, |frame| {
                     link.try_send_frame(frame.to_vec())

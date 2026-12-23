@@ -27,6 +27,16 @@ use orkestr_v2_store_sqlite::{
 pub const POST_PAGE: u16 = 20;
 pub const DIGEST_PAGE: u16 = 20;
 
+/// What one post or digest pass did.
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+pub struct SourceReport {
+    /// Sources queued (or silently acknowledged) and marked delivered.
+    pub taken: usize,
+    /// The route or an enqueue was refused (and alerted); the rest of the
+    /// sources stay pending.
+    pub fenced: bool,
+}
+
 /// The relay settings of the binding's group.
 #[derive(Clone, Debug)]
 pub struct RelaySettings {
@@ -208,10 +218,38 @@ impl Binding<'_> {
         .await;
     }
 
+    /// Whether the output's first group is already queued under its source
+    /// identity (its effect). A source whose delivery mark did not commit is
+    /// adopted this way instead of being rendered again: a new render carries
+    /// a new live footer and cursor, which the export plan refuses.
+    async fn already_queued(&self, output: &Output) -> Result<bool, SourceError> {
+        let Some(identity) = output.identities().into_iter().next() else {
+            return Ok(false);
+        };
+        match self
+            .producer_store
+            .whatsapp_egress_outputs(
+                self.credential,
+                self.producer,
+                &self.scope,
+                &[output.effect(&identity)],
+            )
+            .await
+        {
+            Ok(records) => Ok(!records.is_empty()),
+            // The enqueue below meets the same fence and alerts it.
+            Err(RuntimeStoreError::Fenced) => Ok(false),
+            Err(error) => Err(error.into()),
+        }
+    }
+
     async fn queue(&self, output: Option<Output>) -> Result<bool, SourceError> {
         let Some(output) = output else {
             return Ok(true);
         };
+        if self.already_queued(&output).await? {
+            return Ok(true);
+        }
         let document = match (&output.document, self.attachment_export) {
             (None, _) => None,
             (Some(_), None) => {
@@ -276,8 +314,15 @@ impl Binding<'_> {
     /// Queue pending conversation posts in order and mark each delivered
     /// once queued. Returns how many posts were taken over.
     pub async fn drive_posts(&self) -> Result<usize, SourceError> {
+        Ok(self.drive_posts_report().await?.taken)
+    }
+
+    /// [`Self::drive_posts`], also reporting a refused route or enqueue.
+    pub async fn drive_posts_report(&self) -> Result<SourceReport, SourceError> {
+        let mut report = SourceReport::default();
         if !self.core_sends().await? {
-            return Ok(0);
+            report.fenced = true;
+            return Ok(report);
         }
         let posts = self
             .store
@@ -290,7 +335,6 @@ impl Binding<'_> {
             )
             .await
             .map_err(|_| SourceError::Source)?;
-        let mut taken = 0;
         for post in posts {
             let kind = Self::post_kind(&post);
             if kind.id == "post_work_status" && !self.work_notices {
@@ -305,11 +349,11 @@ impl Binding<'_> {
                     )
                     .await
                     .map_err(|_| SourceError::Source)?;
-                taken += 1;
+                report.taken += 1;
                 continue;
             }
             if kind.status.blocks_switch() && kind.id != "post_work_status" {
-                return Ok(taken);
+                return Ok(report);
             }
             let footer_for = |text: &str| {
                 let text = text.to_owned();
@@ -361,22 +405,30 @@ impl Binding<'_> {
                 self.goals_line.as_deref(),
             );
             if !self.queue(self.pseudo_timer_output(kind, &export)?).await? {
-                return Ok(taken);
+                report.fenced = true;
+                return Ok(report);
             }
             self.store
                 .deliver_conversation_post(self.credential, &self.owner, &self.conversation, id)
                 .await
                 .map_err(|_| SourceError::Source)?;
-            taken += 1;
+            report.taken += 1;
         }
-        Ok(taken)
+        Ok(report)
     }
 
     /// Queue pending timer digests after Core's reply settings and
     /// acknowledge each once queued (a silent digest is acknowledged too).
     pub async fn drive_digests(&self) -> Result<usize, SourceError> {
+        Ok(self.drive_digests_report().await?.taken)
+    }
+
+    /// [`Self::drive_digests`], also reporting a refused route or enqueue.
+    pub async fn drive_digests_report(&self) -> Result<SourceReport, SourceError> {
+        let mut report = SourceReport::default();
         if !self.core_sends().await? {
-            return Ok(0);
+            report.fenced = true;
+            return Ok(report);
         }
         let digests = self
             .store
@@ -389,7 +441,6 @@ impl Binding<'_> {
             .await
             .map_err(|_| SourceError::Source)?;
         let kind = kinds::kind("digest").expect("registered digest kind");
-        let mut taken = 0;
         for digest in digests {
             let rendered = match self.settings.render_reply(&digest.text) {
                 RenderedReply::Deliver { text } => Some(text),
@@ -408,7 +459,8 @@ impl Binding<'_> {
                 None => None,
             };
             if !self.queue(output).await? {
-                return Ok(taken);
+                report.fenced = true;
+                return Ok(report);
             }
             self.store
                 .acknowledge_timer_digest(
@@ -419,8 +471,8 @@ impl Binding<'_> {
                 )
                 .await
                 .map_err(|_| SourceError::Source)?;
-            taken += 1;
+            report.taken += 1;
         }
-        Ok(taken)
+        Ok(report)
     }
 }

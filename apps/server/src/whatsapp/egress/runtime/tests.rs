@@ -129,6 +129,16 @@ impl Harness {
     }
 
     async fn start_with(&self, handle: LeafHandle) -> WhatsAppRoute {
+        self.start_full(handle, None).await
+    }
+
+    /// Start with the server state the producer applies Core decisions
+    /// through, as `main` passes it.
+    async fn start_with_app(&self, app: crate::AppState) -> WhatsAppRoute {
+        self.start_full(LeafHandle::default(), Some(app)).await
+    }
+
+    async fn start_full(&self, handle: LeafHandle, app: Option<crate::AppState>) -> WhatsAppRoute {
         WhatsAppRoute::start_with_egress(
             self.store.clone(),
             &self.pki.path("route.json"),
@@ -136,10 +146,29 @@ impl Harness {
             EgressOptions {
                 credential: Some(EgressCredential::Token(self.token.clone())),
                 export_root: self.pki.path("exports"),
-                app: None,
+                app,
             },
         )
         .await
+    }
+
+    #[cfg(target_os = "linux")]
+    /// Server state for this store, with a native-attach hold directory.
+    fn app(
+        &self,
+    ) -> (
+        crate::AppState,
+        crate::native::native_attach::fixture::Holds,
+    ) {
+        let mut app = crate::AppState::new(
+            self.store.clone(),
+            "synthetic-bootstrap-token-at-least-32-bytes".into(),
+            "http://localhost".into(),
+        )
+        .unwrap();
+        let holds = crate::native::native_attach::fixture::Holds::new();
+        app.native_attach = Some(holds.holds.clone());
+        (app, holds)
     }
 
     async fn db(&self) -> SqliteConnection {
@@ -1544,14 +1573,17 @@ async fn wait_send_text(h: &Harness, needle: &str) -> (String, String) {
     }
 }
 
-/// Idle cost: once every binding had its pass, a producer with no new work
-/// reads nothing and opens no transaction (no write commit, no rollback) for
-/// several ticks. Its first, no-op pass over the binding commits no write
-/// transaction either.
+/// Idle cost, with the server state `main` passes: once every binding had
+/// its pass, a producer with no new work reads nothing and opens no
+/// transaction (no write commit, no rollback) for several ticks. Its first,
+/// no-op pass over the binding commits no write transaction either.
+#[cfg(target_os = "linux")]
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn an_idle_producer_reads_nothing_and_opens_no_transaction() {
     let h = Harness::with_manifest_policy(true).await;
-    let route = h.start().await;
+    // With the server state main passes, native-attach holds included.
+    let (app, _holds) = h.app();
+    let route = h.start_with_app(app).await;
     let _authority = wait_authority(&route).await;
     let feed = h.store.changes().clone();
     let at_authority = feed.transactions();
@@ -1580,4 +1612,109 @@ async fn an_idle_producer_reads_nothing_and_opens_no_transaction() {
         "idle: no work read and no binding pass"
     );
     route.shutdown().await;
+}
+
+/// A native hold is recorded when it changes, not on every pass: the pass
+/// that first sees it commits it, a later pass with the same hold commits no
+/// write transaction.
+#[cfg(target_os = "linux")]
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn an_unchanged_native_hold_is_not_recorded_again() {
+    let h = Harness::with_manifest_policy(true).await;
+    let route = h.start().await;
+    let _authority = wait_authority(&route).await;
+    let shared = route.egress().unwrap().shared().clone();
+    let (app, holds) = h.app();
+    let (_, _, conversation) = h
+        .store
+        .whatsapp_egress_route_scope(BINDING)
+        .await
+        .unwrap()
+        .unwrap();
+    holds.hold(&ConversationId(conversation.parse().unwrap()));
+    let mut producer = produce::Producer::new(shared, h.store.clone(), Some(app));
+    let feed = h.store.changes().clone();
+    let before = feed.transactions();
+    producer.pass().await;
+    let recorded = feed.transactions();
+    let holds_rows: i64 = sqlx::query_scalar("SELECT count(*) FROM native_attach_hold_intervals")
+        .fetch_one(&mut h.db().await)
+        .await
+        .unwrap();
+    assert_eq!(holds_rows, 1);
+    assert!(
+        recorded.write_commits > before.write_commits,
+        "the new hold is recorded"
+    );
+    producer.force_due();
+    producer.pass().await;
+    assert_eq!(
+        feed.transactions().write_commits,
+        recorded.write_commits,
+        "the same hold opens no write transaction"
+    );
+    route.shutdown().await;
+}
+
+/// A panic in one binding's pass is caught: the pass goes on, the binding is
+/// backed off and counted as skipped in the ready line, and it passes again
+/// after its back-off.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_panicking_binding_pass_is_backed_off_and_degrades_the_ready_line() {
+    let h = Harness::new().await;
+    let route = h.start().await;
+    let _authority = wait_authority(&route).await;
+    let shared = route.egress().unwrap().shared().clone();
+    let mut producer = produce::Producer::new(shared, h.store.clone(), None);
+    producer.panic_next(BINDING);
+    producer.pass().await;
+    assert!(producer.backed_off(BINDING));
+    assert_eq!(producer.last_summary(), Some((1, 0, 1)));
+    producer.force_due();
+    producer.pass().await;
+    assert!(!producer.backed_off(BINDING));
+    assert_eq!(producer.last_summary(), Some((1, 1, 0)));
+    route.shutdown().await;
+}
+
+/// The supervisor restarts a producer task that ended while the runtime
+/// runs, and ends itself when the stop sender is dropped.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn the_supervisor_restarts_a_dead_producer_and_ends_with_its_sender() {
+    let h = Harness::new().await;
+    let shared = EgressShared::new(
+        ACCOUNT,
+        "fence".into(),
+        CUT,
+        h.pki.path("exports"),
+        BTreeMap::new(),
+    );
+    shared
+        .panic_run
+        .store(true, std::sync::atomic::Ordering::SeqCst);
+    let (stop, stopped) = watch::channel(false);
+    let task = tokio::spawn(produce::supervise(
+        shared.clone(),
+        h.store.clone(),
+        None,
+        stopped,
+    ));
+    tokio::time::timeout(Duration::from_secs(15), async {
+        while shared.producer_stats().restarts() == 0 {
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+    })
+    .await
+    .expect("a restart after the injected panic");
+    assert!(!task.is_finished(), "the restarted producer keeps running");
+    // The same handle is shared with the dispatcher's sender.
+    assert!(Arc::ptr_eq(
+        &shared.work_notices(BINDING),
+        &shared.work_notices(BINDING)
+    ));
+    drop(stop);
+    tokio::time::timeout(Duration::from_secs(10), task)
+        .await
+        .expect("the supervisor ends with its sender")
+        .unwrap();
 }

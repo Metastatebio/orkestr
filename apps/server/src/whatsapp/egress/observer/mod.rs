@@ -107,6 +107,8 @@ pub struct ObserverState {
     pub notices: notices::State,
     pub work: work::State,
     pub acknowledge: acknowledge::State,
+    /// The native hold intervals last recorded for the binding.
+    pub native_holds: Option<Vec<orkestr_v2_store_sqlite::whatsapp_egress::NativeHoldInterval>>,
 }
 
 impl ObserverState {
@@ -282,7 +284,10 @@ async fn drive_with_effects<V: ExtrasView>(
     }
     let mut notice_effects = notices::StoreEffects::new(binding, effects);
     let mut notice_state = state.notices.clone();
-    let notice_actions = match effects.sync_native_holds(binding, now_ms).await {
+    let notice_actions = match effects
+        .sync_native_holds(binding, &mut state.native_holds, now_ms)
+        .await
+    {
         Ok(()) => notices::step_with(&pass, &mut notice_state, &mut notice_effects).await,
         Err(error) => Err(error.into()),
     };

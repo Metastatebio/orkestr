@@ -463,7 +463,9 @@ pub async fn drive_inputs<V: CoreView>(
             let evidence = pass.view.whatsapp_recovery(message).await?;
             let mut watch = InputWatch::new(message, event, sequence, observed, Origin::Person);
             if let Some(evidence) = &evidence {
-                let attempt = evidence.attempts.last().expect("ingress root");
+                let Some(attempt) = evidence.attempts.last() else {
+                    return Err(refused("recovery_without_attempts"));
+                };
                 if attempt.inbox_state == "retired" {
                     continue;
                 }
