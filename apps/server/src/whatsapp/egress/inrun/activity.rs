@@ -3,8 +3,8 @@
 //! A person's input whose Deep run runs gets a short "still working" line
 //! after quiet spells of 3, 5 and 7 minutes, then every 15 minutes, at most
 //! six, one per chat per five minutes, never while an answer is on its way.
-//! An input queued behind any working run of its conversation gets one
-//! waiting line after the first quiet spell, and no alert. With heartbeats off, a running turn gets the 10-minute activity
+//! An input queued behind a running turn gets the waiting variant on the same
+//! clock. With heartbeats off, a running turn gets the 10-minute activity
 //! notice (at most twice); a run that cannot be confirmed running gets the
 //! missing-run notice every 30 minutes. Every line is a template on its own
 //! `Status` parent, never model text.
@@ -165,12 +165,6 @@ pub fn observe(
         .is_some_and(|run| input.matched_runs.iter().any(|id| id == run));
     if !matched {
         deep = None;
-        if now - since >= HEARTBEAT_GAPS_S[0] {
-            if let Some(busy) = reads.busy_run() {
-                queued_behind(policy, input, chat, &busy, now);
-                return;
-            }
-        }
         if now - since >= INTERVAL_S && match_lagging(reads, input) {
             let activity = input.activity();
             let lag = *activity.match_lag_since.get_or_insert(now);
@@ -350,79 +344,7 @@ fn live_head(inputs: &[InputState], now: f64) -> Option<usize> {
         .map(|(index, _)| index)
 }
 
-/// `activity.tell_waiting`: tell a person once that an earlier task finishes
-/// before their message. `None` when nothing is due for this input, `false`
-/// when the chat must stay quiet for now, `true` when the line was posted.
-fn tell_waiting(
-    policy: Policy,
-    input: &mut InputState,
-    chat: &mut Chat,
-    since: f64,
-    identity: RunIdentity,
-    now: f64,
-) -> Option<bool> {
-    let told = input
-        .activity
-        .as_ref()
-        .is_some_and(|activity| activity.heartbeats > 0);
-    if told || has_final(input, chat) {
-        return None;
-    }
-    let (answers, in_transit) = ledger::chat_answers(&chat.records, since, now);
-    if in_transit {
-        return Some(false);
-    }
-    let quiet = ledger::delivered_times(&chat.records, &input.id, &input.questions.payloads, now)
-        .into_iter()
-        .chain(answers)
-        .fold(since, f64::max);
-    if now - quiet < HEARTBEAT_GAPS_S[0] {
-        return None;
-    }
-    if !ledger::status_slot_free(
-        &chat.records,
-        chat.work_delivered,
-        now,
-        HEARTBEAT_CHAT_SPACING_S,
-    ) {
-        return Some(false);
-    }
-    let text = notices::render(language(input, chat), Template::DeepHeartbeatWaiting, &[]);
-    let line = Line {
-        kind: InRunKind::HeartbeatWaiting,
-        heartbeat: true,
-    };
-    post_status(policy, chat, input, &text, identity, line, now);
-    let activity = input.activity();
-    activity.heartbeat_at = Some(now);
-    activity.heartbeats = 1;
-    Some(true)
-}
-
-/// `activity.queued_behind`: the input has no run yet, but the conversation
-/// works on another task. The missing-run clock starts over.
-fn queued_behind(
-    policy: Policy,
-    input: &mut InputState,
-    chat: &mut Chat,
-    busy: &RunStatus,
-    now: f64,
-) {
-    let activity = input.activity();
-    activity.observed_at = Some(now);
-    activity.progress_at = Some(now);
-    activity.problem = false;
-    activity.match_lag_since = None;
-    activity.match_lag_alerted = false;
-    if !heartbeat_applies(policy, input) {
-        return;
-    }
-    if let Some(since) = input.arrived_at.or(input.admitted_at) {
-        tell_waiting(policy, input, chat, since, run_identity(Some(busy)), now);
-    }
-}
-
-/// `activity.waiting`: the one line for a person's input queued behind a
+/// `activity.waiting`: the heartbeat of a person's input queued behind a
 /// running turn. `inputs` is the binding's inputs in arrival order.
 pub fn waiting(policy: Policy, inputs: &mut [InputState], chat: &mut Chat, now: f64) {
     if !policy.deep_heartbeat {
@@ -463,10 +385,48 @@ pub fn waiting(policy: Policy, inputs: &mut [InputState], chat: &mut Chat, now: 
         {
             continue;
         }
-        let identity = identity.clone();
-        if tell_waiting(policy, &mut inputs[index], chat, since, identity, now).is_none() {
+        if has_final(input, chat) {
             continue;
         }
+        let (answers, in_transit) = ledger::chat_answers(&chat.records, since, now);
+        if in_transit {
+            return;
+        }
+        let mut times = vec![since, activity.heartbeat_at.unwrap_or(since)];
+        times.extend(ledger::delivered_times(
+            &chat.records,
+            &input.id,
+            &input.questions.payloads,
+            now,
+        ));
+        times.extend(answers);
+        let quiet = times.iter().copied().fold(f64::NEG_INFINITY, f64::max);
+        let Some(_) = heartbeat_gap(activity.heartbeats).filter(|due| now - quiet >= *due) else {
+            continue;
+        };
+        if !ledger::status_slot_free(
+            &chat.records,
+            chat.work_delivered,
+            now,
+            HEARTBEAT_CHAT_SPACING_S,
+        ) {
+            return;
+        }
+        let minutes = int(floordiv(now - since, 60.0)).max(1);
+        let lang = language(input, chat);
+        let text = notices::render(
+            lang,
+            Template::DeepHeartbeatWaiting,
+            &[("minutes", Value::Int(minutes))],
+        );
+        let line = Line {
+            kind: InRunKind::HeartbeatWaiting,
+            heartbeat: true,
+        };
+        post_status(policy, chat, input, &text, identity, line, now);
+        let activity = inputs[index].activity();
+        activity.heartbeat_at = Some(now);
+        activity.heartbeats += 1;
         return;
     }
 }

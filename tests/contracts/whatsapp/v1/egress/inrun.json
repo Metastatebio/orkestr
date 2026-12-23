@@ -3597,7 +3597,7 @@
      "delivered_at": 900,
      "op": "ack",
      "outcome": "delivered",
-     "source_key": "final:918766df-1de9-5e56-aae5-97df85484de8",
+     "source_key": "final:143fbb5c-c0a5-5e63-be1a-82d4657c76c3",
      "t": 900,
      "target": [
       "heartbeat",
@@ -3736,7 +3736,7 @@
        "reports_on": "692656dc-0948-5d71-806c-e5cb32337f90",
        "source": "rust-v2-adapter",
        "source_key": "final:26232340-3c16-5b52-9549-833a6048c190",
-       "text": "🧠 Önceki görev üzerinde hâlâ çalışıyorum. Hemen ardından senin mesajına geçeceğim."
+       "text": "🧠 Hâlâ üzerindeyim… şu ana kadar 7 dk. Önce önceki bir görev bitiyor, ardından tam yanıt gelecek."
       }
      ],
      "op": "waiting",
@@ -3746,7 +3746,7 @@
     {
      "emitted": [
       {
-       "export_id": "93a2c969-0376-51f5-8f5b-848fa979df72",
+       "export_id": "c971c4f6-47e6-569c-903e-f69af766452d",
        "export_kind": "final",
        "identity": {
         "identitySource": "run",
@@ -3755,10 +3755,10 @@
         "observedReasoningEffort": "high",
         "provider": "codex",
         "runId": "5a000000-0000-4000-8000-000000000004",
-        "sourceInputId": "918766df-1de9-5e56-aae5-97df85484de8"
+        "sourceInputId": "10f708d8-b335-5d88-bccc-6a9b8842019c"
        },
-       "input_id": "918766df-1de9-5e56-aae5-97df85484de8",
-       "kind": "heartbeat",
+       "input_id": "10f708d8-b335-5d88-bccc-6a9b8842019c",
+       "kind": "heartbeat_waiting",
        "parent": {
         "due_ms": 1800000782000,
         "label": "Status",
@@ -3766,20 +3766,28 @@
         "timer_source_id": "status"
        },
        "phase": "final_answer",
-       "reports_on": "444dd8a7-63d1-54c8-9016-a04f927e3735",
+       "reports_on": "692656dc-0948-5d71-806c-e5cb32337f90",
        "source": "rust-v2-adapter",
-       "source_key": "final:918766df-1de9-5e56-aae5-97df85484de8",
-       "text": "🧠 Still working… 13 min so far, the full answer follows."
+       "source_key": "final:10f708d8-b335-5d88-bccc-6a9b8842019c",
+       "text": "🧠 Hâlâ üzerindeyim… şu ana kadar 12 dk. Önce önceki bir görev bitiyor, ardından tam yanıt gelecek."
       }
      ],
-     "op": "observe",
-     "step": 167,
+     "op": "waiting",
+     "step": 166,
      "t": 782
+    },
+    {
+     "op": "final",
+     "step": 251,
+     "t": 1200,
+     "withdrawn": [
+      "final:10f708d8-b335-5d88-bccc-6a9b8842019c"
+     ]
     },
     {
      "emitted": [
       {
-       "export_id": "a7d0b111-7bdb-53aa-a625-978c30be88fb",
+       "export_id": "ca46275f-da03-5858-959c-512f22c45b31",
        "export_kind": "final",
        "identity": {
         "identitySource": "run",
@@ -3788,12 +3796,12 @@
         "observedReasoningEffort": "high",
         "provider": "codex",
         "runId": "5a000000-0000-4000-8000-000000000005",
-        "sourceInputId": "9de7bc3d-4203-5724-8c41-377f7f6ce2a6"
+        "sourceInputId": "a5ac51d7-4446-54f2-b527-05066a267c89"
        },
-       "input_id": "9de7bc3d-4203-5724-8c41-377f7f6ce2a6",
+       "input_id": "a5ac51d7-4446-54f2-b527-05066a267c89",
        "kind": "heartbeat",
        "parent": {
-        "due_ms": 1800001562000,
+        "due_ms": 1800001682000,
         "label": "Status",
         "post_author": null,
         "timer_source_id": "status"
@@ -3801,20 +3809,20 @@
        "phase": "final_answer",
        "reports_on": "692656dc-0948-5d71-806c-e5cb32337f90",
        "source": "rust-v2-adapter",
-       "source_key": "final:9de7bc3d-4203-5724-8c41-377f7f6ce2a6",
-       "text": "🧠 Hâlâ çalışıyorum… şu ana kadar 5 dk, tam yanıt gelecek."
+       "source_key": "final:a5ac51d7-4446-54f2-b527-05066a267c89",
+       "text": "🧠 Hâlâ çalışıyorum… şu ana kadar 7 dk, tam yanıt gelecek."
       }
      ],
      "op": "observe",
-     "step": 286,
-     "t": 1562
+     "step": 294,
+     "t": 1682
     },
     {
      "op": "final",
      "step": 342,
      "t": 2390,
      "withdrawn": [
-      "final:9de7bc3d-4203-5724-8c41-377f7f6ce2a6"
+      "final:a5ac51d7-4446-54f2-b527-05066a267c89"
      ]
     }
    ]
@@ -4258,243 +4266,6 @@
      "t": 3990,
      "withdrawn": [
       "final:1ef1f083-4366-5ff8-8cf3-d8322cb73e3c"
-     ]
-    }
-   ]
-  },
-  {
-   "config": {
-    "owner_only_verified": true,
-    "progress_updates": true
-   },
-   "name": "queued_behind_unlisted_run",
-   "ops": [
-    {
-     "op": "busy",
-     "status": {
-      "models": {
-       "actual_model": "gpt-6.1-sol",
-       "actual_reasoning_effort": "high",
-       "provider": "codex",
-       "resolved_model": "gpt-6.1"
-      },
-      "phase": "running",
-      "progress": {},
-      "run_id": "5a000000-0000-4000-8000-000000000080"
-     },
-     "t": 0
-    },
-    {
-     "id": "822ca52a-5f1a-550f-937a-52f97e4e2a3a",
-     "name": "S",
-     "op": "input",
-     "role": "owner",
-     "t": 5,
-     "text": "Switched to the new server?"
-    },
-    {
-     "input": "S",
-     "op": "admit",
-     "t": 5
-    },
-    {
-     "from": 10,
-     "op": "every",
-     "ops": [
-      {
-       "op": "waiting"
-      },
-      {
-       "input": "S",
-       "op": "observe"
-      }
-     ],
-     "step": 15,
-     "t": 10,
-     "to": 6500
-    },
-    {
-     "delivered_at": 400,
-     "op": "ack",
-     "outcome": "delivered",
-     "source_key": "final:1a50f346-2ee3-58ac-aa0c-77f817a881ee",
-     "t": 400,
-     "target": [
-      "heartbeat_waiting",
-      -1
-     ]
-    },
-    {
-     "op": "busy",
-     "status": null,
-     "t": 4000
-    },
-    {
-     "delivered_at": 4700,
-     "op": "ack",
-     "outcome": "delivered",
-     "source_key": "final:82c7f758-e217-53ca-bf30-3d4b91c7b068",
-     "t": 4700,
-     "target": [
-      "activity_missing",
-      -1
-     ]
-    },
-    {
-     "op": "busy",
-     "status": {
-      "models": {
-       "actual_model": "gpt-6.1-sol",
-       "actual_reasoning_effort": "high",
-       "provider": "codex",
-       "resolved_model": "gpt-6.1"
-      },
-      "phase": "starting",
-      "progress": {},
-      "run_id": "5a000000-0000-4000-8000-000000000080"
-     },
-     "t": 5000
-    },
-    {
-     "op": "run",
-     "status": {
-      "models": {
-       "actual_model": "gpt-6.1-sol",
-       "actual_reasoning_effort": "high",
-       "provider": "codex",
-       "resolved_model": "gpt-6.1"
-      },
-      "phase": "running",
-      "progress": {},
-      "run_id": "5a000000-0000-4000-8000-000000000081"
-     },
-     "t": 5300
-    },
-    {
-     "event": {
-      "event_id": "e-1",
-      "occurred_at": "2027-01-15T09:28:20Z",
-      "payload_ref_or_safe_payload": {
-       "kind": "run_started",
-       "run_id": "5a000000-0000-4000-8000-000000000081"
-      },
-      "schema_version": 8,
-      "sequence": 1
-     },
-     "for": "S",
-     "op": "event",
-     "t": 5300
-    },
-    {
-     "input": "S",
-     "op": "final",
-     "t": 6490,
-     "text": "Yes, since this morning."
-    }
-   ],
-   "results": [
-    {
-     "emitted": [
-      {
-       "export_id": "af6d93e2-c6ae-5af0-9163-70521c89ec68",
-       "export_kind": "final",
-       "identity": {
-        "identitySource": "run",
-        "layer": "deep",
-        "model": "gpt-6.1-sol",
-        "observedReasoningEffort": "high",
-        "provider": "codex",
-        "runId": "5a000000-0000-4000-8000-000000000080",
-        "sourceInputId": "1a50f346-2ee3-58ac-aa0c-77f817a881ee"
-       },
-       "input_id": "1a50f346-2ee3-58ac-aa0c-77f817a881ee",
-       "kind": "heartbeat_waiting",
-       "parent": {
-        "due_ms": 1800000190000,
-        "label": "Status",
-        "post_author": null,
-        "timer_source_id": "status"
-       },
-       "phase": "final_answer",
-       "reports_on": "822ca52a-5f1a-550f-937a-52f97e4e2a3a",
-       "source": "rust-v2-adapter",
-       "source_key": "final:1a50f346-2ee3-58ac-aa0c-77f817a881ee",
-       "text": "🧠 Still working on the previous task. Your message comes right after it."
-      }
-     ],
-     "op": "observe",
-     "step": 28,
-     "t": 190
-    },
-    {
-     "alerts": [
-      "no_running_task"
-     ],
-     "emitted": [
-      {
-       "export_id": "2bffe7c3-500f-5d7b-9c4d-49a2f7dc0516",
-       "export_kind": "final",
-       "identity": {
-        "sourceInputId": "82c7f758-e217-53ca-bf30-3d4b91c7b068"
-       },
-       "input_id": "82c7f758-e217-53ca-bf30-3d4b91c7b068",
-       "kind": "activity_missing",
-       "parent": {
-        "due_ms": 1800004585000,
-        "label": "Status",
-        "post_author": null,
-        "timer_source_id": "status"
-       },
-       "phase": "final_answer",
-       "reports_on": "822ca52a-5f1a-550f-937a-52f97e4e2a3a",
-       "source": "rust-v2-adapter",
-       "source_key": "final:82c7f758-e217-53ca-bf30-3d4b91c7b068",
-       "text": "I cannot confirm that this task is still running (no run observed, 76 minutes so far). The result is still pending, and the operator was alerted."
-      }
-     ],
-     "op": "observe",
-     "step": 616,
-     "t": 4585
-    },
-    {
-     "emitted": [
-      {
-       "export_id": "a60cd0b8-6355-50d5-b153-f72363e95e9e",
-       "export_kind": "final",
-       "identity": {
-        "identitySource": "run",
-        "layer": "deep",
-        "model": "gpt-6.1-sol",
-        "observedReasoningEffort": "high",
-        "provider": "codex",
-        "runId": "5a000000-0000-4000-8000-000000000081",
-        "sourceInputId": "c24a7fa1-fb61-5612-9277-e01ec224cc64"
-       },
-       "input_id": "c24a7fa1-fb61-5612-9277-e01ec224cc64",
-       "kind": "heartbeat",
-       "parent": {
-        "due_ms": 1800005305000,
-        "label": "Status",
-        "post_author": null,
-        "timer_source_id": "status"
-       },
-       "phase": "final_answer",
-       "reports_on": "822ca52a-5f1a-550f-937a-52f97e4e2a3a",
-       "source": "rust-v2-adapter",
-       "source_key": "final:c24a7fa1-fb61-5612-9277-e01ec224cc64",
-       "text": "🧠 Still working… 88 min so far, the full answer follows."
-      }
-     ],
-     "op": "observe",
-     "step": 716,
-     "t": 5305
-    },
-    {
-     "op": "final",
-     "step": 873,
-     "t": 6490,
-     "withdrawn": [
-      "final:c24a7fa1-fb61-5612-9277-e01ec224cc64"
      ]
     }
    ]

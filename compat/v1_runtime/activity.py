@@ -188,62 +188,11 @@ def post_status(ledger, db, data, text, now, identity=None, **notice):
 # A person's input that waits behind this binding's own running turn (the
 # ledger head, a timer or a local-agent input) is not observed until its turn
 # comes, so observe() never sees it. While an earlier input carries fresh
-# proof that its own Deep run is running, the person is told so once, after the
-# first heartbeat gap without a message. Checked this often.
+# proof that its own Deep run is running, the same heartbeat clock (3/8/15 then
+# every 15 minutes of silence, at most 6, one per chat every 5 minutes) runs
+# from the input's arrival with a waiting template. Checked this often.
 WAITING_CHECK_S = 15
 WAITING_ROWS = 64
-
-
-def tell_waiting(ledger, db, data, since, now, identity):
-    """Tell a person once that an earlier task finishes before their message.
-
-    Returns None when nothing is due for this input, False when the chat must
-    stay quiet for now, True when the line was posted."""
-    activity = data.setdefault("activity", {})
-    if activity.get("heartbeats", 0) or has_final(db, data):
-        return None
-    answers, in_transit = chat_answers(db, since, now)
-    if in_transit:
-        return False  # Never a status line racing an answer.
-    if now - max([since] + delivered_times(db, data, now) + answers) < heartbeat_gap(0):
-        return None
-    if not status_slot_free(db, now, HEARTBEAT_CHAT_SPACING_S):
-        return False
-    text = notices.render(notices.language_for(db, data), "deep_heartbeat_waiting")
-    post_status(ledger, db, data, text, now, identity=identity if isinstance(identity, dict) else None,
-                running=True, heartbeat=True, waiting=True)
-    activity.update(heartbeat_at=now, heartbeats=1)
-    ledger.save(data, db)
-    db.execute("INSERT INTO ledger_meta VALUES('activity_notice',?) ON CONFLICT(key) DO UPDATE SET value=excluded.value",
-               (json.dumps(dict(at=now, input_id=data["remote_id"], running=True)),))
-    return True
-
-
-def busy_run(worker):
-    """The status of the conversation's latest Deep run while it works. It
-    need not belong to an input of this binding: an update continuation, a
-    timer or a web message can be what this input waits for."""
-    try:
-        status = worker.call("GET", "/execution", allowed=(200, 204, 404))
-    except Exception:
-        return None  # Unknown is no proof of a running task.
-    return status if isinstance(status, dict) and status.get("phase") in ("starting", "running") else None
-
-
-def queued_behind(worker, data, busy, now):
-    """This input has no run yet, but the conversation works on another task:
-    a normal queue. No operator alert; the missing-run clock starts over."""
-    activity = data.setdefault("activity", {})
-    activity.update(observed_at=now, phase=None, run_id=None, progress_at=now)
-    for key in ("problem", "match_lag_since", "match_lag_alerted"):
-        activity.pop(key, None)
-    ledger = worker.ledger
-    with ledger.connect() as db:
-        db.execute("BEGIN IMMEDIATE")
-        ledger.save(data, db)
-        if heartbeat_applies(worker, data):
-            since = data.get("arrived_at", data.get("admitted_at"))
-            tell_waiting(ledger, db, data, since, now, run_identity(busy))
 
 
 def waiting(worker, now=None):
@@ -276,9 +225,28 @@ def waiting(worker, now=None):
                     or data.get("deep_final_ready_at")
                     or now - activity.get("observed_at", -POLL_GAP_S - 1) <= POLL_GAP_S):
                 continue  # Not a person's, settled, steered, or observe() owns its clock.
-            if tell_waiting(ledger, db, data, since, now, identity) is None:
+            if has_final(db, data):
                 continue
-            return  # One line per pass, never racing an answer.
+            answers, in_transit = chat_answers(db, since, now)
+            if in_transit:
+                return  # Never a status line racing an answer.
+            times = [since, activity.get("heartbeat_at", since)] + delivered_times(db, data, now) + answers
+            due = heartbeat_gap(activity.get("heartbeats", 0))
+            if due is None or now - max(times) < due:
+                continue
+            if not status_slot_free(db, now, HEARTBEAT_CHAT_SPACING_S):
+                return
+            minutes = max(1, int((now - since) // 60))
+            text = notices.render(notices.language_for(db, data), "deep_heartbeat_waiting", minutes=minutes)
+            post_status(ledger, db, data, text, now, identity=identity if isinstance(identity, dict) else None,
+                        running=True, heartbeat=True, waiting=True)
+            activity = data.setdefault("activity", {})
+            activity["heartbeat_at"] = now
+            activity["heartbeats"] = activity.get("heartbeats", 0) + 1
+            ledger.save(data, db)
+            db.execute("INSERT INTO ledger_meta VALUES('activity_notice',?) ON CONFLICT(key) DO UPDATE SET value=excluded.value",
+                       (json.dumps(dict(at=now, input_id=data["remote_id"], running=True)),))
+            return  # One line per pass.
 
 
 def observe(worker, data, statuses, now=None):
@@ -302,9 +270,6 @@ def observe(worker, data, statuses, now=None):
         return
     if deep.get("run_id") not in data.get("matched_runs", []):
         deep, phase = {}, None
-        busy = busy_run(worker) if now - since >= heartbeat_gap(0) else None
-        if busy:
-            return queued_behind(worker, data, busy, now)
         if now - since >= INTERVAL_S and match_lagging(worker, data):  # Only when a notice could be due.
             # This input's own journal match is behind Core's head (a burst,
             # timer traffic), so "no running task" is not established: no

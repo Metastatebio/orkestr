@@ -942,18 +942,18 @@
   },
   {
    "lang": "en",
-   "result": "🧠 Still working on the previous task. Your message comes right after it.",
-   "text": "🧠 Still working on the previous task. Your message comes right after it."
+   "result": "🧠 Still on it… %(minutes)d min so far. An earlier task is finishing first, then the full answer follows.",
+   "text": "🧠 Still on it… %(minutes)d min so far. An earlier task is finishing first, then the full answer follows."
   },
   {
    "lang": "tr",
-   "result": "🧠 Önceki görev üzerinde hâlâ çalışıyorum. Hemen ardından senin mesajına geçeceğim.",
-   "text": "🧠 Still working on the previous task. Your message comes right after it."
+   "result": "🧠 Still on it… %(minutes)d min so far. An earlier task is finishing first, then the full answer follows.",
+   "text": "🧠 Still on it… %(minutes)d min so far. An earlier task is finishing first, then the full answer follows."
   },
   {
    "lang": "de",
-   "result": "🧠 Ich arbeite noch an der vorherigen Aufgabe. Danach kommt gleich deine Nachricht dran.",
-   "text": "🧠 Still working on the previous task. Your message comes right after it."
+   "result": "🧠 Still on it… %(minutes)d min so far. An earlier task is finishing first, then the full answer follows.",
+   "text": "🧠 Still on it… %(minutes)d min so far. An earlier task is finishing first, then the full answer follows."
   },
   {
    "lang": "en",
@@ -3173,42 +3173,51 @@
   {
    "lang": "en",
    "template": "deep_heartbeat_waiting",
-   "text": "🧠 Still working on the previous task. Your message comes right after it.",
-   "values": {}
+   "text": "🧠 Still on it… 17 min so far. An earlier task is finishing first, then the full answer follows.",
+   "values": {
+    "minutes": 17
+   }
   },
   {
    "lang": "tr",
    "template": "deep_heartbeat_waiting",
-   "text": "🧠 Önceki görev üzerinde hâlâ çalışıyorum. Hemen ardından senin mesajına geçeceğim.",
-   "values": {}
+   "text": "🧠 Hâlâ üzerindeyim… şu ana kadar 17 dk. Önce önceki bir görev bitiyor, ardından tam yanıt gelecek.",
+   "values": {
+    "minutes": 17
+   }
   },
   {
    "lang": "de",
    "template": "deep_heartbeat_waiting",
-   "text": "🧠 Ich arbeite noch an der vorherigen Aufgabe. Danach kommt gleich deine Nachricht dran.",
-   "values": {}
+   "text": "🧠 Ich bin dran… bisher 17 Min. Zuerst wird eine frühere Aufgabe fertig, dann folgt die vollständige Antwort.",
+   "values": {
+    "minutes": 17
+   }
   },
   {
    "lang": "en",
    "template": "deep_heartbeat_waiting",
-   "text": "🧠 Still working on the previous task. Your message comes right after it.",
+   "text": "🧠 Still on it… -5 min so far. An earlier task is finishing first, then the full answer follows.",
    "values": {
+    "minutes": -5,
     "unused": "ignored"
    }
   },
   {
    "lang": "tr",
    "template": "deep_heartbeat_waiting",
-   "text": "🧠 Önceki görev üzerinde hâlâ çalışıyorum. Hemen ardından senin mesajına geçeceğim.",
+   "text": "🧠 Hâlâ üzerindeyim… şu ana kadar -5 dk. Önce önceki bir görev bitiyor, ardından tam yanıt gelecek.",
    "values": {
+    "minutes": -5,
     "unused": "ignored"
    }
   },
   {
    "lang": "de",
    "template": "deep_heartbeat_waiting",
-   "text": "🧠 Ich arbeite noch an der vorherigen Aufgabe. Danach kommt gleich deine Nachricht dran.",
+   "text": "🧠 Ich bin dran… bisher -5 Min. Zuerst wird eine frühere Aufgabe fertig, dann folgt die vollständige Antwort.",
    "values": {
+    "minutes": -5,
     "unused": "ignored"
    }
   },
@@ -3351,9 +3360,9 @@
     "tr": "🧠 Hâlâ çalışıyorum… şu ana kadar %(minutes)d dk, tam yanıt gelecek."
    },
    "deep_heartbeat_waiting": {
-    "de": "🧠 Ich arbeite noch an der vorherigen Aufgabe. Danach kommt gleich deine Nachricht dran.",
-    "en": "🧠 Still working on the previous task. Your message comes right after it.",
-    "tr": "🧠 Önceki görev üzerinde hâlâ çalışıyorum. Hemen ardından senin mesajına geçeceğim."
+    "de": "🧠 Ich bin dran… bisher %(minutes)d Min. Zuerst wird eine frühere Aufgabe fertig, dann folgt die vollständige Antwort.",
+    "en": "🧠 Still on it… %(minutes)d min so far. An earlier task is finishing first, then the full answer follows.",
+    "tr": "🧠 Hâlâ üzerindeyim… şu ana kadar %(minutes)d dk. Önce önceki bir görev bitiyor, ardından tam yanıt gelecek."
    },
    "failure": {
     "de": "Deine Nachricht ist angekommen, aber wegen eines technischen Problems konnte ich sie nicht beantworten. Ich habe es an den Betreiber weitergegeben.",

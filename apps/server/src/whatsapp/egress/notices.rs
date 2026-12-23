@@ -101,7 +101,7 @@ pub enum Template {
     NativeAttachHeld,
     /// The same hold without an owner label.
     NativeAttachHeldUnnamed,
-    /// Said once to a person whose message waits for an earlier task.
+    /// Deep heartbeat while queued behind an earlier turn: `minutes`.
     DeepHeartbeatWaiting,
     /// The run cannot be confirmed as running: `state`, `minutes`.
     ActivityMissing,
@@ -366,9 +366,12 @@ impl Template {
                 Deine Nachricht wartet und wird beantwortet, sobald das erledigt ist.",
             ],
             Self::DeepHeartbeatWaiting => [
-                "\u{1f9e0} Still working on the previous task. Your message comes right after it.",
-                "\u{1f9e0} Önceki görev üzerinde hâlâ çalışıyorum. Hemen ardından senin mesajına geçeceğim.",
-                "\u{1f9e0} Ich arbeite noch an der vorherigen Aufgabe. Danach kommt gleich deine Nachricht dran.",
+                "\u{1f9e0} Still on it\u{2026} %(minutes)d min so far. An earlier task is \
+                finishing first, then the full answer follows.",
+                "\u{1f9e0} Hâlâ üzerindeyim\u{2026} şu ana kadar %(minutes)d dk. Önce önceki \
+                bir görev bitiyor, ardından tam yanıt gelecek.",
+                "\u{1f9e0} Ich bin dran\u{2026} bisher %(minutes)d Min. Zuerst wird eine \
+                frühere Aufgabe fertig, dann folgt die vollständige Antwort.",
             ],
             Self::ActivityMissing => [
                 "I cannot confirm that this task is still running (%(state)s, %(minutes)d \

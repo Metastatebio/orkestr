@@ -196,7 +196,6 @@ class Stub:
 
     def __init__(self):
         self.runs, self.payloads, self.events, self.head = {}, {}, [], None
-        self.busy = None
 
     def request(self, method, route, body=None, allowed=(200,)):
         assert method == "GET", route
@@ -212,8 +211,6 @@ class Stub:
             if 404 in allowed:
                 return 404, None
             raise ClientError("not_found", 404)
-        if route == "/execution":
-            return (200, json.loads(json.dumps(self.busy))) if self.busy else (204, None)
         if route == "":
             head = self.head if self.head is not None else max([0] + [e["sequence"] for e in self.events])
             return 200, {"last_sequence": head}
@@ -337,9 +334,6 @@ class Replay:
 
     def op_event(self, op):
         self.stub.events.append(dict(op["event"], **{"for": op["for"]}))
-
-    def op_busy(self, op):
-        self.stub.busy = op["status"]
 
     def op_head(self, op):
         self.stub.head = op["last_sequence"]
@@ -662,23 +656,6 @@ def lag_and_missing():
     return tl.build()
 
 
-def queued_behind_unlisted_run():
-    """The running task belongs to no input of this binding (an update
-    continuation). One line, no alert; the warning once nothing runs."""
-    tl = TL("queued_behind_unlisted_run", **OWNER)
-    working = {"run_id": run_id(80), "phase": "running", "progress": {}, "models": MODELS}
-    tl.add(0, "busy", status=working)
-    tl.input(5, "S", text="Switched to the new server?")
-    tl.passes(10, 6500, 15, "S")
-    tl.ack(400, "heartbeat_waiting", -1)
-    tl.add(4000, "busy", status=None)
-    tl.ack(4700, "activity_missing", -1)
-    tl.add(5000, "busy", status=dict(working, phase="starting"))
-    tl.run(5300, 81).event(5300, "S", 81)
-    tl.add(6490, "final", input="S", text="Yes, since this morning.")
-    return tl.build()
-
-
 def legacy_activity():
     tl = TL("legacy_activity", progress_updates=False, deep_heartbeat=False, deep_updates=False)
     tl.input(0, "G", text="Please migrate the database to the new cluster.")
@@ -874,7 +851,7 @@ def update_after_heartbeat():
 
 
 TIMELINES = [owner_long_run, member_group_run, questions_run, queued_behind_head, poll_gap_pause, lag_and_missing,
-             queued_behind_unlisted_run, legacy_activity, timer_run, local_inputs, held_snapshots, update_dedupe, heartbeat_cap,
+             legacy_activity, timer_run, local_inputs, held_snapshots, update_dedupe, heartbeat_cap,
              answers_in_transit, web_progress, web_progress_off, languages, payload_refused,
              deep_update_copy_withdraw, update_after_heartbeat]
 

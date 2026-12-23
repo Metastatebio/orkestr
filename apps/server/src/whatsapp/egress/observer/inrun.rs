@@ -80,7 +80,6 @@ pub(super) struct Prefetched {
     statuses: BTreeMap<String, RunStatus>,
     payloads: BTreeMap<String, PayloadRead>,
     head: Option<i64>,
-    busy: Option<RunStatus>,
 }
 
 impl Prefetched {
@@ -108,10 +107,6 @@ impl RunReads for Prefetched {
 
     fn journal_head(&self) -> Option<i64> {
         self.head
-    }
-
-    fn busy_run(&self) -> Option<RunStatus> {
-        self.busy.clone()
     }
 }
 
@@ -472,13 +467,6 @@ async fn prefetch<V: CoreView>(
             .await
             .ok()
             .and_then(|snapshot| snapshot["last_sequence"].as_i64());
-        reads.busy = view
-            .current_execution()
-            .await
-            .ok()
-            .flatten()
-            .map(|value| RunStatus::from_json(&value))
-            .filter(|run| run.phase_is("starting") || run.phase_is("running"));
     }
     Ok((events, new_runs, reads))
 }
@@ -719,8 +707,6 @@ mod tests {
     struct TestView {
         runs: Mutex<BTreeMap<String, Value>>,
         retry: std::sync::atomic::AtomicBool,
-        /// Another task's run; the input then has none of its own.
-        busy: Option<Value>,
     }
 
     impl TestView {
@@ -730,7 +716,6 @@ mod tests {
             Self {
                 runs: Mutex::new(BTreeMap::from([(RUN.to_owned(), status)])),
                 retry: false.into(),
-                busy: None,
             }
         }
     }
@@ -753,13 +738,7 @@ mod tests {
                 Err(ViewError::not_found())
             }
         }
-        async fn current_execution(&self) -> ViewResult<Option<Value>> {
-            Ok(self.busy.clone())
-        }
         async fn events(&self, after: i64, _limit: u16) -> ViewResult<Vec<Value>> {
-            if self.busy.is_some() {
-                return Ok(Vec::new());
-            }
             let event = json!({"sequence": 6, "schema_version": 8, "source_message_id": MESSAGE,
                 "source_event_id": EVENT, "occurred_at": "2027-01-15T08:00:00Z",
                 "payload_ref_or_safe_payload": {"kind": "provider_observed", "run_id": RUN}});
@@ -977,37 +956,6 @@ mod tests {
             assert_eq!(input.event_id, RETRY_EVENT);
             assert_eq!(input.state.matched_runs, [RETRY_RUN]);
         }
-    }
-
-    /// The chat works on a task no input of this binding started.
-    #[tokio::test]
-    async fn a_message_behind_an_unlisted_run_gets_one_plain_line_and_no_alert() {
-        let mut view = TestView::new();
-        view.busy =
-            Some(json!({"run_id": RETRY_RUN, "phase": "running", "progress": {}, "models": {}}));
-        let (ledger, mut state) = (EgressLedger::default(), State::default());
-        let mut lines = Vec::new();
-        for step in 0..240 {
-            let planned = plan(
-                &view,
-                &ledger,
-                &binding(),
-                &mut state,
-                T0_MS + step * 30_000,
-            )
-            .await
-            .unwrap();
-            lines.extend(emitted(&planned));
-            assert!(!format!("{planned:?}").contains("no_running_task"));
-        }
-        assert_eq!(
-            lines,
-            vec![(
-                InRunKind::HeartbeatWaiting,
-                "\u{1f9e0} Still working on the previous task. Your message comes right after it."
-                    .to_owned()
-            )]
-        );
     }
 
     #[tokio::test]

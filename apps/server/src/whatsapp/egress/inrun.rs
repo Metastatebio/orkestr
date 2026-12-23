@@ -73,9 +73,6 @@ pub trait RunReads {
     /// The conversation journal's head sequence, or `None` when it cannot be
     /// read.
     fn journal_head(&self) -> Option<i64>;
-    /// The conversation's latest Deep run while it works, whoever started
-    /// it: an update continuation, a timer or a web message included.
-    fn busy_run(&self) -> Option<RunStatus>;
 }
 
 /// Why a pass stopped before its end.
