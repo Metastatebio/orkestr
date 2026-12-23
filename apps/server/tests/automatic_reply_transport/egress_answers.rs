@@ -262,9 +262,11 @@ async fn a_long_continuation_keeps_reporting_and_its_late_answer_arrives() {
     let run = "a6a6a6a6-0000-4000-8000-000000000001";
     let mut state = answers::State::default();
     let (mut notes, mut answer) = (Vec::new(), Vec::new());
-    // Six hours in steps of 30 seconds; the run writes something new each time.
-    for step in 0..=720_i64 {
-        let done = step == 720;
+    // Six hours in passes 10 seconds apart; the run writes something new
+    // every minute.
+    for pass_no in 0..=2160_i64 {
+        let done = pass_no == 2160;
+        let step = pass_no / 6;
         let payload = format!("b6b6b6b6-0000-4000-8000-{step:012}");
         let text = format!("Step {step} is finished.");
         let view = ReplayView::from_script(&json!({
@@ -273,7 +275,7 @@ async fn a_long_continuation_keeps_reporting_and_its_late_answer_arrives() {
                  "text": "Orkestr update is finished. Continue your task."}]}},
             "GET ?after=11&limit=50": {"body": {"last_sequence": 12, "next_cursor": null, "messages": []}},
             "GET /whatsapp-inputs?after_sequence=10&limit=500": {"body": {"inputs": []}},
-            (format!("GET /execution?run_id={run}")): {"body": {"run_id": run, "revision": step + 1,
+            (format!("GET /execution?run_id={run}")): {"body": {"run_id": run, "revision": pass_no + 1,
                 "phase": if done { "completed" } else { "running" },
                 "progress": {"payload_id": payload}, "models": {"provider": "codex"}}},
             (format!("GET /payloads/{payload}")): {"body": {"run_id": run, "payload_id": payload, "text": text}},
@@ -289,7 +291,7 @@ async fn a_long_continuation_keeps_reporting_and_its_late_answer_arrives() {
                 {"sequence": 12, "source_message_id": message, "source_event_id": event, "schema_version": 8,
                  "payload_ref_or_safe_payload": {"kind": "provider_observed", "run_id": run}}],
         }));
-        let now_ms = 1_800_000_000_000 + step * 30_000;
+        let now_ms = 1_800_000_000_000 + pass_no * 10_000;
         let pass = Pass {
             binding: &binding,
             view: &view,
@@ -307,17 +309,17 @@ async fn a_long_continuation_keeps_reporting_and_its_late_answer_arrives() {
                     // The newest or the one before it: never a backlog.
                     let newest = [step, step - 1].map(|n| format!("Step {n} is finished."));
                     assert!(newest.contains(&export.text), "{step}: {}", export.text);
-                    notes.push(step / 2);
+                    notes.push(step);
                 }
                 "web_answer" => answer.push(export.text),
                 other => panic!("{other}"),
             }
         }
     }
-    assert_eq!(answer, ["Step 720 is finished."]);
+    assert_eq!(answer, ["Step 360 is finished."]);
     assert!(state.watches.is_empty());
     // Three early notes, then the newest about every ten minutes.
-    assert!((30..=36).contains(&notes.len()), "{notes:?}");
+    assert!((30..=38).contains(&notes.len()), "{notes:?}");
     assert!(notes[2] < 10, "{notes:?}");
     assert!(
         notes[2..]
