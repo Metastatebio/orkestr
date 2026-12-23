@@ -55,7 +55,7 @@ export async function ledgerToday({ page, state, origin, screenshot }) {
     await page.waitForSelector(`${today} ${changed} li`);
     await page.waitForSelector(`${today} ${needsYou} li`);
     assert.equal(await page.$eval('.heading-title h2', node => node.textContent), 'Today');
-    assert.deepEqual(await sections(), ['SECTION', 'SECTION', 'A']);
+    assert.deepEqual(await sections(), ['SECTION', 'SECTION', 'A', 'A']);
     assert.deepEqual(await headings(), ['Needs you', 'What changed']);
     assert.deepEqual(await page.$$eval(`${today} ${needsYou} li`, rows => rows.map(row => row.textContent)),
       [`Assistant · ${question.request.question} · Answer`]);
@@ -102,7 +102,7 @@ export async function ledgerToday({ page, state, origin, screenshot }) {
     await goto('#ledger');
     await page.reload({ waitUntil: 'domcontentloaded' });
     await page.waitForSelector(`${today} ${needsYou} p`);
-    assert.deepEqual(await sections(), ['SECTION', 'A']);
+    assert.deepEqual(await sections(), ['SECTION', 'A', 'A']);
     assert.deepEqual(await headings(), ['Needs you']);
     assert.equal(await page.$eval(`${today} ${needsYou} p`, node => node.textContent), 'Nothing needs you');
     await noOverflow();
