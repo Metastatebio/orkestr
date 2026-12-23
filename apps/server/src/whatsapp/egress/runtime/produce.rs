@@ -603,7 +603,7 @@ impl Producer {
         // A refusal in any stage leaves that stage's sources pending.
         done.open &= !refused;
         done.unsettled = tracked.state.ledger.has_unsettled();
-        done.waiting = tracked.state.inrun.open();
+        done.waiting = tracked.state.inrun.open() || tracked.state.answers.pending();
         done.failed = failed.len();
         if failed.is_empty() {
             self.cleared(binding_id);

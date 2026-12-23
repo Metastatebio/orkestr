@@ -5,7 +5,7 @@
 //! Only snapshot rows marked `origin` `web` or `api` by an owner qualify,
 //! never a message Core admitted from WhatsApp. Each is mirrored once under
 //! a pseudo parent and its accepted Deep answer follows; an answer is
-//! awaited at most five hours without a run, a failed or silent run drops the watch, and
+//! awaited while the message waits or its run works, a failed or silent run drops the watch, and
 //! an operator note's silent answer is acknowledged with `Noted.`. Message
 //! corrections and host tool results are awaited as task updates without a
 //! mirror. A host result qualifies by Core's own admission records, once per
@@ -17,6 +17,7 @@ use super::super::super::inrun::{self, progress, run::RunStatus, state::WebWatch
 use super::super::super::notices;
 use super::super::super::text::py_strip;
 use super::super::inrun::{policy, pseudo_export, Prefetched};
+use super::super::ledger::recall_progress;
 use super::super::{CoreView, ObserverError, Pass};
 use super::accepted::{self, phase, refused, run_id, DEEP_TERMINAL_PHASES};
 use super::inputs::ANSWER_MAX_MS;
@@ -69,12 +70,6 @@ fn await_internal(state: &mut State, row: &Value, excerpt: &str, since_ms: i64) 
         host_result: false,
         progress: None,
     });
-}
-
-/// The earliest admission of a host result this chat may still get an answer
-/// to at `now_ms`; `None` when such answers are off.
-pub fn host_results_from(since_ms: Option<i64>, now_ms: i64) -> Option<i64> {
-    since_ms.map(|since_ms| since_ms.max(now_ms - ANSWER_MAX_MS))
 }
 
 /// Whether an answer of `watch` is already queued (after a restart).
@@ -138,7 +133,7 @@ pub async fn discover<V: CoreView>(
     }
     let mut cursor = state.start(state.web_cursor, policy.switched_sequence);
     let mut own: Option<BTreeSet<String>> = None;
-    let from_ms = host_results_from(policy.host_answers_since_ms, pass.now_ms);
+    let from_ms = policy.host_answers_since_ms;
     let mut host_results: Option<Vec<HostResult>> = None;
     let mut out = Vec::new();
     for _ in 0..WEB_PAGES {
@@ -279,29 +274,36 @@ fn dropped(watch: &Watch, reason: &str) -> Emit {
     Emit::decide(watch.answer_kind(false).id, &watch.message_id, reason)
 }
 
-/// Nothing answers the message any more. Once it has a run, that run's end
-/// decides: a task may take longer than any fixed wait.
-fn expired<V>(pass: &Pass<'_, V>, watch: &Watch) -> bool {
-    watch.runs.is_empty() && pass.now_ms - watch.since_ms > ANSWER_MAX_MS
-}
-
 /// `Worker.drive_web`: deliver the accepted answer of each awaited message.
 pub async fn drive<V: CoreView>(
     pass: &Pass<'_, V>,
     state: &mut State,
 ) -> Result<Vec<Emit>, ObserverError> {
     let mut out = Vec::new();
-    // The first watches in adoption order; timed-out ones among them leave.
+    // The first watches in adoption order; those nothing answers any more
+    // leave. A message that waits this long for its turn takes no place.
     let mut active = Vec::new();
     let mut index = 0;
-    for _ in 0..WEB_WATCHES_PER_PASS.min(state.watches.len()) {
-        if expired(pass, &state.watches[index]) {
-            let watch = state.watches.remove(index);
-            out.push(dropped(&watch, "answer_timeout"));
-        } else {
-            active.push(index);
-            index += 1;
+    while index < state.watches.len() && active.len() < WEB_WATCHES_PER_PASS {
+        let watch = &mut state.watches[index];
+        if watch.runs.is_empty() && pass.now_ms - watch.since_ms > ANSWER_MAX_MS {
+            match accepted::still_awaited(pass, &watch.message_id, watch.since_ms).await {
+                Ok(Some(runs)) => watch.runs = runs,
+                Ok(None) => {
+                    let watch = state.watches.remove(index);
+                    out.push(dropped(&watch, "answer_timeout"));
+                    continue;
+                }
+                // Transient: asked again at the next pass.
+                Err(_) => {}
+            }
+            if watch.runs.is_empty() {
+                index += 1;
+                continue;
+            }
         }
+        active.push(index);
+        index += 1;
     }
     if active.is_empty() {
         return Ok(out);
@@ -323,10 +325,6 @@ pub async fn drive<V: CoreView>(
             Ok(None) => {}
             Err(ObserverError::Refused(reason)) => {
                 out.push(dropped(watch, &reason));
-                finished.insert(i);
-            }
-            Err(_) if expired(pass, watch) => {
-                out.push(dropped(watch, "answer_timeout"));
                 finished.insert(i);
             }
             // Transient: retried at the next pass.
@@ -380,6 +378,20 @@ async fn drive_one<V: CoreView>(
         &mut watch.runs,
         &mut watch.cursor,
     )?;
+    let sent: Vec<String> = events
+        .iter()
+        .filter_map(inrun::run::JournalEvent::from_json)
+        .filter(|event| {
+            let run = event.run_id.as_deref();
+            run.is_some_and(|run| watch.runs.iter().any(|own| own == run))
+        })
+        .filter_map(|event| event.observation_payload_id)
+        .collect();
+    let progress = web_state(watch);
+    let labels = progress.watch.clone();
+    let replaced = recall_progress(&mut progress.seen, &mut progress.progress_at, sent, |id| {
+        pass.ledger.web_progress_output(&labels, id)
+    });
     let deep = accepted::deep_statuses(view, &watch.runs).await?;
     if let Some(done) = deep.iter().rev().find(|d| phase(d) == Some("completed")) {
         let run = run_id(done).to_owned();
@@ -391,8 +403,13 @@ async fn drive_one<V: CoreView>(
         .filter(|d| !phase(d).is_some_and(|p| DEEP_TERMINAL_PHASES.contains(&p)))
     {
         live = true;
-        if !watch.host_result {
-            out.extend(web_progress(pass, watch, status).await?);
+        if !watch.host_result && *caught_up {
+            if let Some(note) = web_progress(pass, watch, status).await? {
+                out.push(note);
+                if !replaced.is_empty() {
+                    out.push(Emit::Replace(replaced.clone()));
+                }
+            }
         }
     }
     if live {
@@ -418,7 +435,27 @@ async fn drive_one<V: CoreView>(
     {
         return Ok(None);
     }
+    if view
+        .answer_state(&watch.message_id)
+        .await?
+        .is_some_and(|state| state.waiting || state.live)
+    {
+        // Its turn comes with the next window.
+        return Ok(None);
+    }
     Ok(Some(vec![dropped(watch, "no_run")]))
+}
+
+/// The progress record of `watch`, started with it.
+fn web_state(watch: &mut Watch) -> &mut WebWatchState {
+    let labels = watch.labels();
+    watch.progress.get_or_insert_with(|| WebWatchState {
+        watch: labels,
+        since: watch.since_ms as f64 / 1000.0,
+        seen: Vec::new(),
+        progress_at: None,
+        hold: None,
+    })
 }
 
 async fn web_progress<V: CoreView>(
@@ -432,14 +469,7 @@ async fn web_progress<V: CoreView>(
         return Ok(None);
     }
     let now = pass.now_ms as f64 / 1000.0;
-    let labels = watch.labels();
-    let progress = watch.progress.get_or_insert_with(|| WebWatchState {
-        watch: labels,
-        since: watch.since_ms as f64 / 1000.0,
-        seen: Vec::new(),
-        progress_at: None,
-        hold: None,
-    });
+    let progress = web_state(watch);
     let Some(payload) = progress::web_progress_payload(policy, progress, &status, now) else {
         return Ok(None);
     };

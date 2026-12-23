@@ -32,6 +32,10 @@ else:
 
 from v2.compat.v1_runtime import local_inputs, notices  # noqa: E402
 from v2.compat.v1_runtime.ledger import Ledger  # noqa: E402
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import core_wording  # noqa: E402
+
+core_wording.apply()
 
 FIXTURE = Path(__file__).with_name("local_reply_mirror.json")
 SCOPE = {"public_thread_id": "thread-fixture", "chat_id": "120363000000000001@g.us",

@@ -1,14 +1,14 @@
 use super::*;
 use crate::whatsapp::egress::{
     identity::{uuid5, POST, WEB},
-    observer::{answers::web, work},
+    observer::{inrun::waiting_line_of, work},
     producer,
     reply_files::{not_sent_output, relay_skip, FileEvidence},
     work_notices,
 };
 use orkestr_v2_contracts::CONVERSATION_POST_PAGE_MAX;
 use orkestr_v2_store_sqlite::{
-    whatsapp_egress::{parse_effect, SendMetadata, HOST_RESULT_ANSWER},
+    whatsapp_egress::{parse_effect, SendMetadata, HOST_RESULT_ANSWER, STATUS_LINES},
     PostListing,
 };
 
@@ -19,15 +19,20 @@ impl ReplyTransport<'_> {
             .producer_store
             .whatsapp_send_metadata(self.credential, self.producer, &self.peer, id)
             .await?;
-        let Some((kind @ ("work_notice" | "post_work_status" | HOST_RESULT_ANSWER), identity)) =
-            parse_effect(&metadata.effect)
-        else {
+        let Some((kind, identity)) = parse_effect(&metadata.effect).filter(|(kind, _)| {
+            matches!(
+                *kind,
+                "work_notice" | "post_work_status" | HOST_RESULT_ANSWER
+            ) || STATUS_LINES.contains(kind)
+        }) else {
             return Ok(());
         };
         let admitted =
             if let Ok(export) = Uuid::parse_str(identity.split('#').next().unwrap_or(identity)) {
                 if kind == HOST_RESULT_ANSWER {
                     self.check_host_result(&metadata, export, id).await?
+                } else if STATUS_LINES.contains(&kind) {
+                    self.check_status_line(&metadata, export, kind).await?
                 } else {
                     self.check_work_evidence(&metadata, export, kind).await?
                 }
@@ -43,15 +48,41 @@ impl ReplyTransport<'_> {
         Err(RuntimeStoreError::Fenced)
     }
 
-    /// The result's age, the conversation's one chat and the recorded start
-    /// of these answers, by the read that adopted the result. A message whose
-    /// first part already left is finished.
+    /// Whether the line is still true: it says that a task works, or that
+    /// none does although something is unfinished. A waiting line also needs
+    /// its own message still in the queue.
+    async fn check_status_line(
+        &self,
+        meta: &SendMetadata,
+        export: Uuid,
+        kind: &str,
+    ) -> Result<bool> {
+        let state = self
+            .store
+            .whatsapp_status_state(&meta.owner.to_string(), &meta.conversation.to_string())
+            .await?;
+        Ok(match kind {
+            "activity_missing" => state.unfinished && !state.alive,
+            "heartbeat_waiting" => {
+                state.alive
+                    && state
+                        .waiting
+                        .iter()
+                        .any(|input| waiting_line_of(export, input))
+            }
+            _ => state.alive,
+        })
+    }
+
+    /// The conversation's one chat and the recorded start of these answers,
+    /// by the read that adopted the result. The result's age does not count:
+    /// a task may take longer than any fixed wait. A message whose first part
+    /// already left is finished.
     async fn check_host_result(&self, meta: &SendMetadata, export: Uuid, id: &str) -> Result<bool> {
         if self.store.whatsapp_export_started(id).await? {
             return Ok(true);
         }
-        let now_ms = crate::deploy_drain::now_ms();
-        let Some(from_ms) = web::host_results_from(self.host_answers_since_ms, now_ms) else {
+        let Some(from_ms) = self.host_answers_since_ms else {
             return Ok(false);
         };
         let results = self

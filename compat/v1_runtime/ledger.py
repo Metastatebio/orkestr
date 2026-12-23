@@ -120,8 +120,8 @@ def listed_export(raw, seq):
     return dict(message, exportSequence=seq)
 
 
-def refusal_notice(cause="", lang="en", technical=True):
-    return notices.refusal(lang, cause, technical)
+def refusal_notice(reason, lang="en", technical=True):
+    return notices.refusal(lang, reason, technical)
 
 
 # Appended to a refused turn's notice when owner messages were steered into it.
@@ -689,13 +689,13 @@ class Ledger:
             # native session.
             withheld = (bool(data.get("retry_withheld")) or bool(data.get("continued")) or
                         reason in WITHHELD_REASONS)
-            # The raw code is for logs and the `refusal` field; the chat gets plain words.
-            shown = failure_cause.owner_cause(data, reason, lang)
+            # The raw code is for logs and the `refusal` field; the chat gets its cause.
+            shown = failure_cause.owner_reason(data, reason, lang)
             exhausted = data.get("setup_retries_exhausted")
             message = {"id": str(uuid.uuid5(NOTICE_NAMESPACE, data["remote_id"])), "role": "assistant", "state": "completed",
                        "phase": "final_answer", "kind": "notice", "source": "rust-v2-adapter",
                        "parentMessageId": data["remote_id"], "refusal": reason,
-                       "text": (notices.render(lang, "interrupted_owner", cause=shown)
+                       "text": (notices.render(lang, "interrupted_owner", reason=shown)
                                 if withheld and self.technical_audience(data) else
                                 refusal_notice(shown, lang, self.technical_audience(data)))}
             if notice is not None:
@@ -708,7 +708,7 @@ class Ledger:
                 # Nobody resends a timer: say what failed and what happens next.
                 message["text"] = notices.render(lang, "timer_interrupted" if withheld else
                                                  "timer_failure", label=(data.get("timer") or {}).get("label")
-                                                 or "Scheduled task", cause=shown)
+                                                 or "Scheduled task", reason=shown)
             elif isinstance(exhausted, dict) and not withheld:
                 # recovery.py retried a window that never started: plain words, no code.
                 message["text"] = notices.render(lang, "setup_unavailable", minutes=exhausted["minutes"],

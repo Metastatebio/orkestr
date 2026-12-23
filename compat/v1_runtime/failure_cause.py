@@ -47,7 +47,6 @@ def cause(data, reason):
     return None
 
 
-def owner_cause(data, reason, lang):
-    """The known cause as a plain " (...)" clause, else "". A notice never
-    shows the reason code itself."""
-    return " (%s)" % notices.render(lang, "reason_model_capacity") if cause(data, reason) else ""
+def owner_reason(data, reason, lang):
+    """What a technical notice says in place of the raw reason code."""
+    return notices.render(lang, "reason_model_capacity") if cause(data, reason) else reason

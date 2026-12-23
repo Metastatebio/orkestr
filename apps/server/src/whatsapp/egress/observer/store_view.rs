@@ -109,6 +109,21 @@ impl CoreView for StoreView<'_> {
             .map_err(runtime)
     }
 
+    async fn answer_state(
+        &self,
+        message: &str,
+    ) -> ViewResult<Option<orkestr_v2_store_sqlite::whatsapp_egress::AnswerState>> {
+        self.store
+            .whatsapp_answer_state(
+                &self.owner.to_string(),
+                &self.conversation.to_string(),
+                message,
+            )
+            .await
+            .map(Some)
+            .map_err(runtime)
+    }
+
     async fn whatsapp_recovery(
         &self,
         input: &str,

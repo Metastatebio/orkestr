@@ -16,7 +16,7 @@ use orkestr_v2_server::whatsapp_egress::{
     sources::{self, RelaySettings},
 };
 use orkestr_v2_server::whatsapp_rendering::DebugFooter;
-use orkestr_v2_store_sqlite::whatsapp_egress::SendScope;
+use orkestr_v2_store_sqlite::whatsapp_egress::{EgressRecord, SendScope};
 use serde_json::{json, Value};
 use sqlx::{sqlite::SqliteConnectOptions, Connection, SqliteConnection};
 
@@ -256,19 +256,39 @@ async fn a_long_continuation_keeps_reporting_and_its_late_answer_arrives() {
     policy.owner_only_verified = true;
     policy.progress_updates = true;
     let binding = binding(&c, scope, policy, None);
-    let ledger = EgressLedger::default();
+    let mut records: Vec<EgressRecord> = Vec::new();
+    let mut replaced = 0;
     let message = "7a0e0c1a-0000-4000-8000-000000000031";
     let event = "e0e0e0e0-0000-4000-8000-000000000011";
     let run = "a6a6a6a6-0000-4000-8000-000000000001";
     let mut state = answers::State::default();
     let (mut notes, mut answer) = (Vec::new(), Vec::new());
     // Six hours in passes 10 seconds apart; the run writes something new
-    // every minute.
+    // every minute. Core restarts in hour three, right after a note, and the
+    // sender is gone from hour four on.
+    let mut restarted = false;
     for pass_no in 0..=2160_i64 {
         let done = pass_no == 2160;
         let step = pass_no / 6;
         let payload = format!("b6b6b6b6-0000-4000-8000-{step:012}");
         let text = format!("Step {step} is finished.");
+        if step > 180 && !restarted && notes.last() == Some(&step) {
+            state = answers::State::default();
+            restarted = true;
+        }
+        let ledger = EgressLedger::from_records(records.clone());
+        let mut journal = vec![
+            json!({"sequence": 11, "event_id": event, "schema_version": 8,
+             "payload_ref_or_safe_payload": {"kind": "message_accepted", "message_id": message}}),
+            json!({"sequence": 12, "source_message_id": message, "source_event_id": event, "schema_version": 8,
+             "payload_ref_or_safe_payload": {"kind": "provider_observed", "run_id": run}}),
+        ];
+        journal.extend((0..=step).map(|n| {
+            json!({"sequence": 13 + n, "source_message_id": message, "source_event_id": event,
+                "schema_version": 8, "payload_ref_or_safe_payload": {"kind": "provider_observed",
+                    "run_id": run, "observation": {"kind": "progress",
+                        "payload_id": format!("b6b6b6b6-0000-4000-8000-{n:012}")}}})
+        }));
         let view = ReplayView::from_script(&json!({
             "GET ?after=10&limit=50": {"body": {"last_sequence": 12, "next_cursor": null, "messages": [
                 {"message_id": message, "sequence": 11, "actor_kind": "owner", "origin": "api",
@@ -285,11 +305,7 @@ async fn a_long_continuation_keeps_reporting_and_its_late_answer_arrives() {
                  "completion_event_id": "c0de0000-0000-4000-8000-000000000001"}]}},
             "POST /settings/render *": {"body": {"outcome": "deliver", "settings_revision": 1, "text": text}},
             "POST /ledger/whatsapp-footer *": {"body": {"footer": null}},
-            "__journal__": [
-                {"sequence": 11, "event_id": event, "schema_version": 8,
-                 "payload_ref_or_safe_payload": {"kind": "message_accepted", "message_id": message}},
-                {"sequence": 12, "source_message_id": message, "source_event_id": event, "schema_version": 8,
-                 "payload_ref_or_safe_payload": {"kind": "provider_observed", "run_id": run}}],
+            "__journal__": journal,
         }));
         let now_ms = 1_800_000_000_000 + pass_no * 10_000;
         let pass = Pass {
@@ -301,9 +317,38 @@ async fn a_long_continuation_keeps_reporting_and_its_late_answer_arrives() {
         };
         answers::web::discover(&pass, &mut state).await.unwrap();
         for emit in answers::web::drive(&pass, &mut state).await.unwrap() {
-            let Emit::Pseudo { kind, export, .. } = emit else {
-                panic!("{emit:?}");
+            let (kind, export) = match emit {
+                Emit::Pseudo { kind, export, .. } => (kind, export),
+                Emit::Replace(effects) => {
+                    for record in &mut records {
+                        if effects.contains(&record.effect) {
+                            assert_eq!(record.state, "queued");
+                            record.state = "refused".into();
+                            replaced += 1;
+                        }
+                    }
+                    continue;
+                }
+                other => panic!("{other:?}"),
             };
+            let online = step < 240;
+            records.push(EgressRecord {
+                send_id: format!("send-{}", records.len()),
+                sequence: records.len() as i64 + 1,
+                effect: format!("whatsapp-egress:{}:{}", kind.id, export.id),
+                kind: Some(kind.id.to_owned()),
+                identity: Some(export.id.to_string()),
+                source_namespace: "ns".into(),
+                source_identity: "id".into(),
+                part_index: 0,
+                output_parts: None,
+                state: if online { "sent" } else { "queued" }.into(),
+                created_ms: now_ms,
+                updated_ms: now_ms,
+                attempted: online,
+                accepted_ms: online.then_some(now_ms),
+                delivered_ms: None,
+            });
             match kind.id {
                 "web_progress" => {
                     // The newest or the one before it: never a backlog.
@@ -317,7 +362,11 @@ async fn a_long_continuation_keeps_reporting_and_its_late_answer_arrives() {
         }
     }
     assert_eq!(answer, ["Step 360 is finished."]);
-    assert!(state.watches.is_empty());
+    assert!(restarted && state.watches.is_empty());
+    // Of the notes of the last two hours only the newest one still waits.
+    assert!(replaced >= 9, "{replaced}");
+    let queued = records.iter().filter(|record| record.state == "queued");
+    assert_eq!(queued.count(), 2, "the newest note and the answer");
     // Three early notes, then the newest about every ten minutes.
     assert!((30..=38).contains(&notes.len()), "{notes:?}");
     assert!(notes[2] < 10, "{notes:?}");

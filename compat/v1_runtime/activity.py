@@ -344,7 +344,7 @@ def observe(worker, data, statuses, now=None):
         lang = notices.language_for(db, data)
         text = (notices.render(lang, "deep_heartbeat", minutes=max(1, minutes)) if heartbeat else
                 notices.render(lang, "activity_running", minutes=minutes) if running else
-                notices.render(lang, "activity_missing", minutes=minutes))
+                notices.render(lang, "activity_missing", state=phase or "no run observed", minutes=minutes))
         # A status has its own durable notification identity. The ordinary
         # progress path can be disabled or superseded by the task's final, and
         # cannot transport timer progress. This established pseudo-parent path

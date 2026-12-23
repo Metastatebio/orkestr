@@ -403,6 +403,12 @@ pub fn web_mirror(
     }
 }
 
+/// The export of the progress note [`web_progress`] makes for `payload_id`.
+pub fn web_progress_id(watch: &Watch, payload_id: &str) -> uuid::Uuid {
+    let key = format!("progress-reply:{}:{payload_id}", watch.message_id);
+    uuid5(identity::WEB, &key)
+}
+
 /// `Worker.web_progress` and `Ledger.web_progress`: one progress note.
 pub fn web_progress(
     watch: &Watch,
@@ -421,7 +427,7 @@ pub fn web_progress(
     };
     let key = format!("{}:{payload_id}", watch.message_id);
     PseudoExport {
-        id: uuid5(identity::WEB, &format!("progress-reply:{key}")),
+        id: web_progress_id(watch, payload_id),
         parent: Parent {
             remote_id: uuid5(identity::WEB, &format!("progress:{key}")),
             label: take_chars(&watch.label(true), TIMER_TEXT_LIMIT),

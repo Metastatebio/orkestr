@@ -49,6 +49,8 @@ pub enum Emit {
         reason: String,
     },
     Core(CoreAction),
+    /// Withdraw these outputs as far as they are unsent: a newer one says more.
+    Replace(Vec<String>),
 }
 
 impl Emit {
@@ -133,6 +135,13 @@ pub struct State {
 }
 
 impl State {
+    /// An answer of a known run is not queued yet (its read may have failed).
+    pub fn pending(&self) -> bool {
+        let inputs = self.inputs.iter().chain(&self.timers).chain(&self.local);
+        inputs.map(|watch| &watch.runs).any(|runs| !runs.is_empty())
+            || self.watches.iter().any(|watch| !watch.runs.is_empty())
+    }
+
     pub(super) fn clear_requested_accepts(&mut self) {
         for watch in self
             .inputs
@@ -284,5 +293,9 @@ pub fn action<V>(pass: &Pass<'_, V>, emit: Emit) -> Result<Option<Action>, Obser
             reason,
         } => Ok(Some(Action::decide(kind, subject, reason))),
         Emit::Core(action) => Ok(Some(Action::Core(action))),
+        Emit::Replace(effects) => Ok(Some(Action::Withdraw {
+            effects,
+            reason: "overtaken_by_newer",
+        })),
     }
 }

@@ -150,8 +150,9 @@ impl Store {
         })
     }
 
-    /// Withdraw this and later unsent parts of an expired work export, or of
-    /// an answer to a host result the chat may no longer get.
+    /// Withdraw this and later unsent parts of an expired work export, of a
+    /// status line that is no longer true, or of an answer to a host result
+    /// the chat may no longer get.
     pub async fn refuse_whatsapp_work_send(
         &self,
         credential: &str,
@@ -162,10 +163,12 @@ impl Store {
         let mut tx = self.begin_writer().await?;
         let row = dispatch_authority(self, &mut tx, credential, producer, peer, send_id).await?;
         let effect = row.get::<&str, _>("source_effect_id");
-        if !matches!(
-            parse_effect(effect),
-            Some(("work_notice" | "post_work_status" | HOST_RESULT_ANSWER, _))
-        ) {
+        if !parse_effect(effect).is_some_and(|(kind, _)| {
+            matches!(
+                kind,
+                "work_notice" | "post_work_status" | HOST_RESULT_ANSWER
+            ) || STATUS_LINES.contains(&kind)
+        }) {
             return Err(RuntimeStoreError::Fenced);
         }
         sqlx::query(

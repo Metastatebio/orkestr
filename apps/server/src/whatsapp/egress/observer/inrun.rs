@@ -26,6 +26,7 @@ use super::super::notices;
 use super::super::producer::Output;
 use super::super::relay::{self, ChunkInput, Delivery, Entry};
 use super::super::sources::{RelaySettings, SourceError};
+use super::ledger::recall_progress;
 use super::view::{matching_run_ids, CoreView};
 use super::{Action, BindingPolicy, Decision, EgressLedger, ObserverError, Pass};
 use crate::whatsapp::rendering::{DebugFooter, FooterDelivery, ObservedAgent};
@@ -72,8 +73,6 @@ pub struct State {
     headed: bool,
     /// The chat's language was read from its stored messages.
     seeded: bool,
-    /// When a waiting line was last planned, before the egress ledger has it.
-    waiting_at: Option<f64>,
 }
 
 impl State {
@@ -101,6 +100,8 @@ pub(super) struct Prefetched {
     payloads: BTreeMap<String, PayloadRead>,
     head: Option<i64>,
     runs: RunLeases,
+    /// The journal has events behind the pages read.
+    behind: bool,
 }
 
 impl Prefetched {
@@ -132,6 +133,10 @@ impl RunReads for Prefetched {
 
     fn chat_works(&self) -> bool {
         self.runs.alive
+    }
+
+    fn caught_up(&self) -> bool {
+        !self.behind
     }
 
     fn chat_last_worked(&self) -> Option<f64> {
@@ -440,6 +445,7 @@ async fn prefetch<V: CoreView>(
 ) -> Result<(Vec<JournalEvent>, Vec<String>, Prefetched), ObserverError> {
     let mut raw = Vec::new();
     let mut cursor = tracked.state.cursor;
+    let mut behind = true;
     for _ in 0..OBSERVE_PAGES {
         let page = view.events(cursor, PAGE).await?;
         let full = page.len() == usize::from(PAGE);
@@ -449,6 +455,7 @@ async fn prefetch<V: CoreView>(
             .fold(cursor, i64::max);
         raw.extend(page);
         if !full {
+            behind = false;
             break;
         }
     }
@@ -460,6 +467,7 @@ async fn prefetch<V: CoreView>(
     ids.dedup();
     let mut reads = Prefetched {
         runs: view.runs(),
+        behind,
         ..Prefetched::default()
     };
     let mut deep = None;
@@ -615,7 +623,8 @@ pub async fn plan<V: CoreView>(
         seed_language(view, state).await;
     }
     let mut failure = None;
-    if let Some(index) = state.inputs.iter().position(|t| !t.state.completed()) {
+    let mut replaced = Vec::new();
+    while let Some(index) = state.inputs.iter().position(|t| !t.state.completed()) {
         let (events, new_runs, reads) = prefetch(view, &state.inputs[index]).await?;
         let tracked = &mut state.inputs[index];
         if tracked.state.phase.as_deref() != Some("running") {
@@ -630,6 +639,22 @@ pub async fn plan<V: CoreView>(
             tracked.state.admitted_at.get_or_insert(admitted);
         }
         state.headed = true;
+        let input = tracked.state.id.clone();
+        let own = |run: &str| {
+            let mut known = tracked.state.matched_runs.iter().chain(&new_runs);
+            known.any(|id| id == run)
+        };
+        let sent: Vec<String> = events
+            .iter()
+            .filter(|event| event.run_id.as_deref().is_some_and(own))
+            .filter_map(|event| event.observation_payload_id.clone())
+            .collect();
+        replaced = recall_progress(
+            &mut tracked.state.progress_seen,
+            &mut tracked.state.progress_at,
+            sent,
+            |payload| ledger.progress_output(&input, payload),
+        );
         if let Err(error) = inrun_pass::observe_input(
             policy,
             &mut tracked.state,
@@ -640,7 +665,16 @@ pub async fn plan<V: CoreView>(
             now,
         ) {
             failure = Some((tracked.message_id.clone(), error));
+            break;
         }
+        // Its run is over and accepted. The final's own row says so as well,
+        // unless the answer was silent; this slice has nothing left to tell
+        // either way, and the next input's progress must not wait.
+        let accepted = reads.statuses.values().any(|run| run.phase_is("completed"));
+        if tracked.state.timer || !accepted || reads.behind {
+            break;
+        }
+        tracked.state.phase = Some("completed".to_owned());
     }
     let mut planned = Vec::new();
     waiting_lines(policy, view.runs(), ledger, state, now, &mut planned);
@@ -648,7 +682,12 @@ pub async fn plan<V: CoreView>(
         match action {
             inrun::Action::Emit(emit) => {
                 state.effects.insert(emit.source_key.clone(), effect(&emit));
+                let progress = emit.kind == InRunKind::ProgressNote;
                 planned.push(Planned::Emit(emit));
+                if progress {
+                    // Only the newest note goes out after an outage.
+                    planned.extend(replaced.drain(..).map(Planned::Withdraw));
+                }
             }
             inrun::Action::Withdraw(key) => {
                 planned.extend(state.effects.get(&key).cloned().map(Planned::Withdraw));
@@ -688,59 +727,84 @@ async fn seed_language<V: CoreView>(view: &V, state: &mut State) {
     state.seeded = true;
 }
 
-/// The effect of the one waiting line of `input`. Its send row is the memory
-/// that the person was told: it is keyed by the original message, so it holds
+/// How often the waiting line of one message is written again after it was
+/// withdrawn unsent.
+const WAITING_LINES: usize = 4;
+
+/// The `attempt`-th waiting line of `input`. Its send row is the memory that
+/// the person was told: it is keyed by the original message, so it holds
 /// across restarts and re-admissions.
-fn waiting_line_id(input: &str) -> uuid::Uuid {
-    uuid5(identity::NOTICE, &format!("waiting:{input}"))
+pub fn waiting_line_id(input: &str, attempt: usize) -> uuid::Uuid {
+    let again = if attempt == 0 {
+        String::new()
+    } else {
+        format!("#{attempt}")
+    };
+    uuid5(identity::NOTICE, &format!("waiting:{input}{again}"))
+}
+
+/// Whether `line` is a waiting line of `input`.
+pub fn waiting_line_of(line: uuid::Uuid, input: &str) -> bool {
+    (0..WAITING_LINES).any(|attempt| waiting_line_id(input, attempt) == line)
 }
 
 /// Tell a person once that the chat still works on another task and their
-/// message comes next, after a first quiet spell. One line covers every
-/// message that waited when it was written. A line that was not sent yet is
-/// withdrawn when the message got its run or its answer.
+/// message comes next, after a first quiet spell. Every message has its own
+/// line, at least [`activity::HEARTBEAT_CHAT_SPACING_S`] after the chat's last
+/// one. A line that was not sent yet is withdrawn when the message got its run
+/// or its answer, or when no task works any more; so is a missing-run warning
+/// once one works.
 fn waiting_lines(
     policy: Policy,
     runs: RunLeases,
     ledger: &EgressLedger,
-    state: &mut State,
+    state: &State,
     now: f64,
     planned: &mut Vec<Planned>,
 ) {
-    let State {
-        inputs,
-        chat,
-        waiting_at,
-        ..
-    } = state;
+    let State { inputs, chat, .. } = state;
+    if runs.alive {
+        let missing = ledger.outputs_of(InRunKind::ActivityMissing.kind_id());
+        let unsent = missing.filter(|line| line.unsent());
+        planned.extend(unsent.map(|line| Planned::Withdraw(line.effect)));
+    }
+    let lines = |input: &str| {
+        let input = input.to_owned();
+        (0..WAITING_LINES).map(move |attempt| {
+            let id = waiting_line_id(&input, attempt);
+            let kind = InRunKind::HeartbeatWaiting.kind_id();
+            (id, ledger.output(&format!("whatsapp-egress:{kind}:{id}")))
+        })
+    };
     for tracked in inputs.iter() {
         let input = &tracked.state;
-        if !input.completed() && input.matched_runs.is_empty() {
+        if runs.alive && !input.completed() && input.matched_runs.is_empty() {
             continue;
         }
-        let effect = format!(
-            "whatsapp-egress:{}:{}",
-            InRunKind::HeartbeatWaiting.kind_id(),
-            waiting_line_id(&input.id)
-        );
-        if ledger
-            .output(&effect)
-            .is_some_and(|line| !line.attempted && !line.settled())
-        {
-            planned.push(Planned::Withdraw(effect));
-        }
+        let unsent = lines(&input.id).filter_map(|(_, line)| line.filter(|line| line.unsent()));
+        planned.extend(unsent.map(|line| Planned::Withdraw(line.effect)));
     }
     if !runs.alive {
         return;
     }
+    // One at a time: a second one would only repeat the unsent one.
+    if ledger
+        .outputs_of(InRunKind::HeartbeatWaiting.kind_id())
+        .any(|line| line.unsent())
+    {
+        return;
+    }
     let told = ledger
         .outputs_of(InRunKind::HeartbeatWaiting.kind_id())
-        .map(|line| line.created_ms as f64 / 1000.0)
-        .chain(*waiting_at)
+        .filter(|line| !line.withdrawn)
+        .map(|line| line.shown_at())
         .fold(f64::NEG_INFINITY, f64::max);
+    if now - told < activity::HEARTBEAT_CHAT_SPACING_S {
+        return;
+    }
     for tracked in inputs.iter() {
         let input = &tracked.state;
-        let Some(arrived) = input.arrived_at.filter(|arrived| *arrived > told) else {
+        let Some(arrived) = input.arrived_at else {
             continue;
         };
         if input.completed()
@@ -754,6 +818,21 @@ fn waiting_lines(
         {
             continue;
         }
+        // The first line that does not exist yet, unless one was sent.
+        let mut next = None;
+        for (id, line) in lines(&input.id) {
+            match line {
+                Some(line) if line.withdrawn => {}
+                Some(_) => break,
+                None => {
+                    next = Some(id);
+                    break;
+                }
+            }
+        }
+        let Some(line) = next else {
+            continue;
+        };
         let (answers, in_transit) = inrun::ledger::chat_answers(&chat.records, arrived, now);
         if in_transit {
             return;
@@ -769,10 +848,10 @@ fn waiting_lines(
         {
             continue;
         }
-        let parent = uuid5(identity::NOTICE, &format!("waiting-parent:{}", input.id)).to_string();
+        let parent = uuid5(identity::NOTICE, &format!("waiting-parent:{line}")).to_string();
         planned.push(Planned::Emit(Box::new(Emit {
             kind: InRunKind::HeartbeatWaiting,
-            export_id: waiting_line_id(&input.id),
+            export_id: line,
             source_key: format!("final:{parent}"),
             input: parent,
             reports_on: Some(input.id.clone()),
@@ -789,7 +868,6 @@ fn waiting_lines(
             identity: Default::default(),
             created_at: now,
         })));
-        *waiting_at = Some(now);
         return;
     }
 }
@@ -826,7 +904,7 @@ pub async fn step<V: CoreView>(
             }
             Planned::Withdraw(effect) => actions.push(Action::Withdraw {
                 effects: vec![effect],
-                reason: "overtaken_by_final",
+                reason: "overtaken",
             }),
             Planned::Note { subject, reason } => actions.push(Action::Decide(Decision {
                 kind: "inrun",
@@ -865,6 +943,8 @@ mod tests {
         texts: Vec<String>,
         /// The person inputs, `(message, sequence, seconds after T0)`.
         inputs: Vec<(&'static str, i64, i64)>,
+        /// The progress payloads the run's journal holds.
+        journal: Mutex<Vec<String>>,
     }
 
     impl TestView {
@@ -878,6 +958,7 @@ mod tests {
                 leases: Mutex::default(),
                 texts: Vec::new(),
                 inputs: vec![(MESSAGE, 5, 0)],
+                journal: Mutex::default(),
             }
         }
 
@@ -943,6 +1024,16 @@ mod tests {
                     "source_event_id": RETRY_EVENT, "occurred_at": "2027-01-15T08:01:00Z",
                     "payload_ref_or_safe_payload": {"kind": "provider_observed", "run_id": RETRY_RUN}}));
             }
+            for (at, payload) in self.journal.lock().unwrap().iter().enumerate() {
+                let sequence = 20 + at as i64;
+                if after < sequence {
+                    rows.push(json!({"sequence": sequence, "schema_version": 8,
+                        "source_message_id": MESSAGE, "source_event_id": EVENT,
+                        "occurred_at": "2027-01-15T08:01:00Z", "payload_ref_or_safe_payload": {
+                            "kind": "provider_observed", "run_id": RUN,
+                            "observation": {"kind": "progress", "payload_id": payload}}}));
+                }
+            }
             Ok(rows)
         }
         async fn whatsapp_recovery(
@@ -951,7 +1042,9 @@ mod tests {
         ) -> ViewResult<Option<orkestr_v2_store_sqlite::whatsapp_egress::RecoveryEvidence>>
         {
             use orkestr_v2_store_sqlite::whatsapp_egress::{RecoveryAttempt, RecoveryEvidence};
-            assert_eq!(input, MESSAGE);
+            if input != MESSAGE {
+                return Ok(None);
+            }
             if !self.retry.load(std::sync::atomic::Ordering::Relaxed) {
                 return Ok(None);
             }
@@ -1280,15 +1373,140 @@ mod tests {
         );
     }
 
+    /// The minute-by-minute payloads of a long task, from `from` on.
+    async fn write_on(
+        view: &TestView,
+        state: &mut State,
+        records: &mut Vec<EgressRecord>,
+        seconds: std::ops::Range<i64>,
+    ) -> Vec<(i64, String)> {
+        let mut seen = Vec::new();
+        for at in seconds.step_by(30) {
+            let payload = format!("6d1e0000-0000-4000-8000-{:012}", 1000 + at / 60);
+            view.runs.lock().unwrap().get_mut(RUN).unwrap()["progress"]["payload_id"] =
+                json!(payload);
+            if !view.journal.lock().unwrap().contains(&payload) {
+                view.journal.lock().unwrap().push(payload);
+            }
+            seen.extend(drive(view, state, records, at..at + 30).await);
+        }
+        seen
+    }
+
     #[tokio::test]
-    async fn one_line_covers_the_burst_and_a_later_message_gets_its_own() {
+    async fn a_restart_keeps_the_rhythm_of_the_sent_notes() {
+        let view = TestView::new();
+        view.lease(true, 7200);
+        let (mut state, mut records) = (State::default(), Vec::new());
+        let before = write_on(&view, &mut state, &mut records, 0..600).await;
+        let minute = |seen: &[(i64, String)]| -> Vec<i64> {
+            let notes = seen.iter().filter(|(_, text)| text.starts_with("Minute "));
+            notes.map(|(at, _)| at / 60).collect()
+        };
+        let before = minute(&before);
+        assert_eq!(before.len(), 3, "{before:?}");
+        // Every pass starts from the send rows alone.
+        let mut after = Vec::new();
+        for at in (600..3000).step_by(60) {
+            state = State::default();
+            // The first sight of a payload holds it, the next pass sends it.
+            after.extend(write_on(&view, &mut state, &mut records, at..at + 60).await);
+        }
+        let after = minute(&after);
+        assert!((3..=4).contains(&after.len()), "{before:?} {after:?}");
+        assert!(after[0] - before[2] >= 10, "{before:?} {after:?}");
+        assert!(after.windows(2).all(|pair| pair[1] - pair[0] >= 10));
+    }
+
+    #[tokio::test]
+    async fn a_newer_note_replaces_the_unsent_one() {
+        let view = TestView::new();
+        view.lease(true, 7200);
+        let (mut state, mut records) = (State::default(), Vec::new());
+        write_on(&view, &mut state, &mut records, 0..600).await;
+        let sent = records.len();
+        // The sender is gone: the next notes stay queued.
+        let mut withdrawn = Vec::new();
+        for at in (600..3000).step_by(60) {
+            let seen = write_on(&view, &mut state, &mut records, at..at + 60).await;
+            withdrawn.extend(seen.into_iter().map(|(_, what)| what));
+            for record in &mut records[sent..] {
+                if record.state == "sent" {
+                    record.state = "queued".into();
+                    (record.attempted, record.accepted_ms) = (false, None);
+                }
+                if withdrawn.contains(&record.effect) {
+                    record.state = "refused".into();
+                }
+            }
+        }
+        let notes: Vec<&EgressRecord> = records[sent..]
+            .iter()
+            .filter(|record| record.effect.contains(":progress_note:"))
+            .collect();
+        assert!(notes.len() >= 3, "{notes:?}");
+        let left = notes.iter().filter(|record| record.state == "queued");
+        assert_eq!(left.count(), 1, "{notes:?}");
+        assert_eq!(notes.last().unwrap().state, "queued");
+    }
+
+    /// An accepted `NO_REPLY` leaves no send row.
+    #[tokio::test]
+    async fn a_silent_answer_ends_its_input_and_the_next_one_reports() {
+        let mut view = TestView::new();
+        let (mut state, mut records) = (State::default(), Vec::new());
+        view.runs.lock().unwrap().get_mut(RUN).unwrap()["phase"] = json!("completed");
+        assert!(drive(&view, &mut state, &mut records, 0..60)
+            .await
+            .is_empty());
+        assert!(!state.open(), "nothing is left to watch");
+        view.inputs.push((RETRY, 8, 60));
+        drive(&view, &mut state, &mut records, 60..90).await;
+        assert!(state.open());
+        assert_eq!(state.inputs[1].state.phase.as_deref(), Some("running"));
+        // The same after a restart, in the first pass.
+        let mut state = State::default();
+        drive(&view, &mut state, &mut records, 90..120).await;
+        assert_eq!(state.inputs[1].state.phase.as_deref(), Some("running"));
+    }
+
+    #[tokio::test]
+    async fn a_line_that_was_not_queued_or_not_sent_is_written_again() {
+        let view = TestView::behind_another_task();
+        let (mut state, mut records) = (State::default(), Vec::new());
+        // The enqueue fails: no send row appears.
+        let ledger = EgressLedger::default();
+        for at in [180, 210] {
+            let planned = plan(&view, &ledger, &binding(), &mut state, T0_MS + at * 1000)
+                .await
+                .unwrap();
+            assert_eq!(emitted(&planned).len(), 1, "{at}: {planned:?}");
+        }
+        // It is queued, then the task ends before it left: withdrawn.
+        drive(&view, &mut state, &mut records, 240..270).await;
+        records[0].state = "queued".into();
+        (records[0].attempted, records[0].accepted_ms) = (false, None);
+        view.lease(false, 270);
+        let seen = drive(&view, &mut state, &mut records, 270..300).await;
+        assert_eq!(seen, [(270, records[0].effect.clone())]);
+        records[0].state = "refused".into();
+        // Another task works and the message still waits: it is told.
+        view.lease(true, 3600);
+        let seen = drive(&view, &mut state, &mut records, 300..1200).await;
+        assert_eq!(seen, [(300, LINE.to_owned())]);
+    }
+
+    #[tokio::test]
+    async fn every_waiting_message_gets_its_own_line() {
         let mut view = TestView::behind_another_task();
         view.inputs = vec![(MESSAGE, 5, 0), (RETRY, 6, 60), (PAYLOAD, 7, 1000)];
         let (mut state, mut records) = (State::default(), Vec::new());
         let seen = drive(&view, &mut state, &mut records, 0..3600).await;
         let times: Vec<i64> = seen.iter().map(|(at, _)| *at).collect();
-        assert_eq!(times, [180, 1200]);
-        assert_ne!(records[0].effect, records[1].effect);
+        // Five minutes after the previous line reached the chat.
+        assert_eq!(times, [180, 510, 1200]);
+        let effects: std::collections::BTreeSet<_> = records.iter().map(|r| &r.effect).collect();
+        assert_eq!(effects.len(), 3);
     }
 
     #[tokio::test]

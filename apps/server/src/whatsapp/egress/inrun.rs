@@ -81,6 +81,10 @@ pub trait RunReads {
     fn chat_works(&self) -> bool {
         false
     }
+    /// The journal was read to its end: every note already sent is known.
+    fn caught_up(&self) -> bool {
+        true
+    }
     /// When the conversation last worked, in seconds.
     fn chat_last_worked(&self) -> Option<f64> {
         None

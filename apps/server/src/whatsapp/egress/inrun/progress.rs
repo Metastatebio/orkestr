@@ -114,9 +114,9 @@ pub fn capture_progress(
     chat: &mut Chat,
     now: f64,
 ) -> Result<(), PassError> {
-    let Some(status) =
-        status.filter(|status| policy.progress_updates && status.phase_is("running"))
-    else {
+    let Some(status) = status.filter(|status| {
+        policy.progress_updates && status.phase_is("running") && reads.caught_up()
+    }) else {
         return Ok(());
     };
     let run = status.run_id.as_deref();

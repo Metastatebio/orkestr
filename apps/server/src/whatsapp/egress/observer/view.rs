@@ -95,6 +95,17 @@ pub trait CoreView: Sync {
         async { Ok(Vec::new()) }
     }
 
+    /// What still becomes of `message`, for one awaited longer than
+    /// [`super::answers::inputs::ANSWER_MAX_MS`]; `None` where Core cannot say.
+    fn answer_state(
+        &self,
+        _message: &str,
+    ) -> impl Future<
+        Output = ViewResult<Option<orkestr_v2_store_sqlite::whatsapp_egress::AnswerState>>,
+    > + Send {
+        async { Ok(None) }
+    }
+
     /// `GET /accepted-results?after_sequence=&limit=`.
     fn accepted_results(
         &self,

@@ -41,6 +41,10 @@ else:
 
 from v2.compat.v1_runtime import notices, worker  # noqa: E402
 from v2.compat.v1_runtime.ledger import WITHHELD_REASONS, Ledger  # noqa: E402
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import core_wording  # noqa: E402
+
+core_wording.apply()
 
 FIXTURE = Path(__file__).with_name("notices.json")
 PLACEHOLDER = re.compile(r"%\((\w+)\)([sd])")
