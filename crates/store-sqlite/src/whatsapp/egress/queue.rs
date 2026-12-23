@@ -232,14 +232,16 @@ impl Store {
     /// Whether Core currently sends for `route`: the same binding, sender and
     /// route checks as a queued reply, without registering anything. A
     /// producer that may emit nothing (a silent output) checks this before it
-    /// takes a source row away from the adapter.
+    /// takes a source row away from the adapter. It reads in one read
+    /// transaction and never takes the write lock; every enqueue checks the
+    /// same fences again under the writer.
     pub async fn whatsapp_core_route(
         &self,
         credential: &str,
         producer: &AutomaticReplyProducer,
         route: &SendScope,
     ) -> Result<()> {
-        let mut tx = self.begin_writer().await?;
+        let mut tx = self.pool.begin().await.map_err(db)?;
         self.whatsapp_route_producer_in(&mut tx, credential, producer)
             .await?;
         if producer.account_scope() != route.account_id.as_str() {
@@ -247,8 +249,49 @@ impl Store {
         }
         let (owner, conversation) = producer.owner_conversation();
         core_binding(&mut tx, route, &owner, &conversation).await?;
-        tx.rollback().await.map_err(db)?;
+        // A read transaction ends with a commit: nothing was written.
+        tx.commit().await.map_err(db)?;
         Ok(())
+    }
+
+    /// Why [`Self::whatsapp_core_route`] refuses `route`: the first failing
+    /// check as a closed code, or `None` when Core sends for it now. It reads
+    /// in its own transaction after the refusal, so a route that changed in
+    /// between reads as `None`. It backs an alert and decides nothing.
+    pub async fn whatsapp_core_route_refusal(
+        &self,
+        credential: &str,
+        producer: &AutomaticReplyProducer,
+        route: &SendScope,
+    ) -> Result<Option<&'static str>> {
+        let mut tx = self.pool.begin().await.map_err(db)?;
+        if let Some(reason) = self
+            .whatsapp_route_producer_refusal_in(&mut tx, credential, producer)
+            .await?
+        {
+            return Ok(Some(reason));
+        }
+        if producer.account_scope() != route.account_id.as_str() {
+            return Ok(Some("account_scope"));
+        }
+        let (owner, conversation) = producer.owner_conversation();
+        core_binding_refusal(&mut tx, route, &owner, &conversation).await
+    }
+
+    /// The send scope, owner and conversation of one egress binding.
+    pub async fn whatsapp_egress_route_scope(
+        &self,
+        binding_id: &str,
+    ) -> Result<Option<(SendScope, String, String)>> {
+        let row = sqlx::query(
+            "SELECT binding_id,account_id,chat_id,chat_kind,owner_id,conversation_id
+             FROM whatsapp_egress_bindings WHERE binding_id=?",
+        )
+        .bind(binding_id)
+        .fetch_optional(&self.pool)
+        .await
+        .map_err(db)?;
+        Ok(row.map(|row| (scope(&row), row.get("owner_id"), row.get("conversation_id"))))
     }
 }
 
@@ -300,6 +343,71 @@ async fn core_binding(
         return Err(RuntimeStoreError::Fenced);
     }
     Ok(binding)
+}
+
+/// The first [`core_binding`] check `route` fails, as a closed code.
+async fn core_binding_refusal(
+    tx: &mut SqliteConnection,
+    route: &SendScope,
+    owner: &str,
+    conversation: &str,
+) -> Result<Option<&'static str>> {
+    let Some(egress) = sqlx::query("SELECT * FROM whatsapp_egress_bindings WHERE binding_id=?")
+        .bind(route.binding_id.as_str())
+        .fetch_optional(&mut *tx)
+        .await
+        .map_err(db)?
+    else {
+        return Ok(Some("egress_binding_missing"));
+    };
+    if egress.get::<String, _>("owner_id") != owner
+        || egress.get::<String, _>("conversation_id") != conversation
+    {
+        return Ok(Some("egress_binding_conversation"));
+    }
+    if egress.get::<i64, _>("enabled") != 1 {
+        return Ok(Some("egress_binding_disabled"));
+    }
+    let owner_kind: Option<String> =
+        sqlx::query_scalar("SELECT owner_kind FROM whatsapp_sender_accounts WHERE account_id=?")
+            .bind(egress.get::<String, _>("account_id"))
+            .fetch_optional(&mut *tx)
+            .await
+            .map_err(db)?;
+    match owner_kind.as_deref() {
+        None => return Ok(Some("sender_account_missing")),
+        Some("core") => {}
+        Some(_) => return Ok(Some("sender_not_core")),
+    }
+    let Some(ingress) = sqlx::query("SELECT * FROM whatsapp_ingress_bindings WHERE binding_id=?")
+        .bind(route.binding_id.as_str())
+        .fetch_optional(&mut *tx)
+        .await
+        .map_err(db)?
+    else {
+        return Ok(Some("ingress_binding_missing"));
+    };
+    if ingress.get::<String, _>("state") != "enabled" {
+        return Ok(Some("ingress_binding_not_enabled"));
+    }
+    if ingress.get::<i64, _>("grant_generation") != egress.get::<i64, _>("generation") {
+        return Ok(Some("grant_generation"));
+    }
+    for column in [
+        "owner_id",
+        "conversation_id",
+        "account_id",
+        "chat_id",
+        "chat_kind",
+    ] {
+        if ingress.get::<String, _>(column) != egress.get::<String, _>(column) {
+            return Ok(Some("ingress_egress_mismatch"));
+        }
+    }
+    if scope(&egress) != *route {
+        return Ok(Some("scope_mismatch"));
+    }
+    Ok(None)
 }
 
 fn validate(parts: &[ReplyPart]) -> Result<()> {

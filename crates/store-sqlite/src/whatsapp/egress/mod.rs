@@ -16,6 +16,7 @@ mod recovery;
 mod sender;
 #[cfg(test)]
 pub(crate) mod tests;
+mod work;
 
 use crate::{AutomaticReplyProducer, Store};
 use orkestr_v2_application::runtime::{Result, RuntimeStoreError};
@@ -60,6 +61,7 @@ pub use recovery::{RecoveryAttempt, RecoveryEvidence, RecoveryRun, EXPIRED_RETIR
 pub(crate) use sender::TEST_UNKNOWN_RELEASE_TIMEOUT_MS;
 pub(in crate::whatsapp) use sender::{install_sender, retire_sender};
 pub use sender::{Dispatch, PendingDispatch, SendMetadata, SenderPeer, SenderStatus};
+pub use work::EgressWork;
 
 const MAX_FRAME: usize = 256 * 1024;
 const MAX_FILES: usize = 8;

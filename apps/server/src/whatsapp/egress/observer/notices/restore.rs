@@ -20,7 +20,9 @@ pub(in crate::whatsapp::egress) fn pending_expired(
     evidence: &RecoveryEvidence,
     cutoff_ms: i64,
 ) -> bool {
-    let latest = evidence.attempts.last().expect("ingress root");
+    let Some(latest) = evidence.attempts.last() else {
+        return false;
+    };
     !evidence.waiting_behind
         && latest.hold_ms.is_none()
         && latest
@@ -41,8 +43,11 @@ pub(in crate::whatsapp::egress) fn apply(
     evidence: &RecoveryEvidence,
     ledger: &EgressLedger,
 ) {
-    let root = &evidence.attempts[0];
-    let latest = evidence.attempts.last().expect("ingress root");
+    // Evidence always starts at its ingress root; without one there is
+    // nothing to restore.
+    let (Some(root), Some(latest)) = (evidence.attempts.first(), evidence.attempts.last()) else {
+        return;
+    };
     let arrived = seconds(root.admitted_ms);
     let admitted = seconds(latest.admitted_ms);
     let changed = row.intake_message() != Some(&latest.message_id);

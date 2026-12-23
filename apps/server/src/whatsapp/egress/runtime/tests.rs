@@ -129,6 +129,16 @@ impl Harness {
     }
 
     async fn start_with(&self, handle: LeafHandle) -> WhatsAppRoute {
+        self.start_full(handle, None).await
+    }
+
+    /// Start with the server state the producer applies Core decisions
+    /// through, as `main` passes it.
+    async fn start_with_app(&self, app: crate::AppState) -> WhatsAppRoute {
+        self.start_full(LeafHandle::default(), Some(app)).await
+    }
+
+    async fn start_full(&self, handle: LeafHandle, app: Option<crate::AppState>) -> WhatsAppRoute {
         WhatsAppRoute::start_with_egress(
             self.store.clone(),
             &self.pki.path("route.json"),
@@ -136,9 +146,29 @@ impl Harness {
             EgressOptions {
                 credential: Some(EgressCredential::Token(self.token.clone())),
                 export_root: self.pki.path("exports"),
+                app,
             },
         )
         .await
+    }
+
+    #[cfg(target_os = "linux")]
+    /// Server state for this store, with a native-attach hold directory.
+    fn app(
+        &self,
+    ) -> (
+        crate::AppState,
+        crate::native::native_attach::fixture::Holds,
+    ) {
+        let mut app = crate::AppState::new(
+            self.store.clone(),
+            "synthetic-bootstrap-token-at-least-32-bytes".into(),
+            "http://localhost".into(),
+        )
+        .unwrap();
+        let holds = crate::native::native_attach::fixture::Holds::new();
+        app.native_attach = Some(holds.holds.clone());
+        (app, holds)
     }
 
     async fn db(&self) -> SqliteConnection {
@@ -1210,5 +1240,579 @@ async fn an_uppercase_owner_id_in_the_manifest_registers_the_default_policy() {
     assert!(whatsapp_chat_enrollable(&h.store, &owner, ACCOUNT)
         .await
         .unwrap());
+    route.shutdown().await;
+}
+
+/// The production cut from a Legacy enrollment: the route selector enrolls
+/// the manifest under Legacy, then restarts with the Core route and the
+/// handover. Coordinator posts and a Deep run's answer to a WhatsApp input
+/// admitted at Core ingress must each become a `whatsapp_sends` row with no
+/// test code queueing them, and the Core route must read as open. The
+/// binding's reviewed policy has the reply prefix and the debug footer on:
+/// every send carries the prefix, the writer line (with the post's label) and
+/// the quota and queue lines, as the Legacy relay rendered them.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_cut_from_legacy_turns_a_post_and_a_run_reply_into_sends() {
+    use orkestr_v2_application::runtime::{
+        DispatchClaimResult, NativeSessionConfirmation, ProductionSupervisorConfig,
+        ProductionTakeover, ProviderEvent, ProviderEventInput, ProviderKind, RuntimeStore,
+    };
+    use orkestr_v2_contracts::whatsapp_transport::ingress::IngressDisposition;
+    use orkestr_v2_contracts::whatsapp_transport::{InboundChange, WireId};
+    use orkestr_v2_contracts::{ConversationPostAuthor, ConversationPostRequest, OwnerId};
+    use orkestr_v2_store_sqlite::whatsapp_ingress::{
+        BindingScope, ChatKind, Completion, EventKind, Observation, Session,
+    };
+
+    let h = Harness::with_manifest_policy(true).await;
+    // Enrollment under Legacy, as the re-enrollment train runs it.
+    h.select("legacy");
+    let route = h.start().await;
+    assert!(route.egress().is_none());
+    route.shutdown().await;
+    assert!(
+        h.store
+            .whatsapp_egress_policy(&scope())
+            .await
+            .map_or(true, |policy| policy.revision == 0),
+        "Legacy enrollment writes no egress policy"
+    );
+
+    // The cut: the same manifest, restarted with the Core route and handover.
+    h.select("core");
+    let route = h.start().await;
+    let authority = wait_authority(&route).await;
+    let producer = authority.producer(BINDING).expect("bound route");
+    assert_eq!(
+        authority
+            .store()
+            .whatsapp_core_route_refusal(authority.credential(), &producer, &scope())
+            .await
+            .unwrap(),
+        None,
+        "Core sends for the cut binding"
+    );
+    let (_, owner, conversation) = h
+        .store
+        .whatsapp_egress_route_scope(BINDING)
+        .await
+        .unwrap()
+        .expect("egress binding");
+    let owner = OwnerId(owner.parse().unwrap());
+    let conversation = ConversationId(conversation.parse().unwrap());
+
+    // A coordinator post through the service API's store call.
+    h.store
+        .create_conversation_post(
+            &h.token,
+            &owner,
+            &conversation,
+            &ConversationPostRequest {
+                request_key: "cut-post".into(),
+                author: ConversationPostAuthor::Coordinator,
+                label: None,
+                text: "Status after the cut.".into(),
+                provider: None,
+                model: None,
+                reasoning_effort: None,
+                include_needs_you_footer: false,
+            },
+        )
+        .await
+        .unwrap();
+    let (posted, text) = wait_send_text(&h, "Status after the cut.").await;
+    assert!(
+        posted.starts_with("whatsapp-egress:post_coordinator:"),
+        "{posted}"
+    );
+    assert!(
+        text.starts_with("fixture: Status after the cut.\n\n"),
+        "{text}"
+    );
+    assert_footer(&text, "🤖 Coordinator · msg:*final*");
+
+    // A labelled coordinator post with its own identity and a case ID.
+    h.store
+        .create_conversation_post(
+            &h.token,
+            &owner,
+            &conversation,
+            &ConversationPostRequest {
+                request_key: "cut-post-working".into(),
+                author: ConversationPostAuthor::Coordinator,
+                label: Some("Coordinator · Working".into()),
+                text: "Case ORK-921: checking the cut.".into(),
+                provider: Some("codex".into()),
+                model: Some("gpt-5.5".into()),
+                reasoning_effort: Some("high".into()),
+                include_needs_you_footer: false,
+            },
+        )
+        .await
+        .unwrap();
+    let (_, text) = wait_send_text(&h, "Case ORK-921: checking the cut.").await;
+    assert!(
+        text.starts_with("fixture: Case ORK-921: checking the cut.\n\n"),
+        "{text}"
+    );
+    assert_footer(
+        &text,
+        "🤖 codex gpt-5.5/high · Coordinator · 🔵 Working · msg:*update*",
+    );
+
+    // A WhatsApp input admitted at Core ingress.
+    let peer = h.pki.fingerprint("leaf");
+    let epoch = h
+        .store
+        .begin_whatsapp_session(&peer, ACCOUNT)
+        .await
+        .unwrap();
+    let session = Session {
+        peer_id: &peer,
+        account_id: ACCOUNT,
+        epoch,
+    };
+    let binding = BindingScope {
+        binding_id: BINDING,
+        chat_id: CHAT,
+        chat_kind: ChatKind::Group,
+    };
+    let reserved = h
+        .store
+        .reserve_whatsapp_ingress(
+            &session,
+            &binding,
+            &Observation {
+                event_id: "cut-event-1",
+                provider_message_id: "cut-event-1",
+                sender_id: "owner@c.us",
+                from_me: false,
+                expects_media: false,
+                kind: EventKind::Message,
+                observed_at_ms: 1,
+                replay_only: false,
+            },
+        )
+        .await
+        .unwrap()
+        .expect("capacity");
+    let wire = |value: &str| WireId::try_from(value.to_owned()).unwrap();
+    let (event, sender) = (wire("cut-event-1"), wire("owner@c.us"));
+    let admitted = h
+        .store
+        .complete_whatsapp_ingress(
+            &session,
+            &binding,
+            Completion {
+                event_id: &event,
+                provider_message_id: &event,
+                sender_id: &sender,
+                from_me: false,
+                sequence: reserved.sequence,
+                change: InboundChange::Message {
+                    text: "What is the answer?".into(),
+                    attachments: vec![],
+                    quote: None,
+                },
+            },
+        )
+        .await
+        .unwrap()
+        .disposition;
+    let IngressDisposition::Admitted { message_id, .. } = admitted else {
+        panic!("not admitted: {admitted:?}");
+    };
+
+    // A Deep run answers it.
+    let deep_store = h
+        .store
+        .authorize_supervisor(
+            &h.token,
+            ProductionSupervisorConfig {
+                provider: ProviderKind::Codex,
+                namespace: "fixture-cut-deep".into(),
+                supervisor_key: "fixture-cut-supervisor".into(),
+                takeover: ProductionTakeover::First,
+            },
+        )
+        .await
+        .unwrap();
+    let deep = deep_store
+        .ensure_role_bindings(&owner, &conversation)
+        .await
+        .unwrap()
+        .deep;
+    let deep = deep_store
+        .confirm_native_session(NativeSessionConfirmation {
+            session_id: deep.session_id,
+            expected_generation: deep.generation,
+            native_session_id: "synthetic-cut-deep".into(),
+            protocol_version: "codex-rpc-1".into(),
+            source_event_key: "ready:cut".into(),
+        })
+        .await
+        .unwrap();
+    let claim = deep_store
+        .claim_next(
+            &owner,
+            &conversation,
+            &deep.session_id,
+            Duration::from_secs(60),
+        )
+        .await
+        .unwrap()
+        .expect("the WhatsApp input is claimable");
+    assert_eq!(claim.message_id, message_id);
+    let run = deep_store
+        .admit_run(&claim, &deep.session_id, deep.generation, "run:cut")
+        .await
+        .unwrap();
+    let DispatchClaimResult::Reserved(dispatch) = deep_store
+        .claim_provider_dispatch(&run, "reserve:cut")
+        .await
+        .unwrap()
+    else {
+        panic!("fresh dispatch");
+    };
+    deep_store.consume_execution(&dispatch).await.unwrap();
+    let provider = &run.provider;
+    for (sequence, event) in [
+        (1, ProviderEvent::Started),
+        (2, ProviderEvent::Progress("The answer is 42.".into())),
+        (3, ProviderEvent::CompletedProposal { synthetic: false }),
+    ] {
+        deep_store
+            .append_provider_event(
+                &owner,
+                provider,
+                &ProviderEventInput {
+                    run_id: provider.run.run_id.clone(),
+                    session_id: provider.run.session_id.clone(),
+                    lease_generation: provider.run.lease_generation,
+                    dispatch_fence: provider.run.dispatch_fence,
+                    sequence,
+                    event,
+                },
+            )
+            .await
+            .unwrap();
+    }
+    let (replied, text) = wait_send_text(&h, "The answer is 42.").await;
+    assert!(replied.starts_with("whatsapp-egress:"), "{replied}");
+    assert!(text.starts_with("fixture: The answer is 42.\n\n"), "{text}");
+    // The run reported its provider but no model: like the Legacy relay, the
+    // writer line shows the model as "?".
+    assert_footer(&text, "🤖 codex ? · Agent · msg:*final*");
+
+    // A route Core no longer owns is named, not silently skipped.
+    sqlx::query("UPDATE whatsapp_sender_accounts SET owner_kind='legacy' WHERE account_id=?")
+        .bind(ACCOUNT)
+        .execute(&mut h.db().await)
+        .await
+        .unwrap();
+    assert_eq!(
+        authority
+            .store()
+            .whatsapp_core_route_refusal(authority.credential(), &producer, &scope())
+            .await
+            .unwrap(),
+        Some("sender_not_core")
+    );
+    drop((producer, authority));
+    route.shutdown().await;
+}
+
+/// The debug footer ends `text`: the writer line, both quota lines (the
+/// harness has no quota source) and the queue and load line.
+fn assert_footer(text: &str, writer: &str) {
+    let (_, footer) = text.rsplit_once("\n\n").expect("a footer block");
+    let lines: Vec<&str> = footer.lines().collect();
+    assert_eq!(lines.len(), 4, "{text}");
+    assert_eq!(lines[0], writer, "{text}");
+    assert_eq!(
+        &lines[1..3],
+        ["codex: no data", "claude: no data"],
+        "{text}"
+    );
+    let parts: Vec<&str> = lines[3].split(" · ").collect();
+    assert!(parts.len() == 4 && parts[0].starts_with("q:"), "{text}");
+    assert!(
+        parts[1].starts_with("load:") && parts[1].ends_with('%'),
+        "{text}"
+    );
+    assert!(
+        parts[2].starts_with("api:") && parts[2].ends_with('%'),
+        "{text}"
+    );
+    assert_eq!(parts[3], "help:/help", "{text}");
+}
+
+/// The effect ID and text of the first send whose text contains `needle`,
+/// within ten seconds.
+async fn wait_send_text(h: &Harness, needle: &str) -> (String, String) {
+    let found = tokio::time::timeout(Duration::from_secs(10), async {
+        loop {
+            let rows: Vec<(String, String)> = sqlx::query_as(
+                "SELECT source_effect_id,json_extract(action_json,'$.text') FROM whatsapp_sends
+                 WHERE binding_id=? ORDER BY sequence",
+            )
+            .bind(BINDING)
+            .fetch_all(&mut h.db().await)
+            .await
+            .unwrap();
+            if let Some(row) = rows.into_iter().find(|(_, text)| text.contains(needle)) {
+                return row;
+            }
+            tokio::time::sleep(Duration::from_millis(50)).await;
+        }
+    })
+    .await;
+    match found {
+        Ok(row) => row,
+        Err(_) => panic!("no whatsapp_sends row with {needle:?}"),
+    }
+}
+
+/// Idle cost, with the server state `main` passes: once every binding had
+/// its pass, a producer with no new work reads nothing and opens no
+/// transaction (no write commit, no rollback) for several ticks. Its first,
+/// no-op pass over the binding commits no write transaction either.
+#[cfg(target_os = "linux")]
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn an_idle_producer_reads_nothing_and_opens_no_transaction() {
+    let h = Harness::with_manifest_policy(true).await;
+    // With the server state main passes, native-attach holds included.
+    let (app, _holds) = h.app();
+    let route = h.start_with_app(app).await;
+    let _authority = wait_authority(&route).await;
+    let feed = h.store.changes().clone();
+    let at_authority = feed.transactions();
+    let shared = route.egress().unwrap().shared().clone();
+    let stats = shared.clone();
+    tokio::time::timeout(Duration::from_secs(10), async move {
+        while stats.producer_stats().counts().1 == 0 {
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+    })
+    .await
+    .expect("the first binding pass");
+    // Let the pass that follows the first one settle.
+    tokio::time::sleep(produce::TICK * 2).await;
+    let settled = feed.transactions();
+    assert_eq!(
+        settled.write_commits, at_authority.write_commits,
+        "a binding pass with nothing to enqueue commits no write transaction"
+    );
+    let (reads, passes) = shared.producer_stats().counts();
+    tokio::time::sleep(produce::TICK * 4).await;
+    assert_eq!(feed.transactions(), settled, "idle: no transaction at all");
+    assert_eq!(
+        shared.producer_stats().counts(),
+        (reads, passes),
+        "idle: no work read and no binding pass"
+    );
+    route.shutdown().await;
+}
+
+/// A native hold is recorded when it changes, not on every pass: the pass
+/// that first sees it commits it, a later pass with the same hold commits no
+/// write transaction.
+#[cfg(target_os = "linux")]
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn an_unchanged_native_hold_is_not_recorded_again() {
+    let h = Harness::with_manifest_policy(true).await;
+    let route = h.start().await;
+    let _authority = wait_authority(&route).await;
+    let shared = route.egress().unwrap().shared().clone();
+    let (app, holds) = h.app();
+    let (_, _, conversation) = h
+        .store
+        .whatsapp_egress_route_scope(BINDING)
+        .await
+        .unwrap()
+        .unwrap();
+    holds.hold(&ConversationId(conversation.parse().unwrap()));
+    let mut producer = produce::Producer::new(shared, h.store.clone(), Some(app));
+    let feed = h.store.changes().clone();
+    let before = feed.transactions();
+    producer.pass().await;
+    let recorded = feed.transactions();
+    let holds_rows: i64 = sqlx::query_scalar("SELECT count(*) FROM native_attach_hold_intervals")
+        .fetch_one(&mut h.db().await)
+        .await
+        .unwrap();
+    assert_eq!(holds_rows, 1);
+    assert!(
+        recorded.write_commits > before.write_commits,
+        "the new hold is recorded"
+    );
+    producer.force_due();
+    producer.pass().await;
+    assert_eq!(
+        feed.transactions().write_commits,
+        recorded.write_commits,
+        "the same hold opens no write transaction"
+    );
+    route.shutdown().await;
+}
+
+/// A panic in one binding's pass is caught: the pass goes on, the binding is
+/// backed off and counted as skipped in the ready line, and it passes again
+/// after its back-off.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_panicking_binding_pass_is_backed_off_and_degrades_the_ready_line() {
+    let h = Harness::new().await;
+    let route = h.start().await;
+    let _authority = wait_authority(&route).await;
+    let shared = route.egress().unwrap().shared().clone();
+    let mut producer = produce::Producer::new(shared, h.store.clone(), None);
+    producer.panic_next(BINDING);
+    producer.pass().await;
+    assert!(producer.backed_off(BINDING));
+    assert_eq!(producer.last_summary(), Some((1, 0, 1)));
+    producer.force_due();
+    producer.pass().await;
+    assert!(!producer.backed_off(BINDING));
+    assert_eq!(producer.last_summary(), Some((1, 1, 0)));
+    route.shutdown().await;
+}
+
+/// The supervisor restarts a producer task that ended while the runtime
+/// runs, and ends itself when the stop sender is dropped.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn the_supervisor_restarts_a_dead_producer_and_ends_with_its_sender() {
+    let h = Harness::new().await;
+    let shared = EgressShared::new(
+        ACCOUNT,
+        "fence".into(),
+        CUT,
+        h.pki.path("exports"),
+        BTreeMap::new(),
+    );
+    shared
+        .panic_run
+        .store(true, std::sync::atomic::Ordering::SeqCst);
+    let (stop, stopped) = watch::channel(false);
+    let task = tokio::spawn(produce::supervise(
+        shared.clone(),
+        h.store.clone(),
+        None,
+        stopped,
+    ));
+    tokio::time::timeout(Duration::from_secs(15), async {
+        while shared.producer_stats().restarts() == 0 {
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+    })
+    .await
+    .expect("a restart after the injected panic");
+    assert!(!task.is_finished(), "the restarted producer keeps running");
+    // The same handle is shared with the dispatcher's sender.
+    assert!(Arc::ptr_eq(
+        &shared.work_notices(BINDING),
+        &shared.work_notices(BINDING)
+    ));
+    drop(stop);
+    tokio::time::timeout(Duration::from_secs(10), task)
+        .await
+        .expect("the supervisor ends with its sender")
+        .unwrap();
+}
+
+/// With the routine goal footer on, a post carries the goals line composed
+/// from the ledger's goals summary (title scrubbed and markup neutralised),
+/// read only when the post is rendered; an operator note does not carry it.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_routine_post_carries_the_ledger_goals_line() {
+    use orkestr_v2_contracts::ledger::{
+        GoalFields, GoalSet, GoalSetTarget, GoalStatus, LedgerCommand, LedgerCommandEnvelope,
+    };
+    use orkestr_v2_contracts::{ConversationPostAuthor, ConversationPostRequest, OwnerId};
+
+    let h = Harness::with_manifest_policy(true).await;
+    let path = h.pki.path("manifest.json");
+    let mut manifest: Value = serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
+    manifest["bindings"][0]["egress_policy"]["goal_footer_default"] = json!(true);
+    std::fs::write(&path, manifest.to_string()).unwrap();
+    let route = h.start().await;
+    let _authority = wait_authority(&route).await;
+    let (_, owner, conversation) = h
+        .store
+        .whatsapp_egress_route_scope(BINDING)
+        .await
+        .unwrap()
+        .expect("egress binding");
+    let owner = OwnerId(owner.parse().unwrap());
+    let conversation = ConversationId(conversation.parse().unwrap());
+    let browser = format!("browser:{}", "cd".repeat(32));
+    h.store.save_session(&browser, &owner).await.unwrap();
+    assert!(h
+        .store
+        .ledger_enroll(&browser, &owner, &conversation, true)
+        .await
+        .unwrap());
+    h.store
+        .ledger_owner_command(
+            &browser,
+            &owner,
+            &LedgerCommandEnvelope {
+                command_id: "goal-1".into(),
+                command: LedgerCommand::GoalSet(GoalSet {
+                    target: GoalSetTarget::Create {
+                        conversation_id: conversation.clone(),
+                    },
+                    position: None,
+                    tell_thread: false,
+                    fields: GoalFields {
+                        title: "Publish the *sample*".into(),
+                        objective: "The sample is public".into(),
+                        status: GoalStatus::Active,
+                        progress: None,
+                        next_step: None,
+                    },
+                }),
+            },
+        )
+        .await
+        .unwrap();
+    let post = |key: &str, author: ConversationPostAuthor, text: &str| ConversationPostRequest {
+        request_key: key.into(),
+        author,
+        label: None,
+        text: text.into(),
+        provider: None,
+        model: None,
+        reasoning_effort: None,
+        include_needs_you_footer: false,
+    };
+    h.store
+        .create_conversation_post(
+            &h.token,
+            &owner,
+            &conversation,
+            &post(
+                "routine",
+                ConversationPostAuthor::Coordinator,
+                "Routine status.",
+            ),
+        )
+        .await
+        .unwrap();
+    let (_, text) = wait_send_text(&h, "Routine status.").await;
+    assert!(
+        text.starts_with("fixture: Routine status.\n\nGoal 1: Publish the ＊sample＊\n\n🤖 "),
+        "{text}"
+    );
+    h.store
+        .create_conversation_post(
+            &h.token,
+            &owner,
+            &conversation,
+            &post("operator", ConversationPostAuthor::Operator, "Disk check."),
+        )
+        .await
+        .unwrap();
+    let (_, text) = wait_send_text(&h, "Disk check.").await;
+    assert!(!text.contains("Goal 1:"), "{text}");
     route.shutdown().await;
 }

@@ -4,11 +4,12 @@
 //! Each pass reads the pending rows the adapter would poll, renders them
 //! through the adapter export stage and the relay stage, queues them and
 //! only then marks the source delivered. A binding whose sender Core does not
-//! own fails the enqueue with `Fenced`; the pass stops and leaves every row
-//! pending for the adapter.
+//! own fails the enqueue with `Fenced`; the pass stops, leaves every row
+//! pending for the adapter and alerts the refused check.
 
 use super::adapter_exports::{self, Audience, ExportIdentity, NeedsYouFooter, PseudoExport};
 use super::documents::DocumentStore;
+use super::fence_alerts::{self, Stage};
 use super::kinds::{self, Kind};
 use super::producer::{self, Document, Output};
 use super::relay::{self, ChunkInput, Delivery, Entry};
@@ -21,10 +22,23 @@ use orkestr_v2_contracts::{
 use orkestr_v2_store_sqlite::{
     whatsapp_egress::SendScope, AutomaticReplyProducer, PostListing, Store,
 };
+use std::sync::Arc;
+use std::time::Duration;
+use tokio::sync::OnceCell;
 
 /// `worker.POST_PAGE` and the digest page the adapter reads.
 pub const POST_PAGE: u16 = 20;
 pub const DIGEST_PAGE: u16 = 20;
+
+/// What one post or digest pass did.
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+pub struct SourceReport {
+    /// Sources queued (or silently acknowledged) and marked delivered.
+    pub taken: usize,
+    /// The route or an enqueue was refused (and alerted); the rest of the
+    /// sources stay pending.
+    pub fenced: bool,
+}
 
 /// The relay settings of the binding's group.
 #[derive(Clone, Debug)]
@@ -70,8 +84,9 @@ pub struct Binding<'a> {
     pub audience: Audience,
     /// The routine footer setting (`Ledger.routine_footer`).
     pub routine: bool,
-    /// The goal footer line, already passed through the export scrub.
-    pub goals_line: Option<String>,
+    /// Where the goal footer line comes from; read through
+    /// [`Binding::goals_line`].
+    pub goals: GoalsLine,
     pub settings: ConversationSettings,
     /// The conversation's provider and model for digest footers.
     pub agent: ExportIdentity,
@@ -86,6 +101,26 @@ pub struct Binding<'a> {
     /// sends it only after [`super::work_notices::admit_background_post`].
     pub work_notices: bool,
 }
+
+/// Where a binding's goal footer line comes from.
+#[derive(Clone, Debug)]
+pub enum GoalsLine {
+    /// A line the caller composed, already passed through the export scrub.
+    Fixed(Option<String>),
+    /// The ledger's goals summary, read at most once per binding pass and
+    /// only when an output that carries the line is rendered.
+    Ledger(Arc<OnceCell<Option<String>>>),
+}
+
+impl GoalsLine {
+    /// A fresh ledger read for one binding pass.
+    pub fn ledger() -> Self {
+        Self::Ledger(Arc::new(OnceCell::new()))
+    }
+}
+
+/// How long a final waits for the goals summary (`goals_footer.TIMEOUT_S`).
+const GOALS_TIMEOUT: Duration = Duration::from_millis(1500);
 
 /// The relay entries as text parts and the trailing document, if any.
 pub fn split_entries(entries: Vec<Entry>) -> (Vec<String>, Option<Document>) {
@@ -175,14 +210,89 @@ impl Binding<'_> {
         }))
     }
 
-    /// Core sends for this binding; otherwise every source stays pending.
+    /// The goal footer line for an output rendered now: `None` unless the
+    /// routine footer is on. A ledger line is composed from the goals
+    /// summary through the export scrub, once per binding pass; a summary
+    /// that is unavailable, late or empty gives no line, as in the adapter.
+    pub async fn goals_line(&self) -> Option<String> {
+        if !self.routine {
+            return None;
+        }
+        match &self.goals {
+            GoalsLine::Fixed(line) => line.clone(),
+            GoalsLine::Ledger(cell) => cell.get_or_init(|| self.read_goals_line()).await.clone(),
+        }
+    }
+
+    async fn read_goals_line(&self) -> Option<String> {
+        let read = self.store.ledger_whatsapp_goals_summary(
+            self.credential,
+            &self.owner,
+            &self.conversation,
+        );
+        let summary = tokio::time::timeout(GOALS_TIMEOUT, read)
+            .await
+            .ok()?
+            .ok()??;
+        let audience = self.audience;
+        let line = super::goals_footer::compose(&(&summary).into(), &|text: &str| {
+            adapter_exports::scrub(text, audience)
+        });
+        (!line.is_empty()).then_some(line)
+    }
+
+    /// Core sends for this binding; otherwise every source stays pending and
+    /// the refused check is alerted ([`fence_alerts`]).
     pub async fn core_sends(&self) -> Result<bool, SourceError> {
         match self
             .producer_store
             .whatsapp_core_route(self.credential, self.producer, &self.scope)
             .await
         {
-            Ok(()) => Ok(true),
+            Ok(()) => {
+                fence_alerts::open(&self.scope.binding_id, Stage::Route);
+                Ok(true)
+            }
+            Err(RuntimeStoreError::Fenced) => {
+                self.fenced(Stage::Route).await;
+                Ok(false)
+            }
+            Err(error) => Err(error.into()),
+        }
+    }
+
+    /// Alert a `Fenced` refusal of this binding at `stage`.
+    pub async fn fenced(&self, stage: Stage) {
+        fence_alerts::fenced(
+            self.producer_store,
+            self.credential,
+            self.producer,
+            &self.scope,
+            stage,
+        )
+        .await;
+    }
+
+    /// Whether the output's first group is already queued under its source
+    /// identity (its effect). A source whose delivery mark did not commit is
+    /// adopted this way instead of being rendered again: a new render carries
+    /// a new live footer and cursor, which the export plan refuses.
+    async fn already_queued(&self, output: &Output) -> Result<bool, SourceError> {
+        let Some(identity) = output.identities().into_iter().next() else {
+            return Ok(false);
+        };
+        match self
+            .producer_store
+            .whatsapp_egress_outputs(
+                self.credential,
+                self.producer,
+                &self.scope,
+                &[output.effect(&identity)],
+            )
+            .await
+        {
+            Ok(records) => Ok(!records.is_empty()),
+            // The enqueue below meets the same fence and alerts it.
             Err(RuntimeStoreError::Fenced) => Ok(false),
             Err(error) => Err(error.into()),
         }
@@ -192,6 +302,9 @@ impl Binding<'_> {
         let Some(output) = output else {
             return Ok(true);
         };
+        if self.already_queued(&output).await? {
+            return Ok(true);
+        }
         let document = match (&output.document, self.attachment_export) {
             (None, _) => None,
             (Some(_), None) => {
@@ -225,8 +338,14 @@ impl Binding<'_> {
         )
         .await
         {
-            Ok(_) => Ok(true),
-            Err(RuntimeStoreError::Fenced) => Ok(false),
+            Ok(_) => {
+                fence_alerts::open(&self.scope.binding_id, Stage::Enqueue);
+                Ok(true)
+            }
+            Err(RuntimeStoreError::Fenced) => {
+                self.fenced(Stage::Enqueue).await;
+                Ok(false)
+            }
             Err(error) => Err(error.into()),
         }
     }
@@ -250,8 +369,15 @@ impl Binding<'_> {
     /// Queue pending conversation posts in order and mark each delivered
     /// once queued. Returns how many posts were taken over.
     pub async fn drive_posts(&self) -> Result<usize, SourceError> {
+        Ok(self.drive_posts_report().await?.taken)
+    }
+
+    /// [`Self::drive_posts`], also reporting a refused route or enqueue.
+    pub async fn drive_posts_report(&self) -> Result<SourceReport, SourceError> {
+        let mut report = SourceReport::default();
         if !self.core_sends().await? {
-            return Ok(0);
+            report.fenced = true;
+            return Ok(report);
         }
         let posts = self
             .store
@@ -264,7 +390,6 @@ impl Binding<'_> {
             )
             .await
             .map_err(|_| SourceError::Source)?;
-        let mut taken = 0;
         for post in posts {
             let kind = Self::post_kind(&post);
             if kind.id == "post_work_status" && !self.work_notices {
@@ -279,11 +404,11 @@ impl Binding<'_> {
                     )
                     .await
                     .map_err(|_| SourceError::Source)?;
-                taken += 1;
+                report.taken += 1;
                 continue;
             }
             if kind.status.blocks_switch() && kind.id != "post_work_status" {
-                return Ok(taken);
+                return Ok(report);
             }
             let footer_for = |text: &str| {
                 let text = text.to_owned();
@@ -316,6 +441,15 @@ impl Binding<'_> {
                 None
             };
             let id = post.id;
+            // `Ledger.post` adds the goals line to every post but a question,
+            // an operator note and a work-status notice.
+            let goals = if kind.id == "post_work_status"
+                || matches!(post.author.as_str(), "assistant_question" | "operator")
+            {
+                None
+            } else {
+                self.goals_line().await
+            };
             let export = adapter_exports::post(
                 &adapter_exports::Post {
                     id,
@@ -332,25 +466,33 @@ impl Binding<'_> {
                 },
                 self.audience,
                 self.routine,
-                self.goals_line.as_deref(),
+                goals.as_deref(),
             );
             if !self.queue(self.pseudo_timer_output(kind, &export)?).await? {
-                return Ok(taken);
+                report.fenced = true;
+                return Ok(report);
             }
             self.store
                 .deliver_conversation_post(self.credential, &self.owner, &self.conversation, id)
                 .await
                 .map_err(|_| SourceError::Source)?;
-            taken += 1;
+            report.taken += 1;
         }
-        Ok(taken)
+        Ok(report)
     }
 
     /// Queue pending timer digests after Core's reply settings and
     /// acknowledge each once queued (a silent digest is acknowledged too).
     pub async fn drive_digests(&self) -> Result<usize, SourceError> {
+        Ok(self.drive_digests_report().await?.taken)
+    }
+
+    /// [`Self::drive_digests`], also reporting a refused route or enqueue.
+    pub async fn drive_digests_report(&self) -> Result<SourceReport, SourceError> {
+        let mut report = SourceReport::default();
         if !self.core_sends().await? {
-            return Ok(0);
+            report.fenced = true;
+            return Ok(report);
         }
         let digests = self
             .store
@@ -363,18 +505,21 @@ impl Binding<'_> {
             .await
             .map_err(|_| SourceError::Source)?;
         let kind = kinds::kind("digest").expect("registered digest kind");
-        let mut taken = 0;
         for digest in digests {
             let rendered = match self.settings.render_reply(&digest.text) {
                 RenderedReply::Deliver { text } => Some(text),
                 RenderedReply::Suppressed { .. } => None,
+            };
+            let goals = match &rendered {
+                Some(_) => self.goals_line().await,
+                None => None,
             };
             let export = adapter_exports::digest(
                 &digest.id.to_string(),
                 rendered.as_deref(),
                 self.audience,
                 self.routine,
-                self.goals_line.as_deref(),
+                goals.as_deref(),
                 self.agent.clone(),
             );
             let output = match &export {
@@ -382,7 +527,8 @@ impl Binding<'_> {
                 None => None,
             };
             if !self.queue(output).await? {
-                return Ok(taken);
+                report.fenced = true;
+                return Ok(report);
             }
             self.store
                 .acknowledge_timer_digest(
@@ -393,8 +539,8 @@ impl Binding<'_> {
                 )
                 .await
                 .map_err(|_| SourceError::Source)?;
-            taken += 1;
+            report.taken += 1;
         }
-        Ok(taken)
+        Ok(report)
     }
 }

@@ -5,7 +5,7 @@ use orkestr_v2_contracts::{ConversationPostAuthor, ConversationPostRequest, Conv
 use orkestr_v2_server::whatsapp_egress::{
     adapter_exports::{Audience, ExportIdentity},
     identity,
-    sources::{Binding, RelaySettings},
+    sources::{Binding, GoalsLine, RelaySettings, SourceReport},
 };
 use orkestr_v2_server::whatsapp_rendering::DebugFooter;
 use orkestr_v2_store_sqlite::{whatsapp_egress::SendScope, PostListing};
@@ -22,7 +22,7 @@ fn binding<'a>(c: &'a Case, scope: SendScope) -> Binding<'a> {
         conversation: c.conversation.clone(),
         audience: Audience { scrub_paths: true },
         routine: false,
-        goals_line: None,
+        goals: GoalsLine::Fixed(None),
         settings: ConversationSettings::defaults(c.conversation.clone()),
         agent: ExportIdentity::default(),
         relay: RelaySettings {
@@ -164,6 +164,13 @@ async fn adapter_served_binding_keeps_posts_and_digests_pending() {
     let driver = binding(&c, scope);
     assert_eq!(driver.drive_posts().await.unwrap(), 0);
     assert_eq!(driver.drive_digests().await.unwrap(), 0);
+    // The refusal is reported, so the producer counts the binding as not open.
+    let fenced = SourceReport {
+        taken: 0,
+        fenced: true,
+    };
+    assert_eq!(driver.drive_posts_report().await.unwrap(), fenced);
+    assert_eq!(driver.drive_digests_report().await.unwrap(), fenced);
     assert!(sends(&c).await.is_empty());
     let pending = c
         .store
@@ -291,5 +298,80 @@ async fn background_posts_follow_the_work_notice_gate() {
             "fixture: Background progress.".to_owned()
         )]
     );
+    c.cleanup().await;
+}
+
+/// A post whose send committed but whose delivery mark did not is adopted on
+/// the next pass, even though its live footer has changed since: exactly one
+/// send, the post marked delivered, and later posts flow.
+#[tokio::test]
+async fn a_lost_delivery_mark_is_adopted_after_the_footer_changed() {
+    let c = Case::new(true).await;
+    let scope = send_scope(&c.provision_whatsapp().await);
+    let footer = |load_pct| DebugFooter {
+        load_pct,
+        ..DebugFooter::default()
+    };
+    let mut first = binding(&c, scope.clone());
+    first.relay.append_debug_footer = true;
+    first.footer = footer(10);
+    let id = post(
+        &c,
+        "first",
+        ConversationPostAuthor::Coordinator,
+        "First status.",
+    )
+    .await;
+    assert_eq!(first.drive_posts().await.unwrap(), 1);
+    assert_eq!(sends(&c).await.len(), 1);
+    assert!(sends(&c).await[0].2.contains("load:10%"));
+    // The mark did not commit (busy timeout or restart between the writes).
+    let mut db = SqliteConnection::connect_with(
+        &SqliteConnectOptions::new().filename(c.root.join("core.sqlite3")),
+    )
+    .await
+    .unwrap();
+    sqlx::query("DROP TRIGGER conversation_posts_fixed")
+        .execute(&mut db)
+        .await
+        .unwrap();
+    sqlx::query("UPDATE conversation_posts SET delivered_ms=NULL WHERE id=?")
+        .bind(id.to_string())
+        .execute(&mut db)
+        .await
+        .unwrap();
+    db.close().await.unwrap();
+    let mut again = binding(&c, scope.clone());
+    again.relay.append_debug_footer = true;
+    again.footer = footer(11);
+    assert_eq!(
+        again.drive_posts().await.unwrap(),
+        1,
+        "the queued send is adopted"
+    );
+    assert_eq!(sends(&c).await.len(), 1, "no second send");
+    let pending = c
+        .store
+        .conversation_posts(
+            &c.token,
+            &c.owner,
+            &c.conversation,
+            PostListing::Pending,
+            20,
+        )
+        .await
+        .unwrap();
+    assert!(pending.is_empty(), "the post is marked delivered");
+    post(
+        &c,
+        "second",
+        ConversationPostAuthor::Coordinator,
+        "Second status.",
+    )
+    .await;
+    assert_eq!(again.drive_posts().await.unwrap(), 1);
+    let queued = sends(&c).await;
+    assert_eq!(queued.len(), 2);
+    assert!(queued[1].2.contains("Second status.") && queued[1].2.contains("load:11%"));
     c.cleanup().await;
 }

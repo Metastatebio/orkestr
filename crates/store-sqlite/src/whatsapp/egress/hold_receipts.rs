@@ -2,7 +2,7 @@ use super::*;
 use orkestr_v2_contracts::{ConversationId, OwnerId};
 
 /// One reviewed interval from the Root native-attach authority.
-#[derive(Clone, Debug, serde::Deserialize)]
+#[derive(Clone, Debug, Eq, PartialEq, serde::Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct NativeHoldInterval {
     pub conversation_id: ConversationId,

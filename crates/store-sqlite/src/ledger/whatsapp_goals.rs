@@ -76,6 +76,29 @@ impl Store {
         Ok(page)
     }
 
+    /// The goals footer summary (the `summary` of the adapter's goals read)
+    /// for an owner session, in one read transaction: Core's WhatsApp
+    /// egress puts it under a final. `None` when the conversation is not
+    /// enrolled in the ledger.
+    pub async fn ledger_whatsapp_goals_summary(
+        &self,
+        credential: &str,
+        owner: &OwnerId,
+        conversation: &ConversationId,
+    ) -> Result<Option<WhatsappGoalsFooter>> {
+        let mut tx = self
+            .ledger_session_scope(credential, owner, false, false)
+            .await?;
+        crate::conversation_resources::owned(&mut tx, owner, conversation).await?;
+        let summary = if enrolled(&mut tx, &owner.to_string(), &conversation.to_string()).await? {
+            Some(goals_page(&mut tx, owner, conversation).await?.footer)
+        } else {
+            None
+        };
+        tx.commit().await.map_err(unavailable)?;
+        Ok(summary)
+    }
+
     /// The goals page for an owner `/goal` command captured at ingress.
     pub async fn whatsapp_command_goals(
         &self,

@@ -50,7 +50,7 @@ pub use archived_history::{
 };
 #[path = "conversation/conversation_resources/mod.rs"]
 pub mod conversation_resources;
-pub use change_feed::ChangeFeed;
+pub use change_feed::{ChangeFeed, TransactionCounts};
 pub use conversation_resources::codex_default::{
     codex_default_model, codex_default_valid, configure_codex_default_model, CODEX_DEFAULT_MODEL,
 };

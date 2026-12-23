@@ -33,6 +33,7 @@ pub use ledger::{EgressLedger, EgressOutput};
 pub use policy::{BindingPolicy, PolicyError};
 pub use view::{CoreView, GoalFooter, ViewError, ViewResult};
 
+use super::fence_alerts::Stage;
 use super::sources::{self, SourceError};
 use apply_core::CoreEffects;
 use orkestr_v2_application::runtime::RuntimeStoreError;
@@ -106,6 +107,19 @@ pub struct ObserverState {
     pub notices: notices::State,
     pub work: work::State,
     pub acknowledge: acknowledge::State,
+    /// The native hold intervals last recorded for the binding.
+    pub native_holds: Option<Vec<orkestr_v2_store_sqlite::whatsapp_egress::NativeHoldInterval>>,
+}
+
+impl ObserverState {
+    /// Start every slice over under a newly reviewed policy. The work
+    /// notices stay shared with the sender, emptied.
+    pub async fn restart(&mut self) {
+        let shared = self.work.notices.clone();
+        *shared.lock().await = Default::default();
+        *self = Self::default();
+        self.work.notices = shared;
+    }
 }
 
 /// What one pass did.
@@ -133,8 +147,12 @@ pub async fn apply(
         match action {
             Action::Queue { output, files } => {
                 match action::enqueue_with_files(binding, &output, &files).await {
-                    Ok(_) => report.queued.push((output.kind.id, output.export_id)),
+                    Ok(_) => {
+                        super::fence_alerts::open(&binding.scope.binding_id, Stage::Enqueue);
+                        report.queued.push((output.kind.id, output.export_id));
+                    }
                     Err(RuntimeStoreError::Fenced) => {
+                        binding.fenced(Stage::Enqueue).await;
                         report.fenced = true;
                         return Ok(());
                     }
@@ -266,7 +284,10 @@ async fn drive_with_effects<V: ExtrasView>(
     }
     let mut notice_effects = notices::StoreEffects::new(binding, effects);
     let mut notice_state = state.notices.clone();
-    let notice_actions = match effects.sync_native_holds(binding, now_ms).await {
+    let notice_actions = match effects
+        .sync_native_holds(binding, &mut state.native_holds, now_ms)
+        .await
+    {
         Ok(()) => notices::step_with(&pass, &mut notice_state, &mut notice_effects).await,
         Err(error) => Err(error.into()),
     };
@@ -343,10 +364,7 @@ pub async fn run_binding<V: ExtrasView>(
                     binding.sources.audience = binding.policy.audience();
                     binding.sources.relay = binding.policy.relay.clone();
                     binding.sources.work_notices = binding.policy.ledger_work_notices();
-                    let shared = state.work.notices.clone();
-                    *shared.lock().await = Default::default();
-                    *state = ObserverState::default();
-                    state.work.notices = shared;
+                    state.restart().await;
                 }
                 let _ = drive_and_apply(&binding, view, state, effects, now_ms, monotonic_ms).await;
             }

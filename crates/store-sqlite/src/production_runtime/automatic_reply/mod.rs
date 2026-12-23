@@ -220,6 +220,66 @@ impl Store {
         }
         Ok(())
     }
+
+    /// The first check [`Self::whatsapp_route_producer_in`] fails, as a
+    /// closed code, or `None` when the producer's route is current and
+    /// enabled. It backs the alert of a refused Core route and decides
+    /// nothing itself.
+    pub(crate) async fn whatsapp_route_producer_refusal_in(
+        &self,
+        tx: &mut SqliteConnection,
+        credential: &str,
+        producer: &AutomaticReplyProducer,
+    ) -> Result<Option<&'static str>> {
+        self.worker_credential(credential)?;
+        let c = self.context()?;
+        let p = &producer.context;
+        if c.id != p.id
+            || c.incarnation != p.incarnation
+            || c.generation != p.generation
+            || c.token_hash != p.token_hash
+            || c.owner != p.owner
+            || c.namespace != p.namespace
+        {
+            return Ok(Some("producer_context_replaced"));
+        }
+        match c.validate(tx).await {
+            Ok(()) => {}
+            Err(RuntimeStoreError::Fenced) => return Ok(Some("supervisor_incarnation_replaced")),
+            Err(RuntimeStoreError::Expired) => return Ok(Some("supervisor_lease_expired")),
+            Err(RuntimeStoreError::Unauthorized) => return Ok(Some("supervisor_unauthorized")),
+            Err(error) => return Err(error),
+        }
+        let Some(row) = sqlx::query(
+            "SELECT owner_id,conversation_id,context_id,incarnation_id,account_scope,generation,enabled
+             FROM automatic_reply_routes WHERE id=?",
+        )
+        .bind(producer.route.to_string())
+        .fetch_optional(&mut *tx)
+        .await
+        .map_err(db)?
+        else {
+            return Ok(Some("route_missing"));
+        };
+        let reason = if row.get::<String, _>("owner_id") != c.owner.to_string()
+            || row.get::<String, _>("conversation_id") != producer.conversation.to_string()
+        {
+            "route_conversation_changed"
+        } else if row.get::<String, _>("context_id") != c.id
+            || row.get::<String, _>("incarnation_id") != c.incarnation
+        {
+            "route_rebound"
+        } else if row.get::<String, _>("account_scope") != producer.account_scope {
+            "route_account_scope"
+        } else if row.get::<i64, _>("generation") != producer.generation {
+            "route_generation_changed"
+        } else if row.get::<i64, _>("enabled") != 1 {
+            "route_disabled"
+        } else {
+            return Ok(None);
+        };
+        Ok(Some(reason))
+    }
 }
 
 async fn legacy_sender_in(tx: &mut SqliteConnection, account: &str, input: Uuid) -> Result<()> {

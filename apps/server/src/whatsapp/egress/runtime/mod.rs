@@ -4,11 +4,13 @@
 //! (`whatsapp_route owner=core`); while the adapter route owns the account,
 //! nothing here runs. It holds the egress authority (a reserved supervisor
 //! context authenticated with its own machine credential, and one automatic
-//! reply route per manifest binding) and a dispatcher that writes due sends
-//! to the account's current leaf session. Every attempt is reserved in the
-//! Store before its bytes are handed to the connection, and every Store fence
-//! (sender grant, binding, owner permission, policy revision, export plan) is
-//! checked again in that transaction.
+//! reply route per manifest binding), a producer that turns Core state (run
+//! replies, command answers, notices, conversation posts, timer digests) into
+//! queued sends for every bound binding, and a dispatcher that writes due
+//! sends to the account's current leaf session. Every attempt is reserved in
+//! the Store before its bytes are handed to the connection, and every Store
+//! fence (sender grant, binding, owner permission, policy revision, export
+//! plan) is checked again in that transaction.
 //!
 //! `RUNTIME_BLOCKERS` names what the switched layout still lacks. The
 //! hard-switch prep refuses a cut release while the server's
@@ -16,16 +18,20 @@
 
 mod authority;
 mod dispatch;
+mod footer;
+mod produce;
 #[cfg(test)]
 mod tests;
 
 pub use authority::{EgressAuthority, EgressCredential, CONFIG_ENV};
 
+use crate::whatsapp::egress::observer::work::SharedNotices;
 use crate::whatsapp::leaf_link::LeafLinks;
 use orkestr_v2_contracts::ConversationId;
 use orkestr_v2_store_sqlite::{AutomaticReplyProducer, Store};
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, RwLock};
 use tokio::sync::watch;
 use tokio::task::JoinHandle;
@@ -45,6 +51,32 @@ pub const RUNTIME_BLOCKERS: &[(&str, &str)] = &[];
 /// Shared by the dispatcher and the leaf connections of the account.
 pub type EgressHandle = Arc<EgressShared>;
 
+/// The producer's store work since the runtime started.
+#[derive(Debug, Default)]
+pub struct ProducerStats {
+    /// Work reads: one autocommit statement each.
+    pub(crate) work_reads: AtomicU64,
+    /// Binding passes (observer slices, posts and digests of one binding).
+    pub(crate) binding_passes: AtomicU64,
+    /// Restarts of the producer task after it ended.
+    pub(crate) restarts: AtomicU64,
+}
+
+impl ProducerStats {
+    /// `(work_reads, binding_passes)`.
+    pub fn counts(&self) -> (u64, u64) {
+        (
+            self.work_reads.load(Ordering::Relaxed),
+            self.binding_passes.load(Ordering::Relaxed),
+        )
+    }
+
+    /// Restarts of the producer task after it ended.
+    pub fn restarts(&self) -> u64 {
+        self.restarts.load(Ordering::Relaxed)
+    }
+}
+
 pub struct EgressShared {
     account: String,
     /// The reviewed handover the routes are granted under (owner, account,
@@ -56,6 +88,14 @@ pub struct EgressShared {
     /// Every manifest binding and its conversation. Only these get a route.
     bindings: RwLock<BTreeMap<String, ConversationId>>,
     authority: RwLock<Option<Arc<EgressAuthority>>>,
+    pub(crate) producer_stats: ProducerStats,
+    /// Each binding's work notices, shared by the producer's work slice
+    /// (which records them) and the dispatcher's sender (which admits a work
+    /// send only against them).
+    work_notices: std::sync::Mutex<BTreeMap<String, SharedNotices>>,
+    /// Test only: the producer task panics once at its next start.
+    #[cfg(test)]
+    pub(crate) panic_run: std::sync::atomic::AtomicBool,
 }
 
 impl EgressShared {
@@ -73,6 +113,10 @@ impl EgressShared {
             export_root,
             bindings: RwLock::new(bindings),
             authority: RwLock::new(None),
+            producer_stats: ProducerStats::default(),
+            work_notices: std::sync::Mutex::new(BTreeMap::new()),
+            #[cfg(test)]
+            panic_run: std::sync::atomic::AtomicBool::new(false),
         })
     }
 
@@ -86,6 +130,26 @@ impl EgressShared {
 
     pub fn cut_generation(&self) -> i64 {
         self.cut_generation
+    }
+
+    /// Core's agent export root, for reply files.
+    pub fn export_root(&self) -> &Path {
+        &self.export_root
+    }
+
+    /// The producer's store work so far.
+    pub fn producer_stats(&self) -> &ProducerStats {
+        &self.producer_stats
+    }
+
+    /// The binding's shared work notices.
+    pub(crate) fn work_notices(&self, binding_id: &str) -> SharedNotices {
+        self.work_notices
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .entry(binding_id.to_owned())
+            .or_default()
+            .clone()
     }
 
     /// The bound bindings now: the manifest's and every chat joined later.
@@ -166,13 +230,16 @@ pub struct EgressRuntime {
 }
 
 impl EgressRuntime {
-    /// Start the authority and the dispatcher. Call only after Core owns the
-    /// account.
+    /// Start the authority, the producer and the dispatcher. Call only after
+    /// Core owns the account. `app` gives the producer Core's execution
+    /// window, release records and attachment export; without it the producer
+    /// applies its Core decisions through the store alone.
     pub fn start(
         shared: EgressHandle,
         store: Store,
         links: LeafLinks,
         credential: EgressCredential,
+        app: Option<crate::AppState>,
     ) -> Self {
         let (stop, stopped) = watch::channel(false);
         let tasks = vec![
@@ -182,12 +249,22 @@ impl EgressRuntime {
                 credential,
                 stopped.clone(),
             )),
+            tokio::spawn(produce::supervise(
+                shared.clone(),
+                store.clone(),
+                app,
+                stopped.clone(),
+            )),
             tokio::spawn(dispatch::run(shared.clone(), store, links, stopped)),
         ];
         eprintln!(
             "whatsapp_egress dispatcher=on bindings={} blockers={}",
             shared.bindings().len(),
             RUNTIME_BLOCKERS.len()
+        );
+        eprintln!(
+            "whatsapp_egress producer=on bindings={}",
+            shared.bindings().len()
         );
         Self {
             shared,
@@ -200,7 +277,7 @@ impl EgressRuntime {
         &self.shared
     }
 
-    /// Stop dispatching, then release the egress lease.
+    /// Stop producing and dispatching, then release the egress lease.
     pub async fn shutdown(self) {
         let _ = self.stop.send(true);
         for task in self.tasks {

@@ -81,6 +81,83 @@ impl Source {
         })
     }
 }
+impl Source {
+    /// The WhatsApp debug footer's quota lines (codex, claude) for `owner`,
+    /// from the cached snapshot the quota route serves. `None` for another
+    /// owner, or when no snapshot arrives within a quarter second, like the
+    /// Legacy relay's lookup; the footer then reads "no data".
+    pub(crate) async fn footer_quota(
+        self: &std::sync::Arc<Self>,
+        owner: &OwnerId,
+    ) -> Option<(FooterQuota, FooterQuota)> {
+        if *owner != self.owner {
+            return None;
+        }
+        let snapshot = tokio::time::timeout(std::time::Duration::from_millis(250), self.snapshot())
+            .await
+            .ok()?
+            .ok()?;
+        Some(footer_quotas(&snapshot.quota))
+    }
+}
+
+use crate::whatsapp::rendering::{
+    ProviderQuota as FooterQuota, QuotaStatus as FooterStatus, QuotaWindow as FooterWindow,
+};
+
+fn footer_quotas(quota: &Quotas) -> (FooterQuota, FooterQuota) {
+    (
+        footer_provider(&quota.codex),
+        footer_provider(&quota.claude),
+    )
+}
+
+/// One provider's snapshot entry as the footer renders it
+/// (`providerQuotaLine` in the Legacy relay).
+fn footer_provider(provider: &Provider) -> FooterQuota {
+    let window =
+        |pct: Option<f64>, status: Option<WindowStatus>, resets: &Option<String>| FooterWindow {
+            remaining_pct: pct,
+            status: status.map(|status| match status {
+                WindowStatus::Allowed => FooterStatus::Allowed,
+                WindowStatus::AllowedWarning => FooterStatus::AllowedWarning,
+                WindowStatus::Rejected => FooterStatus::Rejected,
+            }),
+            resets_at_ms: resets.as_deref().and_then(epoch_ms),
+        };
+    FooterQuota {
+        five_hour: window(
+            provider.five_hour_remaining_pct,
+            provider.five_hour_status,
+            &provider.five_hour_resets_at,
+        ),
+        weekly: window(
+            provider.weekly_remaining_pct,
+            provider.weekly_status,
+            &provider.weekly_resets_at,
+        ),
+        limited: provider.limited,
+        stale: provider.stale,
+    }
+}
+
+/// `quotaEpochMs`: epoch seconds or milliseconds, or an RFC 3339 time.
+fn epoch_ms(value: &str) -> Option<u64> {
+    if let Ok(number) = value.parse::<f64>() {
+        if number.is_finite() && number > 0.0 {
+            let ms = if number < 1e12 {
+                number * 1000.0
+            } else {
+                number
+            };
+            return Some(ms as u64);
+        }
+        return None;
+    }
+    let ms = value.parse::<jiff::Timestamp>().ok()?.as_millisecond();
+    u64::try_from(ms).ok().filter(|ms| *ms > 0)
+}
+
 // Closed, non-sensitive provider status. A login connection is not quota telemetry.
 #[derive(Clone, Copy, Deserialize, Serialize)]
 #[serde(rename_all = "snake_case")]
@@ -240,6 +317,49 @@ mod tests {
             .unwrap();
             assert_eq!(snapshot.valid(), valid);
         }
+    }
+    /// The snapshot the quota route serves renders the quota lines the
+    /// Legacy relay printed for the same snapshot (rendering baseline).
+    #[test]
+    fn footer_quota_lines_match_the_legacy_relay() {
+        let fixture: serde_json::Value = serde_json::from_str(include_str!(
+            "../../../../tests/contracts/whatsapp/v1/rendering-baseline.json"
+        ))
+        .unwrap();
+        let snapshot: Snapshot =
+            serde_json::from_value(serde_json::json!({"quota": fixture["quota"]})).unwrap();
+        assert!(snapshot.valid());
+        let (codex, claude) = footer_quotas(&snapshot.quota);
+        let now = fixture["now"]
+            .as_str()
+            .unwrap()
+            .parse::<jiff::Timestamp>()
+            .unwrap();
+        let footer = crate::whatsapp::rendering::DebugFooter {
+            codex,
+            claude,
+            now_ms: now.as_millisecond() as u64,
+            queue_depth: 1,
+            load_pct: 25,
+            process_cpu_pct: 0,
+        };
+        let legacy = fixture["group"][1]["text"].as_str().unwrap();
+        let block = footer.block(None);
+        assert!(
+            legacy.ends_with(&block),
+            "{block:?} not at the end of {legacy:?}"
+        );
+        assert_eq!(
+            block,
+            "codex wk: 80%\nclaude 5h: 90% (1h30) wk: 70%\nq:1 · load:25% · api:0% · help:/help"
+        );
+    }
+    #[test]
+    fn footer_quota_reset_times_accept_seconds_milliseconds_and_rfc3339() {
+        assert_eq!(epoch_ms("1767267000"), Some(1_767_267_000_000));
+        assert_eq!(epoch_ms("1767267000000"), Some(1_767_267_000_000));
+        assert_eq!(epoch_ms("2026-01-01T11:30:00Z"), Some(1_767_267_000_000));
+        assert_eq!(epoch_ms("0"), None);
     }
     #[test]
     fn projection_rejects_invalid_numeric_and_text_fields() {

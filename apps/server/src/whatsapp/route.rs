@@ -73,6 +73,10 @@ pub struct EgressOptions {
     pub credential: Option<EgressCredential>,
     /// Core's message attachment export directory, for reply files.
     pub export_root: std::path::PathBuf,
+    /// The server state the egress producer applies Core decisions through
+    /// (execution windows, release records, attachment export). Without it
+    /// the producer uses the store alone.
+    pub app: Option<crate::AppState>,
 }
 
 pub struct WhatsAppRoute {
@@ -137,6 +141,7 @@ impl WhatsAppRoute {
                             store.clone(),
                             leaf.links().clone(),
                             credential,
+                            options.app,
                         )),
                         None => {
                             eprintln!("ALERT whatsapp_egress_off reason=credential_unconfigured");

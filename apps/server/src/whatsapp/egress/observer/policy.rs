@@ -161,7 +161,8 @@ impl BindingPolicy {
         }
     }
 
-    pub(super) fn apply_reviewed(&mut self, settings: EgressSettings) {
+    /// Adopt a reviewed policy revision's settings.
+    pub fn apply_reviewed(&mut self, settings: EgressSettings) {
         let work_notices = settings.admits_work_notice();
         let presentation = settings.presentation;
         self.owner_only_verified = settings.owner_only_verified;
