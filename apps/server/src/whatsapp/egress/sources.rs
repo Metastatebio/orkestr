@@ -20,8 +20,7 @@ use orkestr_v2_contracts::{
     ConversationId, ConversationPost, ConversationSettings, OwnerId, RenderedReply,
 };
 use orkestr_v2_store_sqlite::{
-    whatsapp_egress::{SendScope, FILE_NOT_SENT_POST},
-    AutomaticReplyProducer, PostListing, Store,
+    whatsapp_egress::SendScope, AutomaticReplyProducer, PostListing, Store,
 };
 use std::sync::Arc;
 use std::time::Duration;
@@ -393,6 +392,30 @@ impl Binding<'_> {
             .map_err(|_| SourceError::Source)?;
         for post in posts {
             let kind = Self::post_kind(&post);
+            // A conversation can have several chats: only the one the file was
+            // sent to gets its notice. A disabled one never will, so the
+            // notice then stays in the app.
+            let file_binding = self
+                .store
+                .whatsapp_file_post_binding(&self.conversation.to_string(), &post.request_key)
+                .await?;
+            if let Some((binding, enabled)) = &file_binding {
+                if !enabled {
+                    self.store
+                        .deliver_conversation_post(
+                            self.credential,
+                            &self.owner,
+                            &self.conversation,
+                            post.id,
+                        )
+                        .await
+                        .map_err(|_| SourceError::Source)?;
+                    continue;
+                }
+                if *binding != self.scope.binding_id {
+                    continue;
+                }
+            }
             if kind.id == "post_work_status" && !self.work_notices {
                 // The adapter exports it but never lists it while work
                 // notices are off: it is never sent.
@@ -470,8 +493,8 @@ impl Binding<'_> {
                 goals.as_deref(),
             );
             let mut output = self.pseudo_timer_output(kind, &export)?;
-            if kind.id == "post_operator" && post.request_key.starts_with(FILE_NOT_SENT_POST) {
-                // The same bare line as for a file refused before its upload.
+            if file_binding.is_some() {
+                // A bare line, like the one for a file refused before its upload.
                 if let Some(output) = &mut output {
                     output.parts = vec![post.text.clone()];
                 }

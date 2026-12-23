@@ -1,13 +1,10 @@
-//! SVG reply files on the wire, and the line for a file WhatsApp did not take.
+//! SVG reply files on the wire, and the line for a file that did not arrive or may not have.
 use super::egress_sources::{binding, send_scope, sends};
 use super::*;
 use orkestr_v2_server::whatsapp_egress::reply_files::{not_sent_line, SEND_FAILED};
-use orkestr_v2_store_sqlite::whatsapp_egress::SendScope;
 use sha2::{Digest, Sha256};
 
 const SVG: &[u8] = b"<svg>unparsed bytes</svg>";
-const GENERIC: &str =
-    "fixture: WhatsApp could not confirm one earlier reply. Later replies can continue.";
 
 async fn sql(c: &Case, statement: &str) {
     let mut db = sqlx::SqliteConnection::connect_with(
@@ -113,27 +110,15 @@ async fn a_refused_svg_is_named_without_the_archive_suffix() {
     c.cleanup().await;
 }
 
-/// The wait for an unconfirmed send ends: the chat gets one more message.
-async fn released_line(c: &Case, scope: SendScope) -> String {
-    sql(
-        c,
-        "UPDATE whatsapp_sends SET created_ms=0,updated_ms=unixepoch()*1000-900000",
-    )
-    .await;
-    for _ in 0..2 {
-        c.store.release_due_whatsapp_unknowns().await.unwrap();
-    }
-    let driver = binding(c, scope);
-    assert_eq!(driver.drive_posts().await.unwrap(), 1);
-    assert_eq!(driver.drive_posts().await.unwrap(), 0);
-    let queued = sends(c).await;
-    assert_eq!(queued.len(), 2);
-    queued[1].2.clone()
-}
-
+/// Whatever the leaf reported after it called WhatsApp Web, the file may have
+/// arrived: the chat gets the name without a claim, once, when the hold ends.
 #[tokio::test]
-async fn a_failed_upload_ends_in_the_plain_not_sent_line() {
-    for code in ["transport_unavailable", "provider_rejected"] {
+async fn an_unconfirmed_file_is_named_as_possibly_missing_in_its_own_chat() {
+    for code in [
+        "transport_unavailable",
+        "transport_timeout",
+        "provider_rejected",
+    ] {
         let c = Case::new(true).await;
         let scope = c.provision_whatsapp().await;
         let (peer, _, send) = sent_svg(&c, &scope).await;
@@ -141,52 +126,47 @@ async fn a_failed_upload_ends_in_the_plain_not_sent_line() {
             .observe(&failure(&send, code, "unknown"))
             .await
             .unwrap();
-        // Nothing is claimed while the outcome is still open.
+        // Nothing is said while the outcome is still open.
         c.store.release_due_whatsapp_unknowns().await.unwrap();
-        assert_eq!(sends(&c).await.len(), 1);
-        assert_eq!(
-            released_line(&c, send_scope(&scope)).await,
-            "Not sent on WhatsApp: chart.svg (could not be sent). It is in the Orkestr app."
-        );
-        c.cleanup().await;
-    }
-}
-
-#[tokio::test]
-async fn a_file_that_may_have_arrived_is_not_named_as_unsent() {
-    for case in ["timeout", "unmatched_ack", "lost_session"] {
-        let c = Case::new(true).await;
-        let scope = c.provision_whatsapp().await;
-        let (peer, _, send) = sent_svg(&c, &scope).await;
-        let transport = whatsapp(&c, &peer);
-        let code = match case {
-            "timeout" => "transport_timeout",
-            _ => "transport_unavailable",
-        };
-        transport
-            .observe(&failure(&send, code, "unknown"))
-            .await
-            .unwrap();
-        match case {
-            "unmatched_ack" => transport
-                .observe(&json_bytes(&json!({
-                    "kind": "provider_ack", "account_id": peer.account_id,
-                    "chat_id": send["scope"]["chat_id"], "session_epoch": send["session_epoch"],
-                    "provider_message_id": "provider:unmatched", "observed_at_ms": "30", "ack": 1,
-                })))
-                .await
-                .unwrap(),
-            "lost_session" => {
-                transport.disconnected().await.unwrap();
-                let replacement = c.install_peer().await;
-                ready(&whatsapp(&c, &replacement), &replacement, 1).await;
-            }
-            _ => {}
+        let mut driver = binding(&c, send_scope(&scope));
+        assert_eq!(driver.drive_posts().await.unwrap(), 0);
+        sql(
+            &c,
+            "UPDATE whatsapp_sends SET created_ms=0,updated_ms=unixepoch()*1000-900000",
+        )
+        .await;
+        for _ in 0..2 {
+            c.store.release_due_whatsapp_unknowns().await.unwrap();
         }
+        // A second chat of the same conversation neither sends nor takes it.
+        for statement in [
+            "INSERT INTO whatsapp_ingress_bindings(binding_id,account_id,chat_id,chat_kind,
+                 owner_id,conversation_id,state,pending_limit)
+             SELECT 'other-binding',account_id,'456@g.us',chat_kind,owner_id,conversation_id,state,
+                 pending_limit FROM whatsapp_ingress_bindings",
+            "INSERT INTO whatsapp_egress_bindings(binding_id,owner_id,conversation_id,
+                 account_id,chat_id,chat_kind,generation,enabled)
+             SELECT binding_id,owner_id,conversation_id,account_id,chat_id,chat_kind,
+                 grant_generation,1 FROM whatsapp_ingress_bindings
+             WHERE binding_id='other-binding'",
+        ] {
+            sql(&c, statement).await;
+        }
+        let own = driver.scope.clone();
+        driver.scope.binding_id = "other-binding".into();
+        driver.scope.chat_id = "456@g.us".into();
+        let other = driver.drive_posts_report().await.unwrap();
+        assert_eq!((other.taken, other.fenced), (0, false));
+        assert_eq!(sends(&c).await.len(), 1);
+
+        driver.scope = own;
+        assert_eq!(driver.drive_posts().await.unwrap(), 1);
+        assert_eq!(driver.drive_posts().await.unwrap(), 0);
+        let queued = sends(&c).await;
+        assert_eq!(queued.len(), 2);
         assert_eq!(
-            released_line(&c, send_scope(&scope)).await,
-            GENERIC,
-            "{case}"
+            queued[1].2,
+            "May not have arrived on WhatsApp: chart.svg. It is in the Orkestr app."
         );
         c.cleanup().await;
     }

@@ -38,13 +38,12 @@ records the archive's length and digest and the object key of the original.
 Core builds the archive again for each read and checks it against that
 digest. File limits apply to the archive.
 
-A file that finally cannot be sent is named in the chat:
+A file refused before its upload is named in the chat at once:
 `Not sent on WhatsApp: <name> (could not be sent). It is in the Orkestr app.`
-A file refused before its upload is named at once. A file whose provider call
-failed is named when its 15-minute hold ends, if the session that reported
-the failure is still ready and saw no unmatched ACK around it. After a timeout
-or a lost session the file may have arrived, so the chat gets the notice for
-an unconfirmed reply instead.
+Once WhatsApp Web was called, a failure does not prove that the file is
+missing. If the send is still unconfirmed when its 15-minute hold ends, the
+chat the file was sent to gets
+`May not have arrived on WhatsApp: <name>. It is in the Orkestr app.`
 
 ## Activation gate
 

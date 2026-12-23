@@ -404,6 +404,28 @@ const DUE_UNKNOWNS: &str = "FROM whatsapp_sends s JOIN whatsapp_sender_accounts 
                      WHERE evidence_id='unknown-released:' || s.send_id)";
 
 impl Store {
+    /// The binding a post about an unconfirmed file belongs to and whether
+    /// it is enabled; `None` for any other post of the conversation.
+    pub async fn whatsapp_file_post_binding(
+        &self,
+        conversation: &str,
+        request_key: &str,
+    ) -> Result<Option<(String, bool)>> {
+        let Some(send_id) = request_key.strip_prefix(super::queue::FILE_UNCONFIRMED_POST) else {
+            return Ok(None);
+        };
+        sqlx::query_as(
+            "SELECT b.binding_id,b.enabled FROM whatsapp_sends s
+             JOIN whatsapp_egress_bindings b USING(binding_id)
+             WHERE s.send_id=? AND s.conversation_id=?",
+        )
+        .bind(send_id)
+        .bind(conversation)
+        .fetch_optional(&self.pool)
+        .await
+        .map_err(db)
+    }
+
     pub async fn release_due_whatsapp_unknowns(&self) -> Result<()> {
         // Most ticks need no writer. Repeat the test under the write lock.
         let due: bool = sqlx::query_scalar(&format!("SELECT EXISTS(SELECT 1 {DUE_UNKNOWNS})"))
@@ -420,31 +442,14 @@ impl Store {
     }
 }
 
-/// The name of a file whose upload failed for good, or `None` while the send
-/// may have reached WhatsApp. The provider call must have failed in a session
-/// that is still ready: that session would have seen the server's ACK. An ACK
-/// it could not match to a send around the failure keeps the file uncertain,
-/// and so do a timed-out call and a lost connection.
-async fn failed_file_name(
+/// The original name of the file `send_id` carries, if it carries one.
+async fn send_file_name(
     tx: &mut sqlx::Transaction<'_, sqlx::Sqlite>,
     send_id: &str,
 ) -> Result<Option<String>> {
     sqlx::query(
         "SELECT s.action_json,f.* FROM whatsapp_sends s
-         JOIN whatsapp_send_files f USING(send_id)
-         JOIN whatsapp_sender_accounts a USING(account_id)
-         JOIN whatsapp_send_attempts t ON t.send_id=s.send_id
-         JOIN whatsapp_send_evidence e ON e.attempt_id=t.attempt_id AND e.kind='failure'
-         WHERE s.send_id=? AND s.evidence_conflict=0
-           AND a.state='ready' AND a.epoch=t.sender_epoch
-           AND t.attempt_number=(SELECT max(attempt_number) FROM whatsapp_send_attempts
-                                 WHERE send_id=s.send_id)
-           AND json_extract(e.observation_json,'$.code') IN ('transport_unavailable','provider_rejected')
-           AND NOT EXISTS(SELECT 1 FROM whatsapp_send_evidence ack
-               WHERE ack.account_id=s.account_id AND ack.chat_id=s.chat_id
-                 AND ack.kind='provider_ack' AND ack.outcome!='unknown' AND ack.attempt_id IS NULL
-                 AND ack.received_ms BETWEEN t.created_ms AND e.received_ms+60000)
-         LIMIT 1",
+         JOIN whatsapp_send_files f USING(send_id) WHERE s.send_id=?",
     )
     .bind(send_id)
     .fetch_optional(&mut **tx)
@@ -474,10 +479,10 @@ async fn record_unknown_releases(
     for row in rows {
         let send_id: &str = row.get("send_id");
         let key = format!("unknown-released:{send_id}");
-        let (post_key, text) = match failed_file_name(tx, send_id).await? {
+        let (post_key, text) = match send_file_name(tx, send_id).await? {
             Some(name) => (
-                format!("{}{send_id}", super::FILE_NOT_SENT_POST),
-                super::file_not_sent_line(&name, super::FILE_SEND_FAILED),
+                format!("{}{send_id}", super::queue::FILE_UNCONFIRMED_POST),
+                super::queue::file_unconfirmed_line(&name),
             ),
             None => (
                 key.clone(),

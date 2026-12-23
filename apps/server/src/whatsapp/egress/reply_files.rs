@@ -10,8 +10,8 @@
 //! go after all: Core has no copy of it, or its send failed
 //! [`FILE_ATTEMPTS`] times. [`relay_skip`] makes that decision from the file
 //! send's evidence and [`not_sent_output`] is the message, queued once under
-//! `<file send>:not-sent`. A file whose upload failed inside WhatsApp Web is
-//! named when the Store releases its unconfirmed send.
+//! `<file send>:not-sent`. A file whose send stays unconfirmed is
+//! named as possibly missing when the Store releases that send.
 
 use super::kinds;
 use super::producer::Output;
@@ -38,14 +38,17 @@ pub const UNAVAILABLE: &str = "unavailable";
 pub const PAUSED: &str = "sending files is paused";
 pub const NO_FILES: &str = "this chat takes no files";
 pub const TOO_MANY: &str = "more than 8 files";
-pub use orkestr_v2_store_sqlite::whatsapp_egress::{
-    file_not_sent_line as not_sent_line, FILE_SEND_FAILED as SEND_FAILED,
-};
+pub const SEND_FAILED: &str = "could not be sent";
 /// Media type of a file whose own type is missing or malformed.
 pub const FALLBACK_TYPE: &str = "application/octet-stream";
 
 const MARKER_START: &str = "[orkestr-attachment manifest=";
 const NIL: &str = "00000000-0000-0000-0000-000000000000";
+
+/// `Not sent on WhatsApp: <name> (<reason>). It is in the Orkestr app.`
+pub fn not_sent_line(name: &str, reason: &str) -> String {
+    format!("Not sent on WhatsApp: {name} ({reason}). It is in the Orkestr app.")
+}
 
 /// One marker line: lowercase IDs and its optional `name="…"`.
 #[derive(Clone, Debug, Eq, PartialEq)]

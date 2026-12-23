@@ -27,13 +27,12 @@ impl FileCustody {
     }
 }
 
-/// Request key prefix of the post that names a file WhatsApp did not take.
-pub const FILE_NOT_SENT_POST: &str = "file-not-sent:";
-pub const FILE_SEND_FAILED: &str = "could not be sent";
+/// Request key prefix of the post that names a file with an unconfirmed send.
+pub(super) const FILE_UNCONFIRMED_POST: &str = "file-unconfirmed:";
 
-/// `Not sent on WhatsApp: <name> (<reason>). It is in the Orkestr app.`
-pub fn file_not_sent_line(name: &str, reason: &str) -> String {
-    format!("Not sent on WhatsApp: {name} ({reason}). It is in the Orkestr app.")
+/// The line for a file that may or may not have reached WhatsApp.
+pub(super) fn file_unconfirmed_line(name: &str) -> String {
+    format!("May not have arrived on WhatsApp: {name}. It is in the Orkestr app.")
 }
 
 /// The original file name of a row with a send's `action_json` and file columns.

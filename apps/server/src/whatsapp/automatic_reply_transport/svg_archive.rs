@@ -21,9 +21,35 @@ pub(super) fn needed(item: &AttachmentReference) -> bool {
         })
 }
 
+/// `name` as the entry, safe to extract on any system: no path separator, no
+/// character Windows refuses and no Windows device name (`NUL.svg`).
+fn entry_name(name: &str) -> String {
+    let entry: String = name
+        .chars()
+        .map(|c| match c {
+            '/' | '\\' | ':' | '<' | '>' | '"' | '|' | '?' | '*' => '_',
+            c if c.is_control() => '_',
+            c => c,
+        })
+        .collect();
+    let stem = entry.split('.').next().unwrap_or_default();
+    let stem = stem.trim_end().to_uppercase();
+    let numbered = stem
+        .strip_prefix("COM")
+        .or_else(|| stem.strip_prefix("LPT"))
+        .is_some_and(|port| {
+            let mut port = port.chars();
+            matches!(port.next(), Some('0'..='9' | '¹' | '²' | '³')) && port.next().is_none()
+        });
+    if numbered || matches!(&*stem, "CON" | "PRN" | "AUX" | "NUL" | "CONIN$" | "CONOUT$") {
+        return format!("_{entry}");
+    }
+    entry
+}
+
 /// Bytes the archive adds to a file named `name`.
 pub(super) fn overhead(name: &str) -> u64 {
-    RECORDS + 2 * name.len() as u64
+    RECORDS + 2 * entry_name(name).len() as u64
 }
 
 /// The bytes WhatsApp receives for `item`; limits apply to this size.
@@ -39,16 +65,7 @@ pub(crate) fn sent_length(item: &AttachmentReference) -> u64 {
 /// A ZIP archive with `data` stored as `name`. Core's file limit (64 MiB)
 /// keeps every field within ZIP32.
 pub(super) fn archive(name: &str, data: &[u8]) -> Vec<u8> {
-    // A path separator or drive colon must not reach the extracting system.
-    let entry: String = name
-        .chars()
-        .map(|c| match c {
-            '/' | '\\' | ':' => '_',
-            // The replacement keeps the length [`overhead`] counts.
-            c if c.is_ascii_control() => '_',
-            c => c,
-        })
-        .collect();
+    let entry = entry_name(name);
     let mut crc = flate2::Crc::new();
     crc.update(data);
     let size = (data.len() as u32).to_le_bytes();
@@ -137,10 +154,20 @@ mod tests {
         assert_eq!(zip.len() as u64, 6 + overhead("a:b.svg"));
         assert_eq!(&zip[..4], b"PK\x03\x04");
         assert_eq!(&zip[30..43], b"a_b.svg<svg/>");
-        for unsafe_name in ["../x.svg", "C:\\x.svg", "a\nb.svg"] {
-            let zip = archive(unsafe_name, b"<svg/>");
-            let entry = &zip[30..30 + unsafe_name.len()];
-            assert!(!entry.iter().any(|b| b"/\\:\n".contains(b)));
+        for (name, entry) in [
+            ("../x.svg", ".._x.svg"),
+            ("C:\\x.svg", "C__x.svg"),
+            ("a\nb.svg", "a_b.svg"),
+            ("NUL.svg", "_NUL.svg"),
+            ("con .tar.svg", "_con .tar.svg"),
+            ("com1.svgz", "_com1.svgz"),
+            ("LPT².svg", "_LPT².svg"),
+            ("com10.svg", "com10.svg"),
+            ("null.svg", "null.svg"),
+        ] {
+            let zip = archive(name, b"<svg/>");
+            assert_eq!(&zip[30..30 + entry.len()], entry.as_bytes(), "{name}");
+            assert_eq!(zip.len() as u64, 6 + overhead(name), "{name}");
         }
     }
 }

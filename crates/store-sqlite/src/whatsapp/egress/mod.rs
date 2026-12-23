@@ -55,7 +55,7 @@ pub(crate) use policy::{
     restart_whatsapp_egress_policy_in, reviewed_policy_digest, whatsapp_egress_policy_in,
     StoredPolicy,
 };
-pub use queue::{file_not_sent_line, FileCustody, ReplyPart, FILE_NOT_SENT_POST, FILE_SEND_FAILED};
+pub use queue::{FileCustody, ReplyPart};
 pub use recovery::{RecoveryAttempt, RecoveryEvidence, RecoveryRun, EXPIRED_RETIREMENT};
 #[cfg(test)]
 pub(crate) use sender::TEST_UNKNOWN_RELEASE_TIMEOUT_MS;
