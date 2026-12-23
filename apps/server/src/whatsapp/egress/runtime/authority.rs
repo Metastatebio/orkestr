@@ -10,6 +10,7 @@
 //! WhatsApp input starts with nobody signed in. Lending does not wait for the
 //! egress lease: opening a window sends nothing.
 
+use super::renewal::Renewal;
 use super::{EgressHandle, EgressShared};
 use crate::window_runtime::Controller;
 use orkestr_v2_application::runtime::RuntimeStoreError;
@@ -31,7 +32,6 @@ const EGRESS_FILE: &str =
     "egress configuration and credential files must be canonical, private (0600), unaliased and owned by the data-home owner";
 
 const HEARTBEAT: Duration = Duration::from_secs(20);
-const RENEW_CREDENTIAL: Duration = Duration::from_secs(6 * 3600);
 const RETRY: Duration = Duration::from_secs(5);
 
 #[derive(Deserialize)]
@@ -264,8 +264,11 @@ pub(super) async fn run(
             shared.bindings().len()
         );
         shared.install(Some(authority.clone()));
-        let mut renewed = tokio::time::Instant::now();
+        let mut renewal = Renewal::new();
         let stopped = loop {
+            if let Some(alert) = renewal.keep(&authority.store).await {
+                eprintln!("{alert}");
+            }
             if sleep_or_stop(HEARTBEAT, &mut stop).await {
                 break true;
             }
@@ -277,15 +280,6 @@ pub(super) async fn run(
                     eprintln!("ALERT whatsapp_egress_authority_lost reason={error:?}");
                     break false;
                 }
-            }
-            if renewed.elapsed() >= RENEW_CREDENTIAL
-                && authority
-                    .store
-                    .renew_whatsapp_egress_credential()
-                    .await
-                    .is_ok()
-            {
-                renewed = tokio::time::Instant::now();
             }
         };
         shared.install(None);

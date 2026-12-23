@@ -16,7 +16,7 @@ impl Store {
         let mut tx = self
             .owner_scope(credential, owner, conversation, false)
             .await
-            .map_err(|_| RuntimeStoreError::Unauthorized)?;
+            .map_err(owner_scope_error)?;
         let row: Option<(String, i64)> = sqlx::query_as(
             "SELECT CASE WHEN length(CAST(text AS BLOB))<=262144 THEN text ELSE '' END, length(CAST(text AS BLOB)) FROM messages WHERE owner_id=? AND conversation_id=? AND id=?",
         ).bind(owner.to_string()).bind(conversation.to_string()).bind(message.to_string())

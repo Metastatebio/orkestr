@@ -117,7 +117,9 @@ pub use production_runtime::{
     MAX_AUXILIARY_FAST_SLOTS, MAX_DEEP_BURST_QUIET_MS, MAX_PARALLEL_DEEP_SLOTS,
     PARALLEL_DEEP_DEFAULT_EFFORT, PARALLEL_DEFER,
 };
-pub use production_runtime::{whatsapp_egress_fence, whatsapp_egress_route_id, EgressRoute};
+pub use production_runtime::{
+    whatsapp_egress_fence, whatsapp_egress_route_id, EgressRoute, WHATSAPP_EGRESS_SESSION_S,
+};
 pub use production_runtime::{CompletedDeskLogin, DeskLoginOutcome};
 pub use production_runtime::{
     CompletedManagedOperation, ConsumedManagedOperation, ManagedCallerEvidence,

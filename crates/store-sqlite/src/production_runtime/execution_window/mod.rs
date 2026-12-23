@@ -113,6 +113,18 @@ async fn browser_owner(
         .ok_or(RuntimeStoreError::Unauthorized)?;
     Ok(OwnerId(owner.parse().map_err(db)?))
 }
+/// Only a refused session is a refusal: the dispatcher drops a lent session on
+/// `Unauthorized` for good, which a busy database must never cause.
+fn owner_scope_error(error: crate::conversation_resources::ResourceError) -> RuntimeStoreError {
+    use crate::conversation_resources::ResourceError;
+    match error {
+        ResourceError::Unauthorized => RuntimeStoreError::Unauthorized,
+        ResourceError::Invalid => RuntimeStoreError::InvalidInput,
+        ResourceError::NotFound => RuntimeStoreError::NotFound,
+        ResourceError::Conflict(_) => RuntimeStoreError::Conflict,
+        ResourceError::Unavailable => RuntimeStoreError::Unavailable,
+    }
+}
 /// A window whose open failed is transparent to its successor: the lineage
 /// continues from the retired window it restored. `None`: no retired lineage
 /// (no predecessor, or only failed first openings).
