@@ -353,6 +353,25 @@ const GRANT_COLUMNS: &str = "g.grant_id, g.owner_id, g.agent_id, g.client_id, g.
     g.observe, g.reply, g.message, g.whatsapp_read, g.files, g.created_at_ms, g.expires_at_ms";
 
 impl Store {
+    /// When Core's WhatsApp record of `account` begins, in Unix milliseconds:
+    /// its newest cut from the previous transport. `None` without a cut, and
+    /// while Core does not own the route or has no session that intake accepts:
+    /// a rollback keeps the cut, but new messages no longer reach Core. The
+    /// oldest stored message is no substitute, because an earlier cut that was
+    /// rolled back leaves messages before a gap.
+    pub async fn mcp_whatsapp_records_since(&self, account: &str) -> Result<Option<i64>> {
+        sqlx::query_scalar(
+            "SELECT max(c.cut_generation) FROM whatsapp_export_cuts c
+             JOIN whatsapp_sender_accounts s USING(account_id)
+             JOIN whatsapp_transport_accounts t USING(account_id)
+             WHERE c.account_id=? AND s.owner_kind='core' AND t.enabled=1 AND t.session_active=1",
+        )
+        .bind(account)
+        .fetch_one(&self.pool)
+        .await
+        .map_err(db)
+    }
+
     /// The installation's owner; `owners` holds at most one row.
     pub async fn mcp_single_owner(&self) -> Result<Option<String>> {
         sqlx::query_scalar("SELECT id FROM owners LIMIT 1")

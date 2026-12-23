@@ -1245,3 +1245,196 @@ async fn tool_calls_are_counted_by_era_operation_and_outcome() {
         "orkestr_mcp_tool_calls_total{era=\"stateless\",operation=\"read_thread\",outcome=\"tool_error\"} "
     ));
 }
+
+/// Core's record of the account starts at its newest cut. A reading from before
+/// it is never complete, with or without messages, and without a cut the
+/// coverage is unknown. A message from an earlier, rolled back cut stays
+/// listed and does not move the start.
+#[tokio::test]
+async fn whatsapp_coverage_starts_at_the_newest_cut() {
+    use sqlx::{sqlite::SqliteConnectOptions, Connection, SqliteConnection};
+    let (dir, state, mut grant, token, conversation) = fixture().await;
+    grant.whatsapp_read = vec!["orkestr".into()];
+    state.store.mcp_upsert_grant(&grant).await.unwrap();
+    std::fs::write(
+        dir.path().join("mcp-oauth.json"),
+        json!({"whatsapp_account_id":"sender","whatsapp_ref_key":"ab".repeat(32)}).to_string(),
+    )
+    .unwrap();
+    let app = crate::router(state.with_mcp_oauth(dir.path()));
+    let mut db = SqliteConnection::connect_with(
+        &SqliteConnectOptions::new().filename(dir.path().join("core.sqlite3")),
+    )
+    .await
+    .unwrap();
+    let stamp = |ms: i64| {
+        let time = jiff::Timestamp::from_millisecond(ms).unwrap();
+        format!("{time:.3}")
+    };
+    let now = now_ms();
+    let hour = 3_600_000;
+    let (rolled_back, early, cut) = (now - 9 * hour, now - 8 * hour, now - 2 * hour);
+    let read = async |since: i64| -> Value {
+        let (status, body) = request(
+            &app,
+            &token,
+            &modern("tools/call", "list_incoming_whatsapp_messages"),
+            &modern_body(
+                "tools/call",
+                "list_incoming_whatsapp_messages",
+                json!({"account":"orkestr","since":stamp(since)}),
+            ),
+        )
+        .await;
+        assert_eq!(status, 200, "{body}");
+        let answer: Value = serde_json::from_str(&body).unwrap();
+        let text = answer["result"]["content"][0]["text"].as_str().unwrap();
+        serde_json::from_str(text).unwrap_or_else(|_| panic!("{body}"))
+    };
+    let assert_coverage = |answer: &Value, complete: bool, after: Value, start: Value| {
+        assert_eq!(answer["available"], true, "{answer}");
+        assert_eq!(answer["coverage"]["complete"], complete, "{answer}");
+        assert_eq!(answer["coverage"]["completeAfter"], after, "{answer}");
+        assert_eq!(answer["coverage"]["known"], !start.is_null(), "{answer}");
+        assert_eq!(answer["accounts"][0]["recordsSince"], start, "{answer}");
+    };
+
+    sqlx::raw_sql(
+        "INSERT INTO whatsapp_transport_accounts(account_id,peer_id,enabled,session_active) VALUES('sender','fixture-peer',1,1);
+         INSERT INTO whatsapp_sender_accounts(account_id,epoch,owner_kind,state) VALUES('sender',0,'core','inactive');
+         INSERT INTO whatsapp_transport_accounts(account_id,peer_id,enabled,session_active) VALUES('other','fixture-peer',1,1);
+         INSERT INTO whatsapp_sender_accounts(account_id,epoch,owner_kind,state) VALUES('other',0,'core','inactive');",
+    )
+    .execute(&mut db)
+    .await
+    .unwrap();
+    let insert_cut = "INSERT INTO whatsapp_export_cuts VALUES(?,?,?,'[]')";
+    // Another account's cut proves nothing for this one.
+    sqlx::query(insert_cut)
+        .bind("other")
+        .bind(cut)
+        .bind("0".repeat(64))
+        .execute(&mut db)
+        .await
+        .unwrap();
+    let answer = read(now - hour).await;
+    assert_coverage(&answer, false, Value::Null, Value::Null);
+
+    for generation in [rolled_back, cut] {
+        sqlx::query(insert_cut)
+            .bind("sender")
+            .bind(generation)
+            .bind("0".repeat(64))
+            .execute(&mut db)
+            .await
+            .unwrap();
+    }
+    let start = json!(stamp(cut));
+    let before = read(now - 24 * hour).await;
+    assert_eq!(before["messages"], json!([]));
+    assert_coverage(&before, false, start.clone(), start.clone());
+    assert!(before["limits"][2]
+        .as_str()
+        .unwrap()
+        .contains("before recordsSince does not mean that none were sent"));
+    assert_coverage(&read(cut - 1).await, false, start.clone(), start.clone());
+    assert_coverage(&read(cut).await, true, start.clone(), start.clone());
+
+    // After a rollback the cut stays, but new messages go to Legacy.
+    let set_owner = async |db: &mut SqliteConnection, owner: &str, enabled: bool, active: bool| {
+        sqlx::query("UPDATE whatsapp_sender_accounts SET owner_kind=? WHERE account_id='sender'")
+            .bind(owner)
+            .execute(&mut *db)
+            .await
+            .unwrap();
+        sqlx::query(
+            "UPDATE whatsapp_transport_accounts SET enabled=?,session_active=? WHERE account_id='sender'",
+        )
+        .bind(enabled)
+        .bind(active)
+        .execute(&mut *db)
+        .await
+        .unwrap();
+    };
+    for (owner, enabled, active) in [
+        ("legacy", false, false),
+        ("legacy", true, true),
+        ("core", true, false),
+    ] {
+        set_owner(&mut db, owner, enabled, active).await;
+        let answer = read(now - hour).await;
+        assert_eq!(answer["messages"], json!([]));
+        assert_coverage(&answer, false, Value::Null, Value::Null);
+    }
+    set_owner(&mut db, "core", true, true).await;
+
+    let owner = &grant.owner_id;
+    let conversation = conversation.to_string();
+    sqlx::query(
+        "INSERT INTO whatsapp_ingress_bindings(binding_id,account_id,chat_id,chat_kind,owner_id,conversation_id,state,pending_limit)
+         VALUES('binding','sender','120363000000000001@g.us','group',?,?,'enabled',8)",
+    )
+    .bind(owner)
+    .bind(&conversation)
+    .execute(&mut db)
+    .await
+    .unwrap();
+    sqlx::query(
+        "INSERT INTO whatsapp_ingress_aliases(binding_id,sender_id,participant_id,role,label)
+         VALUES('binding','member@lid','member@lid','member','Synthetic member')",
+    )
+    .execute(&mut db)
+    .await
+    .unwrap();
+    for (index, observed) in [(1_i64, early), (2, now - hour)] {
+        let (message, event) = (uuid::Uuid::new_v4(), uuid::Uuid::new_v4());
+        sqlx::query(
+            "INSERT INTO messages(id,owner_id,conversation_id,request_key,payload_digest,text,actor_kind,sequence)
+             VALUES(?,?,?,?,'digest','Synthetic member\n\nSynthetic input','owner',?)",
+        )
+        .bind(message.to_string())
+        .bind(owner)
+        .bind(&conversation)
+        .bind(format!("whatsapp-{index}"))
+        .bind(100 + index)
+        .execute(&mut db)
+        .await
+        .unwrap();
+        sqlx::query(
+            "INSERT INTO events(id,owner_id,conversation_id,message_id,sequence) VALUES(?,?,?,?,?)",
+        )
+        .bind(event.to_string())
+        .bind(owner)
+        .bind(&conversation)
+        .bind(message.to_string())
+        .bind(100 + index)
+        .execute(&mut db)
+        .await
+        .unwrap();
+        sqlx::query(
+            "INSERT INTO whatsapp_ingress_events(binding_id,event_id,provider_message_id,sequence,kind,sender_id,participant_id,
+                author_role,author_label,from_me,expects_media,accepted_epoch,grant_generation,observed_at_ms,state,
+                metadata_sha256,content_sha256,receipt_json,message_id,accepted_event_id)
+             VALUES('binding',?,?,?,'message','member@lid','member@lid','member','Synthetic member',0,0,?,1,?,'admitted',?,?,'{}',?,?)",
+        )
+        .bind(format!("event-{index}"))
+        .bind(format!("false_120363000000000001@g.us_SYNTHETIC{index}_member@lid"))
+        .bind(format!("{index:019}"))
+        .bind(format!("{:019}", 1))
+        .bind(format!("{observed:019}"))
+        .bind("0".repeat(64))
+        .bind("0".repeat(64))
+        .bind(message.to_string())
+        .bind(event.to_string())
+        .execute(&mut db)
+        .await
+        .unwrap();
+    }
+    db.close().await.unwrap();
+    let before = read(now - 24 * hour).await;
+    assert_eq!(before["messages"].as_array().unwrap().len(), 2, "{before}");
+    assert_coverage(&before, false, start.clone(), start.clone());
+    let after = read(now - 90 * 60_000).await;
+    assert_eq!(after["messages"].as_array().unwrap().len(), 1, "{after}");
+    assert_coverage(&after, true, json!(stamp(now - 90 * 60_000)), start);
+}
