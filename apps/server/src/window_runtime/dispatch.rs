@@ -1,10 +1,13 @@
 //! Durable window-intent dispatch. Core's queue rows are the only record of
-//! pending intent; this task holds no authority beyond the owner's current
-//! browser session, which Core re-authenticates on every call.
+//! pending intent; this task holds no authority beyond the session it was
+//! given, which Core re-authenticates on every call.
 //!
-//! The latest authenticated browser credential is retained in memory only so
-//! queued intents can start without another request. Core rejects it once the
-//! session expires or logs out; queued rows then wait for the next sign-in.
+//! While Core owns WhatsApp, the egress service lends its own machine
+//! credential (`lend_dispatch_credential`), so an input that arrived with
+//! nobody signed in starts, also right after a restart. Otherwise the latest
+//! authenticated browser credential is retained in memory only so queued
+//! intents can start without another request. Core rejects either once its
+//! session expires or is revoked; queued rows then wait for the next one.
 #[path = "dispatch_backoff.rs"]
 mod backoff;
 #[path = "deploy_drain_step.rs"]
@@ -29,6 +32,9 @@ use std::{
 use tokio::sync::{watch, Notify};
 
 const POLL: Duration = Duration::from_secs(1);
+/// A pass without a wake: it reconciles expired windows and finds an intent
+/// whose producer did not wake the dispatcher.
+const IDLE_PASS: Duration = Duration::from_secs(5);
 /// Admission errors never consume intent; retry without a busy loop.
 const RETRY_BASE: Duration = Duration::from_secs(5);
 const RETRY_MAX: Duration = Duration::from_secs(60);
@@ -62,6 +68,9 @@ pub(super) fn joinable(status: &ExecutionWindowStatus, now_ms: i64, max_lifetime
 
 pub(crate) struct QueueState {
     credential: Mutex<Option<String>>,
+    /// The egress service's machine credential, while Core owns WhatsApp.
+    lent: Mutex<Option<String>>,
+    last_pass: Mutex<Option<Instant>>,
     failures: Mutex<HashMap<String, (u32, Instant)>>,
     policy_backoff: Mutex<PolicyBackoff>,
     #[cfg(test)]
@@ -78,6 +87,8 @@ impl Default for QueueState {
     fn default() -> Self {
         Self {
             credential: Mutex::new(None),
+            lent: Mutex::new(None),
+            last_pass: Mutex::new(None),
             failures: Mutex::new(HashMap::new()),
             policy_backoff: Mutex::default(),
             #[cfg(test)]
@@ -110,12 +121,30 @@ impl QueueState {
             }
         }
     }
-    fn forget(&self, browser: &str) {
-        if let Ok(mut credential) = self.credential.lock() {
-            if credential.as_deref() == Some(browser) {
-                *credential = None;
+    /// Drop a credential Core refused, wherever it came from.
+    fn forget(&self, refused: &str) {
+        for slot in [&self.credential, &self.lent] {
+            if let Ok(mut credential) = slot.lock() {
+                if credential.as_deref() == Some(refused) {
+                    *credential = None;
+                }
             }
         }
+    }
+    fn lend(&self, machine: Option<&str>) {
+        if let Ok(mut lent) = self.lent.lock() {
+            if lent.as_deref() != machine {
+                *lent = machine.map(str::to_owned);
+                self.pending.store(true, Ordering::Release);
+                self.wake.notify_one();
+            }
+        }
+    }
+    /// Whether the last pass is long enough ago for one without a wake.
+    fn idle_pass_due(&self) -> bool {
+        self.last_pass
+            .lock()
+            .is_ok_and(|last| last.is_none_or(|at| at.elapsed() >= IDLE_PASS))
     }
     fn begin_scan(&self) -> bool {
         self.pending.swap(false, Ordering::AcqRel)
@@ -128,7 +157,8 @@ impl QueueState {
     }
 
     fn credential(&self) -> Option<String> {
-        self.credential.lock().ok()?.clone()
+        let lent = self.lent.lock().ok()?.clone();
+        lent.or(self.credential.lock().ok()?.clone())
     }
     pub(super) fn wake(&self) {
         self.pending.store(true, Ordering::Release);
@@ -168,8 +198,10 @@ impl QueueState {
         if let Some(task) = task {
             let _ = task.await;
         }
-        if let Ok(mut credential) = self.credential.lock() {
-            *credential = None;
+        for slot in [&self.credential, &self.lent] {
+            if let Ok(mut credential) = slot.lock() {
+                *credential = None;
+            }
         }
     }
 }
@@ -231,10 +263,34 @@ fn plan(
 /// under a fresh request key the manager refuses (`input_reused`), so that
 /// opening failed as well (2026-11-27). Waiting keeps the intent's own key,
 /// which Core and the manager both accept once the window is reconciled.
+/// The same holds for a message Core took from WhatsApp itself
+/// (`whatsapp-ingress:<...>:window`) and for one a connected assistant sent
+/// (`mcp-window:<message>`): no client asks for their window again.
 fn core_owned(request_key: &str) -> bool {
-    ["timer-window:", "source-continuation:", "ledger-window:"]
-        .iter()
-        .any(|prefix| request_key.starts_with(prefix))
+    [
+        "timer-window:",
+        "source-continuation:",
+        "ledger-window:",
+        WHATSAPP_INTENT,
+        "mcp-window:",
+    ]
+    .iter()
+    .any(|prefix| request_key.starts_with(prefix))
+}
+
+/// The queue key of a message Core's WhatsApp intake admitted.
+const WHATSAPP_INTENT: &str = "whatsapp-ingress:";
+
+/// The retry record of an intent that waits for a reconciliation, apart from
+/// the record of its refused admissions.
+fn reconciliation_key(event: &str) -> String {
+    format!("reconciliation:{event}")
+}
+
+/// Attempts are 5, 10, 20, 40 and then 60 s apart: the 14th comes after about
+/// ten minutes, and every 60th after it an hour later.
+fn reconciliation_alert_due(attempt: u32) -> bool {
+    attempt >= 14 && (attempt - 14).is_multiple_of(60)
 }
 
 /// Operator alert for an intent that keeps waiting; it is never withdrawn.
@@ -266,14 +322,29 @@ impl Controller {
         self.queue.wake();
     }
 
+    /// The egress service's machine credential while Core owns WhatsApp
+    /// (`None` takes it back). It stays inside the dispatcher.
+    pub(crate) fn lend_dispatch_credential(&self, machine: Option<&str>) {
+        self.queue.lend(machine);
+    }
+
+    #[cfg(test)]
+    pub(crate) fn has_dispatch_credential(&self) -> bool {
+        self.queue.credential().is_some()
+    }
+
     pub(super) async fn dispatch_once(&self) -> Option<PolicySleep> {
-        if !self.queue.pending.load(Ordering::Acquire) {
+        let idle = !self.queue.pending.load(Ordering::Acquire);
+        if idle && (self.drain.is_draining() || !self.queue.idle_pass_due()) {
             return None;
         }
         let browser = self.queue.credential()?;
         let _opening = self.opening.lock().await;
         if self.queue.is_closed() {
             return None;
+        }
+        if let Ok(mut last) = self.queue.last_pass.lock() {
+            *last = Some(Instant::now());
         }
         #[cfg(test)]
         self.queue.dispatch_passes.fetch_add(1, Ordering::Relaxed);
@@ -419,7 +490,11 @@ impl Controller {
                 .await?;
             let lifetime = self.config.window_max_lifetime_ms_for(conversation);
             let request = match plan(row, status.as_ref(), now_ms(), lifetime) {
-                Plan::Wait => continue,
+                Plan::Wait => {
+                    self.wait_for_reconciliation(browser, row, status.as_ref())
+                        .await;
+                    continue;
+                }
                 Plan::Withdraw(reason) => {
                     self.withdraw(browser, row, reason).await?;
                     progressed = true;
@@ -503,6 +578,7 @@ impl Controller {
             match result {
                 Ok(_) => {
                     self.queue.settled(&retry_key);
+                    self.queue.settled(&reconciliation_key(&retry_key));
                     live += u32::from(fresh);
                     progressed = true;
                 }
@@ -522,6 +598,32 @@ impl Controller {
                 .unwrap()
                 .schedule(&rows, truncated),
         ))
+    }
+
+    /// An intent waits for its conversation's window to be reconciled. A chat
+    /// message first tries to close a failed open, as a window request
+    /// (`process`) does; Core's intake makes no such request. Any other window
+    /// waits for its deadline. A window that stays broken alerts the operator
+    /// after about ten minutes and then hourly. Caller holds `opening`.
+    async fn wait_for_reconciliation(
+        &self,
+        browser: &str,
+        row: &ExecutionWindowQueued,
+        status: Option<&ExecutionWindowStatus>,
+    ) {
+        let key = reconciliation_key(&row.input_event_id.to_string());
+        if status.is_none_or(|s| s.state != ExecutionWindowState::ReconciliationRequired)
+            || !self.queue.retry_due(&key)
+        {
+            return;
+        }
+        if reconciliation_alert_due(self.queue.failed(&key)) {
+            eprintln!("{}", deferred_alert(row, "window_reconciliation"));
+        }
+        if row.request_key.starts_with(WHATSAPP_INTENT) {
+            self.reconcile_failed_open_locked(browser, &row.conversation_id)
+                .await;
+        }
     }
 
     /// Free one slot by retiring the oldest idle live window: every role
@@ -564,6 +666,8 @@ impl Controller {
         reason: QueuedWindowWithdrawal,
     ) -> Result<(), RuntimeStoreError> {
         self.queue.settled(&row.input_event_id.to_string());
+        self.queue
+            .settled(&reconciliation_key(&row.input_event_id.to_string()));
         let result = self
             .store
             .withdraw_queued_execution_window_authenticated(

@@ -73,7 +73,12 @@ conversation.
   authenticated browser session, held only in memory. Core authenticates it
   again on every call. After the session expires or the owner logs out, and
   after a restart, queued rows wait until the owner's next authenticated
-  request.
+  request. While Core owns WhatsApp, the egress service lends the dispatcher
+  its own machine credential, so rows start with nobody signed in, also right
+  after a restart. A committed WhatsApp message wakes the dispatcher; a pass
+  every five seconds finds anything that woke nobody and closes expired
+  windows. A WhatsApp message is never `withdrawn` for a reconciliation: it
+  waits for it, because no client would ask for its window again.
 - **Scoped retirement.** `all_prior_retired` now checks only the requested
   conversation. That covers its windows, its runs, and its supervisors: those
   sharing its namespace and key, those its windows used, and those with
@@ -97,7 +102,7 @@ window left unfinished by the previous process as `reconciliation_required`.
 Each such window then blocks only its own conversation and frees its capacity
 slot. The manager also marks its unfinished windows as reconciliation at
 startup. Queued rows survive the restart and start after the owner's next
-authenticated request.
+authenticated request, or at once while Core owns WhatsApp.
 
 ## Evidence
 

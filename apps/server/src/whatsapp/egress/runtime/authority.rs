@@ -5,15 +5,20 @@
 //! like the timer credential and never shared with it. A live predecessor
 //! lease is waited out. A lost lease drops the authority, so nothing is
 //! dispatched until a fresh incarnation re-binds the routes.
+//!
+//! The same credential is lent to the execution window dispatcher, so a
+//! WhatsApp input starts with nobody signed in. Lending does not wait for the
+//! egress lease: opening a window sends nothing.
 
 use super::{EgressHandle, EgressShared};
+use crate::window_runtime::Controller;
 use orkestr_v2_application::runtime::RuntimeStoreError;
 use orkestr_v2_contracts::ConversationId;
 use orkestr_v2_store_sqlite::{AutomaticReplyProducer, Store};
 use serde::Deserialize;
 use std::collections::HashMap;
 use std::path::PathBuf;
-use std::sync::Arc;
+use std::sync::{Arc, Weak};
 use std::time::Duration;
 use tokio::sync::watch;
 
@@ -211,19 +216,27 @@ pub(super) async fn run(
     shared: EgressHandle,
     store: Store,
     credential: EgressCredential,
+    window: Option<Weak<Controller>>,
     mut stop: watch::Receiver<bool>,
 ) {
+    let lend = |machine: Option<&str>| {
+        if let Some(window) = window.as_ref().and_then(Weak::upgrade) {
+            window.lend_dispatch_credential(machine);
+        }
+    };
     while !*stop.borrow() {
         let token = match credential.read() {
             Ok(token) => token,
             Err(reason) => {
                 eprintln!("ALERT whatsapp_egress_authority_refused reason={reason}");
+                lend(None);
                 if sleep_or_stop(RETRY * 6, &mut stop).await {
                     break;
                 }
                 continue;
             }
         };
+        lend(Some(&token));
         let bound = match store.authorize_whatsapp_egress_supervisor(&token).await {
             Ok(bound) => bound,
             Err(RuntimeStoreError::Busy) => {
@@ -278,5 +291,6 @@ pub(super) async fn run(
             break;
         }
     }
+    lend(None);
     shared.install(None);
 }

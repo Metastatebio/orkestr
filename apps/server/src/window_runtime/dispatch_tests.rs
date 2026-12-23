@@ -232,6 +232,196 @@ mod native_attach_admission_tests;
 #[path = "provider_routing_admission_tests.rs"]
 mod provider_routing_admission_tests;
 
+/// Nobody is signed in and the producer wakes nobody: the credential lent to
+/// the dispatcher and its idle pass still start the input.
+#[tokio::test]
+async fn a_lent_credential_starts_an_intent_nobody_announced() {
+    let f = fixture().await;
+    let waiting = f.conversation("unannounced").await;
+    let controller = Arc::new(f.controller(8));
+    controller.start_dispatcher();
+    tokio::time::sleep(Duration::from_millis(1_200)).await;
+    assert!(controller.queue.credential().is_none());
+    controller.lend_dispatch_credential(Some(BROWSER));
+    tokio::time::timeout(Duration::from_secs(5), async {
+        while controller.queue.pending.load(Ordering::Acquire) {
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+    })
+    .await
+    .expect("the first pass finds an empty queue");
+    let request = f.request(&waiting, "unannounced").await;
+    f.store
+        .enqueue_execution_window_authenticated(BROWSER, &waiting, &request)
+        .await
+        .unwrap();
+    tokio::time::timeout(IDLE_PASS + Duration::from_secs(4), async {
+        while f.windows(&waiting).await == 0 {
+            tokio::time::sleep(Duration::from_millis(50)).await;
+        }
+    })
+    .await
+    .expect("the idle pass dispatches it");
+    controller.queue.close().await;
+    assert!(controller.queue.credential().is_none());
+}
+
+#[test]
+fn a_refused_lent_credential_leaves_the_browser_session() {
+    let queue = QueueState::default();
+    queue.remember("browser");
+    queue.lend(Some("machine"));
+    assert_eq!(queue.credential().as_deref(), Some("machine"));
+    queue.forget("machine");
+    assert_eq!(queue.credential().as_deref(), Some("browser"));
+    queue.lend(Some("machine"));
+    queue.lend(None);
+    assert_eq!(queue.credential().as_deref(), Some("browser"));
+}
+
+/// Core refuses the lent credential: the signed-in browser's session starts
+/// the input instead.
+#[tokio::test]
+async fn a_refused_lent_credential_falls_back_to_the_browser_session() {
+    let f = fixture().await;
+    let waiting = f.conversation("fallback").await;
+    let request = f.request(&waiting, "fallback").await;
+    f.store
+        .enqueue_execution_window_authenticated(BROWSER, &waiting, &request)
+        .await
+        .unwrap();
+    let controller = Arc::new(f.controller(8));
+    controller.queue.remember(BROWSER);
+    controller.lend_dispatch_credential(Some("revoked-machine-session"));
+    controller.start_dispatcher();
+    tokio::time::timeout(Duration::from_secs(4), async {
+        while f.windows(&waiting).await == 0 {
+            tokio::time::sleep(Duration::from_millis(50)).await;
+        }
+    })
+    .await
+    .expect("the browser session dispatches it");
+    controller.queue.close().await;
+}
+
+/// A wake and the pass without a wake coincide on two messages of one chat.
+#[tokio::test]
+async fn coinciding_passes_start_the_first_message_once_and_keep_the_order() {
+    let f = fixture().await;
+    let chat = f.conversation("two-messages").await;
+    let mut requests = Vec::new();
+    for (name, fill) in [("message-one", "c"), ("message-two", "d")] {
+        let mut request = f.request(&chat, name).await;
+        request.request_key = format!("whatsapp-ingress:{}:window", fill.repeat(64));
+        f.store
+            .enqueue_execution_window_authenticated(BROWSER, &chat, &request)
+            .await
+            .unwrap();
+        requests.push(request);
+    }
+    let controller = f.controller(8);
+    controller.lend_dispatch_credential(Some(BROWSER));
+    assert!(controller.queue.idle_pass_due());
+    tokio::join!(controller.dispatch_once(), controller.dispatch_once());
+    controller.queue.wake();
+    controller.dispatch_once().await;
+    let mut states = Vec::new();
+    for request in &requests {
+        let row = f
+            .store
+            .queued_execution_window_authenticated(BROWSER, &chat, request)
+            .await
+            .unwrap()
+            .unwrap();
+        states.push(row.state);
+    }
+    assert_eq!(
+        states,
+        [QueuedWindowState::Dispatched, QueuedWindowState::Queued]
+    );
+    assert_eq!(f.windows(&chat).await, 1);
+    controller.queue.close().await;
+}
+
+/// The pass without a wake opens no write transaction on an empty queue, and
+/// none runs while a deploy drains.
+#[tokio::test]
+async fn an_idle_pass_only_reads_and_stops_for_a_drain() {
+    let f = fixture().await;
+    let controller = f.controller(8);
+    controller.lend_dispatch_credential(Some(BROWSER));
+    controller.dispatch_once().await;
+    assert!(!controller.queue.pending.load(Ordering::Acquire));
+    let passes = || controller.queue.dispatch_passes.load(Ordering::Relaxed);
+    let due = || *controller.queue.last_pass.lock().unwrap() = None;
+    let (before, count) = (f.store.changes().transactions(), passes());
+    controller.dispatch_once().await;
+    assert_eq!(passes(), count, "not due yet");
+    due();
+    controller.dispatch_once().await;
+    assert_eq!(passes(), count + 1);
+    assert_eq!(
+        f.store.changes().transactions().write_commits,
+        before.write_commits
+    );
+    due();
+    controller.drain.set(true);
+    controller.dispatch_once().await;
+    assert_eq!(passes(), count + 1, "a drain stops it");
+    controller.queue.close().await;
+}
+
+#[test]
+fn a_window_that_stays_broken_alerts_after_minutes_and_then_hourly() {
+    let due: Vec<u32> = (1..=140).filter(|n| reconciliation_alert_due(*n)).collect();
+    assert_eq!(due, [14, 74, 134]);
+    let waited: Duration = (1..14).map(retry_delay).sum();
+    assert!((Duration::from_secs(600)..Duration::from_secs(720)).contains(&waited));
+}
+
+/// Core's intake makes no window request, so the dispatcher itself has to try
+/// the conversation's failed open when a WhatsApp message waits behind it.
+#[tokio::test]
+async fn a_whatsapp_message_waits_and_tries_the_failed_open_before_it() {
+    let f = fixture().await;
+    let waiting = f.conversation("behind-failed-open").await;
+    let stuck = f.occupy(&waiting, "stuck").await;
+    f.store
+        .reconcile_execution_window_authenticated(
+            BROWSER,
+            &waiting,
+            stuck.window_id,
+            stuck.generation,
+        )
+        .await
+        .unwrap();
+    let mut request = f.request(&waiting, "next-message").await;
+    request.request_key = format!("whatsapp-ingress:{}:window", "b".repeat(64));
+    f.store
+        .enqueue_execution_window_authenticated(BROWSER, &waiting, &request)
+        .await
+        .unwrap();
+    let controller = f.controller(8);
+    controller.queue.swept.store(true, Ordering::Release);
+    controller.drain_locked(BROWSER).await;
+    let row = f
+        .store
+        .queued_execution_window_authenticated(BROWSER, &waiting, &request)
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(row.state, QueuedWindowState::Queued, "never withdrawn");
+    let tried = reconciliation_key(&request.input_event_id.to_string());
+    assert!(
+        !controller.queue.retry_due(&tried),
+        "tried once, then spaced"
+    );
+    assert!(controller
+        .queue
+        .retry_due(&request.input_event_id.to_string()));
+    controller.queue.close().await;
+}
+
 #[tokio::test]
 async fn saturated_capacity_queues_durably_then_dispatches_exactly_once() {
     let f = fixture().await;
@@ -540,6 +730,8 @@ fn core_owned_intents_wait_for_a_reconciliation_instead_of_being_withdrawn() {
         format!("source-continuation:{event}:retry1"),
         format!("ledger-window:{event}"),
         format!("ledger-window:{event}:retry1"),
+        format!("whatsapp-ingress:{}:window", "a".repeat(64)),
+        format!("mcp-window:{event}"),
     ] {
         assert!(
             matches!(

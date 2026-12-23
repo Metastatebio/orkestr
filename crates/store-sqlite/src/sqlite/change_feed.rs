@@ -54,6 +54,7 @@ struct FeedState {
     raised_signals: RaisedSignalCache,
     inbox: Mutex<HashMap<ConversationId, watch::Sender<()>>>,
     acceptance: watch::Sender<()>,
+    window_intents: watch::Sender<()>,
     born: Instant,
     /// Milliseconds after `born` of the last counted commit, plus one (zero:
     /// none yet).
@@ -94,6 +95,7 @@ impl Default for ChangeFeed {
                 raised_signals: RaisedSignalCache::default(),
                 inbox: Mutex::default(),
                 acceptance: watch::channel(()).0,
+                window_intents: watch::channel(()).0,
                 born: Instant::now(),
                 last: AtomicU64::default(),
                 cut_released: Mutex::default(),
@@ -146,6 +148,16 @@ impl ChangeFeed {
     /// Also used when the server installs the local handle for an active window.
     pub fn wake_acceptance(&self) {
         self.state.acceptance.send_replace(());
+    }
+    /// Wakes after a committed input queued its own execution window.
+    pub fn subscribe_window_intents(&self) -> watch::Receiver<()> {
+        self.state.window_intents.subscribe()
+    }
+
+    /// Call after the commit returned: the dispatcher reads the queue at once,
+    /// and a commit hook would announce a row its reader cannot see yet.
+    pub(crate) fn wake_window_intents(&self) {
+        self.state.window_intents.send_replace(());
     }
     /// Records that this process released `event` from a release cut's hold
     /// (after the release committed).
