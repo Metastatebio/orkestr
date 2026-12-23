@@ -338,6 +338,13 @@ struct Destination {
     detail: String,
 }
 
+/// A name as the page shows it: the browser drops outer spaces and shows a run
+/// of them as one. Case is ignored as well.
+fn shown_name(name: &str) -> String {
+    let words: Vec<_> = name.split_whitespace().collect();
+    words.join(" ").to_lowercase()
+}
+
 fn destinations(entries: &[SidebarEntry], search: &str, now_ms: i64) -> Vec<Destination> {
     let wanted = search.trim().to_lowercase();
     let chats = || {
@@ -367,8 +374,7 @@ fn destinations(entries: &[SidebarEntry], search: &str, now_ms: i64) -> Vec<Dest
             }
             let same_name: Vec<_> = chats()
                 .filter(|(other, other_id)| {
-                    *other_id != id
-                        && other.name.trim().to_lowercase() == entry.name.trim().to_lowercase()
+                    *other_id != id && shown_name(&other.name) == shown_name(&entry.name)
                 })
                 .map(|(_, other_id)| other_id)
                 .collect();
@@ -492,6 +498,16 @@ mod tests {
         let found = destinations(&entries, "", 1_000_000);
         assert!(found[0].detail.ends_with(&format!("id {a}")));
         assert!(found[1].detail.ends_with(&format!("id {twin}")));
+        // The browser shows a run of spaces as one.
+        let entries = [
+            chat(a, "Ops East", json!({})),
+            chat(b, " Ops \t East", json!({})),
+            chat(c, "OpsEast", json!({})),
+        ];
+        let found = destinations(&entries, "", 1_000_000);
+        assert!(found[0].detail.ends_with("id 11111111"));
+        assert!(found[1].detail.ends_with("id 22222222"));
+        assert!(!found[2].detail.contains("id "));
     }
 
     fn alert(id: &str, opened: i64) -> OperatorAlert {

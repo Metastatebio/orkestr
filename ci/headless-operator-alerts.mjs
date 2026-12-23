@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { A } from './headless-workspace-mock.mjs';
+import { A, B } from './headless-workspace-mock.mjs';
 import { createLive, pushChanged } from './headless-live-channel-mock.mjs';
 
 const PATH = '/api/v2/operator-alerts';
@@ -9,6 +9,7 @@ export async function operatorAlerts({ page, state, origin, phone }) {
   const priorChannel = state.liveChannel;
   const priorAlerts = state.operatorAlerts;
   const priorItems = state.ledgerItems;
+  const priorEntries = state.sidebarEntries;
   // A response awaiting validation remains unresolved in the request list.
   state.ledgerItems = priorItems.map(item => item.request.short_ref === 'R-2'
     ? { ...item, request: { ...item.request, state: 'response_received' } } : item);
@@ -140,6 +141,28 @@ export async function operatorAlerts({ page, state, origin, phone }) {
     await page.evaluate(() => { location.hash = '#ledger/alerts'; });
     await page.waitForSelector('.operator-alert-group .operator-alert');
 
+    // Two chats whose names the browser shows alike: the ids tell them apart,
+    // and the text goes to the one that was picked.
+    state.sidebarEntries = (entry, at) => [entry(`v2:${A}`, 'Ops East', at - 1000), entry(`v2:${B}`, 'Ops  East', at - 1000)];
+    await page.reload({ waitUntil: 'domcontentloaded' });
+    await page.waitForSelector('.operator-alert-group .inbox-send');
+    await page.$eval('.operator-alert-group .inbox-send', node => node.click());
+    await page.waitForFunction(() => document.querySelectorAll('.inbox-chats li').length === 2);
+    const rows = await page.$$eval('.inbox-chats li button', nodes => nodes.map(node =>
+      [node.querySelector('.inbox-chat-name').innerText, node.querySelector('.inbox-chat-detail').innerText]));
+    assert.deepEqual(rows.map(([name]) => name), ['Ops East', 'Ops East'], 'both look the same');
+    for (const [index, id] of [A, B].entries()) assert.ok([id, id.slice(0, 8)].includes(rows[index][1].split('id ').at(-1)), rows[index][1]);
+    assert.notEqual(rows[0][1], rows[1][1]);
+    await page.$eval('.inbox-chats li:nth-of-type(2) button', node => node.click());
+    await page.waitForFunction(id => location.hash.includes(id) &&
+      document.querySelector('#composer')?.value.startsWith('From my Orkestr inbox: '), {}, B);
+    assert.equal(posts(), priorPosts, 'nothing is sent');
+    await page.$eval('#composer', node => { node.value = ''; node.dispatchEvent(new Event('input', { bubbles: true })); });
+    state.sidebarEntries = priorEntries;
+    await page.evaluate(() => { location.hash = '#ledger/alerts'; });
+    await page.reload({ waitUntil: 'domcontentloaded' });
+    await page.waitForSelector('.operator-alert-group .operator-alert');
+
     if (phone) {
       const viewport = page.viewport();
       for (const width of [390, 320]) {
@@ -173,5 +196,6 @@ export async function operatorAlerts({ page, state, origin, phone }) {
     state.liveChannel = priorChannel;
     state.operatorAlerts = priorAlerts;
     state.ledgerItems = priorItems;
+    state.sidebarEntries = priorEntries;
   }
 }
