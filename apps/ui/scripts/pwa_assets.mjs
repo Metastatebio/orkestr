@@ -175,11 +175,21 @@ const REMOVE_WORKERS = `    navigator.serviceWorker.getRegistrations().then((all
     if (self.caches) caches.keys().then((keys) => Promise.all(keys.filter((key) => key.startsWith('orkestr-ui-')).map((key) => caches.delete(key)))).catch(() => {});`;
 // A page that can be installed and nothing more: no worker, no notifications. Its
 // files are immutable, so a worker's cache would add nothing. A worker this site
-// registered earlier, with any notification subscription, is removed.
+// registered earlier is removed with its notification subscription. It would keep
+// controlling the open page, so that page loads once more, without it.
 export const INSTALL_ONLY = `(() => {
 ${KEEP_PROMPT}
-  if (!('serviceWorker' in navigator)) return;
-${REMOVE_WORKERS}
+  const workers = navigator.serviceWorker;
+  if (!workers) return;
+  if (self.caches) caches.keys().then((keys) => Promise.all(keys.filter((key) => key.startsWith('orkestr-ui-')).map((key) => caches.delete(key)))).catch(() => {});
+  const unsubscribe = async (worker) => (await worker.pushManager?.getSubscription())?.unsubscribe();
+  const remove = async (worker) => {
+    await Promise.race([unsubscribe(worker).catch(() => {}), new Promise((done) => setTimeout(done, 3000))]);
+    return worker.unregister();
+  };
+  workers.getRegistrations().then((all) => Promise.all(all.map(remove))).then((removed) => {
+    if (workers.controller && removed.includes(true)) location.reload();
+  }).catch(() => {});
 })();`;
 // Service workers need a secure context (https or 127.0.0.1); elsewhere the page simply runs without one.
 // ?nosw=1 (or a bundle built with the worker off) unregisters every worker of this
@@ -218,6 +228,17 @@ ${REMOVE_WORKERS}
 })();`;
 }
 export const REGISTER = registerScript(true);
+
+// The static site's copy of a bundle file. The bundle itself is the one Core serves,
+// with its worker and notification code; the static copy has neither.
+export function staticCopy(name, bytes) {
+  if (name === 'sw.js') return Buffer.from(tombstoneWorker());
+  if (name !== 'index.html') return bytes;
+  let page = bytes.toString();
+  for (const script of [registerScript(true), registerScript(false)]) page = page.split(script).join(INSTALL_ONLY);
+  if (/needs-you|sw\.js|\.register\(/.test(page)) throw new Error('unknown worker code in index.html');
+  return Buffer.from(page);
+}
 
 export function writeAssets(directory, jsVersion, wasmVersion, enabled = workerEnabled()) {
   writeFileSync(join(directory, 'manifest.json'), JSON.stringify(manifest(), null, 1) + '\n', {flag: 'wx'});

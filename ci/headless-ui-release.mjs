@@ -39,6 +39,24 @@ try{
     await page.setCookie({name:'synthetic-owner',value:'public-test-cookie',url:proxy.origin,path:'/api',httpOnly:true});
     return page;
   }
+  // A browser that used the page with the worker: two open tabs under its control.
+  async function retiresTheEarlierWorker(){
+    const tabs=[await page(),await page()];
+    for(const tab of tabs){await tab.goto(proxy.origin,{waitUntil:'load'});await tab.evaluate(()=>{globalThis.earlierPage=true;});}
+    await tabs[0].evaluate(async()=>{await navigator.serviceWorker.register('/sw.js',{scope:'/'});});
+    for(const tab of tabs)await tab.waitForFunction(()=>navigator.serviceWorker.controller?.scriptURL.endsWith('/sw.js'));
+    const loads=()=>proxy.state.requests.filter(r=>r.path==='/'&&r.method==='GET').length,before=loads();
+    await tabs[0].reload({waitUntil:'load'}).catch(()=>{});
+    const free=async()=>!navigator.serviceWorker.controller&&(await navigator.serviceWorker.getRegistrations()).length===0;
+    const deadline=Date.now()+20000;
+    while(!await tabs[0].evaluate(free).catch(()=>false)){assert.ok(Date.now()<deadline,'the earlier worker still controls the reopened page');await new Promise(resolve=>setTimeout(resolve,50));}
+    await tabs[0].waitForSelector('#main');
+    await new Promise(resolve=>setTimeout(resolve,1500));
+    assert.ok(await tabs[0].evaluate(free));
+    assert.ok(loads()-before<=3,'it loads once more, not again and again');
+    assert.equal(await tabs[1].evaluate(async()=>globalThis.earlierPage&&(await navigator.serviceWorker.getRegistrations()).length),0,'nothing is left to notify from the other tab');
+    for(const tab of tabs)await tab.close();
+  }
   const first=await page();
   const mainHold={path:snapshots[0].plan.asset_prefix+'orkestr_v2_ui.js',seen:latch(),resume:latch()};proxy.state.mainHold=mainHold;
   holds.push(mainHold);
@@ -102,6 +120,7 @@ try{
   assert.equal((await fetch(proxy.origin+'/_ui/'+('0'.repeat(64))+'/missing.js')).status,404);
   await uiBuildNotice({page:last,proxy,loaded:snapshots[0].plan.release_id,next:snapshots[1].plan.release_id});
   if(process.env.SCREENSHOT_DIR){await mkdir(process.env.SCREENSHOT_DIR,{recursive:true});await first.screenshot({path:join(process.env.SCREENSHOT_DIR,'ui-release-old-A-after-rollback.png')});await second.screenshot({path:join(process.env.SCREENSHOT_DIR,'ui-release-retained-B.png')});}
+  await retiresTheEarlierWorker();
   assert.deepEqual(errors,[]);
   console.log('Mounted UI A -> B -> rollback passed; retained imports/upload and one synthetic API input; fixed fixture process');
 }finally{

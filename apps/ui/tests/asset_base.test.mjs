@@ -19,7 +19,7 @@ import {readFileSync, mkdtempSync, readdirSync, rmSync} from 'node:fs';
 import {tmpdir} from 'node:os';
 import {join as joinPath} from 'node:path';
 import vm from 'node:vm';
-import {crc32, HEAD, icon, INSTALL_ONLY, manifest, NOTICE_BODY, NOTICE_TITLE, REGISTER, registerScript, serviceWorker, THEME, tombstoneWorker, workerEnabled, writeAssets} from '../scripts/pwa_assets.mjs';
+import {crc32, HEAD, icon, INSTALL_ONLY, manifest, NOTICE_BODY, NOTICE_TITLE, REGISTER, registerScript, serviceWorker, staticCopy, THEME, tombstoneWorker, workerEnabled, writeAssets} from '../scripts/pwa_assets.mjs';
 import {createHash, webcrypto} from 'node:crypto';
 const version = bytes => createHash('sha256').update(bytes).digest('hex').slice(0, 16);
 const RELEASE_A = {js: Buffer.from('release A js'), wasm: Buffer.from('release A wasm')};
@@ -111,7 +111,7 @@ test('after a rollback the old worker never serves its release for the restored 
   assert.deepEqual([...stores.keys()], [a.key]);
   assert.equal(await fire(a, {method: 'GET', url: at(`orkestr_v2_ui.js?v=${JS}`)}), 'release A js');
 });
-test('an install-only page registers nothing and removes an earlier worker and its caches', async () => {
+test('an install-only page registers nothing and retires an earlier worker with its subscription', async () => {
   const result = await page(INSTALL_ONLY);
   assert.deepEqual(result.calls.register, []);
   assert.equal(result.calls.unregistered, 2);
@@ -120,7 +120,32 @@ test('an install-only page registers nothing and removes an earlier worker and i
   result.listeners.beforeinstallprompt({preventDefault: () => { prevented = true; }});
   assert.ok(prevented && result.window.__orkestrInstall, 'the install prompt is kept');
   assert.deepEqual((await page(INSTALL_ONLY, {worker: false})).calls.register, []);
-  assert.ok(!/push|needs-you|notification|sw\.js|\bregister\(/i.test(INSTALL_ONLY), 'no notification code');
+  assert.ok(!/needs-you|notification|sw\.js|\bregister\(|\bsubscribe\(/i.test(INSTALL_ONLY), 'no worker or notification code');
+  // The page the old worker still controls loads once more; any other does not.
+  for (const [controller, removes, reloads] of [[true, true, 1], [false, true, 0], [true, false, 0], [true, null, 0]]) {
+    const calls = [];
+    const registration = {pushManager: {getSubscription: async () => ({unsubscribe: async () => { calls.push('unsubscribe'); throw new Error('offline'); }})},
+      unregister: async () => { calls.push('unregister'); return removes; }};
+    vm.runInNewContext(INSTALL_ONLY, {window: {addEventListener() {}}, self: {}, setTimeout, Promise,
+      location: {reload: () => calls.push('reload')},
+      navigator: {serviceWorker: {controller: controller ? {} : null, getRegistrations: async () => removes === null ? [] : [registration]}}});
+    await new Promise(resolve => setTimeout(resolve, 20));
+    assert.deepEqual(calls, [...(removes === null ? [] : ['unsubscribe', 'unregister']), ...Array(reloads).fill('reload')]);
+  }
+});
+test('the static copy of a bundle has no worker and no notification code', async () => {
+  for (const enabled of [true, false]) {
+    const copy = staticCopy('index.html', Buffer.from(`<html>${HEAD}<script>${registerScript(enabled)}</script></html>`)).toString();
+    assert.equal(copy, `<html>${HEAD}<script>${INSTALL_ONLY}</script></html>`);
+  }
+  assert.throws(() => staticCopy('index.html', Buffer.from(REGISTER.replace('needsYou(40)', 'needsYou(41)'))), /unknown worker code/);
+  assert.equal(staticCopy('sw.js', Buffer.from(serviceWorker(JS, WASM))).toString(), tombstoneWorker());
+  assert.ok(!/push|notification/i.test(tombstoneWorker()));
+  const script = Buffer.from('code');
+  assert.equal(staticCopy('orkestr_v2_ui.js', script), script);
+  // Settings asks the server nothing about notifications there.
+  const win = {document: {querySelector: name => name === 'meta[name="orkestr-ui-assets"]' && {}}, fetch: () => assert.fail('no request')};
+  assert.equal(await pushState(win), 'disabled');
 });
 test('an unreachable server during installation caches nothing', async () => {
   const w = worker('down');
@@ -174,9 +199,8 @@ async function page(script, {search = '', secure = true, worker = true} = {}) {
   const caches = {keys: async () => [...stores.keys()], delete: async key => stores.delete(key)};
   const listeners = {};
   const window = {isSecureContext: secure, addEventListener: (type, fn) => { listeners[type] = fn; }};
-  vm.runInNewContext(script, {navigator, location: {search}, window, self: {caches}, caches, URLSearchParams, Promise});
-  await new Promise(resolve => setImmediate(resolve));
-  await new Promise(resolve => setImmediate(resolve));
+  vm.runInNewContext(script, {navigator, location: {search}, window, self: {caches}, caches, URLSearchParams, Promise, setTimeout});
+  await new Promise(resolve => setTimeout(resolve, 20));
   return {calls, caches: [...stores.keys()], listeners, window};
 }
 test('the page registers the worker only in a secure context and unless ?nosw=1', async () => {
