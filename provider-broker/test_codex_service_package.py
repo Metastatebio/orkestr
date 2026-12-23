@@ -1,4 +1,5 @@
 """Explicit root run: protected dummy package, fixed synthetic ELF, local IPC."""
+import io
 import json
 import os
 from pathlib import Path
@@ -105,16 +106,23 @@ class PushEnvironmentTests(unittest.TestCase):
                 self.assertEqual(push_environment(), configured)
                 self.assertEqual({k: stub.environment()[k] for k in configured}, configured)
 
-    def test_unusable_values_are_refused(self):
-        for value in ("", "1", "true", "ON", "on "):
-            with self.subTest(value=value), patch.dict(os.environ, {PUSH_ENV: value}, clear=True):
-                with self.assertRaisesRegex(Refused, "push_switch"):
-                    push_environment()
-        for value in ("", "owner@example.test", "mailto:owner", "http://example.test", "https://", "https://a b", "https://localhost", "https://10.0.0.1",
-                      "https://example.test/" + "a" * 200):
-            with self.subTest(value=value), patch.dict(os.environ, {PUSH_CONTACT_ENV: value}, clear=True):
-                with self.assertRaisesRegex(Refused, "push_contact"):
-                    push_environment()
+    def test_settings_are_ignored_while_push_is_off(self):
+        for switch in ({}, {PUSH_ENV: "off"}, {PUSH_ENV: ""}):
+            for contact in ("", "nonsense", "https://orkestr.example.test"):
+                with self.subTest(switch=switch, contact=contact), patch("sys.stderr", io.StringIO()) as log, \
+                        patch.dict(os.environ, {**switch, PUSH_CONTACT_ENV: contact}, clear=True):
+                    self.assertEqual((push_environment(), log.getvalue()), ({}, ""))
+
+    def test_an_unusable_setting_is_reported_and_leaves_push_off(self):
+        cases = [({PUSH_ENV: value}, "push_switch") for value in ("1", "true", "ON", "on ")]
+        cases += [({PUSH_ENV: "on", PUSH_CONTACT_ENV: value}, "push_contact") for value in
+                  ("", "owner@example.test", "mailto:owner", "http://example.test", "https://", "https://a b",
+                   "https://localhost", "https://10.0.0.1", "https://example.test/" + "a" * 200)]
+        for configured, code in cases:
+            with self.subTest(configured=configured), patch("sys.stderr", io.StringIO()) as log, \
+                    patch.dict(os.environ, configured, clear=True):
+                self.assertEqual(push_environment(), {})
+                self.assertEqual(log.getvalue(), "ALERT orkestr-v2-manager %s_invalid; starting without notifications\n" % code)
 
 
 class TrustedOriginTests(unittest.TestCase):

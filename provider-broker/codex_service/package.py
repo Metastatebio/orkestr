@@ -4,6 +4,7 @@ import json
 import os
 import re
 import stat
+import sys
 
 from codex_bounded.configuration import BROKER, ISOLATION, MODULES, HOSTS
 from codex_bounded.trust import digest, metadata, private, protected, system_dependency
@@ -106,17 +107,23 @@ ACCESS_LOG_ENV = "ORKESTR_V2_ACCESS_LOG"
 
 
 def push_environment():
-    """The unit's notification settings, checked here so a typo is refused by name."""
-    environment = {}
-    if PUSH_ENV in os.environ:
-        environment[PUSH_ENV] = os.environ[PUSH_ENV]
-        require(environment[PUSH_ENV] in ("on", "off"), "push_switch")
-    if PUSH_CONTACT_ENV in os.environ:
-        environment[PUSH_CONTACT_ENV] = contact = os.environ[PUSH_CONTACT_ENV]
-        require(len(contact) <= 200 and contact.isascii() and
-                re.fullmatch(r"mailto:[^\s@]+@[^\s@]+|https://([a-z0-9-]+\.)+[a-z][a-z0-9-]*(:[0-9]+)?(/\S*)?", contact) is not None,
-                "push_contact")
-    return environment
+    """The unit's notification settings, only while push is on.
+
+    Notifications are optional: an unusable setting is reported and leaves them
+    off, and it never keeps the server from starting.
+    """
+    switch, contact = os.environ.get(PUSH_ENV), os.environ.get(PUSH_CONTACT_ENV)
+    if switch in (None, "", "off"):
+        return {}
+    try:
+        require(switch == "on", "push_switch")
+        require(contact is None or len(contact) <= 200 and contact.isascii() and
+                re.fullmatch(r"mailto:[^\s@]+@[^\s@]+|https://([a-z0-9-]+\.)+[a-z][a-z0-9-]*(:[0-9]+)?(/\S*)?",
+                             contact) is not None, "push_contact")
+    except Refused as error:
+        sys.stderr.write("ALERT orkestr-v2-manager %s_invalid; starting without notifications\n" % error)
+        return {}
+    return {PUSH_ENV: switch, **({PUSH_CONTACT_ENV: contact} if contact is not None else {})}
 
 
 def live_map_path(value):
