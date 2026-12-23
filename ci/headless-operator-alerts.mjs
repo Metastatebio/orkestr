@@ -58,7 +58,7 @@ export async function operatorAlerts({ page, state, origin, phone }) {
     const row = (name, source, severity, lastSeen, actionItem, state = 'firing') => ({
       id: name, name, source, severity, action_item: actionItem, state, title,
       case_id: '#C-1', what: 'Synthetic alert detail', link: 'https://example.invalid/alert',
-      count: 3, first_seen: now - 60_000, last_seen: lastSeen,
+      count: 3, first_seen: lastSeen - 60_000, last_seen: lastSeen,
       resolved_at: state === 'resolved' ? lastSeen : null, updated_ms: lastSeen,
     });
     const first = row('newest', 'synthetic:dev', 'warn', now, true);
