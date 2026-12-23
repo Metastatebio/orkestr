@@ -1,0 +1,11 @@
+{
+  "claude_runs": ["claude", "claude_continuation", "claude_fast"],
+  "fast_runs": ["fast", "fast_bootstrap", "fast_continuity", "fast_eligibility", "fast_pool", "fast_session"],
+  "deep": ["deep_slot_gates", "deep_slots"],
+  "supervision": ["supervisor_heartbeat", "supervisor_lease", "supervisor_lease_tests", "liveness"],
+  "workers": ["worker", "worker_continuation", "worker_retirement", "retirement"],
+  "windows": ["window_roles", "window_task", "beta_window", "group"],
+  "managed": ["managed_observation", "managed_tools", "desk_tools", "native_attach"],
+  "runs": ["session", "steering", "stopping", "run_status", "inbox_wait", "admission", "provider_policy", "host_pressure", "budget"],
+  "setup": ["bootstrap", "config", "config_tests", "directory", "workspace"]
+}

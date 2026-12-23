@@ -1,0 +1,71 @@
+diff --git a/apps/server/README.md b/apps/server/README.md
+index 842cb1597..8435dddb7 100644
+--- a/apps/server/README.md
++++ b/apps/server/README.md
+@@ -23,6 +23,12 @@ Core: the local HTTP API (machine Bearer and browser cookie authentication), own
+ | `src/push/`, `src/whatsapp/` | Browser push and WhatsApp chat integration |
+ | `src/deploy/`, `src/status/`, `src/legacy/` | Startup, release control, live status and V1 links |
+ 
++`src/owned_execution/` keeps its files in role folders (`runs/`, `setup/`, `fast_runs/`,
++`claude_runs/`, `deep/`, `managed/`, `supervision/`, `windows/`, `workers/`). The
++folders group files only: each module keeps its path under `owned_execution`, set
++with `#[path]` in `src/owned_execution.rs`. In `src/window_runtime/`, a module's
++child files live in the folder named after it.
++
+ ## Depends on / used by
+ 
+ Depends on: `orkestr-runtime`, `orkestr-v2-store-sqlite`, `orkestr-v2-application`, `orkestr-v2-contracts`, `orkestr-v2-mail-reader`, `orkestr-v2-restricted`. Used by: `apps/ui` (HTTP only), `packaging/`, `provider-broker/`, `compat/`.
+diff --git a/crates/store-sqlite/README.md b/crates/store-sqlite/README.md
+index 23ac4ecac..cb67501c4 100644
+--- a/crates/store-sqlite/README.md
++++ b/crates/store-sqlite/README.md
+@@ -20,6 +20,11 @@ The authoritative SQLite adapter for Core state: conversations, posts, attachmen
+ | `src/notification/`, `src/whatsapp/` | Alerts, push subscriptions and WhatsApp conversation identity |
+ | `src/sqlite/`, `src/history_import/` | Database opening and diagnostics, change feeds and historical import |
+ 
++`src/ledger/` and `src/production_runtime/` keep their files in topic folders, for
++example `ledger/requests/`, `ledger/system_tests/` and `production_runtime/timers/`.
++The folders group files only: each module keeps its path, set with `#[path]` in
++`src/ledger/mod.rs` and `src/production_runtime.rs`.
++
+ `src/sqlite/delivery_evidence.rs` serves fixed read-only queries for the two
+ delivery watchers over their sealed external evidence mounts.
+ 
+diff --git a/crates/store-sqlite/src/ledger/system/system_admit.rs b/crates/store-sqlite/src/ledger/system/system_admit.rs
+index e70f2a34c..aa6898262 100644
+--- a/crates/store-sqlite/src/ledger/system/system_admit.rs
++++ b/crates/store-sqlite/src/ledger/system/system_admit.rs
+@@ -1,6 +1,6 @@
+ //! Admission of a due system continuation.
+ 
+-// Only the timer supervisor's pass calls this (`production_runtime/ledger_system.rs`),
++// Only the timer supervisor's pass calls this (`production_runtime/timers/ledger_system.rs`),
+ // inside its own `BEGIN IMMEDIATE` transaction, which also admits the input and queues
+ // the Core-owned `ledger-window:` intent. Here: the gate and the ledger's own records
+ // of the outcome. The input is a system input (key `ledger-system:<id>`, origin
+diff --git a/crates/store-sqlite/src/ledger/system/system_gate.rs b/crates/store-sqlite/src/ledger/system/system_gate.rs
+index 540ca1e88..be0274989 100644
+--- a/crates/store-sqlite/src/ledger/system/system_gate.rs
++++ b/crates/store-sqlite/src/ledger/system/system_gate.rs
+@@ -26,7 +26,7 @@ pub(crate) struct Facts {
+     /// The owner's execution-window queue has no room.
+     pub queue_full: bool,
+     /// A release cut this process accepted (ORK-902) still holds inputs of
+-    /// the conversation (`production_runtime/ledger_system.rs`).
++    /// the conversation (`production_runtime/timers/ledger_system.rs`).
+     pub held_by_cut: bool,
+     pub goal_completion_enabled: bool,
+     pub now: i64,
+diff --git a/crates/store-sqlite/src/production_runtime/workspace/fence_custody_tests/setup_attestation.rs b/crates/store-sqlite/src/production_runtime/workspace/fence_custody_tests/setup_attestation.rs
+index f80db7da3..8627764f2 100644
+--- a/crates/store-sqlite/src/production_runtime/workspace/fence_custody_tests/setup_attestation.rs
++++ b/crates/store-sqlite/src/production_runtime/workspace/fence_custody_tests/setup_attestation.rs
+@@ -2,7 +2,7 @@
+ use super::*;
+ use std::time::Instant;
+ 
+-/// The server's readiness budget for one setup (owned_execution/bootstrap.rs).
++/// The server's readiness budget for one setup (owned_execution/setup/bootstrap.rs).
+ const READINESS_BUDGET: Duration = Duration::from_secs(15);
+ /// Fewer fences than one real readiness handshake makes: the broker open,
+ /// then a flush, a poll and an enqueue for each of initialize, initialized,

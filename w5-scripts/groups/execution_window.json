@@ -1,0 +1,7 @@
+{
+  "handoff": ["provider_handoff", "provider_handoff_migration_fixture", "provider_handoff_status", "handoff_context", "handoff_cut", "provider_choice", "switching"],
+  "native": ["native_attach", "native_reset"],
+  "inputs": ["queue", "queue_snapshot", "queue_tests", "refused_input"],
+  "retirement": ["retired_context", "closed_retirement", "retired_process_tests", "retired_revalidation_tests", "restored_continuation"],
+  "policy": ["operator_policy", "policy_successors", "credential", "password_rotation_tests", "guard"]
+}

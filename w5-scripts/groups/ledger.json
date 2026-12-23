@@ -1,0 +1,14 @@
+{
+  "bindings": ["bind", "binding", "binding_pass", "binding_text", "binding_web", "rebind", "whatsapp_binding"],
+  "dispositions": ["disposition", "disposition_goal", "disposition_record", "disposition_rollback", "disposition_validate", "disposition_wait"],
+  "goal_tracking": ["goals", "goal_completion", "goal_completion_fence", "goal_recovery", "goal_recovery_evidence", "whatsapp_goals"],
+  "requests": ["request", "request_adoption", "request_link", "request_publish", "request_source", "request_source_rollback", "respond", "staged_question", "answer_notice", "needs_you_chat"],
+  "system": ["system_admit", "system_gate", "system_inputs", "system_limits"],
+  "tasks": ["task_center", "task_intake", "task_links", "task_owner", "task_rollback", "task_status", "task_wait_label", "task_whatsapp", "unassigned_work"],
+  "work_flow": ["thread_work", "work", "work_contract", "work_turn", "current_work", "continue_web", "continuous", "iteration_setup"],
+  "binding_tests": ["tests_bind", "tests_binding", "tests_binding_approval", "tests_binding_edits", "tests_binding_provenance", "tests_binding_rules", "tests_rebind", "tests_rebind_hold", "tests_rebind_release", "tests_rebind_resume"],
+  "request_tests": ["tests_answer_notice_lifecycle", "tests_request_migration", "tests_request_replies", "tests_request_sources", "tests_respond", "tests_stranded_answer", "tests_wait"],
+  "system_tests": ["tests_system", "tests_system_cut", "tests_system_cut_order", "tests_system_rules", "tests_auth", "tests_control", "tests_coordinator", "tests_cut_pass", "tests_visibility", "tests_migration", "tests_plan", "tests_fixture"],
+  "work_tests": ["tests_continue", "tests_continue_control", "tests_continue_recovery", "tests_continuous", "tests_work", "tests_work_contract", "tests_enrolled_turns", "tests_whatsapp", "tests_whatsapp_pasted"],
+  "task_tests": ["tests_task_center", "tests_task_registration", "tests_tasks", "tests_disposition", "tests_goal_completion", "tests_goals"]
+}

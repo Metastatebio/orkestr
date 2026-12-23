@@ -1,0 +1,55 @@
+diff --git a/docs/operations/agent-prompt-map.md b/docs/operations/agent-prompt-map.md
+index 507929aa7..a3df9354a 100644
+--- a/docs/operations/agent-prompt-map.md
++++ b/docs/operations/agent-prompt-map.md
+@@ -15,10 +15,10 @@ which instructions a running Native session has consumed.
+ 
+ [Single-agent windows](../v2/single-agent-windows.md) describes the default and
+ its acceptance boundaries. Both the
+-[Core configuration](https://github.com/otcan/orkestr/blob/2d7fdea4144ff3890a93c264cc34f78ff2707866/apps/server/src/beta_config.rs)
+-and [adapter configuration](https://github.com/otcan/orkestr/blob/2d7fdea4144ff3890a93c264cc34f78ff2707866/compat/v1_runtime/config.py)
++[Core configuration](https://github.com/otcan/orkestr/blob/2d7fdea4144ff3890a93c264cc34f78ff2707866/v2/apps/server/src/beta_config.rs)
++and [adapter configuration](https://github.com/otcan/orkestr/blob/2d7fdea4144ff3890a93c264cc34f78ff2707866/v2/compat/v1_runtime/config.py)
+ default `legacy_companions` to `false`. The
+-[adapter freezes single-agent handling](https://github.com/otcan/orkestr/blob/2d7fdea4144ff3890a93c264cc34f78ff2707866/compat/v1_runtime/execution_mode.py)
++[adapter freezes single-agent handling](https://github.com/otcan/orkestr/blob/2d7fdea4144ff3890a93c264cc34f78ff2707866/v2/compat/v1_runtime/execution_mode.py)
+ for newly admitted inputs. Keeping old Fast launcher inventory or changing a
+ reply-visibility setting does not enable a companion.
+ 
+@@ -32,12 +32,12 @@ switch, not a normal user flow or an automatic fallback.
+ 
+ | Layer | What it supplies | Exact public source |
+ | --- | --- | --- |
+-| Provider turn wrapper | The primary agent's supplied text passes through unchanged; there is no separate fixed primary business prompt in this wrapper. The retained Fast constant applies only to the legacy Fast role. | [`turn_text` and legacy constant](https://github.com/otcan/orkestr/blob/2d7fdea4144ff3890a93c264cc34f78ff2707866/crates/orkestr-runtime/src/execution.rs), [Claude turn](https://github.com/otcan/orkestr/blob/2d7fdea4144ff3890a93c264cc34f78ff2707866/crates/orkestr-runtime/src/execution/claude_lifecycle.rs) |
+-| Per-conversation rules | An optional binding `instructions_path` adds a leading instruction to read the selected private file. Its content hash identifies the version. The adapter freezes the composed input for retries. | [Exact rule line and loader](https://github.com/otcan/orkestr/blob/2d7fdea4144ff3890a93c264cc34f78ff2707866/compat/v1_runtime/instructions.py), [intake composition](https://github.com/otcan/orkestr/blob/2d7fdea4144ff3890a93c264cc34f78ff2707866/compat/v1_runtime/intake.py) |
+-| Original input and dispatch context | Task text, attachment references and any grouped-input framing are composed into the committed dispatch. Grouping messages is not spawning more agents. | [Dispatch selection](https://github.com/otcan/orkestr/blob/2d7fdea4144ff3890a93c264cc34f78ff2707866/crates/store-sqlite/src/production_runtime/dispatch.rs), [grouped input](https://github.com/otcan/orkestr/blob/2d7fdea4144ff3890a93c264cc34f78ff2707866/crates/store-sqlite/src/production_runtime/deep_groups.rs) |
+-| Input-origin labels | Owner, agent and external inputs receive distinct labels and notes. Origin does not grant authority. The agent-origin note still includes caution about consequential requests. | [`NOTES` and `compose`](https://github.com/otcan/orkestr/blob/2d7fdea4144ff3890a93c264cc34f78ff2707866/compat/v1_runtime/local_inputs.py) |
+-| Managed tool descriptions | Available tool schemas and descriptions provide additional instructions. The retained Root-request description still says “protected owner review”; listing it here does not change its wording or permissions. | [Tool descriptions](https://github.com/otcan/orkestr/blob/2d7fdea4144ff3890a93c264cc34f78ff2707866/provider-broker/codex_service/managed_http.py) |
+-| Provider and workspace instructions | The selected Native Codex or Claude runtime supplies its own instructions and consumes supported workspace instructions. Those provider-owned instructions and an installation's private files are not reproduced by this map. | [Codex profile selection](https://github.com/otcan/orkestr/blob/2d7fdea4144ff3890a93c264cc34f78ff2707866/provider-broker/codex_service/profile.py), [Claude profile selection](https://github.com/otcan/orkestr/blob/2d7fdea4144ff3890a93c264cc34f78ff2707866/provider-broker/claude_connector.py) |
++| Provider turn wrapper | The primary agent's supplied text passes through unchanged; there is no separate fixed primary business prompt in this wrapper. The retained Fast constant applies only to the legacy Fast role. | [`turn_text` and legacy constant](https://github.com/otcan/orkestr/blob/2d7fdea4144ff3890a93c264cc34f78ff2707866/v2/crates/orkestr-runtime/src/execution.rs), [Claude turn](https://github.com/otcan/orkestr/blob/2d7fdea4144ff3890a93c264cc34f78ff2707866/v2/crates/orkestr-runtime/src/execution/claude_lifecycle.rs) |
++| Per-conversation rules | An optional binding `instructions_path` adds a leading instruction to read the selected private file. Its content hash identifies the version. The adapter freezes the composed input for retries. | [Exact rule line and loader](https://github.com/otcan/orkestr/blob/2d7fdea4144ff3890a93c264cc34f78ff2707866/v2/compat/v1_runtime/instructions.py), [intake composition](https://github.com/otcan/orkestr/blob/2d7fdea4144ff3890a93c264cc34f78ff2707866/v2/compat/v1_runtime/intake.py) |
++| Original input and dispatch context | Task text, attachment references and any grouped-input framing are composed into the committed dispatch. Grouping messages is not spawning more agents. | [Dispatch selection](https://github.com/otcan/orkestr/blob/2d7fdea4144ff3890a93c264cc34f78ff2707866/v2/crates/store-sqlite/src/production_runtime/dispatch.rs), [grouped input](https://github.com/otcan/orkestr/blob/2d7fdea4144ff3890a93c264cc34f78ff2707866/v2/crates/store-sqlite/src/production_runtime/deep_groups.rs) |
++| Input-origin labels | Owner, agent and external inputs receive distinct labels and notes. Origin does not grant authority. The agent-origin note still includes caution about consequential requests. | [`NOTES` and `compose`](https://github.com/otcan/orkestr/blob/2d7fdea4144ff3890a93c264cc34f78ff2707866/v2/compat/v1_runtime/local_inputs.py) |
++| Managed tool descriptions | Available tool schemas and descriptions provide additional instructions. The retained Root-request description still says “protected owner review”; listing it here does not change its wording or permissions. | [Tool descriptions](https://github.com/otcan/orkestr/blob/2d7fdea4144ff3890a93c264cc34f78ff2707866/v2/provider-broker/codex_service/managed_http.py) |
++| Provider and workspace instructions | The selected Native Codex or Claude runtime supplies its own instructions and consumes supported workspace instructions. Those provider-owned instructions and an installation's private files are not reproduced by this map. | [Codex profile selection](https://github.com/otcan/orkestr/blob/2d7fdea4144ff3890a93c264cc34f78ff2707866/v2/provider-broker/codex_service/profile.py), [Claude profile selection](https://github.com/otcan/orkestr/blob/2d7fdea4144ff3890a93c264cc34f78ff2707866/v2/provider-broker/claude_connector.py) |
+ 
+ The per-conversation loader emits this generic line, followed by the original
+ input. The placeholders describe a private installation; they are not bindings:
+@@ -54,7 +54,7 @@ adapter; a source merge alone does not prove rule consumption.
+ 
+ A Worker is an explicit delegated task, not a companion response layer.
+ The task creator supplies its durable `instructions`, scope and budget.
+-[Worker task input validation](https://github.com/otcan/orkestr/blob/2d7fdea4144ff3890a93c264cc34f78ff2707866/crates/store-sqlite/src/production_runtime/worker_tasks/input.rs)
++[Worker task input validation](https://github.com/otcan/orkestr/blob/2d7fdea4144ff3890a93c264cc34f78ff2707866/v2/crates/store-sqlite/src/production_runtime/worker_tasks/input.rs)
+ checks the saved payload and request digest; task-tagged dispatch does not fall
+ back to the parent's message text. The runtime wrapper adds no Fast note to a
+ Worker. Do not assume that the parent's full conversation or private rules are
+@@ -82,7 +82,7 @@ agent. [Internal-context delivery](../v2/internal-context-delivery.md) can suppr
+ a classified machine-input echo while preserving Native progress and final
+ output. Suppression is delivery classification, not a prompt and not evidence
+ that an action completed. The
+-[adapter worker](https://github.com/otcan/orkestr/blob/2d7fdea4144ff3890a93c264cc34f78ff2707866/compat/v1_runtime/worker.py)
++[adapter worker](https://github.com/otcan/orkestr/blob/2d7fdea4144ff3890a93c264cc34f78ff2707866/v2/compat/v1_runtime/worker.py)
+ observes the primary execution role in single-agent mode.
+ 
+ A private communication policy can ask the agent to make a concrete start,

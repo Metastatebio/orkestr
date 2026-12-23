@@ -1,0 +1,111 @@
+{
+  "acceptance_flow": [
+    "acceptance",
+    "auto_acceptance",
+    "acceptance_process_tests",
+    "acceptance_tests",
+    "accepted_results",
+    "accepted_results_tests",
+    "admission",
+    "web_rules"
+  ],
+  "stopping": [
+    "cancellation",
+    "cancellation_tests",
+    "stop",
+    "stop_origin",
+    "stop_tests",
+    "stop_progress_tests",
+    "stopped_metadata",
+    "native_attach_stop_tests",
+    "native_attach_note"
+  ],
+  "fast_lane": [
+    "fast",
+    "fast_continuity",
+    "fast_digest",
+    "fast_rules",
+    "fast_slots",
+    "fast_source",
+    "failed_fast_setup"
+  ],
+  "deep_lane": [
+    "deep_groups",
+    "deep_groups_tests",
+    "continuation_groups",
+    "parallel_deep",
+    "parallel_deep_turns"
+  ],
+  "release_cut": [
+    "cut_release",
+    "cut_release_note",
+    "cut_release_tests",
+    "cut_timer_retry"
+  ],
+  "timers": [
+    "timer_issuer",
+    "timer_schedule",
+    "timer_supervisor",
+    "timer_window",
+    "ledger_system"
+  ],
+  "evidence": [
+    "model_evidence",
+    "model_evidence_tests",
+    "model_migration_tests",
+    "plan_evidence",
+    "observations",
+    "observation_tests"
+  ],
+  "records": [
+    "payloads",
+    "payload_tests",
+    "payload_migration_tests",
+    "metadata",
+    "metadata_diagnostics",
+    "resume_metadata",
+    "writer",
+    "status",
+    "status_projection",
+    "run_updates",
+    "run_updates_tests"
+  ],
+  "inputs": [
+    "held_inputs",
+    "retired_inputs",
+    "stale_inputs",
+    "superseded_source"
+  ],
+  "retirement_flow": [
+    "retirement",
+    "retirement_tests",
+    "terminal_restart",
+    "terminal_retirement",
+    "recovery",
+    "recovery_tests",
+    "readiness"
+  ],
+  "fencing": [
+    "fence",
+    "fence_reason",
+    "leases",
+    "running_renewal",
+    "inspection"
+  ],
+  "fixtures": [
+    "historical_guard_fixture",
+    "ledger_fixture",
+    "test_controls",
+    "process_tests"
+  ],
+  "authority": [
+    "claude_identity",
+    "claude_identity_tests",
+    "desk_login",
+    "managed_operation",
+    "capability",
+    "dispatch",
+    "dispatch_authority",
+    "worker_discovery"
+  ]
+}
