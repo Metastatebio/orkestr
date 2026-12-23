@@ -82,10 +82,7 @@ export function serviceWorker(jsVersion, wasmVersion) {
 // when its SHA-256 starts with the version in its URL: another release's bytes
 // (an upgrade or rollback racing installation) are never stored under this name.
 const CACHE = 'orkestr-ui-${jsVersion}-${wasmVersion}';
-// Registered as /sw.js?assets=none by a page that loads its files from a static
-// release namespace: those are immutable already, so nothing is cached here.
-const FILES = new URL(self.location.href).searchParams.get('assets') === 'none' ? [] :
-  [['./orkestr_v2_ui.js?v=${jsVersion}', '${jsVersion}'], ['./orkestr_v2_ui_bg.wasm?v=${wasmVersion}', '${wasmVersion}']];
+const FILES = [['./orkestr_v2_ui.js?v=${jsVersion}', '${jsVersion}'], ['./orkestr_v2_ui_bg.wasm?v=${wasmVersion}', '${wasmVersion}']];
 const URLS = new Set(FILES.map(([file]) => new URL(file, self.location.href).href));
 async function verified(file, version) {
   const response = await fetch(file, {cache: 'no-store', credentials: 'same-origin'});
@@ -171,15 +168,25 @@ self.addEventListener('activate', (event) => {
 export const HEAD = `<link rel="manifest" href="/manifest.json" crossorigin="use-credentials"><meta name="theme-color" content="${THEME}">` +
   `<link rel="apple-touch-icon" href="/icon-180.png"><meta name="apple-mobile-web-app-capable" content="yes">` +
   `<meta name="mobile-web-app-capable" content="yes"><meta name="apple-mobile-web-app-title" content="Orkestr">`;
+const KEEP_PROMPT = `  // Keep the browser's install prompt for Settings > This device (src/install_hint.mjs).
+  window.addEventListener('beforeinstallprompt', (event) => { event.preventDefault(); window.__orkestrInstall = event; });
+  window.addEventListener('appinstalled', () => { window.__orkestrInstall = null; });`;
+const REMOVE_WORKERS = `    navigator.serviceWorker.getRegistrations().then((all) => Promise.all(all.map((r) => r.unregister()))).catch(() => {});
+    if (self.caches) caches.keys().then((keys) => Promise.all(keys.filter((key) => key.startsWith('orkestr-ui-')).map((key) => caches.delete(key)))).catch(() => {});`;
+// A page that can be installed and nothing more: no worker, no notifications. Its
+// files are immutable, so a worker's cache would add nothing. A worker this site
+// registered earlier, with any notification subscription, is removed.
+export const INSTALL_ONLY = `(() => {
+${KEEP_PROMPT}
+  if (!('serviceWorker' in navigator)) return;
+${REMOVE_WORKERS}
+})();`;
 // Service workers need a secure context (https or 127.0.0.1); elsewhere the page simply runs without one.
 // ?nosw=1 (or a bundle built with the worker off) unregisters every worker of this
 // site and deletes the UI caches instead of registering.
-// `worker` is the script to register: a static release page passes /sw.js?assets=none.
-export function registerScript(enabled = true, worker = '/sw.js') {
+export function registerScript(enabled = true) {
   return `(() => {
-  // Keep the browser's install prompt for Settings > This device (src/install_hint.mjs).
-  window.addEventListener('beforeinstallprompt', (event) => { event.preventDefault(); window.__orkestrInstall = event; });
-  window.addEventListener('appinstalled', () => { window.__orkestrInstall = null; });
+${KEEP_PROMPT}
   // After a "needs you" notification (the push carries nothing): ask the
   // server, as the signed-in owner, which conversation waits, and open it.
   // Before sign-in the answer is 401, so it asks again for two minutes.
@@ -204,11 +211,10 @@ export function registerScript(enabled = true, worker = '/sw.js') {
     if (event.data && event.data.type === 'orkestr-needs-you') needsYou(40);
   });
   if (${enabled ? "new URLSearchParams(location.search).get('nosw') === '1'" : 'true'}) {
-    navigator.serviceWorker.getRegistrations().then((all) => Promise.all(all.map((r) => r.unregister()))).catch(() => {});
-    if (self.caches) caches.keys().then((keys) => Promise.all(keys.filter((key) => key.startsWith('orkestr-ui-')).map((key) => caches.delete(key)))).catch(() => {});
+${REMOVE_WORKERS}
     return;
   }
-  if (window.isSecureContext) navigator.serviceWorker.register(${JSON.stringify(worker)}, {scope: '/'}).catch(() => {});
+  if (window.isSecureContext) navigator.serviceWorker.register('/sw.js', {scope: '/'}).catch(() => {});
 })();`;
 }
 export const REGISTER = registerScript(true);

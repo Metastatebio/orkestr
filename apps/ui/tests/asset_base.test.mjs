@@ -19,7 +19,7 @@ import {readFileSync, mkdtempSync, readdirSync, rmSync} from 'node:fs';
 import {tmpdir} from 'node:os';
 import {join as joinPath} from 'node:path';
 import vm from 'node:vm';
-import {crc32, HEAD, icon, manifest, NOTICE_BODY, NOTICE_TITLE, REGISTER, registerScript, serviceWorker, THEME, tombstoneWorker, workerEnabled, writeAssets} from '../scripts/pwa_assets.mjs';
+import {crc32, HEAD, icon, INSTALL_ONLY, manifest, NOTICE_BODY, NOTICE_TITLE, REGISTER, registerScript, serviceWorker, THEME, tombstoneWorker, workerEnabled, writeAssets} from '../scripts/pwa_assets.mjs';
 import {createHash, webcrypto} from 'node:crypto';
 const version = bytes => createHash('sha256').update(bytes).digest('hex').slice(0, 16);
 const RELEASE_A = {js: Buffer.from('release A js'), wasm: Buffer.from('release A wasm')};
@@ -55,9 +55,9 @@ function server(release, calls = []) {
     return new Response(body, {headers: {'Content-Type': path.endsWith('.wasm') ? 'application/wasm' : 'text/javascript'}});
   };
 }
-function worker(release, jsVersion = JS, wasmVersion = WASM, stores = new Map([['orkestr-ui-old', new Map()], ['other-app', new Map()]]), href = 'https://example.test/sw.js') {
+function worker(release, jsVersion = JS, wasmVersion = WASM, stores = new Map([['orkestr-ui-old', new Map()], ['other-app', new Map()]])) {
   const listeners = {}, calls = [];
-  const self = {location: {href}, addEventListener: (type, fn) => { listeners[type] = fn; }, skipWaiting: async () => {}, clients: {claim: async () => {}}};
+  const self = {location: {href: 'https://example.test/sw.js'}, addEventListener: (type, fn) => { listeners[type] = fn; }, skipWaiting: async () => {}, clients: {claim: async () => {}}};
   const caches = {
     open: async key => { if (!stores.has(key)) stores.set(key, new Map()); const map = stores.get(key);
       return {put: async (url, response) => { map.set(url, response); }, match: async url => map.get(url)}; },
@@ -111,14 +111,16 @@ test('after a rollback the old worker never serves its release for the restored 
   assert.deepEqual([...stores.keys()], [a.key]);
   assert.equal(await fire(a, {method: 'GET', url: at(`orkestr_v2_ui.js?v=${JS}`)}), 'release A js');
 });
-test('a static release page gets a worker that downloads, caches and answers nothing', async () => {
-  const w = worker(RELEASE_A, JS, WASM, new Map(), 'https://example.test/sw.js?assets=none');
-  await lifecycle(w, 'install');
-  assert.deepEqual(w.calls, []);
-  assert.equal(await fire(w, {method: 'GET', url: at(`orkestr_v2_ui.js?v=${JS}`)}), undefined);
-  assert.ok(w.listeners.push, 'notifications still work');
-  const result = await page(registerScript(true, '/sw.js?assets=none'));
-  assert.equal(JSON.stringify(result.calls.register), JSON.stringify([['/sw.js?assets=none', {scope: '/'}]]));
+test('an install-only page registers nothing and removes an earlier worker and its caches', async () => {
+  const result = await page(INSTALL_ONLY);
+  assert.deepEqual(result.calls.register, []);
+  assert.equal(result.calls.unregistered, 2);
+  assert.deepEqual(result.caches, ['other-app']);
+  let prevented = false;
+  result.listeners.beforeinstallprompt({preventDefault: () => { prevented = true; }});
+  assert.ok(prevented && result.window.__orkestrInstall, 'the install prompt is kept');
+  assert.deepEqual((await page(INSTALL_ONLY, {worker: false})).calls.register, []);
+  assert.ok(!/push|needs-you|notification|sw\.js|\bregister\(/i.test(INSTALL_ONLY), 'no notification code');
 });
 test('an unreachable server during installation caches nothing', async () => {
   const w = worker('down');

@@ -5,7 +5,7 @@ import {dirname,isAbsolute,join,resolve} from 'node:path';
 import {pathToFileURL} from 'node:url';
 import {backendProfile,canonical,compatible,encoded,keys,requirements,sha,source,validateManifest} from './release_contract.mjs';
 import {inventory,readFile} from './release_files.mjs';
-import {HEAD,registerScript} from './pwa_assets.mjs';
+import {HEAD,INSTALL_ONLY} from './pwa_assets.mjs';
 
 export async function createManifest(bundle,uiSource,backendSources,required){
   source(uiSource);requirements(required);
@@ -18,7 +18,7 @@ export function bootstrap(manifest,id){
   validateManifest(manifest);
   if(!/^[0-9a-f]{64}$/.test(id))throw Error('invalid UI release identity');
   const base=`/_ui/${id}/`,module=manifest.entrypoints.module,wasm=manifest.entrypoints.wasm;
-  return Buffer.from(`<!doctype html>\n<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, interactive-widget=resizes-content"><meta name="orkestr-ui-assets" content="${base}"><meta name="orkestr-ui-build" content="${id}"><title>Orkestr</title>${HEAD}</head>\n<body><div id="main"></div><script type="module">import init from '${base}${module}?v=${manifest.assets[module].sha256.slice(0,16)}'; await init({module_or_path: '${base}${wasm}?v=${manifest.assets[wasm].sha256.slice(0,16)}'});</script><script>${registerScript(true,'/sw.js?assets=none')}</script></body></html>\n`);
+  return Buffer.from(`<!doctype html>\n<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, interactive-widget=resizes-content"><meta name="orkestr-ui-assets" content="${base}"><meta name="orkestr-ui-build" content="${id}"><title>Orkestr</title>${HEAD}</head>\n<body><div id="main"></div><script type="module">import init from '${base}${module}?v=${manifest.assets[module].sha256.slice(0,16)}'; await init({module_or_path: '${base}${wasm}?v=${manifest.assets[wasm].sha256.slice(0,16)}'});</script><script>${INSTALL_ONLY}</script></body></html>\n`);
 }
 export async function prepareSnapshot({bundle,manifest,approvedBackend,observedBackend,output}){
   validateManifest(manifest);backendProfile(approvedBackend);backendProfile(observedBackend);

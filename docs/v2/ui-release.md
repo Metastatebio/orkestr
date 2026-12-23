@@ -107,9 +107,9 @@ Do not infer production behavior from the synthetic proxy fixture.
 The private profile must route only `/`, `/index.html` and the fixed versioned
 namespace to public snapshots. API/auth/cookie/CSRF/SSE and origin/CSP policy
 remain with their existing handlers. Unknown names are 404, never an SPA or
-filesystem fallback. The page is installable, so the profile must also send `/manifest.json`, `/sw.js`
-and the four `/icon-*.png` files to the backend; the worker registered as
-`/sw.js?assets=none` caches nothing. Root HTML revalidates; content-addressed asset URLs may be
+filesystem fallback. The page is installable, so the profile must also send `/manifest.json` and the
+four `/icon-*.png` files to the backend. It registers no service worker and
+removes one an earlier page of this site registered. Root HTML revalidates; content-addressed asset URLs may be
 immutable. GET, HEAD, conditional requests, MIME, nosniff, representation-specific
 ETags and gzip must remain correct through the actual proxy.
 
