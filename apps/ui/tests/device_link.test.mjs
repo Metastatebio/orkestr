@@ -217,6 +217,8 @@ for (const [event, endpoint] of [['pagehide', 'qr'], ['sign-out', 'pair-code'], 
       const other = await page.browser().newPage();
       await other.goto(state.url);
       await other.evaluate(() => localStorage.setItem('orkestr:browser-sign-out', 'signed-out'));
+      // Puppeteer's waitForFunction polls on animation frames, which can pause in a background tab.
+      await page.bringToFront();
       await page.waitForFunction(() => document.querySelector('#status').textContent.startsWith('Sign in'));
     } else {
       await page.select('#bridge', 'other');
