@@ -153,9 +153,9 @@ impl Store {
         finish_evidence(tx, Some(send), outcome).await
     }
 
-    /// The attachment of an exact, terminally unsent attempt. Uncertainty
+    /// The file name of an exact, terminally unsent attempt. Uncertainty
     /// and policy-withdrawn parts cannot produce a not-sent message.
-    pub async fn whatsapp_unsent_file_action(
+    pub async fn whatsapp_unsent_file_name(
         &self,
         peer: &SenderPeer,
         route: &SendScope,
@@ -164,8 +164,8 @@ impl Store {
     ) -> Result<Option<String>> {
         let mut tx = self.pool.begin().await.map_err(db)?;
         current_peer(&mut tx, peer, false).await?;
-        sqlx::query_scalar(
-            "SELECT s.action_json FROM whatsapp_sends s
+        sqlx::query(
+            "SELECT s.action_json,f.* FROM whatsapp_sends s
              JOIN whatsapp_send_files f USING(send_id)
              JOIN whatsapp_send_attempts a USING(send_id)
              JOIN whatsapp_egress_bindings b USING(binding_id)
@@ -184,7 +184,9 @@ impl Store {
         .bind(peer.epoch)
         .fetch_optional(&mut *tx)
         .await
-        .map_err(db)
+        .map_err(db)?
+        .map(|row| super::queue::source_file_name(&row))
+        .transpose()
     }
 
     /// Keep early observations and match only an exact account/chat/provider id.

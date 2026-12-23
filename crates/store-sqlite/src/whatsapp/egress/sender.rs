@@ -404,6 +404,28 @@ const DUE_UNKNOWNS: &str = "FROM whatsapp_sends s JOIN whatsapp_sender_accounts 
                      WHERE evidence_id='unknown-released:' || s.send_id)";
 
 impl Store {
+    /// The binding a post about an unconfirmed file belongs to and whether
+    /// it is enabled; `None` for any other post of the conversation.
+    pub async fn whatsapp_file_post_binding(
+        &self,
+        conversation: &str,
+        request_key: &str,
+    ) -> Result<Option<(String, bool)>> {
+        let Some(send_id) = request_key.strip_prefix(super::queue::FILE_UNCONFIRMED_POST) else {
+            return Ok(None);
+        };
+        sqlx::query_as(
+            "SELECT b.binding_id,b.enabled FROM whatsapp_sends s
+             JOIN whatsapp_egress_bindings b USING(binding_id)
+             WHERE s.send_id=? AND s.conversation_id=?",
+        )
+        .bind(send_id)
+        .bind(conversation)
+        .fetch_optional(&self.pool)
+        .await
+        .map_err(db)
+    }
+
     pub async fn release_due_whatsapp_unknowns(&self) -> Result<()> {
         // Most ticks need no writer. Repeat the test under the write lock.
         let due: bool = sqlx::query_scalar(&format!("SELECT EXISTS(SELECT 1 {DUE_UNKNOWNS})"))
@@ -418,6 +440,23 @@ impl Store {
         record_unknown_releases(&mut tx, None).await?;
         tx.commit().await.map_err(db)
     }
+}
+
+/// The original name of the file `send_id` carries, if it carries one.
+async fn send_file_name(
+    tx: &mut sqlx::Transaction<'_, sqlx::Sqlite>,
+    send_id: &str,
+) -> Result<Option<String>> {
+    sqlx::query(
+        "SELECT s.action_json,f.* FROM whatsapp_sends s
+         JOIN whatsapp_send_files f USING(send_id) WHERE s.send_id=?",
+    )
+    .bind(send_id)
+    .fetch_optional(&mut **tx)
+    .await
+    .map_err(db)?
+    .map(|row| super::queue::source_file_name(&row))
+    .transpose()
 }
 
 async fn record_unknown_releases(
@@ -438,7 +477,19 @@ async fn record_unknown_releases(
     .map_err(db)?;
     let now = crate::conversation_resources::now_ms().max(1);
     for row in rows {
-        let key = format!("unknown-released:{}", row.get::<&str, _>("send_id"));
+        let send_id: &str = row.get("send_id");
+        let key = format!("unknown-released:{send_id}");
+        let (post_key, text) = match send_file_name(tx, send_id).await? {
+            Some(name) => (
+                format!("{}{send_id}", super::queue::FILE_UNCONFIRMED_POST),
+                super::queue::file_unconfirmed_line(&name),
+            ),
+            None => (
+                key.clone(),
+                "WhatsApp could not confirm one earlier reply. Later replies can continue."
+                    .to_owned(),
+            ),
+        };
         sqlx::query(
             "INSERT INTO whatsapp_send_evidence(evidence_id,account_id,chat_id,observed_epoch,
               attempt_id,kind,outcome,observation_json,observed_ms,received_ms)
@@ -457,8 +508,8 @@ async fn record_unknown_releases(
             tx,
             row.get("owner_id"),
             row.get("conversation_id"),
-            &key,
-            "WhatsApp could not confirm one earlier reply. Later replies can continue.",
+            &post_key,
+            &text,
             now,
         )
         .await

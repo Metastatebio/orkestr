@@ -31,6 +31,20 @@ descriptor and opaque content reference. Each byte response requires the
 current sender epoch, exact in-flight attempt and descriptor. Core checks
 file length and digest again before releasing the bytes.
 
+WhatsApp Web refuses SVG uploads. Core sends an SVG or SVGZ file (by media
+type or extension) as the document `<name>.zip` with the unchanged file
+inside. The archive depends only on the file's name and bytes. The send
+records the archive's length and digest and the object key of the original.
+Core builds the archive again for each read and checks it against that
+digest. File limits apply to the archive.
+
+A file refused before its upload is named in the chat at once:
+`Not sent on WhatsApp: <name> (could not be sent). It is in the Orkestr app.`
+Once WhatsApp Web was called, a failure does not prove that the file is
+missing. If the send is still unconfirmed when its 15-minute hold ends, the
+chat the file was sent to gets
+`May not have arrived on WhatsApp: <name>. It is in the Orkestr app.`
+
 ## Activation gate
 
 The leaf can lose its correlated send result after the provider has accepted

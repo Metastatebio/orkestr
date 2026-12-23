@@ -182,13 +182,30 @@ impl Case {
         manifest_id: Uuid,
         reference_id: Uuid,
     ) -> String {
-        let digest = format!("{:x}", Sha256::digest(MEDIA));
+        self.export_file(
+            manifest_id,
+            reference_id,
+            ("fixture.txt", "text/plain"),
+            MEDIA,
+        )
+        .await
+    }
+
+    /// Import `bytes` as an agent attachment and write its delivery copy.
+    pub async fn export_file(
+        &self,
+        manifest_id: Uuid,
+        reference_id: Uuid,
+        (filename, media_type): (&str, &str),
+        bytes: &[u8],
+    ) -> String {
+        let digest = format!("{:x}", Sha256::digest(bytes));
         let source = AttachmentReference {
             reference_id: Uuid::new_v4(),
             message_id: None,
-            filename: "fixture.txt".into(),
-            media_type: "text/plain".into(),
-            byte_length: MEDIA.len() as u64,
+            filename: filename.into(),
+            media_type: media_type.into(),
+            byte_length: bytes.len() as u64,
             sha256: digest.clone(),
             state: AttachmentState::Available,
         };
@@ -202,7 +219,7 @@ impl Case {
                 &self.owner,
                 &self.conversation,
                 &AttachmentImportRequest {
-                    request_key: format!("{AGENT_ATTACHMENT_REQUEST_PREFIX}fixture"),
+                    request_key: format!("{AGENT_ATTACHMENT_REQUEST_PREFIX}{filename}"),
                     source: AttachmentBundle {
                         manifest: AttachmentManifest {
                             schema_version: 1,
@@ -213,7 +230,7 @@ impl Case {
                         },
                         contents: vec![AttachmentContent {
                             reference_id: source.reference_id,
-                            bytes: MEDIA.to_vec(),
+                            bytes: bytes.to_vec(),
                         }],
                     },
                     target_manifest: AttachmentManifest {
@@ -232,8 +249,9 @@ impl Case {
             .await
             .unwrap();
         let export = self.root.join(self.conversation.to_string());
-        std::fs::create_dir(&export).unwrap();
-        std::fs::write(export.join(format!("{digest}.txt")), MEDIA).unwrap();
+        std::fs::create_dir_all(&export).unwrap();
+        let extension = filename.rsplit_once('.').unwrap().1.to_lowercase();
+        std::fs::write(export.join(format!("{digest}.{extension}")), bytes).unwrap();
         agent_attachment_marker(manifest_id, target.reference_id, &target.filename)
     }
 

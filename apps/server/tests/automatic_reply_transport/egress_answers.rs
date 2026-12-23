@@ -696,3 +696,66 @@ async fn reply_files_follow_the_text_in_the_same_output() {
     assert_eq!(files, 1);
     c.cleanup().await;
 }
+
+/// The observer prepares an SVG's archive while it queues the reply; a file
+/// of any other type keeps its name, type and digest.
+#[tokio::test]
+async fn an_svg_reply_file_is_queued_as_a_zip_document() {
+    let c = Case::new(true).await;
+    let scope = send_scope(&c.provision_whatsapp().await);
+    let svg = c
+        .export_file(
+            uuid::Uuid::new_v4(),
+            uuid::Uuid::new_v4(),
+            ("chart.svg", "image/svg+xml"),
+            b"<svg/>",
+        )
+        .await;
+    let ordinary = c.export_attachment().await;
+    let mut policy = BindingPolicy::new(relay(), 0);
+    policy.attachments = true;
+    let mut driver = binding(&c, scope, policy, None);
+    driver.export_root = Some(&c.root);
+    let view = ReplayView::default();
+    accepted_input(
+        &view,
+        "6a0e0c1a-0000-4000-8000-000000000004",
+        &format!("Two files.\n{svg}\n{ordinary}"),
+    );
+    let now = 1_800_000_010_000;
+    // The second pass replays the first with a fresh observer.
+    for _ in 0..2 {
+        let mut state = ObserverState::default();
+        let report = observer::drive_binding(&driver, &view, &mut state, now, now)
+            .await
+            .unwrap();
+        assert!(report.errors.is_empty(), "{report:?}");
+    }
+    let mut db = SqliteConnection::connect_with(
+        &SqliteConnectOptions::new().filename(c.root.join("core.sqlite3")),
+    )
+    .await
+    .unwrap();
+    let files: Vec<(String, String, i64)> = sqlx::query_as(
+        "SELECT json_extract(action_json,'$.attachment.filename'),
+                json_extract(action_json,'$.attachment.media_type'),byte_length
+         FROM whatsapp_sends JOIN whatsapp_send_files USING(send_id) ORDER BY sequence",
+    )
+    .fetch_all(&mut db)
+    .await
+    .unwrap();
+    db.close().await.unwrap();
+    let zipped = 6 + 98 + 2 * "chart.svg".len() as i64;
+    assert_eq!(
+        files,
+        vec![
+            ("chart.svg.zip".into(), "application/zip".into(), zipped),
+            (
+                "fixture.txt".into(),
+                "text/plain".into(),
+                super::MEDIA.len() as i64
+            ),
+        ]
+    );
+    c.cleanup().await;
+}

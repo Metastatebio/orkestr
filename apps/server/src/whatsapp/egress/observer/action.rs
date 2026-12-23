@@ -144,7 +144,12 @@ pub async fn enqueue_with_files(
                 parts.extend(documents.file_part(output, &effect).await?);
             } else {
                 let file = &files[index - texts.len() - documents];
-                parts.push(prepared_file_part(&effect, &binding.conversation, file)?);
+                parts.push(prepared_file_part(
+                    binding.export_root,
+                    &effect,
+                    &binding.conversation,
+                    file,
+                )?);
             }
         }
         let input = binding
