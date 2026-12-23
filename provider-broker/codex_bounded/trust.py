@@ -1,10 +1,8 @@
 """Protected metadata and process identities; never read provider credentials."""
-import errno
 import hashlib
 import json
 import os
 from pathlib import Path
-import signal
 import stat
 import time
 
@@ -139,63 +137,14 @@ def read_small(path):
         os.close(fd)
 
 
-# Bounded wait for a process caught halfway through its reap.
-_PIN_TRIES = 20
-
-
 def process(pid):
     try:
         path = "/proc/%s" % pid
         fields = read_small(path + "/stat").decode().rsplit(")", 1)[1].split()
-        found = {"pid": pid, "ppid": int(fields[1]), "start": int(fields[19]),
-                 "uid": os.stat(path).st_uid}
+        return {"pid": pid, "ppid": int(fields[1]), "start": int(fields[19]),
+                "uid": os.stat(path).st_uid}
     except (OSError, ValueError, IndexError):
         return None
-    return _root_answer(found) if found["uid"] == 0 else found
-
-
-def _root_answer(found):
-    """Whether uid 0 is the process's own, or the kernel's answer for a task
-    reaped during the stat (it reports uid 0 then, without an error).
-
-    A pidfd names one process for good. If that process is still unreaped
-    after the uid and start time were read, its pid could not have passed to
-    another in between, so both are its own: a replacement under the pid is
-    returned and judged as itself. Returns None only on ESRCH from a pidfd
-    call, which proves that no process holds the pid or that its holder was
-    reaped. A failed /proc read proves nothing (ENOENT can come from a live
-    task): `found` stands then, uid 0 included, and the caller refuses it."""
-    pid, holder = found["pid"], None
-    try:
-        for attempt in range(_PIN_TRIES):
-            try:
-                holder = os.pidfd_open(pid, 0)
-                break
-            except OSError as error:
-                if error.errno == errno.ESRCH:
-                    return None
-                # EINVAL: halfway through its reap, or not a process at all.
-                if error.errno != errno.EINVAL or attempt == _PIN_TRIES - 1:
-                    return found
-                time.sleep(0.0005)
-        try:
-            uid = os.stat("/proc/%s" % pid).st_uid
-            fields = read_small("/proc/%s/stat" % pid).decode().rsplit(")", 1)[1].split()
-            current = {"pid": pid, "ppid": int(fields[1]), "start": int(fields[19]), "uid": uid}
-        except (OSError, ValueError, IndexError):
-            current = found
-        try:
-            signal.pidfd_send_signal(holder, 0)
-        except ProcessLookupError:
-            return None
-        except PermissionError:
-            pass  # Alive, and another user's.
-        except OSError:
-            return found
-        return current
-    finally:
-        if holder is not None:
-            os.close(holder)
 
 
 def exists(identity):

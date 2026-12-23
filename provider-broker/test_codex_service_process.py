@@ -143,11 +143,11 @@ class ProcessTests(unittest.TestCase):
         self.addCleanup(children.close)
         return children
 
-    def bound_parent(self, children, reaps=False):
+    def bound_parent(self, children):
         # The bound broker starts one long-lived descendant (a host command).
         self.entry.write_text("import os,signal,subprocess,time\nos.kill(os.getpid(),signal.SIGSTOP)\n"
                               "child=subprocess.Popen(['/usr/bin/sleep','30'])\n"
-                              + ("child.wait()\n" if reaps else "") + "time.sleep(30)\n")
+                              "time.sleep(30)\n")
         child = self.spawn()
         identity = process(child.pid)
         self.assertTrue(children.bind(child.pid, identity["start"], time.monotonic() + 2))
@@ -157,100 +157,66 @@ class ProcessTests(unittest.TestCase):
             time.sleep(0.005)
         return child, int(Path(f"/proc/{child.pid}/task/{child.pid}/children").read_text().split()[0])
 
-    def test_a_task_reaped_during_the_uid_read_is_gone_not_a_root_descendant(self):
-        """2026-12-23: the kernel answers uid 0 for a task reaped during the
-        stat of its /proc directory, and one such helper ended a whole turn."""
-        import codex_bounded.trust as trust
-        child, grandchild = self.bound_parent(self.children, reaps=True)
-        real, directory, start = os.stat, "/proc/%d" % grandchild, process(grandchild)["start"]
+    def uid_zero(self, pid, before=lambda: None):
+        """The kernel answers uid 0 for `pid`; `before` runs just ahead."""
+        import codex_service.ownership as ownership
+        self.package.uid = 65534 if os.getuid() == 0 else os.getuid()
+        real = ownership.process
 
-        def reaped_during_stat(path, *args, **kwargs):
-            if path != directory:
-                return real(path, *args, **kwargs)
-            os.kill(grandchild, signal.SIGKILL)
-            deadline = time.monotonic() + 5
-            while time.monotonic() < deadline:
-                try:
-                    if trust.read_small(directory + "/stat").decode().rsplit(")", 1)[1].split()[19] != str(start):
-                        break
-                except OSError:
-                    break
+        def view(asked):
+            identity = real(asked)
+            if identity is not None and asked == pid:
+                before()
+                identity["uid"] = 0
+            elif identity is not None:
+                identity["uid"] = self.package.uid
+            return identity
+        return unittest.mock.patch.object(ownership, "process", view)
+
+    def test_a_task_reaped_during_the_uid_read_is_not_a_root_descendant(self):
+        """2026-12-23: one such helper ended a whole turn."""
+        self.entry.write_text("import os,signal,subprocess,time\nos.kill(os.getpid(),signal.SIGSTOP)\n"
+                              "child=subprocess.Popen(['/usr/bin/sleep','30'])\nchild.wait()\ntime.sleep(30)\n")
+        child = self.spawn()
+        self.assertTrue(self.children.bind(child.pid, process(child.pid)["start"], time.monotonic() + 2))
+        listing, deadline = Path(f"/proc/{child.pid}/task/{child.pid}/children"), time.monotonic() + 2
+        while not listing.read_text().split():
+            self.assertLess(time.monotonic(), deadline)
+            time.sleep(0.005)
+        helper = int(listing.read_text().split()[0])
+
+        def reap():
+            os.kill(helper, signal.SIGKILL)
+            while Path(f"/proc/{helper}").exists():
+                self.assertLess(time.monotonic(), deadline + 5)
                 time.sleep(0.005)
-            return SimpleNamespace(st_uid=0)
-        with unittest.mock.patch.object(trust.os, "stat", reaped_during_stat):
+        with self.uid_zero(helper, reap):
             self.children.observe()
         self.assertFalse(self.children.uncertain)
         self.assertEqual(self.children.unrecorded, {})
         child.kill()
 
-    def as_root(self, trust, pid):
-        """The kernel names root as the owner of live `pid`."""
-        self.package.uid = 65534 if os.getuid() == 0 else os.getuid()
-        real, directory = os.stat, "/proc/%d" % pid
-        return unittest.mock.patch.object(trust.os, "stat", lambda path, *args, **kwargs: (
-            SimpleNamespace(st_uid=0) if path == directory else real(path, *args, **kwargs)))
-
-    def test_a_live_root_descendant_is_still_refused(self):
-        import codex_bounded.trust as trust
+    def test_a_uid_zero_answer_is_refused_while_its_pid_is_in_use(self):
+        """Live, zombie or a replacement, and after any error but ESRCH."""
+        import codex_service.ownership as ownership
         child, grandchild = self.bound_parent(self.children)
-        with self.as_root(trust, grandchild), self.assertRaisesRegex(Refused, "owned_child_identity"):
-            self.children.observe()
-        self.assertTrue(self.children.uncertain)
+
+        def refused():
+            self.children.uncertain = False
+            with self.assertRaisesRegex(Refused, "owned_child_identity"):
+                self.children.observe()
+            self.assertTrue(self.children.uncertain)
+        with self.uid_zero(grandchild):
+            refused()
+            for code in (errno.EPERM, errno.EINVAL, errno.ENOENT, errno.EMFILE):
+                with self.subTest(code=errno.errorcode[code]), \
+                        unittest.mock.patch.object(ownership.os, "kill", side_effect=OSError(code, "synthetic")):
+                    refused()
+            os.kill(grandchild, signal.SIGKILL)  # Its parent never reaps it.
+            while Path(f"/proc/{grandchild}/stat").read_text().rsplit(")", 1)[1].split()[0] != "Z":
+                time.sleep(0.005)
+            refused()
         child.kill()
-
-    def test_only_proof_of_exit_skips_a_root_descendant(self):
-        """A live process stays refused whatever the second look runs into,
-        an ENOENT from /proc included."""
-        import codex_bounded.trust as trust
-        child, grandchild = self.bound_parent(self.children)
-        real_read, stat = trust.read_small, "/proc/%d/stat" % grandchild
-        failures = [("read", code) for code in (errno.ENOENT, errno.ESRCH, errno.EMFILE, errno.EACCES)]
-        failures += [("pidfd_open", code) for code in (errno.ENOENT, errno.EMFILE, errno.EINVAL, errno.EPERM)]
-        failures += [("pidfd_send_signal", code) for code in (errno.EINVAL, errno.EPERM)]
-        for call, code in failures:
-            reads = []
-
-            def failing(*args, **kwargs):
-                raise OSError(code, os.strerror(code))
-
-            def second_read_fails(path):
-                if path == stat:
-                    reads.append(path)
-                    if len(reads) % 2 == 0:
-                        failing()
-                return real_read(path)
-            target = {"read": (trust, "read_small", second_read_fails), "pidfd_open": (trust.os, call, failing),
-                      "pidfd_send_signal": (trust.signal, call, failing)}[call]
-            with self.subTest(call=call, code=errno.errorcode[code]), self.as_root(trust, grandchild), \
-                    unittest.mock.patch.object(*target):
-                self.assertEqual(trust.process(grandchild)["uid"], 0)
-                self.children.uncertain = False
-                with self.assertRaisesRegex(Refused, "owned_child_identity"):
-                    self.children.observe()
-        child.kill()
-
-    def test_a_replacement_under_the_same_pid_is_judged_as_itself(self):
-        """A reused pid is neither the reaped process nor gone, even when both
-        started in the same clock tick."""
-        import codex_bounded.trust as trust
-        current = process(os.getpid())
-        for start in (current["start"], current["start"] - 1):
-            earlier = dict(current, ppid=current["ppid"] + 1, start=start, uid=0)
-            self.assertEqual(trust._root_answer(earlier), current)
-
-    def test_a_pidfd_reports_a_process_gone_only_once_it_is_reaped(self):
-        """The kernel property the second look rests on."""
-        child = subprocess.Popen(["/usr/bin/sleep", "30"])
-        holder = os.pidfd_open(child.pid, 0)
-        try:
-            child.kill()
-            os.waitid(os.P_PIDFD, holder, os.WEXITED | os.WNOWAIT)
-            signal.pidfd_send_signal(holder, 0)  # A zombie still holds its pid.
-            child.wait(timeout=5)
-            with self.assertRaises(ProcessLookupError):
-                signal.pidfd_send_signal(holder, 0)
-        finally:
-            os.close(holder)
 
     def test_host_descendant_running_as_another_uid_stays_owned(self):
         import codex_service.ownership as ownership
@@ -348,8 +314,6 @@ class ProcessTests(unittest.TestCase):
                         identity["start"] += 1
                     return identity
 
-                # The walk's own pin: as root the uid check would pin as well,
-                # so `_root_answer` is left out below.
                 def pin(pid, flags):
                     if pid == grandchild:
                         state["pinned"] = True
@@ -358,7 +322,6 @@ class ProcessTests(unittest.TestCase):
                     return real_open(pid, flags)
                 with unittest.mock.patch.object(ownership, "process", view), \
                         unittest.mock.patch.object(trust, "process", view), \
-                                                unittest.mock.patch.object(trust, "_root_answer", lambda found: found), \
                         unittest.mock.patch.object(ownership.os, "pidfd_open", pin):
                     children.observe()
                 self.assertFalse(children.uncertain, (host, mode))
@@ -384,14 +347,12 @@ class ProcessTests(unittest.TestCase):
                 identity["uid"] = 65534 if os.getuid()==0 else 0  # Alive, same start, another uid.
             return identity
 
-        # The walk's own pin, as above.
         def pin(pid, flags):
             if pid == grandchild:
                 pinned.append(pid)
             return real_open(pid, flags)
         with unittest.mock.patch.object(ownership, "process", view), \
                 unittest.mock.patch.object(trust, "process", view), \
-                                unittest.mock.patch.object(trust, "_root_answer", lambda found: found), \
                 unittest.mock.patch.object(ownership.os, "pidfd_open", pin):
             with self.assertRaisesRegex(Refused, "owned_process_changed"):
                 self.children.observe()
