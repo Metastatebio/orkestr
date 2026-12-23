@@ -71,9 +71,9 @@ export function icon(size, maskable = false) {
   ]);
 }
 
-// Shown when the server cannot say what a push is about (pushes carry no payload).
-export const NOTICE_TITLE = 'Orkestr';
-export const NOTICE_BODY = 'Open Orkestr to see what is new.';
+// The fixed text of every push notification (pushes carry no payload).
+export const NOTICE_TITLE = 'Orkestr needs you';
+export const NOTICE_BODY = 'Open Orkestr to see the alert or approval.';
 
 export function serviceWorker(jsVersion, wasmVersion) {
   if (!VERSION.test(jsVersion) || !VERSION.test(wasmVersion)) throw new Error('bundle versions required');
@@ -112,61 +112,27 @@ self.addEventListener('fetch', (event) => {
   if (request.method !== 'GET' || !URLS.has(request.url)) return;
   event.respondWith(caches.open(CACHE).then((cache) => cache.match(request.url)).then((hit) => hit || fetch(request)));
 });
-// Web Push is payload-free: its data is never read, so nothing about a
-// conversation passes through a push service. This worker asks its own server,
-// with the owner's sign-in, which chat or alert the push is about. The answer
-// has names only, never message text.
-const PLACE = /^#(?:conversation\\/[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}|ledger\\/alerts)$/;
-async function news() {
-  const response = await Promise.race([
-    fetch('/api/v2/push/needs-you', {credentials: 'same-origin', cache: 'no-store'}),
-    new Promise((_, reject) => setTimeout(() => reject(new Error('timeout')), 8000)),
-  ]);
-  const body = response.ok ? await response.json() : null;
-  const items = body && Array.isArray(body.items) ? body.items : [];
-  // Everything the latest push announced, and any approval still waiting.
-  const latest = Math.max(0, ...items.map((item) => Number(item.pushed_ms) || 0));
-  return items.filter((item) => item.kind === 'approval' || item.pushed_ms === latest).map((item) => {
-    const alert = item.kind === 'alert';
-    const place = alert ? '#ledger/alerts' : '#conversation/' + item.conversation_id;
-    const name = typeof item.name === 'string' ? item.name.slice(0, 120) : '';
-    return PLACE.test(place) && {
-      title: (alert ? 'Orkestr alert' : name) || ${JSON.stringify(NOTICE_TITLE)},
-      body: alert ? name : item.kind === 'approval' ? 'Needs your approval.' : item.kind === 'answer' ? 'New answer.' : item.operator ? 'Operator alert.' : 'New message.',
-      tag: 'orkestr-' + (alert ? 'alert-' + item.alert_id : (item.kind === 'approval' ? 'approval-' : 'chat-') + item.conversation_id),
-      data: {place, at: item.at_ms},
-    };
-  }).filter(Boolean).slice(0, 4);
-}
-function show({title, ...options}) {
-  return self.registration.showNotification(title, {...options, renotify: true, icon: new URL('/icon-192.png', self.location.href).href});
-}
-// One notification per chat or alert: newer news replaces it. News still on
-// screen is not shown twice, but every push shows something (browsers require it).
+// Web Push is payload-free: a push only means "Orkestr needs you". Its data is
+// never read, so nothing about a conversation passes through a push service.
+// One tag collapses repeats into a single notification.
 self.addEventListener('push', (event) => {
-  event.waitUntil((async () => {
-    const found = await news().catch(() => []);
-    const fresh = [];
-    for (const notice of found) {
-      const open = await Promise.resolve(self.registration.getNotifications({tag: notice.tag})).catch(() => []);
-      if (!open.some((shown) => shown.data && shown.data.at === notice.data.at)) fresh.push(notice);
-    }
-    if (!fresh.length) fresh.push(found[0] || {title: ${JSON.stringify(NOTICE_TITLE)}, body: ${JSON.stringify(NOTICE_BODY)}, tag: 'orkestr-needs-you'});
-    for (const notice of fresh) await show(notice);
-  })());
+  event.waitUntil(self.registration.showNotification(${JSON.stringify(NOTICE_TITLE)}, {
+    body: ${JSON.stringify(NOTICE_BODY)},
+    tag: 'orkestr-needs-you',
+    renotify: true,
+    icon: new URL('/icon-192.png', self.location.href).href,
+  }));
 });
-// A tap opens its chat (or the alerts) in an open Orkestr window of this
-// origin, or in a new one; it never navigates anywhere else. Without a known
-// place the page asks the server what is waiting.
+// A tap focuses an open Orkestr window of this origin and asks it to show
+// what waits, or opens the app root with ?needs-you=1; it never navigates
+// anywhere else. The page asks the server which conversation that is.
 self.addEventListener('notificationclick', (event) => {
   event.notification.close();
   const origin = new URL(self.location.href).origin;
-  const data = event.notification.data;
-  const place = data && PLACE.test(data.place) ? data.place : null;
   event.waitUntil(self.clients.matchAll({type: 'window', includeUncontrolled: true}).then((windows) => {
     const open = windows.find((client) => new URL(client.url).origin === origin);
-    if (!open) return self.clients.openWindow(origin + (place ? '/' + place : '/?needs-you=1'));
-    open.postMessage(place ? {type: 'orkestr-open', place} : {type: 'orkestr-needs-you'});
+    if (!open) return self.clients.openWindow(origin + '/?needs-you=1');
+    open.postMessage({type: 'orkestr-needs-you'});
     return open.focus();
   }));
 });
@@ -208,7 +174,7 @@ export function registerScript(enabled = true) {
   // Keep the browser's install prompt for Settings > This device (src/install_hint.mjs).
   window.addEventListener('beforeinstallprompt', (event) => { event.preventDefault(); window.__orkestrInstall = event; });
   window.addEventListener('appinstalled', () => { window.__orkestrInstall = null; });
-  // After a notification that could not say what it is about: ask the
+  // After a "needs you" notification (the push carries nothing): ask the
   // server, as the signed-in owner, what waits, and open it.
   // Before sign-in the answer is 401, so it asks again for two minutes.
   const needsYou = (tries) => fetch('/api/v2/push/needs-you', {credentials: 'same-origin', cache: 'no-store'})
@@ -230,10 +196,7 @@ export function registerScript(enabled = true) {
   }
   if (!('serviceWorker' in navigator)) return;
   navigator.serviceWorker.addEventListener?.('message', (event) => {
-    if (!event.data) return;
-    if (event.data.type === 'orkestr-needs-you') needsYou(40);
-    // The worker names one chat of this app or its alerts, nothing else.
-    if (event.data.type === 'orkestr-open' && /^#(?:conversation\\/[0-9a-f-]{36}|ledger\\/alerts)$/.test(event.data.place)) location.hash = event.data.place;
+    if (event.data && event.data.type === 'orkestr-needs-you') needsYou(40);
   });
   if (${enabled ? "new URLSearchParams(location.search).get('nosw') === '1'" : 'true'}) {
     navigator.serviceWorker.getRegistrations().then((all) => Promise.all(all.map((r) => r.unregister()))).catch(() => {});

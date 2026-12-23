@@ -66,7 +66,7 @@ pub use native::{claude_execution, offline_python, owned_children};
 use native::{delegated_process, native_attach, native_attach_http, workspace_exec};
 pub use provider::provider_quota_http;
 use provider::{fast_role_settings_http, provider_payload, provider_policy, provider_sign_in_http};
-pub use push::{push_activity, push_http, push_notify, push_send, push_vapid};
+pub use push::{push_alerts, push_http, push_notify, push_send, push_vapid};
 use runtime::{
     automatic_reply_control, execution, execution_accept, execution_registry,
     fast_run_receipt_http, held_inputs, retired_inputs, run_updates_http, source_intake_http,
@@ -201,7 +201,7 @@ impl AppState {
         self
     }
     /// Trusted startup: the notifiers for approvals ("needs you") and for
-    /// finished answers and operator alerts, only when push is on.
+    /// operator alerts, only when push is on.
     /// Returns whether it was started.
     pub fn start_push_notifier(&self, home: &std::path::Path) -> Result<bool, &'static str> {
         let Some(push) = self.push.clone() else {
@@ -209,8 +209,8 @@ impl AppState {
         };
         let notifier = Arc::new(push_notify::Notifier::new(push_send::Sender::new()?, home));
         tokio::spawn(notifier.run(push.clone(), self.store.clone()));
-        let activity = push_activity::Activity::new(push_send::Sender::new()?, home);
-        tokio::spawn(activity.run(push, self.store.clone()));
+        let alerts = push_alerts::AlertNotifier::new(push_send::Sender::new()?, home);
+        tokio::spawn(alerts.run(push, self.store.clone()));
         Ok(true)
     }
     /// Trusted operator assertion after all unattended consumers use service credentials.
@@ -856,7 +856,6 @@ pub fn router_with_google_catalog(
         .route("/api/v2/browser/devices/{id}",delete(browser_devices::revoke))
         .route("/api/v2/push/vapid-key",get(push_http::vapid_key))
         .route("/api/v2/push/needs-you",get(push_http::needs_you))
-        .route("/api/v2/push/conversations/{id}",get(push_http::mute_status).put(push_http::set_mute))
         .route("/api/v2/push/subscription",get(push_http::status).put(push_http::subscribe).delete(push_http::unsubscribe))
         .route("/api/v2/machine/service-session",post(service_credentials::exchange))
         .route("/api/v2/projects",get(routes::projects).post(routes::create_project))

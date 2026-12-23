@@ -1,10 +1,8 @@
-//! Settings > This device: notifications on this device, and the switch in a
-//! chat's settings that mutes its answers.
+//! Settings > This device: "Notify me when Orkestr needs me" (app lane A3d).
 //! The browser work runs in `push_optin.mjs`. Shown only when the server
 //! offers push (`push_v1`); notification permission is asked only after the
 //! owner taps the button.
 use dioxus::prelude::*;
-use serde_json::{json, Value};
 
 fn script(call: &str) -> String {
     let source = include_str!("push_optin.mjs").replace("export ", "");
@@ -54,12 +52,12 @@ pub fn PushOptIn(csrf: String, onexpired: EventHandler<()>) -> Element {
             h3 { "Notifications" }
             match current.as_str() {
                 "on" => rsx! {
-                    p { "This device gets a notification when a chat has an answer or a message for you, needs your approval, or an operator alert starts. Mute a chat under More → Chat settings." }
+                    p { "This device gets a notification when an operator alert starts or an approval waits for you. It only says that; open Orkestr to see what it is." }
                     button { r#type: "button", disabled: busy(), onclick: act("turnOff"), "Turn off notifications" }
                 },
                 "off" => rsx! {
-                    p { "Get a notification on this device when a chat has an answer or a message for you, needs your approval, or an operator alert starts. It names the chat or alert, never what was written." }
-                    button { r#type: "button", disabled: busy(), onclick: act("turnOn"), "Turn on notifications" }
+                    p { "Get a notification on this device when an operator alert starts or an approval waits for you. It never says what the alert or approval is about." }
+                    button { r#type: "button", disabled: busy(), onclick: act("turnOn"), "Notify me when Orkestr needs me" }
                 },
                 // The store did not answer: the server may or may not have it.
                 // Trying again repeats the same store (no new permission prompt).
@@ -83,73 +81,6 @@ pub fn PushOptIn(csrf: String, onexpired: EventHandler<()>) -> Element {
                     }, "Try again" }
                 },
             }
-        }
-    }
-}
-
-#[derive(serde::Deserialize)]
-struct Mute {
-    muted: bool,
-}
-
-/// One chat's switch, for every device of the owner. Shown only when the
-/// server offers notifications.
-#[component]
-pub fn ChatNotifications(
-    conversation: String,
-    csrf: String,
-    onexpired: EventHandler<()>,
-) -> Element {
-    let path = format!("/api/v2/push/conversations/{conversation}");
-    let mut muted = use_signal(|| None::<bool>);
-    let mut busy = use_signal(|| false);
-    let mut status = use_signal(String::new);
-    let read_path = path.clone();
-    use_future(move || {
-        let path = read_path.clone();
-        async move {
-            match crate::transport::request::<Mute>("GET", &path, Value::Null, "", "").await {
-                Ok(value) => muted.set(Some(value.muted)),
-                Err(error) if error.status == 401 => onexpired.call(()),
-                // 404: this server has notifications off, so there is no switch.
-                Err(_) => {}
-            }
-        }
-    });
-    let Some(current) = muted() else {
-        return rsx! {};
-    };
-    rsx! {
-        section { class: "settings-form chat-notifications", "aria-label": "Notifications",
-            h3 { "Notifications" }
-            label { class: "checkbox",
-                input { id: "settings-notify", r#type: "checkbox", disabled: busy(), checked: !current,
-                    onchange: move |event| {
-                        let wanted = !event.checked();
-                        let (path, csrf) = (path.clone(), csrf.clone());
-                        busy.set(true);
-                        status.set(String::new());
-                        spawn(async move {
-                            let result = crate::transport::request::<Mute>("PUT", &path, json!({"muted": wanted}), &csrf, "").await;
-                            busy.set(false);
-                            match result {
-                                Ok(value) => muted.set(Some(value.muted)),
-                                Err(error) if error.status == 401 => onexpired.call(()),
-                                Err(error) => {
-                                    // Read again and show the stored choice, not the tap.
-                                    muted.set(None);
-                                    let stored = crate::transport::request::<Mute>("GET", &path, Value::Null, "", "").await;
-                                    muted.set(Some(stored.map_or(current, |value| value.muted)));
-                                    status.set(format!("Not confirmed. {}", error.message));
-                                }
-                            }
-                        });
-                    }
-                }
-                "Notify me about answers and messages in this chat"
-            }
-            p { class: "field-help", "On every device with notifications on. Approvals always notify." }
-            if !status().is_empty() { p { role: "status", "{status}" } }
         }
     }
 }

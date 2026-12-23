@@ -239,8 +239,7 @@ async fn serve() -> Result<(), Box<dyn std::error::Error>> {
         orkestr_v2_server::push_http::startup(&store, &home).await?;
         state = state.with_push(push);
     }
-    // Pushes for pending approvals, finished answers and operator alerts;
-    // only when push is on.
+    // Pushes for pending approvals and operator alerts; only when push is on.
     state.start_push_notifier(&home)?;
     // Operator deploy drain: `<home>/deploy-drain.request` pauses admission.
     let deploy_drain = state.deploy_drain();

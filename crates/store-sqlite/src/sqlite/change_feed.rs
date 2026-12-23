@@ -37,6 +37,14 @@ const IGNORED: [&str; 5] = [
     "fixture_run_leases",
 ];
 
+/// Tables whose rows can make the browser notifiers send something.
+const PUSH: [&str; 4] = [
+    "conversation_posts",
+    "operator_alerts",
+    "push_subscriptions",
+    "restricted_approvals",
+];
+
 /// Whether a write to `table` can change what a page shows.
 pub fn counts(table: &str) -> bool {
     !IGNORED.contains(&table)
@@ -54,6 +62,7 @@ struct FeedState {
     raised_signals: RaisedSignalCache,
     inbox: Mutex<HashMap<ConversationId, watch::Sender<()>>>,
     acceptance: watch::Sender<()>,
+    push: watch::Sender<()>,
     born: Instant,
     /// Milliseconds after `born` of the last counted commit, plus one (zero:
     /// none yet).
@@ -94,6 +103,7 @@ impl Default for ChangeFeed {
                 raised_signals: RaisedSignalCache::default(),
                 inbox: Mutex::default(),
                 acceptance: watch::channel(()).0,
+                push: watch::channel(()).0,
                 born: Instant::now(),
                 last: AtomicU64::default(),
                 cut_released: Mutex::default(),
@@ -137,6 +147,12 @@ impl ChangeFeed {
         if let Some(wake) = wake {
             wake.send_replace(());
         }
+    }
+
+    /// A receiver that wakes only after a commit that changed an approval, a
+    /// post, an operator alert or a push subscription.
+    pub fn subscribe_push(&self) -> watch::Receiver<()> {
+        self.state.push.subscribe()
     }
 
     pub fn subscribe_acceptance(&self) -> watch::Receiver<()> {
@@ -190,13 +206,19 @@ impl ChangeFeed {
     ) -> Result<(), sqlx::Error> {
         let pending = Arc::new(AtomicBool::new(false));
         let mut handle = connection.lock_handle().await?;
+        let pending_push = Arc::new(AtomicBool::new(false));
         let updated = pending.clone();
+        let updated_push = pending_push.clone();
         handle.set_update_hook(move |change| {
             if counts(change.table) {
                 updated.store(true, Ordering::Relaxed);
             }
+            if PUSH.contains(&change.table) {
+                updated_push.store(true, Ordering::Relaxed);
+            }
         });
         let committed = pending.clone();
+        let committed_push = pending_push.clone();
         let feed = self.clone();
         handle.set_commit_hook(move || {
             // SQLite calls this only for a transaction that holds the write lock.
@@ -204,13 +226,17 @@ impl ChangeFeed {
             if committed.swap(false, Ordering::Relaxed) {
                 feed.bump();
             }
+            if committed_push.swap(false, Ordering::Relaxed) {
+                feed.state.push.send_replace(());
+            }
             // Never turn the commit into a rollback.
             true
         });
         let feed = self.clone();
         handle.set_rollback_hook(move || {
             feed.state.rollbacks.fetch_add(1, Ordering::Relaxed);
-            pending.store(false, Ordering::Relaxed)
+            pending.store(false, Ordering::Relaxed);
+            pending_push.store(false, Ordering::Relaxed)
         });
         Ok(())
     }
@@ -302,6 +328,34 @@ mod tests {
         let tx = case.store.pool.begin_with("BEGIN IMMEDIATE").await.unwrap();
         tx.rollback().await.unwrap();
         assert_eq!(feed.transactions().rollbacks, start.rollbacks + 1);
+        case.finish().await;
+    }
+
+    #[tokio::test]
+    async fn push_work_wakes_only_for_its_own_tables() {
+        let case = crate::conversation_resources::tests_settings::Case::new().await;
+        let mut work = case.store.changes().subscribe_push();
+        work.borrow_and_update();
+        let chat = case.conversation("push-work").await;
+        assert!(!work.has_changed().unwrap(), "ordinary chat work");
+        let insert = "INSERT INTO conversation_posts(id,owner_id,conversation_id,request_key,author,label,text,after_sequence,created_ms)
+             VALUES('00000000-0000-4000-8000-000000000001',?,?,'key','operator','Synthetic','text',0,1)";
+        let mut tx = case.store.pool.begin().await.unwrap();
+        sqlx::query(insert)
+            .bind(case.owner.to_string())
+            .bind(chat.to_string())
+            .execute(&mut *tx)
+            .await
+            .unwrap();
+        tx.rollback().await.unwrap();
+        assert!(!work.has_changed().unwrap(), "rolled back");
+        sqlx::query(insert)
+            .bind(case.owner.to_string())
+            .bind(chat.to_string())
+            .execute(&case.store.pool)
+            .await
+            .unwrap();
+        assert!(work.has_changed().unwrap());
         case.finish().await;
     }
 

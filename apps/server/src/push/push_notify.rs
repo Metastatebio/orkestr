@@ -9,6 +9,8 @@
 // Delivery state is durable and per approval, in
 // `<home>/push-notifier.json` (atomic replace, mode 0600):
 //
+// - A round runs when a commit touches an approval or a subscription, or when
+//   a retry is due; idle, nothing is read or written.
 // - Every round pages through the approvals still pending (at most `PAGES`
 //   pages of `BATCH`, resuming where the last round stopped and wrapping at
 //   the end), so every pending approval is reached, also one inserted late
@@ -52,7 +54,10 @@ use std::{
     io::Write,
     os::unix::fs::OpenOptionsExt,
     path::{Path, PathBuf},
-    sync::Arc,
+    sync::{
+        atomic::{AtomicI64, Ordering},
+        Arc,
+    },
     time::{Duration, SystemTime, UNIX_EPOCH},
 };
 
@@ -68,9 +73,12 @@ pub const OWNER_QUIET_MS: i64 = 60_000;
 pub const BACKOFF_MS: [i64; 6] = [30_000, 60_000, 120_000, 300_000, 600_000, 1_800_000];
 /// Attempts before the notifier gives up on one approval.
 pub const MAX_ATTEMPTS: u32 = 8;
-/// How often the notifier runs a round.
-pub const INTERVAL: Duration = Duration::from_secs(5);
-/// How often the notifier removes subscriptions of expired devices.
+/// Wait before a round that continues a long scan or follows an error.
+pub const RETRY_MS: i64 = 5_000;
+/// Commits this close together are handled by one round.
+pub const COALESCE: Duration = Duration::from_secs(1);
+/// At most this often, and only when awake anyway, the notifier removes
+/// subscriptions of expired devices.
 pub const SWEEP_INTERVAL: Duration = Duration::from_secs(60 * 60);
 
 /// Why an attempt did not reach an accepting push service.
@@ -135,6 +143,8 @@ pub struct Notifier {
     pages: usize,
     /// One round at a time, also across tasks.
     lock: tokio::sync::Mutex<()>,
+    /// When the next round is due without a new approval; `i64::MAX`: never.
+    due: AtomicI64,
 }
 
 pub(crate) fn now_ms() -> i64 {
@@ -143,7 +153,8 @@ pub(crate) fn now_ms() -> i64 {
         .map_or(0, |elapsed| elapsed.as_millis() as i64)
 }
 
-/// Atomic replace (mode 0600): a reader sees the old or the new file, never half.
+/// Atomic replace (mode 0600): a reader sees the old or the new file, never
+/// half. Blocks on the disk: call it on a blocking thread.
 pub(crate) fn replace_file(home: &Path, name: &str, bytes: &[u8]) -> std::io::Result<()> {
     let temporary = home.join(format!(".{name}.{}", uuid::Uuid::new_v4()));
     let mut file = fs::OpenOptions::new()
@@ -158,6 +169,55 @@ pub(crate) fn replace_file(home: &Path, name: &str, bytes: &[u8]) -> std::io::Re
         let _ = fs::remove_file(&temporary);
     }
     replaced
+}
+
+fn write(home: &Path, state: &State) -> Result<(), &'static str> {
+    serde_json::to_vec(state)
+        .ok()
+        .and_then(|bytes| replace_file(home, STATE_FILE, &bytes).ok())
+        .ok_or("push notifier: state cannot be saved")
+}
+
+/// Only a missing file is a fresh start; anything else unreadable stops the
+/// round, so accepted history and retry budgets are never reset.
+fn read(home: &Path) -> Result<State, &'static str> {
+    match fs::read_to_string(home.join(STATE_FILE)) {
+        Ok(text) => serde_json::from_str(&text).map_err(|_| "push notifier: state is invalid"),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(State::default()),
+        Err(_) => Err("push notifier: state cannot be read"),
+    }
+}
+
+/// Run file work on a blocking thread, never on a runtime worker.
+async fn blocking<T: Send + 'static>(
+    work: impl FnOnce() -> Result<T, &'static str> + Send + 'static,
+) -> Result<T, &'static str> {
+    tokio::task::spawn_blocking(work)
+        .await
+        .map_err(|_| "push notifier: state task failed")?
+}
+
+/// Wait until a commit may have made work, or until `next` (milliseconds).
+/// Commits close together are one wake.
+pub(crate) async fn wait_for_work(work: &mut tokio::sync::watch::Receiver<()>, next: Option<i64>) {
+    let due = async {
+        match next {
+            // At least a moment, so a due time in the past never spins.
+            Some(at) => {
+                let wait = Duration::from_millis((at - now_ms()).max(0) as u64);
+                tokio::time::sleep(wait.max(COALESCE)).await
+            }
+            None => std::future::pending().await,
+        }
+    };
+    tokio::select! {
+        () = due => {}
+        changed = work.changed() => match changed {
+            Ok(()) => tokio::time::sleep(COALESCE).await,
+            // The store is gone: nothing will ever happen again.
+            Err(_) => std::future::pending().await,
+        }
+    }
 }
 
 /// Accepted if any device's push service accepted; otherwise why not.
@@ -194,6 +254,7 @@ impl Notifier {
             page: BATCH,
             pages: PAGES,
             lock: tokio::sync::Mutex::new(()),
+            due: AtomicI64::new(i64::MAX),
         }
     }
 
@@ -204,26 +265,15 @@ impl Notifier {
         self
     }
 
-    /// Only a missing file is a fresh start; anything else unreadable stops
-    /// the round, so accepted history and retry budgets are never reset.
-    fn load(&self) -> Result<State, &'static str> {
-        match fs::read_to_string(self.home.join(STATE_FILE)) {
-            Ok(text) => serde_json::from_str(&text).map_err(|_| "push notifier: state is invalid"),
-            Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(State::default()),
-            Err(_) => Err("push notifier: state cannot be read"),
-        }
-    }
-
+    #[cfg(test)]
     fn save(&self, state: &State) -> Result<(), &'static str> {
-        serde_json::to_vec(state)
-            .ok()
-            .and_then(|bytes| replace_file(&self.home, STATE_FILE, &bytes).ok())
-            .ok_or("push notifier: state cannot be saved")
+        write(&self.home, state)
     }
 
-    fn save_if_changed(&self, state: &State, saved: &mut State) -> Result<(), &'static str> {
+    async fn save_if_changed(&self, state: &State, saved: &mut State) -> Result<(), &'static str> {
         if state != saved {
-            self.save(state)?;
+            let (home, next) = (self.home.clone(), state.clone());
+            blocking(move || write(&home, &next)).await?;
             saved.clone_from(state);
         }
         Ok(())
@@ -231,7 +281,7 @@ impl Notifier {
 
     /// The durable state of one approval (for tests and diagnostics).
     pub fn entry(&self, approval: &str) -> Option<Entry> {
-        self.load().ok()?.approvals.get(approval).cloned()
+        read(&self.home).ok()?.approvals.get(approval).cloned()
     }
 
     /// One round at `now` (milliseconds since the epoch).
@@ -247,7 +297,9 @@ impl Notifier {
     ) -> Result<Round, &'static str> {
         let _one = self.lock.lock().await;
         let unavailable = |_| "push notifier: approvals unavailable";
-        let mut saved = self.load()?;
+        self.due.store(clock() + RETRY_MS, Ordering::Relaxed);
+        let home = self.home.clone();
+        let mut saved = blocking(move || read(&home)).await?;
         let mut state = saved.clone();
         // Page through the pending approvals from where the last round stopped.
         let mut seen: Vec<PendingApproval> = Vec::new();
@@ -324,7 +376,7 @@ impl Notifier {
                     .push(approval);
             }
         }
-        self.save_if_changed(&state, &mut saved)?;
+        self.save_if_changed(&state, &mut saved).await?;
         for (owner, approvals) in due {
             let quiet_until = state
                 .owners
@@ -339,7 +391,7 @@ impl Notifier {
                     }
                     round.deferred.push(approval.id.clone());
                 }
-                self.save_if_changed(&state, &mut saved)?;
+                self.save_if_changed(&state, &mut saved).await?;
                 continue;
             }
             // Still pending right now? An approval decided meanwhile is not alerted.
@@ -356,7 +408,7 @@ impl Notifier {
                 }
             }
             if current.is_empty() {
-                self.save_if_changed(&state, &mut saved)?;
+                self.save_if_changed(&state, &mut saved).await?;
                 continue;
             }
             // Persist the attempt and quiet period before sending. A crash
@@ -374,7 +426,7 @@ impl Notifier {
                     *next_ms = now + BACKOFF_MS[index].max(OWNER_QUIET_MS);
                 }
             }
-            self.save_if_changed(&state, &mut saved)?;
+            self.save_if_changed(&state, &mut saved).await?;
             let owner_id = &current[0].owner_id;
             let results = match self
                 .sender
@@ -391,7 +443,7 @@ impl Notifier {
                             *last = Some(Unsent::Unavailable);
                         }
                     }
-                    self.save_if_changed(&state, &mut saved)?;
+                    self.save_if_changed(&state, &mut saved).await?;
                     return Err("push notifier: subscriptions unavailable");
                 }
             };
@@ -422,27 +474,45 @@ impl Notifier {
                     }
                 }
             }
-            self.save_if_changed(&state, &mut saved)?;
+            self.save_if_changed(&state, &mut saved).await?;
         }
+        let due = if state.scan_after.is_some() {
+            clock() + RETRY_MS
+        } else {
+            let waiting = state.approvals.values().filter_map(|entry| match entry {
+                Entry::Waiting { next_ms, .. } => Some(*next_ms),
+                _ => None,
+            });
+            waiting.min().unwrap_or(i64::MAX)
+        };
+        self.due.store(due, Ordering::Relaxed);
         Ok(round)
     }
 
-    /// Run until the process ends. Errors are reported with a fixed text and
+    /// When the next round is due without a new approval.
+    pub fn next_due(&self) -> Option<i64> {
+        Some(self.due.load(Ordering::Relaxed)).filter(|at| *at != i64::MAX)
+    }
+
+    /// Run until the process ends: a round when a commit touches an approval or
+    /// a subscription, or when a retry is due; nothing while idle. Errors are reported with a fixed text and
     /// retried on the next round.
     pub async fn run(self: Arc<Self>, push: Arc<Push>, store: Store) {
         let mut swept = tokio::time::Instant::now();
+        let mut work = store.changes().subscribe_push();
         loop {
+            work.borrow_and_update();
             if let Err(reason) = self.round_with_clock(&push, &store, now_ms).await {
                 eprintln!("{reason}");
             }
-            // Subscriptions of devices that expired meanwhile (hourly).
+            // Subscriptions of devices that expired meanwhile.
             if swept.elapsed() >= SWEEP_INTERVAL {
                 swept = tokio::time::Instant::now();
                 if store.sweep_push_subscriptions().await.is_err() {
                     eprintln!("push notifier: subscriptions cannot be swept");
                 }
             }
-            tokio::time::sleep(INTERVAL).await;
+            wait_for_work(&mut work, self.next_due()).await;
         }
     }
 }

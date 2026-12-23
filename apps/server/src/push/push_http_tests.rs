@@ -470,6 +470,44 @@ async fn needs_you_is_owner_only_and_off_with_push() {
     .await;
     assert_eq!(reply.status, 200, "{}", reply.body);
     assert_eq!(reply.json(), serde_json::json!({"items": []}));
+    // Announced alerts: a recent post opens its chat; an old post and an alert
+    // that no longer fires are left out.
+    let owner = case
+        .state
+        .store
+        .credentials("synthetic-owner")
+        .await
+        .unwrap()
+        .unwrap()
+        .0;
+    let (recent, old) = (uuid::Uuid::new_v4(), uuid::Uuid::new_v4());
+    let post = |id, at_ms| Notice {
+        subject: Subject::Post {
+            conversation: ConversationId(id),
+        },
+        at_ms,
+    };
+    let now = now_ms();
+    let resolved = Notice {
+        subject: Subject::Alert { id: "over".into() },
+        at_ms: now,
+    };
+    case.state.push.as_ref().unwrap().publish(BTreeMap::from([(
+        owner.to_string(),
+        vec![post(old, now - MAX_AGE_MS - 1), resolved, post(recent, now)],
+    )]));
+    let listed = send(
+        &case.state,
+        "GET",
+        "/api/v2/push/needs-you",
+        &[cookie(&value)],
+        "",
+    )
+    .await;
+    assert_eq!(
+        listed.json(),
+        serde_json::json!({"items": [{"kind": "post", "conversation_id": recent.to_string(), "created_at_ms": now}]})
+    );
     assert!(reply
         .head
         .to_ascii_lowercase()
@@ -502,53 +540,4 @@ fn an_endpoint_shows_only_its_host_in_debug_output() {
     assert!(shown.contains("fcm.googleapis.com"), "{shown}");
     assert!(!shown.contains("synthetic-subscription"), "{shown}");
     assert!(!shown.contains("/fcm/send"), "{shown}");
-}
-
-#[tokio::test]
-async fn one_chat_can_be_muted_by_its_owner_only() {
-    let case = enable(case().await);
-    let (value, token, _) = login(&case, Some(true)).await;
-    let owner = case
-        .state
-        .store
-        .credentials("synthetic-owner")
-        .await
-        .unwrap()
-        .unwrap()
-        .0;
-    let chat = case
-        .state
-        .store
-        .push_chat_positions(&owner)
-        .await
-        .unwrap()
-        .remove(0)
-        .conversation;
-    let path = format!("/api/v2/push/conversations/{chat}");
-    let read = async || {
-        let reply = send(&case.state, "GET", &path, &[cookie(&value)], "").await;
-        assert_eq!(reply.status, 200, "{}", reply.body);
-        reply.json()["muted"].as_bool().unwrap()
-    };
-    let write = async |headers: &[String], body: &str| {
-        send(&case.state, "PUT", &path, headers, body).await.status
-    };
-    let signed = [origin(), cookie(&value), csrf(&token)];
-    assert!(!read().await);
-    for (muted, body) in [(true, r#"{"muted":true}"#), (false, r#"{"muted":false}"#)] {
-        for _ in 0..2 {
-            assert_eq!(write(&signed, body).await, 200);
-            assert_eq!(read().await, muted);
-        }
-    }
-    assert_eq!(write(&signed, r#"{"muted":"yes"}"#).await, 400);
-    assert_eq!(write(&signed[..2], r#"{"muted":true}"#).await, 403);
-    assert_eq!(write(&signed[..1], r#"{"muted":true}"#).await, 401);
-    assert!(!read().await, "refused requests change nothing");
-    for unknown in [uuid::Uuid::new_v4().to_string(), "x".into()] {
-        let path = format!("/api/v2/push/conversations/{unknown}");
-        let reply = send(&case.state, "GET", &path, &[cookie(&value)], "").await;
-        assert_eq!(reply.status, 404, "{unknown}");
-    }
-    std::fs::remove_dir_all(&case.root).unwrap();
 }

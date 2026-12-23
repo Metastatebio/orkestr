@@ -1,19 +1,18 @@
 //! Web Push subscriptions over HTTP (app lane A3b). A remembered browser
-//! device subscribes to payload-free pushes. Cookie sessions only:
+//! device subscribes to payload-free "needs you" pushes. Cookie sessions only:
 //! the shared guard enforces the exact Origin, Host and CSRF token on PUT and
 //! DELETE. Responses never carry the endpoint or its keys, and nothing here
 //! logs them. Off by default until the sender (A3e) is qualified:
 //! `ORKESTR_PUSH=on` opts in; otherwise every route answers `push_disabled`
 //! and health does not list `push_v1`.
-use crate::push_activity::{announced, Subject, MAX_AGE_MS};
-use crate::push_notify::{now_ms, replace_file};
+use crate::push_alerts::{Notice, Subject, MAX_AGE_MS};
+use crate::push_notify::now_ms;
 use crate::push_vapid::{b64url_decode, Vapid};
 use crate::*;
 use axum::extract::rejection::JsonRejection;
-use axum::extract::Path as RoutePath;
 use orkestr_v2_store_sqlite::{push_subscriptions::PushSubscription, Store};
 use std::{
-    collections::HashSet,
+    collections::BTreeMap,
     path::{Path, PathBuf},
     sync::Mutex,
 };
@@ -42,12 +41,9 @@ pub struct Push {
     vapid: Mutex<Option<Arc<Vapid>>>,
     /// The VAPID `sub` claim: how a push service can reach the sender.
     contact: String,
-    /// One change of the muted chats at a time.
-    mute: Mutex<()>,
+    /// The latest alert announcements per owner, for the app after a tap.
+    announced: Mutex<BTreeMap<String, Vec<Notice>>>,
 }
-
-/// The chats that never notify, under the server home.
-pub const MUTES_FILE: &str = "push-mutes.json";
 
 /// Optional `mailto:` or `https://` contact for push services (the VAPID
 /// `sub` claim).
@@ -109,46 +105,24 @@ impl Push {
             hosts,
             vapid: Mutex::new(None),
             contact: DEFAULT_CONTACT.to_owned(),
-            mute: Mutex::new(()),
+            announced: Mutex::default(),
         }))
     }
 
-    pub(crate) fn home(&self) -> &Path {
-        &self.home
-    }
-
-    /// The chats whose answers never notify. An unreadable file is an error,
-    /// never "nothing is muted".
-    pub(crate) fn muted(&self) -> Result<HashSet<ConversationId>, &'static str> {
-        match std::fs::read(self.home.join(MUTES_FILE)) {
-            Ok(bytes) => serde_json::from_slice(&bytes).map_err(|_| "push: muted chats invalid"),
-            Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(HashSet::new()),
-            Err(_) => Err("push: muted chats cannot be read"),
-        }
-    }
-
-    pub(crate) fn set_muted(
-        &self,
-        conversation: &ConversationId,
-        muted: bool,
-    ) -> Result<(), &'static str> {
-        let _one = self
-            .mute
+    pub(crate) fn publish(&self, announced: BTreeMap<String, Vec<Notice>>) {
+        *self
+            .announced
             .lock()
-            .unwrap_or_else(|poison| poison.into_inner());
-        let mut chats = self.muted()?;
-        let changed = if muted {
-            chats.insert(conversation.clone())
-        } else {
-            chats.remove(conversation)
-        };
-        if !changed {
-            return Ok(());
-        }
-        serde_json::to_vec(&chats)
-            .ok()
-            .and_then(|bytes| replace_file(&self.home, MUTES_FILE, &bytes).ok())
-            .ok_or("push: muted chats cannot be saved")
+            .unwrap_or_else(|poison| poison.into_inner()) = announced;
+    }
+
+    pub(crate) fn announced(&self, owner: &OwnerId) -> Vec<Notice> {
+        self.announced
+            .lock()
+            .unwrap_or_else(|poison| poison.into_inner())
+            .get(&owner.to_string())
+            .cloned()
+            .unwrap_or_default()
     }
 
     fn vapid(&self) -> Result<Arc<Vapid>, Error> {
@@ -423,158 +397,66 @@ pub async fn unsubscribe(
     Ok(StatusCode::NO_CONTENT)
 }
 
-fn try_again<T>(_: T) -> Error {
+fn unavailable<T>(_: T) -> Error {
     Error(StatusCode::SERVICE_UNAVAILABLE, "unavailable", "Try again")
 }
 
-/// What the notifications are about, for the service worker and for the app
-/// after a tap: chats with a pending approval, then the announced answers
-/// that are still unread, recent posts and the announced alerts that still fire. Signed-in
-/// owner only; nothing of this is ever in a push. `at_ms` identifies one
-/// piece of news; news of the same push share `pushed_ms`. Chat names and
-/// alert titles are included, message text never is.
+/// What waits for the owner, newest first, for the app after a notification
+/// tap: chats with a pending approval, chats an operator alert was just posted
+/// in, and announced alerts that still fire. Signed-in owner only; nothing of
+/// this is ever in a push or in the notification itself.
 pub async fn needs_you(
     State(state): State<AppState>,
     headers: HeaderMap,
 ) -> Result<Response, Error> {
     let push = enabled(&state)?;
     let owner = browser::owner(&state, &headers).await?;
-    let store = &state.store;
-    let mut items = Vec::new();
-    for item in store
+    let mut items = state
+        .store
         .owner_pending_approvals(&owner, 10)
         .await
-        .map_err(try_again)?
-    {
-        let name = store
-            .push_conversation_name(&owner, &item.conversation_id)
+        .map_err(unavailable)?
+        .into_iter()
+        .map(|item| {
+            (
+                item.created_at_ms,
+                "approval",
+                Some(item.conversation_id.to_string()),
+            )
+        })
+        .collect::<Vec<_>>();
+    let announced = push.announced(&owner);
+    if !announced.is_empty() {
+        let firing = state
+            .store
+            .attention_alerts(&owner)
             .await
-            .map_err(try_again)?;
-        items.push(serde_json::json!({
-            "kind": "approval",
-            "conversation_id": item.conversation_id.to_string(),
-            "name": name,
-            "created_at_ms": item.created_at_ms,
-            "at_ms": item.created_at_ms,
+            .map_err(unavailable)?;
+        let now = now_ms();
+        items.extend(announced.into_iter().filter_map(|notice| {
+            match notice.subject {
+                Subject::Post { conversation } => (now - notice.at_ms <= MAX_AGE_MS)
+                    .then(|| (notice.at_ms, "post", Some(conversation.to_string()))),
+                Subject::Alert { id } => firing.iter().any(|alert| alert.id == id).then_some((
+                    notice.at_ms,
+                    "alert",
+                    None,
+                )),
+            }
         }));
     }
-    let alerts = store.push_alerts(&owner).await.map_err(try_again)?;
-    for notice in announced(push, &owner).map_err(try_again)? {
-        match &notice.subject {
-            Subject::Answer {
-                conversation,
-                sequence,
-            } => {
-                let name = store
-                    .push_unread_name(&owner, conversation, *sequence)
-                    .await
-                    .map_err(try_again)?;
-                if let Some(name) = name {
-                    items.push(serde_json::json!({
-                        "kind": "answer",
-                        "conversation_id": conversation.to_string(),
-                        "name": name,
-                        "at_ms": notice.at_ms,
-                        "pushed_ms": notice.pushed_ms,
-                    }));
-                }
-            }
-            // Nothing records that a post was read: it is listed for a while.
-            Subject::Post {
-                conversation,
-                operator,
-                ..
-            } if now_ms() - notice.pushed_ms <= MAX_AGE_MS => {
-                let name = store
-                    .push_unread_name(&owner, conversation, i64::MAX)
-                    .await
-                    .map_err(try_again)?;
-                if let Some(name) = name {
-                    items.push(serde_json::json!({
-                        "kind": "post",
-                        "operator": operator,
-                        "conversation_id": conversation.to_string(),
-                        "name": name,
-                        "at_ms": notice.at_ms,
-                        "pushed_ms": notice.pushed_ms,
-                    }));
-                }
-            }
-            Subject::Post { .. } => {}
-            Subject::Alert { id } => {
-                if let Some(alert) = alerts.iter().find(|alert| alert.id == *id) {
-                    items.push(serde_json::json!({
-                        "kind": "alert",
-                        "alert_id": id,
-                        "name": alert.title,
-                        "at_ms": notice.at_ms,
-                        "pushed_ms": notice.pushed_ms,
-                    }));
-                }
-            }
-        }
-    }
+    items.sort_by_key(|item| std::cmp::Reverse(item.0));
+    let items = items
+        .into_iter()
+        .map(|(at, kind, conversation)| {
+            serde_json::json!({
+                "kind": kind,
+                "conversation_id": conversation,
+                "created_at_ms": at,
+            })
+        })
+        .collect::<Vec<_>>();
     Ok(no_store(Json(serde_json::json!({ "items": items }))))
-}
-
-#[derive(serde::Deserialize)]
-#[serde(deny_unknown_fields)]
-pub struct MuteBody {
-    muted: bool,
-}
-
-/// One of the owner's chats; the switch and the owner are checked first.
-async fn own_chat(
-    state: &AppState,
-    headers: &HeaderMap,
-    id: &str,
-) -> Result<ConversationId, Error> {
-    enabled(state)?;
-    let owner = browser::owner(state, headers).await?;
-    let not_found = || Error(StatusCode::NOT_FOUND, "not_found", "Conversation not found");
-    let conversation = ConversationId(id.parse().map_err(|_| not_found())?);
-    state
-        .store
-        .push_conversation_name(&owner, &conversation)
-        .await
-        .map_err(try_again)?
-        .ok_or_else(not_found)?;
-    Ok(conversation)
-}
-
-/// Whether this chat's answers are muted, on every device of the owner.
-pub async fn mute_status(
-    State(state): State<AppState>,
-    headers: HeaderMap,
-    RoutePath(id): RoutePath<String>,
-) -> Result<Response, Error> {
-    let conversation = own_chat(&state, &headers, &id).await?;
-    let muted = enabled(&state)?.muted().map_err(try_again)?;
-    Ok(no_store(Json(
-        serde_json::json!({ "muted": muted.contains(&conversation) }),
-    )))
-}
-
-/// Mute or unmute this chat's answers. Approvals still notify: work waits
-/// for them.
-pub async fn set_mute(
-    State(state): State<AppState>,
-    headers: HeaderMap,
-    RoutePath(id): RoutePath<String>,
-    body: Result<Json<MuteBody>, JsonRejection>,
-) -> Result<Response, Error> {
-    let conversation = own_chat(&state, &headers, &id).await?;
-    let Ok(Json(MuteBody { muted })) = body else {
-        return Err(Error(
-            StatusCode::BAD_REQUEST,
-            "invalid_request",
-            "Muting needs muted: true or false",
-        ));
-    };
-    enabled(&state)?
-        .set_muted(&conversation, muted)
-        .map_err(try_again)?;
-    Ok(no_store(Json(serde_json::json!({ "muted": muted }))))
 }
 
 #[cfg(test)]
