@@ -56,6 +56,8 @@ const signIn = (input.method === "GET" && input.path === "/api/v2/provider-sign-
 const localAccount = input.path === "/api/v2/oss-setup/account" && ["GET", "POST"].includes(input.method);
 // The host's published sites (ORK-834): one fixed read, never a site itself.
 const sites = input.method === "GET" && input.path === "/api/v2/sites";
+// Whether one chat's answers notify the owner.
+const mute = ["GET", "PUT"].includes(input.method) && /^\/api\/v2\/push\/conversations\/[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/.test(input.path);
 // The host's list of the owner's tools and apps: one fixed read, never a link itself.
 const appLinks = input.method === "GET" && input.path === "/api/v2/app-links";
 // The capabilities granted to one chat (ORK-921): one fixed scoped read per conversation.
@@ -69,7 +71,7 @@ const modelSettings = input.method === "GET" && /^\/api\/v2\/conversations\/[0-9
 const chatSettings = (["GET", "PUT"].includes(input.method) && /^\/api\/v2\/conversations\/[0-9a-fA-F]{8}(?:-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12}\/settings\?include_goal_footer=true$/.test(input.path)) ||
     (input.method === "GET" && /^\/api\/v2\/conversations\/[0-9a-fA-F]{8}(?:-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12}\/settings\/models$/.test(input.path));
 const intelligence = input.method === "GET" && /^\/api\/v2\/conversations\/[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}\/intelligence$/.test(input.path);
-if (!ledger && !taskCenter && !goals && !sidebarGoals && !enrollment && !modelSettings && !chatSettings && !intelligence && !deskRequest && !health && !signIn && !localAccount && !sites && !appLinks && !capabilityView && !workspace && !updates && !timerDetail && !security.test(input.path) && !vault.test(input.path) && !credentials.test(input.path) && !route.test(input.path) && !(manage.test(input.path) && !input.path.includes("..")) && !(sidebar.test(input.path) && !input.path.includes(".."))) throw new Error("Invalid API path");
+if (!ledger && !taskCenter && !goals && !sidebarGoals && !enrollment && !modelSettings && !chatSettings && !intelligence && !deskRequest && !health && !signIn && !localAccount && !sites && !mute && !appLinks && !capabilityView && !workspace && !updates && !timerDetail && !security.test(input.path) && !vault.test(input.path) && !credentials.test(input.path) && !route.test(input.path) && !(manage.test(input.path) && !input.path.includes("..")) && !(sidebar.test(input.path) && !input.path.includes(".."))) throw new Error("Invalid API path");
 const headers = {"Content-Type": "application/json"};
 if (localAccount) headers["x-orkestr-local-setup"] = "1";
 if (input.csrf && !["GET", "HEAD"].includes(input.method)) headers["x-orkestr-csrf"] = input.csrf;

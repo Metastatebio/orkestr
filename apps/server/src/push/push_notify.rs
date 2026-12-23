@@ -137,14 +137,31 @@ pub struct Notifier {
     lock: tokio::sync::Mutex<()>,
 }
 
-fn now_ms() -> i64 {
+pub(crate) fn now_ms() -> i64 {
     SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .map_or(0, |elapsed| elapsed.as_millis() as i64)
 }
 
+/// Atomic replace (mode 0600): a reader sees the old or the new file, never half.
+pub(crate) fn replace_file(home: &Path, name: &str, bytes: &[u8]) -> std::io::Result<()> {
+    let temporary = home.join(format!(".{name}.{}", uuid::Uuid::new_v4()));
+    let mut file = fs::OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .mode(0o600)
+        .open(&temporary)?;
+    let written = file.write_all(bytes).and_then(|()| file.sync_all());
+    drop(file);
+    let replaced = written.and_then(|()| fs::rename(&temporary, home.join(name)));
+    if replaced.is_err() {
+        let _ = fs::remove_file(&temporary);
+    }
+    replaced
+}
+
 /// Accepted if any device's push service accepted; otherwise why not.
-fn classify(results: &[Delivery]) -> Result<(), Unsent> {
+pub(crate) fn classify(results: &[Delivery]) -> Result<(), Unsent> {
     if results.contains(&Delivery::Recorded(PushOutcome::Delivered)) {
         return Ok(());
     }
@@ -197,27 +214,11 @@ impl Notifier {
         }
     }
 
-    /// Atomic replace: a reader sees the old or the new state, never half.
     fn save(&self, state: &State) -> Result<(), &'static str> {
-        let failed = |_| "push notifier: state cannot be saved";
-        let bytes =
-            serde_json::to_vec(state).map_err(|_| "push notifier: state cannot be saved")?;
-        let temporary = self
-            .home
-            .join(format!(".{STATE_FILE}.{}", uuid::Uuid::new_v4()));
-        let mut file = fs::OpenOptions::new()
-            .write(true)
-            .create_new(true)
-            .mode(0o600)
-            .open(&temporary)
-            .map_err(failed)?;
-        let written = file.write_all(&bytes).and_then(|()| file.sync_all());
-        drop(file);
-        let replaced = written.and_then(|()| fs::rename(&temporary, self.home.join(STATE_FILE)));
-        if replaced.is_err() {
-            let _ = fs::remove_file(&temporary);
-        }
-        replaced.map_err(failed)
+        serde_json::to_vec(state)
+            .ok()
+            .and_then(|bytes| replace_file(&self.home, STATE_FILE, &bytes).ok())
+            .ok_or("push notifier: state cannot be saved")
     }
 
     fn save_if_changed(&self, state: &State, saved: &mut State) -> Result<(), &'static str> {

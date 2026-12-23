@@ -208,6 +208,7 @@ pub fn ChatSettings(
             } else {
                 p { class: "settings-loading", if pending.is_empty() { "Loading settings…" } else { "{pending}" } }
             }
+            crate::push_optin_view::ChatNotifications { conversation: conversation.clone(), csrf: csrf.clone(), onexpired }
             section { class: "chat-stop", "aria-label": "Stop",
                 crate::execution_poll::ExecutionPoll { id: conversation.clone(), csrf: csrf.clone(),
                     session_scope, execution, onexpired, headless: true }

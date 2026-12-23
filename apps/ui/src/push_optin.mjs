@@ -1,8 +1,8 @@
-// Settings > This device: "Notify me when Orkestr needs me" (app lane A3d).
+// Settings > This device: notifications on this device.
 // push_optin_view.rs evaluates this file with every "export " removed.
 // Notification permission is asked only inside turnOn, which runs after the
 // owner's tap. The subscription goes to this server only; pushes carry no
-// payload (the service worker shows a fixed text).
+// payload (the service worker asks this server what a push is about).
 
 export function pushSupported(win) {
   return Boolean(win.isSecureContext && win.navigator && 'serviceWorker' in win.navigator

@@ -8,7 +8,7 @@ import { chatScenarios } from './headless-workspace-chat.mjs';
 import { controlsScenarios } from './headless-workspace-controls.mjs';
 import { historyScenarios } from './headless-workspace-history.mjs';
 import { expiredDeviceSession, signOutDevices } from './headless-remembered-devices.mjs';
-import { pushNotOffered, pushOptIn } from './headless-push-optin.mjs';
+import { chatMute, pushNotOffered, pushOptIn } from './headless-push-optin.mjs';
 
 assert.equal(process.env.CI, 'true', 'Run only in isolated CI');
 assert.ok(process.env.UI_BUNDLE_DIR, 'UI_BUNDLE_DIR is required');
@@ -152,6 +152,8 @@ try {
     await page.emulateMediaFeatures([]);
     // Notifications opt-in (A3d): hidden without push_v1, then on and off
     // with a synthetic PushManager.
+    stage = `${label}:chat-mute`;
+    await chatMute({ page, state, conversation: A });
     stage = `${label}:push-optin`;
     if (label === 'desktop') {
       await pushNotOffered({ page });

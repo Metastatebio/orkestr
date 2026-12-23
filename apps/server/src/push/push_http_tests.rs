@@ -503,3 +503,53 @@ fn an_endpoint_shows_only_its_host_in_debug_output() {
     assert!(!shown.contains("synthetic-subscription"), "{shown}");
     assert!(!shown.contains("/fcm/send"), "{shown}");
 }
+
+#[tokio::test]
+async fn one_chat_can_be_muted_by_its_owner_only() {
+    let case = enable(case().await);
+    let (value, token, _) = login(&case, Some(true)).await;
+    let owner = browser::owner(
+        &case.state,
+        &HeaderMap::from_iter([(
+            header::COOKIE,
+            cookie(&value).split_once(": ").unwrap().1.parse().unwrap(),
+        )]),
+    )
+    .await
+    .unwrap();
+    let chat = case
+        .state
+        .store
+        .push_conversation_sequences(&owner)
+        .await
+        .unwrap()
+        .remove(0)
+        .0;
+    let path = format!("/api/v2/push/conversations/{chat}");
+    let read = async || {
+        let reply = send(&case.state, "GET", &path, &[cookie(&value)], "").await;
+        assert_eq!(reply.status, 200, "{}", reply.body);
+        reply.json()["muted"].as_bool().unwrap()
+    };
+    let write = async |headers: &[String], body: &str| {
+        send(&case.state, "PUT", &path, headers, body).await.status
+    };
+    let signed = [origin(), cookie(&value), csrf(&token)];
+    assert!(!read().await);
+    for (muted, body) in [(true, r#"{"muted":true}"#), (false, r#"{"muted":false}"#)] {
+        for _ in 0..2 {
+            assert_eq!(write(&signed, body).await, 200);
+            assert_eq!(read().await, muted);
+        }
+    }
+    assert_eq!(write(&signed, r#"{"muted":"yes"}"#).await, 400);
+    assert_eq!(write(&signed[..2], r#"{"muted":true}"#).await, 403);
+    assert_eq!(write(&signed[..1], r#"{"muted":true}"#).await, 401);
+    assert!(!read().await, "refused requests change nothing");
+    for unknown in [uuid::Uuid::new_v4().to_string(), "x".into()] {
+        let path = format!("/api/v2/push/conversations/{unknown}");
+        let reply = send(&case.state, "GET", &path, &[cookie(&value)], "").await;
+        assert_eq!(reply.status, 404, "{unknown}");
+    }
+    std::fs::remove_dir_all(&case.root).unwrap();
+}

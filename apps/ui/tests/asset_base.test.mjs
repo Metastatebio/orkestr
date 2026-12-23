@@ -256,13 +256,19 @@ test('the install hint module still parses after the view strips its exports', (
     .then(state => assert.equal(state, 'ios'));
 });
 
-// Web Push (app lane A3c): payload-free notifications.
-function pushWorker(windows = []) {
-  const listeners = {}, shown = [], focused = [], opened = [];
+// Web Push: payload-free notifications.
+const CHAT = '0f8fad5b-d9cb-469f-a165-70867728950e', OTHER = '7c9e6679-7425-40de-944b-e07fc1f90ae7';
+function pushWorker({windows = [], news = [], open = []} = {}) {
+  // `news`: what the server answers (a list of items, an HTTP status, or a failure).
+  // `open`: notifications on screen, as [tag, data].
+  const listeners = {}, shown = [], focused = [], opened = [], asked = [];
   const self = {
     location: {href: 'https://example.test/sw.js'},
     addEventListener: (type, fn) => { listeners[type] = fn; },
-    registration: {showNotification: async (title, options) => { shown.push([title, options]); }},
+    registration: {
+      showNotification: async (title, options) => { shown.push(JSON.parse(JSON.stringify({title, ...options}))); },
+      getNotifications: async ({tag}) => open.filter(([name]) => name === tag).map(([, data]) => ({data})),
+    },
     clients: {
       matchAll: async (query) => { assert.equal(JSON.stringify(query), JSON.stringify({type: 'window', includeUncontrolled: true})); return windows; },
       openWindow: async (url) => { opened.push(url); },
@@ -273,39 +279,74 @@ function pushWorker(windows = []) {
     client.focus = async () => { focused.push(client.url); };
     client.postMessage = (message) => { messages.push([client.url, JSON.stringify(message)]); };
   }
-  vm.runInNewContext(serviceWorker(JS, WASM), {self, caches: {}, crypto: webcrypto, Response, URL, Promise, Set, Uint8Array, fetch: async () => { throw new Error('no network'); }});
-  return {listeners, shown, focused, opened, messages};
+  const fetch = async (path, init) => {
+    asked.push([path, init.credentials, init.cache]);
+    if (news === 'down') throw new TypeError('network down');
+    const status = Array.isArray(news) ? 200 : news;
+    return {ok: status === 200, status, json: async () => ({items: news})};
+  };
+  vm.runInNewContext(serviceWorker(JS, WASM), {self, caches: {}, crypto: webcrypto, Response, URL, Promise, Set, Uint8Array, fetch, setTimeout: () => 0});
+  return {listeners, shown, focused, opened, messages, asked};
 }
 async function event(w, type, extra = {}) {
   let pending; w.listeners[type]({...extra, waitUntil: (p) => { pending = p; }}); await pending;
 }
-test('a push shows one fixed notification and never reads its data', async () => {
-  const w = pushWorker();
+const FIXED = {title: NOTICE_TITLE, body: NOTICE_BODY, tag: 'orkestr-needs-you', renotify: true, icon: 'https://example.test/icon-192.png'};
+test('a push names the chats and alerts its own server reports, and never reads its data', async () => {
   const read = () => { throw new Error('push data must not be read'); };
   const data = {json: read, text: read, arrayBuffer: read, blob: read};
+  const w = pushWorker({news: [
+    {kind: 'approval', conversation_id: OTHER, name: 'Travel', at_ms: 1},
+    {kind: 'answer', conversation_id: CHAT, name: 'Garden', at_ms: 20, pushed_ms: 30},
+    {kind: 'alert', alert_id: 'a1', name: 'WhatsApp is not connected', at_ms: 25, pushed_ms: 30},
+    {kind: 'answer', conversation_id: OTHER, name: 'Travel', at_ms: 5, pushed_ms: 10},
+  ]});
   await event(w, 'push', {data});
-  await event(w, 'push', {data: null});
-  assert.equal(w.shown.length, 2);
-  for (const [title, options] of w.shown) {
-    assert.equal(title, NOTICE_TITLE);
-    assert.equal(JSON.stringify(options), JSON.stringify({body: NOTICE_BODY, tag: 'orkestr-needs-you', renotify: true, icon: 'https://example.test/icon-192.png'}));
-  }
-  assert.equal(NOTICE_TITLE, 'Orkestr needs you');
+  assert.deepEqual(w.asked, [['/api/v2/push/needs-you', 'same-origin', 'no-store']]);
+  assert.deepEqual(w.shown.map(({title, body, tag, data}) => [title, body, tag, data.place]), [
+    ['Travel', 'Needs your approval.', `orkestr-approval-${OTHER}`, `#conversation/${OTHER}`],
+    ['Garden', 'New answer.', `orkestr-answer-${CHAT}`, `#conversation/${CHAT}`],
+    ['Orkestr alert', 'WhatsApp is not connected', 'orkestr-alert-a1', '#ledger/alerts'],
+  ], 'an earlier push is not announced again');
 });
-test('a notification tap focuses this origin\'s window or opens the app root, nothing else', async () => {
+test('news still on screen is not shown twice, but a push always shows something', async () => {
+  const answer = {kind: 'answer', conversation_id: CHAT, name: 'Garden', at_ms: 20, pushed_ms: 30};
+  const approval = {kind: 'approval', conversation_id: OTHER, name: 'Travel', at_ms: 1};
+  const approvalOpen = [`orkestr-approval-${OTHER}`, {at: 1}], answerOpen = [`orkestr-answer-${CHAT}`, {at: 20}];
+  const titles = async (options) => { const w = pushWorker(options); await event(w, 'push', {data: null}); return w.shown.map(({title}) => title); };
+  assert.deepEqual(await titles({news: [approval, answer], open: [approvalOpen]}), ['Garden']);
+  assert.deepEqual(await titles({news: [answer], open: [[answerOpen[0], {at: 19}]]}), ['Garden'], 'a newer answer replaces the older one');
+  assert.deepEqual(await titles({news: [approval, answer], open: [approvalOpen, answerOpen]}), ['Travel']);
+  for (const news of [[], 401, 503, 'down', [{kind: 'answer', conversation_id: '../x', name: 'Bad', at_ms: 1, pushed_ms: 1}]]) {
+    const w = pushWorker({news});
+    await event(w, 'push', {data: null});
+    assert.deepEqual(w.shown, [FIXED], JSON.stringify(news));
+  }
+});
+test('a notification tap opens its chat in this app, nothing else', async () => {
   let closed = 0;
-  const notification = {close: () => { closed += 1; }, data: {url: 'https://attacker.example.test/'}};
+  const notification = (data) => ({close: () => { closed += 1; }, data});
   const foreign = {url: 'https://other.test/'};
   const own = {url: 'https://example.test/?conversation=x'};
-  const focus = pushWorker([foreign, own]);
-  await event(focus, 'notificationclick', {notification});
+  const place = `#conversation/${CHAT}`;
+  const focus = pushWorker({windows: [foreign, own]});
+  await event(focus, 'notificationclick', {notification: notification({place})});
   assert.deepEqual([focus.focused, focus.opened], [['https://example.test/?conversation=x'], []]);
-  assert.deepEqual(focus.messages, [['https://example.test/?conversation=x', '{"type":"orkestr-needs-you"}']]);
-  const open = pushWorker([foreign]);
-  await event(open, 'notificationclick', {notification});
-  assert.deepEqual([open.focused, open.opened], [[], ['https://example.test/?needs-you=1']]);
+  assert.deepEqual(focus.messages, [['https://example.test/?conversation=x', JSON.stringify({type: 'orkestr-open', place})]]);
+  const open = pushWorker({windows: [foreign]});
+  await event(open, 'notificationclick', {notification: notification({place})});
+  assert.deepEqual([open.focused, open.opened], [[], [`https://example.test/${place}`]]);
   assert.deepEqual(open.messages, [], 'nothing is sent to another origin');
-  assert.equal(closed, 2);
+  // Without a usable place the page asks the server.
+  for (const data of [null, undefined, {place: 'https://attacker.example.test/'}, {url: 'https://attacker.example.test/'}]) {
+    const asks = pushWorker();
+    await event(asks, 'notificationclick', {notification: notification(data)});
+    assert.deepEqual(asks.opened, ['https://example.test/?needs-you=1']);
+    const asksOpen = pushWorker({windows: [own]});
+    await event(asksOpen, 'notificationclick', {notification: notification(data)});
+    assert.deepEqual(asksOpen.messages, [['https://example.test/?conversation=x', '{"type":"orkestr-needs-you"}']]);
+  }
+  assert.equal(closed, 10);
 });
 test('the tombstone worker handles no pushes', () => {
   assert.ok(!tombstoneWorker().includes("'push'"));
@@ -525,4 +566,13 @@ test('after a tap the app opens the waiting conversation, also once the owner si
   plain.swListeners.message({data: {type: 'orkestr-needs-you'}});
   for (let i = 0; i < 10; i++) await new Promise((resolve) => setImmediate(resolve));
   assert.equal(plain.calls.length, 1);
+  // Or it names the place itself; only a chat or the alerts are accepted.
+  for (const [place, expected] of [[`#conversation/${WAITING}`, `#conversation/${WAITING}`], ['#ledger/alerts', '#ledger/alerts'], ['#settings', ''], ['https://other.test/', ''], [undefined, '']]) {
+    plain.location.hash = '';
+    plain.swListeners.message({data: {type: 'orkestr-open', place}});
+    assert.equal(plain.location.hash, expected, String(place));
+  }
+  assert.equal(plain.calls.length, 1);
+  const alert = await needsYouPage({answers: [[200, {items: [{kind: 'alert', name: 'x'}]}]]});
+  assert.equal(alert.location.hash, '#ledger/alerts');
 });

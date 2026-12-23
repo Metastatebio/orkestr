@@ -222,6 +222,16 @@ test('sidebar, read marks and linked V1 history are the only new paths',async()=
     }
 });
 
+test('muting one chat is an exact allowed path',async()=>{
+    const path='/api/v2/push/conversations/00000000-0000-4000-8000-00000000000a';
+    for(const method of ['GET','PUT']) {
+        await execute({recv:async()=>({...base,method,path,body:method==='PUT'?{muted:true}:null,csrf:'synthetic-csrf'})},async(seen)=>{assert.equal(seen,path);return new Response('{}');});
+    }
+    for(const bad of [{path:'/api/v2/push/conversations/x'},{path:`${path}/x`},{path:'/api/v2/push/subscription'},{path,method:'DELETE'}]) {
+        await assert.rejects(execute({recv:async()=>({...base,...bad})},()=>assert.fail('fetch must not run')),/Invalid API path/);
+    }
+});
+
 test('a message revision is an exact allowed path',async()=>{
     const conversation='/api/v2/conversations/00000000-0000-4000-8000-00000000000a';
     const path=`${conversation}/messages/00000000-0000-4000-8000-000000000101/revisions`;

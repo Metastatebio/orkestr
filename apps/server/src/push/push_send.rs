@@ -1,6 +1,6 @@
 //! Web Push delivery (app lane A3e): one payload-free POST to one remembered
-//! device's push service. Nothing calls this yet (the "needs you" notifier is
-//! the next slice), and push is off unless `ORKESTR_PUSH=on`.
+//! device's push service, for the notifiers. Push is off unless
+//! `ORKESTR_PUSH=on`.
 //!
 //! Safety rules, in order, for every send:
 //! 1. The target must still be the device's current subscription generation

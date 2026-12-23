@@ -16,7 +16,7 @@ pub use conversation::conversation_posts;
 use conversation::{sidebar, sidebar_visibility};
 pub use message::attachment_integrity;
 use message::message_retries;
-pub use notification::{operator_alerts, push_subscriptions};
+pub use notification::{operator_alerts, push_activity, push_subscriptions};
 use runtime_support::replay;
 pub use runtime_support::{model_rejection_rollback, steering_rollback};
 use source::{intake, source_context, source_continuation, source_receipts};

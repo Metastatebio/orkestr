@@ -67,7 +67,7 @@ export async function pushOptIn({ page, state, screenshot, label }) {
   // The first store is kept by the server but its answer is lost: the page
   // must not claim on or off, and Try again repeats the same store.
   await page.evaluate(() => { window.__syntheticPush.loseNextStoreAnswer = 1; });
-  await clickButton(page, 'Notify me when Orkestr needs me');
+  await clickButton(page, 'Turn on notifications');
   await page.waitForSelector('.push-optin[data-push-state="pending"]', { timeout: 8000 });
   assert.equal(await page.evaluate(() => window.__syntheticPush.unsubscribed), 0, 'an ambiguous store dropped the subscription');
   await clickButton(page, 'Try again');
@@ -93,6 +93,30 @@ export async function pushOptIn({ page, state, screenshot, label }) {
   assert.equal(state.pushDeletes, 2);
   state.pushOffered = false;
   await backToChat(page);
+}
+
+/// More > Chat settings: the switch mutes this chat's answers on the server
+/// and shows the stored choice when a change fails.
+export async function chatMute({ page, state, conversation }) {
+  state.pushOffered = true;
+  await page.evaluate(id => { location.hash = `#conversation/${id}/settings`; }, conversation);
+  await page.waitForSelector('#settings-notify', { timeout: 15000 });
+  const on = () => page.$eval('#settings-notify', input => input.checked);
+  assert.equal(await on(), true, 'a chat notifies by default');
+  await page.click('#settings-notify');
+  await page.waitForFunction(() => { const input = document.querySelector('#settings-notify'); return input && !input.disabled && !input.checked; }, { timeout: 8000 });
+  assert.deepEqual(state.pushMutes, [[conversation, true]]);
+  state.pushMuteFails = 1;
+  await page.click('#settings-notify');
+  await page.waitForFunction(() => document.querySelector('.chat-notifications [role=status]')?.textContent.startsWith('Not confirmed.'), { timeout: 8000 });
+  assert.equal(await on(), false, 'the stored choice is shown after a failed change');
+  await page.click('#settings-notify');
+  await page.waitForFunction(() => { const input = document.querySelector('#settings-notify'); return input && !input.disabled && input.checked; }, { timeout: 8000 });
+  assert.deepEqual(state.pushMutes.at(-1), [conversation, false]);
+  state.pushOffered = false;
+  state.pushMutes = [];
+  await page.evaluate(id => { location.hash = `#conversation/${id}`; }, conversation);
+  await page.waitForSelector('#composer', { timeout: 15000 });
 }
 
 /// Without push_v1 in health the opt-in is not shown at all.
