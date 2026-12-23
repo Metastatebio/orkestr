@@ -18,6 +18,7 @@ use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use uuid::Uuid;
 
 mod host_results;
+mod intake_dispatch;
 
 const ACCOUNT: &str = "fixture-sender";
 const CHAT: &str = "fixture-group@g.us";

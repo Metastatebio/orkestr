@@ -287,11 +287,16 @@ impl EgressRuntime {
         app: Option<crate::AppState>,
     ) -> Self {
         let (stop, stopped) = watch::channel(false);
+        let window = app
+            .as_ref()
+            .and_then(|app| app.window_controller.as_ref())
+            .map(Arc::downgrade);
         let tasks = vec![
             tokio::spawn(authority::run(
                 shared.clone(),
                 store.clone(),
                 credential,
+                window,
                 stopped.clone(),
             )),
             tokio::spawn(produce::supervise(

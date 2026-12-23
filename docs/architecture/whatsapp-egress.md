@@ -75,7 +75,9 @@ Legacy owner nothing starts and nothing is enrolled.
   (`{"schema_version":1,"machine_token_file":"/abs"}`), which gets the same
   private-file checks as the timer configuration. Core refuses it when it
   names the timer credential. A live predecessor lease is waited out. A
-  lost lease drops the authority.
+  lost lease drops the authority. The execution window dispatcher uses the
+  same credential from the start of the runtime, without waiting for the
+  lease: opening a window sends nothing.
 - **Routes.** The runtime binds one automatic reply route per manifest
   binding under the handover's fence: the owner, the account and the
   reviewed manifest digest. The cut grants each route under that fence. Every

@@ -324,6 +324,41 @@ async fn queue_is_durable_fifo_idempotent_and_dispatches_exactly_once() {
         .is_empty());
 }
 
+/// The dispatcher reads the whole queue about once a second while rows wait.
+#[tokio::test]
+async fn the_dispatch_batch_ranks_its_rows_without_a_count_per_row() {
+    let o = owner().await;
+    for n in 0..12 {
+        let chat = o.conversation(&format!("ranked-{}", n % 3)).await;
+        let input = o.input(&chat, &format!("ranked-input-{n}")).await;
+        o.store
+            .enqueue_execution_window_authenticated(&o.browser, &chat, &input)
+            .await
+            .unwrap();
+    }
+    let reads = || super::queue::RANK_READS.with(std::cell::Cell::get);
+    let before = reads();
+    let (rows, _) = o
+        .store
+        .execution_window_dispatch_queue_authenticated(&o.browser)
+        .await
+        .unwrap();
+    assert_eq!(reads(), before, "no count per row");
+    let ranks: Vec<_> = rows.iter().map(|row| row.position).collect();
+    assert_eq!(ranks, (1..=12).map(Some).collect::<Vec<_>>());
+    for row in &rows {
+        let own = o
+            .store
+            .execution_window_queue_authenticated(&o.browser, Some(&row.conversation_id))
+            .await
+            .unwrap();
+        assert!(
+            own.contains(row),
+            "the single-chat read gives the same rank"
+        );
+    }
+}
+
 #[tokio::test]
 async fn queued_rows_survive_reopen_without_dispatch() {
     let o = owner().await;

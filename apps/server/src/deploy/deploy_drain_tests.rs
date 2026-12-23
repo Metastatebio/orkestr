@@ -171,3 +171,29 @@ async fn a_drain_removed_in_process_settles_before_admission_resumes() {
     assert_eq!(status["draining"], false);
     std::fs::remove_dir_all(dir).unwrap();
 }
+
+/// The release tool reads the open windows once after the acknowledgement: an
+/// admission that began before the drain must be durable by then.
+#[test]
+fn a_drain_is_acknowledged_after_the_admission_in_progress() {
+    let drain = DeployDrain::default();
+    let admission = drain.admitting().expect("no drain yet");
+    drain.set(true);
+    assert!(drain.is_draining(), "admission stops at once");
+    assert!(drain.admitting().is_none());
+    assert!(!drain.status().draining, "not acknowledged yet");
+    drop(admission);
+    assert!(drain.status().draining);
+
+    drain.set(false);
+    let stuck = drain.admitting().expect("resumed");
+    drain.set(true);
+    drain
+        .since_ms
+        .store(now_ms() - ADMISSION_WAIT_MS, Ordering::Release);
+    assert!(
+        drain.status().draining,
+        "a stuck admission does not hide it"
+    );
+    drop(stuck);
+}
