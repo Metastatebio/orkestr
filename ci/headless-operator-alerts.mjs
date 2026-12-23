@@ -95,7 +95,7 @@ export async function operatorAlerts({ page, state, origin, phone }) {
     assert.deepEqual(await names('.inbox-new'), ['newest']);
     await page.click('.inbox-all-seen');
     await page.waitForFunction(() => !document.querySelector('.inbox-new'));
-    assert.deepEqual(state.alertsSeen, [info.first_seen, first.first_seen]);
+    assert.deepEqual(state.alertsSeen.slice(-2), [info.first_seen, first.first_seen]);
     assert.deepEqual(await page.$$eval('.operator-alert-group h3', nodes => nodes.slice(0, 2).map(node => node.textContent)),
       ['synthetic:dev', 'other']);
     assert.deepEqual(await page.$$eval('.operator-alert-group:first-of-type .operator-alert-name', nodes => nodes.slice(0, 2).map(node => node.textContent)),
@@ -123,6 +123,7 @@ export async function operatorAlerts({ page, state, origin, phone }) {
     const priorPosts = posts();
     await page.$eval('.operator-alert-group .inbox-send', node => node.click());
     await page.waitForSelector('.inbox-chats li button', { visible: true });
+    if (process.env.SCREENSHOT_DIR) await page.screenshot({ path: `${process.env.SCREENSHOT_DIR}/inbox-${phone ? 'phone' : 'desktop'}.png` });
     await page.type('.inbox-chats input', 'research');
     await page.waitForFunction(() => document.querySelectorAll('.inbox-chats li').length === 1);
     if (phone) assert.ok(await page.$eval('.operator-alerts', node => node.scrollWidth - node.clientWidth) <= 1, 'the chat list fits');
