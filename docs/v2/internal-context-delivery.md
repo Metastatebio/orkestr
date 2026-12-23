@@ -51,8 +51,9 @@ milliseconds, does not stop that one send. Once the first part of a long
 answer has left, the rest follows.
 
 The first time is kept in
-`$ORKESTR_V2_HOME/whatsapp-host-result-answers-since`. Core writes it when it
-starts to serve the route, so a start that fails earlier leaves none. It holds
+`$ORKESTR_V2_HOME/whatsapp-host-result-answers-since`. Core writes it when
+the first route is granted, so a start that fails earlier, grants no route or
+cannot make the record durable leaves none. It holds
 for one cut: a return to Legacy removes it, and the next cut records a new
 time. A damaged record, or a path that is not a regular file, turns these
 answers off with `ALERT whatsapp_egress_host_result_answers_off` until WhatsApp

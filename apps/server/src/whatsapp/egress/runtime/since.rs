@@ -1,12 +1,12 @@
 //! When this Core home first sent answers to host tool results.
 //!
 //! Answers to results admitted earlier were missed by older releases and are
-//! not sent later, all at once. The record is written when Core first serves
-//! a cut, never by a start that fails before that, and read at every later
-//! start under the same cut. Another cut gets a new time, and the record is
-//! removed once Core no longer owns the route. Anything but one complete record in a regular
-//! file is an error: the caller then sends no such answer, and Core does not
-//! replace the file.
+//! not sent later, all at once. The record is written when Core first has a
+//! granted route under a cut, never by a start that fails before that, and
+//! read at every later start under the same cut. Another cut gets a new time,
+//! and the record is removed once Core no longer owns the route. Anything but
+//! one complete record in a regular file is an error: the caller then sends
+//! no such answer, and Core does not replace the file.
 use rustix::fs::OFlags;
 use sha2::{Digest, Sha256};
 use std::io::{Error, ErrorKind, Read, Result, Write};
@@ -27,6 +27,17 @@ fn record(cut: i64, since_ms: i64) -> String {
 /// The time recorded for `cut` in milliseconds, recording `now_ms` when there
 /// is none or it belongs to another cut.
 pub(super) fn read_or_record(home: &Path, cut: i64, now_ms: i64) -> Result<i64> {
+    read_or_record_with(home, cut, now_ms, |home| {
+        std::fs::File::open(home)?.sync_all()
+    })
+}
+
+fn read_or_record_with(
+    home: &Path,
+    cut: i64,
+    now_ms: i64,
+    sync_directory: impl Fn(&Path) -> Result<()>,
+) -> Result<i64> {
     if !home.is_absolute() {
         return Err(Error::from(ErrorKind::InvalidInput));
     }
@@ -52,11 +63,17 @@ pub(super) fn read_or_record(home: &Path, cut: i64, now_ms: i64) -> Result<i64> 
         let _ = std::fs::remove_file(&temporary);
     }
     written?;
-    std::fs::File::open(home)?.sync_all()?;
-    match read(&path)? {
+    let recorded = sync_directory(home).and_then(|()| match read(&path)? {
         (recorded, since_ms) if recorded == cut => Ok(since_ms),
         _ => Err(Error::from(ErrorKind::InvalidData)),
+    });
+    if recorded.is_err() {
+        // This start sends no such answer, so the next one must not take its
+        // time for the first: it would send what this one left out.
+        let _ = std::fs::remove_file(&path);
+        let _ = sync_directory(home);
     }
+    recorded
 }
 
 /// Forget the record when Legacy takes the route back.
@@ -120,6 +137,17 @@ mod tests {
         assert!(read_or_record(&home, 7, 1).is_err());
         assert!(read_or_record(Path::new(""), 7, 1).is_err());
         clear(Path::new("")).unwrap();
+    }
+
+    #[test]
+    fn a_start_that_cannot_make_its_record_durable_leaves_none() {
+        let home = home();
+        let (failed, served) = (1_798_000_000_000, 1_799_000_000_000);
+        let refused = read_or_record_with(&home, 7, failed, |_| Err(Error::other("synthetic")));
+        assert!(refused.is_err());
+        assert_eq!(std::fs::read_dir(&home).unwrap().count(), 0);
+        assert_eq!(read_or_record(&home, 7, served).unwrap(), served);
+        std::fs::remove_dir_all(&home).unwrap();
     }
 
     #[test]

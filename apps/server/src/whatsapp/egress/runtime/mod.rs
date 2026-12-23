@@ -88,7 +88,7 @@ pub struct EgressShared {
     export_root: PathBuf,
     /// Core's home directory, which keeps the record of [`since`].
     home: PathBuf,
-    /// See [`since`]; `None` until Core serves the route, and when it could
+    /// See [`since`]; `None` until a route is granted, and when it could
     /// not be read or recorded.
     host_answers_since_ms: RwLock<Option<i64>>,
     /// Every manifest binding and its conversation. Only these get a route.
@@ -184,7 +184,11 @@ impl EgressShared {
             .unwrap()
             .insert(binding_id.to_owned(), conversation.clone());
         match self.authority() {
-            Some(authority) => authority.bind_one(self, binding_id, &conversation).await,
+            Some(authority) => {
+                authority.bind_one(self, binding_id, &conversation).await?;
+                self.record_start();
+                Ok(())
+            }
             None => Ok(()),
         }
     }
@@ -194,10 +198,22 @@ impl EgressShared {
         self.authority.read().unwrap().clone()
     }
 
-    /// Core serves the route from here on: every earlier step of the start
-    /// (listener, cut, credential, lease, grants) succeeded.
+    /// Core serves from here on when a route was granted: every earlier step
+    /// of the start (listener, cut, credential, lease) succeeded.
     pub(crate) fn install(&self, authority: Option<Arc<EgressAuthority>>) {
-        if authority.is_some() {
+        if let Some(authority) = &authority {
+            *self.host_answers_since_ms.write().unwrap() = None;
+            if authority.route_count() > 0 {
+                self.record_start();
+            }
+        }
+        *self.authority.write().unwrap() = authority;
+    }
+
+    /// Read or record [`since`] once a route is granted.
+    fn record_start(&self) {
+        let mut current = self.host_answers_since_ms.write().unwrap();
+        if current.is_none() {
             let since = since::read_or_record(
                 &self.home,
                 self.cut_generation,
@@ -209,9 +225,8 @@ impl EgressShared {
                     error.kind()
                 )
             });
-            *self.host_answers_since_ms.write().unwrap() = since.ok();
+            *current = since.ok();
         }
-        *self.authority.write().unwrap() = authority;
     }
 
     /// The sender view of one manifest binding with a bound route.

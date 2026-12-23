@@ -512,3 +512,40 @@ async fn a_handback_seals_host_result_answers_without_leaving_one_pending() {
     );
     legacy.shutdown().await;
 }
+
+/// An authority without a granted route serves nothing and records no start;
+/// the first granted route does.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_start_without_a_granted_route_records_no_start() {
+    let h = Harness::with_manifest_policy(true).await;
+    let route = h.start().await;
+    let shared = route.egress().expect("egress").shared().clone();
+    wait_authority(&route).await;
+    let bindings = shared.bindings();
+    route.shutdown().await;
+    std::fs::remove_file(h.pki.path(since::FILE)).unwrap();
+
+    let conversation = bindings[BINDING].clone();
+    let restarted = EgressShared::new(
+        ACCOUNT,
+        shared.fence().to_owned(),
+        CUT,
+        h.pki.path("exports"),
+        h.pki.dir.clone(),
+        BTreeMap::from([("not-enrolled".to_owned(), conversation.clone())]),
+    );
+    let bound = h
+        .store
+        .authorize_whatsapp_egress_supervisor(&h.token)
+        .await
+        .unwrap();
+    let authority = Arc::new(EgressAuthority::bind(bound, h.token.clone(), &restarted).await);
+    assert_eq!(authority.route_count(), 0);
+    restarted.install(Some(authority));
+    assert_eq!(restarted.host_answers_since_ms(), None);
+    assert!(!h.pki.path(since::FILE).exists());
+
+    restarted.add_binding(BINDING, conversation).await.unwrap();
+    assert!(restarted.host_answers_since_ms().is_some());
+    assert!(h.pki.path(since::FILE).exists());
+}

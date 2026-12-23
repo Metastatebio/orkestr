@@ -477,6 +477,7 @@ impl Producer {
             tracked.policy.apply_reviewed(stored.settings);
             tracked.state.restart().await;
         }
+        tracked.policy.host_answers_since_ms = shared.host_answers_since_ms();
         let credential = authority.credential();
         let settings = store
             .conversation_settings(credential, &tracked.owner, &tracked.conversation)
@@ -625,14 +626,12 @@ impl Producer {
             append_debug_footer: false,
             footer_suppressed: false,
         };
-        let mut policy = BindingPolicy::new(relay, 0);
-        policy.host_answers_since_ms = self.shared.host_answers_since_ms();
         Ok(Tracked {
             scope,
             owner,
             conversation,
             revision: 0,
-            policy,
+            policy: BindingPolicy::new(relay, 0),
             state,
             fingerprint: None,
             due: None,
