@@ -19,6 +19,7 @@ use uuid::Uuid;
 
 mod host_results;
 mod intake_dispatch;
+mod queued;
 mod session_renewal;
 
 const ACCOUNT: &str = "fixture-sender";

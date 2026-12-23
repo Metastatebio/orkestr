@@ -32,6 +32,10 @@ else:
 
 from v2.compat.v1_runtime import local_inputs, notices  # noqa: E402
 from v2.compat.v1_runtime.ledger import Ledger  # noqa: E402
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import core_wording  # noqa: E402
+
+core_wording.apply()
 
 FIXTURE = Path(__file__).with_name("local_reply_mirror.json")
 SCOPE = {"public_thread_id": "thread-fixture", "chat_id": "120363000000000001@g.us",
@@ -101,7 +105,7 @@ def build():
         {"filename": "report.pdf"}, {"name": "data  set.csv"}, {"filename": "report.pdf"}, {"filename": ""},
         {"filename": "x" * 130}])
     case("many_files", agent, "Files.", files=[{"filename": "f%d.txt" % n} for n in range(10)])
-    case("refusal_notice", owner, "Technical failure (input_expired): this message was not processed.",
+    case("refusal_notice", owner, "A technical problem kept this message from being processed.",
          notice=True, routine=True)
     case("routine_footers", owner, "Reply with footers.", routine=True, footer=True)
     case("footer_without_routine", owner, "Reply with footer.", footer=True)

@@ -59,17 +59,17 @@ const DEFAULT_TIMER_LABEL: &str = "Scheduled task";
 pub enum Template {
     /// Failed input, short audience.
     Failure,
-    /// Failed input, technical audience: `reason`.
+    /// Failed input, technical audience: `cause`.
     FailureOwner,
     /// Every automatic window start failed: `minutes`, `attempts`.
     SetupUnavailable,
-    /// A run that may have acted, technical audience: `reason`.
+    /// A run that may have acted, technical audience: `cause`.
     InterruptedOwner,
-    /// A timer run that may have acted: `label`, `reason`.
+    /// A timer run that may have acted: `label`, `cause`.
     TimerInterrupted,
-    /// A timer occurrence without a result: `label`, `reason`.
+    /// A timer occurrence without a result: `label`, `cause`.
     TimerFailure,
-    /// Shown in place of a `deep_run_*` reason after a model-capacity failure.
+    /// The `cause` clause after a model-capacity failure.
     ReasonModelCapacity,
     /// Suffix for messages steered or carried into the refused turn: `count`.
     Steered,
@@ -103,7 +103,7 @@ pub enum Template {
     NativeAttachHeldUnnamed,
     /// Deep heartbeat while queued behind an earlier turn: `minutes`.
     DeepHeartbeatWaiting,
-    /// The run cannot be confirmed as running: `state`, `minutes`.
+    /// The run cannot be confirmed as running: `minutes`.
     ActivityMissing,
 }
 
@@ -187,12 +187,14 @@ impl Template {
                 weitergegeben.",
             ],
             Self::FailureOwner => [
-                "Technical failure (%(reason)s): this message was not processed. The \
-                operator was alerted; resend it if it is urgent.",
-                "Teknik hata (%(reason)s): bu mesaj işlenemedi. Operatöre bildirildi; acilse \
-                tekrar gönder.",
-                "Technischer Fehler (%(reason)s): Diese Nachricht wurde nicht verarbeitet. \
-                Der Betreiber wurde benachrichtigt; sende sie erneut, falls es dringend ist.",
+                "A technical problem kept this message from being processed%(cause)s. It is \
+                not retried automatically. The operator was alerted; resend it if it is \
+                urgent.",
+                "Teknik bir sorun nedeniyle bu mesaj işlenemedi%(cause)s. Otomatik olarak \
+                yeniden denenmeyecek. Operatöre bildirildi; acilse tekrar gönder.",
+                "Wegen eines technischen Problems wurde diese Nachricht nicht \
+                verarbeitet%(cause)s. Sie wird nicht automatisch wiederholt. Der Betreiber \
+                wurde benachrichtigt; sende sie erneut, falls es dringend ist.",
             ],
             Self::SetupUnavailable => [
                 "Your message is still unanswered: the assistant could not be started for \
@@ -210,37 +212,39 @@ impl Template {
                 weitergegeben.",
             ],
             Self::InterruptedOwner => [
-                "The task was interrupted before it finished (%(reason)s). It may already \
-                have done part of the work, so nothing is retried or re-sent automatically. \
-                Tell me \"try again\" to retry it.",
-                "Görev bitmeden yarıda kesildi (%(reason)s). İşin bir kısmını zaten yapmış \
-                olabilir, bu yüzden hiçbir şey otomatik olarak yeniden denenmiyor veya \
-                yeniden gönderilmiyor. Yeniden denemek için \"tekrar dene\" yaz.",
-                "Die Aufgabe wurde vor dem Abschluss unterbrochen (%(reason)s). Sie hat \
-                womöglich schon einen Teil erledigt, deshalb wird nichts automatisch \
-                wiederholt oder erneut gesendet. Schreib \"nochmal versuchen\", um sie \
-                erneut auszuführen.",
+                "The task was interrupted before it finished%(cause)s. It is not restarted \
+                automatically, because part of the work may already be done. If a step was \
+                still running, an answer about it may still follow here. Write \"try again\" \
+                to run the task again.",
+                "Görev bitmeden yarıda kesildi%(cause)s. İşin bir kısmı zaten yapılmış \
+                olabileceği için otomatik olarak yeniden başlatılmıyor. Hâlâ çalışan bir \
+                adım varsa, onunla ilgili yanıt buraya yine de gelebilir. Görevi yeniden \
+                çalıştırmak için \"tekrar dene\" yaz.",
+                "Die Aufgabe wurde vor dem Abschluss unterbrochen%(cause)s. Sie wird nicht \
+                automatisch neu gestartet, weil ein Teil womöglich schon erledigt ist. Falls \
+                ein Schritt noch lief, kann hier noch eine Antwort dazu folgen. Schreib \
+                \"nochmal versuchen\", um die Aufgabe erneut auszuführen.",
             ],
             Self::TimerInterrupted => [
-                "\u{23f0} %(label)s was interrupted before it finished (%(reason)s). It may \
+                "\u{23f0} %(label)s was interrupted before it finished%(cause)s. It may \
                 already have done part of its work, so it is not retried automatically. Its \
                 later scheduled runs are not affected; the operator was alerted.",
-                "\u{23f0} %(label)s bitmeden yarıda kesildi (%(reason)s). İşinin bir kısmını \
-                zaten yapmış olabilir, bu yüzden otomatik olarak yeniden denenmiyor. \
-                Sonraki planlı çalışmalar etkilenmez; operatöre bildirildi.",
-                "\u{23f0} %(label)s wurde vor dem Abschluss unterbrochen (%(reason)s). Er \
-                hat womöglich schon einen Teil erledigt, deshalb wird er nicht automatisch \
-                wiederholt. Spätere geplante Läufe sind nicht betroffen; der Betreiber \
-                wurde benachrichtigt.",
+                "\u{23f0} %(label)s bitmeden yarıda kesildi%(cause)s. İşinin bir kısmını \
+                zaten yapmış olabilir, bu yüzden otomatik olarak yeniden denenmiyor. Sonraki \
+                planlı çalışmalar etkilenmez; operatöre bildirildi.",
+                "\u{23f0} %(label)s wurde vor dem Abschluss unterbrochen%(cause)s. Er hat \
+                womöglich schon einen Teil erledigt, deshalb wird er nicht automatisch \
+                wiederholt. Spätere geplante Läufe sind nicht betroffen; der Betreiber wurde \
+                benachrichtigt.",
             ],
             Self::TimerFailure => [
-                "\u{23f0} %(label)s failed (%(reason)s) and produced no result this time. \
-                Its later scheduled runs are not affected; the operator was alerted.",
-                "\u{23f0} %(label)s başarısız oldu (%(reason)s) ve bu sefer sonuç üretmedi. \
+                "\u{23f0} %(label)s failed%(cause)s and produced no result this time. Its \
+                later scheduled runs are not affected; the operator was alerted.",
+                "\u{23f0} %(label)s başarısız oldu%(cause)s ve bu sefer sonuç üretmedi. \
                 Sonraki planlı çalışmalar etkilenmez; operatöre bildirildi.",
-                "\u{23f0} %(label)s ist fehlgeschlagen (%(reason)s) und hat diesmal kein \
-                Ergebnis geliefert. Spätere geplante Läufe sind nicht betroffen; der \
-                Betreiber wurde benachrichtigt.",
+                "\u{23f0} %(label)s ist fehlgeschlagen%(cause)s und hat diesmal kein Ergebnis \
+                geliefert. Spätere geplante Läufe sind nicht betroffen; der Betreiber wurde \
+                benachrichtigt.",
             ],
             Self::ReasonModelCapacity => [
                 "stopped by a model-capacity error",
@@ -374,13 +378,12 @@ impl Template {
                 frühere Aufgabe fertig, dann folgt die vollständige Antwort.",
             ],
             Self::ActivityMissing => [
-                "I cannot confirm that this task is still running (%(state)s, %(minutes)d \
-                minutes so far). The result is still pending, and the operator was alerted.",
-                "Bu görevin hâlâ çalıştığını doğrulayamıyorum (%(state)s, şu ana kadar \
-                %(minutes)d dakika). Sonuç hâlâ bekleniyor; operatöre bildirildi.",
-                "Ich kann nicht bestätigen, dass diese Aufgabe noch läuft (%(state)s, bisher \
-                %(minutes)d Minuten). Das Ergebnis steht noch aus; der Betreiber wurde \
-                benachrichtigt.",
+                "I cannot confirm that this task is still running (%(minutes)d minutes so \
+                far). The result is still pending, and the operator was alerted.",
+                "Bu görevin hâlâ çalıştığını doğrulayamıyorum (şu ana kadar %(minutes)d \
+                dakika). Sonuç hâlâ bekleniyor; operatöre bildirildi.",
+                "Ich kann nicht bestätigen, dass diese Aufgabe noch läuft (bisher %(minutes)d \
+                Minuten). Das Ergebnis steht noch aus; der Betreiber wurde benachrichtigt.",
             ],
         }
     }
@@ -578,6 +581,26 @@ pub enum Value<'a> {
     Int(i64),
 }
 
+/// Said once to a person whose message waits while the chat works on another
+/// task. Core only, so it is no adapter template.
+pub fn queued_behind(lang: Lang) -> &'static str {
+    match lang {
+        Lang::En => "\u{1f9e0} Still working on the previous task. Your message comes right after it.",
+        Lang::Tr => "\u{1f9e0} Önceki görev üzerinde hâlâ çalışıyorum. Hemen ardından senin mesajına geçeceğim.",
+        Lang::De => "\u{1f9e0} Ich arbeite noch an der vorherigen Aufgabe. Danach kommt gleich deine Nachricht dran.",
+    }
+}
+
+/// A stored chat message without the bracketed context lines in front of it,
+/// which are English in every chat.
+pub fn own_words(text: &str) -> &str {
+    let mut rest = text.trim_start();
+    while let Some((_, after)) = rest.strip_prefix('[').and_then(|r| r.split_once(']')) {
+        rest = after.trim_start();
+    }
+    rest
+}
+
 /// `notices.render`: the template in `lang`, formatted as Python's
 /// `template % values` (mapping form; unused names are ignored).
 pub fn render(lang: Lang, template: Template, values: &[(&str, Value<'_>)]) -> String {
@@ -639,13 +662,14 @@ pub fn localize(lang: Lang, text: &str) -> String {
         )
 }
 
-/// `notices.refusal`: the closing notice of a failed input.
-pub fn refusal(lang: Lang, reason: &str, technical: bool) -> String {
+/// `notices.refusal`: the closing notice of a failed input. `cause` is the
+/// plain clause of [`refusal_text`], never a reason code.
+pub fn refusal(lang: Lang, cause: &str, technical: bool) -> String {
     if technical {
         render(
             lang,
             Template::FailureOwner,
-            &[("reason", Value::Str(reason))],
+            &[("cause", Value::Str(cause))],
         )
     } else {
         render(lang, Template::Failure, &[])
@@ -721,11 +745,11 @@ pub fn refusal_text(input: &Refusal<'_>, lang: Lang) -> String {
     let reason = refusal_code(input.reason);
     let withheld =
         input.retry_withheld || input.continued || WITHHELD_REASONS.contains(&reason.as_str());
-    // `failure_cause.owner_reason`: the cause replaces a `deep_run_*` code.
+    // `failure_cause.owner_cause`: a known cause in plain words, never the code.
     let shown = if input.model_capacity && reason.starts_with("deep_run_") {
-        render(lang, Template::ReasonModelCapacity, &[])
+        format!(" ({})", render(lang, Template::ReasonModelCapacity, &[]))
     } else {
-        reason
+        String::new()
     };
     // `technical_audience` is true for every timer row.
     let technical = input.technical || input.timer;
@@ -742,7 +766,7 @@ pub fn refusal_text(input: &Refusal<'_>, lang: Lang) -> String {
             } else {
                 Template::TimerFailure
             };
-            let values = [("label", Value::Str(label)), ("reason", Value::Str(&shown))];
+            let values = [("label", Value::Str(label)), ("cause", Value::Str(&shown))];
             render(lang, template, &values)
         }
         None => match input.setup_retries_exhausted {
@@ -757,7 +781,7 @@ pub fn refusal_text(input: &Refusal<'_>, lang: Lang) -> String {
             _ if withheld && technical => render(
                 lang,
                 Template::InterruptedOwner,
-                &[("reason", Value::Str(&shown))],
+                &[("cause", Value::Str(&shown))],
             ),
             _ => refusal(lang, &shown, technical),
         },
@@ -999,8 +1023,8 @@ mod tests {
         }
         for case in cases(&fixture, "refusal") {
             let lang = lang(&case["lang"]).unwrap();
-            let reason = case["reason"].as_str().unwrap();
-            let text = refusal(lang, reason, case["technical"].as_bool().unwrap());
+            let cause = case["cause"].as_str().unwrap();
+            let text = refusal(lang, cause, case["technical"].as_bool().unwrap());
             assert_eq!(text, case["text"], "{case}");
         }
     }

@@ -35,6 +35,7 @@ fn view<'a>(c: &'a Case, ingress: &Ingress) -> StoreView<'a> {
         owner: c.owner.clone(),
         conversation: c.conversation.clone(),
         binding_id: Some(ingress.scope.binding_id.clone()),
+        runs: Default::default(),
     }
 }
 

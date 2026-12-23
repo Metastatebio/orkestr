@@ -459,7 +459,8 @@ async fn a_queued_host_result_answer_is_refused_once_it_no_longer_qualifies() {
         let route = h.start().await;
         wait_authority(&route).await;
         let (mut leaf, _) = h.connect().await;
-        if lapse == "none" {
+        // The age of the result is no reason: its task may have taken hours.
+        if matches!(lapse, "none" | "too_old") {
             let send = next_send(&mut leaf).await;
             assert!(send.to_string().contains("Queued task answer."), "{send}");
         } else {
@@ -469,6 +470,57 @@ async fn a_queued_host_result_answer_is_refused_once_it_no_longer_qualifies() {
         drop(leaf);
         route.shutdown().await;
     }
+}
+
+/// Tasks that end more than five hours after their message, with Core
+/// restarted in between: a person's message, a web question and a host tool
+/// result. Each answer still reaches the chat, once.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn an_answer_after_more_than_five_hours_still_arrives() {
+    let h = Harness::with_manifest_policy(true).await;
+    let (route, deep, _) = cut(&h).await;
+    super::queued::receive(&h, "late-event-1", "How long does it take?").await;
+    // The runs below are admitted by hand, without an execution window.
+    sqlx::query("DELETE FROM execution_window_queue")
+        .execute(&mut h.db().await)
+        .await
+        .unwrap();
+    deep.ask().await;
+    deep.settled("both-awaited").await;
+    let age = || async {
+        for sql in [
+            "UPDATE events SET occurred_at=strftime('%Y-%m-%dT%H:%M:%fZ','now','-361 minutes')
+             WHERE kind='message_accepted'",
+            "UPDATE whatsapp_sends SET created_ms=created_ms-21660000",
+        ] {
+            sqlx::query(sql).execute(&mut h.db().await).await.unwrap();
+        }
+    };
+    age().await;
+    route.shutdown().await;
+    std::fs::remove_file(h.pki.path(since::FILE)).unwrap();
+    since::read_or_record(&h.pki.dir, CUT, 1).unwrap();
+    // One task ends while Core is down, the others after its restart.
+    deep.answer("Late answer 1.").await;
+    let route = h.start().await;
+    wait_authority(&route).await;
+    wait_send_text(&h, "Late answer 1.").await;
+    deep.settled("restarted").await;
+    let run = deep.answer("Late answer 2.").await;
+    wait_send_text(&h, "Late answer 2.").await;
+    deep.result(&run).await;
+    age().await;
+    route.shutdown().await;
+    let route = h.start().await;
+    wait_authority(&route).await;
+    deep.settled("restarted-again").await;
+    deep.answer("Late answer 3.").await;
+    wait_send_text(&h, "Late answer 3.").await;
+    let texts = deep.settled("all-answered").await;
+    for n in 1..=3 {
+        assert_eq!(count(&texts, &format!("Late answer {n}.")), 1, "{texts:?}");
+    }
+    route.shutdown().await;
 }
 
 /// Back to Legacy: the sent answer is sealed as sent, the queued one as

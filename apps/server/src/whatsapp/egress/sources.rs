@@ -175,6 +175,25 @@ impl Binding<'_> {
         kind: &'static Kind,
         export: &PseudoExport,
     ) -> Result<Option<Output>, SourceError> {
+        self.timer_output(kind, export, true)
+    }
+
+    /// [`Self::pseudo_timer_output`] without the debug footer, for a line
+    /// that must stay one line.
+    pub fn plain_timer_output(
+        &self,
+        kind: &'static Kind,
+        export: &PseudoExport,
+    ) -> Result<Option<Output>, SourceError> {
+        self.timer_output(kind, export, false)
+    }
+
+    fn timer_output(
+        &self,
+        kind: &'static Kind,
+        export: &PseudoExport,
+        debug_footer: bool,
+    ) -> Result<Option<Output>, SourceError> {
         // The timer path skips a silent or blank answer and joins the raw text.
         let trimmed = relay::trim_js(&export.text);
         if trimmed.is_empty() || trimmed == "NO_REPLY" {
@@ -185,7 +204,9 @@ impl Binding<'_> {
         let delivery = relay::delivery_type(label, &export.parent.timer_source_id, author);
         let header = relay::header(label, &export.parent.timer_source_id);
         let text = relay::timer_text(&header, &export.text);
-        let footer = self.footer_text(export, delivery);
+        let footer = debug_footer
+            .then(|| self.footer_text(export, delivery))
+            .flatten();
         let message_id = export.id.to_string();
         let entries = relay::chunks(&ChunkInput {
             text: &text,

@@ -45,6 +45,44 @@ impl EgressOutput {
     }
 }
 
+impl EgressOutput {
+    /// No part left Core yet and none was given up.
+    pub fn unsent(&self) -> bool {
+        !self.attempted && !self.settled()
+    }
+
+    /// When the chat got it, or when it was queued, in seconds.
+    pub fn shown_at(&self) -> f64 {
+        let at = self.accepted_ms.or(self.delivered_ms);
+        at.unwrap_or(self.created_ms) as f64 / 1000.0
+    }
+}
+
+/// Take the progress notes the send rows hold into the rhythm: every payload
+/// of `fresh` that has a row counts as sent (a restart lost it), and the last
+/// note counts from when the chat got it. Returns the notes that did not
+/// leave Core yet: the next one replaces them.
+pub(super) fn recall_progress(
+    seen: &mut Vec<String>,
+    at: &mut Option<f64>,
+    fresh: impl IntoIterator<Item = String>,
+    output: impl Fn(&str) -> Option<EgressOutput>,
+) -> Vec<String> {
+    for payload in fresh {
+        if !seen.contains(&payload) && output(&payload).is_some() {
+            seen.push(payload);
+        }
+    }
+    let mut unsent = Vec::new();
+    for sent in seen.iter().filter_map(|payload| output(payload)) {
+        *at = Some(at.unwrap_or(f64::NEG_INFINITY).max(sent.shown_at()));
+        if sent.unsent() {
+            unsent.push(sent.effect);
+        }
+    }
+    unsent
+}
+
 /// The binding's outputs keyed by effect ID.
 #[derive(Clone, Debug, Default)]
 pub struct EgressLedger {
@@ -170,6 +208,16 @@ impl EgressLedger {
         } else {
             None
         })
+    }
+
+    /// The progress note of `payload` for an awaited web answer.
+    pub(super) fn web_progress_output(
+        &self,
+        watch: &super::super::adapter_exports::Watch,
+        payload: &str,
+    ) -> Option<EgressOutput> {
+        let id = super::super::adapter_exports::web_progress_id(watch, payload);
+        self.output(&format!("whatsapp-egress:web_progress:{id}"))
     }
 
     pub(super) fn progress_output(&self, input: &str, payload: &str) -> Option<EgressOutput> {

@@ -26,8 +26,9 @@ use uuid::Uuid;
 
 /// Inputs read per page of `/whatsapp-inputs`.
 pub const INPUT_PAGE: u16 = 50;
-/// How long an answer is awaited (`worker.WEB_ANSWER_MAX_S`, above the
-/// four-hour window ceiling).
+/// How long an answer is awaited without a look at Core's own records
+/// (`worker.WEB_ANSWER_MAX_S`, above the four-hour window ceiling); see
+/// [`accepted::still_awaited`].
 pub const ANSWER_MAX_MS: i64 = 5 * 3600 * 1000;
 
 /// What the awaited input is.
@@ -136,12 +137,17 @@ pub async fn drive_one<V: CoreView>(
 ) -> Result<Progress, ObserverError> {
     let view = pass.view;
     let kind = watch.kind();
-    if pass.now_ms - watch.since_ms > ANSWER_MAX_MS {
-        return Ok(Progress::Done(vec![Emit::decide(
-            kind,
-            &watch.message_id,
-            "answer_timeout",
-        )]));
+    if watch.runs.is_empty() {
+        match accepted::still_awaited(pass, &watch.message_id, watch.since_ms).await? {
+            Some(runs) => watch.runs = runs,
+            None => {
+                return Ok(Progress::Done(vec![Emit::decide(
+                    kind,
+                    &watch.message_id,
+                    "answer_timeout",
+                )]))
+            }
+        }
     }
     let (events, _caught_up) = accepted::page(view, watch.cursor).await?;
     accepted::note_runs(
@@ -392,9 +398,7 @@ pub(super) async fn drive_local<V: CoreView>(
                 return Err(refused("local_inputs_shape"));
             }
             cursor = input.sequence;
-            if pass.now_ms.saturating_sub(input.admitted_ms) <= ANSWER_MAX_MS
-                && !super::super::notices::local::refusal_queued(pass.ledger, &input.message_id)
-            {
+            if !super::super::notices::local::refusal_queued(pass.ledger, &input.message_id) {
                 let evidence = pass.view.whatsapp_recovery(&input.message_id).await?;
                 let mut watch = match evidence.as_ref().and_then(|e| e.attempts.last()) {
                     Some(attempt) if attempt.inbox_state == "retired" => continue,
@@ -415,6 +419,12 @@ pub(super) async fn drive_local<V: CoreView>(
                 };
                 watch.original_input =
                     (watch.message_id != input.message_id).then(|| input.message_id.clone());
+                let Some(runs) =
+                    accepted::still_awaited(pass, &watch.message_id, watch.since_ms).await?
+                else {
+                    continue;
+                };
+                watch.runs = runs;
                 watch.origin = Origin::Local(Box::new(input));
                 state.local.push(watch);
             }
@@ -479,7 +489,10 @@ pub async fn drive_inputs<V: CoreView>(
                 );
                 watch.original_input = (attempt.message_id != message).then(|| message.to_owned());
             }
-            if pass.now_ms - watch.since_ms <= ANSWER_MAX_MS {
+            if let Some(runs) =
+                accepted::still_awaited(pass, &watch.message_id, watch.since_ms).await?
+            {
+                watch.runs = runs;
                 watch.since_ms = watch.since_ms.min(pass.now_ms);
                 discovered.push(watch);
             }
@@ -513,13 +526,6 @@ pub async fn drive_all<V: CoreView>(
             }
             Err(ObserverError::Refused(reason)) => {
                 out.push(Emit::decide(watch.kind(), &watch.message_id, reason));
-            }
-            Err(_) if pass.now_ms - watch.since_ms > ANSWER_MAX_MS => {
-                out.push(Emit::decide(
-                    watch.kind(),
-                    &watch.message_id,
-                    "answer_timeout",
-                ));
             }
             Err(_) => keep.push(watch),
         }

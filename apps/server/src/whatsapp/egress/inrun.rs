@@ -41,6 +41,9 @@ pub struct Policy {
     pub deep_updates: bool,
     /// Server-local paths are rewritten (`registry.scrubs_paths`).
     pub scrub_paths: bool,
+    /// A long task keeps sending progress notes after the first three, at a
+    /// slow pace. The adapter stops at three.
+    pub long_task_notes: bool,
 }
 
 impl Policy {
@@ -73,6 +76,19 @@ pub trait RunReads {
     /// The conversation journal's head sequence, or `None` when it cannot be
     /// read.
     fn journal_head(&self) -> Option<i64>;
+    /// Any run of the conversation works now. The missing-run warning is
+    /// then impossible.
+    fn chat_works(&self) -> bool {
+        false
+    }
+    /// The journal was read to its end: every note already sent is known.
+    fn caught_up(&self) -> bool {
+        true
+    }
+    /// When the conversation last worked, in seconds.
+    fn chat_last_worked(&self) -> Option<f64> {
+        None
+    }
 }
 
 /// Why a pass stopped before its end.

@@ -3,6 +3,8 @@
 //!
 //! With `progress_updates` on, the chat gets up to three distinct progress
 //! payloads of the input's own running Deep run, at least a minute apart. A
+//! task that runs on then sends its newest one at most every ten minutes
+//! ([`Policy::long_task_notes`]); what lies between is never sent later. A
 //! snapshot the model is still writing is held until it ends a sentence and
 //! settles for five seconds, or stays unchanged for twenty
 //! (`outbound_text.py`), so neither half a sentence nor the final answer
@@ -23,6 +25,8 @@ use super::{Chat, Emit, InRunKind, PassError, Policy, PseudoParent, RunReads};
 pub const PROGRESS_LIMIT: usize = 3;
 /// `worker.PROGRESS_INTERVAL_S`.
 pub const PROGRESS_INTERVAL_S: f64 = 60.0;
+/// The pace after the first [`PROGRESS_LIMIT`] notes of a long task.
+pub const PROGRESS_LATER_S: f64 = 600.0;
 /// `worker.PROGRESS_MAX_CHARS`.
 pub const PROGRESS_MAX_CHARS: usize = 3500;
 /// `outbound_text.PROGRESS_HOLD_S`: an unfinished snapshot is sent once it
@@ -48,6 +52,18 @@ pub fn complete_progress(text: Option<&str>) -> bool {
         .chars()
         .next_back()
         .is_some_and(|last| TERMINALS.contains(last))
+}
+
+/// Whether another note may go out after `sent` of them, the last at `last`.
+fn note_due(policy: Policy, sent: usize, last: f64, now: f64) -> bool {
+    let gap = if sent < PROGRESS_LIMIT {
+        PROGRESS_INTERVAL_S
+    } else if policy.long_task_notes {
+        PROGRESS_LATER_S
+    } else {
+        return false;
+    };
+    now - last >= gap
 }
 
 /// `outbound_text.progress_hold_s`.
@@ -98,9 +114,9 @@ pub fn capture_progress(
     chat: &mut Chat,
     now: f64,
 ) -> Result<(), PassError> {
-    let Some(status) =
-        status.filter(|status| policy.progress_updates && status.phase_is("running"))
-    else {
+    let Some(status) = status.filter(|status| {
+        policy.progress_updates && status.phase_is("running") && reads.caught_up()
+    }) else {
         return Ok(());
     };
     let run = status.run_id.as_deref();
@@ -109,7 +125,6 @@ pub fn capture_progress(
     };
     if !run.is_some_and(|run| ids.iter().any(|id| id == run))
         || input.progress_seen.iter().any(|seen| seen == payload_id)
-        || input.progress_seen.len() >= PROGRESS_LIMIT
     {
         return Ok(());
     }
@@ -124,7 +139,8 @@ pub fn capture_progress(
     if updates::sent(input, run, payload_id) {
         return Ok(());
     }
-    if now - input.progress_at.or(input.admitted_at).unwrap_or(now) < PROGRESS_INTERVAL_S {
+    let last = input.progress_at.or(input.admitted_at).unwrap_or(now);
+    if !note_due(policy, input.progress_seen.len(), last, now) {
         return Ok(());
     }
     if still_held(input.progress_hold.as_ref(), payload_id, now) {
@@ -162,7 +178,8 @@ pub fn capture_progress(
     };
     let text = cut(text);
     // `Ledger.add_progress`: at most three progress notes per input.
-    if ledger::progress_notes(&chat.records, &input.id) >= PROGRESS_LIMIT {
+    if !policy.long_task_notes && ledger::progress_notes(&chat.records, &input.id) >= PROGRESS_LIMIT
+    {
         return Ok(());
     }
     let source_key = input_source_key(&input.id, payload_id);
@@ -203,8 +220,12 @@ pub fn web_progress_payload<'a>(
     }
     let payload_id = status.payload_id.as_deref()?;
     if watch.seen.iter().any(|seen| seen == payload_id)
-        || watch.seen.len() >= PROGRESS_LIMIT
-        || now - watch.progress_at.unwrap_or(watch.since) < PROGRESS_INTERVAL_S
+        || !note_due(
+            policy,
+            watch.seen.len(),
+            watch.progress_at.unwrap_or(watch.since),
+            now,
+        )
         || still_held(watch.hold.as_ref(), payload_id, now)
     {
         return None;

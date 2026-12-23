@@ -2,6 +2,8 @@
 use serde::{Deserialize, Serialize};
 
 pub const PATH: &str = "/api/v2/operator-alerts";
+/// `PUT` moves the owner's "seen up to here" mark forward.
+pub const SEEN_PATH: &str = "/api/v2/operator-alerts/seen";
 pub const BATCH_MAX: usize = 50;
 pub const LIST_MAX: usize = 300;
 
@@ -70,7 +72,7 @@ pub enum AlertState {
     Resolved,
 }
 
-#[derive(Debug, Clone, Deserialize, Serialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize, Serialize)]
 pub struct OperatorAlert {
     pub id: String,
     pub source: String,
@@ -89,9 +91,20 @@ pub struct OperatorAlert {
     pub count: u64,
     pub resolved_at: Option<i64>,
     pub updated_ms: i64,
+    /// Core's own order of openings: set when the alert starts firing, starts
+    /// again after recovery or becomes critical, and always above every value
+    /// given out before. Close to the receipt time in epoch milliseconds, never
+    /// a producer's clock. 0: opened before Core kept this order.
+    #[serde(default)]
+    pub opened: i64,
 }
 
 impl OperatorAlert {
+    /// Firing, and opened after the last one the owner marked as seen.
+    pub fn is_new(&self, seen: i64) -> bool {
+        self.state == AlertState::Firing && self.opened > seen
+    }
+
     pub fn in_capability_digest(&self) -> bool {
         self.state == AlertState::Firing
             && !self.action_item
@@ -111,4 +124,13 @@ pub struct AlertSnapshot {
     pub alerts: Vec<OperatorAlert>,
     pub totals: AlertTotals,
     pub truncated: bool,
+    /// The owner has seen every alert whose `opened` is at or below this.
+    #[serde(default)]
+    pub seen: i64,
+}
+
+#[derive(Debug, Clone, Copy, Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct AlertsSeen {
+    pub seen: i64,
 }

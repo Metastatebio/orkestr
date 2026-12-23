@@ -93,6 +93,7 @@ fn policy(config: &Value) -> Policy {
         deep_heartbeat: config["deep_heartbeat"] != false,
         deep_updates: Policy::deep_updates_default(config["deep_updates"].as_bool(), participants),
         scrub_paths: Policy::scrubs_paths(config["owner_only_verified"] == true, participants),
+        long_task_notes: false,
     }
 }
 
