@@ -55,9 +55,9 @@ function server(release, calls = []) {
     return new Response(body, {headers: {'Content-Type': path.endsWith('.wasm') ? 'application/wasm' : 'text/javascript'}});
   };
 }
-function worker(release, jsVersion = JS, wasmVersion = WASM, stores = new Map([['orkestr-ui-old', new Map()], ['other-app', new Map()]])) {
+function worker(release, jsVersion = JS, wasmVersion = WASM, stores = new Map([['orkestr-ui-old', new Map()], ['other-app', new Map()]]), href = 'https://example.test/sw.js') {
   const listeners = {}, calls = [];
-  const self = {location: {href: 'https://example.test/sw.js'}, addEventListener: (type, fn) => { listeners[type] = fn; }, skipWaiting: async () => {}, clients: {claim: async () => {}}};
+  const self = {location: {href}, addEventListener: (type, fn) => { listeners[type] = fn; }, skipWaiting: async () => {}, clients: {claim: async () => {}}};
   const caches = {
     open: async key => { if (!stores.has(key)) stores.set(key, new Map()); const map = stores.get(key);
       return {put: async (url, response) => { map.set(url, response); }, match: async url => map.get(url)}; },
@@ -111,13 +111,22 @@ test('after a rollback the old worker never serves its release for the restored 
   assert.deepEqual([...stores.keys()], [a.key]);
   assert.equal(await fire(a, {method: 'GET', url: at(`orkestr_v2_ui.js?v=${JS}`)}), 'release A js');
 });
+test('a static release page gets a worker that downloads, caches and answers nothing', async () => {
+  const w = worker(RELEASE_A, JS, WASM, new Map(), 'https://example.test/sw.js?assets=none');
+  await lifecycle(w, 'install');
+  assert.deepEqual(w.calls, []);
+  assert.equal(await fire(w, {method: 'GET', url: at(`orkestr_v2_ui.js?v=${JS}`)}), undefined);
+  assert.ok(w.listeners.push, 'notifications still work');
+  const result = await page(registerScript(true, '/sw.js?assets=none'));
+  assert.equal(JSON.stringify(result.calls.register), JSON.stringify([['/sw.js?assets=none', {scope: '/'}]]));
+});
 test('an unreachable server during installation caches nothing', async () => {
   const w = worker('down');
   await lifecycle(w, 'install');
   assert.equal(w.stores.get(w.key).size, 0);
 });
 test('bundle head links the manifest and registers the worker only in a secure context', () => {
-  assert.match(HEAD, /<link rel="manifest" href="\/manifest.json">/);
+  assert.match(HEAD, /<link rel="manifest" href="\/manifest.json" crossorigin="use-credentials">/, 'a sign-in proxy must see the cookies');
   assert.match(HEAD, /<link rel="apple-touch-icon" href="\/icon-180.png">/);
   assert.match(REGISTER, /window\.isSecureContext/);
   const bundle = readFileSync(new URL('../scripts/bundle.sh', import.meta.url), 'utf8');

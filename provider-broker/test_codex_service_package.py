@@ -13,7 +13,7 @@ from codex_bounded.trust import digest, exists, process, protected, Refused as T
 from codex_service.contract import Refused
 from codex_service.custody import StateLock, OwnedSocket
 from codex_service.manager import Manager
-from codex_service.package import PROVIDER_QUOTA_ENV, CODEX_QUOTA_FILE_ENV, DESKTOP_BROKER_ENV, TIMER_CONFIG_ENV, V1_CHAT_ICONS_ENV, LIVE_MAP_ENV, METRICS_BIND_ENV, ACCESS_LOG_ENV, WHATSAPP_CHATS_ENV, WHATSAPP_ROUTE_ENV, WHATSAPP_EGRESS_CONFIG_ENV, Package, live_map_path, trusted_origin
+from codex_service.package import PROVIDER_QUOTA_ENV, CODEX_QUOTA_FILE_ENV, DESKTOP_BROKER_ENV, TIMER_CONFIG_ENV, V1_CHAT_ICONS_ENV, LIVE_MAP_ENV, METRICS_BIND_ENV, ACCESS_LOG_ENV, WHATSAPP_CHATS_ENV, WHATSAPP_ROUTE_ENV, WHATSAPP_EGRESS_CONFIG_ENV, PUSH_ENV, PUSH_CONTACT_ENV, Package, live_map_path, push_environment, trusted_origin
 from codex_service_fixture import ServiceFixture, UID, GID
 
 
@@ -88,6 +88,33 @@ class WhatsAppEnvironmentTests(unittest.TestCase):
                 with self.subTest(name=name, path=path), patch.dict(os.environ, {name: path}, clear=True):
                     with self.assertRaisesRegex(Refused, "live_map_path"):
                         stub.environment()
+
+
+class PushEnvironmentTests(unittest.TestCase):
+    def test_the_unit_switch_and_contact_reach_the_server(self):
+        stub = object.__new__(Package)
+        stub.provider_home, stub.data, stub.root = Path("/p"), Path("/d"), Path("/r")
+        stub.runtime = {"port": 19842, "trusted_origin": "https://example.invalid"}
+        stub.live_map = None
+        with patch.dict(os.environ, {}, clear=True):
+            self.assertEqual(push_environment(), {})
+            self.assertNotIn(PUSH_ENV, stub.environment())
+        for contact in ("https://orkestr.example.test", "mailto:owner@example.test"):
+            configured = {PUSH_ENV: "on", PUSH_CONTACT_ENV: contact}
+            with patch.dict(os.environ, configured, clear=True):
+                self.assertEqual(push_environment(), configured)
+                self.assertEqual({k: stub.environment()[k] for k in configured}, configured)
+
+    def test_unusable_values_are_refused(self):
+        for value in ("", "1", "true", "ON", "on "):
+            with self.subTest(value=value), patch.dict(os.environ, {PUSH_ENV: value}, clear=True):
+                with self.assertRaisesRegex(Refused, "push_switch"):
+                    push_environment()
+        for value in ("", "owner@example.test", "mailto:owner", "http://example.test", "https://", "https://a b", "https://localhost", "https://10.0.0.1",
+                      "https://example.test/" + "a" * 200):
+            with self.subTest(value=value), patch.dict(os.environ, {PUSH_CONTACT_ENV: value}, clear=True):
+                with self.assertRaisesRegex(Refused, "push_contact"):
+                    push_environment()
 
 
 class TrustedOriginTests(unittest.TestCase):

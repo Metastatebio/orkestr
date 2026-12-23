@@ -8,6 +8,7 @@ import {join} from 'node:path';
 import {fileURLToPath} from 'node:url';
 import {compatible,encoded,LIMITS,requirements,sha,validateManifest} from '../scripts/release_contract.mjs';
 import {createManifest,prepareSnapshot} from '../scripts/ui_release.mjs';
+import {HEAD,registerScript} from '../scripts/pwa_assets.mjs';
 
 const SOURCE='a'.repeat(40),BACKEND='b'.repeat(40);
 const required={api_contract_version:0,required_server_features:[]};
@@ -30,6 +31,8 @@ test('snapshot pins a complete namespace and emits only public bytes without sel
   for(const name of ['orkestr_v2_ui.js','orkestr_v2_ui_bg.wasm'])assert.ok(html.includes(`${plan.asset_prefix}${name}?v=${f.manifest.assets[name].sha256.slice(0,16)}`));
   for(const [name,pin]of Object.entries(f.manifest.assets))assert.equal(sha(await readFile(join(output,'_ui',plan.release_id,name))),pin.sha256);
   assert.equal(sha(Buffer.from(html)),plan.bootstrap_sha256);
+  // The same page is installable: manifest, icon and a worker that caches nothing.
+  assert.ok(html.includes(HEAD));assert.ok(html.includes(`<script>${registerScript(true,'/sw.js?assets=none')}</script>`));
   assert.equal(plan.backend_profile_sha256,sha(encoded(profile)));
 });
 

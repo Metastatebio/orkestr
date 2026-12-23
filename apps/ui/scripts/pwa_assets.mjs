@@ -82,7 +82,10 @@ export function serviceWorker(jsVersion, wasmVersion) {
 // when its SHA-256 starts with the version in its URL: another release's bytes
 // (an upgrade or rollback racing installation) are never stored under this name.
 const CACHE = 'orkestr-ui-${jsVersion}-${wasmVersion}';
-const FILES = [['./orkestr_v2_ui.js?v=${jsVersion}', '${jsVersion}'], ['./orkestr_v2_ui_bg.wasm?v=${wasmVersion}', '${wasmVersion}']];
+// Registered as /sw.js?assets=none by a page that loads its files from a static
+// release namespace: those are immutable already, so nothing is cached here.
+const FILES = new URL(self.location.href).searchParams.get('assets') === 'none' ? [] :
+  [['./orkestr_v2_ui.js?v=${jsVersion}', '${jsVersion}'], ['./orkestr_v2_ui_bg.wasm?v=${wasmVersion}', '${wasmVersion}']];
 const URLS = new Set(FILES.map(([file]) => new URL(file, self.location.href).href));
 async function verified(file, version) {
   const response = await fetch(file, {cache: 'no-store', credentials: 'same-origin'});
@@ -163,13 +166,16 @@ self.addEventListener('activate', (event) => {
 `;
 }
 
-export const HEAD = `<link rel="manifest" href="/manifest.json"><meta name="theme-color" content="${THEME}">` +
+// The manifest is requested without cookies unless asked otherwise, and a sign-in
+// proxy in front of Orkestr would then answer with its login page.
+export const HEAD = `<link rel="manifest" href="/manifest.json" crossorigin="use-credentials"><meta name="theme-color" content="${THEME}">` +
   `<link rel="apple-touch-icon" href="/icon-180.png"><meta name="apple-mobile-web-app-capable" content="yes">` +
   `<meta name="mobile-web-app-capable" content="yes"><meta name="apple-mobile-web-app-title" content="Orkestr">`;
 // Service workers need a secure context (https or 127.0.0.1); elsewhere the page simply runs without one.
 // ?nosw=1 (or a bundle built with the worker off) unregisters every worker of this
 // site and deletes the UI caches instead of registering.
-export function registerScript(enabled = true) {
+// `worker` is the script to register: a static release page passes /sw.js?assets=none.
+export function registerScript(enabled = true, worker = '/sw.js') {
   return `(() => {
   // Keep the browser's install prompt for Settings > This device (src/install_hint.mjs).
   window.addEventListener('beforeinstallprompt', (event) => { event.preventDefault(); window.__orkestrInstall = event; });
@@ -202,7 +208,7 @@ export function registerScript(enabled = true) {
     if (self.caches) caches.keys().then((keys) => Promise.all(keys.filter((key) => key.startsWith('orkestr-ui-')).map((key) => caches.delete(key)))).catch(() => {});
     return;
   }
-  if (window.isSecureContext) navigator.serviceWorker.register('/sw.js', {scope: '/'}).catch(() => {});
+  if (window.isSecureContext) navigator.serviceWorker.register(${JSON.stringify(worker)}, {scope: '/'}).catch(() => {});
 })();`;
 }
 export const REGISTER = registerScript(true);

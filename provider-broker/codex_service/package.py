@@ -93,12 +93,30 @@ V1_CHAT_ICONS_ENV = "ORKESTR_V2_V1_CHAT_ICONS_DIR"
 WHATSAPP_CHATS_ENV = "ORKESTR_V2_WHATSAPP_CHATS_CONFIG"
 WHATSAPP_ROUTE_ENV = "ORKESTR_V2_WHATSAPP_ROUTE"
 WHATSAPP_EGRESS_CONFIG_ENV = "ORKESTR_V2_WHATSAPP_EGRESS_CONFIG"
+# Browser notifications: `on` or `off` (the server's default), and the contact
+# address push services may use. Set on the service unit, never secret.
+PUSH_ENV = "ORKESTR_PUSH"
+PUSH_CONTACT_ENV = "ORKESTR_PUSH_CONTACT"
 # Local-only request metrics (Prometheus text and JSON) on the loopback port
 # after the API port. The public proxy only forwards the API port; a busy
 # metrics port is logged by the server and never blocks startup.
 METRICS_BIND_ENV = "ORKESTR_V2_METRICS_BIND"
 # One structured journal line per request (route template, status, timings).
 ACCESS_LOG_ENV = "ORKESTR_V2_ACCESS_LOG"
+
+
+def push_environment():
+    """The unit's notification settings, checked here so a typo is refused by name."""
+    environment = {}
+    if PUSH_ENV in os.environ:
+        environment[PUSH_ENV] = os.environ[PUSH_ENV]
+        require(environment[PUSH_ENV] in ("on", "off"), "push_switch")
+    if PUSH_CONTACT_ENV in os.environ:
+        environment[PUSH_CONTACT_ENV] = contact = os.environ[PUSH_CONTACT_ENV]
+        require(len(contact) <= 200 and contact.isascii() and
+                re.fullmatch(r"mailto:[^\s@]+@[^\s@]+|https://([a-z0-9-]+\.)+[a-z][a-z0-9-]*(:[0-9]+)?(/\S*)?", contact) is not None,
+                "push_contact")
+    return environment
 
 
 def live_map_path(value):
@@ -586,6 +604,7 @@ class Package:
                 **({WHATSAPP_CHATS_ENV: self.whatsapp_chats}
                    if getattr(self, "whatsapp_chats", None) else {}),
                 **self.whatsapp_environment(),
+                **push_environment(),
                 **({V1_CHAT_ICONS_ENV: self.v1_chat_icons_dir}
                    if getattr(self, "v1_chat_icons_dir", None) else {}),
                 **({CODEX_QUOTA_FILE_ENV: self.codex_quota_file}
