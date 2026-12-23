@@ -166,6 +166,15 @@ impl Lab {
         decision: &str,
         cookie_for_decision: &str,
     ) -> (String, String) {
+        let page = self.open_consent(client_id).await;
+        let (status, location, _) = self.decide(&page, decision, cookie_for_decision).await;
+        if status != 303 {
+            return (format!("status:{status}"), page);
+        }
+        (location, page)
+    }
+
+    async fn open_consent(&self, client_id: &str) -> String {
         let query = format!(
             "response_type=code&client_id={}&redirect_uri={}&state=fixture-state&code_challenge={}&code_challenge_method=S256&resource={}",
             enc(client_id),
@@ -200,6 +209,11 @@ impl Lab {
             "default-src 'none'; style-src 'unsafe-inline'; frame-ancestors 'none'; base-uri 'none'; form-action 'self' https://chatgpt.com");
         assert!(page.contains("came from your earlier Orkestr threads"));
         assert!(!text.contains("mcc_"));
+        page
+    }
+
+    /// Submits a consent page; answers the status, redirect and body.
+    async fn decide(&self, page: &str, decision: &str, cookie: &str) -> (u16, String, String) {
         let consent = page
             .split("name=\"csrf_token\" value=\"")
             .nth(1)
@@ -219,19 +233,19 @@ impl Lab {
             )
             .await;
         assert_eq!(status, 405);
-        let (status, headers, _) = self
+        let (status, headers, body) = self
             .call(
                 "POST",
                 super::DECIDE,
-                Some(cookie_for_decision),
+                Some(cookie),
                 Some(("application/x-www-form-urlencoded", form)),
                 None,
             )
             .await;
-        if status != 303 {
-            return (format!("status:{status}"), page);
-        }
-        (headers["location"].to_str().unwrap().to_owned(), page)
+        let location = headers
+            .get("location")
+            .map_or("", |value| value.to_str().unwrap());
+        (status, location.to_owned(), body)
     }
 
     async fn token(&self, form: &str, auth: Option<&str>) -> (u16, Value) {
@@ -817,27 +831,26 @@ async fn registered_client_completes_code_exchange_refresh_and_revocation() {
     lab.finish().await;
 }
 
-#[tokio::test]
-async fn consent_grants_exactly_the_whatsapp_accounts_it_lists() {
-    const LINE: &str = "incoming WhatsApp messages";
-    const NATIVE: &str = "<strong>Orkestr</strong>";
-    const GERMAN: &str = "<strong>Personal &lt;phone&gt;</strong>";
-    let other = Uuid::new_v4().to_string();
-    // (ref key set, German account's owner, native binding's owner and state, account enabled) -> granted
-    for (key, german, binding, enabled, granted) in [
-        (true, "me", ("me", "enabled"), 1, vec!["orkestr", "german"]),
-        (true, "other", ("me", "enabled"), 1, vec!["orkestr"]),
-        (true, "me", ("other", "enabled"), 1, vec!["german"]),
-        (true, "other", ("me", "paused"), 1, vec![]),
-        (true, "other", ("me", "enabled"), 0, vec![]),
-        (false, "me", ("me", "enabled"), 1, vec![]),
-    ] {
-        let lab = Lab::with_config(true, Value::Null, |me| {
+const WHATSAPP_LINE: &str = "incoming WhatsApp messages";
+const NATIVE: &str = "<strong>Orkestr</strong>";
+const GERMAN: &str = "<strong>Personal &lt;phone&gt;</strong>";
+
+impl Lab {
+    /// A Core with both WhatsApp accounts configured, one client and a
+    /// connection to its database.
+    async fn with_whatsapp(
+        key: bool,
+        german_owner: Option<&str>,
+        native_owner: Option<&str>,
+        binding: &str,
+        enabled: bool,
+    ) -> (Self, sqlx::SqliteConnection, String) {
+        let lab = Self::with_config(true, Value::Null, |me| {
             serde_json::from_value(json!({
                 "whatsapp_account_id": "sender",
                 "whatsapp_ref_key": key.then(|| "ab".repeat(32)),
                 "german_whatsapp": {
-                    "owner_id": if german == "me" { me } else { &other },
+                    "owner_id": german_owner.unwrap_or(me),
                     "base_url": "http://127.0.0.1:9",
                     "token_file": "/nonexistent/fixture",
                     "owner_approved_at": "2026-01-01T00:00:00Z",
@@ -866,35 +879,113 @@ async fn consent_grants_exactly_the_whatsapp_accounts_it_lists() {
             "INSERT INTO whatsapp_ingress_bindings(binding_id,account_id,chat_id,chat_kind,owner_id,conversation_id,state,pending_limit)
              VALUES('binding','sender','120363000000000001@g.us','group',?,?,?,8)",
         )
-        .bind(if binding.0 == "me" { &lab.owner } else { &other })
+        .bind(native_owner.unwrap_or(&lab.owner))
         .bind(Uuid::new_v4().to_string())
-        .bind(binding.1)
+        .bind(binding)
         .execute(&mut db)
         .await
         .unwrap();
         let (_, client) = lab.register(json!({"redirect_uris": [REDIRECT], "token_endpoint_auth_methods_supported": ["none"]})).await;
-        let id = client["client_id"].as_str().unwrap();
+        let id = client["client_id"].as_str().unwrap().to_owned();
+        (lab, db, id)
+    }
+}
 
+async fn enable_account(db: &mut sqlx::SqliteConnection, enabled: bool) {
+    sqlx::query("UPDATE whatsapp_transport_accounts SET enabled=?")
+        .bind(enabled)
+        .execute(db)
+        .await
+        .unwrap();
+}
+
+/// The WhatsApp accounts of the only grant, or `None` without a grant.
+async fn granted_accounts(db: &mut sqlx::SqliteConnection) -> Option<Vec<String>> {
+    sqlx::query_scalar::<_, String>("SELECT whatsapp_read FROM delegated_agent_grants")
+        .fetch_optional(db)
+        .await
+        .unwrap()
+        .map(|stored| serde_json::from_str(&stored).unwrap())
+}
+
+fn names(accounts: &[&str]) -> Option<Vec<String>> {
+    Some(accounts.iter().map(|name| name.to_string()).collect())
+}
+
+#[tokio::test]
+async fn consent_grants_exactly_the_whatsapp_accounts_it_lists() {
+    let other = Uuid::new_v4().to_string();
+    let other = Some(other.as_str());
+    // (ref key set, German account's owner, native binding's owner and state, account enabled) -> granted
+    for (key, german, native, binding, enabled, granted) in [
+        (true, None, None, "enabled", true, vec!["orkestr", "german"]),
+        (true, other, None, "enabled", true, vec!["orkestr"]),
+        (true, None, other, "enabled", true, vec!["german"]),
+        (true, other, None, "paused", true, vec![]),
+        (true, other, None, "enabled", false, vec![]),
+        (false, None, None, "enabled", true, vec![]),
+    ] {
+        let (lab, mut db, id) = Lab::with_whatsapp(key, german, native, binding, enabled).await;
         // Reconnecting replaces the grant and must keep what the page lists.
         for _ in 0..2 {
-            let (location, page) = lab.authorize_page(id, "approve", COOKIE).await;
+            let (location, page) = lab.authorize_page(&id, "approve", COOKIE).await;
             assert!(param(&location, "code").is_some());
-            assert_eq!(page.matches(LINE).count(), granted.len(), "{page}");
+            assert_eq!(page.matches(WHATSAPP_LINE).count(), granted.len(), "{page}");
             assert_eq!(page.contains(NATIVE), granted.contains(&"orkestr"));
             assert_eq!(page.contains(GERMAN), granted.contains(&"german"));
-            let stored: String =
-                sqlx::query_scalar("SELECT whatsapp_read FROM delegated_agent_grants")
-                    .fetch_one(&mut db)
-                    .await
-                    .unwrap();
-            assert_eq!(
-                serde_json::from_str::<Vec<String>>(&stored).unwrap(),
-                granted
-            );
+            assert_eq!(granted_accounts(&mut db).await, names(&granted));
         }
         drop(db);
         lab.finish().await;
     }
+}
+
+#[tokio::test]
+async fn a_stale_consent_page_grants_nothing() {
+    let (lab, mut db, id) = Lab::with_whatsapp(true, None, None, "enabled", true).await;
+    // The account is disabled while the page is open: shown again, not granted.
+    let page = lab.open_consent(&id).await;
+    enable_account(&mut db, false).await;
+    let (status, _, shown) = lab.decide(&page, "approve", COOKIE).await;
+    assert_eq!(status, 409);
+    assert!(shown.contains("Nothing was approved") && shown.contains(GERMAN));
+    assert!(!shown.contains(NATIVE));
+    assert_eq!(granted_accounts(&mut db).await, None);
+
+    // A newer decision wins, also once the account is enabled again.
+    for decision in ["approve", "deny"] {
+        enable_account(&mut db, true).await;
+        let old = lab.open_consent(&id).await;
+        assert!(old.contains(NATIVE));
+        enable_account(&mut db, false).await;
+        let newer = if decision == "approve" {
+            shown.clone()
+        } else {
+            lab.open_consent(&id).await
+        };
+        let (status, _, _) = lab.decide(&newer, decision, COOKIE).await;
+        assert_eq!(status, 303);
+        enable_account(&mut db, true).await;
+        assert_eq!(lab.decide(&old, "approve", COOKIE).await.0, 400);
+        assert_eq!(granted_accounts(&mut db).await, names(&["german"]));
+    }
+    drop(db);
+    lab.finish().await;
+}
+
+#[tokio::test]
+async fn a_failed_code_leaves_the_earlier_grant_unchanged() {
+    let (lab, mut db, id) = Lab::with_whatsapp(true, None, None, "enabled", false).await;
+    lab.authorize(&id, "approve", COOKIE).await;
+    enable_account(&mut db, true).await;
+    sqlx::query("CREATE TRIGGER no_code BEFORE INSERT ON mcp_oauth_codes BEGIN SELECT RAISE(ABORT,'fixture'); END")
+        .execute(&mut db)
+        .await
+        .unwrap();
+    assert_eq!(lab.authorize(&id, "approve", COOKIE).await, "status:503");
+    assert_eq!(granted_accounts(&mut db).await, names(&["german"]));
+    drop(db);
+    lab.finish().await;
 }
 
 #[tokio::test]

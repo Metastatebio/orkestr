@@ -122,6 +122,8 @@ pub(crate) struct Config {
     pub allow_loopback: bool,
     #[serde(default)]
     pub connector_files_socket: Option<std::path::PathBuf>,
+    /// Grants name this account only as `orkestr`. Before changing it,
+    /// disconnect every assistant with WhatsApp access.
     #[serde(default)]
     pub whatsapp_account_id: Option<String>,
     #[serde(default)]
@@ -819,7 +821,19 @@ async fn consent(
             "Sign in to Orkestr with your password in this browser first, then start the connection again.",
         );
     };
-    let Ok(accounts) = whatsapp_accounts(&state, &runtime.config, &owner).await else {
+    consent_page(&state, &runtime, &owner, &session, &pending, "").await
+}
+
+/// Store a new consent and show what approving it grants, below `notice`.
+async fn consent_page(
+    state: &AppState,
+    runtime: &McpOAuth,
+    owner: &str,
+    session: &str,
+    pending: &Pending,
+    notice: &str,
+) -> Response {
+    let Ok(accounts) = whatsapp_accounts(state, &runtime.config, owner).await else {
         return message(
             StatusCode::SERVICE_UNAVAILABLE,
             "Connect an assistant",
@@ -834,7 +848,7 @@ async fn consent(
             "Try again.",
         );
     };
-    let Ok(request) = serde_json::to_string(&pending) else {
+    let Ok(request) = serde_json::to_string(pending) else {
         return message(
             StatusCode::BAD_REQUEST,
             "Cannot connect",
@@ -845,8 +859,8 @@ async fn consent(
         .store
         .mcp_save_consent(
             &consent_id,
-            &owner,
-            &session,
+            owner,
+            session,
             &request,
             &whatsapp_read,
             now_ms(),
@@ -875,7 +889,7 @@ Nothing is sent, reacted to or marked as read;</li>",
         })
         .collect();
     let body = format!(
-        "<p><strong>{name}</strong> (returns to {host}) asks to:</p><ul>\
+        "{notice}<p><strong>{name}</strong> (returns to {host}) asks to:</p><ul>\
 <li>read the visible messages of <strong>your conversations that came from your earlier Orkestr threads</strong>, including later messages in them;</li>\
 <li>see the Codex and Claude quota readings Orkestr already shows you;</li>\
 {whatsapp}\
@@ -892,7 +906,11 @@ Nothing is sent, reacted to or marked as read;</li>",
     // Use the origin of the exact redirect URI validated for this client.
     let callback_origin = redirect.origin().ascii_serialization();
     let mut response = page(
-        StatusCode::OK,
+        if notice.is_empty() {
+            StatusCode::OK
+        } else {
+            StatusCode::CONFLICT
+        },
         &format!("Connect {}", pending.client_name),
         &body,
         &format!("'self' {callback_origin}"),
@@ -952,6 +970,25 @@ async fn decide(State(state): State<AppState>, headers: HeaderMap, body: Bytes) 
             &[("error", "access_denied"), ("state", &pending.state)],
         ));
     }
+    let Some(runtime) = runtime(&state) else {
+        return not_found();
+    };
+    let Ok(accounts) = whatsapp_accounts(&state, &runtime.config, &owner).await else {
+        return message(
+            StatusCode::SERVICE_UNAVAILABLE,
+            "Connect an assistant",
+            "Approval failed. Try again.",
+        );
+    };
+    if !accounts
+        .iter()
+        .map(|(name, _)| name)
+        .eq(&record.whatsapp_read)
+    {
+        let notice = "<p><strong>Your WhatsApp accounts changed after this page was opened. \
+Nothing was approved. Check the list and decide again.</strong></p>";
+        return consent_page(&state, &runtime, &owner, &session, &pending, notice).await;
+    }
     let agent_id = agent_id_for_client(&pending.client_id);
     let grant = Grant {
         grant_id: grant_id_for_agent(&agent_id),
@@ -967,19 +1004,13 @@ async fn decide(State(state): State<AppState>, headers: HeaderMap, body: Bytes) 
         created_at_ms: now,
         expires_at_ms: now + oauth::GRANT_TTL_MS,
     };
-    if state.store.mcp_upsert_grant(&grant).await.is_err() {
-        return message(
-            StatusCode::SERVICE_UNAVAILABLE,
-            "Connect an assistant",
-            "Approval failed. Try again.",
-        );
-    }
     let code = state
         .store
-        .mcp_issue_code(
+        .mcp_approve(
+            &grant,
             &CodeRecord {
                 client_id: pending.client_id,
-                grant_id: grant.grant_id,
+                grant_id: grant.grant_id.clone(),
                 redirect_uri: pending.redirect_uri.clone(),
                 code_challenge: pending.code_challenge,
                 resource: pending.resource,
