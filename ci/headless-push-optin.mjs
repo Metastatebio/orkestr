@@ -102,15 +102,17 @@ export async function chatMute({ page, state, conversation }) {
   await page.evaluate(id => { location.hash = `#conversation/${id}/settings`; }, conversation);
   await page.waitForSelector('#settings-notify', { timeout: 15000 });
   const on = () => page.$eval('#settings-notify', input => input.checked);
+  // The phone run arrives with the chat list drawer open over the settings.
+  const toggle = () => page.$eval('#settings-notify', input => input.click());
   assert.equal(await on(), true, 'a chat notifies by default');
-  await page.click('#settings-notify');
+  await toggle();
   await page.waitForFunction(() => { const input = document.querySelector('#settings-notify'); return input && !input.disabled && !input.checked; }, { timeout: 8000 });
   assert.deepEqual(state.pushMutes, [[conversation, true]]);
   state.pushMuteFails = 1;
-  await page.click('#settings-notify');
+  await toggle();
   await page.waitForFunction(() => document.querySelector('.chat-notifications [role=status]')?.textContent.startsWith('Not confirmed.'), { timeout: 8000 });
   assert.equal(await on(), false, 'the stored choice is shown after a failed change');
-  await page.click('#settings-notify');
+  await toggle();
   await page.waitForFunction(() => { const input = document.querySelector('#settings-notify'); return input && !input.disabled && input.checked; }, { timeout: 8000 });
   assert.deepEqual(state.pushMutes.at(-1), [conversation, false]);
   state.pushOffered = false;

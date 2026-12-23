@@ -189,13 +189,10 @@ impl Activity {
         let mut accepted = 0;
         for owner in &owners {
             let id = owner.to_string();
-            if !state.owners.contains_key(&id) {
-                state.owners.insert(id, baseline(store, owner, now).await?);
-                *unsaved = true;
-                continue;
-            }
             let muted = push.muted()?;
             let Some(mine) = state.owners.get_mut(&id) else {
+                state.owners.insert(id, baseline(store, owner, now).await?);
+                *unsaved = true;
                 continue;
             };
             *unsaved |= collect(mine, store, owner, &muted, now).await?;

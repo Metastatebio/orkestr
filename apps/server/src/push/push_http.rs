@@ -127,7 +127,11 @@ impl Push {
         }
     }
 
-    fn set_muted(&self, conversation: &ConversationId, muted: bool) -> Result<(), &'static str> {
+    pub(crate) fn set_muted(
+        &self,
+        conversation: &ConversationId,
+        muted: bool,
+    ) -> Result<(), &'static str> {
         let _one = self
             .mute
             .lock()
