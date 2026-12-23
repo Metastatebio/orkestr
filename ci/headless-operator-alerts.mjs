@@ -58,7 +58,7 @@ export async function operatorAlerts({ page, state, origin, phone }) {
     const row = (name, source, severity, lastSeen, actionItem, state = 'firing') => ({
       id: name, name, source, severity, action_item: actionItem, state, title,
       case_id: '#C-1', what: 'Synthetic alert detail', link: 'https://example.invalid/alert',
-      count: 3, first_seen: lastSeen - 60_000, last_seen: lastSeen,
+      count: 3, first_seen: now - 600_000, opened: lastSeen, last_seen: lastSeen,
       resolved_at: state === 'resolved' ? lastSeen : null, updated_ms: lastSeen,
     });
     const first = row('newest', 'synthetic:dev', 'warn', now, true);
@@ -95,7 +95,7 @@ export async function operatorAlerts({ page, state, origin, phone }) {
     assert.deepEqual(await names('.inbox-new'), ['newest']);
     await page.click('.inbox-all-seen');
     await page.waitForFunction(() => !document.querySelector('.inbox-new'));
-    assert.deepEqual(state.alertsSeen.slice(-2), [info.first_seen, first.first_seen]);
+    assert.deepEqual(state.alertsSeen.slice(-2), [info.opened, first.opened]);
     assert.deepEqual(await page.$$eval('.operator-alert-group h3', nodes => nodes.slice(0, 2).map(node => node.textContent)),
       ['synthetic:dev', 'other']);
     assert.deepEqual(await page.$$eval('.operator-alert-group:first-of-type .operator-alert-name', nodes => nodes.slice(0, 2).map(node => node.textContent)),
@@ -118,11 +118,16 @@ export async function operatorAlerts({ page, state, origin, phone }) {
     await page.keyboard.press('Enter');
     await page.waitForSelector('.operator-alerts-resolved[open] h4', { visible: true });
 
-    // Send to chat fills that chat's message box and sends nothing.
+    // Send to chat fills that chat's message box and sends nothing. The list is
+    // the sidebar's own: opening it reads nothing.
+    const sidebarReads = () => state.requests.filter(request => request.startsWith('GET /api/v2/sidebar')).length;
+    const priorSidebar = sidebarReads();
     const posts = () => state.requests.filter(request => request.startsWith('POST ')).length;
     const priorPosts = posts();
     await page.$eval('.operator-alert-group .inbox-send', node => node.click());
     await page.waitForSelector('.inbox-chats li button', { visible: true });
+    assert.equal(sidebarReads(), priorSidebar);
+    assert.match(await page.$eval('.inbox-chats .inbox-chat-detail', node => node.textContent), /\S/);
     if (process.env.SCREENSHOT_DIR) await page.screenshot({ path: `${process.env.SCREENSHOT_DIR}/inbox-${phone ? 'phone' : 'desktop'}.png` });
     await page.type('.inbox-chats input', 'research');
     await page.waitForFunction(() => document.querySelectorAll('.inbox-chats li').length === 1);

@@ -183,9 +183,11 @@ async fn operator_alerts_http_auth_matrix() {
     );
     assert_eq!(snapshot["alerts"][0]["title"], event()["title"]);
     assert_eq!(snapshot["alerts"][0]["count"], 1);
-    assert_eq!(snapshot["seen_ms"], 0);
+    assert_eq!(snapshot["seen"], 0);
+    let opened = snapshot["alerts"][0]["opened"].as_i64().unwrap();
+    assert!(opened > 0);
     // Only the owner's browser session moves the "seen" mark, with CSRF.
-    let mark = json!({"seen_ms": 1000}).to_string();
+    let mark = json!({"seen": opened}).to_string();
     for (headers, status) in [
         (&[][..], 401),
         (&[alerts.as_str()][..], 401),
@@ -202,12 +204,12 @@ async fn operator_alerts_http_auth_matrix() {
         Sha256::digest(format!("orkestr-v2-browser-csrf-v1:{}", case.cookie))
     );
     let signed = [owner_cookie.as_str(), ORIGIN, csrf.as_str()];
-    for (body, status) in [("{}", 422), (r#"{"seen_ms":-1}"#, 400), (&mark, 200)] {
+    for (body, status) in [("{}", 422), (r#"{"seen":-1}"#, 400), (&mark, 200)] {
         let reply = send(&case.state, "PUT", SEEN_PATH, &signed, body).await;
         assert_eq!(reply.0, status, "{body}: {}", reply.1);
     }
     let (_, snapshot) = send(&case.state, "GET", PATH, &[&owner_cookie], "").await;
-    assert_eq!(snapshot["seen_ms"], 1000);
+    assert_eq!(snapshot["seen"], opened);
 
     assert_eq!(
         send(

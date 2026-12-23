@@ -30,3 +30,5 @@
 .inbox-chats li button { width: 100%; text-align: left; overflow-wrap: anywhere; }
 .inbox-chats input { width: 100%; font-size: 1rem; }
 @media (max-width: 52rem), (pointer: coarse) { .inbox-actions button, .inbox-chats input, .inbox-all-seen { min-height: 44px; } }
+.inbox-chat-name, .inbox-chat-detail { display: block; }
+.inbox-chat-detail { color: var(--muted); font-size: .82em; }

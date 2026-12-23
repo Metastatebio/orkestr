@@ -1,6 +1,9 @@
 """Notify-side alert policy and handoff. This module never contacts Core."""
+from contextlib import contextmanager
+import fcntl
 from hashlib import sha256
 import json
+import os
 from pathlib import Path
 import re
 import tempfile
@@ -8,8 +11,9 @@ import time
 from urllib.parse import urlsplit
 
 SPOOL = Path("/var/lib/orkestr-operator-alerts/spool")
-JOB_MAX = 2 * 1024 * 1024
-QUEUE_MAX = 64
+JOB_MAX = 64 * 1024
+SPOOL_MAX = 500
+CRIT_RESERVE = 100
 CASE = re.compile(r"#?C-[0-9]{1,29}")
 
 
@@ -107,47 +111,77 @@ def event(item, rules=(), rules_source=None):
     return result
 
 
-def jobs(directory):
-    return sorted((*directory.glob("*.json"), *directory.glob("*.retry-*")))
+class SpoolFull(ValueError):
+    """The fixed limit is reached; the caller keeps the alert and says so."""
 
 
-def replace(item):
-    """Hand over the latest state of one entry; an undelivered older hand-off of the same entry is replaced.
+@contextmanager
+def locked():
+    """One writer at a time: producers and the sender change the same files."""
+    with open(SPOOL.parent / "spool.lock", "a") as lock:
+        os.fchmod(lock.fileno(), 0o600)
+        fcntl.flock(lock, fcntl.LOCK_EX)
+        yield
 
-    The spool therefore holds at most one fresh file per entry, however long Core is away."""
-    data = json.dumps([event(item)], separators=(",", ":"))
-    name = sha256(item["key"].encode("utf-8", "surrogatepass")).hexdigest()[:32]
+
+def compress(events):
+    """What must still reach Core, in order: the last crit, the last recovery after it, and the latest event.
+
+    A crit therefore always arrives, followed by its recovery. Only repeats are dropped."""
+    crit = max((i for i, e in enumerate(events) if e["severity"] == "crit"), default=-1)
+    recovery = max((i for i, e in enumerate(events) if e["severity"] == "ok" and i > crit), default=-1)
+    keep = {crit, recovery, len(events) - 1} - {-1}
+    return [events[i] for i in sorted(keep)]
+
+
+def read(path):
+    with path.open("rb") as file:
+        raw = file.read(JOB_MAX + 1)
+    if len(raw) > JOB_MAX:
+        raise ValueError
+    events = json.loads(raw)
+    if not isinstance(events, list) or not events or not all(isinstance(row, dict) for row in events):
+        raise ValueError
+    return events
+
+
+def write(path, events):
+    data = json.dumps(events, separators=(",", ":"))
     # Interrupted writes stay outside the watched directory.
     with tempfile.NamedTemporaryFile(mode="w", dir=SPOOL.parent, delete=False, encoding="utf-8") as file:
         temporary = Path(file.name)
         try:
             file.write(data)
+            file.flush()
+            os.fsync(file.fileno())
             file.close()
-            temporary.rename(SPOOL / f"{name}.json")
+            temporary.rename(path)
         finally:
             temporary.unlink(missing_ok=True)
 
 
-def queue(items, rules=(), rules_source=None):
-    """Publish a bounded, best-effort batch for the independent path unit."""
-    if not items:
-        return
-    if len(jobs(SPOOL)) >= QUEUE_MAX:
-        raise ValueError("alerts spool full")
-    # Interrupted writes stay outside the watched directory.
-    with tempfile.NamedTemporaryFile(mode="w", dir=SPOOL.parent, delete=False, encoding="utf-8") as file:
-        temporary = Path(file.name)
-        try:
-            file.write("[")
-            size = 2
-            for index, item in enumerate(items):
-                data = json.dumps(event(item, rules, rules_source), separators=(",", ":"))
-                size += len(data) + bool(index)
-                if size > JOB_MAX:
-                    raise ValueError("alerts spool job exceeds size limit")
-                file.write(("," if index else "") + data)
-            file.write("]")
-            file.close()
-            temporary.rename(SPOOL / f"{time.time_ns():020d}-{temporary.name}.json")
-        finally:
-            temporary.unlink(missing_ok=True)
+def put(items):
+    """Add events of one entry to its waiting file. Raises SpoolFull or OSError; then nothing was stored.
+
+    There is one file per entry, at most SPOOL_MAX of them and CRIT_RESERVE more for entries with a crit."""
+    events = [event(item) for item in items]
+    path = SPOOL / (sha256(items[0]["key"].encode("utf-8", "surrogatepass")).hexdigest()[:32] + ".json")
+    with locked():
+        if path.exists():
+            events = [e for e in read(path) if e["event_id"] not in {n["event_id"] for n in events}] + events
+        else:
+            limit = SPOOL_MAX + (CRIT_RESERVE if any(e["severity"] == "crit" for e in events) else 0)
+            if sum(1 for _ in SPOOL.iterdir()) >= limit:
+                raise SpoolFull("alerts spool full")
+        write(path, compress(events))
+
+
+def settle(path, sent):
+    """Core confirmed these events: remove them. Whatever was added meanwhile stays."""
+    done = {row["event_id"] for row in sent}
+    with locked():
+        left = [row for row in read(path) if row["event_id"] not in done]
+        if left:
+            write(path, left)
+        else:
+            path.unlink()

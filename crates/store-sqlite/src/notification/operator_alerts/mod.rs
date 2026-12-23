@@ -124,17 +124,25 @@ impl Store {
         .fetch_all(&mut *tx)
         .await
         .map_err(db)?;
-        let seen_ms = seen::read(&mut tx, &owner).await?;
+        let seen = seen::read(&mut tx, &owner).await?;
+        let openings = seen::openings(&mut tx, &owner).await?;
         tx.commit().await.map_err(db)?;
         Ok(AlertSnapshot {
-            seen_ms,
+            seen,
             truncated: (firing + resolved) as usize > rows.len(),
             totals: AlertTotals {
                 firing_action,
                 firing,
                 resolved,
             },
-            alerts: rows.into_iter().map(read_alert).collect(),
+            alerts: rows
+                .into_iter()
+                .map(|row| {
+                    let mut alert = read_alert(row);
+                    alert.opened = openings.get(&alert.id).copied().unwrap_or(0);
+                    alert
+                })
+                .collect(),
         })
     }
 }
@@ -188,6 +196,7 @@ async fn upsert(
 ) -> Result<()> {
     let at = event.occurred_at.unwrap_or(now);
     let severity = event.severity.as_str();
+    let before = situation(tx, owner, event).await?;
     sqlx::query(include_str!("upsert.sql"))
         .bind(Uuid::new_v4().to_string())
         .bind(owner)
@@ -210,11 +219,37 @@ async fn upsert(
         .execute(&mut **tx)
         .await
         .map_err(db)?;
+    if let Some((id, true, critical)) = situation(tx, owner, event).await? {
+        let opened = match before {
+            Some((_, true, was_critical)) => critical && !was_critical,
+            _ => true,
+        };
+        if opened {
+            seen::open(tx, owner, &id, now).await?;
+        }
+    }
     Ok(())
 }
 
+/// The id of this event's alert, whether it fires and whether it is critical.
+async fn situation(
+    tx: &mut sqlx::Transaction<'_, sqlx::Sqlite>,
+    owner: &str,
+    event: &AlertEvent,
+) -> Result<Option<(String, bool, bool)>> {
+    sqlx::query_as(
+        "SELECT id,state='firing',severity='crit' FROM operator_alerts WHERE owner_id=? AND source=? AND name=?",
+    )
+    .bind(owner)
+    .bind(&event.source)
+    .bind(&event.name)
+    .fetch_optional(&mut **tx)
+    .await
+    .map_err(db)
+}
+
 async fn prune(tx: &mut sqlx::Transaction<'_, sqlx::Sqlite>, owner: &str, now: i64) -> Result<()> {
-    sqlx::query(
+    let expired = sqlx::query(
         "DELETE FROM operator_alerts WHERE owner_id=? AND state='resolved' AND resolved_at<?",
     )
     .bind(owner)
@@ -222,7 +257,7 @@ async fn prune(tx: &mut sqlx::Transaction<'_, sqlx::Sqlite>, owner: &str, now: i
     .execute(&mut **tx)
     .await
     .map_err(db)?;
-    sqlx::query(
+    let surplus = sqlx::query(
         "DELETE FROM operator_alerts WHERE id IN (SELECT id FROM operator_alerts WHERE owner_id=?
          ORDER BY state,last_seen DESC,id LIMIT -1 OFFSET ?)",
     )
@@ -231,6 +266,9 @@ async fn prune(tx: &mut sqlx::Transaction<'_, sqlx::Sqlite>, owner: &str, now: i
     .execute(&mut **tx)
     .await
     .map_err(db)?;
+    if expired.rows_affected() + surplus.rows_affected() > 0 {
+        seen::prune(tx, owner).await?;
+    }
     Ok(())
 }
 
@@ -263,6 +301,7 @@ fn read_alert(row: sqlx::sqlite::SqliteRow) -> OperatorAlert {
         count: row.get::<i64, _>("count") as u64,
         resolved_at: row.get("resolved_at"),
         updated_ms: row.get("updated_ms"),
+        opened: 0,
     }
 }
 

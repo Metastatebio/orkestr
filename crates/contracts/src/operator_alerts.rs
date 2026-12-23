@@ -91,14 +91,18 @@ pub struct OperatorAlert {
     pub count: u64,
     pub resolved_at: Option<i64>,
     pub updated_ms: i64,
+    /// Core's own order of openings: set when the alert starts firing, starts
+    /// again after recovery or becomes critical, and always above every value
+    /// given out before. Close to the receipt time in epoch milliseconds, never
+    /// a producer's clock. 0: opened before Core kept this order.
+    #[serde(default)]
+    pub opened: i64,
 }
 
 impl OperatorAlert {
-    /// Firing, and started after the owner's mark.
-    pub fn is_new(&self, seen_ms: i64) -> bool {
-        self.state == AlertState::Firing
-            && self.first_seen > seen_ms
-            && !self.in_capability_digest()
+    /// Firing, and opened after the last one the owner marked as seen.
+    pub fn is_new(&self, seen: i64) -> bool {
+        self.state == AlertState::Firing && self.opened > seen && !self.in_capability_digest()
     }
 
     pub fn in_capability_digest(&self) -> bool {
@@ -120,13 +124,13 @@ pub struct AlertSnapshot {
     pub alerts: Vec<OperatorAlert>,
     pub totals: AlertTotals,
     pub truncated: bool,
-    /// The owner has seen every alert that started firing up to this time.
+    /// The owner has seen every alert whose `opened` is at or below this.
     #[serde(default)]
-    pub seen_ms: i64,
+    pub seen: i64,
 }
 
 #[derive(Debug, Clone, Copy, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 pub struct AlertsSeen {
-    pub seen_ms: i64,
+    pub seen: i64,
 }

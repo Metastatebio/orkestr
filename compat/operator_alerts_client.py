@@ -56,6 +56,16 @@ def _authority():
     return client.PeerConnection, session, token
 
 
+def receipt(raw, count):
+    """Whether Core confirmed every event, as new or as already known."""
+    try:
+        value = json.loads(raw)
+        numbers = [value["accepted"], value["duplicates"]]
+    except (ValueError, KeyError, TypeError):
+        return False
+    return all(type(n) is int and n >= 0 for n in numbers) and sum(numbers) == count
+
+
 def _shutdown(sock):
     try:
         sock.shutdown(socket.SHUT_RDWR)
@@ -93,9 +103,12 @@ def _post(events):
         })
         with connection.getresponse() as response:
             status = response.status
-            if not 200 <= status < 300:
-                return PushFailure(f"Core returned HTTP {status}",
-                                   retryable=status == 429 or not 400 <= status < 500)
+            if status != 200:
+                # 401 and 403: the key was renewed or is being repaired. Only a
+                # refusal of the content itself is final.
+                return PushFailure(f"Core returned HTTP {status}", retryable=status not in (400, 413, 415, 422))
+            if not receipt(response.read(4097), len(events)):
+                return PushFailure("Core sent no receipt", retryable=True)
         return None
     finally:
         if timer is not None:

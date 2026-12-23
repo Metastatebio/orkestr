@@ -76,15 +76,11 @@ async fn operator_alerts_upsert_deduplicates_and_follows_incident_state() {
     };
     write(&case, &[old]).await;
     assert_eq!(read(&case).await.alerts[0].state, AlertState::Resolved);
-    let resolved_at = read(&case).await.alerts[0].resolved_at.unwrap();
     write(&case, &[event("6", Severity::Warn)]).await;
     let snapshot = read(&case).await;
     let alert = &snapshot.alerts[0];
     assert_eq!(alert.id, id);
-    assert!(
-        alert.first_seen >= resolved_at,
-        "a problem that came back started again"
-    );
+    assert_eq!(alert.first_seen, now - 2000);
     assert_eq!(
         (alert.count, alert.severity, alert.state, alert.resolved_at),
         (6, Severity::Warn, AlertState::Firing, None)
@@ -93,42 +89,117 @@ async fn operator_alerts_upsert_deduplicates_and_follows_incident_state() {
     case.finish().await;
 }
 
+async fn new_names(case: &LedgerCase) -> Vec<String> {
+    let snapshot = read(case).await;
+    let mut rows = snapshot.alerts;
+    rows.retain(|alert| alert.is_new(snapshot.seen));
+    rows.sort_by_key(|alert| std::cmp::Reverse(alert.opened));
+    rows.into_iter().map(|alert| alert.name).collect()
+}
+
+async fn opened(case: &LedgerCase, name: &str) -> i64 {
+    let alerts = read(case).await.alerts;
+    alerts.iter().find(|a| a.name == name).unwrap().opened
+}
+
+fn named(name: &str, id: &str, severity: Severity, at: i64) -> AlertEvent {
+    AlertEvent {
+        name: name.into(),
+        occurred_at: Some(at),
+        ..event(id, severity)
+    }
+}
+
+async fn see(case: &LedgerCase, seen: i64) -> i64 {
+    case.store()
+        .mark_operator_alerts_seen(case.browser(), seen)
+        .await
+        .unwrap()
+}
+
 #[tokio::test]
-async fn the_seen_mark_only_moves_forward_and_leaves_newer_alerts_new() {
+async fn whatever_reaches_core_after_the_mark_is_new_whatever_its_own_time() {
     let case = LedgerCase::new().await;
     issue(&case).await;
     let now = crate::conversation_resources::now_ms();
-    let alert = |name: &str, at: i64| AlertEvent {
-        name: name.into(),
-        occurred_at: Some(at),
-        ..event(name, Severity::Warn)
+    // Two in one batch, at the same time, still have an order.
+    write(
+        &case,
+        &[
+            named("a", "1", Severity::Warn, now),
+            named("b", "1", Severity::Warn, now),
+        ],
+    )
+    .await;
+    assert_eq!(new_names(&case).await, ["b", "a"]);
+    see(&case, opened(&case, "a").await).await;
+    assert_eq!(new_names(&case).await, ["b"]);
+    see(&case, opened(&case, "b").await).await;
+    // Delivered late, stamped long before the mark, or at the same time.
+    write(&case, &[named("late", "1", Severity::Warn, now - HOUR_MS)]).await;
+    write(&case, &[named("equal", "1", Severity::Warn, now)]).await;
+    assert_eq!(new_names(&case).await, ["equal", "late"]);
+    see(&case, opened(&case, "equal").await).await;
+    assert!(new_names(&case).await.is_empty());
+    // A repeat is not news; coming back after recovery is, also with an
+    // imported first sighting, and an older retry does not undo it.
+    write(&case, &[named("a", "2", Severity::Warn, now + 1)]).await;
+    assert!(new_names(&case).await.is_empty());
+    write(&case, &[named("a", "3", Severity::Ok, now + 2)]).await;
+    let again = AlertEvent {
+        first_seen: Some(now - RETENTION_MS),
+        ..named("a", "4", Severity::Warn, now + 3)
     };
-    write(&case, &[alert("a", now - 3000), alert("b", now - 1000)]).await;
-    let new = async || {
-        let snapshot = read(&case).await;
-        let seen = snapshot.seen_ms;
-        let rows = snapshot.alerts.into_iter().filter(|a| a.is_new(seen));
-        (seen, rows.map(|a| a.name).collect::<Vec<_>>())
-    };
-    assert_eq!(new().await, (0, vec!["b".into(), "a".into()]));
-    let mark = async |at| {
-        case.store()
-            .mark_operator_alerts_seen(case.browser(), at)
-            .await
-    };
-    assert_eq!(mark(now - 3000).await.unwrap(), now - 3000);
-    assert_eq!(new().await, (now - 3000, vec!["b".into()]));
-    assert_eq!(mark(5).await.unwrap(), now - 3000, "never back");
-    assert!(mark(i64::MAX).await.unwrap() <= crate::conversation_resources::now_ms() + 60_000);
-    assert!(new().await.1.is_empty());
+    write(&case, &[again]).await;
+    assert_eq!(new_names(&case).await, ["a"]);
+    write(&case, &[named("a", "5", Severity::Warn, now - 5000)]).await;
+    assert_eq!(new_names(&case).await, ["a"]);
+    // Becoming critical is news too, once.
+    see(&case, opened(&case, "a").await).await;
+    write(&case, &[named("a", "6", Severity::Crit, now + 4)]).await;
+    assert_eq!(new_names(&case).await, ["a"]);
+    see(&case, opened(&case, "a").await).await;
+    write(&case, &[named("a", "7", Severity::Crit, now + 5)]).await;
+    assert!(new_names(&case).await.is_empty());
+    case.finish().await;
+}
+
+#[tokio::test]
+async fn the_mark_never_goes_back_nor_past_what_core_has_opened() {
+    let case = LedgerCase::new().await;
+    issue(&case).await;
+    assert_eq!(see(&case, i64::MAX).await, 0, "nothing opened yet");
+    write(&case, &[event("1", Severity::Warn)]).await;
+    let first = opened(&case, "capacity").await;
+    assert_eq!(see(&case, i64::MAX).await, first);
+    assert_eq!(see(&case, 5).await, first);
+    let now = crate::conversation_resources::now_ms();
+    write(&case, &[named("next", "1", Severity::Warn, now)]).await;
+    assert_eq!(new_names(&case).await, ["next"]);
     assert!(matches!(
-        mark(-1).await,
+        case.store()
+            .mark_operator_alerts_seen(case.browser(), -1)
+            .await,
         Err(WriteError::Store(StoreError::Invalid))
     ));
     assert!(matches!(
         case.store().mark_operator_alerts_seen("unknown", 1).await,
         Err(WriteError::Unauthorized)
     ));
+    // Pruned alerts leave no number behind.
+    sqlx::query("UPDATE operator_alerts SET state='resolved',severity='ok',resolved_at=1")
+        .execute(&case.store().pool)
+        .await
+        .unwrap();
+    write(&case, &[named("last", "1", Severity::Warn, now)]).await;
+    let kept: i64 = sqlx::query_scalar(
+        "SELECT count(*) FROM sidebar_read_marks WHERE entry_key LIKE 'inbox:open:%'",
+    )
+    .fetch_one(&case.store().pool)
+    .await
+    .unwrap();
+    assert_eq!(kept, 1);
+    assert_eq!(new_names(&case).await, ["last"]);
     case.finish().await;
 }
 

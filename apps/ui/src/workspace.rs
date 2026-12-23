@@ -150,6 +150,7 @@ pub fn Workspace(
     });
     let ledger = crate::ledger_controller::use_ledger(csrf.clone(), session_scope, onexpired);
     crate::task_center_controller::provide_task_center(ledger, onexpired);
+    use_context_provider(|| crate::operator_alerts_view::LoadedChats(rows_seen));
 
     let mut jump_to = ledger.jump_to;
     use_effect(move || {

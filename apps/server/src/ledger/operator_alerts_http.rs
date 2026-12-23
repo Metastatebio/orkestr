@@ -58,7 +58,8 @@ async fn write(
         .into_response())
 }
 
-/// The owner has seen every alert up to a time. Browser session and CSRF only.
+/// The owner has seen every alert opened up to one he was shown. Browser session
+/// and CSRF only.
 async fn seen(
     State(state): State<AppState>,
     headers: HeaderMap,
@@ -72,14 +73,14 @@ async fn seen(
             "Invalid operator alert input",
         )
     })?;
-    let seen_ms = state
+    let seen = state
         .store
-        .mark_operator_alerts_seen(&credential, input.seen_ms)
+        .mark_operator_alerts_seen(&credential, input.seen)
         .await
         .map_err(failure)?;
     Ok((
         [(header::CACHE_CONTROL, "no-store")],
-        Json(AlertsSeen { seen_ms }),
+        Json(AlertsSeen { seen }),
     )
         .into_response())
 }

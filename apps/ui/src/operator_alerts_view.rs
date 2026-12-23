@@ -6,12 +6,13 @@ use crate::{
 use dioxus::prelude::*;
 use orkestr_v2_contracts::{
     operator_alerts::{AlertSnapshot, AlertState, AlertsSeen, OperatorAlert, PATH, SEEN_PATH},
-    SidebarPage,
+    SidebarEntry,
 };
 use orkestr_v2_ui::{
     ledger,
     route::{Route, Tab},
     session_scope::SessionScope,
+    sidebar::relative_time,
     Draft,
 };
 use serde_json::{json, Value};
@@ -82,11 +83,11 @@ fn groups(
     alerts: &[OperatorAlert],
     state: AlertState,
     digest: bool,
-    seen_ms: i64,
+    seen: i64,
 ) -> Vec<(&str, Vec<&OperatorAlert>)> {
     let mut by_source = BTreeMap::<&str, Vec<&OperatorAlert>>::new();
     for alert in alerts.iter().filter(|alert| {
-        alert.state == state && alert.in_capability_digest() == digest && !alert.is_new(seen_ms)
+        alert.state == state && alert.in_capability_digest() == digest && !alert.is_new(seen)
     }) {
         by_source.entry(&alert.source).or_default().push(alert);
     }
@@ -109,7 +110,7 @@ pub fn Alerts(now_ms: i64, csrf: String) -> Element {
     let mut marking = use_signal(|| false);
     let mut notice = use_signal(String::new);
     let generation = ledger.scope.peek().generation();
-    let mark = use_callback(move |seen_ms: i64| {
+    let mark = use_callback(move |seen: i64| {
         if marking() {
             return;
         }
@@ -120,7 +121,7 @@ pub fn Alerts(now_ms: i64, csrf: String) -> Element {
             let result = transport::request::<AlertsSeen>(
                 "PUT",
                 SEEN_PATH,
-                json!({ "seen_ms": seen_ms }),
+                json!({ "seen": seen }),
                 &csrf,
                 "",
             )
@@ -132,7 +133,7 @@ pub fn Alerts(now_ms: i64, csrf: String) -> Element {
             match result {
                 Ok(seen) => {
                     if let Some(snapshot) = requests.alerts.write().as_mut() {
-                        snapshot.seen_ms = snapshot.seen_ms.max(seen.seen_ms);
+                        snapshot.seen = snapshot.seen.max(seen.seen);
                     }
                 }
                 Err(error) if error.status == 401 => access.onexpired.call(()),
@@ -163,8 +164,8 @@ pub fn Alerts(now_ms: i64, csrf: String) -> Element {
                     p { class: "ledger-status", "Showing the most recent entries. Some are omitted." }
                 }
                 {
-                    let fresh = new_entries(&snapshot.alerts, snapshot.seen_ms);
-                    let newest = fresh.first().map_or(0, |alert| alert.first_seen);
+                    let fresh = new_entries(&snapshot.alerts, snapshot.seen);
+                    let newest = fresh.first().map_or(0, |alert| alert.opened);
                     let count = fresh.len();
                     rsx! {
                         if count > 0 {
@@ -175,7 +176,7 @@ pub fn Alerts(now_ms: i64, csrf: String) -> Element {
                                 ul { class: "ledger-cards",
                                     for alert in fresh {
                                         {
-                                            let at = alert.first_seen;
+                                            let at = alert.opened;
                                             rsx! {
                                                 Card { key: "{alert.id}", alert: alert.clone(), now_ms, show_source: true,
                                                     button { r#type: "button", class: "inbox-seen", disabled: marking(),
@@ -190,11 +191,11 @@ pub fn Alerts(now_ms: i64, csrf: String) -> Element {
                         }
                     }
                 }
-                {render_groups(&snapshot.alerts, AlertState::Firing, false, snapshot.seen_ms, now_ms)}
+                {render_groups(&snapshot.alerts, AlertState::Firing, false, snapshot.seen, now_ms)}
                 if snapshot.alerts.iter().any(OperatorAlert::in_capability_digest) {
                     details { class: "operator-alerts-resolved",
                         summary { "Capability alert digest" }
-                        {render_groups(&snapshot.alerts, AlertState::Firing, true, snapshot.seen_ms, now_ms)}
+                        {render_groups(&snapshot.alerts, AlertState::Firing, true, snapshot.seen, now_ms)}
                     }
                 }
                 if snapshot.totals.resolved > 0 {
@@ -203,7 +204,7 @@ pub fn Alerts(now_ms: i64, csrf: String) -> Element {
                         if !snapshot.alerts.iter().any(|alert| alert.state == AlertState::Resolved) {
                             p { class: "ledger-status", "Closed entries are omitted from this view." }
                         }
-                        {render_groups(&snapshot.alerts, AlertState::Resolved, false, snapshot.seen_ms, now_ms)}
+                        {render_groups(&snapshot.alerts, AlertState::Resolved, false, snapshot.seen, now_ms)}
                     }
                 }
             } else if error.is_empty() {
@@ -213,10 +214,10 @@ pub fn Alerts(now_ms: i64, csrf: String) -> Element {
     }
 }
 
-/// What started after the owner's mark, newest first.
-fn new_entries(alerts: &[OperatorAlert], seen_ms: i64) -> Vec<&OperatorAlert> {
-    let mut rows: Vec<_> = alerts.iter().filter(|a| a.is_new(seen_ms)).collect();
-    rows.sort_by_key(|a| (Reverse(a.first_seen), a.id.as_str()));
+/// What opened after the owner's mark, newest first.
+fn new_entries(alerts: &[OperatorAlert], seen: i64) -> Vec<&OperatorAlert> {
+    let mut rows: Vec<_> = alerts.iter().filter(|a| a.is_new(seen)).collect();
+    rows.sort_by_key(|a| Reverse(a.opened));
     rows
 }
 
@@ -224,11 +225,11 @@ fn render_groups(
     alerts: &[OperatorAlert],
     state: AlertState,
     digest: bool,
-    seen_ms: i64,
+    seen: i64,
     now_ms: i64,
 ) -> Element {
     rsx! {
-        for (source, alerts) in groups(alerts, state, digest, seen_ms) {
+        for (source, alerts) in groups(alerts, state, digest, seen) {
             section { class: "ledger-group operator-alert-group", key: "{source}",
                 h3 { "{source}" }
                 ul { class: "ledger-cards",
@@ -248,7 +249,13 @@ fn Card(
     #[props(default)] show_source: bool,
     #[props(default)] children: Element,
 ) -> Element {
-    let started = ledger::ago(now_ms, alert.first_seen);
+    // The current opening; the first sighting may be a much earlier incident.
+    let since = if alert.opened > 0 {
+        alert.opened
+    } else {
+        alert.first_seen
+    };
+    let started = ledger::ago(now_ms, since);
     let last = ledger::ago(now_ms, alert.last_seen);
     rsx! {
         li { class: "operator-alert",
@@ -280,7 +287,7 @@ fn Card(
             }
             div { class: "inbox-actions",
                 {children}
-                SendToChat { alert: alert.clone() }
+                SendToChat { alert: alert.clone(), now_ms }
             }
         }
     }
@@ -305,83 +312,108 @@ fn handoff_text(alert: &OperatorAlert) -> String {
     lines.join("\n")
 }
 
+/// The chats the sidebar last loaded; the workspace keeps them up to date.
+#[derive(Clone, Copy)]
+pub struct LoadedChats(pub Signal<Vec<SidebarEntry>>);
+
+/// One chat the owner can pick.
+#[derive(Debug, PartialEq)]
+struct Destination {
+    id: String,
+    name: String,
+    /// What tells it apart: its WhatsApp group, last activity and last message,
+    /// and the start of its id when another chat has the same name.
+    detail: String,
+}
+
+fn destinations(entries: &[SidebarEntry], search: &str, now_ms: i64) -> Vec<Destination> {
+    let wanted = search.trim().to_lowercase();
+    let chats = || {
+        entries
+            .iter()
+            .filter(|entry| !entry.hidden)
+            .filter_map(|entry| Some((entry, entry.conversation_id.as_ref()?.to_string())))
+    };
+    chats()
+        .filter(|(entry, _)| entry.name.to_lowercase().contains(&wanted))
+        .take(8)
+        .map(|(entry, id)| {
+            let mut detail = Vec::new();
+            if let Some(group) = entry
+                .whatsapp
+                .as_ref()
+                .filter(|group| **group != entry.name)
+            {
+                detail.push(format!("WhatsApp: {group}"));
+            }
+            let active = relative_time(now_ms, entry.last_activity_ms);
+            if !active.is_empty() {
+                detail.push(active);
+            }
+            if let Some(preview) = &entry.preview {
+                detail.push(preview.text.chars().take(60).collect());
+            }
+            if chats()
+                .filter(|(other, _)| other.name == entry.name)
+                .count()
+                > 1
+            {
+                detail.push(format!("id {}", &id[..8]));
+            }
+            Destination {
+                name: entry.name.clone(),
+                detail: detail.join(" · "),
+                id,
+            }
+        })
+        .collect()
+}
+
 /// Puts the entry into a chat's message box and opens that chat. Nothing is
 /// sent: the owner presses Send there.
 #[component]
-fn SendToChat(alert: OperatorAlert) -> Element {
-    let ledger = use_context::<LedgerState>();
-    let access = use_context::<crate::task_center_controller::TaskCenterAccess>();
+fn SendToChat(alert: OperatorAlert, now_ms: i64) -> Element {
+    let chats = use_context::<LoadedChats>();
     let mut drafts = use_context::<Signal<BTreeMap<String, Draft>>>();
     let mut open = use_signal(|| false);
-    let mut chats = use_signal(|| None::<Result<Vec<(String, String)>, String>>);
     let mut search = use_signal(String::new);
-    let generation = ledger.scope.peek().generation();
-    let toggle = move |_| {
-        open.toggle();
-        if !open() {
-            return;
-        }
-        chats.set(None);
-        spawn(async move {
-            let result =
-                transport::request::<SidebarPage>("GET", "/api/v2/sidebar", Value::Null, "", "")
-                    .await;
-            if !ledger.scope.peek().is_current(generation) {
-                return;
-            }
-            chats.set(Some(match result {
-                Ok(page) => Ok(page
-                    .entries
-                    .into_iter()
-                    .filter_map(|entry| Some((entry.conversation_id?.to_string(), entry.name)))
-                    .collect()),
-                Err(error) if error.status == 401 => {
-                    access.onexpired.call(());
-                    return;
-                }
-                Err(error) => Err(error.message),
-            }));
-        });
-    };
-    let wanted = search().trim().to_lowercase();
     let label = alert.title.clone();
     rsx! {
         button { r#type: "button", class: "inbox-send", "aria-expanded": "{open}",
-            "aria-label": "Send {label} to a chat", onclick: toggle, "Send to chat" }
+            "aria-label": "Send {label} to a chat", onclick: move |_| open.toggle(), "Send to chat" }
         if open() {
             div { class: "inbox-chats", role: "group", "aria-label": "Choose a chat",
-                match chats.read().as_ref() {
-                    None => rsx! { p { role: "status", "Loading chats…" } },
-                    Some(Err(message)) => rsx! { p { role: "alert", "Chats unavailable. {message}" } },
-                    Some(Ok(list)) => rsx! {
-                        input { r#type: "search", placeholder: "Search chats", "aria-label": "Search chats", value: "{search}",
-                            oninput: move |event| search.set(event.value()) }
-                        ul {
-                            for (id, name) in list.iter().filter(|(_, name)| name.to_lowercase().contains(&wanted)).take(8).cloned() {
-                                li { key: "{id}",
-                                    button { r#type: "button", onclick: {
-                                        let text = handoff_text(&alert);
-                                        move |_| {
-                                            {
-                                                let mut drafts = drafts.write();
-                                                let draft = drafts.entry(id.clone()).or_default();
-                                                let text = if draft.text.trim().is_empty() {
-                                                    text.clone()
-                                                } else {
-                                                    format!("{}\n\n{text}", draft.text)
-                                                };
-                                                draft.edit(text);
-                                            }
-                                            let hash = json!(Route::Conversation { id: id.clone(), tab: Tab::Chat }.hash());
-                                            let _ = document::eval(&format!("location.hash={hash};return null;"));
-                                        }
-                                    }, "{name}" }
+                input { r#type: "search", placeholder: "Search chats", "aria-label": "Search chats", value: "{search}",
+                    oninput: move |event| search.set(event.value()) }
+                if chats.0.read().is_empty() { p { role: "status", "Chats are not loaded yet." } }
+                ul {
+                    for chat in destinations(&chats.0.read(), &search(), now_ms) {
+                        li { key: "{chat.id}",
+                            button { r#type: "button", onclick: {
+                                let text = handoff_text(&alert);
+                                let id = chat.id.clone();
+                                move |_| {
+                                    {
+                                        let mut drafts = drafts.write();
+                                        let draft = drafts.entry(id.clone()).or_default();
+                                        let text = if draft.text.trim().is_empty() {
+                                            text.clone()
+                                        } else {
+                                            format!("{}\n\n{text}", draft.text)
+                                        };
+                                        draft.edit(text);
+                                    }
+                                    let hash = json!(Route::Conversation { id: id.clone(), tab: Tab::Chat }.hash());
+                                    let _ = document::eval(&format!("location.hash={hash};return null;"));
                                 }
+                            },
+                                span { class: "inbox-chat-name", "{chat.name}" }
+                                span { class: "inbox-chat-detail", "{chat.detail}" }
                             }
                         }
-                        p { class: "field-help", "The text is put into that chat's message box. You send it." }
-                    },
+                    }
                 }
+                p { class: "field-help", "The text is put into that chat's message box. You send it." }
             }
         }
     }
@@ -392,7 +424,50 @@ mod tests {
     use super::*;
     use orkestr_v2_contracts::operator_alerts::Severity;
 
-    fn alert(id: &str, first_seen: i64) -> OperatorAlert {
+    #[test]
+    fn chats_with_the_same_name_are_told_apart() {
+        let chat = |id: &str, name: &str, extra: Value| {
+            let mut value = json!({
+                "key": format!("v2:{id}"), "source": "v2", "name": name, "conversation_id": id,
+                "v1_thread_id": null, "parent_key": null, "last_activity_ms": 1_000_000,
+                "preview": null, "unread": 0,
+                "activity": {"fast": false, "deep": false, "workers": 0},
+                "read_only": false, "coordinator": false, "read_marker": 0
+            });
+            for (key, field) in extra.as_object().unwrap() {
+                value[key] = field.clone();
+            }
+            serde_json::from_value::<SidebarEntry>(value).unwrap()
+        };
+        let (a, b, c) = (
+            "11111111-0000-4000-8000-000000000000",
+            "22222222-0000-4000-8000-000000000000",
+            "33333333-0000-4000-8000-000000000000",
+        );
+        let preview = json!({"preview": {"author": "owner", "text": "Water the plants"}});
+        let entries = [
+            chat(a, "Garden", preview),
+            chat(b, "Garden", json!({"whatsapp": "Allotment"})),
+            chat(c, "Travel", json!({})),
+            chat(
+                "44444444-0000-4000-8000-000000000000",
+                "Garden",
+                json!({"hidden": true}),
+            ),
+        ];
+        let found = destinations(&entries, "gard", 1_000_000);
+        assert_eq!(
+            found.iter().map(|d| d.id.as_str()).collect::<Vec<_>>(),
+            [a, b]
+        );
+        assert!(found[0].detail.ends_with("Water the plants · id 11111111"));
+        assert!(found[1].detail.starts_with("WhatsApp: Allotment · "));
+        assert!(found[1].detail.ends_with("id 22222222"));
+        let travel = destinations(&entries, "travel", 1_000_000);
+        assert!(!travel[0].detail.contains("id "));
+    }
+
+    fn alert(id: &str, opened: i64) -> OperatorAlert {
         OperatorAlert {
             id: id.into(),
             source: "Monitors".into(),
@@ -406,11 +481,12 @@ mod tests {
             impact: None,
             action: Some("Look at old builds".into()),
             link: Some("https://example.invalid/disk".into()),
-            first_seen,
-            last_seen: first_seen,
+            first_seen: 1,
+            last_seen: opened,
             count: 3,
             resolved_at: None,
-            updated_ms: first_seen,
+            updated_ms: opened,
+            opened,
         }
     }
 

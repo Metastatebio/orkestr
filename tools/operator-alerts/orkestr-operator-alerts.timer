@@ -1,5 +1,5 @@
 [Unit]
-Description=Retry due operator alert handoffs
+Description=Retry waiting operator alert handoffs
 
 [Timer]
 OnCalendar=minutely
