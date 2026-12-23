@@ -3,8 +3,8 @@
 //! Answers to results admitted earlier were missed by older releases and are
 //! not sent later, all at once. The record is written when Core first serves
 //! a cut, never by a start that fails before that, and read at every later
-//! start under the same cut. Another cut gets a new time, and a return to
-//! Legacy removes the record. Anything but one complete record in a regular
+//! start under the same cut. Another cut gets a new time, and the record is
+//! removed once Core no longer owns the route. Anything but one complete record in a regular
 //! file is an error: the caller then sends no such answer, and Core does not
 //! replace the file.
 use rustix::fs::OFlags;
