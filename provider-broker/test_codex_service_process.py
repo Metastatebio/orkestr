@@ -142,11 +142,11 @@ class ProcessTests(unittest.TestCase):
         self.addCleanup(children.close)
         return children
 
-    def bound_parent(self, children):
+    def bound_parent(self, children, reaps=False):
         # The bound broker starts one long-lived descendant (a host command).
         self.entry.write_text("import os,signal,subprocess,time\nos.kill(os.getpid(),signal.SIGSTOP)\n"
                               "child=subprocess.Popen(['/usr/bin/sleep','30'])\n"
-                              "time.sleep(30)\n")
+                              + ("child.wait()\n" if reaps else "") + "time.sleep(30)\n")
         child = self.spawn()
         identity = process(child.pid)
         self.assertTrue(children.bind(child.pid, identity["start"], time.monotonic() + 2))
@@ -155,6 +155,46 @@ class ProcessTests(unittest.TestCase):
             self.assertLess(time.monotonic(), deadline)
             time.sleep(0.005)
         return child, int(Path(f"/proc/{child.pid}/task/{child.pid}/children").read_text().split()[0])
+
+    def test_a_task_reaped_during_the_uid_read_is_gone_not_a_root_descendant(self):
+        """2026-12-23: the kernel answers uid 0 for a task reaped during the
+        stat of its /proc directory, and one such helper ended a whole turn."""
+        import codex_bounded.trust as trust
+        child, grandchild = self.bound_parent(self.children, reaps=True)
+        real, directory, start = os.stat, "/proc/%d" % grandchild, process(grandchild)["start"]
+
+        def reaped_during_stat(path, *args, **kwargs):
+            if path != directory:
+                return real(path, *args, **kwargs)
+            os.kill(grandchild, signal.SIGKILL)
+            deadline = time.monotonic() + 5
+            while time.monotonic() < deadline:
+                try:
+                    if trust.read_small(directory + "/stat").decode().rsplit(")", 1)[1].split()[19] != str(start):
+                        break
+                except OSError:
+                    break
+                time.sleep(0.005)
+            return SimpleNamespace(st_uid=0)
+        with unittest.mock.patch.object(trust.os, "stat", reaped_during_stat):
+            self.children.observe()
+        self.assertFalse(self.children.uncertain)
+        self.assertEqual(self.children.unrecorded, {})
+        child.kill()
+
+    @unittest.skipIf(os.getuid() == 0, "needs a foreign root uid")
+    def test_a_live_root_descendant_is_still_refused(self):
+        import codex_bounded.trust as trust
+        child, grandchild = self.bound_parent(self.children)
+        real, directory = os.stat, "/proc/%d" % grandchild
+
+        def root_owner(path, *args, **kwargs):
+            return SimpleNamespace(st_uid=0) if path == directory else real(path, *args, **kwargs)
+        with unittest.mock.patch.object(trust.os, "stat", root_owner):
+            with self.assertRaisesRegex(Refused, "owned_child_identity"):
+                self.children.observe()
+        self.assertTrue(self.children.uncertain)
+        child.kill()
 
     def test_host_descendant_running_as_another_uid_stays_owned(self):
         import codex_service.ownership as ownership

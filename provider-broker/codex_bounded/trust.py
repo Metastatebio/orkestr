@@ -141,8 +141,15 @@ def process(pid):
     try:
         path = "/proc/%s" % pid
         fields = read_small(path + "/stat").decode().rsplit(")", 1)[1].split()
-        return {"pid": pid, "ppid": int(fields[1]), "start": int(fields[19]),
-                "uid": os.stat(path).st_uid}
+        uid = os.stat(path).st_uid
+        if uid == 0:
+            # The kernel answers uid 0, without an error, for a task reaped
+            # during this stat. Only a process that is still there can own
+            # that answer; a live root process keeps it.
+            again = read_small(path + "/stat").decode().rsplit(")", 1)[1].split()
+            if again[19] != fields[19]:
+                return None
+        return {"pid": pid, "ppid": int(fields[1]), "start": int(fields[19]), "uid": uid}
     except (OSError, ValueError, IndexError):
         return None
 
