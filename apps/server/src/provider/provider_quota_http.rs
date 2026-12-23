@@ -83,9 +83,9 @@ impl Source {
 }
 impl Source {
     /// The WhatsApp debug footer's quota lines (codex, claude) for `owner`,
-    /// from the cached snapshot the quota route serves. `None` for another
-    /// owner, or when no snapshot arrives within a quarter second, like the
-    /// Legacy relay's lookup; the footer then reads "no data".
+    /// from the cache the quota route reads. `None` for another owner, or
+    /// without a reading of the last hour once the bounded wait is over; the
+    /// footer then reads "no data".
     pub(crate) async fn footer_quota(
         self: &std::sync::Arc<Self>,
         owner: &OwnerId,
@@ -93,10 +93,7 @@ impl Source {
         if *owner != self.owner {
             return None;
         }
-        let snapshot = tokio::time::timeout(std::time::Duration::from_millis(250), self.snapshot())
-            .await
-            .ok()?
-            .ok()?;
+        let snapshot = self.footer_snapshot().await?;
         Some(footer_quotas(&snapshot.quota))
     }
 }
