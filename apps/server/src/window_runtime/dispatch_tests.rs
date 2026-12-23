@@ -256,6 +256,25 @@ impl Fixture {
         .await
         .unwrap();
     }
+    /// A hook that hands the account back at its `nth` call.
+    fn hands_back_at(&self, nth: usize) -> Box<dyn Fn() + Send> {
+        let (path, calls) = (
+            self.root.join("core.sqlite3"),
+            std::sync::atomic::AtomicUsize::new(0),
+        );
+        Box::new(move || {
+            if calls.fetch_add(1, Ordering::Relaxed) != nth {
+                return;
+            }
+            let done = std::process::Command::new("python3")
+                .args(["-I", "-S", "-B", "-c",
+                    "import sqlite3,sys; c=sqlite3.connect(sys.argv[1]); c.execute(\"UPDATE whatsapp_sender_accounts SET owner_kind='legacy'\"); c.commit()"])
+                .arg(&path)
+                .status()
+                .unwrap();
+            assert!(done.success());
+        })
+    }
     /// A queued intent nobody announces to the dispatcher.
     async fn queue(&self, conversation: &ConversationId, key: &str) -> ExecutionWindowRequest {
         let request = self.request(conversation, key).await;
@@ -350,19 +369,76 @@ async fn a_handback_during_a_pass_admits_nothing_more() {
     f.queue(&waiting, "handed-back").await;
     let controller = f.controller(8);
     controller.lend_dispatch_credential(BROWSER, ACCOUNT);
-    let path = f.root.join("core.sqlite3");
-    *controller.queue.before_admission.lock().unwrap() = Some(Box::new(move || {
-        let done = std::process::Command::new("python3")
-            .args(["-I", "-S", "-B", "-c",
-                "import sqlite3,sys; c=sqlite3.connect(sys.argv[1]); c.execute(\"UPDATE whatsapp_sender_accounts SET owner_kind='legacy'\"); c.commit()"])
-            .arg(&path)
-            .status()
-            .unwrap();
-        assert!(done.success());
-    }));
+    *controller.queue.before_write.lock().unwrap() = Some(f.hands_back_at(0));
     controller.dispatch_once().await;
     assert_eq!(f.windows(&waiting).await, 0);
     controller.queue.close().await;
+}
+
+/// A handback between two withdrawals keeps the second row.
+#[tokio::test]
+async fn a_handback_between_two_withdrawals_keeps_the_second_row() {
+    let f = fixture().await;
+    f.whatsapp_owner("core").await;
+    let mut rows = Vec::new();
+    for name in ["withdraw-first", "withdraw-second"] {
+        let chat = f.conversation(name).await;
+        let live = f.occupy(&chat, name).await;
+        f.store
+            .reconcile_execution_window_authenticated(
+                BROWSER,
+                &chat,
+                live.window_id,
+                live.generation,
+            )
+            .await
+            .unwrap();
+        let request = f.queue(&chat, &format!("{name}-behind")).await;
+        rows.push((chat, request));
+    }
+    let controller = f.controller(8);
+    controller.lend_dispatch_credential(BROWSER, ACCOUNT);
+    *controller.queue.before_write.lock().unwrap() = Some(f.hands_back_at(1));
+    controller.dispatch_once().await;
+    let mut states = Vec::new();
+    for (chat, request) in &rows {
+        let row = f
+            .store
+            .queued_execution_window_authenticated(BROWSER, chat, request)
+            .await
+            .unwrap()
+            .unwrap();
+        states.push(row.state);
+    }
+    assert_eq!(
+        states,
+        [QueuedWindowState::Withdrawn, QueuedWindowState::Queued]
+    );
+    controller.queue.close().await;
+}
+
+/// A pass keeps the session it began with. Once another one is lent, the first
+/// is still known as lent, and a refusal is remembered across the change.
+#[tokio::test]
+async fn a_replaced_loan_stays_lent_on_record_and_refused() {
+    let f = fixture().await;
+    f.whatsapp_owner("core").await;
+    let controller = f.controller(8);
+    controller.lend_dispatch_credential("first", ACCOUNT);
+    assert!(controller.still_lent("first").await);
+    controller.lend_dispatch_credential("second", ACCOUNT);
+    assert!(!controller.still_lent("first").await);
+    assert!(controller.still_lent("second").await);
+    controller.queue.remember("first");
+    controller.refuse_dispatch_credential("first");
+    controller.lend_dispatch_credential("first", ACCOUNT);
+    assert_eq!(controller.dispatch_credential().await, None);
+    controller.lend_dispatch_credential("second", ACCOUNT);
+    assert_eq!(
+        controller.dispatch_credential().await.as_deref(),
+        Some("second")
+    );
+    assert!(controller.still_lent("a-browser-session").await);
 }
 
 /// A drain that begins while a pass waits for `opening` stops that pass.
@@ -403,7 +479,7 @@ async fn a_drain_that_begins_inside_a_pass_stops_before_the_next_admission() {
         controller.drain.clone(),
         std::sync::atomic::AtomicUsize::new(0),
     );
-    *controller.queue.before_admission.lock().unwrap() = Some(Box::new(move || {
+    *controller.queue.before_write.lock().unwrap() = Some(Box::new(move || {
         if admissions.fetch_add(1, Ordering::Relaxed) == 1 {
             drain.set(true);
         }

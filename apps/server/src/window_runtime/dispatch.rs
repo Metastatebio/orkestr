@@ -66,9 +66,9 @@ pub(super) fn joinable(status: &ExecutionWindowStatus, now_ms: i64, max_lifetime
         && status.work_deadline_ms.max(ceiling) >= now_ms.saturating_add(FOLLOW_UP_MIN_WORK_MS)
 }
 
-/// The egress service's machine credential. The record outlives the loan, so
-/// this session never becomes the browser fallback and, once Core refused
-/// it, is never lent again.
+/// A machine credential of the egress service. Every session lent in this
+/// process stays on record, so none ever counts as a browser session, and one
+/// Core refused is never lent again.
 struct Loan {
     token: String,
     account: String,
@@ -84,7 +84,7 @@ enum LoanState {
 
 pub(crate) struct QueueState {
     credential: Mutex<Option<String>>,
-    lent: Mutex<Option<Loan>>,
+    loans: Mutex<Vec<Loan>>,
     last_pass: Mutex<Option<Instant>>,
     failures: Mutex<HashMap<String, (u32, Instant)>>,
     policy_backoff: Mutex<PolicyBackoff>,
@@ -92,9 +92,9 @@ pub(crate) struct QueueState {
     dispatch_passes: std::sync::atomic::AtomicUsize,
     #[cfg(test)]
     status_reads: std::sync::atomic::AtomicUsize,
-    /// Runs between the last read before an admission and its drain check.
+    /// Runs right before the checks of an admission or a withdrawal.
     #[cfg(test)]
-    before_admission: Mutex<Option<Box<dyn Fn() + Send>>>,
+    before_write: Mutex<Option<Box<dyn Fn() + Send>>>,
     wake: Arc<Notify>,
     pending: AtomicBool,
     swept: AtomicBool,
@@ -107,7 +107,7 @@ impl Default for QueueState {
     fn default() -> Self {
         Self {
             credential: Mutex::new(None),
-            lent: Mutex::new(None),
+            loans: Mutex::default(),
             last_pass: Mutex::new(None),
             failures: Mutex::new(HashMap::new()),
             policy_backoff: Mutex::default(),
@@ -116,7 +116,7 @@ impl Default for QueueState {
             #[cfg(test)]
             status_reads: std::sync::atomic::AtomicUsize::new(0),
             #[cfg(test)]
-            before_admission: Mutex::new(None),
+            before_write: Mutex::new(None),
             wake: Arc::default(),
             // Rows may survive a restart; the first pass discovers them.
             pending: AtomicBool::new(true),
@@ -156,48 +156,59 @@ impl QueueState {
                 *credential = None;
             }
         }
-        if let Ok(mut lent) = self.lent.lock() {
-            if let Some(loan) = lent.as_mut().filter(|loan| loan.token == refused) {
+        if let Ok(mut loans) = self.loans.lock() {
+            for loan in loans.iter_mut().filter(|loan| loan.token == refused) {
                 loan.state = LoanState::Refused;
             }
         }
     }
+    /// Lend this session and no other.
     fn lend(&self, token: &str, account: &str) {
-        let Ok(mut lent) = self.lent.lock() else {
+        let Ok(mut loans) = self.loans.lock() else {
             return;
         };
-        if lent
-            .as_ref()
-            .is_some_and(|loan| loan.token == token && loan.state != LoanState::TakenBack)
-        {
-            return;
+        let mut state = LoanState::Lent;
+        if let Some(at) = loans.iter().position(|loan| loan.token == token) {
+            if loans[at].state == LoanState::Lent {
+                return;
+            }
+            state = loans.remove(at).state;
         }
-        *lent = Some(Loan {
+        for loan in loans.iter_mut().filter(|l| l.state == LoanState::Lent) {
+            loan.state = LoanState::TakenBack;
+        }
+        if state != LoanState::Refused {
+            state = LoanState::Lent;
+        }
+        loans.push(Loan {
             token: token.to_owned(),
             account: account.to_owned(),
-            state: LoanState::Lent,
+            state,
         });
-        drop(lent);
-        self.pending.store(true, Ordering::Release);
-        self.wake.notify_one();
+        drop(loans);
+        if state == LoanState::Lent {
+            self.pending.store(true, Ordering::Release);
+            self.wake.notify_one();
+        }
     }
     fn take_back(&self) {
-        if let Ok(mut lent) = self.lent.lock() {
-            if let Some(loan) = lent.as_mut().filter(|loan| loan.state == LoanState::Lent) {
+        if let Ok(mut loans) = self.loans.lock() {
+            for loan in loans.iter_mut().filter(|l| l.state == LoanState::Lent) {
                 loan.state = LoanState::TakenBack;
             }
         }
     }
     fn was_lent(&self, credential: &str) -> bool {
-        self.lent.lock().map_or(true, |lent| {
-            lent.as_ref().is_some_and(|loan| loan.token == credential)
+        self.loans.lock().map_or(true, |loans| {
+            loans.iter().any(|loan| loan.token == credential)
         })
     }
     /// The lent session and the WhatsApp account it is lent for.
     fn loan(&self) -> Option<(String, String)> {
-        let lent = self.lent.lock().ok()?;
-        lent.as_ref()
-            .filter(|loan| loan.state == LoanState::Lent)
+        let loans = self.loans.lock().ok()?;
+        loans
+            .iter()
+            .find(|loan| loan.state == LoanState::Lent)
             .map(|loan| (loan.token.clone(), loan.account.clone()))
     }
     /// Whether the last pass is long enough ago for one without a wake.
@@ -395,20 +406,20 @@ impl Controller {
             .unwrap_or(false)
     }
 
-    /// Checked right before each admission: a drain or maintenance hold, or a
-    /// handback of the lent session's account, may have begun in this pass.
-    async fn may_admit(&self, credential: &str) -> bool {
-        #[cfg(test)]
-        if let Some(hook) = self.queue.before_admission.lock().unwrap().as_ref() {
-            hook();
-        }
-        if self.queue.is_closed() || self.drain.is_draining() {
-            return false;
-        }
+    /// Checked before each write of a pass: the route may have been handed back,
+    /// or the loan replaced, since the pass began. A browser session was never
+    /// lent and is left to Core.
+    pub(super) async fn still_lent(&self, credential: &str) -> bool {
         match self.queue.loan() {
             Some((machine, account)) if machine == credential => self.owns_whatsapp(&account).await,
-            // A loan taken back or refused during the pass admits nothing.
             _ => !self.queue.was_lent(credential),
+        }
+    }
+
+    #[cfg(test)]
+    fn before_write(&self) {
+        if let Some(hook) = self.queue.before_write.lock().unwrap().as_ref() {
+            hook();
         }
     }
 
@@ -460,6 +471,9 @@ impl Controller {
         };
         let mut complete = true;
         for status in unresolved {
+            if !self.still_lent(browser).await {
+                return;
+            }
             let local = match self.existing(&status.conversation_id) {
                 Some(entry) => entry.has_local_task().await,
                 None => false,
@@ -602,6 +616,12 @@ impl Controller {
             let request = match plan(row, status.as_ref(), now_ms(), lifetime) {
                 Plan::Wait => continue,
                 Plan::Withdraw(reason) => {
+                    #[cfg(test)]
+                    self.before_write();
+                    if !self.still_lent(browser).await {
+                        self.queue.pending.store(true, Ordering::Release);
+                        return Ok((false, None));
+                    }
                     self.withdraw(browser, row, reason).await?;
                     progressed = true;
                     continue;
@@ -627,6 +647,12 @@ impl Controller {
                     return Err(RuntimeStoreError::Unauthorized)
                 }
                 Err(RuntimeStoreError::Fenced | RuntimeStoreError::Conflict) => {
+                    #[cfg(test)]
+                    self.before_write();
+                    if !self.still_lent(browser).await {
+                        self.queue.pending.store(true, Ordering::Release);
+                        return Ok((false, None));
+                    }
                     self.withdraw(browser, row, QueuedWindowWithdrawal::InputUnavailable)
                         .await?;
                     progressed = true;
@@ -674,12 +700,18 @@ impl Controller {
             let Some(entry) = self.entry_unless_held(conversation) else {
                 continue;
             };
-            if !self.may_admit(browser).await {
+            #[cfg(test)]
+            self.before_write();
+            // The guard keeps a drain that begins now from being acknowledged
+            // before this admission is durable.
+            let admitting = self.drain.admitting();
+            if admitting.is_none() || self.queue.is_closed() || !self.still_lent(browser).await {
                 self.queue.pending.store(true, Ordering::Release);
                 return Ok((false, None));
             }
             let owner = self.config.owner_id.clone();
             let result = entry.process(browser, &owner, conversation, &request).await;
+            drop(admitting);
             if let Err(reason) = &result {
                 // Static local diagnostics only; never provider text or tokens.
                 eprintln!("window dispatch refused: {reason}");
