@@ -7,7 +7,7 @@
 //! before any run started.
 
 use super::export::{run_identity, Notice, NoticeValue, Refuse};
-use super::recover::Started;
+use super::recover::{Hold, Started};
 use super::state::{object, InputState};
 use super::{
     carry, field, int, text, token, CoreView, Flow, Pass, Stop, DEADLINE_SLACK_MS,
@@ -186,8 +186,22 @@ impl<C: CoreView> Pass<'_, C> {
             self.save(data);
             return Ok(true);
         }
+        if self.never_runs(data).await? {
+            self.finish_silently(data, "held").await;
+            return Ok(true);
+        }
         self.recover(data, "timer_window_ended_without_run", Started::No)
             .await
+    }
+
+    /// `timer_cut_hold.never_runs`: listed held, but no Stop holds it.
+    async fn never_runs(&mut self, data: &InputState) -> Flow<bool> {
+        let (Some(sequence), Some(message)) = (data.intake_sequence(), data.intake_message())
+        else {
+            return Ok(false);
+        };
+        let row = self.core.timer_row(sequence - 1, message).await?;
+        Ok(row.is_some_and(|row| row.held) && self.hold_row(data).await? == Hold::NotHeld)
     }
 
     /// `timer_cut_hold.retry_wait`: Core queued the occurrence again.

@@ -81,6 +81,30 @@ impl Store {
     }
 }
 
+impl Store {
+    /// Whether [`close_cut_input`] would close `message` now. Writes nothing.
+    pub async fn cut_input_closable(
+        &self,
+        credential: &str,
+        conversation: &ConversationId,
+        message: &MessageId,
+    ) -> Result<bool> {
+        let mut tx = self.begin_writer().await?;
+        let owner: String = sqlx::query_scalar(
+            "SELECT owner_id FROM auth_sessions WHERE token_hash=? AND expires_at>unixepoch()",
+        )
+        .bind(crate::digest(credential))
+        .fetch_optional(&mut *tx)
+        .await
+        .map_err(db)?
+        .ok_or(RuntimeStoreError::Unauthorized)?;
+        let owner = OwnerId(owner.parse().map_err(db)?);
+        let closable = close_cut_input(&mut tx, &owner, conversation, message).await?;
+        tx.rollback().await.map_err(db)?;
+        Ok(closable)
+    }
+}
+
 /// What became of an attempt to retire an input inside a larger transaction.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum InputRetirement {
@@ -117,6 +141,56 @@ pub(crate) async fn retire_if_unstarted(
             Some(_) => InputRetirement::Retired,
             None => InputRetirement::NotRetirable,
         },
+    )
+}
+
+/// The reason of an input a release cut held and the chat was told to resend.
+pub(crate) const CLOSED_AFTER_RELEASE: &str = "adapter_closed_release_hold";
+
+/// Close an input a release cut holds, in the caller's transaction, which also
+/// writes the notice that asks for it again. `false`: it may still run (it was
+/// put back in line, a window or a run has it), so nobody may be asked to
+/// resend it. An input the cut pass already retired never runs either.
+pub(crate) async fn close_cut_input(
+    tx: &mut sqlx::SqliteConnection,
+    owner: &OwnerId,
+    conversation: &ConversationId,
+    message: &MessageId,
+) -> Result<bool> {
+    let retired: Option<String> = sqlx::query_scalar(
+        "SELECT reason FROM owner_input_retirements WHERE owner_id=? AND conversation_id=? AND message_id=?",
+    )
+    .bind(owner.to_string())
+    .bind(conversation.to_string())
+    .bind(message.to_string())
+    .fetch_optional(&mut *tx)
+    .await
+    .map_err(db)?;
+    if let Some(reason) = retired {
+        return Ok(reason == CLOSED_AFTER_RELEASE || reason == super::cut_release::PASSED_OVER);
+    }
+    let held: bool = sqlx::query_scalar(
+        "SELECT EXISTS(SELECT 1 FROM production_held_inputs WHERE conversation_id=? AND message_id=?)",
+    )
+    .bind(conversation.to_string())
+    .bind(message.to_string())
+    .fetch_one(&mut *tx)
+    .await
+    .map_err(db)?;
+    let Some(input) = inbox_row(tx, owner, conversation, message).await? else {
+        return Ok(false);
+    };
+    if !held {
+        return Ok(false);
+    }
+    let request = OwnerInputRetirementRequest {
+        request_key: format!("adapter-release-close:{message}"),
+        reason: CLOSED_AFTER_RELEASE.to_owned(),
+    };
+    Ok(
+        retire_row(tx, owner, conversation, message, &input, &request, true)
+            .await?
+            .is_some(),
     )
 }
 

@@ -343,6 +343,7 @@ pub(super) async fn commit(
     super::continuation::retry_continuation_inputs(tx, p.window_id, &plan.release, true).await?;
     // ORK-896: and a task ledger system continuation.
     super::continuation::retry_ledger_inputs(tx, p.window_id, &plan.release, true).await?;
+    super::continuation::retry_whatsapp_inputs(tx, p.window_id, &plan.release).await?;
     // Revoke the lost private window credential: a surviving holder is fenced.
     if let Some(hash) = &plan.credential_hash {
         sqlx::query("DELETE FROM auth_sessions WHERE token_hash=?")

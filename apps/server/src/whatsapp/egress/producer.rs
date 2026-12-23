@@ -11,6 +11,7 @@
 use super::kinds::{Family, Kind};
 use orkestr_v2_application::runtime::{Result, RuntimeStoreError};
 use orkestr_v2_contracts::whatsapp_transport::{SendAction, WireId};
+use orkestr_v2_contracts::MessageId;
 use orkestr_v2_store_sqlite::{
     whatsapp_egress::{
         self, ExportBody, ExportGroup, ExportKey, ExportSource, ReplyPart, SendScope,
@@ -121,6 +122,37 @@ pub async fn enqueue_with_document(
     if output.document.is_some() != document.is_some() {
         return Err(RuntimeStoreError::InvalidInput);
     }
+    let groups = groups(store, credential, producer, output, document).await?;
+    queue_groups(store, credential, producer, scope, output, groups, None).await
+}
+
+/// [`enqueue`] the notice that closes `message`, an input a release cut held:
+/// it is queued and the input retired in one transaction. `Conflict` when the
+/// input may still run; then nothing is written.
+pub async fn enqueue_closing(
+    store: &Store,
+    credential: &str,
+    producer: &AutomaticReplyProducer,
+    scope: &SendScope,
+    output: &Output,
+    message: &MessageId,
+) -> Result<Vec<String>> {
+    if output.document.is_some() {
+        return Err(RuntimeStoreError::InvalidInput);
+    }
+    let groups = groups(store, credential, producer, output, None).await?;
+    let closing = Some(message);
+    queue_groups(store, credential, producer, scope, output, groups, closing).await
+}
+
+/// Register the inputs of `output` and cut its parts into their groups.
+async fn groups(
+    store: &Store,
+    credential: &str,
+    producer: &AutomaticReplyProducer,
+    output: &Output,
+    document: Option<ReplyPart>,
+) -> Result<Vec<ExportGroup>> {
     let mut parts: Vec<ReplyPart> = output
         .actions()?
         .into_iter()
@@ -146,7 +178,7 @@ pub async fn enqueue_with_document(
             parts: parts.to_vec(),
         });
     }
-    queue_groups(store, credential, producer, scope, output, groups).await
+    Ok(groups)
 }
 
 /// Kinds the restarted Legacy adapter would materialize again through its own
@@ -176,6 +208,7 @@ pub(crate) async fn queue_groups(
     scope: &SendScope,
     output: &Output,
     groups: Vec<ExportGroup>,
+    closing: Option<&MessageId>,
 ) -> Result<Vec<String>> {
     let Some(context) = store
         .whatsapp_export_context(&scope.account_id, &scope.binding_id)
@@ -186,7 +219,7 @@ pub(crate) async fn queue_groups(
         // every binding of an account that has an open cut, so an unplanned
         // send is impossible while a cut is open.
         return store
-            .queue_whatsapp_reply_groups(credential, producer, scope, &groups)
+            .queue_whatsapp_reply_groups(credential, producer, scope, &groups, closing)
             .await;
     };
     let (name, cursor) = if rediscoverable(output.kind) {
@@ -223,12 +256,13 @@ pub(crate) async fn queue_groups(
         adoption_ref: None,
     };
     let notice = work_notice(output.kind);
+    let closing = closing.cloned();
     store
         .queue_whatsapp_export(credential, producer, scope, &source, input, move |_| {
-            Ok(if notice {
-                ExportBody::WorkNotice(groups)
-            } else {
-                ExportBody::Output(groups)
+            Ok(match closing {
+                Some(message) => ExportBody::Closing(groups, message),
+                None if notice => ExportBody::WorkNotice(groups),
+                None => ExportBody::Output(groups),
             })
         })
         .await

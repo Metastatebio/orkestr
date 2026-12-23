@@ -10,7 +10,7 @@
 //! WhatsApp input starts with nobody signed in. Lending does not wait for the
 //! egress lease: opening a window sends nothing.
 
-use super::renewal::Renewal;
+use super::renewal::{FileWatch, Renewal};
 use super::{EgressHandle, EgressShared};
 use crate::window_runtime::Controller;
 use orkestr_v2_application::runtime::RuntimeStoreError;
@@ -265,8 +265,12 @@ pub(super) async fn run(
         );
         shared.install(Some(authority.clone()));
         let mut renewal = Renewal::new();
+        let mut file = FileWatch::new();
         let stopped = loop {
             if let Some(alert) = renewal.keep(&authority.store).await {
+                eprintln!("{alert}");
+            }
+            if let Some(alert) = file.check(&credential, authority.credential()) {
                 eprintln!("{alert}");
             }
             if sleep_or_stop(HEARTBEAT, &mut stop).await {

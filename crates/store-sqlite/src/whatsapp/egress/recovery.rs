@@ -67,9 +67,10 @@ const ATTEMPT: &str = "
       LEFT JOIN execution_window_queue q ON q.event_id=e.id
       LEFT JOIN production_held_inputs h ON h.event_id=e.id
       LEFT JOIN events b ON b.id=h.boundary_event_id
-      LEFT JOIN execution_windows w ON w.id=coalesce(
+      LEFT JOIN execution_windows w ON q.state IS NOT 'queued' AND w.id=coalesce(
           (SELECT window_id FROM execution_window_inputs WHERE event_id=e.id),
-          (SELECT window_id FROM execution_window_open_failure_inputs WHERE event_id=e.id),
+          (SELECT window_id FROM execution_window_open_failure_inputs WHERE event_id=e.id
+            ORDER BY rowid DESC LIMIT 1),
           (SELECT window_id FROM execution_window_released_inputs WHERE event_id=e.id),
           q.window_id,
           (SELECT id FROM execution_windows direct
@@ -266,6 +267,9 @@ async fn queue_pause(
     ))
 }
 
+/// A run recorded as running in a window that needs a reconciliation and is
+/// past its deadline ended with that deadline: the manager may refuse to certify
+/// that window for good, and a message behind it must still expire.
 async fn preceding_turns(
     tx: &mut SqliteConnection,
     owner: &str,
@@ -273,8 +277,13 @@ async fn preceding_turns(
     attempt: &RecoveryAttempt,
 ) -> Result<(bool, Option<i64>)> {
     sqlx::query_as(&format!(
-        "SELECT coalesce(max(r.state='running'),0), CAST(max({TERMINAL_MS}) AS INTEGER)
+        "SELECT coalesce(max(r.state='running' AND broken.id IS NULL),0),
+                CAST(max(coalesce({TERMINAL_MS},broken.expires_at_ms)) AS INTEGER)
           FROM production_runs r JOIN messages source ON source.id=r.message_id
+          LEFT JOIN execution_windows broken ON broken.owner_id=r.owner_id
+            AND broken.conversation_id=r.conversation_id
+            AND broken.state='reconciliation_required'
+            AND broken.expires_at_ms<=unixepoch('now','subsec')*1000
           LEFT JOIN messages ingress ON ingress.owner_id=r.owner_id
             AND ingress.conversation_id=r.conversation_id
             AND ingress.id=substr(source.request_key, length(?4)+1, 36)

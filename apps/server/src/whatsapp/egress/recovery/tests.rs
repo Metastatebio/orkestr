@@ -156,7 +156,13 @@ impl CoreView for Stub {
         }));
         let outcome = self.snapshot["retire"].get(message_id).cloned();
         match outcome {
-            Some(Value::String(s)) if s == "retired" => {
+            Some(Value::String(s))
+                if s == "retired"
+                    || s == "retired_by_cut"
+                        && body["request_key"]
+                            .as_str()
+                            .is_some_and(|key| key.starts_with("cut-pass:")) =>
+            {
                 let n = u64::from_str_radix(&message_id[message_id.len() - 4..], 16).unwrap();
                 Ok(json!({
                     "retirement_id": ident(0x6666_6666, n), "message_id": message_id,
@@ -164,9 +170,37 @@ impl CoreView for Stub {
                     "state": "retired",
                 }))
             }
+            Some(Value::String(s)) if s == "retired_by_cut" => Err(CoreError::status(409)),
             Some(other) => Err(error(&other)),
             None => Err(CoreError::status(409)),
         }
+    }
+
+    /// The adapter retires at once: under its own key, then under the key of
+    /// Core's cut pass.
+    async fn closable(&mut self, message_id: &str) -> Result<bool, CoreError> {
+        let boundary = self.snapshot["held"][message_id]["boundary_event_id"].clone();
+        for (key, reason) in [
+            (
+                format!("adapter-release-close:{message_id}"),
+                "adapter_closed_release_hold",
+            ),
+            (
+                format!(
+                    "cut-pass:{}:{message_id}",
+                    boundary.as_str().unwrap_or_default()
+                ),
+                "held by a release cut and passed over; not replayed",
+            ),
+        ] {
+            let body = json!({"request_key": key, "reason": reason});
+            match self.retire(message_id, &body).await {
+                Ok(_) => return Ok(true),
+                Err(error) if error.transient() => return Err(error),
+                Err(_) => {}
+            }
+        }
+        Ok(false)
     }
 
     async fn switch_history(&mut self) -> Vec<Value> {

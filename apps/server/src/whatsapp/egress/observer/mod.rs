@@ -159,6 +159,29 @@ pub async fn apply(
                     Err(error) => return Err(error.into()),
                 }
             }
+            Action::Close { output, message } => {
+                match super::producer::enqueue_closing(
+                    binding.producer_store,
+                    binding.credential,
+                    binding.producer,
+                    &binding.scope,
+                    &output,
+                    &message,
+                )
+                .await
+                {
+                    Ok(_) => {
+                        super::fence_alerts::open(&binding.scope.binding_id, Stage::Enqueue);
+                        report.queued.push((output.kind.id, output.export_id));
+                    }
+                    Err(RuntimeStoreError::Fenced) => {
+                        binding.fenced(Stage::Enqueue).await;
+                        report.fenced = true;
+                        return Ok(());
+                    }
+                    Err(error) => return Err(error.into()),
+                }
+            }
             Action::Withdraw { effects, .. } => {
                 for chunk in effects.chunks(orkestr_v2_store_sqlite::whatsapp_egress::MAX_EFFECTS) {
                     let withdrawn = binding

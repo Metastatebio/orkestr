@@ -47,7 +47,7 @@ impl Harness {
     }
 
     /// One message through Core's WhatsApp intake; its input event.
-    async fn receive(&self, id: &str) -> String {
+    pub(super) async fn receive(&self, id: &str) -> String {
         let peer = self.pki.fingerprint("leaf");
         let epoch = self
             .store

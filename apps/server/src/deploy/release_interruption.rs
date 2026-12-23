@@ -49,6 +49,14 @@ impl ReleaseInterruptions {
         Self::bind_owned(dir, home, 0)
     }
 
+    /// Test-only: records in a directory of the running user.
+    #[cfg(test)]
+    pub(crate) fn bind_for_tests(dir: &Path) -> Self {
+        use std::os::unix::fs::MetadataExt;
+        let uid = std::fs::metadata(dir).unwrap().uid();
+        Self::bind_owned(dir, Path::new("/synthetic-core-home"), uid).unwrap()
+    }
+
     fn bind_owned(dir: &Path, home: &Path, owner_uid: u32) -> Result<Self, &'static str> {
         if !crate::beta_config::conversation_workspace_path(dir) || dir.starts_with(home) {
             return Err(REFUSED);

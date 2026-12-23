@@ -84,17 +84,22 @@ impl Store {
 
     /// Commit all groups of an observer output and record its exact part count.
     /// An older first group can be adopted by replaying the same parts.
+    /// `closing`: the input this notice closes, retired in the same commit.
     pub async fn queue_whatsapp_reply_groups(
         &self,
         credential: &str,
         producer: &AutomaticReplyProducer,
         route: &SendScope,
         groups: &[super::plan::ExportGroup],
+        closing: Option<&orkestr_v2_contracts::MessageId>,
     ) -> Result<Vec<String>> {
         let first = groups.first().ok_or(RuntimeStoreError::InvalidInput)?;
         let total: usize = groups.iter().map(|group| group.parts.len()).sum();
         let mut tx = self.begin_writer().await?;
         unmanaged(&mut tx, route).await?;
+        if let Some(message) = closing {
+            super::plan::close(&mut tx, producer, message).await?;
+        }
         let mut ids = Vec::with_capacity(total);
         for group in groups {
             ids.extend(

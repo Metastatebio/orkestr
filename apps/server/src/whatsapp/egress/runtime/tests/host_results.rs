@@ -490,7 +490,7 @@ async fn an_answer_after_more_than_five_hours_still_arrives() {
     let age = || async {
         for sql in [
             "UPDATE events SET occurred_at=strftime('%Y-%m-%dT%H:%M:%fZ','now','-361 minutes')
-             WHERE kind='message_accepted'",
+             WHERE kind='message_accepted' OR id IN (SELECT event_id FROM production_acceptances)",
             "UPDATE whatsapp_sends SET created_ms=created_ms-21660000",
         ] {
             sqlx::query(sql).execute(&mut h.db().await).await.unwrap();
@@ -500,8 +500,9 @@ async fn an_answer_after_more_than_five_hours_still_arrives() {
     route.shutdown().await;
     std::fs::remove_file(h.pki.path(since::FILE)).unwrap();
     since::read_or_record(&h.pki.dir, CUT, 1).unwrap();
-    // One task ends while Core is down, the others after its restart.
+    // An answer accepted right before Core went down for hours was never queued.
     deep.answer("Late answer 1.").await;
+    age().await;
     let route = h.start().await;
     wait_authority(&route).await;
     wait_send_text(&h, "Late answer 1.").await;
@@ -514,8 +515,17 @@ async fn an_answer_after_more_than_five_hours_still_arrives() {
     let route = h.start().await;
     wait_authority(&route).await;
     deep.settled("restarted-again").await;
+    // The same for the answer to a host tool result.
+    route.shutdown().await;
     deep.answer("Late answer 3.").await;
+    age().await;
+    let route = h.start().await;
+    wait_authority(&route).await;
     wait_send_text(&h, "Late answer 3.").await;
+    // Nothing is sent again by the next start.
+    route.shutdown().await;
+    let route = h.start().await;
+    wait_authority(&route).await;
     let texts = deep.settled("all-answered").await;
     for n in 1..=3 {
         assert_eq!(count(&texts, &format!("Late answer {n}.")), 1, "{texts:?}");

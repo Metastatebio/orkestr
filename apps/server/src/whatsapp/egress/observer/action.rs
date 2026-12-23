@@ -10,7 +10,7 @@ use super::super::producer::{Output, PARTS_PER_INPUT};
 use super::Binding;
 use crate::whatsapp::automatic_reply_transport::prepared_file_part;
 use orkestr_v2_application::runtime::{Result, RuntimeStoreError};
-use orkestr_v2_contracts::AttachmentReference;
+use orkestr_v2_contracts::{AttachmentReference, MessageId};
 use orkestr_v2_store_sqlite::whatsapp_egress::{ExportGroup, ReplyPart};
 use uuid::Uuid;
 
@@ -46,6 +46,12 @@ pub enum Action {
     Queue {
         output: Output,
         files: Vec<AttachmentReference>,
+    },
+    /// Queue the notice `output` and retire `message`, an input a release cut
+    /// held, in one transaction.
+    Close {
+        output: Output,
+        message: MessageId,
     },
     /// Withdraw unsent outputs by effect ID (`Output::effect`).
     Withdraw {
@@ -175,6 +181,7 @@ pub async fn enqueue_with_files(
         &binding.scope,
         output,
         groups,
+        None,
     )
     .await
 }

@@ -704,6 +704,8 @@ class Ledger:
                     message["text"] = notices.render(lang, notice["template"], **(notice.get("values") or {}))
                 else:
                     message["text"] = notices.localize(lang, message["text"])
+            elif reason == notices.RELEASE_UNANSWERED and self.technical_audience(data):
+                message["text"] = notices.render(lang, "release_unanswered")
             elif data.get("origin") == "timer" and not data.get("post") and not data.get("digest"):
                 # Nobody resends a timer: say what failed and what happens next.
                 message["text"] = notices.render(lang, "timer_interrupted" if withheld else

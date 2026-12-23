@@ -29,7 +29,7 @@ use crate::deploy_drain::DrainEpisode;
 use crate::release_interruption::{RecordedCut, ReleaseInterruptions};
 use orkestr_v2_contracts::{ConversationId, RunId};
 pub use orkestr_v2_store_sqlite::CUT_RELEASE_SLACK_MS as SLACK_MS;
-use orkestr_v2_store_sqlite::{CutCandidate, CutPassRule, Store};
+use orkestr_v2_store_sqlite::{CutCandidate, CutPassRule, Store, CUT_TIMER_TOO_LATE};
 use std::{
     collections::{BTreeMap, HashMap, HashSet},
     sync::{Arc, Mutex},
@@ -290,6 +290,13 @@ impl CutReleases {
                     .blocked
                     .insert((cut.clone(), format!("skip:{}", hold.event_id)))
                 {
+                    if hold.disposition == Some(CUT_TIMER_TOO_LATE) {
+                        eprintln!(
+                            "orkestr-v2-server cut_hold_timer_retired conversation={} message={} boundary={cut} reason={CUT_TIMER_TOO_LATE:?}",
+                            hold.conversation_id, hold.message_id
+                        );
+                        continue;
+                    }
                     eprintln!(
                         "ALERT orkestr-v2-server cut_hold_passed_over conversation={} message={} boundary={cut} reason={:?}",
                         hold.conversation_id, hold.message_id,

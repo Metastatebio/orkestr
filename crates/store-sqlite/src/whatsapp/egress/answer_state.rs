@@ -12,8 +12,8 @@ pub struct AnswerState {
     pub runs: Vec<String>,
     /// One of them still works or waits for acceptance.
     pub live: bool,
-    /// When its latest accepted answer was accepted.
-    pub accepted_ms: Option<i64>,
+    /// An answer of one of them was accepted.
+    pub accepted: bool,
 }
 
 /// The queued lines that say what the chat does right now. The sender checks
@@ -56,12 +56,11 @@ impl Store {
         .fetch_one(&mut *tx)
         .await
         .map_err(db)?;
-        let rows: Vec<(String, bool, Option<i64>)> = sqlx::query_as(
+        let rows: Vec<(String, bool, bool)> = sqlx::query_as(
             "SELECT r.id, r.state IN ('starting','running','cancel_requested','awaiting_acceptance'),
-                    CAST(round(unixepoch(e.occurred_at,'subsec')*1000) AS INTEGER)
+                    a.run_id IS NOT NULL
              FROM production_runs r
              LEFT JOIN production_acceptances a ON a.run_id=r.id
-             LEFT JOIN events e ON e.id=a.event_id
              WHERE r.message_id=?3 AND r.owner_id=?1 AND r.conversation_id=?2 AND r.role='deep'
              ORDER BY r.id",
         )
@@ -74,7 +73,7 @@ impl Store {
         Ok(AnswerState {
             waiting,
             live: rows.iter().any(|(_, live, _)| *live),
-            accepted_ms: rows.iter().filter_map(|(_, _, at)| *at).max(),
+            accepted: rows.iter().any(|(_, _, accepted)| *accepted),
             runs: rows.into_iter().map(|(run, _, _)| run).collect(),
         })
     }

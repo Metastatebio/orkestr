@@ -40,13 +40,24 @@ pub(crate) async fn restore_withdrawn_continuation(
 
 /// Core-owned intent keys Core restores: a source continuation, a timer
 /// occurrence (ORK-902) and a task ledger system continuation (ORK-896, the
-/// timer supervisor's `ledger-window:`). Core queued each itself; nobody
-/// else sends them, and nothing else re-admits their input.
-pub(crate) const RESTORABLE_KEYS: [&str; 3] = [
+/// timer supervisor's `ledger-window:`) and a message of Core's WhatsApp intake. Core
+/// queued each itself; nobody else sends them, and nothing else re-admits
+/// their input.
+pub(crate) const RESTORABLE_KEYS: [&str; 4] = [
     super::queue::SOURCE_CONTINUATION_KEY,
     "timer-window:",
     crate::ledger::system_admit::SYSTEM_WINDOW_KEY,
+    crate::whatsapp_ingress::INGRESS_REQUEST_PREFIX,
 ];
+
+/// Whether `{key}` starts with one of [`RESTORABLE_KEYS`] (closed constants).
+pub(crate) fn restorable_key(key: &str) -> String {
+    let any: Vec<_> = RESTORABLE_KEYS
+        .iter()
+        .map(|prefix| format!("substr({key},1,{})='{prefix}'", prefix.len()))
+        .collect();
+    format!("({})", any.join(" OR "))
+}
 
 /// The same for any withdrawn intent of `event` whose key is one of
 /// [`RESTORABLE_KEYS`].
@@ -56,11 +67,8 @@ pub(crate) async fn restore_withdrawn_intent(
     conversation: &ConversationId,
     event: &str,
 ) -> Result<Restore> {
-    let Some(row) = sqlx::query("SELECT message_id,request_key,semantic_digest,input_request_key FROM execution_window_queue WHERE owner_id=? AND conversation_id=? AND event_id=? AND state='withdrawn' AND window_id IS NULL AND (substr(request_key,1,length(?))=? OR substr(request_key,1,length(?))=? OR substr(request_key,1,length(?))=?)")
+    let Some(row) = sqlx::query(&format!("SELECT message_id,request_key,semantic_digest,input_request_key FROM execution_window_queue WHERE owner_id=? AND conversation_id=? AND event_id=? AND state='withdrawn' AND window_id IS NULL AND {}", restorable_key("request_key")))
         .bind(owner.to_string()).bind(conversation.to_string()).bind(event)
-        .bind(RESTORABLE_KEYS[0]).bind(RESTORABLE_KEYS[0])
-        .bind(RESTORABLE_KEYS[1]).bind(RESTORABLE_KEYS[1])
-        .bind(RESTORABLE_KEYS[2]).bind(RESTORABLE_KEYS[2])
         .fetch_optional(&mut *tx).await.map_err(db)?
     else {
         return Ok(Restore::Refused);

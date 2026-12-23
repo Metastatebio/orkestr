@@ -300,6 +300,8 @@ REFUSE = [
     dict(name="member_plain", reason="window_refused", text=EN, role="member"),
     dict(name="owner_technical_tr", reason="upstream_refused:422", text=TR, role="owner"),
     dict(name="roleless_owner_only_de", reason="window_setup_failed", text=DE, owner_only=True),
+    dict(name="release_unanswered_owner_de", reason="release_unanswered", text=DE, role="owner", owner_only=True),
+    dict(name="release_unanswered_member", reason="release_unanswered", text=EN, role="member"),
     dict(name="roleless_shared_chat", reason="window_refused", text=AMBIGUOUS, recent=["de", "tr", "de"]),
     dict(name="v1_external_short", reason="intake_receipt", text=TR, role="v1_external"),
     dict(name="v1_owner_technical", reason="intake_receipt", text=EN, role="v1_owner"),

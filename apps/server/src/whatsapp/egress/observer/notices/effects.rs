@@ -30,6 +30,8 @@ pub trait Effects {
     async fn settings(&mut self) -> Result<Value, CoreError>;
     /// `POST /inputs/<message>/retire`.
     async fn retire(&mut self, message: &str, body: &Value) -> Result<Value, CoreError>;
+    /// Whether the held input can be closed with a notice (nothing is written).
+    async fn closable(&mut self, message: &str) -> Result<bool, CoreError>;
     /// Fence a pending input before emitting its expiry notice.
     async fn expire(&mut self, _message: &str, _cutoff_ms: i64) -> StoreResult<bool> {
         Ok(false)
@@ -221,6 +223,15 @@ impl Effects for StoreEffects<'_> {
             .await
             .map_err(store_error)?;
         serde_json::to_value(receipt).map_err(|_| CoreError::status(503))
+    }
+
+    async fn closable(&mut self, message: &str) -> Result<bool, CoreError> {
+        let id = message_id(message)?;
+        self.binding
+            .store
+            .cut_input_closable(self.binding.credential, &self.binding.conversation, &id)
+            .await
+            .map_err(store_error)
     }
 
     fn recovery_source(&mut self, message: &str) {

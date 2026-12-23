@@ -453,3 +453,76 @@ async fn a_stop_pause_or_generation_change_after_recovery_fences_the_retry() {
 
 #[path = "cut_retry_evidence_tests.rs"]
 mod evidence;
+
+/// The proof for a retry is complete, but the occurrence is too old to start.
+/// It is retired before any deadline, and the newer message goes ahead.
+#[tokio::test]
+async fn an_occurrence_due_over_an_hour_ago_is_retired_instead_of_started() {
+    for (age_ms, late) in [(59 * 60_000, false), (61 * 60_000, true)] {
+        let (incident, newer) = Incident::with_schedule_and_later_input(
+            TimerSchedule::Interval { every_ms: 60_000 },
+            Some("newer"),
+        )
+        .await;
+        let (timer, newer) = (incident.timer.input_message_id.0, newer.unwrap());
+        for message in [timer, newer] {
+            age(&incident, message, age_ms).await;
+        }
+        let pass = incident.pass(false, false).await;
+        assert_eq!(messages(&pass), if late { ids(&[newer]) } else { vec![] });
+        assert_eq!(held(&incident.case, newer).await, !late);
+        if late {
+            assert_eq!(pass.skipped[0].message_id, timer.to_string());
+            assert_eq!(pass.remaining, 0);
+            assert_eq!(incident.disposition().await, crate::CUT_TIMER_TOO_LATE);
+            assert_eq!(intent(&incident.case, timer).await.1, "dispatched");
+            let asked: i64 = sqlx::query_scalar("SELECT count(*) FROM ledger_requests")
+                .fetch_one(&incident.case.store().pool)
+                .await
+                .unwrap();
+            assert_eq!(asked, 0, "no owner message");
+        }
+        let after = incident.pass(false, true).await;
+        assert_eq!(after.retry_queued.len(), usize::from(!late));
+        assert_eq!(incident.run_count().await, 0);
+        incident.case.finish().await;
+    }
+}
+
+/// An occurrence that was still waiting in line is withdrawn and retired too.
+#[tokio::test]
+async fn a_late_occurrence_with_a_queued_intent_is_retired() {
+    let (case, c, run) = busy().await;
+    let timer = case.timer_input(&c, "queued").await;
+    let (_, state) = intent(&case, timer).await;
+    assert_eq!(state, "queued");
+    case.stop_turn(&c, &release_key(run), Cut::Guarded).await;
+    let cut = boundary(&case, run).await;
+    set_due(&case, timer, 61 * 60_000).await;
+    let pass = pass(&case, &cut, true).await;
+    assert!(pass.released.is_empty());
+    assert_eq!(pass.skipped[0].disposition, Some(crate::CUT_TIMER_TOO_LATE));
+    assert_eq!(intent(&case, timer).await.1, "withdrawn");
+    assert!(!held(&case, timer).await);
+    case.finish().await;
+}
+
+/// Date a message, and the occurrence it carries, `age_ms` back.
+async fn age(incident: &Incident, message: Uuid, age_ms: i64) {
+    sqlx::query("UPDATE events SET occurred_at=strftime('%Y-%m-%dT%H:%M:%fZ','now',?) WHERE id=(SELECT event_id FROM reasoning_inbox WHERE message_id=?)")
+        .bind(format!("-{} seconds", age_ms / 1000))
+        .bind(message.to_string())
+        .execute(&incident.case.store().pool)
+        .await
+        .unwrap();
+    set_due(&incident.case, message, age_ms).await;
+}
+
+async fn set_due(case: &LedgerCase, message: Uuid, age_ms: i64) {
+    sqlx::query("UPDATE dormant_timer_claims SET due_ms=unixepoch()*1000-? WHERE claim_id=(SELECT claim_id FROM dormant_timer_inputs WHERE message_id=?)")
+        .bind(age_ms)
+        .bind(message.to_string())
+        .execute(&case.store().pool)
+        .await
+        .unwrap();
+}

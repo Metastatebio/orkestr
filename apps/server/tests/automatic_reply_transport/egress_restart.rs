@@ -244,3 +244,119 @@ async fn restarted_observer_does_not_refuse_an_expired_input_twice() {
     db.close().await.unwrap();
     c.cleanup().await;
 }
+
+/// The manager never certifies the window of an earlier turn, whose run stays
+/// recorded as running. The message behind it does not wait forever: half an
+/// hour after that window's deadline it closes with one notice.
+#[tokio::test]
+async fn a_message_behind_a_window_nobody_can_close_expires_with_one_notice() {
+    let c = Case::new(true).await;
+    let mut ingress = Ingress::new(&c).await;
+    let first = admitted(&ingress.send(&c, OWNER, "The stuck task").await.unwrap());
+    let bound = &c.bound;
+    let deep = bound
+        .ensure_role_bindings(&c.owner, &c.conversation)
+        .await
+        .unwrap()
+        .deep;
+    let deep = bound
+        .confirm_native_session(NativeSessionConfirmation {
+            session_id: deep.session_id,
+            expected_generation: deep.generation,
+            native_session_id: "synthetic-wa-stuck".into(),
+            protocol_version: "codex-rpc-1".into(),
+            source_event_key: "ready:wa-stuck".into(),
+        })
+        .await
+        .unwrap();
+    let claim = bound
+        .claim_next(
+            &c.owner,
+            &c.conversation,
+            &deep.session_id,
+            Duration::from_secs(60),
+        )
+        .await
+        .unwrap()
+        .expect("WhatsApp input is claimable");
+    let run = bound
+        .admit_run(&claim, &deep.session_id, deep.generation, "run:wa-stuck")
+        .await
+        .unwrap()
+        .provider
+        .run
+        .run_id;
+    let second: MessageId = admitted(&ingress.send(&c, OWNER, "The next message").await.unwrap());
+    let now = now_ms();
+    let mut db = db(&c).await;
+    sqlx::query("UPDATE production_runs SET state='running' WHERE id=?")
+        .bind(run.to_string())
+        .execute(&mut db)
+        .await
+        .unwrap();
+    sqlx::query("UPDATE events SET occurred_at=strftime('%Y-%m-%dT%H:%M:%fZ','now','-50 minutes') WHERE message_id=?")
+        .bind(second.to_string()).execute(&mut db).await.unwrap();
+    let window = Uuid::new_v4().to_string();
+    let deadline = now - 10 * 60_000;
+    sqlx::query(
+        "INSERT INTO execution_windows(id,owner_id,conversation_id,generation,state,
+                 input_message_id,input_event_id,opened_at_ms,work_deadline_ms,expires_at_ms)
+                 VALUES(?,?,?,1,'reconciliation_required',?,?,?,?,?)",
+    )
+    .bind(&window)
+    .bind(c.owner.to_string())
+    .bind(c.conversation.to_string())
+    .bind(first.to_string())
+    .bind(claim.event_id.to_string())
+    .bind(deadline - 900_000)
+    .bind(deadline - 30_000)
+    .bind(deadline)
+    .execute(&mut db)
+    .await
+    .unwrap();
+    let cutoff = |minutes: i64| now - minutes * 60_000;
+    let expire = |cutoff_ms| {
+        c.store
+            .expire_whatsapp_attempt(&c.token, &c.conversation, &second, cutoff_ms)
+    };
+    assert!(
+        !expire(cutoff(30)).await.unwrap(),
+        "ten minutes after the deadline it still waits"
+    );
+    sqlx::query("UPDATE execution_windows SET opened_at_ms=opened_at_ms-1500000,
+                 work_deadline_ms=work_deadline_ms-1500000,expires_at_ms=expires_at_ms-1500000 WHERE id=?")
+        .bind(&window)
+        .execute(&mut db)
+        .await
+        .unwrap();
+    let view = view(&c, &ingress);
+    let binding = binding(&c, ingress.scope, BindingPolicy::new(relay(), 0), None);
+    let mut state = ObserverState::default();
+    let mut reasons = Vec::new();
+    for step in 0..6 {
+        let report = drive_binding(&binding, &view, &mut state, now + step * 61_000, 0)
+            .await
+            .unwrap();
+        assert!(report.errors.is_empty(), "{report:?}");
+        reasons.extend(report.decisions.into_iter().map(|d| d.reason));
+    }
+    let retired: Option<String> =
+        sqlx::query_scalar("SELECT reason FROM owner_input_retirements WHERE message_id=?")
+            .bind(second.to_string())
+            .fetch_optional(&mut db)
+            .await
+            .unwrap();
+    assert_eq!(
+        retired.as_deref(),
+        Some("whatsapp_input_expired"),
+        "{reasons:?} {:?}",
+        state.notices.rows
+    );
+    assert_eq!(
+        reasons.iter().filter(|r| *r == "input_expired").count(),
+        1,
+        "{reasons:?}"
+    );
+    db.close().await.unwrap();
+    c.cleanup().await;
+}

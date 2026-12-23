@@ -120,6 +120,13 @@ def retry_wait(worker, data):
     return row.get("window") == "queued"
 
 
+def never_runs(worker, data):
+    """Core lists the occurrence held, but no Stop holds it: it was retired or
+    its timer was disabled. It closes without a notice."""
+    row = listed(worker, data["intake"]["sequence"], data["intake"]["message_id"])
+    return bool(row and row.get("held")) and recovery.hold_row(worker, data)[0] == "not_held"
+
+
 def released(worker, data):
     """Core released the hold this occurrence waited for (logged once)."""
     mark = data.get("cut_hold")

@@ -133,22 +133,7 @@ def recover(worker, data, reason, started=False):
         # An owner stop moved it to Core's held inputs: honour the stop. Core
         # would still retire a held queued row, so the adapter itself refuses.
         if release_hold(worker, hold):
-            # A release cut held it and it did not ride in the stopped turn's
-            # continuation (held_carry.py): it is not answered. Say so, and
-            # retire it in Core, where an unretired joined input would hold
-            # back the release of the cut's later inputs (cut_release.rs).
-            if queued_for(worker, data) != "not_queued":
-                # Core put its own intent back in line and may still run it:
-                # keep matching it, bounded as any input Core still owns.
-                return wait_or_close(worker, data, now, reason, "release_hold_queued")
-            receipt = retire(worker, data["intake"]["message_id"], "adapter-release-close:",
-                             "adapter_closed_release_hold")
-            worker.ledger.finish_silently(data, "held")
-            # Refused with no request of its own queued: Core already retired
-            # it (its cut-pass), so it never runs either.
-            log(worker, "input_closed_release_hold", data, alert=True, reason=reason,
-                run=hold.get("boundary_run_id"), retired="yes" if receipt else "already")
-            return True
+            return recover_release_hold(worker, data, hold, now, reason, started)
         worker.ledger.finish_silently(data, "held")
         log(worker, "input_closed_owner_stop", data, reason=reason)
         return True
@@ -258,6 +243,50 @@ def wait_or_close(worker, data, now, reason, why):
     if now - since < RETIRE_WAIT_S:
         return True
     raise Refused(reason)
+
+
+# How long Core has to put an input a release cut held back in line, above its
+# own wait for the cut turn's resume (cut_release.rs).
+RELEASE_HOLD_WAIT_S = 400
+
+
+def recover_release_hold(worker, data, hold, now, reason, started):
+    """A release cut held the input and it did not ride in the stopped turn's
+    continuation (held_carry.py). Core puts it back in line within minutes: keep
+    matching it. One that was in the closed window cannot run again: the chat is
+    asked to send it again, but only once Core proved that the original never
+    runs. A crash before the notice repeats the same retirement."""
+    from . import notices
+    from .worker import Refused
+    if started:
+        data["retry_withheld"] = "run_started"
+        raise Refused(reason)
+    since = data.get("retry_wait_since")
+    if since is None:
+        data["retry_wait_since"] = since = now
+        worker.ledger.save(data)
+        log(worker, "input_waiting_for_core", data, alert=True, reason=reason, wait="release_hold")
+    if now - since < RELEASE_HOLD_WAIT_S:
+        return True
+    if queued_for(worker, data) == "not_queued" and close_after_release(worker, data, hold):
+        log(worker, "input_closed_release_hold", data, alert=True, reason=reason, run=hold.get("boundary_run_id"))
+        raise Refused(notices.RELEASE_UNANSWERED)
+    if now - since >= RETIRE_WAIT_S:
+        # It may still run: the notice must not ask for it again.
+        data["retry_withheld"] = "core_owns_input"
+    return wait_or_close(worker, data, now, reason, "release_hold")
+
+
+def close_after_release(worker, data, hold):
+    """Core's receipt that the held input is retired, or None. Core's own cut
+    pass may have retired it first; its key returns that receipt."""
+    message = data["intake"]["message_id"]
+    return (retire(worker, message, "adapter-release-close:", "adapter_closed_release_hold") or
+            retire(worker, message, "cut-pass:%s:" % hold.get("boundary_event_id"), CUT_PASS_REASON))
+
+
+# The retirement reason of cut_release.rs (`PASSED_OVER`).
+CUT_PASS_REASON = "held by a release cut and passed over; not replayed"
 
 
 # A server advertising this answers for one message by id (ORK-795).

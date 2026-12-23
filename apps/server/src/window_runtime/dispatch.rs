@@ -337,10 +337,33 @@ fn plan(
 /// under a fresh request key the manager refuses (`input_reused`), so that
 /// opening failed as well (2026-11-27). Waiting keeps the intent's own key,
 /// which Core and the manager both accept once the window is reconciled.
+///
+/// The same holds for a message Core took from WhatsApp itself
+/// (`whatsapp-ingress:<...>:window`): no client asks for its window again.
 fn core_owned(request_key: &str) -> bool {
-    ["timer-window:", "source-continuation:", "ledger-window:"]
-        .iter()
-        .any(|prefix| request_key.starts_with(prefix))
+    [
+        "timer-window:",
+        "source-continuation:",
+        "ledger-window:",
+        WHATSAPP_INTENT,
+    ]
+    .iter()
+    .any(|prefix| request_key.starts_with(prefix))
+}
+
+/// The queue key of a message Core's WhatsApp intake admitted.
+const WHATSAPP_INTENT: &str = "whatsapp-ingress:";
+
+/// The retry record of an intent that waits for a reconciliation, apart from
+/// the record of its refused admissions.
+fn reconciliation_key(event: &str) -> String {
+    format!("reconciliation:{event}")
+}
+
+/// Attempts are 5, 10, 20, 40 and then 60 s apart: the 14th comes after about
+/// ten minutes, and every 60th after it an hour later.
+fn reconciliation_alert_due(attempt: u32) -> bool {
+    attempt >= 14 && (attempt - 14).is_multiple_of(60)
 }
 
 /// Operator alert for an intent that keeps waiting; it is never withdrawn.
@@ -607,9 +630,11 @@ impl Controller {
             // own, and so does a chat that needs a slot nobody can free.
             let status = match unfinished.get(conversation) {
                 Some(status) if status.state != ExecutionWindowState::Active => {
-                    if core_owned(&row.request_key)
-                        || status.state != ExecutionWindowState::ReconciliationRequired
-                    {
+                    if status.state != ExecutionWindowState::ReconciliationRequired {
+                        continue;
+                    }
+                    if core_owned(&row.request_key) {
+                        self.wait_for_reconciliation(browser, row, status).await;
                         continue;
                     }
                     self.window_status(browser, conversation).await?
@@ -726,6 +751,7 @@ impl Controller {
             match result {
                 Ok(_) => {
                     self.queue.settled(&retry_key);
+                    self.queue.settled(&reconciliation_key(&retry_key));
                     live += u32::from(fresh);
                     progressed = true;
                 }
@@ -745,6 +771,36 @@ impl Controller {
                 .unwrap()
                 .schedule(&rows, truncated),
         ))
+    }
+
+    /// An intent waits for its conversation's window to be reconciled. A chat
+    /// message first tries to close a failed open, as a window request
+    /// (`process`) does; Core's intake makes no such request. Any other window
+    /// waits for its deadline. The alert names the window, so the operator can
+    /// release it. The chat's message expires with a notice of its own
+    /// (`expire_whatsapp_attempt`). Caller holds `opening`.
+    async fn wait_for_reconciliation(
+        &self,
+        browser: &str,
+        row: &ExecutionWindowQueued,
+        window: &ExecutionWindowStatus,
+    ) {
+        let key = reconciliation_key(&row.input_event_id.to_string());
+        if !self.queue.retry_due(&key) {
+            return;
+        }
+        if reconciliation_alert_due(self.queue.failed(&key)) {
+            eprintln!(
+                "{} window={} generation={}",
+                deferred_alert(row, "window_reconciliation"),
+                window.window_id,
+                window.generation
+            );
+        }
+        if row.request_key.starts_with(WHATSAPP_INTENT) {
+            self.reconcile_failed_open_locked(browser, &row.conversation_id)
+                .await;
+        }
     }
 
     /// Free one slot by retiring the oldest idle live window: every role
@@ -787,6 +843,8 @@ impl Controller {
         reason: QueuedWindowWithdrawal,
     ) -> Result<(), RuntimeStoreError> {
         self.queue.settled(&row.input_event_id.to_string());
+        self.queue
+            .settled(&reconciliation_key(&row.input_event_id.to_string()));
         let result = self
             .store
             .withdraw_queued_execution_window_authenticated(

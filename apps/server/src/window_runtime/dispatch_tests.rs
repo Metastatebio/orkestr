@@ -589,6 +589,57 @@ async fn waiting_chats_do_not_add_reads_to_a_pass() {
     controller.queue.close().await;
 }
 
+#[test]
+fn a_window_that_stays_broken_alerts_after_minutes_and_then_hourly() {
+    let due: Vec<u32> = (1..=140).filter(|n| reconciliation_alert_due(*n)).collect();
+    assert_eq!(due, [14, 74, 134]);
+    let waited: Duration = (1..14).map(retry_delay).sum();
+    assert!((Duration::from_secs(600)..Duration::from_secs(720)).contains(&waited));
+}
+
+/// Core's intake makes no window request, so the dispatcher itself has to try
+/// the conversation's failed open when a WhatsApp message waits behind it.
+#[tokio::test]
+async fn a_whatsapp_message_waits_and_tries_the_failed_open_before_it() {
+    let f = fixture().await;
+    let waiting = f.conversation("behind-failed-open").await;
+    let stuck = f.occupy(&waiting, "stuck").await;
+    f.store
+        .reconcile_execution_window_authenticated(
+            BROWSER,
+            &waiting,
+            stuck.window_id,
+            stuck.generation,
+        )
+        .await
+        .unwrap();
+    let mut request = f.request(&waiting, "next-message").await;
+    request.request_key = format!("whatsapp-ingress:{}:window", "b".repeat(64));
+    f.store
+        .enqueue_execution_window_authenticated(BROWSER, &waiting, &request)
+        .await
+        .unwrap();
+    let controller = f.controller(8);
+    controller.queue.swept.store(true, Ordering::Release);
+    controller.drain_locked(BROWSER).await;
+    let row = f
+        .store
+        .queued_execution_window_authenticated(BROWSER, &waiting, &request)
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(row.state, QueuedWindowState::Queued, "never withdrawn");
+    let tried = reconciliation_key(&request.input_event_id.to_string());
+    assert!(
+        !controller.queue.retry_due(&tried),
+        "tried once, then spaced"
+    );
+    assert!(controller
+        .queue
+        .retry_due(&request.input_event_id.to_string()));
+    controller.queue.close().await;
+}
+
 #[tokio::test]
 async fn saturated_capacity_queues_durably_then_dispatches_exactly_once() {
     let f = fixture().await;
