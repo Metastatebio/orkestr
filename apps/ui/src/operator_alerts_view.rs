@@ -89,7 +89,13 @@ fn groups(
     for alert in alerts.iter().filter(|alert| {
         alert.state == state && alert.in_capability_digest() == digest && !alert.is_new(seen)
     }) {
-        by_source.entry(&alert.source).or_default().push(alert);
+        // A producer without a source uses the name for both.
+        let source = if alert.source == alert.name {
+            "Other"
+        } else {
+            alert.source.as_str()
+        };
+        by_source.entry(source).or_default().push(alert);
     }
     let mut groups: Vec<_> = by_source.into_iter().collect();
     for (_, rows) in &mut groups {
@@ -132,8 +138,14 @@ pub fn Alerts(now_ms: i64, csrf: String) -> Element {
             }
             match result {
                 Ok(seen) => {
+                    let mut omitted = false;
                     if let Some(snapshot) = requests.alerts.write().as_mut() {
                         snapshot.seen = snapshot.seen.max(seen.seen);
+                        omitted = snapshot.truncated;
+                    }
+                    if omitted {
+                        // New ones that did not fit take the free places.
+                        retry.call(());
                     }
                 }
                 Err(error) if error.status == 401 => access.onexpired.call(()),
@@ -192,7 +204,7 @@ pub fn Alerts(now_ms: i64, csrf: String) -> Element {
                     }
                 }
                 {render_groups(&snapshot.alerts, AlertState::Firing, false, snapshot.seen, now_ms)}
-                if snapshot.alerts.iter().any(OperatorAlert::in_capability_digest) {
+                if snapshot.alerts.iter().any(|alert| alert.in_capability_digest() && !alert.is_new(snapshot.seen)) {
                     details { class: "operator-alerts-resolved",
                         summary { "Capability alert digest" }
                         {render_groups(&snapshot.alerts, AlertState::Firing, true, snapshot.seen, now_ms)}
@@ -322,7 +334,7 @@ struct Destination {
     id: String,
     name: String,
     /// What tells it apart: its WhatsApp group, last activity and last message,
-    /// and the start of its id when another chat has the same name.
+    /// and its id when another chat has the same name.
     detail: String,
 }
 
@@ -353,12 +365,18 @@ fn destinations(entries: &[SidebarEntry], search: &str, now_ms: i64) -> Vec<Dest
             if let Some(preview) = &entry.preview {
                 detail.push(preview.text.chars().take(60).collect());
             }
-            if chats()
-                .filter(|(other, _)| other.name == entry.name)
-                .count()
-                > 1
-            {
-                detail.push(format!("id {}", &id[..8]));
+            let same_name: Vec<_> = chats()
+                .filter(|(other, other_id)| {
+                    *other_id != id
+                        && other.name.trim().to_lowercase() == entry.name.trim().to_lowercase()
+                })
+                .map(|(_, other_id)| other_id)
+                .collect();
+            if !same_name.is_empty() {
+                // The short id, or the whole one when even that is the same.
+                let short = &id[..8];
+                let whole = same_name.iter().any(|other| other.starts_with(short));
+                detail.push(format!("id {}", if whole { id.as_str() } else { short }));
             }
             Destination {
                 name: entry.name.clone(),
@@ -465,6 +483,15 @@ mod tests {
         assert!(found[1].detail.ends_with("id 22222222"));
         let travel = destinations(&entries, "travel", 1_000_000);
         assert!(!travel[0].detail.contains("id "));
+        // The same first eight characters: the whole id.
+        let twin = "11111111-0000-4000-8000-000000000001";
+        let entries = [
+            chat(a, "Garden", json!({})),
+            chat(twin, "garden ", json!({})),
+        ];
+        let found = destinations(&entries, "", 1_000_000);
+        assert!(found[0].detail.ends_with(&format!("id {a}")));
+        assert!(found[1].detail.ends_with(&format!("id {twin}")));
     }
 
     fn alert(id: &str, opened: i64) -> OperatorAlert {
@@ -499,6 +526,9 @@ mod tests {
         let open = groups(&alerts, AlertState::Firing, false, 20);
         assert_eq!(ids(open[0].1.clone()), ["c", "a"]);
         assert!(groups(&alerts, AlertState::Firing, false, 0).is_empty());
+        let mut plain = alert("d", 5);
+        plain.source = plain.name.clone();
+        assert_eq!(groups(&[plain], AlertState::Firing, false, 5)[0].0, "Other");
     }
 
     #[test]

@@ -10,6 +10,8 @@ mod validation;
 
 const RECEIPT_RETENTION_MS: i64 = 30 * 24 * 60 * 60 * 1000;
 const RETENTION_MS: i64 = 14 * 24 * 60 * 60 * 1000;
+/// A warning that nobody repeats for this long closes; see `close_quiet`.
+const QUIET_MS: i64 = 7 * 24 * 60 * 60 * 1000;
 const HOUR_MS: i64 = 60 * 60 * 1000;
 pub const WRITE_LIMIT: i64 = 1200;
 const RETAIN_MAX: i64 = 2000;
@@ -114,18 +116,26 @@ impl Store {
         .fetch_one(&mut *tx)
         .await
         .map_err(db)?;
+        let seen = seen::read(&mut tx, &owner).await?;
+        // What the owner has not seen comes first, oldest opening first. When it
+        // does not fit, the rest has higher numbers than anything he is shown, so
+        // no mark he can set covers an alert that was left out.
         let rows = sqlx::query(
-            "SELECT id,source,name,severity,state,action_item,case_id,title,what,impact,action,link,
-                    first_seen,last_seen,count,resolved_at,updated_ms
-             FROM operator_alerts WHERE owner_id=? ORDER BY state,last_seen DESC,id LIMIT ?",
+            "SELECT * FROM (
+               SELECT a.*, coalesce(m.marker,0) AS opened FROM operator_alerts a
+               LEFT JOIN sidebar_read_marks m ON m.owner_id=a.owner_id AND m.entry_key='inbox:open:'||a.id
+               WHERE a.owner_id=?1
+               ORDER BY a.state, coalesce(m.marker,0)>?2 AND a.state='firing' DESC,
+                 CASE WHEN m.marker>?2 AND a.state='firing' THEN m.marker END, a.last_seen DESC, a.id
+               LIMIT ?3)
+             ORDER BY state,last_seen DESC,id",
         )
         .bind(&owner)
+        .bind(seen)
         .bind(LIST_MAX as i64)
         .fetch_all(&mut *tx)
         .await
         .map_err(db)?;
-        let seen = seen::read(&mut tx, &owner).await?;
-        let openings = seen::openings(&mut tx, &owner).await?;
         tx.commit().await.map_err(db)?;
         Ok(AlertSnapshot {
             seen,
@@ -135,14 +145,7 @@ impl Store {
                 firing,
                 resolved,
             },
-            alerts: rows
-                .into_iter()
-                .map(|row| {
-                    let mut alert = read_alert(row);
-                    alert.opened = openings.get(&alert.id).copied().unwrap_or(0);
-                    alert
-                })
-                .collect(),
+            alerts: rows.into_iter().map(read_alert).collect(),
         })
     }
 }
@@ -248,7 +251,30 @@ async fn situation(
     .map_err(db)
 }
 
+/// Many monitors never report a recovery. Core closes a warning or notice that
+/// was not received again for `QUIET_MS`. Never a crit, never one that asks the
+/// owner for an action, and none of Core's own, which Core resolves itself.
+async fn close_quiet(
+    tx: &mut sqlx::Transaction<'_, sqlx::Sqlite>,
+    owner: &str,
+    now: i64,
+) -> Result<()> {
+    sqlx::query(
+        "UPDATE operator_alerts SET state='resolved',severity='ok',resolved_at=?1
+         WHERE owner_id=?2 AND state='firing' AND severity<>'crit' AND action_item=0
+           AND updated_ms<?3 AND source NOT LIKE 'capability:%'",
+    )
+    .bind(now)
+    .bind(owner)
+    .bind(now - QUIET_MS)
+    .execute(&mut **tx)
+    .await
+    .map_err(db)?;
+    Ok(())
+}
+
 async fn prune(tx: &mut sqlx::Transaction<'_, sqlx::Sqlite>, owner: &str, now: i64) -> Result<()> {
+    close_quiet(tx, owner, now).await?;
     let expired = sqlx::query(
         "DELETE FROM operator_alerts WHERE owner_id=? AND state='resolved' AND resolved_at<?",
     )
@@ -301,7 +327,7 @@ fn read_alert(row: sqlx::sqlite::SqliteRow) -> OperatorAlert {
         count: row.get::<i64, _>("count") as u64,
         resolved_at: row.get("resolved_at"),
         updated_ms: row.get("updated_ms"),
-        opened: 0,
+        opened: row.get("opened"),
     }
 }
 

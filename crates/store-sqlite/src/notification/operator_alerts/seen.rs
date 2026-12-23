@@ -5,7 +5,6 @@
 //! marks beside those of the chats.
 use super::WriteError;
 use crate::*;
-use std::collections::HashMap;
 
 const SEEN: &str = "inbox:alerts";
 const OPENED: &str = "inbox:open:";
@@ -56,22 +55,6 @@ pub(super) async fn open(tx: &mut Tx<'_>, owner: &str, alert: &str, now: i64) ->
         now,
     )
     .await
-}
-
-pub(super) async fn openings(tx: &mut Tx<'_>, owner: &str) -> Result<HashMap<String, i64>> {
-    Ok(sqlx::query_as::<_, (String, i64)>(
-        "SELECT substr(entry_key,?),marker FROM sidebar_read_marks
-         WHERE owner_id=? AND entry_key>=? AND entry_key<?",
-    )
-    .bind(OPENED.len() as i64 + 1)
-    .bind(owner)
-    .bind(OPENED)
-    .bind(OPENED_END)
-    .fetch_all(&mut **tx)
-    .await
-    .map_err(db)?
-    .into_iter()
-    .collect())
 }
 
 /// Forgets the numbers of alerts that no longer exist.

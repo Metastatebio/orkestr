@@ -126,16 +126,17 @@ class OperatorAlerts(unittest.TestCase):
         self.addCleanup(started.stop)
         return received
 
-    def test_only_a_matching_receipt_removes_a_hand_off(self):
+    def test_only_a_matching_receipt_removes_an_event(self):
         good = '{"accepted":1,"duplicates":0}'
         waits = [(200, ""), (204, ""), (200, "{}"), (200, '{"accepted":0,"duplicates":0}'), (200, '{"accepted":true,"duplicates":0}'),
                  (401, "{}"), (403, "{}"), (404, "{}"), (429, "{}"), (503, "{}"), (302, "")]
         received = self.core(waits + [(200, good)])
         with self.spool() as spool:
-            notify.put([item(severity="crit")])
+            notify.queue([item(severity="crit")])
+            stored = [path.read_bytes() for path in spool.iterdir()]
             for _ in range(len(waits)):
-                self.assertIn("keep waiting", self.drain())
-                self.assertEqual(len(list(spool.iterdir())), 1)
+                self.assertIn("1 event(s) wait", self.drain())
+                self.assertEqual([path.read_bytes() for path in spool.iterdir()], stored, "the same event id is sent again")
             self.assertEqual(self.drain(), "")
             self.assertEqual(list(spool.iterdir()), [])
         self.assertEqual(received, [["crit"]] * (len(waits) + 1))
@@ -143,69 +144,58 @@ class OperatorAlerts(unittest.TestCase):
     def test_a_dead_core_is_asked_once_a_pass_and_nothing_expires(self):
         with self.spool() as spool, socket.socket() as dead:
             dead.bind(("127.0.0.1", 0))
-            for name in ("a", "b"):
-                notify.put([item(key=f"example:{name}")])
+            notify.queue([item(key="example:a"), item(key="example:b")])
             for path in spool.iterdir():
                 os.utime(path, (1, 1))
             with patch.object(client, "_authority", return_value=authority(dead)) as asked:
-                self.assertEqual(self.drain(), "orkestr-alerts-drain: Core request failed. 2 hand-off(s) keep waiting\n")
+                self.assertEqual(self.drain(), "orkestr-alerts-drain: Core request failed. 2 event(s) wait\n")
             self.assertEqual(asked.call_count, 1)
             self.assertEqual(len(list(spool.iterdir())), 2)
 
-    def test_refused_or_unreadable_content_is_kept_aside_and_does_not_block_others(self):
+    def test_every_event_is_sent_in_order_also_one_added_meanwhile(self):
         with self.spool() as spool:
-            (spool / "broken.json").write_text("invalid")
-            os.utime(spool / "broken.json", (1, 1))
-            notify.put([item(key="example:refused")])
-            notify.put([item(key="example:good")])
+            sent = []
+
+            def push(events):
+                row, = events
+                if not sent:
+                    notify.queue([item(at=AT + 9)])
+                sent.append((row["severity"], row["event_id"]))
+
+            notify.queue([item(at=AT + n, severity=severity) for n, severity in enumerate(("crit", "ok", "crit"))])
+            self.drain(push)
+            self.assertEqual(len(list(spool.iterdir())), 1)
+            self.drain(push)
+            self.assertEqual([severity for severity, _ in sent], ["crit", "ok", "crit", "warn"])
+            self.assertEqual(len({identity for _, identity in sent}), 4)
+            self.assertEqual(list(spool.iterdir()), [])
+            self.assertEqual([p.name for p in spool.parent.iterdir() if p != spool], ["spool.lock"])
+
+    def test_what_core_refuses_stays_and_does_not_block_others(self):
+        with self.spool() as spool:
+            (spool / "0-broken.json").write_text("invalid")
+            notify.queue([item(key="example:refused"), item(key="example:good")])
+            # A job of the earlier format, waiting for its retry.
+            (spool / "1.retry-3-1").write_text(json.dumps([notify.event(item(key="example:x")), notify.event(item(key="example:y"))]))
             sent = []
 
             def push(events):
                 sent.append(events[0]["name"])
                 return client.PushFailure("Core returned HTTP 422", False) if events[0]["name"] == "refused" else None
 
-            log = self.drain(push)
-            self.assertEqual(log.count("ALERT"), 2)
-            self.assertEqual(sorted(sent), ["good", "refused"])
-            self.assertEqual(sorted(p.suffix for p in spool.iterdir()), [".rejected", ".rejected"])
+            self.assertEqual(self.drain(push).count("ALERT"), 2)
+            self.assertEqual(sorted(sent), ["good", "refused", "x", "y"])
+            self.assertEqual(len(list(spool.iterdir())), 2)
 
-    def test_a_crit_arrives_before_its_recovery_and_a_running_send_loses_nothing(self):
-        severities = lambda *values: [{"severity": v} for v in values]
-        for given, kept in {
-            ("warn", "ok"): ("ok",), ("warn", "ok", "warn"): ("ok", "warn"), ("crit", "ok"): ("crit", "ok"),
-            ("crit", "warn", "ok", "warn", "warn"): ("crit", "ok", "warn"), ("ok", "crit", "crit"): ("crit",),
-            ("crit", "ok", "crit"): ("crit",), ("crit", "warn"): ("crit", "warn"),
-        }.items():
-            self.assertEqual(notify.compress(severities(*given)), severities(*kept), given)
-        with self.spool() as spool:
-            sent = []
-            later = [item(at=AT + 3, severity="ok")]
-
-            def push(events):
-                sent.append([row["severity"] for row in events])
-                if later:
-                    notify.put([later.pop()])
-
-            notify.put([item(at=AT, severity="crit")])
-            notify.put([item(at=AT + 1), item(at=AT + 2)])
-            self.drain(push)
-            self.assertEqual(len(list(spool.iterdir())), 1)
-            self.drain(push)
-            self.assertEqual(sent, [["crit", "warn"], ["ok"]])
-            self.assertEqual(list(spool.iterdir()), [])
-            self.assertEqual([p.name for p in spool.parent.iterdir() if p != spool], ["spool.lock"])
-
-    def test_the_spool_has_one_fixed_limit_with_room_for_crits(self):
-        with self.spool() as spool, patch.multiple(notify, SPOOL_MAX=3, CRIT_RESERVE=1):
-            for n in range(3):
-                notify.put([item(key=f"example:{n}")])
+    def test_the_spool_has_one_fixed_limit(self):
+        with self.spool() as spool, patch.object(notify, "SPOOL_MAX", 3):
+            notify.queue([item(), item()])
             with self.assertRaises(notify.SpoolFull):
-                notify.put([item(key="example:4")])
-            notify.put([item(key="example:0", at=AT + 1)])
-            notify.put([item(key="example:5", severity="crit")])
+                notify.queue([item(), item()])
+            self.assertEqual(len(list(spool.iterdir())), 2, "all or nothing")
+            notify.queue([item(severity="crit")])
             with self.assertRaises(notify.SpoolFull):
-                notify.put([item(key="example:6", severity="crit")])
-            self.assertEqual(len(list(spool.iterdir())), 4)
+                notify.queue([item(severity="crit")])
 
     def test_the_real_configuration_and_runtime_build_a_pinned_connection(self):
         with tempfile.TemporaryDirectory() as temp:

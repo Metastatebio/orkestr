@@ -8,8 +8,8 @@ import time
 
 from . import service_client
 
-CONFIG = "/etc/orkestr-services/operator-alerts/client.json"
-CREDENTIAL = "/etc/orkestr-services/operator-alerts/credential.json"
+CONFIG = "/etc/orkestr-operator-alerts/client.json"
+CREDENTIAL = "/etc/orkestr-operator-alerts/credential.json"
 PATH = "/api/v2/operator-alerts"
 REQUEST_MAX = 256 * 1024
 BATCH_MAX = 50

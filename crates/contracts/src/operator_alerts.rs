@@ -102,7 +102,7 @@ pub struct OperatorAlert {
 impl OperatorAlert {
     /// Firing, and opened after the last one the owner marked as seen.
     pub fn is_new(&self, seen: i64) -> bool {
-        self.state == AlertState::Firing && self.opened > seen && !self.in_capability_digest()
+        self.state == AlertState::Firing && self.opened > seen
     }
 
     pub fn in_capability_digest(&self) -> bool {

@@ -203,6 +203,109 @@ async fn the_mark_never_goes_back_nor_past_what_core_has_opened() {
     case.finish().await;
 }
 
+async fn fill(case: &LedgerCase, prefix: &str, count: usize, at: i64) {
+    let rows: Vec<_> = (0..count)
+        .map(|i| named(&format!("{prefix}{i}"), "1", Severity::Warn, at))
+        .collect();
+    for batch in rows.chunks(BATCH_MAX) {
+        write(case, batch).await;
+    }
+}
+
+#[tokio::test]
+async fn a_full_list_never_hides_an_unseen_opening_or_lets_a_mark_cover_it() {
+    let case = LedgerCase::new().await;
+    issue(&case).await;
+    let now = crate::conversation_resources::now_ms();
+    fill(&case, "old", LIST_MAX, now).await;
+    see(&case, i64::MAX).await;
+    // Late, with an older time than everything in the full list.
+    let late = named("late", "1", Severity::Warn, now - HOUR_MS);
+    write(&case, &[late]).await;
+    assert_eq!(new_names(&case).await, ["late"]);
+    // More new ones than fit: marking all that is shown leaves the rest new.
+    fill(&case, "new", LIST_MAX, now + 1).await;
+    let shown = new_names(&case).await;
+    assert_eq!(shown.len(), LIST_MAX);
+    assert_eq!(shown.last().unwrap(), "late", "the oldest are shown first");
+    see(&case, opened(&case, &shown[0]).await).await;
+    assert_eq!(new_names(&case).await, [format!("new{}", LIST_MAX - 1)]);
+    // A capability notice that opens again is new as well.
+    let mut notice = named("notice", "1", Severity::Warn, now);
+    notice.source = "capability:synthetic".into();
+    notice.action_item = false;
+    see(&case, i64::MAX).await;
+    write(&case, &[notice]).await;
+    assert_eq!(new_names(&case).await, ["notice"]);
+    case.finish().await;
+}
+
+#[tokio::test]
+async fn a_quiet_warning_closes_but_never_a_crit_or_a_question() {
+    let case = LedgerCase::new().await;
+    issue(&case).await;
+    let plain = |name: &str, severity| AlertEvent {
+        name: name.into(),
+        action_item: false,
+        ..event("1", severity)
+    };
+    let mut core = plain("core", Severity::Warn);
+    core.source = "capability:synthetic".into();
+    let mut question = plain("question", Severity::Warn);
+    question.action_item = true;
+    let crit = plain("crit", Severity::Crit);
+    write(
+        &case,
+        &[plain("quiet", Severity::Warn), crit, question, core],
+    )
+    .await;
+    sqlx::query("UPDATE operator_alerts SET updated_ms=updated_ms-?")
+        .bind(QUIET_MS + 1000)
+        .execute(&case.store().pool)
+        .await
+        .unwrap();
+    write(&case, &[plain("fresh", Severity::Warn)]).await;
+    let alerts = read(&case).await.alerts;
+    let closed: Vec<_> = alerts
+        .into_iter()
+        .filter(|a| a.state == AlertState::Resolved)
+        .map(|a| a.name)
+        .collect();
+    assert_eq!(closed, ["quiet"]);
+    see(&case, i64::MAX).await;
+    let again = AlertEvent {
+        event_id: "2".into(),
+        ..plain("quiet", Severity::Warn)
+    };
+    write(&case, &[again]).await;
+    assert_eq!(new_names(&case).await, ["quiet"], "coming back is news");
+    case.finish().await;
+}
+
+#[tokio::test]
+async fn every_incident_of_one_batch_counts_in_order() {
+    let case = LedgerCase::new().await;
+    issue(&case).await;
+    let now = crate::conversation_resources::now_ms();
+    write(&case, &[named("a", "1", Severity::Crit, now)]).await;
+    see(&case, i64::MAX).await;
+    let events = [
+        named("a", "2", Severity::Ok, now + 1),
+        named("a", "3", Severity::Crit, now + 2),
+    ];
+    write(&case, &events).await;
+    assert_eq!(new_names(&case).await, ["a"]);
+    see(&case, i64::MAX).await;
+    // Delivering the same events again changes nothing.
+    assert_eq!(write(&case, &events).await, 0);
+    assert!(new_names(&case).await.is_empty());
+    assert_eq!(read(&case).await.alerts[0].count, 3);
+    // A later warning does not take the crit down.
+    write(&case, &[named("a", "4", Severity::Warn, now + 3)]).await;
+    assert_eq!(read(&case).await.alerts[0].severity, Severity::Crit);
+    case.finish().await;
+}
+
 #[tokio::test]
 async fn operator_alerts_prunes_and_keeps_exact_totals_and_old_receipts() {
     let case = LedgerCase::new().await;

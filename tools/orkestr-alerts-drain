@@ -1,38 +1,37 @@
 #!/usr/bin/python3 -ISB
-"""Deliver waiting alert hand-offs to Core. A file leaves the spool only with Core's receipt."""
+"""Send waiting alert events to Core, oldest first. A file goes only when Core confirmed its event."""
+import json
 from pathlib import Path
 import sys
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-from compat import operator_alerts_notify as handoff
+from compat import operator_alerts_notify as notify
 from compat.operator_alerts_client import push
 
 
-def say(text):
+def log(text):
     print(f"orkestr-alerts-drain: {text}", file=sys.stderr)
 
 
 def drain():
-    """One pass, oldest file first. The minutely timer is the retry; nothing expires."""
-    waiting = sorted(handoff.SPOOL.glob("*.json"), key=lambda path: path.stat().st_mtime)
-    for path in waiting:
+    for path in sorted(notify.SPOOL.iterdir()):
         try:
-            events = handoff.read(path)
-        except (ValueError, RecursionError):
-            path.rename(path.with_suffix(".rejected"))
-            say(f"ALERT unreadable hand-off kept as {path.stem}.rejected")
+            events = json.loads(path.read_bytes())
+        except (OSError, ValueError, RecursionError):
+            log(f"ALERT {path.name} cannot be read and stays")
             continue
-        failure = push(events)
-        if failure is None:
-            handoff.settle(path, events)
-        elif failure.retryable:
-            # Core is away, busy or the key was just renewed: the rest would fail too.
-            say(f"{failure}. {len(waiting)} hand-off(s) keep waiting")
-            return
+        # Earlier versions stored a list in one file, also under other names.
+        for event in events if isinstance(events, list) else [events]:
+            failure = push([event])
+            if failure:
+                break
         else:
-            # Core refuses this content. Keep it for a person, out of the way of the others.
-            path.rename(path.with_suffix(".rejected"))
-            say(f"ALERT {failure}; hand-off kept as {path.stem}.rejected")
+            path.unlink()
+            continue
+        if failure.retryable:
+            log(f"{failure}. {len(list(notify.SPOOL.iterdir()))} event(s) wait")
+            return
+        log(f"ALERT {path.name}: {failure}. It stays")
 
 
 if __name__ == "__main__":
