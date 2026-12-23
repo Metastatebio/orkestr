@@ -18,6 +18,7 @@ use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use uuid::Uuid;
 
 mod host_results;
+mod intake_dispatch;
 mod queued;
 
 const ACCOUNT: &str = "fixture-sender";

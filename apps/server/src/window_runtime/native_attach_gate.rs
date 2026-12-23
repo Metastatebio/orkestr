@@ -85,7 +85,12 @@ impl Controller {
             self.queue.remember(browser);
             return self.enqueue(browser, conversation, input).await;
         }
+        let Some(admitting) = self.drain.admitting() else {
+            self.queue.remember(browser);
+            return self.enqueue(browser, conversation, input).await;
+        };
         let result = entry.process(browser, owner, conversation, input).await;
+        drop(admitting);
         if result.is_err() {
             // A refusal proving the manager never admitted this opening
             // closes it as a failed open now (no-op for any other error).

@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { A } from './headless-workspace-mock.mjs';
+import { A, B } from './headless-workspace-mock.mjs';
 import { createLive, pushChanged } from './headless-live-channel-mock.mjs';
 
 const PATH = '/api/v2/operator-alerts';
@@ -9,6 +9,7 @@ export async function operatorAlerts({ page, state, origin, phone }) {
   const priorChannel = state.liveChannel;
   const priorAlerts = state.operatorAlerts;
   const priorItems = state.ledgerItems;
+  const priorEntries = state.sidebarEntries;
   // A response awaiting validation remains unresolved in the request list.
   state.ledgerItems = priorItems.map(item => item.request.short_ref === 'R-2'
     ? { ...item, request: { ...item.request, state: 'response_received' } } : item);
@@ -50,7 +51,7 @@ export async function operatorAlerts({ page, state, origin, phone }) {
     assert.equal(await page.$(`.operator-alerts, ${tab}`), null);
     await openAlerts();
     await page.waitForFunction(() =>
-      document.querySelector('.operator-alerts .ledger-status')?.textContent === 'No firing alerts.');
+      document.querySelector('.operator-alerts .ledger-status')?.textContent === 'Nothing open.');
     assert.equal(await page.$('.operator-alerts .operator-alert'), null, 'the empty snapshot has no cards');
     assert.ok(reads() > 0, 'the empty snapshot came from the HTTP fixture');
 
@@ -58,7 +59,7 @@ export async function operatorAlerts({ page, state, origin, phone }) {
     const row = (name, source, severity, lastSeen, actionItem, state = 'firing') => ({
       id: name, name, source, severity, action_item: actionItem, state, title,
       case_id: '#C-1', what: 'Synthetic alert detail', link: 'https://example.invalid/alert',
-      count: 3, first_seen: now - 60_000, last_seen: lastSeen,
+      count: 3, first_seen: now - 600_000, opened: lastSeen, last_seen: lastSeen,
       resolved_at: state === 'resolved' ? lastSeen : null, updated_ms: lastSeen,
     });
     const first = row('newest', 'synthetic:dev', 'warn', now, true);
@@ -79,32 +80,88 @@ export async function operatorAlerts({ page, state, origin, phone }) {
     assert.equal(await page.$('.thread-snapshot'), null, 'system details have no duplicate thread questions');
     await page.waitForSelector('.operator-alerts .operator-alert', { visible: true });
     const heading = '.operator-alerts h2';
-    assert.equal(await page.$eval(heading, node => node.textContent), 'Alerts');
+    assert.equal(await page.$eval(heading, node => node.textContent), 'Inbox Posteingang');
     assert.deepEqual(await page.$$eval('.operator-alert-totals li', nodes => nodes.map(node => node.textContent)),
-      ['4 firing action items', '6 firing', '1 resolved']);
+      ['6 open', '1 closed']);
     await badge(1);
     assert.equal(await page.$('.task-center-counters'), null);
+    // New entries come first, newest first. "Seen up to here" moves the mark
+    // over that entry and everything older; the rest stays new.
+    const names = selector => page.$$eval(`${selector} .operator-alert-name`, nodes => nodes.map(node => node.textContent));
+    assert.equal(await page.$eval('#inbox-new-title', node => node.textContent), 'New (3)');
+    assert.deepEqual(await names('.inbox-new'), ['newest', 'notice', 'older']);
+    assert.equal(await page.$('.inbox-new ~ .operator-alert-group'), null);
+    await page.$eval('.inbox-new li:nth-of-type(2) .inbox-seen', node => node.click());
+    await page.waitForFunction(() => document.querySelector('#inbox-new-title')?.textContent === 'New (1)');
+    assert.deepEqual(await names('.inbox-new'), ['newest']);
+    await page.click('.inbox-all-seen');
+    await page.waitForFunction(() => !document.querySelector('.inbox-new'));
+    assert.deepEqual(state.alertsSeen.slice(-2), [info.opened, first.opened]);
     assert.deepEqual(await page.$$eval('.operator-alert-group h3', nodes => nodes.slice(0, 2).map(node => node.textContent)),
       ['synthetic:dev', 'other']);
-    assert.deepEqual(await page.$$eval('.operator-alert-group:first-of-type h4', nodes => nodes.slice(0, 2).map(node => node.textContent)),
+    assert.deepEqual(await page.$$eval('.operator-alert-group:first-of-type .operator-alert-name', nodes => nodes.slice(0, 2).map(node => node.textContent)),
       ['newest', 'older']);
-    assert.equal(await page.$eval('.operator-alert-title', node => node.textContent), title);
+    assert.equal(await page.$eval('.operator-alert h4', node => node.textContent), title);
     assert.equal(await page.$('.operator-alerts img'), null);
     assert.equal(await page.evaluate(() => globalThis.syntheticAlertExecuted), undefined);
     assert.equal(await page.$eval('.operator-alert a', node => node.href), 'https://example.invalid/alert');
     assert.equal(await page.$eval('.operator-alert a', node => node.relList.contains('noopener')), true);
     assert.equal(await page.$eval('.operator-alert-badge[data-severity="info"]',
       node => node.closest('.operator-alert').querySelector('a') === null), true, 'HTTP links are omitted');
-    assert.match(await page.$eval('.operator-alert-meta', node => node.textContent), /action item.*× 3.*Last seen/);
+    assert.match(await page.$eval('.operator-alert-meta', node => node.textContent), /newest.*× 3.*Since .* · last /);
     assert.equal(await page.$eval('.operator-alert-meta', node => getComputedStyle(node).display),
       'flex', 'the Alerts stylesheet is applied to alert metadata');
     assert.deepEqual(await chatCounts(), priorChatCounts);
     const summary = '.operator-alerts-resolved summary';
-    assert.equal(await page.$eval(summary, node => node.textContent), 'Resolved (1)');
+    assert.equal(await page.$eval(summary, node => node.textContent), 'Closed (1)');
     assert.equal(await page.$('.operator-alerts-resolved[open]'), null);
     await page.focus(summary);
     await page.keyboard.press('Enter');
     await page.waitForSelector('.operator-alerts-resolved[open] h4', { visible: true });
+
+    // Send to chat fills that chat's message box and sends nothing. The list is
+    // the sidebar's own: opening it reads nothing.
+    const sidebarReads = () => state.requests.filter(request => request.startsWith('GET /api/v2/sidebar')).length;
+    const priorSidebar = sidebarReads();
+    const posts = () => state.requests.filter(request => request.startsWith('POST ')).length;
+    const priorPosts = posts();
+    await page.$eval('.operator-alert-group .inbox-send', node => node.click());
+    await page.waitForSelector('.inbox-chats li button', { visible: true });
+    assert.equal(sidebarReads(), priorSidebar);
+    assert.match(await page.$eval('.inbox-chats .inbox-chat-detail', node => node.textContent), /\S/);
+    if (process.env.SCREENSHOT_DIR) await page.screenshot({ path: `${process.env.SCREENSHOT_DIR}/inbox-${phone ? 'phone' : 'desktop'}.png` });
+    await page.type('.inbox-chats input', 'research');
+    await page.waitForFunction(() => document.querySelectorAll('.inbox-chats li').length === 1);
+    if (phone) assert.ok(await page.$eval('.operator-alerts', node => node.scrollWidth - node.clientWidth) <= 1, 'the chat list fits');
+    await page.$eval('.inbox-chats li button', node => node.click());
+    await page.waitForFunction(() => document.querySelector('#composer')?.value.startsWith('From my Orkestr inbox: '));
+    assert.match(await page.$eval('#composer', node => node.value), /Source: synthetic:dev \/ newest \(warn, seen 3 times\)[^]*https:\/\/example\.invalid\/alert$/);
+    assert.equal(posts(), priorPosts, 'nothing is sent');
+    await page.$eval('#composer', node => { node.value = ''; node.dispatchEvent(new Event('input', { bubbles: true })); });
+    await page.evaluate(() => { location.hash = '#ledger/alerts'; });
+    await page.waitForSelector('.operator-alert-group .operator-alert');
+
+    // Two chats whose names the browser shows alike: the ids tell them apart,
+    // and the text goes to the one that was picked.
+    state.sidebarEntries = (entry, at) => [entry(`v2:${A}`, 'Ops East', at - 1000), entry(`v2:${B}`, 'Ops  East', at - 1000)];
+    await page.reload({ waitUntil: 'domcontentloaded' });
+    await page.waitForSelector('.operator-alert-group .inbox-send');
+    await page.$eval('.operator-alert-group .inbox-send', node => node.click());
+    await page.waitForFunction(() => document.querySelectorAll('.inbox-chats li').length === 2);
+    const rows = await page.$$eval('.inbox-chats li button', nodes => nodes.map(node =>
+      [node.querySelector('.inbox-chat-name').innerText, node.querySelector('.inbox-chat-detail').innerText]));
+    assert.deepEqual(rows.map(([name]) => name), ['Ops East', 'Ops East'], 'both look the same');
+    for (const [index, id] of [A, B].entries()) assert.ok([id, id.slice(0, 8)].includes(rows[index][1].split('id ').at(-1)), rows[index][1]);
+    assert.notEqual(rows[0][1], rows[1][1]);
+    await page.$eval('.inbox-chats li:nth-of-type(2) button', node => node.click());
+    await page.waitForFunction(id => location.hash.includes(id) &&
+      document.querySelector('#composer')?.value.startsWith('From my Orkestr inbox: '), {}, B);
+    assert.equal(posts(), priorPosts, 'nothing is sent');
+    await page.$eval('#composer', node => { node.value = ''; node.dispatchEvent(new Event('input', { bubbles: true })); });
+    state.sidebarEntries = priorEntries;
+    await page.evaluate(() => { location.hash = '#ledger/alerts'; });
+    await page.reload({ waitUntil: 'domcontentloaded' });
+    await page.waitForSelector('.operator-alert-group .operator-alert');
 
     if (phone) {
       const viewport = page.viewport();
@@ -134,10 +191,11 @@ export async function operatorAlerts({ page, state, origin, phone }) {
       totals: { firing_action: 0, firing: 2, resolved: 2 }, truncated: false,
     });
     await badge(1);
-    await page.waitForFunction(() => document.querySelector('.operator-alerts-resolved summary')?.textContent === 'Resolved (2)');
+    await page.waitForFunction(() => document.querySelector('.operator-alerts-resolved summary')?.textContent === 'Closed (2)');
   } finally {
     state.liveChannel = priorChannel;
     state.operatorAlerts = priorAlerts;
     state.ledgerItems = priorItems;
+    state.sidebarEntries = priorEntries;
   }
 }

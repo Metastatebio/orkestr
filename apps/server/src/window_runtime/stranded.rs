@@ -113,6 +113,9 @@ impl Controller {
         };
         let now = now_ms();
         for window in windows {
+            if !self.still_lent(browser).await {
+                return;
+            }
             if self.live_owner(&window.conversation_id).await {
                 continue;
             }

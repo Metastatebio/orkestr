@@ -17,6 +17,7 @@ use orkestr_v2_contracts::{
     QueuedWindowState,
 };
 use orkestr_v2_store_sqlite::Store;
+use sqlx::Connection;
 use uuid::Uuid;
 
 const BROWSER: &str = "synthetic-browser";
@@ -231,6 +232,362 @@ impl Fixture {
 mod native_attach_admission_tests;
 #[path = "provider_routing_admission_tests.rs"]
 mod provider_routing_admission_tests;
+
+const ACCOUNT: &str = "synthetic-account";
+
+impl Fixture {
+    /// Core's ownership of the WhatsApp account the session is lent for.
+    async fn whatsapp_owner(&self, owner: &str) {
+        let mut db = sqlx::SqliteConnection::connect_with(
+            &sqlx::sqlite::SqliteConnectOptions::new()
+                .filename(self.root.join("core.sqlite3"))
+                .foreign_keys(false),
+        )
+        .await
+        .unwrap();
+        sqlx::query(
+            "INSERT INTO whatsapp_sender_accounts(account_id,epoch,owner_kind,state)
+             VALUES(?1,0,?2,'inactive')
+             ON CONFLICT(account_id) DO UPDATE SET owner_kind=?2",
+        )
+        .bind(ACCOUNT)
+        .bind(owner)
+        .execute(&mut db)
+        .await
+        .unwrap();
+    }
+    /// A hook that hands the account back at its `nth` call.
+    fn hands_back_at(&self, nth: usize) -> Box<dyn Fn() + Send> {
+        let (path, calls) = (
+            self.root.join("core.sqlite3"),
+            std::sync::atomic::AtomicUsize::new(0),
+        );
+        Box::new(move || {
+            if calls.fetch_add(1, Ordering::Relaxed) != nth {
+                return;
+            }
+            let done = std::process::Command::new("python3")
+                .args(["-I", "-S", "-B", "-c",
+                    "import sqlite3,sys; c=sqlite3.connect(sys.argv[1]); c.execute(\"UPDATE whatsapp_sender_accounts SET owner_kind='legacy'\"); c.commit()"])
+                .arg(&path)
+                .status()
+                .unwrap();
+            assert!(done.success());
+        })
+    }
+    /// A queued intent nobody announces to the dispatcher.
+    async fn queue(&self, conversation: &ConversationId, key: &str) -> ExecutionWindowRequest {
+        let request = self.request(conversation, key).await;
+        self.store
+            .enqueue_execution_window_authenticated(BROWSER, conversation, &request)
+            .await
+            .unwrap();
+        request
+    }
+    async fn opens(&self, conversation: &ConversationId, within: Duration) -> bool {
+        tokio::time::timeout(within, async {
+            while self.windows(conversation).await == 0 {
+                tokio::time::sleep(Duration::from_millis(50)).await;
+            }
+        })
+        .await
+        .is_ok()
+    }
+}
+
+/// Nobody is signed in and the producer wakes nobody: the credential lent to
+/// the dispatcher and its pass without a wake still start the input.
+#[tokio::test]
+async fn a_lent_credential_starts_an_intent_nobody_announced() {
+    let f = fixture().await;
+    f.whatsapp_owner("core").await;
+    let waiting = f.conversation("unannounced").await;
+    let controller = Arc::new(f.controller(8));
+    controller.start_dispatcher();
+    controller.lend_dispatch_credential(BROWSER, ACCOUNT);
+    tokio::time::timeout(Duration::from_secs(5), async {
+        while controller.queue.pending.load(Ordering::Acquire) {
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+    })
+    .await
+    .expect("the first pass finds an empty queue");
+    f.queue(&waiting, "unannounced").await;
+    assert!(f.opens(&waiting, IDLE_PASS + Duration::from_secs(4)).await);
+    controller.queue.close().await;
+    assert!(controller.dispatch_credential().await.is_none());
+}
+
+#[tokio::test]
+async fn a_lent_session_is_never_a_fallback_and_never_lent_after_a_refusal() {
+    let f = fixture().await;
+    f.whatsapp_owner("core").await;
+    let controller = f.controller(8);
+    let current = || controller.dispatch_credential();
+    controller.lend_dispatch_credential("machine", ACCOUNT);
+    assert_eq!(current().await.as_deref(), Some("machine"));
+    // The egress service's own calls carry the same session.
+    controller.wake_source_continuation("machine");
+    controller.take_back_dispatch_credential();
+    assert_eq!(current().await, None, "taken back, and no fallback");
+    controller.lend_dispatch_credential("machine", ACCOUNT);
+    assert_eq!(current().await.as_deref(), Some("machine"));
+    controller.refuse_dispatch_credential("machine");
+    controller.lend_dispatch_credential("machine", ACCOUNT);
+    controller.wake_source_continuation("machine");
+    assert_eq!(current().await, None, "refused for good");
+    controller.queue.remember("browser");
+    assert_eq!(current().await.as_deref(), Some("browser"));
+    controller.lend_dispatch_credential("replacement", ACCOUNT);
+    assert_eq!(current().await.as_deref(), Some("replacement"));
+    f.whatsapp_owner("legacy").await;
+    assert_eq!(current().await.as_deref(), Some("browser"), "handed back");
+}
+
+/// Core refuses the lent session: the signed-in browser's session starts the
+/// input instead.
+#[tokio::test]
+async fn a_refused_lent_credential_falls_back_to_the_browser_session() {
+    let f = fixture().await;
+    f.whatsapp_owner("core").await;
+    let waiting = f.conversation("fallback").await;
+    f.queue(&waiting, "fallback").await;
+    let controller = Arc::new(f.controller(8));
+    controller.queue.remember(BROWSER);
+    controller.lend_dispatch_credential("revoked-machine-session", ACCOUNT);
+    controller.start_dispatcher();
+    assert!(f.opens(&waiting, Duration::from_secs(4)).await);
+    controller.queue.close().await;
+}
+
+/// A handback committed during a pass stops the lent session's admissions.
+#[tokio::test]
+async fn a_handback_during_a_pass_admits_nothing_more() {
+    let f = fixture().await;
+    f.whatsapp_owner("core").await;
+    let waiting = f.conversation("handed-back").await;
+    f.queue(&waiting, "handed-back").await;
+    let controller = f.controller(8);
+    controller.lend_dispatch_credential(BROWSER, ACCOUNT);
+    *controller.queue.before_write.lock().unwrap() = Some(f.hands_back_at(0));
+    controller.dispatch_once().await;
+    assert_eq!(f.windows(&waiting).await, 0);
+    controller.queue.close().await;
+}
+
+/// A handback between two withdrawals keeps the second row.
+#[tokio::test]
+async fn a_handback_between_two_withdrawals_keeps_the_second_row() {
+    let f = fixture().await;
+    f.whatsapp_owner("core").await;
+    let mut rows = Vec::new();
+    for name in ["withdraw-first", "withdraw-second"] {
+        let chat = f.conversation(name).await;
+        let live = f.occupy(&chat, name).await;
+        f.store
+            .reconcile_execution_window_authenticated(
+                BROWSER,
+                &chat,
+                live.window_id,
+                live.generation,
+            )
+            .await
+            .unwrap();
+        let request = f.queue(&chat, &format!("{name}-behind")).await;
+        rows.push((chat, request));
+    }
+    let controller = f.controller(8);
+    controller.lend_dispatch_credential(BROWSER, ACCOUNT);
+    *controller.queue.before_write.lock().unwrap() = Some(f.hands_back_at(1));
+    controller.dispatch_once().await;
+    let mut states = Vec::new();
+    for (chat, request) in &rows {
+        let row = f
+            .store
+            .queued_execution_window_authenticated(BROWSER, chat, request)
+            .await
+            .unwrap()
+            .unwrap();
+        states.push(row.state);
+    }
+    assert_eq!(
+        states,
+        [QueuedWindowState::Withdrawn, QueuedWindowState::Queued]
+    );
+    controller.queue.close().await;
+}
+
+/// A pass keeps the session it began with. Once another one is lent, the first
+/// is still known as lent, and a refusal is remembered across the change.
+#[tokio::test]
+async fn a_replaced_loan_stays_lent_on_record_and_refused() {
+    let f = fixture().await;
+    f.whatsapp_owner("core").await;
+    let controller = f.controller(8);
+    controller.lend_dispatch_credential("first", ACCOUNT);
+    assert!(controller.still_lent("first").await);
+    controller.lend_dispatch_credential("second", ACCOUNT);
+    assert!(!controller.still_lent("first").await);
+    assert!(controller.still_lent("second").await);
+    controller.queue.remember("first");
+    controller.refuse_dispatch_credential("first");
+    controller.lend_dispatch_credential("first", ACCOUNT);
+    assert_eq!(controller.dispatch_credential().await, None);
+    controller.lend_dispatch_credential("second", ACCOUNT);
+    assert_eq!(
+        controller.dispatch_credential().await.as_deref(),
+        Some("second")
+    );
+    assert!(controller.still_lent("a-browser-session").await);
+}
+
+/// A drain that begins while a pass waits for `opening` stops that pass.
+#[tokio::test]
+async fn a_drain_that_begins_while_a_pass_waits_admits_nothing() {
+    let f = fixture().await;
+    let waiting = f.conversation("drain-lock").await;
+    f.queue(&waiting, "drain-lock").await;
+    let controller = Arc::new(f.controller(8));
+    controller.queue.remember(BROWSER);
+    let opening = controller.opening.lock().await;
+    let pass = tokio::spawn({
+        let controller = controller.clone();
+        async move { controller.dispatch_once().await.is_some() }
+    });
+    tokio::time::sleep(Duration::from_millis(200)).await;
+    controller.drain.set(true);
+    drop(opening);
+    pass.await.unwrap();
+    assert_eq!(controller.queue.dispatch_passes.load(Ordering::Relaxed), 0);
+    assert_eq!(f.windows(&waiting).await, 0);
+    controller.queue.close().await;
+}
+
+/// A drain that begins inside a pass stops it before its next admission.
+#[tokio::test]
+async fn a_drain_that_begins_inside_a_pass_stops_before_the_next_admission() {
+    let f = fixture().await;
+    let (first, second) = (
+        f.conversation("drain-first").await,
+        f.conversation("drain-second").await,
+    );
+    f.queue(&first, "drain-first").await;
+    f.queue(&second, "drain-second").await;
+    let controller = f.controller(8);
+    controller.queue.remember(BROWSER);
+    let (drain, admissions) = (
+        controller.drain.clone(),
+        std::sync::atomic::AtomicUsize::new(0),
+    );
+    *controller.queue.before_write.lock().unwrap() = Some(Box::new(move || {
+        if admissions.fetch_add(1, Ordering::Relaxed) == 1 {
+            drain.set(true);
+        }
+    }));
+    controller.dispatch_once().await;
+    assert_eq!(f.windows(&first).await, 1);
+    assert_eq!(
+        f.windows(&second).await,
+        0,
+        "still queued for the next process"
+    );
+    assert!(controller.queue.pending.load(Ordering::Acquire));
+    controller.queue.close().await;
+}
+
+/// A wake and the pass without a wake coincide on two messages of one chat.
+#[tokio::test]
+async fn coinciding_passes_start_the_first_message_once() {
+    let f = fixture().await;
+    let chat = f.conversation("two-messages").await;
+    let first = f.queue(&chat, "message-one").await;
+    let second = f.queue(&chat, "message-two").await;
+    let controller = f.controller(8);
+    controller.queue.remember(BROWSER);
+    assert!(controller.queue.idle_pass_due());
+    tokio::join!(controller.dispatch_once(), controller.dispatch_once());
+    let mut states = Vec::new();
+    for request in [&first, &second] {
+        let row = f
+            .store
+            .queued_execution_window_authenticated(BROWSER, &chat, request)
+            .await
+            .unwrap()
+            .unwrap();
+        states.push(row.state);
+    }
+    assert_eq!(states[0], QueuedWindowState::Dispatched);
+    assert_ne!(states[1], QueuedWindowState::Dispatched);
+    assert_eq!(f.windows(&chat).await, 1);
+    controller.queue.close().await;
+}
+
+/// The pass without a wake opens no write transaction when nothing waits and
+/// no window is left over.
+#[tokio::test]
+async fn a_pass_without_a_wake_only_reads_when_nothing_waits() {
+    let f = fixture().await;
+    let controller = f.controller(8);
+    controller.queue.remember(BROWSER);
+    controller.dispatch_once().await;
+    assert!(!controller.queue.pending.load(Ordering::Acquire));
+    let passes = || controller.queue.dispatch_passes.load(Ordering::Relaxed);
+    let (before, count) = (f.store.changes().transactions(), passes());
+    controller.dispatch_once().await;
+    assert_eq!(passes(), count, "not due yet");
+    *controller.queue.last_pass.lock().unwrap() = None;
+    controller.dispatch_once().await;
+    assert_eq!(passes(), count + 1);
+    assert_eq!(
+        f.store.changes().transactions().write_commits,
+        before.write_commits
+    );
+    controller.queue.close().await;
+}
+
+/// Waiting chats cost a pass no read of their own, whether their window is
+/// broken or no slot is free for them.
+#[tokio::test]
+async fn waiting_chats_do_not_add_reads_to_a_pass() {
+    let f = fixture().await;
+    let mut blocked = Vec::new();
+    for n in 0..5 {
+        let chat = f.conversation(&format!("blocked-{n}")).await;
+        let live = f.occupy(&chat, &format!("blocked-{n}")).await;
+        f.store
+            .reconcile_execution_window_authenticated(
+                BROWSER,
+                &chat,
+                live.window_id,
+                live.generation,
+            )
+            .await
+            .unwrap();
+        blocked.push(chat);
+    }
+    let controller = f.controller(1);
+    controller.queue.swept.store(true, Ordering::Release);
+    for (n, chat) in blocked.iter().enumerate() {
+        let mut request = f.request(chat, &format!("timer-{n}")).await;
+        request.request_key = format!("timer-window:{}", request.input_event_id);
+        f.store
+            .enqueue_execution_window_authenticated(BROWSER, chat, &request)
+            .await
+            .unwrap();
+    }
+    let reads = || controller.queue.status_reads.load(Ordering::Relaxed);
+    controller.drain_locked(BROWSER).await;
+    assert_eq!(reads(), 0, "broken windows");
+    let busy = f.conversation("busy").await;
+    f.occupy(&busy, "busy").await;
+    for n in 0..5 {
+        let chat = f.conversation(&format!("waiting-{n}")).await;
+        f.queue(&chat, &format!("waiting-{n}")).await;
+    }
+    controller.drain_locked(BROWSER).await;
+    assert!(reads() <= 1, "no free slot: {}", reads());
+    controller.queue.close().await;
+}
 
 #[tokio::test]
 async fn saturated_capacity_queues_durably_then_dispatches_exactly_once() {

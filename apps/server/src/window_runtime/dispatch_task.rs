@@ -15,12 +15,18 @@ impl Controller {
             stop.clone(),
         );
         let wake = self.queue.wake.clone();
+        let mut intents = self.queue.changes.subscribe_window_intents();
         let dispatch = async move {
             let mut sleep: Option<PolicySleep> = None;
             loop {
                 let deferred = sleep.is_some();
+                let mut queued = false;
                 let maintenance_only = tokio::select! {
                     _ = wake.notified() => false,
+                    Ok(()) = intents.changed() => {
+                        queued = true;
+                        false
+                    }
                     _ = async {
                         if let Some(policy) = sleep.as_mut() {
                             policy.until_change_or_deadline().await;
@@ -37,10 +43,13 @@ impl Controller {
                 if controller.queue.is_closed() {
                     return;
                 }
+                if queued {
+                    controller.queue.pending.store(true, Ordering::Release);
+                }
                 if controller.drain.is_draining() {
                     sleep = None;
                     controller.drain_step().await;
-                } else if maintenance_only {
+                } else if maintenance_only && !controller.queue.idle_pass_due() {
                     controller.reconcile_while_dispatch_deferred().await;
                 } else {
                     sleep = controller.dispatch_once().await;

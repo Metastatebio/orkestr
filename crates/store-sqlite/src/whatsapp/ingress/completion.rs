@@ -300,6 +300,7 @@ impl Store {
             .ok_or(StoreError::Unavailable)?;
         self.commit_inbox(tx, &conversation).await.map_err(db)?;
         self.changes.wake_acceptance();
+        self.changes.wake_window_intents();
         Ok(result)
     }
 
@@ -329,6 +330,7 @@ impl Store {
         let settled = drain(&mut tx, binding_id, &mut binding, &self.whatsapp_chat_rules).await?;
         self.commit_inbox(tx, &conversation).await.map_err(db)?;
         self.changes.wake_acceptance();
+        self.changes.wake_window_intents();
         Ok(settled)
     }
 

@@ -3,12 +3,24 @@
 import {mkdir,writeFile} from 'node:fs/promises';
 import {dirname,isAbsolute,join,resolve} from 'node:path';
 import {pathToFileURL} from 'node:url';
-import {backendProfile,canonical,compatible,encoded,keys,requirements,sha,source,validateManifest} from './release_contract.mjs';
+import {LIMITS,backendProfile,canonical,compatible,encoded,keys,requirements,sha,source,validateManifest} from './release_contract.mjs';
 import {inventory,readFile} from './release_files.mjs';
+import {HEAD,INSTALL_ONLY,staticCopy} from './pwa_assets.mjs';
 
+// The pins of the published files: the bundle's own, except the page and the
+// worker, which are published without worker and notification code.
+async function published(bundle){
+  const {root,files}=await inventory(bundle);
+  for(const name of ['index.html','sw.js'])if(Object.hasOwn(files,name)){
+    const bytes=await readFile(join(root,name),files[name].bytes);
+    if(sha(bytes)!==files[name].sha256)throw Error('UI asset changed before snapshot');
+    const copy=staticCopy(name,bytes);files[name]={...files[name],sha256:sha(copy),bytes:copy.length};
+  }
+  return {root,files};
+}
 export async function createManifest(bundle,uiSource,backendSources,required){
   source(uiSource);requirements(required);
-  const {files}=await inventory(bundle);
+  const {files}=await published(bundle);
   return validateManifest({format:'orkestr-ui-release-v1',ui_source_commit:uiSource,
     backend_compatibility:{...required,source_commits:[...backendSources].sort()},
     entrypoints:{module:'orkestr_v2_ui.js',wasm:'orkestr_v2_ui_bg.wasm'},assets:files});
@@ -17,12 +29,12 @@ export function bootstrap(manifest,id){
   validateManifest(manifest);
   if(!/^[0-9a-f]{64}$/.test(id))throw Error('invalid UI release identity');
   const base=`/_ui/${id}/`,module=manifest.entrypoints.module,wasm=manifest.entrypoints.wasm;
-  return Buffer.from(`<!doctype html>\n<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, interactive-widget=resizes-content"><meta name="orkestr-ui-assets" content="${base}"><meta name="orkestr-ui-build" content="${id}"><title>Orkestr</title></head>\n<body><div id="main"></div><script type="module">import init from '${base}${module}?v=${manifest.assets[module].sha256.slice(0,16)}'; await init({module_or_path: '${base}${wasm}?v=${manifest.assets[wasm].sha256.slice(0,16)}'});</script></body></html>\n`);
+  return Buffer.from(`<!doctype html>\n<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, interactive-widget=resizes-content"><meta name="orkestr-ui-assets" content="${base}"><meta name="orkestr-ui-build" content="${id}"><title>Orkestr</title>${HEAD}</head>\n<body><div id="main"></div><script type="module">import init from '${base}${module}?v=${manifest.assets[module].sha256.slice(0,16)}'; await init({module_or_path: '${base}${wasm}?v=${manifest.assets[wasm].sha256.slice(0,16)}'});</script><script>${INSTALL_ONLY}</script></body></html>\n`);
 }
 export async function prepareSnapshot({bundle,manifest,approvedBackend,observedBackend,output}){
   validateManifest(manifest);backendProfile(approvedBackend);backendProfile(observedBackend);
   const backend=compatible(manifest,approvedBackend,observedBackend);
-  const {root,files}=await inventory(bundle);
+  const {root,files}=await published(bundle);
   if(canonical(files)!==canonical(manifest.assets))throw Error('UI inventory bytes changed');
   if(!isAbsolute(output))throw Error('absolute unselected output directory required');
   output=resolve(output);
@@ -32,13 +44,13 @@ export async function prepareSnapshot({bundle,manifest,approvedBackend,observedB
   const id=sha(encoded(manifest)),prefix=`/_ui/${id}/`,directory=join(output,'_ui',id);
   await mkdir(directory,{recursive:true,mode:0o700});
   for(const [name,pin]of Object.entries(files)){
-    const bytes=await readFile(join(root,name),pin.bytes);
+    const bytes=staticCopy(name,await readFile(join(root,name),LIMITS.file));
     if(sha(bytes)!==pin.sha256)throw Error('UI asset changed before snapshot');
     const target=join(directory,name);await mkdir(dirname(target),{recursive:true,mode:0o700});
     await writeFile(target,bytes,{flag:'wx',mode:0o600});
   }
   // Reject additions/removals, replaced ancestors and concurrent bundle edits.
-  if(canonical((await inventory(root)).files)!==canonical(files))throw Error('UI inventory changed during snapshot');
+  if(canonical((await published(root)).files)!==canonical(files))throw Error('UI inventory changed during snapshot');
   const html=bootstrap(manifest,id);
   await writeFile(join(output,'index.html'),html,{flag:'wx',mode:0o600});
   return {format:'orkestr-ui-snapshot-plan-v1',release_id:id,ui_source_commit:manifest.ui_source_commit,

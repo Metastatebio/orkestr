@@ -643,6 +643,7 @@ impl Store {
             .await
             .map_err(|_| FAILED)?;
         self.changes.wake_acceptance();
+        self.changes.wake_window_intents();
         Ok(Sent {
             thread_id: request.thread_id.into(),
             message_id: id,

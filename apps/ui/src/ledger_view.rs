@@ -19,7 +19,7 @@ use orkestr_v2_ui::{
 use std::{cmp::Reverse, collections::BTreeMap};
 
 #[component]
-pub fn Ledger(route: Route) -> Element {
+pub fn Ledger(route: Route, csrf: String) -> Element {
     let ledger = use_context::<LedgerState>();
     if route == Route::Ledger {
         return rsx! { Today {} };
@@ -30,7 +30,7 @@ pub fn Ledger(route: Route) -> Element {
             LedgerFeedback { thread: None }
             if route == Route::LedgerAlerts {
                 a { href: all, "Back to All threads" }
-                crate::operator_alerts_view::Alerts { now_ms: (ledger.clock)() }
+                crate::operator_alerts_view::Alerts { now_ms: (ledger.clock)(), csrf }
             } else if let Route::LedgerAll(filters) = &route {
                 a { href: Route::Ledger.hash(), "Back to Today" }
                 if let Some(conversation) = &filters.conversation {
@@ -137,6 +137,7 @@ fn Today() -> Element {
                 }
             }
             a { class: "today-all", href: Route::LedgerAll(TaskFilters::default()).hash(), "All threads" }
+            a { class: "today-inbox", href: Route::LedgerAlerts.hash(), "Inbox" }
         }
     }
 }

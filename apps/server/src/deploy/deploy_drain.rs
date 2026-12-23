@@ -60,8 +60,22 @@ pub type SettleHook =
 /// Unknown counts (no owner credential seen yet) are reported as -1.
 const UNKNOWN: i64 = -1;
 
+/// How long an admission in progress may delay the drain's acknowledgement.
+/// The release tool gives up on one after 20 s.
+const ADMISSION_WAIT_MS: i64 = 10_000;
+
+/// An admission in progress; see [`DeployDrain::admitting`].
+pub(crate) struct Admitting<'a>(&'a AtomicI64);
+
+impl Drop for Admitting<'_> {
+    fn drop(&mut self) {
+        self.0.fetch_sub(1, Ordering::SeqCst);
+    }
+}
+
 #[derive(Default)]
 pub struct DeployDrain {
+    admissions: AtomicI64,
     draining: AtomicBool,
     maintenance_held: AtomicBool,
     maintenance: Mutex<Option<crate::deploy_maintenance::Marker>>,
@@ -115,6 +129,22 @@ impl DeployDrain {
             self.observe(None, None);
         }
         held || self.draining.load(Ordering::Acquire) || self.settling.load(Ordering::Acquire)
+    }
+
+    /// Begin an admission, or `None` while draining. A drain that begins while
+    /// the guard lives stops every later admission at once, but is
+    /// acknowledged only when the guard is gone: the release tool reads the
+    /// open windows once after the acknowledgement, and must see this one.
+    pub(crate) fn admitting(&self) -> Option<Admitting<'_>> {
+        self.admissions.fetch_add(1, Ordering::SeqCst);
+        let guard = Admitting(&self.admissions);
+        (!self.is_draining()).then_some(guard)
+    }
+
+    fn acknowledged(&self) -> bool {
+        self.is_draining()
+            && (self.admissions.load(Ordering::SeqCst) == 0
+                || now_ms() - self.since_ms.load(Ordering::Acquire) >= ADMISSION_WAIT_MS)
     }
 
     pub(crate) fn registry_writes_held(&self) -> bool {
@@ -271,7 +301,7 @@ impl DeployDrain {
     }
 
     pub fn status(&self) -> DrainStatus {
-        let draining = self.is_draining();
+        let draining = self.acknowledged();
         let unresolved = self.unresolved.load(Ordering::Acquire);
         DrainStatus {
             pid: std::process::id(),

@@ -360,6 +360,68 @@ async fn background_dispatch_parks_queries_until_a_relevant_inbox_change() {
     controller.queue.close().await;
 }
 
+/// One chat waits for a provider policy. An input nobody announced in another
+/// chat starts with the next pass, not at the end of the policy's delay.
+#[tokio::test]
+async fn a_policy_delay_does_not_hold_another_chats_unannounced_input() {
+    let f = fixture().await;
+    let (parked, other) = (
+        f.conversation("policy-parked").await,
+        f.conversation("policy-other").await,
+    );
+    let live = f.occupy(&parked, "policy-parked").await;
+    sql(
+        &f,
+        "UPDATE execution_windows SET state='closed' WHERE id=?1",
+        serde_json::json!([live.window_id]),
+    );
+    let request = f.request(&parked, "policy-parked-input").await;
+    f.store
+        .enqueue_execution_window_authenticated(BROWSER, &parked, &request)
+        .await
+        .unwrap();
+    let key = request.input_event_id.to_string();
+    let mut controller = f.controller(8);
+    controller.config.provider_routing = Some(away_from_codex(false));
+    controller.queue.swept.store(true, Ordering::Release);
+    controller.queue.remember(BROWSER);
+    // The delay has already grown to its longest step.
+    let changes = controller.queue.changes.subscribe_inbox(&parked);
+    for _ in 0..5 {
+        controller
+            .queue
+            .policy_backoff
+            .lock()
+            .unwrap()
+            .defer(key.clone(), changes.clone(), false);
+    }
+    let controller = Arc::new(controller);
+    controller.start_dispatcher();
+    tokio::time::sleep(Duration::from_millis(1_500)).await;
+    let input = f.request(&other, "policy-other-input").await;
+    f.store
+        .enqueue_execution_window_authenticated(BROWSER, &other, &input)
+        .await
+        .unwrap();
+    let tried = input.input_event_id.to_string();
+    tokio::time::timeout(IDLE_PASS + Duration::from_secs(4), async {
+        // No provider is configured for it here, so its admission is tried and
+        // refused: that is enough to see it was taken up.
+        while !controller
+            .queue
+            .failures
+            .lock()
+            .unwrap()
+            .contains_key(&tried)
+        {
+            tokio::time::sleep(Duration::from_millis(50)).await;
+        }
+    })
+    .await
+    .expect("the other chat's input is taken up");
+    controller.queue.close().await;
+}
+
 /// ORK-837: the source matches while its window is active, so it and the
 /// inputs that inherit its match (two host results of the running turn and a
 /// timer firing) are queued. The window then closes. The switch waits only

@@ -14,10 +14,30 @@ fn withdrawal_name(value: QueuedWindowWithdrawal) -> &'static str {
     }
 }
 
+#[cfg(test)]
+thread_local! {
+    pub(super) static RANK_READS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
 pub(super) async fn queued(
     tx: &mut SqliteConnection,
     row: &SqliteRow,
 ) -> Result<ExecutionWindowQueued> {
+    let position = if row.get::<&str, _>("state") == "queued" {
+        #[cfg(test)]
+        RANK_READS.with(|reads| reads.set(reads.get() + 1));
+        let ahead: i64 = sqlx::query_scalar("SELECT count(*) FROM execution_window_queue WHERE owner_id=? AND state='queued' AND position<=?")
+            .bind(row.get::<String, _>("owner_id")).bind(row.get::<i64, _>("position"))
+            .fetch_one(&mut *tx).await.map_err(db)?;
+        Some(u32::try_from(ahead).map_err(db)?)
+    } else {
+        None
+    };
+    queued_at(row, position)
+}
+
+/// `position`: the rank of a queued row among all the owner's queued rows.
+pub(super) fn queued_at(row: &SqliteRow, position: Option<u32>) -> Result<ExecutionWindowQueued> {
     let state = match row.get::<&str, _>("state") {
         "queued" => QueuedWindowState::Queued,
         "dispatched" => QueuedWindowState::Dispatched,
@@ -30,14 +50,6 @@ pub(super) async fn queued(
         Some("reconciliation_required") => Some(QueuedWindowWithdrawal::ReconciliationRequired),
         Some("admission_refused") => Some(QueuedWindowWithdrawal::AdmissionRefused),
         Some(_) => return Err(RuntimeStoreError::Unavailable),
-    };
-    let position = if state == QueuedWindowState::Queued {
-        let ahead: i64 = sqlx::query_scalar("SELECT count(*) FROM execution_window_queue WHERE owner_id=? AND state='queued' AND position<=?")
-            .bind(row.get::<String, _>("owner_id")).bind(row.get::<i64, _>("position"))
-            .fetch_one(&mut *tx).await.map_err(db)?;
-        Some(u32::try_from(ahead).map_err(db)?)
-    } else {
-        None
     };
     Ok(ExecutionWindowQueued {
         conversation_id: ConversationId(
