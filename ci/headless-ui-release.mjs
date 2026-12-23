@@ -44,13 +44,13 @@ try{
     const tabs=[await page(),await page()];
     for(const tab of tabs){await tab.goto(proxy.origin,{waitUntil:'load'});await tab.evaluate(()=>{globalThis.earlierPage=true;});}
     await tabs[0].evaluate(async()=>{await navigator.serviceWorker.register('/sw.js',{scope:'/'});});
-    for(const tab of tabs)await tab.waitForFunction(()=>navigator.serviceWorker.controller?.scriptURL.endsWith('/sw.js'));
+    for(const tab of tabs)await tab.waitForFunction(()=>navigator.serviceWorker.controller?.scriptURL.endsWith('/sw.js'),{polling:100});
     const loads=()=>proxy.state.requests.filter(r=>r.path==='/'&&r.method==='GET').length,before=loads();
     await tabs[0].reload({waitUntil:'load'}).catch(()=>{});
     const free=async()=>!navigator.serviceWorker.controller&&(await navigator.serviceWorker.getRegistrations()).length===0;
     const deadline=Date.now()+20000;
     while(!await tabs[0].evaluate(free).catch(()=>false)){assert.ok(Date.now()<deadline,'the earlier worker still controls the reopened page');await new Promise(resolve=>setTimeout(resolve,50));}
-    await tabs[0].waitForSelector('#main');
+    await tabs[0].bringToFront();await tabs[0].waitForSelector('#main');
     await new Promise(resolve=>setTimeout(resolve,1500));
     assert.ok(await tabs[0].evaluate(free));
     assert.ok(loads()-before<=3,'it loads once more, not again and again');
