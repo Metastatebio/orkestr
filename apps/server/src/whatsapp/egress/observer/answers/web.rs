@@ -7,8 +7,10 @@
 //! a pseudo parent and its accepted Deep answer follows; an answer is
 //! awaited at most five hours, a failed or silent run drops the watch, and
 //! an operator note's silent answer is acknowledged with `Noted.`. Message
-//! corrections and Root-registered internal context are awaited as task
-//! updates without a mirror.
+//! corrections and host tool results are awaited as task updates without a
+//! mirror. A host result qualifies by Core's own admission records, once per
+//! message, only for the conversation's one chat and only from the recorded
+//! start of task updates on.
 
 use super::super::super::adapter_exports::{self, web_excerpt, web_text};
 use super::super::super::inrun::{self, progress, run::RunStatus, state::WebWatchState};
@@ -20,6 +22,7 @@ use super::accepted::{self, phase, refused, run_id, DEEP_TERMINAL_PHASES};
 use super::inputs::ANSWER_MAX_MS;
 use super::{kind_of, Emit, State, Watch};
 use fancy_regex::Regex;
+use orkestr_v2_store_sqlite::whatsapp_egress::HostResult;
 use serde_json::Value;
 use std::collections::BTreeSet;
 use std::sync::LazyLock;
@@ -65,6 +68,20 @@ fn await_internal(state: &mut State, row: &Value, excerpt: &str, since_ms: i64) 
         internal_context: true,
         progress: None,
     });
+}
+
+/// Why the answer to a host result is not awaited in this chat.
+fn skipped<V>(pass: &Pass<'_, V>, result: &HostResult) -> Option<&'static str> {
+    let Some(since_ms) = pass.binding.policy.task_updates_since_ms else {
+        return Some("task_updates_off");
+    };
+    if !result.only_chat {
+        Some("ambiguous_chat")
+    } else if result.admitted_ms < since_ms || pass.now_ms - result.admitted_ms > ANSWER_MAX_MS {
+        Some("stale_host_result")
+    } else {
+        None
+    }
 }
 
 /// Whether an answer of `watch` is already queued (after a restart).
@@ -157,31 +174,42 @@ pub async fn discover<V: CoreView>(
                 uuid::Uuid::parse_str(message_id).map_err(|_| refused("snapshot_shape"))?;
                 await_internal(state, row, "Message correction", pass.now_ms);
             }
-            // `actor_kind` is the message's author: a host tool result is
-            // `v1_agent`. Its Root record qualifies it, so its answer is
-            // awaited whoever authored it; only the owner's words are mirrored.
-            let owner = row.get("actor_kind").and_then(Value::as_str) == Some("owner");
-            if matches!(origin, Some("web" | "api")) && !py_strip(text).is_empty() {
+            // `actor_kind` is the message's author.
+            let author = row.get("actor_kind").and_then(Value::as_str);
+            if origin == Some("api") && author == Some("v1_agent") {
+                match pass.view.host_result(message_id).await {
+                    Ok(Some(result)) => {
+                        uuid::Uuid::parse_str(message_id).map_err(|_| refused("snapshot_shape"))?;
+                        match skipped(pass, &result) {
+                            Some(reason) => {
+                                out.push(Emit::decide("task_update", message_id, reason))
+                            }
+                            None => {
+                                await_internal(state, row, "Task update", result.admitted_ms);
+                                // After a restart its answer may be queued.
+                                state
+                                    .watches
+                                    .retain(|w| w.message_id != message_id || !answered(pass, w));
+                            }
+                        }
+                    }
+                    Ok(None) => {}
+                    // Keep what this pass already found; the row is read again.
+                    Err(_) if !out.is_empty() => return Ok(out),
+                    Err(error) => return Err(error.into()),
+                }
+            }
+            if matches!(origin, Some("web" | "api"))
+                && author == Some("owner")
+                && !py_strip(text).is_empty()
+            {
                 if own.is_none() {
                     own = Some(whatsapp_ids(pass.view, policy.switched_sequence).await?);
                 }
                 if !own.as_ref().is_some_and(|ids| ids.contains(message_id)) {
                     uuid::Uuid::parse_str(message_id).map_err(|_| refused("snapshot_shape"))?;
-                    let conversation = pass.binding.conversation.to_string();
-                    let internal = super::internal_context::registered(
-                        policy.internal_context_dir.as_deref(),
-                        &conversation,
-                        text,
-                    )
-                    .map_err(|error| refused(&format!("internal_context:{error:?}")))?;
-                    if internal {
-                        await_internal(state, row, "Task update", pass.now_ms);
-                        cursor = sequence;
-                        state.web_cursor = Some(cursor);
-                        continue;
-                    }
                     let body = web_text(text, policy.attachments);
-                    if owner && !body.is_empty() {
+                    if !body.is_empty() {
                         out.extend(mirror(pass, state, row, message_id, sequence, &body));
                     }
                 }

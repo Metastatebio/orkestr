@@ -6,6 +6,7 @@ pub(crate) mod delegated;
 mod dispatch;
 mod evidence;
 mod hold_receipts;
+mod host_results;
 mod inventory;
 mod ledger;
 mod local_origins;
@@ -35,6 +36,7 @@ pub use dispatch::DispatchCandidate;
 pub use evidence::{AckCorrelation, CorrelatedOutcome, DeliveryState, ProviderAck};
 pub(crate) use hold_receipts::release_stop_hold;
 pub use hold_receipts::NativeHoldInterval;
+pub use host_results::HostResult;
 pub use inventory::{
     seal_whatsapp_reversal_in, seal_with_reason_in, ExportDisposition, ExportReceipt,
     ProducerCoverage, ProducerFence, ReversalInventory, ReversalPolicy, SealRefusal,

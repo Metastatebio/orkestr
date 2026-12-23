@@ -30,6 +30,17 @@ than scheduled reminders: the answer carries `timerSourceId: "task-update"`
 and a progress note `timerSourceId: "task-update-progress"`, which the
 WhatsApp footer marks as an update.
 
+When Core sends for WhatsApp it cannot read this Root-only directory and does
+not need it. It recognises a host tool result by its own admission records:
+the broker's service credential, the agent author, the reserved
+`automatic-host-result-` key and the fence to a run of the same conversation.
+Its answer is sent only when the conversation has one enabled chat and the
+result was admitted after the binding's switch point, at most five hours ago
+and not before task updates first ran under this Core home. That first time is
+kept in `$ORKESTR_V2_HOME/whatsapp-task-updates-since`; a damaged file stops
+task updates with `ALERT whatsapp_egress_task_updates_off` instead of being
+replaced. Do not delete it: the next start records a new, later time.
+
 Unregistered owner text, JSON and API messages retain their existing behavior.
 A malformed or untrusted matching record stops that scan before an echo or
 cursor advance. Missing accepted output never becomes a manufactured success.

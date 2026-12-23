@@ -73,6 +73,8 @@ pub struct EgressOptions {
     pub credential: Option<EgressCredential>,
     /// Core's message attachment export directory, for reply files.
     pub export_root: std::path::PathBuf,
+    /// Core's home directory, which keeps the start of task updates.
+    pub home: std::path::PathBuf,
     /// The server state the egress producer applies Core decisions through
     /// (execution windows, release records, attachment export). Without it
     /// the producer uses the store alone.
@@ -433,6 +435,7 @@ async fn apply_core(
         fence,
         handover.cut_generation,
         options.export_root.clone(),
+        &options.home,
         bindings,
     );
     let listener = WhatsAppListener::bind_with_egress(

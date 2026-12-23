@@ -625,12 +625,14 @@ impl Producer {
             append_debug_footer: false,
             footer_suppressed: false,
         };
+        let mut policy = BindingPolicy::new(relay, 0);
+        policy.task_updates_since_ms = self.shared.task_updates_since_ms();
         Ok(Tracked {
             scope,
             owner,
             conversation,
             revision: 0,
-            policy: BindingPolicy::new(relay, 0),
+            policy,
             state,
             fingerprint: None,
             due: None,

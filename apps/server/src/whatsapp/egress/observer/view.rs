@@ -72,6 +72,15 @@ pub trait CoreView: Sync {
         async { Ok(Vec::new()) }
     }
 
+    /// The message as a host tool result of this conversation, if it is one.
+    fn host_result(
+        &self,
+        _message_id: &str,
+    ) -> impl Future<Output = ViewResult<Option<orkestr_v2_store_sqlite::whatsapp_egress::HostResult>>>
+           + Send {
+        async { Ok(None) }
+    }
+
     /// `GET /accepted-results?after_sequence=&limit=`.
     fn accepted_results(
         &self,
