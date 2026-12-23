@@ -4,7 +4,6 @@ import json
 import os
 import re
 import stat
-import sys
 
 from codex_bounded.configuration import BROKER, ISOLATION, MODULES, HOSTS
 from codex_bounded.trust import digest, metadata, private, protected, system_dependency
@@ -94,36 +93,12 @@ V1_CHAT_ICONS_ENV = "ORKESTR_V2_V1_CHAT_ICONS_DIR"
 WHATSAPP_CHATS_ENV = "ORKESTR_V2_WHATSAPP_CHATS_CONFIG"
 WHATSAPP_ROUTE_ENV = "ORKESTR_V2_WHATSAPP_ROUTE"
 WHATSAPP_EGRESS_CONFIG_ENV = "ORKESTR_V2_WHATSAPP_EGRESS_CONFIG"
-# Browser notifications: `on` or `off` (the server's default), and the contact
-# address push services may use. Set on the service unit, never secret.
-PUSH_ENV = "ORKESTR_PUSH"
-PUSH_CONTACT_ENV = "ORKESTR_PUSH_CONTACT"
 # Local-only request metrics (Prometheus text and JSON) on the loopback port
 # after the API port. The public proxy only forwards the API port; a busy
 # metrics port is logged by the server and never blocks startup.
 METRICS_BIND_ENV = "ORKESTR_V2_METRICS_BIND"
 # One structured journal line per request (route template, status, timings).
 ACCESS_LOG_ENV = "ORKESTR_V2_ACCESS_LOG"
-
-
-def push_environment():
-    """The unit's notification settings, only while push is on.
-
-    Notifications are optional: an unusable setting is reported and leaves them
-    off, and it never keeps the server from starting.
-    """
-    switch, contact = os.environ.get(PUSH_ENV), os.environ.get(PUSH_CONTACT_ENV)
-    if switch in (None, "", "off"):
-        return {}
-    try:
-        require(switch == "on", "push_switch")
-        require(contact is None or len(contact) <= 200 and contact.isascii() and
-                re.fullmatch(r"mailto:[^\s@]+@[^\s@]+|https://([a-z0-9-]+\.)+[a-z][a-z0-9-]*(:[0-9]+)?(/\S*)?",
-                             contact) is not None, "push_contact")
-    except Refused as error:
-        sys.stderr.write("ALERT orkestr-v2-manager %s_invalid; starting without notifications\n" % error)
-        return {}
-    return {PUSH_ENV: switch, **({PUSH_CONTACT_ENV: contact} if contact is not None else {})}
 
 
 def live_map_path(value):
@@ -611,7 +586,6 @@ class Package:
                 **({WHATSAPP_CHATS_ENV: self.whatsapp_chats}
                    if getattr(self, "whatsapp_chats", None) else {}),
                 **self.whatsapp_environment(),
-                **push_environment(),
                 **({V1_CHAT_ICONS_ENV: self.v1_chat_icons_dir}
                    if getattr(self, "v1_chat_icons_dir", None) else {}),
                 **({CODEX_QUOTA_FILE_ENV: self.codex_quota_file}
