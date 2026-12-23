@@ -157,10 +157,11 @@ pub async fn discover<V: CoreView>(
                 uuid::Uuid::parse_str(message_id).map_err(|_| refused("snapshot_shape"))?;
                 await_internal(state, row, "Message correction", pass.now_ms);
             }
-            let owner_web = matches!(origin, Some("web" | "api"))
-                && row.get("actor_kind").and_then(Value::as_str) == Some("owner")
-                && !py_strip(text).is_empty();
-            if owner_web {
+            // `actor_kind` is the message's author: a host tool result is
+            // `v1_agent`. Its Root record qualifies it, so its answer is
+            // awaited whoever authored it; only the owner's words are mirrored.
+            let owner = row.get("actor_kind").and_then(Value::as_str) == Some("owner");
+            if matches!(origin, Some("web" | "api")) && !py_strip(text).is_empty() {
                 if own.is_none() {
                     own = Some(whatsapp_ids(pass.view, policy.switched_sequence).await?);
                 }
@@ -180,7 +181,7 @@ pub async fn discover<V: CoreView>(
                         continue;
                     }
                     let body = web_text(text, policy.attachments);
-                    if !body.is_empty() {
+                    if owner && !body.is_empty() {
                         out.extend(mirror(pass, state, row, message_id, sequence, &body));
                     }
                 }

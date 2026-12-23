@@ -655,20 +655,24 @@ class Worker:
                     # its own copy); the agent's answer to it still reaches the group.
                     uuid.UUID(row["message_id"])
                     self.ledger.await_internal_context(row, excerpt="Message correction")
-                if row.get("origin") in WEB_ORIGINS and row.get("actor_kind") == "owner" and row["text"].strip():
+                if row.get("origin") in WEB_ORIGINS and row["text"].strip():
                     if own is None:
                         own = self.ledger.own_message_ids()
                     if row["message_id"] not in own:
                         uuid.UUID(row["message_id"])
-                        if identity is None:
-                            identity = self.provider_identity()
                         from . import internal_context
+                        # `actor_kind` is the message's author: a host tool
+                        # result is `v1_agent`. Its Root record qualifies it,
+                        # so its answer is awaited whoever authored it.
                         if internal_context.registered(self.internal_context_dir, self.client.conversation, row):
                             self.ledger.await_internal_context(row)
                             cursor = row["sequence"]
                             self.ledger.set_web_cursor(cursor)
                             continue
-                        text = self.web_text(row["text"])
+                        if identity is None and row.get("actor_kind") == "owner":
+                            identity = self.provider_identity()
+                        # Only the owner's own words are mirrored to the chat.
+                        text = self.web_text(row["text"]) if row.get("actor_kind") == "owner" else ""
                         if text and self.ledger.enqueue_web(row, text, identity):
                             print("orkestr-v2-wa-adapter web_mirrored conversation=%s message=%s"
                                   % (getattr(self.client, "conversation", "?"), row["message_id"]),
