@@ -193,13 +193,53 @@ async fn the_credential_is_lent_only_while_core_owns_the_route() {
     let window = app.window_controller.clone().unwrap();
     let route = h.start_with_app(app.clone()).await;
     wait_authority(&route).await;
-    assert!(window.has_dispatch_credential());
+    assert!(window.has_dispatch_credential().await);
+    // The reversal commits while this process still runs.
+    let handed_back = h
+        .store
+        .switch_all_whatsapp_routes_to_legacy(None)
+        .await
+        .unwrap();
+    assert!(
+        matches!(
+            handed_back,
+            orkestr_v2_store_sqlite::whatsapp_switch::ReversalOutcome::Reversed { .. }
+        ),
+        "{handed_back:?}"
+    );
+    assert!(!window.has_dispatch_credential().await, "handed back");
     route.shutdown().await;
-    assert!(!window.has_dispatch_credential(), "taken back at the stop");
     h.select("legacy");
     let route = h.start_with_app(app.clone()).await;
     assert!(route.egress().is_none());
-    assert!(!window.has_dispatch_credential(), "never lent on Legacy");
+    assert!(!window.has_dispatch_credential().await, "Legacy");
+    route.shutdown().await;
+    let _ = app.shutdown_beta_window().await;
+}
+
+#[tokio::test]
+async fn a_revoked_session_is_refused_for_good() {
+    let h = Harness::new().await;
+    h.start().await.shutdown().await;
+    let app = h.window_app().await;
+    let window = app.window_controller.clone().unwrap();
+    sqlx::query("DELETE FROM auth_sessions")
+        .execute(&mut h.db().await)
+        .await
+        .unwrap();
+    let route = h.start_with_app(app.clone()).await;
+    tokio::time::timeout(SOON, async {
+        loop {
+            // Another loan of the same token changes nothing once refused.
+            window.lend_dispatch_credential(&h.token, ACCOUNT);
+            if !window.has_dispatch_credential().await {
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+    })
+    .await
+    .expect("the refused token stays refused");
     route.shutdown().await;
     let _ = app.shutdown_beta_window().await;
 }

@@ -389,6 +389,17 @@ impl Store {
             .collect()
     }
 
+    /// Whether Core owns the account's route now.
+    pub async fn core_owns_whatsapp_account(&self, account_id: &str) -> Result<bool> {
+        sqlx::query_scalar(
+            "SELECT EXISTS(SELECT 1 FROM whatsapp_sender_accounts WHERE account_id=? AND owner_kind='core')",
+        )
+        .bind(account_id)
+        .fetch_one(&self.pool)
+        .await
+        .map_err(db)
+    }
+
     pub async fn whatsapp_route_report(&self, account_id: &str) -> Result<RouteReport> {
         let mut report = RouteReport {
             account_id: account_id.to_owned(),

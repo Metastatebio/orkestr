@@ -75,10 +75,11 @@ conversation.
   after a restart, queued rows wait until the owner's next authenticated
   request. While Core owns WhatsApp, the egress service lends the dispatcher
   its own machine credential, so rows start with nobody signed in, also right
-  after a restart. A committed WhatsApp message wakes the dispatcher; a pass
-  every five seconds finds anything that woke nobody and closes expired
-  windows. A WhatsApp message is never `withdrawn` for a reconciliation: it
-  waits for it, because no client would ask for its window again.
+  after a restart. The dispatcher reads the route's owner before each use, so
+  a handback ends the loan at once; a refused session is never lent again. A
+  committed WhatsApp message wakes the dispatcher. A pass every five seconds
+  finds anything that woke nobody and closes expired windows. No pass admits
+  anything once a deploy drain or a maintenance hold began.
 - **Scoped retirement.** `all_prior_retired` now checks only the requested
   conversation. That covers its windows, its runs, and its supervisors: those
   sharing its namespace and key, those its windows used, and those with

@@ -66,15 +66,35 @@ pub(super) fn joinable(status: &ExecutionWindowStatus, now_ms: i64, max_lifetime
         && status.work_deadline_ms.max(ceiling) >= now_ms.saturating_add(FOLLOW_UP_MIN_WORK_MS)
 }
 
+/// The egress service's machine credential. The record outlives the loan, so
+/// this session never becomes the browser fallback and, once Core refused
+/// it, is never lent again.
+struct Loan {
+    token: String,
+    account: String,
+    state: LoanState,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum LoanState {
+    Lent,
+    TakenBack,
+    Refused,
+}
+
 pub(crate) struct QueueState {
     credential: Mutex<Option<String>>,
-    /// The egress service's machine credential, while Core owns WhatsApp.
-    lent: Mutex<Option<String>>,
+    lent: Mutex<Option<Loan>>,
     last_pass: Mutex<Option<Instant>>,
     failures: Mutex<HashMap<String, (u32, Instant)>>,
     policy_backoff: Mutex<PolicyBackoff>,
     #[cfg(test)]
     dispatch_passes: std::sync::atomic::AtomicUsize,
+    #[cfg(test)]
+    status_reads: std::sync::atomic::AtomicUsize,
+    /// Runs between the last read before an admission and its drain check.
+    #[cfg(test)]
+    before_admission: Mutex<Option<Box<dyn Fn() + Send>>>,
     wake: Arc<Notify>,
     pending: AtomicBool,
     swept: AtomicBool,
@@ -93,6 +113,10 @@ impl Default for QueueState {
             policy_backoff: Mutex::default(),
             #[cfg(test)]
             dispatch_passes: std::sync::atomic::AtomicUsize::new(0),
+            #[cfg(test)]
+            status_reads: std::sync::atomic::AtomicUsize::new(0),
+            #[cfg(test)]
+            before_admission: Mutex::new(None),
             wake: Arc::default(),
             // Rows may survive a restart; the first pass discovers them.
             pending: AtomicBool::new(true),
@@ -113,6 +137,10 @@ impl QueueState {
     }
 
     pub(super) fn remember(&self, browser: &str) {
+        // The egress service calls the controller with its own session too.
+        if self.was_lent(browser) {
+            return;
+        }
         if let Ok(mut credential) = self.credential.lock() {
             if credential.as_deref() != Some(browser) {
                 *credential = Some(browser.to_owned());
@@ -123,22 +151,54 @@ impl QueueState {
     }
     /// Drop a credential Core refused, wherever it came from.
     fn forget(&self, refused: &str) {
-        for slot in [&self.credential, &self.lent] {
-            if let Ok(mut credential) = slot.lock() {
-                if credential.as_deref() == Some(refused) {
-                    *credential = None;
-                }
+        if let Ok(mut credential) = self.credential.lock() {
+            if credential.as_deref() == Some(refused) {
+                *credential = None;
+            }
+        }
+        if let Ok(mut lent) = self.lent.lock() {
+            if let Some(loan) = lent.as_mut().filter(|loan| loan.token == refused) {
+                loan.state = LoanState::Refused;
             }
         }
     }
-    fn lend(&self, machine: Option<&str>) {
+    fn lend(&self, token: &str, account: &str) {
+        let Ok(mut lent) = self.lent.lock() else {
+            return;
+        };
+        if lent
+            .as_ref()
+            .is_some_and(|loan| loan.token == token && loan.state != LoanState::TakenBack)
+        {
+            return;
+        }
+        *lent = Some(Loan {
+            token: token.to_owned(),
+            account: account.to_owned(),
+            state: LoanState::Lent,
+        });
+        drop(lent);
+        self.pending.store(true, Ordering::Release);
+        self.wake.notify_one();
+    }
+    fn take_back(&self) {
         if let Ok(mut lent) = self.lent.lock() {
-            if lent.as_deref() != machine {
-                *lent = machine.map(str::to_owned);
-                self.pending.store(true, Ordering::Release);
-                self.wake.notify_one();
+            if let Some(loan) = lent.as_mut().filter(|loan| loan.state == LoanState::Lent) {
+                loan.state = LoanState::TakenBack;
             }
         }
+    }
+    fn was_lent(&self, credential: &str) -> bool {
+        self.lent.lock().map_or(true, |lent| {
+            lent.as_ref().is_some_and(|loan| loan.token == credential)
+        })
+    }
+    /// The lent session and the WhatsApp account it is lent for.
+    fn loan(&self) -> Option<(String, String)> {
+        let lent = self.lent.lock().ok()?;
+        lent.as_ref()
+            .filter(|loan| loan.state == LoanState::Lent)
+            .map(|loan| (loan.token.clone(), loan.account.clone()))
     }
     /// Whether the last pass is long enough ago for one without a wake.
     fn idle_pass_due(&self) -> bool {
@@ -156,9 +216,8 @@ impl QueueState {
         }
     }
 
-    fn credential(&self) -> Option<String> {
-        let lent = self.lent.lock().ok()?.clone();
-        lent.or(self.credential.lock().ok()?.clone())
+    fn browser(&self) -> Option<String> {
+        self.credential.lock().ok()?.clone()
     }
     pub(super) fn wake(&self) {
         self.pending.store(true, Ordering::Release);
@@ -198,11 +257,10 @@ impl QueueState {
         if let Some(task) = task {
             let _ = task.await;
         }
-        for slot in [&self.credential, &self.lent] {
-            if let Ok(mut credential) = slot.lock() {
-                *credential = None;
-            }
+        if let Ok(mut credential) = self.credential.lock() {
+            *credential = None;
         }
+        self.take_back();
     }
 }
 
@@ -263,34 +321,10 @@ fn plan(
 /// under a fresh request key the manager refuses (`input_reused`), so that
 /// opening failed as well (2026-11-27). Waiting keeps the intent's own key,
 /// which Core and the manager both accept once the window is reconciled.
-/// The same holds for a message Core took from WhatsApp itself
-/// (`whatsapp-ingress:<...>:window`) and for one a connected assistant sent
-/// (`mcp-window:<message>`): no client asks for their window again.
 fn core_owned(request_key: &str) -> bool {
-    [
-        "timer-window:",
-        "source-continuation:",
-        "ledger-window:",
-        WHATSAPP_INTENT,
-        "mcp-window:",
-    ]
-    .iter()
-    .any(|prefix| request_key.starts_with(prefix))
-}
-
-/// The queue key of a message Core's WhatsApp intake admitted.
-const WHATSAPP_INTENT: &str = "whatsapp-ingress:";
-
-/// The retry record of an intent that waits for a reconciliation, apart from
-/// the record of its refused admissions.
-fn reconciliation_key(event: &str) -> String {
-    format!("reconciliation:{event}")
-}
-
-/// Attempts are 5, 10, 20, 40 and then 60 s apart: the 14th comes after about
-/// ten minutes, and every 60th after it an hour later.
-fn reconciliation_alert_due(attempt: u32) -> bool {
-    attempt >= 14 && (attempt - 14).is_multiple_of(60)
+    ["timer-window:", "source-continuation:", "ledger-window:"]
+        .iter()
+        .any(|prefix| request_key.starts_with(prefix))
 }
 
 /// Operator alert for an intent that keeps waiting; it is never withdrawn.
@@ -322,27 +356,73 @@ impl Controller {
         self.queue.wake();
     }
 
-    /// The egress service's machine credential while Core owns WhatsApp
-    /// (`None` takes it back). It stays inside the dispatcher.
-    pub(crate) fn lend_dispatch_credential(&self, machine: Option<&str>) {
-        self.queue.lend(machine);
+    /// The egress service lends its machine credential for `account`. It
+    /// stays inside the dispatcher and works only while Core owns the account.
+    pub(crate) fn lend_dispatch_credential(&self, machine: &str, account: &str) {
+        self.queue.lend(machine, account);
+    }
+
+    /// The egress service stopped.
+    pub(crate) fn take_back_dispatch_credential(&self) {
+        self.queue.take_back();
+    }
+
+    /// Core refused this session: it is never used or lent again.
+    pub(crate) fn refuse_dispatch_credential(&self, machine: &str) {
+        self.queue.forget(machine);
+    }
+
+    /// The lent session while Core owns its account, else the browser's. The
+    /// route is read each time: a handback can commit while this process runs.
+    pub(super) async fn dispatch_credential(&self) -> Option<String> {
+        if let Some((machine, account)) = self.queue.loan() {
+            if self.owns_whatsapp(&account).await {
+                return Some(machine);
+            }
+        }
+        self.queue.browser()
     }
 
     #[cfg(test)]
-    pub(crate) fn has_dispatch_credential(&self) -> bool {
-        self.queue.credential().is_some()
+    pub(crate) async fn has_dispatch_credential(&self) -> bool {
+        self.dispatch_credential().await.is_some()
+    }
+
+    async fn owns_whatsapp(&self, account: &str) -> bool {
+        self.store
+            .core_owns_whatsapp_account(account)
+            .await
+            .unwrap_or(false)
+    }
+
+    /// Checked right before each admission: a drain or maintenance hold, or a
+    /// handback of the lent session's account, may have begun in this pass.
+    async fn may_admit(&self, credential: &str) -> bool {
+        #[cfg(test)]
+        if let Some(hook) = self.queue.before_admission.lock().unwrap().as_ref() {
+            hook();
+        }
+        if self.queue.is_closed() || self.drain.is_draining() {
+            return false;
+        }
+        match self.queue.loan() {
+            Some((machine, account)) if machine == credential => self.owns_whatsapp(&account).await,
+            // A loan taken back or refused during the pass admits nothing.
+            _ => !self.queue.was_lent(credential),
+        }
     }
 
     pub(super) async fn dispatch_once(&self) -> Option<PolicySleep> {
-        let idle = !self.queue.pending.load(Ordering::Acquire);
-        if idle && (self.drain.is_draining() || !self.queue.idle_pass_due()) {
+        if !self.queue.pending.load(Ordering::Acquire) && !self.queue.idle_pass_due() {
             return None;
         }
-        let browser = self.queue.credential()?;
         let _opening = self.opening.lock().await;
-        if self.queue.is_closed() {
+        // The wait for `opening` can be long: a drain may have begun in it, or
+        // the lent session may have been taken back.
+        if self.queue.is_closed() || self.drain.is_draining() {
             return None;
         }
+        let browser = self.dispatch_credential().await?;
         if let Ok(mut last) = self.queue.last_pass.lock() {
             *last = Some(Instant::now());
         }
@@ -355,7 +435,7 @@ impl Controller {
 
     /// Keep custody maintenance on its own cadence while dispatch is parked.
     async fn reconcile_while_dispatch_deferred(&self) {
-        let Some(browser) = self.queue.credential() else {
+        let Some(browser) = self.dispatch_credential().await else {
             return;
         };
         let _opening = self.opening.lock().await;
@@ -423,6 +503,18 @@ impl Controller {
         None
     }
 
+    async fn window_status(
+        &self,
+        browser: &str,
+        conversation: &orkestr_v2_contracts::ConversationId,
+    ) -> Result<Option<ExecutionWindowStatus>, RuntimeStoreError> {
+        #[cfg(test)]
+        self.queue.status_reads.fetch_add(1, Ordering::Relaxed);
+        self.store
+            .execution_window_status_authenticated(browser, conversation)
+            .await
+    }
+
     async fn drain_round(
         &self,
         browser: &str,
@@ -459,6 +551,14 @@ impl Controller {
         let queued: HashSet<_> = rows.iter().map(|row| row.conversation_id.clone()).collect();
         // Held by the owner's terminal: neither open nor join (`native_attach_gate`).
         let held = self.native_attach_held_rows(&rows);
+        let unfinished: HashMap<_, _> = self
+            .store
+            .unfinished_execution_windows_authenticated(browser)
+            .await?
+            .into_iter()
+            .map(|status| (status.conversation_id.clone(), status))
+            .collect();
+        let mut full = false;
         let mut seen = HashSet::new();
         let mut progressed = false;
         for row in &rows {
@@ -484,17 +584,23 @@ impl Controller {
             {
                 continue;
             }
-            let status = self
-                .store
-                .execution_window_status_authenticated(browser, conversation)
-                .await?;
+            // A window that can take nothing now answers without a read of its
+            // own, and so does a chat that needs a slot nobody can free.
+            let status = match unfinished.get(conversation) {
+                Some(status) if status.state != ExecutionWindowState::Active => {
+                    if core_owned(&row.request_key)
+                        || status.state != ExecutionWindowState::ReconciliationRequired
+                    {
+                        continue;
+                    }
+                    self.window_status(browser, conversation).await?
+                }
+                None if full => continue,
+                _ => self.window_status(browser, conversation).await?,
+            };
             let lifetime = self.config.window_max_lifetime_ms_for(conversation);
             let request = match plan(row, status.as_ref(), now_ms(), lifetime) {
-                Plan::Wait => {
-                    self.wait_for_reconciliation(browser, row, status.as_ref())
-                        .await;
-                    continue;
-                }
+                Plan::Wait => continue,
                 Plan::Withdraw(reason) => {
                     self.withdraw(browser, row, reason).await?;
                     progressed = true;
@@ -504,7 +610,8 @@ impl Controller {
             };
             let fresh = request.window_id.is_none();
             if fresh && live >= self.capacity {
-                if !self.reclaim_idle(browser, &queued).await {
+                if full || !self.reclaim_idle(browser, &queued).await {
+                    full = true;
                     continue;
                 }
                 live = live.saturating_sub(1);
@@ -567,6 +674,10 @@ impl Controller {
             let Some(entry) = self.entry_unless_held(conversation) else {
                 continue;
             };
+            if !self.may_admit(browser).await {
+                self.queue.pending.store(true, Ordering::Release);
+                return Ok((false, None));
+            }
             let owner = self.config.owner_id.clone();
             let result = entry.process(browser, &owner, conversation, &request).await;
             if let Err(reason) = &result {
@@ -578,7 +689,6 @@ impl Controller {
             match result {
                 Ok(_) => {
                     self.queue.settled(&retry_key);
-                    self.queue.settled(&reconciliation_key(&retry_key));
                     live += u32::from(fresh);
                     progressed = true;
                 }
@@ -598,32 +708,6 @@ impl Controller {
                 .unwrap()
                 .schedule(&rows, truncated),
         ))
-    }
-
-    /// An intent waits for its conversation's window to be reconciled. A chat
-    /// message first tries to close a failed open, as a window request
-    /// (`process`) does; Core's intake makes no such request. Any other window
-    /// waits for its deadline. A window that stays broken alerts the operator
-    /// after about ten minutes and then hourly. Caller holds `opening`.
-    async fn wait_for_reconciliation(
-        &self,
-        browser: &str,
-        row: &ExecutionWindowQueued,
-        status: Option<&ExecutionWindowStatus>,
-    ) {
-        let key = reconciliation_key(&row.input_event_id.to_string());
-        if status.is_none_or(|s| s.state != ExecutionWindowState::ReconciliationRequired)
-            || !self.queue.retry_due(&key)
-        {
-            return;
-        }
-        if reconciliation_alert_due(self.queue.failed(&key)) {
-            eprintln!("{}", deferred_alert(row, "window_reconciliation"));
-        }
-        if row.request_key.starts_with(WHATSAPP_INTENT) {
-            self.reconcile_failed_open_locked(browser, &row.conversation_id)
-                .await;
-        }
     }
 
     /// Free one slot by retiring the oldest idle live window: every role
@@ -666,8 +750,6 @@ impl Controller {
         reason: QueuedWindowWithdrawal,
     ) -> Result<(), RuntimeStoreError> {
         self.queue.settled(&row.input_event_id.to_string());
-        self.queue
-            .settled(&reconciliation_key(&row.input_event_id.to_string()));
         let result = self
             .store
             .withdraw_queued_execution_window_authenticated(

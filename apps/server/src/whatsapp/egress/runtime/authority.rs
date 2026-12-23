@@ -219,24 +219,24 @@ pub(super) async fn run(
     window: Option<Weak<Controller>>,
     mut stop: watch::Receiver<bool>,
 ) {
-    let lend = |machine: Option<&str>| {
-        if let Some(window) = window.as_ref().and_then(Weak::upgrade) {
-            window.lend_dispatch_credential(machine);
-        }
-    };
+    let window = || window.as_ref().and_then(Weak::upgrade);
     while !*stop.borrow() {
         let token = match credential.read() {
             Ok(token) => token,
             Err(reason) => {
                 eprintln!("ALERT whatsapp_egress_authority_refused reason={reason}");
-                lend(None);
+                if let Some(window) = window() {
+                    window.take_back_dispatch_credential();
+                }
                 if sleep_or_stop(RETRY * 6, &mut stop).await {
                     break;
                 }
                 continue;
             }
         };
-        lend(Some(&token));
+        if let Some(window) = window() {
+            window.lend_dispatch_credential(&token, shared.account());
+        }
         let bound = match store.authorize_whatsapp_egress_supervisor(&token).await {
             Ok(bound) => bound,
             Err(RuntimeStoreError::Busy) => {
@@ -248,6 +248,9 @@ pub(super) async fn run(
             }
             Err(error) => {
                 eprintln!("ALERT whatsapp_egress_authority_refused reason={error:?}");
+                if let (RuntimeStoreError::Unauthorized, Some(window)) = (&error, window()) {
+                    window.refuse_dispatch_credential(&token);
+                }
                 if sleep_or_stop(RETRY * 6, &mut stop).await {
                     break;
                 }
@@ -291,6 +294,8 @@ pub(super) async fn run(
             break;
         }
     }
-    lend(None);
+    if let Some(window) = window() {
+        window.take_back_dispatch_credential();
+    }
     shared.install(None);
 }

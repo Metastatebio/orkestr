@@ -49,7 +49,7 @@ impl Controller {
                 if controller.drain.is_draining() {
                     sleep = None;
                     controller.drain_step().await;
-                } else if maintenance_only {
+                } else if maintenance_only && !controller.queue.idle_pass_due() {
                     controller.reconcile_while_dispatch_deferred().await;
                 } else {
                     sleep = controller.dispatch_once().await;

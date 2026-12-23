@@ -21,8 +21,13 @@ impl Store {
             .bind(i64::from(MAX_QUEUED_WINDOW_REQUESTS))
             .fetch_all(&mut *tx).await.map_err(db)?;
         let mut result = Vec::with_capacity(rows.len());
-        for row in &rows {
-            result.push(super::queue::queued(tx, row).await?);
+        for (index, row) in rows.iter().enumerate() {
+            result.push(match conversation {
+                // The batch starts at the head of the owner's whole queue, so
+                // a row's place in it is its rank: no count per row.
+                None => super::queue::queued_at(row, u32::try_from(index + 1).ok())?,
+                Some(_) => super::queue::queued(tx, row).await?,
+            });
         }
         Ok(result)
     }
