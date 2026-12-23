@@ -9,7 +9,7 @@
 use super::view::{CoreView, GoalFooter, ViewError, ViewResult};
 use orkestr_v2_application::{runtime::RuntimeStoreError, IntakeStore, StoreError};
 use orkestr_v2_contracts::{ConversationId, OwnerId, PayloadId, RenderReplyResponse, RunId};
-use orkestr_v2_store_sqlite::{history_import::HistoryError, Store};
+use orkestr_v2_store_sqlite::{history_import::HistoryError, whatsapp_egress::RunLeases, Store};
 use serde::Serialize;
 use serde_json::Value;
 use uuid::Uuid;
@@ -22,6 +22,8 @@ pub struct StoreView<'a> {
     pub conversation: ConversationId,
     /// The WhatsApp binding whose admitted inputs [`CoreView::whatsapp_inputs`] lists.
     pub binding_id: Option<String>,
+    /// From the work read that woke this pass.
+    pub runs: RunLeases,
 }
 
 fn json(value: impl Serialize) -> ViewResult<Value> {
@@ -60,6 +62,21 @@ fn intake(error: StoreError) -> ViewError {
 }
 
 impl CoreView for StoreView<'_> {
+    fn runs(&self) -> RunLeases {
+        self.runs
+    }
+
+    async fn recent_chat_texts(&self, limit: u16) -> ViewResult<Vec<String>> {
+        self.store
+            .whatsapp_recent_chat_texts(
+                &self.owner.to_string(),
+                &self.conversation.to_string(),
+                limit,
+            )
+            .await
+            .map_err(runtime)
+    }
+
     async fn local_inputs(
         &self,
         after: i64,

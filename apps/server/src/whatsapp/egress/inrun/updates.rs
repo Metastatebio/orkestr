@@ -161,6 +161,11 @@ pub fn capture(
     let Some(status) = status.filter(|_| policy.deep_updates) else {
         return Ok(());
     };
+    if policy.long_task_notes && policy.progress_updates && input.origin.is_none() && input.human()
+    {
+        // Its progress notes go on for the whole task: no second stream.
+        return Ok(());
+    }
     let route = input.update_route();
     let (Some(run), Some(payload_id), Some(route)) =
         (status.run_id.clone(), status.payload_id.clone(), route)

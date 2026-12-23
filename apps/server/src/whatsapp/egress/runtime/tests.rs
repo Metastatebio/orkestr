@@ -17,6 +17,8 @@ use std::time::Duration;
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use uuid::Uuid;
 
+mod queued;
+
 const ACCOUNT: &str = "fixture-sender";
 const CHAT: &str = "fixture-group@g.us";
 const BINDING: &str = "fixture-binding";

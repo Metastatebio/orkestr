@@ -581,6 +581,26 @@ pub enum Value<'a> {
     Int(i64),
 }
 
+/// Said once to a person whose message waits while the chat works on another
+/// task. Core only, so it is no adapter template.
+pub fn queued_behind(lang: Lang) -> &'static str {
+    match lang {
+        Lang::En => "\u{1f9e0} Still working on the previous task. Your message comes right after it.",
+        Lang::Tr => "\u{1f9e0} Önceki görev üzerinde hâlâ çalışıyorum. Hemen ardından senin mesajına geçeceğim.",
+        Lang::De => "\u{1f9e0} Ich arbeite noch an der vorherigen Aufgabe. Danach kommt gleich deine Nachricht dran.",
+    }
+}
+
+/// A stored chat message without the bracketed context lines in front of it,
+/// which are English in every chat.
+pub fn own_words(text: &str) -> &str {
+    let mut rest = text.trim_start();
+    while let Some((_, after)) = rest.strip_prefix('[').and_then(|r| r.split_once(']')) {
+        rest = after.trim_start();
+    }
+    rest
+}
+
 /// `notices.render`: the template in `lang`, formatted as Python's
 /// `template % values` (mapping form; unused names are ignored).
 pub fn render(lang: Lang, template: Template, values: &[(&str, Value<'_>)]) -> String {

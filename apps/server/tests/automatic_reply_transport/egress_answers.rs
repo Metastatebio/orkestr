@@ -246,6 +246,88 @@ async fn answers_match_the_pinned_adapter() {
     c.cleanup().await;
 }
 
+/// 2026-12-23, otcanClaw-hosting: a task continued after an update wrote 32
+/// updates and the chat got three; its answer was awaited for five hours.
+#[tokio::test]
+async fn a_long_continuation_keeps_reporting_and_its_late_answer_arrives() {
+    let c = Case::new(true).await;
+    let scope = send_scope(&c.provision_whatsapp().await);
+    let mut policy = BindingPolicy::new(relay(), 10);
+    policy.owner_only_verified = true;
+    policy.progress_updates = true;
+    let binding = binding(&c, scope, policy, None);
+    let ledger = EgressLedger::default();
+    let message = "7a0e0c1a-0000-4000-8000-000000000031";
+    let event = "e0e0e0e0-0000-4000-8000-000000000011";
+    let run = "a6a6a6a6-0000-4000-8000-000000000001";
+    let mut state = answers::State::default();
+    let (mut notes, mut answer) = (Vec::new(), Vec::new());
+    // Six hours in steps of 30 seconds; the run writes something new each time.
+    for step in 0..=720_i64 {
+        let done = step == 720;
+        let payload = format!("b6b6b6b6-0000-4000-8000-{step:012}");
+        let text = format!("Step {step} is finished.");
+        let view = ReplayView::from_script(&json!({
+            "GET ?after=10&limit=50": {"body": {"last_sequence": 12, "next_cursor": null, "messages": [
+                {"message_id": message, "sequence": 11, "actor_kind": "owner", "origin": "api",
+                 "text": "Orkestr update is finished. Continue your task."}]}},
+            "GET ?after=11&limit=50": {"body": {"last_sequence": 12, "next_cursor": null, "messages": []}},
+            "GET /whatsapp-inputs?after_sequence=10&limit=500": {"body": {"inputs": []}},
+            (format!("GET /execution?run_id={run}")): {"body": {"run_id": run, "revision": step + 1,
+                "phase": if done { "completed" } else { "running" },
+                "progress": {"payload_id": payload}, "models": {"provider": "codex"}}},
+            (format!("GET /payloads/{payload}")): {"body": {"run_id": run, "payload_id": payload, "text": text}},
+            "GET /accepted-results?after_sequence=11&limit=50": {"body": {"next_after_sequence": null, "results": [
+                {"run_id": run, "payload_id": payload, "payload_removed": false, "acceptance_sequence": 13,
+                 "acceptance_event_id": "acce0000-0000-4000-8000-000000000001",
+                 "completion_event_id": "c0de0000-0000-4000-8000-000000000001"}]}},
+            "POST /settings/render *": {"body": {"outcome": "deliver", "settings_revision": 1, "text": text}},
+            "POST /ledger/whatsapp-footer *": {"body": {"footer": null}},
+            "__journal__": [
+                {"sequence": 11, "event_id": event, "schema_version": 8,
+                 "payload_ref_or_safe_payload": {"kind": "message_accepted", "message_id": message}},
+                {"sequence": 12, "source_message_id": message, "source_event_id": event, "schema_version": 8,
+                 "payload_ref_or_safe_payload": {"kind": "provider_observed", "run_id": run}}],
+        }));
+        let now_ms = 1_800_000_000_000 + step * 30_000;
+        let pass = Pass {
+            binding: &binding,
+            view: &view,
+            ledger: &ledger,
+            now_ms,
+            monotonic_ms: now_ms,
+        };
+        answers::web::discover(&pass, &mut state).await.unwrap();
+        for emit in answers::web::drive(&pass, &mut state).await.unwrap() {
+            let Emit::Pseudo { kind, export, .. } = emit else {
+                panic!("{emit:?}");
+            };
+            match kind.id {
+                "web_progress" => {
+                    // The newest or the one before it: never a backlog.
+                    let newest = [step, step - 1].map(|n| format!("Step {n} is finished."));
+                    assert!(newest.contains(&export.text), "{step}: {}", export.text);
+                    notes.push(step / 2);
+                }
+                "web_answer" => answer.push(export.text),
+                other => panic!("{other}"),
+            }
+        }
+    }
+    assert_eq!(answer, ["Step 720 is finished."]);
+    assert!(state.watches.is_empty());
+    // Three early notes, then the newest about every ten minutes.
+    assert!((30..=36).contains(&notes.len()), "{notes:?}");
+    assert!(notes[2] < 10, "{notes:?}");
+    assert!(
+        notes[2..]
+            .windows(2)
+            .all(|pair| (10..=11).contains(&(pair[1] - pair[0]))),
+        "{notes:?}"
+    );
+    c.cleanup().await;
+}
+
 pub(super) async fn sends(c: &Case) -> Vec<(String, String)> {
     let mut db = SqliteConnection::connect_with(
         &SqliteConnectOptions::new().filename(c.root.join("core.sqlite3")),
@@ -616,6 +698,7 @@ async fn store_view_mirrors_a_real_web_message_once_and_skips_a_readmission() {
         owner: c.owner.clone(),
         conversation: c.conversation.clone(),
         binding_id: Some(scope.binding_id.clone()),
+        runs: Default::default(),
     };
     let driver = binding(&c, scope, BindingPolicy::new(relay(), 0), None);
     let mut state = ObserverState::default();

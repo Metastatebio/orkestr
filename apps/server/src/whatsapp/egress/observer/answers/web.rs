@@ -5,7 +5,7 @@
 //! Only snapshot rows marked `origin` `web` or `api` by an owner qualify,
 //! never a message Core admitted from WhatsApp. Each is mirrored once under
 //! a pseudo parent and its accepted Deep answer follows; an answer is
-//! awaited at most five hours, a failed or silent run drops the watch, and
+//! awaited at most five hours without a run, a failed or silent run drops the watch, and
 //! an operator note's silent answer is acknowledged with `Noted.`. Message
 //! corrections and Root-registered internal context are awaited as task
 //! updates without a mirror.
@@ -245,6 +245,12 @@ fn dropped(watch: &Watch, reason: &str) -> Emit {
     Emit::decide(watch.answer_kind(false).id, &watch.message_id, reason)
 }
 
+/// Nothing answers the message any more. Once it has a run, that run's end
+/// decides: a task may take longer than any fixed wait.
+fn expired<V>(pass: &Pass<'_, V>, watch: &Watch) -> bool {
+    watch.runs.is_empty() && pass.now_ms - watch.since_ms > ANSWER_MAX_MS
+}
+
 /// `Worker.drive_web`: deliver the accepted answer of each awaited message.
 pub async fn drive<V: CoreView>(
     pass: &Pass<'_, V>,
@@ -255,7 +261,7 @@ pub async fn drive<V: CoreView>(
     let mut active = Vec::new();
     let mut index = 0;
     for _ in 0..WEB_WATCHES_PER_PASS.min(state.watches.len()) {
-        if pass.now_ms - state.watches[index].since_ms > ANSWER_MAX_MS {
+        if expired(pass, &state.watches[index]) {
             let watch = state.watches.remove(index);
             out.push(dropped(&watch, "answer_timeout"));
         } else {
@@ -285,7 +291,7 @@ pub async fn drive<V: CoreView>(
                 out.push(dropped(watch, &reason));
                 finished.insert(i);
             }
-            Err(_) if pass.now_ms - watch.since_ms > ANSWER_MAX_MS => {
+            Err(_) if expired(pass, watch) => {
                 out.push(dropped(watch, "answer_timeout"));
                 finished.insert(i);
             }

@@ -62,6 +62,19 @@ pub trait CoreView: Sync {
         fast: bool,
     ) -> impl Future<Output = ViewResult<Option<Value>>> + Send;
 
+    /// The conversation's run leases, as the producer's work read saw them.
+    fn runs(&self) -> orkestr_v2_store_sqlite::whatsapp_egress::RunLeases {
+        Default::default()
+    }
+
+    /// The latest messages people wrote in the chat, oldest first.
+    fn recent_chat_texts(
+        &self,
+        _limit: u16,
+    ) -> impl Future<Output = ViewResult<Vec<String>>> + Send {
+        async { Ok(Vec::new()) }
+    }
+
     /// V1-local inputs with a group reply pinned at admission.
     fn local_inputs(
         &self,
