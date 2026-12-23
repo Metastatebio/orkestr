@@ -508,15 +508,14 @@ fn an_endpoint_shows_only_its_host_in_debug_output() {
 async fn one_chat_can_be_muted_by_its_owner_only() {
     let case = enable(case().await);
     let (value, token, _) = login(&case, Some(true)).await;
-    let owner = browser::owner(
-        &case.state,
-        &HeaderMap::from_iter([(
-            header::COOKIE,
-            cookie(&value).split_once(": ").unwrap().1.parse().unwrap(),
-        )]),
-    )
-    .await
-    .unwrap();
+    let owner = case
+        .state
+        .store
+        .credentials("synthetic-owner")
+        .await
+        .unwrap()
+        .unwrap()
+        .0;
     let chat = case
         .state
         .store

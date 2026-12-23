@@ -189,3 +189,9 @@
  .heading-site-link, .heading-site-more { min-height: 44px; }
  .heading-site-more { min-width: 44px; }
 }
+/* Installed on a phone: a plain messaging view. Host resources, provider quotas,
+   the version and the folder button stay in the browser version. */
+@media (display-mode: standalone) and (max-width: 52rem) {
+ .app-heading > .resource-bar, .app-heading > .build-badge { display: none; }
+ .message-composer .composer-context:not(:has(.local-folder-chip)) { display: none; }
+}
