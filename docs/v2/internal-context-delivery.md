@@ -45,14 +45,19 @@ The final answer is sent (`host_result_answer`) when the conversation has one
 enabled chat and the result was admitted after the binding's switch point, at
 most five hours ago and not before these answers first ran under this Core
 home. The last three are checked again right before the send; a queued answer
-that no longer qualifies is refused for good. Once the first part of a long
+that no longer qualifies is refused for good. The check ends just before the
+send is reserved and written: a second chat enabled in that gap, normally
+milliseconds, does not stop that one send. Once the first part of a long
 answer has left, the rest follows.
 
 The first time is kept in
-`$ORKESTR_V2_HOME/whatsapp-host-result-answers-since`. A damaged record, or a
-path that is not a regular file, turns these answers off with
-`ALERT whatsapp_egress_host_result_answers_off`; it is never replaced. Do not
-delete it: the next start records a new, later time.
+`$ORKESTR_V2_HOME/whatsapp-host-result-answers-since`. Core writes it when it
+starts to serve the route, so a start that fails earlier leaves none. It holds
+for one cut: a return to Legacy removes it, and the next cut records a new
+time. A damaged record, or a path that is not a regular file, turns these
+answers off with `ALERT whatsapp_egress_host_result_answers_off` until WhatsApp
+returns to Legacy. Do not delete it by hand: the next start records a new,
+later time.
 
 ### Handing WhatsApp back to Legacy
 

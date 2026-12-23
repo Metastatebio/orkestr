@@ -1690,7 +1690,7 @@ async fn the_supervisor_restarts_a_dead_producer_and_ends_with_its_sender() {
         "fence".into(),
         CUT,
         h.pki.path("exports"),
-        &h.pki.dir,
+        h.pki.dir.clone(),
         BTreeMap::new(),
     );
     shared

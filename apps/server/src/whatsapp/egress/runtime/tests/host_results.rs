@@ -353,11 +353,30 @@ async fn a_host_result_answer_is_sent_once_and_nothing_old_is() {
     wait_send_text(&h, "Answer during the restart.").await;
     route.shutdown().await;
 
-    // An older release under the Core route missed an answer and recorded no
-    // start; the first start with these answers does not send it.
+    // An older release under the Core route recorded no start. Starts that
+    // fail before Core serves record none either, so the first one that
+    // serves sends nothing it finds.
+    std::fs::remove_file(h.pki.path(since::FILE)).unwrap();
+    let options = || EgressOptions {
+        credential: None,
+        export_root: h.pki.path("exports"),
+        home: h.pki.dir.clone(),
+        app: None,
+    };
+    let path = h.pki.path("route.json");
+    let started =
+        WhatsAppRoute::start_with_egress(h.store.clone(), &path, LeafHandle::default(), options())
+            .await;
+    assert!(started.egress().is_none(), "no egress credential");
+    started.shutdown().await;
+    std::fs::rename(h.pki.path("core.key"), h.pki.path("away.key")).unwrap();
+    let started = h.start().await;
+    assert!(!started.listening(), "no listener key");
+    started.shutdown().await;
+    std::fs::rename(h.pki.path("away.key"), h.pki.path("core.key")).unwrap();
+    assert!(!h.pki.path(since::FILE).exists());
     deep.result(&run).await;
     deep.answer("Answer an older release missed.").await;
-    std::fs::remove_file(h.pki.path(since::FILE)).unwrap();
     for marker in ["marker-one", "marker-two"] {
         let route = h.start().await;
         wait_authority(&route).await;
@@ -429,7 +448,7 @@ async fn a_queued_host_result_answer_is_refused_once_it_no_longer_qualifies() {
                 .await
                 .unwrap();
                 std::fs::remove_file(&since).unwrap();
-                since::read_or_record(&h.pki.dir, 1).unwrap();
+                since::read_or_record(&h.pki.dir, CUT, 1).unwrap();
             }
             "second_chat" => {
                 second_chat(&h, "whatsapp_ingress_bindings").await;
@@ -470,8 +489,13 @@ async fn a_handback_seals_host_result_answers_without_leaving_one_pending() {
     wait_send_text(&h, "Queued task answer.").await;
     route.shutdown().await;
 
+    assert!(h.pki.path(since::FILE).exists());
     h.select("legacy");
     let legacy = h.start().await;
+    assert!(
+        !h.pki.path(since::FILE).exists(),
+        "the next cut records its own start"
+    );
     let inventory = sealed(&h).await.expect("sealed");
     assert_eq!(inventory.receipts.len(), 2);
     let mut dispositions: Vec<_> = inventory.receipts.iter().map(|r| &r.disposition).collect();

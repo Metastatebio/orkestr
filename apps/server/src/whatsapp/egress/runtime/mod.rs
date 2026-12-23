@@ -20,7 +20,7 @@ mod authority;
 mod dispatch;
 mod footer;
 mod produce;
-mod since;
+pub(crate) mod since;
 #[cfg(test)]
 mod tests;
 
@@ -86,8 +86,11 @@ pub struct EgressShared {
     /// The export cut the routes are granted for (the handover's generation).
     cut_generation: i64,
     export_root: PathBuf,
-    /// See [`since`]; `None` when it could not be read or recorded.
-    host_answers_since_ms: Option<i64>,
+    /// Core's home directory, which keeps the record of [`since`].
+    home: PathBuf,
+    /// See [`since`]; `None` until Core serves the route, and when it could
+    /// not be read or recorded.
+    host_answers_since_ms: RwLock<Option<i64>>,
     /// Every manifest binding and its conversation. Only these get a route.
     bindings: RwLock<BTreeMap<String, ConversationId>>,
     authority: RwLock<Option<Arc<EgressAuthority>>>,
@@ -107,26 +110,16 @@ impl EgressShared {
         fence: String,
         cut_generation: i64,
         export_root: PathBuf,
-        home: &Path,
+        home: PathBuf,
         bindings: BTreeMap<String, ConversationId>,
     ) -> EgressHandle {
-        let now_ms = std::time::SystemTime::now()
-            .duration_since(std::time::UNIX_EPOCH)
-            .map_or(0, |elapsed| elapsed.as_millis() as i64);
-        let host_answers_since_ms = since::read_or_record(home, now_ms)
-            .inspect_err(|error| {
-                eprintln!(
-                    "ALERT whatsapp_egress_host_result_answers_off reason={:?}",
-                    error.kind()
-                )
-            })
-            .ok();
         Arc::new(Self {
             account: account.to_owned(),
             fence,
             cut_generation,
             export_root,
-            host_answers_since_ms,
+            home,
+            host_answers_since_ms: RwLock::new(None),
             bindings: RwLock::new(bindings),
             authority: RwLock::new(None),
             producer_stats: ProducerStats::default(),
@@ -155,7 +148,7 @@ impl EgressShared {
 
     /// The time from which answers to host results are sent.
     pub fn host_answers_since_ms(&self) -> Option<i64> {
-        self.host_answers_since_ms
+        *self.host_answers_since_ms.read().unwrap()
     }
 
     /// The producer's store work so far.
@@ -201,7 +194,23 @@ impl EgressShared {
         self.authority.read().unwrap().clone()
     }
 
+    /// Core serves the route from here on: every earlier step of the start
+    /// (listener, cut, credential, lease, grants) succeeded.
     pub(crate) fn install(&self, authority: Option<Arc<EgressAuthority>>) {
+        if authority.is_some() {
+            let since = since::read_or_record(
+                &self.home,
+                self.cut_generation,
+                crate::deploy_drain::now_ms(),
+            )
+            .inspect_err(|error| {
+                eprintln!(
+                    "ALERT whatsapp_egress_host_result_answers_off reason={:?}",
+                    error.kind()
+                )
+            });
+            *self.host_answers_since_ms.write().unwrap() = since.ok();
+        }
         *self.authority.write().unwrap() = authority;
     }
 

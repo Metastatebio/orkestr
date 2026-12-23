@@ -114,6 +114,9 @@ impl<'a> ReplyTransport<'a> {
         id: &str,
         write: impl FnOnce(&[u8]) -> io::Result<()>,
     ) -> Result<io::Result<()>> {
+        // Known limit: this read ends before the attempt is reserved and
+        // written. A second chat enabled, or an age limit passed, in between
+        // (normally milliseconds) does not stop this one send.
         self.admit_send(id).await?;
         let pending = self
             .producer_store

@@ -1,10 +1,12 @@
 //! When this Core home first sent answers to host tool results.
 //!
 //! Answers to results admitted earlier were missed by older releases and are
-//! not sent later, all at once. The record is written once, when a Core route
-//! first starts, and read at every later start. Anything but one complete
-//! record in a regular file is an error: the caller then sends no such
-//! answer, and the file is never replaced.
+//! not sent later, all at once. The record is written when Core first serves
+//! a cut, never by a start that fails before that, and read at every later
+//! start under the same cut. Another cut gets a new time, and a return to
+//! Legacy removes the record. Anything but one complete record in a regular
+//! file is an error: the caller then sends no such answer, and Core does not
+//! replace the file.
 use rustix::fs::OFlags;
 use sha2::{Digest, Sha256};
 use std::io::{Error, ErrorKind, Read, Result, Write};
@@ -15,21 +17,25 @@ pub(super) const FILE: &str = "whatsapp-host-result-answers-since";
 const FORMAT: &str = "orkestr-host-result-answers-since-v1";
 const MAX_RECORD: u64 = 256;
 
-/// `<format> <milliseconds> <SHA-256 of both>` and a newline.
-fn record(since_ms: i64) -> String {
-    let body = format!("{FORMAT} {since_ms}");
+/// `<format> <cut generation> <milliseconds> <SHA-256 of the rest>` and a
+/// newline.
+fn record(cut: i64, since_ms: i64) -> String {
+    let body = format!("{FORMAT} {cut} {since_ms}");
     format!("{body} {:x}\n", Sha256::digest(body.as_bytes()))
 }
 
-/// The recorded time in milliseconds, recording `now_ms` when there is none.
-pub(super) fn read_or_record(home: &Path, now_ms: i64) -> Result<i64> {
+/// The time recorded for `cut` in milliseconds, recording `now_ms` when there
+/// is none or it belongs to another cut.
+pub(super) fn read_or_record(home: &Path, cut: i64, now_ms: i64) -> Result<i64> {
     if !home.is_absolute() {
         return Err(Error::from(ErrorKind::InvalidInput));
     }
     let path = home.join(FILE);
     match read(&path) {
+        Ok((recorded, since_ms)) if recorded == cut => return Ok(since_ms),
+        Ok(_) => {}
         Err(error) if error.kind() == ErrorKind::NotFound => {}
-        found => return found,
+        Err(error) => return Err(error),
     }
     let temporary = home.join(format!(".{FILE}-{}", uuid::Uuid::new_v4()));
     let written = std::fs::OpenOptions::new()
@@ -38,21 +44,34 @@ pub(super) fn read_or_record(home: &Path, now_ms: i64) -> Result<i64> {
         .mode(0o600)
         .open(&temporary)
         .and_then(|mut file| {
-            file.write_all(record(now_ms).as_bytes())?;
+            file.write_all(record(cut, now_ms).as_bytes())?;
             file.sync_all()
         })
-        // A link never replaces a record another start wrote first.
-        .and_then(|()| match std::fs::hard_link(&temporary, &path) {
-            Err(error) if error.kind() != ErrorKind::AlreadyExists => Err(error),
-            _ => Ok(()),
-        });
-    let _ = std::fs::remove_file(&temporary);
+        .and_then(|()| std::fs::rename(&temporary, &path));
+    if written.is_err() {
+        let _ = std::fs::remove_file(&temporary);
+    }
     written?;
     std::fs::File::open(home)?.sync_all()?;
-    read(&path)
+    match read(&path)? {
+        (recorded, since_ms) if recorded == cut => Ok(since_ms),
+        _ => Err(Error::from(ErrorKind::InvalidData)),
+    }
 }
 
-fn read(path: &Path) -> Result<i64> {
+/// Forget the record when Legacy takes the route back.
+pub(crate) fn clear(home: &Path) -> Result<()> {
+    if !home.is_absolute() {
+        return Ok(());
+    }
+    match std::fs::remove_file(home.join(FILE)) {
+        Err(error) if error.kind() == ErrorKind::NotFound => Ok(()),
+        Err(error) => Err(error),
+        Ok(()) => std::fs::File::open(home)?.sync_all(),
+    }
+}
+
+fn read(path: &Path) -> Result<(i64, i64)> {
     let damaged = || Error::from(ErrorKind::InvalidData);
     // Without NONBLOCK, opening a FIFO would wait for a writer.
     let flags = OFlags::NOFOLLOW | OFlags::NONBLOCK | OFlags::CLOEXEC;
@@ -66,11 +85,13 @@ fn read(path: &Path) -> Result<i64> {
     let mut raw = Vec::new();
     file.take(MAX_RECORD + 1).read_to_end(&mut raw)?;
     let text = String::from_utf8(raw).map_err(|_| damaged())?;
-    text.split(' ')
-        .nth(1)
-        .and_then(|since| since.parse().ok())
-        .filter(|since| *since > 0 && record(*since) == text)
-        .ok_or_else(damaged)
+    let mut fields = text.split(' ').skip(1).map(str::parse::<i64>);
+    match (fields.next(), fields.next()) {
+        (Some(Ok(cut)), Some(Ok(since_ms))) if since_ms > 0 && record(cut, since_ms) == text => {
+            Ok((cut, since_ms))
+        }
+        _ => Err(damaged()),
+    }
 }
 
 #[cfg(test)]
@@ -84,27 +105,28 @@ mod tests {
     }
 
     #[test]
-    fn the_first_time_stays() {
+    fn the_first_time_of_a_cut_stays_until_the_next_cut_or_legacy() {
         let home = home();
-        assert_eq!(
-            read_or_record(&home, 1_798_000_000_000).unwrap(),
-            1_798_000_000_000
-        );
-        assert_eq!(
-            read_or_record(&home, 1_799_000_000_000).unwrap(),
-            1_798_000_000_000
-        );
+        let (first, later) = (1_798_000_000_000, 1_799_000_000_000);
+        assert_eq!(read_or_record(&home, 7, first).unwrap(), first);
+        assert_eq!(read_or_record(&home, 7, later).unwrap(), first);
+        assert_eq!(read_or_record(&home, 8, later).unwrap(), later);
+        assert_eq!(read_or_record(&home, 8, later + 1).unwrap(), later);
         assert_eq!(std::fs::read_dir(&home).unwrap().count(), 1);
+        clear(&home).unwrap();
+        clear(&home).unwrap();
+        assert_eq!(read_or_record(&home, 8, later + 2).unwrap(), later + 2);
         std::fs::remove_dir_all(&home).unwrap();
-        assert!(read_or_record(&home, 1).is_err());
-        assert!(read_or_record(Path::new(""), 1).is_err());
+        assert!(read_or_record(&home, 7, 1).is_err());
+        assert!(read_or_record(Path::new(""), 7, 1).is_err());
+        clear(Path::new("")).unwrap();
     }
 
     #[test]
     fn every_damaged_record_is_an_error_and_stays() {
         let home = home();
         let path = home.join(FILE);
-        let whole = record(1_798_000_000_000);
+        let whole = record(7, 1_798_000_000_000);
         let mut damaged: Vec<String> = (0..whole.len())
             .map(|end| whole[..end].to_owned())
             .collect();
@@ -113,12 +135,12 @@ mod tests {
             format!("{whole}{whole}"),
             format!("{whole}{}", " ".repeat(4096)),
             "1798000000000\n".to_owned(),
-            record(-5),
+            record(7, -5),
         ]);
         for text in damaged {
             std::fs::write(&path, &text).unwrap();
             assert!(
-                read_or_record(&home, 1_799_000_000_000).is_err(),
+                read_or_record(&home, 7, 1_799_000_000_000).is_err(),
                 "{text:?}"
             );
             assert_eq!(std::fs::read_to_string(&path).unwrap(), text);
@@ -138,14 +160,14 @@ mod tests {
             0,
         )
         .unwrap();
-        assert!(read_or_record(&home, 1).is_err());
+        assert!(read_or_record(&home, 7, 1).is_err());
         std::fs::remove_file(&path).unwrap();
         std::fs::create_dir(&path).unwrap();
-        assert!(read_or_record(&home, 1).is_err());
+        assert!(read_or_record(&home, 7, 1).is_err());
         std::fs::remove_dir(&path).unwrap();
-        std::fs::write(home.join("elsewhere"), record(5)).unwrap();
+        std::fs::write(home.join("elsewhere"), record(7, 5)).unwrap();
         std::os::unix::fs::symlink(home.join("elsewhere"), &path).unwrap();
-        assert!(read_or_record(&home, 1).is_err());
+        assert!(read_or_record(&home, 7, 1).is_err());
         std::fs::remove_dir_all(&home).unwrap();
     }
 }
