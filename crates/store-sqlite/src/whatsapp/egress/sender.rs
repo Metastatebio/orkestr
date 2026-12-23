@@ -420,6 +420,40 @@ impl Store {
     }
 }
 
+/// The name of a file whose upload failed for good, or `None` while the send
+/// may have reached WhatsApp. The provider call must have failed in a session
+/// that is still ready: that session would have seen the server's ACK. An ACK
+/// it could not match to a send around the failure keeps the file uncertain,
+/// and so do a timed-out call and a lost connection.
+async fn failed_file_name(
+    tx: &mut sqlx::Transaction<'_, sqlx::Sqlite>,
+    send_id: &str,
+) -> Result<Option<String>> {
+    sqlx::query(
+        "SELECT s.action_json,f.* FROM whatsapp_sends s
+         JOIN whatsapp_send_files f USING(send_id)
+         JOIN whatsapp_sender_accounts a USING(account_id)
+         JOIN whatsapp_send_attempts t ON t.send_id=s.send_id
+         JOIN whatsapp_send_evidence e ON e.attempt_id=t.attempt_id AND e.kind='failure'
+         WHERE s.send_id=? AND s.evidence_conflict=0
+           AND a.state='ready' AND a.epoch=t.sender_epoch
+           AND t.attempt_number=(SELECT max(attempt_number) FROM whatsapp_send_attempts
+                                 WHERE send_id=s.send_id)
+           AND json_extract(e.observation_json,'$.code') IN ('transport_unavailable','provider_rejected')
+           AND NOT EXISTS(SELECT 1 FROM whatsapp_send_evidence ack
+               WHERE ack.account_id=s.account_id AND ack.chat_id=s.chat_id
+                 AND ack.kind='provider_ack' AND ack.outcome!='unknown' AND ack.attempt_id IS NULL
+                 AND ack.received_ms BETWEEN t.created_ms AND e.received_ms+60000)
+         LIMIT 1",
+    )
+    .bind(send_id)
+    .fetch_optional(&mut **tx)
+    .await
+    .map_err(db)?
+    .map(|row| super::queue::source_file_name(&row))
+    .transpose()
+}
+
 async fn record_unknown_releases(
     tx: &mut sqlx::Transaction<'_, sqlx::Sqlite>,
     binding: Option<&str>,
@@ -438,7 +472,19 @@ async fn record_unknown_releases(
     .map_err(db)?;
     let now = crate::conversation_resources::now_ms().max(1);
     for row in rows {
-        let key = format!("unknown-released:{}", row.get::<&str, _>("send_id"));
+        let send_id: &str = row.get("send_id");
+        let key = format!("unknown-released:{send_id}");
+        let (post_key, text) = match failed_file_name(tx, send_id).await? {
+            Some(name) => (
+                format!("{}{send_id}", super::FILE_NOT_SENT_POST),
+                super::file_not_sent_line(&name, super::FILE_SEND_FAILED),
+            ),
+            None => (
+                key.clone(),
+                "WhatsApp could not confirm one earlier reply. Later replies can continue."
+                    .to_owned(),
+            ),
+        };
         sqlx::query(
             "INSERT INTO whatsapp_send_evidence(evidence_id,account_id,chat_id,observed_epoch,
               attempt_id,kind,outcome,observation_json,observed_ms,received_ms)
@@ -457,8 +503,8 @@ async fn record_unknown_releases(
             tx,
             row.get("owner_id"),
             row.get("conversation_id"),
-            &key,
-            "WhatsApp could not confirm one earlier reply. Later replies can continue.",
+            &post_key,
+            &text,
             now,
         )
         .await

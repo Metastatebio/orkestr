@@ -10,12 +10,13 @@
 //! go after all: Core has no copy of it, or its send failed
 //! [`FILE_ATTEMPTS`] times. [`relay_skip`] makes that decision from the file
 //! send's evidence and [`not_sent_output`] is the message, queued once under
-//! `<file send>:not-sent`.
+//! `<file send>:not-sent`. A file whose upload failed inside WhatsApp Web is
+//! named when the Store releases its unconfirmed send.
 
 use super::kinds;
 use super::producer::Output;
 use super::text::py_strip;
-use crate::whatsapp::automatic_reply_transport::file_part;
+use crate::whatsapp::automatic_reply_transport::{file_part, sent_length};
 use orkestr_v2_application::runtime::{Result, RuntimeStoreError};
 use orkestr_v2_contracts::{
     AttachmentManifest, AttachmentReference, AttachmentState, ConversationId, OwnerId,
@@ -37,17 +38,14 @@ pub const UNAVAILABLE: &str = "unavailable";
 pub const PAUSED: &str = "sending files is paused";
 pub const NO_FILES: &str = "this chat takes no files";
 pub const TOO_MANY: &str = "more than 8 files";
-pub const SEND_FAILED: &str = "could not be sent";
+pub use orkestr_v2_store_sqlite::whatsapp_egress::{
+    file_not_sent_line as not_sent_line, FILE_SEND_FAILED as SEND_FAILED,
+};
 /// Media type of a file whose own type is missing or malformed.
 pub const FALLBACK_TYPE: &str = "application/octet-stream";
 
 const MARKER_START: &str = "[orkestr-attachment manifest=";
 const NIL: &str = "00000000-0000-0000-0000-000000000000";
-
-/// `Not sent on WhatsApp: <name> (<reason>). It is in the Orkestr app.`
-pub fn not_sent_line(name: &str, reason: &str) -> String {
-    format!("Not sent on WhatsApp: {name} ({reason}). It is in the Orkestr app.")
-}
 
 /// One marker line: lowercase IDs and its optional `name="…"`.
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -234,7 +232,7 @@ fn descriptor(
     {
         return Err(UNAVAILABLE);
     }
-    if reference.byte_length > MAX_BYTES {
+    if sent_length(reference) > MAX_BYTES {
         return Err(TOO_LARGE);
     }
     Ok(Descriptor {
@@ -299,7 +297,7 @@ pub async fn prepare(
                     name = Some(found.filename.clone());
                 }
                 if let Ok(file) = &outcome {
-                    if total + file.reference.byte_length > MAX_BYTES {
+                    if total + sent_length(&file.reference) > MAX_BYTES {
                         outcome = Err(TOO_LARGE);
                     } else if !staging.exported(&file.reference).await {
                         outcome = Err(UNAVAILABLE);
@@ -309,7 +307,7 @@ pub async fn prepare(
         }
         match outcome {
             Ok(file) => {
-                total += file.reference.byte_length;
+                total += sent_length(&file.reference);
                 files.push(file);
             }
             Err(reason) => {

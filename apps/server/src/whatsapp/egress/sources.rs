@@ -20,7 +20,8 @@ use orkestr_v2_contracts::{
     ConversationId, ConversationPost, ConversationSettings, OwnerId, RenderedReply,
 };
 use orkestr_v2_store_sqlite::{
-    whatsapp_egress::SendScope, AutomaticReplyProducer, PostListing, Store,
+    whatsapp_egress::{SendScope, FILE_NOT_SENT_POST},
+    AutomaticReplyProducer, PostListing, Store,
 };
 use std::sync::Arc;
 use std::time::Duration;
@@ -468,7 +469,14 @@ impl Binding<'_> {
                 self.routine,
                 goals.as_deref(),
             );
-            if !self.queue(self.pseudo_timer_output(kind, &export)?).await? {
+            let mut output = self.pseudo_timer_output(kind, &export)?;
+            if kind.id == "post_operator" && post.request_key.starts_with(FILE_NOT_SENT_POST) {
+                // The same bare line as for a file refused before its upload.
+                if let Some(output) = &mut output {
+                    output.parts = vec![post.text.clone()];
+                }
+            }
+            if !self.queue(output).await? {
                 report.fenced = true;
                 return Ok(report);
             }

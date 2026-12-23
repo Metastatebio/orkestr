@@ -6,7 +6,7 @@ use crate::whatsapp::egress::{
     reply_files::{not_sent_output, relay_skip, FileEvidence},
     work_notices,
 };
-use orkestr_v2_contracts::{whatsapp_transport::SendAction, CONVERSATION_POST_PAGE_MAX};
+use orkestr_v2_contracts::CONVERSATION_POST_PAGE_MAX;
 use orkestr_v2_store_sqlite::{
     whatsapp_egress::{parse_effect, SendMetadata},
     PostListing,
@@ -108,24 +108,15 @@ impl ReplyTransport<'_> {
         send: &str,
         attempt: &str,
     ) -> Result<()> {
-        let Some(action) = self
+        let Some(name) = self
             .store
-            .whatsapp_unsent_file_action(&self.peer, scope, send, attempt)
+            .whatsapp_unsent_file_name(&self.peer, scope, send, attempt)
             .await?
         else {
             return Ok(());
         };
-        let action: SendAction =
-            serde_json::from_str(&action).map_err(|_| RuntimeStoreError::Conflict)?;
-        let SendAction::Message {
-            attachment: Some(file),
-            ..
-        } = action
-        else {
-            return Err(RuntimeStoreError::Conflict);
-        };
         if let Some(reason) = relay_skip(FileEvidence::Refused) {
-            let output = not_sent_output(send, Some(&file.filename), reason);
+            let output = not_sent_output(send, Some(&name), reason);
             producer::enqueue(
                 self.producer_store,
                 self.credential,

@@ -1,4 +1,4 @@
-use super::*;
+use super::{svg_archive, *};
 use orkestr_v2_contracts::whatsapp_transport::{Attachment, MediaKind, SendAction};
 use orkestr_v2_contracts::{
     agent_attachment_ref, AttachmentReference, AttachmentState, AGENT_ATTACHMENT_FILES_MAX,
@@ -59,7 +59,7 @@ pub(crate) async fn stage_files(
             .find(|item| item.reference_id == reference && item.state == AttachmentState::Available)
             .filter(|item| item.is_valid() && item.byte_length > 0)
             .ok_or(RuntimeStoreError::Fenced)?;
-        *total += item.byte_length;
+        *total += sent_length(&item);
         if *total > MAX_BINARY as u64 {
             return Err(RuntimeStoreError::InvalidInput);
         }
@@ -71,25 +71,53 @@ pub(crate) async fn stage_files(
 /// The file part of the Core attachment `item` of `conversation`, after its
 /// delivery copy in `export_root` matched its size and digest. `effect` is the
 /// output's durable effect; the content reference is stable across replay.
+/// An SVG goes as a ZIP document ([`svg_archive`]).
 pub(crate) fn file_part(
     export_root: &Path,
     effect: &str,
     conversation: &ConversationId,
     item: &AttachmentReference,
 ) -> Result<ReplyPart> {
-    let (attachment, file) = file_envelope(effect, conversation, item)?;
-    verified_export(export_root, &file, &attachment, true)?;
+    let (mut attachment, mut file) = file_envelope(effect, conversation, item)?;
+    let bytes = verified_export(export_root, &file, &attachment, true)?;
+    if svg_archive::needed(item) {
+        as_archive(&bytes, &mut attachment, &mut file)?;
+    }
     message(String::new(), Some(attachment), Some(file))
 }
 
 /// Build the send part after the delivery copy was verified during rendering.
+/// Only an SVG is read again, for the digest of its archive.
 pub(crate) fn prepared_file_part(
+    export_root: Option<&Path>,
     effect: &str,
     conversation: &ConversationId,
     item: &AttachmentReference,
 ) -> Result<ReplyPart> {
+    if svg_archive::needed(item) {
+        let root = export_root.ok_or(RuntimeStoreError::Fenced)?;
+        return file_part(root, effect, conversation, item);
+    }
     let (attachment, file) = file_envelope(effect, conversation, item)?;
     message(String::new(), Some(attachment), Some(file))
+}
+
+/// Describe the archive of `source` in place of the file itself. The object
+/// key keeps naming the delivery copy the archive is built from.
+fn as_archive(source: &[u8], attachment: &mut Attachment, file: &mut FileCustody) -> Result<()> {
+    let archive = svg_archive::archive(&attachment.filename, source);
+    file.byte_length = i64::try_from(archive.len()).map_err(|_| RuntimeStoreError::InvalidInput)?;
+    file.sha256 = format!("{:x}", Sha256::digest(&archive));
+    attachment.filename.push_str(".zip");
+    attachment.media_type = svg_archive::MEDIA_TYPE.into();
+    attachment.media_kind = MediaKind::Document;
+    attachment.size_bytes = decimal(file.byte_length)?;
+    attachment.sha256 = file
+        .sha256
+        .clone()
+        .try_into()
+        .map_err(|_| RuntimeStoreError::InvalidInput)?;
+    Ok(())
 }
 
 fn file_envelope(
@@ -166,7 +194,8 @@ fn message(
     Ok(ReplyPart { action_json, file })
 }
 
-/// Read the owner-scoped Core export and verify bytes before handing them to the leaf.
+/// Read the owner-scoped Core export and verify bytes before handing them to
+/// the leaf. An archived SVG is built again from its verified delivery copy.
 pub(super) fn verified_export(
     root: &Path,
     custody: &FileCustody,
@@ -177,17 +206,38 @@ pub(super) fn verified_export(
         .object_key
         .split_once('/')
         .ok_or(RuntimeStoreError::Fenced)?;
+    let archived = custody.archived_sha256();
+    let source_name = custody.source_name(&attachment.filename);
+    let digest = archived.unwrap_or(&custody.sha256);
+    let length = match archived {
+        Some(_) => custody.byte_length - svg_archive::overhead(source_name) as i64,
+        None => custody.byte_length,
+    };
     let directory = Uuid::parse_str(directory)
         .map_err(|_| RuntimeStoreError::Fenced)?
         .to_string();
-    let name = format!(
-        "{}{}",
-        attachment.sha256.as_str(),
-        crate::message_attachments::extension(&attachment.media_type, &attachment.filename)
-    );
-    if name != file_name
+    // An archive no longer carries the media type that named its source, so
+    // the recorded name must be the digest and a plain extension.
+    let named = match archived {
+        Some(digest) => file_name.strip_prefix(digest).is_some_and(|extension| {
+            extension
+                .bytes()
+                .all(|byte| byte == b'.' || byte.is_ascii_alphanumeric())
+        }),
+        None => {
+            file_name
+                == format!(
+                    "{digest}{}",
+                    crate::message_attachments::extension(
+                        &attachment.media_type,
+                        &attachment.filename
+                    )
+                )
+        }
+    };
+    if !named
         || attachment.sha256.as_str() != custody.sha256
-        || !(1..=MAX_BINARY as i64).contains(&custody.byte_length)
+        || !(1..=MAX_BINARY as i64).contains(&length)
     {
         return Err(RuntimeStoreError::Fenced);
     }
@@ -199,7 +249,7 @@ pub(super) fn verified_export(
     let mut source = std::fs::File::from(
         openat(
             &dir,
-            name,
+            file_name,
             OFlags::RDONLY | OFlags::NOFOLLOW | OFlags::NONBLOCK | OFlags::CLOEXEC,
             Mode::empty(),
         )
@@ -208,17 +258,15 @@ pub(super) fn verified_export(
     let metadata = source
         .metadata()
         .map_err(|_| RuntimeStoreError::Unavailable)?;
-    if !metadata.is_file() || metadata.len() != custody.byte_length as u64 {
+    if !metadata.is_file() || metadata.len() != length as u64 {
         return Err(RuntimeStoreError::Fenced);
     }
-    let mut bytes = Vec::with_capacity(custody.byte_length as usize);
+    let mut bytes = Vec::with_capacity(length as usize);
     (&mut source)
-        .take(custody.byte_length as u64 + 1)
+        .take(length as u64 + 1)
         .read_to_end(&mut bytes)
         .map_err(|_| RuntimeStoreError::Unavailable)?;
-    if bytes.len() as i64 != custody.byte_length
-        || format!("{:x}", Sha256::digest(&bytes)) != custody.sha256
-    {
+    if bytes.len() as i64 != length || format!("{:x}", Sha256::digest(&bytes)) != digest {
         return Err(RuntimeStoreError::Fenced);
     }
     if sync {
@@ -228,6 +276,13 @@ pub(super) fn verified_export(
         std::fs::File::from(dir)
             .sync_all()
             .map_err(|_| RuntimeStoreError::Unavailable)?;
+    }
+    if archived.is_some() {
+        let archive = svg_archive::archive(source_name, &bytes);
+        if format!("{:x}", Sha256::digest(&archive)) != custody.sha256 {
+            return Err(RuntimeStoreError::Fenced);
+        }
+        return Ok(archive);
     }
     Ok(bytes)
 }
