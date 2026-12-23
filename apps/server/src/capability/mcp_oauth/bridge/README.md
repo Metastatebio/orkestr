@@ -53,6 +53,12 @@ optional `assistant_author_ids` and `label`. The OAuth grant must explicitly
 include the requested account. The bridge health response must confirm the
 expected identity and read-only operation.
 
+The native account's record starts at its newest WhatsApp cut, reported as
+`recordsSince`. `coverage` is never `complete` for a `since` before it, and
+`completeAfter` is never earlier. An account without a cut reports
+`known: false`, `complete: false` and null times. The answer can still list
+older messages that Core received under an earlier cut.
+
 To compare both complete discovery arrays again, run
 `node tests/check_v1_mcp_schemas.mjs /path/to/legacy-checkout`
 with dependencies installed from that checkout's lockfile. Tests use synthetic

@@ -11,7 +11,7 @@ pub(crate) use german::Config as GermanConfig;
 const ORKESTR:&[&str]=&[
     "Messages the Orkestr number admitted in WhatsApp groups bound to your threads, from the participants you listed for each group. Your own messages and the Orkestr number's replies are not incoming and are left out.",
     "Messages from unlisted group members are dropped by the relay before anything is recorded and cannot be read here; 1:1 chats with the Orkestr number are not recorded.",
-    "The record starts at recordsSince and nothing is deleted from it. Times are WhatsApp's message times (1 s precision).",
+    "The record starts at recordsSince, when WhatsApp moved to this service. Earlier messages are missing or incomplete here: finding none before recordsSince does not mean that none were sent. If recordsSince is null, the coverage is unknown. Times are WhatsApp's message times (1 s precision).",
     "Media is reported by type only: nothing is downloaded and no media link is given.",
 ];
 const GERMAN:&[&str]=&[
@@ -198,7 +198,7 @@ pub(super) async fn read(cx: &Call, p: &Principal, input: &Value) -> Result<Valu
     let mut available = false;
     let mut floor = since - 1;
     let mut newest = None;
-    let mut oldest = None;
+    let mut records_since = None;
     if let (Some(key), Some(transport)) = (&config.whatsapp_ref_key, &config.whatsapp_account_id) {
         if account == "orkestr" {
             let key = hmac::Key::new(hmac::HMAC_SHA256, &decode_key(key).ok_or("bridge_error")?);
@@ -231,7 +231,12 @@ pub(super) async fn read(cx: &Call, p: &Principal, input: &Value) -> Result<Valu
                 .map_err(|_| "bridge_error")?;
             available = true;
             newest = rows.first().map(|row| row.observed_ms);
-            oldest = rows.last().map(|row| row.observed_ms);
+            records_since = cx
+                .state
+                .store
+                .mcp_whatsapp_records_since(transport)
+                .await
+                .map_err(|_| "bridge_error")?;
             if rows.len() > 10_000 {
                 floor = rows[9_999].observed_ms;
                 if cursor.as_ref().is_some_and(|cursor| floor > cursor.w) {
@@ -307,7 +312,10 @@ pub(super) async fn read(cx: &Call, p: &Principal, input: &Value) -> Result<Valu
                     "text":(!text.is_empty()).then(||String::from_utf16_lossy(&text[..text.len().min(4000)])),"textTruncated":text.len()>4000
                 })));
             }
-            coverage = json!({"source":"orkestr_relay_journal","complete":floor<since,"completeAfter":iso(floor.max(since)),
+            // Without a cut nothing proves where the record starts.
+            let complete_after = records_since.map(|start| start.max(floor).max(since));
+            coverage = json!({"source":"orkestr_relay_journal","complete":floor<since && complete_after==Some(since),
+                "completeAfter":complete_after.and_then(iso),"known":records_since.is_some(),
                 "groupsInScope":if chat.is_some(){1}else{still_visible.len()}});
         }
     }
@@ -335,7 +343,7 @@ pub(super) async fn read(cx: &Call, p: &Principal, input: &Value) -> Result<Valu
     };
     let accounts:Vec<_>=["orkestr","german"].into_iter().filter(|name|p.grant.whatsapp_read.iter().any(|allowed|allowed==name))
         .map(|name|if name==account && available {
-            json!({"account":name,"label":"Orkestr","state":"available","source":"orkestr_relay_journal","recordsSince":oldest.and_then(iso),
+            json!({"account":name,"label":"Orkestr","state":"available","source":"orkestr_relay_journal","recordsSince":records_since.and_then(iso),
                 "lastRecordedAt":newest.and_then(iso),"lastRecordedAgeSeconds":newest.map(|t|(now-t).max(0)/1000),
                 "staleAfterSeconds":600,"stale":newest.is_none_or(|t|now-t>600_000)})
         } else {json!({"account":name,"state":"not_connected","reason":"not_enrolled"})}).collect();
