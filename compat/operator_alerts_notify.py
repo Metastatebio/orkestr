@@ -1,6 +1,8 @@
 """Notify-side alert policy and handoff. This module never contacts Core."""
+import fcntl
 from hashlib import sha256
 import json
+import os
 from pathlib import Path
 import re
 import tempfile
@@ -8,8 +10,7 @@ import time
 from urllib.parse import urlsplit
 
 SPOOL = Path("/var/lib/orkestr-operator-alerts/spool")
-JOB_MAX = 2 * 1024 * 1024
-QUEUE_MAX = 64
+SPOOL_MAX = 500
 CASE = re.compile(r"#?C-[0-9]{1,29}")
 
 
@@ -107,30 +108,32 @@ def event(item, rules=(), rules_source=None):
     return result
 
 
-def jobs(directory):
-    return sorted((*directory.glob("*.json"), *directory.glob("*.retry-*")))
+class SpoolFull(ValueError):
+    """Nothing was stored: the Inbox misses these events."""
 
 
 def queue(items, rules=(), rules_source=None):
-    """Publish a bounded, best-effort batch for the independent path unit."""
-    if not items:
-        return
-    if len(jobs(SPOOL)) >= QUEUE_MAX:
-        raise ValueError("alerts spool full")
-    # Interrupted writes stay outside the watched directory.
-    with tempfile.NamedTemporaryFile(mode="w", dir=SPOOL.parent, delete=False, encoding="utf-8") as file:
-        temporary = Path(file.name)
-        try:
-            file.write("[")
-            size = 2
-            for index, item in enumerate(items):
-                data = json.dumps(event(item, rules, rules_source), separators=(",", ":"))
-                size += len(data) + bool(index)
-                if size > JOB_MAX:
-                    raise ValueError("alerts spool job exceeds size limit")
-                file.write(("," if index else "") + data)
-            file.write("]")
-            file.close()
-            temporary.rename(SPOOL / f"{time.time_ns():020d}-{temporary.name}.json")
-        finally:
-            temporary.unlink(missing_ok=True)
+    """Store one file per event for the sender, which removes it once Core confirmed that event."""
+    with open(SPOOL.parent / "spool.lock", "a") as lock:
+        give_up = time.monotonic() + 2  # a stuck producer must not hold up this one
+        while True:
+            try:
+                fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                break
+            except BlockingIOError:
+                if time.monotonic() > give_up:
+                    raise
+                time.sleep(0.05)
+        if len(os.listdir(SPOOL)) + len(items) > SPOOL_MAX:
+            raise SpoolFull(f"alert spool full ({SPOOL_MAX} events)")
+        for item in items:
+            # Interrupted writes stay outside the watched directory.
+            with tempfile.NamedTemporaryFile(mode="w", dir=SPOOL.parent, delete=False, encoding="utf-8") as file:
+                temporary = Path(file.name)
+                try:
+                    json.dump(event(item, rules, rules_source), file, separators=(",", ":"))
+                    file.flush()
+                    os.fsync(file.fileno())
+                    temporary.rename(SPOOL / f"{time.time_ns():020d}-{temporary.name}.json")
+                finally:
+                    temporary.unlink(missing_ok=True)
