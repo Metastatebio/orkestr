@@ -91,10 +91,10 @@ def tables():
 # Two value sets per placeholder: plain ASCII, and non-ASCII with an int in a
 # `%s` slot or a negative int. Set two also carries an unused extra key.
 VALUES = (
-    {"reason": "deep_run_failed:provider", "label": "Daily report", "minutes": 17, "attempts": 4,
-     "count": 3, "model": "gpt-x.2", "files": "report.pdf", "owner": "Can", "state": "no run observed"},
-    {"reason": "zaman aşımı — Straße ✓ 🚀", "label": 42, "minutes": -5, "attempts": 0, "count": 1,
-     "model": "claude-ü", "files": "rapor.pdf, Übersicht.xlsx", "owner": "Ayşe Öz", "state": 7,
+    {"cause": " (stopped by a model-capacity error)", "label": "Daily report", "minutes": 17, "attempts": 4,
+     "count": 3, "model": "gpt-x.2", "files": "report.pdf", "owner": "Can"},
+    {"cause": " (zaman aşımı — Straße ✓ 🚀)", "label": 42, "minutes": -5, "attempts": 0, "count": 1,
+     "model": "claude-ü", "files": "rapor.pdf, Übersicht.xlsx", "owner": "Ayşe Öz",
      "unused": "ignored"},
 )
 
@@ -275,10 +275,10 @@ def localize_cases():
 
 
 def refusal_cases():
-    reasons = ["window_refused", "upstream_refused:422", "deep_run_failed:provider", "Zeitüberschreitung — ✓", ""]
-    return [{"lang": lang, "reason": reason, "technical": technical,
-             "text": notices.refusal(lang, reason, technical)}
-            for reason in reasons for technical in (True, False) for lang in notices.LANGUAGES]
+    causes = [" (stopped by a model-capacity error)", " (Zeitüberschreitung — ✓)", ""]
+    return [{"lang": lang, "cause": cause, "technical": technical,
+             "text": notices.refusal(lang, cause, technical)}
+            for cause in causes for technical in (True, False) for lang in notices.LANGUAGES]
 
 
 EN, TR, DE = "Hello, can you please do this?", "Merhaba, bunu yapar mısın?", "Kannst du das bitte machen?"
@@ -342,7 +342,7 @@ REFUSE = [
     dict(name="notice_unknown_template_text", reason="window_refused", text=DE, role="owner",
          notice={"template": "no_such_template", "text": "Plain words, kept as they are."}),
     dict(name="notice_template_values", reason="window_refused", text=TR, role="owner",
-         notice={"template": "activity_missing", "values": {"state": "çalışmıyor", "minutes": 31}}),
+         notice={"template": "activity_missing", "values": {"minutes": 31}}),
     dict(name="capacity_owner_tr", reason="deep_run_failed:provider", text=TR, role="owner",
          model_capacity=True),
     dict(name="capacity_non_deep_reason", reason="window_refused", text=EN, role="owner",

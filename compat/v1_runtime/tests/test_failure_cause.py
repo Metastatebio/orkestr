@@ -65,7 +65,7 @@ class CapacityNoticeTests(Base):
         failure_cause.note(self.data, dict(run_id="second", phase="cancelled"))
         self.assertIsNone(failure_cause.cause(self.data, "deep_run_cancelled"))
 
-    def test_other_provider_classes_keep_the_reason(self):
+    def test_other_provider_classes_show_neither_a_cause_nor_the_code(self):
         for provider, failure in (("claude", "provider"), ("codex", "quota"), ("codex", None)):
             with self.subTest(provider=provider, failure=failure):
                 self.setUp()
@@ -73,7 +73,8 @@ class CapacityNoticeTests(Base):
                 log = self.passes(2)
                 notice, data = self.closed()
                 self.assertNotIn(notices.render("tr", "reason_model_capacity"), notice["text"])
-                self.assertIn(data["refused"]["reason"], notice["text"])
+                self.assertNotIn(data["refused"]["reason"], notice["text"])
+                self.assertNotIn("deep_run", notice["text"])
                 self.assertNotIn("cause=", log)
 
     def test_explicit_capacity_class_is_understood(self):
@@ -95,8 +96,31 @@ class CapacityNoticeTests(Base):
                 self.ledger.refuse(self.data, "deep_run_failed:provider", alert=True)
                 (notice,) = [m for m in self.ledger.messages() if m.get("kind") == "notice"]
                 expected = notices.render(lang, "timer_interrupted", label=text,
-                                          reason=notices.render(lang, "reason_model_capacity"))
+                                          cause=" (%s)" % notices.render(lang, "reason_model_capacity"))
                 self.assertEqual(notice["text"], expected)
+
+    def test_a_lost_run_is_told_in_plain_words_without_its_code(self):
+        """2026-12-23: the owner read "(deep_run_blocked)" in his chat."""
+        for origin in (None, "timer"):
+            for reason in ("deep_run_blocked", "deep_run_lost", "window_refused", "execution_requires_review"):
+                for withheld in ("run_started", None):
+                    for lang in notices.LANGUAGES:
+                        with self.subTest(origin=origin, reason=reason, withheld=withheld, lang=lang):
+                            self.setUp()
+                            self.data.update(text="x")
+                            if origin:
+                                self.data.update(origin=origin, timer=dict(label="Check"))
+                            if withheld:
+                                self.data["retry_withheld"] = withheld
+                            self.ledger.save(self.data)
+                            with self.ledger.connect() as db:
+                                db.execute("INSERT INTO ledger_meta VALUES ('chat_language',?) ON CONFLICT(key) "
+                                           "DO UPDATE SET value=excluded.value", (json.dumps([lang, lang]),))
+                            self.ledger.refuse(self.data, reason)
+                            (notice,) = [m for m in self.ledger.messages() if m.get("kind") == "notice"]
+                            self.assertNotIn(reason, notice["text"])
+                            self.assertNotRegex(notice["text"], r"[a-z]_[a-z]|%\(|\(\)")
+                            self.assertEqual(notice["refusal"], reason, "the machine field keeps the code")
 
     def test_every_language_has_the_wording(self):
         self.assertEqual(notices.render("en", "reason_model_capacity"), "stopped by a model-capacity error")

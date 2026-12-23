@@ -101,7 +101,7 @@ def build():
         {"filename": "report.pdf"}, {"name": "data  set.csv"}, {"filename": "report.pdf"}, {"filename": ""},
         {"filename": "x" * 130}])
     case("many_files", agent, "Files.", files=[{"filename": "f%d.txt" % n} for n in range(10)])
-    case("refusal_notice", owner, "Technical failure (input_expired): this message was not processed.",
+    case("refusal_notice", owner, "A technical problem kept this message from being processed.",
          notice=True, routine=True)
     case("routine_footers", owner, "Reply with footers.", routine=True, footer=True)
     case("footer_without_routine", owner, "Reply with footer.", footer=True)

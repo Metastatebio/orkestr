@@ -803,7 +803,12 @@ from recent owner/member WhatsApp text (`notices.py`, kept as
 `ledger_meta.chat_language`, no text) or the input's own text; anything else
 is English. Wording rules: no blame, no promise nothing keeps, honest about
 what happened. Members of a shared chat get the short `failure` notice; the
-owner (any binding policy) and timers get the technical reason, except that a Deep run stopped by a model-capacity error (Core's closed `provider` class on a Codex run, or `capacity`; kept across a later cancel of the same run, `failure_cause.py`) reads `reason_model_capacity` ("stopped by a model-capacity error") instead of `deep_run_failed:provider`/`deep_run_cancelled`; the code stays in the log (`cause=model_capacity`) and the export's `refusal` field. Templates:
+owner (any binding policy) and timers get a longer one that also says whether
+the task continues by itself. No notice shows a reason code: the code stays in
+the log and the export's `refusal` field. One cause is named, in plain words:
+a Deep run stopped by a model-capacity error (Core's closed `provider` class on
+a Codex run, or `capacity`; kept across a later cancel of the same run,
+`failure_cause.py`; `cause=model_capacity` in the log). Templates:
 `failure`, `failure_owner`, `interrupted_owner` (never retried),
 `timer_failure`, `timer_interrupted`, `reason_model_capacity`, `steered`, `continue`,
 `steer_unknown`, `steer_queued`, `policy`, `deep_heartbeat`,

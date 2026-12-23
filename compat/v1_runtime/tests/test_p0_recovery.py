@@ -301,8 +301,8 @@ class StrandedInputTests(Base):
         self.ledger.finish_silently(self.ledger.input(self.data["remote_id"]), "suppressed")
         with quiet():
             message = self.ledger.refuse(self.ledger.input(owner["remote_id"]), "execution_requires_review")
-        self.assertEqual(message["text"], notices.render("en", "interrupted_owner", reason="execution_requires_review"))
-        self.assertIn("nothing is retried", message["text"])
+        self.assertEqual(message["text"], notices.render("en", "interrupted_owner", cause=""))
+        self.assertIn("not restarted automatically", message["text"])
 
 
 class NoRunPeer(QueuePeer):
@@ -502,7 +502,7 @@ class TransientSetupRetryTests(Base):
             message = self.ledger.refuse(data, "window_setup_failed")
         self.assertEqual(message["text"], notices.render("en", "setup_unavailable", minutes=14, attempts=5))
         self.assertNotIn("window_setup_failed", message["text"])
-        self.assertNotIn("Technical failure", message["text"])
+        self.assertNotIn("technical problem", message["text"])
 
     def test_a_row_from_before_the_change_counts_its_one_retry(self):
         self.strand()
@@ -885,14 +885,14 @@ class LanguageTests(unittest.TestCase):
             with quiet():
                 message = ledger.refuse(dict(data, text="ok"), "window_refused")
             # The owner gets the technical notice on every binding policy.
-            self.assertEqual(message["text"], notices.render("tr", "failure_owner", reason="window_refused"))
+            self.assertEqual(message["text"], notices.render("tr", "failure_owner", cause=""))
             ledger.owner_only = True
             second = ledger.input(ledger.enqueue(dict(publicMessageId="de", publicThreadId="t", chatId="c",
                 accountId="a", text="Bitte prüfe das noch einmal, danke"), author=dict(role="owner", id="o",
                 label="O"))[0]["remote_id"])
             with quiet():
                 message = ledger.refuse(second, "window_refused")
-            self.assertEqual(message["text"], notices.render("de", "failure_owner", reason="window_refused"))
+            self.assertEqual(message["text"], notices.render("de", "failure_owner", cause=""))
 
     def test_a_continuation_core_did_not_accept_is_reported_as_interrupted(self):
         with tempfile.TemporaryDirectory() as directory:
@@ -902,7 +902,7 @@ class LanguageTests(unittest.TestCase):
             data["continued"] = {"previous_message_id": "m", "at": 1}
             with quiet():
                 message = ledger.refuse(data, "continuation_admission_requires_review")
-            self.assertIn("nothing is retried", message["text"])
+            self.assertIn("not restarted automatically", message["text"])
 
     def test_every_template_has_all_languages(self):
         for key, table in notices.TEMPLATES.items():
