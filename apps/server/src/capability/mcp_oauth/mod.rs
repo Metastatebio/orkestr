@@ -768,6 +768,31 @@ async fn owner_session(state: &AppState, headers: &HeaderMap) -> Option<(String,
     Some((owner.to_string(), session))
 }
 
+/// The WhatsApp accounts this owner can share, as (grant name, label). The
+/// consent page lists exactly these and approving it grants exactly these.
+async fn whatsapp_accounts(
+    state: &AppState,
+    config: &Config,
+    owner: &str,
+) -> Result<Vec<(String, String)>, &'static str> {
+    let mut accounts = Vec::new();
+    // Neither account can be read without the reference key.
+    if config.whatsapp_ref_key.is_none() {
+        return Ok(accounts);
+    }
+    if let Some(account) = &config.whatsapp_account_id {
+        if state.store.mcp_owner_has_whatsapp(owner, account).await? {
+            accounts.push(("orkestr".into(), "Orkestr".into()));
+        }
+    }
+    if let Some(source) = &config.german_whatsapp {
+        if source.owner_id == owner {
+            accounts.push(("german".into(), source.label.trim().into()));
+        }
+    }
+    Ok(accounts)
+}
+
 async fn consent(
     State(state): State<AppState>,
     headers: HeaderMap,
@@ -794,6 +819,14 @@ async fn consent(
             "Sign in to Orkestr with your password in this browser first, then start the connection again.",
         );
     };
+    let Ok(accounts) = whatsapp_accounts(&state, &runtime.config, &owner).await else {
+        return message(
+            StatusCode::SERVICE_UNAVAILABLE,
+            "Connect an assistant",
+            "Try again.",
+        );
+    };
+    let (whatsapp_read, labels): (Vec<_>, Vec<_>) = accounts.into_iter().unzip();
     let Ok(consent_id) = oauth::random_secret("mcc") else {
         return message(
             StatusCode::SERVICE_UNAVAILABLE,
@@ -810,7 +843,14 @@ async fn consent(
     };
     if state
         .store
-        .mcp_save_consent(&consent_id, &owner, &session, &request, &[], now_ms())
+        .mcp_save_consent(
+            &consent_id,
+            &owner,
+            &session,
+            &request,
+            &whatsapp_read,
+            now_ms(),
+        )
         .await
         .is_err()
     {
@@ -823,10 +863,22 @@ async fn consent(
     let redirect = reqwest::Url::parse(&pending.redirect_uri).expect("validated redirect URI");
     let host = redirect.host_str().unwrap_or_default();
     let name = escape(&pending.client_name);
+    let whatsapp: String = labels
+        .iter()
+        .map(|label| {
+            format!(
+                "<li>read recent <strong>incoming WhatsApp messages</strong> of the account \
+<strong>{}</strong>: who wrote, in which chat, when and what (media by type only). \
+Nothing is sent, reacted to or marked as read;</li>",
+                escape(label)
+            )
+        })
+        .collect();
     let body = format!(
         "<p><strong>{name}</strong> (returns to {host}) asks to:</p><ul>\
 <li>read the visible messages of <strong>your conversations that came from your earlier Orkestr threads</strong>, including later messages in them;</li>\
 <li>see the Codex and Claude quota readings Orkestr already shows you;</li>\
+{whatsapp}\
 <li>add comments to those conversations, labelled as coming from this assistant;</li>\
 <li>read files published by those conversations and send files to their agents;</li>\
 <li><strong>send messages to those conversations' agents</strong>, which then start work as if asked, labelled as coming from this assistant.</li></ul>\

@@ -48,6 +48,23 @@ impl Lab {
         document: Value,
         public_origin: Option<String>,
     ) -> Self {
+        let config = Config {
+            public_origin,
+            redirect_hosts: vec!["chatgpt.com".into()],
+            allow_loopback: false,
+            connector_files_socket: None,
+            whatsapp_account_id: None,
+            whatsapp_ref_key: None,
+            german_whatsapp: None,
+        };
+        Self::with_config(enabled, document, |_| config).await
+    }
+
+    async fn with_config(
+        enabled: bool,
+        document: Value,
+        config: impl FnOnce(&str) -> Config,
+    ) -> Self {
         let root = std::env::temp_dir().join(format!("mcp-oauth-http-{}", Uuid::new_v4()));
         std::fs::create_dir(&root).unwrap();
         let store = Store::open(&root.join("core.sqlite3")).await.unwrap();
@@ -63,15 +80,7 @@ impl Lab {
             AppState::new(store.clone(), "ef".repeat(32), "http://localhost".into()).unwrap();
         if enabled {
             state = state.with_mcp_oauth_runtime(McpOAuth::new(
-                Config {
-                    public_origin,
-                    redirect_hosts: vec!["chatgpt.com".into()],
-                    allow_loopback: false,
-                    connector_files_socket: None,
-                    whatsapp_account_id: None,
-                    whatsapp_ref_key: None,
-                    german_whatsapp: None,
-                },
+                config(&owner.to_string()),
                 Arc::new(FakeDocuments(document)),
             ));
         }
@@ -145,6 +154,18 @@ impl Lab {
         decision: &str,
         cookie_for_decision: &str,
     ) -> String {
+        self.authorize_page(client_id, decision, cookie_for_decision)
+            .await
+            .0
+    }
+
+    /// As `authorize`, with the consent page the owner saw.
+    async fn authorize_page(
+        &self,
+        client_id: &str,
+        decision: &str,
+        cookie_for_decision: &str,
+    ) -> (String, String) {
         let query = format!(
             "response_type=code&client_id={}&redirect_uri={}&state=fixture-state&code_challenge={}&code_challenge_method=S256&resource={}",
             enc(client_id),
@@ -208,9 +229,9 @@ impl Lab {
             )
             .await;
         if status != 303 {
-            return format!("status:{status}");
+            return (format!("status:{status}"), page);
         }
-        headers["location"].to_str().unwrap().to_owned()
+        (headers["location"].to_str().unwrap().to_owned(), page)
     }
 
     async fn token(&self, form: &str, auth: Option<&str>) -> (u16, Value) {
@@ -794,6 +815,86 @@ async fn registered_client_completes_code_exchange_refresh_and_revocation() {
         .await;
     assert_eq!(status, 503, "an unavailable revocation store is an error");
     lab.finish().await;
+}
+
+#[tokio::test]
+async fn consent_grants_exactly_the_whatsapp_accounts_it_lists() {
+    const LINE: &str = "incoming WhatsApp messages";
+    const NATIVE: &str = "<strong>Orkestr</strong>";
+    const GERMAN: &str = "<strong>Personal &lt;phone&gt;</strong>";
+    let other = Uuid::new_v4().to_string();
+    // (ref key set, German account's owner, native binding's owner and state, account enabled) -> granted
+    for (key, german, binding, enabled, granted) in [
+        (true, "me", ("me", "enabled"), 1, vec!["orkestr", "german"]),
+        (true, "other", ("me", "enabled"), 1, vec!["orkestr"]),
+        (true, "me", ("other", "enabled"), 1, vec!["german"]),
+        (true, "other", ("me", "paused"), 1, vec![]),
+        (true, "other", ("me", "enabled"), 0, vec![]),
+        (false, "me", ("me", "enabled"), 1, vec![]),
+    ] {
+        let lab = Lab::with_config(true, Value::Null, |me| {
+            serde_json::from_value(json!({
+                "whatsapp_account_id": "sender",
+                "whatsapp_ref_key": key.then(|| "ab".repeat(32)),
+                "german_whatsapp": {
+                    "owner_id": if german == "me" { me } else { &other },
+                    "base_url": "http://127.0.0.1:9",
+                    "token_file": "/nonexistent/fixture",
+                    "owner_approved_at": "2026-01-01T00:00:00Z",
+                    "label": "Personal <phone>",
+                },
+            }))
+            .unwrap()
+        })
+        .await;
+        let mut db = <sqlx::SqliteConnection as sqlx::Connection>::connect_with(
+            &sqlx::sqlite::SqliteConnectOptions::new().filename(lab.root.join("core.sqlite3")),
+        )
+        .await
+        .unwrap();
+        // Only the account and owner columns matter here, not the conversation.
+        sqlx::query("PRAGMA foreign_keys=OFF")
+            .execute(&mut db)
+            .await
+            .unwrap();
+        sqlx::query("INSERT INTO whatsapp_transport_accounts(account_id,peer_id,enabled,session_active) VALUES('sender','fixture-peer',?,0)")
+            .bind(enabled)
+            .execute(&mut db)
+            .await
+            .unwrap();
+        sqlx::query(
+            "INSERT INTO whatsapp_ingress_bindings(binding_id,account_id,chat_id,chat_kind,owner_id,conversation_id,state,pending_limit)
+             VALUES('binding','sender','120363000000000001@g.us','group',?,?,?,8)",
+        )
+        .bind(if binding.0 == "me" { &lab.owner } else { &other })
+        .bind(Uuid::new_v4().to_string())
+        .bind(binding.1)
+        .execute(&mut db)
+        .await
+        .unwrap();
+        let (_, client) = lab.register(json!({"redirect_uris": [REDIRECT], "token_endpoint_auth_methods_supported": ["none"]})).await;
+        let id = client["client_id"].as_str().unwrap();
+
+        // Reconnecting replaces the grant and must keep what the page lists.
+        for _ in 0..2 {
+            let (location, page) = lab.authorize_page(id, "approve", COOKIE).await;
+            assert!(param(&location, "code").is_some());
+            assert_eq!(page.matches(LINE).count(), granted.len(), "{page}");
+            assert_eq!(page.contains(NATIVE), granted.contains(&"orkestr"));
+            assert_eq!(page.contains(GERMAN), granted.contains(&"german"));
+            let stored: String =
+                sqlx::query_scalar("SELECT whatsapp_read FROM delegated_agent_grants")
+                    .fetch_one(&mut db)
+                    .await
+                    .unwrap();
+            assert_eq!(
+                serde_json::from_str::<Vec<String>>(&stored).unwrap(),
+                granted
+            );
+        }
+        drop(db);
+        lab.finish().await;
+    }
 }
 
 #[tokio::test]

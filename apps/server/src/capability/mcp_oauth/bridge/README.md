@@ -50,7 +50,10 @@ the original 64-hex-character `whatsapp_ref_key` to preserve opaque references.
 The German read-only bridge uses `german_whatsapp` with the Core `owner_id`,
 a loopback `base_url`, a private `token_file`, `owner_approved_at`, and the
 optional `assistant_author_ids` and `label`. The OAuth grant must explicitly
-include the requested account. The bridge health response must confirm the
+include the requested account. The consent page lists each account the owner
+has, and approving it grants exactly those. The native account counts as the
+owner's when it is enabled and serves one of the owner's groups; the German one
+when `owner_id` matches. The bridge health response must confirm the
 expected identity and read-only operation.
 
 The native account's record starts at its newest WhatsApp cut, reported as

@@ -189,6 +189,22 @@ pub struct WhatsAppInbound {
 }
 
 impl Store {
+    /// Whether this enabled WhatsApp account serves a group of this owner, as
+    /// `mcp_whatsapp_group_messages` reads them.
+    pub async fn mcp_owner_has_whatsapp(&self, owner: &str, account: &str) -> ToolResult<bool> {
+        sqlx::query_scalar(
+            "SELECT EXISTS(SELECT 1 FROM whatsapp_ingress_bindings b
+             JOIN whatsapp_transport_accounts t ON t.account_id=b.account_id
+             WHERE b.owner_id=? AND b.account_id=? AND b.chat_kind='group'
+               AND b.state='enabled' AND t.enabled=1)",
+        )
+        .bind(owner)
+        .bind(account)
+        .fetch_one(&self.pool)
+        .await
+        .map_err(|_| FAILED)
+    }
+
     pub async fn mcp_whatsapp_group_messages(
         &self,
         owner: &str,
