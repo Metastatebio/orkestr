@@ -388,3 +388,32 @@ test('a missing LocalAuth profile exits 78 before Chrome starts and without reop
   assert.deepEqual(reports.filter(r => r.kind === 'failure').map(r => r.code), ['authentication_required']);
   assert.equal(fixture.core.connections.length, 1);
 });
+
+test('a Chrome launch failure logs its error and reconnects under the next epoch', { timeout: 20_000 }, async t => {
+  const fixture = await leaf(t);
+  mockBrowser(t, fixture.events, ready, false);
+  // The error puppeteer raised for each session when the leaf ran as root without --no-sandbox.
+  const launchError = [
+    'Failed to launch the browser process:  Code: 1', '', 'stderr:',
+    '[974859:974859:1223/052620.455802:ERROR:content/browser/zygote_host/zygote_host_impl_linux.cc:101] ' +
+    'Running as root without --no-sandbox is not supported. See https://crbug.com/638180.',
+    '', 'TROUBLESHOOTING: https://pptr.dev/troubleshooting', '',
+  ].join('\n');
+  t.mock.method(whatsapp.Client.prototype, 'initialize', async function (this: Client) {
+    fixture.events.push('initialize');
+    // Chrome started and exited within 40 to 110 ms of each grant.
+    await delay(50);
+    throw new Error(launchError);
+  });
+  const leafRun = run(t, fixture.configPath);
+  await leafRun.line(/^ALERT whatsapp_leaf provider_failed epoch=2 /);
+  const alerts = leafRun.lines.filter(line => line.startsWith('ALERT whatsapp_leaf provider_failed'));
+  assert.equal(alerts[0], 'ALERT whatsapp_leaf provider_failed epoch=1 code=session_unavailable detail=' +
+    JSON.stringify('Error: Failed to launch the browser process: Code: 1 stderr: [974859:974859:1223/052620.455802:ERROR:' +
+      'content/browser/zygote_host/zygote_host_impl_linux.cc:101] Running as root without --no-sandbox is not supported. ' +
+      'See https://crbug.com/638180. TROUBLESHOOTING: https://pptr.dev/troubleshooting'));
+  assert(leafRun.lines.includes('whatsapp_leaf state=reconnecting delay_ms=20 reason=provider_disconnected'));
+  leafRun.shutdown.abort();
+  assert.equal(await leafRun.exit, EXIT_OK);
+  assert.deepEqual(fixture.events.slice(0, 4), ['grant:1', 'initialize', 'destroy:0', 'grant:2']);
+});

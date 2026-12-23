@@ -13,7 +13,7 @@ import type { EnvelopeV1, EnvelopeV1Send, Scope } from '../../../tests/contracts
 import { AckCorrelations } from '../src/ack-correlations.mjs';
 import { GroupJournal } from '../src/group-journal.mjs';
 import type { CorePort, Frame } from '../src/core-peer.mjs';
-import { createProvider, type Provider, type ProviderEvents, type ProviderMessage } from '../src/provider.mjs';
+import { chromeArgs, createProvider, type Provider, type ProviderEvents, type ProviderMessage } from '../src/provider.mjs';
 import { WhatsAppTransport } from '../src/transport.mjs';
 import { MAX_CONTROL_BYTES, record, sha256, validateEnvelope } from '../src/wire.mjs';
 
@@ -525,6 +525,72 @@ test('the pinned provider refuses a missing profile before trying to start Chrom
   } finally {
     await rm(directory, { recursive: true });
   }
+});
+
+test('a provider start failure reports its code to Core and hands the error to the observer', async () => {
+  for (const [error, code] of [
+    [new Error('Failed to launch the browser process:  Code: 1'), 'session_unavailable'],
+    [Object.assign(new Error('Navigation timeout'), { name: 'TimeoutError' }), 'transport_timeout'],
+  ] as const) {
+    const core = new MockCore();
+    const failures: unknown[][] = [];
+    const directory = await mkdtemp(join(tmpdir(), 'orkestr-wa-acks-'));
+    temporaryDirectories.push(directory);
+    const groupDirectory = await mkdtemp(join(tmpdir(), 'orkestr-wa-groups-'));
+    temporaryDirectories.push(groupDirectory);
+    const provider = new MockProvider();
+    provider.initialize = async () => { provider.starts += 1; throw error; };
+    const transport = new WhatsAppTransport(core, provider, { accountId: scope.account_id, epoch, ownId }, 1000, () => {},
+      await AckCorrelations.open(directory), await GroupJournal.open(groupDirectory),
+      { providerFailed: (...args) => { failures.push(args); } });
+    await transport.start();
+    await setImmediate();
+    assert.deepEqual(failures, [[code, error, epoch]]);
+    assert.deepEqual(core.reports.filter(r => r.kind === 'failure').map(r => r.code), [code]);
+    assert.deepEqual(core.reports.filter(r => r.kind === 'session').map(r => r.state), ['connecting', 'disconnected']);
+    assert.equal(transport.state, 'disconnected');
+    assert.equal(provider.closes, 1);
+  }
+});
+
+test('a provider that never reports ready within the deadline is reported as a startup timeout', async () => {
+  const core = new MockCore();
+  const failures: unknown[][] = [];
+  const directory = await mkdtemp(join(tmpdir(), 'orkestr-wa-acks-'));
+  temporaryDirectories.push(directory);
+  const groupDirectory = await mkdtemp(join(tmpdir(), 'orkestr-wa-groups-'));
+  temporaryDirectories.push(groupDirectory);
+  const provider = new MockProvider();
+  const transport = new WhatsAppTransport(core, provider, { accountId: scope.account_id, epoch, ownId }, 20, () => {},
+    await AckCorrelations.open(directory), await GroupJournal.open(groupDirectory),
+    { providerFailed: (...args) => { failures.push(args); } });
+  await transport.start();
+  await once(transport.signal, 'abort');
+  await setImmediate();
+  assert.equal(failures.length, 1);
+  assert.equal(failures[0]![0], 'transport_timeout');
+  assert.equal((failures[0]![1] as Error).message, 'session_not_ready_within_timeout timeout_ms=20');
+  assert.equal(failures[0]![2], epoch);
+  assert.deepEqual(core.reports.filter(r => r.kind === 'failure').map(r => r.code), ['transport_timeout']);
+  assert.deepEqual(core.reports.filter(r => r.kind === 'session').map(r => r.state), ['connecting', 'disconnected']);
+});
+
+test('the pinned provider disables Chrome\'s own sandbox only when it runs as root', async t => {
+  assert.deepEqual(chromeArgs(0), ['--no-sandbox']);
+  assert.deepEqual(chromeArgs(1000), []);
+  assert.deepEqual(chromeArgs(undefined), []);
+  const directory = await mkdtemp(join(tmpdir(), 'orkestr-wa-profile-'));
+  t.after(() => rm(directory, { recursive: true }));
+  let launch: { args?: string[]; executablePath?: string; headless?: unknown } | undefined;
+  t.mock.method(whatsapp.Client.prototype, 'initialize', async function (this: { options: { puppeteer: typeof launch } }) {
+    launch = this.options.puppeteer;
+  });
+  const provider = createProvider({ directory, clientId: 'fixture', chromeExecutable: '/usr/bin/fixture-chrome' },
+    new AbortController().signal);
+  await provider.initialize();
+  assert.deepEqual(launch?.args, chromeArgs(process.getuid?.()));
+  assert.equal(launch?.executablePath, '/usr/bin/fixture-chrome');
+  assert.equal(launch?.headless, true);
 });
 
 test('each ready re-reports a stored correlation with its Core IDs until two sessions saw it accepted', async () => {

@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { setTimeout as delay } from 'node:timers/promises';
 import { test } from 'node:test';
 import type { SessionState } from '../../../tests/contracts/whatsapp/v1/bindings.mjs';
-import { BACKOFF_MS, supervise, type SupervisedSession } from '../src/supervisor.mjs';
+import { BACKOFF_MS, FAILURE_DETAIL_LIMIT, failureDetail, supervise, type SupervisedSession } from '../src/supervisor.mjs';
 
 // Each fake session ends after `lifetimeMs` unless a plan entry says otherwise.
 function sessions(plan: { lifetimeMs?: number; state?: SessionState; closeMs?: number; fail?: Error }[]) {
@@ -70,4 +70,16 @@ test('a session that does not finish closing rejects so the service manager can 
   await assert.rejects(supervise({
     open, signal: new AbortController().signal, log: () => {}, backoffMs: [1], closeTimeoutMs: 20,
   }), { message: 'session_close_timeout' });
+});
+
+test('a failure detail is one bounded quoted line without WhatsApp IDs or phone numbers', () => {
+  const error = new Error('Failed for 905551234567@c.us in 120363000000000000@g.us and 1234@lid\n\tline two\u2028x');
+  assert.equal(failureDetail(error), JSON.stringify('Error: Failed for <wid> in <wid> and <wid> line two x'));
+  assert.equal(failureDetail(new Error('pid 974859 kept, number 4915112345678 hidden')),
+    JSON.stringify('Error: pid 974859 kept, number <digits> hidden'));
+  const long = JSON.parse(failureDetail(new TypeError('x'.repeat(5000)))) as string;
+  assert.equal(long.length, FAILURE_DETAIL_LIMIT + 3);
+  assert(long.startsWith('TypeError: x'));
+  assert.equal(failureDetail('plain'), '"plain"');
+  assert(!failureDetail(new Error('a\r\nb')).includes('\n'));
 });
