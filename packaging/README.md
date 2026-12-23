@@ -15,6 +15,7 @@ Builds and verifies release artifacts: directory package, OSS Docker image, desk
 
 Depends on: `local-install/`, built binaries from `apps/`. Used by: CI release jobs and the release train.
 A push to `integration` that changes this directory runs the image, browser and Rust workflows that release preparation requires for the exact source commit.
+The W3 cut release (N′) uses the integration source marked by this update (2026-12-23).
 
 ## Invariants
 
