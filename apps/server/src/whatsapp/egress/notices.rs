@@ -646,7 +646,11 @@ pub fn localize(lang: Lang, text: &str) -> String {
 /// plain clause of [`refusal_text`], never a reason code.
 pub fn refusal(lang: Lang, cause: &str, technical: bool) -> String {
     if technical {
-        render(lang, Template::FailureOwner, &[("cause", Value::Str(cause))])
+        render(
+            lang,
+            Template::FailureOwner,
+            &[("cause", Value::Str(cause))],
+        )
     } else {
         render(lang, Template::Failure, &[])
     }
