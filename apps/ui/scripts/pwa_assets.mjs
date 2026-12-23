@@ -71,6 +71,17 @@ export function icon(size, maskable = false) {
   ]);
 }
 
+// The tab icon browsers ask for by themselves: one 48 pixel PNG in an ICO file.
+export function favicon() {
+  const image = icon(48), header = Buffer.alloc(22);
+  header.writeUInt16LE(1, 2);
+  header.writeUInt16LE(1, 4);
+  header.set([48, 48, 0, 0, 1, 0, 24, 0], 6);
+  header.writeUInt32LE(image.length, 14);
+  header.writeUInt32LE(header.length, 18);
+  return Buffer.concat([header, image]);
+}
+
 // The fixed text of every push notification (pushes carry no payload).
 export const NOTICE_TITLE = 'Orkestr needs you';
 export const NOTICE_BODY = 'Open Orkestr to see what is waiting for you.';
@@ -243,6 +254,7 @@ export function staticCopy(name, bytes) {
 export function writeAssets(directory, jsVersion, wasmVersion, enabled = workerEnabled()) {
   writeFileSync(join(directory, 'manifest.json'), JSON.stringify(manifest(), null, 1) + '\n', {flag: 'wx'});
   writeFileSync(join(directory, 'sw.js'), enabled ? serviceWorker(jsVersion, wasmVersion) : tombstoneWorker(), {flag: 'wx'});
+  writeFileSync(join(directory, 'favicon.ico'), favicon(), {flag: 'wx'});
   writeFileSync(join(directory, 'icon-180.png'), icon(180), {flag: 'wx'});
   writeFileSync(join(directory, 'icon-192.png'), icon(192), {flag: 'wx'});
   writeFileSync(join(directory, 'icon-512.png'), icon(512), {flag: 'wx'});

@@ -19,7 +19,7 @@ import {readFileSync, mkdtempSync, readdirSync, rmSync} from 'node:fs';
 import {tmpdir} from 'node:os';
 import {join as joinPath} from 'node:path';
 import vm from 'node:vm';
-import {crc32, HEAD, icon, INSTALL_ONLY, manifest, NOTICE_BODY, NOTICE_TITLE, REGISTER, registerScript, serviceWorker, staticCopy, THEME, tombstoneWorker, workerEnabled, writeAssets} from '../scripts/pwa_assets.mjs';
+import {crc32, favicon, HEAD, icon, INSTALL_ONLY, manifest, NOTICE_BODY, NOTICE_TITLE, REGISTER, registerScript, serviceWorker, staticCopy, THEME, tombstoneWorker, workerEnabled, writeAssets} from '../scripts/pwa_assets.mjs';
 import {createHash, webcrypto} from 'node:crypto';
 const version = bytes => createHash('sha256').update(bytes).digest('hex').slice(0, 16);
 const RELEASE_A = {js: Buffer.from('release A js'), wasm: Buffer.from('release A wasm')};
@@ -43,6 +43,13 @@ test('icons are valid PNGs of the stated size', () => {
   }
   assert.notDeepEqual(icon(512, true), icon(512));
   assert.throws(() => icon(4096));
+});
+test('the tab icon is an ICO file with one 48 pixel PNG', () => {
+  const ico = favicon(), image = ico.subarray(22);
+  assert.deepEqual([0, 2, 4].map(at => ico.readUInt16LE(at)), [0, 1, 1]);
+  assert.deepEqual([ico[6], ico[7], ico.readUInt16LE(10), ico.readUInt16LE(12)], [48, 48, 1, 24]);
+  assert.deepEqual([ico.readUInt32LE(14), ico.readUInt32LE(18)], [image.length, 22]);
+  assert.deepEqual(image, icon(48));
 });
 // Like static_ui.rs: any ?v= is answered with the release the server currently holds.
 function server(release, calls = []) {
@@ -165,7 +172,7 @@ test('assets are written once into the bundle directory', () => {
   const directory = mkdtempSync(joinPath(tmpdir(), 'pwa-assets-'));
   try {
     writeAssets(directory, JS, WASM);
-    assert.deepEqual(readdirSync(directory).sort(), ['icon-180.png', 'icon-192.png', 'icon-512.png', 'icon-maskable-512.png', 'manifest.json', 'sw.js']);
+    assert.deepEqual(readdirSync(directory).sort(), ['favicon.ico', 'icon-180.png', 'icon-192.png', 'icon-512.png', 'icon-maskable-512.png', 'manifest.json', 'sw.js']);
     assert.throws(() => writeAssets(directory, JS, WASM));
   } finally { rmSync(directory, {recursive: true}); }
 });

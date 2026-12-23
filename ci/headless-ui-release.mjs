@@ -7,7 +7,7 @@ import {join} from 'node:path';
 import puppeteer from 'puppeteer';
 import {createManifest,prepareSnapshot} from '../apps/ui/scripts/ui_release.mjs';
 import {A,startMock} from './headless-workspace-mock.mjs';
-import {latch,proxyFixture} from './headless-ui-release-fixture.mjs';
+import {INSTALL_FILES,latch,proxyFixture} from './headless-ui-release-fixture.mjs';
 import {uiBuildNotice} from './headless-ui-build-notice.mjs';
 
 assert.equal(process.env.CI,'true','Synthetic browser acceptance only');
@@ -39,12 +39,29 @@ try{
     await page.setCookie({name:'synthetic-owner',value:'public-test-cookie',url:proxy.origin,path:'/api',httpOnly:true});
     return page;
   }
+  // Everything the page needs to be installed arrives through the proxy, and nothing else does.
+  async function installsThroughTheProxy(){
+    const asked=await page();await asked.goto(proxy.origin,{waitUntil:'load'});
+    const wanted=await asked.evaluate(async()=>{
+      const links=[...document.querySelectorAll('link[rel="manifest"],link[rel="apple-touch-icon"]')].map(link=>new URL(link.href).pathname);
+      return [...links,...(await(await fetch('/manifest.json')).json()).icons.map(icon=>icon.src),'/favicon.ico'];
+    });
+    assert.deepEqual([...wanted].sort(),[...INSTALL_FILES].sort());
+    const {errors:problems}=await(await asked.createCDPSession()).send('Page.getAppManifest');assert.deepEqual(problems,[]);
+    for(const path of INSTALL_FILES){
+      const answer=await fetch(proxy.origin+path);assert.equal(answer.status,200,path);
+      assert.deepEqual(Buffer.from(await answer.arrayBuffer()),await readFile(join(process.env.UI_BUNDLE_DIR,path)),path);
+    }
+    for(const path of ['/sw.js','/icon-999.png','/manifest.json/x','/main.js'])assert.equal((await fetch(proxy.origin+path)).status,404,path);
+    await asked.close();
+  }
   // A browser that used the page with the worker: two open tabs under its control.
   async function retiresTheEarlierWorker(){
-    const tabs=[await page(),await page()];
+    const tabs=[await page(),await page()];proxy.state.earlierWorker=true;
     for(const tab of tabs){await tab.goto(proxy.origin,{waitUntil:'load'});await tab.evaluate(()=>{globalThis.earlierPage=true;});}
     await tabs[0].evaluate(async()=>{await navigator.serviceWorker.register('/sw.js',{scope:'/'});});
     for(const tab of tabs)await tab.waitForFunction(()=>navigator.serviceWorker.controller?.scriptURL.endsWith('/sw.js'),{polling:100});
+    proxy.state.earlierWorker=false;
     const loads=()=>proxy.state.requests.filter(r=>r.path==='/'&&r.method==='GET').length,before=loads();
     await tabs[0].reload({waitUntil:'load'}).catch(()=>{});
     const free=async()=>!navigator.serviceWorker.controller&&(await navigator.serviceWorker.getRegistrations()).length===0;
@@ -120,6 +137,7 @@ try{
   assert.equal((await fetch(proxy.origin+'/_ui/'+('0'.repeat(64))+'/missing.js')).status,404);
   await uiBuildNotice({page:last,proxy,loaded:snapshots[0].plan.release_id,next:snapshots[1].plan.release_id});
   if(process.env.SCREENSHOT_DIR){await mkdir(process.env.SCREENSHOT_DIR,{recursive:true});await first.screenshot({path:join(process.env.SCREENSHOT_DIR,'ui-release-old-A-after-rollback.png')});await second.screenshot({path:join(process.env.SCREENSHOT_DIR,'ui-release-retained-B.png')});}
+  await installsThroughTheProxy();
   await retiresTheEarlierWorker();
   assert.deepEqual(errors,[]);
   console.log('Mounted UI A -> B -> rollback passed; retained imports/upload and one synthetic API input; fixed fixture process');
