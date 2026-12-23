@@ -1,23 +1,36 @@
-//! Turn Core state into queued WhatsApp sends for every bound binding.
+//! Turn Core state into queued WhatsApp sends, driven by work.
 //!
-//! One task walks the bound bindings each pass, one binding at a time. For a
-//! binding with a route and a reviewed egress policy it runs the observer
-//! slices (command answers, run replies, in-run updates, notices, work
-//! notices, acknowledgements) and then the conversation posts and timer
-//! digests. Every one of them checks the Core route first and alerts a
-//! refusal (see [`super::super::fence_alerts`]). A binding without a route,
-//! egress binding or policy is skipped and alerted once.
+//! The producer ticks once a second and normally does nothing. It reads the
+//! store only when something may have changed: after a counted commit (the
+//! store's change feed), when a binding is due again, or every 30 seconds as
+//! a fallback. That read is one autocommit statement
+//! ([`Store::whatsapp_egress_work`]) that fingerprints every binding's
+//! sources. Only a binding whose fingerprint changed, or that is due, gets a
+//! pass. A pass runs the observer slices (command answers, run replies,
+//! in-run updates, notices, work notices, acknowledgements), then the
+//! conversation posts and timer digests. The route check and every read are
+//! read transactions, so a write transaction is opened only to enqueue an
+//! output or apply a Core decision.
+//!
+//! A binding is due again on the next tick after it queued an output or
+//! applied a Core action, and every two seconds while it has clock-driven
+//! work (a running Deep run, a proposal awaiting acceptance, an unresolved
+//! window or a queued input) or after a failed slice. A refused route is
+//! alerted ([`super::super::fence_alerts`]) and retried when the binding's
+//! fingerprint changes. A binding without a route, egress binding or policy
+//! is skipped and alerted once.
 //!
 //! The observer state belongs to the authority it was built under: a new
 //! authority (a fresh incarnation with new producers) starts every binding
 //! over from its switch point, where queued outputs are skipped.
 //!
-//! After the first pass under an authority, and whenever the counts change,
-//! one line reports how many bound bindings Core sends for:
+//! After every bound binding had a pass under an authority, and whenever the
+//! counts change, one line reports how many Core sends for:
 //! `whatsapp_egress producer=ready bindings=N open=N skipped=0`. The cut and
 //! its rehearsal require `open` to equal `bindings`.
 
 use super::authority::{short, EgressAuthority};
+use super::footer::{self, Telemetry};
 use super::EgressHandle;
 use crate::whatsapp::egress::adapter_exports::ExportIdentity;
 use crate::whatsapp::egress::observer::{
@@ -25,18 +38,23 @@ use crate::whatsapp::egress::observer::{
 };
 use crate::whatsapp::egress::relay;
 use crate::whatsapp::egress::sources::{self, RelaySettings};
-use crate::whatsapp::rendering::DebugFooter;
+use crate::whatsapp::rendering::{DebugFooter, ProviderQuota};
 use crate::AppState;
 use orkestr_v2_contracts::{ConversationId, ConversationSettings, OwnerId};
-use orkestr_v2_store_sqlite::whatsapp_egress::SendScope;
+use orkestr_v2_store_sqlite::whatsapp_egress::{EgressWork, SendScope};
 use orkestr_v2_store_sqlite::{AutomaticReplyProducer, Store};
 use std::collections::{BTreeMap, BTreeSet};
+use std::sync::atomic::Ordering;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 use tokio::sync::watch;
 
-/// The pause between two passes over every binding.
-pub(super) const PASS: Duration = Duration::from_secs(1);
+/// How often the producer decides whether anything is due.
+pub(super) const TICK: Duration = Duration::from_secs(1);
+/// A binding with clock-driven work, or a failed slice, is driven this often.
+pub(super) const LIVE_PASS: Duration = Duration::from_secs(2);
+/// Without any commit the work read still runs this often.
+pub(super) const QUIET_READ: Duration = Duration::from_secs(30);
 
 /// What one binding pass did.
 #[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
@@ -48,9 +66,27 @@ pub(crate) struct Produced {
     pub observed: usize,
     pub posts: usize,
     pub digests: usize,
+    /// Core decisions the observer applied (accept, re-admit, retire).
+    pub core: usize,
+    /// Slices that failed this pass.
+    pub failed: usize,
 }
 
-/// `(bindings, open, skipped)` of one pass.
+impl Produced {
+    fn progressed(&self) -> bool {
+        self.observed + self.posts + self.digests + self.core > 0
+    }
+}
+
+/// A bound binding's state after its last pass.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+enum Status {
+    Open,
+    Refused,
+    Skipped,
+}
+
+/// `(bindings, open, skipped)` of a complete pass.
 type Summary = (usize, usize, usize);
 
 /// One binding's Core identity, reviewed policy and observer state.
@@ -61,6 +97,16 @@ struct Tracked {
     revision: i64,
     policy: BindingPolicy,
     state: ObserverState,
+    /// The work fingerprint the last pass ran under.
+    fingerprint: Option<String>,
+    /// When the binding is driven again without a fingerprint change.
+    due: Option<Instant>,
+}
+
+/// The pass-wide footer inputs, read once per pass with work.
+struct PassFooter {
+    quota: BTreeMap<String, (ProviderQuota, ProviderQuota)>,
+    telemetry: (u32, u32),
 }
 
 pub(super) struct Producer {
@@ -72,11 +118,16 @@ pub(super) struct Producer {
     /// The authority the tracked state was built under.
     authority: Option<Arc<EgressAuthority>>,
     tracked: BTreeMap<String, Tracked>,
+    status: BTreeMap<String, Status>,
     /// Each skip and each failing slice is reported once per binding until
     /// the binding passes again.
     reported: BTreeSet<(String, String)>,
     /// The last summary logged under the current authority.
     summary: Option<Summary>,
+    /// The store commit revision the last work read covered.
+    read_revision: Option<u64>,
+    next_read: Instant,
+    telemetry: Telemetry,
     started: Instant,
 }
 
@@ -89,8 +140,12 @@ impl Producer {
             stop: None,
             authority: None,
             tracked: BTreeMap::new(),
+            status: BTreeMap::new(),
             reported: BTreeSet::new(),
             summary: None,
+            read_revision: None,
+            next_read: Instant::now(),
+            telemetry: Telemetry::default(),
             started: Instant::now(),
         }
     }
@@ -111,13 +166,32 @@ impl Producer {
         self.reported.retain(|(reported, _)| reported != binding);
     }
 
-    /// One pass over every bound binding; returns what each queued.
+    fn reset(&mut self, authority: Option<Arc<EgressAuthority>>) {
+        self.authority = authority;
+        self.tracked.clear();
+        self.status.clear();
+        self.summary = None;
+        self.read_revision = None;
+    }
+
+    /// Whether this tick reads the store at all.
+    fn read_due(&self, now: Instant) -> bool {
+        self.read_revision != Some(self.store.changes().revision())
+            || now >= self.next_read
+            || self
+                .tracked
+                .values()
+                .any(|tracked| tracked.due.is_some_and(|due| due <= now))
+    }
+
+    /// One tick; returns what each driven binding queued. An idle tick
+    /// touches no table.
     pub(super) async fn pass(&mut self) -> BTreeMap<String, Produced> {
         let mut produced = BTreeMap::new();
         let Some(authority) = self.shared.authority() else {
-            self.authority = None;
-            self.tracked.clear();
-            self.summary = None;
+            if self.authority.is_some() {
+                self.reset(None);
+            }
             return produced;
         };
         if !self
@@ -125,39 +199,133 @@ impl Producer {
             .as_ref()
             .is_some_and(|current| Arc::ptr_eq(current, &authority))
         {
-            self.authority = Some(authority.clone());
-            self.tracked.clear();
-            self.summary = None;
+            self.reset(Some(authority.clone()));
         }
+        let now = Instant::now();
+        if !self.read_due(now) {
+            return produced;
+        }
+        // Taken before the read: a commit during the read triggers another.
+        let revision = self.store.changes().revision();
+        self.shared
+            .producer_stats
+            .work_reads
+            .fetch_add(1, Ordering::Relaxed);
+        let work = match self.store.whatsapp_egress_work(self.shared.account()).await {
+            Ok(work) => work,
+            Err(error) => {
+                self.report("*", "work_unreadable", &format!(" reason={error:?}"));
+                self.next_read = now + LIVE_PASS;
+                return produced;
+            }
+        };
+        self.reported
+            .retain(|(binding, key)| !(binding == "*" && key == "work_unreadable"));
+        self.read_revision = Some(revision);
+        self.next_read = now + QUIET_READ;
+        let work: BTreeMap<String, EgressWork> = work
+            .into_iter()
+            .map(|row| (row.binding_id.clone(), row))
+            .collect();
         let bindings = self.shared.bindings();
-        let mut complete = true;
         let now_ms = std::time::SystemTime::now()
             .duration_since(std::time::UNIX_EPOCH)
             .map_or(0, |elapsed| elapsed.as_millis() as i64);
         let monotonic_ms = self.started.elapsed().as_millis() as i64;
-        for binding_id in bindings.keys().cloned() {
+        let mut pass_footer: Option<PassFooter> = None;
+        let mut complete = true;
+        for binding_id in bindings.keys() {
             if self.stop.as_ref().is_some_and(|stop| *stop.borrow()) {
                 complete = false;
                 break;
             }
-            let Some(producer) = authority.producer(&binding_id) else {
-                // The authority already alerted the refused bind or grant.
-                self.report(&binding_id, "route_unbound", "");
+            let Some(row) = work.get(binding_id) else {
+                self.report(binding_id, "binding_missing", "");
+                self.status.insert(binding_id.clone(), Status::Skipped);
                 continue;
             };
+            let Some(producer) = authority.producer(binding_id) else {
+                // The authority already alerted the refused bind or grant.
+                self.report(binding_id, "route_unbound", "");
+                self.status.insert(binding_id.clone(), Status::Skipped);
+                continue;
+            };
+            let drive = match self.tracked.get(binding_id) {
+                None => true,
+                Some(tracked) => {
+                    tracked.fingerprint.as_deref() != Some(row.fingerprint.as_str())
+                        || tracked.due.is_some_and(|due| due <= now)
+                }
+            };
+            if !drive {
+                continue;
+            }
+            if pass_footer.is_none() {
+                pass_footer = Some(PassFooter {
+                    quota: BTreeMap::new(),
+                    telemetry: self.telemetry.sample(),
+                });
+            }
+            self.shared
+                .producer_stats
+                .binding_passes
+                .fetch_add(1, Ordering::Relaxed);
+            let footer_inputs = pass_footer.as_mut().expect("set above");
             match self
-                .drive(&authority, &producer, &binding_id, now_ms, monotonic_ms)
+                .drive(
+                    &authority,
+                    &producer,
+                    binding_id,
+                    row,
+                    footer_inputs,
+                    (now_ms, monotonic_ms),
+                )
                 .await
             {
                 Ok(done) => {
-                    produced.insert(binding_id, done);
+                    let tracked = self.tracked.get_mut(binding_id).expect("driven above");
+                    tracked.fingerprint = Some(row.fingerprint.clone());
+                    tracked.due = if done.progressed() {
+                        Some(now)
+                    } else if done.failed > 0 || row.live {
+                        Some(now + LIVE_PASS)
+                    } else {
+                        None
+                    };
+                    let status = if done.open {
+                        Status::Open
+                    } else {
+                        Status::Refused
+                    };
+                    self.status.insert(binding_id.clone(), status);
+                    produced.insert(binding_id.clone(), done);
                 }
-                Err(Skip { what, detail }) => self.report(&binding_id, what, &detail),
+                Err(Skip { what, detail }) => {
+                    self.report(binding_id, what, &detail);
+                    if let Some(tracked) = self.tracked.get_mut(binding_id) {
+                        // Retried when its fingerprint changes (a policy
+                        // enrolled), or soon after a failed read.
+                        tracked.fingerprint = Some(row.fingerprint.clone());
+                        tracked.due = what.ends_with("_unreadable").then(|| now + LIVE_PASS);
+                    }
+                    self.status.insert(binding_id.clone(), Status::Skipped);
+                }
             }
         }
-        if complete {
-            let open = produced.values().filter(|done| done.open).count();
-            let summary = (bindings.len(), open, bindings.len() - produced.len());
+        self.status
+            .retain(|binding, _| bindings.contains_key(binding));
+        if complete && self.status.len() == bindings.len() {
+            let open = self
+                .status
+                .values()
+                .filter(|status| **status == Status::Open)
+                .count();
+            let skipped = self
+                .status
+                .values()
+                .filter(|status| **status == Status::Skipped)
+                .count();
+            let summary = (bindings.len(), open, skipped);
             if self.summary != Some(summary) {
                 let (bindings, open, skipped) = summary;
                 eprintln!(
@@ -174,8 +342,9 @@ impl Producer {
         authority: &EgressAuthority,
         producer: &AutomaticReplyProducer,
         binding_id: &str,
-        now_ms: i64,
-        monotonic_ms: i64,
+        row: &EgressWork,
+        pass_footer: &mut PassFooter,
+        (now_ms, monotonic_ms): (i64, i64),
     ) -> Result<Produced, Skip> {
         if !self.tracked.contains_key(binding_id) {
             let tracked = self.track(binding_id).await?;
@@ -208,6 +377,20 @@ impl Producer {
             .await
             .unwrap_or_else(|_| ConversationSettings::defaults(tracked.conversation.clone()));
         let policy = &tracked.policy;
+        let debug_footer = if policy.relay.append_debug_footer && !policy.relay.footer_suppressed {
+            let owner = tracked.owner.to_string();
+            if !pass_footer.quota.contains_key(&owner) {
+                let quota = footer::quota(app.as_ref(), &tracked.owner).await;
+                pass_footer.quota.insert(owner.clone(), quota);
+            }
+            footer::footer(
+                &pass_footer.quota[&owner],
+                row.queued,
+                pass_footer.telemetry,
+            )
+        } else {
+            DebugFooter::default()
+        };
         let audience = policy.audience();
         let binding = observer::Binding {
             sources: sources::Binding {
@@ -228,7 +411,7 @@ impl Producer {
                 },
                 settings,
                 relay: policy.relay.clone(),
-                footer: DebugFooter::default(),
+                footer: debug_footer,
                 attachment_export: app
                     .as_ref()
                     .and_then(|app| app.attachment_export.as_deref()),
@@ -250,6 +433,7 @@ impl Producer {
         };
         let mut failed: Vec<(&'static str, String)> = Vec::new();
         let mut done = Produced::default();
+        let mut refused = false;
         match observer::drive_and_apply(
             &binding,
             &view,
@@ -261,8 +445,10 @@ impl Producer {
         .await
         {
             Ok(report) => {
+                refused = report.fenced;
                 done.open = !report.fenced;
                 done.observed = report.queued.len();
+                done.core = report.core.len();
                 for (slice, error) in &report.errors {
                     failed.push((*slice, format!("{error:?}")));
                 }
@@ -273,14 +459,18 @@ impl Producer {
         for (step, error) in &tracked.state.answers.errors {
             failed.push((*step, error.clone()));
         }
-        match binding.drive_posts().await {
-            Ok(count) => done.posts = count,
-            Err(error) => failed.push(("posts", format!("{error:?}"))),
+        // A refused route was alerted; the sources would only check it again.
+        if !refused {
+            match binding.drive_posts().await {
+                Ok(count) => done.posts = count,
+                Err(error) => failed.push(("posts", format!("{error:?}"))),
+            }
+            match binding.drive_digests().await {
+                Ok(count) => done.digests = count,
+                Err(error) => failed.push(("digests", format!("{error:?}"))),
+            }
         }
-        match binding.drive_digests().await {
-            Ok(count) => done.digests = count,
-            Err(error) => failed.push(("digests", format!("{error:?}"))),
-        }
+        done.failed = failed.len();
         if failed.is_empty() {
             self.cleared(binding_id);
         }
@@ -319,6 +509,8 @@ impl Producer {
             revision: 0,
             policy: BindingPolicy::new(relay, 0),
             state: ObserverState::default(),
+            fingerprint: None,
+            due: None,
         })
     }
 }
@@ -351,11 +543,14 @@ pub(super) async fn run(
 ) {
     let mut producer = Producer::new(shared, store, app);
     producer.stop = Some(stop.clone());
+    let mut tick = tokio::time::interval(TICK);
+    tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
     while !*stop.borrow() {
-        producer.pass().await;
         tokio::select! {
             _ = stop.changed() => {}
-            _ = tokio::time::sleep(PASS) => {}
+            _ = tick.tick() => {
+                producer.pass().await;
+            }
         }
     }
 }

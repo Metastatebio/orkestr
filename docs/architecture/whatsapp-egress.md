@@ -75,16 +75,35 @@ Legacy owner nothing starts and nothing is enrolled.
     are refused, with `route_rebound` evidence where an attempt exists.
   - A send that was in flight at the restart is already `terminal_unknown`
     and is never written again.
-- **Producer.** Once a second it walks the bound bindings one at a time. A
-  binding with a route and a reviewed egress policy runs the observer slices
-  (command answers, run replies, in-run updates, notices, work notices,
-  acknowledgements), then its conversation posts and timer digests, and each
-  output is queued as `whatsapp_sends`. Each step checks the Core route
-  first. A refusal is logged as `ALERT whatsapp_egress_core_route_fenced`
-  with the failing check, and a binding without a route, egress binding or
-  policy as `ALERT whatsapp_egress_producer_<reason>`. After its first pass,
-  and whenever the counts change, it logs
-  `whatsapp_egress producer=ready bindings=N open=N skipped=N`.
+- **Producer.** It is driven by work, not by polling every binding. Once a
+  second it checks whether anything may have changed: a counted commit on the
+  store's change feed, a binding that is due, or 30 seconds without a read.
+  Only then does it run one autocommit statement
+  (`Store::whatsapp_egress_work`). That statement fingerprints each binding's
+  sources: conversation events, pending posts and timer digests, ledger
+  events, ingress sequences, the policy revision and the route state.
+  Only a binding whose fingerprint changed, or that is due, gets a pass. A
+  pass runs the observer slices (command answers, run replies, in-run
+  updates, notices, work notices, acknowledgements), then the binding's
+  conversation posts and timer digests. A binding is due on the next tick
+  after it queued an output or applied a Core decision, and every two
+  seconds while it has clock-driven work: a running Deep run, a proposal
+  awaiting acceptance, an unresolved window or a queued input. The route
+  check and every read use read transactions, so an idle producer opens no
+  transaction and a write transaction only enqueues an output or applies a
+  Core decision.
+  - A refused route is logged as `ALERT whatsapp_egress_core_route_fenced`
+    with the failing check. A binding without a route, egress binding or
+    policy is logged as `ALERT whatsapp_egress_producer_<reason>`.
+  - After every binding had a pass, and whenever the counts change, the
+    producer logs `whatsapp_egress producer=ready bindings=N open=N
+    skipped=N`.
+  - The debug footer carries the same lines as the Legacy relay. The writer
+    line comes from the output's run or post identity. The quota lines come
+    from the provider quota route's cached snapshot
+    (`ORKESTR_V2_PROVIDER_QUOTA_CONFIG`; "no data" without it). The queue
+    line counts the conversation's queued inputs, the host load and Core's
+    own CPU use.
 - **Dispatcher.** Every 250 ms it lists at most one due send per binding of
   the account. It skips sends of a binding outside the manifest, and sends of
   a manifest binding without an enrolled egress policy, so those stay queued.

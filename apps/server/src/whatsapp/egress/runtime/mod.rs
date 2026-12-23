@@ -18,6 +18,7 @@
 
 mod authority;
 mod dispatch;
+mod footer;
 mod produce;
 #[cfg(test)]
 mod tests;
@@ -29,6 +30,7 @@ use orkestr_v2_contracts::ConversationId;
 use orkestr_v2_store_sqlite::{AutomaticReplyProducer, Store};
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, RwLock};
 use tokio::sync::watch;
 use tokio::task::JoinHandle;
@@ -48,6 +50,25 @@ pub const RUNTIME_BLOCKERS: &[(&str, &str)] = &[];
 /// Shared by the dispatcher and the leaf connections of the account.
 pub type EgressHandle = Arc<EgressShared>;
 
+/// The producer's store work since the runtime started.
+#[derive(Debug, Default)]
+pub struct ProducerStats {
+    /// Work reads: one autocommit statement each.
+    pub(crate) work_reads: AtomicU64,
+    /// Binding passes (observer slices, posts and digests of one binding).
+    pub(crate) binding_passes: AtomicU64,
+}
+
+impl ProducerStats {
+    /// `(work_reads, binding_passes)`.
+    pub fn counts(&self) -> (u64, u64) {
+        (
+            self.work_reads.load(Ordering::Relaxed),
+            self.binding_passes.load(Ordering::Relaxed),
+        )
+    }
+}
+
 pub struct EgressShared {
     account: String,
     /// The reviewed handover the routes are granted under (owner, account,
@@ -59,6 +80,7 @@ pub struct EgressShared {
     /// Every manifest binding and its conversation. Only these get a route.
     bindings: RwLock<BTreeMap<String, ConversationId>>,
     authority: RwLock<Option<Arc<EgressAuthority>>>,
+    pub(crate) producer_stats: ProducerStats,
 }
 
 impl EgressShared {
@@ -76,6 +98,7 @@ impl EgressShared {
             export_root,
             bindings: RwLock::new(bindings),
             authority: RwLock::new(None),
+            producer_stats: ProducerStats::default(),
         })
     }
 
@@ -94,6 +117,11 @@ impl EgressShared {
     /// Core's agent export root, for reply files.
     pub fn export_root(&self) -> &Path {
         &self.export_root
+    }
+
+    /// The producer's store work so far.
+    pub fn producer_stats(&self) -> &ProducerStats {
+        &self.producer_stats
     }
 
     /// The bound bindings now: the manifest's and every chat joined later.

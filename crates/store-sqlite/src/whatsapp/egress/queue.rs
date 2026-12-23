@@ -232,14 +232,16 @@ impl Store {
     /// Whether Core currently sends for `route`: the same binding, sender and
     /// route checks as a queued reply, without registering anything. A
     /// producer that may emit nothing (a silent output) checks this before it
-    /// takes a source row away from the adapter.
+    /// takes a source row away from the adapter. It reads in one read
+    /// transaction and never takes the write lock; every enqueue checks the
+    /// same fences again under the writer.
     pub async fn whatsapp_core_route(
         &self,
         credential: &str,
         producer: &AutomaticReplyProducer,
         route: &SendScope,
     ) -> Result<()> {
-        let mut tx = self.begin_writer().await?;
+        let mut tx = self.pool.begin().await.map_err(db)?;
         self.whatsapp_route_producer_in(&mut tx, credential, producer)
             .await?;
         if producer.account_scope() != route.account_id.as_str() {
@@ -247,7 +249,8 @@ impl Store {
         }
         let (owner, conversation) = producer.owner_conversation();
         core_binding(&mut tx, route, &owner, &conversation).await?;
-        tx.rollback().await.map_err(db)?;
+        // A read transaction ends with a commit: nothing was written.
+        tx.commit().await.map_err(db)?;
         Ok(())
     }
 

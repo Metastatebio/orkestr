@@ -272,8 +272,9 @@ store keyed by each output's deterministic identity) or kept as an in-memory
 cache. After a restart, cached clocks start again: a `deep_update` can come
 sooner than 30 minutes and a heartbeat's "N min so far" can restart; no output
 is duplicated. While Core owns the account, the egress runtime's producer
-(`whatsapp::egress::runtime`) drives every bound binding: the slices above,
-then the binding's conversation posts and timer digests. The standalone
+(`whatsapp::egress::runtime`) drives a bound binding when its work
+fingerprint changes or it is due: the slices above, then the binding's
+conversation posts and timer digests. The standalone
 `observer::run_binding` loop still starts only with
 `ORKESTR_V2_WHATSAPP_EGRESS_OBSERVER=1` (default off). Per-binding settings
 come in as a `BindingPolicy`, enrolled from the manifest's `egress_policy`

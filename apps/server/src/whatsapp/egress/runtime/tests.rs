@@ -1216,9 +1216,12 @@ async fn an_uppercase_owner_id_in_the_manifest_registers_the_default_policy() {
 
 /// The production cut from a Legacy enrollment: the route selector enrolls
 /// the manifest under Legacy, then restarts with the Core route and the
-/// handover. A coordinator post and a Deep run's answer to a WhatsApp input
+/// handover. Coordinator posts and a Deep run's answer to a WhatsApp input
 /// admitted at Core ingress must each become a `whatsapp_sends` row with no
-/// test code queueing them, and the Core route must read as open.
+/// test code queueing them, and the Core route must read as open. The
+/// binding's reviewed policy has the reply prefix and the debug footer on:
+/// every send carries the prefix, the writer line (with the post's label) and
+/// the quota and queue lines, as the Legacy relay rendered them.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_cut_from_legacy_turns_a_post_and_a_run_reply_into_sends() {
     use orkestr_v2_application::runtime::{
@@ -1232,7 +1235,7 @@ async fn a_cut_from_legacy_turns_a_post_and_a_run_reply_into_sends() {
         BindingScope, ChatKind, Completion, EventKind, Observation, Session,
     };
 
-    let h = Harness::new().await;
+    let h = Harness::with_manifest_policy(true).await;
     // Enrollment under Legacy, as the re-enrollment train runs it.
     h.select("legacy");
     let route = h.start().await;
@@ -1288,8 +1291,45 @@ async fn a_cut_from_legacy_turns_a_post_and_a_run_reply_into_sends() {
         )
         .await
         .unwrap();
-    let posted = wait_send_text(&h, "Status after the cut.").await;
-    assert!(posted.starts_with("whatsapp-egress:"), "{posted}");
+    let (posted, text) = wait_send_text(&h, "Status after the cut.").await;
+    assert!(
+        posted.starts_with("whatsapp-egress:post_coordinator:"),
+        "{posted}"
+    );
+    assert!(
+        text.starts_with("fixture: Status after the cut.\n\n"),
+        "{text}"
+    );
+    assert_footer(&text, "🤖 Coordinator · msg:*final*");
+
+    // A labelled coordinator post with its own identity and a case ID.
+    h.store
+        .create_conversation_post(
+            &h.token,
+            &owner,
+            &conversation,
+            &ConversationPostRequest {
+                request_key: "cut-post-working".into(),
+                author: ConversationPostAuthor::Coordinator,
+                label: Some("Coordinator · Working".into()),
+                text: "Case ORK-921: checking the cut.".into(),
+                provider: Some("codex".into()),
+                model: Some("gpt-5.5".into()),
+                reasoning_effort: Some("high".into()),
+                include_needs_you_footer: false,
+            },
+        )
+        .await
+        .unwrap();
+    let (_, text) = wait_send_text(&h, "Case ORK-921: checking the cut.").await;
+    assert!(
+        text.starts_with("fixture: Case ORK-921: checking the cut.\n\n"),
+        "{text}"
+    );
+    assert_footer(
+        &text,
+        "🤖 codex gpt-5.5/high · Coordinator · 🔵 Working · msg:*update*",
+    );
 
     // A WhatsApp input admitted at Core ingress.
     let peer = h.pki.fingerprint("leaf");
@@ -1428,8 +1468,12 @@ async fn a_cut_from_legacy_turns_a_post_and_a_run_reply_into_sends() {
             .await
             .unwrap();
     }
-    let replied = wait_send_text(&h, "The answer is 42.").await;
+    let (replied, text) = wait_send_text(&h, "The answer is 42.").await;
     assert!(replied.starts_with("whatsapp-egress:"), "{replied}");
+    assert!(text.starts_with("fixture: The answer is 42.\n\n"), "{text}");
+    // The run reported its provider but no model: like the Legacy relay, the
+    // writer line shows the model as "?".
+    assert_footer(&text, "🤖 codex ? · Agent · msg:*final*");
 
     // A route Core no longer owns is named, not silently skipped.
     sqlx::query("UPDATE whatsapp_sender_accounts SET owner_kind='legacy' WHERE account_id=?")
@@ -1449,9 +1493,34 @@ async fn a_cut_from_legacy_turns_a_post_and_a_run_reply_into_sends() {
     route.shutdown().await;
 }
 
-/// The effect ID of the first send whose text contains `needle`, within ten
-/// seconds.
-async fn wait_send_text(h: &Harness, needle: &str) -> String {
+/// The debug footer ends `text`: the writer line, both quota lines (the
+/// harness has no quota source) and the queue and load line.
+fn assert_footer(text: &str, writer: &str) {
+    let (_, footer) = text.rsplit_once("\n\n").expect("a footer block");
+    let lines: Vec<&str> = footer.lines().collect();
+    assert_eq!(lines.len(), 4, "{text}");
+    assert_eq!(lines[0], writer, "{text}");
+    assert_eq!(
+        &lines[1..3],
+        ["codex: no data", "claude: no data"],
+        "{text}"
+    );
+    let parts: Vec<&str> = lines[3].split(" · ").collect();
+    assert!(parts.len() == 4 && parts[0].starts_with("q:"), "{text}");
+    assert!(
+        parts[1].starts_with("load:") && parts[1].ends_with('%'),
+        "{text}"
+    );
+    assert!(
+        parts[2].starts_with("api:") && parts[2].ends_with('%'),
+        "{text}"
+    );
+    assert_eq!(parts[3], "help:/help", "{text}");
+}
+
+/// The effect ID and text of the first send whose text contains `needle`,
+/// within ten seconds.
+async fn wait_send_text(h: &Harness, needle: &str) -> (String, String) {
     let found = tokio::time::timeout(Duration::from_secs(10), async {
         loop {
             let rows: Vec<(String, String)> = sqlx::query_as(
@@ -1462,15 +1531,53 @@ async fn wait_send_text(h: &Harness, needle: &str) -> String {
             .fetch_all(&mut h.db().await)
             .await
             .unwrap();
-            if let Some((effect, _)) = rows.into_iter().find(|(_, text)| text.contains(needle)) {
-                return effect;
+            if let Some(row) = rows.into_iter().find(|(_, text)| text.contains(needle)) {
+                return row;
             }
             tokio::time::sleep(Duration::from_millis(50)).await;
         }
     })
     .await;
     match found {
-        Ok(effect) => effect,
+        Ok(row) => row,
         Err(_) => panic!("no whatsapp_sends row with {needle:?}"),
     }
+}
+
+/// Idle cost: once every binding had its pass, a producer with no new work
+/// reads nothing and opens no transaction (no write commit, no rollback) for
+/// several ticks. Its first, no-op pass over the binding commits no write
+/// transaction either.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn an_idle_producer_reads_nothing_and_opens_no_transaction() {
+    let h = Harness::with_manifest_policy(true).await;
+    let route = h.start().await;
+    let _authority = wait_authority(&route).await;
+    let feed = h.store.changes().clone();
+    let at_authority = feed.transactions();
+    let shared = route.egress().unwrap().shared().clone();
+    let stats = shared.clone();
+    tokio::time::timeout(Duration::from_secs(10), async move {
+        while stats.producer_stats().counts().1 == 0 {
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+    })
+    .await
+    .expect("the first binding pass");
+    // Let the pass that follows the first one settle.
+    tokio::time::sleep(produce::TICK * 2).await;
+    let settled = feed.transactions();
+    assert_eq!(
+        settled.write_commits, at_authority.write_commits,
+        "a binding pass with nothing to enqueue commits no write transaction"
+    );
+    let (reads, passes) = shared.producer_stats().counts();
+    tokio::time::sleep(produce::TICK * 4).await;
+    assert_eq!(feed.transactions(), settled, "idle: no transaction at all");
+    assert_eq!(
+        shared.producer_stats().counts(),
+        (reads, passes),
+        "idle: no work read and no binding pass"
+    );
+    route.shutdown().await;
 }

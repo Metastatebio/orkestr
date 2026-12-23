@@ -9,6 +9,12 @@
 //! any page shows, so they never count. The hooks run inside SQLite on the
 //! connection's worker thread: they only touch atomics and watch channels,
 //! never the connection, and cannot panic.
+//!
+//! The same hooks also count every committed write transaction (including
+//! heartbeats and an empty `BEGIN IMMEDIATE ... COMMIT`) and every explicit
+//! transaction rollback. A read transaction that ends with `COMMIT` counts
+//! neither. Background loops use [`ChangeFeed::transactions`] to prove they
+//! open no write transaction while idle.
 use crate::ledger::RaisedSignalCache;
 use orkestr_v2_contracts::ConversationId;
 use std::{
@@ -55,6 +61,20 @@ struct FeedState {
     /// ORK-902: inputs this process released from a release cut's Stop
     /// boundary hold (`production_runtime::cut_release`), by event id.
     cut_released: Mutex<HashMap<String, CutReleaseMark>>,
+    /// Committed write transactions on the pooled connections.
+    write_commits: AtomicU64,
+    /// Explicit transaction rollbacks (of read or write transactions).
+    rollbacks: AtomicU64,
+}
+
+/// Transactions ended on the store's pooled connections since it opened.
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+pub struct TransactionCounts {
+    /// Committed write transactions, heartbeats included.
+    pub write_commits: u64,
+    /// Rolled back transactions, read or write. Zero rollbacks and zero write
+    /// commits mean no write transaction ran at all.
+    pub rollbacks: u64,
 }
 
 /// One input released from a release cut's hold by this process (ORK-902):
@@ -77,6 +97,8 @@ impl Default for ChangeFeed {
                 born: Instant::now(),
                 last: AtomicU64::default(),
                 cut_released: Mutex::default(),
+                write_commits: AtomicU64::default(),
+                rollbacks: AtomicU64::default(),
             }),
         }
     }
@@ -144,6 +166,14 @@ impl ChangeFeed {
     pub fn revision(&self) -> u64 {
         *self.state.revision.borrow()
     }
+
+    /// The transactions ended on the pooled connections since open.
+    pub fn transactions(&self) -> TransactionCounts {
+        TransactionCounts {
+            write_commits: self.state.write_commits.load(Ordering::Relaxed),
+            rollbacks: self.state.rollbacks.load(Ordering::Relaxed),
+        }
+    }
     /// Records one committed change (also used by tests and by writers that
     /// change state outside SQLite).
     pub fn bump(&self) {
@@ -169,13 +199,19 @@ impl ChangeFeed {
         let committed = pending.clone();
         let feed = self.clone();
         handle.set_commit_hook(move || {
+            // SQLite calls this only for a transaction that holds the write lock.
+            feed.state.write_commits.fetch_add(1, Ordering::Relaxed);
             if committed.swap(false, Ordering::Relaxed) {
                 feed.bump();
             }
             // Never turn the commit into a rollback.
             true
         });
-        handle.set_rollback_hook(move || pending.store(false, Ordering::Relaxed));
+        let feed = self.clone();
+        handle.set_rollback_hook(move || {
+            feed.state.rollbacks.fetch_add(1, Ordering::Relaxed);
+            pending.store(false, Ordering::Relaxed)
+        });
         Ok(())
     }
 }
@@ -237,6 +273,35 @@ mod tests {
             .unwrap();
         tx.rollback().await.unwrap();
         assert_eq!(feed.revision(), before, "a rollback does not count");
+        case.finish().await;
+    }
+
+    #[tokio::test]
+    async fn write_commits_and_rollbacks_are_counted_and_read_commits_are_not() {
+        let case = crate::conversation_resources::tests_settings::Case::new().await;
+        let feed = case.store.changes().clone();
+        let start = feed.transactions();
+        // A read transaction that commits counts as nothing.
+        let mut tx = case.store.pool.begin().await.unwrap();
+        sqlx::query("SELECT count(*) FROM conversations")
+            .execute(&mut *tx)
+            .await
+            .unwrap();
+        tx.commit().await.unwrap();
+        // An autocommit read counts as nothing either.
+        sqlx::query("SELECT count(*) FROM conversations")
+            .execute(&case.store.pool)
+            .await
+            .unwrap();
+        assert_eq!(feed.transactions(), start);
+        // An empty write transaction holds the write lock and counts.
+        let tx = case.store.pool.begin_with("BEGIN IMMEDIATE").await.unwrap();
+        tx.commit().await.unwrap();
+        assert_eq!(feed.transactions().write_commits, start.write_commits + 1);
+        // A rolled back write transaction counts as a rollback.
+        let tx = case.store.pool.begin_with("BEGIN IMMEDIATE").await.unwrap();
+        tx.rollback().await.unwrap();
+        assert_eq!(feed.transactions().rollbacks, start.rollbacks + 1);
         case.finish().await;
     }
 
