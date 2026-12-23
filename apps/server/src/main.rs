@@ -280,6 +280,7 @@ async fn serve() -> Result<(), Box<dyn std::error::Error>> {
             },
         ),
         export_root: attachment_export.dir.clone(),
+        home: home.clone(),
         // Set to the finished server state when the route starts.
         app: None,
     };

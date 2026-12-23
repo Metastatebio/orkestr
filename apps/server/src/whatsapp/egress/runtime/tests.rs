@@ -17,6 +17,7 @@ use std::time::Duration;
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use uuid::Uuid;
 
+mod host_results;
 mod queued;
 
 const ACCOUNT: &str = "fixture-sender";
@@ -148,6 +149,7 @@ impl Harness {
             EgressOptions {
                 credential: Some(EgressCredential::Token(self.token.clone())),
                 export_root: self.pki.path("exports"),
+                home: self.pki.dir.clone(),
                 app,
             },
         )
@@ -1689,6 +1691,7 @@ async fn the_supervisor_restarts_a_dead_producer_and_ends_with_its_sender() {
         "fence".into(),
         CUT,
         h.pki.path("exports"),
+        h.pki.dir.clone(),
         BTreeMap::new(),
     );
     shared

@@ -116,6 +116,7 @@ footer (quota and queue lines).
 | `web_progress` | A new progress payload of that run (`progress_updates`, the first 3 at least 60 s apart, then the newest at most every 10 min) | Run status, payload | 3,500 characters, scrub | Timer `progress`, parent `🖥️ (web) progress: <excerpt>` | `uuid5(WEB, progress:<id>:<payload>)` |
 | `thread_ask_answer` | Acceptance of the turn a returned thread-ask answer started | `/thread-ask-inputs` | As `web_answer` | Timer, parent `↩ from <thread>` (`(progress)` for notes) | Web watch keyed by the Core message ID |
 | `task_update` | Acceptance of an internal-context turn or a message correction | Snapshot rows, internal-context registry | As `web_answer` | Timer, `task-update` / `task-update-progress` | Same |
+| `host_result_answer` | Acceptance of the turn a host tool result started | Core's admission records of the host tool broker | As `web_answer`, no progress | Timer, `task-update`; Core only, checked again before each send | `uuid5(WEB, answer-reply:<id>)`; dropped after 5 h |
 | `local_reply_mirror` | A nonempty final or refusal of a V1-local input with `group_mirror` | Export of that input | `↩` header (localized), 80-character excerpt, file names; connected assistant silent final → `Noted.` | Timer, `local-reply` | `uuid5(LOCAL_REPLY, …)` |
 
 ### In-run lines
@@ -353,6 +354,7 @@ keeps this table equal to the registry.
 | `web_progress` | mirror | core |
 | `thread_ask_answer` | mirror | core |
 | `task_update` | mirror | core |
+| `host_result_answer` | reply | core |
 | `local_reply_mirror` | mirror | core |
 | `progress_note` | in-run | core |
 | `deep_update` | in-run | core |

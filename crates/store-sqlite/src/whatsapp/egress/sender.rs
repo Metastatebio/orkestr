@@ -150,7 +150,8 @@ impl Store {
         })
     }
 
-    /// Withdraw this and later unsent parts of an expired work export.
+    /// Withdraw this and later unsent parts of an expired work export, or of
+    /// an answer to a host result the chat may no longer get.
     pub async fn refuse_whatsapp_work_send(
         &self,
         credential: &str,
@@ -163,7 +164,7 @@ impl Store {
         let effect = row.get::<&str, _>("source_effect_id");
         if !matches!(
             parse_effect(effect),
-            Some(("work_notice" | "post_work_status", _))
+            Some(("work_notice" | "post_work_status" | HOST_RESULT_ANSWER, _))
         ) {
             return Err(RuntimeStoreError::Fenced);
         }

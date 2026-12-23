@@ -73,6 +73,8 @@ pub struct EgressOptions {
     pub credential: Option<EgressCredential>,
     /// Core's message attachment export directory, for reply files.
     pub export_root: std::path::PathBuf,
+    /// Core's home directory, which keeps the start of task updates.
+    pub home: std::path::PathBuf,
     /// The server state the egress producer applies Core decisions through
     /// (execution windows, release records, attachment export). Without it
     /// the producer uses the store alone.
@@ -265,6 +267,12 @@ pub async fn apply_with_egress(
     }
 
     leaf.set_egress(None);
+    if let Err(error) = crate::whatsapp::egress::runtime::since::clear(&options.home) {
+        eprintln!(
+            "ALERT whatsapp_egress_host_result_start_kept reason={:?}",
+            error.kind()
+        );
+    }
     let handback = match config.handback.take() {
         None => None,
         Some(value) => match serde_json::from_value::<Handback>(value) {
@@ -433,6 +441,7 @@ async fn apply_core(
         fence,
         handover.cut_generation,
         options.export_root.clone(),
+        options.home.clone(),
         bindings,
     );
     let listener = WhatsAppListener::bind_with_egress(
