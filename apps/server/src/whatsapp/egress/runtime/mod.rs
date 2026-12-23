@@ -20,6 +20,7 @@ mod authority;
 mod dispatch;
 mod footer;
 mod produce;
+pub(crate) mod since;
 #[cfg(test)]
 mod tests;
 
@@ -85,6 +86,11 @@ pub struct EgressShared {
     /// The export cut the routes are granted for (the handover's generation).
     cut_generation: i64,
     export_root: PathBuf,
+    /// Core's home directory, which keeps the record of [`since`].
+    home: PathBuf,
+    /// See [`since`]; `None` until a route is granted, and when it could
+    /// not be read or recorded.
+    host_answers_since_ms: RwLock<Option<i64>>,
     /// Every manifest binding and its conversation. Only these get a route.
     bindings: RwLock<BTreeMap<String, ConversationId>>,
     authority: RwLock<Option<Arc<EgressAuthority>>>,
@@ -104,6 +110,7 @@ impl EgressShared {
         fence: String,
         cut_generation: i64,
         export_root: PathBuf,
+        home: PathBuf,
         bindings: BTreeMap<String, ConversationId>,
     ) -> EgressHandle {
         Arc::new(Self {
@@ -111,6 +118,8 @@ impl EgressShared {
             fence,
             cut_generation,
             export_root,
+            home,
+            host_answers_since_ms: RwLock::new(None),
             bindings: RwLock::new(bindings),
             authority: RwLock::new(None),
             producer_stats: ProducerStats::default(),
@@ -135,6 +144,11 @@ impl EgressShared {
     /// Core's agent export root, for reply files.
     pub fn export_root(&self) -> &Path {
         &self.export_root
+    }
+
+    /// The time from which answers to host results are sent.
+    pub fn host_answers_since_ms(&self) -> Option<i64> {
+        *self.host_answers_since_ms.read().unwrap()
     }
 
     /// The producer's store work so far.
@@ -170,7 +184,11 @@ impl EgressShared {
             .unwrap()
             .insert(binding_id.to_owned(), conversation.clone());
         match self.authority() {
-            Some(authority) => authority.bind_one(self, binding_id, &conversation).await,
+            Some(authority) => {
+                authority.bind_one(self, binding_id, &conversation).await?;
+                self.record_start();
+                Ok(())
+            }
             None => Ok(()),
         }
     }
@@ -180,8 +198,35 @@ impl EgressShared {
         self.authority.read().unwrap().clone()
     }
 
+    /// Core serves from here on when a route was granted: every earlier step
+    /// of the start (listener, cut, credential, lease) succeeded.
     pub(crate) fn install(&self, authority: Option<Arc<EgressAuthority>>) {
+        if let Some(authority) = &authority {
+            *self.host_answers_since_ms.write().unwrap() = None;
+            if authority.route_count() > 0 {
+                self.record_start();
+            }
+        }
         *self.authority.write().unwrap() = authority;
+    }
+
+    /// Read or record [`since`] once a route is granted.
+    fn record_start(&self) {
+        let mut current = self.host_answers_since_ms.write().unwrap();
+        if current.is_none() {
+            let since = since::read_or_record(
+                &self.home,
+                self.cut_generation,
+                crate::deploy_drain::now_ms(),
+            )
+            .inspect_err(|error| {
+                eprintln!(
+                    "ALERT whatsapp_egress_host_result_answers_off reason={:?}",
+                    error.kind()
+                )
+            });
+            *current = since.ok();
+        }
     }
 
     /// The sender view of one manifest binding with a bound route.

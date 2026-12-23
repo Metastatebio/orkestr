@@ -4,7 +4,6 @@ use super::super::adapter_exports::Audience;
 use super::super::sources::RelaySettings;
 use orkestr_v2_store_sqlite::whatsapp_egress::{EgressPresentation, EgressSettings};
 use serde_json::Value;
-use std::path::PathBuf;
 
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub enum PolicyError {
@@ -48,8 +47,9 @@ pub struct BindingPolicy {
     pub acknowledgement: Option<Value>,
     /// Owner web messages are mirrored (`Worker.web_mirror`, always on).
     pub web_mirror: bool,
-    /// The service's internal-context registry directory.
-    pub internal_context_dir: Option<PathBuf>,
+    /// Host results admitted before this time are never answered in the
+    /// chat; without it none is.
+    pub host_answers_since_ms: Option<i64>,
     /// Conversation sequence at the handoff: observers adopt nothing at or
     /// before it.
     pub switched_sequence: i64,
@@ -75,7 +75,7 @@ impl BindingPolicy {
             relay,
             acknowledgement: None,
             web_mirror: true,
-            internal_context_dir: None,
+            host_answers_since_ms: None,
             switched_sequence,
         }
     }
