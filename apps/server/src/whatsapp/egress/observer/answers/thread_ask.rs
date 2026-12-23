@@ -81,6 +81,7 @@ pub async fn discover<V: CoreView>(
             thread_ask: row["ask_id"].as_str().map(str::to_owned),
             thread_name: labels.thread_name,
             internal_context: false,
+            host_result: false,
             progress: None,
         };
         let known = state

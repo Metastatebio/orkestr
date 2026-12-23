@@ -13,6 +13,8 @@ mod egress_restart;
 mod egress_rj;
 #[path = "automatic_reply_transport/egress_sources.rs"]
 mod egress_sources;
+#[path = "automatic_reply_transport/file_failures.rs"]
+mod file_failures;
 #[path = "automatic_reply_transport/fixture.rs"]
 mod fixture;
 #[path = "automatic_reply_transport/ingress_commands.rs"]

@@ -95,8 +95,8 @@ footer (quota and queue lines).
 | Kind | Trigger | Source data | Rendering | Delivery | Dedupe and receipts |
 | --- | --- | --- | --- | --- | --- |
 | `reply_final` | Canonical acceptance of the Deep run of a person's input (owner or member) | `/accepted-results`, payload text, `/settings/render`, observed run identity, Needs-you and goals footers | Reply settings (NO_REPLY silent), attachment markers stripped, local paths rewritten, work + Needs you + goals blocks | Route `final`; quotes the input only for grouped Deep (legacy) | Export `final:<input>`; ack settles the input |
-| `reply_files` | Same final with `[orkestr-attachment …]` markers | Agent attachment manifests, Core export files | Up to 8 files, 64 MiB | Route only: files after the text, image/video/audio inline up to 16 MiB, else document | Request `reply:` + sha256(input:answer:file:id); 3 attempts |
-| `reply_files_not_sent` | A marked file cannot be attached or sent | File state | `Not sent on WhatsApp: <name> (<reason>). It is in the Orkestr app.` | Inline in the final, or its own text after 3 relay attempts | Request `…:not-sent`, once |
+| `reply_files` | Same final with `[orkestr-attachment …]` markers | Agent attachment manifests, Core export files | Up to 8 files, 64 MiB | Route only: files after the text, image/video/audio inline up to 16 MiB, else document; Core sends SVG and SVGZ as a ZIP document | Request `reply:` + sha256(input:answer:file:id); 3 attempts |
+| `reply_files_not_sent` | A marked file cannot be attached or sent | File state | `Not sent on WhatsApp: <name> (<reason>). It is in the Orkestr app.` | Inline in the final, or its own text after 3 relay attempts; an unconfirmed Core file send ends in a `post_operator` line that it may not have arrived | Request `…:not-sent`, once |
 | `reply_long_document` | Reply text over the 40,000 unit budget or 16 parts | The final text | First part + `… (full reply attached)` + footer, then `reply-<sha256[:10]>.md` | `send-document`, `text/markdown` | Journal hash over the document envelope |
 | `timer_final` | Acceptance of a timer occurrence's Deep run | `/timer-inputs`, `/timer-outcomes` (deliver false = silent), payload | As `reply_final`; silent runs export `NO_REPLY` | Timer, header `⏰ <label>` | Pseudo parent `v2timer-<uuid5(TIMER)>`; `no_reply` ack |
 | `ledger_continuation_final` | Acceptance of a task-ledger system continuation (`origin: ledger`) | `/timer-inputs?include=ledger` | As `timer_final` | Timer, no header (`source_timer_id` `ledger`) | As `timer_final` |
@@ -116,6 +116,7 @@ footer (quota and queue lines).
 | `web_progress` | A new progress payload of that run (`progress_updates`, ≤3, 60 s apart) | Run status, payload | 3,500 characters, scrub | Timer `progress`, parent `🖥️ (web) progress: <excerpt>` | `uuid5(WEB, progress:<id>:<payload>)` |
 | `thread_ask_answer` | Acceptance of the turn a returned thread-ask answer started | `/thread-ask-inputs` | As `web_answer` | Timer, parent `↩ from <thread>` (`(progress)` for notes) | Web watch keyed by the Core message ID |
 | `task_update` | Acceptance of an internal-context turn or a message correction | Snapshot rows, internal-context registry | As `web_answer` | Timer, `task-update` / `task-update-progress` | Same |
+| `host_result_answer` | Acceptance of the turn a host tool result started | Core's admission records of the host tool broker | As `web_answer`, no progress | Timer, `task-update`; Core only, checked again before each send | `uuid5(WEB, answer-reply:<id>)`; dropped after 5 h |
 | `local_reply_mirror` | A nonempty final or refusal of a V1-local input with `group_mirror` | Export of that input | `↩` header (localized), 80-character excerpt, file names; connected assistant silent final → `Noted.` | Timer, `local-reply` | `uuid5(LOCAL_REPLY, …)` |
 
 ### In-run lines
@@ -353,6 +354,7 @@ keeps this table equal to the registry.
 | `web_progress` | mirror | core |
 | `thread_ask_answer` | mirror | core |
 | `task_update` | mirror | core |
+| `host_result_answer` | reply | core |
 | `local_reply_mirror` | mirror | core |
 | `progress_note` | in-run | core |
 | `deep_update` | in-run | core |

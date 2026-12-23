@@ -525,6 +525,17 @@ async fn whole_export(
             (None, super::LEGACY_REDISCOVERY) => Ok(ExportDisposition::Unsent {
                 adoption_ref: format!("rediscover:{}", plan.source.key.export_id),
             }),
+            // Legacy never produces an answer to a host result, so nothing
+            // there could send it: the reversal drops it, and says so.
+            (None, _)
+                if parse_effect(&plan.source.key.export_id)
+                    .is_some_and(|(kind, _)| kind == HOST_RESULT_ANSWER) =>
+            {
+                Ok(ExportDisposition::Silent {
+                    terminal: Silence::Suppressed,
+                    cause: "core_only_answer".into(),
+                })
+            }
             (None, _) => Err("export_pending_core"),
         };
     }

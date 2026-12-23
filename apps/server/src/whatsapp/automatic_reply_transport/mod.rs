@@ -5,6 +5,7 @@
 
 mod reply_files;
 mod sender_hooks;
+mod svg_archive;
 #[cfg(test)]
 mod tests;
 
@@ -24,6 +25,7 @@ use orkestr_v2_store_sqlite::{
 use reply_files::prepare_parts;
 pub(crate) use reply_files::{file_part, prepared_file_part};
 use std::io;
+pub(crate) use svg_archive::sent_length;
 use uuid::Uuid;
 
 const MAX_FRAME: usize = 256 * 1024;
@@ -49,6 +51,7 @@ pub struct ReplyTransport<'a> {
     peer: SenderPeer,
     export_root: &'a std::path::Path,
     work_notices: Option<super::egress::observer::work::SharedNotices>,
+    host_answers_since_ms: Option<i64>,
 }
 
 impl<'a> ReplyTransport<'a> {
@@ -68,7 +71,14 @@ impl<'a> ReplyTransport<'a> {
             peer,
             export_root,
             work_notices: None,
+            host_answers_since_ms: None,
         }
+    }
+
+    /// Without it no answer to a host tool result is sent.
+    pub fn with_host_answers_since(mut self, since_ms: Option<i64>) -> Self {
+        self.host_answers_since_ms = since_ms;
+        self
     }
 
     pub fn with_work_notices(
@@ -106,7 +116,10 @@ impl<'a> ReplyTransport<'a> {
         id: &str,
         write: impl FnOnce(&[u8]) -> io::Result<()>,
     ) -> Result<io::Result<()>> {
-        self.admit_work_send(id).await?;
+        // Known limit: this read ends before the attempt is reserved and
+        // written. A second chat enabled, or an age limit passed, in between
+        // (normally milliseconds) does not stop this one send.
+        self.admit_send(id).await?;
         let pending = self
             .producer_store
             .begin_whatsapp_attempt(self.credential, self.producer, &self.peer, id, None)

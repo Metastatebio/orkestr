@@ -7,8 +7,10 @@
 //! a pseudo parent and its accepted Deep answer follows; an answer is
 //! awaited at most five hours, a failed or silent run drops the watch, and
 //! an operator note's silent answer is acknowledged with `Noted.`. Message
-//! corrections and Root-registered internal context are awaited as task
-//! updates without a mirror.
+//! corrections and host tool results are awaited as task updates without a
+//! mirror. A host result qualifies by Core's own admission records, once per
+//! message, only for the conversation's one chat and only from the recorded
+//! start of these answers on. Only its final answer is sent, no progress.
 
 use super::super::super::adapter_exports::{self, web_excerpt, web_text};
 use super::super::super::inrun::{self, progress, run::RunStatus, state::WebWatchState};
@@ -20,6 +22,7 @@ use super::accepted::{self, phase, refused, run_id, DEEP_TERMINAL_PHASES};
 use super::inputs::ANSWER_MAX_MS;
 use super::{kind_of, Emit, State, Watch};
 use fancy_regex::Regex;
+use orkestr_v2_store_sqlite::whatsapp_egress::{HostResult, HOST_RESULT_ANSWER};
 use serde_json::Value;
 use std::collections::BTreeSet;
 use std::sync::LazyLock;
@@ -63,8 +66,15 @@ fn await_internal(state: &mut State, row: &Value, excerpt: &str, since_ms: i64) 
         thread_ask: None,
         thread_name: None,
         internal_context: true,
+        host_result: false,
         progress: None,
     });
+}
+
+/// The earliest admission of a host result this chat may still get an answer
+/// to at `now_ms`; `None` when such answers are off.
+pub fn host_results_from(since_ms: Option<i64>, now_ms: i64) -> Option<i64> {
+    since_ms.map(|since_ms| since_ms.max(now_ms - ANSWER_MAX_MS))
 }
 
 /// Whether an answer of `watch` is already queued (after a restart).
@@ -85,6 +95,7 @@ pub fn answered<V>(pass: &Pass<'_, V>, watch: &Watch) -> bool {
         "web_answer_noted",
         "thread_ask_answer",
         "task_update",
+        HOST_RESULT_ANSWER,
     ]
     .iter()
     .any(|kind| pass.ledger.contains(kind, &answer))
@@ -127,6 +138,8 @@ pub async fn discover<V: CoreView>(
     }
     let mut cursor = state.start(state.web_cursor, policy.switched_sequence);
     let mut own: Option<BTreeSet<String>> = None;
+    let from_ms = host_results_from(policy.host_answers_since_ms, pass.now_ms);
+    let mut host_results: Option<Vec<HostResult>> = None;
     let mut out = Vec::new();
     for _ in 0..WEB_PAGES {
         let value = pass.view.snapshot(Some(cursor), WEB_PAGE).await?;
@@ -157,28 +170,48 @@ pub async fn discover<V: CoreView>(
                 uuid::Uuid::parse_str(message_id).map_err(|_| refused("snapshot_shape"))?;
                 await_internal(state, row, "Message correction", pass.now_ms);
             }
-            let owner_web = matches!(origin, Some("web" | "api"))
-                && row.get("actor_kind").and_then(Value::as_str) == Some("owner")
-                && !py_strip(text).is_empty();
-            if owner_web {
+            // `actor_kind` is the message's author.
+            let author = row.get("actor_kind").and_then(Value::as_str);
+            if origin == Some("api") && author == Some("v1_agent") {
+                if host_results.is_none() {
+                    host_results = Some(match from_ms {
+                        None => Vec::new(),
+                        Some(from_ms) => match pass.view.host_results(from_ms).await {
+                            Ok(found) => found,
+                            // Keep what this pass found; the row is read again.
+                            Err(_) if !out.is_empty() => return Ok(out),
+                            Err(error) => return Err(error.into()),
+                        },
+                    });
+                }
+                let found = host_results
+                    .iter()
+                    .flatten()
+                    .find(|result| result.message_id == message_id);
+                if let Some(result) = found {
+                    await_internal(state, row, "Task update", result.admitted_ms);
+                    if let Some(watch) = state
+                        .watches
+                        .iter_mut()
+                        .find(|watch| watch.message_id == message_id)
+                    {
+                        watch.host_result = true;
+                    }
+                    // After a restart its answer may be queued already.
+                    state
+                        .watches
+                        .retain(|w| w.message_id != message_id || !answered(pass, w));
+                }
+            }
+            if matches!(origin, Some("web" | "api"))
+                && author == Some("owner")
+                && !py_strip(text).is_empty()
+            {
                 if own.is_none() {
                     own = Some(whatsapp_ids(pass.view, policy.switched_sequence).await?);
                 }
                 if !own.as_ref().is_some_and(|ids| ids.contains(message_id)) {
                     uuid::Uuid::parse_str(message_id).map_err(|_| refused("snapshot_shape"))?;
-                    let conversation = pass.binding.conversation.to_string();
-                    let internal = super::internal_context::registered(
-                        policy.internal_context_dir.as_deref(),
-                        &conversation,
-                        text,
-                    )
-                    .map_err(|error| refused(&format!("internal_context:{error:?}")))?;
-                    if internal {
-                        await_internal(state, row, "Task update", pass.now_ms);
-                        cursor = sequence;
-                        state.web_cursor = Some(cursor);
-                        continue;
-                    }
                     let body = web_text(text, policy.attachments);
                     if !body.is_empty() {
                         out.extend(mirror(pass, state, row, message_id, sequence, &body));
@@ -225,6 +258,7 @@ fn mirror<V>(
         thread_ask: None,
         thread_name: None,
         internal_context: false,
+        host_result: false,
         progress: None,
     };
     if has_watch(state, message_id) || answered(pass, &watch) {
@@ -351,7 +385,9 @@ async fn drive_one<V: CoreView>(
         .filter(|d| !phase(d).is_some_and(|p| DEEP_TERMINAL_PHASES.contains(&p)))
     {
         live = true;
-        out.extend(web_progress(pass, watch, status).await?);
+        if !watch.host_result {
+            out.extend(web_progress(pass, watch, status).await?);
+        }
     }
     if live {
         return Ok(None);

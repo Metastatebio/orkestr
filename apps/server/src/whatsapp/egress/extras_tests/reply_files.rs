@@ -194,6 +194,27 @@ fn matches_the_pinned_relay_reply_file_ladder() {
 }
 
 #[test]
+fn the_size_limit_counts_the_svg_archive() {
+    let file = |filename: &str, byte_length| AttachmentReference {
+        reference_id: Uuid::from_u128(1),
+        message_id: None,
+        filename: filename.into(),
+        media_type: "application/octet-stream".into(),
+        byte_length,
+        sha256: "a".repeat(64),
+        state: AttachmentState::Available,
+    };
+    assert!(descriptor(Some(&file("a.bin", MAX_BYTES))).is_ok());
+    assert_eq!(
+        descriptor(Some(&file("a.svg", MAX_BYTES))).unwrap_err(),
+        TOO_LARGE
+    );
+    let largest = MAX_BYTES - (98 + 2 * "a.svg".len() as u64);
+    assert!(descriptor(Some(&file("a.svg", largest))).is_ok());
+    assert!(descriptor(Some(&file("a.svg", largest + 1))).is_err());
+}
+
+#[test]
 fn not_sent_output_is_plain_and_keyed_by_the_file_send() {
     let output = not_sent_output("send-1", Some("a\r\nb.pdf"), SEND_FAILED);
     assert_eq!(output.kind.id, "reply_files_not_sent");

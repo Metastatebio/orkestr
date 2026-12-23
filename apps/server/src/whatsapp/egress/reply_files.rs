@@ -10,12 +10,13 @@
 //! go after all: Core has no copy of it, or its send failed
 //! [`FILE_ATTEMPTS`] times. [`relay_skip`] makes that decision from the file
 //! send's evidence and [`not_sent_output`] is the message, queued once under
-//! `<file send>:not-sent`.
+//! `<file send>:not-sent`. A file whose send stays unconfirmed is
+//! named as possibly missing when the Store releases that send.
 
 use super::kinds;
 use super::producer::Output;
 use super::text::py_strip;
-use crate::whatsapp::automatic_reply_transport::file_part;
+use crate::whatsapp::automatic_reply_transport::{file_part, sent_length};
 use orkestr_v2_application::runtime::{Result, RuntimeStoreError};
 use orkestr_v2_contracts::{
     AttachmentManifest, AttachmentReference, AttachmentState, ConversationId, OwnerId,
@@ -234,7 +235,7 @@ fn descriptor(
     {
         return Err(UNAVAILABLE);
     }
-    if reference.byte_length > MAX_BYTES {
+    if sent_length(reference) > MAX_BYTES {
         return Err(TOO_LARGE);
     }
     Ok(Descriptor {
@@ -299,7 +300,7 @@ pub async fn prepare(
                     name = Some(found.filename.clone());
                 }
                 if let Ok(file) = &outcome {
-                    if total + file.reference.byte_length > MAX_BYTES {
+                    if total + sent_length(&file.reference) > MAX_BYTES {
                         outcome = Err(TOO_LARGE);
                     } else if !staging.exported(&file.reference).await {
                         outcome = Err(UNAVAILABLE);
@@ -309,7 +310,7 @@ pub async fn prepare(
         }
         match outcome {
             Ok(file) => {
-                total += file.reference.byte_length;
+                total += sent_length(&file.reference);
                 files.push(file);
             }
             Err(reason) => {

@@ -1,31 +1,36 @@
 use super::*;
 use crate::whatsapp::egress::{
-    identity::{uuid5, POST},
-    observer::work,
+    identity::{uuid5, POST, WEB},
+    observer::{answers::web, work},
     producer,
     reply_files::{not_sent_output, relay_skip, FileEvidence},
     work_notices,
 };
-use orkestr_v2_contracts::{whatsapp_transport::SendAction, CONVERSATION_POST_PAGE_MAX};
+use orkestr_v2_contracts::CONVERSATION_POST_PAGE_MAX;
 use orkestr_v2_store_sqlite::{
-    whatsapp_egress::{parse_effect, SendMetadata},
+    whatsapp_egress::{parse_effect, SendMetadata, HOST_RESULT_ANSWER},
     PostListing,
 };
 
 impl ReplyTransport<'_> {
-    pub(super) async fn admit_work_send(&self, id: &str) -> Result<()> {
+    /// Check a send whose reason to go out can lapse while it is queued.
+    pub(super) async fn admit_send(&self, id: &str) -> Result<()> {
         let metadata = self
             .producer_store
             .whatsapp_send_metadata(self.credential, self.producer, &self.peer, id)
             .await?;
-        let Some((kind @ ("work_notice" | "post_work_status"), identity)) =
+        let Some((kind @ ("work_notice" | "post_work_status" | HOST_RESULT_ANSWER), identity)) =
             parse_effect(&metadata.effect)
         else {
             return Ok(());
         };
         let admitted =
             if let Ok(export) = Uuid::parse_str(identity.split('#').next().unwrap_or(identity)) {
-                self.check_work_evidence(&metadata, export, kind).await?
+                if kind == HOST_RESULT_ANSWER {
+                    self.check_host_result(&metadata, export, id).await?
+                } else {
+                    self.check_work_evidence(&metadata, export, kind).await?
+                }
             } else {
                 false
             };
@@ -36,6 +41,31 @@ impl ReplyTransport<'_> {
             .refuse_whatsapp_work_send(self.credential, self.producer, &self.peer, id)
             .await?;
         Err(RuntimeStoreError::Fenced)
+    }
+
+    /// The result's age, the conversation's one chat and the recorded start
+    /// of these answers, by the read that adopted the result. A message whose
+    /// first part already left is finished.
+    async fn check_host_result(&self, meta: &SendMetadata, export: Uuid, id: &str) -> Result<bool> {
+        if self.store.whatsapp_export_started(id).await? {
+            return Ok(true);
+        }
+        let now_ms = crate::deploy_drain::now_ms();
+        let Some(from_ms) = web::host_results_from(self.host_answers_since_ms, now_ms) else {
+            return Ok(false);
+        };
+        let results = self
+            .store
+            .whatsapp_host_results(
+                &meta.owner.to_string(),
+                &meta.conversation.to_string(),
+                &meta.scope.binding_id,
+                from_ms,
+            )
+            .await?;
+        Ok(results
+            .iter()
+            .any(|result| uuid5(WEB, &format!("answer-reply:{}", result.message_id)) == export))
     }
 
     async fn check_work_evidence(
@@ -108,24 +138,15 @@ impl ReplyTransport<'_> {
         send: &str,
         attempt: &str,
     ) -> Result<()> {
-        let Some(action) = self
+        let Some(name) = self
             .store
-            .whatsapp_unsent_file_action(&self.peer, scope, send, attempt)
+            .whatsapp_unsent_file_name(&self.peer, scope, send, attempt)
             .await?
         else {
             return Ok(());
         };
-        let action: SendAction =
-            serde_json::from_str(&action).map_err(|_| RuntimeStoreError::Conflict)?;
-        let SendAction::Message {
-            attachment: Some(file),
-            ..
-        } = action
-        else {
-            return Err(RuntimeStoreError::Conflict);
-        };
         if let Some(reason) = relay_skip(FileEvidence::Refused) {
-            let output = not_sent_output(send, Some(&file.filename), reason);
+            let output = not_sent_output(send, Some(&name), reason);
             producer::enqueue(
                 self.producer_store,
                 self.credential,

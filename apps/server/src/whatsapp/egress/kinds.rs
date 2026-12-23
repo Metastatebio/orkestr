@@ -199,6 +199,13 @@ pub const KINDS: &[Kind] = &[
         identity::WEB,
         Status::Core,
     ),
+    // Core only: Legacy neither produces nor rediscovers it.
+    entry(
+        "host_result_answer",
+        Family::Reply,
+        identity::WEB,
+        Status::Core,
+    ),
     entry(
         "local_reply_mirror",
         Family::Mirror,
