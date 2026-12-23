@@ -96,6 +96,13 @@ async function api(state, req, res, url) {
     res.setHeader('etag', snapshotTag(state, path));
     return json(res, 200, state.operatorAlerts);
   }
+  if (path === '/api/v2/operator-alerts/seen' && req.method === 'PUT') {
+    if (req.headers['x-orkestr-csrf'] !== 'synthetic-csrf') return json(res, 403, { code: 'csrf_rejected', message: 'Browser request rejected' });
+    const { seen_ms } = JSON.parse(await body(req));
+    (state.alertsSeen ??= []).push(seen_ms);
+    state.operatorAlerts = { ...state.operatorAlerts, seen_ms: Math.max(seen_ms, state.operatorAlerts.seen_ms ?? 0) };
+    return json(res, 200, { seen_ms: state.operatorAlerts.seen_ms });
+  }
   if (await ownerTasksApi(state, req, res, url, json, body)) return;
   if (await taskCenterApi(state, req, res, url, json, body)) return;
   const requestContext = /^\/api\/v2\/conversations\/([^/]+)\/ledger\/requests\/([^/]+)$/.exec(path);

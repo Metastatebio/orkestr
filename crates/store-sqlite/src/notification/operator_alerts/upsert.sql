@@ -4,7 +4,10 @@ INSERT INTO operator_alerts
 VALUES (?,?,?,?,?,CASE WHEN ?='ok' THEN 'resolved' ELSE 'firing' END,?,?,?,?,?,?,?,
         ?,?,1,CASE WHEN ?='ok' THEN ? END,?)
 ON CONFLICT(owner_id,source,name) DO UPDATE SET
- first_seen=min(operator_alerts.first_seen,excluded.first_seen),
+ first_seen=CASE
+  WHEN operator_alerts.state='resolved' AND excluded.state='firing' AND excluded.last_seen>=operator_alerts.last_seen
+   THEN excluded.first_seen
+  ELSE min(operator_alerts.first_seen,excluded.first_seen) END,
  count=operator_alerts.count+1,
  updated_ms=excluded.updated_ms,
  last_seen=max(operator_alerts.last_seen,excluded.last_seen),

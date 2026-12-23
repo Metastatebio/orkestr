@@ -26,9 +26,26 @@ class PushFailure:
         return self.message
 
 
+def _config():
+    """The client configuration: the shared client's fields without a session cache, which this sender never uses."""
+    path = service_client.protected(CONFIG, 0o600)
+    service_client.require(path.stat().st_size <= 16384, "service_config_size_refused")
+
+    def pairs(items):
+        value = dict(items)
+        service_client.require(len(value) == len(items), "service_config_shape_refused")
+        return value
+
+    config = json.loads(path.read_text(), object_pairs_hook=pairs)
+    service_client.require(
+        type(config) is dict and set(config) == CONFIG_FIELDS and type(config["runtime_files"]) is dict
+        and set(config["runtime_files"]) == service_client.RUNTIME_FILES, "service_config_shape_refused")
+    return config
+
+
 def _authority():
     service_client.require(os.geteuid() == 0, "root_service_required")
-    config = service_client.read_config(CONFIG, fields=CONFIG_FIELDS)
+    config = _config()
     service_client.require(config["credentials_path"] == CREDENTIAL, "credential_path_refused")
     service_client.protected(CREDENTIAL, 0o600)
     client, _ = service_client.runtime(config)

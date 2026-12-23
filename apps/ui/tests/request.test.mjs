@@ -462,7 +462,7 @@ test('Task Center and the task ledger allow scoped paths and retain mutation CSR
     for (const [method, path] of [
         ['GET', '/api/v2/ledger'], ['GET', '/api/v2/ledger/needs-you'],
         ['GET', `/api/v2/conversations/${id}/ledger/requests/${id}`],
-        ['GET', '/api/v2/operator-alerts'],
+        ['GET', '/api/v2/operator-alerts'], ['PUT', '/api/v2/operator-alerts/seen'],
         ['GET', '/api/v2/ledger/tasks'],
         ['GET', '/api/v2/ledger/tasks?closed=false'],
         ['GET', '/api/v2/ledger/tasks?closed=true&limit=50'],
@@ -502,7 +502,7 @@ test('Task Center and the task ledger allow scoped paths and retain mutation CSR
         ['POST', `/api/v2/conversations/${id}/ledger/requests/${id}`],
         ['GET', `/api/v2/conversations/${id}/ledger/requests/${id}?answer=yes`],
         ['GET', `/api/v2/conversations/${id}/ledger/requests/../${id}`],
-        ['POST', '/api/v2/operator-alerts'], ['GET', '/api/v2/operator-alerts?owner=synthetic'],
+        ['POST', '/api/v2/operator-alerts'], ['GET', '/api/v2/operator-alerts/seen'], ['GET', '/api/v2/operator-alerts?owner=synthetic'],
         ['PUT', '/api/v2/ledger/commands'],
         ['GET', '/api/v2/ledger/commands'],
         ['DELETE', `/api/v2/ledger/tasks/${id}`],

@@ -1,6 +1,8 @@
 """Synthetic producer and notify handoff checks, with no protected configuration."""
 from contextlib import redirect_stderr
+from hashlib import sha256
 import http.client
+import inspect
 from http.server import BaseHTTPRequestHandler, HTTPServer
 from io import StringIO
 import json
@@ -180,6 +182,80 @@ class OperatorAlerts(unittest.TestCase):
                 drain(Path(temp), clock=lambda: now)
             self.assertFalse(notify.jobs(Path(temp)))
             self.assertIn("exhausted its retry budget", stderr.getvalue())
+
+    def test_the_real_configuration_and_runtime_build_a_pinned_connection(self):
+        with tempfile.TemporaryDirectory() as temp:
+            base = Path(temp)
+            pins = {}
+            for name in client.service_client.RUNTIME_FILES:
+                data = (V2 / "compat/v1_runtime" / name).read_bytes()
+                (base / name).write_bytes(data)
+                pins[name] = sha256(data).hexdigest()
+            credential, config = base / "credential.json", base / "client.json"
+            credential.write_text(json.dumps({"service_token": "a" * 64}))
+            value = {
+                "runtime_directory": str(base), "runtime_files": pins, "credentials_path": str(credential),
+                "origin": "https://core.example.test", "loopback_url": "http://127.0.0.1:9",
+                "expected_owner": "10000000-0000-4000-8000-000000000001", "expected_source": "c" * 40,
+                "peer_descriptor_path": "/run/synthetic/service-peer.json",
+            }
+            config.write_text(json.dumps(value))
+            credential.chmod(0o600)
+            config.chmod(0o600)
+            with patch.multiple(client, CONFIG=str(config), CREDENTIAL=str(credential)), \
+                    patch.object(client, "os", SimpleNamespace(geteuid=lambda: 0)), \
+                    patch.object(client.service_client, "protected", side_effect=lambda path, mode=None: Path(path)):
+                connect, session, token = client._authority()
+                self.assertEqual((session.host, session.port, session.authority, token),
+                                 ("127.0.0.1", 9, "core.example.test", "a" * 64))
+                # The same call as a real delivery, against an endpoint that is not there.
+                failure = client.push([notify.event(item())])
+                self.assertTrue(failure.retryable)
+                bound = inspect.signature(connect).bind(
+                    session.host, session.port, descriptor_path=session.peer_descriptor_path, owner=session.owner,
+                    source=session.source, timeout=client.TIMEOUT, deadline=1.0)
+                self.assertTrue(bound)
+                config.write_text(json.dumps({**value, "cache_path": "/run/x"}))
+                with self.assertRaisesRegex(Exception, "service_config_shape_refused"):
+                    client._authority()
+
+    def test_a_newer_hand_off_replaces_the_waiting_one_and_survives_a_running_request(self):
+        with tempfile.TemporaryDirectory() as temp:
+            spool = Path(temp) / "spool"
+            spool.mkdir()
+            drain = runpy.run_path(str(V2 / "tools/orkestr-alerts-drain"))["drain"]
+            module = drain.__globals__
+            sent, clock = [], [time.time()]
+            down = client.PushFailure("Core unavailable", True)
+            answer = [down]
+
+            def push(events):
+                sent.append([row["severity"] for row in events])
+                if during and events[0]["name"] == "capacity":
+                    notify.replace(during.pop())
+                return answer[0]
+
+            def run():
+                with patch.dict(module, {"push": push}), redirect_stderr(StringIO()):
+                    drain(spool, clock=lambda: clock[0])
+
+            during = []
+            with patch.object(notify, "SPOOL", spool):
+                for n in range(30):
+                    notify.replace(item(at=AT + n))
+                    notify.replace(item(key="example:prod:other", at=AT + n))
+                    run()
+                self.assertEqual(len(notify.jobs(spool)), 2, "one file per entry however long Core is away")
+                # Core is back; the recovery arrives while the warning is being sent.
+                answer[0], sent[:] = None, []
+                notify.replace(item(at=AT + 40))
+                during = [item(at=AT + 41, severity="ok")]
+                clock[0] += 3600
+                run()
+                run()
+            self.assertEqual(sorted(sent), [["ok"], ["warn"], ["warn"]])
+            self.assertEqual(notify.jobs(spool), [])
+            self.assertEqual(list(Path(temp).glob("tmp*")), [])
 
     @unittest.skipUnless(os.environ.get("ORKESTR_NOTIFY_PATCHED_COPY"), "requires a patched notify scratch copy")
     def test_patched_notify_delivery_and_retry_are_isolated_from_dead_core(self):

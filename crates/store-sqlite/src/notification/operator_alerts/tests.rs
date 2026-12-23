@@ -76,16 +76,59 @@ async fn operator_alerts_upsert_deduplicates_and_follows_incident_state() {
     };
     write(&case, &[old]).await;
     assert_eq!(read(&case).await.alerts[0].state, AlertState::Resolved);
+    let resolved_at = read(&case).await.alerts[0].resolved_at.unwrap();
     write(&case, &[event("6", Severity::Warn)]).await;
     let snapshot = read(&case).await;
     let alert = &snapshot.alerts[0];
     assert_eq!(alert.id, id);
-    assert_eq!(alert.first_seen, now - 2000);
+    assert!(
+        alert.first_seen >= resolved_at,
+        "a problem that came back started again"
+    );
     assert_eq!(
         (alert.count, alert.severity, alert.state, alert.resolved_at),
         (6, Severity::Warn, AlertState::Firing, None)
     );
     assert_eq!(snapshot.totals.firing_action, 1);
+    case.finish().await;
+}
+
+#[tokio::test]
+async fn the_seen_mark_only_moves_forward_and_leaves_newer_alerts_new() {
+    let case = LedgerCase::new().await;
+    issue(&case).await;
+    let now = crate::conversation_resources::now_ms();
+    let alert = |name: &str, at: i64| AlertEvent {
+        name: name.into(),
+        occurred_at: Some(at),
+        ..event(name, Severity::Warn)
+    };
+    write(&case, &[alert("a", now - 3000), alert("b", now - 1000)]).await;
+    let new = async || {
+        let snapshot = read(&case).await;
+        let seen = snapshot.seen_ms;
+        let rows = snapshot.alerts.into_iter().filter(|a| a.is_new(seen));
+        (seen, rows.map(|a| a.name).collect::<Vec<_>>())
+    };
+    assert_eq!(new().await, (0, vec!["b".into(), "a".into()]));
+    let mark = async |at| {
+        case.store()
+            .mark_operator_alerts_seen(case.browser(), at)
+            .await
+    };
+    assert_eq!(mark(now - 3000).await.unwrap(), now - 3000);
+    assert_eq!(new().await, (now - 3000, vec!["b".into()]));
+    assert_eq!(mark(5).await.unwrap(), now - 3000, "never back");
+    assert!(mark(i64::MAX).await.unwrap() <= crate::conversation_resources::now_ms() + 60_000);
+    assert!(new().await.1.is_empty());
+    assert!(matches!(
+        mark(-1).await,
+        Err(WriteError::Store(StoreError::Invalid))
+    ));
+    assert!(matches!(
+        case.store().mark_operator_alerts_seen("unknown", 1).await,
+        Err(WriteError::Unauthorized)
+    ));
     case.finish().await;
 }
 

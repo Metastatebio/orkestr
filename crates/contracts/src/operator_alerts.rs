@@ -2,6 +2,8 @@
 use serde::{Deserialize, Serialize};
 
 pub const PATH: &str = "/api/v2/operator-alerts";
+/// `PUT` moves the owner's "seen up to here" mark forward.
+pub const SEEN_PATH: &str = "/api/v2/operator-alerts/seen";
 pub const BATCH_MAX: usize = 50;
 pub const LIST_MAX: usize = 300;
 
@@ -70,7 +72,7 @@ pub enum AlertState {
     Resolved,
 }
 
-#[derive(Debug, Clone, Deserialize, Serialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize, Serialize)]
 pub struct OperatorAlert {
     pub id: String,
     pub source: String,
@@ -92,6 +94,13 @@ pub struct OperatorAlert {
 }
 
 impl OperatorAlert {
+    /// Firing, and started after the owner's mark.
+    pub fn is_new(&self, seen_ms: i64) -> bool {
+        self.state == AlertState::Firing
+            && self.first_seen > seen_ms
+            && !self.in_capability_digest()
+    }
+
     pub fn in_capability_digest(&self) -> bool {
         self.state == AlertState::Firing
             && !self.action_item
@@ -111,4 +120,13 @@ pub struct AlertSnapshot {
     pub alerts: Vec<OperatorAlert>,
     pub totals: AlertTotals,
     pub truncated: bool,
+    /// The owner has seen every alert that started firing up to this time.
+    #[serde(default)]
+    pub seen_ms: i64,
+}
+
+#[derive(Debug, Clone, Copy, Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct AlertsSeen {
+    pub seen_ms: i64,
 }

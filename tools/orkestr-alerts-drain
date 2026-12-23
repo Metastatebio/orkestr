@@ -10,10 +10,10 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from compat.operator_alerts_client import BATCH_MAX, PushFailure, push
 from compat.operator_alerts_notify import JOB_MAX, SPOOL, jobs
 
-MAX_ATTEMPTS = 64
-MAX_AGE = 24 * 60 * 60
+MAX_ATTEMPTS = 400
+MAX_AGE = 7 * 24 * 60 * 60
 MAX_DELAY = 30 * 60
-RETRY = re.compile(r"(.+)\.retry-([0-9]{1,2})-([0-9]{1,12})")
+RETRY = re.compile(r"(.+)\.retry-([0-9]{1,3})-([0-9]{1,12})")
 
 
 def read_events(path):
@@ -58,8 +58,17 @@ def process(path, now):
     if failures >= MAX_ATTEMPTS:
         path.unlink(missing_ok=True)
         return "handoff exhausted its retry budget"
+    if failures and path.with_name(name + ".json").exists():
+        path.unlink(missing_ok=True)  # a newer hand-off of the same entry replaces it
+        return None
     if due > now:
         return None
+    if path.suffix == ".json":
+        # Claim it first: a newer hand-off may arrive under this name while the
+        # request runs, and must not be removed with the one that was sent.
+        for older in path.parent.glob(name + ".retry-*"):
+            older.unlink(missing_ok=True)
+        path = path.rename(path.with_name(f"{name}.retry-0-{int(now)}"))
 
     problem = send(path)
     if problem is None or not problem.retryable:

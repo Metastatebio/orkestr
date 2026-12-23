@@ -111,6 +111,23 @@ def jobs(directory):
     return sorted((*directory.glob("*.json"), *directory.glob("*.retry-*")))
 
 
+def replace(item):
+    """Hand over the latest state of one entry; an undelivered older hand-off of the same entry is replaced.
+
+    The spool therefore holds at most one fresh file per entry, however long Core is away."""
+    data = json.dumps([event(item)], separators=(",", ":"))
+    name = sha256(item["key"].encode("utf-8", "surrogatepass")).hexdigest()[:32]
+    # Interrupted writes stay outside the watched directory.
+    with tempfile.NamedTemporaryFile(mode="w", dir=SPOOL.parent, delete=False, encoding="utf-8") as file:
+        temporary = Path(file.name)
+        try:
+            file.write(data)
+            file.close()
+            temporary.rename(SPOOL / f"{name}.json")
+        finally:
+            temporary.unlink(missing_ok=True)
+
+
 def queue(items, rules=(), rules_source=None):
     """Publish a bounded, best-effort batch for the independent path unit."""
     if not items:

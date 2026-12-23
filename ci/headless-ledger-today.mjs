@@ -67,7 +67,8 @@ export async function ledgerToday({ page, state, origin, screenshot }) {
       [`Sample export · ${outcome} · ${time}`]);
     assert.deepEqual(await page.$$eval(`${today} ${changed} li a`, links => links.map(link => link.getAttribute('href'))),
       [`#conversation/${C}`, `#conversation/${C}/history?input=${input}&at=37`]);
-    assert.equal(await page.$(`${today} :is(button,input,select,details), ${today} a[href="#ledger/alerts"]`), null);
+    assert.equal(await page.$(`${today} :is(button,input,select,details)`), null);
+    assert.equal(await page.$eval('.today-inbox', link => link.textContent + link.getAttribute('href')), 'Inbox#ledger/alerts');
     assert.equal(await page.$eval('.global-needs-you .ledger-count', badge => badge.checkVisibility()), false);
     assert.equal(await page.$eval('.today-all', link => link.textContent), 'All threads');
     await noOverflow();

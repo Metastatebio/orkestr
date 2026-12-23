@@ -422,7 +422,7 @@ pub fn Workspace(
                         } else if tab() == Tab::Sites {
                             crate::sites_view::Sites { key: "sites-{session_scope.read().generation()}", sites, session_scope }
                         } else if tab() == Tab::Ledger {
-                            crate::ledger_view::Ledger { route: ledger_route() }
+                            crate::ledger_view::Ledger { route: ledger_route(), csrf }
                         } else if tab() == Tab::Apps {
                             // The owner's tools, apps and live sites; owner-wide, never under a chat.
                             crate::apps_view::Apps { key: "apps-{session_scope.read().generation()}", sites, session_scope, onsites: move |_| open_page(Tab::Sites) }

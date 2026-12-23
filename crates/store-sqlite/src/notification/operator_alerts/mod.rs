@@ -5,6 +5,7 @@ use orkestr_v2_contracts::operator_alerts::{
 };
 
 pub mod rollback;
+mod seen;
 mod validation;
 
 const RECEIPT_RETENTION_MS: i64 = 30 * 24 * 60 * 60 * 1000;
@@ -123,8 +124,10 @@ impl Store {
         .fetch_all(&mut *tx)
         .await
         .map_err(db)?;
+        let seen_ms = seen::read(&mut tx, &owner).await?;
         tx.commit().await.map_err(db)?;
         Ok(AlertSnapshot {
+            seen_ms,
             truncated: (firing + resolved) as usize > rows.len(),
             totals: AlertTotals {
                 firing_action,

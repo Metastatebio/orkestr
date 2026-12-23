@@ -1,6 +1,6 @@
 use super::*;
 use crate::service_credentials::scoped_bearer;
-use orkestr_v2_contracts::operator_alerts::{AlertEvent, PATH};
+use orkestr_v2_contracts::operator_alerts::{AlertEvent, AlertsSeen, PATH, SEEN_PATH};
 use orkestr_v2_store_sqlite::operator_alerts::WriteError;
 
 #[derive(serde::Deserialize)]
@@ -13,6 +13,7 @@ enum Input {
 pub(super) fn router() -> Router<AppState> {
     Router::new()
         .route(PATH, get(list).post(write))
+        .route(SEEN_PATH, axum::routing::put(seen))
         .layer(DefaultBodyLimit::max(256 * 1024))
 }
 
@@ -53,6 +54,32 @@ async fn write(
     Ok((
         [(header::CACHE_CONTROL, "no-store")],
         Json(serde_json::json!({"accepted": accepted, "duplicates": events.len() - accepted})),
+    )
+        .into_response())
+}
+
+/// The owner has seen every alert up to a time. Browser session and CSRF only.
+async fn seen(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    input: Result<Json<AlertsSeen>, JsonRejection>,
+) -> Result<Response, Error> {
+    let credential = browser::credential(&headers)?;
+    let Json(input) = input.map_err(|error| {
+        Error(
+            error.status(),
+            "operator_alert_invalid",
+            "Invalid operator alert input",
+        )
+    })?;
+    let seen_ms = state
+        .store
+        .mark_operator_alerts_seen(&credential, input.seen_ms)
+        .await
+        .map_err(failure)?;
+    Ok((
+        [(header::CACHE_CONTROL, "no-store")],
+        Json(AlertsSeen { seen_ms }),
     )
         .into_response())
 }
