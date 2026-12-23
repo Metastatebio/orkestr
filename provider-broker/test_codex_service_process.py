@@ -1,4 +1,5 @@
 """Owned synthetic children only; no account, provider binary or remote network."""
+import errno
 import os
 from pathlib import Path
 import signal
@@ -155,6 +156,67 @@ class ProcessTests(unittest.TestCase):
             self.assertLess(time.monotonic(), deadline)
             time.sleep(0.005)
         return child, int(Path(f"/proc/{child.pid}/task/{child.pid}/children").read_text().split()[0])
+
+    def uid_zero(self, pid, before=lambda: None):
+        """The kernel answers uid 0 for `pid`; `before` runs just ahead."""
+        import codex_service.ownership as ownership
+        self.package.uid = 65534 if os.getuid() == 0 else os.getuid()
+        real = ownership.process
+
+        def view(asked):
+            identity = real(asked)
+            if identity is not None and asked == pid:
+                before()
+                identity["uid"] = 0
+            elif identity is not None:
+                identity["uid"] = self.package.uid
+            return identity
+        return unittest.mock.patch.object(ownership, "process", view)
+
+    def test_a_task_reaped_during_the_uid_read_is_not_a_root_descendant(self):
+        """2026-12-23: one such helper ended a whole turn."""
+        self.entry.write_text("import os,signal,subprocess,time\nos.kill(os.getpid(),signal.SIGSTOP)\n"
+                              "child=subprocess.Popen(['/usr/bin/sleep','30'])\nchild.wait()\ntime.sleep(30)\n")
+        child = self.spawn()
+        self.assertTrue(self.children.bind(child.pid, process(child.pid)["start"], time.monotonic() + 2))
+        listing, deadline = Path(f"/proc/{child.pid}/task/{child.pid}/children"), time.monotonic() + 2
+        while not listing.read_text().split():
+            self.assertLess(time.monotonic(), deadline)
+            time.sleep(0.005)
+        helper = int(listing.read_text().split()[0])
+
+        def reap():
+            os.kill(helper, signal.SIGKILL)
+            while Path(f"/proc/{helper}").exists():
+                self.assertLess(time.monotonic(), deadline + 5)
+                time.sleep(0.005)
+        with self.uid_zero(helper, reap):
+            self.children.observe()
+        self.assertFalse(self.children.uncertain)
+        self.assertEqual(self.children.unrecorded, {})
+        child.kill()
+
+    def test_a_uid_zero_answer_is_refused_while_its_pid_is_in_use(self):
+        """Live, zombie or a replacement, and after any error but ESRCH."""
+        import codex_service.ownership as ownership
+        child, grandchild = self.bound_parent(self.children)
+
+        def refused():
+            self.children.uncertain = False
+            with self.assertRaisesRegex(Refused, "owned_child_identity"):
+                self.children.observe()
+            self.assertTrue(self.children.uncertain)
+        with self.uid_zero(grandchild):
+            refused()
+            for code in (errno.EPERM, errno.EINVAL, errno.ENOENT, errno.EMFILE):
+                with self.subTest(code=errno.errorcode[code]), \
+                        unittest.mock.patch.object(ownership.os, "kill", side_effect=OSError(code, "synthetic")):
+                    refused()
+            os.kill(grandchild, signal.SIGKILL)  # Its parent never reaps it.
+            while Path(f"/proc/{grandchild}/stat").read_text().rsplit(")", 1)[1].split()[0] != "Z":
+                time.sleep(0.005)
+            refused()
+        child.kill()
 
     def test_host_descendant_running_as_another_uid_stays_owned(self):
         import codex_service.ownership as ownership
