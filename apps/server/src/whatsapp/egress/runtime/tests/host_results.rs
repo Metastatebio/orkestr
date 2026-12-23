@@ -11,7 +11,9 @@ use orkestr_v2_contracts::{
 };
 use orkestr_v2_store_sqlite::ProductionSupervisorStore;
 
-const SERVICE: &str = "browser:fixture-host-tools";
+/// The host tool broker's service session, and another service's.
+const BROKER: &str = "browser:fixture-host-tools";
+const OTHER: &str = "browser:fixture-other-service";
 const RESULT: &str = "Host tool result for operation";
 
 struct Deep<'a> {
@@ -51,27 +53,31 @@ impl<'a> Deep<'a> {
             })
             .await
             .unwrap();
-        // The host tool broker's service session.
-        let secret = "cd".repeat(32);
         h.store
             .save_session("browser:fixture-owner", &owner)
             .await
             .unwrap();
-        h.store
-            .create_service_credential(
-                "browser:fixture-owner",
-                "synthetic-hash",
-                "fixture",
-                &secret,
-            )
-            .await
-            .unwrap()
-            .expect("service credential");
-        h.store
-            .exchange_service_session(&secret, SERVICE)
-            .await
-            .unwrap()
-            .expect("service session");
+        for (session, label, secret) in [
+            (BROKER, "orkestr-service/root-source/20261219", "cd"),
+            (OTHER, "orkestr-service/v2-canary/20261217", "ef"),
+        ] {
+            let secret = secret.repeat(32);
+            h.store
+                .create_service_credential(
+                    "browser:fixture-owner",
+                    "synthetic-hash",
+                    label,
+                    &secret,
+                )
+                .await
+                .unwrap()
+                .expect("service credential");
+            h.store
+                .exchange_service_session(&secret, session)
+                .await
+                .unwrap()
+                .expect("service session");
+        }
         Self {
             h,
             store,
@@ -80,9 +86,19 @@ impl<'a> Deep<'a> {
         }
     }
 
-    /// Admit one input; `source` makes it the host result of that run.
-    async fn admit(&self, source: Option<&RunId>) {
+    /// The owner's own question.
+    async fn ask(&self) {
+        self.admit(&self.h.token, None, Uuid::new_v4()).await;
+    }
+
+    /// The broker's result of an operation that `source` asked for.
+    async fn result(&self, source: &RunId) {
         let operation = Uuid::new_v4();
+        self.record(operation, source).await;
+        self.admit(BROKER, Some(source), operation).await;
+    }
+
+    async fn admit(&self, session: &str, source: Option<&RunId>, operation: Uuid) {
         let input = MessageInput {
             client_message_id: format!("automatic-host-result-{operation}"),
             text: format!("{RESULT} {operation}. Synthetic tool output."),
@@ -90,7 +106,7 @@ impl<'a> Deep<'a> {
         self.h
             .store
             .admit_authenticated_attributed(
-                source.map_or(self.h.token.as_str(), |_| SERVICE),
+                session,
                 &self.owner,
                 &self.conversation,
                 &input,
@@ -102,6 +118,28 @@ impl<'a> Deep<'a> {
             )
             .await
             .unwrap();
+    }
+
+    /// Core's record of the operation; its execution window is left out.
+    async fn record(&self, operation: Uuid, source: &RunId) {
+        let mut db = SqliteConnection::connect_with(
+            &SqliteConnectOptions::new()
+                .filename(self.h.pki.path("core.sqlite3"))
+                .foreign_keys(false),
+        )
+        .await
+        .unwrap();
+        sqlx::query(
+            "INSERT INTO managed_operations VALUES(?,?,?,'window',?,'session','context','incarnation',
+             1,1,1,'evidence','root_request_submit','{}',1,'submitted',1)",
+        )
+        .bind(operation.to_string())
+        .bind(self.owner.to_string())
+        .bind(self.conversation.to_string())
+        .bind(source.to_string())
+        .execute(&mut db)
+        .await
+        .unwrap();
     }
 
     /// Run the next input to an accepted answer.
@@ -249,90 +287,204 @@ async fn second_chat(h: &Harness, table: &str) {
     .unwrap();
 }
 
-/// Through the real route selector: one fresh answer is sent once, the tool
-/// output never, and nothing old after the cut, a restart or the first start
-/// of a release that has task updates; an ambiguous chat gets nothing.
-#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn a_host_result_answer_reaches_its_one_chat_once_and_nothing_old_does() {
-    let h = Harness::with_manifest_policy(true).await;
-    h.select("legacy");
-    h.start().await.shutdown().await;
-    assert!(!h.pki.path(since::FILE).exists(), "Legacy records no start");
+async fn deep(h: &Harness) -> Deep<'_> {
     let (_, owner, conversation) = h
         .store
         .whatsapp_egress_route_scope(BINDING)
         .await
         .unwrap()
         .expect("binding");
-    let deep = Deep::new(
-        &h,
+    Deep::new(
+        h,
         OwnerId(owner.parse().unwrap()),
         ConversationId(conversation.parse().unwrap()),
     )
-    .await;
-    deep.admit(None).await;
-    let mut run = deep.answer("Question answered.").await;
-    deep.admit(Some(&run)).await;
-    run = deep.answer("Answer before the cut.").await;
+    .await
+}
 
-    // The cut.
+/// A binding that was enrolled under Legacy and cut over to Core, with one
+/// answered question.
+async fn cut(h: &Harness) -> (WhatsAppRoute, Deep<'_>, RunId) {
+    h.select("legacy");
+    h.start().await.shutdown().await;
+    let deep = deep(h).await;
+    deep.ask().await;
+    let run = deep.answer("Question answered.").await;
     h.select("core");
     let route = h.start().await;
     wait_authority(&route).await;
-    deep.admit(Some(&run)).await;
+    (route, deep, run)
+}
+
+/// One fresh answer is sent once, the tool output never, and nothing old
+/// after the cut, a restart or the first start of a release with these
+/// answers.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_host_result_answer_is_sent_once_and_nothing_old_is() {
+    let h = Harness::with_manifest_policy(true).await;
+    h.select("legacy");
+    let route = h.start().await;
+    let deep = deep(&h).await;
+    deep.ask().await;
+    let mut run = deep.answer("Question answered.").await;
+    deep.result(&run).await;
+    run = deep.answer("Answer before the cut.").await;
+    assert!(route.egress().is_none(), "Core sends nothing under Legacy");
+    route.shutdown().await;
+    assert!(!h.pki.path(since::FILE).exists());
+
+    h.select("core");
+    let route = h.start().await;
+    wait_authority(&route).await;
+    deep.result(&run).await;
     run = deep.answer("Fresh task answer.").await;
     let (effect, _) = wait_send_text(&h, "Fresh task answer.").await;
     assert!(
-        effect.starts_with("whatsapp-egress:task_update:"),
+        effect.starts_with("whatsapp-egress:host_result_answer:"),
         "{effect}"
     );
-    let texts = deep.settled("marker-one").await;
-    assert_eq!(count(&texts, "Fresh task answer."), 1);
-    assert_eq!(count(&texts, "Answer before the cut."), 0);
     route.shutdown().await;
 
     // A restart sends what arrived meanwhile, and repeats nothing.
-    deep.admit(Some(&run)).await;
+    deep.result(&run).await;
     run = deep.answer("Answer during the restart.").await;
     let route = h.start().await;
     wait_authority(&route).await;
     wait_send_text(&h, "Answer during the restart.").await;
-    let texts = deep.settled("marker-two").await;
-    assert_eq!(count(&texts, "Fresh task answer."), 1);
-    assert_eq!(count(&texts, "Answer during the restart."), 1);
     route.shutdown().await;
 
     // An older release under the Core route missed an answer and recorded no
-    // start; the first start with task updates does not send it.
-    deep.admit(Some(&run)).await;
-    run = deep.answer("Answer an older release missed.").await;
+    // start; the first start with these answers does not send it.
+    deep.result(&run).await;
+    deep.answer("Answer an older release missed.").await;
     std::fs::remove_file(h.pki.path(since::FILE)).unwrap();
-    for marker in ["marker-three", "marker-four"] {
+    for marker in ["marker-one", "marker-two"] {
         let route = h.start().await;
         wait_authority(&route).await;
         let texts = deep.settled(marker).await;
-        assert_eq!(count(&texts, "Answer an older release missed."), 0);
+        for (text, times) in [
+            ("Fresh task answer.", 1),
+            ("Answer during the restart.", 1),
+            ("Answer before the cut.", 0),
+            ("Answer an older release missed.", 0),
+            (RESULT, 0),
+            ("Synthetic tool output", 0),
+        ] {
+            assert_eq!(count(&texts, text), times, "{text}");
+        }
         route.shutdown().await;
     }
+}
 
-    // A second enabled chat joins the conversation after the run: neither is
-    // picked. (With two chats Core starts no new run: `chat_rules`.)
-    deep.admit(Some(&run)).await;
+/// Only the broker's own service and an operation Core recorded qualify, and
+/// only for the conversation's one enabled chat.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn another_service_or_an_unclear_chat_gets_no_host_result_answer() {
+    let h = Harness::with_manifest_policy(true).await;
+    let (route, deep, mut run) = cut(&h).await;
+    let operation = Uuid::new_v4();
+    deep.record(operation, &run).await;
+    deep.admit(OTHER, Some(&run), operation).await;
+    run = deep.answer("Answer to another service.").await;
+    deep.admit(BROKER, Some(&run), Uuid::new_v4()).await;
+    run = deep.answer("Answer without an operation.").await;
+    let texts = deep.settled("marker-one").await;
+    assert_eq!(count(&texts, "Answer "), 0, "{texts:?}");
+    route.shutdown().await;
+
+    // A second enabled chat joins after the run: neither is picked. (With
+    // two chats Core starts no new run: `chat_rules`.)
+    deep.result(&run).await;
     deep.answer("Answer for an unclear chat.").await;
     second_chat(&h, "whatsapp_ingress_bindings").await;
     second_chat(&h, "whatsapp_egress_bindings").await;
     let route = h.start().await;
     wait_authority(&route).await;
-    let texts = deep.settled("marker-five").await;
-    assert_eq!(count(&texts, "Answer for an unclear chat."), 0);
-    for (text, times) in [
-        ("Fresh task answer.", 1),
-        ("Answer during the restart.", 1),
-        ("Answer before the cut.", 0),
-        (RESULT, 0),
-        ("Synthetic tool output", 0),
-    ] {
-        assert_eq!(count(&texts, text), times, "{text}");
-    }
+    let texts = deep.settled("marker-two").await;
+    assert_eq!(count(&texts, "Answer "), 0, "{texts:?}");
     route.shutdown().await;
+}
+
+/// A queued answer is checked again right before it would leave.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_queued_host_result_answer_is_refused_once_it_no_longer_qualifies() {
+    for lapse in ["damaged", "too_early", "too_old", "second_chat", "none"] {
+        let h = Harness::with_manifest_policy(true).await;
+        let (route, deep, run) = cut(&h).await;
+        deep.result(&run).await;
+        deep.answer("Queued task answer.").await;
+        wait_send_text(&h, "Queued task answer.").await;
+        route.shutdown().await;
+        let since = h.pki.path(since::FILE);
+        match lapse {
+            "damaged" => std::fs::write(&since, "orkestr").unwrap(),
+            "too_early" => std::fs::remove_file(&since).unwrap(),
+            "too_old" => {
+                sqlx::query(
+                    "UPDATE events SET occurred_at=strftime('%Y-%m-%dT%H:%M:%fZ','now','-301 minutes')
+                     WHERE message_id=(SELECT id FROM messages WHERE request_key LIKE 'automatic-host-result-%'
+                                       ORDER BY sequence DESC LIMIT 1)",
+                )
+                .execute(&mut h.db().await)
+                .await
+                .unwrap();
+                std::fs::remove_file(&since).unwrap();
+                since::read_or_record(&h.pki.dir, 1).unwrap();
+            }
+            "second_chat" => {
+                second_chat(&h, "whatsapp_ingress_bindings").await;
+                second_chat(&h, "whatsapp_egress_bindings").await;
+            }
+            _ => {}
+        }
+        let route = h.start().await;
+        wait_authority(&route).await;
+        let (mut leaf, _) = h.connect().await;
+        if lapse == "none" {
+            let send = next_send(&mut leaf).await;
+            assert!(send.to_string().contains("Queued task answer."), "{send}");
+        } else {
+            until(&h, "refused", 1).await;
+            quiet(&mut leaf, 600).await;
+        }
+        drop(leaf);
+        route.shutdown().await;
+    }
+}
+
+/// Back to Legacy: the sent answer is sealed as sent, the queued one as
+/// suppressed, and the seal is complete.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_handback_seals_host_result_answers_without_leaving_one_pending() {
+    let h = Harness::with_manifest_policy(true).await;
+    let (route, deep, mut run) = cut(&h).await;
+    let (mut leaf, _) = h.connect().await;
+    deep.result(&run).await;
+    run = deep.answer("Sent task answer.").await;
+    let send = next_send(&mut leaf).await;
+    report(&mut leaf, accepted(&send, "true_fixture_H1")).await;
+    until(&h, "accepted", 1).await;
+    drop(leaf);
+    deep.result(&run).await;
+    deep.answer("Queued task answer.").await;
+    wait_send_text(&h, "Queued task answer.").await;
+    route.shutdown().await;
+
+    h.select("legacy");
+    let legacy = h.start().await;
+    let inventory = sealed(&h).await.expect("sealed");
+    assert_eq!(inventory.receipts.len(), 2);
+    let mut dispositions: Vec<_> = inventory.receipts.iter().map(|r| &r.disposition).collect();
+    dispositions.sort_by_key(|d| matches!(d, ExportDisposition::Silent { .. }));
+    assert!(
+        matches!(dispositions[0], ExportDisposition::Sent { provider_ids, .. }
+            if provider_ids == &["true_fixture_H1"]),
+        "{dispositions:?}"
+    );
+    assert!(
+        matches!(dispositions[1], ExportDisposition::Silent { cause, .. }
+            if cause == "core_only_answer"),
+        "{dispositions:?}"
+    );
+    legacy.shutdown().await;
 }

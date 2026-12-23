@@ -30,16 +30,42 @@ than scheduled reminders: the answer carries `timerSourceId: "task-update"`
 and a progress note `timerSourceId: "task-update-progress"`, which the
 WhatsApp footer marks as an update.
 
-When Core sends for WhatsApp it cannot read this Root-only directory and does
-not need it. It recognises a host tool result by its own admission records:
-the broker's service credential, the agent author, the reserved
-`automatic-host-result-` key and the fence to a run of the same conversation.
-Its answer is sent only when the conversation has one enabled chat and the
-result was admitted after the binding's switch point, at most five hours ago
-and not before task updates first ran under this Core home. That first time is
-kept in `$ORKESTR_V2_HOME/whatsapp-task-updates-since`; a damaged file stops
-task updates with `ALERT whatsapp_egress_task_updates_off` instead of being
-replaced. Do not delete it: the next start records a new, later time.
+## Answers to host tool results while Core sends
+
+This part works only while WhatsApp runs on Core. Under the Legacy route Core
+sends nothing, and the adapter does not deliver these answers.
+
+Core cannot read the Root-only directory and does not need it. It recognises
+a host tool result by its own records: the host tool broker's service
+credential (`orkestr-service/root-source/...`), the operation Core recorded
+for this conversation, the agent author and the fence to a run of the same
+conversation. Another service of the same owner does not qualify.
+
+The final answer is sent (`host_result_answer`) when the conversation has one
+enabled chat and the result was admitted after the binding's switch point, at
+most five hours ago and not before these answers first ran under this Core
+home. The last three are checked again right before the send; a queued answer
+that no longer qualifies is refused for good. Once the first part of a long
+answer has left, the rest follows.
+
+The first time is kept in
+`$ORKESTR_V2_HOME/whatsapp-host-result-answers-since`. A damaged record, or a
+path that is not a regular file, turns these answers off with
+`ALERT whatsapp_egress_host_result_answers_off`; it is never replaced. Do not
+delete it: the next start records a new, later time.
+
+### Handing WhatsApp back to Legacy
+
+- An answer Core already sent is sealed as `sent`. The adapter never picks up
+  a host result itself (it adopts only messages the owner wrote), so it cannot
+  send that answer again.
+- An answer still queued at the handback is sealed as suppressed
+  (`core_only_answer`) and is **not sent by anyone**. Read it in the web chat.
+- An answer with some parts sent, or one whose delivery is unknown, blocks the
+  seal like any other output.
+- Delivering these answers from the adapter too would break the first point:
+  the adapter looks up receipts under its own IDs. Do not add that without
+  carrying those IDs into the seal.
 
 Unregistered owner text, JSON and API messages retain their existing behavior.
 A malformed or untrusted matching record stops that scan before an echo or

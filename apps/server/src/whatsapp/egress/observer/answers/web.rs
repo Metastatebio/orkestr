@@ -10,7 +10,7 @@
 //! corrections and host tool results are awaited as task updates without a
 //! mirror. A host result qualifies by Core's own admission records, once per
 //! message, only for the conversation's one chat and only from the recorded
-//! start of task updates on.
+//! start of these answers on. Only its final answer is sent, no progress.
 
 use super::super::super::adapter_exports::{self, web_excerpt, web_text};
 use super::super::super::inrun::{self, progress, run::RunStatus, state::WebWatchState};
@@ -22,7 +22,7 @@ use super::accepted::{self, phase, refused, run_id, DEEP_TERMINAL_PHASES};
 use super::inputs::ANSWER_MAX_MS;
 use super::{kind_of, Emit, State, Watch};
 use fancy_regex::Regex;
-use orkestr_v2_store_sqlite::whatsapp_egress::HostResult;
+use orkestr_v2_store_sqlite::whatsapp_egress::{HostResult, HOST_RESULT_ANSWER};
 use serde_json::Value;
 use std::collections::BTreeSet;
 use std::sync::LazyLock;
@@ -66,22 +66,15 @@ fn await_internal(state: &mut State, row: &Value, excerpt: &str, since_ms: i64) 
         thread_ask: None,
         thread_name: None,
         internal_context: true,
+        host_result: false,
         progress: None,
     });
 }
 
-/// Why the answer to a host result is not awaited in this chat.
-fn skipped<V>(pass: &Pass<'_, V>, result: &HostResult) -> Option<&'static str> {
-    let Some(since_ms) = pass.binding.policy.task_updates_since_ms else {
-        return Some("task_updates_off");
-    };
-    if !result.only_chat {
-        Some("ambiguous_chat")
-    } else if result.admitted_ms < since_ms || pass.now_ms - result.admitted_ms > ANSWER_MAX_MS {
-        Some("stale_host_result")
-    } else {
-        None
-    }
+/// The earliest admission of a host result this chat may still get an answer
+/// to at `now_ms`; `None` when such answers are off.
+pub fn host_results_from(since_ms: Option<i64>, now_ms: i64) -> Option<i64> {
+    since_ms.map(|since_ms| since_ms.max(now_ms - ANSWER_MAX_MS))
 }
 
 /// Whether an answer of `watch` is already queued (after a restart).
@@ -102,6 +95,7 @@ pub fn answered<V>(pass: &Pass<'_, V>, watch: &Watch) -> bool {
         "web_answer_noted",
         "thread_ask_answer",
         "task_update",
+        HOST_RESULT_ANSWER,
     ]
     .iter()
     .any(|kind| pass.ledger.contains(kind, &answer))
@@ -144,6 +138,8 @@ pub async fn discover<V: CoreView>(
     }
     let mut cursor = state.start(state.web_cursor, policy.switched_sequence);
     let mut own: Option<BTreeSet<String>> = None;
+    let from_ms = host_results_from(policy.host_answers_since_ms, pass.now_ms);
+    let mut host_results: Option<Vec<HostResult>> = None;
     let mut out = Vec::new();
     for _ in 0..WEB_PAGES {
         let value = pass.view.snapshot(Some(cursor), WEB_PAGE).await?;
@@ -177,26 +173,34 @@ pub async fn discover<V: CoreView>(
             // `actor_kind` is the message's author.
             let author = row.get("actor_kind").and_then(Value::as_str);
             if origin == Some("api") && author == Some("v1_agent") {
-                match pass.view.host_result(message_id).await {
-                    Ok(Some(result)) => {
-                        uuid::Uuid::parse_str(message_id).map_err(|_| refused("snapshot_shape"))?;
-                        match skipped(pass, &result) {
-                            Some(reason) => {
-                                out.push(Emit::decide("task_update", message_id, reason))
-                            }
-                            None => {
-                                await_internal(state, row, "Task update", result.admitted_ms);
-                                // After a restart its answer may be queued.
-                                state
-                                    .watches
-                                    .retain(|w| w.message_id != message_id || !answered(pass, w));
-                            }
-                        }
+                if host_results.is_none() {
+                    host_results = Some(match from_ms {
+                        None => Vec::new(),
+                        Some(from_ms) => match pass.view.host_results(from_ms).await {
+                            Ok(found) => found,
+                            // Keep what this pass found; the row is read again.
+                            Err(_) if !out.is_empty() => return Ok(out),
+                            Err(error) => return Err(error.into()),
+                        },
+                    });
+                }
+                let found = host_results
+                    .iter()
+                    .flatten()
+                    .find(|result| result.message_id == message_id);
+                if let Some(result) = found {
+                    await_internal(state, row, "Task update", result.admitted_ms);
+                    if let Some(watch) = state
+                        .watches
+                        .iter_mut()
+                        .find(|watch| watch.message_id == message_id)
+                    {
+                        watch.host_result = true;
                     }
-                    Ok(None) => {}
-                    // Keep what this pass already found; the row is read again.
-                    Err(_) if !out.is_empty() => return Ok(out),
-                    Err(error) => return Err(error.into()),
+                    // After a restart its answer may be queued already.
+                    state
+                        .watches
+                        .retain(|w| w.message_id != message_id || !answered(pass, w));
                 }
             }
             if matches!(origin, Some("web" | "api"))
@@ -254,6 +258,7 @@ fn mirror<V>(
         thread_ask: None,
         thread_name: None,
         internal_context: false,
+        host_result: false,
         progress: None,
     };
     if has_watch(state, message_id) || answered(pass, &watch) {
@@ -380,7 +385,9 @@ async fn drive_one<V: CoreView>(
         .filter(|d| !phase(d).is_some_and(|p| DEEP_TERMINAL_PHASES.contains(&p)))
     {
         live = true;
-        out.extend(web_progress(pass, watch, status).await?);
+        if !watch.host_result {
+            out.extend(web_progress(pass, watch, status).await?);
+        }
     }
     if live {
         return Ok(None);

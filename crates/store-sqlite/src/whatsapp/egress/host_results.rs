@@ -1,59 +1,82 @@
 //! Which owner API messages are host tool results, from Core's own records.
 //!
 //! A host result starts a turn whose answer belongs in the chat, while the
-//! result itself never does. The Legacy adapter tells them apart by a record
-//! only Root can read. Core has the same facts in its store: the broker's
-//! service credential, the agent author, the reserved request key and the
-//! fence to the run of this conversation that asked for the operation.
+//! result itself never does. Core admits one only through the host tool
+//! broker, and its store proves that: the broker's own service credential
+//! (the owner names it at issue; a service cannot change it), the operation
+//! Core itself recorded for this conversation, the agent author and the
+//! fence to a run of this conversation.
 use super::*;
 
-/// Admission facts of one host result.
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+/// The kind of the answers to host results ([`parse_effect`]).
+pub const HOST_RESULT_ANSWER: &str = "host_result_answer";
+
+/// One host result the chat may still get an answer to.
+#[derive(Clone, Debug, Eq, PartialEq, sqlx::FromRow)]
 pub struct HostResult {
+    pub message_id: String,
     pub admitted_ms: i64,
-    /// The asking binding is the only enabled chat of the conversation.
-    pub only_chat: bool,
 }
 
 impl Store {
-    /// `message_id` as a host result of `conversation`, or `None` for any
-    /// other message.
-    pub async fn whatsapp_host_result(
+    /// The host results of `conversation` admitted at or after `from_ms`
+    /// whose answers may be sent to `binding_id`. Empty unless that binding
+    /// is the conversation's only enabled chat. Discovery and the send gate
+    /// both decide by this one read.
+    pub async fn whatsapp_host_results(
         &self,
         owner: &str,
         conversation: &str,
         binding_id: &str,
-        message_id: &str,
-    ) -> Result<Option<HostResult>> {
-        let row = sqlx::query(
-            "SELECT CAST(round(unixepoch(e.occurred_at,'subsec')*1000) AS INTEGER) AS admitted_ms,
-                    EXISTS(SELECT 1 FROM whatsapp_egress_bindings b
-                           WHERE b.binding_id=?3 AND b.owner_id=m.owner_id
-                             AND b.conversation_id=m.conversation_id AND b.enabled=1)
-                    AND NOT EXISTS(SELECT 1 FROM whatsapp_egress_bindings b
-                           WHERE b.binding_id!=?3 AND b.owner_id=m.owner_id
-                             AND b.conversation_id=m.conversation_id AND b.enabled=1) AS only_chat
+        from_ms: i64,
+    ) -> Result<Vec<HostResult>> {
+        sqlx::query_as(
+            "SELECT m.id AS message_id,
+                    CAST(round(unixepoch(e.occurred_at,'subsec')*1000) AS INTEGER) AS admitted_ms
              FROM messages m
              JOIN events e ON e.message_id=m.id AND e.kind='message_accepted'
              JOIN message_authors a ON a.message_id=m.id AND a.author='v1_agent'
              JOIN message_request_sources s ON s.message_id=m.id AND s.owner_id=m.owner_id
-              AND s.session_kind='service_browser' AND s.service_credential_id IS NOT NULL
+              AND s.session_kind='service_browser'
+             JOIN service_credentials k ON k.id=s.service_credential_id AND k.owner_id=m.owner_id
+              AND k.label GLOB 'orkestr-service/root-source/*'
+             JOIN managed_operations o ON o.id=substr(m.request_key,23,36)
+              AND o.owner_id=m.owner_id AND o.conversation_id=m.conversation_id
+              AND o.operation='root_request_submit'
              JOIN source_admission_fences f ON f.message_id=m.id
              JOIN production_runs r ON r.id=f.source_run_id AND r.owner_id=m.owner_id
               AND r.conversation_id=m.conversation_id
-             WHERE m.id=?4 AND m.owner_id=?1 AND m.conversation_id=?2
-               AND m.request_key GLOB 'automatic-host-result-????????-????-????-????-????????????*'",
+             WHERE m.owner_id=?1 AND m.conversation_id=?2
+               AND m.request_key>='automatic-host-result-' AND m.request_key<'automatic-host-result.'
+               AND unixepoch(e.occurred_at,'subsec')*1000>=?4
+               AND EXISTS(SELECT 1 FROM whatsapp_egress_bindings b
+                          WHERE b.binding_id=?3 AND b.owner_id=?1
+                            AND b.conversation_id=?2 AND b.enabled=1)
+               AND NOT EXISTS(SELECT 1 FROM whatsapp_egress_bindings b
+                          WHERE b.binding_id!=?3 AND b.owner_id=?1
+                            AND b.conversation_id=?2 AND b.enabled=1)",
         )
         .bind(owner)
         .bind(conversation)
         .bind(binding_id)
-        .bind(message_id)
-        .fetch_optional(&self.pool)
+        .bind(from_ms)
+        .fetch_all(&self.pool)
         .await
-        .map_err(db)?;
-        Ok(row.map(|row| HostResult {
-            admitted_ms: row.get("admitted_ms"),
-            only_chat: row.get("only_chat"),
-        }))
+        .map_err(db)
+    }
+
+    /// Whether a part of this send's export already left Core: the rest of
+    /// a message on its way is not cut off.
+    pub async fn whatsapp_export_started(&self, send_id: &str) -> Result<bool> {
+        sqlx::query_scalar(
+            "SELECT EXISTS(SELECT 1 FROM whatsapp_export_parts p
+               JOIN whatsapp_export_parts q ON q.plan_id=p.plan_id
+               JOIN whatsapp_sends s ON s.send_id=q.send_id
+             WHERE p.send_id=? AND s.state NOT IN ('queued','retry_wait','refused'))",
+        )
+        .bind(send_id)
+        .fetch_one(&self.pool)
+        .await
+        .map_err(db)
     }
 }

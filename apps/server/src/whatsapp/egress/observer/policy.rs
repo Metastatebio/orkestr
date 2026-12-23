@@ -49,7 +49,7 @@ pub struct BindingPolicy {
     pub web_mirror: bool,
     /// Host results admitted before this time are never answered in the
     /// chat; without it none is.
-    pub task_updates_since_ms: Option<i64>,
+    pub host_answers_since_ms: Option<i64>,
     /// Conversation sequence at the handoff: observers adopt nothing at or
     /// before it.
     pub switched_sequence: i64,
@@ -75,7 +75,7 @@ impl BindingPolicy {
             relay,
             acknowledgement: None,
             web_mirror: true,
-            task_updates_since_ms: None,
+            host_answers_since_ms: None,
             switched_sequence,
         }
     }

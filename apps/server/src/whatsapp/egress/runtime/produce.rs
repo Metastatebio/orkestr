@@ -626,7 +626,7 @@ impl Producer {
             footer_suppressed: false,
         };
         let mut policy = BindingPolicy::new(relay, 0);
-        policy.task_updates_since_ms = self.shared.task_updates_since_ms();
+        policy.host_answers_since_ms = self.shared.host_answers_since_ms();
         Ok(Tracked {
             scope,
             owner,

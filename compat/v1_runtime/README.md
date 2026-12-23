@@ -939,10 +939,6 @@ the conversation snapshot (`GET /api/v2/conversations/<id>?after=<cursor>`)
 and adopts each row with `origin: "web"` and `actor_kind: "owner"` that this
 adapter did not admit itself:
 
-- **Registered host results.** `actor_kind` is the message's author, so a host
-  tool result reads `v1_agent`. A result with a Root record in
-  `internal_context_dir` is never shown, but its answer is awaited and sent as
-  a task update, whoever authored it.
 - **Only owner web and API input.** The snapshot's `origin` is derived from
   the message's `client_message_id`: `web` for the web composer's bare UUID,
   `api` for any other owner-API key (helpers and relays that post owner

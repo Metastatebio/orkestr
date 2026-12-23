@@ -87,7 +87,7 @@ pub struct EgressShared {
     cut_generation: i64,
     export_root: PathBuf,
     /// See [`since`]; `None` when it could not be read or recorded.
-    task_updates_since_ms: Option<i64>,
+    host_answers_since_ms: Option<i64>,
     /// Every manifest binding and its conversation. Only these get a route.
     bindings: RwLock<BTreeMap<String, ConversationId>>,
     authority: RwLock<Option<Arc<EgressAuthority>>>,
@@ -113,10 +113,10 @@ impl EgressShared {
         let now_ms = std::time::SystemTime::now()
             .duration_since(std::time::UNIX_EPOCH)
             .map_or(0, |elapsed| elapsed.as_millis() as i64);
-        let task_updates_since_ms = since::read_or_record(home, now_ms)
+        let host_answers_since_ms = since::read_or_record(home, now_ms)
             .inspect_err(|error| {
                 eprintln!(
-                    "ALERT whatsapp_egress_task_updates_off reason={:?}",
+                    "ALERT whatsapp_egress_host_result_answers_off reason={:?}",
                     error.kind()
                 )
             })
@@ -126,7 +126,7 @@ impl EgressShared {
             fence,
             cut_generation,
             export_root,
-            task_updates_since_ms,
+            host_answers_since_ms,
             bindings: RwLock::new(bindings),
             authority: RwLock::new(None),
             producer_stats: ProducerStats::default(),
@@ -154,8 +154,8 @@ impl EgressShared {
     }
 
     /// The time from which answers to host results are sent.
-    pub fn task_updates_since_ms(&self) -> Option<i64> {
-        self.task_updates_since_ms
+    pub fn host_answers_since_ms(&self) -> Option<i64> {
+        self.host_answers_since_ms
     }
 
     /// The producer's store work so far.

@@ -22,6 +22,7 @@ use super::super::replies;
 use super::{Action, CoreAction, CoreView, ObserverError, Pass};
 use crate::whatsapp::rendering::{FooterDelivery, ObservedAgent};
 use orkestr_v2_contracts::AttachmentReference;
+use orkestr_v2_store_sqlite::whatsapp_egress::HOST_RESULT_ANSWER;
 use uuid::Uuid;
 
 /// What a sub-step decided, before the relay stage.
@@ -82,6 +83,8 @@ pub struct Watch {
     pub thread_ask: Option<String>,
     pub thread_name: Option<String>,
     pub internal_context: bool,
+    /// The internal context is a host tool result.
+    pub host_result: bool,
     pub progress: Option<super::super::inrun::state::WebWatchState>,
 }
 
@@ -98,7 +101,9 @@ impl Watch {
 
     /// The kind its answer is queued as.
     pub fn answer_kind(&self, noted: bool) -> &'static Kind {
-        kind_of(if self.internal_context {
+        kind_of(if self.host_result {
+            HOST_RESULT_ANSWER
+        } else if self.internal_context {
             "task_update"
         } else if self.thread_ask.is_some() {
             "thread_ask_answer"

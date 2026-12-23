@@ -64,27 +64,6 @@ class InternalContextTests(Base):
         self.assertFalse([r for r, _ in self.peer.mutations if r in ("/window", "/messages", "/accept")],
                          "delivery watch never admits or accepts execution")
 
-    def test_a_result_the_snapshot_attributes_to_the_agent_still_delivers_its_answer(self):
-        """2026-12-23: Core names the author in `actor_kind` since 2026-12-10, so
-        every host result read `v1_agent` and no answer to one reached WhatsApp."""
-        self.message["actor_kind"] = "v1_agent"
-        self.message["origin"] = "api"
-        self.register()
-        self.scan()
-        self.assertEqual(self.ledger.messages(), [])
-        self.assertEqual(self.ledger.health()["webAnswersAwaited"], 1)
-        self.peer.answer("callback-deep", "Ads are not live yet.")
-        self.scan()
-        self.assertEqual([m["text"] for m in self.ledger.messages() if m["role"] == "assistant"],
-                         ["Ads are not live yet."])
-
-    def test_an_unregistered_agent_message_is_neither_mirrored_nor_awaited(self):
-        self.message["actor_kind"] = "v1_agent"
-        self.message["origin"] = "api"
-        self.scan()
-        self.assertEqual(self.ledger.messages(), [])
-        self.assertEqual(self.ledger.health()["webAnswersAwaited"], 0)
-
     def test_restart_and_cursor_replay_do_not_duplicate_business_reply(self):
         self.register()
         self.peer.answer("callback-deep", "Finished.")

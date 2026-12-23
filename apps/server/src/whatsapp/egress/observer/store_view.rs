@@ -74,19 +74,19 @@ impl CoreView for StoreView<'_> {
             .map_err(runtime)
     }
 
-    async fn host_result(
+    async fn host_results(
         &self,
-        message_id: &str,
-    ) -> ViewResult<Option<orkestr_v2_store_sqlite::whatsapp_egress::HostResult>> {
+        from_ms: i64,
+    ) -> ViewResult<Vec<orkestr_v2_store_sqlite::whatsapp_egress::HostResult>> {
         let Some(binding) = self.binding_id.as_deref() else {
-            return Ok(None);
+            return Ok(Vec::new());
         };
         self.store
-            .whatsapp_host_result(
+            .whatsapp_host_results(
                 &self.owner.to_string(),
                 &self.conversation.to_string(),
                 binding,
-                message_id,
+                from_ms,
             )
             .await
             .map_err(runtime)

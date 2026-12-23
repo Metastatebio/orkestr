@@ -72,13 +72,14 @@ pub trait CoreView: Sync {
         async { Ok(Vec::new()) }
     }
 
-    /// The message as a host tool result of this conversation, if it is one.
-    fn host_result(
+    /// The host tool results admitted since `from_ms` whose answers this
+    /// chat may get.
+    fn host_results(
         &self,
-        _message_id: &str,
-    ) -> impl Future<Output = ViewResult<Option<orkestr_v2_store_sqlite::whatsapp_egress::HostResult>>>
-           + Send {
-        async { Ok(None) }
+        _from_ms: i64,
+    ) -> impl Future<Output = ViewResult<Vec<orkestr_v2_store_sqlite::whatsapp_egress::HostResult>>> + Send
+    {
+        async { Ok(Vec::new()) }
     }
 
     /// `GET /accepted-results?after_sequence=&limit=`.
