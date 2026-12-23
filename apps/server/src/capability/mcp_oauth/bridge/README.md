@@ -55,7 +55,8 @@ expected identity and read-only operation.
 
 The native account's record starts at its newest WhatsApp cut, reported as
 `recordsSince`. `coverage` is never `complete` for a `since` before it, and
-`completeAfter` is never earlier. An account without a cut reports
+`completeAfter` is never earlier. An account without a cut, or whose intake
+Core does not own now (for example after a rollback to Legacy), reports
 `known: false`, `complete: false` and null times. The answer can still list
 older messages that Core received under an earlier cut.
 

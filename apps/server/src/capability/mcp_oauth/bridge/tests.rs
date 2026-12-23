@@ -1300,10 +1300,10 @@ async fn whatsapp_coverage_starts_at_the_newest_cut() {
     };
 
     sqlx::raw_sql(
-        "INSERT INTO whatsapp_transport_accounts(account_id,peer_id,enabled) VALUES('sender','fixture-peer',1);
-         INSERT INTO whatsapp_sender_accounts(account_id,epoch,owner_kind,state) VALUES('sender',0,'legacy','inactive');
-         INSERT INTO whatsapp_transport_accounts(account_id,peer_id,enabled) VALUES('other','fixture-peer',1);
-         INSERT INTO whatsapp_sender_accounts(account_id,epoch,owner_kind,state) VALUES('other',0,'legacy','inactive');",
+        "INSERT INTO whatsapp_transport_accounts(account_id,peer_id,enabled,session_active) VALUES('sender','fixture-peer',1,1);
+         INSERT INTO whatsapp_sender_accounts(account_id,epoch,owner_kind,state) VALUES('sender',0,'core','inactive');
+         INSERT INTO whatsapp_transport_accounts(account_id,peer_id,enabled,session_active) VALUES('other','fixture-peer',1,1);
+         INSERT INTO whatsapp_sender_accounts(account_id,epoch,owner_kind,state) VALUES('other',0,'core','inactive');",
     )
     .execute(&mut db)
     .await
@@ -1339,6 +1339,34 @@ async fn whatsapp_coverage_starts_at_the_newest_cut() {
         .contains("before recordsSince does not mean that none were sent"));
     assert_coverage(&read(cut - 1).await, false, start.clone(), start.clone());
     assert_coverage(&read(cut).await, true, start.clone(), start.clone());
+
+    // After a rollback the cut stays, but new messages go to Legacy.
+    let set_owner = async |db: &mut SqliteConnection, owner: &str, enabled: bool, active: bool| {
+        sqlx::query("UPDATE whatsapp_sender_accounts SET owner_kind=? WHERE account_id='sender'")
+            .bind(owner)
+            .execute(&mut *db)
+            .await
+            .unwrap();
+        sqlx::query(
+            "UPDATE whatsapp_transport_accounts SET enabled=?,session_active=? WHERE account_id='sender'",
+        )
+        .bind(enabled)
+        .bind(active)
+        .execute(&mut *db)
+        .await
+        .unwrap();
+    };
+    for (owner, enabled, active) in [
+        ("legacy", false, false),
+        ("legacy", true, true),
+        ("core", true, false),
+    ] {
+        set_owner(&mut db, owner, enabled, active).await;
+        let answer = read(now - hour).await;
+        assert_eq!(answer["messages"], json!([]));
+        assert_coverage(&answer, false, Value::Null, Value::Null);
+    }
+    set_owner(&mut db, "core", true, true).await;
 
     let owner = &grant.owner_id;
     let conversation = conversation.to_string();

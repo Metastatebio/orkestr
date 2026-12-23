@@ -231,12 +231,14 @@ pub(super) async fn read(cx: &Call, p: &Principal, input: &Value) -> Result<Valu
                 .map_err(|_| "bridge_error")?;
             available = true;
             newest = rows.first().map(|row| row.observed_ms);
+            // An unreadable owner or cut leaves the coverage unknown.
             records_since = cx
                 .state
                 .store
                 .mcp_whatsapp_records_since(transport)
                 .await
-                .map_err(|_| "bridge_error")?;
+                .ok()
+                .flatten();
             if rows.len() > 10_000 {
                 floor = rows[9_999].observed_ms;
                 if cursor.as_ref().is_some_and(|cursor| floor > cursor.w) {
@@ -312,7 +314,7 @@ pub(super) async fn read(cx: &Call, p: &Principal, input: &Value) -> Result<Valu
                     "text":(!text.is_empty()).then(||String::from_utf16_lossy(&text[..text.len().min(4000)])),"textTruncated":text.len()>4000
                 })));
             }
-            // Without a cut nothing proves where the record starts.
+            // Without a cut under current Core ownership nothing proves the coverage.
             let complete_after = records_since.map(|start| start.max(floor).max(since));
             coverage = json!({"source":"orkestr_relay_journal","complete":floor<since && complete_after==Some(since),
                 "completeAfter":complete_after.and_then(iso),"known":records_since.is_some(),
