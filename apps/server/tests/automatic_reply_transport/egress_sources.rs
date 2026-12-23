@@ -11,7 +11,7 @@ use orkestr_v2_server::whatsapp_rendering::DebugFooter;
 use orkestr_v2_store_sqlite::{whatsapp_egress::SendScope, PostListing};
 use sqlx::{sqlite::SqliteConnectOptions, Connection, SqliteConnection};
 
-fn binding<'a>(c: &'a Case, scope: SendScope) -> Binding<'a> {
+pub(super) fn binding<'a>(c: &'a Case, scope: SendScope) -> Binding<'a> {
     Binding {
         store: &c.store,
         producer_store: &c.bound,
@@ -37,7 +37,7 @@ fn binding<'a>(c: &'a Case, scope: SendScope) -> Binding<'a> {
     }
 }
 
-fn send_scope(scope: &orkestr_v2_contracts::whatsapp_transport::Scope) -> SendScope {
+pub(super) fn send_scope(scope: &orkestr_v2_contracts::whatsapp_transport::Scope) -> SendScope {
     SendScope {
         binding_id: scope.binding_id.as_str().into(),
         account_id: scope.account_id.as_str().into(),
@@ -69,7 +69,7 @@ async fn post(c: &Case, key: &str, author: ConversationPostAuthor, text: &str) -
         .id
 }
 
-async fn sends(c: &Case) -> Vec<(String, i64, String)> {
+pub(super) async fn sends(c: &Case) -> Vec<(String, i64, String)> {
     let mut db = SqliteConnection::connect_with(
         &SqliteConnectOptions::new().filename(c.root.join("core.sqlite3")),
     )

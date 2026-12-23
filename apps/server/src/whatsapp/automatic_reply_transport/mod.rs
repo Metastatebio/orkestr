@@ -5,6 +5,7 @@
 
 mod reply_files;
 mod sender_hooks;
+mod svg_archive;
 #[cfg(test)]
 mod tests;
 
@@ -24,6 +25,7 @@ use orkestr_v2_store_sqlite::{
 use reply_files::prepare_parts;
 pub(crate) use reply_files::{file_part, prepared_file_part};
 use std::io;
+pub(crate) use svg_archive::sent_length;
 use uuid::Uuid;
 
 const MAX_FRAME: usize = 256 * 1024;

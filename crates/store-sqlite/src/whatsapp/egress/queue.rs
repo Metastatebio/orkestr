@@ -10,6 +10,51 @@ pub struct FileCustody {
     pub sha256: String,
 }
 
+impl FileCustody {
+    /// The digest of the stored file in `object_key` (`<conversation>/<sha256>…`)
+    /// when an archive of it is sent; `None` when the file itself is sent.
+    pub fn archived_sha256(&self) -> Option<&str> {
+        let stored = self.object_key.split_once('/')?.1.get(..64)?;
+        (stored != self.sha256).then_some(stored)
+    }
+
+    /// The stored file's name, given the name it is sent under.
+    pub fn source_name<'a>(&self, sent: &'a str) -> &'a str {
+        match self.archived_sha256() {
+            Some(_) => sent.strip_suffix(".zip").unwrap_or(sent),
+            None => sent,
+        }
+    }
+}
+
+/// Request key prefix of the post that names a file with an unconfirmed send.
+pub(super) const FILE_UNCONFIRMED_POST: &str = "file-unconfirmed:";
+
+/// The line for a file that may or may not have reached WhatsApp.
+pub(super) fn file_unconfirmed_line(name: &str) -> String {
+    format!("May not have arrived on WhatsApp: {name}. It is in the Orkestr app.")
+}
+
+/// The original file name of a row with a send's `action_json` and file columns.
+pub(super) fn source_file_name(row: &SqliteRow) -> Result<String> {
+    let action: serde_json::Value =
+        serde_json::from_str(row.get("action_json")).map_err(|_| RuntimeStoreError::Conflict)?;
+    let sent = action["attachment"]["filename"]
+        .as_str()
+        .ok_or(RuntimeStoreError::Conflict)?;
+    Ok(custody(row).source_name(sent).to_owned())
+}
+
+pub(super) fn custody(row: &SqliteRow) -> FileCustody {
+    FileCustody {
+        source_reference_id: row.get("source_reference_id"),
+        object_key: row.get("object_key"),
+        content_ref: row.get("content_ref"),
+        byte_length: row.get("byte_length"),
+        sha256: row.get("sha256"),
+    }
+}
+
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct ReplyPart {
     pub action_json: String,

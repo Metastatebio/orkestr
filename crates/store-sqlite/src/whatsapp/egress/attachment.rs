@@ -49,13 +49,7 @@ impl Store {
         if scope(&row) != *claim.scope || action.get("attachment") != Some(claim.descriptor) {
             return Err(RuntimeStoreError::Fenced);
         }
-        let custody = FileCustody {
-            source_reference_id: row.get("source_reference_id"),
-            object_key: row.get("object_key"),
-            content_ref: row.get("content_ref"),
-            byte_length: row.get("byte_length"),
-            sha256: row.get("sha256"),
-        };
+        let custody = super::queue::custody(&row);
         let outcome = release(&custody);
         tx.commit().await.map_err(db)?;
         Ok(outcome)
