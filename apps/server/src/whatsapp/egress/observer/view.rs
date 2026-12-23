@@ -62,6 +62,11 @@ pub trait CoreView: Sync {
         fast: bool,
     ) -> impl Future<Output = ViewResult<Option<Value>>> + Send;
 
+    /// `GET /execution` without a run: the conversation's latest Deep run.
+    fn current_execution(&self) -> impl Future<Output = ViewResult<Option<Value>>> + Send {
+        async { Ok(None) }
+    }
+
     /// V1-local inputs with a group reply pinned at admission.
     fn local_inputs(
         &self,

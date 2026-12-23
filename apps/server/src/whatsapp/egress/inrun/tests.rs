@@ -47,6 +47,7 @@ struct Stub {
     payloads: HashMap<String, Value>,
     events: Vec<(Value, String)>,
     head: Option<i64>,
+    busy: Option<Value>,
 }
 
 impl RunReads for Stub {
@@ -69,6 +70,13 @@ impl RunReads for Stub {
                 .max()
                 .unwrap_or(0)
         }))
+    }
+
+    fn busy_run(&self) -> Option<RunStatus> {
+        self.busy
+            .as_ref()
+            .map(status)
+            .filter(|run| run.phase_is("starting") || run.phase_is("running"))
     }
 }
 
@@ -191,6 +199,9 @@ impl Sim {
                 .events
                 .push((op["event"].clone(), s(&op["for"]).unwrap())),
             "head" => self.stub.head = op["last_sequence"].as_i64(),
+            "busy" => {
+                self.stub.busy = Some(op["status"].clone()).filter(|status| !status.is_null())
+            }
             "work_delivered" => self.chat.work_delivered = op["at"].as_f64(),
             "observe" => {
                 let name = op["input"].as_str().unwrap().to_owned();

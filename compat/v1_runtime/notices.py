@@ -202,12 +202,9 @@ TEMPLATES = {
               "beantwortet, sobald das erledigt ist.",
     },
     "deep_heartbeat_waiting": {
-        "en": "\U0001f9e0 Still on it\u2026 %(minutes)d min so far. An earlier task is finishing first, "
-              "then the full answer follows.",
-        "tr": "\U0001f9e0 Hâlâ üzerindeyim\u2026 şu ana kadar %(minutes)d dk. Önce önceki bir görev bitiyor, "
-              "ardından tam yanıt gelecek.",
-        "de": "\U0001f9e0 Ich bin dran\u2026 bisher %(minutes)d Min. Zuerst wird eine frühere Aufgabe fertig, "
-              "dann folgt die vollständige Antwort.",
+        "en": "\U0001f9e0 Still working on the previous task. Your message comes right after it.",
+        "tr": "\U0001f9e0 Önceki görev üzerinde hâlâ çalışıyorum. Hemen ardından senin mesajına geçeceğim.",
+        "de": "\U0001f9e0 Ich arbeite noch an der vorherigen Aufgabe. Danach kommt gleich deine Nachricht dran.",
     },
     "activity_missing": {
         "en": "I cannot confirm that this task is still running (%(state)s, %(minutes)d minutes so far). "

@@ -1,5 +1,7 @@
 """Activity notices use live own-run evidence; never queued-input age or promises."""
+import contextlib
 from datetime import datetime, timezone
+import io
 import json
 from pathlib import Path
 import tempfile
@@ -7,6 +9,7 @@ import unittest
 
 from v2.compat.v1_runtime.activity import observe, waiting
 from v2.compat.v1_runtime.ledger import Ledger
+from v2.compat.v1_runtime.rust_client import ClientError
 from v2.compat.v1_runtime.worker import Worker
 from v2.compat.v1_runtime.tests.test_worker import Peer
 
@@ -348,14 +351,14 @@ class WaitingHeartbeatTests(ActivityCase):
     def test_queued_owner_input_gets_a_truthful_line_after_three_quiet_minutes(self):
         self.run_to(1170);self.assertEqual(self.notices(),[])
         self.tick(1185);self.assertEqual(len(self.lines()),1)
-        self.assertEqual(self.lines()[0]['text'],'\U0001f9e0 Still on it\u2026 3 min so far. '
-                         'An earlier task is finishing first, then the full answer follows.')
+        self.assertEqual(self.lines()[0]['text'],'\U0001f9e0 Still working on the previous task. '
+                         'Your message comes right after it.')
         self.assertEqual(self.ledger.next_input()['remote_id'],self.data['remote_id'],'nothing is admitted or completed')
         self.assertNotIn('intake',self.row())
         self.ack(self.lines()[0],1185)
-        self.run_to(1000+16*60,start=1200)
-        self.assertEqual(self.posted(),2,'the same 3/8/15 backoff: the next line at 8 minutes')
-        self.assertEqual(self.row()['activity']['heartbeats'],2)
+        self.run_to(1000+90*60,start=1200)
+        self.assertEqual(self.posted(),1,'said once')
+        self.assertEqual(self.row()['activity']['heartbeats'],1)
 
     def test_the_line_names_the_running_earlier_turn_only_with_its_identity(self):
         # ORK-819: the earlier turn's own status read (input_activity.record) names it.
@@ -400,3 +403,61 @@ class WaitingHeartbeatTests(ActivityCase):
         self.assertEqual(self.posted(),1)
         observe(self.worker,row,self.status,now=1490);self.assertEqual(self.posted(),2)
         self.assertTrue(self.lines()[0]['text'].startswith('\U0001f9e0 Still working\u2026 5 min so far'))
+
+
+class QueuedBehindTests(ActivityCase):
+    """The running task belongs to no input of this binding.
+
+    otcanClaw-hosting 2026-12-23: an update continuation ran for 90 minutes;
+    "Switched to AWS?" got "I cannot confirm that this task is still running"
+    every 30 minutes and the operator an alert."""
+    heartbeat=True
+
+    def setUp(self):
+        super().setUp()
+        self.data.update(arrived_at=1000,queued_at=1000,matched_runs=[],author=dict(role='owner',id='o',label='Owner'))
+        self.ledger.save(self.data)
+        self.busy=dict(run_id=RUN,phase='running',progress={},models=dict(provider='codex',resolved_model='synthetic'))
+        request=self.worker.client.request
+        def answer(method,route,body=None,allowed=(200,)):
+            if route=='/execution':
+                if isinstance(self.busy,Exception):raise self.busy
+                return (200,self.busy) if self.busy else (204,None)
+            return request(method,route,body=body,allowed=allowed)
+        self.worker.client.request=answer
+
+    def run_to(self,end):
+        log=io.StringIO()
+        with contextlib.redirect_stderr(log):
+            for now in range(self.last+10,end+1,10):self.poll(now,{})
+        return log.getvalue()
+
+    def test_a_queued_message_is_told_so_once_without_an_alert(self):
+        self.assertEqual(self.run_to(1170),'');self.assertEqual(self.notices(),[])
+        self.run_to(1190);line,=self.notices()
+        self.assertEqual(line['text'],'\U0001f9e0 Still working on the previous task. Your message comes right after it.')
+        self.assertEqual(line['runId'],RUN);self.ack(line,1190)
+        self.assertNotIn('ALERT',self.run_to(1000+90*60));self.assertEqual(self.notices(),[])
+
+    def test_the_warning_comes_ten_minutes_after_the_last_task_ended(self):
+        self.run_to(1190);self.ack(self.notices()[0],1190);self.run_to(5000)
+        self.busy=None
+        self.assertNotIn('ALERT',self.run_to(5590));self.assertEqual(self.notices(),[])
+        self.assertIn('no_running_task',self.run_to(5610))
+        self.assertIn('I cannot confirm',self.notices()[0]['text'])
+
+    def test_an_ended_queued_or_unreadable_run_is_no_proof(self):
+        for busy in (dict(self.busy,phase='queued'),dict(self.busy,phase='completed'),dict(self.busy,phase='lost'),
+                     ClientError('synthetic',503),None):
+            with self.subTest(busy=busy):
+                self.setUp();self.busy=busy
+                self.assertIn('no_running_task',self.run_to(1610))
+
+    def test_a_chat_without_heartbeats_or_a_timer_gets_neither_line_nor_alert(self):
+        for change in (dict(origin='timer'),None):
+            with self.subTest(change=change):
+                self.setUp()
+                if change:self.data.update(change)
+                else:self.worker.deep_heartbeat=False
+                self.assertNotIn('ALERT',self.run_to(4000));self.assertEqual(self.notices(),[])
+

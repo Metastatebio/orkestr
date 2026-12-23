@@ -60,6 +60,15 @@ fn intake(error: StoreError) -> ViewError {
 }
 
 impl CoreView for StoreView<'_> {
+    async fn current_execution(&self) -> ViewResult<Option<Value>> {
+        self.store
+            .execution_status(&self.owner, &self.conversation)
+            .await
+            .map_err(runtime)?
+            .map(json)
+            .transpose()
+    }
+
     async fn local_inputs(
         &self,
         after: i64,
