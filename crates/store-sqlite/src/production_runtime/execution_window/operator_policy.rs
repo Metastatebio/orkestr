@@ -122,7 +122,7 @@ impl Store {
         let mut tx = self
             .owner_scope(credential, owner, conversation, true)
             .await
-            .map_err(|_| RuntimeStoreError::Unauthorized)?;
+            .map_err(owner_scope_error)?;
         record(&mut tx, owner, conversation, proof).await?;
         tx.commit().await.map_err(db)?;
         Ok(())
@@ -245,7 +245,7 @@ impl Store {
         let mut tx = self
             .owner_scope(credential, owner, &receipt.conversation_id, false)
             .await
-            .map_err(|_| RuntimeStoreError::Unauthorized)?;
+            .map_err(owner_scope_error)?;
         let key:Option<String>=sqlx::query_scalar("SELECT m.request_key FROM production_steering s JOIN messages m ON m.id=s.message_id JOIN reasoning_inbox i ON i.message_id=m.id WHERE s.owner_id=? AND s.conversation_id=? AND s.message_id=? AND s.event_id=? AND s.run_id=? AND s.state='queued' AND i.state='queued'")
             .bind(owner.to_string()).bind(receipt.conversation_id.to_string()).bind(receipt.message_id.to_string()).bind(receipt.event_id.to_string()).bind(receipt.run_id.to_string())
             .fetch_optional(&mut *tx).await.map_err(db)?;

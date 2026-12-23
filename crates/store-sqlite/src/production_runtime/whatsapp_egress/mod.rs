@@ -11,6 +11,9 @@ use super::*;
 mod route;
 pub use route::{whatsapp_egress_fence, EgressRoute};
 
+/// How long a renewed egress machine session is valid.
+pub const WHATSAPP_EGRESS_SESSION_S: i64 = 12 * 3600;
+
 pub(super) const NAMESPACE: &str = "orkestr:whatsapp-egress";
 pub(super) const KEY: &str = "core-whatsapp-sender";
 
@@ -52,6 +55,14 @@ impl Store {
         Ok(bound)
     }
 
+    /// Seconds until the egress machine session ends.
+    pub async fn whatsapp_egress_credential_left(&self) -> Result<i64> {
+        let c = self.context()?;
+        c.require_whatsapp_egress()?;
+        sqlx::query_scalar("SELECT expires_at-unixepoch() FROM auth_sessions WHERE token_hash=? AND owner_id=? AND expires_at>unixepoch()")
+            .bind(&c.token_hash).bind(c.owner.to_string()).fetch_optional(&self.pool).await.map_err(db)?.ok_or(RuntimeStoreError::Unauthorized)
+    }
+
     /// Renew a still-current egress machine session for a bounded twelve-hour
     /// window. Expiry and revocation are never revived.
     pub async fn renew_whatsapp_egress_credential(&self) -> Result<i64> {
@@ -60,8 +71,8 @@ impl Store {
         let mut tx = self.begin_writer().await?;
         c.validate(&mut tx).await?;
         empty_provider_context(&mut tx, &c.id).await?;
-        let expiry: i64 = sqlx::query_scalar("UPDATE auth_sessions SET expires_at=max(expires_at,unixepoch()+43200) WHERE token_hash=? AND owner_id=? AND expires_at>unixepoch() RETURNING expires_at")
-            .bind(&c.token_hash).bind(c.owner.to_string()).fetch_optional(&mut *tx).await.map_err(db)?.ok_or(RuntimeStoreError::Unauthorized)?;
+        let expiry: i64 = sqlx::query_scalar("UPDATE auth_sessions SET expires_at=max(expires_at,unixepoch()+?) WHERE token_hash=? AND owner_id=? AND expires_at>unixepoch() RETURNING expires_at")
+            .bind(WHATSAPP_EGRESS_SESSION_S).bind(&c.token_hash).bind(c.owner.to_string()).fetch_optional(&mut *tx).await.map_err(db)?.ok_or(RuntimeStoreError::Unauthorized)?;
         tx.commit().await.map_err(db)?;
         Ok(expiry)
     }

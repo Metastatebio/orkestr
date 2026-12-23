@@ -51,6 +51,10 @@ from v2.compat.v1_runtime.ledger import Ledger  # noqa: E402
 from v2.compat.v1_runtime.policy_refusal import notice as policy_notice  # noqa: E402
 from v2.compat.v1_runtime.rust_client import ClientError  # noqa: E402
 from v2.compat.v1_runtime.worker import Worker  # noqa: E402
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import core_wording  # noqa: E402
+
+core_wording.apply()
 
 FIXTURE = Path(__file__).with_name("recovery.json")
 CONVERSATION = "c0c0c0c0-0000-4000-8000-000000000001"

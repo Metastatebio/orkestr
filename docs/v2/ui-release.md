@@ -107,7 +107,12 @@ Do not infer production behavior from the synthetic proxy fixture.
 The private profile must route only `/`, `/index.html` and the fixed versioned
 namespace to public snapshots. API/auth/cookie/CSRF/SSE and origin/CSP policy
 remain with their existing handlers. Unknown names are 404, never an SPA or
-filesystem fallback. Root HTML revalidates; content-addressed asset URLs may be
+filesystem fallback. The page is installable, so the profile must also send `/manifest.json`,
+`/icon-180.png`, `/icon-192.png`, `/icon-512.png`, `/icon-maskable-512.png` and the tab icon
+`/favicon.ico` to the backend, by exact path. The snapshot carries no worker and no
+notification code: its `index.html` copies only install, its `sw.js` only removes
+itself, and Settings offers no notifications there. The page removes a worker an
+earlier page of this site registered, with its subscription, and loads once more. Root HTML revalidates; content-addressed asset URLs may be
 immutable. GET, HEAD, conditional requests, MIME, nosniff, representation-specific
 ETags and gzip must remain correct through the actual proxy.
 

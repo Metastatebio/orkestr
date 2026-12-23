@@ -6,7 +6,8 @@ use super::super::super::adapter_exports::{ExportIdentity, NeedsYouFooter};
 use super::super::super::reply_files::{self, CoreStaging, FilePolicy, Prepared};
 use super::super::super::text::py_strip;
 use super::super::view::{identity_of, matching_run_ids};
-use super::super::{Binding, CoreView, ObserverError};
+use super::super::{Binding, CoreView, ObserverError, Pass};
+use super::inputs::ANSWER_MAX_MS;
 use serde_json::{Map, Value};
 
 /// `worker.OBSERVE_PAGES` of `journal.PAGE` events.
@@ -71,6 +72,28 @@ pub fn note_runs(
     }
     *cursor = events.iter().map(sequence).fold(*cursor, i64::max);
     Ok(())
+}
+
+/// The Deep runs of a message that got no run within [`ANSWER_MAX_MS`] of
+/// `since_ms`, or was not watched all that time; `None` when nothing answers
+/// it any more. The time of the message never decides: it stays awaited while
+/// it waits for its turn or a run of it works, and an accepted answer goes out
+/// unless it is itself older than the limit.
+pub async fn still_awaited<V: CoreView>(
+    pass: &Pass<'_, V>,
+    message: &str,
+    since_ms: i64,
+) -> Result<Option<Vec<String>>, ObserverError> {
+    if pass.now_ms.saturating_sub(since_ms) <= ANSWER_MAX_MS {
+        return Ok(Some(Vec::new()));
+    }
+    let Some(state) = pass.view.answer_state(message).await? else {
+        return Ok(None);
+    };
+    let recent = state
+        .accepted_ms
+        .is_some_and(|at| pass.now_ms.saturating_sub(at) <= ANSWER_MAX_MS);
+    Ok((state.waiting || state.live || recent).then_some(state.runs))
 }
 
 /// The Deep status of each run Core knows (`GET /execution?run_id=`).

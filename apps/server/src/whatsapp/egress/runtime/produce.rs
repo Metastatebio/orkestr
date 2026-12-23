@@ -91,6 +91,9 @@ pub(crate) struct Produced {
     pub failed: usize,
     /// A queued send still waits for its delivery state.
     pub unsettled: bool,
+    /// An input still waits for its answer: if nothing works on it, no commit
+    /// would wake the binding to say so.
+    pub waiting: bool,
 }
 
 impl Produced {
@@ -368,7 +371,7 @@ impl Producer {
                         Some(now)
                     } else if done.failed > 0 || row.live {
                         Some(now + LIVE_PASS)
-                    } else if done.unsettled {
+                    } else if done.unsettled || done.waiting {
                         Some(now + DELIVERY_PASS)
                     } else {
                         None
@@ -533,6 +536,7 @@ impl Producer {
             owner: tracked.owner.clone(),
             conversation: tracked.conversation.clone(),
             binding_id: Some(binding_id.to_owned()),
+            runs: row.runs,
         };
         let effects = match app {
             Some(app) => CoreEffects::new(app),
@@ -556,6 +560,17 @@ impl Producer {
                 done.open = !report.fenced;
                 done.observed = report.queued.len();
                 done.core = report.core.len();
+                for decision in &report.decisions {
+                    if decision.kind == "inrun"
+                        && observer::inrun::OPERATOR_ALERTS.contains(&decision.reason.as_str())
+                    {
+                        eprintln!(
+                            "ALERT whatsapp_egress_{} binding={}",
+                            decision.reason,
+                            short(binding_id)
+                        );
+                    }
+                }
                 for (slice, error) in &report.errors {
                     failed.push((*slice, format!("{error:?}")));
                 }
@@ -588,6 +603,7 @@ impl Producer {
         // A refusal in any stage leaves that stage's sources pending.
         done.open &= !refused;
         done.unsettled = tracked.state.ledger.has_unsettled();
+        done.waiting = tracked.state.inrun.open() || tracked.state.answers.pending();
         done.failed = failed.len();
         if failed.is_empty() {
             self.cleared(binding_id);

@@ -1,5 +1,6 @@
 //! Durable send authority and evidence for the Core-owned WhatsApp sender.
 
+mod answer_state;
 mod attachment;
 mod coverage;
 pub(crate) mod delegated;
@@ -24,6 +25,7 @@ use orkestr_v2_application::runtime::{Result, RuntimeStoreError};
 use sqlx::{sqlite::SqliteRow, Row, SqliteConnection};
 use uuid::Uuid;
 
+pub use answer_state::{AnswerState, StatusState, STATUS_LINES};
 pub use attachment::AttachmentClaim;
 pub(crate) use coverage::{
     append_core_chat_in, handover_cut_matches_in, no_cut_in, open_cut_in, open_cut_member_in,
@@ -63,7 +65,7 @@ pub use recovery::{RecoveryAttempt, RecoveryEvidence, RecoveryRun, EXPIRED_RETIR
 pub(crate) use sender::TEST_UNKNOWN_RELEASE_TIMEOUT_MS;
 pub(in crate::whatsapp) use sender::{install_sender, retire_sender};
 pub use sender::{Dispatch, PendingDispatch, SendMetadata, SenderPeer, SenderStatus};
-pub use work::EgressWork;
+pub use work::{EgressWork, RunLeases};
 
 const MAX_FRAME: usize = 256 * 1024;
 const MAX_FILES: usize = 8;

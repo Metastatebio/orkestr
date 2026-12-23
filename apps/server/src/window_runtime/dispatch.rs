@@ -158,6 +158,11 @@ impl QueueState {
         }
         if let Ok(mut loans) = self.loans.lock() {
             for loan in loans.iter_mut().filter(|loan| loan.token == refused) {
+                if loan.state != LoanState::Refused {
+                    eprintln!(
+                        "ALERT window_dispatch_credential_refused: the egress session is not lent again"
+                    );
+                }
                 loan.state = LoanState::Refused;
             }
         }

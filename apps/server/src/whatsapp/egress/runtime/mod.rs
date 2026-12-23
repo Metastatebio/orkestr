@@ -20,6 +20,7 @@ mod authority;
 mod dispatch;
 mod footer;
 mod produce;
+mod renewal;
 pub(crate) mod since;
 #[cfg(test)]
 mod tests;

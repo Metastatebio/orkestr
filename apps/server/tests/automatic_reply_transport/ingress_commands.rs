@@ -467,6 +467,7 @@ async fn answered_help_never_queues_a_working_acknowledgement() {
         owner: c.owner.clone(),
         conversation: c.conversation.clone(),
         binding_id: Some(ingress.scope.binding_id.clone()),
+        runs: Default::default(),
     };
     let now = 100_000;
     let first = observer::drive_binding(&binding, &view, &mut ObserverState::default(), now, now)

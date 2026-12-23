@@ -273,3 +273,66 @@ async fn operator_policy_receipt_proof_drift_and_foreign_auth_never_replay_or_re
         .unwrap();
     assert_eq!(again, receipt);
 }
+
+/// The dispatcher drops a lent session for good when Core refuses it. A write
+/// lock held past the busy timeout, or any other store error, is no refusal.
+#[tokio::test]
+async fn a_store_error_is_not_reported_as_a_refused_session() {
+    use orkestr_v2_contracts::{ExecutionSteeringReceipt, SteeringDisposition};
+    let case = crate::conversation_resources::tests_settings::Case::new().await;
+    let (store, owner, conversation) = (&case.store, &case.owner, &case.conversation);
+    let message = MessageId(Uuid::new_v4());
+    let proof = OperatorProviderPolicy {
+        source_message_id: message.clone(),
+        policy_sha256: "b".repeat(64),
+        source_commit: "c".repeat(40),
+        rule_ids: vec!["synthetic-category".into()],
+    };
+    let receipt = ExecutionSteeringReceipt {
+        run_id: orkestr_v2_contracts::RunId(Uuid::new_v4()),
+        conversation_id: conversation.clone(),
+        message_id: message.clone(),
+        event_id: EventId(Uuid::new_v4()),
+        request_key: "synthetic-steering".into(),
+        scope_sequence: 1,
+        disposition: SteeringDisposition::QueuedOrdered,
+    };
+    let remember = |token: &'static str| {
+        let token = if token.is_empty() {
+            case.token.clone()
+        } else {
+            token.into()
+        };
+        let proof = proof.clone();
+        async move {
+            store
+                .remember_provider_policy_authenticated(&token, owner, conversation, &proof)
+                .await
+        }
+    };
+
+    let lock = store.pool.begin_with("BEGIN IMMEDIATE").await.unwrap();
+    assert_eq!(remember("").await, Err(RuntimeStoreError::Unavailable));
+    lock.rollback().await.unwrap();
+    // The same session is accepted afterwards; only its message is unknown.
+    assert_eq!(remember("").await, Err(RuntimeStoreError::Fenced));
+    assert_eq!(
+        remember("unknown").await,
+        Err(RuntimeStoreError::Unauthorized)
+    );
+    let unknown = store
+        .conversation_routing_input("unknown", owner, conversation, &message)
+        .await;
+    assert_eq!(unknown, Err(RuntimeStoreError::Unauthorized));
+
+    store.pool.close().await;
+    let input = store
+        .conversation_routing_input(&case.token, owner, conversation, &message)
+        .await;
+    assert_eq!(input, Err(RuntimeStoreError::Unavailable));
+    let request = store
+        .policy_steering_window_request(&case.token, owner, &receipt)
+        .await;
+    assert!(matches!(request, Err(RuntimeStoreError::Unavailable)));
+    case.finish().await;
+}

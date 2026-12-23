@@ -18,6 +18,18 @@ pub struct EgressWork {
     pub live: bool,
     /// Inputs queued in the conversation (the debug footer's `q:`).
     pub queued: i64,
+    pub runs: RunLeases,
+}
+
+/// Whether a conversation is being worked on, from its run leases: the one
+/// place that says so, whoever started the run (a WhatsApp message, a timer,
+/// an update continuation, a parallel turn).
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+pub struct RunLeases {
+    /// A starting or running Deep run holds a valid lease.
+    pub alive: bool,
+    /// When a lease of a recent Deep run last ends or ended.
+    pub last_deadline_ms: Option<i64>,
 }
 
 impl Store {
@@ -54,7 +66,15 @@ impl Store {
                       WHERE q.conversation_id=b.conversation_id AND q.state IN ('queued','claimed'))
                AS live,
                (SELECT count(*) FROM reasoning_inbox q
-                WHERE q.conversation_id=b.conversation_id AND q.state='queued') AS queued
+                WHERE q.conversation_id=b.conversation_id AND q.state='queued') AS queued,
+               EXISTS(SELECT 1 FROM production_runs r
+                      WHERE r.owner_id=b.owner_id AND r.conversation_id=b.conversation_id
+                        AND r.role='deep' AND r.state IN ('starting','running')
+                        AND r.lease_deadline_ms>unixepoch('now','subsec')*1000) AS alive,
+               (SELECT max(recent.deadline) FROM (
+                  SELECT r.lease_deadline_ms AS deadline FROM production_runs r
+                  WHERE r.owner_id=b.owner_id AND r.conversation_id=b.conversation_id
+                    AND r.role='deep' ORDER BY r.scope_sequence DESC LIMIT 4) recent) AS last_deadline_ms
              FROM whatsapp_egress_bindings b
              JOIN whatsapp_ingress_bindings i ON i.binding_id=b.binding_id
              LEFT JOIN whatsapp_sender_accounts a ON a.account_id=b.account_id
@@ -72,7 +92,37 @@ impl Store {
                 fingerprint: row.get("fingerprint"),
                 live: row.get::<i64, _>("live") != 0,
                 queued: row.get("queued"),
+                runs: RunLeases {
+                    alive: row.get("alive"),
+                    last_deadline_ms: row.get("last_deadline_ms"),
+                },
             })
             .collect())
+    }
+
+    /// The latest messages people wrote in the conversation, oldest first,
+    /// as stored (Legacy intakes carry bracketed context lines in front).
+    /// Timers, tool results and operator notes are left out.
+    pub async fn whatsapp_recent_chat_texts(
+        &self,
+        owner: &str,
+        conversation: &str,
+        limit: u16,
+    ) -> Result<Vec<String>> {
+        let mut texts: Vec<String> = sqlx::query_scalar(
+            "SELECT m.text FROM messages m JOIN message_authors a ON a.message_id=m.id
+             WHERE m.owner_id=? AND m.conversation_id=? AND a.author IN ('owner','member')
+               AND (m.request_key GLOB '????????-????-????-????-????????????'
+                    OR m.request_key GLOB 'whatsapp-ingress:*')
+             ORDER BY m.sequence DESC LIMIT ?",
+        )
+        .bind(owner)
+        .bind(conversation)
+        .bind(limit)
+        .fetch_all(&self.pool)
+        .await
+        .map_err(db)?;
+        texts.reverse();
+        Ok(texts)
     }
 }

@@ -74,7 +74,7 @@ pub fn heartbeat_applies(policy: Policy, input: &InputState) -> bool {
 }
 
 /// `activity.has_final`.
-fn has_final(input: &InputState, chat: &Chat) -> bool {
+pub fn has_final(input: &InputState, chat: &Chat) -> bool {
     input.final_flagged() || ledger::has_final_export(&chat.records, &input.id)
 }
 
@@ -127,7 +127,7 @@ fn post_status(
     );
 }
 
-fn language(input: &InputState, chat: &Chat) -> notices::Lang {
+pub fn language(input: &InputState, chat: &Chat) -> notices::Lang {
     notices::language_for(input.text.as_deref(), input.origin.is_none(), &chat.recent)
 }
 
@@ -154,6 +154,14 @@ pub fn observe(
         return;
     }
     let mut deep = deep;
+    if reads.chat_works() && !deep.is_some_and(|deep| deep.phase_is("running")) {
+        // Another task runs, or this one starts: a normal queue.
+        let activity = input.activity();
+        activity.observed_at = Some(now);
+        activity.problem = false;
+        activity.match_lag_since = None;
+        return;
+    }
     if deep
         .and_then(|deep| deep.phase.as_deref())
         .is_some_and(|phase| ENDED.contains(&phase))
@@ -210,7 +218,12 @@ pub fn observe(
             activity.heartbeat_at.unwrap_or(since),
         ]
     } else {
-        vec![since + paused, activity.progress_at.unwrap_or(since)]
+        let mut times = vec![since + paused, activity.progress_at.unwrap_or(since)];
+        if !running {
+            // Nothing works now: count from when something last did.
+            times.extend(reads.chat_last_worked().map(|at| at.min(now)));
+        }
+        times
     };
     times.extend(ledger::delivered_times(
         &chat.records,
@@ -287,18 +300,11 @@ pub fn observe(
             InRunKind::ActivityRunning,
         )
     } else {
-        let state = phase
-            .as_deref()
-            .filter(|phase| !phase.is_empty())
-            .unwrap_or("no run observed");
         (
             notices::render(
                 lang,
                 Template::ActivityMissing,
-                &[
-                    ("state", Value::Str(state)),
-                    ("minutes", Value::Int(minutes)),
-                ],
+                &[("minutes", Value::Int(minutes))],
             ),
             InRunKind::ActivityMissing,
         )
