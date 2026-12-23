@@ -4,11 +4,12 @@
 //! Each pass reads the pending rows the adapter would poll, renders them
 //! through the adapter export stage and the relay stage, queues them and
 //! only then marks the source delivered. A binding whose sender Core does not
-//! own fails the enqueue with `Fenced`; the pass stops and leaves every row
-//! pending for the adapter.
+//! own fails the enqueue with `Fenced`; the pass stops, leaves every row
+//! pending for the adapter and alerts the refused check.
 
 use super::adapter_exports::{self, Audience, ExportIdentity, NeedsYouFooter, PseudoExport};
 use super::documents::DocumentStore;
+use super::fence_alerts::{self, Stage};
 use super::kinds::{self, Kind};
 use super::producer::{self, Document, Output};
 use super::relay::{self, ChunkInput, Delivery, Entry};
@@ -175,17 +176,36 @@ impl Binding<'_> {
         }))
     }
 
-    /// Core sends for this binding; otherwise every source stays pending.
+    /// Core sends for this binding; otherwise every source stays pending and
+    /// the refused check is alerted ([`fence_alerts`]).
     pub async fn core_sends(&self) -> Result<bool, SourceError> {
         match self
             .producer_store
             .whatsapp_core_route(self.credential, self.producer, &self.scope)
             .await
         {
-            Ok(()) => Ok(true),
-            Err(RuntimeStoreError::Fenced) => Ok(false),
+            Ok(()) => {
+                fence_alerts::open(&self.scope.binding_id, Stage::Route);
+                Ok(true)
+            }
+            Err(RuntimeStoreError::Fenced) => {
+                self.fenced(Stage::Route).await;
+                Ok(false)
+            }
             Err(error) => Err(error.into()),
         }
+    }
+
+    /// Alert a `Fenced` refusal of this binding at `stage`.
+    pub async fn fenced(&self, stage: Stage) {
+        fence_alerts::fenced(
+            self.producer_store,
+            self.credential,
+            self.producer,
+            &self.scope,
+            stage,
+        )
+        .await;
     }
 
     async fn queue(&self, output: Option<Output>) -> Result<bool, SourceError> {
@@ -225,8 +245,14 @@ impl Binding<'_> {
         )
         .await
         {
-            Ok(_) => Ok(true),
-            Err(RuntimeStoreError::Fenced) => Ok(false),
+            Ok(_) => {
+                fence_alerts::open(&self.scope.binding_id, Stage::Enqueue);
+                Ok(true)
+            }
+            Err(RuntimeStoreError::Fenced) => {
+                self.fenced(Stage::Enqueue).await;
+                Ok(false)
+            }
             Err(error) => Err(error.into()),
         }
     }

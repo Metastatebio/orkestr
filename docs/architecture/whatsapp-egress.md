@@ -75,6 +75,16 @@ Legacy owner nothing starts and nothing is enrolled.
     are refused, with `route_rebound` evidence where an attempt exists.
   - A send that was in flight at the restart is already `terminal_unknown`
     and is never written again.
+- **Producer.** Once a second it walks the bound bindings one at a time. A
+  binding with a route and a reviewed egress policy runs the observer slices
+  (command answers, run replies, in-run updates, notices, work notices,
+  acknowledgements), then its conversation posts and timer digests, and each
+  output is queued as `whatsapp_sends`. Each step checks the Core route
+  first. A refusal is logged as `ALERT whatsapp_egress_core_route_fenced`
+  with the failing check, and a binding without a route, egress binding or
+  policy as `ALERT whatsapp_egress_producer_<reason>`. After its first pass,
+  and whenever the counts change, it logs
+  `whatsapp_egress producer=ready bindings=N open=N skipped=N`.
 - **Dispatcher.** Every 250 ms it lists at most one due send per binding of
   the account. It skips sends of a binding outside the manifest, and sends of
   a manifest binding without an enrolled egress policy, so those stay queued.

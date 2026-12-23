@@ -4,11 +4,13 @@
 //! (`whatsapp_route owner=core`); while the adapter route owns the account,
 //! nothing here runs. It holds the egress authority (a reserved supervisor
 //! context authenticated with its own machine credential, and one automatic
-//! reply route per manifest binding) and a dispatcher that writes due sends
-//! to the account's current leaf session. Every attempt is reserved in the
-//! Store before its bytes are handed to the connection, and every Store fence
-//! (sender grant, binding, owner permission, policy revision, export plan) is
-//! checked again in that transaction.
+//! reply route per manifest binding), a producer that turns Core state (run
+//! replies, command answers, notices, conversation posts, timer digests) into
+//! queued sends for every bound binding, and a dispatcher that writes due
+//! sends to the account's current leaf session. Every attempt is reserved in
+//! the Store before its bytes are handed to the connection, and every Store
+//! fence (sender grant, binding, owner permission, policy revision, export
+//! plan) is checked again in that transaction.
 //!
 //! `RUNTIME_BLOCKERS` names what the switched layout still lacks. The
 //! hard-switch prep refuses a cut release while the server's
@@ -16,6 +18,7 @@
 
 mod authority;
 mod dispatch;
+mod produce;
 #[cfg(test)]
 mod tests;
 
@@ -86,6 +89,11 @@ impl EgressShared {
 
     pub fn cut_generation(&self) -> i64 {
         self.cut_generation
+    }
+
+    /// Core's agent export root, for reply files.
+    pub fn export_root(&self) -> &Path {
+        &self.export_root
     }
 
     /// The bound bindings now: the manifest's and every chat joined later.
@@ -166,13 +174,16 @@ pub struct EgressRuntime {
 }
 
 impl EgressRuntime {
-    /// Start the authority and the dispatcher. Call only after Core owns the
-    /// account.
+    /// Start the authority, the producer and the dispatcher. Call only after
+    /// Core owns the account. `app` gives the producer Core's execution
+    /// window, release records and attachment export; without it the producer
+    /// applies its Core decisions through the store alone.
     pub fn start(
         shared: EgressHandle,
         store: Store,
         links: LeafLinks,
         credential: EgressCredential,
+        app: Option<crate::AppState>,
     ) -> Self {
         let (stop, stopped) = watch::channel(false);
         let tasks = vec![
@@ -182,12 +193,22 @@ impl EgressRuntime {
                 credential,
                 stopped.clone(),
             )),
+            tokio::spawn(produce::run(
+                shared.clone(),
+                store.clone(),
+                app,
+                stopped.clone(),
+            )),
             tokio::spawn(dispatch::run(shared.clone(), store, links, stopped)),
         ];
         eprintln!(
             "whatsapp_egress dispatcher=on bindings={} blockers={}",
             shared.bindings().len(),
             RUNTIME_BLOCKERS.len()
+        );
+        eprintln!(
+            "whatsapp_egress producer=on bindings={}",
+            shared.bindings().len()
         );
         Self {
             shared,
@@ -200,7 +221,7 @@ impl EgressRuntime {
         &self.shared
     }
 
-    /// Stop dispatching, then release the egress lease.
+    /// Stop producing and dispatching, then release the egress lease.
     pub async fn shutdown(self) {
         let _ = self.stop.send(true);
         for task in self.tasks {

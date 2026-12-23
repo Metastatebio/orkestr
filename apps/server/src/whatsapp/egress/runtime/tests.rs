@@ -136,6 +136,7 @@ impl Harness {
             EgressOptions {
                 credential: Some(EgressCredential::Token(self.token.clone())),
                 export_root: self.pki.path("exports"),
+                app: None,
             },
         )
         .await
@@ -1211,4 +1212,265 @@ async fn an_uppercase_owner_id_in_the_manifest_registers_the_default_policy() {
         .await
         .unwrap());
     route.shutdown().await;
+}
+
+/// The production cut from a Legacy enrollment: the route selector enrolls
+/// the manifest under Legacy, then restarts with the Core route and the
+/// handover. A coordinator post and a Deep run's answer to a WhatsApp input
+/// admitted at Core ingress must each become a `whatsapp_sends` row with no
+/// test code queueing them, and the Core route must read as open.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_cut_from_legacy_turns_a_post_and_a_run_reply_into_sends() {
+    use orkestr_v2_application::runtime::{
+        DispatchClaimResult, NativeSessionConfirmation, ProductionSupervisorConfig,
+        ProductionTakeover, ProviderEvent, ProviderEventInput, ProviderKind, RuntimeStore,
+    };
+    use orkestr_v2_contracts::whatsapp_transport::ingress::IngressDisposition;
+    use orkestr_v2_contracts::whatsapp_transport::{InboundChange, WireId};
+    use orkestr_v2_contracts::{ConversationPostAuthor, ConversationPostRequest, OwnerId};
+    use orkestr_v2_store_sqlite::whatsapp_ingress::{
+        BindingScope, ChatKind, Completion, EventKind, Observation, Session,
+    };
+
+    let h = Harness::new().await;
+    // Enrollment under Legacy, as the re-enrollment train runs it.
+    h.select("legacy");
+    let route = h.start().await;
+    assert!(route.egress().is_none());
+    route.shutdown().await;
+    assert!(
+        h.store
+            .whatsapp_egress_policy(&scope())
+            .await
+            .map_or(true, |policy| policy.revision == 0),
+        "Legacy enrollment writes no egress policy"
+    );
+
+    // The cut: the same manifest, restarted with the Core route and handover.
+    h.select("core");
+    let route = h.start().await;
+    let authority = wait_authority(&route).await;
+    let producer = authority.producer(BINDING).expect("bound route");
+    assert_eq!(
+        authority
+            .store()
+            .whatsapp_core_route_refusal(authority.credential(), &producer, &scope())
+            .await
+            .unwrap(),
+        None,
+        "Core sends for the cut binding"
+    );
+    let (_, owner, conversation) = h
+        .store
+        .whatsapp_egress_route_scope(BINDING)
+        .await
+        .unwrap()
+        .expect("egress binding");
+    let owner = OwnerId(owner.parse().unwrap());
+    let conversation = ConversationId(conversation.parse().unwrap());
+
+    // A coordinator post through the service API's store call.
+    h.store
+        .create_conversation_post(
+            &h.token,
+            &owner,
+            &conversation,
+            &ConversationPostRequest {
+                request_key: "cut-post".into(),
+                author: ConversationPostAuthor::Coordinator,
+                label: None,
+                text: "Status after the cut.".into(),
+                provider: None,
+                model: None,
+                reasoning_effort: None,
+                include_needs_you_footer: false,
+            },
+        )
+        .await
+        .unwrap();
+    let posted = wait_send_text(&h, "Status after the cut.").await;
+    assert!(posted.starts_with("whatsapp-egress:"), "{posted}");
+
+    // A WhatsApp input admitted at Core ingress.
+    let peer = h.pki.fingerprint("leaf");
+    let epoch = h
+        .store
+        .begin_whatsapp_session(&peer, ACCOUNT)
+        .await
+        .unwrap();
+    let session = Session {
+        peer_id: &peer,
+        account_id: ACCOUNT,
+        epoch,
+    };
+    let binding = BindingScope {
+        binding_id: BINDING,
+        chat_id: CHAT,
+        chat_kind: ChatKind::Group,
+    };
+    let reserved = h
+        .store
+        .reserve_whatsapp_ingress(
+            &session,
+            &binding,
+            &Observation {
+                event_id: "cut-event-1",
+                provider_message_id: "cut-event-1",
+                sender_id: "owner@c.us",
+                from_me: false,
+                expects_media: false,
+                kind: EventKind::Message,
+                observed_at_ms: 1,
+                replay_only: false,
+            },
+        )
+        .await
+        .unwrap()
+        .expect("capacity");
+    let wire = |value: &str| WireId::try_from(value.to_owned()).unwrap();
+    let (event, sender) = (wire("cut-event-1"), wire("owner@c.us"));
+    let admitted = h
+        .store
+        .complete_whatsapp_ingress(
+            &session,
+            &binding,
+            Completion {
+                event_id: &event,
+                provider_message_id: &event,
+                sender_id: &sender,
+                from_me: false,
+                sequence: reserved.sequence,
+                change: InboundChange::Message {
+                    text: "What is the answer?".into(),
+                    attachments: vec![],
+                    quote: None,
+                },
+            },
+        )
+        .await
+        .unwrap()
+        .disposition;
+    let IngressDisposition::Admitted { message_id, .. } = admitted else {
+        panic!("not admitted: {admitted:?}");
+    };
+
+    // A Deep run answers it.
+    let deep_store = h
+        .store
+        .authorize_supervisor(
+            &h.token,
+            ProductionSupervisorConfig {
+                provider: ProviderKind::Codex,
+                namespace: "fixture-cut-deep".into(),
+                supervisor_key: "fixture-cut-supervisor".into(),
+                takeover: ProductionTakeover::First,
+            },
+        )
+        .await
+        .unwrap();
+    let deep = deep_store
+        .ensure_role_bindings(&owner, &conversation)
+        .await
+        .unwrap()
+        .deep;
+    let deep = deep_store
+        .confirm_native_session(NativeSessionConfirmation {
+            session_id: deep.session_id,
+            expected_generation: deep.generation,
+            native_session_id: "synthetic-cut-deep".into(),
+            protocol_version: "codex-rpc-1".into(),
+            source_event_key: "ready:cut".into(),
+        })
+        .await
+        .unwrap();
+    let claim = deep_store
+        .claim_next(
+            &owner,
+            &conversation,
+            &deep.session_id,
+            Duration::from_secs(60),
+        )
+        .await
+        .unwrap()
+        .expect("the WhatsApp input is claimable");
+    assert_eq!(claim.message_id, message_id);
+    let run = deep_store
+        .admit_run(&claim, &deep.session_id, deep.generation, "run:cut")
+        .await
+        .unwrap();
+    let DispatchClaimResult::Reserved(dispatch) = deep_store
+        .claim_provider_dispatch(&run, "reserve:cut")
+        .await
+        .unwrap()
+    else {
+        panic!("fresh dispatch");
+    };
+    deep_store.consume_execution(&dispatch).await.unwrap();
+    let provider = &run.provider;
+    for (sequence, event) in [
+        (1, ProviderEvent::Started),
+        (2, ProviderEvent::Progress("The answer is 42.".into())),
+        (3, ProviderEvent::CompletedProposal { synthetic: false }),
+    ] {
+        deep_store
+            .append_provider_event(
+                &owner,
+                provider,
+                &ProviderEventInput {
+                    run_id: provider.run.run_id.clone(),
+                    session_id: provider.run.session_id.clone(),
+                    lease_generation: provider.run.lease_generation,
+                    dispatch_fence: provider.run.dispatch_fence,
+                    sequence,
+                    event,
+                },
+            )
+            .await
+            .unwrap();
+    }
+    let replied = wait_send_text(&h, "The answer is 42.").await;
+    assert!(replied.starts_with("whatsapp-egress:"), "{replied}");
+
+    // A route Core no longer owns is named, not silently skipped.
+    sqlx::query("UPDATE whatsapp_sender_accounts SET owner_kind='legacy' WHERE account_id=?")
+        .bind(ACCOUNT)
+        .execute(&mut h.db().await)
+        .await
+        .unwrap();
+    assert_eq!(
+        authority
+            .store()
+            .whatsapp_core_route_refusal(authority.credential(), &producer, &scope())
+            .await
+            .unwrap(),
+        Some("sender_not_core")
+    );
+    drop((producer, authority));
+    route.shutdown().await;
+}
+
+/// The effect ID of the first send whose text contains `needle`, within ten
+/// seconds.
+async fn wait_send_text(h: &Harness, needle: &str) -> String {
+    let found = tokio::time::timeout(Duration::from_secs(10), async {
+        loop {
+            let rows: Vec<(String, String)> = sqlx::query_as(
+                "SELECT source_effect_id,json_extract(action_json,'$.text') FROM whatsapp_sends
+                 WHERE binding_id=? ORDER BY sequence",
+            )
+            .bind(BINDING)
+            .fetch_all(&mut h.db().await)
+            .await
+            .unwrap();
+            if let Some((effect, _)) = rows.into_iter().find(|(_, text)| text.contains(needle)) {
+                return effect;
+            }
+            tokio::time::sleep(Duration::from_millis(50)).await;
+        }
+    })
+    .await;
+    match found {
+        Ok(effect) => effect,
+        Err(_) => panic!("no whatsapp_sends row with {needle:?}"),
+    }
 }

@@ -280,6 +280,8 @@ async fn serve() -> Result<(), Box<dyn std::error::Error>> {
             },
         ),
         export_root: attachment_export.dir.clone(),
+        // Set to the finished server state when the route starts.
+        app: None,
     };
     let recovered =
         orkestr_v2_server::encrypted_upload_ingest::recover_export_temporaries(&attachment_export)?;
@@ -442,7 +444,12 @@ async fn serve() -> Result<(), Box<dyn std::error::Error>> {
     let whatsapp_route = orkestr_v2_server::whatsapp_route::WhatsAppRoute::from_env_with(
         store.clone(),
         whatsapp_leaf,
-        whatsapp_egress,
+        orkestr_v2_server::whatsapp_route::EgressOptions {
+            // The egress producer applies Core decisions through the same
+            // window controller and release records as the HTTP routes.
+            app: Some(state.clone()),
+            ..whatsapp_egress
+        },
     )
     .await;
     let mut app = router_with_google_catalog(state, catalog);

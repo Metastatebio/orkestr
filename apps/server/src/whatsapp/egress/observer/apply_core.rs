@@ -43,7 +43,9 @@ impl<'a> CoreEffects<'a> {
         Ok(())
     }
 
-    pub(super) fn store_only(store: &'a Store) -> Self {
+    /// Core effects through the store alone: no window controller, release
+    /// records or native holds.
+    pub fn store_only(store: &'a Store) -> Self {
         Self {
             store,
             app: None,
