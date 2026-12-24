@@ -1,6 +1,6 @@
 //! Admission of a due system continuation.
 
-// Only the timer supervisor's pass calls this (`production_runtime/ledger_system.rs`),
+// Only the timer supervisor's pass calls this (`production_runtime/timers/ledger_system.rs`),
 // inside its own `BEGIN IMMEDIATE` transaction, which also admits the input and queues
 // the Core-owned `ledger-window:` intent. Here: the gate and the ledger's own records
 // of the outcome. The input is a system input (key `ledger-system:<id>`, origin

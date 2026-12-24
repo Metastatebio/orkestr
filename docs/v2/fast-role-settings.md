@@ -95,5 +95,5 @@ host full access:
   header), the file matches that line's version, is at most 20 KiB and is
   writable only by its owner, and the whole Fast input (with handoff context
   and digest) still fits the 32 KiB turn bound
-  (`store-sqlite/src/production_runtime/fast_rules.rs`). Otherwise Fast keeps
+  (`store-sqlite/src/production_runtime/fast_lane/fast_rules.rs`). Otherwise Fast keeps
   the line. Deep always keeps the line.

@@ -252,7 +252,7 @@ exists, which is always the case with the switch off.
 | `runtime/bindings.rs` `ensure` | one Deep binding | canonical only (`deep_slot = 0`) |
 | `runtime/claims.rs` `next` | FIFO head, `Busy` on a live claim | canonical skips a head claimed by a parallel slot |
 | `runtime/ledger.rs` earliest check | claim is the earliest pending | ignores rows claimed by another parallel slot |
-| `production_runtime/status.rs` latest Deep | single latest Deep run | canonical runs only (else `drive_session` would see "scope changed") |
+| `production_runtime/records/status.rs` latest Deep | single latest Deep run | canonical runs only (else `drive_session` would see "scope changed") |
 | `thread_asks/mod.rs` running Deep | "the" running Deep run | canonical runs only; parallel runs ask nothing |
 | `worker/admission.rs` parent | Deep parent | parallel parent refused |
 | `cancellation.rs` Stop boundary | Deep Stop holds the queue | parallel Stop holds nothing else |
@@ -262,7 +262,7 @@ exists, which is always the case with the switch off.
 | `stranded_commit.rs`, `stranded_lapse.rs`, `terminal_retirement.rs` | no Deep leftovers | retire settled parallel slots |
 | `retired_context.rs`, `stranded_open.rs`, `lifecycle.rs` | one predecessor lineage | kept: anchored on `terminal_run_id`, which is always canonical |
 | `native_reset.rs`, `provider_handoff.rs` | retire the Deep binding | kept: they retire every Fast and Deep binding, parallel ones included |
-| `owned_execution/session.rs` | one pump, status run is ours | kept: parallel slots run in their own task with exact-run status |
+| `owned_execution/runs/session.rs` | one pump, status run is ours | kept: parallel slots run in their own task with exact-run status |
 | `execution_registry.rs`, `execution.rs` Stop | one Stop control | scheduler PR: Stop fans out to live parallel runs |
 | `ledger.py` (manager) | one run per window record | kept: the window record names the canonical run |
 | V1 adapter serial observer | only the head exports a final | adapter PR: parallel watch per exact run |
@@ -359,7 +359,7 @@ Existing rows become slot 0. No binding, run, input or native ID changes.
 Phase 1 (#376, migration 0082) and phases 2 and 3 (the runtime PR, migration
 0083):
 
-- **Scheduler** (`owned_execution/deep_slots.rs`). One pool task per Codex
+- **Scheduler** (`owned_execution/deep/deep_slots.rs`). One pool task per Codex
   window with the read-only service profile configured:
   - it starts a slot only while the writer runs a turn, the switch is on
     (2 s cache, rechecked by Core), Core reports an eligible queued input

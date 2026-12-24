@@ -26,7 +26,7 @@ pub(crate) struct Facts {
     /// The owner's execution-window queue has no room.
     pub queue_full: bool,
     /// A release cut this process accepted (ORK-902) still holds inputs of
-    /// the conversation (`production_runtime/ledger_system.rs`).
+    /// the conversation (`production_runtime/timers/ledger_system.rs`).
     pub held_by_cut: bool,
     pub goal_completion_enabled: bool,
     pub now: i64,

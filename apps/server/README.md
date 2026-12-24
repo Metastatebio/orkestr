@@ -23,6 +23,12 @@ Core: the local HTTP API (machine Bearer and browser cookie authentication), own
 | `src/push/`, `src/whatsapp/` | Browser push and WhatsApp chat integration |
 | `src/deploy/`, `src/status/`, `src/legacy/` | Startup, release control, live status and V1 links |
 
+`src/owned_execution/` keeps its files in role folders (`runs/`, `setup/`, `fast_runs/`,
+`claude_runs/`, `deep/`, `managed/`, `supervision/`, `windows/`, `workers/`). The
+folders group files only: each module keeps its path under `owned_execution`, set
+with `#[path]` in `src/owned_execution.rs`. In `src/window_runtime/`, a module's
+child files live in the folder named after it.
+
 ## Depends on / used by
 
 Depends on: `orkestr-runtime`, `orkestr-v2-store-sqlite`, `orkestr-v2-application`, `orkestr-v2-contracts`, `orkestr-v2-mail-reader`, `orkestr-v2-restricted`. Used by: `apps/ui` (HTTP only), `packaging/`, `provider-broker/`, `compat/`.
