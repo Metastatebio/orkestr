@@ -13,39 +13,56 @@ pub const EXECUTION_WINDOW_CLEANUP_MS: i64 = 30_000;
 pub(super) mod admission;
 mod bootstrap;
 mod continuity_fence;
+#[path = "handoff/handoff_context.rs"]
 pub(super) mod handoff_context;
+#[path = "handoff/handoff_cut.rs"]
 mod handoff_cut;
+#[path = "native/native_attach.rs"]
 mod native_attach;
+#[path = "native/native_reset.rs"]
 mod native_reset;
+#[path = "handoff/provider_handoff.rs"]
 pub(super) mod provider_handoff;
 #[cfg(test)]
+#[path = "handoff/provider_handoff_migration_fixture.rs"]
 pub(super) mod provider_handoff_migration_fixture;
+#[path = "handoff/provider_handoff_status.rs"]
 pub(super) mod provider_handoff_status;
 pub use bootstrap::ExecutionWindowBootstrap;
 mod conversation_status;
+#[path = "policy/credential.rs"]
 mod credential;
 mod fast_metadata;
+#[path = "policy/guard.rs"]
 mod guard;
 mod lifecycle;
 mod live_map;
 pub use live_map::LiveMapConversationSnapshot;
 mod cut_retry;
+#[path = "inputs/queue.rs"]
 mod queue;
 pub(super) use cut_retry::replace_cut_timer_dispatch;
+#[path = "inputs/queue_snapshot.rs"]
 mod queue_snapshot;
 pub use conversation_status::{ConversationStatusSnapshot, WindowQueueSnapshot};
 pub(super) use queue::enqueue_timer_intent;
 pub(crate) use queue::enqueue_trusted_intent;
 pub(super) use stranded::requeue_whatsapp;
+#[path = "policy/operator_policy.rs"]
 pub(super) mod operator_policy;
+#[path = "policy/policy_successors.rs"]
 mod policy_successors;
+#[path = "handoff/provider_choice.rs"]
 mod provider_choice;
 pub use operator_policy::OperatorProviderPolicy;
+#[path = "inputs/refused_input.rs"]
 mod refused_input;
+#[path = "retirement/restored_continuation.rs"]
 mod restored_continuation;
 pub(crate) use restored_continuation::{
     restorable_key, restore_withdrawn_continuation, restore_withdrawn_intent, Restore,
 };
+#[path = "handoff/switching.rs"]
 mod switching;
 pub use credential::{ExecutionWindowCredential, ExecutionWindowRetirement};
 use provider_choice::window_provider;
@@ -54,6 +71,7 @@ mod confirmed_resume_tests;
 #[cfg(test)]
 mod eligibility_tests;
 #[cfg(test)]
+#[path = "inputs/queue_tests.rs"]
 mod queue_tests;
 #[cfg(test)]
 mod tests;
@@ -180,20 +198,25 @@ mod join_release_tests;
 #[cfg(test)]
 mod bootstrap_tests;
 #[cfg(test)]
+#[path = "policy/password_rotation_tests.rs"]
 mod password_rotation_tests;
 
+#[path = "retirement/retired_context.rs"]
 mod retired_context;
 pub use retired_context::RetiredExecutionWindowContext;
 
 mod stranded;
 pub use stranded::{StrandedExecutionWindow, StrandedExecutionWindowPlan};
+#[path = "retirement/closed_retirement.rs"]
 mod closed_retirement;
 pub use closed_retirement::ClosedExecutionWindowRetirement;
 
 #[cfg(test)]
+#[path = "retirement/retired_process_tests.rs"]
 mod retired_process_tests;
 
 #[cfg(test)]
+#[path = "retirement/retired_revalidation_tests.rs"]
 mod retired_revalidation_tests;
 
 #[cfg(test)]

@@ -257,7 +257,7 @@ when the turn would no longer fit the 32 KiB provider input bound.
 A Deep turn of a WhatsApp-bound conversation that the owner typed in the web
 app (or a timer occurrence, or accepted results) has no adapter line of its
 own. Core gives it the chat rules line of the conversation's latest earlier
-WhatsApp intake, unchanged (`store-sqlite` `production_runtime/web_rules.rs`),
+WhatsApp intake, unchanged (`store-sqlite` `production_runtime/acceptance_flow/web_rules.rs`),
 so it reads the chat's rules like a WhatsApp-typed turn instead of only the
 house note (ORK-804). Fast turns are unchanged.
 

@@ -9,37 +9,25 @@ use std::{path::PathBuf, time::Instant};
 use tokio::net::UnixStream;
 use uuid::Uuid;
 
-#[path = "manager_admission.rs"]
 mod admission;
 use admission::Answer;
 pub(crate) use admission::{AdmitOutcome, RefusedAdmission};
-#[path = "manager_desk.rs"]
 mod desk;
-#[path = "manager_launch_wire.rs"]
 mod launch_wire;
-#[path = "manager_managed_launch.rs"]
 mod managed_launch;
-#[path = "manager_operations.rs"]
 mod managed_operations;
-#[path = "manager_result_release.rs"]
 mod result_release;
 pub(crate) use result_release::ResultRefused;
-#[path = "manager_sign_in.rs"]
 mod sign_in;
-#[path = "manager_workers.rs"]
 mod workers;
 pub(crate) use managed_operations::{ManagedProof, ObservedManagedRequest};
 pub(crate) use sign_in::SignInCommand;
-#[path = "manager_client_wire.rs"]
 mod wire;
-#[path = "manager_workspace.rs"]
 mod workspace;
-#[path = "manager_workspace_command.rs"]
 #[allow(dead_code)] // Profile gate remains closed until dispatcher qualification.
 mod workspace_command;
 use wire::*;
 #[cfg(all(test, target_os = "linux", target_pointer_width = "64"))]
-#[path = "manager_control_order_tests.rs"]
 mod control_order_tests;
 pub(crate) use workspace_command::{RootCommand, RootCommandReceipt};
 
@@ -658,5 +646,4 @@ fn reason_accepted(reason: &str) -> bool {
 }
 
 #[cfg(test)]
-#[path = "manager_client_tests.rs"]
 mod tests;

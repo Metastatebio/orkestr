@@ -13,6 +13,7 @@ mod ledger;
 mod local_origins;
 mod plan;
 mod policy;
+mod presentation;
 mod queue;
 mod recovery;
 mod sender;
@@ -59,6 +60,7 @@ pub(crate) use policy::{
     restart_whatsapp_egress_policy_in, reviewed_policy_digest, whatsapp_egress_policy_in,
     StoredPolicy,
 };
+pub use presentation::{ChatPresentation, PresentationEdit, PresentationRefusal};
 pub use queue::{FileCustody, ReplyPart};
 pub use recovery::{RecoveryAttempt, RecoveryEvidence, RecoveryRun, EXPIRED_RETIREMENT};
 #[cfg(test)]

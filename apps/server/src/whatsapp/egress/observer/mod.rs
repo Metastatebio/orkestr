@@ -383,11 +383,13 @@ pub async fn run_binding<V: ExtrasView>(
             if stored.revision > 0 {
                 if stored.revision != revision {
                     revision = stored.revision;
-                    binding.policy.apply_reviewed(stored.settings);
+                    let restart = binding.policy.apply_reviewed(stored.settings);
                     binding.sources.audience = binding.policy.audience();
                     binding.sources.relay = binding.policy.relay.clone();
                     binding.sources.work_notices = binding.policy.ledger_work_notices();
-                    state.restart().await;
+                    if restart {
+                        state.restart().await;
+                    }
                 }
                 let _ = drive_and_apply(&binding, view, state, effects, now_ms, monotonic_ms).await;
             }

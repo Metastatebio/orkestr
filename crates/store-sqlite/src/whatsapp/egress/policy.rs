@@ -287,69 +287,86 @@ impl Store {
         if owner.to_string() != binding.get::<&str, _>("owner_id") {
             return Err(RuntimeStoreError::Unauthorized);
         }
-        let can_update: bool = sqlx::query_scalar(
-            "SELECT owner_kind='core' FROM whatsapp_sender_accounts WHERE account_id=?",
+        let update =
+            update_policy_in(&mut tx, route, expected_revision, settings, membership).await?;
+        if matches!(update, PolicyUpdate::Applied(_)) {
+            tx.commit().await.map_err(db)?;
+        }
+        Ok(update)
+    }
+}
+
+/// The owner's edit in the caller's writer transaction. The caller has
+/// checked that the binding belongs to the signed-in owner.
+pub(super) async fn update_policy_in(
+    tx: &mut SqliteConnection,
+    route: &SendScope,
+    expected_revision: i64,
+    settings: &EgressSettings,
+    membership: Option<LeafMembership<'_>>,
+) -> Result<PolicyUpdate> {
+    let binding = binding_in(tx, route).await?;
+    let can_update: bool = sqlx::query_scalar(
+        "SELECT owner_kind='core' FROM whatsapp_sender_accounts WHERE account_id=?",
+    )
+    .bind(&route.account_id)
+    .fetch_one(&mut *tx)
+    .await
+    .map_err(db)?;
+    if !can_update {
+        return Err(RuntimeStoreError::Fenced);
+    }
+    let current = policy_in(tx, &binding).await?;
+    if current.revision == 0
+        && sqlx::query_scalar::<_, bool>(
+            "SELECT EXISTS(SELECT 1 FROM whatsapp_egress_policies WHERE binding_id=?)",
         )
-        .bind(&route.account_id)
+        .bind(&route.binding_id)
         .fetch_one(&mut *tx)
         .await
-        .map_err(db)?;
-        if !can_update {
-            return Err(RuntimeStoreError::Fenced);
-        }
-        let current = policy_in(&mut tx, &binding).await?;
-        if current.revision == 0
-            && sqlx::query_scalar::<_, bool>(
-                "SELECT EXISTS(SELECT 1 FROM whatsapp_egress_policies WHERE binding_id=?)",
-            )
-            .bind(&route.binding_id)
-            .fetch_one(&mut *tx)
-            .await
-            .map_err(db)?
-        {
-            return Err(RuntimeStoreError::Fenced);
-        }
-        if current.revision != expected_revision {
-            return Err(RuntimeStoreError::Conflict);
-        }
-        let presentation = &settings.presentation;
-        let old = &current.settings.presentation;
-        if !presentation.valid()
-            || presentation.switched_sequence != old.switched_sequence
-            || presentation.switched_ms != old.switched_ms
-        {
-            return Err(RuntimeStoreError::InvalidInput);
-        }
-        // Unrelated changes may preserve an attestation. Removing the last
-        // listed participant can only enable it after another metadata check.
-        if settings.owner_only_verified
-            && (!current.settings.owner_only_verified
-                || (settings.owner_only() && !current.settings.owner_only())
-                || membership.is_some())
-        {
-            let membership = membership.ok_or(RuntimeStoreError::Fenced)?;
-            if membership.peer.account_id != route.account_id
-                || membership.chat_id != route.chat_id
-                || route.chat_kind != "group"
-            {
-                return Err(RuntimeStoreError::Fenced);
-            }
-            current_peer(&mut tx, membership.peer, true).await?;
-            if membership.members.is_empty()
-                || membership
-                    .members
-                    .iter()
-                    .any(|id| !valid_id(id) || !membership.owner_accounts.contains(id))
-            {
-                return Ok(PolicyUpdate::MembershipDiscrepancy);
-            }
-        }
-        let revision = next_revision(current.revision)?;
-        let reviewed = owner_policy_digest(route, binding.get("generation"), settings)?;
-        write_policy(&mut tx, &binding, revision, settings, &reviewed).await?;
-        tx.commit().await.map_err(db)?;
-        Ok(PolicyUpdate::Applied(revision))
+        .map_err(db)?
+    {
+        return Err(RuntimeStoreError::Fenced);
     }
+    if current.revision != expected_revision {
+        return Err(RuntimeStoreError::Conflict);
+    }
+    let presentation = &settings.presentation;
+    let old = &current.settings.presentation;
+    if !presentation.valid()
+        || presentation.switched_sequence != old.switched_sequence
+        || presentation.switched_ms != old.switched_ms
+    {
+        return Err(RuntimeStoreError::InvalidInput);
+    }
+    // Unrelated changes may preserve an attestation. Removing the last
+    // listed participant can only enable it after another metadata check.
+    if settings.owner_only_verified
+        && (!current.settings.owner_only_verified
+            || (settings.owner_only() && !current.settings.owner_only())
+            || membership.is_some())
+    {
+        let membership = membership.ok_or(RuntimeStoreError::Fenced)?;
+        if membership.peer.account_id != route.account_id
+            || membership.chat_id != route.chat_id
+            || route.chat_kind != "group"
+        {
+            return Err(RuntimeStoreError::Fenced);
+        }
+        current_peer(tx, membership.peer, true).await?;
+        if membership.members.is_empty()
+            || membership
+                .members
+                .iter()
+                .any(|id| !valid_id(id) || !membership.owner_accounts.contains(id))
+        {
+            return Ok(PolicyUpdate::MembershipDiscrepancy);
+        }
+    }
+    let revision = next_revision(current.revision)?;
+    let reviewed = owner_policy_digest(route, binding.get("generation"), settings)?;
+    write_policy(tx, &binding, revision, settings, &reviewed).await?;
+    Ok(PolicyUpdate::Applied(revision))
 }
 
 pub(super) async fn binding_in(tx: &mut SqliteConnection, route: &SendScope) -> Result<SqliteRow> {

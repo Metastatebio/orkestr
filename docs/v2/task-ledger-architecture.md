@@ -1244,7 +1244,7 @@ signal candidate reports `state_unverifiable` for a valid scope or is
 omitted when its scope or row cannot be decoded. Existing M1 and M2
 notices retain their current lifecycle.
 
-Thresholds are Core constants in `ledger/task_center/signals.rs`. Starting
+Thresholds are Core constants in `ledger/tasks/task_center/signals.rs`. Starting
 runs get 30 minutes. Running Deep work gets 2 hours for Codex and 3 hours for
 Claude. Two lease observations must be separated by at least 2 minutes
 after the threshold. Renewals are evidence of repeated observation.

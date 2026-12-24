@@ -8,11 +8,8 @@
 //! authenticated browser credential is retained in memory only so queued
 //! intents can start without another request. Core rejects either once its
 //! session expires or is revoked; queued rows then wait for the next one.
-#[path = "dispatch_backoff.rs"]
 mod backoff;
-#[path = "deploy_drain_step.rs"]
 mod deploy_drain_step;
-#[path = "dispatch_task.rs"]
 mod task;
 use self::backoff::{PolicyBackoff, PolicySleep};
 use super::controller::{operator_provider_policy::PolicyRoute, Controller};
@@ -867,5 +864,4 @@ impl Controller {
 }
 
 #[cfg(test)]
-#[path = "dispatch_tests.rs"]
 mod tests;
