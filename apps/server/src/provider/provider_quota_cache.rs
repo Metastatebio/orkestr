@@ -9,6 +9,12 @@ use tokio::sync::watch;
 const REFRESH_AFTER: Duration = Duration::from_secs(30);
 const RETAIN_FOR: Duration = Duration::from_secs(300);
 const COLD_WAIT: Duration = Duration::from_millis(250);
+/// The WhatsApp footer shows a reading as current this long, then as stale.
+const FOOTER_STALE_AFTER: Duration = Duration::from_secs(5 * 60);
+/// The WhatsApp footer drops a reading that is older than this.
+const FOOTER_RETAIN_FOR: Duration = Duration::from_secs(60 * 60);
+/// How long one read may hold up a send, counted from the read's start.
+const FOOTER_WAIT: Duration = Duration::from_secs(2);
 
 #[derive(Clone)]
 struct Cached {
@@ -23,12 +29,15 @@ struct Refresh {
 pub(super) struct Cache {
     value: watch::Sender<Option<Cached>>,
     refresh: Mutex<Refresh>,
+    /// Counts the reads that ended, with or without a value.
+    ended: watch::Sender<u64>,
 }
 impl Default for Cache {
     fn default() -> Self {
         Self {
             value: watch::channel(None).0,
             refresh: Mutex::new(Refresh::default()),
+            ended: watch::channel(0).0,
         }
     }
 }
@@ -44,6 +53,18 @@ impl Cached {
         }
         Some(self.snapshot)
     }
+
+    /// The reading for a footer, `age` after it was received.
+    fn for_footer(mut self, age: Duration) -> Option<Snapshot> {
+        if age > FOOTER_RETAIN_FOR {
+            return None;
+        }
+        if age >= FOOTER_STALE_AFTER {
+            self.snapshot.quota.codex.stale = true;
+            self.snapshot.quota.claude.stale = true;
+        }
+        Some(self.snapshot)
+    }
 }
 
 // Reset single-flight state even if the task is cancelled during shutdown.
@@ -51,6 +72,7 @@ struct RefreshGuard(Arc<Source>);
 impl Drop for RefreshGuard {
     fn drop(&mut self) {
         self.0.cache.refresh.lock().unwrap().running = false;
+        self.0.cache.ended.send_modify(|ended| *ended += 1);
     }
 }
 impl Source {
@@ -131,6 +153,35 @@ impl Source {
         })
         .await
         .map_err(|_| ())?
+    }
+
+    /// The snapshot for a WhatsApp footer. A reading that is not stale is
+    /// used at once and refreshed behind the send. Otherwise the send waits
+    /// for the read in progress, at most [`FOOTER_WAIT`] from its start, so
+    /// one slow or hung read never holds up sends twice; then the last known
+    /// reading is used.
+    pub(super) async fn footer_snapshot(self: &Arc<Self>) -> Option<Snapshot> {
+        let last = || self.cache.value.borrow().clone();
+        // Subscribe first: a read that ends from here on is seen.
+        let mut ended = self.cache.ended.subscribe();
+        if last().is_none_or(|v| v.received.elapsed() >= REFRESH_AFTER) {
+            self.refresh_if_due();
+        }
+        if last().is_none_or(|v| v.received.elapsed() >= FOOTER_STALE_AFTER) {
+            let left = {
+                let refresh = self.cache.refresh.lock().unwrap();
+                refresh
+                    .attempted
+                    .filter(|_| refresh.running)
+                    .and_then(|at| FOOTER_WAIT.checked_sub(at.elapsed()))
+            };
+            if let Some(left) = left {
+                let _ = tokio::time::timeout(left, ended.changed()).await;
+            }
+        }
+        let cached = last()?;
+        let age = cached.received.elapsed();
+        cached.for_footer(age)
     }
 }
 

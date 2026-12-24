@@ -34,7 +34,9 @@ When the debug footer is enabled, every reply carries both providers' remaining
 quota and reset countdowns, so the owner can see when the other provider's
 quota returns before switching. `(stale)` and `(limited)` mark old
 observations and rate-limited accounts; a provider without data reads
-`no data`. The full layout, the same in every chat, is in
+`no data`. For WhatsApp messages Core sends, a reading counts as current for
+5 minutes and is kept, marked `(stale)`, for up to 60. A slow quota read holds
+a message up for at most 2 seconds. The full layout, the same in every chat, is in
 [whatsapp-remote-footer.md](whatsapp-remote-footer.md).
 
 ```text
