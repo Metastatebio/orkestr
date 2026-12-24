@@ -166,7 +166,7 @@ export async function operatorAlerts({ page, state, origin, phone }) {
     // Mails and GitHub items have a view of their own: text and one link.
     const mail = { ...row('mail-1', 'inbox:Mail', 'info', now + 5000, false), case_id: null,
       what: 'Stranger <stranger@example.invalid>', link: 'https://example.invalid/mail' };
-    publish({ alerts: [first, info, nonAction, resolved, mail], totals: { firing_action: 1, firing: 3, resolved: 1 }, truncated: false });
+    publish({ alerts: [first, info, nonAction, resolved, mail], totals: { firing_action: 1, firing: 3, resolved: 1 }, truncated: false, seen: now });
     await page.waitForFunction(() => document.querySelector('.operator-alert-totals li')?.textContent === '3 open');
     assert.ok(!(await names('.operator-alerts')).includes('mail-1'), 'alerts stay among themselves');
     assert.equal(await page.$('.inbox-new'), null, 'a mail is not a new alert');
