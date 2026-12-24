@@ -108,6 +108,23 @@ class LedgerTests(unittest.TestCase):
         self.assertEqual(replay["state"], "retired")
         self.assertEqual(self.ledger.status()["generation"], 2)
 
+    def test_retired_is_true_only_for_that_ended_window_also_after_later_ones(self):
+        request = self.admit()
+        window = request["window_id"]
+        self.assertFalse(self.ledger.retired(window, 1))
+        self.ledger.uncertain(window, 1, "cleanup_unknown")
+        self.assertFalse(self.ledger.retired(window, 1))
+        self.ledger.close()
+        self.ledger = Ledger(self.path, self.owner, self.conversation, clock=self.clock)
+        self.assertFalse(self.ledger.retired(window, 1))
+        self.ledger.db.execute("UPDATE windows SET state='retired' WHERE id=?", (window,))
+        self.ledger.admit(self.request(2))
+        self.assertTrue(self.ledger.retired(window, 1))
+        self.assertFalse(self.ledger.retired(window, 2))
+        self.assertFalse(self.ledger.retired(uid(), 1))
+        with self.assertRaises(Refused):
+            self.ledger.retired("synthetic", 1)
+
     def test_busy_foreign_scope_generation_and_input_refuse(self):
         request = self.admit()
         for bad in ({**self.request(2), "owner_id": uid()}, self.request(3), self.request(2)):

@@ -13,11 +13,22 @@ import socket
 import stat
 import struct
 import subprocess
+import sys
 import tempfile
 import time
 
-from codex_bounded.trust import process, exists, protected, digest
-from .contract import require,setup_scope,preferences
+from codex_bounded.trust import process, exists, protected, digest, metadata, read_small
+from .contract import generation as window_generation,identifier,require,setup_scope,preferences
+
+
+DAY_S = 24 * 3600
+EXITED_S = 14 * DAY_S
+# Claimed, spawned, unknown and quarantined launches help later diagnosis.
+OTHER_S = 90 * DAY_S
+STATES = ('claimed', 'spawned', 'exited', 'unknown', 'quarantined')
+PRUNE_EVERY_S = 3600
+# Files examined per manager tick, removed or not; the rest waits for later ticks.
+PRUNE_BATCH = 32
 
 
 def atomic(path,value):
@@ -32,6 +43,119 @@ def atomic(path,value):
         finally:os.close(parent)
     finally:
         if os.path.exists(name):os.unlink(name)
+
+
+def gone(pid, start):
+    """Whether this exact process no longer exists; raises when /proc cannot tell."""
+    require(type(pid) is int and pid > 0 and (start is None or type(start) is int and start > 0),
+            'launch_process_shape')
+    try:
+        fields = read_small('/proc/%d/stat' % pid).decode().rsplit(')', 1)[1].split()
+    except (FileNotFoundError, ProcessLookupError):
+        return True
+    # Without a recorded start time any process with this pid may be the one.
+    return start is not None and int(fields[19]) != start
+
+
+def processes(record):
+    """(pid, start) of every process the launcher recorded."""
+    found = [(record['proxy_pid'], record['proxy_start'])]
+    server = record['server']
+    found.append((server['pid'], server['start']))
+    if 'broker_pid' in record or 'broker_start' in record:
+        found.append((record['broker_pid'], record['broker_start']))
+    if 'original_child' in record:
+        found.append((record['original_child']['pid'], record['original_child']['start']))
+    return found
+
+
+class Retention:
+    """Bounded removal of old launch files, by the manager that owns the journal.
+
+    A launch file blocks a second launch from the same setup or proxy and counts
+    towards its window's launch bound. All three need an active window. A file is
+    removed only when all of these hold; anything missing, unreadable or
+    unexpected keeps it:
+
+    * the ledger says its window is retired, which is final;
+    * another manager process wrote it;
+    * none of its recorded processes exists any more;
+    * it has not changed for the retention time of its state.
+
+    This manager is the directory's only writer, and it launches and prunes on
+    the same thread, so a file cannot change between the checks and its removal.
+    """
+    def __init__(self, directory, custody=protected):
+        self.directory, self.custody = directory, custody
+        self.pending = []
+        self.next_scan = 0.0  # Monotonic; the first tick examines earlier managers' files.
+        self.removed = self.unreadable = 0
+
+    def _scan(self, wall):
+        """Names old enough for the shortest retention; no file is read here."""
+        names = []
+        with os.scandir(self.directory) as entries:
+            for entry in entries:
+                if not entry.name.endswith('.json'):
+                    continue
+                try:
+                    changed = entry.stat(follow_symlinks=False).st_mtime
+                except FileNotFoundError:
+                    continue
+                if changed <= wall - EXITED_S:
+                    names.append(entry.name)
+        return sorted(names, reverse=True)
+
+    def _expired(self, path, ledger, wall):
+        self.custody(path)
+        info = path.lstat()
+        require(stat.S_ISREG(info.st_mode), 'launch_file_type')
+        record = metadata(path)
+        require(record['state'] in STATES, 'launch_state')
+        require(type(record['manager_pid']) is int and record['manager_pid'] > 0, 'launch_manager')
+        window = identifier(record['window_id'])
+        return (info.st_mtime <= wall - (EXITED_S if record['state'] == 'exited' else OTHER_S)
+                and record['manager_pid'] != os.getpid()
+                and ledger.retired(window, window_generation(record['generation']))
+                and all([gone(*identity) for identity in processes(record)]))
+
+    def prune(self, ledger, now=None, wall=None):
+        """Examine at most PRUNE_BATCH files. Returns the number removed. A
+        failure keeps the file and never reaches the manager's tick."""
+        now = time.monotonic() if now is None else now
+        wall = time.time() if wall is None else wall
+        if not self.pending:
+            if now < self.next_scan:
+                return 0
+            self.next_scan = now + PRUNE_EVERY_S
+            self.removed = self.unreadable = 0
+            try:
+                self.pending = self._scan(wall)
+            except Exception:
+                self.unreadable = 1
+                self._report()
+                return 0
+        batch, removed = self.pending[-PRUNE_BATCH:], 0
+        del self.pending[-PRUNE_BATCH:]
+        for name in reversed(batch):
+            path = self.directory / name
+            try:
+                if self._expired(path, ledger, wall):
+                    os.unlink(path)
+                    removed += 1
+            except Exception:
+                self.unreadable += 1
+        self.removed += removed
+        if not self.pending:
+            self._report()
+        return removed
+
+    def _report(self):
+        # Counts only, once per finished pass and only when there is something to say.
+        if self.removed or self.unreadable:
+            sys.stderr.write('manager launch retention: removed=%d kept_unverified=%d\n' %
+                             (self.removed, self.unreadable))
+            sys.stderr.flush()
 
 
 class ManagedSpawn:
@@ -60,6 +184,7 @@ class Launcher:
         self.directory.mkdir(mode=0o700,exist_ok=True)
         protected(self.directory,True)
         require(self.directory.stat().st_mode&0o777==0o700,'launch_journal_custody')
+        self.retention=Retention(self.directory)
 
     def source_fds(self,descriptors,mode='fresh'):
         count=5 if mode=='resume' else 4
