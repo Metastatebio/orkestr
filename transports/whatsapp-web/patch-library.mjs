@@ -1,5 +1,5 @@
 // Part of `npm run build`: fixes two places in the pinned whatsapp-web.js where a sent message
-// got lost, so that a delivered send looked failed. Exact files only; any other content stops
+// can get lost, so that a delivered send looks failed. Exact files only; any other content stops
 // the build. Remove a patch once the library returns the sent message itself (wwebjs #201933).
 import { createHash } from 'node:crypto';
 import { readFileSync, writeFileSync } from 'node:fs';
@@ -30,11 +30,14 @@ const PATCHES = [
     ],
   },
   {
-    // The message is out by now. If its conversion fails, the facts that identify it still count,
-    // unless WhatsApp filed it under another chat ID (@lid): its ACK would not match this send.
+    // The library returns the whole message model. Chrome copies it only after this function has
+    // returned, so one bad field in it fails the call although the message is out. That is the
+    // likely, not proven, cause of the ProtocolError of 24 December 2026. The leaf reads only
+    // these plain values. The chat is the message's `to`, which its ACKs name too. The ID can name
+    // the same chat differently (phone number or @lid).
     file: 'Client.js',
     before: '38555755f0ca880acb7d0bcbeb85917e75c557d965513481259ddc2a8caeeed1',
-    after: 'de6f71f9ac227b97e98522e1b61336ee74f6ac4a7a1fc7139e65a20c00c76fa7',
+    after: 'f8e9939059b08f4bb299e4921d42f312e77ad71bf260ee1c9fdee3a849c6dcce',
     changes: [
       [`                    options,
                 );
@@ -45,13 +48,13 @@ const PATCHES = [
             internalOptions,
 `, `                    options,
                 );
-                try {
-                    return msg ? window.WWebJS.getMessageModel(msg) : undefined;
-                } catch {
-                    const { fromMe, remote, _serialized, $1 } = msg.id;
-                    if ((remote._serialized || remote.$1) !== chatId) return undefined;
-                    return { id: { fromMe, _serialized: _serialized || $1 }, to: chatId, ack: msg.ack };
-                }
+                if (!msg) return undefined;
+                const { id, to, ack } = msg;
+                return {
+                    id: { fromMe: id.fromMe, _serialized: id._serialized || id.$1 },
+                    to: typeof to === 'string' ? to : to?._serialized || to?.$1,
+                    ack,
+                };
             },
             chatId,
             content,

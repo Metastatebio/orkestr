@@ -60,10 +60,21 @@ type UnclearSend = {
   providerId?: string; stored?: Promise<void>;
 };
 
-/** The error's class, never its message: the browser's error text can quote page data. */
+/** Fixed texts of Chrome and puppeteer for a failed page call, by their code in the log. */
+const PAGE_CALL_ERRORS = new Map([
+  ['Protocol error (Runtime.callFunctionOn): Internal error', 'internal_error'],
+  ['Protocol error (Runtime.callFunctionOn): Promise was collected', 'promise_collected'],
+  ['Protocol error (Runtime.callFunctionOn): Execution context was destroyed.', 'context_destroyed'],
+  ['Execution context was destroyed, most likely because of a navigation.', 'context_destroyed'],
+  ["Runtime.callFunctionOn timed out. Increase the 'protocolTimeout' setting in launch/connect calls for a higher timeout if needed.",
+    'protocol_timeout'],
+]);
+
+/** The error's class and a fixed code, never its message: the browser's error text can quote page data. */
 function errorClass(error: unknown) {
   const name = error instanceof Error ? error.name : typeof error;
-  return /^[A-Za-z]{1,64}$(?![\s\S])/.test(name) ? name : 'Error';
+  const code = (error instanceof Error && PAGE_CALL_ERRORS.get(error.message)) || (name === 'ProtocolError' && 'other');
+  return (/^[A-Za-z]{1,64}$(?![\s\S])/.test(name) ? name : 'Error') + (code ? `:${code}` : '');
 }
 
 /**

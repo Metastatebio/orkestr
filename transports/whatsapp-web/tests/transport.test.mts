@@ -371,6 +371,21 @@ test('byte-exact send forwards raw ack values and reports acceptance separately'
   await transport.close();
 });
 
+test('a send and its later ACK join when the message ID names the chat differently', async () => {
+  const { core, provider, transport, ...fixture } = await setup();
+  await ready({ core, provider, transport, ...fixture });
+  const id = `true_777@lid_value_${ownId}`;
+  const split = message({ fromMe: true, to: scope.chat_id, id: { ...message().id, fromMe: true, remote: '777@lid', _serialized: id } });
+  provider.result = async () => split;
+  await transport.dispatch(send);
+  assert.deepEqual(core.reports.find(r => r.kind === 'receipt')?.result, { state: 'accepted', provider_message_id: id });
+  const observed = once(core, 'ack', { signal: AbortSignal.timeout(1000) });
+  provider.emit('message_ack', split, whatsapp.MessageAck.ACK_DEVICE);
+  assert.equal((await observed)[0].attempt_id, send.attempt_id);
+  assert.equal(provider.calls.length, 1);
+  await transport.close();
+});
+
 test('a pending send keeps its raw ID and only a positive async ack yields acceptance', async () => {
   const fixture = await setup();
   await ready(fixture);
@@ -558,6 +573,28 @@ test('WhatsApp\'s own ACK settles the chat\'s only unclear text send, and nothin
     assert(!core.reports.some(r => r.kind === 'receipt'), name);
     await transport.close();
   }
+});
+
+test('an unclear send logs a fixed code for a known page call error and never its text', async () => {
+  const reasons: string[] = [];
+  const fixture = await setup(new MockCore(), epoch, undefined, 1000, { sendUnclear: reason => { reasons.push(reason); } });
+  await ready(fixture);
+  const failed = (name: string, message: string) => Object.assign(new Error(message), { name });
+  const call = 'Protocol error (Runtime.callFunctionOn): ';
+  for (const error of [
+    failed('ProtocolError', `${call}Internal error`), failed('ProtocolError', `${call}Promise was collected`),
+    failed('ProtocolError', `${call}Execution context was destroyed.`),
+    failed('Error', 'Execution context was destroyed, most likely because of a navigation.'),
+    failed('ProtocolError', "Runtime.callFunctionOn timed out. Increase the 'protocolTimeout' setting in launch/connect calls for a higher timeout if needed."),
+    failed('ProtocolError', `${call}Internal error private_page_text`), failed('TargetCloseError', `${call}Target closed`),
+    failed('Error', 'private_page_text'),
+  ]) {
+    fixture.provider.result = async () => { throw error; };
+    await fixture.transport.dispatch(send);
+  }
+  assert.deepEqual(reasons, ['ProtocolError:internal_error', 'ProtocolError:promise_collected', 'ProtocolError:context_destroyed',
+    'Error:context_destroyed', 'ProtocolError:protocol_timeout', 'ProtocolError:other', 'TargetCloseError', 'Error']);
+  await fixture.transport.close();
 });
 
 test('an ACK emitted inside a send call that returns no message settles the send', async () => {
