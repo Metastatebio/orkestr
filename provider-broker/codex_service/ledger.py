@@ -214,6 +214,15 @@ class Ledger:
         with self.lock:
             return dict(self._exact(window, selected_generation))
 
+    def retired_deadline(self, window, selected_generation):
+        """Recorded deadline (wall ns) of a window that ended for good, None
+        while it has not. Raises for a window or generation it does not know."""
+        with self.lock:
+            row = self.db.execute("SELECT state,deadline_wall_ns FROM windows WHERE id=? AND generation=?",
+                                  (identifier(window), generation(selected_generation))).fetchone()
+            require(row is not None, "window_generation")
+            return row["deadline_wall_ns"] if row["state"] == "retired" else None
+
     def _clock(self, row):
         boot, wall, mono = self.clock.sample()
         # Monotonic opening = deadline_mono minus the (possibly extended) lifetime.
