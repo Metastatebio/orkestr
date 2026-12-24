@@ -334,7 +334,7 @@ async fn insert_input(
         return Err(StoreError::NotFound);
     }
     let hash = digest(&input.text);
-    if let Some(r) = sqlx::query("SELECT m.id,m.payload_digest,m.sequence,e.id AS event_id FROM messages m JOIN events e ON e.message_id=m.id WHERE m.owner_id=? AND m.conversation_id=? AND m.request_key=?")
+    if let Some(r) = sqlx::query("SELECT m.id,m.payload_digest,m.sequence,e.id AS event_id FROM messages m JOIN events e ON e.message_id=m.id AND e.kind='message_accepted' WHERE m.owner_id=? AND m.conversation_id=? AND m.request_key=?")
             .bind(owner.to_string()).bind(conversation.to_string()).bind(&input.client_message_id).fetch_optional(&mut *tx).await.map_err(db)? {
             if r.get::<String,_>("payload_digest") != hash { return Err(StoreError::Conflict); }
             return Ok(Admission { duplicate: true, receipt: Receipt { message_id: MessageId(parse(r.get("id"))?), event_id: EventId(parse(r.get("event_id"))?), sequence: r.get("sequence"), status: AcceptanceStatus::Accepted, disposition: None } });

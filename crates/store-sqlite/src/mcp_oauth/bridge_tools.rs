@@ -176,6 +176,51 @@ fn duplicate(row: &sqlx::sqlite::SqliteRow, thread: &str) -> Sent {
     }
 }
 
+/// The visible timeline of one conversation, numbered in reading order.
+fn ordered_history() -> String {
+    format!(
+            "WITH timeline AS (
+               SELECT a.source_message_id AS id, a.text, coalesce(a.created_at,'') AS stamp,
+                      a.role, a.source_kind AS source, NULL AS request_key, NULL AS agent,
+                      0 AS lane, a.source_position AS position
+                 FROM archived_history_messages a
+                WHERE a.source_row=?5 AND {MCP_VISIBLE_ARCHIVE}
+               UNION ALL
+               SELECT m.id, coalesce(v.text,m.text), e.occurred_at, 'user', coalesce(a.author,'api'), m.request_key,
+                      NULL, 1, e.sequence
+                 FROM messages m JOIN events e ON e.message_id=m.id AND e.kind='message_accepted'
+                 LEFT JOIN message_authors a ON a.message_id=m.id
+                 LEFT JOIN message_revisions v ON v.id=(SELECT edit.id FROM message_revisions edit
+                       WHERE edit.target_message_id=m.id AND edit.part=0 ORDER BY edit.revision DESC LIMIT 1)
+                WHERE m.owner_id=?1 AND m.conversation_id=?2 AND coalesce(v.kind,'')<>'delete'
+                  AND (m.request_key NOT GLOB 'mcp:*f' OR EXISTS(
+                        SELECT 1 FROM reasoning_inbox i WHERE i.message_id=m.id))
+                  AND NOT EXISTS(SELECT 1 FROM message_retries retry WHERE retry.retry_of=m.id)
+               UNION ALL
+               SELECT a.completion_event_id, p.text, e.occurred_at, 'assistant', NULL, NULL, NULL, 1, e.sequence
+                 FROM production_acceptances a
+                 JOIN events e ON e.id=a.event_id
+                 {evidence}
+                 JOIN production_payloads p ON p.id=(
+                    SELECT payload.id FROM production_payloads payload
+                    JOIN production_observations progress ON progress.event_id=payload.event_id
+                    WHERE payload.run_id=r.id AND payload.owner_id=?1 AND payload.conversation_id=?2
+                      AND progress.run_id=r.id AND progress.kind='progress' AND progress.run_sequence<o.run_sequence
+                    ORDER BY progress.run_sequence DESC LIMIT 1)
+                WHERE a.owner_id=?1 AND a.conversation_id=?2 AND p.text IS NOT NULL
+               UNION ALL
+               SELECT c.message_id,c.text,strftime('%Y-%m-%dT%H:%M:%fZ',c.created_at_ms/1000.0,'unixepoch'),
+                      'assistant',NULL,NULL,c.agent_id,1,c.rowid
+                 FROM mcp_bridge_comments c WHERE c.owner_id=?1 AND c.conversation_id=?2
+             ), ordered AS (
+               SELECT *,row_number() OVER (ORDER BY lane,CASE WHEN lane=0 THEN position END,
+                      CASE WHEN lane=1 THEN stamp END,position,id) AS slot
+                 FROM timeline WHERE lane=0 OR role<>'assistant' OR trim(text,char(32,9,10,13))<>'NO_REPLY'
+             )",
+            evidence=crate::production_runtime::ACCEPTED_RESULT_EVIDENCE
+    )
+}
+
 #[derive(Debug, sqlx::FromRow)]
 pub struct WhatsAppInbound {
     pub conversation_id: String,
@@ -286,47 +331,7 @@ impl Store {
         let archive = selected_mcp_source(&mut tx, owner, conversation, thread)
             .await
             .map_err(|_| FAILED)?;
-        let ordered = format!(
-            "WITH timeline AS (
-               SELECT a.source_message_id AS id, a.text, coalesce(a.created_at,'') AS stamp,
-                      a.role, a.source_kind AS source, NULL AS request_key, NULL AS agent,
-                      0 AS lane, a.source_position AS position
-                 FROM archived_history_messages a
-                WHERE a.source_row=?5 AND {MCP_VISIBLE_ARCHIVE}
-               UNION ALL
-               SELECT m.id, coalesce(v.text,m.text), e.occurred_at, 'user', coalesce(a.author,'api'), m.request_key,
-                      NULL, 1, e.sequence
-                 FROM messages m JOIN events e ON e.message_id=m.id
-                 LEFT JOIN message_authors a ON a.message_id=m.id
-                 LEFT JOIN message_revisions v ON v.id=(SELECT edit.id FROM message_revisions edit
-                       WHERE edit.target_message_id=m.id AND edit.part=0 ORDER BY edit.revision DESC LIMIT 1)
-                WHERE m.owner_id=?1 AND m.conversation_id=?2 AND coalesce(v.kind,'')<>'delete'
-                  AND (m.request_key NOT GLOB 'mcp:*f' OR EXISTS(
-                        SELECT 1 FROM reasoning_inbox i WHERE i.message_id=m.id))
-                  AND NOT EXISTS(SELECT 1 FROM message_retries retry WHERE retry.retry_of=m.id)
-               UNION ALL
-               SELECT a.completion_event_id, p.text, e.occurred_at, 'assistant', NULL, NULL, NULL, 1, e.sequence
-                 FROM production_acceptances a
-                 JOIN events e ON e.id=a.event_id
-                 {evidence}
-                 JOIN production_payloads p ON p.id=(
-                    SELECT payload.id FROM production_payloads payload
-                    JOIN production_observations progress ON progress.event_id=payload.event_id
-                    WHERE payload.run_id=r.id AND payload.owner_id=?1 AND payload.conversation_id=?2
-                      AND progress.run_id=r.id AND progress.kind='progress' AND progress.run_sequence<o.run_sequence
-                    ORDER BY progress.run_sequence DESC LIMIT 1)
-                WHERE a.owner_id=?1 AND a.conversation_id=?2 AND p.text IS NOT NULL
-               UNION ALL
-               SELECT c.message_id,c.text,strftime('%Y-%m-%dT%H:%M:%fZ',c.created_at_ms/1000.0,'unixepoch'),
-                      'assistant',NULL,NULL,c.agent_id,1,c.rowid
-                 FROM mcp_bridge_comments c WHERE c.owner_id=?1 AND c.conversation_id=?2
-             ), ordered AS (
-               SELECT *,row_number() OVER (ORDER BY lane,CASE WHEN lane=0 THEN position END,
-                      CASE WHEN lane=1 THEN stamp END,position,id) AS slot
-                 FROM timeline WHERE lane=0 OR role<>'assistant' OR trim(text,char(32,9,10,13))<>'NO_REPLY'
-             )",
-            evidence=crate::production_runtime::ACCEPTED_RESULT_EVIDENCE
-        );
+        let ordered = ordered_history();
         let query = format!(
             "{ordered}
              SELECT * FROM ordered WHERE ?3='' OR slot>(SELECT min(slot) FROM ordered WHERE id=?3)
@@ -510,7 +515,7 @@ impl Store {
         };
         let duplicate_sql = format!(
             "SELECT m.id,m.sequence,m.text,e.id AS event_id,i.state AS queue,r.state AS run
-             FROM messages m JOIN events e ON e.message_id=m.id {RUN_FOR_INPUT}
+             FROM messages m JOIN events e ON e.message_id=m.id AND e.kind='message_accepted' {RUN_FOR_INPUT}
              WHERE m.owner_id=? AND m.conversation_id=? AND m.request_key IN (?,?)"
         );
         let existing = sqlx::query(&duplicate_sql)
@@ -552,7 +557,7 @@ impl Store {
         } else {
             let prefix = format!("{SEND_KEY}{}:", grant.agent_id);
             let (count, oldest): (i64, Option<i64>) = sqlx::query_as(
-                "SELECT count(*),min(unixepoch(e.occurred_at)) FROM messages m JOIN events e ON e.message_id=m.id
+                "SELECT count(*),min(unixepoch(e.occurred_at)) FROM messages m JOIN events e ON e.message_id=m.id AND e.kind='message_accepted'
                  WHERE m.owner_id=? AND substr(m.request_key,1,?)=? AND e.occurred_at>?",
             ).bind(&grant.owner_id).bind(prefix.len() as i64).bind(prefix)
               .bind(timestamp(now - 3_600_000)).fetch_one(&mut *tx).await.map_err(|_| FAILED)?;
@@ -825,5 +830,37 @@ impl Store {
             row.get("provider_kind"),
             row.get("model"),
         ))
+    }
+}
+
+#[cfg(test)]
+mod plan_tests {
+    use super::*;
+
+    /// `events.message_id` is indexed only for accepted messages. Without that
+    /// condition SQLite reads every event of the store once per message.
+    #[tokio::test]
+    async fn history_finds_each_message_event_by_index() {
+        let case = crate::conversation_resources::tests_settings::Case::new().await;
+        let plan: Vec<String> = sqlx::query(&format!(
+            "EXPLAIN QUERY PLAN {} SELECT * FROM ordered",
+            ordered_history()
+        ))
+        .fetch_all(&case.store.pool)
+        .await
+        .unwrap()
+        .iter()
+        .map(|row| row.get("detail"))
+        .collect();
+        assert!(
+            plan.iter()
+                .any(|step| step.contains("e USING INDEX message_accepted_event (message_id=?)")),
+            "expected the accepted message index: {plan:?}"
+        );
+        assert!(
+            !plan.iter().any(|step| step.starts_with("SCAN e")),
+            "unexpected events scan: {plan:?}"
+        );
+        case.finish().await;
     }
 }
