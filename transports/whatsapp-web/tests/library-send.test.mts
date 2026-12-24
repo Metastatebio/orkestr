@@ -9,11 +9,11 @@ const chatId = '100-200@g.us';
 const own = '51346@lid';
 
 /** A page with the WhatsApp Web modules a text send needs. Like the browser, it shares no objects with Node. */
-function page({ found = false, resolves = true, convertible = true } = {}) {
+function page({ found = false, resolves = true, convertible = true, requested = chatId, filed = chatId } = {}) {
   const library = createRequire(createRequire(import.meta.url).resolve('whatsapp-web.js'));
   // The same file that the installed Client.js loads into the page.
   const { LoadUtils } = createRequire(library.resolve('./src/Client.js'))('./util/Injected/Utils') as { LoadUtils: () => void };
-  const context = createContext({ options: { found, resolves, convertible, chatId, own } });
+  const context = createContext({ options: { found, resolves, convertible, filed, own } });
   runInContext(`
     globalThis.window = globalThis;
     globalThis.calls = { send: 0, lookup: 0 };
@@ -22,7 +22,7 @@ function page({ found = false, resolves = true, convertible = true } = {}) {
     class MsgKey { constructor(key) { Object.assign(this, { fromMe: true, remote: key.to, id: key.id });
       this.$1 = ['true', key.to.$1, key.id, key.participant.$1].join('_'); }
       static async newId() { return '3EB0FIXTURE'; } }
-    const chat = { id: new Wid(options.chatId), groupMetadata: { isLidAddressingMode: true } };
+    const chat = { id: new Wid(options.filed), groupMetadata: { isLidAddressingMode: true } };
     let stored;
     const modules = {
       WAWebWidFactory: { createWid: id => new Wid(id), asUserWidOrThrow: wid => wid },
@@ -55,7 +55,7 @@ function page({ found = false, resolves = true, convertible = true } = {}) {
     },
   };
   return {
-    send: () => client.sendMessage(chatId, 'fixture text', { sendSeen: false, linkPreview: false, parseVCards: false, ignoreQuoteErrors: false }),
+    send: () => client.sendMessage(requested, 'fixture text', { sendSeen: false, linkPreview: false, parseVCards: false, ignoreQuoteErrors: false }),
     calls: () => ({ ...(runInContext('calls', context) as { send: number; lookup: number }) }),
   };
 }
@@ -75,6 +75,15 @@ test('a sent message whose conversion fails still returns the facts the leaf nee
   const { send, calls } = page({ convertible: false });
   assert.deepEqual(facts(await send()), complete);
   assert.deepEqual(calls(), { send: 1, lookup: 0 });
+});
+
+test('a message filed under another chat ID is never returned as one of the requested chat', async () => {
+  const phone = { requested: '4915@c.us', filed: '777@lid' };
+  const failed = page({ ...phone, convertible: false });
+  assert.equal(await failed.send(), undefined);
+  assert.deepEqual(failed.calls(), { send: 1, lookup: 0 });
+  // Converted normally, it names its own chat, and the leaf refuses a result for another chat.
+  assert.equal((await page(phone).send())?.to, phone.filed);
 });
 
 test('the lookup stays the fallback when the send call resolves to nothing', async () => {

@@ -30,10 +30,11 @@ const PATCHES = [
     ],
   },
   {
-    // The message is out by now. If its conversion fails, the facts that identify it still count.
+    // The message is out by now. If its conversion fails, the facts that identify it still count,
+    // unless WhatsApp filed it under another chat ID (@lid): its ACK would not match this send.
     file: 'Client.js',
     before: '38555755f0ca880acb7d0bcbeb85917e75c557d965513481259ddc2a8caeeed1',
-    after: '4434d3b41029972ed074e5c7fa000dc981f725ef9401b2af36cc68837cecf75b',
+    after: 'de6f71f9ac227b97e98522e1b61336ee74f6ac4a7a1fc7139e65a20c00c76fa7',
     changes: [
       [`                    options,
                 );
@@ -47,7 +48,8 @@ const PATCHES = [
                 try {
                     return msg ? window.WWebJS.getMessageModel(msg) : undefined;
                 } catch {
-                    const { fromMe, _serialized, $1 } = msg.id;
+                    const { fromMe, remote, _serialized, $1 } = msg.id;
+                    if ((remote._serialized || remote.$1) !== chatId) return undefined;
                     return { id: { fromMe, _serialized: _serialized || $1 }, to: chatId, ack: msg.ack };
                 }
             },

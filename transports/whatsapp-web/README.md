@@ -162,7 +162,7 @@ The page job creates the group with ephemeral messages off, announcements on and
 
 ## Library patch
 
-`npm run build` runs `patch-library.mjs`. It changes two places in the installed `whatsapp-web.js` 1.34.8, so that a sent message is not reported as failed. `sendMessage` returns the message that WhatsApp Web's send call already resolves to and looks it up by key only when that is empty. If converting the sent message fails, the ID, chat and ACK are still returned. Neither sends again. The script accepts only the reviewed files, by SHA-256, and stops the build on any other content, so a library update needs a new review. Running the build again changes nothing. `tests/library-send.test.mts` runs the installed files.
+`npm run build` runs `patch-library.mjs`. It changes two places in the installed `whatsapp-web.js` 1.34.8, so that a sent message is not reported as failed. `sendMessage` returns the message that WhatsApp Web's send call already resolves to and looks it up by key only when that is empty. If converting the sent message fails, the ID, chat and ACK are still returned, unless WhatsApp filed the message under another chat ID than the requested one. Neither sends again. The script accepts only the reviewed files, by SHA-256, and stops the build on any other content, so a library update needs a new review. Running the build again changes nothing. `tests/library-send.test.mts` runs the installed files.
 
 ## How to test
 
