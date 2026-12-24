@@ -1,9 +1,10 @@
-"""Removal of old launch files. Synthetic files, ledger and processes only."""
+"""Removal of old launch files, with a real ledger. Synthetic files and processes only."""
 from contextlib import redirect_stderr
 import io
 import json
 import os
 from pathlib import Path
+import socket
 import subprocess
 import sys
 import tempfile
@@ -13,144 +14,304 @@ import unittest
 from unittest.mock import patch
 import uuid
 
-from codex_bounded.trust import process
+from codex_bounded.trust import process, protected
 from codex_service import launch, manager_launch_release
-from codex_service.launch import DAY_S, PRUNE_BATCH, PRUNE_EVERY_S, Retention
+from codex_service.launch import DAY_S, PRUNE_BATCH, PRUNE_EVERY_S, SCAN_BATCH, STEP_S, Retention
+from codex_service.ledger import Ledger
+from codex_service.manager import Manager
 
 GONE = 2 ** 22 + 1  # Above the largest Linux pid.
+S = 10 ** 9
 
 
-class Windows:
-    """The ledger's answer per window: only `closed` ones are retired."""
+class Clock:
     def __init__(self):
-        self.closed, self.error = set(), None
+        self.boot, self.wall, self.mono = str(uuid.uuid4()), time.time_ns(), 400 * DAY_S * S
 
-    def retired(self, window, generation):
-        if self.error:
-            raise self.error
-        return (window, generation) in self.closed
+    def sample(self):
+        return self.boot, self.wall, self.mono
 
 
-class RetentionTests(unittest.TestCase):
+class Fixture(unittest.TestCase):
+    parent, custody = None, staticmethod(lambda path: path)
+
     def setUp(self):
-        temp = tempfile.TemporaryDirectory(prefix='synthetic-launches-')
+        temp = tempfile.TemporaryDirectory(prefix='synthetic-launches-', dir=self.parent)
         self.addCleanup(temp.cleanup)
-        self.directory = Path(temp.name)
-        self.ledger, self.wall = Windows(), time.time()
-        self.retention = Retention(self.directory, custody=lambda path: path)
+        self.directory = Path(temp.name) / 'launches'
+        self.directory.mkdir(mode=0o700)
+        self.clock = Clock()
+        self.conversation = str(uuid.uuid4())
+        self.ledger = Ledger(str(Path(temp.name) / 'ledger.sqlite3'), str(uuid.uuid4()), self.conversation, clock=self.clock)
+        self.addCleanup(self.ledger.close)
+        self.generation = 0
+        self.window(days=399)  # The first window of this boot, for the clock check.
+        self.restart()
 
-    def write(self, name, *, state='exited', days=15, closed=True, drop=(), **changes):
-        window = str(uuid.uuid4())
-        if closed:
-            self.ledger.closed.add((window, 1))
-        record = {'window_id': window, 'generation': 1, 'state': state, 'manager_pid': GONE,
-                  'proxy_pid': GONE, 'proxy_start': 1, 'broker_pid': GONE, 'broker_start': 1,
-                  'server': {'pid': GONE, 'start': 1, 'uid': 0},
+    def restart(self):
+        self.retention = Retention(self.directory, custody=self.custody)
+        self.addCleanup(self.retention.close)
+
+    def window(self, days, state='retired'):
+        self.generation += 1
+        window, ago = str(uuid.uuid4()), int(days * DAY_S * S)
+        self.ledger.db.execute(
+            'INSERT INTO windows(id,conversation,generation,request_id,input_id,fingerprint,state,boot,created_wall_ns,'
+            'deadline_wall_ns,deadline_mono_ns) VALUES(?,?,?,?,?,?,?,?,?,?,?)',
+            (window, self.conversation, self.generation, str(uuid.uuid4()), str(uuid.uuid4()), 'synthetic', state,
+             self.clock.boot, self.clock.wall - ago, self.clock.wall - ago, self.clock.mono - ago))
+        return window, self.generation
+
+    def write(self, *, state='exited', days=15, deadline=None, window=None, drop=(), name=None, **changes):
+        """One claim under its real name; returns that name."""
+        window, generation = window or self.window(days if deadline is None else deadline)
+        record = {'request_id': str(uuid.uuid4()), 'window_id': window, 'generation': generation,
+                  'conversation_id': self.conversation, 'role': 'deep', 'mode': 'fresh', 'setup': {'role': 'deep'},
+                  'state': state, 'manager_pid': GONE, 'proxy_pid': GONE, 'proxy_start': 1, 'broker_pid': GONE,
+                  'broker_start': 1, 'server': {'pid': GONE, 'start': 1, 'uid': 1},
                   'original_child': {'pid': GONE, 'start': 1, 'wait_status': None}, **changes}
+        frozen = {key: record[key] for key in launch.CLAIM_FIELDS if key in record}
         for key in drop:
             del record[key]
-        self.raw(name, json.dumps(record), days)
+        return self.raw(name or launch.claim_name(frozen), json.dumps(record), days)
 
     def raw(self, name, text, days=15):
         path = self.directory / (name + '.json')
         path.write_text(text)
-        os.utime(path, (self.wall - days * DAY_S,) * 2)
+        path.chmod(0o600)
+        self.age(name, days)
+        return name
 
-    def prune(self, now=0):
+    def age(self, name, days):
+        stamp = self.clock.wall - int(days * DAY_S * S)
+        os.utime(self.directory / (name + '.json'), ns=(stamp, stamp))
+
+    def step(self, now=0):
         output = io.StringIO()
         with redirect_stderr(output):
-            removed = self.retention.prune(self.ledger, now=now, wall=self.wall)
+            removed = self.retention.prune(self.ledger, now=now)
         return removed, output.getvalue()
+
+    def whole_pass(self, now=0):
+        removed, output = self.step(now)
+        while self.retention.entries is not None:
+            more, text = self.step(now)
+            removed, output = removed + more, output + text
+        return removed, output
 
     def names(self):
         return {path.stem for path in self.directory.glob('*.json')}
 
+    @staticmethod
+    def report(removed, kept):
+        return removed, f'manager launch retention: removed={removed} kept_unverified={kept}\n'
+
+
+class RetentionTests(Fixture):
     def test_retention_is_14_days_for_exited_and_90_for_every_other_state(self):
-        self.write('exited-15')
-        self.write('exited-13', days=13)
-        others = ('claimed', 'spawned', 'unknown', 'quarantined')
-        for state in others:
-            self.write(state + '-91', state=state, days=91)
-            self.write(state + '-89', state=state, days=89)
-        self.assertEqual(self.prune()[0], 5)
-        self.assertEqual(self.names(), {'exited-13', *(state + '-89' for state in others)})
+        self.write()
+        kept = {self.write(days=13)}
+        for state in ('claimed', 'spawned', 'unknown', 'quarantined'):
+            self.write(state=state, days=91)
+            kept.add(self.write(state=state, days=89))
+        self.assertEqual(self.whole_pass(), self.report(5, 0))
+        self.assertEqual(self.names(), kept)
 
     def test_each_other_condition_alone_keeps_the_file(self):
         me = process(os.getpid())
-        alive = {'pid': me['pid'], 'start': me['start']}
-        self.write('window-open', closed=False)
-        self.write('this-manager', manager_pid=os.getpid())
-        self.write('proxy', proxy_pid=alive['pid'], proxy_start=alive['start'])
-        self.write('broker', broker_pid=alive['pid'], broker_start=alive['start'])
-        self.write('server', server=alive)
-        self.write('child', original_child=alive)
-        self.write('child-without-start', original_child={'pid': me['pid'], 'start': None})
+        alive = {'pid': me['pid'], 'start': me['start'], 'uid': 0}
+        for state in ('active', 'draining', 'expired', 'reconciliation'):
+            self.write(window=self.window(15, state))
+        self.write(manager_pid=os.getpid())
+        self.write(proxy_pid=alive['pid'], proxy_start=alive['start'])
+        self.write(broker_pid=alive['pid'], broker_start=alive['start'])
+        self.write(server=alive)
+        self.write(original_child=alive)
+        self.write(original_child={'pid': me['pid'], 'start': None})
         kept = self.names()
-        self.assertEqual(self.prune(), (0, ''))
-        self.assertEqual(self.names(), kept)
+        self.assertEqual(self.whole_pass(), (0, ''))
+        self.assertEqual((self.names(), len(kept)), (kept, 10))
 
-    def test_a_reused_pid_and_a_launch_without_broker_do_not_keep_a_file(self):
+    def test_a_reused_pid_and_a_claim_that_never_ran_do_not_keep_a_file(self):
         me = process(os.getpid())
-        self.write('reused', proxy_pid=me['pid'], proxy_start=me['start'] + 1)
-        self.write('no-broker', state='claimed', days=91, drop=('broker_pid', 'broker_start', 'original_child'))
-        self.assertEqual(self.prune()[0], 2)
+        self.write(proxy_pid=me['pid'], proxy_start=me['start'] + 1)
+        self.write(state='claimed', days=91, drop=('broker_pid', 'broker_start', 'original_child'))
+        self.write(workspace_worker=True, role='worker-0')
+        self.assertEqual(self.whole_pass(), self.report(3, 0))
 
-    def test_unreadable_or_unexpected_files_stay_and_are_only_counted(self):
+    def test_a_payload_that_does_not_belong_to_its_name_stays(self):
+        # A retired payload under an active setup's name would remove that setup's launch guard.
+        active = self.write(window=self.window(15, 'active'))
+        self.write(name=active)
+        self.write(name='0' * 64)
+        window = self.window(15)
+        name = self.write(window=window)
+        record = json.loads((self.directory / (name + '.json')).read_text())
+        self.raw(name, json.dumps({**record, 'mode': 'resume'}))
+        self.assertEqual(self.whole_pass(), self.report(0, 3))
+
+    def test_a_launch_that_ran_must_name_its_broker_and_child(self):
+        for state in ('exited', 'spawned'):
+            for drop in (('broker_pid', 'broker_start'), ('broker_start',), ('original_child',)):
+                self.write(state=state, days=91, drop=drop)
+        self.assertEqual(self.whole_pass(), self.report(0, 6))
+
+    def test_unreadable_or_unexpected_files_stay_and_are_counted(self):
         self.raw('truncated', '{')
         self.raw('list', '[]')
         self.raw('duplicate', '{"state":"exited","state":"exited"}')
         self.raw('large', '"' + 'x' * 40000 + '"')
-        self.write('new-state', state='archived', days=400)
-        self.write('no-manager', drop=('manager_pid',))
-        self.write('half-broker', drop=('broker_start',))
-        self.write('text-pid', proxy_pid='1')
-        self.write('no-server', drop=('server',))
+        self.write(state='archived', days=400)
+        self.write(drop=('manager_pid',))
+        self.write(proxy_pid='1')
+        self.write(drop=('server',))
+        os.mkfifo(self.directory / 'fifo.json')
+        self.age('fifo', 15)
         (self.directory / 'dangling.json').symlink_to(self.directory / 'absent')
         os.utime(self.directory / 'dangling.json', (0, 0), follow_symlinks=False)
         kept = set(os.listdir(self.directory))
-        self.assertEqual(self.prune(), (0, 'manager launch retention: removed=0 kept_unverified=10\n'))
+        self.assertEqual(self.whole_pass(), self.report(0, 10))
         self.assertEqual(set(os.listdir(self.directory)), kept)
 
-    def test_failed_checks_keep_files_and_never_raise(self):
-        self.write('old')
-        self.ledger.error = RuntimeError('synthetic')
-        self.assertEqual(self.prune()[0], 0)
-        self.ledger.error = None
-        for target, error in (('read_small', PermissionError()), ('read_small', OSError(24, 'synthetic')),
-                              ('metadata', PermissionError()), ('os.scandir', OSError(5, 'synthetic'))):
-            with self.subTest(target=target), patch('codex_service.launch.' + target, side_effect=error):
-                self.retention = Retention(self.directory, custody=lambda path: path)
-                self.assertEqual(self.prune(), (0, 'manager launch retention: removed=0 kept_unverified=1\n'))
-        self.assertEqual(self.names(), {'old'})
+    def test_unknown_windows_and_generations_stay_and_are_counted(self):
+        self.write(window=(str(uuid.uuid4()), 1))
+        window, generation = self.window(15)
+        self.write(window=(window, generation + 100))
+        self.assertEqual(self.whole_pass(), self.report(0, 2))
 
-        def refuse(_):
-            raise ValueError('synthetic custody')
-        self.retention = Retention(self.directory, custody=refuse)
-        self.assertEqual(self.prune()[0], 0)
-        self.assertEqual(self.names(), {'old'})
+    def test_a_restored_old_change_time_is_not_enough(self):
+        young = {self.write(days=400, deadline=1), self.write(state='unknown', days=400, deadline=30)}
+        self.assertEqual(self.whole_pass(), (0, ''))
+        self.assertEqual(self.names(), young)
+
+    def test_a_clock_that_was_set_stops_the_pass_until_it_is_right_again(self):
+        young = self.write(days=1)
+        self.clock.wall += 30 * DAY_S * S
+        self.assertEqual(self.whole_pass(), self.report(0, 1))
+        self.restart()  # A new manager reads the same recorded boot offset.
+        self.assertEqual(self.whole_pass(), self.report(0, 1))
+        self.clock.wall -= 30 * DAY_S * S
+        self.assertEqual(self.whole_pass(now=PRUNE_EVERY_S), (0, ''))
+        self.assertEqual(self.names(), {young})
+
+    def test_a_clock_set_between_two_steps_stops_the_pass(self):
+        for _ in range(PRUNE_BATCH):
+            self.write()
+        self.write(days=1)
+        self.assertEqual(self.step()[0], PRUNE_BATCH)
+        self.clock.wall += 30 * DAY_S * S
+        self.assertEqual(self.step(), (0, f'manager launch retention: removed={PRUNE_BATCH} kept_unverified=1\n'))
+        self.assertEqual(len(self.names()), 1)
+
+    def test_nothing_goes_before_this_boots_first_window(self):
+        self.write()
+        self.clock.boot = str(uuid.uuid4())
+        self.assertEqual((self.whole_pass(), len(self.names())), ((0, ''), 1))
+
+    def test_a_file_replaced_or_changed_after_its_check_stays(self):
+        def replace(path, text):
+            other = self.directory / 'other'
+            other.write_text(text)
+            os.utime(other, ns=(path.stat().st_atime_ns, path.stat().st_mtime_ns))
+            other.rename(path)
+
+        def rewrite(path, text):
+            before = path.stat()
+            path.write_text(text.replace('"fresh"', '"FRESH"'))
+            os.utime(path, ns=(before.st_atime_ns, before.st_mtime_ns))
+
+        for change in (replace, rewrite):
+            with self.subTest(change=change.__name__):
+                name = self.write()
+                path, lookup = self.directory / (name + '.json'), self.ledger.retired_deadline
+
+                def after(*args):
+                    result = lookup(*args)
+                    change(path, path.read_text())
+                    return result
+                with patch.object(self.ledger, 'retired_deadline', after):
+                    self.restart()
+                    self.assertEqual(self.whole_pass(), self.report(0, 1))
+                self.assertEqual(self.names(), {name})
+                path.unlink()
+
+    def test_one_failing_entry_does_not_end_the_pass(self):
+        for _ in range(3):
+            self.write()
+        real, failed = os.scandir, []
+
+        class Entry:
+            def __init__(self, entry):
+                self.name, self.entry = entry.name, entry
+
+            def stat(self, **options):
+                if not failed:
+                    failed.append(self.name)
+                    raise PermissionError('synthetic')
+                return self.entry.stat(**options)
+
+        with patch('codex_service.launch.os.scandir', lambda path: (Entry(entry) for entry in real(path))):
+            self.assertEqual(self.whole_pass(), self.report(2, 1))
+        self.assertEqual(self.names(), {failed[0][:-5]})
+
+    def test_failed_checks_keep_files_and_never_raise(self):
+        self.write()
+
+        def refuse(*_args, **_options):
+            raise PermissionError('synthetic')
+        for target in ('read_small', 'metadata', 'os.scandir', 'os.unlink', 'protected'):
+            with self.subTest(target=target), patch('codex_service.launch.' + target, refuse):
+                self.retention = Retention(self.directory, custody=lambda path: launch.protected(path)
+                                           if target == 'protected' else path)
+                self.assertEqual(self.whole_pass(), self.report(0, 1))
+        for target in ('boot_offset', 'retired_deadline'):
+            with self.subTest(target=target), patch.object(self.ledger, target, refuse):
+                self.restart()
+                self.assertEqual(self.whole_pass(), self.report(0, 1))
+        self.assertEqual(len(self.names()), 1)
+
+    def test_a_failed_directory_sync_is_counted(self):
+        self.write()
+        with patch('codex_service.launch.os.fsync', side_effect=OSError(5, 'synthetic')) as sync:
+            self.assertEqual(self.step(), (0, 'manager launch retention: removed=1 kept_unverified=1\n'))
+        self.assertEqual(sync.call_count, 1)
 
     def test_a_backlog_goes_in_bounded_steps_with_one_scan_per_hour(self):
-        for number in range(PRUNE_BATCH + 5):
-            self.write(f'old-{number}')
-        self.write('young', days=1)
-        with patch('codex_service.launch.os.scandir', wraps=os.scandir) as scans:
-            self.assertEqual(self.prune(now=10), (PRUNE_BATCH, ''))
-            self.assertEqual(self.prune(now=10.25),
-                             (5, f'manager launch retention: removed={PRUNE_BATCH + 5} kept_unverified=0\n'))
-            self.write('later')
-            self.assertEqual(self.prune(now=11)[0], 0)
+        for _ in range(PRUNE_BATCH + 5):
+            self.write()
+        young = self.write(days=1)
+        with patch('codex_service.launch.os.scandir', wraps=os.scandir) as scans, patch('codex_service.launch.STEP_S', 60):
+            self.assertEqual(self.step(now=10), (PRUNE_BATCH, ''))
+            self.assertEqual(self.step(now=10.25), (5, self.report(PRUNE_BATCH + 5, 0)[1]))
+            self.write()
+            self.assertEqual(self.step(now=11), (0, ''))
             self.assertEqual(scans.call_count, 1)
-            self.assertEqual(self.prune(now=10 + PRUNE_EVERY_S)[0], 1)
-        self.assertEqual(self.names(), {'young'})
+            self.assertEqual(self.step(now=10 + PRUNE_EVERY_S)[0], 1)
+        self.assertEqual(self.names(), {young})
 
-    def test_a_file_changed_after_the_scan_stays(self):
-        for number in range(PRUNE_BATCH + 1):
-            self.write(f'old-{number:03}')
-        self.prune()
-        last, = self.names()
-        os.utime(self.directory / (last + '.json'))
-        self.assertEqual(self.prune(now=1)[0], 0)
-        self.assertEqual(self.names(), {last})
+    def test_the_scan_itself_is_bounded_in_entries_and_time(self):
+        looked = []
+
+        def entries(delay):
+            for number in range(100_000):
+                def stat(**_options):
+                    looked.append(1)
+                    time.sleep(delay)
+                    return SimpleNamespace(st_mtime_ns=self.clock.wall)
+                yield SimpleNamespace(name=f'{number}.json', stat=stat)
+
+        with patch('codex_service.launch.os.scandir', lambda _: entries(0)), patch('codex_service.launch.STEP_S', 60):
+            self.assertEqual(self.step(), (0, ''))
+            self.assertEqual(len(looked), SCAN_BATCH)
+            self.step()
+            self.assertEqual(len(looked), 2 * SCAN_BATCH)
+        looked.clear()
+        self.restart()
+        with patch('codex_service.launch.os.scandir', lambda _: entries(.005)):
+            started = time.monotonic()
+            self.step()
+        self.assertLess(time.monotonic() - started, STEP_S + .5)
+        self.assertLessEqual(len(looked), STEP_S / .005 + 1)
 
     def test_a_live_process_is_seen_until_it_ends(self):
         child = subprocess.Popen([sys.executable, '-I', '-S', '-c', 'input()'], stdin=subprocess.PIPE)
@@ -160,16 +321,55 @@ class RetentionTests(unittest.TestCase):
         child.communicate(b'\n')
         self.assertTrue(launch.gone(child.pid, start))
 
+    def manager(self, **values):
+        return SimpleNamespace(closed=False, ledger=self.ledger, released_launch_windows=set(),
+                               launcher=SimpleNamespace(children={}, retention=self.retention), **values)
+
     def test_the_manager_tick_prunes_unless_the_manager_is_closed(self):
-        self.write('old')
-        manager = SimpleNamespace(closed=True, ledger=self.ledger, released_launch_windows=set(),
-                                  launcher=SimpleNamespace(children={}, retention=self.retention))
+        self.write()
+        manager = self.manager()
+        manager.closed = True
         with redirect_stderr(io.StringIO()):
             manager_launch_release.prune(manager)
-            self.assertEqual(self.names(), {'old'})
+            self.assertEqual(len(self.names()), 1)
             manager.closed = False
             manager_launch_release.prune(manager)
         self.assertEqual(self.names(), set())
+
+    def test_a_lost_stderr_never_stops_the_manager_from_serving(self):
+        self.write()
+
+        class Broken(io.StringIO):
+            def write(self, _):
+                raise BrokenPipeError
+            flush = write
+
+        accepted = []
+
+        def accept():
+            accepted.append(1)
+            raise socket.timeout
+        manager = self.manager(due=lambda: True, control=SimpleNamespace(socket=SimpleNamespace(accept=accept)),
+                               _control_queued=lambda: False)
+        manager.guarded_tick = lambda: manager_launch_release.prune(manager)
+        with patch('sys.stderr', Broken()):
+            Manager.once(manager)
+        self.assertEqual((accepted, self.names()), ([1], set()))
+
+
+@unittest.skipUnless(os.geteuid() == 0, 'real custody needs root-owned files')
+class RootCustodyTests(Fixture):
+    """The launcher's own custody check, on files in a root-owned path."""
+    parent, custody = '/run', staticmethod(protected)
+
+    def test_only_files_in_custody_go(self):
+        self.write()
+        linked, writable = self.write(), self.write()
+        os.link(self.directory / (linked + '.json'), self.directory / 'second-link')
+        self.age(linked, 15)
+        (self.directory / (writable + '.json')).chmod(0o622)
+        self.assertEqual(self.whole_pass(), self.report(1, 2))
+        self.assertEqual(self.names(), {linked, writable})
 
 
 if __name__ == '__main__':

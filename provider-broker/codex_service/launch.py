@@ -3,6 +3,7 @@
 No caller path, environment, executable, credential or resume identity is accepted.
 The caller must already be the exact authoritative server peer of this manager.
 """
+import contextlib
 import fcntl
 import hashlib
 import json
@@ -27,8 +28,15 @@ EXITED_S = 14 * DAY_S
 OTHER_S = 90 * DAY_S
 STATES = ('claimed', 'spawned', 'exited', 'unknown', 'quarantined')
 PRUNE_EVERY_S = 3600
-# Files examined per manager tick, removed or not; the rest waits for later ticks.
+# Bounds of one manager tick: directory entries looked at, files examined, time.
+# The scan itself continues on the next tick.
+SCAN_BATCH = 256
 PRUNE_BATCH = 32
+STEP_S = 0.05
+# The clock may drift this much against the boot's first window, not more.
+CLOCK_STEP_NS = 3600 * 10 ** 9
+# What names a claim: one launch per exact setup in this window.
+CLAIM_FIELDS = ('window_id', 'generation', 'conversation_id', 'role', 'mode', 'setup', 'workspace_worker', 'server')
 
 
 def atomic(path,value):
@@ -43,6 +51,12 @@ def atomic(path,value):
         finally:os.close(parent)
     finally:
         if os.path.exists(name):os.unlink(name)
+
+
+def claim_name(frozen):
+    """Name of the claim for this launch; the request id alone never makes a new one."""
+    return hashlib.sha256(json.dumps({k: v for k, v in frozen.items() if k != 'request_id'},
+                                     sort_keys=True).encode()).hexdigest()
 
 
 def gone(pid, start):
@@ -62,9 +76,11 @@ def processes(record):
     found = [(record['proxy_pid'], record['proxy_start'])]
     server = record['server']
     found.append((server['pid'], server['start']))
-    if 'broker_pid' in record or 'broker_start' in record:
+    # A launch that ran recorded both; only an earlier failure lacks them.
+    ran = record['state'] in ('spawned', 'exited')
+    if ran or 'broker_pid' in record or 'broker_start' in record:
         found.append((record['broker_pid'], record['broker_start']))
-    if 'original_child' in record:
+    if ran or 'original_child' in record:
         found.append((record['original_child']['pid'], record['original_child']['start']))
     return found
 
@@ -75,87 +91,119 @@ class Retention:
     A launch file blocks a second launch from the same setup or proxy and counts
     towards its window's launch bound. All three need an active window. A file is
     removed only when all of these hold; anything missing, unreadable or
-    unexpected keeps it:
+    unexpected keeps it and is counted:
 
+    * its content belongs to its name;
     * the ledger says its window is retired, which is final;
     * another manager process wrote it;
     * none of its recorded processes exists any more;
-    * it has not changed for the retention time of its state.
+    * both the file's last change and the window's recorded deadline are older
+      than the retention time of its state, by a clock that was not set since
+      this boot's first window;
+    * it is still the same file with the same content right before its removal.
 
-    This manager is the directory's only writer, and it launches and prunes on
-    the same thread, so a file cannot change between the checks and its removal.
+    One manager tick does one bounded step; the directory scan stays open
+    between steps. No failure in here reaches the manager.
     """
     def __init__(self, directory, custody=protected):
         self.directory, self.custody = directory, custody
-        self.pending = []
+        self.entries = self.offset = None
         self.next_scan = 0.0  # Monotonic; the first tick examines earlier managers' files.
-        self.removed = self.unreadable = 0
+        self.removed = self.unverified = 0
 
-    def _scan(self, wall):
-        """Names old enough for the shortest retention; no file is read here."""
-        names = []
-        with os.scandir(self.directory) as entries:
-            for entry in entries:
-                if not entry.name.endswith('.json'):
-                    continue
-                try:
-                    changed = entry.stat(follow_symlinks=False).st_mtime
-                except FileNotFoundError:
-                    continue
-                if changed <= wall - EXITED_S:
-                    names.append(entry.name)
-        return sorted(names, reverse=True)
+    def _read(self, path):
+        fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK | os.O_CLOEXEC)
+        try:
+            info = os.fstat(fd)
+            require(stat.S_ISREG(info.st_mode) and info.st_size <= 32768, 'launch_file_type')
+            return ((info.st_dev, info.st_ino, info.st_size, info.st_mtime_ns, info.st_ctime_ns, info.st_nlink),
+                    os.read(fd, 32769))
+        finally:
+            os.close(fd)
 
-    def _expired(self, path, ledger, wall):
+    def _remove(self, path, ledger, wall):
+        """Remove this file if every condition holds; raises when one cannot be verified."""
         self.custody(path)
-        info = path.lstat()
-        require(stat.S_ISREG(info.st_mode), 'launch_file_type')
+        seen = self._read(path)
         record = metadata(path)
         require(record['state'] in STATES, 'launch_state')
+        frozen = {key: record[key] for key in CLAIM_FIELDS if key in record}
+        frozen['server'] = {key: record['server'][key] for key in ('pid', 'start', 'uid')}
+        require(path.name == claim_name(frozen) + '.json', 'launch_file_name')
         require(type(record['manager_pid']) is int and record['manager_pid'] > 0, 'launch_manager')
-        window = identifier(record['window_id'])
-        return (info.st_mtime <= wall - (EXITED_S if record['state'] == 'exited' else OTHER_S)
-                and record['manager_pid'] != os.getpid()
-                and ledger.retired(window, window_generation(record['generation']))
-                and all([gone(*identity) for identity in processes(record)]))
+        oldest = wall - (EXITED_S if record['state'] == 'exited' else OTHER_S) * 10 ** 9
+        recorded = processes(record)
+        deadline = ledger.retired_deadline(identifier(record['window_id']), window_generation(record['generation']))
+        if (seen[0][3] > oldest or deadline is None or deadline > oldest or record['manager_pid'] == os.getpid()
+                or not all([gone(*identity) for identity in recorded])):
+            return False
+        require(self._read(path) == seen, 'launch_file_changed')
+        os.unlink(path)
+        return True
 
-    def prune(self, ledger, now=None, wall=None):
-        """Examine at most PRUNE_BATCH files. Returns the number removed. A
-        failure keeps the file and never reaches the manager's tick."""
-        now = time.monotonic() if now is None else now
-        wall = time.time() if wall is None else wall
-        if not self.pending:
+    def _step(self, ledger, now):
+        if self.entries is None:
             if now < self.next_scan:
                 return 0
             self.next_scan = now + PRUNE_EVERY_S
-            self.removed = self.unreadable = 0
-            try:
-                self.pending = self._scan(wall)
-            except Exception:
-                self.unreadable = 1
-                self._report()
-                return 0
-        batch, removed = self.pending[-PRUNE_BATCH:], 0
-        del self.pending[-PRUNE_BATCH:]
-        for name in reversed(batch):
-            path = self.directory / name
-            try:
-                if self._expired(path, ledger, wall):
-                    os.unlink(path)
-                    removed += 1
-            except Exception:
-                self.unreadable += 1
-        self.removed += removed
-        if not self.pending:
+            self.removed = self.unverified = 0
+            self.offset = ledger.boot_offset()
+            if self.offset is None:
+                return 0  # Nothing to check the clock against yet.
+            self.entries = os.scandir(self.directory)
+        _, wall, mono = ledger.clock.sample()
+        require(abs(wall - mono - self.offset) <= CLOCK_STEP_NS, 'launch_clock_set')
+        until, examined, removed = time.monotonic() + STEP_S, 0, 0
+        try:
+            for _ in range(SCAN_BATCH):
+                entry = next(self.entries, None)
+                if entry is None:
+                    self.close()
+                    break
+                if entry.name.endswith('.json'):
+                    try:
+                        if entry.stat(follow_symlinks=False).st_mtime_ns <= wall - EXITED_S * 10 ** 9:
+                            examined += 1
+                            removed += self._remove(self.directory / entry.name, ledger, wall)
+                    except Exception:
+                        self.unverified += 1
+                if examined >= PRUNE_BATCH or time.monotonic() >= until:
+                    break
+        finally:
+            self.removed += removed
+            if removed:
+                parent = os.open(self.directory, os.O_RDONLY | os.O_DIRECTORY | os.O_CLOEXEC)
+                try:
+                    os.fsync(parent)
+                finally:
+                    os.close(parent)
+        return removed
+
+    def prune(self, ledger, now=None):
+        """One bounded step. Returns the number of files removed; never raises."""
+        try:
+            removed = self._step(ledger, time.monotonic() if now is None else now)
+        except Exception:
+            self.unverified += 1
+            self.close()
+            removed = 0
+        if self.entries is None:
             self._report()
         return removed
 
+    def close(self):
+        entries, self.entries = self.entries, None
+        if entries is not None:
+            entries.close()
+
     def _report(self):
         # Counts only, once per finished pass and only when there is something to say.
-        if self.removed or self.unreadable:
-            sys.stderr.write('manager launch retention: removed=%d kept_unverified=%d\n' %
-                             (self.removed, self.unreadable))
-            sys.stderr.flush()
+        if self.removed or self.unverified:
+            with contextlib.suppress(Exception):  # A lost stderr is no reason to stop the manager.
+                sys.stderr.write('manager launch retention: removed=%d kept_unverified=%d\n' %
+                                 (self.removed, self.unverified))
+                sys.stderr.flush()
+            self.removed = self.unverified = 0
 
 
 class ManagedSpawn:
@@ -244,7 +292,7 @@ class Launcher:
         # One semantic launch per exact Core-issued setup in this slot/window.
         # The opaque Runtime metadata locator attests the original setup fence;
         # changing only request UUID can never retry a lost/unknown outcome.
-        identity=hashlib.sha256(json.dumps({k:v for k,v in frozen.items() if k!='request_id'},sort_keys=True).encode()).hexdigest()
+        identity=claim_name(frozen)
         path=self.directory/(identity+'.json')
         require(not path.exists(),'launch_outcome_already_claimed')
         records=[json.loads(p.read_text()) for p in self.directory.glob('*.json')]

@@ -214,12 +214,22 @@ class Ledger:
         with self.lock:
             return dict(self._exact(window, selected_generation))
 
-    def retired(self, window, selected_generation):
-        """Whether this window ended for good; false when it is unknown."""
+    def retired_deadline(self, window, selected_generation):
+        """Recorded deadline (wall ns) of a window that ended for good, None
+        while it has not. Raises for a window or generation it does not know."""
         with self.lock:
-            row = self.db.execute("SELECT state FROM windows WHERE id=? AND generation=?",
+            row = self.db.execute("SELECT state,deadline_wall_ns FROM windows WHERE id=? AND generation=?",
                                   (identifier(window), generation(selected_generation))).fetchone()
-            return row is not None and row["state"] == "retired"
+            require(row is not None, "window_generation")
+            return row["deadline_wall_ns"] if row["state"] == "retired" else None
+
+    def boot_offset(self):
+        """Wall minus monotonic clock (ns) as recorded with this boot's first
+        window; None before one. A different value now means the clock was set."""
+        with self.lock:
+            row = self.db.execute("SELECT deadline_wall_ns-deadline_mono_ns FROM windows WHERE boot=? "
+                                  "ORDER BY created_wall_ns LIMIT 1", (self.clock.sample()[0],)).fetchone()
+            return None if row is None else row[0]
 
     def _clock(self, row):
         boot, wall, mono = self.clock.sample()
