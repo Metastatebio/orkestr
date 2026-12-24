@@ -1596,6 +1596,9 @@ impl AppState {
     }
 }
 
+/// Core's writers give up after waiting 5 s for the write lock.
+const IMPORT_LIMIT: std::time::Duration = std::time::Duration::from_secs(2);
+
 /// Operator import of the previous runtime's OAuth state, read as one JSON
 /// object from stdin, as Host `export_v1_mcp_oauth.py` writes it:
 /// `{"oauth": {"clients", "tokens"}, "grants": <OAuth grants of
@@ -1605,7 +1608,19 @@ impl AppState {
 /// input no longer carries (see `mcp_import_v1`). `tokens + kept_tokens +
 /// withheld_tokens` equals the exporter's `live_tokens` when every live grant
 /// was considered. Hashes only; prints counts.
+///
+/// Core may be running. The write starts and ends within [`IMPORT_LIMIT`]; past
+/// it the caller must exit at once, which drops the write lock and rolls back
+/// what was not committed.
 pub async fn import_v1(database: &std::path::Path, input: &[u8]) -> Result<String, String> {
+    import_v1_within(database, input, IMPORT_LIMIT).await
+}
+
+async fn import_v1_within(
+    database: &std::path::Path,
+    input: &[u8],
+    limit: std::time::Duration,
+) -> Result<String, String> {
     #[derive(Deserialize)]
     #[serde(deny_unknown_fields)]
     struct Input {
@@ -1627,7 +1642,7 @@ pub async fn import_v1(database: &std::path::Path, input: &[u8]) -> Result<Strin
             "mcp_oauth_import_refused: invalid_file_policies={invalid_files}"
         ));
     }
-    let store = orkestr_v2_store_sqlite::Store::open(database)
+    let store = orkestr_v2_store_sqlite::Store::open_beside_running(database)
         .await
         .map_err(|_| "mcp_oauth_import_store".to_owned())?;
     let owner: Option<String> = store
@@ -1636,19 +1651,20 @@ pub async fn import_v1(database: &std::path::Path, input: &[u8]) -> Result<Strin
         .map_err(|_| "mcp_oauth_import_store".to_owned())?;
     let owner = owner.ok_or_else(|| "mcp_oauth_import_owner".to_owned())?;
     input.oauth.journal = input.journal;
-    let report = store
-        .mcp_import_v1(
-            &input.oauth,
-            &input.grants,
-            &owner,
-            &input.v1_owner,
-            &input.resource,
-            now_ms(),
-        )
+    let work = store.mcp_import_v1(
+        &input.oauth,
+        &input.grants,
+        &owner,
+        &input.v1_owner,
+        &input.resource,
+        now_ms(),
+    );
+    // Not closing the store here: that would wait for the statement that is late.
+    let report = tokio::time::timeout(limit, work)
         .await
-        .map_err(|error| format!("mcp_oauth_import_refused: {error:?}"));
+        .map_err(|_| "mcp_oauth_import_overdue".to_owned())?;
     store.close().await;
-    let report = report?;
+    let report = report.map_err(|error| format!("mcp_oauth_import_refused: {error:?}"))?;
     Ok(format!(
         "clients={} grants={} tokens={} kept_tokens={} withheld_tokens={} skipped_grants={} skipped_tokens={} updated_grants={} refused_grants={} core_grants={} superseded_tokens={} revoked_grants={} journal_changes={}",
         report.clients,

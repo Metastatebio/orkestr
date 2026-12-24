@@ -274,18 +274,47 @@ impl Store {
             .await
             .map_err(OpenError::into_store_error)
     }
-    async fn connect_validated(path: &Path, created: bool, migrate: bool) -> OpenResult<Self> {
-        let options = SqliteConnectOptions::new()
+    /// Open the database of a running Core for one short write. `open` and
+    /// `open_current` copy the whole database while they hold its write lock,
+    /// so a running Core's writers would time out. This checks the exact
+    /// current schema on the database itself, only reads, and neither creates
+    /// nor migrates anything. Its commits leave checkpoints to Core.
+    pub async fn open_beside_running(path: &Path) -> Result<Self> {
+        paths::validate(path)?;
+        preflight::no_rollback_journal(path).map_err(OpenError::into_store_error)?;
+        let options = Self::options(path).pragma("wal_autocheckpoint", "0");
+        let store = Self::connect(options, false)
+            .await
+            .map_err(OpenError::into_store_error)?;
+        let checked = async {
+            let mut connection = store.pool.acquire().await.map_err(OpenError::db)?;
+            preflight::identify_current(&mut connection).await
+        }
+        .await;
+        if let Err(error) = checked {
+            store.close().await;
+            return Err(error.into_store_error());
+        }
+        Ok(store)
+    }
+    fn options(path: &Path) -> SqliteConnectOptions {
+        SqliteConnectOptions::new()
             .filename(path)
             .create_if_missing(false)
             .foreign_keys(true)
             .synchronous(SqliteSynchronous::Full)
-            .busy_timeout(Duration::from_secs(5));
+            .busy_timeout(Duration::from_secs(5))
+    }
+    async fn connect_validated(path: &Path, created: bool, migrate: bool) -> OpenResult<Self> {
+        let options = Self::options(path);
         let options = if created {
             options.journal_mode(SqliteJournalMode::Wal)
         } else {
             options
         };
+        Self::connect(options, migrate).await
+    }
+    async fn connect(options: SqliteConnectOptions, migrate: bool) -> OpenResult<Self> {
         let changes = ChangeFeed::default();
         let pool = pool::options(&changes)
             .connect_with(options.clone())
