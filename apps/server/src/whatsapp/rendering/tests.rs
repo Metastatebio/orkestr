@@ -433,13 +433,13 @@ fn whatsapp_rendering_strips_debug_footers_like_the_relay() {
 }
 
 #[test]
-fn the_model_line_falls_back_to_the_chat_configuration_and_never_shows_a_question_mark() {
-    let line = |agent: ObservedAgent<'_>, configured: ConfiguredAgent| {
+fn only_an_update_falls_back_to_the_chat_configuration_and_no_line_shows_a_question_mark() {
+    let line = |agent: ObservedAgent<'_>, configured: ConfiguredAgent, delivery| {
         let footer = DebugFooter {
             configured,
             ..DebugFooter::default()
         };
-        let block = footer.block(Some((agent, FooterDelivery::Update)));
+        let block = footer.block(Some((agent, delivery)));
         block.lines().next().unwrap().to_owned()
     };
     let configured = |model: Option<&str>| ConfiguredAgent {
@@ -451,6 +451,7 @@ fn the_model_line_falls_back_to_the_chat_configuration_and_never_shows_a_questio
         provider: Some(provider),
         model,
         effort,
+        deep_run: true,
         ..ObservedAgent::default()
     };
     let unreported = Some("unreported");
@@ -479,7 +480,7 @@ fn the_model_line_falls_back_to_the_chat_configuration_and_never_shows_a_questio
             ConfiguredAgent::default(),
             "codex",
         ),
-        // Another provider's run, or a Fast reply: not the configured model.
+        // Another provider's run, a Fast reply or a digest: not the configured model.
         (
             run("claude", unreported, None),
             configured(Some("gpt-chat")),
@@ -487,7 +488,7 @@ fn the_model_line_falls_back_to_the_chat_configuration_and_never_shows_a_questio
         ),
         (
             ObservedAgent {
-                fast: true,
+                deep_run: false,
                 ..run("codex", unreported, None)
             },
             configured(Some("gpt-chat")),
@@ -495,8 +496,20 @@ fn the_model_line_falls_back_to_the_chat_configuration_and_never_shows_a_questio
         ),
     ] {
         assert_eq!(
-            line(agent, configured),
+            line(agent, configured, FooterDelivery::Update),
             format!("🤖 {expected} · Agent · msg:*update*")
+        );
+    }
+    // The chat may have changed its model during the run: a final whose run
+    // named none does not credit the chat's current one.
+    for (model, expected) in [(unreported, "codex"), (Some("gpt-run"), "codex gpt-run")] {
+        assert_eq!(
+            line(
+                run("codex", model, None),
+                configured(Some("gpt-changed")),
+                FooterDelivery::Final
+            ),
+            format!("🤖 {expected} · Agent · msg:*final*")
         );
     }
 }

@@ -1508,9 +1508,8 @@ async fn a_cut_from_legacy_turns_a_post_and_a_run_reply_into_sends() {
     let (replied, text) = wait_send_text(&h, "The answer is 42.").await;
     assert!(replied.starts_with("whatsapp-egress:"), "{replied}");
     assert!(text.starts_with("fixture: The answer is 42.\n\n"), "{text}");
-    // The run reported its provider but no model: the writer line names the
-    // model the chat's turns request.
-    assert_footer(&text, "🤖 codex gpt-6.1-sol · Agent · msg:*final*");
+    // The run reported its provider but no model: a final names no model.
+    assert_footer(&text, "🤖 codex · Agent · msg:*final*");
 
     // A route Core no longer owns is named, not silently skipped.
     sqlx::query("UPDATE whatsapp_sender_accounts SET owner_kind='legacy' WHERE account_id=?")

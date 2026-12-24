@@ -19,10 +19,11 @@ q:<n> · load:<n>% · api:<n>% · help:/help
 
 The role is `Coordinator` for a coordinator post and `Agent` for every other
 reply. The reply's own observed identity fills the line, never another reply's
-run. Codex often confirms a run's model only with its answer; until then an
-`Agent` line of a Deep run shows the model and effort the chat is configured
-with (its selection, else the Codex default), if the provider is the same. With
-neither known the line names the provider alone (`codex`), never `?`. An
+run. Codex often confirms a run's model only with its answer; until then a
+progress update of a Deep run shows the model and effort the chat is configured
+with (its selection, else the Codex default), if the provider is the same. A
+final never does, because the chat may have changed its model during the run.
+Without a model the line names the provider alone (`codex`), never `?`. An
 unreported effort of a reported model is left out (`codex gpt-x`); with no
 observed identity the line is the role alone (`🤖 Agent`, `🤖 Coordinator`).
 `msg:*update*` marks a progress update. A V1-native thread's line is
@@ -32,7 +33,7 @@ Notices (⚙️ System, 🚨 alerts, Operator posts, queue/mode/router/delivery
 notices, and the scoped transport's operator-notice send class used by
 orkestr-notify's fallback) carry only the two quota lines and the q/load line.
 
-These exported fields hold message/run evidence only, never local thread or account defaults; the configured fallback is applied when the footer is rendered:
+These exported fields hold message/run evidence only, never local thread or account defaults; the fallback for updates is applied when the footer is rendered:
 
 - `provider`, `model`: the answering run's observed identity; a coordinator post's own preserved identity.
 - `layer`: `fast`, `deep`, `coordinator`, or `notice`. `coordinator` sets the role; `notice` gets the notice footer (no model line). The other layers only steer quoting; the footer never names them.

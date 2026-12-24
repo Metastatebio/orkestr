@@ -5,8 +5,8 @@ pub struct ObservedAgent<'a> {
     pub model: Option<&'a str>,
     pub effort: Option<&'a str>,
     pub coordinator: bool,
-    /// A Fast reply: the chat's configured (Deep) model never stands in.
-    pub fast: bool,
+    /// The identity is a Deep run's own (not Fast, a post or a digest).
+    pub deep_run: bool,
     pub observed_on_post: bool,
     /// Label from the coordinator post that produced this output.
     pub post_label: Option<&'a str>,
@@ -47,7 +47,6 @@ impl ObservedAgent<'_> {
             Some((label, delivery)) => (format!(" · {label}"), delivery),
             None => (String::new(), delivery),
         };
-        let delivery = delivery.label();
         let role = if self.coordinator {
             "Coordinator"
         } else {
@@ -56,13 +55,14 @@ impl ObservedAgent<'_> {
         let provider = self.provider.filter(|value| observed(value));
         let model = self.model.filter(|value| observed(value));
         if (self.coordinator && !self.observed_on_post) || (provider.is_none() && model.is_none()) {
-            return format!("🤖 {role}{activity} · msg:*{delivery}*");
+            return format!("🤖 {role}{activity} · msg:*{}*", delivery.label());
         }
-        // Codex often confirms a run's model only with its answer, so a note
-        // sent during the run falls back to what the chat is configured with.
-        let fallback = (model.is_none()
-            && !self.coordinator
-            && !self.fast
+        // Codex often confirms a run's model only with its answer, so an update,
+        // which only a running Deep run sends, falls back to what the chat is
+        // configured with. A final never does: the chat may have changed since.
+        let fallback = (matches!(delivery, Delivery::Update)
+            && model.is_none()
+            && self.deep_run
             && provider == configured.provider.as_deref())
         .then_some(configured);
         let model = model.or_else(|| {
@@ -86,7 +86,7 @@ impl ObservedAgent<'_> {
             .flatten()
             .collect::<Vec<_>>()
             .join(" ");
-        format!("🤖 {agent} · {role}{activity} · msg:*{delivery}*")
+        format!("🤖 {agent} · {role}{activity} · msg:*{}*", delivery.label())
     }
 }
 
@@ -101,7 +101,7 @@ fn observed(value: &str) -> bool {
 }
 
 /// The chat's selected provider, model and effort, as its next Deep turn
-/// requests them.
+/// requests them. Shown only on updates of a run that named no model yet.
 #[derive(Clone, Default)]
 pub struct ConfiguredAgent {
     pub provider: Option<String>,

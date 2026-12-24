@@ -276,8 +276,8 @@ async fn a_corrected_presentation_reloads_and_repeats_no_progress() {
         text.starts_with("fixture: Both halves are fine.\n\n"),
         "{text}"
     );
-    // The run reported no model: the line names the chat's default.
-    assert_footer(text, "🤖 codex gpt-6.1-sol · Agent · msg:*final*");
+    // The run reported no model: a final names no model.
+    assert_footer(text, "🤖 codex · Agent · msg:*final*");
     assert_eq!(texts(&h, NOTE).await, [NOTE]);
     drop(leaf);
     route.shutdown().await;
