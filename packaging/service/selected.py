@@ -288,8 +288,8 @@ def prepare(plan):
         require(type(broker) is str and broker.startswith('/') and 1<len(broker)<=4096 and '\0' not in broker
                 and '..' not in Path(broker).parts and not any(ord(c)<32 for c in broker),'desktop broker path')
     if 'provider_quota' in plan:
-        # Retired: the server reads the quota projection files directly. A plan
-        # may still name the old bridge file; nothing uses it.
+        # Unused by the server, which reads the quota projection files directly.
+        # Carried because release staging requires every enrolled plan key.
         quota=plan['provider_quota']
         require(type(quota) is str and quota.startswith('/') and 1<len(quota)<=4096 and '\0' not in quota
                 and '..' not in Path(quota).parts and not any(ord(c)<32 for c in quota),'provider quota path')
@@ -473,6 +473,8 @@ def prepare(plan):
                 runtime['live_map']=plan['live_map']
             if 'desktop_broker' in plan:
                 runtime['desktop_broker']=plan['desktop_broker']
+            if 'provider_quota' in plan:
+                runtime['provider_quota']=plan['provider_quota']
             if 'desk_login' in plan:
                 runtime['desk_login']=plan['desk_login']
             if 'managed_operations' in plan:

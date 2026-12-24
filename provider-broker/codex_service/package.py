@@ -243,7 +243,7 @@ class Package:
 
     def _bind(self):
         value = self.runtime
-        require(set(value) - IDENTITY_FIELDS - {"resource_namespace", "agent_timer_grants", "qualification_record", "operator_recovery", "desk_login", "managed_operations", "managed_limits", "managed_workers", "managed_worker_execution_budget_ms", "capability_gateway", "password_rotation_ready", "attachment_export_dir", "live_map", "desktop_broker", "timer_config", "v1_chat_icons_dir", "whatsapp_chats", "claude_quota_projection", "codex_quota_projection", "metrics_port", "trusted_loopback_proxy"} == {"format", "uid", "gid", "owner_id", "conversation_id", "home",
+        require(set(value) - IDENTITY_FIELDS - {"resource_namespace", "agent_timer_grants", "qualification_record", "operator_recovery", "desk_login", "managed_operations", "managed_limits", "managed_workers", "managed_worker_execution_budget_ms", "capability_gateway", "password_rotation_ready", "attachment_export_dir", "live_map", "desktop_broker", "provider_quota", "timer_config", "v1_chat_icons_dir", "whatsapp_chats", "claude_quota_projection", "codex_quota_projection", "metrics_port", "trusted_loopback_proxy"} == {"format", "uid", "gid", "owner_id", "conversation_id", "home",
                 "bootstrap_file", "ledger_directory", "endpoint_directory", "port", "trusted_origin"}
                 and value["format"] == "orkestr-v2-codex-service-v1", "service_format")
         require("password_rotation_ready" not in value or type(value["password_rotation_ready"]) is bool,
@@ -258,6 +258,9 @@ class Package:
         self.live_map = live_map_path(value["live_map"]) if "live_map" in value else None
         self.desktop_broker = (live_map_path(value["desktop_broker"])
                                if "desktop_broker" in value else None)
+        # Carried and custody-checked, not read: the file still holds a token.
+        self.provider_quota = (live_map_path(value["provider_quota"])
+                               if "provider_quota" in value else None)
         self.timer_config = (live_map_path(value["timer_config"])
                              if "timer_config" in value else None)
         self.v1_chat_icons_dir = (live_map_path(value["v1_chat_icons_dir"])
@@ -329,7 +332,7 @@ class Package:
             # inputs and must never be read/hashed by an executor or packager.
             # Root verifies custody before any authority or native launch;
             # the server then validates its configuration/credential schema.
-            for path in (self.desktop_broker,self.timer_config,self.whatsapp_chats):
+            for path in (self.desktop_broker,self.provider_quota,self.timer_config,self.whatsapp_chats):
                 if path is not None:self.private(path,self.authority_uid)
         self.ledger_directory = protected(value["ledger_directory"], True)
         require(stat.S_IMODE(self.ledger_directory.stat().st_mode) == 0o700, "ledger_mode")

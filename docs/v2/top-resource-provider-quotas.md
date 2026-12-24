@@ -24,7 +24,10 @@ There is nothing to configure on the server. For a plan with
 `codex_quota_projection` or `claude_quota_projection` the service package sets
 `ORKESTR_V2_PROVIDER_QUOTA_SOURCES`: the Core owner, the UID that writes the
 files, and each provider's file and account reference. A plan may still name
-the former bridge file (`provider_quota`); it is ignored.
+the former bridge file (`provider_quota`). The package carries that path and
+checks the file's custody, because release staging requires every enrolled
+plan key, but the server never reads it. Remove the key from the plan and its
+enrollment before deleting the file; a release that still reads it needs it.
 
 The files hold used percentages, reset times, provider status and observation
 times of the account-wide windows, plus the opaque owner and account
