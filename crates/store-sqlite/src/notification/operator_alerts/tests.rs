@@ -240,6 +240,102 @@ async fn a_full_list_never_hides_an_unseen_opening_or_lets_a_mark_cover_it() {
     case.finish().await;
 }
 
+fn mail(name: &str, at: i64) -> AlertEvent {
+    AlertEvent {
+        source: "inbox:Mail".into(),
+        action_item: false,
+        ..named(name, "1", Severity::Info, at)
+    }
+}
+
+#[tokio::test]
+async fn copied_items_never_hide_or_displace_an_alert() {
+    let case = LedgerCase::new().await;
+    issue(&case).await;
+    let now = crate::conversation_resources::now_ms();
+    write(&case, &[named("alert", "1", Severity::Warn, now)]).await;
+    write(
+        &case,
+        &[named("closed", "1", Severity::Ok, now - RETENTION_MS / 2)],
+    )
+    .await;
+    let mails: Vec<_> = (0..=LIST_MAX as i64)
+        .map(|i| mail(&format!("mail{i}"), now - 1000 + i))
+        .collect();
+    for batch in mails.chunks(BATCH_MAX) {
+        write(&case, batch).await;
+    }
+    let snapshot = read(&case).await;
+    let (copied, alerts): (Vec<_>, Vec<_>) = snapshot
+        .alerts
+        .iter()
+        .partition(|a| a.copied_from().is_some());
+    assert_eq!(
+        alerts.iter().map(|a| &a.name).collect::<Vec<_>>(),
+        ["alert", "closed"]
+    );
+    assert_eq!(copied.len(), LIST_MAX);
+    assert_eq!(
+        copied[0].name,
+        format!("mail{LIST_MAX}"),
+        "the newest are kept"
+    );
+    assert!(!snapshot.truncated);
+    assert_eq!((snapshot.totals.firing, snapshot.totals.resolved), (1, 1));
+    // Beyond the stored maximum the oldest mails go, not a closed alert.
+    sqlx::query(
+        "WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i+1 FROM n WHERE i<2000)
+         INSERT INTO operator_alerts (id,owner_id,source,name,severity,state,action_item,title,
+                                      first_seen,last_seen,count,resolved_at,updated_ms)
+         SELECT 'id' || i, ?, 'inbox:Mail', cast(i as text), 'info', 'firing',0,'test',1,i,1,NULL,?
+         FROM n",
+    )
+    .bind(case.owner().to_string())
+    .bind(now)
+    .execute(&case.store().pool)
+    .await
+    .unwrap();
+    write(&case, &[mail("last", now)]).await;
+    let kept: i64 = sqlx::query_scalar("SELECT count(*) FROM operator_alerts")
+        .fetch_one(&case.store().pool)
+        .await
+        .unwrap();
+    assert_eq!(kept, RETAIN_MAX);
+    assert_eq!(read(&case).await.totals.resolved, 1);
+    case.finish().await;
+}
+
+#[tokio::test]
+async fn a_copied_item_is_deleted_within_thirty_days() {
+    const DAY: i64 = 24 * HOUR_MS;
+    let case = LedgerCase::new().await;
+    issue(&case).await;
+    let now = crate::conversation_resources::now_ms();
+    write(&case, &[mail("old", now)]).await;
+    let age = |days: i64| {
+        let pool = case.store().pool.clone();
+        async move {
+            sqlx::query(
+                "UPDATE operator_alerts SET updated_ms=updated_ms-?1,resolved_at=resolved_at-?1",
+            )
+            .bind(days * DAY + 1000)
+            .execute(&pool)
+            .await
+            .unwrap();
+        }
+    };
+    age(7).await;
+    write(&case, &[mail("day 7", now)]).await;
+    age(14).await;
+    write(&case, &[mail("day 21", now)]).await;
+    let rows: Vec<String> = sqlx::query_scalar("SELECT name FROM operator_alerts ORDER BY name")
+        .fetch_all(&case.store().pool)
+        .await
+        .unwrap();
+    assert_eq!(rows, ["day 21", "day 7"], "the row itself is gone");
+    case.finish().await;
+}
+
 #[tokio::test]
 async fn a_quiet_warning_closes_but_never_a_crit_or_a_question() {
     let case = LedgerCase::new().await;

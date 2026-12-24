@@ -87,7 +87,10 @@ fn groups(
 ) -> Vec<(&str, Vec<&OperatorAlert>)> {
     let mut by_source = BTreeMap::<&str, Vec<&OperatorAlert>>::new();
     for alert in alerts.iter().filter(|alert| {
-        alert.state == state && alert.in_capability_digest() == digest && !alert.is_new(seen)
+        alert.state == state
+            && alert.copied_from().is_none()
+            && alert.in_capability_digest() == digest
+            && !alert.is_new(seen)
     }) {
         // A producer without a source uses the name for both.
         let source = if alert.source == alert.name {
@@ -115,6 +118,7 @@ pub fn Alerts(now_ms: i64, csrf: String) -> Element {
     let retry = use_alerts(requests, ledger.scope, access.onexpired);
     let mut marking = use_signal(|| false);
     let mut notice = use_signal(String::new);
+    let mut copied = use_signal(|| false);
     let generation = ledger.scope.peek().generation();
     let mark = use_callback(move |seen: i64| {
         if marking() {
@@ -164,7 +168,13 @@ pub fn Alerts(now_ms: i64, csrf: String) -> Element {
                     onclick: move |_| retry.call(()), "Retry inbox" }
             }
             if !notice().is_empty() { p { class: "ledger-error", role: "alert", "{notice}" } }
-            if let Some(snapshot) = snapshot.as_ref() {
+            div { class: "inbox-views", role: "group", "aria-label": "Show",
+                button { r#type: "button", "aria-pressed": "{!copied()}", onclick: move |_| copied.set(false), "Alerts" }
+                button { r#type: "button", "aria-pressed": "{copied}", onclick: move |_| copied.set(true), "Mail and GitHub" }
+            }
+            if let Some(snapshot) = snapshot.as_ref().filter(|_| copied()) {
+                CopiedItems { alerts: snapshot.alerts.clone(), now_ms }
+            } else if let Some(snapshot) = snapshot.as_ref() {
                 ul { class: "operator-alert-totals task-center-thread-counts", "aria-label": "Inbox totals",
                     li { "{snapshot.totals.firing} open" }
                     li { "{snapshot.totals.resolved} closed" }
@@ -226,9 +236,46 @@ pub fn Alerts(now_ms: i64, csrf: String) -> Element {
     }
 }
 
+/// Mails and GitHub items by source, newest first. A stranger wrote the text: it
+/// is shown as text with one link, and there is no way from here into a chat.
+#[component]
+fn CopiedItems(alerts: Vec<OperatorAlert>, now_ms: i64) -> Element {
+    let mut sources = BTreeMap::<&str, Vec<&OperatorAlert>>::new();
+    for item in &alerts {
+        if let Some(source) = item.copied_from() {
+            sources.entry(source).or_default().push(item);
+        }
+    }
+    rsx! {
+        if sources.is_empty() { p { class: "ledger-status", "Nothing here." } }
+        for (source, items) in sources {
+            section { class: "ledger-group operator-alert-group", key: "{source}",
+                h3 { "{source}" }
+                ul { class: "ledger-cards",
+                    for item in items {
+                        li { class: "operator-alert copied-item", key: "{item.id}",
+                            h4 { "{item.title}" }
+                            div { class: "operator-alert-meta",
+                                if let Some(from) = &item.what { span { "{from}" } }
+                                span { {ledger::ago(now_ms, item.last_seen)} }
+                            }
+                            if let Some(link) = item.link.as_ref().filter(|url| url.starts_with("https://")) {
+                                a { href: "{link}", target: "_blank", rel: "noopener noreferrer", "aria-label": "Open {item.title}", "Open" }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
 /// What opened after the owner's mark, newest first.
 fn new_entries(alerts: &[OperatorAlert], seen: i64) -> Vec<&OperatorAlert> {
-    let mut rows: Vec<_> = alerts.iter().filter(|a| a.is_new(seen)).collect();
+    let mut rows: Vec<_> = alerts
+        .iter()
+        .filter(|a| a.copied_from().is_none() && a.is_new(seen))
+        .collect();
     rows.sort_by_key(|a| Reverse(a.opened));
     rows
 }
@@ -542,6 +589,10 @@ mod tests {
         let open = groups(&alerts, AlertState::Firing, false, 20);
         assert_eq!(ids(open[0].1.clone()), ["c", "a"]);
         assert!(groups(&alerts, AlertState::Firing, false, 0).is_empty());
+        let mut mail = alert("mail", 40);
+        mail.source = "inbox:Mail".into();
+        assert!(new_entries(std::slice::from_ref(&mail), 0).is_empty());
+        assert!(groups(&[mail], AlertState::Firing, false, 50).is_empty());
         let mut plain = alert("d", 5);
         plain.source = plain.name.clone();
         assert_eq!(groups(&[plain], AlertState::Firing, false, 5)[0].0, "Other");

@@ -15,6 +15,8 @@ const QUIET_MS: i64 = 7 * 24 * 60 * 60 * 1000;
 const HOUR_MS: i64 = 60 * 60 * 1000;
 pub const WRITE_LIMIT: i64 = 1200;
 const RETAIN_MAX: i64 = 2000;
+/// SQL for `OperatorAlert::copied_from`: an item from a mailbox or GitHub.
+const COPIED: &str = "substr(source,1,6)='inbox:'";
 
 #[derive(Debug)]
 pub enum WriteError {
@@ -107,11 +109,11 @@ impl Store {
         .await
         .map_err(db)?
         .ok_or(WriteError::Unauthorized)?;
-        let (firing_action, firing, resolved): (u32, u32, u32) = sqlx::query_as(
+        let (firing_action, firing, resolved): (u32, u32, u32) = sqlx::query_as(&format!(
             "SELECT count(*) FILTER(WHERE state='firing' AND action_item=1 AND severity IN ('warn','crit')),
                     count(*) FILTER(WHERE state='firing'), count(*) FILTER(WHERE state='resolved')
-             FROM operator_alerts WHERE owner_id=?",
-        )
+             FROM operator_alerts WHERE owner_id=? AND NOT {COPIED}",
+        ))
         .bind(&owner)
         .fetch_one(&mut *tx)
         .await
@@ -120,18 +122,28 @@ impl Store {
         // What the owner has not seen comes first, oldest opening first. When it
         // does not fit, the rest has higher numbers than anything he is shown, so
         // no mark he can set covers an alert that was left out.
-        let rows = sqlx::query(
+        let rows = sqlx::query(&format!(
             "SELECT * FROM (
                SELECT a.*, coalesce(m.marker,0) AS opened FROM operator_alerts a
                LEFT JOIN sidebar_read_marks m ON m.owner_id=a.owner_id AND m.entry_key='inbox:open:'||a.id
-               WHERE a.owner_id=?1
+               WHERE a.owner_id=?1 AND NOT {COPIED}
                ORDER BY a.state, coalesce(m.marker,0)>?2 AND a.state='firing' DESC,
                  CASE WHEN m.marker>?2 AND a.state='firing' THEN m.marker END, a.last_seen DESC, a.id
                LIMIT ?3)
              ORDER BY state,last_seen DESC,id",
-        )
+        ))
         .bind(&owner)
         .bind(seen)
+        .bind(LIST_MAX as i64)
+        .fetch_all(&mut *tx)
+        .await
+        .map_err(db)?;
+        // Copied items have their own limit, so no number of mails hides an alert.
+        let copied = sqlx::query(&format!(
+            "SELECT *, 0 AS opened FROM operator_alerts WHERE owner_id=? AND {COPIED}
+             ORDER BY last_seen DESC,id LIMIT ?"
+        ))
+        .bind(&owner)
         .bind(LIST_MAX as i64)
         .fetch_all(&mut *tx)
         .await
@@ -145,7 +157,7 @@ impl Store {
                 firing,
                 resolved,
             },
-            alerts: rows.into_iter().map(read_alert).collect(),
+            alerts: rows.into_iter().chain(copied).map(read_alert).collect(),
         })
     }
 }
@@ -283,10 +295,10 @@ async fn prune(tx: &mut sqlx::Transaction<'_, sqlx::Sqlite>, owner: &str, now: i
     .execute(&mut **tx)
     .await
     .map_err(db)?;
-    let surplus = sqlx::query(
+    let surplus = sqlx::query(&format!(
         "DELETE FROM operator_alerts WHERE id IN (SELECT id FROM operator_alerts WHERE owner_id=?
-         ORDER BY state,last_seen DESC,id LIMIT -1 OFFSET ?)",
-    )
+         ORDER BY {COPIED},state,last_seen DESC,id LIMIT -1 OFFSET ?)",
+    ))
     .bind(owner)
     .bind(RETAIN_MAX)
     .execute(&mut **tx)

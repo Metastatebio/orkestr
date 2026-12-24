@@ -163,6 +163,23 @@ export async function operatorAlerts({ page, state, origin, phone }) {
     await page.reload({ waitUntil: 'domcontentloaded' });
     await page.waitForSelector('.operator-alert-group .operator-alert');
 
+    // Mails and GitHub items have a view of their own: text and one link.
+    const mail = { ...row('mail-1', 'inbox:Mail', 'info', now + 5000, false), case_id: null,
+      what: 'Stranger <stranger@example.invalid>', link: 'https://example.invalid/mail' };
+    publish({ alerts: [first, info, nonAction, resolved, mail], totals: { firing_action: 1, firing: 3, resolved: 1 }, truncated: false });
+    await page.waitForFunction(() => document.querySelector('.operator-alert-totals li')?.textContent === '3 open');
+    assert.ok(!(await names('.operator-alerts')).includes('mail-1'), 'alerts stay among themselves');
+    assert.equal(await page.$('.inbox-new'), null, 'a mail is not a new alert');
+    await page.click('.inbox-views button:nth-of-type(2)');
+    await page.waitForSelector('.copied-item');
+    assert.deepEqual(await page.$$eval('.operator-alerts .operator-alert', nodes => nodes.map(node =>
+      [node.querySelector('h4').textContent, node.querySelector('.operator-alert-meta span').textContent, node.querySelector('a').href, node.querySelectorAll('button, img').length])),
+    [[title, 'Stranger <stranger@example.invalid>', 'https://example.invalid/mail', 0]]);
+    assert.equal(await page.evaluate(() => globalThis.syntheticAlertExecuted), undefined);
+    if (phone) assert.ok(await page.$eval('.operator-alerts', node => node.scrollWidth - node.clientWidth) <= 1, 'the mail view fits');
+    await page.click('.inbox-views button:nth-of-type(1)');
+    await page.waitForFunction(() => !document.querySelector('.copied-item'));
+
     if (phone) {
       const viewport = page.viewport();
       for (const width of [390, 320]) {

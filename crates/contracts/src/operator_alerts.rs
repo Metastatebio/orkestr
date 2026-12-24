@@ -5,7 +5,12 @@ pub const PATH: &str = "/api/v2/operator-alerts";
 /// `PUT` moves the owner's "seen up to here" mark forward.
 pub const SEEN_PATH: &str = "/api/v2/operator-alerts/seen";
 pub const BATCH_MAX: usize = 50;
+/// Entries listed at most: this many alerts and, apart from them, this many
+/// items copied from mailboxes and GitHub.
 pub const LIST_MAX: usize = 300;
+/// Sources with this prefix are copied items, not alerts. Their text comes from
+/// strangers.
+pub const COPIED_PREFIX: &str = "inbox:";
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize, Serialize)]
 #[cfg_attr(test, derive(schemars::JsonSchema))]
@@ -105,6 +110,11 @@ impl OperatorAlert {
         self.state == AlertState::Firing && self.opened > seen
     }
 
+    /// The mailbox or service this item was copied from; none for an alert.
+    pub fn copied_from(&self) -> Option<&str> {
+        self.source.strip_prefix(COPIED_PREFIX)
+    }
+
     pub fn in_capability_digest(&self) -> bool {
         self.state == AlertState::Firing
             && !self.action_item
@@ -112,6 +122,7 @@ impl OperatorAlert {
     }
 }
 
+/// Alerts only; copied items are not counted.
 #[derive(Debug, Clone, Default, Deserialize, Serialize)]
 pub struct AlertTotals {
     pub firing_action: u32,
@@ -123,6 +134,7 @@ pub struct AlertTotals {
 pub struct AlertSnapshot {
     pub alerts: Vec<OperatorAlert>,
     pub totals: AlertTotals,
+    /// Alerts were left out. Copied items beyond the limit are just older.
     pub truncated: bool,
     /// The owner has seen every alert whose `opened` is at or below this.
     #[serde(default)]
