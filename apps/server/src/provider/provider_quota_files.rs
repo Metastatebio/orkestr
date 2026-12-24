@@ -1,4 +1,4 @@
-//! Reads the closed `orkestr-provider-quota-v1` files the provider broker writes
+//! Reads the closed quota projection files the provider broker writes
 //! (`codex_quota.py`, `claude_quota.py`). Every file that is missing, foreign,
 //! malformed or not in the expected custody counts as "no reading".
 use super::{ObservationSource, Provider, WindowStatus};
