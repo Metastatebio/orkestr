@@ -162,6 +162,10 @@ A request is never created twice:
 
 The page job creates the group with ephemeral messages off, announcements on and no restriction, approval or member-add mode. After `created` is recorded, the leaf promotes the requested admins and lets every member post. It tries each step once, stops at the first failure, records the outcome in the journal and never retries a create because of it. The reported members come from a read of the group after that setup. If the read fails, the requested participants stand in, with the promoted admins and the account itself marked as admins. The provider reports group creators as phone-number WIDs; the account's own LID maps to its own WID.
 
+## Library patch
+
+`npm run build` runs `patch-library.mjs`. It changes two places in the installed `whatsapp-web.js` 1.34.8, so that a sent message is not reported as failed. `sendMessage` returns the message that WhatsApp Web's send call already resolves to and looks it up by key only when that is empty. If converting the sent message fails, the ID, chat and ACK are still returned, unless WhatsApp filed the message under another chat ID than the requested one. Neither sends again. The script accepts only the reviewed files, by SHA-256, and stops the build on any other content, so a library update needs a new review. Running the build again changes nothing. `tests/library-send.test.mts` runs the installed files.
+
 ## How to test
 
 Use Node 22.23.1 and OpenSSL. Run the following in `transports/whatsapp-web`. The tests use a mock WhatsApp library and short-lived synthetic TLS identities. The launcher tests run a synthetic Core over mutual TLS. They cover reconnects, ACK correlation and re-reports across epochs, inbound recovery with live ordering and cut generations, gap change reports, exit codes and configuration validation. The group tests drive the command handler with a mock provider through lost results, crashes after the journal write, ambiguous read-backs and failures before dispatch, and check that no request is created twice.
