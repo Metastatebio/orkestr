@@ -288,7 +288,8 @@ def prepare(plan):
         require(type(broker) is str and broker.startswith('/') and 1<len(broker)<=4096 and '\0' not in broker
                 and '..' not in Path(broker).parts and not any(ord(c)<32 for c in broker),'desktop broker path')
     if 'provider_quota' in plan:
-        # Private Core-owned quota bridge configuration: carry only its path.
+        # Unused by the server, which reads the quota projection files directly.
+        # Carried because release staging requires every enrolled plan key.
         quota=plan['provider_quota']
         require(type(quota) is str and quota.startswith('/') and 1<len(quota)<=4096 and '\0' not in quota
                 and '..' not in Path(quota).parts and not any(ord(c)<32 for c in quota),'provider quota path')

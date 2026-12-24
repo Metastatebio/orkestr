@@ -129,8 +129,8 @@ Legacy owner nothing starts and nothing is enrolled.
   - Native hold intervals are recorded only when they change.
   - The debug footer carries the same lines as the Legacy relay. The writer
     line comes from the output's run or post identity. The quota lines come
-    from the provider quota route's cached snapshot
-    (`ORKESTR_V2_PROVIDER_QUOTA_CONFIG`; "no data" without it). The queue
+    from the provider quota files the broker writes
+    (`ORKESTR_V2_PROVIDER_QUOTA_SOURCES`; "no data" without a reading). The queue
     line counts the conversation's queued inputs, the host load and Core's
     own CPU use.
   - With the routine footer on, a final, post or digest carries the goals

@@ -79,9 +79,10 @@ DEPENDENCIES = ("/usr/bin/python3", "/usr/bin/bwrap", "/usr/bin/prlimit",
 LIVE_MAP_ENV = "ORKESTR_V2_LIVE_MAP"
 # The Codex quota projection file the server's parallel Deep gate reads.
 CODEX_QUOTA_FILE_ENV = "ORKESTR_V2_CODEX_QUOTA_FILE"
+# Where the server reads both providers' quota projections (JSON, no secrets).
+PROVIDER_QUOTA_SOURCES_ENV = "ORKESTR_V2_PROVIDER_QUOTA_SOURCES"
 # Private V1 desktop lease broker client file (0600, service user); the server
 # validates and reads it, the package never does.
-PROVIDER_QUOTA_ENV = "ORKESTR_V2_PROVIDER_QUOTA_CONFIG"
 DESKTOP_BROKER_ENV = "ORKESTR_V2_DESKTOP_BROKER_CONFIG"
 # Private durable-timer scheduler config (0600, service user; names the machine
 # token file). The server validates and reads it, the package never does.
@@ -107,6 +108,22 @@ def live_map_path(value):
             and "\0" not in value and ".." not in Path(value).parts
             and not any(ord(c) < 32 for c in value), "live_map_path")
     return value
+
+
+def quota_sources(package):
+    """The quota projection files for the server, or None without a usable one.
+
+    Shape only, like the broker's quota sinks: a binding they ignore is left out.
+    """
+    files = {}
+    for provider in ("codex", "claude"):
+        binding = package.runtime.get(provider + "_quota_projection")
+        try:
+            files[provider] = {"path": live_map_path(str(Path(binding["directory"]) / (provider + ".json"))),
+                               "account_ref": identifier(binding["account_ref"])}
+        except (Refused, KeyError, TypeError, ValueError):
+            continue
+    return json.dumps({"owner_id": package.owner, "writer_uid": package.uid, **files}) if files else None
 
 
 def check_whatsapp_config(value, owner, size_limit, *, mode_mask, mode):
@@ -241,6 +258,7 @@ class Package:
         self.live_map = live_map_path(value["live_map"]) if "live_map" in value else None
         self.desktop_broker = (live_map_path(value["desktop_broker"])
                                if "desktop_broker" in value else None)
+        # Carried and custody-checked, not read: the file still holds a token.
         self.provider_quota = (live_map_path(value["provider_quota"])
                                if "provider_quota" in value else None)
         self.timer_config = (live_map_path(value["timer_config"])
@@ -579,8 +597,7 @@ class Package:
                 **({LIVE_MAP_ENV: self.live_map} if self.live_map else {}),
                 **({DESKTOP_BROKER_ENV: self.desktop_broker}
                    if getattr(self, "desktop_broker", None) else {}),
-                **({PROVIDER_QUOTA_ENV: self.provider_quota}
-                   if getattr(self, "provider_quota", None) else {}),
+                **({PROVIDER_QUOTA_SOURCES_ENV: sources} if (sources := quota_sources(self)) else {}),
                 **({TIMER_CONFIG_ENV: self.timer_config}
                    if getattr(self, "timer_config", None) else {}),
                 **({WHATSAPP_CHATS_ENV: self.whatsapp_chats}
