@@ -38,7 +38,7 @@ use axum::{
 use client_metadata::{ClientMetadata, PublicFetch};
 use orkestr_v2_store_sqlite::mcp_oauth::{
     self as oauth, agent_id_for_client, grant_id_for_agent, AuthMethod, Client, CodeRecord,
-    FilePermission, Grant, Permission,
+    FilePermission, Grant, Permission, Renewal,
 };
 use percent_encoding::{percent_decode_str, utf8_percent_encode, NON_ALPHANUMERIC};
 use serde::Deserialize;
@@ -1378,7 +1378,8 @@ async fn connections_page(state: &AppState, headers: &HeaderMap, query: Option<&
     }
     body.push_str(
         "<p>These assistants can use your Orkestr conversations. Renewing one keeps the access \
-it has now for 90 days from today; it stays connected and does not sign in again. Disconnecting one ends its \
+it has now for 90 days from today; it stays connected and does not sign in again. \
+One that is not used for 30 days must connect again. Disconnecting one ends its \
 access at once. It must ask for your consent again to reconnect.</p>",
     );
     if rows.is_empty() {
@@ -1390,6 +1391,7 @@ access at once. It must ask for your consent again to reconnect.</p>",
                 "<li><strong>{name}</strong><br>Connected {created}. Access until {expires}.\
 <details><summary>Renew for 90 days</summary>\
 <form method=\"post\" action=\"{RENEW_FORM}\"><input type=\"hidden\" name=\"grant_id\" value=\"{grant}\">\
+<input type=\"hidden\" name=\"created_at_ms\" value=\"{created_at_ms}\">\
 <input type=\"hidden\" name=\"csrf_token\" value=\"{token}\">\
 <p>Confirm with your Orkestr sign-in.</p>\
 <p><label>User name <input name=\"username\" autocomplete=\"username\" required></label></p>\
@@ -1400,6 +1402,7 @@ access at once. It must ask for your consent again to reconnect.</p>",
 <button type=\"submit\">Disconnect {name}</button></form></li>",
                 name = escape(&row.client_name),
                 created = utc_minute(row.created_at_ms),
+                created_at_ms = row.created_at_ms,
                 expires = utc_minute(row.expires_at_ms),
                 grant = escape(&row.grant_id),
                 token = escape(&form_token),
@@ -1514,22 +1517,34 @@ async fn renew_form(
         }
     }
     let grant = field(&form, "grant_id");
+    let Ok(created_at_ms) = field(&form, "created_at_ms").parse() else {
+        return refused(StatusCode::BAD_REQUEST, "Renew from the Orkestr page.");
+    };
     match state
         .store
-        .mcp_renew_connection(&owner, grant, now_ms())
+        .mcp_renew_connection(&owner, grant, created_at_ms, now_ms)
         .await
     {
-        Ok(Some(renewed)) => {
+        Ok(Renewal::Renewed {
+            previous_expires_at_ms,
+            expires_at_ms,
+        }) => {
             eprintln!(
                 "mcp oauth: owner renewed {grant}, access until {} (was {})",
-                utc_minute(renewed.expires_at_ms),
-                utc_minute(renewed.previous_expires_at_ms),
+                utc_minute(expires_at_ms),
+                utc_minute(previous_expires_at_ms),
             );
             private(redirect(&format!("{CONNECTIONS}?renewed=1")))
         }
-        Ok(None) => refused(
+        Ok(Renewal::SignInNeeded) => refused(
+            StatusCode::CONFLICT,
+            "Nothing was changed. This assistant's own sign-in has expired, so renewing would not \
+keep it connected. Connect it again from the assistant; you do not need to disconnect it here first.",
+        ),
+        Ok(Renewal::Ended) => refused(
             StatusCode::NOT_FOUND,
-            "This connection has ended. Connect the assistant again.",
+            "Nothing was changed. This connection has ended or was connected again. Open the \
+Connected assistants page again.",
         ),
         Err(_) => refused(StatusCode::SERVICE_UNAVAILABLE, "Try again."),
     }

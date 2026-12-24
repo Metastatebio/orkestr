@@ -8,7 +8,9 @@ owner page that lists the connected assistants, each with a Renew and a
 Disconnect button. API callers keep the JSON answer.
 Renew gives a live connection 90 days from now after the owner confirms the
 password: its permissions and tokens stay, so the assistant remains connected
-and does not sign in again. Core's log records each renewal. An expired or
+and does not sign in again. Its refresh token gets 30 days, which start again
+at every use. If that token has already expired, Renew changes nothing and asks
+for a new connection. Core's log records each renewal. An expired or
 disconnected assistant must connect again. If the V1 import runs again, a
 renewed V1 connection gets V1's expiry back.
 The SDK and stateless schemas come from `v1-live-server-20261217` of

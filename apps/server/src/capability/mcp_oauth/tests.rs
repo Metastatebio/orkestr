@@ -683,6 +683,10 @@ async fn owner_renews_a_live_connection_without_a_new_sign_in() {
     let live = grant("live", 5 * day);
     lab.store.mcp_upsert_grant(&live).await.unwrap();
     lab.store
+        .mcp_upsert_grant(&grant("idle", 4 * day))
+        .await
+        .unwrap();
+    lab.store
         .mcp_upsert_grant(&grant("ended", -day))
         .await
         .unwrap();
@@ -710,9 +714,8 @@ async fn owner_renews_a_live_connection_without_a_new_sign_in() {
             "<form method=\"post\" action=\"{}\">",
             super::RENEW_FORM
         ))
-        .nth(1)
+        .find(|form| form.contains("name=\"grant_id\" value=\"grant_live\""))
         .expect("a renew form");
-    assert!(form.contains("name=\"grant_id\" value=\"grant_live\""));
     assert!(form.contains(">Renew Fixture live</button>"));
     let token = form
         .split("name=\"csrf_token\" value=\"")
@@ -721,9 +724,11 @@ async fn owner_renews_a_live_connection_without_a_new_sign_in() {
         .split('"')
         .next()
         .unwrap();
+    let created = live.created_at_ms;
+    assert!(form.contains(&format!("name=\"created_at_ms\" value=\"{created}\"")));
     let signed = |grant: &str, token: &str, user: &str, password: &str| {
         Some(format!(
-            "grant_id={grant}&csrf_token={token}&username={user}&password={}",
+            "grant_id={grant}&created_at_ms={created}&csrf_token={token}&username={user}&password={}",
             enc(password)
         ))
     };
@@ -738,7 +743,8 @@ async fn owner_renews_a_live_connection_without_a_new_sign_in() {
             .collect::<Vec<_>>()
     };
     let before = expiry().await;
-    assert_eq!(before, [("grant_live".to_owned(), live.expires_at_ms)]);
+    assert_eq!(before.len(), 2);
+    assert_eq!(before[1], ("grant_live".to_owned(), live.expires_at_ms));
 
     // Refused forms change nothing; an ended connection is not revived.
     let foreign = ("origin", "https://other.example.test");
@@ -760,6 +766,20 @@ async fn owner_renews_a_live_connection_without_a_new_sign_in() {
         ),
         (vec![origin, session], form("grant_unknown", token), 404),
         (vec![origin, session], form("grant_ended", token), 404),
+        // A page from before a reconnect names the earlier approval.
+        (
+            vec![origin, session],
+            form("grant_live", token)
+                .map(|form| form.replace(&created.to_string(), &(created - 1).to_string())),
+            404,
+        ),
+        (
+            vec![origin, session],
+            form("grant_live", token).map(|form| form.replace("created_at_ms", "other")),
+            400,
+        ),
+        // No refresh token: renewing could not keep this one connected.
+        (vec![origin, session], form("grant_idle", token), 409),
     ] {
         let (status, headers, _) =
             browser(&lab, "POST", super::RENEW_FORM, &headers, body.clone()).await;
@@ -780,7 +800,8 @@ async fn owner_renews_a_live_connection_without_a_new_sign_in() {
     assert_eq!(headers["location"], format!("{page_uri}?renewed=1"));
     assert_eq!(headers["cache-control"], "no-store");
     let after = expiry().await;
-    assert!(after[0].1 >= now + oauth::GRANT_TTL_MS, "{after:?}");
+    assert_eq!(after[0], before[0]);
+    assert!(after[1].1 >= now + oauth::GRANT_TTL_MS, "{after:?}");
 
     // The token the assistant already holds still works, with the same access.
     let principal = lab
@@ -792,7 +813,7 @@ async fn owner_renews_a_live_connection_without_a_new_sign_in() {
     assert_eq!(
         principal.grant,
         oauth::Grant {
-            expires_at_ms: after[0].1,
+            expires_at_ms: after[1].1,
             ..live.clone()
         }
     );
