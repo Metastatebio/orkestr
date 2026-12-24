@@ -364,11 +364,8 @@ impl AppState {
         )?));
         Ok(self)
     }
-    pub fn with_provider_quota_file(
-        mut self,
-        path: &std::path::Path,
-    ) -> Result<Self, &'static str> {
-        self.provider_quota = Some(Arc::new(provider_quota_http::Source::load(path)?));
+    pub fn with_provider_quota_sources(mut self, sources: &str) -> Result<Self, &'static str> {
+        self.provider_quota = Some(Arc::new(provider_quota_http::Source::parse(sources)?));
         Ok(self)
     }
     /// Trusted startup only: the private V1 desktop broker client configuration.

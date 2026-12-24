@@ -42,6 +42,7 @@ class CodexQuotaProjectionTests(unittest.TestCase):
             self.assertEqual(project(value, 1000), {})
 
     def test_sparse_updates_keep_each_window_observation_and_refuse_other_owners(self):
+        self.addCleanup(os.umask, os.umask(0o077))  # The brokers' own umask.
         with tempfile.TemporaryDirectory() as root:
             sink = QuotaSink(root, OWNER, ACCOUNT, os.getuid())
             sink.observe(OWNER, {'rateLimits': {'primary': WEEKLY}})

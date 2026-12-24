@@ -169,6 +169,7 @@ class QuotaSink:
             temporary = '.codex-quota-' + secrets.token_hex(12)
             fd = os.open(temporary, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o640, dir_fd=directory)
             try:
+                os.fchmod(fd, 0o640)  # The umask takes the group's read bit; Core reads through it.
                 self._check(fd)
                 view = memoryview(data)
                 while view:

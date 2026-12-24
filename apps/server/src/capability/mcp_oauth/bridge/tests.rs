@@ -771,13 +771,11 @@ async fn wait_deadline_runs_while_the_request_body_is_arriving() {
 async fn pinned_fixture_operation_errors_and_core_writes() {
     let (dir, state, grant, token, conversation) = fixture().await;
     let cases: Vec<Value> = serde_json::from_str(include_str!("operations.json")).unwrap();
-    let quota_case = cases
-        .iter()
-        .find(|case| case["tool"] == "get_provider_quotas")
+    // Neither file exists: the answer for "no reading".
+    let sources = json!({"owner_id":grant.owner_id,"writer_uid":1,"codex":null,"claude":null});
+    let state = state
+        .with_provider_quota_sources(&sources.to_string())
         .unwrap();
-    let snapshot = json!({"quota":{"codex":{},"claude":{},"staleAfterMs":21600000,
-        "generatedAt":quota_case["expected"]["snapshotGeneratedAt"]}});
-    let (state, quota) = quota_fixture(dir.path(), state, &grant.owner_id, snapshot).await;
     let app = crate::router(state.clone().with_mcp_oauth(dir.path()));
     let mut ids = std::collections::HashMap::<String, String>::new();
     let mut sent = None;
@@ -852,11 +850,11 @@ async fn pinned_fixture_operation_errors_and_core_writes() {
                     .as_millisecond();
                 assert!((now_ms() - generated).abs() < 5_000);
                 expected["generatedAt"] = output["generatedAt"].clone();
+                expected["snapshotGeneratedAt"] = output["snapshotGeneratedAt"].clone();
             }
         }
         assert_eq!(output, expected, "{tool}");
     }
-    quota.abort();
     let page = state
         .store
         .mcp_bridge_journal(&grant.owner_id, "", 100)
@@ -1162,28 +1160,6 @@ async fn synthetic_run(
         .await
         .unwrap();
     completion.to_string()
-}
-
-async fn quota_fixture(
-    dir: &std::path::Path,
-    state: AppState,
-    owner: &str,
-    snapshot: Value,
-) -> (AppState, tokio::task::JoinHandle<()>) {
-    use std::os::unix::fs::OpenOptionsExt as _;
-    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
-    let path = dir.join("quota.json");
-    serde_json::to_writer(
-        std::fs::OpenOptions::new().write(true).create_new(true).mode(0o600).open(&path).unwrap(),
-        &json!({"v1_url":format!("http://{}", listener.local_addr().unwrap()), "bearer_token":"a".repeat(24),
-            "owner_id":owner,"legacy_owner_id":"fixture-owner"}),
-    ).unwrap();
-    let mock = Router::new().route(
-        "/api/quota/providers",
-        get(move || async { axum::Json(snapshot) }),
-    );
-    let task = tokio::spawn(async move { axum::serve(listener, mock).await.unwrap() });
-    (state.with_provider_quota_file(&path).unwrap(), task)
 }
 
 #[tokio::test]

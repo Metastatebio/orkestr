@@ -12,39 +12,35 @@ failure clears the previous display to unavailable. Quota polling does not block
 the CPU/RAM/disk summary or spend provider allowance.
 
 The server endpoint is browser-owner-only and projects a closed set of safe
-fields from the maintained passive V1 `/api/quota/providers` API. It strips raw
-telemetry, account/source identifiers and any unexpected fields. The browser
-cannot supply an owner selector. Session authority is rechecked after the remote
-read; unmapped owners receive unavailable, never the default operator account.
+fields from the two quota projection files the provider broker writes
+([passive-provider-quota.md](passive-provider-quota.md)). Account references
+and any other identifier stay out of the answer. The browser cannot supply an
+owner selector. Session authority is rechecked after the read; other owners
+receive unavailable.
 
-## Trusted startup enrollment
+## Source
 
-Set `ORKESTR_V2_PROVIDER_QUOTA_CONFIG` to a private regular JSON file (0600,
-owned by the service UID). Example with synthetic identities only:
+There is nothing to configure on the server. For a plan with
+`codex_quota_projection` or `claude_quota_projection` the service package sets
+`ORKESTR_V2_PROVIDER_QUOTA_SOURCES`: the Core owner, the UID that writes the
+files, and each provider's file and account reference. A plan may still name
+the former bridge file (`provider_quota`); it is ignored.
 
-```json
-{
-  "v1_url": "http://127.0.0.1:19880",
-  "bearer_token": "REPLACE_WITH_MAINTAINED_OPERATOR_CREDENTIAL",
-  "owner_id": "11111111-1111-4111-8111-111111111111",
-  "legacy_owner_id": "synthetic-legacy-owner"
-}
-```
-
-The existing loopback broker transport validates URL and credential shape and
-bounds reads to five seconds / 16 KiB. The explicit owner pair must be enrolled
-from verified existing Core/V1 ownership by the release operator; neither UI nor
-model guesses the mapping. This source change does not enroll credentials,
-modify permissions or initiate provider refresh/canary requests. Without config
-the bar honestly shows unavailable. The original passive producer and V1 cache
-remain responsible for collecting account-wide numeric telemetry.
+The files hold used percentages, reset times, provider status and observation
+times of the account-wide windows, plus the opaque owner and account
+references: no credentials, prompts or addresses. Core reads both on every
+request, without a cache. It accepts a regular single-link file of at most
+8 KiB, owned by that UID and not readable by others, with the enrolled owner,
+provider and account. Anything else, and a missing file, is "no reading". A
+window that has reset is dropped; the older observation of the remaining
+windows decides about "stale" (six hours).
 
 Validation: JS model/request tests cover both providers, zero quota, resets,
 stale/limited states, expired/future/invalid/unknown observations, fixed cookie
-transport and oversized/malformed replies. Rust tests cover safe-field stripping,
-invalid numeric/text/status rejection, preservation of status-only Claude windows and
-bounded producer staleAfterMs policy (up to seven days), browser versus machine authority, explicit owner
-mapping, requested-owner refusal and revocation during remote reads. The browser
+transport and oversized/malformed replies. Rust tests cover missing, foreign,
+malformed, oversized, linked and wrongly permitted files, old and reset windows,
+browser versus machine authority, owner binding, requested-owner refusal and
+revocation. The browser
 scenario checks actual WASM navbar items, omitted absent short windows, status-only Claude, and
 keyboard-accessible expanded reset details at desktop
 and phone widths. Rust/browser CI execution is required before release.

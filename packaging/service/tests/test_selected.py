@@ -355,10 +355,7 @@ class Selected(unittest.TestCase):
             self.assertEqual(package.environment()['ORKESTR_V2_LIVE_MAP'],'/var/lib/synthetic-live-map/map.json')
             self.assertEqual(package.environment()['ORKESTR_V2_DESKTOP_BROKER_CONFIG'],
                              '/var/lib/synthetic-private/desktop-broker.json')
-            self.assertEqual(package.environment()['ORKESTR_V2_PROVIDER_QUOTA_CONFIG'],
-                             '/var/lib/synthetic-private/provider-quota.json')
-            self.assertNotIn('provider_quota',package.manifest['files'])
-            self.assertFalse(Path(self.plan['provider_quota']).exists())
+            self.assertNotIn('provider_quota',package.runtime,'the retired bridge file is accepted and unused')
             self.assertEqual(package.environment()['ORKESTR_V2_TIMER_CONFIG'],'/var/lib/synthetic-private/timers.json')
             self.assertEqual(package.environment()['ORKESTR_V2_V1_CHAT_ICONS_DIR'],'/var/lib/synthetic-v1/chat-icons')
             self.assertEqual(package.environment()['ORKESTR_V2_WHATSAPP_CHATS_CONFIG'],

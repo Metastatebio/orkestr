@@ -3,7 +3,7 @@
 //! A footer ends with both providers' quota lines and
 //! `q:<queued> · load:<host>% · api:<process cpu>% · help:/help`, the lines
 //! the group relay printed. Core reads the same quota snapshot through the
-//! provider quota route's source (`ORKESTR_V2_PROVIDER_QUOTA_CONFIG`), counts
+//! provider quota route's source (`ORKESTR_V2_PROVIDER_QUOTA_SOURCES`), counts
 //! the conversation's queued inputs, and samples the host load and its own
 //! CPU use once per producer pass. Without a quota source a provider reads
 //! "no data", as the relay printed it. The layer line (provider, model and

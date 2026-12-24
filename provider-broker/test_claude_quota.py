@@ -71,6 +71,12 @@ class QuotaProjectionTests(unittest.TestCase):
                     QuotaSink(root,OWNER,ACCOUNT,os.getuid())(OWNER,project({'rateLimitType':'five_hour','status':'allowed'},1000))
                 self.assertEqual(outside.read_text(),'unchanged')
 
+    def test_the_group_can_read_the_file_whatever_the_umask(self):
+        self.addCleanup(os.umask,os.umask(0o077))
+        with tempfile.TemporaryDirectory() as root:
+            QuotaSink(root,OWNER,ACCOUNT,os.getuid())(OWNER,project({'rateLimitType':'five_hour','status':'allowed'},1000))
+            self.assertEqual((Path(root)/'claude.json').stat().st_mode & 0o777,0o640)
+
     def test_busy_projection_lock_drops_metadata_without_waiting(self):
         with tempfile.TemporaryDirectory() as root:
             with open(Path(root)/'.quota.lock','w') as lock:

@@ -1,7 +1,6 @@
-//! Passive, explicitly owner-bound projection of the older runtime's provider quota. Never
-//! contacts a provider.
-//! Retires: W4-07 (older-runtime quota projection)
-use crate::{browser, desktop_broker::Broker, AppState, Error};
+//! Passive, explicitly owner-bound projection of the provider quota files the
+//! broker writes. Never contacts a provider.
+use crate::{browser, AppState, Error};
 use axum::{
     extract::{RawQuery, State},
     http::{header, HeaderMap, StatusCode},
@@ -10,40 +9,33 @@ use axum::{
 };
 use orkestr_v2_contracts::OwnerId;
 use serde::{Deserialize, Serialize};
-use std::{os::unix::fs::MetadataExt, path::Path};
 
-#[path = "provider_quota_cache.rs"]
-mod cache;
+#[path = "provider_quota_files.rs"]
+mod files;
 
-pub const CONFIG_ENV: &str = "ORKESTR_V2_PROVIDER_QUOTA_CONFIG";
+/// Set by the service package from its quota projections: the owner, the user
+/// that writes the files, and each provider's file and account reference.
+pub const SOURCES_ENV: &str = "ORKESTR_V2_PROVIDER_QUOTA_SOURCES";
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
-struct Config {
-    v1_url: String,
-    bearer_token: String,
-    owner_id: OwnerId,
-    legacy_owner_id: String,
-}
 pub(crate) struct Source {
-    broker: Broker,
-    owner: OwnerId,
-    legacy_owner: String,
-    cache: cache::Cache,
+    owner_id: OwnerId,
+    writer_uid: u32,
+    codex: Option<files::File>,
+    claude: Option<files::File>,
 }
 impl Source {
     pub(crate) async fn mcp_snapshot(
         self: &std::sync::Arc<Self>,
         owner: &str,
     ) -> Option<serde_json::Value> {
-        if owner != self.owner.to_string() {
+        if owner != self.owner_id.to_string() {
             return None;
         }
-        let snapshot = self.snapshot().await.ok()?;
+        let snapshot = self.snapshot().await?;
         let mut projection = serde_json::to_value(&snapshot).ok()?;
         projection["generatedAt"] = serde_json::to_value(snapshot.quota.generated_at).ok()?;
-        if let Some(stale_after_ms) = snapshot.quota.stale_after_ms {
-            projection["staleAfterMs"] = stale_after_ms.into();
-        }
+        projection["staleAfterMs"] = files::STALE_AFTER_MS.into();
         projection["quota"]["codex"]["source"] =
             serde_json::to_value(snapshot.quota.codex.source).ok()?;
         projection["quota"]["claude"]["source"] =
@@ -51,49 +43,52 @@ impl Source {
         Some(projection)
     }
 
-    pub fn load(path: &Path) -> Result<Self, &'static str> {
-        let meta = std::fs::symlink_metadata(path).map_err(|_| "quota config unreadable")?;
-        if !meta.is_file()
-            || meta.mode() & 0o077 != 0
-            || meta.uid() != rustix::process::getuid().as_raw()
-            || meta.len() > 8192
-        {
-            return Err("quota config must be a private regular file");
+    pub fn parse(value: &str) -> Result<Self, &'static str> {
+        let source: Self =
+            serde_json::from_str(value).map_err(|_| "provider quota sources invalid")?;
+        let absolute =
+            |file: &Option<files::File>| file.as_ref().is_none_or(|file| file.path.is_absolute());
+        if source.owner_id.0.is_nil() || !absolute(&source.codex) || !absolute(&source.claude) {
+            return Err("provider quota sources invalid");
         }
-        let cfg: Config =
-            serde_json::from_slice(&std::fs::read(path).map_err(|_| "quota config unreadable")?)
-                .map_err(|_| "quota config invalid")?;
-        if cfg.owner_id.0.is_nil()
-            || cfg.legacy_owner_id.is_empty()
-            || cfg.legacy_owner_id.len() > 128
-            || !cfg
-                .legacy_owner_id
-                .bytes()
-                .all(|b| b.is_ascii_alphanumeric() || b"._:-".contains(&b))
-        {
-            return Err("explicit quota owner binding required");
-        }
-        Ok(Self {
-            broker: Broker::new(&cfg.v1_url, cfg.bearer_token)?,
-            owner: cfg.owner_id,
-            legacy_owner: cfg.legacy_owner_id,
-            cache: cache::Cache::default(),
+        Ok(source)
+    }
+
+    /// Both files, read now. `None` only when the read itself could not run.
+    async fn snapshot(self: &std::sync::Arc<Self>) -> Option<Snapshot> {
+        let source = self.clone();
+        tokio::task::spawn_blocking(move || {
+            let now = jiff::Timestamp::now().as_millisecond();
+            let read = |file: &Option<files::File>, name| {
+                file.as_ref().map_or_else(Provider::default, |file| {
+                    files::read(file, name, source.owner_id.0, source.writer_uid, now)
+                })
+            };
+            Snapshot {
+                quota: Quotas {
+                    codex: read(&source.codex, "codex"),
+                    claude: read(&source.claude, "claude"),
+                    generated_at: files::iso(now),
+                },
+                stale_after_ms: None,
+            }
         })
+        .await
+        .ok()
     }
 }
 impl Source {
-    /// The WhatsApp debug footer's quota lines (codex, claude) for `owner`,
-    /// from the cache the quota route reads. `None` for another owner, or
-    /// without a reading of the last hour once the bounded wait is over; the
-    /// footer then reads "no data".
+    /// The WhatsApp debug footer's quota lines (codex, claude) for `owner`.
+    /// `None` for another owner; the footer then reads "no data", as it does
+    /// for a provider without a reading.
     pub(crate) async fn footer_quota(
         self: &std::sync::Arc<Self>,
         owner: &OwnerId,
     ) -> Option<(FooterQuota, FooterQuota)> {
-        if *owner != self.owner {
+        if *owner != self.owner_id {
             return None;
         }
-        let snapshot = self.footer_snapshot().await?;
+        let snapshot = self.snapshot().await?;
         Some(footer_quotas(&snapshot.quota))
     }
 }
@@ -163,15 +158,14 @@ enum WindowStatus {
     AllowedWarning,
     Rejected,
 }
-#[derive(Clone, Copy, Deserialize, Serialize)]
+#[derive(Clone, Copy, Serialize)]
+#[cfg_attr(test, derive(Deserialize))]
 #[serde(rename_all = "kebab-case")]
 enum ObservationSource {
     Telemetry,
-    ThreadActivity,
-    #[serde(other)]
-    Unknown,
 }
-#[derive(Clone, Default, Deserialize, Serialize)]
+#[derive(Clone, Default, Serialize)]
+#[cfg_attr(test, derive(Deserialize))]
 #[serde(rename_all = "camelCase")]
 struct Provider {
     five_hour_remaining_pct: Option<f64>,
@@ -188,55 +182,21 @@ struct Provider {
     #[serde(default)]
     limited: bool,
 }
-impl Provider {
-    fn valid(&self) -> bool {
-        [self.five_hour_remaining_pct, self.weekly_remaining_pct]
-            .iter()
-            .all(|v| v.is_none_or(|p| p.is_finite() && (0.0..=100.0).contains(&p)))
-            && [
-                &self.five_hour_resets_at,
-                &self.weekly_resets_at,
-                &self.observed_at,
-            ]
-            .iter()
-            .all(|v| {
-                v.as_ref().is_none_or(|s| {
-                    !s.is_empty()
-                        && s.len() <= 40
-                        && s.bytes()
-                            .all(|b| b.is_ascii_digit() || b"-:.TZ+".contains(&b))
-                })
-            })
-    }
-}
-#[derive(Clone, Default, Deserialize, Serialize)]
+#[derive(Clone, Default, Serialize)]
+#[cfg_attr(test, derive(Deserialize))]
 #[serde(rename_all = "camelCase")]
 struct Quotas {
     codex: Provider,
     claude: Provider,
     #[serde(default, skip_serializing)]
     generated_at: Option<String>,
-    #[serde(default, skip_serializing)]
-    stale_after_ms: Option<u64>,
 }
-#[derive(Clone, Deserialize, Serialize)]
+#[derive(Clone, Serialize)]
+#[cfg_attr(test, derive(Deserialize))]
 #[serde(rename_all = "camelCase")]
 struct Snapshot {
     quota: Quotas,
     stale_after_ms: Option<u64>,
-}
-impl Snapshot {
-    fn valid(&self) -> bool {
-        self.quota.codex.valid()
-            && self.quota.claude.valid()
-            && self.stale_after_ms.is_none_or(|ms| ms <= 604_800_000)
-            && self.quota.stale_after_ms.is_none_or(|ms| ms <= 604_800_000)
-            && self
-                .quota
-                .generated_at
-                .as_ref()
-                .is_none_or(|time| time.len() <= 40 && time.parse::<jiff::Timestamp>().is_ok())
-    }
 }
 fn unavailable() -> Error {
     Error(
@@ -262,10 +222,10 @@ pub(crate) async fn read(
     let source = state
         .provider_quota
         .as_ref()
-        .filter(|s| s.owner == owner)
+        .filter(|s| s.owner_id == owner)
         .ok_or_else(unavailable)?;
-    let snapshot = source.snapshot().await.map_err(|_| unavailable())?;
-    // Revalidate after any wait, including session revocation on cache hits.
+    let snapshot = source.snapshot().await.ok_or_else(unavailable)?;
+    // Revalidate after any wait, including session revocation.
     if browser::owner(&state, &headers).await? != owner {
         return Err(crate::unauthorized());
     }
@@ -281,40 +241,6 @@ mod http_tests;
 #[cfg(test)]
 mod tests {
     use super::*;
-    #[test]
-    fn projection_drops_raw_telemetry_and_owner_fields() {
-        let value = serde_json::json!({"quota":{"codex":{"fiveHourRemainingPct":42,"weeklyRemainingPct":8,"fiveHourResetsAt":null,"weeklyResetsAt":null,"observedAt":null,"stale":true,"limited":false,"account_ref":"private","source":"raw"},"claude":{}}});
-        let snapshot: Snapshot = serde_json::from_value(value).unwrap();
-        assert!(snapshot.quota.codex.valid());
-        let text = serde_json::to_string(&snapshot).unwrap();
-        assert!(!text.contains("private") && !text.contains("source"));
-    }
-    #[test]
-    fn projection_preserves_status_only_claude_and_owner_freshness_policy() {
-        let value = serde_json::json!({"quota":{"codex":{},"claude":{"weeklyStatus":"allowed","weeklyRemainingPct":null}},"staleAfterMs":90000});
-        let snapshot: Snapshot = serde_json::from_value(value).unwrap();
-        assert!(snapshot.valid());
-        let projected = serde_json::to_value(snapshot).unwrap();
-        assert_eq!(projected["quota"]["claude"]["weeklyStatus"], "allowed");
-        assert!(projected["quota"]["claude"]["fiveHourStatus"].is_null());
-        assert_eq!(projected["staleAfterMs"], 90000);
-        for status in ["connected", "https://example.invalid/private", "ALLOWED"] {
-            assert!(
-                serde_json::from_value::<Provider>(serde_json::json!({"weeklyStatus":status}))
-                    .is_err()
-            );
-        }
-    }
-    #[test]
-    fn producer_freshness_policy_is_bounded() {
-        for (age, valid) in [(0, true), (604_800_000, true), (604_800_001, false)] {
-            let snapshot: Snapshot = serde_json::from_value(
-                serde_json::json!({"quota":{"codex":{},"claude":{}},"staleAfterMs":age}),
-            )
-            .unwrap();
-            assert_eq!(snapshot.valid(), valid);
-        }
-    }
     /// The snapshot the quota route serves renders the quota lines the
     /// Legacy relay printed for the same snapshot (rendering baseline).
     #[test]
@@ -325,7 +251,6 @@ mod tests {
         .unwrap();
         let snapshot: Snapshot =
             serde_json::from_value(serde_json::json!({"quota": fixture["quota"]})).unwrap();
-        assert!(snapshot.valid());
         let (codex, claude) = footer_quotas(&snapshot.quota);
         let now = fixture["now"]
             .as_str()
@@ -358,17 +283,5 @@ mod tests {
         assert_eq!(epoch_ms("1767267000000"), Some(1_767_267_000_000));
         assert_eq!(epoch_ms("2026-01-01T11:30:00Z"), Some(1_767_267_000_000));
         assert_eq!(epoch_ms("0"), None);
-    }
-    #[test]
-    fn projection_rejects_invalid_numeric_and_text_fields() {
-        let mut value = Provider {
-            weekly_remaining_pct: Some(101.0),
-            ..Provider::default()
-        };
-        assert!(!value.valid());
-        value.weekly_remaining_pct = Some(0.0);
-        assert!(value.valid());
-        value.observed_at = Some("https://example.invalid/secret".into());
-        assert!(!value.valid());
     }
 }

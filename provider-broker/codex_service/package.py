@@ -79,9 +79,10 @@ DEPENDENCIES = ("/usr/bin/python3", "/usr/bin/bwrap", "/usr/bin/prlimit",
 LIVE_MAP_ENV = "ORKESTR_V2_LIVE_MAP"
 # The Codex quota projection file the server's parallel Deep gate reads.
 CODEX_QUOTA_FILE_ENV = "ORKESTR_V2_CODEX_QUOTA_FILE"
+# Where the server reads both providers' quota projections (JSON, no secrets).
+PROVIDER_QUOTA_SOURCES_ENV = "ORKESTR_V2_PROVIDER_QUOTA_SOURCES"
 # Private V1 desktop lease broker client file (0600, service user); the server
 # validates and reads it, the package never does.
-PROVIDER_QUOTA_ENV = "ORKESTR_V2_PROVIDER_QUOTA_CONFIG"
 DESKTOP_BROKER_ENV = "ORKESTR_V2_DESKTOP_BROKER_CONFIG"
 # Private durable-timer scheduler config (0600, service user; names the machine
 # token file). The server validates and reads it, the package never does.
@@ -107,6 +108,22 @@ def live_map_path(value):
             and "\0" not in value and ".." not in Path(value).parts
             and not any(ord(c) < 32 for c in value), "live_map_path")
     return value
+
+
+def quota_sources(package):
+    """The quota projection files for the server, or None without a usable one.
+
+    Shape only, like the broker's quota sinks: a binding they ignore is left out.
+    """
+    files = {}
+    for provider in ("codex", "claude"):
+        binding = package.runtime.get(provider + "_quota_projection")
+        try:
+            files[provider] = {"path": live_map_path(str(Path(binding["directory"]) / (provider + ".json"))),
+                               "account_ref": identifier(binding["account_ref"])}
+        except (Refused, KeyError, TypeError, ValueError):
+            continue
+    return json.dumps({"owner_id": package.owner, "writer_uid": package.uid, **files}) if files else None
 
 
 def check_whatsapp_config(value, owner, size_limit, *, mode_mask, mode):
@@ -226,7 +243,7 @@ class Package:
 
     def _bind(self):
         value = self.runtime
-        require(set(value) - IDENTITY_FIELDS - {"resource_namespace", "agent_timer_grants", "qualification_record", "operator_recovery", "desk_login", "managed_operations", "managed_limits", "managed_workers", "managed_worker_execution_budget_ms", "capability_gateway", "password_rotation_ready", "attachment_export_dir", "live_map", "desktop_broker", "provider_quota", "timer_config", "v1_chat_icons_dir", "whatsapp_chats", "claude_quota_projection", "codex_quota_projection", "metrics_port", "trusted_loopback_proxy"} == {"format", "uid", "gid", "owner_id", "conversation_id", "home",
+        require(set(value) - IDENTITY_FIELDS - {"resource_namespace", "agent_timer_grants", "qualification_record", "operator_recovery", "desk_login", "managed_operations", "managed_limits", "managed_workers", "managed_worker_execution_budget_ms", "capability_gateway", "password_rotation_ready", "attachment_export_dir", "live_map", "desktop_broker", "timer_config", "v1_chat_icons_dir", "whatsapp_chats", "claude_quota_projection", "codex_quota_projection", "metrics_port", "trusted_loopback_proxy"} == {"format", "uid", "gid", "owner_id", "conversation_id", "home",
                 "bootstrap_file", "ledger_directory", "endpoint_directory", "port", "trusted_origin"}
                 and value["format"] == "orkestr-v2-codex-service-v1", "service_format")
         require("password_rotation_ready" not in value or type(value["password_rotation_ready"]) is bool,
@@ -241,8 +258,6 @@ class Package:
         self.live_map = live_map_path(value["live_map"]) if "live_map" in value else None
         self.desktop_broker = (live_map_path(value["desktop_broker"])
                                if "desktop_broker" in value else None)
-        self.provider_quota = (live_map_path(value["provider_quota"])
-                               if "provider_quota" in value else None)
         self.timer_config = (live_map_path(value["timer_config"])
                              if "timer_config" in value else None)
         self.v1_chat_icons_dir = (live_map_path(value["v1_chat_icons_dir"])
@@ -314,7 +329,7 @@ class Package:
             # inputs and must never be read/hashed by an executor or packager.
             # Root verifies custody before any authority or native launch;
             # the server then validates its configuration/credential schema.
-            for path in (self.desktop_broker,self.provider_quota,self.timer_config,self.whatsapp_chats):
+            for path in (self.desktop_broker,self.timer_config,self.whatsapp_chats):
                 if path is not None:self.private(path,self.authority_uid)
         self.ledger_directory = protected(value["ledger_directory"], True)
         require(stat.S_IMODE(self.ledger_directory.stat().st_mode) == 0o700, "ledger_mode")
@@ -579,8 +594,7 @@ class Package:
                 **({LIVE_MAP_ENV: self.live_map} if self.live_map else {}),
                 **({DESKTOP_BROKER_ENV: self.desktop_broker}
                    if getattr(self, "desktop_broker", None) else {}),
-                **({PROVIDER_QUOTA_ENV: self.provider_quota}
-                   if getattr(self, "provider_quota", None) else {}),
+                **({PROVIDER_QUOTA_SOURCES_ENV: sources} if (sources := quota_sources(self)) else {}),
                 **({TIMER_CONFIG_ENV: self.timer_config}
                    if getattr(self, "timer_config", None) else {}),
                 **({WHATSAPP_CHATS_ENV: self.whatsapp_chats}

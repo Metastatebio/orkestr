@@ -429,7 +429,7 @@ Guards (the follow-up PR on top of the runtime PR):
   reports only `seven_day`.
   - The reading is the package's `codex_quota_projection`
     (`<directory>/codex.json`, on the live host
-    `/var/lib/orkestr-provider-quota/codex.json`), passed to the server by
+    `/var/lib/orkestr-provider-quota-v2/codex.json`), passed to the server by
     the manager in `ORKESTR_V2_CODEX_QUOTA_FILE` and cached for 10 s.
   - It fails closed when the file is unconfigured, unreadable or malformed,
     when the reading is more than 30 minutes old, or when it has neither
