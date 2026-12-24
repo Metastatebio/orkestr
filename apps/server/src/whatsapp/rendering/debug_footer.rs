@@ -5,6 +5,8 @@ pub struct ObservedAgent<'a> {
     pub model: Option<&'a str>,
     pub effort: Option<&'a str>,
     pub coordinator: bool,
+    /// A Fast reply: the chat's configured (Deep) model never stands in.
+    pub fast: bool,
     pub observed_on_post: bool,
     /// Label from the coordinator post that produced this output.
     pub post_label: Option<&'a str>,
@@ -40,7 +42,7 @@ impl ObservedAgent<'_> {
         }
     }
 
-    fn line(&self, delivery: Delivery) -> String {
+    fn line(&self, delivery: Delivery, configured: &ConfiguredAgent) -> String {
         let (activity, delivery) = match self.post_activity() {
             Some((label, delivery)) => (format!(" · {label}"), delivery),
             None => (String::new(), delivery),
@@ -56,18 +58,35 @@ impl ObservedAgent<'_> {
         if (self.coordinator && !self.observed_on_post) || (provider.is_none() && model.is_none()) {
             return format!("🤖 {role}{activity} · msg:*{delivery}*");
         }
-        let provider = provider
-            .map(|value| format!("{value} "))
-            .unwrap_or_default();
-        let model = model.unwrap_or("?");
-        let effort = self.effort.filter(|effort| {
+        // Codex often confirms a run's model only with its answer, so a note
+        // sent during the run falls back to what the chat is configured with.
+        let fallback = (model.is_none()
+            && !self.coordinator
+            && !self.fast
+            && provider == configured.provider.as_deref())
+        .then_some(configured);
+        let model = model.or_else(|| {
+            fallback
+                .and_then(|configured| configured.model.as_deref())
+                .filter(|value| observed(value))
+        });
+        let configured_effort = fallback.and_then(|configured| configured.effort.as_deref());
+        let effort = self.effort.or(configured_effort).filter(|effort| {
             matches!(
                 *effort,
                 "low" | "medium" | "high" | "xhigh" | "max" | "ultra"
             )
         });
-        let effort = effort.map(|value| format!("/{value}")).unwrap_or_default();
-        format!("🤖 {provider}{model}{effort} · {role}{activity} · msg:*{delivery}*")
+        let model = model.map(|model| match effort {
+            Some(effort) => format!("{model}/{effort}"),
+            None => model.to_owned(),
+        });
+        let agent = [provider.map(str::to_owned), model]
+            .into_iter()
+            .flatten()
+            .collect::<Vec<_>>()
+            .join(" ");
+        format!("🤖 {agent} · {role}{activity} · msg:*{delivery}*")
     }
 }
 
@@ -81,8 +100,18 @@ fn observed(value: &str) -> bool {
             .any(|entry| entry.eq_ignore_ascii_case(value))
 }
 
+/// The chat's selected provider, model and effort, as its next Deep turn
+/// requests them.
+#[derive(Clone, Default)]
+pub struct ConfiguredAgent {
+    pub provider: Option<String>,
+    pub model: Option<String>,
+    pub effort: Option<String>,
+}
+
 #[derive(Clone, Default)]
 pub struct DebugFooter {
+    pub configured: ConfiguredAgent,
     pub codex: ProviderQuota,
     pub claude: ProviderQuota,
     pub now_ms: u64,
@@ -99,7 +128,9 @@ impl DebugFooter {
         let queue = format!("q:{queued} · load:{load}% · api:{cpu}% · help:/help");
         let body = format!("{codex}\n{claude}\n{queue}");
         match agent {
-            Some((agent, delivery)) => format!("{}\n{body}", agent.line(delivery)),
+            Some((agent, delivery)) => {
+                format!("{}\n{body}", agent.line(delivery, &self.configured))
+            }
             None => body,
         }
     }

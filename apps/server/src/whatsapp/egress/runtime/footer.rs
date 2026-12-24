@@ -9,9 +9,10 @@
 //! "no data", as the relay printed it. The layer line (provider, model and
 //! writer) comes from each output's own run or post identity.
 
-use crate::whatsapp::rendering::{DebugFooter, ProviderQuota};
+use crate::whatsapp::rendering::{ConfiguredAgent, DebugFooter, ProviderQuota};
 use crate::AppState;
-use orkestr_v2_contracts::OwnerId;
+use orkestr_v2_contracts::{ConversationSettings, OwnerId};
+use orkestr_v2_store_sqlite::{codex_default_model, with_codex_default};
 use std::time::Instant;
 
 /// Host load and process CPU, sampled between producer passes.
@@ -79,8 +80,20 @@ pub(super) async fn quota(
     }
 }
 
+/// What the chat's next Deep turn requests: its own selection, else the Codex
+/// default a dispatch names.
+pub(super) fn configured(settings: &ConversationSettings) -> ConfiguredAgent {
+    let launch = with_codex_default(settings.launch(), &codex_default_model());
+    ConfiguredAgent {
+        provider: Some(launch.provider.as_str().to_owned()),
+        model: launch.model,
+        effort: launch.reasoning_effort,
+    }
+}
+
 /// The footer for one binding pass.
 pub(super) fn footer(
+    configured: ConfiguredAgent,
     quota: &(ProviderQuota, ProviderQuota),
     queued: i64,
     (load_pct, process_cpu_pct): (u32, u32),
@@ -89,6 +102,7 @@ pub(super) fn footer(
         .duration_since(std::time::UNIX_EPOCH)
         .map_or(0, |elapsed| elapsed.as_millis() as u64);
     DebugFooter {
+        configured,
         codex: quota.0.clone(),
         claude: quota.1.clone(),
         now_ms,
@@ -117,7 +131,7 @@ mod tests {
 
     #[test]
     fn a_footer_without_a_quota_source_reads_no_data() {
-        let footer = footer(&Default::default(), 2, (25, 3));
+        let footer = footer(Default::default(), &Default::default(), 2, (25, 3));
         assert_eq!(
             footer.block(None),
             "codex: no data\nclaude: no data\nq:2 · load:25% · api:3% · help:/help"

@@ -157,6 +157,7 @@ impl Binding<'_> {
             model: identity.model.as_deref(),
             effort: identity.observed_reasoning_effort.as_deref(),
             coordinator: identity.layer.as_deref() == Some("coordinator"),
+            fast: identity.layer.as_deref() == Some("fast"),
             observed_on_post: identity.identity_source.as_deref() == Some("post") && observed,
             post_label: Some(export.parent.label.as_str()),
         };

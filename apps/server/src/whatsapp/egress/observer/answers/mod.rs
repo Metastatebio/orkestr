@@ -277,6 +277,7 @@ pub fn action<V>(pass: &Pass<'_, V>, emit: Emit) -> Result<Option<Action>, Obser
                     provider: identity.provider.as_deref(),
                     model: identity.model.as_deref(),
                     effort: identity.observed_reasoning_effort.as_deref(),
+                    fast: identity.layer.as_deref() == Some("fast"),
                     ..ObservedAgent::default()
                 };
                 binding.footer.block(Some((agent, FooterDelivery::Final)))

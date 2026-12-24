@@ -485,7 +485,13 @@ impl Producer {
         let credential = authority.credential();
         let settings = store
             .conversation_settings(credential, &tracked.owner, &tracked.conversation)
-            .await
+            .await;
+        // Unreadable settings name no model: the defaults below are a guess.
+        let configured = settings
+            .as_ref()
+            .map(footer::configured)
+            .unwrap_or_default();
+        let settings = settings
             .unwrap_or_else(|_| ConversationSettings::defaults(tracked.conversation.clone()));
         let policy = &tracked.policy;
         let debug_footer = if policy.relay.append_debug_footer && !policy.relay.footer_suppressed {
@@ -495,6 +501,7 @@ impl Producer {
                 pass_footer.quota.insert(owner.clone(), quota);
             }
             footer::footer(
+                configured,
                 &pass_footer.quota[&owner],
                 row.queued,
                 pass_footer.telemetry,
