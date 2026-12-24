@@ -1,4 +1,4 @@
-"""Removal of old launch files, with a real ledger. Synthetic files and processes only."""
+"""Removal of old launch and run files, with a real ledger. Synthetic files and processes only."""
 from contextlib import redirect_stderr
 import io
 import json
@@ -18,6 +18,7 @@ from codex_bounded.trust import process, protected
 from codex_service import launch, manager_launch_release
 from codex_service.launch import DAY_S, PRUNE_BATCH, PRUNE_EVERY_S, SCAN_BATCH, STEP_S, Retention
 from codex_service.ledger import Ledger
+from codex_service.managed_runs import RunRetention
 from codex_service.manager import Manager
 
 GONE = 2 ** 22 + 1  # Above the largest Linux pid.
@@ -33,7 +34,7 @@ class Clock:
 
 
 class Fixture(unittest.TestCase):
-    parent, custody = None, staticmethod(lambda path: path)
+    parent, custody, retention_class = None, staticmethod(lambda path: path), Retention
 
     def setUp(self):
         temp = tempfile.TemporaryDirectory(prefix='synthetic-launches-', dir=self.parent)
@@ -48,7 +49,7 @@ class Fixture(unittest.TestCase):
         self.restart()
 
     def restart(self):
-        self.retention = Retention(self.directory, custody=self.custody)
+        self.retention = self.retention_class(self.directory, custody=self.custody)
         self.addCleanup(self.retention.close)
 
     def window(self, days, state='retired'):
@@ -101,9 +102,8 @@ class Fixture(unittest.TestCase):
     def names(self):
         return {path.stem for path in self.directory.glob('*.json')}
 
-    @staticmethod
-    def report(removed, kept):
-        return removed, f'manager launch retention: removed={removed} kept_unverified={kept}\n'
+    def report(self, removed, kept):
+        return removed, f'manager {self.retention_class.label} retention: removed={removed} kept_unverified={kept}\n'
 
 
 class RetentionTests(Fixture):
@@ -331,6 +331,55 @@ class RetentionTests(Fixture):
         with patch('sys.stderr', Broken()):
             Manager.once(manager)
         self.assertEqual((accepted, self.names()), ([1], set()))
+
+
+class RunRetentionTests(Fixture):
+    """What differs for run files; the pass itself is the one tested above."""
+    retention_class = RunRetention
+
+    def write(self, *, state='closed', days=15, deadline=None, window=None, name=None, scope=(), **changes):
+        window, generation = window or self.window(days if deadline is None else deadline)
+        run = str(uuid.uuid4())
+        return self.raw(name or run, json.dumps({
+            'run': {'run_id': run, 'source_message_id': str(uuid.uuid4()), 'source_event_id': str(uuid.uuid4()), 'setup': {}},
+            'scope': {'window_id': window, 'window_generation': generation, 'broker_pid': GONE, 'broker_start': 1,
+                      **dict(scope)}, 'state': state, **changes}), days)
+
+    def test_only_closed_runs_older_than_14_days_go(self):
+        self.write()
+        kept = {self.write(days=13), self.write(days=400, deadline=13), self.write(state='open', days=400)}
+        self.assertEqual(self.whole_pass(), self.report(1, 0))
+        self.assertEqual(self.names(), kept)
+
+    def test_an_unfinished_window_or_a_live_broker_keeps_the_file(self):
+        me = process(os.getpid())
+        for state in ('active', 'draining', 'expired', 'reconciliation'):
+            self.write(window=self.window(15, state))
+        self.write(scope={'broker_pid': me['pid'], 'broker_start': me['start']})
+        self.assertEqual((self.whole_pass(), len(self.names())), ((0, ''), 5))
+
+    def test_unknown_or_foreign_files_stay_and_are_counted(self):
+        self.write(name=str(uuid.uuid4()))
+        self.write(state='archived')
+        self.write(extra=1)
+        self.write(scope={'broker_start': None})
+        self.write(window=(str(uuid.uuid4()), 1))
+        self.raw('truncated', '{')
+        self.raw('no-run', '{"run":null,"scope":{},"state":"closed"}')
+        self.assertEqual((self.whole_pass(), len(self.names())), (self.report(0, 7), 7))
+
+    def test_the_manager_tick_does_one_folder_at_a_time(self):
+        self.write()
+        launches = SimpleNamespace(entries=1, prune=lambda ledger: None)
+        manager = SimpleNamespace(closed=False, ledger=self.ledger, released_launch_windows=set(),
+                                  launcher=SimpleNamespace(children={}, retention=launches),
+                                  managed=SimpleNamespace(runs=SimpleNamespace(retention=self.retention)))
+        with redirect_stderr(io.StringIO()):
+            manager_launch_release.prune(manager)
+            self.assertEqual(len(self.names()), 1)
+            launches.entries = None
+            manager_launch_release.prune(manager)
+        self.assertEqual(self.names(), set())
 
 
 @unittest.skipUnless(os.geteuid() == 0, 'real custody needs root-owned files')
