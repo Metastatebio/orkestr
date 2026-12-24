@@ -33,11 +33,11 @@ const PATCHES = [
     // The library returns the whole message model. Chrome copies it only after this function has
     // returned, so one bad field in it fails the call although the message is out. That is the
     // likely, not proven, cause of the ProtocolError of 24 December 2026. The leaf reads only
-    // these plain values. The chat is the one in the message's ID, because its ACKs name that chat;
-    // like the library, take it as text or as an object.
+    // these plain values. The chat is the message's `to`, which its ACKs name too. The ID can name
+    // the same chat differently (phone number or @lid).
     file: 'Client.js',
     before: '38555755f0ca880acb7d0bcbeb85917e75c557d965513481259ddc2a8caeeed1',
-    after: '3cf81c005c2085ebdc6b98d156e372398bc20aa22a908bccb77f143478c11a73',
+    after: 'f8e9939059b08f4bb299e4921d42f312e77ad71bf260ee1c9fdee3a849c6dcce',
     changes: [
       [`                    options,
                 );
@@ -50,10 +50,9 @@ const PATCHES = [
                 );
                 if (!msg) return undefined;
                 const { id, to, ack } = msg;
-                const text = (wid) => typeof wid === 'string' ? wid : wid?._serialized || wid?.$1;
                 return {
                     id: { fromMe: id.fromMe, _serialized: id._serialized || id.$1 },
-                    to: text(id.remote) || text(to),
+                    to: typeof to === 'string' ? to : to?._serialized || to?.$1,
                     ack,
                 };
             },

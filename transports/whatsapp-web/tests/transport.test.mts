@@ -371,6 +371,21 @@ test('byte-exact send forwards raw ack values and reports acceptance separately'
   await transport.close();
 });
 
+test('a send and its later ACK join when the message ID names the chat differently', async () => {
+  const { core, provider, transport, ...fixture } = await setup();
+  await ready({ core, provider, transport, ...fixture });
+  const id = `true_777@lid_value_${ownId}`;
+  const split = message({ fromMe: true, to: scope.chat_id, id: { ...message().id, fromMe: true, remote: '777@lid', _serialized: id } });
+  provider.result = async () => split;
+  await transport.dispatch(send);
+  assert.deepEqual(core.reports.find(r => r.kind === 'receipt')?.result, { state: 'accepted', provider_message_id: id });
+  const observed = once(core, 'ack', { signal: AbortSignal.timeout(1000) });
+  provider.emit('message_ack', split, whatsapp.MessageAck.ACK_DEVICE);
+  assert.equal((await observed)[0].attempt_id, send.attempt_id);
+  assert.equal(provider.calls.length, 1);
+  await transport.close();
+});
+
 test('a pending send keeps its raw ID and only a positive async ack yields acceptance', async () => {
   const fixture = await setup();
   await ready(fixture);

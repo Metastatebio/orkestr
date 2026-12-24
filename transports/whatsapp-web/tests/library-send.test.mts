@@ -15,18 +15,18 @@ const library = createRequire(createRequire(import.meta.url).resolve('whatsapp-w
 const { LoadUtils } = createRequire(library.resolve('./src/Client.js'))('./util/Injected/Utils') as { LoadUtils: () => void };
 const plain = { sendSeen: false, linkPreview: false, parseVCards: false, ignoreQuoteErrors: false };
 
-interface Fixture { found?: boolean; resolves?: boolean; model?: 'complete' | 'throws' | 'deep'; requested?: string; filed?: string; remote?: 'object' | 'text' | 'missing' }
+interface Fixture { found?: boolean; resolves?: boolean; model?: 'complete' | 'throws' | 'deep'; requested?: string; filed?: string; keyChat?: string }
 
 /** The WhatsApp Web modules a send needs, as page code. */
-function pageCode({ found = false, resolves = true, model = 'complete', filed = chatId, remote = 'object' }: Fixture) {
+function pageCode({ found = false, resolves = true, model = 'complete', filed = chatId, keyChat = filed }: Fixture) {
   return `{
-    const options = ${JSON.stringify({ found, resolves, model, filed, remote, own })};
+    const options = ${JSON.stringify({ found, resolves, model, filed, keyChat, own })};
     globalThis.window = globalThis;
     globalThis.calls = { send: 0, lookup: 0 };
     class Wid { constructor(id) { this.$1 = id; } isLid() { return false; } isGroup() { return true; } isStatus() { return false; } }
     // Current WhatsApp Web builds keep the serialized key in $1.
-    class MsgKey { constructor(key) { Object.assign(this, { fromMe: true, remote: { object: key.to, text: options.filed }[options.remote], id: key.id });
-      this.$1 = ['true', key.to.$1, key.id, key.participant.$1].join('_'); }
+    class MsgKey { constructor(key) { Object.assign(this, { fromMe: true, remote: new Wid(options.keyChat), id: key.id });
+      this.$1 = ['true', options.keyChat, key.id, key.participant.$1].join('_'); }
       static async newId() { return '3EB0FIXTURE'; } }
     const chat = { id: new Wid(options.filed), groupMetadata: { isLidAddressingMode: true } };
     let stored;
@@ -75,7 +75,8 @@ function page(fixture: Fixture = {}) {
     },
   };
   return {
-    send: () => client.sendMessage(fixture.requested ?? chatId, 'fixture text', plain),
+    send: (content: unknown = 'fixture text', options = {}) =>
+      client.sendMessage(fixture.requested ?? chatId, content, { ...plain, ...options }),
     calls: () => {
       const { send, lookup } = runInContext('calls', context) as { send: number; lookup: number };
       return { send, lookup };
@@ -96,15 +97,22 @@ test('a sent message that the page cannot look up still returns its ID, from one
 test('a sent message returns only plain values', async () => {
   const sent = await page().send();
   assert.deepEqual(sent?.rawData, { id: { fromMe: true, _serialized: complete[2] }, to: chatId, ack: 0 });
-  for (const remote of ['text', 'missing'] as const) assert.deepEqual(facts(await page({ remote }).send()), complete, remote);
 });
 
-test('a message filed under another chat ID names that chat, so the leaf refuses it', async () => {
-  const phone = page({ requested: '4915@c.us', filed: '777@lid' });
-  assert.equal((await phone.send())?.to, '777@lid');
-  assert.deepEqual(phone.calls(), { send: 1, lookup: 0 });
-  const lid = page({ requested: '777@lid', filed: '777@lid' });
-  assert.deepEqual(facts(await lid.send()), [true, '777@lid', `true_777@lid_3EB0FIXTURE_${own}`, 0]);
+test('a sent message names the chat its ACKs name, also when its ID names that chat differently', async () => {
+  const phone = '4915@c.us';
+  for (const [content, options] of [
+    ['fixture text', {}],
+    [new whatsapp.MessageMedia('application/pdf', 'AAAA', 'fixture.pdf'), { caption: 'fixture text', sendMediaAsDocument: true }],
+  ] as const) {
+    const split = page({ requested: phone, filed: phone, keyChat: '777@lid' });
+    assert.deepEqual(facts(await split.send(content, options)), [true, phone, `true_777@lid_3EB0FIXTURE_${own}`, 0]);
+    assert.deepEqual(split.calls(), { send: 1, lookup: 0 });
+  }
+  // A message that went to another chat names that one, so the leaf refuses it.
+  const other = page({ requested: phone, filed: '777@lid' });
+  assert.equal((await other.send())?.to, '777@lid');
+  assert.deepEqual(other.calls(), { send: 1, lookup: 0 });
 });
 
 test('the lookup stays the fallback when the send call resolves to nothing', async () => {
