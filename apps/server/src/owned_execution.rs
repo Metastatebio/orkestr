@@ -1,51 +1,92 @@
 //! Explicit isolated acceptance composition. No HTTP configuration.
+#[path = "owned_execution/runs/admission.rs"]
 mod admission;
+#[path = "owned_execution/windows/beta_window.rs"]
 mod beta_window;
+#[path = "owned_execution/runs/provider_policy.rs"]
 mod provider_policy;
 pub(crate) use beta_window::WindowSetup;
+#[path = "owned_execution/setup/bootstrap.rs"]
 mod bootstrap;
+#[path = "owned_execution/runs/budget.rs"]
 mod budget;
+#[path = "owned_execution/claude_runs/claude.rs"]
 mod claude;
+#[path = "owned_execution/claude_runs/claude_continuation.rs"]
 mod claude_continuation;
+#[path = "owned_execution/setup/config.rs"]
 mod config;
 #[cfg(all(test, unix))]
+#[path = "owned_execution/setup/config_tests.rs"]
 mod config_tests;
+#[path = "owned_execution/deep/deep_slot_gates.rs"]
 pub(crate) mod deep_slot_gates;
+#[path = "owned_execution/deep/deep_slots.rs"]
 mod deep_slots;
 pub use deep_slot_gates::{
     set_quota_file as set_parallel_deep_quota_file, QUOTA_FILE_ENV as PARALLEL_DEEP_QUOTA_FILE_ENV,
 };
+#[path = "owned_execution/managed/desk_tools.rs"]
 mod desk_tools;
+#[path = "owned_execution/setup/directory.rs"]
 mod directory;
+#[path = "owned_execution/fast_runs/fast.rs"]
 mod fast;
+#[path = "owned_execution/fast_runs/fast_bootstrap.rs"]
 mod fast_bootstrap;
+#[path = "owned_execution/fast_runs/fast_continuity.rs"]
 mod fast_continuity;
+#[path = "owned_execution/fast_runs/fast_eligibility.rs"]
 mod fast_eligibility;
+#[path = "owned_execution/fast_runs/fast_pool.rs"]
 mod fast_pool;
+#[path = "owned_execution/fast_runs/fast_session.rs"]
 mod fast_session;
+#[path = "owned_execution/windows/group.rs"]
 mod group;
+#[path = "owned_execution/runs/host_pressure.rs"]
 mod host_pressure;
+#[path = "owned_execution/runs/inbox_wait.rs"]
 mod inbox_wait;
+#[path = "owned_execution/managed/managed_observation.rs"]
 mod managed_observation;
+#[path = "owned_execution/managed/managed_tools.rs"]
 mod managed_tools;
+#[path = "owned_execution/managed/native_attach.rs"]
 mod native_attach;
 pub use group::{ConfiguredExecutions, ExecutionTasks};
+#[path = "owned_execution/claude_runs/claude_fast.rs"]
 mod claude_fast;
+#[path = "owned_execution/supervision/liveness.rs"]
 mod liveness;
+#[path = "owned_execution/workers/retirement.rs"]
 mod retirement;
+#[path = "owned_execution/runs/run_status.rs"]
 mod run_status;
+#[path = "owned_execution/runs/session.rs"]
 mod session;
+#[path = "owned_execution/runs/steering.rs"]
 mod steering;
+#[path = "owned_execution/runs/stopping.rs"]
 mod stopping;
+#[path = "owned_execution/supervision/supervisor_heartbeat.rs"]
 mod supervisor_heartbeat;
+#[path = "owned_execution/supervision/supervisor_lease.rs"]
 mod supervisor_lease;
 #[cfg(all(test, unix))]
+#[path = "owned_execution/supervision/supervisor_lease_tests.rs"]
 mod supervisor_lease_tests;
+#[path = "owned_execution/windows/window_roles.rs"]
 mod window_roles;
+#[path = "owned_execution/windows/window_task.rs"]
 mod window_task;
+#[path = "owned_execution/workers/worker.rs"]
 mod worker;
+#[path = "owned_execution/workers/worker_continuation.rs"]
 mod worker_continuation;
+#[path = "owned_execution/workers/worker_retirement.rs"]
 mod worker_retirement;
+#[path = "owned_execution/setup/workspace.rs"]
 mod workspace;
 use config::Config;
 use orkestr_v2_application::runtime::{ProductionSupervisorConfig, ProductionTakeover};

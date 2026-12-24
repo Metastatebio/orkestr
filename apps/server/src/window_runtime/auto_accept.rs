@@ -125,5 +125,4 @@ impl Controller {
 }
 
 #[cfg(test)]
-#[path = "auto_accept_tests.rs"]
 mod tests;

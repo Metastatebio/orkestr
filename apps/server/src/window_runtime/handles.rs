@@ -160,5 +160,4 @@ impl Handles {
 }
 
 #[cfg(test)]
-#[path = "handle_tests.rs"]
 mod tests;

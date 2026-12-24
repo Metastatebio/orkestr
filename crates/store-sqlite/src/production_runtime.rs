@@ -32,6 +32,7 @@ pub(crate) use execution_window::{
     restorable_key, restore_withdrawn_continuation, restore_withdrawn_intent, Restore,
 };
 #[cfg(test)]
+#[path = "production_runtime/fixtures/historical_guard_fixture.rs"]
 mod historical_guard_fixture;
 pub use execution_window::{
     ClosedExecutionWindowRetirement, ExecutionWindowBootstrap, ExecutionWindowCredential,
@@ -39,32 +40,47 @@ pub use execution_window::{
     StrandedExecutionWindow, StrandedExecutionWindowPlan, EXECUTION_WINDOW_BASE_LIFETIME_MS,
     EXECUTION_WINDOW_CLEANUP_MS, EXECUTION_WINDOW_MAX_LIFETIME_MS,
 };
+#[path = "production_runtime/acceptance_flow/acceptance.rs"]
 mod acceptance;
+#[path = "production_runtime/acceptance_flow/auto_acceptance.rs"]
 mod auto_acceptance;
 pub use auto_acceptance::auto_accept_request_key;
 #[cfg(all(test, unix))]
+#[path = "production_runtime/acceptance_flow/acceptance_process_tests.rs"]
 mod acceptance_process_tests;
 #[cfg(test)]
+#[path = "production_runtime/acceptance_flow/acceptance_tests.rs"]
 mod acceptance_tests;
+#[path = "production_runtime/acceptance_flow/accepted_results.rs"]
 mod accepted_results;
 pub(crate) use accepted_results::{
     accepted_question_sources, accepted_quote, ACCEPTED_RESULT_EVIDENCE,
 };
 #[cfg(test)]
+#[path = "production_runtime/acceptance_flow/accepted_results_tests.rs"]
 mod accepted_results_tests;
+#[path = "production_runtime/acceptance_flow/admission.rs"]
 mod admission;
+#[path = "production_runtime/stopping/cancellation.rs"]
 mod cancellation;
 #[cfg(test)]
+#[path = "production_runtime/stopping/cancellation_tests.rs"]
 mod cancellation_tests;
+#[path = "production_runtime/authority/claude_identity.rs"]
 mod claude_identity;
+#[path = "production_runtime/records/run_updates.rs"]
 mod run_updates;
 pub(crate) use run_updates::update_quote;
 #[cfg(test)]
+#[path = "production_runtime/records/run_updates_tests.rs"]
 mod run_updates_tests;
 pub use claude_identity::ClaudeProcessInitialization;
+#[path = "production_runtime/authority/capability.rs"]
 mod capability;
 pub use capability::{ConsumedProviderDispatch, ExecutionConsumption};
+#[path = "production_runtime/authority/desk_login.rs"]
 mod desk_login;
+#[path = "production_runtime/authority/managed_operation.rs"]
 mod managed_operation;
 pub use desk_login::DeskLoginSetup;
 pub use desk_login::{CompletedDeskLogin, DeskLoginOutcome};
@@ -77,55 +93,86 @@ pub use managed_operation::{
     ManagedOperationRenewal, ManagedOperationRequest, ManagedOperationSetup,
     NativeWorkerAvailability, NativeWorkerCall, NativeWorkerObservation,
 };
+#[path = "production_runtime/deep_lane/deep_groups.rs"]
 pub(crate) mod deep_groups;
 pub use deep_groups::{DEFAULT_DEEP_BURST_QUIET_MS, MAX_DEEP_BURST_QUIET_MS};
+#[path = "production_runtime/deep_lane/continuation_groups.rs"]
 mod continuation_groups;
 #[cfg(test)]
+#[path = "production_runtime/deep_lane/deep_groups_tests.rs"]
 mod deep_groups_tests;
+#[path = "production_runtime/authority/dispatch.rs"]
 mod dispatch;
+#[path = "production_runtime/authority/dispatch_authority.rs"]
 mod dispatch_authority;
+#[path = "production_runtime/fast_lane/failed_fast_setup.rs"]
 mod failed_fast_setup;
+#[path = "production_runtime/fast_lane/fast.rs"]
 mod fast;
+#[path = "production_runtime/fast_lane/fast_continuity.rs"]
 mod fast_continuity;
+#[path = "production_runtime/fast_lane/fast_digest.rs"]
 mod fast_digest;
+#[path = "production_runtime/fast_lane/fast_rules.rs"]
 pub(crate) mod fast_rules;
 pub use fast_rules::{FAST_INPUT_BUDGET, FAST_NOTE_RESERVE};
+#[path = "production_runtime/fast_lane/fast_slots.rs"]
 mod fast_slots;
+#[path = "production_runtime/deep_lane/parallel_deep.rs"]
 pub(crate) mod parallel_deep;
+#[path = "production_runtime/acceptance_flow/web_rules.rs"]
 mod web_rules;
 pub use fast_slots::MAX_AUXILIARY_FAST_SLOTS;
 pub use parallel_deep::MAX_PARALLEL_DEEP_SLOTS;
+#[path = "production_runtime/deep_lane/parallel_deep_turns.rs"]
 mod parallel_deep_turns;
 pub use parallel_deep_turns::{PARALLEL_DEEP_DEFAULT_EFFORT, PARALLEL_DEFER};
+#[path = "production_runtime/release_cut/cut_release.rs"]
 pub(crate) mod cut_release;
+#[path = "production_runtime/release_cut/cut_release_note.rs"]
 mod cut_release_note;
+#[path = "production_runtime/release_cut/cut_timer_retry.rs"]
 pub(crate) mod cut_timer_retry;
+#[path = "production_runtime/fencing/fence.rs"]
 mod fence;
+#[path = "production_runtime/inputs/held_inputs.rs"]
 mod held_inputs;
 pub(crate) use held_inputs::UNHELD_INPUT;
+#[path = "production_runtime/stopping/native_attach_note.rs"]
 mod native_attach_note;
+#[path = "production_runtime/inputs/retired_inputs.rs"]
 pub(crate) mod retired_inputs;
+#[path = "production_runtime/inputs/stale_inputs.rs"]
 mod stale_inputs;
+#[path = "production_runtime/stopping/stop_origin.rs"]
 pub(crate) mod stop_origin;
 pub use cut_release::{
     CutCandidate, CutPassRule, CutReleasePass, ReleasedHold, CUT_RELEASE_SLACK_MS,
     CUT_TIMER_TOO_LATE,
 };
 #[cfg(test)]
+#[path = "production_runtime/release_cut/cut_release_tests.rs"]
 mod cut_release_tests;
+#[path = "production_runtime/inputs/superseded_source.rs"]
 mod superseded_source;
 pub use fast::FastAdmissionInput;
+#[path = "production_runtime/fast_lane/fast_source.rs"]
 mod fast_source;
 pub use fast_source::FastSource;
+#[path = "production_runtime/fencing/inspection.rs"]
 pub(crate) mod inspection;
+#[path = "production_runtime/fencing/leases.rs"]
 mod leases;
+#[path = "production_runtime/fencing/running_renewal.rs"]
 mod running_renewal;
 pub use running_renewal::{
     RenewalRefusalInfo, RenewalStage, RunLeaseTransition, RunRenewalAuthority,
 };
+#[path = "production_runtime/records/metadata.rs"]
 mod metadata;
 #[cfg(all(target_os = "linux", target_pointer_width = "64"))]
 mod workspace;
+#[path = "production_runtime/records/writer.rs"]
 mod writer;
 #[cfg(all(target_os = "linux", target_pointer_width = "64"))]
 pub(crate) use workspace::Registry as WorkspaceRegistry;
@@ -139,42 +186,65 @@ pub use workspace::{
     WorkspaceInstallation, WorkspaceLaunch, WorkspaceLaunchConsumption, WorkspaceLaunchReservation,
     WorkspaceLaunchReservationResult, WorkspaceOperatorAllowlist,
 };
+#[path = "production_runtime/evidence/model_evidence.rs"]
 mod model_evidence;
 #[cfg(test)]
+#[path = "production_runtime/evidence/model_evidence_tests.rs"]
 mod model_evidence_tests;
 #[cfg(test)]
+#[path = "production_runtime/evidence/model_migration_tests.rs"]
 mod model_migration_tests;
 #[cfg(test)]
+#[path = "production_runtime/evidence/observation_tests.rs"]
 mod observation_tests;
+#[path = "production_runtime/evidence/observations.rs"]
 mod observations;
 #[cfg(test)]
+#[path = "production_runtime/records/payload_migration_tests.rs"]
 mod payload_migration_tests;
 #[cfg(test)]
+#[path = "production_runtime/records/payload_tests.rs"]
 mod payload_tests;
+#[path = "production_runtime/records/payloads.rs"]
 mod payloads;
+#[path = "production_runtime/evidence/plan_evidence.rs"]
 mod plan_evidence;
 pub use metadata::{BoundSessionMetadata, ReadySessionTransition};
 #[cfg(all(test, unix))]
+#[path = "production_runtime/fixtures/process_tests.rs"]
 mod process_tests;
+#[path = "production_runtime/retirement_flow/readiness.rs"]
 mod readiness;
+#[path = "production_runtime/retirement_flow/recovery.rs"]
 mod recovery;
 #[cfg(test)]
+#[path = "production_runtime/retirement_flow/recovery_tests.rs"]
 mod recovery_tests;
+#[path = "production_runtime/records/resume_metadata.rs"]
 mod resume_metadata;
+#[path = "production_runtime/retirement_flow/retirement.rs"]
 mod retirement;
 #[cfg(test)]
+#[path = "production_runtime/retirement_flow/retirement_tests.rs"]
 mod retirement_tests;
+#[path = "production_runtime/records/status.rs"]
 mod status;
+#[path = "production_runtime/records/status_projection.rs"]
 mod status_projection;
 pub use execution_window::{
     ConversationStatusSnapshot, LiveMapConversationSnapshot, WindowQueueSnapshot,
 };
 pub(crate) use status_projection::QUEUE_INTENT;
+#[path = "production_runtime/stopping/stop.rs"]
 mod stop;
+#[path = "production_runtime/stopping/stopped_metadata.rs"]
 mod stopped_metadata;
+#[path = "production_runtime/retirement_flow/terminal_restart.rs"]
 mod terminal_restart;
+#[path = "production_runtime/retirement_flow/terminal_retirement.rs"]
 mod terminal_retirement;
 mod worker;
+#[path = "production_runtime/authority/worker_discovery.rs"]
 mod worker_discovery;
 mod worker_tasks;
 pub use worker::*;
@@ -182,14 +252,20 @@ pub use worker_tasks::WorkerTaskClaim;
 mod agent_timers;
 pub(crate) use agent_timers::{agent_grant_turn, agent_has_ledger_read};
 #[cfg(test)]
+#[path = "production_runtime/fixtures/ledger_fixture.rs"]
 pub(crate) mod ledger_fixture;
+#[path = "production_runtime/timers/ledger_system.rs"]
 mod ledger_system;
 mod local_files;
 mod thread_asks;
 pub(crate) use thread_asks::unavailable_conversation;
+#[path = "production_runtime/timers/timer_issuer.rs"]
 mod timer_issuer;
+#[path = "production_runtime/timers/timer_schedule.rs"]
 mod timer_schedule;
+#[path = "production_runtime/timers/timer_supervisor.rs"]
 mod timer_supervisor;
+#[path = "production_runtime/timers/timer_window.rs"]
 mod timer_window;
 mod whatsapp_egress;
 pub use ledger_system::LedgerSystemTick;
@@ -211,13 +287,16 @@ mod capability_registry_invocation_tests;
 #[path = "capability/capability_registry/view_tests.rs"]
 mod capability_registry_view_tests;
 #[cfg(test)]
+#[path = "production_runtime/stopping/native_attach_stop_tests.rs"]
 mod native_attach_stop_tests;
 #[cfg(test)]
 #[path = "source/source_receipts/tests.rs"]
 mod source_receipt_tests;
 #[cfg(test)]
+#[path = "production_runtime/stopping/stop_tests.rs"]
 mod stop_tests;
 #[cfg(feature = "fixture-test-controls")]
+#[path = "production_runtime/fixtures/test_controls.rs"]
 pub(crate) mod test_controls;
 #[cfg(test)]
 mod tests;
@@ -414,14 +493,18 @@ impl Context {
 }
 
 #[cfg(test)]
+#[path = "production_runtime/stopping/stop_progress_tests.rs"]
 mod stop_progress_tests;
 
 #[cfg(test)]
+#[path = "production_runtime/authority/claude_identity_tests.rs"]
 mod claude_identity_tests;
 
 mod steering;
 pub use steering::*;
 
+#[path = "production_runtime/fencing/fence_reason.rs"]
 mod fence_reason;
+#[path = "production_runtime/records/metadata_diagnostics.rs"]
 mod metadata_diagnostics;
 pub use metadata_diagnostics::MetadataFenceDiagnostics;
