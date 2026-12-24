@@ -26,7 +26,7 @@ use crate::whatsapp::egress::recovery::observe::{Observation, Outcome};
 use crate::whatsapp::egress::recovery::{self, InputState};
 use crate::whatsapp::egress::relay::{self, ChunkInput, Delivery, Entry};
 pub use effects::{Effects, StoreEffects};
-use orkestr_v2_contracts::InputAuthor;
+use orkestr_v2_contracts::{InputAuthor, MessageId};
 use orkestr_v2_store_sqlite::whatsapp_egress::EXPIRED_RETIREMENT;
 use serde_json::json;
 use std::collections::{BTreeMap, BTreeSet};
@@ -113,6 +113,39 @@ fn view_error(error: super::ViewError) -> recovery::CoreError {
     }
 }
 
+/// A message behind `first` that waited too long for its turn. It closes with
+/// its own notice, whatever still holds the first one: a window nobody can
+/// close would keep every later message without a word.
+async fn expired_behind<V: CoreView, E: Effects>(
+    pass: &Pass<'_, V>,
+    state: &State,
+    effects: &mut E,
+    first: usize,
+) -> Result<Option<usize>, ObserverError> {
+    let cutoff_ms = pass.now_ms - (pass.binding.policy.max_input_age_s * 1000.0) as i64;
+    for (index, row) in state.rows.iter().enumerate().skip(first + 1) {
+        if row.phase == "completed" {
+            continue;
+        }
+        let Some(evidence) = pass.view.whatsapp_recovery(&row.remote_id).await? else {
+            continue;
+        };
+        let mut waiting = row.clone();
+        restore::apply(&mut waiting, &evidence, pass.ledger);
+        let Some(latest) = evidence.attempts.last() else {
+            continue;
+        };
+        if waiting.phase == "waiting_for_window"
+            && (latest.retirement.as_deref() == Some(EXPIRED_RETIREMENT)
+                || (restore::pending_expired(&evidence, cutoff_ms)
+                    && effects.expire(&latest.message_id, cutoff_ms).await?))
+        {
+            return Ok(Some(index));
+        }
+    }
+    Ok(None)
+}
+
 /// One pass of the notice slice.
 pub async fn step_with<V: CoreView, E: Effects>(
     pass: &Pass<'_, V>,
@@ -129,9 +162,12 @@ pub async fn step_with<V: CoreView, E: Effects>(
             row.phase = "completed".into();
         }
     }
-    let Some(index) = state.rows.iter().position(|r| r.phase != "completed") else {
+    let Some(first) = state.rows.iter().position(|r| r.phase != "completed") else {
         return Ok(Vec::new());
     };
+    let index = expired_behind(pass, state, effects, first)
+        .await?
+        .unwrap_or(first);
     if let Some(admission) = state
         .admissions
         .iter()
@@ -224,6 +260,12 @@ pub async fn step_with<V: CoreView, E: Effects>(
         };
         (outcome, std::mem::take(&mut recovery_pass.exports))
     };
+    // Recovery found it closable; the retirement itself commits with the notice.
+    let closing =
+        matches!(&outcome, Outcome::Refused(reason) if reason == notices::RELEASE_UNANSWERED)
+            .then(|| head.intake_message().and_then(|id| id.parse().ok()))
+            .flatten()
+            .map(MessageId);
     let mut actions = Vec::new();
     for export in &exports {
         let rendered = match state.local_inputs.get(&export.input_id) {
@@ -237,7 +279,13 @@ pub async fn step_with<V: CoreView, E: Effects>(
             .ledger
             .contains(output.kind.id, &output.export_id.to_string())
         {
-            actions.push(Action::queue(output));
+            actions.push(match (&closing, output.kind.id) {
+                (Some(message), "refusal_notice") => Action::Close {
+                    output,
+                    message: message.clone(),
+                },
+                _ => Action::queue(output),
+            });
         }
     }
     if head.phase == "queued" && head.intake.is_none() {

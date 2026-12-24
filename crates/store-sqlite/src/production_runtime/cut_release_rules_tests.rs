@@ -365,3 +365,154 @@ async fn an_older_owner_stop_does_not_cover_a_later_cuts_input() {
     let _ = boundary(&case, first).await;
     case.finish().await;
 }
+
+/// A WhatsApp message of Core's intake with the intent Core queues for it.
+async fn whatsapp_input(case: &LedgerCase, c: &ConversationId, name: &str) -> Uuid {
+    let key = format!("whatsapp-ingress:{}", name.repeat(64));
+    let message = case
+        .message(
+            c,
+            &key,
+            &format!("Says {name}"),
+            Some(InputAuthor::Owner),
+            true,
+        )
+        .await;
+    let request = ExecutionWindowRequest {
+        request_key: format!("{key}:window"),
+        input_message_id: MessageId(message),
+        input_event_id: EventId(event_of(case, message).await.parse().unwrap()),
+        input_request_key: key,
+        expected_generation: 0,
+        window_id: None,
+        predecessor_window_id: None,
+    };
+    case.store()
+        .enqueue_execution_window_authenticated(case.browser(), c, &request)
+        .await
+        .unwrap();
+    message
+}
+
+async fn sql(case: &LedgerCase, statement: &str, message: Uuid) {
+    sqlx::query(statement)
+        .bind(message.to_string())
+        .execute(&case.store().pool)
+        .await
+        .unwrap();
+}
+
+/// Every window of the first message failed to open, so its intent is
+/// dispatched to a closed one when the release cut holds it. The second one's
+/// intent is withdrawn under the hold. Both run, in order.
+#[tokio::test]
+async fn whatsapp_messages_no_window_ever_ran_for_run_after_the_release() {
+    let (case, c, run) = busy().await;
+    let failed = whatsapp_input(&case, &c, "a").await;
+    let withdrawn = whatsapp_input(&case, &c, "b").await;
+    let window = Uuid::new_v4();
+    let pool = &case.store().pool;
+    let mut db = pool.acquire().await.unwrap();
+    // The archived failure of a window nothing else of this test needs.
+    sqlx::query("PRAGMA foreign_keys=OFF")
+        .execute(&mut *db)
+        .await
+        .unwrap();
+    sqlx::query("INSERT INTO execution_window_open_failure_inputs(event_id,failure_id,window_id,owner_id,conversation_id,request_key,semantic_digest,message_id,input_request_key,receipt_json)
+         SELECT event_id,?2,?3,owner_id,conversation_id,request_key,semantic_digest,message_id,input_request_key,'{}' FROM execution_window_queue WHERE message_id=?1")
+        .bind(failed.to_string()).bind(Uuid::new_v4().to_string()).bind(window.to_string())
+        .execute(&mut *db).await.unwrap();
+    sqlx::query(
+        "UPDATE execution_window_queue SET state='dispatched',window_id=?2 WHERE message_id=?1",
+    )
+    .bind(failed.to_string())
+    .bind(window.to_string())
+    .execute(&mut *db)
+    .await
+    .unwrap();
+    sqlx::query("PRAGMA foreign_keys=ON")
+        .execute(&mut *db)
+        .await
+        .unwrap();
+    drop(db);
+    case.stop_turn(&c, &release_key(run), Cut::Guarded).await;
+    let cut = boundary(&case, run).await;
+    let (key, _) = intent(&case, withdrawn).await;
+    case.store()
+        .withdraw_queued_execution_window_authenticated(
+            case.browser(),
+            &c,
+            &key,
+            QueuedWindowWithdrawal::InputUnavailable,
+        )
+        .await
+        .unwrap();
+
+    let released = pass(&case, &cut, false).await;
+    assert_eq!(messages(&released), ids(&[failed, withdrawn]));
+    let (retry, state) = intent(&case, failed).await;
+    assert!(
+        retry.ends_with(":window:retry1") && state == "queued",
+        "{retry} {state}"
+    );
+    assert_eq!(intent(&case, withdrawn).await, (key, "queued".into()));
+    assert!(!held(&case, failed).await && !held(&case, withdrawn).await);
+    case.finish().await;
+}
+
+/// A message the closed window had taken cannot get a second window. The cut
+/// pass lets the later ones go ahead and leaves it to the WhatsApp recovery,
+/// which retires it together with its notice.
+#[tokio::test]
+async fn a_joined_whatsapp_message_is_left_to_the_recovery() {
+    let (case, c, run) = busy().await;
+    let joined = whatsapp_input(&case, &c, "a").await;
+    let later = whatsapp_input(&case, &c, "b").await;
+    case.stop_turn(&c, &release_key(run), Cut::Guarded).await;
+    let cut = boundary(&case, run).await;
+    sql(
+        &case,
+        "DELETE FROM execution_window_queue WHERE message_id=?",
+        joined,
+    )
+    .await;
+    assert!(pass(&case, &cut, false).await.released.is_empty());
+    let over = case
+        .store()
+        .release_cut_holds(&cut, rule(false, true), &HashSet::new(), 50)
+        .await
+        .unwrap();
+    assert_eq!(messages(&over), ids(&[later]));
+    assert_eq!(over.skipped[0].message_id, joined.to_string());
+    assert_eq!(over.remaining, 0);
+    assert!(held(&case, joined).await);
+    let state = |message: Uuid| {
+        let pool = case.store().pool.clone();
+        async move {
+            sqlx::query_scalar::<_, String>("SELECT state FROM reasoning_inbox WHERE message_id=?")
+                .bind(message.to_string())
+                .fetch_one(&pool)
+                .await
+                .unwrap()
+        }
+    };
+    assert_eq!(
+        state(joined).await,
+        "queued",
+        "not retired without a notice"
+    );
+    let closable = |message: Uuid| {
+        let (store, c) = (case.store().clone(), c.clone());
+        let browser = case.browser().to_owned();
+        async move {
+            store
+                .cut_input_closable(&browser, &c, &MessageId(message))
+                .await
+                .unwrap()
+        }
+    };
+    assert!(closable(joined).await);
+    assert_eq!(state(joined).await, "queued", "asking writes nothing");
+    assert!(!closable(later).await, "released: it runs");
+    case.finish().await;
+}

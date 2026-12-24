@@ -161,6 +161,9 @@ class Core:
         if method == "POST" and path.startswith("/inputs/") and path.endswith("/retire"):
             message_id = path.split("/")[2]
             outcome = state.get("retire", {}).get(message_id, 409)
+            # "retired_by_cut": Core's cut pass did; only its key gets the receipt.
+            if outcome == "retired_by_cut":
+                outcome = "retired" if body["request_key"].startswith("cut-pass:") else 409
             if outcome == "retired":
                 return 201, {"retirement_id": ident(0x66666666, int(message_id[-4:], 16)), "message_id": message_id,
                              "event_id": ident(0x77777777, int(message_id[-4:], 16)),
@@ -480,6 +483,9 @@ def closed(n=1, deadline=None):
     return window(n, "closed", deadline)
 
 
+# The hold of a release cut: its run and its Stop.
+HELD_BY_RELEASE = {"boundary_run_id": run(8), "boundary_event_id": ident(0x88888888, 8)}
+
 TIMELINES = [
     # --- deep_terminal: a started run is never retried -----------------------
     dict(name="deep_failed_capacity_owner", kind="observe", binding=dict(owner_only=True, recent=["tr"]),
@@ -526,27 +532,30 @@ TIMELINES = [
          rows=[row()],
          steps=[dict(at=0, deep=deep(1, "stopped"), core=dict(window=closed(),
                                                                held={message(1): {"boundary_run_id": run(7)}}))]),
-    dict(name="release_hold_retired_silent", kind="observe", binding=dict(release=True),
+    dict(name="release_hold_started_closes_with_notice", kind="observe", binding=dict(release=True),
          rows=[row()],
          steps=[dict(at=0, deep=deep(1, "stopped"),
-                     core=dict(window=closed(), held={message(1): {"boundary_run_id": run(8)}},
-                               released=[run(8)], retire={message(1): "retired"}))]),
-    dict(name="release_hold_already_retired", kind="observe", binding=dict(release=True),
+                     core=dict(window=closed(), held={message(1): HELD_BY_RELEASE}, released=[run(8)]))]),
+    dict(name="release_hold_asks_to_send_again", kind="observe", binding=dict(release=True),
          rows=[row()],
-         steps=[dict(at=0, deep=deep(1, "stopped"),
-                     core=dict(window=closed(), held={message(1): {"boundary_run_id": run(8)}},
-                               released=[run(8)]))]),
-    dict(name="release_hold_queued_waits_then_closes", kind="observe", binding=dict(release=True),
+         steps=[dict(at=at, core=dict(window=closed(), held={message(1): HELD_BY_RELEASE},
+                                      released=[run(8)], retire={message(1): "retired"}))
+                for at in (0, 31, 61, 430, 431, 461, 462)]),
+    dict(name="release_hold_retired_by_the_cut_asks_to_send_again", kind="observe", binding=dict(release=True),
          rows=[row()],
-         steps=[dict(at=0, deep=deep(1, "stopped"),
-                     core=dict(window=closed(), held={message(1): {"boundary_run_id": run(8)}},
-                               released=[run(8)], queue=[{"input_event_id": event(1), "state": "queued"}])),
-                dict(at=599, deep=deep(1, "stopped"),
-                     core=dict(window=closed(), held={message(1): {"boundary_run_id": run(8)}},
-                               released=[run(8)], queue=[{"input_event_id": event(1), "state": "queued"}])),
-                dict(at=600, deep=deep(1, "stopped"),
-                     core=dict(window=closed(), held={message(1): {"boundary_run_id": run(8)}},
-                               released=[run(8)], queue=[{"input_event_id": event(1), "state": "queued"}]))]),
+         steps=[dict(at=at, core=dict(window=closed(), held={message(1): HELD_BY_RELEASE},
+                                      released=[run(8)], retire={message(1): "retired_by_cut"}))
+                for at in (0, 31, 61, 461, 462)]),
+    dict(name="release_hold_still_core_owned_never_asks_to_send_again", kind="observe", binding=dict(release=True),
+         rows=[row()],
+         steps=[dict(at=at, core=dict(window=closed(), held={message(1): HELD_BY_RELEASE}, released=[run(8)]))
+                for at in (0, 31, 61, 461, 659, 661, 662)]),
+    dict(name="release_hold_queued_is_never_retired", kind="observe", binding=dict(release=True),
+         rows=[row()],
+         steps=[dict(at=at, core=dict(window=closed(), held={message(1): HELD_BY_RELEASE}, released=[run(8)],
+                                      retire={message(1): "retired"},
+                                      queue=[{"input_event_id": event(1), "state": "queued"}]))
+                for at in (0, 31, 61, 461, 659, 661)]),
     # --- refuse_orphaned: guarded re-admission ---------------------------------
     dict(name="setup_failed_retried_until_exhausted", kind="observe", binding=dict(recent=["de"]),
          rows=[row(role="member", text=DE, intake_text=DE)],
@@ -664,6 +673,13 @@ TIMELINES = [
                                                                   "namespace": "n", "claim_id": "c",
                                                                   "window": "queued"})),
                 dict(at=130, core=dict(window=closed()))]),
+    dict(name="timer_retired_by_a_cut_closes_silently", kind="observe",
+         rows=[row(origin="timer", timer={"label": "Report"}, role=None, admitted_at=T0, queued_at=None)],
+         steps=[dict(at=at, core=dict(window=closed(), timer_row={"message_id": message(1), "event_id": event(1),
+                                                                 "sequence": 100, "request_key": "timer:x",
+                                                                 "namespace": "n", "claim_id": "c", "held": True,
+                                                                 "window": "dispatched"}))
+                for at in (0, 61, 62)]),
     dict(name="timer_deep_failed_interrupted", kind="observe",
          rows=[row(origin="timer", timer={"label": ""}, role=None, admitted_at=T0, queued_at=None)],
          steps=[dict(at=0, deep=deep(1, "failed", "provider"), core=dict(window=closed()))]),

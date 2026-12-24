@@ -9,8 +9,9 @@ use super::observe::reset;
 use super::state::{object, InputState};
 use super::{
     field, int, text, CoreView, Flow, Journal, Pass, Stop, ENDED_CONFIRM_S,
-    LEGACY_CONTINUED_MARGIN_S, MAX_AGE_S, RETIRE_WAIT_S, RETRY_BACKOFF_S,
+    LEGACY_CONTINUED_MARGIN_S, MAX_AGE_S, RELEASE_HOLD_WAIT_S, RETIRE_WAIT_S, RETRY_BACKOFF_S,
 };
+use crate::whatsapp::egress::notices::RELEASE_UNANSWERED;
 use serde_json::{json, Value};
 
 /// Whether a Deep run of the input exists or may have acted.
@@ -135,19 +136,7 @@ impl<C: CoreView> Pass<'_, C> {
         };
         if let Hold::Held(boundary) = hold {
             if self.released(boundary.as_deref()).await {
-                if self.queued_for(data).await? != WindowRequest::NotQueued {
-                    return self.wait_or_close(data, reason, "release_hold_queued");
-                }
-                if let Some(message) = data.intake_message().map(str::to_owned) {
-                    self.retire(
-                        &message,
-                        "adapter-release-close:",
-                        "adapter_closed_release_hold",
-                    )
-                    .await?;
-                }
-                self.finish_silently(data, "held").await;
-                return Ok(true);
+                return self.recover_release_hold(data, reason, started).await;
             }
             self.finish_silently(data, "held").await;
             return Ok(true);
@@ -232,6 +221,41 @@ impl<C: CoreView> Pass<'_, C> {
         }
         self.readmit(data, "automatic", reason).await;
         Ok(true)
+    }
+
+    /// `recovery.recover_release_hold`: a release cut held the input. Core
+    /// puts it back in line within minutes (`cut_release`). One that was in the
+    /// closed window cannot run again: the chat is asked to send it again, but
+    /// only once Core can prove that the original never runs.
+    async fn recover_release_hold(
+        &mut self,
+        data: &mut InputState,
+        reason: &str,
+        started: Started,
+    ) -> Flow<bool> {
+        if started == Started::Yes {
+            data.retry_withheld = Some("run_started".into());
+            return Err(Stop::Refused(reason.to_owned()));
+        }
+        let since = self.since(data, |d| &mut d.retry_wait_since);
+        if self.now - since < RELEASE_HOLD_WAIT_S {
+            return Ok(true);
+        }
+        if self.queued_for(data).await? == WindowRequest::NotQueued {
+            let Some(message) = data.intake_message().map(str::to_owned) else {
+                return Err(Stop::Refused(reason.to_owned()));
+            };
+            match self.core.closable(&message).await {
+                Ok(true) => return Err(Stop::Refused(RELEASE_UNANSWERED.to_owned())),
+                Err(error) if error.transient() => return Err(Stop::Core(error)),
+                Ok(false) | Err(_) => {}
+            }
+        }
+        if self.now - since >= RETIRE_WAIT_S {
+            // It may still run: the notice must not ask for it again.
+            data.retry_withheld = Some("core_owns_input".into());
+        }
+        self.wait_or_close(data, reason, "release_hold")
     }
 
     /// `recovery.wait_or_close`: wait while Core may still run the input

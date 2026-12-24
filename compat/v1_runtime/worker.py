@@ -1176,6 +1176,9 @@ class Worker:
                 data["phase"] = "waiting_for_timer_retry"
             self.ledger.save(data)
             return True
+        if timer_cut_hold.never_runs(self, data):
+            self.ledger.finish_silently(data, "held")
+            return True
         return recovery.recover(self, data, "timer_window_ended_without_run")
 
     def role_status(self, data, role, ids):

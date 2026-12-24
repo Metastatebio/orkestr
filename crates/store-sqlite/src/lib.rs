@@ -93,6 +93,7 @@ mod production_runtime;
 pub use production_runtime::MetadataFenceDiagnostics;
 pub use production_runtime::{
     CutCandidate, CutPassRule, CutReleasePass, ReleasedHold, CUT_RELEASE_SLACK_MS,
+    CUT_TIMER_TOO_LATE,
 };
 mod runtime;
 pub use production_runtime::DeskLoginSetup;

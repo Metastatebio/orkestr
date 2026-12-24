@@ -78,7 +78,8 @@ pub fn note_runs(
 /// `since_ms`, or was not watched all that time; `None` when nothing answers
 /// it any more. The time of the message never decides: it stays awaited while
 /// it waits for its turn or a run of it works, and an accepted answer goes out
-/// unless it is itself older than the limit.
+/// however old it is: Core may have been down since. What was sent already is
+/// known by its send identity, and what Legacy answered by the switch.
 pub async fn still_awaited<V: CoreView>(
     pass: &Pass<'_, V>,
     message: &str,
@@ -90,10 +91,7 @@ pub async fn still_awaited<V: CoreView>(
     let Some(state) = pass.view.answer_state(message).await? else {
         return Ok(None);
     };
-    let recent = state
-        .accepted_ms
-        .is_some_and(|at| pass.now_ms.saturating_sub(at) <= ANSWER_MAX_MS);
-    Ok((state.waiting || state.live || recent).then_some(state.runs))
+    Ok((state.waiting || state.live || state.accepted).then_some(state.runs))
 }
 
 /// The Deep status of each run Core knows (`GET /execution?run_id=`).

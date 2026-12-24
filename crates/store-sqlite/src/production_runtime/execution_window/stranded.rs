@@ -116,6 +116,7 @@ use worker::{descendants_clear_except, failed_worker, Fail};
 mod commit;
 #[path = "stranded_continuation.rs"]
 mod continuation;
+pub(crate) use continuation::requeue_whatsapp;
 #[path = "stranded_lapse.rs"]
 mod lapse;
 #[path = "stranded_released_resume.rs"]

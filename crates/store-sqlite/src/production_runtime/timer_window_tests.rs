@@ -1,6 +1,7 @@
 use super::*;
 use crate::history_import::timers::{authority::DurableTimerEnable, *};
 use crate::production_runtime::tests::{config, ready, setup, Case};
+use orkestr_v2_application::IntakeStore;
 use orkestr_v2_contracts::{ConversationId, ExecutionWindowRequest};
 
 #[tokio::test]
@@ -613,6 +614,101 @@ mod retry {
             .fetch_one(&f.store.pool)
             .await
             .unwrap()
+    }
+
+    /// A window for message A fails to open while message B waits. A keeps its
+    /// place and goes first in the next window, at most three times.
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn a_message_whose_window_failed_to_open_stays_ahead_of_the_next_one() {
+        let f = setup().await;
+        let browser = "synthetic-browser-message-order";
+        f.store.save_session(browser, &f.owner).await.unwrap();
+        ready(&f).await;
+        let mut requests = Vec::new();
+        for name in ["a", "b"] {
+            let key = format!("whatsapp-ingress:{}", name.repeat(64));
+            let receipt = f
+                .store
+                .admit(
+                    &f.owner,
+                    &f.conversation,
+                    &orkestr_v2_contracts::MessageInput {
+                        client_message_id: key.clone(),
+                        text: format!("Message {name}"),
+                    },
+                )
+                .await
+                .unwrap()
+                .receipt;
+            let request = ExecutionWindowRequest {
+                request_key: format!("{key}:window"),
+                input_message_id: receipt.message_id,
+                input_event_id: receipt.event_id,
+                input_request_key: key,
+                expected_generation: 0,
+                window_id: None,
+                predecessor_window_id: None,
+            };
+            f.store
+                .enqueue_execution_window_authenticated(browser, &f.conversation, &request)
+                .await
+                .unwrap();
+            requests.push(request);
+        }
+        let [a, b] = [&requests[0], &requests[1]];
+        let mut request = a.clone();
+        let mut store = f.store.clone();
+        for attempt in 1..=4u64 {
+            let window = store
+                .admit_execution_window_authenticated(browser, &f.conversation, &request)
+                .await
+                .unwrap()
+                .status;
+            let failed = fail_open(&f, browser, window.window_id, attempt).await;
+            assert!(failed.open_failure_cause.is_some());
+            assert_eq!(
+                failed.released_input_event_ids,
+                vec![a.input_event_id.clone()]
+            );
+            let waiting = f
+                .store
+                .execution_window_queue_authenticated(browser, Some(&f.conversation))
+                .await
+                .unwrap();
+            let keys: Vec<_> = waiting.iter().map(|row| row.request_key.clone()).collect();
+            if attempt == 4 {
+                assert_eq!(
+                    keys,
+                    std::slice::from_ref(&b.request_key),
+                    "left to the egress recovery"
+                );
+                break;
+            }
+            let retry = format!("{}:retry{attempt}", a.request_key);
+            assert_eq!(keys, [retry.clone(), b.request_key.clone()]);
+            request = ExecutionWindowRequest {
+                request_key: retry,
+                expected_generation: attempt,
+                predecessor_window_id: Some(window.window_id),
+                ..a.clone()
+            };
+            // The failed window's lease ran out together with its deadlines.
+            sqlx::query("UPDATE production_supervisors SET lease_deadline_ms=0")
+                .execute(&f.store.pool)
+                .await
+                .unwrap();
+            store = Store::open(&f.root.join("core.sqlite3")).await.unwrap();
+            store
+                .rebootstrap_execution_window_authenticated(
+                    browser,
+                    &f.conversation,
+                    config(ProductionTakeover::First),
+                )
+                .await
+                .unwrap();
+        }
+        f.store.close().await;
+        std::fs::remove_dir_all(f.root).unwrap();
     }
 
     /// Production 04:43Z/05:43Z: a timer window failed to open (its Fast

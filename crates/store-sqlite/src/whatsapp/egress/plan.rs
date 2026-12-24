@@ -2,6 +2,8 @@ use super::{
     policy::{binding_in, policy_in},
     *,
 };
+use crate::production_runtime::retired_inputs::close_cut_input;
+use orkestr_v2_contracts::MessageId;
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -143,7 +145,13 @@ pub enum Silence {
 pub enum ExportBody {
     Output(Vec<ExportGroup>),
     WorkNotice(Vec<ExportGroup>),
-    Silent { kind: Silence, cause: String },
+    /// The notice of an input a release cut held; committed only together
+    /// with the retirement of that input ([`close_cut_input`]).
+    Closing(Vec<ExportGroup>, MessageId),
+    Silent {
+        kind: Silence,
+        cause: String,
+    },
 }
 
 pub struct ExportGroup {
@@ -277,8 +285,14 @@ impl Store {
             .execute(&mut *tx)
             .await
             .map_err(db)?;
+        if let ExportBody::Closing(_, message) = &body {
+            close(&mut tx, producer, message).await?;
+        }
         let mut ids = Vec::new();
-        if let ExportBody::Output(groups) | ExportBody::WorkNotice(groups) = body {
+        if let ExportBody::Output(groups)
+        | ExportBody::WorkNotice(groups)
+        | ExportBody::Closing(groups, _) = body
+        {
             for group in groups {
                 let sends = self
                     .queue_whatsapp_reply_in(
@@ -306,6 +320,21 @@ impl Store {
         }
         tx.commit().await.map_err(db)?;
         Ok(ids)
+    }
+}
+
+/// Retire the input a notice closes. An input that may still run ends the
+/// transaction: neither the retirement nor the notice is written.
+pub(super) async fn close(
+    tx: &mut SqliteConnection,
+    producer: &AutomaticReplyProducer,
+    message: &MessageId,
+) -> Result<()> {
+    let (owner, conversation) = producer.scope();
+    if close_cut_input(tx, owner, conversation, message).await? {
+        Ok(())
+    } else {
+        Err(RuntimeStoreError::Conflict)
     }
 }
 
@@ -465,7 +494,9 @@ impl Plan {
             return Err(RuntimeStoreError::InvalidInput);
         }
         match body {
-            ExportBody::Output(groups) | ExportBody::WorkNotice(groups) => {
+            ExportBody::Output(groups)
+            | ExportBody::WorkNotice(groups)
+            | ExportBody::Closing(groups, _) => {
                 if groups.first().is_none_or(|group| group.input != input) {
                     return Err(RuntimeStoreError::InvalidInput);
                 }

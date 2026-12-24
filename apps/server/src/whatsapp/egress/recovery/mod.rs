@@ -37,6 +37,9 @@ pub const LEGACY_CONTINUED_MARGIN_S: f64 = 5.0 * 3600.0;
 pub const RETRY_BACKOFF_S: [f64; 4] = [0.0, 60.0, 120.0, 240.0];
 /// `recovery.RETIRE_WAIT_S`: the longest wait while Core may still run it.
 pub const RETIRE_WAIT_S: f64 = 600.0;
+/// `recovery.RELEASE_HOLD_WAIT_S`: how long Core has to put an input a release
+/// cut held back in line, above its own wait (`cut_release::RESUME_WAIT_MS`).
+pub const RELEASE_HOLD_WAIT_S: f64 = 400.0;
 /// `recovery.ENDED_CONFIRM_S`: "ended, no successor" holds this long.
 pub const ENDED_CONFIRM_S: f64 = 30.0;
 /// `worker.ORPHAN_GRACE_S`.
@@ -212,6 +215,9 @@ pub trait CoreView {
     ) -> Result<Option<TimerRow>, CoreError>;
     /// `POST /inputs/<message>/retire`: Core's receipt.
     async fn retire(&mut self, message_id: &str, body: &Value) -> Result<Value, CoreError>;
+    /// Whether the input a release cut holds can be closed. Its retirement
+    /// commits with the notice, so this writes nothing.
+    async fn closable(&mut self, message_id: &str) -> Result<bool, CoreError>;
     /// The settings history the model switch tool reports.
     async fn switch_history(&mut self) -> Vec<Value>;
     /// Run the model switch tool with `args`.

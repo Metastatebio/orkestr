@@ -822,6 +822,21 @@
   },
   {
    "lang": "en",
+   "result": "Orkestr was updated before I could work on this message. Please send it again.",
+   "text": "Orkestr was updated before I could work on this message. Please send it again."
+  },
+  {
+   "lang": "tr",
+   "result": "Bu mesajla ilgilenemeden Orkestr güncellendi. Lütfen mesajı tekrar gönder.",
+   "text": "Orkestr was updated before I could work on this message. Please send it again."
+  },
+  {
+   "lang": "de",
+   "result": "Orkestr wurde aktualisiert, bevor ich diese Nachricht bearbeiten konnte. Bitte sende sie noch einmal.",
+   "text": "Orkestr was updated before I could work on this message. Please send it again."
+  },
+  {
+   "lang": "en",
    "result": "Your message went to the running task, but I could not confirm that it arrived. The operator was alerted; if the reply does not cover it, resend it.",
    "text": "Your message went to the running task, but I could not confirm that it arrived. The operator was alerted; if the reply does not cover it, resend it."
   },
@@ -1281,6 +1296,31 @@
    "refusal": "window_setup_failed",
    "technical": true,
    "text": "Wegen eines technischen Problems wurde diese Nachricht nicht verarbeitet. Sie wird nicht automatisch wiederholt. Der Betreiber wurde benachrichtigt; sende sie erneut, falls es dringend ist."
+  },
+  {
+   "input": {
+    "owner_only": true,
+    "reason": "release_unanswered",
+    "role": "owner",
+    "text": "Kannst du das bitte machen?"
+   },
+   "lang": "de",
+   "name": "release_unanswered_owner_de",
+   "refusal": "release_unanswered",
+   "technical": true,
+   "text": "Orkestr wurde aktualisiert, bevor ich diese Nachricht bearbeiten konnte. Bitte sende sie noch einmal."
+  },
+  {
+   "input": {
+    "reason": "release_unanswered",
+    "role": "member",
+    "text": "Hello, can you please do this?"
+   },
+   "lang": "en",
+   "name": "release_unanswered_member",
+   "refusal": "release_unanswered",
+   "technical": false,
+   "text": "I received your message, but a technical problem kept me from answering it. I have reported it to the operator."
   },
   {
    "input": {
@@ -2727,6 +2767,48 @@
   },
   {
    "lang": "en",
+   "template": "release_unanswered",
+   "text": "Orkestr was updated before I could work on this message. Please send it again.",
+   "values": {}
+  },
+  {
+   "lang": "tr",
+   "template": "release_unanswered",
+   "text": "Bu mesajla ilgilenemeden Orkestr güncellendi. Lütfen mesajı tekrar gönder.",
+   "values": {}
+  },
+  {
+   "lang": "de",
+   "template": "release_unanswered",
+   "text": "Orkestr wurde aktualisiert, bevor ich diese Nachricht bearbeiten konnte. Bitte sende sie noch einmal.",
+   "values": {}
+  },
+  {
+   "lang": "en",
+   "template": "release_unanswered",
+   "text": "Orkestr was updated before I could work on this message. Please send it again.",
+   "values": {
+    "unused": "ignored"
+   }
+  },
+  {
+   "lang": "tr",
+   "template": "release_unanswered",
+   "text": "Bu mesajla ilgilenemeden Orkestr güncellendi. Lütfen mesajı tekrar gönder.",
+   "values": {
+    "unused": "ignored"
+   }
+  },
+  {
+   "lang": "de",
+   "template": "release_unanswered",
+   "text": "Orkestr wurde aktualisiert, bevor ich diese Nachricht bearbeiten konnte. Bitte sende sie noch einmal.",
+   "values": {
+    "unused": "ignored"
+   }
+  },
+  {
+   "lang": "en",
    "template": "steer_unknown",
    "text": "Your message went to the running task, but I could not confirm that it arrived. The operator was alerted; if the reply does not cover it, resend it.",
    "values": {}
@@ -3243,6 +3325,7 @@
    "local_reply_files",
    "server_continue",
    "release_continue",
+   "release_unanswered",
    "steer_unknown",
    "steer_queued",
    "policy",
@@ -3334,6 +3417,11 @@
     "de": "Orkestr wurde aktualisiert, während diese Aufgabe lief. Es geht in einem neuen Durchgang weiter.",
     "en": "Orkestr was updated while this task was running. Continuing it in a new turn.",
     "tr": "Bu görev çalışırken Orkestr güncellendi. Yeni bir turda devam ediliyor."
+   },
+   "release_unanswered": {
+    "de": "Orkestr wurde aktualisiert, bevor ich diese Nachricht bearbeiten konnte. Bitte sende sie noch einmal.",
+    "en": "Orkestr was updated before I could work on this message. Please send it again.",
+    "tr": "Bu mesajla ilgilenemeden Orkestr güncellendi. Lütfen mesajı tekrar gönder."
    },
    "server_continue": {
     "de": "Deine Nachricht wurde vor dem Abschluss durch einen Serverfehler unterbrochen. Sie wird jetzt in einem neuen Durchgang erneut versucht.",

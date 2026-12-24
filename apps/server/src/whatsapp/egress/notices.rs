@@ -54,6 +54,10 @@ pub const WITHHELD_REASONS: [&str; 4] = [
 /// Timer label when the occurrence names none.
 const DEFAULT_TIMER_LABEL: &str = "Scheduled task";
 
+/// The refusal of an input a release cut held and that never runs
+/// (`notices.RELEASE_UNANSWERED`): its notice asks the chat to send it again.
+pub const RELEASE_UNANSWERED: &str = "release_unanswered";
+
 /// One key of `notices.TEMPLATES`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum Template {
@@ -85,6 +89,8 @@ pub enum Template {
     ServerContinue,
     /// Continuation after an Orkestr release.
     ReleaseContinue,
+    /// A message an Orkestr release left unprocessed.
+    ReleaseUnanswered,
     /// A steered message whose delivery is unknown.
     SteerUnknown,
     /// A steered message neither added nor confirmed as its own request.
@@ -109,7 +115,7 @@ pub enum Template {
 
 impl Template {
     /// `notices.TEMPLATES` order, which `localize` walks.
-    pub const ALL: [Template; 24] = [
+    pub const ALL: [Template; 25] = [
         Self::Failure,
         Self::FailureOwner,
         Self::SetupUnavailable,
@@ -124,6 +130,7 @@ impl Template {
         Self::LocalReplyFiles,
         Self::ServerContinue,
         Self::ReleaseContinue,
+        Self::ReleaseUnanswered,
         Self::SteerUnknown,
         Self::SteerQueued,
         Self::Policy,
@@ -152,6 +159,7 @@ impl Template {
             Self::LocalReplyFiles => "local_reply_files",
             Self::ServerContinue => "server_continue",
             Self::ReleaseContinue => "release_continue",
+            Self::ReleaseUnanswered => "release_unanswered",
             Self::SteerUnknown => "steer_unknown",
             Self::SteerQueued => "steer_queued",
             Self::Policy => "policy",
@@ -296,6 +304,13 @@ impl Template {
                 "Bu görev çalışırken Orkestr güncellendi. Yeni bir turda devam ediliyor.",
                 "Orkestr wurde aktualisiert, während diese Aufgabe lief. Es geht in einem \
                 neuen Durchgang weiter.",
+            ],
+            Self::ReleaseUnanswered => [
+                "Orkestr was updated before I could work on this message. Please send it \
+                again.",
+                "Bu mesajla ilgilenemeden Orkestr güncellendi. Lütfen mesajı tekrar gönder.",
+                "Orkestr wurde aktualisiert, bevor ich diese Nachricht bearbeiten konnte. \
+                Bitte sende sie noch einmal.",
             ],
             Self::SteerUnknown => [
                 "Your message went to the running task, but I could not confirm that it \
@@ -756,6 +771,9 @@ pub fn refusal_text(input: &Refusal<'_>, lang: Lang) -> String {
     let mut text = match input.notice {
         Some(NoticeOverride::Template(template, values)) => render(lang, template, values),
         Some(NoticeOverride::Text(text)) => localize(lang, text),
+        None if reason == RELEASE_UNANSWERED && technical => {
+            render(lang, Template::ReleaseUnanswered, &[])
+        }
         None if input.timer && !input.post && !input.digest => {
             let label = input
                 .timer_label

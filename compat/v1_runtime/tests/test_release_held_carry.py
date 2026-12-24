@@ -248,20 +248,52 @@ class CarryTests(CarryCase):
         self.assertIn("ALERT orkestr-v2-wa-adapter release_held_carry ", log)
         self.assertIn("stopped=core_owns_input", log)
         self.assertNotIn("third", self.head()["intake_text"])
-        # The message left behind closes with an alert, not as an owner stop.
-        err = io.StringIO()
-        with contextlib.redirect_stderr(err):
-            recovery.recover(self.worker, self.ledger.input(kept["remote_id"]), "window_ended_without_deep")
-        self.assertEqual(self.ledger.input(kept["remote_id"])["settled"]["outcome"], "held")
-        self.assertIn("ALERT orkestr-v2-wa-adapter input_closed_release_hold", err.getvalue())
-        self.assertNotIn("input_closed_owner_stop", err.getvalue())
-        self.assertIn("retired=already", err.getvalue(), "refused, no request queued: Core retired it")
-        # Retired in Core too, so it never holds back the cut's later releases.
-        third_row = self.ledger.input(third["remote_id"])
+        # The messages left behind never run: each closes asking to be sent
+        # again, whether Core's cut pass retired it first or not.
+        self.peer.retired["m-p2"] = "cut-pass:boundary-event:m-p2"
+        for row in (kept, third):
+            with self.assertRaisesRegex(Refused, "release_unanswered"):
+                self.recover_after_the_wait(row)
+        self.assertEqual(self.peer.retired["m-p3"], "adapter-release-close:m-p3")
+
+    def recover_after_the_wait(self, row, wait=None):
+        wait = recovery.RELEASE_HOLD_WAIT_S if wait is None else wait
+        with contextlib.redirect_stderr(io.StringIO()):
+            self.assertTrue(recovery.recover(self.worker, self.ledger.input(row["remote_id"]),
+                                             "window_ended_without_deep"))
+            data = self.ledger.input(row["remote_id"])
+            data["retry_wait_since"] -= wait
+            self.ledger.save(data)
+            return recovery.recover(self.worker, data, "window_ended_without_deep")
+
+    def test_a_crash_before_the_notice_asks_again_with_the_same_retirement(self):
+        self.busy_turn()
+        row = self.joined("p1", "first")
+        self.record()
+        with self.assertRaisesRegex(Refused, "release_unanswered"):
+            self.recover_after_the_wait(row)
+        # The process dies here: the input is retired, its notice is not stored.
         with contextlib.redirect_stderr(io.StringIO()) as err:
-            recovery.recover(self.worker, third_row, "window_ended_without_deep")
-        self.assertEqual(self.peer.retired.get("m-p3"), "adapter-release-close:m-p3")
-        self.assertIn("retired=yes", err.getvalue())
+            with self.assertRaisesRegex(Refused, "release_unanswered") as refused:
+                recovery.recover(self.worker, self.ledger.input(row["remote_id"]), "window_ended_without_deep")
+        self.assertIn("ALERT orkestr-v2-wa-adapter input_closed_release_hold", err.getvalue())
+        self.assertEqual({key for _, key, _ in self.peer.retire_calls}, {"adapter-release-close:m-p1"})
+        self.ledger.refuse(self.ledger.input(row["remote_id"]), str(refused.exception))
+        (notice,) = [m for m in self.ledger.messages() if m.get("kind") == "notice" and
+                     m.get("parentMessageId") == row["remote_id"]]
+        self.assertEqual(notice["refusal"], "release_unanswered")
+
+    def test_a_message_core_may_still_run_is_never_asked_for_again(self):
+        self.busy_turn()
+        row = self.joined("p1", "first", retirable=False)
+        self.record()
+        self.assertTrue(self.recover_after_the_wait(row))
+        with self.assertRaisesRegex(Refused, "window_ended_without_deep"):
+            data = self.ledger.input(row["remote_id"])
+            data["retry_wait_since"] -= recovery.RETIRE_WAIT_S
+            recovery.recover(self.worker, data, "window_ended_without_deep")
+        self.assertEqual(data["retry_withheld"], "core_owns_input")
+        self.assertEqual(self.peer.retired, {})
 
     def test_a_message_core_already_retired_is_not_waited_for(self):
         self.assertLess(held_carry.CARRY_WAIT_S, 360, "inside Core's wait for the resume")
@@ -284,7 +316,7 @@ class CarryTests(CarryCase):
             self.assertTrue(recovery.recover(self.worker, self.ledger.input(row["remote_id"]), "window_setup_failed"))
         kept = self.ledger.input(row["remote_id"])
         self.assertNotEqual(kept["phase"], "completed", "Core may still run it: keep matching it")
-        self.assertIn("wait=release_hold_queued", err.getvalue())
+        self.assertIn("wait=release_hold", err.getvalue())
         self.assertNotIn("input_closed_release_hold", err.getvalue())
         self.assertEqual(self.peer.retire_calls, [])
 

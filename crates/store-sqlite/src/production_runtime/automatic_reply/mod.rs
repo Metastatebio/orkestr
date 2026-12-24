@@ -34,6 +34,10 @@ impl AutomaticReplyProducer {
         &self.context.owner == owner && &self.conversation == conversation
     }
 
+    pub(crate) fn scope(&self) -> (&OwnerId, &ConversationId) {
+        (&self.context.owner, &self.conversation)
+    }
+
     pub fn account_scope(&self) -> &str {
         &self.account_scope
     }

@@ -29,7 +29,7 @@ pub(crate) fn scoped_terminal(run: &str) -> String {
     )
 }
 pub(crate) use execution_window::{
-    restore_withdrawn_continuation, restore_withdrawn_intent, Restore, RESTORABLE_KEYS,
+    restorable_key, restore_withdrawn_continuation, restore_withdrawn_intent, Restore,
 };
 #[cfg(test)]
 mod historical_guard_fixture;
@@ -109,6 +109,7 @@ mod stale_inputs;
 pub(crate) mod stop_origin;
 pub use cut_release::{
     CutCandidate, CutPassRule, CutReleasePass, ReleasedHold, CUT_RELEASE_SLACK_MS,
+    CUT_TIMER_TOO_LATE,
 };
 #[cfg(test)]
 mod cut_release_tests;

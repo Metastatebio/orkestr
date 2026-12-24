@@ -1,5 +1,6 @@
 //! Read and order the exact inputs held by an accepted cut.
 use super::{host_results::HOST_RESULT, *};
+use crate::whatsapp_ingress::{INGRESS_REQUEST_PREFIX, READMIT_REQUEST_PREFIX};
 
 pub(super) struct Held {
     pub(super) hold: ReleasedHold,
@@ -7,12 +8,18 @@ pub(super) struct Held {
     pub(super) through: i64,
     pub(super) timer: bool,
     occurrence: bool,
+    /// A timer occurrence due longer ago than [`super::TIMER_LATE_MS`].
+    overdue: bool,
     ours: bool,
     settled: bool,
     covered: bool,
     waiting: bool,
     pub(super) intent: Option<String>,
     restorable: bool,
+    /// The window of its dispatched intent: every one it was for failed to open.
+    pub(super) failed_open: Option<String>,
+    /// The egress recovery follows it and closes it with a notice.
+    pub(super) recovered: bool,
 }
 
 impl Held {
@@ -21,7 +28,7 @@ impl Held {
             && match self.intent.as_deref() {
                 Some("queued") => true,
                 Some("withdrawn") => self.restorable,
-                _ => false,
+                _ => self.failed_open.is_some(),
             }
     }
 
@@ -47,17 +54,21 @@ pub(in crate::production_runtime) async fn holds_pending(
 
 fn held_sql() -> String {
     format!(
-        "SELECT h.event_id,h.message_id,b.owner_id,b.conversation_id,b.through_scope_sequence AS through,i.sequence,
+        "SELECT CASE WHEN q.state='dispatched' AND {ingress} AND {never_opened} THEN q.window_id END AS failed_open,
+  ({ingress} OR substr(m.request_key,1,length(?2))=?2) AS recovered,
+  h.event_id,h.message_id,b.owner_id,b.conversation_id,b.through_scope_sequence AS through,i.sequence,
   (EXISTS(SELECT 1 FROM owner_input_retirements x WHERE x.event_id=h.event_id)
    OR EXISTS(SELECT 1 FROM cut_timer_retry_dispositions x WHERE x.event_id=h.event_id)) AS settled,
   EXISTS(SELECT 1 FROM dormant_timer_inputs t WHERE t.event_id=h.event_id) AS timer,
+  EXISTS(SELECT 1 FROM dormant_timer_inputs t JOIN dormant_timer_claims c ON c.claim_id=t.claim_id
+   WHERE t.event_id=h.event_id AND c.due_ms<unixepoch('subsec')*1000-{TIMER_LATE_MS}) AS overdue,
   {PERSON_INPUT} AS person,
   ({HOST_RESULT}) AS host_result,
   (i.state='queued' AND i.claimant_session_id IS NULL AND i.admitted_run_id IS NULL AND i.admitted_fixture_run_id IS NULL) AS waiting,
   q.state AS intent,
   EXISTS(SELECT 1 FROM ledger_system_continuations ls WHERE ls.message_id=m.id AND ls.owner_id=b.owner_id AND ls.state='admitted')
    AND substr(m.request_key,1,14)='ledger-system:' AND a.message_id IS NULL AS ledger_system,
-  (q.state='withdrawn' AND (substr(q.request_key,1,length(?2))=?2 OR substr(q.request_key,1,length(?3))=?3 OR substr(q.request_key,1,length(?4))=?4)) AS restorable,
+  (q.state='withdrawn' AND {restorable}) AS restorable,
   EXISTS(SELECT 1 FROM production_stop_boundaries ob JOIN production_cancellations oc ON oc.event_id=ob.event_id
    WHERE ob.owner_id=b.owner_id AND ob.conversation_id=b.conversation_id AND ob.event_id<>b.event_id
     AND ob.through_scope_sequence>b.through_scope_sequence AND ob.through_scope_sequence>=i.sequence AND {}) AS covered
@@ -71,16 +82,19 @@ fn held_sql() -> String {
  LEFT JOIN execution_window_queue q ON q.event_id=h.event_id
  WHERE b.event_id=?1 AND h.reason='stop_boundary'
  ORDER BY i.sequence",
-        explicit_stop("oc")
+        explicit_stop("oc"),
+        ingress = format!("substr(m.request_key,1,{})='{INGRESS_REQUEST_PREFIX}'", INGRESS_REQUEST_PREFIX.len()),
+        never_opened = "NOT EXISTS(SELECT 1 FROM execution_window_inputs x WHERE x.event_id=h.event_id)
+   AND NOT EXISTS(SELECT 1 FROM execution_window_released_inputs x WHERE x.event_id=h.event_id)
+   AND NOT EXISTS(SELECT 1 FROM production_runs x WHERE x.event_id=h.event_id)",
+        restorable = restorable_key("q.request_key"),
     )
 }
 
 pub(super) async fn read_held(conn: &mut SqliteConnection, boundary: &str) -> Result<Vec<Held>> {
     let rows = sqlx::query(&held_sql())
         .bind(boundary)
-        .bind(RESTORABLE_KEYS[0])
-        .bind(RESTORABLE_KEYS[1])
-        .bind(RESTORABLE_KEYS[2])
+        .bind(READMIT_REQUEST_PREFIX)
         .fetch_all(&mut *conn)
         .await
         .map_err(db)?;
@@ -98,6 +112,7 @@ pub(super) async fn read_held(conn: &mut SqliteConnection, boundary: &str) -> Re
             owner: row.get("owner_id"),
             through: row.get("through"),
             occurrence: row.get("timer"),
+            overdue: row.get("overdue"),
             // A system continuation reads like a scheduled task in the note.
             timer: row.get::<bool, _>("timer") || row.get::<bool, _>("ledger_system"),
             ours: !row.get::<bool, _>("host_result")
@@ -109,6 +124,8 @@ pub(super) async fn read_held(conn: &mut SqliteConnection, boundary: &str) -> Re
             waiting: row.get("waiting"),
             intent: row.get("intent"),
             restorable: row.get::<Option<bool>, _>("restorable").unwrap_or(false),
+            failed_open: row.get("failed_open"),
+            recovered: row.get("recovered"),
         })
         .collect())
 }
@@ -137,6 +154,13 @@ pub(super) fn plan(
             pass.blocked.get_or_insert_with(|| held.hold.clone());
             break;
         }
+        if held.overdue && held.waiting {
+            pass.skipped.push(ReleasedHold {
+                disposition: Some(CUT_TIMER_TOO_LATE),
+                ..held.hold.clone()
+            });
+            continue;
+        }
         let event = &held.hold.event_id;
         if (rule.wait_for_resume && !resumed) || pass.blocked.is_some() || release.len() >= limit {
             pass.parked.push(event.clone());
@@ -147,10 +171,12 @@ pub(super) fn plan(
         if backing_off || (!held.releasable() && !recover) {
             if rule.pass_blockers {
                 let mut hold = held.hold.clone();
-                hold.disposition = if backing_off {
+                hold.disposition = if backing_off && !held.recovered {
                     Some("intent restore was still backing off at the cut deadline")
                 } else if held.occurrence {
                     Some("timer occurrence has no releasable intent")
+                } else if held.recovered {
+                    Some(super::LEFT_TO_RECOVERY)
                 } else {
                     None
                 };

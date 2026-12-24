@@ -36,6 +36,7 @@ mod queue_snapshot;
 pub use conversation_status::{ConversationStatusSnapshot, WindowQueueSnapshot};
 pub(super) use queue::enqueue_timer_intent;
 pub(crate) use queue::enqueue_trusted_intent;
+pub(super) use stranded::requeue_whatsapp;
 pub(super) mod operator_policy;
 mod policy_successors;
 mod provider_choice;
@@ -43,7 +44,7 @@ pub use operator_policy::OperatorProviderPolicy;
 mod refused_input;
 mod restored_continuation;
 pub(crate) use restored_continuation::{
-    restore_withdrawn_continuation, restore_withdrawn_intent, Restore, RESTORABLE_KEYS,
+    restorable_key, restore_withdrawn_continuation, restore_withdrawn_intent, Restore,
 };
 mod switching;
 pub use credential::{ExecutionWindowCredential, ExecutionWindowRetirement};

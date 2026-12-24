@@ -137,6 +137,10 @@ impl<V: View, E: Effects> CoreView for Bridge<'_, '_, V, E> {
         self.effects.retire(message_id, body).await
     }
 
+    async fn closable(&mut self, message_id: &str) -> Result<bool, CoreError> {
+        self.effects.closable(message_id).await
+    }
+
     async fn switch_history(&mut self) -> Vec<Value> {
         self.effects.switch_history().await
     }

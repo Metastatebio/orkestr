@@ -30,8 +30,8 @@ Retires: W3-09/W3-10 (V1 runtime adapter)
 # * the fold (the carried rows leave the queue, `absorbed_into` the head) and the continuation are
 #   one ledger transaction (`Ledger.continue_notice`).
 #
-# Without such messages nothing changes; `recovery.recover` alerts (`input_closed_release_hold`) when
-# it closes a message held by a Root-recorded release cut.
+# Without such messages nothing changes; `recovery.recover_release_hold` closes a message that stayed
+# behind a Root-recorded release cut with a notice (`input_closed_release_hold`).
 
 import copy
 import json
