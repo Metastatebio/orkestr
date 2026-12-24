@@ -1,5 +1,6 @@
 import { lstat, readFile } from 'node:fs/promises';
 import { isAbsolute, join } from 'node:path';
+import { setTimeout as delay } from 'node:timers/promises';
 import { countChanges, editTime, writeGapReport, writePrivateFile, type GapChange, type GapChangeCounts } from './gap-changes.mjs';
 import type { ProviderMessage } from './provider.mjs';
 import { chatKind, type ReplaySession, type SessionObserver } from './transport.mjs';
@@ -9,6 +10,7 @@ export const RECOVERY_STATE_FORMAT = 'orkestr-whatsapp-recovery-v1';
 export const CUT_CURSOR_FORMAT = 'orkestr-whatsapp-cut-cursor-v1';
 export const RECOVERY_STATE_FILE = 'inbound-cursor.json';
 const FETCH_CONCURRENCY = 4;
+const FETCH_RETRY_MS = 2_000;
 export const MAX_RECENT_IDS = 200;
 
 // Messages at or before `after` are settled. Of the messages carrying exactly
@@ -234,6 +236,7 @@ export class InboundRecovery implements SessionObserver {
   async #replay(session: ReplaySession, chats: string[], tracked: Map<string, Tracked[]>): Promise<RecoveryPass> {
     const limit = this.options.maxMessagesPerChat;
     const pass = { chats: 0, replayed: 0, settled: 0, failed: 0, windowExceeded: 0 };
+    let unread = 0;
     const outcomes: Promise<boolean>[] = [];
     const changes = new Map<string, ObservedChange[]>();
     let resolveReport!: (written: boolean) => void;
@@ -241,11 +244,16 @@ export class InboundRecovery implements SessionObserver {
     const replayChat = async (chat: string) => {
       const cursor = this.#chats.get(chat)!;
       const { after, recent, editsChecked } = cursor;
-      let messages: ProviderMessage[];
-      try {
-        messages = await session.fetchRecent(chat, limit);
-      } catch {
-        if (!session.signal.aborted) pass.failed += 1;
+      // Nothing else reads this chat's gap before the next ready session.
+      const messages = await session.fetchRecent(chat, limit).catch(async () => {
+        await delay(FETCH_RETRY_MS, undefined, { signal: session.signal });
+        return session.fetchRecent(chat, limit);
+      }).catch(() => undefined);
+      if (!messages) {
+        if (!session.signal.aborted) {
+          pass.failed += 1;
+          unread += 1;
+        }
         return;
       }
       pass.chats += 1;
@@ -305,6 +313,8 @@ export class InboundRecovery implements SessionObserver {
       }
     };
     await Promise.all(Array.from({ length: Math.min(FETCH_CONCURRENCY, queue.length) }, worker));
+    // `failed` also counts pending IDs the provider no longer finds, so it cannot show this alone.
+    if (unread) this.options.log(`ALERT whatsapp_leaf recovery_history_unread chats=${unread}`);
     // Consecutive sessions can finish fetching together. Compare against the latest report before writing.
     const reporting = this.#reporting.then(() => this.#report(session.epoch, changes));
     this.#reporting = reporting;

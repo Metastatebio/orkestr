@@ -75,13 +75,14 @@ test('recovery seeds from the cut cursor, advances over final results in order a
     changes: { chats: 0, edited: 0, deleted: 0, editedBeforeReplay: 0 } });
   // b1 is in the boundary. The self-sent s is never fed, and the unfinished b holds the cursor before c.
   assert.deepEqual(fake.replayed, ['a', 'b', 'c']);
-  assert.deepEqual(fake.fetched, [[group, 5], [busy, 5], ['777@c.us', 5]]);
+  assert.deepEqual(fake.fetched, [[group, 5], [busy, 5], ['777@c.us', 5], ['777@c.us', 5]]);
   assert.deepEqual(recovery.cursors(), new Map([
     [group, { after_ms: (T + 2) * 1000, boundary_ids: ['s'] }],
     [busy, { after_ms: T * 1000, boundary_ids: [] }],
     ['777@c.us', { after_ms: 0, boundary_ids: [] }],
   ]));
   assert(lines.includes('ALERT whatsapp_leaf recovery_window_exceeded chats=1'));
+  assert(lines.includes('ALERT whatsapp_leaf recovery_history_unread chats=1'));
   assert(lines.every(line => !line.includes('@')));
 
   await recovery.bound('2000@c.us', message('n1', T + 7, '2000@c.us'));
@@ -217,4 +218,27 @@ test('a late unconfirmed live input behind the cursor is fetched by ID on reconn
   clean.ready(next.replay);
   await clean.flush();
   assert.deepEqual(next.replayed, []);
+});
+
+test('a failed history read is retried once, and a missing pending message is no unread history', async t => {
+  const stateDirectory = await temporaryDirectory(t);
+  await chmod(stateDirectory, 0o700);
+  const lines: string[] = [];
+  const options = { accountId: 'fixture', stateDirectory, cutCursor: null, maxMessagesPerChat: 5, log: (line: string) => lines.push(line) };
+  const recovery = await InboundRecovery.open(options);
+  await recovery.bound(group, message('first', T));
+  recovery.inbound(group, message('gone', T - 1), Promise.resolve(false));
+  const fake = session(new Map([[group, [message('gap', T + 1)]]]), new Set(['gap']));
+  const { fetchRecent } = fake.replay;
+  let calls = 0;
+  fake.replay.fetchRecent = async (chat, limit) => {
+    if (++calls === 1) throw new Error('synthetic_failure');
+    return fetchRecent(chat, limit);
+  };
+  fake.replay.fetchById = async () => undefined;
+  recovery.ready(fake.replay);
+  const pass = await recovery.lastPass;
+  assert.deepEqual([calls, pass?.chats, pass?.failed], [2, 1, 1]);
+  assert.deepEqual(fake.replayed, ['gap']);
+  assert(lines.every(line => !line.startsWith('ALERT')));
 });
