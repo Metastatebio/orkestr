@@ -4,7 +4,9 @@ mod debug_footer;
 mod ledger_footer;
 mod work_notice;
 
-pub use debug_footer::{DebugFooter, ObservedAgent, ProviderQuota, QuotaStatus, QuotaWindow};
+pub use debug_footer::{
+    ConfiguredAgent, DebugFooter, ObservedAgent, ProviderQuota, QuotaStatus, QuotaWindow,
+};
 pub use work_notice::{WorkNotice, WorkNoticeSettings};
 
 use crate::whatsapp::egress::relay::{strip_debug_footer, trim_js};

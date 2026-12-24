@@ -333,6 +333,7 @@ mod tests {
             .parse::<jiff::Timestamp>()
             .unwrap();
         let footer = crate::whatsapp::rendering::DebugFooter {
+            configured: Default::default(),
             codex,
             claude,
             now_ms: now.as_millisecond() as u64,

@@ -523,9 +523,9 @@ pub fn route_progress(
         provider: emit.identity.provider.as_deref(),
         model: emit.identity.model.as_deref(),
         effort: emit.identity.observed_reasoning_effort.as_deref(),
-        coordinator: false,
-        observed_on_post: false,
-        post_label: None,
+        deep_run: emit.identity.identity_source.as_deref() == Some("run")
+            && emit.identity.layer.as_deref() == Some("deep"),
+        ..ObservedAgent::default()
     };
     let footer = (relay_settings.append_debug_footer && !relay_settings.footer_suppressed)
         .then(|| footer.block(Some((agent, FooterDelivery::Update))));

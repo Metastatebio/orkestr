@@ -54,6 +54,7 @@ fn settings() -> ConversationSettings {
 
 fn debug(fixture: &Value, queue_depth: u64) -> DebugFooter {
     DebugFooter {
+        configured: ConfiguredAgent::default(),
         codex: ProviderQuota {
             weekly: QuotaWindow {
                 remaining_pct: fixture["quota"]["codex"]["weeklyRemainingPct"].as_f64(),
@@ -429,4 +430,86 @@ fn whatsapp_rendering_strips_debug_footers_like_the_relay() {
         checked += 1;
     }
     assert!(checked >= 80, "{checked} strip cases");
+}
+
+#[test]
+fn only_an_update_falls_back_to_the_chat_configuration_and_no_line_shows_a_question_mark() {
+    let line = |agent: ObservedAgent<'_>, configured: ConfiguredAgent, delivery| {
+        let footer = DebugFooter {
+            configured,
+            ..DebugFooter::default()
+        };
+        let block = footer.block(Some((agent, delivery)));
+        block.lines().next().unwrap().to_owned()
+    };
+    let configured = |model: Option<&str>| ConfiguredAgent {
+        provider: Some("codex".into()),
+        model: model.map(str::to_owned),
+        effort: Some("high".into()),
+    };
+    let run = |provider, model, effort| ObservedAgent {
+        provider: Some(provider),
+        model,
+        effort,
+        deep_run: true,
+        ..ObservedAgent::default()
+    };
+    let unreported = Some("unreported");
+    for (agent, configured, expected) in [
+        // The run's own facts win, and an unreported effort stays out.
+        (
+            run("codex", Some("gpt-run"), Some("low")),
+            configured(Some("gpt-chat")),
+            "codex gpt-run/low",
+        ),
+        (
+            run("codex", Some("gpt-run"), None),
+            configured(Some("gpt-chat")),
+            "codex gpt-run",
+        ),
+        // Not known yet: the chat's configured model and effort.
+        (
+            run("codex", unreported, None),
+            configured(Some("gpt-chat")),
+            "codex gpt-chat/high",
+        ),
+        // Neither is known: the provider alone.
+        (run("codex", unreported, None), configured(None), "codex"),
+        (
+            run("codex", unreported, None),
+            ConfiguredAgent::default(),
+            "codex",
+        ),
+        // Another provider's run, a Fast reply or a digest: not the configured model.
+        (
+            run("claude", unreported, None),
+            configured(Some("gpt-chat")),
+            "claude",
+        ),
+        (
+            ObservedAgent {
+                deep_run: false,
+                ..run("codex", unreported, None)
+            },
+            configured(Some("gpt-chat")),
+            "codex",
+        ),
+    ] {
+        assert_eq!(
+            line(agent, configured, FooterDelivery::Update),
+            format!("🤖 {expected} · Agent · msg:*update*")
+        );
+    }
+    // The chat may have changed its model during the run: a final whose run
+    // named none does not credit the chat's current one.
+    for (model, expected) in [(unreported, "codex"), (Some("gpt-run"), "codex gpt-run")] {
+        assert_eq!(
+            line(
+                run("codex", model, None),
+                configured(Some("gpt-changed")),
+                FooterDelivery::Final
+            ),
+            format!("🤖 {expected} · Agent · msg:*final*")
+        );
+    }
 }

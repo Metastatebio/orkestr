@@ -9,7 +9,10 @@ use orkestr_v2_application::runtime::{
     DispatchClaimResult, NativeSessionConfirmation, ProductionSupervisorConfig, ProductionTakeover,
     ProviderAdmission, ProviderEvent, ProviderEventInput, ProviderKind, RuntimeStore,
 };
-use orkestr_v2_contracts::{ConversationPostAuthor, ConversationPostRequest, OwnerId};
+use orkestr_v2_contracts::{
+    ConversationPostAuthor, ConversationPostRequest, ConversationProvider,
+    ConversationSettingsUpdate, OwnerId,
+};
 use orkestr_v2_store_sqlite::ProductionSupervisorStore;
 use sha2::{Digest, Sha256};
 use tower::ServiceExt;
@@ -273,7 +276,8 @@ async fn a_corrected_presentation_reloads_and_repeats_no_progress() {
         text.starts_with("fixture: Both halves are fine.\n\n"),
         "{text}"
     );
-    assert_footer(text, "🤖 codex ? · Agent · msg:*final*");
+    // The run reported no model: a final names no model.
+    assert_footer(text, "🤖 codex · Agent · msg:*final*");
     assert_eq!(texts(&h, NOTE).await, [NOTE]);
     drop(leaf);
     route.shutdown().await;
@@ -500,4 +504,56 @@ async fn a_work_notice_edit_starts_the_observer_over() {
     assert!(told.notices().lock().await.notice(started).is_none());
     drop(told.leaf);
     told.route.shutdown().await;
+}
+
+/// A progress note leaves while its run has not yet named a model: the footer
+/// shows the model and effort the chat is configured with.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_progress_note_names_the_configured_model_before_the_run_does() {
+    let h = Harness::with_manifest_policy(true).await;
+    let (app, _holds) = h.app();
+    let route = h.start().await;
+    wait_authority(&route).await;
+    let (_, owner, chat) = h
+        .store
+        .whatsapp_egress_route_scope(BINDING)
+        .await
+        .unwrap()
+        .expect("egress binding");
+    let owner = OwnerId(owner.parse().unwrap());
+    let conversation = ConversationId(chat.parse().unwrap());
+    let page = Page::new(&h, app, &owner, &chat).await;
+    h.store
+        .update_conversation_settings(
+            &format!("browser:{}", page.cookie),
+            &owner,
+            &conversation,
+            &ConversationSettingsUpdate {
+                expected_revision: 0,
+                provider: ConversationProvider::Codex,
+                model: Some("gpt-6-sol".into()),
+                reasoning_effort: Some("high".into()),
+                honor_no_reply: true,
+                reply_prefix: None,
+                reply_footer: None,
+                review_before_accepting: false,
+                deep_grouping: None,
+                goal_footer: None,
+                parallel_deep: None,
+            },
+        )
+        .await
+        .unwrap();
+
+    receive(&h, "presentation-event-1", "Please check both halves.").await;
+    let (mut leaf, _) = h.connect().await;
+    let mut run = Working::start(&h, &owner, &conversation).await;
+    run.report(ProviderEvent::Progress(NOTE.into())).await;
+    let note = deliver_until(&mut leaf, NOTE).await;
+    assert_footer(
+        note["action"]["text"].as_str().unwrap(),
+        "🤖 codex gpt-6-sol/high · Agent · msg:*update*",
+    );
+    drop(leaf);
+    route.shutdown().await;
 }
