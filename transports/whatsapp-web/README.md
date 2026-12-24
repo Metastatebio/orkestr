@@ -135,6 +135,13 @@ cursor, the leaf stops replay for that chat, logs `ALERT whatsapp_leaf
 recovery_window_exceeded` and keeps the cursor fixed even as live input arrives.
 After the cut, that alert is a rollback trigger.
 
+If a chat's history cannot be read, the leaf tries once more, two seconds after
+all other chats are done. Live messages of that chat wait until then.
+A second failure logs `ALERT whatsapp_leaf recovery_history_unread chats=<n>`:
+Core gets the messages those chats missed only at the next ready session.
+`failed` in the pass line counts these chats and every pending message ID the
+provider no longer finds.
+
 The leaf verifies attachment byte counts and SHA-256 digests and forwards the text or caption unchanged. Core supplies permitted MIME types and media limits. To preserve scoped Legacy ingress, its grants use the existing 10 MiB image and 16 MiB document limits and deny audio, video and voice notes. The leaf reports an attachment refusal separately from the original caption. It attempts each requested provider operation once. The browser library's read call marks an entire chat, so the leaf reports a scoped mark-read request as unsupported. Sticker egress requires byte conversion by the library and is also unsupported.
 
 ### Group commands

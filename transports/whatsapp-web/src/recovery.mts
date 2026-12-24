@@ -1,5 +1,6 @@
 import { lstat, readFile } from 'node:fs/promises';
 import { isAbsolute, join } from 'node:path';
+import { setTimeout as delay } from 'node:timers/promises';
 import { countChanges, editTime, writeGapReport, writePrivateFile, type GapChange, type GapChangeCounts } from './gap-changes.mjs';
 import type { ProviderMessage } from './provider.mjs';
 import { chatKind, type ReplaySession, type SessionObserver } from './transport.mjs';
@@ -9,6 +10,7 @@ export const RECOVERY_STATE_FORMAT = 'orkestr-whatsapp-recovery-v1';
 export const CUT_CURSOR_FORMAT = 'orkestr-whatsapp-cut-cursor-v1';
 export const RECOVERY_STATE_FILE = 'inbound-cursor.json';
 const FETCH_CONCURRENCY = 4;
+const FETCH_RETRY_MS = 2_000;
 export const MAX_RECENT_IDS = 200;
 
 // Messages at or before `after` are settled. Of the messages carrying exactly
@@ -238,16 +240,12 @@ export class InboundRecovery implements SessionObserver {
     const changes = new Map<string, ObservedChange[]>();
     let resolveReport!: (written: boolean) => void;
     const reportWritten = new Promise<boolean>(resolve => { resolveReport = resolve; });
+    // Resolves false when the chat's history could not be read.
     const replayChat = async (chat: string) => {
       const cursor = this.#chats.get(chat)!;
       const { after, recent, editsChecked } = cursor;
-      let messages: ProviderMessage[];
-      try {
-        messages = await session.fetchRecent(chat, limit);
-      } catch {
-        if (!session.signal.aborted) pass.failed += 1;
-        return;
-      }
+      const messages = await session.fetchRecent(chat, limit).catch(() => undefined);
+      if (!messages) return false;
       pass.chats += 1;
       // Only a recent window reaching before the cursor proves coverage at
       // capacity. An exact pending-ID lookup cannot fill a gap in that window.
@@ -256,7 +254,7 @@ export class InboundRecovery implements SessionObserver {
         return time !== undefined && time < after && wireId(message.id?._serialized) && chatOf(message) === chat;
       })) {
         pass.windowExceeded += 1;
-        return;
+        return true;
       }
       const fetched = new Set(messages.map(message => message.id?._serialized));
       for (const id of cursor.pending) {
@@ -281,7 +279,7 @@ export class InboundRecovery implements SessionObserver {
           version: wireId(key) ? key : change.edited_at_ms ?? 0,
         }) }];
       }));
-      if (session.signal.aborted) return;
+      if (session.signal.aborted) return true;
       this.#awaitingHistory.delete(chat);
       for (const { message } of items) {
         // Self-sent messages are not owner input and are never replayed.
@@ -291,20 +289,40 @@ export class InboundRecovery implements SessionObserver {
         this.#track(tracked, chat, message, final);
         outcomes.push(final);
       }
+      return true;
     };
     // A few fetches run at once to bound browser work. Each chat is released
     // as soon as its history is queued.
-    const queue = [...chats];
-    const worker = async () => {
-      for (let chat = queue.shift(); chat !== undefined; chat = queue.shift()) {
-        try {
-          if (!session.signal.aborted) await replayChat(chat);
-        } finally {
-          session.release(chat);
+    const round = async (queue: string[], retry?: string[]) => {
+      const worker = async () => {
+        for (let chat = queue.shift(); chat !== undefined; chat = queue.shift()) {
+          let read = false;
+          try {
+            if (!session.signal.aborted) read = await replayChat(chat);
+          } finally {
+            if (!read && retry && !session.signal.aborted) retry.push(chat);
+            else {
+              if (!read && !session.signal.aborted) unread += 1;
+              session.release(chat);
+            }
+          }
         }
-      }
+      };
+      await Promise.all(Array.from({ length: Math.min(FETCH_CONCURRENCY, queue.length) }, worker));
     };
-    await Promise.all(Array.from({ length: Math.min(FETCH_CONCURRENCY, queue.length) }, worker));
+    // Nothing else reads a chat's gap before the next ready session. A failed
+    // read is tried again once every other chat is done, and its live callbacks
+    // wait until then so that they do not overtake the gap.
+    let unread = 0;
+    const retry: string[] = [];
+    await round([...chats], retry);
+    if (retry.length) {
+      await delay(FETCH_RETRY_MS, undefined, { signal: session.signal }).catch(() => {});
+      await round(retry);
+    }
+    pass.failed += unread;
+    // `failed` also counts pending IDs the provider no longer finds, so it cannot show this alone.
+    if (unread) this.options.log(`ALERT whatsapp_leaf recovery_history_unread chats=${unread}`);
     // Consecutive sessions can finish fetching together. Compare against the latest report before writing.
     const reporting = this.#reporting.then(() => this.#report(session.epoch, changes));
     this.#reporting = reporting;

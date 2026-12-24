@@ -14,7 +14,8 @@ import { AckCorrelations } from '../src/ack-correlations.mjs';
 import { GroupJournal } from '../src/group-journal.mjs';
 import type { CorePort, Frame } from '../src/core-peer.mjs';
 import { chromeArgs, createProvider, type Provider, type ProviderEvents, type ProviderMessage } from '../src/provider.mjs';
-import { WhatsAppTransport } from '../src/transport.mjs';
+import { InboundRecovery } from '../src/recovery.mjs';
+import { WhatsAppTransport, type SessionObserver } from '../src/transport.mjs';
 import { MAX_CONTROL_BYTES, record, sha256, validateEnvelope } from '../src/wire.mjs';
 
 const scope: Scope = { account_id: 'fixture-account', chat_id: '100-200@g.us', chat_kind: 'group', binding_id: 'fixture-binding' };
@@ -52,7 +53,7 @@ class MockProvider extends EventEmitter<ProviderEvents> implements Provider {
     this.calls.push([chat, content, options]);
     return this.result();
   }
-  async fetchRecent() { return []; }
+  async fetchRecent(): Promise<ProviderMessage[]> { return []; }
   acks = new Map<string, number>();
   async currentAck(id: string) { return this.acks.get(id); }
   groupCalls: string[] = [];
@@ -96,7 +97,7 @@ class MockCore extends EventEmitter implements CorePort {
 const temporaryDirectories: string[] = [];
 after(() => Promise.all(temporaryDirectories.map(directory => rm(directory, { recursive: true }))));
 
-async function setup(core = new MockCore(), sessionEpoch = epoch, directory?: string, timeoutMs = 1000) {
+async function setup(core = new MockCore(), sessionEpoch = epoch, directory?: string, timeoutMs = 1000, observer?: SessionObserver) {
   if (!directory) {
     directory = await mkdtemp(join(tmpdir(), 'orkestr-wa-acks-'));
     temporaryDirectories.push(directory);
@@ -107,7 +108,7 @@ async function setup(core = new MockCore(), sessionEpoch = epoch, directory?: st
   const groupJournal = await GroupJournal.open(groupDirectory);
   const provider = new MockProvider();
   const transport = new WhatsAppTransport(core, provider, { accountId: scope.account_id, epoch: sessionEpoch, ownId },
-    timeoutMs, () => {}, correlations, groupJournal);
+    timeoutMs, () => {}, correlations, groupJournal, observer);
   return { core, provider, transport, directory };
 }
 
@@ -506,6 +507,36 @@ test('a missing result, a raw negative ack and a disconnect after dispatch stay 
   assert.equal(core.reports.filter(r => r.kind === 'receipt').length, 0);
   assert.equal(provider.calls.length, 3);
 });
+
+// The pinned provider's trimming sort returns two messages of one second in
+// reverse. This needs no retry: a first read that sees both is enough.
+test('live messages of one second keep their order when the first history read already holds them',
+  { todo: 'known: replay takes the provider order on a timestamp tie' }, async () => {
+    const stateDirectory = await mkdtemp(join(tmpdir(), 'orkestr-wa-recovery-'));
+    temporaryDirectories.push(stateDirectory);
+    const recovery = await InboundRecovery.open({
+      accountId: scope.account_id, stateDirectory, cutCursor: null, maxMessagesPerChat: 3, log() {},
+    });
+    // The window reaches before the cursor, so it is complete.
+    const [before, a, b] = ['before', 'a', 'b'].map((id, index) => message({
+      id: { fromMe: false, remote: scope.chat_id, id, _serialized: id }, timestamp: 1_700_000_000 + Math.min(index, 1) * 10,
+    })) as [ProviderMessage, ProviderMessage, ProviderMessage];
+    await recovery.bound(scope.chat_id, message({ timestamp: 1_700_000_005 }));
+    const fixture = await setup(new MockCore(), epoch, undefined, 1000, recovery);
+    const { core, provider, transport } = fixture;
+    provider.fetchRecent = async () => {
+      provider.emit('message_create', a);
+      provider.emit('message_create', b);
+      await setImmediate();
+      return [before, a, b].sort((x, y) => (x.timestamp > y.timestamp ? 1 : -1));
+    };
+    await ready(fixture);
+    await recovery.flush();
+    const seen = core.requests.filter(r => r.method === 'observe_inbound')
+      .map(r => record(r.value) && r.value.provider_message_id);
+    await transport.close();
+    assert.deepEqual([...new Set(seen)], ['a', 'b']);
+  });
 
 test('the closed runtime validator accepts the shared Rust-owned exchange fixtures', () => {
   for (const row of exchange) {
