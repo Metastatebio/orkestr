@@ -242,3 +242,25 @@ test('a failed history read is retried once, and a missing pending message is no
   assert.deepEqual(fake.replayed, ['gap']);
   assert(lines.every(line => !line.startsWith('ALERT')));
 });
+
+test('retries wait until every other chat is done and hold only their own live messages', async t => {
+  const stateDirectory = await temporaryDirectory(t);
+  await chmod(stateDirectory, 0o700);
+  const recovery = await InboundRecovery.open({ accountId: 'fixture', stateDirectory, cutCursor: null, maxMessagesPerChat: 5, log() {} });
+  // As many failing chats as fetches run at once, then a healthy one.
+  const broken = [1, 2, 3, 4].map(n => `${n}-1@g.us`);
+  for (const chat of [...broken, group]) await recovery.bound(chat, message(`first-${chat}`, T, chat));
+  const fake = session(new Map([[group, []]]), new Set());
+  const { fetchRecent } = fake.replay;
+  const steps: string[] = [];
+  fake.replay.fetchRecent = async (chat, limit) => {
+    steps.push(`read ${chat}`);
+    return fetchRecent(chat, limit);
+  };
+  fake.replay.release = chat => { steps.push(`release ${chat}`); };
+  recovery.ready(fake.replay);
+  assert.equal((await recovery.lastPass)?.failed, 4);
+  const reads = broken.map(chat => `read ${chat}`);
+  assert.deepEqual(steps.slice(0, 6), [...reads, `read ${group}`, `release ${group}`]);
+  assert.deepEqual(steps.slice(6).sort(), [...reads, ...broken.map(chat => `release ${chat}`)].sort());
+});

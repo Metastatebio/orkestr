@@ -135,7 +135,8 @@ cursor, the leaf stops replay for that chat, logs `ALERT whatsapp_leaf
 recovery_window_exceeded` and keeps the cursor fixed even as live input arrives.
 After the cut, that alert is a rollback trigger.
 
-If a chat's history cannot be read, the leaf tries once more after two seconds.
+If a chat's history cannot be read, the leaf tries once more, two seconds after
+all other chats are done. Live messages of that chat wait until then.
 A second failure logs `ALERT whatsapp_leaf recovery_history_unread chats=<n>`:
 Core gets the messages those chats missed only at the next ready session.
 `failed` in the pass line counts these chats and every pending message ID the
