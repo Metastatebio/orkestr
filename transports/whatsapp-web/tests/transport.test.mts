@@ -560,6 +560,28 @@ test('WhatsApp\'s own ACK settles the chat\'s only unclear text send, and nothin
   }
 });
 
+test('an unclear send logs a fixed code for a known page call error and never its text', async () => {
+  const reasons: string[] = [];
+  const fixture = await setup(new MockCore(), epoch, undefined, 1000, { sendUnclear: reason => { reasons.push(reason); } });
+  await ready(fixture);
+  const failed = (name: string, message: string) => Object.assign(new Error(message), { name });
+  const call = 'Protocol error (Runtime.callFunctionOn): ';
+  for (const error of [
+    failed('ProtocolError', `${call}Internal error`), failed('ProtocolError', `${call}Promise was collected`),
+    failed('ProtocolError', `${call}Execution context was destroyed.`),
+    failed('Error', 'Execution context was destroyed, most likely because of a navigation.'),
+    failed('ProtocolError', "Runtime.callFunctionOn timed out. Increase the 'protocolTimeout' setting in launch/connect calls for a higher timeout if needed."),
+    failed('ProtocolError', `${call}Internal error private_page_text`), failed('TargetCloseError', `${call}Target closed`),
+    failed('Error', 'private_page_text'),
+  ]) {
+    fixture.provider.result = async () => { throw error; };
+    await fixture.transport.dispatch(send);
+  }
+  assert.deepEqual(reasons, ['ProtocolError:internal_error', 'ProtocolError:promise_collected', 'ProtocolError:context_destroyed',
+    'Error:context_destroyed', 'ProtocolError:protocol_timeout', 'ProtocolError:other', 'TargetCloseError', 'Error']);
+  await fixture.transport.close();
+});
+
 test('an ACK emitted inside a send call that returns no message settles the send', async () => {
   const reasons: string[] = [];
   const fixture = await setup(new MockCore(), epoch, undefined, 1000, { sendUnclear: reason => { reasons.push(reason); } });
