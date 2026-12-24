@@ -34,7 +34,8 @@ times of the account-wide windows, plus the opaque owner and account
 references: no credentials, prompts or addresses. Core reads both on every
 request, without a cache. It accepts a regular single-link file of at most
 8 KiB, owned by that UID and not readable by others, with the enrolled owner,
-provider and account. Anything else, and a missing file, is "no reading". A
+provider and account. Anything else, a missing file, and a read that takes
+longer than 250 ms is "no reading"; at most one read per file runs at a time. A
 window that has reset is dropped; the older observation of the remaining
 windows decides about "stale" (six hours).
 

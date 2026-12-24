@@ -77,6 +77,15 @@ class QuotaProjectionTests(unittest.TestCase):
             QuotaSink(root,OWNER,ACCOUNT,os.getuid())(OWNER,project({'rateLimitType':'five_hour','status':'allowed'},1000))
             self.assertEqual((Path(root)/'claude.json').stat().st_mode & 0o777,0o640)
 
+    def test_a_corrupt_file_is_replaced_by_the_next_valid_reading(self):
+        with tempfile.TemporaryDirectory() as root:
+            path, windows = Path(root) / 'claude.json', project({'rateLimitType':'five_hour','status':'allowed'},1000)
+            for corrupt in (b'', b'{"format"', b'\xff', b'null', b'[[]]', b'[' * 8000, b' ' * 9000):
+                path.write_bytes(corrupt)
+                path.chmod(0o640)
+                QuotaSink(root, OWNER, ACCOUNT, os.getuid())(OWNER, windows)
+                self.assertEqual(json.loads(path.read_text())['windows'], windows, corrupt[:12])
+
     def test_busy_projection_lock_drops_metadata_without_waiting(self):
         with tempfile.TemporaryDirectory() as root:
             with open(Path(root)/'.quota.lock','w') as lock:

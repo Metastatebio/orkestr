@@ -7,6 +7,8 @@ use std::{
     io::Read as _,
     os::unix::fs::{MetadataExt as _, OpenOptionsExt as _},
     path::PathBuf,
+    sync::Arc,
+    time::Duration,
 };
 
 const MAX_BYTES: u64 = 8192;
@@ -14,6 +16,8 @@ const MAX_BYTES: u64 = 8192;
 pub(super) const STALE_AFTER_MS: i64 = 6 * 3600 * 1000;
 /// Tolerated clock difference of an observation "from the future".
 const SKEW_MS: i64 = 60_000;
+/// Longest wait for one file. Callers include the serial WhatsApp producer.
+const READ_WAIT: Duration = Duration::from_millis(250);
 
 /// One provider's file and the identities it must carry.
 #[derive(Clone, Deserialize)]
@@ -21,6 +25,9 @@ const SKEW_MS: i64 = 60_000;
 pub(super) struct File {
     pub(super) path: PathBuf,
     pub(super) account_ref: uuid::Uuid,
+    /// Held by the one running read, also after its caller stopped waiting.
+    #[serde(skip)]
+    running: Arc<tokio::sync::Mutex<()>>,
 }
 
 #[derive(Deserialize)]
@@ -87,7 +94,39 @@ fn load(file: &File, uid: u32) -> Option<Reading> {
     serde_json::from_slice(&raw).ok()
 }
 
-pub(super) fn read(file: &File, name: &str, owner: uuid::Uuid, uid: u32, now: i64) -> Provider {
+/// Reads the file on its own thread and waits a short time for the answer. A
+/// read that hangs keeps its place, so no second one starts for this file.
+pub(super) async fn read(
+    file: &File,
+    name: &'static str,
+    owner: uuid::Uuid,
+    uid: u32,
+    now: i64,
+) -> Provider {
+    let task = file.clone();
+    bounded(file, move || read_now(&task, name, owner, uid, now)).await
+}
+
+async fn bounded(file: &File, job: impl FnOnce() -> Provider + Send + 'static) -> Provider {
+    let answer = async {
+        let running = file.running.clone().lock_owned().await;
+        let (send, answer) = tokio::sync::oneshot::channel();
+        // Not a runtime thread: a hung one would hold up the server's stop.
+        std::thread::Builder::new()
+            .name("provider-quota".into())
+            .spawn(move || {
+                let provider = job();
+                drop(running);
+                let _ = send.send(provider);
+            })
+            .ok()?;
+        answer.await.ok()
+    };
+    let answer = tokio::time::timeout(READ_WAIT, answer).await;
+    answer.ok().flatten().unwrap_or_default()
+}
+
+fn read_now(file: &File, name: &str, owner: uuid::Uuid, uid: u32, now: i64) -> Provider {
     load(file, uid)
         .filter(|reading| {
             reading.format == "orkestr-provider-quota-v1"
@@ -134,4 +173,50 @@ fn project(windows: &Windows, now: i64) -> Provider {
 pub(super) fn iso(ms: i64) -> Option<String> {
     let time = jiff::Timestamp::from_millisecond(ms).ok()?;
     Some(format!("{time:.3}"))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::sync::{
+        atomic::{AtomicUsize, Ordering},
+        mpsc,
+    };
+
+    #[tokio::test]
+    async fn a_hung_read_is_no_reading_and_never_a_second_one() {
+        let file = File {
+            path: "/nonexistent".into(),
+            account_ref: uuid::Uuid::nil(),
+            running: Arc::default(),
+        };
+        let started = Arc::new(AtomicUsize::new(0));
+        let (release, hang) = mpsc::channel::<()>();
+        let count = started.clone();
+        let before = std::time::Instant::now();
+        let first = bounded(&file, move || {
+            count.fetch_add(1, Ordering::SeqCst);
+            let _ = hang.recv();
+            Provider::default()
+        });
+        assert!(first.await.source.is_none());
+        let seen = |count: Arc<AtomicUsize>| {
+            move || {
+                count.fetch_add(1, Ordering::SeqCst);
+                Provider {
+                    source: Some(ObservationSource::Telemetry),
+                    ..Provider::default()
+                }
+            }
+        };
+        for _ in 0..3 {
+            assert!(bounded(&file, seen(started.clone())).await.source.is_none());
+        }
+        assert_eq!(started.load(Ordering::SeqCst), 1);
+        assert!(before.elapsed() < Duration::from_secs(5));
+        release.send(()).unwrap();
+        // The file recovers: the next read runs again.
+        assert!(bounded(&file, seen(started.clone())).await.source.is_some());
+        assert_eq!(started.load(Ordering::SeqCst), 2);
+    }
 }

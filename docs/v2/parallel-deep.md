@@ -432,6 +432,7 @@ Guards (the follow-up PR on top of the runtime PR):
     `/var/lib/orkestr-provider-quota-v2/codex.json`), passed to the server by
     the manager in `ORKESTR_V2_CODEX_QUOTA_FILE` and cached for 10 s.
   - It fails closed when the file is unconfigured, unreadable or malformed,
+    when it names another owner or account than the plan's projection,
     when the reading is more than 30 minutes old, or when it has neither
     window. A fresh reading of a window that has since reset counts as
     zero usage; a stale one stays closed.

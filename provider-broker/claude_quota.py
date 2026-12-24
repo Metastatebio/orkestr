@@ -107,6 +107,20 @@ class QuotaSink:
                 or not (stat.S_ISDIR(info.st_mode) if directory else stat.S_ISREG(info.st_mode) and info.st_nlink == 1):
             raise ValueError('quota projection custody')
 
+    def _windows(self, owner, data):
+        """The windows of an earlier valid file; a corrupt one is replaced, never kept."""
+        try:
+            old = json.loads(data) if len(data) <= 8192 else None
+            if set(old) == {'format', 'provider', 'owner_id', 'account_ref', 'windows'} \
+                    and old['format'] == FORMAT and old['provider'] == 'claude' \
+                    and old['owner_id'] == owner and old['account_ref'] == self.account_ref \
+                    and type(old['windows']) is dict and not set(old['windows']) - set(PERIODS) \
+                    and all(valid_window(value) for value in old['windows'].values()):
+                return old['windows']
+        except (ValueError, TypeError, KeyError, RecursionError, OverflowError):
+            pass
+        return {}
+
     def __call__(self, owner, windows):
         if owner != self.owner or not windows or set(windows) - set(PERIODS) \
                 or not all(valid_window(value) for value in windows.values()):
@@ -126,17 +140,9 @@ class QuotaSink:
                 try:
                     self._check(fd)
                     data = os.read(fd, 8193)
-                    if len(data) > 8192:
-                        raise ValueError('quota projection bound')
-                    old = json.loads(data)
                 finally:
                     os.close(fd)
-                if set(old) == {'format', 'provider', 'owner_id', 'account_ref', 'windows'} \
-                        and old['format'] == FORMAT and old['provider'] == 'claude' \
-                        and old['owner_id'] == owner and old['account_ref'] == self.account_ref \
-                        and type(old['windows']) is dict and not set(old['windows']) - set(PERIODS) \
-                        and all(valid_window(value) for value in old['windows'].values()):
-                    previous = old['windows']
+                previous = self._windows(owner, data)
             except FileNotFoundError:
                 pass
             for period, value in windows.items():

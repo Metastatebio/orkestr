@@ -60,6 +60,15 @@ class CodexQuotaProjectionTests(unittest.TestCase):
             sink.observe(OWNER, {'rateLimits': {'limitId': 'codex_other', 'primary': {**WEEKLY, 'usedPercent': 80}}})
             self.assertEqual(path.read_bytes(), before)
 
+    def test_a_corrupt_file_is_replaced_by_the_next_valid_reading(self):
+        with tempfile.TemporaryDirectory() as root:
+            path, windows = Path(root) / 'codex.json', project({'primary': WEEKLY}, 1000)
+            for corrupt in (b'', b'{"format"', b'\xff', b'null', b'[[]]', b'[' * 8000, b' ' * 9000):
+                path.write_bytes(corrupt)
+                path.chmod(0o640)
+                QuotaSink(root, OWNER, ACCOUNT, os.getuid())(OWNER, windows)
+                self.assertEqual(json.loads(path.read_text())['windows'], windows, corrupt[:12])
+
     def test_concurrent_brokers_keep_the_newest_observation_not_the_last_write(self):
         with tempfile.TemporaryDirectory() as root:
             sink = QuotaSink(root, OWNER, ACCOUNT, os.getuid())

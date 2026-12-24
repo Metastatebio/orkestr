@@ -24,7 +24,9 @@ pub(crate) mod deep_slot_gates;
 #[path = "owned_execution/deep/deep_slots.rs"]
 mod deep_slots;
 pub use deep_slot_gates::{
-    set_quota_file as set_parallel_deep_quota_file, QUOTA_FILE_ENV as PARALLEL_DEEP_QUOTA_FILE_ENV,
+    set_quota_file as set_parallel_deep_quota_file,
+    set_quota_identity as set_parallel_deep_quota_identity,
+    QUOTA_FILE_ENV as PARALLEL_DEEP_QUOTA_FILE_ENV,
 };
 #[path = "owned_execution/managed/desk_tools.rs"]
 mod desk_tools;

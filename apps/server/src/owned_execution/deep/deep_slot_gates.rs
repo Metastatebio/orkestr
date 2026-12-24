@@ -21,6 +21,7 @@ const QUOTA_READ: Duration = Duration::from_secs(10);
 pub(super) const EGRESS_READ: Duration = Duration::from_secs(10);
 
 static QUOTA_FILE: OnceLock<PathBuf> = OnceLock::new();
+static QUOTA_IDENTITY: OnceLock<(uuid::Uuid, uuid::Uuid)> = OnceLock::new();
 static QUOTA_CACHE: Mutex<Option<(Instant, bool)>> = Mutex::new(None);
 
 /// Trusted startup only (absolute path); later calls are ignored.
@@ -28,6 +29,20 @@ pub fn set_quota_file(path: PathBuf) {
     if path.is_absolute() {
         let _ = QUOTA_FILE.set(path);
     }
+}
+
+/// Trusted startup only: the enrolled owner and account the file must carry.
+/// Without them no reading counts.
+pub fn set_quota_identity(owner: uuid::Uuid, account: uuid::Uuid) {
+    let _ = QUOTA_IDENTITY.set((owner, account));
+}
+
+/// A reading left by another owner or an earlier account says nothing here.
+fn names(value: &serde_json::Value, (owner, account): (uuid::Uuid, uuid::Uuid)) -> bool {
+    let is = |key: &str, id: uuid::Uuid| {
+        value.get(key).and_then(|v| v.as_str()) == Some(id.to_string().as_str())
+    };
+    is("owner_id", owner) && is("account_ref", account)
 }
 
 /// Whether the Codex quota admits one more slot now (cached 10 s).
@@ -44,7 +59,12 @@ pub(super) fn quota_allows() -> bool {
         .map_or(0, |since| i64::try_from(since.as_millis()).unwrap_or(0));
     let allows = QUOTA_FILE
         .get()
-        .is_some_and(|path| read(path).is_some_and(|value| quota_window_allows(&value, now_ms)));
+        .zip(QUOTA_IDENTITY.get())
+        .is_some_and(|(path, identity)| {
+            read(path).is_some_and(|value| {
+                names(&value, *identity) && quota_window_allows(&value, now_ms)
+            })
+        });
     if let Ok(mut cached) = QUOTA_CACHE.lock() {
         *cached = Some((Instant::now(), allows));
     }
@@ -206,6 +226,18 @@ mod tests {
             "observed_at": NOW + 3_600_000}}),
         );
         assert!(!quota_window_allows(&future, NOW));
+    }
+
+    #[test]
+    fn a_reading_of_an_earlier_account_or_another_owner_does_not_count() {
+        let id = |text: &str| text.parse::<uuid::Uuid>().unwrap();
+        let owner = id("6a0a04ea-407d-4fc8-bdfd-dd3d2b123e85");
+        let account = id("c14f99e8-795a-4f2b-be45-6331bb74fd83");
+        let value = quota(json!({}));
+        assert!(names(&value, (owner, account)));
+        assert!(!names(&value, (owner, uuid::Uuid::new_v4())));
+        assert!(!names(&value, (uuid::Uuid::new_v4(), account)));
+        assert!(!names(&json!({}), (owner, account)));
     }
 
     #[test]

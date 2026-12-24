@@ -18,21 +18,18 @@ mod files;
 pub const SOURCES_ENV: &str = "ORKESTR_V2_PROVIDER_QUOTA_SOURCES";
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
-pub(crate) struct Source {
+pub struct Source {
     owner_id: OwnerId,
     writer_uid: u32,
     codex: Option<files::File>,
     claude: Option<files::File>,
 }
 impl Source {
-    pub(crate) async fn mcp_snapshot(
-        self: &std::sync::Arc<Self>,
-        owner: &str,
-    ) -> Option<serde_json::Value> {
+    pub(crate) async fn mcp_snapshot(&self, owner: &str) -> Option<serde_json::Value> {
         if owner != self.owner_id.to_string() {
             return None;
         }
-        let snapshot = self.snapshot().await?;
+        let snapshot = self.snapshot().await;
         let mut projection = serde_json::to_value(&snapshot).ok()?;
         projection["generatedAt"] = serde_json::to_value(snapshot.quota.generated_at).ok()?;
         projection["staleAfterMs"] = files::STALE_AFTER_MS.into();
@@ -54,41 +51,47 @@ impl Source {
         Ok(source)
     }
 
-    /// Both files, read now. `None` only when the read itself could not run.
-    async fn snapshot(self: &std::sync::Arc<Self>) -> Option<Snapshot> {
-        let source = self.clone();
-        tokio::task::spawn_blocking(move || {
-            let now = jiff::Timestamp::now().as_millisecond();
-            let read = |file: &Option<files::File>, name| {
-                file.as_ref().map_or_else(Provider::default, |file| {
-                    files::read(file, name, source.owner_id.0, source.writer_uid, now)
-                })
-            };
-            Snapshot {
-                quota: Quotas {
-                    codex: read(&source.codex, "codex"),
-                    claude: read(&source.claude, "claude"),
-                    generated_at: files::iso(now),
-                },
-                stale_after_ms: None,
+    /// The Codex file's identities, for the parallel-slot gate.
+    pub fn codex_identity(&self) -> Option<(uuid::Uuid, uuid::Uuid)> {
+        let codex = self.codex.as_ref()?;
+        Some((self.owner_id.0, codex.account_ref))
+    }
+
+    /// Both files, read now, each within a short wait.
+    async fn snapshot(&self) -> Snapshot {
+        let now = jiff::Timestamp::now().as_millisecond();
+        let read = |file: &Option<files::File>, name| {
+            let file = file.clone();
+            async move {
+                match file {
+                    Some(file) => {
+                        files::read(&file, name, self.owner_id.0, self.writer_uid, now).await
+                    }
+                    None => Provider::default(),
+                }
             }
-        })
-        .await
-        .ok()
+        };
+        let (codex, claude) =
+            tokio::join!(read(&self.codex, "codex"), read(&self.claude, "claude"));
+        Snapshot {
+            quota: Quotas {
+                codex,
+                claude,
+                generated_at: files::iso(now),
+            },
+            stale_after_ms: None,
+        }
     }
 }
 impl Source {
     /// The WhatsApp debug footer's quota lines (codex, claude) for `owner`.
     /// `None` for another owner; the footer then reads "no data", as it does
     /// for a provider without a reading.
-    pub(crate) async fn footer_quota(
-        self: &std::sync::Arc<Self>,
-        owner: &OwnerId,
-    ) -> Option<(FooterQuota, FooterQuota)> {
+    pub(crate) async fn footer_quota(&self, owner: &OwnerId) -> Option<(FooterQuota, FooterQuota)> {
         if *owner != self.owner_id {
             return None;
         }
-        let snapshot = self.snapshot().await?;
+        let snapshot = self.snapshot().await;
         Some(footer_quotas(&snapshot.quota))
     }
 }
@@ -224,7 +227,7 @@ pub(crate) async fn read(
         .as_ref()
         .filter(|s| s.owner_id == owner)
         .ok_or_else(unavailable)?;
-    let snapshot = source.snapshot().await.ok_or_else(unavailable)?;
+    let snapshot = source.snapshot().await;
     // Revalidate after any wait, including session revocation.
     if browser::owner(&state, &headers).await? != owner {
         return Err(crate::unauthorized());

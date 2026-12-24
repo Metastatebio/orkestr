@@ -368,6 +368,10 @@ impl AppState {
         self.provider_quota = Some(Arc::new(provider_quota_http::Source::parse(sources)?));
         Ok(self)
     }
+    /// The enrolled owner and account of the Codex quota file.
+    pub fn codex_quota_identity(&self) -> Option<(uuid::Uuid, uuid::Uuid)> {
+        self.provider_quota.as_ref()?.codex_identity()
+    }
     /// Trusted startup only: the private V1 desktop broker client configuration.
     pub fn with_desktop_broker_file(
         mut self,

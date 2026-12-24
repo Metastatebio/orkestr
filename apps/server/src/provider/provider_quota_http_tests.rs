@@ -46,7 +46,7 @@ fn owner() -> OwnerId {
     OwnerId(uuid::Uuid::new_v4())
 }
 async fn codex(source: &Arc<Source>) -> serde_json::Value {
-    serde_json::to_value(source.snapshot().await.unwrap()).unwrap()["quota"]["codex"].clone()
+    serde_json::to_value(source.snapshot().await).unwrap()["quota"]["codex"].clone()
 }
 fn none() -> serde_json::Value {
     serde_json::to_value(Provider::default()).unwrap()
@@ -71,7 +71,7 @@ async fn both_files_read_like_the_older_runtime_did() {
     );
     write(&dir.path().join("claude.json"), &claude.to_string(), 0o640);
     let source = source(dir.path(), &owner);
-    let value = serde_json::to_value(source.snapshot().await.unwrap()).unwrap();
+    let value = serde_json::to_value(source.snapshot().await).unwrap();
     let expected = |weekly: f64| {
         serde_json::json!({"fiveHourRemainingPct":null,"weeklyRemainingPct":weekly,
         "fiveHourResetsAt":null,"weeklyResetsAt":files::iso(reset * 1000),"observedAt":files::iso(now),
