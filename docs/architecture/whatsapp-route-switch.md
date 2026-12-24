@@ -126,7 +126,7 @@ without a policy.
 - Concurrent switch attempts serialize on the Store writer. Exactly one
   performs a move. The others return `Unchanged` or `Conflict`.
 - **Lost ACKs.** A `terminal_unknown` send holds later sends in the same
-  binding for 15 minutes after its last update. The listener checks the
+  binding for 60 seconds after its last update. The listener checks the
   deadline every five seconds, records the release, and posts one notice in
   the binding's conversation. The account's `RouteReport.unknown_released` counts
   these releases. The unresolved send stays

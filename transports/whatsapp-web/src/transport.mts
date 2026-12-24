@@ -19,6 +19,8 @@ const MEDIA_CLASS = new Map<string, MediaKind>([
   ['video', 'video'], ['ptv', 'video'], ['sticker', 'sticker'],
 ]);
 const MAX_EARLY_ACK_IDS = 256;
+// Core holds the chat this long after an unclear send (UNKNOWN_RELEASE_TIMEOUT_MS).
+const UNCLEAR_SEND_MS = 60_000;
 const FINAL_RECEIPTS = new Set(['admitted', 'revised', 'refused']);
 const CORRELATION_RETENTION_MS = 7 * 24 * 60 * 60 * 1000;
 
@@ -48,6 +50,20 @@ export interface SessionObserver {
    * the deadline, for a reason other than a missing profile. Core received `code`.
    */
   providerFailed?(code: FailureCode, error: unknown, epoch: string): void;
+  /** A provider send call ended without a usable message. `reason` carries no message content. */
+  sendUnclear?(reason: string, epoch: string): void;
+}
+
+/** A text send whose provider call ended without a usable message ID. */
+type UnclearSend = {
+  text: string; startedMs: number; endedMs: number; correlation: SendCorrelation;
+  providerId?: string; stored?: Promise<void>;
+};
+
+/** The error's class, never its message: the browser's error text can quote page data. */
+function errorClass(error: unknown) {
+  const name = error instanceof Error ? error.name : typeof error;
+  return /^[A-Za-z]{1,64}$(?![\s\S])/.test(name) ? name : 'Error';
 }
 
 /**
@@ -93,6 +109,7 @@ export class WhatsAppTransport implements ReplaySession {
   readonly #pendingSends = new Map<string, Set<Promise<unknown>>>();
   readonly #providerCalls = new Set<Promise<unknown>>();
   readonly #earlyAcks = new Map<string, Map<number, string>>();
+  readonly #unclearSends = new Map<string, UnclearSend[]>();
   readonly #observations = new Map<string, ChatObservations>();
   readonly #held = new Map<string, (() => void)[]>();
   readonly #groups: GroupCommands;
@@ -330,7 +347,27 @@ export class WhatsAppTransport implements ReplaySession {
       await Promise.allSettled(pending);
       correlation = await this.correlations.get(identity);
     }
+    correlation ??= await this.#settleUnclear(message, chat, providerId, ack);
     this.#reportAck(chat, kind, providerId, ack, observed, correlation);
+  }
+
+  /**
+   * Joins a server-confirmed own message to the chat's unclear send. It must be the only
+   * unclear send there, with the same text, and the message must not predate the call.
+   */
+  async #settleUnclear(message: ProviderMessage, chat: string, providerId: string, ack: number) {
+    const open = this.#unclearSends.get(chat)?.filter(send => Date.now() - send.endedMs < UNCLEAR_SEND_MS) ?? [];
+    if (open.length) this.#unclearSends.set(chat, open);
+    else this.#unclearSends.delete(chat);
+    const [unclear] = open;
+    if (!unclear || open.length > 1 || ack < ACK_SERVER || ack > ACK_PLAYED || message.body !== unclear.text ||
+        message.timestamp < Math.floor(unclear.startedMs / 1000) ||
+        (unclear.providerId ?? providerId) !== providerId) return;
+    unclear.providerId = providerId;
+    // Without the record Core still learns the provider ID from this report.
+    unclear.stored ??= this.correlations.remember(this.#providerIdentity(chat, providerId), unclear.correlation).catch(() => {});
+    await unclear.stored;
+    return unclear.correlation;
   }
 
   #providerIdentity(chat: string, providerId: string) {
@@ -407,12 +444,26 @@ export class WhatsAppTransport implements ReplaySession {
     const correlation = {
       binding_id: send.scope.binding_id, send_id: send.send_id, attempt_id: send.attempt_id, dispatchEpoch: send.session_epoch,
     };
+    const unclear = (reason: string, startedMs: number) => {
+      this.observer.sendUnclear?.(reason, this.physical.epoch);
+      if (attachment) return;
+      const sends = this.#unclearSends.get(chat) ?? [];
+      sends.push({ text: action.text, startedMs, endedMs: Date.now(), correlation });
+      this.#unclearSends.set(chat, sends);
+    };
     const invokeProvider = async () => {
+      const startedMs = Date.now();
       this.#providerSends += 1;
       try {
-        const result = await this.provider.sendMessage(chat, content, options);
+        const result = await this.provider.sendMessage(chat, content, options).catch(error => {
+          unclear(errorClass(error), startedMs);
+          throw error;
+        });
         const providerId = result?.id?._serialized;
-        if (!result?.fromMe || result.to !== chat || !wireId(providerId)) return;
+        if (!result?.fromMe || result.to !== chat || !wireId(providerId)) {
+          unclear(result ? 'unusable_message' : 'no_message', startedMs);
+          return;
+        }
         // Capture the join even if the Core socket has closed before the provider returns.
         await this.correlations.remember(this.#providerIdentity(chat, providerId), correlation);
         const key = stableId(chat, providerId);

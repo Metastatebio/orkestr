@@ -508,6 +508,76 @@ test('a missing result, a raw negative ack and a disconnect after dispatch stay 
   assert.equal(provider.calls.length, 3);
 });
 
+test('WhatsApp\'s own ACK settles the chat\'s only unclear text send, and nothing else', async t => {
+  const now = Math.floor(Date.now() / 1000);
+  const own = (overrides: Partial<ProviderMessage> = {}) => message({
+    fromMe: true, to: scope.chat_id, from: ownId, timestamp: now + 1, ack: whatsapp.MessageAck.ACK_PENDING, ...overrides,
+  });
+  const run = async (outgoing: ProviderMessage, prepare?: (fixture: Awaited<ReturnType<typeof setup>>) => Promise<void>,
+    ack: number = whatsapp.MessageAck.ACK_DEVICE) => {
+    const reasons: string[] = [];
+    const fixture = await setup(new MockCore(), epoch, undefined, 1000, { sendUnclear: reason => { reasons.push(reason); } });
+    await ready(fixture);
+    fixture.provider.result = async () => { throw new TypeError('private_provider_diagnostic'); };
+    await fixture.transport.dispatch(send);
+    await prepare?.(fixture);
+    const observed = once(fixture.core, 'ack', { signal: AbortSignal.timeout(1000) });
+    fixture.provider.emit('message_ack', outgoing, ack);
+    const [reported] = await observed;
+    return { ...fixture, reported, reasons };
+  };
+
+  const settled = await run(own());
+  assert.deepEqual(settled.reasons, ['TypeError']);
+  assert.deepEqual([settled.reported.binding_id, settled.reported.send_id, settled.reported.attempt_id],
+    [scope.binding_id, send.send_id, send.attempt_id]);
+  assert.deepEqual(settled.core.reports.filter(r => r.kind === 'failure' || r.kind === 'receipt').map(r => r.kind), ['failure', 'receipt']);
+  // The stored correlation keeps joining this message, and a second identical message stays apart.
+  for (const [id, attempt] of [['original-message', send.attempt_id], ['typed-by-hand', undefined]] as const) {
+    const observed = once(settled.core, 'ack', { signal: AbortSignal.timeout(1000) });
+    settled.provider.emit('message_ack', own({ id: { ...own().id, _serialized: id } }), whatsapp.MessageAck.ACK_READ);
+    assert.equal((await observed)[0].attempt_id, attempt);
+  }
+  assert.equal(settled.provider.calls.length, 1);
+  await settled.transport.close();
+
+  for (const [name, outgoing, prepare, ack] of [
+    ['other text', own({ body: 'other' })],
+    ['older message', own({ timestamp: now - 60 })],
+    ['not accepted by the server', own(), undefined, whatsapp.MessageAck.ACK_PENDING],
+    ['two unclear sends', own(), ({ transport }: Awaited<ReturnType<typeof setup>>) =>
+      transport.dispatch({ ...send, attempt_id: 'second-attempt', send_id: 'second-send' })],
+    ['more than 60 seconds later', own(), async () => {
+      const later = Date.now() + 60_000;
+      t.mock.method(Date, 'now', () => later);
+    }],
+  ] as [string, ProviderMessage, Parameters<typeof run>[1]?, number?][]) {
+    const { reported, core, transport } = await run(outgoing, prepare, ack);
+    t.mock.restoreAll();
+    assert.equal(reported.attempt_id, undefined, name);
+    assert(!core.reports.some(r => r.kind === 'receipt'), name);
+    await transport.close();
+  }
+});
+
+test('an ACK emitted inside a send call that returns no message settles the send', async () => {
+  const reasons: string[] = [];
+  const fixture = await setup(new MockCore(), epoch, undefined, 1000, { sendUnclear: reason => { reasons.push(reason); } });
+  await ready(fixture);
+  const { core, provider, transport } = fixture;
+  provider.result = async () => {
+    provider.emit('message_ack', message({ fromMe: true, to: scope.chat_id, timestamp: Math.floor(Date.now() / 1000) }),
+      whatsapp.MessageAck.ACK_SERVER);
+    return undefined;
+  };
+  const observed = once(core, 'ack', { signal: AbortSignal.timeout(1000) });
+  await transport.dispatch(send);
+  assert.equal((await observed)[0].attempt_id, send.attempt_id);
+  assert.deepEqual(reasons, ['no_message']);
+  assert.deepEqual(core.reports.filter(r => r.kind === 'failure' || r.kind === 'receipt').map(r => r.kind), ['failure', 'receipt']);
+  await transport.close();
+});
+
 // The pinned provider's trimming sort returns two messages of one second in
 // reverse. This needs no retry: a first read that sees both is enough.
 test('live messages of one second keep their order when the first history read already holds them',

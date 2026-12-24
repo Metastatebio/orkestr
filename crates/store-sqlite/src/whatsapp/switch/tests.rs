@@ -1062,10 +1062,110 @@ async fn reversal_cancels_retry_wait_and_records_evidence() {
     );
 }
 
+async fn age_send(f: &Rehearsal, send: &str, seconds: i64) {
+    sqlx::query(
+        "UPDATE whatsapp_sends SET updated_ms=(unixepoch()-?1)*1000,
+            created_ms=(unixepoch()-?1)*1000 WHERE send_id=?2",
+    )
+    .bind(seconds)
+    .bind(send)
+    .execute(&f.store.pool)
+    .await
+    .unwrap();
+}
+
+/// The leaf reported the send as unclear and then found WhatsApp's ACK for it.
+#[tokio::test]
+async fn an_unclear_send_settled_by_its_ack_frees_the_chat_without_a_notice() {
+    let f = Rehearsal::new().await;
+    f.store.enroll_whatsapp_route(&f.manifest).await.unwrap();
+    f.switch(RouteOwner::Legacy, RouteOwner::Core).await;
+    let egress = Egress::new(&f).await;
+    let peer = egress.connect(&f).await;
+    let mut wire = vec![];
+    let b_input = egress.input("reply-b").await;
+    let b = egress.queue(b_input, "effect-b").await.unwrap().remove(0);
+    egress.transmit(&peer, &b, None, &mut wire).await.unwrap();
+    let attempt = wire[0].attempt_id.clone();
+    let c_input = egress.input("reply-c").await;
+    let c = egress.queue(c_input, "effect-c").await.unwrap().remove(0);
+    let provider = "true_fixture-group-000@g.us_B";
+    f.store
+        .record_whatsapp_outcome(
+            &peer,
+            &egress.route,
+            &b,
+            &attempt,
+            10,
+            &CorrelatedOutcome::Failure {
+                code: "transport_unavailable".into(),
+                dispatch: "unknown".into(),
+                retryable_pre_invocation: false,
+            },
+        )
+        .await
+        .unwrap();
+    assert_eq!(send_state(&f, &b).await, "terminal_unknown");
+    assert_eq!(
+        egress.transmit(&peer, &c, None, &mut wire).await,
+        Err(RuntimeStoreError::Fenced)
+    );
+
+    // The leaf reports the receipt first and then the raw ACK.
+    f.store
+        .record_whatsapp_outcome(
+            &peer,
+            &egress.route,
+            &b,
+            &attempt,
+            20,
+            &CorrelatedOutcome::Receipt {
+                id: "receipt-b".into(),
+                state: DeliveryState::Accepted,
+                provider_message_id: Some(provider.into()),
+            },
+        )
+        .await
+        .unwrap();
+    f.store
+        .record_whatsapp_correlated_ack(
+            &peer,
+            &AckCorrelation {
+                binding_id: binding(0),
+                send_id: b.clone(),
+                attempt_id: attempt,
+            },
+            &ProviderAck {
+                chat_id: chat(0),
+                provider_message_id: provider.into(),
+                observed_ms: 30,
+                ack: 2,
+            },
+        )
+        .await
+        .unwrap();
+    assert_eq!(send_state(&f, &b).await, "delivered");
+    egress.transmit(&peer, &c, None, &mut wire).await.unwrap();
+
+    age_send(&f, &b, 120).await;
+    f.store.release_due_whatsapp_unknowns().await.unwrap();
+    assert_eq!(f.report().await.unknown_released, 0);
+    let posts = f
+        .store
+        .conversation_posts(
+            &egress.credential,
+            &f.owner,
+            &f.conversations[0],
+            crate::PostListing::Latest,
+            10,
+        )
+        .await
+        .unwrap();
+    assert!(posts.is_empty());
+}
+
 #[tokio::test]
 async fn unknown_releases_later_replies_once_and_accepts_a_late_ack() {
-    use crate::whatsapp::egress::TEST_UNKNOWN_RELEASE_TIMEOUT_MS;
-
     let f = Rehearsal::new().await;
     f.store.enroll_whatsapp_route(&f.manifest).await.unwrap();
     f.switch(RouteOwner::Legacy, RouteOwner::Core).await;
@@ -1081,25 +1181,14 @@ async fn unknown_releases_later_replies_once_and_accepts_a_late_ack() {
 
     let c_input = egress.input("reply-c").await;
     let c = egress.queue(c_input, "effect-c").await.unwrap().remove(0);
-    // Keep the synthetic send 14 minutes old and vary the release timeout.
-    sqlx::query(
-        "UPDATE whatsapp_sends SET updated_ms=unixepoch()*1000-840000,
-            created_ms=unixepoch()*1000-840000 WHERE send_id=?",
-    )
-    .bind(&b)
-    .execute(&f.store.pool)
-    .await
-    .unwrap();
+    age_send(&f, &b, 30).await;
     assert_eq!(
         egress.transmit(&second, &c, None, &mut wire).await,
         Err(RuntimeStoreError::Fenced)
     );
     assert_eq!(f.report().await.unknown_released, 0);
-    TEST_UNKNOWN_RELEASE_TIMEOUT_MS
-        .scope(13 * 60 * 1000, async {
-            egress.transmit(&second, &c, None, &mut wire).await.unwrap();
-        })
-        .await;
+    age_send(&f, &b, 60).await;
+    egress.transmit(&second, &c, None, &mut wire).await.unwrap();
     assert_eq!(f.report().await.unknown_released, 1);
     assert_eq!(send_state(&f, &b).await, "terminal_unknown");
     assert_eq!(

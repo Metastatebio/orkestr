@@ -1,19 +1,8 @@
 use super::*;
 
-const UNKNOWN_RELEASE_TIMEOUT_MS: i64 = 15 * 60 * 1000;
-
-#[cfg(test)]
-tokio::task_local! {
-    pub(crate) static TEST_UNKNOWN_RELEASE_TIMEOUT_MS: i64;
-}
-
-fn unknown_release_timeout_ms() -> i64 {
-    #[cfg(test)]
-    if let Ok(timeout) = TEST_UNKNOWN_RELEASE_TIMEOUT_MS.try_with(|value| *value) {
-        return timeout;
-    }
-    UNKNOWN_RELEASE_TIMEOUT_MS
-}
+/// An unclear send is never dispatched again, so the hold only gives its
+/// provider ACK time to arrive before later sends continue.
+const UNKNOWN_RELEASE_TIMEOUT_MS: i64 = 60 * 1000;
 
 /// Identity supplied by the Core connection owner after authenticating the leaf.
 /// The public identifiers here carry no credential or proof on their own.
@@ -379,7 +368,7 @@ pub(super) async fn dispatch_authority(
                           AND NOT EXISTS(SELECT 1 FROM whatsapp_send_evidence
                                           WHERE evidence_id='unknown-released:' || predecessor.send_id))))",
     )
-    .bind(unknown_release_timeout_ms())
+    .bind(UNKNOWN_RELEASE_TIMEOUT_MS)
     .bind(send_id)
     .bind(peer.account_id.as_str())
     .fetch_optional(&mut *tx)
@@ -433,7 +422,7 @@ impl Store {
     pub async fn release_due_whatsapp_unknowns(&self) -> Result<()> {
         // Most ticks need no writer. Repeat the test under the write lock.
         let due: bool = sqlx::query_scalar(&format!("SELECT EXISTS(SELECT 1 {DUE_UNKNOWNS})"))
-            .bind(unknown_release_timeout_ms())
+            .bind(UNKNOWN_RELEASE_TIMEOUT_MS)
             .fetch_one(&self.pool)
             .await
             .map_err(db)?;
@@ -473,7 +462,7 @@ async fn record_unknown_releases(
               ORDER BY attempt_number DESC LIMIT 1) AS attempt_id
          {DUE_UNKNOWNS} AND (? IS NULL OR s.binding_id=?)"
     ))
-    .bind(unknown_release_timeout_ms())
+    .bind(UNKNOWN_RELEASE_TIMEOUT_MS)
     .bind(binding)
     .bind(binding)
     .fetch_all(&mut **tx)
