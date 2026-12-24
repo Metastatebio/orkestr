@@ -103,6 +103,8 @@ class Retention:
     One manager tick does one bounded step; the directory scan stays open
     between steps. No failure in here reaches the manager.
     """
+    label = 'launch'
+
     def __init__(self, directory, custody=protected):
         self.directory, self.custody = directory, custody
         self.entries = None
@@ -119,21 +121,26 @@ class Retention:
         finally:
             os.close(fd)
 
+    def _claim(self, name, record):
+        """What the file says, once it is proven to belong to its name: (window, generation,
+        retention time or None to keep it, recorded processes). Raises when it does not."""
+        require(record['state'] in STATES, 'launch_state')
+        frozen = {key: record[key] for key in CLAIM_FIELDS if key in record}
+        frozen['server'] = {key: record['server'][key] for key in ('pid', 'start', 'uid')}
+        require(name == claim_name(frozen) + '.json', 'launch_file_name')
+        require(type(record['manager_pid']) is int and record['manager_pid'] > 0, 'launch_manager')
+        keep = EXITED_S if record['state'] == 'exited' else OTHER_S
+        return (record['window_id'], record['generation'],
+                None if record['manager_pid'] == os.getpid() else keep, processes(record))
+
     def _remove(self, path, ledger, wall):
         """Remove this file if every condition holds; raises when one cannot be verified."""
         self.custody(path)
         seen = self._read(path)
-        record = metadata(path)
-        require(record['state'] in STATES, 'launch_state')
-        frozen = {key: record[key] for key in CLAIM_FIELDS if key in record}
-        frozen['server'] = {key: record['server'][key] for key in ('pid', 'start', 'uid')}
-        require(path.name == claim_name(frozen) + '.json', 'launch_file_name')
-        require(type(record['manager_pid']) is int and record['manager_pid'] > 0, 'launch_manager')
-        oldest = wall - (EXITED_S if record['state'] == 'exited' else OTHER_S) * 10 ** 9
-        recorded = processes(record)
-        deadline = ledger.retired_deadline(identifier(record['window_id']), window_generation(record['generation']))
-        if (seen[0][3] > oldest or deadline is None or deadline > oldest or record['manager_pid'] == os.getpid()
-                or not all([gone(*identity) for identity in recorded])):
+        window, generation, keep, recorded = self._claim(path.name, metadata(path))
+        deadline = ledger.retired_deadline(identifier(window), window_generation(generation))
+        ended = all([gone(*identity) for identity in recorded])
+        if keep is None or deadline is None or max(seen[0][3], deadline) > wall - keep * 10 ** 9 or not ended:
             return False
         require(self._read(path) == seen, 'launch_file_changed')
         os.unlink(path)
@@ -194,8 +201,8 @@ class Retention:
         # Counts only, once per finished pass and only when there is something to say.
         if self.removed or self.unverified:
             with contextlib.suppress(Exception):  # A lost stderr is no reason to stop the manager.
-                sys.stderr.write('manager launch retention: removed=%d kept_unverified=%d\n' %
-                                 (self.removed, self.unverified))
+                sys.stderr.write('manager %s retention: removed=%d kept_unverified=%d\n' %
+                                 (self.label, self.removed, self.unverified))
                 sys.stderr.flush()
             self.removed = self.unverified = 0
 
