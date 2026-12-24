@@ -477,8 +477,9 @@ impl Producer {
         }
         if stored.revision != tracked.revision {
             tracked.revision = stored.revision;
-            tracked.policy.apply_reviewed(stored.settings);
-            tracked.state.restart().await;
+            if tracked.policy.apply_reviewed(stored.settings) {
+                tracked.state.restart().await;
+            }
         }
         tracked.policy.host_answers_since_ms = shared.host_answers_since_ms();
         let credential = authority.credential();

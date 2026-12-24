@@ -8,6 +8,7 @@ pub mod ingress_peer;
 pub mod leaf_link;
 #[cfg(unix)]
 pub mod listener;
+pub(crate) mod presentation_http;
 pub mod rendering;
 #[cfg(unix)]
 pub mod route;

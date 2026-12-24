@@ -170,6 +170,31 @@ Creating a group on the Core route requires the owner's password-signed-in brows
   every member is an owner account. The route answers only while Core owns the
   account. The operator's finish helper uses it for its member check.
 
+## Presentation
+
+`/api/v2/conversations/{conversation}/whatsapp-presentation` corrects how
+messages of one WhatsApp chat look. It takes the owner's password-signed-in
+browser session; a machine token is refused.
+
+- `GET` answers `revision`, `owner_only`, `footer_suppressed`, `reply_prefix`
+  and `work_notices`.
+- `PUT` takes `expected_revision` and all three values (`reply_prefix` may be
+  `null`; at most 64 bytes). Every other stored value stays. The sender uses
+  the new values from its next pass and repeats nothing already sent.
+- `409 whatsapp_presentation_changed`: the revision moved; read again.
+  `409 whatsapp_send_open`: a message is still queued or on its way and would
+  be lost; try again.
+- `404`: the owner has no such conversation with a WhatsApp chat on Core.
+
+The debug footer shows the owner's provider quota. Check `owner_only` before
+turning it on. Work notices only appear in an owner-only chat. Switching them
+starts the chat's observer over: the next reading is its new baseline.
+
+An edit can block handing the chat back to the Legacy sender. The handback
+closes every export under the policy revision it was planned with, so one
+refused or expired send from before the edit refuses it (`policy_moved`). This
+ends when the handback itself is retired with the final close of the switch.
+
 ## Archive
 
 `POST /api/v2/whatsapp-chats/{id}/archive` marks a provision archived. The row

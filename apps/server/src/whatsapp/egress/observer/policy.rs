@@ -53,6 +53,8 @@ pub struct BindingPolicy {
     /// Conversation sequence at the handoff: observers adopt nothing at or
     /// before it.
     pub switched_sequence: i64,
+    /// The stored settings last adopted by [`Self::apply_reviewed`].
+    reviewed: Option<EgressSettings>,
 }
 
 impl BindingPolicy {
@@ -77,6 +79,7 @@ impl BindingPolicy {
             web_mirror: true,
             host_answers_since_ms: None,
             switched_sequence,
+            reviewed: None,
         }
     }
 
@@ -161,8 +164,23 @@ impl BindingPolicy {
         }
     }
 
-    /// Adopt a reviewed policy revision's settings.
-    pub fn apply_reviewed(&mut self, settings: EgressSettings) {
+    /// Adopt a reviewed policy revision's settings. Returns whether the
+    /// observer must start over: not when only the footer or the reply prefix
+    /// changed, because they decide how a message looks and not which ones are
+    /// sent. A restart then would forget what the work notices last told.
+    #[must_use]
+    pub fn apply_reviewed(&mut self, settings: EgressSettings) -> bool {
+        let restart = self.reviewed.as_ref().is_none_or(|known| {
+            let mut known = known.clone();
+            let shown = &settings.presentation;
+            known.presentation.footer_suppressed = shown.footer_suppressed;
+            known
+                .presentation
+                .reply_prefix
+                .clone_from(&shown.reply_prefix);
+            known != settings
+        });
+        self.reviewed = Some(settings.clone());
         let work_notices = settings.admits_work_notice();
         let presentation = settings.presentation;
         self.owner_only_verified = settings.owner_only_verified;
@@ -183,6 +201,7 @@ impl BindingPolicy {
         self.relay.footer_suppressed = presentation.footer_suppressed;
         self.acknowledgement = presentation.acknowledgement;
         self.switched_sequence = presentation.switched_sequence;
+        restart
     }
 
     /// `deep_updates.enabled`.
