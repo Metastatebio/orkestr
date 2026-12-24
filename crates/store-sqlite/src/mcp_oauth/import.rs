@@ -10,6 +10,12 @@
 //! runtime's current state, and nothing it no longer carries stays usable.
 //! Each grant is decided on its own, so one changed grant never stops the
 //! retirement of the others:
+//! - an imported grant Core never used (no token issued, spent or revoked, no
+//!   code, no comment) is only a copy: it takes the input's values, wider ones
+//!   too, and what the input no longer carries is deleted. A late duplicate of
+//!   a refresh token the previous runtime rotated is then unknown here, as it
+//!   is there, and cannot revoke the family of its successor. The points below
+//!   are for grants Core used or the owner revoked;
 //! - an imported grant handed over again with the same or narrower
 //!   permissions takes the new values and expiry, and its tokens are capped
 //!   at that expiry again;
@@ -292,6 +298,7 @@ impl Store {
             }
         }
 
+        let unused = unused_grants(&mut tx, owner_id).await?;
         // grant id -> (client id, expiry) of the grants that were imported.
         let mut imported: BTreeMap<String, (String, i64)> = BTreeMap::new();
         // Grants whose tokens in this input are not imported.
@@ -356,7 +363,7 @@ impl Store {
                     && old.get::<i64, _>("expires_at_ms") == expires;
                 let revoked = old.get::<Option<i64>, _>("revoked_at_ms").is_some();
                 if !unchanged && !revoked {
-                    if !same_client || widens(&old, &row, &files) {
+                    if !same_client || (!unused.contains(&grant.id) && widens(&old, &row, &files)) {
                         // Revoked below with the grants this input no longer hands over.
                         report.refused_grants += 1;
                         withheld.insert(grant.id.as_str());
@@ -496,13 +503,33 @@ impl Store {
             report.kept_tokens += 1;
         }
         (report.revoked_grants, report.superseded_tokens) =
-            retire_missing(&mut tx, owner_id, &imported, &handed, now_ms).await?;
+            retire_missing(&mut tx, owner_id, &imported, &handed, &unused, now_ms).await?;
         if let Some(journal) = &state.journal {
             report.journal_changes = super::journal::import(&mut tx, owner_id, journal).await?;
         }
         tx.commit().await.map_err(db)?;
         Ok(report)
     }
+}
+
+/// Live imported grants that nothing on Core has used yet.
+async fn unused_grants(
+    tx: &mut sqlx::SqliteConnection,
+    owner_id: &str,
+) -> Result<BTreeSet<String>> {
+    let ids: Vec<String> = sqlx::query_scalar(
+        "SELECT grant_id FROM delegated_agent_grants g
+          WHERE owner_id = ? AND origin = 'v1_import' AND revoked_at_ms IS NULL
+            AND NOT EXISTS (SELECT 1 FROM mcp_oauth_tokens t WHERE t.grant_id = g.grant_id
+                              AND (t.origin <> 'v1_import' OR t.status <> 'active'))
+            AND NOT EXISTS (SELECT 1 FROM mcp_oauth_codes c WHERE c.grant_id = g.grant_id)
+            AND NOT EXISTS (SELECT 1 FROM mcp_bridge_comments m WHERE m.grant_id = g.grant_id)",
+    )
+    .bind(owner_id)
+    .fetch_all(tx)
+    .await
+    .map_err(db)?;
+    Ok(ids.into_iter().collect())
 }
 
 /// Retire what an earlier import brought in and this input no longer carries.
@@ -513,6 +540,7 @@ async fn retire_missing(
     owner_id: &str,
     imported: &BTreeMap<String, (String, i64)>,
     handed: &BTreeSet<&str>,
+    unused: &BTreeSet<String>,
     now_ms: i64,
 ) -> Result<(u32, u32)> {
     let mut revoked_grants = 0;
@@ -526,6 +554,20 @@ async fn retire_missing(
     .map_err(db)?;
     for grant_id in earlier.iter().filter(|id| !imported.contains_key(*id)) {
         // The previous runtime revoked, disabled or let this grant expire.
+        revoked_grants += 1;
+        if unused.contains(grant_id) {
+            for delete in [
+                "DELETE FROM mcp_oauth_tokens WHERE grant_id = ?",
+                "DELETE FROM delegated_agent_grants WHERE grant_id = ?",
+            ] {
+                sqlx::query(delete)
+                    .bind(grant_id)
+                    .execute(&mut *tx)
+                    .await
+                    .map_err(db)?;
+            }
+            continue;
+        }
         sqlx::query("UPDATE delegated_agent_grants SET revoked_at_ms = ? WHERE grant_id = ?")
             .bind(now_ms)
             .bind(grant_id)
@@ -542,7 +584,6 @@ async fn retire_missing(
             .execute(&mut *tx)
             .await
             .map_err(db)?;
-        revoked_grants += 1;
     }
     let mut superseded = 0;
     // Imported tokens left under a grant the owner consented to on Core.
@@ -567,6 +608,15 @@ async fn retire_missing(
             if imported.contains_key(grant_id) && handed.contains(hash) {
                 continue;
             }
+            superseded += 1;
+            if unused.contains(grant_id) {
+                sqlx::query("DELETE FROM mcp_oauth_tokens WHERE token_hash = ?")
+                    .bind(hash)
+                    .execute(&mut *tx)
+                    .await
+                    .map_err(db)?;
+                continue;
+            }
             // Rotated or revoked by the previous runtime since the last import.
             let status = if row.get::<&str, _>("kind") == "refresh" {
                 "spent"
@@ -579,7 +629,6 @@ async fn retire_missing(
                 .execute(&mut *tx)
                 .await
                 .map_err(db)?;
-            superseded += 1;
         }
     }
     Ok((revoked_grants, superseded))

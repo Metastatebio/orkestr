@@ -47,6 +47,77 @@ async fn refused_unchanged(dir: &Directory) {
     assert_eq!(dir.files(), before, "refusal changed database/sidecars");
 }
 
+async fn connection_settings(store: &Store) -> Vec<String> {
+    let mut connection = store.pool.acquire().await.unwrap();
+    let mut settings = Vec::new();
+    for name in [
+        "journal_mode",
+        "synchronous",
+        "foreign_keys",
+        "busy_timeout",
+        "temp_store",
+        "wal_autocheckpoint",
+    ] {
+        let row = sqlx::query(&format!("PRAGMA {name}"))
+            .fetch_one(&mut *connection)
+            .await
+            .unwrap();
+        settings.push(
+            row.try_get::<String, _>(0)
+                .unwrap_or_else(|_| row.get::<i64, _>(0).to_string()),
+        );
+    }
+    settings
+}
+
+#[tokio::test]
+async fn ordinary_opens_keep_their_connection_settings() {
+    let dir = Directory::new();
+    let ordinary = ["wal", "2", "1", "5000", "0", "1000"];
+    for _ in ["created", "existing"] {
+        let store = Store::open(&dir.db()).await.unwrap();
+        assert_eq!(connection_settings(&store).await, ordinary);
+        store.close().await;
+    }
+    let store = Store::open_current(&dir.db()).await.unwrap();
+    assert_eq!(connection_settings(&store).await, ordinary);
+    store.close().await;
+}
+
+/// A running Core's writer holds the lock that a snapshot needs.
+#[tokio::test]
+async fn opening_beside_a_running_core_copies_and_creates_nothing() {
+    let dir = Directory::new();
+    assert!(Store::open_beside_running(&dir.db()).await.is_err());
+    assert!(dir.files().is_empty());
+    let core = Store::open(&dir.db()).await.unwrap();
+    let writing = core.pool.begin_with("BEGIN IMMEDIATE").await.unwrap();
+    assert!(Store::open_current(&dir.db()).await.is_err());
+    let beside = Store::open_beside_running(&dir.db()).await.unwrap();
+    assert_eq!(
+        connection_settings(&beside).await,
+        ["wal", "2", "1", "5000", "0", "0"]
+    );
+    beside.close().await;
+    assert_eq!(dir.files().len(), 3);
+    writing.rollback().await.unwrap();
+
+    sqlx::query("CREATE TABLE foreign_table(id INTEGER)")
+        .execute(&core.pool)
+        .await
+        .unwrap();
+    assert!(Store::open_beside_running(&dir.db()).await.is_err());
+    sqlx::raw_sql(
+        "DROP TABLE foreign_table;
+         DELETE FROM _sqlx_migrations WHERE version=(SELECT max(version) FROM _sqlx_migrations)",
+    )
+    .execute(&core.pool)
+    .await
+    .unwrap();
+    assert!(Store::open_beside_running(&dir.db()).await.is_err());
+    core.close().await;
+}
+
 async fn open_and_expect_one_attempt(path: &Path) -> crate::Result<Store> {
     let mut attempts = 0;
     let result = Store::open_with_attempt_hook(path, || attempts += 1).await;

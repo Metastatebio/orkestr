@@ -160,14 +160,28 @@ pub(super) async fn newer_schema(path: &Path) -> Option<(usize, usize)> {
     (recorded > known).then_some((recorded, known))
 }
 
-async fn inspect(path: &Path, current_only: bool) -> OpenResult<()> {
-    // WAL stores have no rollback journal. Never recover a foreign hot journal.
+/// WAL stores have no rollback journal. Never recover a foreign hot journal.
+pub(super) fn no_rollback_journal(path: &Path) -> OpenResult<()> {
     if sidecar(path, "-journal")
         .try_exists()
         .map_err(OpenError::db)?
     {
         return Err(StoreError::Invalid.into());
     }
+    Ok(())
+}
+
+/// The connected database has exactly this version's schema.
+pub(super) async fn identify_current(connection: &mut SqliteConnection) -> OpenResult<()> {
+    let (migrator, count) = identify(connection).await?;
+    if count != migrator.iter().count() {
+        return Err(StoreError::Invalid.into());
+    }
+    Ok(())
+}
+
+async fn inspect(path: &Path, current_only: bool) -> OpenResult<()> {
+    no_rollback_journal(path)?;
     let scratch = snapshot(path).await?;
     let copied = scratch.0.join("probe.sqlite3");
     // The rehearsal migrates like Store::open does: temporary storage in memory.
@@ -180,12 +194,10 @@ async fn inspect(path: &Path, current_only: bool) -> OpenResult<()> {
     .await
     .map_err(OpenError::db)?;
     let result: OpenResult<()> = async {
-        let (migrator, count) = identify(&mut probe).await?;
         if current_only {
-            if count != migrator.iter().count() {
-                return Err(StoreError::Invalid.into());
-            }
+            identify_current(&mut probe).await?;
         } else {
+            let (migrator, _) = identify(&mut probe).await?;
             // Rehearse all pending upgrades on the disposable copy, including
             // data constraints and inbound foreign keys, before writable open.
             migrator.run(&mut probe).await.map_err(OpenError::db)?;

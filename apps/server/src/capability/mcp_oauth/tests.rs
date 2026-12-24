@@ -1493,6 +1493,26 @@ async fn imported_grants(database: &std::path::Path) -> Vec<Value> {
         .collect()
 }
 
+/// What a client's first renewal on Core leaves under a grant.
+async fn use_on_core(database: &std::path::Path, grants: &[(&str, &str)]) {
+    let store = Store::open(database).await.unwrap();
+    let read = ["threads:read".to_owned()];
+    for (client, grant) in grants {
+        store
+            .mcp_issue_tokens(
+                client,
+                grant,
+                "https://app.example.test/mcp",
+                &read,
+                super::now_ms(),
+            )
+            .await
+            .unwrap();
+    }
+    store.close().await;
+}
+const USED: [(&str, &str); 2] = [(DOC, "grant_a"), ("dcr_fixture", "grant_b")];
+
 async fn token_statuses(database: &std::path::Path) -> Vec<(String, String)> {
     imported_tokens(database)
         .await
@@ -1640,13 +1660,14 @@ async fn operator_import_keeps_the_handoff_scopes_permissions_and_expiry() {
 
 /// The runbook's repeat: after an aborted cut V1 rotated grant_a (c1 -> f4,
 /// d2 -> f5) and the owner revoked grant_b; the repeat export has no journal.
-/// Nothing V1 spent or revoked may stay usable on Core.
+/// Nothing V1 spent or revoked may stay usable on Core. Core had used both.
 #[tokio::test]
 async fn operator_import_repeat_without_journal_retires_what_v1_spent_or_revoked() {
     let (root, database) = import_database("mcp-oauth-repeat").await;
     super::import_v1(&database, V1_HANDOFF.as_bytes())
         .await
         .unwrap();
+    use_on_core(&database, &USED).await;
     let repeat: Value = serde_json::from_str(V1_HANDOFF_REPEAT).unwrap();
     assert!(repeat["journal"].is_null());
     let line = super::import_v1(&database, V1_HANDOFF_REPEAT.as_bytes())
@@ -1716,6 +1737,120 @@ async fn operator_import_repeat_without_journal_retires_what_v1_spent_or_revoked
     let _ = std::fs::remove_dir_all(&root);
 }
 
+/// A copy that nothing on Core used becomes V1's current state, wider
+/// permissions included; what V1 dropped leaves no row behind.
+#[tokio::test]
+async fn operator_import_repeat_replaces_an_unused_copy() {
+    let (root, database) = import_database("mcp-oauth-unused").await;
+    super::import_v1(&database, V1_HANDOFF.as_bytes())
+        .await
+        .unwrap();
+    let mut repeat: Value = serde_json::from_str(V1_HANDOFF_REPEAT).unwrap();
+    let line = super::import_v1(&database, repeat.to_string().as_bytes())
+        .await
+        .unwrap();
+    assert_eq!(
+        line,
+        report(&[
+            ("tokens", 2),
+            ("skipped_grants", 2),
+            ("skipped_tokens", 1),
+            ("superseded_tokens", 2),
+            ("revoked_grants", 1),
+        ])
+    );
+    let current = pairs(&[("f4", "active"), ("f5", "active")]);
+    assert_eq!(token_statuses(&database).await, current);
+    let grants = imported_grants(&database).await;
+    assert_eq!(grants.len(), 1);
+    assert_eq!(grants[0]["grant_id"], "grant_a");
+
+    // The first input again: grant_b comes back as V1 hands it over.
+    let mut first: Value = serde_json::from_str(V1_HANDOFF).unwrap();
+    super::import_v1(&database, first.to_string().as_bytes())
+        .await
+        .unwrap();
+    assert_eq!(imported_grants(&database).await.len(), 2);
+    first["grants"][1]["observe"] = json!("all");
+    let line = super::import_v1(&database, first.to_string().as_bytes())
+        .await
+        .unwrap();
+    assert_eq!(
+        line,
+        report(&[
+            ("kept_tokens", 4),
+            ("skipped_grants", 2),
+            ("skipped_tokens", 1),
+            ("updated_grants", 1),
+        ])
+    );
+    assert_eq!(imported_grants(&database).await[1]["observe"], "all");
+
+    // The owner's Disconnect on Core outlives a repeat.
+    let store = Store::open(&database).await.unwrap();
+    let owner = store.mcp_single_owner().await.unwrap().unwrap();
+    assert!(store
+        .mcp_revoke_connection(&owner, "grant_a", super::now_ms())
+        .await
+        .unwrap());
+    store.close().await;
+    repeat["grants"][0]["reply"] = json!("all");
+    super::import_v1(&database, repeat.to_string().as_bytes())
+        .await
+        .unwrap();
+    let grants = imported_grants(&database).await;
+    assert_eq!((grants.len(), &grants[0]["revoked"]), (1, &json!(true)));
+    assert!(token_statuses(&database)
+        .await
+        .iter()
+        .all(|(_, status)| status == "revoked"));
+    let _ = std::fs::remove_dir_all(&root);
+}
+
+/// Beside a running Core: the import waits for one busy writer only within its
+/// limit, copies nothing, and leaves neither rows nor a lock when it is late.
+#[tokio::test]
+async fn operator_import_gives_up_before_a_core_writer_would() {
+    use sqlx::{sqlite::SqliteConnectOptions, Connection, Executor, SqliteConnection};
+    let (root, database) = import_database("mcp-oauth-overdue").await;
+    let options = SqliteConnectOptions::new()
+        .filename(&database)
+        .busy_timeout(std::time::Duration::from_secs(5));
+    let mut core = SqliteConnection::connect_with(&options).await.unwrap();
+    core.execute("BEGIN IMMEDIATE").await.unwrap();
+    let limit = std::time::Duration::from_millis(200);
+    let late = super::import_v1_within(&database, V1_HANDOFF.as_bytes(), limit).await;
+    assert_eq!(late.unwrap_err(), "mcp_oauth_import_overdue");
+    core.execute("COMMIT").await.unwrap();
+    // In the middle of its own transaction: these rows alone take longer.
+    let mut long: Value = serde_json::from_str(V1_HANDOFF).unwrap();
+    let changes: Vec<Value> = (1..=10_000)
+        .map(|cursor| {
+            json!({"cursor": cursor, "threadId": "thread-fixture", "messageId": format!("m-{cursor}"),
+                   "type": "message.created", "originAgentId": null})
+        })
+        .collect();
+    long["journal"] = json!({"epoch": oauth::secret_hash("fixture-long-journal"),
+        "after": 0, "current": 10_000, "changes": changes});
+    let late = super::import_v1_within(&database, long.to_string().as_bytes(), limit).await;
+    let given_up = std::time::Instant::now();
+    assert_eq!(late.unwrap_err(), "mcp_oauth_import_overdue");
+    core.execute("BEGIN IMMEDIATE").await.unwrap();
+    core.execute("COMMIT").await.unwrap();
+    assert!(given_up.elapsed() < std::time::Duration::from_secs(1));
+    let journal: i64 = sqlx::query_scalar("SELECT count(*) FROM mcp_bridge_changes")
+        .fetch_one(&mut core)
+        .await
+        .unwrap();
+    assert_eq!(journal, 0);
+    assert!(imported_grants(&database).await.is_empty());
+    super::import_v1(&database, V1_HANDOFF.as_bytes())
+        .await
+        .unwrap();
+    assert_eq!(imported_grants(&database).await.len(), 2);
+    let _ = std::fs::remove_dir_all(&root);
+}
+
 /// The repeat after the owner reconnected on V1: V1 keeps grant_a's id with a
 /// new expiry. That grant takes the new expiry, its tokens are capped at it,
 /// and the tokens V1 rotated are still retired.
@@ -1725,6 +1860,7 @@ async fn operator_import_repeat_with_a_changed_grant_expiry_still_retires_rotate
     super::import_v1(&database, V1_HANDOFF.as_bytes())
         .await
         .unwrap();
+    use_on_core(&database, &USED).await;
     let mut repeat: Value = serde_json::from_str(V1_HANDOFF_REPEAT).unwrap();
     assert_eq!(repeat["grants"][0]["id"], "grant_a");
     repeat["grants"][0]["expiresAt"] = json!("2098-06-01T00:00:00.000Z");
@@ -1787,7 +1923,7 @@ async fn operator_import_repeat_with_a_changed_grant_expiry_still_retires_rotate
     let _ = std::fs::remove_dir_all(&root);
 }
 
-/// A grant V1 now hands over with wider permissions is refused on its own: its
+/// A grant Core used and V1 now hands over with wider permissions is refused on its own: its
 /// imported copy is revoked and its tokens are withheld, while the other
 /// grants are still imported and retired. A narrower grant is accepted.
 #[tokio::test]
@@ -1796,6 +1932,7 @@ async fn operator_import_refuses_only_a_widened_grant() {
     super::import_v1(&database, V1_HANDOFF.as_bytes())
         .await
         .unwrap();
+    use_on_core(&database, &USED).await;
     let rotated = V1_HANDOFF
         .replace(&"c1".repeat(32), &"f4".repeat(32))
         .replace(&"d2".repeat(32), &"f5".repeat(32));
@@ -1872,6 +2009,7 @@ async fn operator_import_keeps_a_core_consent_and_retires_imported_tokens_under_
         super::import_v1(&database, V1_HANDOFF.as_bytes())
             .await
             .unwrap();
+        use_on_core(&database, &USED).await;
         // What mcp_upsert_grant leaves after a Core consent for the same client.
         let mut db =
             SqliteConnection::connect_with(&SqliteConnectOptions::new().filename(&database))
@@ -1935,21 +2073,7 @@ async fn operator_import_revokes_core_issued_tokens_only_under_a_dropped_grant()
     super::import_v1(&database, V1_HANDOFF.as_bytes())
         .await
         .unwrap();
-    let store = Store::open(&database).await.unwrap();
-    let read = ["threads:read".to_owned()];
-    for (client, grant) in [(DOC, "grant_a"), ("dcr_fixture", "grant_b")] {
-        store
-            .mcp_issue_tokens(
-                client,
-                grant,
-                "https://app.example.test/mcp",
-                &read,
-                super::now_ms(),
-            )
-            .await
-            .unwrap();
-    }
-    store.close().await;
+    use_on_core(&database, &USED).await;
     super::import_v1(&database, V1_HANDOFF_REPEAT.as_bytes())
         .await
         .unwrap();

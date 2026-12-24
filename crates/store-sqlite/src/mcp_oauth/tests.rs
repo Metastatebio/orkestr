@@ -858,6 +858,41 @@ async fn v1_reimport_preserves_spent_and_revoked_token_tombstones() {
     );
 }
 
+/// V1 answers a refresh token it already rotated with a plain refusal. After
+/// a second import a late duplicate of one must not end the renewed connection.
+#[tokio::test]
+async fn a_late_duplicate_of_a_token_v1_rotated_keeps_the_reimported_connection() {
+    let (store, owner) = store().await;
+    let expiry = "2027-02-01T00:00:00Z";
+    let grants = [v1_grant("mcp_a", expiry)];
+    for name in ["old", "new"] {
+        let state = V1OAuthState {
+            tokens: ["refresh", "access"]
+                .map(|kind| {
+                    v1_token(
+                        &format!("{name}-{kind}"),
+                        kind,
+                        "mcp_a",
+                        expiry,
+                        &["threads:read"],
+                    )
+                })
+                .into(),
+            ..Default::default()
+        };
+        store
+            .mcp_import_v1(&state, &grants, &owner, "v1-owner", RESOURCE, NOW)
+            .await
+            .unwrap();
+    }
+    let refresh = |token| store.mcp_refresh(token, "mcp_a", NOW + 1);
+    assert_eq!(refresh("old-refresh").await.unwrap(), None);
+    let principal = |token| store.mcp_principal(token, RESOURCE, NOW + 1);
+    assert_eq!(principal("old-access").await.unwrap(), None);
+    assert!(principal("new-access").await.unwrap().is_some());
+    assert!(refresh("new-refresh").await.unwrap().is_some());
+}
+
 #[tokio::test]
 async fn v1_import_refuses_widened_or_mismatched_tokens_and_commits_nothing() {
     let (store, owner) = store().await;
@@ -1302,9 +1337,19 @@ async fn import_v1_file_policies_are_normalized_and_invalid_input_is_atomic() {
             .await
             .is_err()
     );
-    // A wider file policy for the same grant is refused for that grant only:
+    // A wider file policy for a grant Core used is refused for that grant only:
     // the imported copy is revoked and its tokens are withheld.
     let listed = grants[2].id.clone();
+    store
+        .mcp_issue_tokens(
+            &grants[2].client_id,
+            &listed,
+            RESOURCE,
+            &["threads:read".to_owned()],
+            NOW,
+        )
+        .await
+        .unwrap();
     grants[2].files = V1Files::Valid(FilePermission::All);
     let report = store
         .mcp_import_v1(&state, &grants, &owner, "v1-owner", RESOURCE, NOW)
