@@ -51,6 +51,8 @@ Core sends the v1 `send` envelope on that stream and receives the leaf's v1 repo
 
 The launcher supplies the same existing private `ackCorrelationDirectory` across reconnects. It must be an absolute directory outside the checkout with owner-only permissions. Records hold transport IDs, the dispatch epoch and the provider identity. A provider result with `ACK_PENDING` (0) produces raw evidence and leaves acceptance unresolved. A positive ACK from the dispatch epoch also produces the v1 acceptance receipt. Across epochs, Core consumes the correlated raw ACK to reconcile the earlier attempt. Missing results and interruptions after dispatch have an unknown outcome. Errors use fixed failure codes.
 
+When the provider's send call ends without a usable message, the leaf logs `whatsapp_leaf send_unclear epoch=<n> reason=<no_message|unusable_message|error class>`, without the error text. WhatsApp may still have taken the message. For 60 seconds, a positive ACK for an own message in that chat settles a text send if it is the chat's only unclear send, the text is identical and the message is not older than the call. The leaf then stores the correlation and reports the ACK with the send's Core IDs. Anything else, including files, stays unknown.
+
 An ACK lost with an earlier connection must not leave Core's attempt open. Each ready session therefore asks the browser for the current ACK of every stored correlation from an earlier epoch and reports it as `provider_ack` with the original Core IDs. A record is removed after two sessions reported it at server acceptance or higher, or after 7 days.
 
 While a provider send is unresolved, the leaf buffers positive ACKs for up to

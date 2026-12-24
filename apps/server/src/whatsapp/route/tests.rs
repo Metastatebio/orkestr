@@ -497,14 +497,14 @@ async fn route_listener_reconciles_a_correlated_provider_ack() {
 async fn route_listener_posts_the_expired_unknown_without_a_later_send() {
     let f = Fixture::new().await;
     let route = f.start().await;
-    let db = unknown_attempt(&f, 14 * 60 * 1000).await;
+    let db = unknown_attempt(&f, 30 * 1000).await;
     let count = || {
         sqlx::query_scalar::<_, i64>(
         "SELECT count(*) FROM conversation_posts WHERE request_key='unknown-released:fixture-send'",
     ).fetch_one(&db)
     };
     assert_eq!(count().await.unwrap(), 0);
-    sqlx::query("UPDATE whatsapp_sends SET updated_ms=unixepoch()*1000-900000")
+    sqlx::query("UPDATE whatsapp_sends SET updated_ms=unixepoch()*1000-60000")
         .execute(&db)
         .await
         .unwrap();

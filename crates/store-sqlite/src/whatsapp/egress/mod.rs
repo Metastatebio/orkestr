@@ -63,8 +63,6 @@ pub(crate) use policy::{
 pub use presentation::{ChatPresentation, PresentationEdit, PresentationRefusal};
 pub use queue::{FileCustody, ReplyPart};
 pub use recovery::{RecoveryAttempt, RecoveryEvidence, RecoveryRun, EXPIRED_RETIREMENT};
-#[cfg(test)]
-pub(crate) use sender::TEST_UNKNOWN_RELEASE_TIMEOUT_MS;
 pub(in crate::whatsapp) use sender::{install_sender, retire_sender};
 pub use sender::{Dispatch, PendingDispatch, SendMetadata, SenderPeer, SenderStatus};
 pub use work::{EgressWork, RunLeases};
