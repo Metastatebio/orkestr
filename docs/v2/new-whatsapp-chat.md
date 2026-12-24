@@ -187,7 +187,13 @@ browser session; a machine token is refused.
 - `404`: the owner has no such conversation with a WhatsApp chat on Core.
 
 The debug footer shows the owner's provider quota. Check `owner_only` before
-turning it on. Work notices only appear in an owner-only chat.
+turning it on. Work notices only appear in an owner-only chat. Switching them
+starts the chat's observer over: the next reading is its new baseline.
+
+An edit can block handing the chat back to the Legacy sender. The handback
+closes every export under the policy revision it was planned with, so one
+refused or expired send from before the edit refuses it (`policy_moved`). This
+ends when the handback itself is retired with the final close of the switch.
 
 ## Archive
 

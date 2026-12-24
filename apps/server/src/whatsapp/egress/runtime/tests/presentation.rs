@@ -2,13 +2,14 @@
 //! the corrected policy and repeats no progress message.
 use super::queued::receive;
 use super::*;
+use crate::whatsapp::egress::work_notices::{self, Row, Slot};
 use axum::body::{to_bytes, Body};
 use axum::http::{Request, StatusCode};
 use orkestr_v2_application::runtime::{
     DispatchClaimResult, NativeSessionConfirmation, ProductionSupervisorConfig, ProductionTakeover,
     ProviderAdmission, ProviderEvent, ProviderEventInput, ProviderKind, RuntimeStore,
 };
-use orkestr_v2_contracts::OwnerId;
+use orkestr_v2_contracts::{ConversationPostAuthor, ConversationPostRequest, OwnerId};
 use orkestr_v2_store_sqlite::ProductionSupervisorStore;
 use sha2::{Digest, Sha256};
 use tower::ServiceExt;
@@ -67,6 +68,22 @@ impl Page {
             .body(Body::from(body.to_string()))
             .unwrap();
         self.send(request).await
+    }
+
+    /// Put `body` once the chat's last message has settled.
+    async fn put_settled(&self, body: &Value) -> Value {
+        tokio::time::timeout(Duration::from_secs(10), async {
+            loop {
+                let (status, answer) = self.put(body).await;
+                if status == StatusCode::OK {
+                    return answer;
+                }
+                assert_eq!(answer["code"], "whatsapp_send_open", "{answer}");
+                tokio::time::sleep(Duration::from_millis(20)).await;
+            }
+        })
+        .await
+        .expect("the last message settles")
     }
 }
 
@@ -233,21 +250,13 @@ async fn a_corrected_presentation_reloads_and_repeats_no_progress() {
     assert_eq!(page.read().await["revision"], 2);
 
     report(&mut leaf, accepted(&note, "true_fixture_NOTE")).await;
-    let corrected = tokio::time::timeout(Duration::from_secs(10), async {
-        loop {
-            let (status, body) = page.put(&edit(2, false, Some("fixture:"))).await;
-            if status == StatusCode::OK {
-                return body;
-            }
-            assert_eq!(body["code"], "whatsapp_send_open", "{body}");
-            tokio::time::sleep(Duration::from_millis(20)).await;
-        }
-    })
-    .await
-    .expect("the note settles");
+    // Switching the work notices as well starts the observer over.
+    let mut all = edit(2, false, Some("fixture:"));
+    all["work_notices"] = json!(true);
+    let corrected = page.put_settled(&all).await;
     assert_eq!(corrected["revision"], 3);
 
-    // The run still shows the same note. The reloaded producer would take a
+    // The run still shows the same note. The restarted observer would take a
     // forgotten note again after its settle time.
     let settle = crate::whatsapp::egress::inrun::progress::PROGRESS_SETTLE_S;
     quiet(&mut leaf, (settle * 1000.0) as u64 + 3000).await;
@@ -329,4 +338,166 @@ async fn the_presentation_route_refuses_everything_but_the_owners_current_edit()
     page.path = page.path.replace(&chat, &Uuid::new_v4().to_string());
     assert_eq!(page.put(&good).await.0, StatusCode::NOT_FOUND);
     route.shutdown().await;
+}
+
+/// The chat's one task, as the activity page shows it.
+fn task(state: &str) -> [Row; 1] {
+    [Row {
+        task: "7a5c0000-0000-4000-8000-000000000001".into(),
+        state: state.into(),
+        title: "Fixture task".into(),
+        actor: None,
+        detail: None,
+        result: None,
+        progress_ms: None,
+        expires_ms: None,
+    }]
+}
+
+/// An owner-only chat with work notices on, whose observer has told that a
+/// task started.
+struct Told {
+    h: Harness,
+    route: WhatsAppRoute,
+    leaf: Leaf,
+    page: Page,
+    chat: String,
+    started: Uuid,
+}
+
+impl Told {
+    async fn new() -> Self {
+        let h = Harness::new().await;
+        let (app, _holds) = h.app();
+        let route = h.start().await;
+        wait_authority(&route).await;
+        let (_, owner, chat) = h
+            .store
+            .whatsapp_egress_route_scope(BINDING)
+            .await
+            .unwrap()
+            .expect("egress binding");
+        let page = Page::new(&h, app, &OwnerId(owner.parse().unwrap()), &chat).await;
+        let (leaf, _) = h.connect().await;
+        let mut told = Self {
+            h,
+            route,
+            leaf,
+            page,
+            chat,
+            started: Uuid::nil(),
+        };
+        let on = json!({"expected_revision": 1, "footer_suppressed": false,
+                        "reply_prefix": "one:", "work_notices": true});
+        assert_eq!(told.page.put_settled(&on).await["owner_only"], true);
+        // The pass that adopts this also reads the activity, the last read
+        // for a minute.
+        told.adopted("one: first").await;
+        let now = seconds();
+        let running = task("running");
+        let notices = told.notices();
+        let mut notices = notices.lock().await;
+        let started = notices.observe(now, Some(&running), FREE).notice.unwrap();
+        assert!(started.text.contains("Started"), "{}", started.text);
+        notices.receipt(
+            started.export_id,
+            work_notices::Receipt::Delivered { at: Some(now) },
+            true,
+        );
+        drop(notices);
+        told.started = started.export_id;
+        told
+    }
+
+    fn notices(&self) -> crate::whatsapp::egress::observer::work::SharedNotices {
+        self.route.egress().unwrap().shared().work_notices(BINDING)
+    }
+
+    /// Deliver a new post that shows as `text`: the producer has adopted the
+    /// prefix, and its pass has read the activity before the post.
+    async fn adopted(&mut self, text: &str) {
+        let (_, marker) = text.split_once(' ').unwrap();
+        let (_, owner, _) = self
+            .h
+            .store
+            .whatsapp_egress_route_scope(BINDING)
+            .await
+            .unwrap()
+            .unwrap();
+        self.h
+            .store
+            .create_conversation_post(
+                &self.h.token,
+                &OwnerId(owner.parse().unwrap()),
+                &ConversationId(self.chat.parse().unwrap()),
+                &ConversationPostRequest {
+                    request_key: marker.into(),
+                    author: ConversationPostAuthor::Coordinator,
+                    label: None,
+                    text: marker.into(),
+                    provider: None,
+                    model: None,
+                    reasoning_effort: None,
+                    include_needs_you_footer: false,
+                },
+            )
+            .await
+            .unwrap();
+        let send = deliver_until(&mut self.leaf, marker).await;
+        assert_eq!(send["action"]["text"], text);
+        report(
+            &mut self.leaf,
+            accepted(&send, &format!("true_fixture_{marker}")),
+        )
+        .await;
+    }
+}
+
+const FREE: Slot = Slot {
+    free: true,
+    answer_in_transit: false,
+};
+
+fn seconds() -> f64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap()
+        .as_secs_f64()
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_prefix_edit_keeps_what_the_work_notices_told() {
+    let mut told = Told::new().await;
+    let prefix = json!({"expected_revision": 2, "footer_suppressed": true,
+                        "reply_prefix": "two:", "work_notices": true});
+    told.page.put_settled(&prefix).await;
+    told.adopted("two: second").await;
+
+    let notices = told.notices();
+    let mut notices = notices.lock().await;
+    let now = seconds();
+    let running = task("running");
+    let again = notices.observe(now, Some(&running), FREE).notice;
+    assert_eq!(again, None, "Started is not told twice");
+    let done = task("verified");
+    let finished = notices.observe(now + 1.0, Some(&done), FREE).notice;
+    let finished = finished.expect("Finished is not lost");
+    assert!(finished.text.contains("Finished"), "{}", finished.text);
+    drop(notices);
+    drop(told.leaf);
+    told.route.shutdown().await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_work_notice_edit_starts_the_observer_over() {
+    let mut told = Told::new().await;
+    let started = told.started;
+    assert!(told.notices().lock().await.notice(started).is_some());
+    let off = json!({"expected_revision": 2, "footer_suppressed": false,
+                     "reply_prefix": "two:", "work_notices": false});
+    told.page.put_settled(&off).await;
+    told.adopted("two: second").await;
+    assert!(told.notices().lock().await.notice(started).is_none());
+    drop(told.leaf);
+    told.route.shutdown().await;
 }
