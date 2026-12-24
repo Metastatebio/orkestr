@@ -4,8 +4,13 @@ Core serves `/mcp` when `mcp-oauth.json` is present and valid. The public issuer
 and protected resource can use the existing V1 origin via `public_origin`.
 The edge must serve the owner consent pages on Core's configured browser origin.
 This includes `/api/v2/mcp-oauth/connections`. A browser opening it gets an
-owner page that lists the connected assistants, each with a Disconnect button.
-API callers keep the JSON answer.
+owner page that lists the connected assistants, each with a Renew and a
+Disconnect button. API callers keep the JSON answer.
+Renew gives a live connection 90 days from now after the owner confirms the
+password: its permissions and tokens stay, so the assistant remains connected
+and does not sign in again. Core's log records each renewal. An expired or
+disconnected assistant must connect again. If the V1 import runs again, a
+renewed V1 connection gets V1's expiry back.
 The SDK and stateless schemas come from `v1-live-server-20261217` of
 Metastatebio/orkestr-v1-legacy. The adjacent fixtures retain the original schema
 bytes and include replies from the pinned server using synthetic inputs.

@@ -320,6 +320,91 @@ async fn tokens_never_outlive_their_grant_and_revocation_tombstones_them() {
 }
 
 #[tokio::test]
+async fn renewal_extends_a_live_grant_and_only_the_refresh_token_it_capped() {
+    const DAY: i64 = 24 * 60 * 60 * 1000;
+    let (store, owner) = store().await;
+    let end = NOW + 40 * DAY;
+    let grant = grant(&owner, "client_renewal", end);
+    store.mcp_upsert_grant(&grant).await.unwrap();
+    let read = scopes(&["threads:read"]);
+    let issue =
+        |now| store.mcp_issue_tokens(&grant.client_id, &grant.grant_id, RESOURCE, &read, now);
+    let early = issue(NOW).await.unwrap();
+    let now = end - 2 * DAY;
+    let spent = issue(now).await.unwrap();
+    let idle = store
+        .mcp_refresh(&spent.refresh_token, &grant.client_id, now)
+        .await
+        .unwrap()
+        .unwrap();
+
+    assert!(store
+        .mcp_renew_connection("another-owner", &grant.grant_id, now)
+        .await
+        .unwrap()
+        .is_none());
+    assert!(store
+        .mcp_renew_connection(&owner, &grant.grant_id, now)
+        .await
+        .unwrap()
+        .is_some());
+    let expiry = |token: String| {
+        let pool = store.pool.clone();
+        async move {
+            sqlx::query_scalar::<_, i64>(
+                "SELECT expires_at_ms FROM mcp_oauth_tokens WHERE token_hash = ?",
+            )
+            .bind(secret_hash(&token))
+            .fetch_one(&pool)
+            .await
+            .unwrap()
+        }
+    };
+    let connections = store.mcp_connections(&owner, now).await.unwrap();
+    assert_eq!(connections[0].expires_at_ms, now + GRANT_TTL_MS);
+    // Only the live refresh token that the old expiry had cut short changes.
+    assert_eq!(
+        expiry(idle.refresh_token.clone()).await,
+        now + REFRESH_TTL_MS
+    );
+    assert_eq!(expiry(idle.access_token).await, now + ACCESS_TTL_MS);
+    assert_eq!(expiry(early.refresh_token).await, NOW + REFRESH_TTL_MS);
+    assert_eq!(expiry(spent.refresh_token).await, end);
+    // An assistant that stayed idle past the old expiry is still connected.
+    assert!(store
+        .mcp_refresh(&idle.refresh_token, &grant.client_id, end + DAY)
+        .await
+        .unwrap()
+        .is_some());
+    // A later expiry is never shortened.
+    assert!(store
+        .mcp_renew_connection(&owner, &grant.grant_id, now - DAY)
+        .await
+        .unwrap()
+        .is_some());
+    let connections = store.mcp_connections(&owner, now).await.unwrap();
+    assert_eq!(connections[0].expires_at_ms, now + GRANT_TTL_MS);
+
+    // Neither an expired nor a disconnected connection comes back.
+    let late = now + GRANT_TTL_MS;
+    assert!(store
+        .mcp_renew_connection(&owner, &grant.grant_id, late)
+        .await
+        .unwrap()
+        .is_none());
+    assert!(store
+        .mcp_revoke_connection(&owner, &grant.grant_id, now)
+        .await
+        .unwrap());
+    assert!(store
+        .mcp_renew_connection(&owner, &grant.grant_id, now)
+        .await
+        .unwrap()
+        .is_none());
+    assert!(store.mcp_connections(&owner, now).await.unwrap().is_empty());
+}
+
+#[tokio::test]
 async fn consent_is_single_use_and_bound_to_owner_session() {
     let (store, owner) = store().await;
     let consent = random_secret("mcc").unwrap();

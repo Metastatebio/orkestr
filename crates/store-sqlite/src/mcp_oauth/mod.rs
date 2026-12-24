@@ -332,6 +332,13 @@ pub struct Connection {
     pub expires_at_ms: i64,
 }
 
+/// The end of a connection's access before and after a renewal.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Renewed {
+    pub previous_expires_at_ms: i64,
+    pub expires_at_ms: i64,
+}
+
 fn grant_row(row: &SqliteRow) -> Grant {
     Grant {
         grant_id: row.get("grant_id"),
@@ -822,6 +829,55 @@ impl Store {
                 expires_at_ms: row.get("expires_at_ms"),
             })
             .collect())
+    }
+
+    /// Give one of the owner's live connections the full grant lifetime from
+    /// now. Its permissions, tokens and origin stay as they are; an ended
+    /// connection returns `None` and is not revived. A refresh token that ended with the old
+    /// grant expiry gets its own lifetime from now, or a client that stays
+    /// idle past the old expiry would lose the renewed connection.
+    pub async fn mcp_renew_connection(
+        &self,
+        owner_id: &str,
+        grant_id: &str,
+        now_ms: i64,
+    ) -> Result<Option<Renewed>> {
+        let mut tx = self.pool.begin_with("BEGIN IMMEDIATE").await.map_err(db)?;
+        let old: Option<i64> = sqlx::query_scalar(
+            "SELECT expires_at_ms FROM delegated_agent_grants
+              WHERE grant_id = ? AND owner_id = ? AND revoked_at_ms IS NULL AND expires_at_ms > ?",
+        )
+        .bind(grant_id)
+        .bind(owner_id)
+        .bind(now_ms)
+        .fetch_optional(&mut *tx)
+        .await
+        .map_err(db)?;
+        let Some(old) = old else {
+            return Ok(None);
+        };
+        let expires = old.max(now_ms + GRANT_TTL_MS);
+        sqlx::query("UPDATE delegated_agent_grants SET expires_at_ms = ? WHERE grant_id = ?")
+            .bind(expires)
+            .bind(grant_id)
+            .execute(&mut *tx)
+            .await
+            .map_err(db)?;
+        sqlx::query(
+            "UPDATE mcp_oauth_tokens SET expires_at_ms = max(expires_at_ms, ?)
+              WHERE grant_id = ? AND kind = 'refresh' AND status = 'active' AND expires_at_ms = ?",
+        )
+        .bind(expires.min(now_ms + REFRESH_TTL_MS))
+        .bind(grant_id)
+        .bind(old)
+        .execute(&mut *tx)
+        .await
+        .map_err(db)?;
+        tx.commit().await.map_err(db)?;
+        Ok(Some(Renewed {
+            previous_expires_at_ms: old,
+            expires_at_ms: expires,
+        }))
     }
 
     /// Revoke one of the owner's connections: the grant is marked revoked and
