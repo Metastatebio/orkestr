@@ -223,14 +223,6 @@ class Ledger:
             require(row is not None, "window_generation")
             return row["deadline_wall_ns"] if row["state"] == "retired" else None
 
-    def boot_offset(self):
-        """Wall minus monotonic clock (ns) as recorded with this boot's first
-        window; None before one. A different value now means the clock was set."""
-        with self.lock:
-            row = self.db.execute("SELECT deadline_wall_ns-deadline_mono_ns FROM windows WHERE boot=? "
-                                  "ORDER BY created_wall_ns LIMIT 1", (self.clock.sample()[0],)).fetchone()
-            return None if row is None else row[0]
-
     def _clock(self, row):
         boot, wall, mono = self.clock.sample()
         # Monotonic opening = deadline_mono minus the (possibly extended) lifetime.

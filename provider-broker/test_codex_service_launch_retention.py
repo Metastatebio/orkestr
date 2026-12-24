@@ -45,7 +45,6 @@ class Fixture(unittest.TestCase):
         self.ledger = Ledger(str(Path(temp.name) / 'ledger.sqlite3'), str(uuid.uuid4()), self.conversation, clock=self.clock)
         self.addCleanup(self.ledger.close)
         self.generation = 0
-        self.window(days=399)  # The first window of this boot, for the clock check.
         self.restart()
 
     def restart(self):
@@ -154,7 +153,9 @@ class RetentionTests(Fixture):
         for state in ('exited', 'spawned'):
             for drop in (('broker_pid', 'broker_start'), ('broker_start',), ('original_child',)):
                 self.write(state=state, days=91, drop=drop)
-        self.assertEqual(self.whole_pass(), self.report(0, 6))
+            for start in ('broker_start', 'proxy_start'):
+                self.write(state=state, days=91, **{start: None})
+        self.assertEqual(self.whole_pass(), self.report(0, 10))
 
     def test_unreadable_or_unexpected_files_stay_and_are_counted(self):
         self.raw('truncated', '{')
@@ -183,30 +184,6 @@ class RetentionTests(Fixture):
         young = {self.write(days=400, deadline=1), self.write(state='unknown', days=400, deadline=30)}
         self.assertEqual(self.whole_pass(), (0, ''))
         self.assertEqual(self.names(), young)
-
-    def test_a_clock_that_was_set_stops_the_pass_until_it_is_right_again(self):
-        young = self.write(days=1)
-        self.clock.wall += 30 * DAY_S * S
-        self.assertEqual(self.whole_pass(), self.report(0, 1))
-        self.restart()  # A new manager reads the same recorded boot offset.
-        self.assertEqual(self.whole_pass(), self.report(0, 1))
-        self.clock.wall -= 30 * DAY_S * S
-        self.assertEqual(self.whole_pass(now=PRUNE_EVERY_S), (0, ''))
-        self.assertEqual(self.names(), {young})
-
-    def test_a_clock_set_between_two_steps_stops_the_pass(self):
-        for _ in range(PRUNE_BATCH):
-            self.write()
-        self.write(days=1)
-        self.assertEqual(self.step()[0], PRUNE_BATCH)
-        self.clock.wall += 30 * DAY_S * S
-        self.assertEqual(self.step(), (0, f'manager launch retention: removed={PRUNE_BATCH} kept_unverified=1\n'))
-        self.assertEqual(len(self.names()), 1)
-
-    def test_nothing_goes_before_this_boots_first_window(self):
-        self.write()
-        self.clock.boot = str(uuid.uuid4())
-        self.assertEqual((self.whole_pass(), len(self.names())), ((0, ''), 1))
 
     def test_a_file_replaced_or_changed_after_its_check_stays(self):
         def replace(path, text):
@@ -264,10 +241,9 @@ class RetentionTests(Fixture):
                 self.retention = Retention(self.directory, custody=lambda path: launch.protected(path)
                                            if target == 'protected' else path)
                 self.assertEqual(self.whole_pass(), self.report(0, 1))
-        for target in ('boot_offset', 'retired_deadline'):
-            with self.subTest(target=target), patch.object(self.ledger, target, refuse):
-                self.restart()
-                self.assertEqual(self.whole_pass(), self.report(0, 1))
+        with patch.object(self.ledger, 'retired_deadline', refuse):
+            self.restart()
+            self.assertEqual(self.whole_pass(), self.report(0, 1))
         self.assertEqual(len(self.names()), 1)
 
     def test_a_failed_directory_sync_is_counted(self):

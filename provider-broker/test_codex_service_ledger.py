@@ -124,17 +124,6 @@ class LedgerTests(unittest.TestCase):
             with self.assertRaises(Refused):
                 self.ledger.retired_deadline(*unknown)
 
-    def test_boot_offset_is_that_of_this_boots_first_window(self):
-        self.assertIsNone(self.ledger.boot_offset())
-        offset = self.clock.wall - self.clock.mono
-        self.ledger.retire(self.retirement(self.admit()))
-        self.assertAlmostEqual(self.ledger.boot_offset(), offset, delta=1_000_000)
-        self.clock.wall += 86400 * 10 ** 9
-        self.ledger.admit(self.request(2))
-        self.assertAlmostEqual(self.ledger.boot_offset(), offset, delta=1_000_000)
-        self.clock.boot = uid()
-        self.assertIsNone(self.ledger.boot_offset())
-
     def test_busy_foreign_scope_generation_and_input_refuse(self):
         request = self.admit()
         for bad in ({**self.request(2), "owner_id": uid()}, self.request(3), self.request(2)):

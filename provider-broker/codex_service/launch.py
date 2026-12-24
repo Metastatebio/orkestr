@@ -33,8 +33,6 @@ PRUNE_EVERY_S = 3600
 SCAN_BATCH = 256
 PRUNE_BATCH = 32
 STEP_S = 0.05
-# The clock may drift this much against the boot's first window, not more.
-CLOCK_STEP_NS = 3600 * 10 ** 9
 # What names a claim: one launch per exact setup in this window.
 CLAIM_FIELDS = ('window_id', 'generation', 'conversation_id', 'role', 'mode', 'setup', 'workspace_worker', 'server')
 
@@ -78,6 +76,7 @@ def processes(record):
     found.append((server['pid'], server['start']))
     # A launch that ran recorded both; only an earlier failure lacks them.
     ran = record['state'] in ('spawned', 'exited')
+    require(not ran or None not in (record['proxy_start'], record['broker_start']), 'launch_process_shape')
     if ran or 'broker_pid' in record or 'broker_start' in record:
         found.append((record['broker_pid'], record['broker_start']))
     if ran or 'original_child' in record:
@@ -98,8 +97,7 @@ class Retention:
     * another manager process wrote it;
     * none of its recorded processes exists any more;
     * both the file's last change and the window's recorded deadline are older
-      than the retention time of its state, by a clock that was not set since
-      this boot's first window;
+      than the retention time of its state;
     * it is still the same file with the same content right before its removal.
 
     One manager tick does one bounded step; the directory scan stays open
@@ -107,7 +105,7 @@ class Retention:
     """
     def __init__(self, directory, custody=protected):
         self.directory, self.custody = directory, custody
-        self.entries = self.offset = None
+        self.entries = None
         self.next_scan = 0.0  # Monotonic; the first tick examines earlier managers' files.
         self.removed = self.unverified = 0
 
@@ -147,12 +145,8 @@ class Retention:
                 return 0
             self.next_scan = now + PRUNE_EVERY_S
             self.removed = self.unverified = 0
-            self.offset = ledger.boot_offset()
-            if self.offset is None:
-                return 0  # Nothing to check the clock against yet.
             self.entries = os.scandir(self.directory)
-        _, wall, mono = ledger.clock.sample()
-        require(abs(wall - mono - self.offset) <= CLOCK_STEP_NS, 'launch_clock_set')
+        wall = ledger.clock.sample()[1]
         until, examined, removed = time.monotonic() + STEP_S, 0, 0
         try:
             for _ in range(SCAN_BATCH):
