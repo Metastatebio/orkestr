@@ -359,6 +359,7 @@ async fn every_route_is_off_without_configuration() {
         ("GET", super::CONNECTIONS),
         ("POST", "/api/v2/mcp-oauth/connections/fixture/revoke"),
         ("POST", super::REVOKE_FORM),
+        ("POST", super::RENEW_FORM),
     ] {
         let request = Request::builder()
             .method(method)
@@ -639,6 +640,192 @@ async fn owner_page_lists_and_disconnects_assistants_with_a_session_bound_form()
     )
     .await;
     assert_eq!(status, 404, "a revoked connection is gone");
+    lab.finish().await;
+}
+
+#[tokio::test]
+async fn owner_renews_a_live_connection_without_a_new_sign_in() {
+    use argon2::{password_hash::SaltString, Argon2, PasswordHasher};
+    let lab = Lab::new(true, Value::Null).await;
+    let salt = SaltString::encode_b64(b"synthetic-salt").unwrap();
+    let hash = Argon2::default()
+        .hash_password(b"synthetic pass&word", &salt)
+        .unwrap()
+        .to_string();
+    let mut db = <sqlx::SqliteConnection as sqlx::Connection>::connect(&format!(
+        "sqlite://{}",
+        lab.root.join("core.sqlite3").display()
+    ))
+    .await
+    .unwrap();
+    sqlx::query("UPDATE owners SET password_hash = ?")
+        .bind(hash)
+        .execute(&mut db)
+        .await
+        .unwrap();
+    drop(db);
+    let now = super::now_ms();
+    let day = 24 * 60 * 60 * 1000;
+    let grant = |id: &str, left: i64| oauth::Grant {
+        grant_id: format!("grant_{id}"),
+        owner_id: lab.owner.clone(),
+        agent_id: id.into(),
+        client_id: id.into(),
+        client_name: format!("Fixture {id}"),
+        observe: oauth::Permission::All,
+        reply: oauth::Permission::Threads(vec!["thread-fixture".into()]),
+        message: oauth::Permission::All,
+        files: oauth::FilePermission::None,
+        whatsapp_read: vec!["orkestr".into()],
+        created_at_ms: now - 85 * day,
+        expires_at_ms: now + left,
+    };
+    let live = grant("live", 5 * day);
+    lab.store.mcp_upsert_grant(&live).await.unwrap();
+    lab.store
+        .mcp_upsert_grant(&grant("idle", 4 * day))
+        .await
+        .unwrap();
+    lab.store
+        .mcp_upsert_grant(&grant("ended", -day))
+        .await
+        .unwrap();
+    let pair = lab
+        .store
+        .mcp_issue_tokens(
+            &live.client_id,
+            &live.grant_id,
+            "http://localhost/mcp",
+            &oauth::SCOPES.map(str::to_owned),
+            now,
+        )
+        .await
+        .unwrap();
+    let access = pair.access_token;
+    let session = format!("orkestr_v2_session={COOKIE}");
+    let session = ("cookie", session.as_str());
+    let origin = ("origin", "http://localhost");
+    let html = ("accept", "text/html");
+    let page_uri = super::CONNECTIONS;
+    let (status, _, page) = browser(&lab, "GET", page_uri, &[html, session], None).await;
+    assert_eq!(status, 200);
+    let form = page
+        .split(&format!(
+            "<form method=\"post\" action=\"{}\">",
+            super::RENEW_FORM
+        ))
+        .find(|form| form.contains("name=\"grant_id\" value=\"grant_live\""))
+        .expect("a renew form");
+    assert!(form.contains(">Renew Fixture live</button>"));
+    let token = form
+        .split("name=\"csrf_token\" value=\"")
+        .nth(1)
+        .unwrap()
+        .split('"')
+        .next()
+        .unwrap();
+    let created = live.created_at_ms;
+    assert!(form.contains(&format!("name=\"created_at_ms\" value=\"{created}\"")));
+    let signed = |grant: &str, token: &str, user: &str, password: &str| {
+        Some(format!(
+            "grant_id={grant}&created_at_ms={created}&csrf_token={token}&username={user}&password={}",
+            enc(password)
+        ))
+    };
+    let form = |grant: &str, token: &str| signed(grant, token, "synthetic", "synthetic pass&word");
+    let expiry = || async {
+        lab.store
+            .mcp_connections(&lab.owner, now)
+            .await
+            .unwrap()
+            .into_iter()
+            .map(|c| (c.grant_id, c.expires_at_ms))
+            .collect::<Vec<_>>()
+    };
+    let before = expiry().await;
+    assert_eq!(before.len(), 2);
+    assert_eq!(before[1], ("grant_live".to_owned(), live.expires_at_ms));
+
+    // Refused forms change nothing; an ended connection is not revived.
+    let foreign = ("origin", "https://other.example.test");
+    for (headers, body, want) in [
+        (vec![origin, session], form("grant_live", ""), 403),
+        (vec![origin, session], form("grant_live", "wrong"), 403),
+        (vec![foreign, session], form("grant_live", token), 403),
+        (vec![session], form("grant_live", token), 403),
+        (vec![origin], form("grant_live", token), 401),
+        (
+            vec![origin, session],
+            Some(format!("grant_id=grant_live&csrf_token={token}")),
+            401,
+        ),
+        (
+            vec![origin, session],
+            signed("grant_live", token, "synthetic", "wrong"),
+            401,
+        ),
+        (vec![origin, session], form("grant_unknown", token), 404),
+        (vec![origin, session], form("grant_ended", token), 404),
+        // A page from before a reconnect names the earlier approval.
+        (
+            vec![origin, session],
+            form("grant_live", token)
+                .map(|form| form.replace(&created.to_string(), &(created - 1).to_string())),
+            404,
+        ),
+        (
+            vec![origin, session],
+            form("grant_live", token).map(|form| form.replace("created_at_ms", "other")),
+            400,
+        ),
+        // No refresh token: renewing could not keep this one connected.
+        (vec![origin, session], form("grant_idle", token), 409),
+    ] {
+        let (status, headers, _) =
+            browser(&lab, "POST", super::RENEW_FORM, &headers, body.clone()).await;
+        assert_eq!(status, want, "{body:?}");
+        assert!(headers.get("location").is_none(), "{body:?}");
+        assert_eq!(expiry().await, before, "{body:?}");
+    }
+
+    let (status, headers, _) = browser(
+        &lab,
+        "POST",
+        super::RENEW_FORM,
+        &[origin, session],
+        form("grant_live", token),
+    )
+    .await;
+    assert_eq!(status, 303);
+    assert_eq!(headers["location"], format!("{page_uri}?renewed=1"));
+    assert_eq!(headers["cache-control"], "no-store");
+    let after = expiry().await;
+    assert_eq!(after[0], before[0]);
+    assert!(after[1].1 >= now + oauth::GRANT_TTL_MS, "{after:?}");
+
+    // The token the assistant already holds still works, with the same access.
+    let principal = lab
+        .store
+        .mcp_principal(&access, "http://localhost/mcp", super::now_ms())
+        .await
+        .unwrap()
+        .expect("the connection was never interrupted");
+    assert_eq!(
+        principal.grant,
+        oauth::Grant {
+            expires_at_ms: after[1].1,
+            ..live.clone()
+        }
+    );
+    let (_, _, page) = browser(
+        &lab,
+        "GET",
+        &format!("{page_uri}?renewed=1"),
+        &[html, session],
+        None,
+    )
+    .await;
+    assert!(page.contains("Access renewed."), "{page}");
     lab.finish().await;
 }
 

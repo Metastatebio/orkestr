@@ -332,6 +332,20 @@ pub struct Connection {
     pub expires_at_ms: i64,
 }
 
+/// What became of a renewal.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Renewal {
+    /// The end of the connection's access before and after.
+    Renewed {
+        previous_expires_at_ms: i64,
+        expires_at_ms: i64,
+    },
+    /// Expired, revoked, unknown or replaced by a later approval.
+    Ended,
+    /// The client has no live refresh token: only a new sign-in helps.
+    SignInNeeded,
+}
+
 fn grant_row(row: &SqliteRow) -> Grant {
     Grant {
         grant_id: row.get("grant_id"),
@@ -822,6 +836,65 @@ impl Store {
                 expires_at_ms: row.get("expires_at_ms"),
             })
             .collect())
+    }
+
+    /// Give one of the owner's live connections the full grant lifetime from
+    /// now. Its permissions, tokens and origin stay as they are. Its live
+    /// refresh tokens get their full lifetime too; without one the client
+    /// could not stay connected, so nothing changes. `created_at_ms` names the
+    /// approval the owner saw: a reconnect keeps the grant id. The clock is
+    /// read under the write lock, so a grant that ends while this waits for
+    /// the lock is not revived.
+    pub async fn mcp_renew_connection(
+        &self,
+        owner_id: &str,
+        grant_id: &str,
+        created_at_ms: i64,
+        clock: impl FnOnce() -> i64,
+    ) -> Result<Renewal> {
+        let mut tx = self.pool.begin_with("BEGIN IMMEDIATE").await.map_err(db)?;
+        let now_ms = clock();
+        let old: Option<i64> = sqlx::query_scalar(
+            "SELECT expires_at_ms FROM delegated_agent_grants
+              WHERE grant_id = ? AND owner_id = ? AND created_at_ms = ?
+                AND revoked_at_ms IS NULL AND expires_at_ms > ?",
+        )
+        .bind(grant_id)
+        .bind(owner_id)
+        .bind(created_at_ms)
+        .bind(now_ms)
+        .fetch_optional(&mut *tx)
+        .await
+        .map_err(db)?;
+        let Some(old) = old else {
+            return Ok(Renewal::Ended);
+        };
+        let expires = old.max(now_ms + GRANT_TTL_MS);
+        let refresh_tokens = sqlx::query(
+            "UPDATE mcp_oauth_tokens SET expires_at_ms = max(expires_at_ms, ?)
+              WHERE grant_id = ? AND kind = 'refresh' AND status = 'active' AND expires_at_ms > ?",
+        )
+        .bind(now_ms + REFRESH_TTL_MS)
+        .bind(grant_id)
+        .bind(now_ms)
+        .execute(&mut *tx)
+        .await
+        .map_err(db)?
+        .rows_affected();
+        if refresh_tokens == 0 {
+            return Ok(Renewal::SignInNeeded);
+        }
+        sqlx::query("UPDATE delegated_agent_grants SET expires_at_ms = ? WHERE grant_id = ?")
+            .bind(expires)
+            .bind(grant_id)
+            .execute(&mut *tx)
+            .await
+            .map_err(db)?;
+        tx.commit().await.map_err(db)?;
+        Ok(Renewal::Renewed {
+            previous_expires_at_ms: old,
+            expires_at_ms: expires,
+        })
     }
 
     /// Revoke one of the owner's connections: the grant is marked revoked and

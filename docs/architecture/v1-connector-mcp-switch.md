@@ -99,7 +99,9 @@ connections keep working after an edge route flip.
   `POST /mcp-oauth/token`, `POST /mcp-oauth/revoke`,
   `GET /api/v2/mcp-oauth/authorize`, `POST /api/v2/mcp-oauth/decide`,
   `GET /api/v2/mcp-oauth/connections`,
-  `POST /api/v2/mcp-oauth/connections/{grant}/revoke`, and the pending `/mcp` endpoint (`POST` tools,
+  `POST /api/v2/mcp-oauth/connections/{grant}/revoke`,
+  `POST /api/v2/mcp-oauth/connections/renew` (90 days from now for a live
+  connection, from the owner page), and the pending `/mcp` endpoint (`POST` tools,
   `GET` setup page with connections and revoke, `DELETE` 405).
 - **Rules carried over.** PKCE S256 only. Codes are single use for 5 minutes,
   access tokens last 1 hour, refresh tokens 30 days and rotate on use, grants
