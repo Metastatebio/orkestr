@@ -2,6 +2,8 @@
 
 Open **Inbox** (Posteingang) at `#ledger/alerts` from Today. It is passive: entries wait there and never notify. Core closes an entry when its recovery arrives. A warning or notice that asks for no action and was not received again for 7 days closes too; a crit never does. Each source and alert name has one entry. Entries opened after the owner's mark are listed first under **New**, then the other open entries by source, then **Closed (n)**, which starts collapsed. **Seen up to here** marks that entry and everything older as seen; **Mark all as seen** marks all new entries. **Send to chat** puts the entry's text into the message box of a chat the owner picks and sends nothing. The snapshot updates through the live channel.
 
+**Mail and GitHub** is a second view for items whose source starts with `inbox:`. A host job copies them there: sender, subject, time and one link. They have their own limit of 300, the newest first. They are not in the totals, never new, have no **Send to chat**, and make room first when the 2000 stored groups are reached. Core closes such an item after 7 days and deletes it 14 days later, with the first event it accepts after that.
+
 The **Needs you** tab at `#ledger` lists unresolved Task Ledger requests. Its Task Center counter and the global header badge add the exact count of firing warn or crit alerts marked as action items to the exact unresolved request count. Chat badges show their own unresolved request counts. The Task Center task total still counts tasks.
 
 ## API
