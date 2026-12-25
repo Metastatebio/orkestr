@@ -65,12 +65,6 @@ impl Output {
         format!("whatsapp-egress:{}:{identity}", self.kind.id)
     }
 
-    /// The effect of the group that carries the document (the last one).
-    pub fn document_effect(&self) -> String {
-        let identities = self.identities();
-        self.effect(identities.last().map_or("", String::as_str))
-    }
-
     pub(crate) fn actions(&self) -> Result<Vec<String>> {
         if self.parts.is_empty() || self.parts.iter().any(|part| part.is_empty()) {
             return Err(RuntimeStoreError::InvalidInput);
@@ -98,7 +92,8 @@ impl Output {
 /// Register and queue `output` for `scope`. Fails `Fenced` unless the binding
 /// is enabled, Core owns its sender account and the route grants the
 /// conversation, so a binding still served by the adapter queues nothing.
-/// An output with a document needs [`enqueue_with_document`].
+/// An output with a document or files needs
+/// [`super::observer::action::enqueue_with_files`].
 pub async fn enqueue(
     store: &Store,
     credential: &str,
@@ -106,23 +101,10 @@ pub async fn enqueue(
     scope: &SendScope,
     output: &Output,
 ) -> Result<Vec<String>> {
-    enqueue_with_document(store, credential, producer, scope, output, None).await
-}
-
-/// [`enqueue`] with the stored, verified file part of `output.document`
-/// ([`super::documents`]), queued after the texts.
-pub async fn enqueue_with_document(
-    store: &Store,
-    credential: &str,
-    producer: &AutomaticReplyProducer,
-    scope: &SendScope,
-    output: &Output,
-    document: Option<ReplyPart>,
-) -> Result<Vec<String>> {
-    if output.document.is_some() != document.is_some() {
+    if output.document.is_some() {
         return Err(RuntimeStoreError::InvalidInput);
     }
-    let groups = groups(store, credential, producer, output, document).await?;
+    let groups = groups(store, credential, producer, output).await?;
     queue_groups(store, credential, producer, scope, output, groups, None).await
 }
 
@@ -140,7 +122,7 @@ pub async fn enqueue_closing(
     if output.document.is_some() {
         return Err(RuntimeStoreError::InvalidInput);
     }
-    let groups = groups(store, credential, producer, output, None).await?;
+    let groups = groups(store, credential, producer, output).await?;
     let closing = Some(message);
     queue_groups(store, credential, producer, scope, output, groups, closing).await
 }
@@ -151,9 +133,8 @@ async fn groups(
     credential: &str,
     producer: &AutomaticReplyProducer,
     output: &Output,
-    document: Option<ReplyPart>,
 ) -> Result<Vec<ExportGroup>> {
-    let mut parts: Vec<ReplyPart> = output
+    let parts: Vec<ReplyPart> = output
         .actions()?
         .into_iter()
         .map(|action_json| ReplyPart {
@@ -161,7 +142,6 @@ async fn groups(
             file: None,
         })
         .collect();
-    parts.extend(document);
     let mut groups = Vec::new();
     for (identity, parts) in output
         .identities()

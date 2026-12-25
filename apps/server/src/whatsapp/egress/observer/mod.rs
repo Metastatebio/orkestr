@@ -146,7 +146,9 @@ pub async fn apply(
     for action in actions {
         match action {
             Action::Queue { output, files } => {
-                match action::enqueue_with_files(binding, &output, &files).await {
+                match action::enqueue_with_files(binding, binding.export_root, &output, &files)
+                    .await
+                {
                     Ok(_) => {
                         super::fence_alerts::open(&binding.scope.binding_id, Stage::Enqueue);
                         report.queued.push((output.kind.id, output.export_id));

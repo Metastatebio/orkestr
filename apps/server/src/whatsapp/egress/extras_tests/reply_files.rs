@@ -229,3 +229,47 @@ fn not_sent_output_is_plain_and_keyed_by_the_file_send() {
     assert_eq!(relay_skip(FileEvidence::Refused), Some(SEND_FAILED));
     assert_eq!(relay_skip(FileEvidence::Failed { attempts: 2 }), None);
 }
+
+#[test]
+fn a_document_counts_into_the_size_and_the_places() {
+    let file = |name: &str, byte_length| AttachmentReference {
+        reference_id: Uuid::from_u128(1),
+        message_id: None,
+        filename: name.into(),
+        media_type: "application/zip".into(),
+        byte_length,
+        sha256: "a".repeat(64),
+        state: AttachmentState::Available,
+    };
+    let quarter = MAX_BYTES / 4;
+    let files: Vec<_> = ["a", "b", "c", "d"].map(|name| file(name, quarter)).into();
+    let mut output = not_sent_output("send", None, SEND_FAILED);
+    output.parts = vec!["text".into()];
+    assert_eq!(fit(&output, &files), (output.clone(), files.clone()));
+    output.document = Some(crate::whatsapp::egress::producer::Document {
+        filename: "reply.md".into(),
+        text: "x".into(),
+    });
+    let (fitted, kept) = fit(&output, &files);
+    assert_eq!(kept, files[..3]);
+    assert_eq!(fitted.parts, ["text", &not_sent_line("d", TOO_LARGE)]);
+}
+
+#[test]
+fn a_marker_inside_a_line_becomes_its_file_name() {
+    let id = "6a0e0c1a-0000-4000-8000-000000000001";
+    let marker = format!("[orkestr-attachment manifest={id} reference={id}");
+    for (text, expected) in [
+        ("plain [text]\n".to_owned(), "plain [text]\n"),
+        (
+            format!("- 07:00 See {marker} name=\"a b.pdf\"] now\n- 08:00 x"),
+            "- 07:00 See a b.pdf now\n- 08:00 x",
+        ),
+        (
+            format!("{marker}] and {}…\nend", &marker[..40]),
+            "file and file\nend",
+        ),
+    ] {
+        assert_eq!(name_inline_markers(&text), expected);
+    }
+}

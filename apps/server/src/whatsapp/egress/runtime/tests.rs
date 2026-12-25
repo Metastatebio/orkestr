@@ -22,6 +22,7 @@ mod host_results;
 mod intake_dispatch;
 mod presentation;
 mod queued;
+mod reply_files;
 mod session_renewal;
 
 const ACCOUNT: &str = "fixture-sender";
