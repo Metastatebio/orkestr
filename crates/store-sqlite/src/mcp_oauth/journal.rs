@@ -1,5 +1,5 @@
 //! Owner-scoped thread-bridge invalidations and cursor handoff.
-use super::{is_hash, secret_hash, V1_THREADS};
+use super::{is_hash, secret_hash, THREADS};
 use crate::{db, Store};
 use orkestr_v2_application::{Result, StoreError};
 use serde::{Deserialize, Serialize};
@@ -238,7 +238,7 @@ pub(crate) async fn native_source(
     conversation: &str,
 ) -> Result<Option<String>> {
     sqlx::query_scalar(&format!(
-        "SELECT l.source_thread_id FROM {V1_THREADS} l
+        "SELECT l.thread_id FROM {THREADS} l
         JOIN mcp_bridge_journal j ON j.owner_id=l.owner_id
         WHERE l.owner_id=? AND l.conversation_id=?",
     ))
