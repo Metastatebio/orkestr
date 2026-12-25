@@ -15,6 +15,10 @@ const ownId = '4900000001@c.us';
 // The re-link helper accepts only this shape.
 const HELPER_QR = /^<svg xmlns="http:\/\/www\.w3\.org\/2000\/svg" viewBox="0 0 [0-9]{1,3} [0-9]{1,3}" shape-rendering="crispEdges"><path fill="#[fF]{6}" d="M0 0h[0-9]{1,3}v[0-9]{1,3}H0z"\/><path stroke="#000000" d="[MmHh0-9 .-]+"\/><\/svg>\n?$/;
 
+function strategy(client: Client) {
+  return (client as unknown as { authStrategy: { beforeBrowserInitialized(): Promise<void>; logout(): Promise<void> } }).authStrategy;
+}
+
 async function pairing(t: TestContext, { profile = true, before = async (_directory: string) => {}, mapped = undefined as string | undefined, confirms = true } = {}) {
   const dir = await temporaryDirectory(t, 'orkestr-wa-pair-');
   const tls = await syntheticTls(dir);
@@ -37,16 +41,22 @@ async function pairing(t: TestContext, { profile = true, before = async (_direct
   }));
   const calls: string[] = [];
   let client: Client | undefined;
+  // What the library does when WhatsApp ends the link. Its own LocalAuth deletes the profile here.
+  const signOut = async (from: Client) => {
+    from.emit('disconnected', 'LOGOUT');
+    await strategy(from).logout();
+    await strategy(from).beforeBrowserInitialized();
+  };
   t.mock.method(whatsapp.Client.prototype, 'initialize', async function (this: Client) {
     // The real check for an existing profile runs here.
-    await (this as unknown as { authStrategy: { beforeBrowserInitialized(): Promise<void> } }).authStrategy.beforeBrowserInitialized();
+    await strategy(this).beforeBrowserInitialized();
     Object.assign(this, {
       pupBrowser: Object.assign(new EventEmitter(), { connected: true }),
       pupPage: {
         evaluate: async (work: () => unknown) => {
           if (work.name !== 'browserLogout') return [mapped];
           calls.push('logout');
-          if (confirms) this.emit('disconnected', 'LOGOUT');
+          if (confirms) await signOut(this);
           return undefined;
         },
       },
@@ -65,7 +75,7 @@ async function pairing(t: TestContext, { profile = true, before = async (_direct
   });
   const exit = start();
   return {
-    start, directory, calls, lines, shutdown, exit, qr: join(directory, PAIR_QR),
+    start, signOut, directory, calls, lines, shutdown, exit, qr: join(directory, PAIR_QR),
     ask: (method: string, path: string) => ask(join(directory, PAIR_SOCKET), method, path),
     async client() {
       while (!client) await delay(5);
@@ -210,11 +220,12 @@ test('it ends by itself after the link', { timeout: 30_000 }, async t => {
   assert.deepEqual(pair.calls, ['destroy']);
 });
 
-test('a logout during pairing leads to a new QR', { timeout: 20_000 }, async t => {
+test('a logout during pairing keeps the profile and leads to a new QR', { timeout: 20_000 }, async t => {
   const pair = await pairing(t);
   const client = await pair.client();
   client.emit('authenticated');
-  client.emit('disconnected', 'LOGOUT');
+  await pair.signOut(client);
+  assert.equal(await pair.keptProfile(), 'login data');
   client.emit('qr', 'second');
   await until(async () => !!await stat(pair.qr));
   assert.deepEqual(await pair.ask('GET', '/health'), health(false, false, true));
