@@ -16,10 +16,8 @@ pub(super) fn seconds(ms: i64) -> f64 {
     ms as f64 / 1000.0
 }
 
-pub(in crate::whatsapp::egress) fn pending_expired(
-    evidence: &RecoveryEvidence,
-    cutoff_ms: i64,
-) -> bool {
+/// Whether nothing but Core has kept the message waiting since `since_ms`.
+pub(in crate::whatsapp::egress) fn waits_since(evidence: &RecoveryEvidence, since_ms: i64) -> bool {
     let Some(latest) = evidence.attempts.last() else {
         return false;
     };
@@ -28,7 +26,7 @@ pub(in crate::whatsapp::egress) fn pending_expired(
         && latest
             .admitted_ms
             .max(evidence.waited_until_ms.unwrap_or_default())
-            < cutoff_ms
+            < since_ms
 }
 
 fn receipt(attempt: &RecoveryAttempt) -> Value {
@@ -105,10 +103,15 @@ pub(in crate::whatsapp::egress) fn apply(
         == Some("adapter_carried_into_release_continuation"))
     .then(|| json!({"retired": true}));
 
-    let waiting = latest.window_id.is_none()
-        && evidence.runs.is_empty()
-        && (latest.queue_state.as_deref() == Some("queued") || latest.queue_state.is_none())
-        && latest.inbox_state == "queued";
+    // A window that did not become ready still names the message until Core has
+    // closed it and put the message back in line: the message waits, it did
+    // not fail.
+    let unready = latest.window_state.as_deref() == Some("reconciliation_required")
+        && latest.hold_ms.is_none();
+    let in_line = latest.window_id.is_none()
+        && (latest.queue_state.as_deref() == Some("queued") || latest.queue_state.is_none());
+    let waiting =
+        evidence.runs.is_empty() && latest.inbox_state == "queued" && (in_line || unready);
     (row.phase, row.window) = match latest.retirement.as_deref() {
         Some(EXPIRED_RETIREMENT) => ("waiting_for_window".into(), None),
         Some(reason) if reason != "adapter_readmit" => ("completed".into(), None),

@@ -206,7 +206,9 @@ mod retired_context;
 pub use retired_context::RetiredExecutionWindowContext;
 
 mod stranded;
-pub use stranded::{StrandedExecutionWindow, StrandedExecutionWindowPlan};
+pub use stranded::{
+    LeftInput, StrandedExecutionWindow, StrandedExecutionWindowPlan, WaitingInputs,
+};
 #[path = "retirement/closed_retirement.rs"]
 mod closed_retirement;
 pub use closed_retirement::ClosedExecutionWindowRetirement;

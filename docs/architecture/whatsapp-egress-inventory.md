@@ -139,7 +139,7 @@ footer (quota and queue lines).
 | Kind | Trigger | Source data | Rendering | Delivery | Dedupe and receipts |
 | --- | --- | --- | --- | --- | --- |
 | `refusal_notice` | `Ledger.refuse`: a refused, expired, failed, interrupted, policy-refused or steer-unknown input | Input state, failure cause, chat language | `failure`, `failure_owner`, `interrupted_owner`, `setup_unavailable`, `timer_failure`, `timer_interrupted`, `policy`, `stopped_after_answer`, `steer_unknown`, `steer_queued`, English `model_unavailable`; `steered` suffix | Route `final` (export kind `notice`) | `uuid5(NOTICE, <input>)`, one per input; ack settles |
-| `continuation_notice` | Deadline, release or server continuation, or a model-recovery retry | Run state | `continue`, `release_continue`, `server_continue`, English model-recovery line | Route `progress` | `uuid5(NOTICE, continued:<input>)` |
+| `continuation_notice` | Deadline, release or server continuation, or a model-recovery retry; a message that waits more than 5 min for nothing but Core (never while an earlier turn runs) | Run state; recovery evidence | `continue`, `release_continue`, `server_continue`, English model-recovery line; `delayed_text` | Route `progress` | `uuid5(NOTICE, continued:<input>)`; `uuid5(NOTICE, delayed:<input>)`, once per message |
 
 Language: the input's own text when it is chat input and detection is
 confident, otherwise the majority of the chat's last eight confident

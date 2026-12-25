@@ -36,9 +36,10 @@ pub(crate) use execution_window::{
 mod historical_guard_fixture;
 pub use execution_window::{
     ClosedExecutionWindowRetirement, ExecutionWindowBootstrap, ExecutionWindowCredential,
-    ExecutionWindowRetirement, OperatorProviderPolicy, RetiredExecutionWindowContext,
-    StrandedExecutionWindow, StrandedExecutionWindowPlan, EXECUTION_WINDOW_BASE_LIFETIME_MS,
-    EXECUTION_WINDOW_CLEANUP_MS, EXECUTION_WINDOW_MAX_LIFETIME_MS,
+    ExecutionWindowRetirement, LeftInput, OperatorProviderPolicy, RetiredExecutionWindowContext,
+    StrandedExecutionWindow, StrandedExecutionWindowPlan, WaitingInputs,
+    EXECUTION_WINDOW_BASE_LIFETIME_MS, EXECUTION_WINDOW_CLEANUP_MS,
+    EXECUTION_WINDOW_MAX_LIFETIME_MS,
 };
 #[path = "production_runtime/acceptance_flow/acceptance.rs"]
 mod acceptance;

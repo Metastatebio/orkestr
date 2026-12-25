@@ -596,6 +596,19 @@ pub enum Value<'a> {
     Int(i64),
 }
 
+/// Said once to a person whose message waits because no turn could start yet.
+pub fn delayed_text(lang: Lang) -> &'static str {
+    [
+        "Your message is delayed: the server is busy. It keeps its place and is answered as \
+        soon as a turn can start. You do not need to send it again.",
+        "Mesajın gecikiyor: sunucu şu anda yoğun. Mesajın sırasını koruyor ve bir tur \
+        başlayabildiği anda yanıtlanacak. Yeniden göndermene gerek yok.",
+        "Deine Nachricht verzögert sich: Der Server ist ausgelastet. Sie behält ihren Platz \
+        und wird beantwortet, sobald ein Durchgang starten kann. Du musst sie nicht noch \
+        einmal senden.",
+    ][lang.index()]
+}
+
 /// Said once to a person whose message waits while the chat works on another
 /// task. Core only, so it is no adapter template.
 pub fn queued_behind(lang: Lang) -> &'static str {

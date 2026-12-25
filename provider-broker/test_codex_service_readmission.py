@@ -124,35 +124,40 @@ class Readmission(unittest.TestCase):
         self.ledger.reconcile({**{k: window[k] for k in ("owner_id", "conversation_id", "window_id", "generation")},
                                "outcome": "failed", "run_id": uid(), "terminal_event_id": uid()})
 
-    def test_a_joined_input_released_unrun_is_admitted_once_under_cores_retry_key(self):
-        # ORK-795/ORK-783/ORK-896: Core re-queues a timer occurrence, an
-        # automatic result or a task ledger system continuation that joined a
-        # window which then failed with another input's run.
+    def test_a_joined_input_released_unrun_is_admitted_under_cores_retry_key(self):
+        # ORK-795/ORK-783/ORK-896: Core re-queues every kind of input that
+        # joined a window which then failed with another input's run, as often
+        # as that happens.
         ledger = self.open()
         previous = None
-        for generation, kind in ((1, "timer-window:"), (3, "source-continuation:"), (5, "ledger-window:")):
+        for generation, kind in ((1, "timer-window:"), (4, "source-continuation:"), (7, "ledger-window:"),
+                                 (10, "window-retry:")):
             with self.subTest(kind=kind):
                 opener = self.request(generation, previous)
                 self.assertTrue(ledger.admit(opener)[1])
                 source = (uid(), uid())
                 self.join(opener, source, kind + source[1])
                 self.ran_and_failed(opener)
-                other_kind = next(k for k in ("timer-window:", "source-continuation:", "ledger-window:")
-                                  if k != kind)
-                for key in (uid(), kind + source[1] + ":retry2", kind + source[1] + ":retry",
-                            other_kind + source[1] + ":retry1", kind + uid() + ":retry1"):
+                for key in (uid(), kind + source[1] + ":retry", kind + source[1] + ":retry0",
+                            kind + source[1] + ":retry1x"):
                     with self.subTest(key=key), self.assertRaisesRegex(Refused, "input_reused"):
                         ledger.admit(self.request(generation + 1, opener["window_id"], key, source))
-                retry = self.request(generation + 1, opener["window_id"], kind + source[1] + ":retry1", source)
+                # Its first retry joins another chat message's window, which
+                # fails the same way.
+                second = self.request(generation + 1, opener["window_id"])
+                self.assertTrue(ledger.admit(second)[1])
+                self.join(second, source, kind + source[1] + ":retry1")
+                self.ran_and_failed(second)
+                retry = self.request(generation + 2, second["window_id"], kind + source[1] + ":retry2", source)
                 receipt, fresh = ledger.admit(retry)
                 self.assertTrue(fresh)
-                self.assertEqual((receipt["generation"], receipt["state"]), (generation + 1, "active"))
+                self.assertEqual((receipt["generation"], receipt["state"]), (generation + 2, "active"))
                 self.assertEqual(ledger.admit(retry), (receipt, False))
                 # Once retried and run, never again: not under any key.
                 self.ran_and_failed(retry)
-                for key in (uid(), kind + source[1] + ":retry2"):
+                for key in (uid(), kind + source[1] + ":retry3"):
                     with self.subTest(after=key), self.assertRaisesRegex(Refused, "input_reused"):
-                        ledger.admit(self.request(generation + 2, retry["window_id"], key, source))
+                        ledger.admit(self.request(generation + 3, retry["window_id"], key, source))
                 previous = retry["window_id"]
 
     def test_an_input_that_opened_a_window_that_ran_is_not_retried(self):

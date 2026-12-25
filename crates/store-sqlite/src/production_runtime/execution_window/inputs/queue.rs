@@ -118,6 +118,13 @@ impl Store {
                 .fetch_one(&mut *tx)
                 .await
                 .map_err(db)?;
+        if admitted == 0 && event != 0 {
+            if let Some(row) = core_retry(&mut tx, &owner, conversation, input).await? {
+                let result = queued(&mut tx, &row).await?;
+                tx.commit().await.map_err(db)?;
+                return Ok(result);
+            }
+        }
         if admitted != 0 || event != 0 {
             return Err(RuntimeStoreError::Conflict);
         }
@@ -157,8 +164,12 @@ impl Store {
         let owner = browser_owner(self, &mut tx, credential).await?;
         crate::runtime::scope(&mut tx, &owner, conversation).await?;
         let Some(row) = by_key(&mut tx, &owner, conversation, &input.request_key).await? else {
+            let retry = match core_retry(&mut tx, &owner, conversation, input).await? {
+                Some(row) => Some(queued(&mut tx, &row).await?),
+                None => None,
+            };
             tx.commit().await.map_err(db)?;
-            return Ok(None);
+            return Ok(retry);
         };
         let digest = crate::digest(&serde_json::to_string(input).map_err(db)?);
         if row.get::<String, _>("semantic_digest") != digest {
@@ -350,6 +361,20 @@ fn queued_source_request(row: &SqliteRow) -> Result<ExecutionWindowRequest> {
     })
 }
 
+/// Core itself put this input back in line after its window failed: a sender
+/// that asks again, under a key of its own, gets the place it already has.
+async fn core_retry(
+    tx: &mut SqliteConnection,
+    owner: &OwnerId,
+    conversation: &ConversationId,
+    input: &ExecutionWindowRequest,
+) -> Result<Option<sqlx::sqlite::SqliteRow>> {
+    sqlx::query("SELECT * FROM execution_window_queue WHERE owner_id=? AND conversation_id=? AND event_id=? AND message_id=? AND input_request_key=? AND request_key GLOB '*:retry[1-9]*'")
+        .bind(owner.to_string()).bind(conversation.to_string()).bind(input.input_event_id.to_string())
+        .bind(input.input_message_id.to_string()).bind(&input.input_request_key)
+        .fetch_optional(tx).await.map_err(db)
+}
+
 /// Called inside the admission transaction after the input association commits.
 pub(super) async fn mark_dispatched(
     tx: &mut SqliteConnection,
@@ -368,50 +393,6 @@ pub(super) async fn mark_dispatched(
 /// writes `source-continuation:<event>`).
 pub(crate) const SOURCE_CONTINUATION_KEY: &str = "source-continuation:";
 
-/// A source continuation's queue intent for its retry after the window it
-/// was dispatched to ended without running it (`…:retry<n>`), like a timer's.
-pub(super) fn continuation_retry_intent(
-    input_message_id: MessageId,
-    input_event_id: EventId,
-    input_request_key: &str,
-    retry: u32,
-) -> ExecutionWindowRequest {
-    ExecutionWindowRequest {
-        request_key: format!("{SOURCE_CONTINUATION_KEY}{}:retry{retry}", input_event_id.0),
-        input_message_id,
-        input_event_id,
-        input_request_key: input_request_key.to_owned(),
-        expected_generation: 0,
-        window_id: None,
-        predecessor_window_id: None,
-    }
-}
-
-/// A timer occurrence's queued window intent. Attempt 0 keeps the original
-/// `timer-window:<event>` key; each retry after a failed open gets its own
-/// key (`…:retry<n>`), so the manager sees a new admission, never a replay of
-/// the failed window's request with a different body.
-pub(super) fn timer_intent(
-    input_message_id: MessageId,
-    input_event_id: EventId,
-    input_request_key: &str,
-    retry: u32,
-) -> ExecutionWindowRequest {
-    let request_key = match retry {
-        0 => format!("timer-window:{}", input_event_id.0),
-        n => format!("timer-window:{}:retry{n}", input_event_id.0),
-    };
-    ExecutionWindowRequest {
-        request_key,
-        input_message_id,
-        input_event_id,
-        input_request_key: input_request_key.to_owned(),
-        expected_generation: 0,
-        window_id: None,
-        predecessor_window_id: None,
-    }
-}
-
 /// Queue the Deep window intent for a timer occurrence inside the trusted timer
 /// scheduler transaction that admitted its ordinary input. The owner's durable
 /// timer grant is the intent; dispatch still re-authenticates and Core admission
@@ -425,13 +406,7 @@ pub(in crate::production_runtime) async fn enqueue_timer_intent(
     input_event_id: EventId,
     input_request_key: &str,
 ) -> Result<()> {
-    let key = timer_intent(
-        input_message_id.clone(),
-        input_event_id.clone(),
-        input_request_key,
-        0,
-    )
-    .request_key;
+    let key = format!("timer-window:{}", input_event_id.0);
     enqueue_trusted_intent(
         tx,
         owner,

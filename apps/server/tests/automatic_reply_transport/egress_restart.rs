@@ -199,11 +199,13 @@ async fn restarted_observer_adopts_a_committed_continuation() {
     c.cleanup().await;
 }
 
+/// A message that waits keeps its place however long that takes; its chat is
+/// told once, also when the observer restarts.
 #[tokio::test]
-async fn restarted_observer_does_not_refuse_an_expired_input_twice() {
+async fn a_restarted_observer_does_not_announce_a_delay_twice() {
     let c = Case::new(true).await;
     let mut ingress = Ingress::new(&c).await;
-    let original: MessageId = admitted(&ingress.send(&c, OWNER, "An expired input").await.unwrap());
+    let original: MessageId = admitted(&ingress.send(&c, OWNER, "A waiting input").await.unwrap());
     let now = now_ms();
     let mut db = db(&c).await;
     sqlx::query("UPDATE events SET occurred_at=strftime('%Y-%m-%dT%H:%M:%fZ','now','-31 minutes') WHERE message_id=?")
@@ -215,19 +217,8 @@ async fn restarted_observer_does_not_refuse_an_expired_input_twice() {
         .await
         .unwrap();
     assert!(first.errors.is_empty(), "{first:?}");
-    assert_eq!(queued(&first, "refusal_notice"), 1, "{first:?}");
-    assert!(
-        first.decisions.iter().any(|d| d.reason == "input_expired"),
-        "{first:?}"
-    );
-    let retired: String =
-        sqlx::query_scalar("SELECT state FROM reasoning_inbox WHERE message_id=?")
-            .bind(original.to_string())
-            .fetch_one(&mut db)
-            .await
-            .unwrap();
-    assert_eq!(retired, "retired");
-
+    assert_eq!(queued(&first, "continuation_notice"), 1, "{first:?}");
+    assert_eq!(queued(&first, "refusal_notice"), 0, "{first:?}");
     drop(state);
     let mut fresh = ObserverState::default();
     let replay = drive_binding(&binding, &view, &mut fresh, now + 1_000, 0)
@@ -235,21 +226,25 @@ async fn restarted_observer_does_not_refuse_an_expired_input_twice() {
         .unwrap();
     assert!(replay.errors.is_empty(), "{replay:?}");
     assert!(
-        replay.core.is_empty()
-            && queued(&replay, "refusal_notice") == 0
-            && replay.decisions.iter().all(|d| d.kind != "refusal_notice"),
+        replay.core.is_empty() && queued(&replay, "continuation_notice") == 0,
         "{replay:?}"
     );
-    assert_eq!(stored(&c, "refusal_notice").await, 1);
+    assert_eq!(stored(&c, "continuation_notice").await, 1);
+    let inbox: String = sqlx::query_scalar("SELECT state FROM reasoning_inbox WHERE message_id=?")
+        .bind(original.to_string())
+        .fetch_one(&mut db)
+        .await
+        .unwrap();
+    assert_eq!(inbox, "queued");
     db.close().await.unwrap();
     c.cleanup().await;
 }
 
 /// The manager never certifies the window of an earlier turn, whose run stays
-/// recorded as running. The message behind it does not wait forever: half an
-/// hour after that window's deadline it closes with one notice.
+/// recorded as running. The message behind it keeps its place, and its chat is
+/// told once that it is delayed.
 #[tokio::test]
-async fn a_message_behind_a_window_nobody_can_close_expires_with_one_notice() {
+async fn a_message_behind_a_window_nobody_can_close_waits_with_one_notice() {
     let c = Case::new(true).await;
     let mut ingress = Ingress::new(&c).await;
     let first = admitted(&ingress.send(&c, OWNER, "The stuck task").await.unwrap());
@@ -314,15 +309,6 @@ async fn a_message_behind_a_window_nobody_can_close_expires_with_one_notice() {
     .execute(&mut db)
     .await
     .unwrap();
-    let cutoff = |minutes: i64| now - minutes * 60_000;
-    let expire = |cutoff_ms| {
-        c.store
-            .expire_whatsapp_attempt(&c.token, &c.conversation, &second, cutoff_ms)
-    };
-    assert!(
-        !expire(cutoff(30)).await.unwrap(),
-        "ten minutes after the deadline it still waits"
-    );
     sqlx::query("UPDATE execution_windows SET opened_at_ms=opened_at_ms-1500000,
                  work_deadline_ms=work_deadline_ms-1500000,expires_at_ms=expires_at_ms-1500000 WHERE id=?")
         .bind(&window)
@@ -332,13 +318,11 @@ async fn a_message_behind_a_window_nobody_can_close_expires_with_one_notice() {
     let view = view(&c, &ingress);
     let binding = binding(&c, ingress.scope, BindingPolicy::new(relay(), 0), None);
     let mut state = ObserverState::default();
-    let mut reasons = Vec::new();
     for step in 0..6 {
         let report = drive_binding(&binding, &view, &mut state, now + step * 61_000, 0)
             .await
             .unwrap();
         assert!(report.errors.is_empty(), "{report:?}");
-        reasons.extend(report.decisions.into_iter().map(|d| d.reason));
     }
     let retired: Option<String> =
         sqlx::query_scalar("SELECT reason FROM owner_input_retirements WHERE message_id=?")
@@ -346,17 +330,9 @@ async fn a_message_behind_a_window_nobody_can_close_expires_with_one_notice() {
             .fetch_optional(&mut db)
             .await
             .unwrap();
-    assert_eq!(
-        retired.as_deref(),
-        Some("whatsapp_input_expired"),
-        "{reasons:?} {:?}",
-        state.notices.rows
-    );
-    assert_eq!(
-        reasons.iter().filter(|r| *r == "input_expired").count(),
-        1,
-        "{reasons:?}"
-    );
+    assert_eq!(retired, None, "{:?}", state.notices.rows);
+    assert_eq!(stored(&c, "continuation_notice").await, 1);
+    assert_eq!(stored(&c, "refusal_notice").await, 0);
     db.close().await.unwrap();
     c.cleanup().await;
 }

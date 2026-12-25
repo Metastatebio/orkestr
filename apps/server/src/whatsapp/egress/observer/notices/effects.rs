@@ -8,7 +8,7 @@
 
 use super::super::{apply_core, Binding};
 use crate::whatsapp::egress::{host_tools, recovery::CoreError};
-use orkestr_v2_application::runtime::{Result as StoreResult, RuntimeStoreError};
+use orkestr_v2_application::runtime::RuntimeStoreError;
 use orkestr_v2_contracts::{ConversationProvider, MessageId, OwnerInputRetirementRequest, RunId};
 use orkestr_v2_store_sqlite::capability_registry::core_calls::CallSource;
 use orkestr_v2_store_sqlite::ResourceError;
@@ -32,10 +32,6 @@ pub trait Effects {
     async fn retire(&mut self, message: &str, body: &Value) -> Result<Value, CoreError>;
     /// Whether the held input can be closed with a notice (nothing is written).
     async fn closable(&mut self, message: &str) -> Result<bool, CoreError>;
-    /// Fence a pending input before emitting its expiry notice.
-    async fn expire(&mut self, _message: &str, _cutoff_ms: i64) -> StoreResult<bool> {
-        Ok(false)
-    }
     fn recovery_source(&mut self, _message: &str) {}
     fn switch_pending(&self) -> bool {
         false
@@ -122,31 +118,6 @@ fn message_id(message: &str) -> Result<MessageId, CoreError> {
 }
 
 impl Effects for StoreEffects<'_> {
-    async fn expire(&mut self, message: &str, cutoff_ms: i64) -> StoreResult<bool> {
-        let binding = self.binding;
-        if !binding
-            .core_sends()
-            .await
-            .map_err(|_| RuntimeStoreError::Unavailable)?
-        {
-            return Err(RuntimeStoreError::Fenced);
-        }
-        // The expiry is a write already: record the current holds with it.
-        self.core
-            .sync_native_holds(binding, &mut None, crate::deploy_drain::now_ms())
-            .await?;
-        let id = Uuid::parse_str(message).map_err(|_| RuntimeStoreError::InvalidInput)?;
-        binding
-            .store
-            .expire_whatsapp_attempt(
-                binding.credential,
-                &binding.conversation,
-                &MessageId(id),
-                cutoff_ms,
-            )
-            .await
-    }
-
     fn release_interruptions(&self) -> bool {
         self.core.releases.is_some()
     }

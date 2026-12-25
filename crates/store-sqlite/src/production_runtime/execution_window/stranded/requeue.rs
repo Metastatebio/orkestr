@@ -1,0 +1,285 @@
+//! An accepted input whose window ended before its turn came goes back in
+//! line: Core opens the next window for it, whoever sent it.
+//!
+//! One rule for every kind of input (WhatsApp, web, a note, a timer
+//! occurrence, an automatic result, a task ledger continuation) and no last
+//! attempt. Until 2026-12-25 only some kinds were retried, some of them once;
+//! under load the rest stayed `queued` with nothing left that would open a
+//! window for them. The dispatcher spaces the attempts
+//! (`window_open_retries_authenticated`) and Core admission repeats every
+//! source predicate, so a held, retired or superseded input never starts here.
+//!
+//! An input is never run twice: it goes back only while it is unclaimed, in no
+//! window, and no run of it exists except a reservation that lapsed before the
+//! provider saw it.
+use super::*;
+
+/// An input nobody opens a window for must be this old before the scan takes
+/// it: its sender may still be asking for the window itself.
+const SCAN_GRACE_MS: i64 = 120_000;
+/// The scan never starts an input older than this; it reports it instead.
+const SCAN_MAX_AGE_MS: i64 = 86_400_000;
+/// Rows one scan takes back in line.
+const SCAN_LIMIT: i64 = 64;
+
+/// Queue keys Core issued itself. A retry keeps the key's prefix, because the
+/// source rules of these kinds read it.
+const KEPT_KEYS: [&str; 4] = [
+    "timer-window:",
+    super::queue::SOURCE_CONTINUATION_KEY,
+    crate::ledger::system_admit::SYSTEM_WINDOW_KEY,
+    crate::whatsapp_ingress::INGRESS_REQUEST_PREFIX,
+];
+/// The key of any other input's retry: `window-retry:<event>:retry<n>`.
+const RETRY_KEY: &str = "window-retry:";
+
+/// `i`, `m` and `q` (optional): an unstarted owner input without a window.
+const WAITING: &str = "i.state='queued' AND m.actor_kind='owner'
+ AND NOT EXISTS(SELECT 1 FROM execution_window_inputs x WHERE x.event_id=i.event_id)
+ AND NOT EXISTS(SELECT 1 FROM ordinary_input_holds h WHERE h.event_id=i.event_id)
+ AND (q.event_id IS NULL OR (q.state='dispatched' AND q.request_key NOT GLOB 'cut-retry:*')
+  OR (q.state='withdrawn' AND q.withdrawal='reconciliation_required' AND q.request_key NOT GLOB 'cut-retry:*'))
+ AND (q.event_id IS NULL OR substr(q.request_key,1,14)!='ledger-window:'
+  OR EXISTS(SELECT 1 FROM ledger_system_continuations s WHERE s.message_id=i.message_id AND s.state='admitted'))";
+/// No turn of it began. An input that opened a window in which turns ran is
+/// not proven either: the manager refuses it a second window.
+const NEVER_RAN: &str = "NOT EXISTS(SELECT 1 FROM production_runs r WHERE r.event_id=i.event_id
+ AND NOT (r.role='fast' AND r.dispatch_state='reserved' AND EXISTS(SELECT 1 FROM production_run_lapses l WHERE l.run_id=r.id)))
+ AND NOT EXISTS(SELECT 1 FROM execution_window_released_inputs p JOIN execution_windows w ON w.id=p.window_id WHERE p.event_id=i.event_id AND w.input_event_id=p.event_id)";
+
+/// The request key of an input's next attempt after the one under `last`.
+fn next_key(last: Option<&str>, event: &str) -> String {
+    let (base, done) = match last.and_then(|key| key.rsplit_once(":retry")) {
+        Some((base, n)) if !n.is_empty() && n.bytes().all(|b| b.is_ascii_digit()) => {
+            (Some(base), n.parse::<u64>().unwrap_or(0))
+        }
+        _ => (last, 0),
+    };
+    let own = format!("{RETRY_KEY}{event}");
+    match base {
+        Some(base) if base == own || KEPT_KEYS.iter().any(|kind| base.starts_with(kind)) => {
+            format!("{base}:retry{}", done.saturating_add(1))
+        }
+        _ => format!("{own}:retry1"),
+    }
+}
+
+/// Put the inputs a window released back in line (caller's transaction).
+pub(super) async fn requeue_released(tx: &mut SqliteConnection, release: &[String]) -> Result<()> {
+    for event in release {
+        requeue(tx, event).await?;
+    }
+    Ok(())
+}
+
+/// A WhatsApp message a release cut held after its windows failed to open.
+pub(crate) async fn requeue_whatsapp(
+    tx: &mut SqliteConnection,
+    window: &str,
+    event: &str,
+) -> Result<bool> {
+    let failed: bool = sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM execution_window_open_failure_inputs WHERE event_id=? AND window_id=?)")
+        .bind(event).bind(window).fetch_one(&mut *tx).await.map_err(db)?;
+    Ok(failed && requeue(tx, event).await?)
+}
+
+/// False when the input may have run, is held, or already has its window or
+/// its place in the queue. It keeps its place ahead of its chat's later inputs.
+async fn requeue(tx: &mut SqliteConnection, event: &str) -> Result<bool> {
+    let Some(row) = sqlx::query(&format!("SELECT i.conversation_id,i.message_id,m.owner_id,m.request_key AS input_key,q.position,q.request_key FROM reasoning_inbox i JOIN messages m ON m.id=i.message_id LEFT JOIN execution_window_queue q ON q.event_id=i.event_id WHERE i.event_id=? AND {WAITING} AND {NEVER_RAN}"))
+        .bind(event)
+        .fetch_optional(&mut *tx)
+        .await
+        .map_err(db)?
+    else {
+        return Ok(false);
+    };
+    let retry = ExecutionWindowRequest {
+        request_key: next_key(row.get("request_key"), event),
+        input_message_id: MessageId(row.get::<String, _>("message_id").parse().map_err(db)?),
+        input_event_id: EventId(event.parse().map_err(db)?),
+        input_request_key: row.get("input_key"),
+        expected_generation: 0,
+        window_id: None,
+        predecessor_window_id: None,
+    };
+    if !retry.is_valid() {
+        return Err(RuntimeStoreError::InvalidInput);
+    }
+    let digest = crate::digest(&serde_json::to_string(&retry).map_err(db)?);
+    let conversation: String = row.get("conversation_id");
+    if let Some(position) = row.get::<Option<i64>, _>("position") {
+        let moved = sqlx::query("UPDATE execution_window_queue SET state='queued',window_id=NULL,withdrawal=NULL,request_key=?,semantic_digest=? WHERE position=? AND state!='queued'")
+            .bind(&retry.request_key).bind(digest).bind(position)
+            .execute(&mut *tx).await.map_err(db)?.rows_affected();
+        if moved != 1 {
+            return Err(RuntimeStoreError::Fenced);
+        }
+    } else {
+        // The input was accepted long ago: a full queue is no reason to lose it.
+        sqlx::query("INSERT INTO execution_window_queue(owner_id,conversation_id,request_key,semantic_digest,message_id,event_id,input_request_key,state,queued_at_ms) VALUES(?,?,?,?,?,?,?,'queued',?)")
+            .bind(row.get::<String, _>("owner_id")).bind(&conversation).bind(&retry.request_key).bind(digest)
+            .bind(row.get::<String, _>("message_id")).bind(event).bind(&retry.input_request_key).bind(now(tx).await?)
+            .execute(&mut *tx).await.map_err(db)?;
+    }
+    keep_place(tx, &conversation, event).await?;
+    Ok(true)
+}
+
+/// Move the row ahead of the chat's queued inputs that arrived after it. Only
+/// the chat's own places are exchanged; no other chat gains or loses a turn.
+async fn keep_place(tx: &mut SqliteConnection, conversation: &str, event: &str) -> Result<()> {
+    let rows: Vec<(i64, String, i64)> = sqlx::query_as("SELECT q.position,q.event_id,i.sequence FROM execution_window_queue q JOIN reasoning_inbox i ON i.event_id=q.event_id WHERE q.conversation_id=? AND q.state='queued' ORDER BY q.position")
+        .bind(conversation).fetch_all(&mut *tx).await.map_err(db)?;
+    let Some(at) = rows.iter().position(|(_, id, _)| id == event) else {
+        return Err(RuntimeStoreError::Fenced);
+    };
+    let sequence = rows[at].2;
+    let Some(to) = rows[..at]
+        .iter()
+        .position(|(_, _, later)| *later > sequence)
+    else {
+        return Ok(());
+    };
+    let places: Vec<i64> = rows[to..=at].iter().map(|(place, _, _)| *place).collect();
+    // The last one takes the first place, every other one the place after its
+    // own. Places are unique, so the rows step aside first.
+    for place in &places {
+        sqlx::query("UPDATE execution_window_queue SET position=-position WHERE position=?")
+            .bind(place)
+            .execute(&mut *tx)
+            .await
+            .map_err(db)?;
+    }
+    for (index, place) in places.iter().enumerate() {
+        let next = places.get(index + 1).unwrap_or(&places[0]);
+        sqlx::query("UPDATE execution_window_queue SET position=? WHERE position=?")
+            .bind(next)
+            .bind(-place)
+            .execute(&mut *tx)
+            .await
+            .map_err(db)?;
+    }
+    Ok(())
+}
+
+/// An accepted input without a window that the scan did not start.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct LeftInput {
+    pub conversation: String,
+    pub event: String,
+    /// `too_old`, or `may_have_run` when a turn of it began.
+    pub cause: &'static str,
+}
+
+#[derive(Debug, Default, Clone, PartialEq, Eq)]
+pub struct WaitingInputs {
+    /// Chat and event of every input that is back in line.
+    pub requeued: Vec<(String, String)>,
+    pub left: Vec<LeftInput>,
+}
+
+impl Store {
+    /// Take back in line every accepted input that has neither a window nor a
+    /// place in the queue while its chat has no window: left by an earlier
+    /// release of Core, or by a sender that never asked for a window.
+    pub async fn requeue_waiting_inputs_authenticated(
+        &self,
+        credential: &str,
+    ) -> Result<WaitingInputs> {
+        let mut read = self.pool.begin().await.map_err(db)?;
+        let owner = browser_owner(self, &mut read, credential).await?;
+        let clock = now(&mut read).await?;
+        let rows: Vec<(String, String, i64, bool)> = sqlx::query_as(&format!("SELECT c.id,i.event_id,CAST(round(unixepoch(e.occurred_at,'subsec')*1000) AS INTEGER) AS at,{NEVER_RAN}
+ FROM conversations c CROSS JOIN reasoning_inbox i INDEXED BY inbox_lease ON i.conversation_id=c.id AND i.state='queued'
+ JOIN messages m ON m.id=i.message_id JOIN events e ON e.id=i.event_id
+ LEFT JOIN execution_window_queue q ON q.event_id=i.event_id
+ WHERE c.owner_id=? AND {WAITING}
+ AND NOT EXISTS(SELECT 1 FROM restricted_threads t WHERE t.conversation_id=c.id AND t.enabled=1)
+ AND NOT EXISTS(SELECT 1 FROM execution_windows w WHERE w.owner_id=c.owner_id AND w.conversation_id=c.id AND w.state!='closed')
+ ORDER BY at,i.sequence"))
+            .bind(owner.to_string()).fetch_all(&mut *read).await.map_err(db)?;
+        read.commit().await.map_err(db)?;
+        let mut found = WaitingInputs::default();
+        let mut due = Vec::new();
+        for (conversation, event, at, startable) in rows {
+            let cause = match clock - at {
+                age if age < SCAN_GRACE_MS => continue,
+                age if age > SCAN_MAX_AGE_MS => "too_old",
+                _ if !startable => "may_have_run",
+                _ => {
+                    due.push((conversation, event));
+                    continue;
+                }
+            };
+            found.left.push(LeftInput {
+                conversation,
+                event,
+                cause,
+            });
+        }
+        due.truncate(SCAN_LIMIT as usize);
+        if due.is_empty() {
+            return Ok(found);
+        }
+        let mut tx = self.begin_writer().await?;
+        browser_owner(self, &mut tx, credential).await?;
+        for (conversation, event) in due {
+            if requeue(&mut tx, &event).await? {
+                found.requeued.push((conversation, event));
+            }
+        }
+        tx.commit().await.map_err(db)?;
+        Ok(found)
+    }
+
+    /// Failed openings of every queued input: how many, and when the last one
+    /// ended. The dispatcher derives the next attempt from it, so the spacing
+    /// survives a restart of Core.
+    pub async fn window_open_retries_authenticated(
+        &self,
+        credential: &str,
+    ) -> Result<std::collections::HashMap<EventId, (u32, i64)>> {
+        let mut tx = self.pool.begin().await.map_err(db)?;
+        let owner = browser_owner(self, &mut tx, credential).await?;
+        let rows: Vec<(String, i64, i64)> = sqlx::query_as("SELECT q.event_id,count(*),max(o.reconciled_at_ms) FROM execution_window_queue q CROSS JOIN execution_window_open_failure_inputs f ON f.event_id=q.event_id JOIN execution_window_open_failures o ON o.id=f.failure_id WHERE q.owner_id=? AND q.state='queued' GROUP BY q.event_id")
+            .bind(owner.to_string()).fetch_all(&mut *tx).await.map_err(db)?;
+        tx.commit().await.map_err(db)?;
+        rows.into_iter()
+            .map(|(event, count, at)| {
+                Ok((
+                    EventId(event.parse().map_err(db)?),
+                    (u32::try_from(count).unwrap_or(u32::MAX), at),
+                ))
+            })
+            .collect()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_retry_key_counts_on_and_keeps_the_kind_core_issued() {
+        let event = "3f0c1e5e-0000-4000-8000-000000000001";
+        let other = format!("window-retry:{event}:retry1");
+        for (last, next) in [
+            (None, other.clone()),
+            (Some("peer-note-window-x-1"), other.clone()),
+            (Some("window:a:retry7"), other.clone()),
+            (Some(other.as_str()), format!("window-retry:{event}:retry2")),
+            (Some("timer-window:e"), "timer-window:e:retry1".into()),
+            (
+                Some("timer-window:e:retry9"),
+                "timer-window:e:retry10".into(),
+            ),
+            (
+                Some("whatsapp-ingress:d:window:retry3"),
+                "whatsapp-ingress:d:window:retry4".into(),
+            ),
+        ] {
+            assert_eq!(next_key(last, event), next, "{last:?}");
+        }
+    }
+}

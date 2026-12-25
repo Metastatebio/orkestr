@@ -60,6 +60,7 @@ pub(crate) struct Controller {
     pub(super) cut_releases: Arc<crate::cut_release::CutReleases>,
     /// Spacing of automatic reconcile attempts the manager refused.
     pub(super) reconcile_backoff: stranded::backoff::ReconcileBackoff,
+    pub(super) opening_pace: super::opening_pace::OpeningPace,
 }
 
 impl Controller {
@@ -101,6 +102,7 @@ impl Controller {
             drain: Arc::default(),
             cut_releases: Arc::default(),
             reconcile_backoff: Default::default(),
+            opening_pace: Default::default(),
         })
     }
 
@@ -335,7 +337,8 @@ impl Controller {
             room = self.reclaim_idle(browser, &keep).await
                 && self.live(browser).await? < self.capacity;
         }
-        if room && !self.waiting(browser, conversation).await? {
+        // On a loaded host the intent queues; the dispatcher opens it next.
+        if room && !self.waiting(browser, conversation).await? && self.opening_has_room().await {
             return self
                 .open_unless_held(&entry, browser, owner, conversation, input)
                 .await;

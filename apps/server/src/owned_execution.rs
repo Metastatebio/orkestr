@@ -6,6 +6,10 @@ mod beta_window;
 #[path = "owned_execution/runs/provider_policy.rs"]
 mod provider_policy;
 pub(crate) use beta_window::WindowSetup;
+/// How long a provider may take to get ready before its window counts as
+/// failed. A loaded host needs more than the 15 s this was until 2026-12-25;
+/// giving up early only adds another start to the load.
+const PROVIDER_SETUP_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(45);
 #[path = "owned_execution/setup/bootstrap.rs"]
 mod bootstrap;
 #[path = "owned_execution/runs/budget.rs"]
