@@ -127,7 +127,16 @@ try {
       assert.ok(tokens.access_token && tokens.refresh_token, 'Synthetic code exchange issued both tokens');
     }
   }
-  console.log('PASS: Chromium cross-site authorize, Strict owner session, consent decisions, callback and PKCE exchange');
+
+  await page.goto(`${origin}/api/v2/mcp-oauth/connections`);
+  await page.click('summary');
+  for (const [name, value] of Object.entries(JSON.parse(credentials))) await page.type(`input[name="${name}"]`, value);
+  for (const [action, done] of [['renew', 'renewed'], ['revoke', 'revoked']]) {
+    const answer = await clickAndNavigate(`form[action$="/${action}"] button`);
+    assert.equal(answer.status(), 200, `${action} form of the connections page`);
+    assert.equal(new URL(answer.url()).search, `?${done}=1`);
+  }
+  console.log('PASS: Chromium cross-site authorize, Strict owner session, consent decisions, callback, PKCE exchange, Renew and Disconnect');
 } finally {
   if (browser) await browser.close();
   if (core?.pid && core.exitCode === null && core.signalCode === null) {

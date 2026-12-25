@@ -290,10 +290,14 @@ fn page(status: StatusCode, title: &str, body: &str, form_action: &str) -> Respo
         HeaderValue::from_str(&format!("{PAGE_POLICY}; form-action {form_action}"))
             .expect("form-action sources are static keywords or serialized HTTP origins"),
     );
-    headers.insert(
-        header::REFERRER_POLICY,
-        HeaderValue::from_static("no-referrer"),
-    );
+    // Under `no-referrer` browsers post a page's own forms with `Origin: null`,
+    // which the guard refuses.
+    let referrer = if form_action == "'none'" {
+        "no-referrer"
+    } else {
+        "same-origin"
+    };
+    headers.insert(header::REFERRER_POLICY, HeaderValue::from_static(referrer));
     headers.insert(header::X_FRAME_OPTIONS, HeaderValue::from_static("DENY"));
     response
 }
@@ -909,7 +913,7 @@ Nothing is sent, reacted to or marked as read;</li>",
     // Chromium applies the form's policy to the callback after the POST's 303.
     // Use the origin of the exact redirect URI validated for this client.
     let callback_origin = redirect.origin().ascii_serialization();
-    let mut response = page(
+    page(
         if notice.is_empty() {
             StatusCode::OK
         } else {
@@ -918,12 +922,7 @@ Nothing is sent, reacted to or marked as read;</li>",
         &format!("Connect {}", pending.client_name),
         &body,
         &format!("'self' {callback_origin}"),
-    );
-    response.headers_mut().insert(
-        header::REFERRER_POLICY,
-        HeaderValue::from_static("same-origin"),
-    );
-    response
+    )
 }
 
 async fn decide(State(state): State<AppState>, headers: HeaderMap, body: Bytes) -> Response {
