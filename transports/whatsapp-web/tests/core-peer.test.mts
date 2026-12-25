@@ -85,6 +85,47 @@ test('local mutual TLS binds the service identity and carries bounded frames on 
   assert.equal(dispatches, 0);
 });
 
+test('large files wait for the socket instead of being refused', async t => {
+  const { endpoint, identity } = await coreEndpoint(t);
+  const file = Buffer.alloc(16 * 1024 * 1024);
+  endpoint.on('secureConnection', socket => {
+    // A slow reader: the first file fills the socket long before it is read.
+    socket.pause();
+    setTimeout(() => socket.resume(), 200);
+    let head: Buffer = Buffer.alloc(0);
+    let rest = 0;
+    socket.on('data', (chunk: Buffer) => {
+      while (chunk.length) {
+        const skipped = Math.min(rest, chunk.length);
+        rest -= skipped;
+        chunk = chunk.subarray(skipped);
+        if (!chunk.length) return;
+        head = Buffer.concat([head, chunk]);
+        chunk = Buffer.alloc(0);
+        if (head.length < 8 || head.length < 8 + head.readUInt32BE()) return;
+        const end = 8 + head.readUInt32BE();
+        const { id, value } = JSON.parse(head.subarray(8, end).toString());
+        rest = head.readUInt32BE(4);
+        chunk = head.subarray(end);
+        head = Buffer.alloc(0);
+        socket.write(frame({ kind: 'response', id, ok: true, value }));
+      }
+    });
+  });
+  const peer = await connectCore(identity, 20_000);
+  peer.start(async () => {});
+  const given = AbortSignal.abort(new Error('given_up'));
+  const [answers, dropped] = await Promise.all([
+    Promise.all([1, 2, 3, 4, 5].map(async index => (await peer.request('stage', index, file)).value)),
+    peer.request('stage', 6, file, given).catch(error => error.message),
+  ]);
+  assert.deepEqual(answers, [1, 2, 3, 4, 5]);
+  assert.equal(dropped, 'given_up');
+  const closed = once(peer.signal, 'abort');
+  peer.close();
+  await closed;
+});
+
 test('a valid group command is routed and an invalid one closes the connection', async t => {
   const { endpoint, identity } = await coreEndpoint(t);
   const valid = {

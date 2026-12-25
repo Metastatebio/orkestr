@@ -103,7 +103,7 @@ async fn session(
 }
 
 impl Store {
-    async fn sidebar_scope(
+    pub(crate) async fn sidebar_scope(
         &self,
         credential: &str,
         owner: &OwnerId,

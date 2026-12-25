@@ -40,8 +40,9 @@ digest. File limits apply to the archive.
 
 A file refused before its upload is named in the chat at once:
 `Not sent on WhatsApp: <name> (could not be sent). It is in the Orkestr app.`
+The line is stored together with the refusal, so a crash cannot lose it.
 Once WhatsApp Web was called, a failure does not prove that the file is
-missing. If the send is still unconfirmed when its 60-second hold ends, the
+missing. If the send is still unconfirmed when its hold ends, the
 chat the file was sent to gets
 `May not have arrived on WhatsApp: <name>. It is in the Orkestr app.`
 
@@ -55,7 +56,8 @@ once and then settles the send by provider ID. A different provider ID for
 the same attempt is contradictory evidence and holds the send. Without the
 correlation, an ACK settles a send only when Core already recorded the mapping
 or knew the exact provider ID before invocation. An unresolved ambiguous send
-holds the binding's later sends for 60 seconds after its last update. The
+holds the binding's later sends for 60 seconds after its last update, or for
+three minutes while a file may still be uploading. The
 listener checks expiry every five seconds and commits a release with a notice
 in the binding's conversation. The authenticated leaf can still settle the
 original send through a correlated ACK.

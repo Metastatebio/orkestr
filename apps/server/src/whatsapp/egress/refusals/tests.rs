@@ -1,9 +1,5 @@
 use super::*;
 use orkestr_v2_contracts::whatsapp_transport::ingress::RefusalReason;
-use serde_json::Value;
-
-const FIXTURE: &str =
-    include_str!("../../../../../../tests/contracts/whatsapp/v1/egress/relay_refusals.json");
 
 fn settings() -> RelaySettings {
     RelaySettings {
@@ -15,41 +11,83 @@ fn settings() -> RelaySettings {
 }
 
 #[test]
-fn forward_decisions_match_the_pinned_relay() {
-    let fixture: Value = serde_json::from_str(FIXTURE).unwrap();
-    for case in fixture["max_age"].as_array().unwrap() {
-        assert_eq!(
-            max_age_ms(case["env"].as_str()),
-            case["ms"].as_f64().unwrap(),
-            "{case}"
-        );
+fn input_age_limit_accepts_only_numbers_from_one_minute() {
+    for (env, ms) in [
+        (None, DEFAULT_MAX_AGE_MS),
+        (Some(""), DEFAULT_MAX_AGE_MS),
+        (Some("0"), DEFAULT_MAX_AGE_MS),
+        (Some("59999"), DEFAULT_MAX_AGE_MS),
+        (Some("60000"), 60_000.0),
+        (Some(" 60000 "), 60_000.0),
+        (Some("0x1d4c0"), 120_000.0),
+        (Some("6e4"), 60_000.0),
+        (Some("1e9"), 1_000_000_000.0),
+        (Some("abc"), DEFAULT_MAX_AGE_MS),
+        (Some("Infinity"), DEFAULT_MAX_AGE_MS),
+        (Some("-60000"), DEFAULT_MAX_AGE_MS),
+        (Some("120000.5"), 120_000.5),
+        (Some("\t90000\n"), 90_000.0),
+        (Some("0b1111010100110000000"), 502_144.0),
+    ] {
+        assert_eq!(max_age_ms(env), ms, "{env:?}");
     }
-    let cases = fixture["forward"].as_array().unwrap();
-    assert!(cases.len() > 2000);
-    let mut failures = Vec::new();
-    for case in cases {
-        let status = case["status"].as_u64().unwrap_or(0) as u16;
-        let max_age = max_age_ms(case.get("env").and_then(Value::as_str));
-        let got = forward(
-            status,
-            case["message"].as_str().unwrap(),
-            case["age_ms"].as_f64(),
-            max_age,
-        );
-        let outcome = &case["outcome"];
-        let want = match outcome.get("reason") {
-            Some(reason) => {
-                let reason = reason.as_str().unwrap();
-                assert_eq!(text(reason), outcome["text"].as_str().unwrap());
-                Forward::Refused(reason.to_owned())
-            }
-            None => Forward::Retry,
-        };
-        if got != want {
-            failures.push(format!("{case}: got {got:?}"));
+}
+
+#[test]
+fn definite_refusals_close_at_any_age() {
+    for status in [400, 404, 409, 410, 413, 422, 451, 499] {
+        for age in [Some(0.0), Some(86_400_000.0), None] {
+            assert_eq!(
+                forward(status, "input_scope", age, DEFAULT_MAX_AGE_MS),
+                Forward::Refused("input_scope".into()),
+                "{status} {age:?}"
+            );
         }
     }
-    assert!(failures.is_empty(), "{}", failures.join("\n"));
+}
+
+#[test]
+fn transient_failures_retry_until_the_input_expires() {
+    for status in [0, 401, 403, 408, 425, 429, 500, 502, 503] {
+        let decide = |age| forward(status, "input_scope", age, DEFAULT_MAX_AGE_MS);
+        for age in [Some(0.0), Some(DEFAULT_MAX_AGE_MS), None] {
+            assert_eq!(decide(age), Forward::Retry, "{status} {age:?}");
+        }
+        let shown = match status {
+            0 => "unavailable".to_owned(),
+            status => status.to_string(),
+        };
+        assert_eq!(
+            decide(Some(DEFAULT_MAX_AGE_MS + 1.0)),
+            Forward::Refused(format!("remote_runtime_input_expired:{shown}"))
+        );
+    }
+    let limit = max_age_ms(Some("60000"));
+    assert_eq!(forward(503, "x", Some(60_000.0), limit), Forward::Retry);
+    assert_eq!(
+        forward(503, "x", Some(90_001.0), limit),
+        Forward::Refused("remote_runtime_input_expired:503".into())
+    );
+}
+
+#[test]
+fn only_plain_codes_are_shown_as_the_reason() {
+    let longest = "a".repeat(120);
+    for code in ["remote_runtime_request_failed:503", "A-Z_09:-", &longest] {
+        assert_eq!(reason(code), code);
+    }
+    let too_long = "a".repeat(121);
+    for message in [
+        "",
+        "Bad request",
+        &too_long,
+        "\u{17f}_long_s",
+        "tab\there",
+        "line\nbreak",
+        "\u{fc}n\u{ef}code",
+    ] {
+        assert_eq!(reason(message), REQUEST_FAILED, "{message:?}");
+    }
 }
 
 #[test]
@@ -102,12 +140,8 @@ fn core_refusal_points_answer_the_adapter_codes() {
     ] {
         let (status, code) = point.adapter_error();
         assert!(definite(status), "{point:?}");
-        assert_eq!(reason_of(code), code);
+        assert_eq!(super::reason(code), code);
     }
-}
-
-fn reason_of(code: &str) -> &str {
-    super::reason(code)
 }
 
 #[test]

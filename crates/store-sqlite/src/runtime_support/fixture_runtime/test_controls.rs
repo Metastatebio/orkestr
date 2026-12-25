@@ -97,17 +97,8 @@ impl FixtureSupervisorStore {
         if armed.stage.name() != name {
             return Ok(());
         }
-        use std::io::Write;
-        let mut options = std::fs::OpenOptions::new();
-        options.write(true).create_new(true);
-        #[cfg(unix)]
-        {
-            use std::os::unix::fs::OpenOptionsExt;
-            options.mode(0o600);
-        }
-        let mut marker = options.open(&armed.marker).map_err(db)?;
-        marker.write_all(name.as_bytes()).map_err(db)?;
-        marker.sync_all().map_err(db)?;
+        crate::production_runtime::test_controls::publish_marker(&armed.marker, name)
+            .map_err(db)?;
         // A missing parent cannot hang the harness indefinitely. Before COMMIT
         // timeout rolls back; after COMMIT it reports an unknown reply outcome.
         tokio::time::sleep(std::time::Duration::from_secs(30)).await;

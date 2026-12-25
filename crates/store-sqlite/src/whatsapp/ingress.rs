@@ -3,16 +3,20 @@ use crate::{db, ConversationId, OwnerId, Store};
 use orkestr_v2_application::{Result, StoreError};
 use serde::Serialize;
 
+mod chat_signals;
+pub(crate) mod copies;
 mod grants;
 mod reservation;
 #[cfg(test)]
 pub(crate) mod tests;
 
+pub use chat_signals::ChatSignal;
 pub use command::{
     capture as capture_command, capture_body as capture_command_body, CapturedCommand, CommandKind,
     CommandReply, IngressCommand, LANES_CAPABILITY,
 };
 pub use completion::Completion;
+pub use copies::CopyTried;
 pub use grants::{AccountGrant, AliasGrant, BindingGrant, BindingState};
 pub use media::media_limits;
 pub use refused::IngressRefusal;

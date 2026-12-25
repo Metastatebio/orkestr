@@ -1,7 +1,7 @@
 //! Runs whose lease passed while their process was gone (0054), as on the
 //! live pilot: a host Worker that died on renewal while `running` under a
-//! proposed Deep (969f5efc), and a Claude window whose Fast was lost and whose
-//! Deep was `running` when the service restarted (bf83b9ea).
+//! proposed Deep, and a Claude window whose Fast was lost and whose
+//! Deep was `running` when the service restarted.
 use super::*;
 
 async fn settle(store: &Store, w: &Window, window: Uuid, generation: u64) -> Vec<RunId> {
@@ -234,7 +234,7 @@ async fn lapsed_deep_and_lost_fast_close_the_window_failed_and_resume_it() {
     );
 }
 
-/// The live 969f5efc shape written by a schema-53 release: upgrading changes
+/// That shape written by a schema-53 release: upgrading changes
 /// no row, then the lapsed Worker settles and the proposal is accepted.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn schema53_lapsed_worker_settles_after_upgrade() {
@@ -289,7 +289,7 @@ async fn schema53_lapsed_worker_settles_after_upgrade() {
         .is_empty());
 }
 
-/// Live faa4f616: the Deep proposed while its Worker was still in native
+/// The Deep proposed while its Worker was still in native
 /// setup. No delegation can be admitted under a proposed parent, so the task
 /// never runs. It must end visibly as failed, and its confirmed (unused)
 /// setup must not leave the window unretirable.

@@ -5,9 +5,7 @@
 //! Core's sends against this connection's sender grant; `read_attachment`
 //! releases a reply file through the egress runtime.
 
-use super::automatic_reply_transport::{
-    record_leaf_report, record_provider_ack, ReplyTransport, ReportFollowUp,
-};
+use super::automatic_reply_transport::{record_leaf_report, record_provider_ack, ReplyTransport};
 use crate::whatsapp::egress::refusals::{CoreRefusal, ObservedRefusal};
 use crate::whatsapp::egress::runtime::EgressHandle;
 use crate::whatsapp::leaf_link::{FrameWriter, LeafLink, LeafLinks};
@@ -39,6 +37,8 @@ use tokio_rustls::server::TlsStream;
 const REPORT_RETRIES: u32 = 5;
 const REPORT_RETRY_FIRST: std::time::Duration = std::time::Duration::from_millis(50);
 const FRAME_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(30);
+/// How long later frames wait for the agents' copy of a stored file.
+const COPY_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(5);
 const INGRESS_RETRY_MS: NonZeroU16 = NonZeroU16::new(1_000).unwrap();
 
 /// Serve one already authenticated TLS connection from the WhatsApp Web leaf.
@@ -101,6 +101,7 @@ where
             link: None,
             refusals,
             egress,
+            copies: CopyWait::default(),
         },
     )
     .await
@@ -118,6 +119,38 @@ struct Peer {
     link: Option<Arc<LeafLink>>,
     refusals: Option<RefusalReports>,
     egress: Option<EgressHandle>,
+    copies: CopyWait,
+}
+
+/// The first tries of copies for the agents, awaited after the answer to the
+/// leaf and outside the frame's deadline.
+#[derive(Default)]
+struct CopyWait {
+    next: Option<intake::CopyTried>,
+    late: Option<intake::CopyTried>,
+}
+
+impl CopyWait {
+    /// Wait at most `limit`, so that the message completed next finds its copy
+    /// written. While copies are behind, nothing waits for them.
+    async fn first_try(&mut self, limit: std::time::Duration) {
+        let Some(mut next) = self.next.take() else {
+            return;
+        };
+        let behind = self.late.as_mut().is_some_and(|late| {
+            matches!(
+                late.try_recv(),
+                Err(tokio::sync::oneshot::error::TryRecvError::Empty)
+            )
+        });
+        self.late = None;
+        if behind {
+            self.late = Some(next);
+        } else if tokio::time::timeout(limit, &mut next).await.is_err() {
+            eprintln!("ALERT whatsapp_attachment_copy_slow");
+            self.late = Some(next);
+        }
+    }
 }
 
 #[derive(Deserialize)]
@@ -175,7 +208,7 @@ impl Peer {
             "stage_attachment" => {
                 let inbound: StageInboundAttachment = decode(value)?;
                 let session = self.session(&inbound.scope.account_id, &inbound.session_epoch)?;
-                let content = self
+                let (content, copy) = self
                     .store
                     .stage_whatsapp_attachment(
                         &session,
@@ -185,7 +218,19 @@ impl Peer {
                         bytes,
                     )
                     .await?;
+                self.copies.next = copy;
                 Ok(Value::String(content))
+            }
+            // Asked every few seconds; a leaf that does not ask shows neither
+            // read receipts nor "typing…".
+            "chat_signals" if bytes.is_empty() => {
+                let session: SessionGrant = decode(value)?;
+                self.session(&session.account_id, &session.session_epoch)?;
+                let chats = self
+                    .store
+                    .whatsapp_chat_signals(session.account_id.as_str())
+                    .await?;
+                Ok(json!({ "chats": chats }))
             }
             // An acknowledged completion can be sent as an RPC. The original
             // W3-02 leaf reports the same envelope without awaiting a response.
@@ -267,8 +312,12 @@ impl Peer {
             event.media_kind,
         ) {
             (ChangeKind::Delete, _, _) | (_, "chat", None) => None,
-            (_, "image", Some(MediaKind::Image)) => Some(MediaKind::Image),
-            (_, "document", Some(MediaKind::Document)) => Some(MediaKind::Document),
+            (_, "image", Some(MediaKind::Image))
+            | (_, "document", Some(MediaKind::Document))
+            | (_, "audio", Some(MediaKind::Audio))
+            | (_, "ptt", Some(MediaKind::VoiceNote))
+            | (_, "video" | "ptv", Some(MediaKind::Video))
+            | (_, "sticker", Some(MediaKind::Sticker)) => event.media_kind,
             _ => return Ok(Value::Null),
         };
         let Some((binding_id, allow_media)) = self
@@ -282,9 +331,8 @@ impl Peer {
         else {
             return Ok(Value::Null);
         };
-        let media_limits = media.and_then(intake::media_limits);
-        if media.is_some() && (!allow_media || media_limits.is_none()) {
-            if !allow_media && matches!(event.change, ChangeKind::Message) && !event.replay_only {
+        if media.is_some() && !allow_media {
+            if matches!(event.change, ChangeKind::Message) && !event.replay_only {
                 self.report(
                     &binding_id,
                     &event.provider_message_id,
@@ -310,6 +358,7 @@ impl Peer {
                     sender_id: sender.as_str(),
                     from_me: false,
                     expects_media: media.is_some(),
+                    placeholder: !matches!(media, Some(MediaKind::Image | MediaKind::Document)),
                     kind: match event.change {
                         ChangeKind::Message => EventKind::Message,
                         ChangeKind::Edit => EventKind::Edit,
@@ -361,7 +410,7 @@ impl Peer {
             scope: wire_scope,
             sequence: decimal(reserved.sequence)?,
             receipt,
-            media_limits,
+            media_limits: media.map(|_| intake::media_limits()),
         })
     }
 
@@ -478,9 +527,9 @@ impl Peer {
         let peer = self.sender_peer().ok_or(StoreError::NotFound)?;
         let mut delay = REPORT_RETRY_FIRST;
         let mut attempts = 0;
-        let follow_up = loop {
+        loop {
             match record_leaf_report(&self.store, &peer, report.clone()).await {
-                Ok(follow_up) => break follow_up,
+                Ok(()) => return Ok(Value::Null),
                 Err(RuntimeStoreError::InvalidInput) => return Err(StoreError::Invalid),
                 Err(RuntimeStoreError::Busy | RuntimeStoreError::Unavailable) => {
                     attempts += 1;
@@ -496,37 +545,7 @@ impl Peer {
                     return Ok(Value::Null);
                 }
             }
-        };
-        if let ReportFollowUp::FileNotSent {
-            scope,
-            send_id,
-            attempt_id,
-        } = follow_up
-        {
-            let queued = match self
-                .egress
-                .as_ref()
-                .and_then(|egress| egress.sender(&scope.binding_id))
-            {
-                Some(sender) => {
-                    ReplyTransport::new(
-                        &self.store,
-                        sender.store(),
-                        sender.producer(),
-                        sender.credential(),
-                        peer,
-                        sender.export_root(),
-                    )
-                    .queue_file_failure(&scope, &send_id, &attempt_id)
-                    .await
-                }
-                None => Err(RuntimeStoreError::Fenced),
-            };
-            if let Err(error) = queued {
-                eprintln!("whatsapp_leaf file_not_sent_unqueued reason={error:?}");
-            }
         }
-        Ok(Value::Null)
     }
 
     /// Answer one `read_attachment` request with the verified bytes, or a
@@ -694,6 +713,7 @@ async fn read_frames<R: AsyncRead + Unpin>(
         tokio::time::timeout(FRAME_TIMEOUT, process)
             .await
             .map_err(|_| io::Error::from(ErrorKind::TimedOut))??;
+        peer.copies.first_try(COPY_TIMEOUT).await;
     }
 }
 

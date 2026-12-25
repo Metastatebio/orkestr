@@ -37,23 +37,19 @@ pub(crate) fn router() -> Router<AppState> {
         .layer(DefaultBodyLimit::max(BODY_MAX))
 }
 
+pub use orkestr_v2_store_sqlite::attachment_files::ExportDir;
+pub(crate) use orkestr_v2_store_sqlite::attachment_files::{export, extension, note, APP_FILES};
+
 /// Where local copies go: the operator directory, else `<home>/message-attachments`.
-#[derive(Clone, Debug)]
-pub struct ExportDir {
-    pub dir: PathBuf,
-    pub gid: Option<u32>,
-}
-impl ExportDir {
-    pub fn from_env(home: &std::path::Path) -> Self {
-        let dir = std::env::var_os(EXPORT_DIR_ENV)
-            .map(PathBuf::from)
-            .filter(|p| p.is_absolute())
-            .unwrap_or_else(|| home.join("message-attachments"));
-        let gid = std::env::var(EXPORT_GROUP_ENV)
-            .ok()
-            .and_then(|name| group_id(&name));
-        Self { dir, gid }
-    }
+pub fn export_dir_from_env(home: &std::path::Path) -> ExportDir {
+    let dir = std::env::var_os(EXPORT_DIR_ENV)
+        .map(PathBuf::from)
+        .filter(|p| p.is_absolute())
+        .unwrap_or_else(|| home.join("message-attachments"));
+    let gid = std::env::var(EXPORT_GROUP_ENV)
+        .ok()
+        .and_then(|name| group_id(&name));
+    ExportDir { dir, gid }
 }
 fn group_id(name: &str) -> Option<u32> {
     let groups = std::fs::read_to_string("/etc/group").ok()?;
@@ -140,109 +136,6 @@ pub(crate) fn derived(key: &str, label: &str) -> Uuid {
     let mut bytes = [0u8; 16];
     bytes.copy_from_slice(&digest[..16]);
     uuid::Builder::from_random_bytes(bytes).into_uuid()
-}
-
-pub(crate) fn extension(media_type: &str, filename: &str) -> String {
-    match media_type {
-        "image/jpeg" => ".jpg".into(),
-        "image/png" => ".png".into(),
-        "image/gif" => ".gif".into(),
-        "image/webp" => ".webp".into(),
-        "application/pdf" => ".pdf".into(),
-        "text/plain" => ".txt".into(),
-        _ => std::path::Path::new(filename)
-            .extension()
-            .and_then(|e| e.to_str())
-            .map(|e| {
-                let e: String = e
-                    .chars()
-                    .filter(char::is_ascii_alphanumeric)
-                    .take(8)
-                    .collect::<String>()
-                    .to_lowercase();
-                if e.is_empty() {
-                    String::new()
-                } else {
-                    format!(".{e}")
-                }
-            })
-            .unwrap_or_default(),
-    }
-}
-
-/// Writes `<dir>/<conversation>/<sha256><ext>` once (content-addressed), group
-/// readable when a group is configured. Returns the path, or `None` on failure.
-pub(crate) fn export(
-    target: &ExportDir,
-    conversation: &ConversationId,
-    sha256: &str,
-    media_type: &str,
-    filename: &str,
-    bytes: &[u8],
-) -> Option<PathBuf> {
-    use std::os::unix::fs::{chown, OpenOptionsExt, PermissionsExt};
-    let folder = target.dir.join(conversation.to_string());
-    std::fs::create_dir_all(&folder).ok()?;
-    let mode = |path: &std::path::Path, bits| {
-        std::fs::set_permissions(path, std::fs::Permissions::from_mode(bits))
-    };
-    mode(&folder, 0o750).ok()?;
-    if let Some(gid) = target.gid {
-        chown(&target.dir, None, Some(gid)).ok()?;
-        chown(&folder, None, Some(gid)).ok()?;
-    }
-    let path = folder.join(format!("{sha256}{}", extension(media_type, filename)));
-    if !path.exists() {
-        let temporary = folder.join(format!(".{sha256}.{}.tmp", Uuid::new_v4().simple()));
-        let write = || -> std::io::Result<()> {
-            use std::io::Write;
-            let mut file = std::fs::OpenOptions::new()
-                .write(true)
-                .create_new(true)
-                .mode(0o640)
-                .custom_flags(0o400_000) // O_NOFOLLOW
-                .open(&temporary)?;
-            file.write_all(bytes)?;
-            file.sync_all()?;
-            if let Some(gid) = target.gid {
-                chown(&temporary, None, Some(gid))?;
-            }
-            std::fs::rename(&temporary, &path)
-        };
-        if write().is_err() {
-            let _ = std::fs::remove_file(&temporary);
-            return None;
-        }
-    }
-    Some(path)
-}
-
-/// The text the model reads, in the WhatsApp adapter's format.
-pub(crate) fn note(
-    manifest: &Uuid,
-    files: &[(MessageAttachmentSummary, Option<PathBuf>)],
-) -> String {
-    let mut lines = vec![format!(
-        "[Files attached in the Orkestr app, stored in this conversation's attachment store, manifest {manifest}:"
-    )];
-    for (file, path) in files {
-        let mut line = format!(
-            "- {} ({}, {} bytes, reference {}",
-            file.filename, file.media_type, file.byte_length, file.attachment_id
-        );
-        if let Some(path) = path {
-            line.push_str(&format!(", local file {}", path.display()));
-        }
-        line.push(')');
-        lines.push(line);
-    }
-    if files.iter().any(|(_, p)| p.is_some()) {
-        lines.push(
-            "Open the local file to see an attachment (for an image use your image viewing tool)."
-                .into(),
-        );
-    }
-    lines.join("\n") + "]"
 }
 
 fn invalid() -> Error {
@@ -410,7 +303,7 @@ pub(crate) async fn native_upload(
         .collect();
     let receipt = MessageAttachmentReceipt {
         manifest_id: Some(manifest_id),
-        note: note(&manifest_id, &files),
+        note: note(APP_FILES, &manifest_id, &files),
         attachments: files.into_iter().map(|(f, _)| f).collect(),
     };
     Ok(Json(receipt).into_response())

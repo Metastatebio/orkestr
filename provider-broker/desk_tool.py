@@ -1,5 +1,5 @@
 """Deep-only fixed operation correlation. This module grants no Root authority."""
-from protocol import exact,identifier,require
+from protocol import exact,exact_tool_call_params,identifier,require
 from workspace_tool import request_id,validate_submission
 
 NAME='orkestr_desk_login'
@@ -14,9 +14,7 @@ def advertisement():
 
 def validate_call(frame,native,turn):
     exact(frame,('id','method','params'));require(request_id(frame['id']) and frame['method']=='item/tool/call')
-    params=frame['params'];require(type(params) is dict)
-    fields=('arguments','callId','threadId','turnId','tool')
-    exact(params,fields+(('namespace',) if 'namespace' in params else ()))
+    params=frame['params'];exact_tool_call_params(params)
     require(params.get('namespace') is None and params['tool']==NAME)
     require(identifier(native) and identifier(turn) and params['threadId']==native and params['turnId']==turn)
     require(identifier(params['callId']) and len(params['callId'])<=128)

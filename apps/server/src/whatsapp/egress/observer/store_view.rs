@@ -93,7 +93,7 @@ impl CoreView for StoreView<'_> {
 
     async fn host_results(
         &self,
-        from_ms: i64,
+        since: orkestr_v2_store_sqlite::whatsapp_egress::AnswersSince,
     ) -> ViewResult<Vec<orkestr_v2_store_sqlite::whatsapp_egress::HostResult>> {
         let Some(binding) = self.binding_id.as_deref() else {
             return Ok(Vec::new());
@@ -103,7 +103,18 @@ impl CoreView for StoreView<'_> {
                 &self.owner.to_string(),
                 &self.conversation.to_string(),
                 binding,
-                from_ms,
+                since,
+            )
+            .await
+            .map_err(runtime)
+    }
+
+    async fn internal_input(&self, message: &str) -> ViewResult<bool> {
+        self.store
+            .whatsapp_internal_input(
+                &self.owner.to_string(),
+                &self.conversation.to_string(),
+                message,
             )
             .await
             .map_err(runtime)

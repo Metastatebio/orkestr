@@ -112,7 +112,7 @@ export async function virtualDesksAndAccountSettings({page, state, conversation,
     await clickWithin('[aria-label="Desk synthetic-desk"]', 'Get viewing link');
     await page.waitForSelector('[aria-label="Virtual desks"] a[target="_blank"]');
     assert.deepEqual(await page.$eval('[aria-label="Virtual desks"] a', a => ({href:a.href,rel:a.rel})), {
-        href:'https://desktop.example.test/desktop-share/synthetic?key=fixture', rel:'noopener noreferrer',
+        href:'https://desk.example.test/desk/synthetic-desk', rel:'noopener noreferrer',
     });
     assert.deepEqual({bindings:state.bindingPuts.length, settings:state.settingsPuts.length, windows:state.windowPosts.length}, before,
         'viewing and preparing a link must not change grants/settings or start work');
@@ -194,13 +194,13 @@ export async function virtualDesksAndAccountSettings({page, state, conversation,
     await rowLacks('idle-desk', 'The outcome is unknown');
     assert.equal(await detailShown('idle-desk'), false, 'a refresh clears the stale outcome notice');
 
-    // Link: a validated URL, and what it hands over, only once it exists.
+    // Link: the desk's URL and what it does, only once it exists.
     await clickWithin(row('synthetic-desk'), 'Link');
     await page.waitForSelector(`${row('synthetic-desk')} .desk-link a`);
     assert.deepEqual(await page.$eval(`${row('synthetic-desk')} .desk-link a`, a => ({href:a.href,rel:a.rel,target:a.target})), {
-        href:'https://desktop.example.test/desktop-share/synthetic-desk?key=fixture', rel:'noopener noreferrer', target:'_blank',
+        href:'https://desk.example.test/desk/synthetic-desk', rel:'noopener noreferrer', target:'_blank',
     });
-    assert.match(await page.$eval(`${row('synthetic-desk')} .desk-link`, el => el.textContent), /full control.*until 2026-01-01T01:00:00Z.*Treat it like a password/s);
+    assert.match(await page.$eval(`${row('synthetic-desk')} .desk-link`, el => el.textContent), /full control.*only with your Orkestr sign-in/s);
     assert.deepEqual(state.deskOwnerActions.at(-1), {action:'link',slug:'synthetic-desk'});
     assert.deepEqual(await buttons('synthetic-desk'), ['Stop'], 'the link is already on the row');
     // Collapse the chat controls again: the table view, and below, the reserve

@@ -49,8 +49,11 @@ function desk(slug, extra = {}) {
 
 const seen = (minutesIdle) => ({ running: true, lastInteractiveAt: ago(minutesIdle), firstObservedAt: ago(600) });
 
+// A desk's latest lease as the reservation module's deskLeases() answers it.
+const lease = (desk, active, minutesAgo, nowMs = NOW) => [desk, { active, lastActivityMs: nowMs - minutesAgo * 60_000 }];
+
 function plan({ sessions, leases = [], ports = new Set(), reservations = new Map(), prior = {}, cfg = config }) {
-  return m.planRun({ sessions, leasesPayload: { desktopLeases: leases }, ports, reservations, prior: { desks: prior }, nowMs: NOW, config: cfg, policy });
+  return m.planRun({ sessions, leases: new Map(leases), ports, reservations, prior: { desks: prior }, nowMs: NOW, config: cfg, policy });
 }
 
 const decisionOf = (result, slug) => result.decisions.find((item) => item.slug === slug);
@@ -101,7 +104,7 @@ test("an idle running desk is stopped after 30 minutes and not before", () => {
 });
 
 test("a leased desk is kept however long it looks idle", () => {
-  const leases = [{ desktopSlug: "pa", acquiredAt: ago(300), heartbeatAt: ago(300), expiresAt: new Date(NOW + 60_000).toISOString() }];
+  const leases = [lease("pa", true, 300)];
   const result = plan({ sessions: [desk("pa")], leases, prior: { pa: seen(600) } });
   assert.equal(decisionOf(result, "pa").decision, "keep");
   assert.equal(decisionOf(result, "pa").reason, "leased");
@@ -122,12 +125,8 @@ test("an open noVNC viewer or a CDP client keeps a desk", () => {
   assert.equal(result.stopSlug, null);
 });
 
-test("released and expired leases are not active, but count as recent activity", () => {
-  const leases = [
-    { desktopSlug: "linkedin", acquiredAt: ago(3), releasedAt: ago(2), expiresAt: new Date(NOW + 60_000).toISOString() },
-    { desktopSlug: "pa", acquiredAt: ago(50), expiresAt: ago(45) },
-  ];
-  assert.equal(m.activeLeaseMap({ desktopLeases: leases }, NOW).size, 0);
+test("an ended lease does not hold a desk, but counts as recent activity", () => {
+  const leases = [lease("linkedin", false, 2), lease("pa", false, 45)];
   const result = plan({ sessions: [desk("linkedin"), desk("pa")], leases, prior: { linkedin: seen(120), pa: seen(120) } });
   // Chats lease in short bursts: a lease released 2 minutes ago keeps the desk.
   assert.equal(decisionOf(result, "linkedin").decision, "keep");
@@ -171,10 +170,7 @@ test("at most one desk is stopped per run, the longest idle first", () => {
 });
 
 test("on an idle tie the desk with the oldest lease is stopped first", () => {
-  const leases = [
-    { desktopSlug: "pa", acquiredAt: ago(200), releasedAt: ago(199) },
-    { desktopSlug: "hosting", acquiredAt: ago(9_000), releasedAt: ago(8_999) },
-  ];
+  const leases = [lease("pa", false, 199), lease("hosting", false, 8_999)];
   const result = plan({ sessions: [desk("pa"), desk("hosting"), desk("arbis")], leases, prior: { pa: seen(60), hosting: seen(60), arbis: seen(60) } });
   // arbis has no lease at all, hosting's is oldest, pa's is newest.
   assert.equal(result.stopSlug, "arbis");
@@ -199,9 +195,9 @@ test("the decision never restarts a desk, even when it is huge and old", () => {
 });
 
 test("unreadable lease, connection or reservation state stops the run instead of counting as unleased", () => {
-  assert.throws(() => m.planRun({ sessions: [desk("pa")], leasesPayload: {}, ports: new Set(), reservations: new Map(), prior: {}, nowMs: NOW, config, policy }), /lease_state_unreadable/);
-  assert.throws(() => m.planRun({ sessions: [desk("pa")], leasesPayload: { desktopLeases: [] }, ports: null, reservations: new Map(), prior: {}, nowMs: NOW, config, policy }), /connection_state_unreadable/);
-  assert.throws(() => m.planRun({ sessions: [desk("pa")], leasesPayload: { desktopLeases: [] }, ports: new Set(), prior: {}, nowMs: NOW, config, policy }), /reservation_state_unreadable/);
+  assert.throws(() => m.planRun({ sessions: [desk("pa")], leases: null, ports: new Set(), reservations: new Map(), prior: {}, nowMs: NOW, config, policy }), /lease_state_unreadable/);
+  assert.throws(() => m.planRun({ sessions: [desk("pa")], leases: new Map(), ports: null, reservations: new Map(), prior: {}, nowMs: NOW, config, policy }), /connection_state_unreadable/);
+  assert.throws(() => m.planRun({ sessions: [desk("pa")], leases: new Map(), ports: new Set(), prior: {}, nowMs: NOW, config, policy }), /reservation_state_unreadable/);
   assert.throws(() => m.policyConfig(policy, m.idleStopConfig({ ORKESTR_DESK_IDLE_STOP_IDLE: "1m" }), []), /idle_threshold_below_5m/);
 });
 
@@ -227,12 +223,12 @@ test("a desk with a task reservation or an owner handoff is kept however long it
   assert.equal(result.desks.pa.reserved, null);
   // The idle clock starts again: after the reservation ends the desk gets its full idle time.
   assert.equal(result.desks["pa-3"].lastInteractiveAt, new Date(NOW).toISOString());
-  const later = m.planRun({ sessions: [desk("pa-3")], leasesPayload: { desktopLeases: [] }, ports: new Set(), reservations: new Map(),
+  const later = m.planRun({ sessions: [desk("pa-3")], leases: new Map(), ports: new Set(), reservations: new Map(),
     prior: { desks: result.desks }, nowMs: NOW + 29 * 60_000, config, policy });
   assert.deepEqual([decisionOf(later, "pa-3").decision, decisionOf(later, "pa-3").reason], ["keep", "recent_activity"]);
   // A lease still reads as leased; a stopped desk with a reservation is simply not running.
   const leased = plan({ sessions: [desk("pa-4"), desk("pa-3", { status: "inactive", uptime: null })], reservations,
-    leases: [{ desktopSlug: "pa-4", acquiredAt: ago(1), expiresAt: new Date(NOW + 60_000).toISOString() }], prior: { "pa-4": seen(600), "pa-3": seen(600) } });
+    leases: [lease("pa-4", true, 1)], prior: { "pa-4": seen(600), "pa-3": seen(600) } });
   assert.equal(decisionOf(leased, "pa-4").reason, "leased");
   assert.equal(decisionOf(leased, "pa-3").reason, "not_running:inactive");
 });
@@ -280,6 +276,30 @@ test("reservations are read from V2 through the reservation module's listReserva
   await assert.rejects(m.readReservations(broken, ["pa"], cfg, NOW), /reservation_state_unreadable/);
 });
 
+test("leases are read from V2 desk by desk with the listing chat's grant; anything unreadable stops the run", async () => {
+  const root = mkdtempSync(path.join(tmpdir(), "desk-idle-stop-lease-"));
+  const reserve = await m.loadReserveModule(reserveCopy(root));
+  const conv = "00000001-1111-4111-8111-111111111111";
+  const answers = { pa: { active: true, last_activity_ms: NOW - 1 }, "pa-2": { active: false, last_activity_ms: NOW - 60_000 }, "pa-3": null };
+  const calls = [];
+  const fetch = async (url, init) => {
+    calls.push(new URL(url).pathname);
+    assert.equal(init.headers["X-Orkestr-Desktop-Grant"], "b".repeat(64));
+    const slug = url.split("/desktops/")[1].split("/")[0];
+    return { status: 200, json: async () => ({ desk: slug, verdict: "allowed", lease: answers[slug] }) };
+  };
+  const cfg = { ...config, reserveConversation: conv, reserveOpts: { fetch, grant: "b".repeat(64) } };
+  assert.deepEqual(Object.fromEntries(await m.readLeases(reserve, ["pa", "pa-2", "pa-3"], cfg)),
+    { pa: { active: true, lastActivityMs: NOW - 1 }, "pa-2": { active: false, lastActivityMs: NOW - 60_000 }, "pa-3": null });
+  assert.equal(calls[0], `/api/v2/conversations/${conv}/desktops/pa/reservation`);
+  for (const unreadable of [{ active: "yes" }, undefined]) {
+    answers.pa = unreadable;
+    await assert.rejects(m.readLeases(reserve, ["pa"], cfg), /lease_state_unreadable/);
+  }
+  const down = { ...cfg, reserveOpts: { ...cfg.reserveOpts, fetch: async () => { throw new Error("connection refused"); } } };
+  await assert.rejects(m.readLeases(reserve, ["pa"], down), /lease_state_unreadable/);
+});
+
 test("the reservation module is loaded only when this user owns it and nobody else can write it", async () => {
   const root = mkdtempSync(path.join(tmpdir(), "desk-idle-stop-reserve-"));
   const file = reserveCopy(root);
@@ -302,8 +322,8 @@ test("ss output parsing reads local and peer ports", () => {
   assert.equal(m.parseUptimeMs("6-01:49:13"), ((6 * 24 + 1) * 3600 + 49 * 60 + 13) * 1000);
 });
 
-// main() reads the reservations through a stub of the module (its V2 client is tested above with a fake V2):
-// listReservations() answers from <root>/reservations.json, so no test ever reaches a V2.
+// main() reads reservations and leases through a stub of the module (its V2 client is tested above with a fake V2):
+// listReservations() answers from <root>/reservations.json, deskLeases() from <root>/leases.json, so no test ever reaches a V2.
 function reserveStub(root) {
   const file = path.join(root, "reserve-stub.mjs");
   writeFileSync(file, [
@@ -316,12 +336,17 @@ function reserveStub(root) {
     "  for (const r of rows) out.set(r.desk, [...(out.get(r.desk) || []), r]);",
     "  return out;",
     "}",
+    `const LEASES = ${JSON.stringify(path.join(root, "leases.json"))};`,
+    "export async function deskLeases(desks) {",
+    "  const all = new Map(JSON.parse(readFileSync(LEASES, 'utf8')));",
+    "  return new Map(desks.map((desk) => [desk, all.get(desk) || null]));",
+    "}",
   ].join("\n"), { mode: 0o644 });
   return file;
 }
 
 // End to end through main() with a stub browserctl and ss.
-function harness({ leases, ssLines = [] }) {
+function harness({ leases = [], ssLines = [] } = {}) {
   const root = mkdtempSync(path.join(tmpdir(), "desk-idle-stop-test-"));
   const now = Date.now();
   const isoAgo = (minutes) => new Date(now - minutes * 60_000).toISOString();
@@ -342,13 +367,12 @@ function harness({ leases, ssLines = [] }) {
   ].join("\n"));
   writeFileSync(path.join(root, "ss"), `#!/bin/sh\nprintf '%s\\n' ${ssLines.map((line) => JSON.stringify(line)).join(" ")}\n`);
   chmodSync(path.join(root, "ss"), 0o755);
-  writeFileSync(path.join(root, "leases.json"), JSON.stringify({ desktopLeases: leases(isoAgo, now) }));
+  writeFileSync(path.join(root, "leases.json"), JSON.stringify(leases));
   const stateDir = path.join(root, "state");
   const seenAt = (minutes) => ({ running: true, lastInteractiveAt: isoAgo(minutes), firstObservedAt: isoAgo(600) });
   const env = {
     ORKESTR_DESK_IDLE_STOP_ENFORCE: "1",
     ORKESTR_DESK_IDLE_STOP_STATE_DIR: stateDir,
-    ORKESTR_DESK_IDLE_STOP_LEASES_FILE: path.join(root, "leases.json"),
     ORKESTR_DESK_IDLE_STOP_EXCLUDE: "whatsapp-bridge",
     ORKESTR_DESK_IDLE_STOP_POLICY_MODULE: POLICY_MODULE,
     ORKESTR_DESK_IDLE_STOP_BROWSERCTL: path.join(root, "stub_browserctl.py"),
@@ -373,10 +397,7 @@ async function runMain(argv, env) {
 test("main: dry run stops nothing and writes no state; a real run stops exactly the right desk", async () => {
   const h = harness({
     // pa-2 holds a live lease; linkedin was leased a minute ago (released).
-    leases: (isoAgo, now) => [
-      { desktopSlug: "pa-2", acquiredAt: isoAgo(1), heartbeatAt: isoAgo(0), expiresAt: new Date(now + 300_000).toISOString() },
-      { desktopSlug: "linkedin", acquiredAt: isoAgo(2), releasedAt: isoAgo(1), expiresAt: new Date(now + 180_000).toISOString() },
-    ],
+    leases: [lease("pa-2", true, 0, Date.now()), lease("linkedin", false, 1, Date.now())],
     // Someone is watching pa-44 through noVNC.
     ssLines: [`0 0 127.0.0.1:${16000 + "pa-44".length} 127.0.0.1:41234`],
   });
@@ -406,7 +427,7 @@ test("main: dry run stops nothing and writes no state; a real run stops exactly 
 });
 
 test("main: enforce off records what it would do and stops nothing", async () => {
-  const h = harness({ leases: () => [] });
+  const h = harness();
   mkdirSync(h.stateDir, { recursive: true });
   writeFileSync(path.join(h.stateDir, "state.json"), JSON.stringify({ version: 1, desks: h.seed() }));
   const result = await runMain(["run"], { ...h.env, ORKESTR_DESK_IDLE_STOP_ENFORCE: "0" });
@@ -415,8 +436,8 @@ test("main: enforce off records what it would do and stops nothing", async () =>
   assert.match(result.out, /enforce_off_would_stop/);
 });
 
-test("main: an unreadable lease file stops nothing and fails the run", async () => {
-  const h = harness({ leases: () => [] });
+test("main: an unreadable lease state stops nothing and fails the run", async () => {
+  const h = harness();
   writeFileSync(path.join(h.root, "leases.json"), "{ truncated");
   mkdirSync(h.stateDir, { recursive: true });
   const desks = h.seed();
@@ -430,7 +451,7 @@ test("main: an unreadable lease file stops nothing and fails the run", async () 
 });
 
 test("main: the stop marker exists from the re-check through the stop and is gone afterwards", async () => {
-  const h = harness({ leases: () => [] });
+  const h = harness();
   mkdirSync(h.stateDir, { recursive: true });
   writeFileSync(path.join(h.stateDir, "state.json"), JSON.stringify({ version: 1, desks: h.seed() }));
   const result = await runMain(["run"], h.env);
@@ -448,7 +469,7 @@ test("main: the stop marker exists from the re-check through the stop and is gon
 });
 
 test("main: enforce off never writes a stop marker", async () => {
-  const h = harness({ leases: () => [] });
+  const h = harness();
   mkdirSync(h.stateDir, { recursive: true });
   writeFileSync(path.join(h.stateDir, "state.json"), JSON.stringify({ version: 1, desks: h.seed() }));
   await runMain(["run"], { ...h.env, ORKESTR_DESK_IDLE_STOP_ENFORCE: "0" });
@@ -456,7 +477,7 @@ test("main: enforce off never writes a stop marker", async () => {
 });
 
 test("main: when the marker cannot be written nothing is stopped and the run fails", async () => {
-  const h = harness({ leases: () => [] });
+  const h = harness();
   mkdirSync(h.stateDir, { recursive: true });
   writeFileSync(path.join(h.stateDir, "state.json"), JSON.stringify({ version: 1, desks: h.seed() }));
   writeFileSync(path.join(h.root, "run"), "not a directory");
@@ -476,7 +497,7 @@ async function reserveIn(h, slug, kind, minutes) {
 }
 
 test("main: a desk handed to the owner is never stopped; the next idle desk is", async () => {
-  const h = harness({ leases: () => [] });
+  const h = harness();
   mkdirSync(h.stateDir, { recursive: true });
   writeFileSync(path.join(h.stateDir, "state.json"), JSON.stringify({ version: 1, desks: h.seed() }));
   // pa-2, linkedin and pa-44 are idle longest (300 min): handed to the owner, a chat's task, a chat's task.
@@ -497,13 +518,14 @@ test("main: a desk handed to the owner is never stopped; the next idle desk is",
 });
 
 test("main: a reservation made after the plan keeps the desk at the re-check", async () => {
-  const h = harness({ leases: () => [] });
+  const h = harness();
   mkdirSync(h.stateDir, { recursive: true });
   writeFileSync(path.join(h.stateDir, "state.json"), JSON.stringify({ version: 1, desks: h.seed() }));
   // A stub module: no reservation while the run plans, a handoff of pa-2 from the re-check on.
   const stub = path.join(h.root, "reserve-stub.mjs");
   writeFileSync(stub, [
     "let calls = 0;",
+    "export async function deskLeases(desks) { return new Map(desks.map((desk) => [desk, null])); }",
     "export async function listReservations() {",
     "  calls++;",
     "  return new Map(calls > 1 ? [['pa-2', [{ kind: 'owner_handoff', chat: 'chat-a', until: new Date(Date.now() + 600000).toISOString() }]]] : []);",
@@ -520,7 +542,7 @@ test("main: a reservation made after the plan keeps the desk at the re-check", a
 
 test("main: without a trusted reservation module, or with unreadable reservations, nothing is stopped and the run fails", async () => {
   for (const variant of ["missing", "writable", "throws"]) {
-    const h = harness({ leases: () => [] });
+    const h = harness();
     mkdirSync(h.stateDir, { recursive: true });
     const desks = h.seed();
     writeFileSync(path.join(h.stateDir, "state.json"), JSON.stringify({ version: 1, desks }));
@@ -539,4 +561,24 @@ test("main: without a trusted reservation module, or with unreadable reservation
     assert.match(state.lastRun.errors[0], /^reservation_(module_unavailable|module_untrusted|state_unreadable)$/, variant);
     assert.deepEqual(state.desks, desks, variant);
   }
+});
+
+test("main: a lease taken after the plan keeps the desk at the re-check", async () => {
+  const h = harness();
+  mkdirSync(h.stateDir, { recursive: true });
+  writeFileSync(path.join(h.stateDir, "state.json"), JSON.stringify({ version: 1, desks: h.seed() }));
+  const stub = path.join(h.root, "reserve-stub.mjs");
+  writeFileSync(stub, [
+    "let calls = 0;",
+    "export async function listReservations() { return new Map(); }",
+    "export async function deskLeases(desks) {",
+    "  calls++;",
+    "  return new Map(desks.map((desk) => [desk, calls > 1 ? { active: true, lastActivityMs: Date.now() } : null]));",
+    "}",
+  ].join("\n"), { mode: 0o644 });
+  const result = await runMain(["run"], { ...h.env, ORKESTR_DESK_IDLE_STOP_RESERVE_MODULE: stub });
+  assert.equal(result.code, 0);
+  assert.equal(existsSync(path.join(h.root, "calls.log")), false);
+  const state = JSON.parse(readFileSync(path.join(h.stateDir, "state.json"), "utf8"));
+  assert.deepEqual(state.lastRun.actions, [{ desk: "pa-2", action: "none", reason: "activity_on_recheck" }]);
 });

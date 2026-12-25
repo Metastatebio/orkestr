@@ -1,5 +1,5 @@
-//! The job-mail rule pack: data shipped with a recipe
-//! (`recipes/job-tracker/rules.json`), not code. Senders, phrases and
+//! The job-mail rule pack: data
+//! (`rules/job-tracker.json`), not code. Senders, phrases and
 //! extraction templates are edited there and unit-tested with synthetic mail.
 use orkestr_v2_contracts::TrackerEventKind;
 use serde::Deserialize;

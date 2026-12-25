@@ -3,7 +3,7 @@
 The owner manages these items on the Credentials page (`credentials.md`,
 ORK-826), which can also use OpenBao as the store instead of this vault.
 
-The V1 app has a password vault (`docs/vault.md`). Its items can only be
+The V1 app has a password vault. Its items can only be
 added through a V1 browser session, and the stored-login helper (a root-run
 deployment tool that types a saved login into a managed desk without showing
 it to anyone) reads V1's files directly. This page describes the V2-native
@@ -110,7 +110,7 @@ desk lease:
 - Authentication: header `x-orkestr-vault-reader` with the reader token; no
   Cookie, Authorization or Origin. The server compares SHA-256 digests.
 - The conversation must hold the active lease of that desk with that fencing
-  token (the same fence the desk lease routes use). The V1 thread of the lease
+  token (the same fence the desk lease routes use). The thread identity of the lease
   comes from the server's lease record, not from the request.
 - `mode: "auto"` is the automatic stored-login policy of the helper: exactly one
   password login that is not single-use and whose domain equals the site or is

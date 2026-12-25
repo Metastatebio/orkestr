@@ -333,6 +333,16 @@ def tool_request_id(value):
     )
 
 
+def exact_tool_call_params(params):
+    """The closed field set of a dynamic tool call. Codex 0.180 also names the
+    structured result format it could accept on every call; it is checked and
+    never forwarded, since the broker always answers with text items."""
+    require(isinstance(params, dict))
+    optional = tuple(key for key in ('namespace', 'supportedResultFormat') if key in params)
+    exact(params, ('arguments', 'callId', 'threadId', 'turnId', 'tool') + optional)
+    require(params.get('supportedResultFormat') in (None, 'structuredContent'))
+
+
 def validate_tool_result(frame, pending_id):
     exact(frame, ('id', 'result'))
     require(tool_request_id(pending_id) and type(frame['id']) is type(pending_id)

@@ -91,7 +91,7 @@ pub fn references(text: &str) -> Vec<FileRef> {
             .or_else(||block.strip_prefix("[WhatsApp attachments imported into this conversation's attachment store, manifest ")) {
             if let Some(id)=identifier(rest) {
                 for line in rest.lines().skip(1) {
-                    if let Some((head,tail))=line.split_once(", reference ") {
+                    if let Some((head,tail))=line.rsplit_once(", reference ") {
                         if let Some(reference)=identifier(tail){
                             let (name, media_type, size) = hints(head.trim_start().trim_start_matches("- "));
                             result.push(FileRef{kind:"manifest",id:id.clone(),reference:Some(reference),name,media_type,size});
@@ -102,13 +102,21 @@ pub fn references(text: &str) -> Vec<FileRef> {
         } else {
             result.extend(block.lines().filter_map(agent_marker));
         }
-        if result.len() >= 8 {
-            break;
+    }
+    // Core and the app append their notes after the sender's words, so typed
+    // references give way.
+    let mut last: Vec<FileRef> = Vec::new();
+    for file in result.into_iter().rev() {
+        if last.len() < 8
+            && !last
+                .iter()
+                .any(|seen| (&seen.id, &seen.reference) == (&file.id, &file.reference))
+        {
+            last.push(file);
         }
     }
-    result.truncate(8);
-    result.dedup();
-    result
+    last.reverse();
+    last
 }
 pub fn display_text(text: &str) -> String {
     text.split("\n\n")
@@ -125,6 +133,16 @@ pub fn display_text(text: &str) -> String {
         })
         .collect::<Vec<_>>()
         .join("\n\n")
+}
+/// The text of an edited WhatsApp message with the file notes of its original:
+/// the edit replaces the caption, never the files.
+pub fn with_original_files(edited: &str, original: &str) -> String {
+    let mut text = edited.to_owned();
+    for note in original.split("\n\n").filter(|block| legacy_note(block)) {
+        text.push_str("\n\n");
+        text.push_str(note);
+    }
+    text
 }
 /// A whole note block the app or the WhatsApp adapter appended to a message.
 fn legacy_note(block: &str) -> bool {
@@ -162,6 +180,26 @@ mod tests {
             references("[File attached in the Orkestr app, encrypted upload ../../secret]")
                 .is_empty()
         );
+    }
+    #[test]
+    fn a_card_survives_its_file_name_and_an_edited_caption() {
+        let id = "00000000-0000-4000-8000-000000000001";
+        let reference = "00000000-0000-4000-8000-000000000002";
+        let note = format!("[WhatsApp attachments imported into this conversation's attachment store, manifest {id}:\n- a, reference b.pdf (application/pdf, 12 bytes, reference {reference}, local file /private/x.pdf)]");
+        let original = format!("[WhatsApp: Owner]\n\nold caption\n\n{note}");
+        let file = &references(&original)[0];
+        assert_eq!(file.reference.as_deref(), Some(reference));
+        assert_eq!(file.name.as_deref(), Some("a, reference b.pdf"));
+        let edited = with_original_files("new caption", &original);
+        assert_eq!(references(&edited), references(&original));
+        assert_eq!(display_text(&edited), "new caption");
+        // References typed into the caption cannot hide the real card.
+        let typed: Vec<String> = (10..30)
+            .map(|n| note.replace(id, &format!("00000000-0000-4000-8000-0000000000{n}")))
+            .collect();
+        let crowded = references(&format!("{}\n\n{note}", typed.join("\n\n")));
+        assert_eq!(crowded.len(), 8);
+        assert_eq!(crowded[7], references(&original)[0]);
     }
     #[test]
     fn notes_carry_name_type_and_size_hints_but_never_paths() {

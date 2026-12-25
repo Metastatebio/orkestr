@@ -426,6 +426,46 @@ async fn posts_and_digests_carry_their_files() {
     c.cleanup().await;
 }
 
+/// A digest collects several answers: every file goes, in further messages if
+/// one is full.
+#[tokio::test]
+async fn a_digest_with_many_files_sends_them_all() {
+    use orkestr_v2_server::message_attachments::ExportDir;
+    let c = Case::new(true).await;
+    let scope = send_scope(&c.provision_whatsapp().await);
+    let markers = files(&c, 9).await;
+    let mut db = raw(&c).await;
+    sqlx::query(
+        "INSERT INTO timer_digests(id,owner_id,namespace,conversation_id,slot_ms,text,item_count,
+           created_ms,delivered_ms) VALUES(?,?,?,?,1,?,1,1,NULL)",
+    )
+    .bind(uuid::Uuid::new_v4().to_string())
+    .bind(c.owner.to_string())
+    .bind(uuid::Uuid::new_v4().to_string())
+    .bind(c.conversation.to_string())
+    .bind(format!("Digest: nine files.\n{markers}"))
+    .execute(&mut db)
+    .await
+    .unwrap();
+    db.close().await.unwrap();
+    let export = ExportDir {
+        dir: c.root.clone(),
+        gid: None,
+    };
+    let mut driver = binding(&c, scope);
+    driver.attachment_export = Some(&export);
+    assert_eq!(driver.drive_digests().await.unwrap(), 1);
+    assert_eq!(driver.drive_digests().await.unwrap(), 0);
+    let texts: Vec<String> = sends(&c).await.into_iter().map(|row| row.2).collect();
+    // Two texts and nine files.
+    assert_eq!(texts.len(), 11, "{texts:?}");
+    assert!(texts[0].contains("Digest: nine files."));
+    assert!(texts[8].contains("file-7.txt, file-8.txt"), "{texts:?}");
+    assert_eq!(texts.iter().filter(|text| text.is_empty()).count(), 9);
+    assert!(!texts.concat().contains("Not sent"));
+    c.cleanup().await;
+}
+
 async fn raw(c: &Case) -> SqliteConnection {
     SqliteConnection::connect_with(
         &SqliteConnectOptions::new()

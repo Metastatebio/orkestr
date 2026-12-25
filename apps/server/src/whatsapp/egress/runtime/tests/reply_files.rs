@@ -1,6 +1,6 @@
 //! 2026-12-25: no file of an answer reached any chat after the switch. The
 //! stored egress policy has no word on files, and Core read that as "no".
-use super::host_results::{deep, Deep};
+use super::host_results::{deep, Deep, NOTE};
 use super::queued::receive;
 use super::*;
 use crate::message_attachments::{export, ExportDir};
@@ -152,7 +152,7 @@ async fn delivered(leaf: &mut Leaf, needle: &str, files: Vec<File>) {
 
 /// The policy is the one the switch enrolls in production. The files follow
 /// the answer's text in order, and the leaf gets their exact bytes, whether
-/// the question came from WhatsApp, the web or a host tool result.
+/// the question came from WhatsApp, the web, a host tool result or a note.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn the_files_of_an_answer_reach_the_chat() {
     let h = Harness::with_manifest_policy(true).await;
@@ -176,11 +176,15 @@ async fn the_files_of_an_answer_reach_the_chat() {
     let (mut leaf, _) = h.connect().await;
     delivered(&mut leaf, "Here is the report.", files).await;
 
-    for (question, answer) in [("web", "For the web."), ("host result", "For the result.")] {
-        if question == "web" {
-            deep.ask().await;
-        } else {
-            deep.result(&run).await;
+    for (question, answer) in [
+        ("web", "For the web."),
+        ("host result", "For the result."),
+        ("note", "For the note."),
+    ] {
+        match question {
+            "web" => deep.ask().await,
+            "note" => deep.note(NOTE).await,
+            _ => deep.result(&run).await,
         }
         let files: Vec<File> = vec![(
             "notes.zip",

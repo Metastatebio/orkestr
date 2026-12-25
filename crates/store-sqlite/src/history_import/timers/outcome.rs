@@ -3,7 +3,7 @@
 //! anything, so "silent unless changed" is decided once, in one place.
 use super::authority::store_clock;
 use super::{policy::SilentMode, *};
-use orkestr_v2_contracts::{classify_timer_result, TimerResult};
+use orkestr_v2_contracts::{classify_timer_result, name_attachments, TimerResult};
 
 const EXCERPT: usize = 280;
 
@@ -56,7 +56,11 @@ pub struct RunStats {
 }
 
 fn excerpt(text: &str) -> String {
-    let line = text.split_whitespace().collect::<Vec<_>>().join(" ");
+    let line = name_attachments(text)
+        .0
+        .split_whitespace()
+        .collect::<Vec<_>>()
+        .join(" ");
     if line.chars().count() > EXCERPT {
         line.chars().take(EXCERPT).collect::<String>() + "…"
     } else {
@@ -82,7 +86,7 @@ pub(super) async fn stats_in(
     };
     if let Some(row) = last {
         stats.last_kind = Some(OutcomeKind::parse(row.get("kind"))?);
-        stats.last_summary = Some(row.get("summary"));
+        stats.last_summary = Some(name_attachments(row.get("summary")).0);
         stats.last_at_ms = Some(row.get("recorded_ms"));
     }
     Ok(stats)
@@ -116,7 +120,7 @@ impl Store {
         {
             let result = RecordedOutcome {
                 kind: OutcomeKind::parse(old.get("kind"))?,
-                summary: old.get("summary"),
+                summary: name_attachments(old.get("summary")).0,
                 replay: true,
             };
             tx.commit().await.map_err(unavailable)?;
@@ -141,7 +145,7 @@ impl Store {
         tx.commit().await.map_err(unavailable)?;
         Ok(RecordedOutcome {
             kind,
-            summary,
+            summary: name_attachments(&summary).0,
             replay: false,
         })
     }

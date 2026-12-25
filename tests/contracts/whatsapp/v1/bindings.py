@@ -27,15 +27,25 @@ class QuoteUnavailable(TypedDict):
 
 Quote = QuoteResolved | QuoteUnavailable
 
+SkipReason = Literal["too_large", "unavailable"]
+
+class SkippedAttachment(TypedDict):
+    filename: str
+    media_type: str
+    reason: SkipReason
+    size_bytes: NotRequired[Decimal | None]
+
 InboundChangeMessage = TypedDict("InboundChangeMessage", {
     "attachments": list[Attachment],
     "quote": NotRequired[Quote | None],
+    "skipped": NotRequired[list[SkippedAttachment]],
     "text": str,
     "type": Literal["message"],
 })
 
 InboundChangeEdit = TypedDict("InboundChangeEdit", {
     "attachments": list[Attachment],
+    "skipped": NotRequired[list[SkippedAttachment]],
     "text": str,
     "type": Literal["edit"],
 })

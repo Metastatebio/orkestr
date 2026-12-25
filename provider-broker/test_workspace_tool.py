@@ -28,6 +28,15 @@ class WorkspaceToolTests(unittest.TestCase):
             frame=call();frame['params']['arguments']['command']=source
             with self.assertRaises(Refused):validate_call(frame,'synthetic-native','synthetic-turn')
 
+    def test_result_format_offered_by_codex_0_180_is_checked_and_never_forwarded(self):
+        expected=validate_call(call(),'synthetic-native','synthetic-turn')
+        for value in ('structuredContent',None):
+            frame=call();frame['params'].update(namespace=None,supportedResultFormat=value)
+            self.assertEqual(validate_call(frame,'synthetic-native','synthetic-turn'),expected)
+        for value in ('other',True,['structuredContent'],{}):
+            frame=call();frame['params']['supportedResultFormat']=value
+            with self.assertRaises(Refused):validate_call(frame,'synthetic-native','synthetic-turn')
+
     def test_trusted_profile_shapes_and_restricted_refusal(self):
         job='0b4f1c1e-2d3a-4b5c-8d9e-0f1a2b3c4d5e'
         self.assertEqual(advertisement(True)['inputSchema']['additionalProperties'],False)

@@ -14,6 +14,8 @@ pub use access::{browser_devices, owner_password, service_credentials};
 use access::{coordinator_attachment, restricted};
 pub use conversation::conversation_posts;
 use conversation::{sidebar, sidebar_visibility};
+#[cfg(unix)]
+pub use message::attachment_files;
 pub use message::attachment_integrity;
 use message::message_retries;
 pub use notification::{operator_alerts, push_subscriptions};
@@ -56,7 +58,7 @@ pub use conversation_resources::codex_default::{
     CODEX_DEFAULT_MODEL,
 };
 pub use conversation_resources::{
-    CoreLease, DesktopCaller, DesktopFence, PreparedAcquire, ResourceError, V1LeaseGrant,
+    DesktopCaller, DesktopFence, NewLease, PreparedAcquire, ResourceError,
 };
 pub use runtime::InboxPoll;
 #[path = "conversation/conversation_export.rs"]

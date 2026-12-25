@@ -359,8 +359,8 @@ pub const KINDS: &[Kind] = &[
         Family::Relay,
         identity::NOTICE,
         Status::NotProducedLive {
-            evidence: "Host receipt config is absent, so effective WhatsApp mark-read is off.",
-            plan: "Port read_receipts proofs to Core grants before enabling mark-read anywhere.",
+            evidence: "Read receipts are not sends: the leaf asks Core for its accepted messages.",
+            plan: "None. See docs/whatsapp-read-receipts.md.",
         },
     ),
 ];

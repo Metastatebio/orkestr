@@ -11,12 +11,10 @@ fn bind(revision: i64, thread: &str, slugs: &[String]) -> DesktopBindingRequest 
         desktop_slugs: slugs.to_vec(),
     }
 }
-fn grant(index: i64) -> V1LeaseGrant {
-    V1LeaseGrant {
+fn grant(index: i64) -> NewLease {
+    NewLease {
         lease_id: format!("shared-desk:owner:v1-thread:{index}"),
         fencing_token: format!("fence-shared-{index:04}"),
-        fencing_version: index,
-        expires_at: Some("2026-11-10T13:00:00.000Z".into()),
     }
 }
 fn share(revision: i64, on: bool) -> DesktopSharingRequest {

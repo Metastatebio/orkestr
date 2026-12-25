@@ -14,18 +14,38 @@ pub struct Recovery {
 fn uuid(name: &str) -> bool {
     Uuid::parse_str(name).is_ok_and(|v| !v.is_nil() && v.to_string() == name)
 }
-fn temporary(name: &str) -> bool {
-    let Some(body) = name.strip_prefix('.').and_then(|v| v.strip_suffix(".tmp")) else {
-        return false;
-    };
-    body.split_once('.')
-        .is_some_and(|(upload, nonce)| uuid(upload) && uuid(nonce))
+/// An upload's temporary, or one of a content-addressed copy.
+#[derive(Clone, Copy, PartialEq)]
+enum Temporary {
+    Upload,
+    Copy,
 }
-fn private(meta: &fs::Stat) -> bool {
+fn temporary(name: &str) -> Option<Temporary> {
+    let (first, nonce) = name
+        .strip_prefix('.')?
+        .strip_suffix(".tmp")?
+        .split_once('.')?;
+    let hex = |value: &str, length| {
+        value.len() == length
+            && value
+                .bytes()
+                .all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f'))
+    };
+    if uuid(first) && uuid(nonce) {
+        Some(Temporary::Upload)
+    } else if hex(first, 64) && hex(nonce, 32) {
+        Some(Temporary::Copy)
+    } else {
+        None
+    }
+}
+fn private(meta: &fs::Stat, kind: Temporary) -> bool {
+    let mode = meta.st_mode & 0o777;
     fs::FileType::from_raw_mode(meta.st_mode) == fs::FileType::RegularFile
         && meta.st_uid == rustix::process::geteuid().as_raw()
         && meta.st_nlink == 1
-        && meta.st_mode & 0o777 == 0o600
+        // A copy gets its shared mode before it is renamed.
+        && (mode == 0o600 || (kind == Temporary::Copy && mode == 0o640))
 }
 fn same(a: &fs::Stat, b: &fs::Stat) -> bool {
     a.st_dev == b.st_dev && a.st_ino == b.st_ino
@@ -67,11 +87,16 @@ pub fn recover(export: &ExportDir) -> Result<Recovery, &'static str> {
             fs::Dir::read_from(&folder).map_err(|_| "export recovery files unavailable")?;
         for item in &mut files {
             let item = item.map_err(|_| "export recovery entry unavailable")?;
-            let Some(file_name) = item.file_name().to_str().ok().filter(|v| temporary(v)) else {
+            let Some((file_name, kind)) = item
+                .file_name()
+                .to_str()
+                .ok()
+                .and_then(|name| Some((name, temporary(name)?)))
+            else {
                 continue;
             };
             let named_before = match fs::statat(&folder, file_name, AtFlags::SYMLINK_NOFOLLOW) {
-                Ok(m) if private(&m) => m,
+                Ok(m) if private(&m, kind) => m,
                 _ => {
                     result.skipped += 1;
                     continue;
@@ -90,7 +115,7 @@ pub fn recover(export: &ExportDir) -> Result<Recovery, &'static str> {
                 }
             };
             let before = fs::fstat(&file).map_err(|_| "export recovery file unavailable")?;
-            if !private(&before) || !same(&before, &named_before) {
+            if !private(&before, kind) || !same(&before, &named_before) {
                 result.skipped += 1;
                 continue;
             }
@@ -101,9 +126,9 @@ pub fn recover(export: &ExportDir) -> Result<Recovery, &'static str> {
             let current = fs::fstat(&file).map_err(|_| "export recovery file changed")?;
             let named = fs::statat(&folder, file_name, AtFlags::SYMLINK_NOFOLLOW);
             let parent = fs::statat(&root, name, AtFlags::SYMLINK_NOFOLLOW);
-            if !private(&current)
+            if !private(&current, kind)
                 || !same(&before, &current)
-                || !named.is_ok_and(|n| private(&n) && same(&n, &current))
+                || !named.is_ok_and(|n| private(&n, kind) && same(&n, &current))
                 || !parent.is_ok_and(|p| same(&p, &meta))
             {
                 result.skipped += 1;

@@ -267,7 +267,7 @@ async fn serve() -> Result<(), Box<dyn std::error::Error>> {
         // Opt-in: absent means the live map endpoint reports "not configured".
         state = state.with_live_map_file(&PathBuf::from(path))?;
     }
-    let attachment_export = orkestr_v2_server::message_attachments::ExportDir::from_env(&home);
+    let attachment_export = orkestr_v2_server::message_attachments::export_dir_from_env(&home);
     // A Core-owned WhatsApp route carries output only with its own egress
     // credential, configured like the timer credential and never shared with it.
     #[cfg(unix)]
@@ -356,14 +356,13 @@ async fn serve() -> Result<(), Box<dyn std::error::Error>> {
     // Optional: the host's sites catalog (ORK-834), read per request; a
     // missing file lists no sites.
     state = state.with_sites_catalog(&home);
-    // Optional: the host's per-desk switch to Core for desk leases and the desk view proxy,
-    // read per request; a missing file leaves every desk with the older runtime.
-    state = state.with_desk_routing(
-        std::env::var_os("ORKESTR_V2_DESK_ROUTING")
-            .map(PathBuf::from)
-            .filter(|p| p.is_absolute())
-            .unwrap_or_else(|| home.join("desk-routing.json")),
-    );
+    // Optional: the host's desk service (desks, their ports, start and stop).
+    if let Some(socket) = std::env::var_os("ORKESTR_DESKS_SOCKET")
+        .map(PathBuf::from)
+        .filter(|p| p.is_absolute())
+    {
+        state = state.with_desktop_host(socket);
+    }
     // Optional: the host's list of the owner's tools and apps (the Apps
     // page), read per request; a missing file lists none.
     state = state.with_app_links(&home);

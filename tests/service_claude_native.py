@@ -57,6 +57,19 @@ state.write_text(str(turns))
 record("turn", number=turns, text=frame["message"]["content"])
 emit({"type": "system", "subtype": "init", "session_id": native,
       "model": "synthetic-selected-model", "uuid": str(uuid.uuid4())})
+if Path("signed-out").exists():
+    # What the installed CLI reports for an account directory without a login.
+    record("signed-out")
+    emit({"type": "assistant", "session_id": native, "uuid": str(uuid.uuid4()),
+          "parent_tool_use_id": None, "user_message_uuid": message,
+          "error": "authentication_failed", "is_api_error_message": True,
+          "message": {"id": "msg_signed_out", "role": "assistant", "model": "<synthetic>",
+                      "content": [{"type": "text", "text": "Not logged in"}]}})
+    emit({"type": "result", "subtype": "success", "is_error": True, "terminal_reason": "api_error",
+          "session_id": native, "uuid": str(uuid.uuid4()), "user_message_uuid": message,
+          "result": "Not logged in"})
+    assert not sys.stdin.read()
+    raise SystemExit(0)
 if Path("policy-refusal").exists():
     record("policy-refusal")
     emit({"type": "user", "session_id": native, "uuid": str(uuid.uuid4()),

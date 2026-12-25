@@ -2,7 +2,7 @@
 use super::reader::ReaderState;
 use crate::AppState;
 use orkestr_v2_contracts::DesktopBindingRequest;
-use orkestr_v2_store_sqlite::{DesktopCaller, Store, V1LeaseGrant};
+use orkestr_v2_store_sqlite::{DesktopCaller, NewLease, Store};
 use sha2::{Digest, Sha256};
 use std::io::Read;
 use std::path::{Path, PathBuf};
@@ -120,11 +120,9 @@ impl Case {
                 &conversation,
                 &prepared,
                 desk,
-                &V1LeaseGrant {
+                &NewLease {
                     lease_id: "synthetic".into(),
                     fencing_token: FENCE.into(),
-                    fencing_version: 1,
-                    expires_at: None,
                 },
                 600_000,
             )

@@ -1,22 +1,21 @@
-//! Desk view proxy for desks the host routes to Core: the desk's own web client and its
-//! WebSocket under the desk's `view` path of the API, for the owner's session or for a chat
-//! that holds the desk's live Core lease.
+//! Desk view proxy: the desk's own web client and its WebSocket under the desk's `view` path of
+//! the API, for the owner's session or for a chat that holds the desk's live lease.
 
 // Who may view:
 // - the owner, by browser session (the session cookie is scoped to the API prefix, so the desk
 //   client lives under it) or by machine bearer. A browser WebSocket must carry the configured
 //   Origin.
-// - a chat holding the desk's live Core lease: `x-orkestr-desktop-grant`, the conversation in
+// - a chat holding the desk's live lease: `x-orkestr-desktop-grant`, the conversation in
 //   `x-orkestr-conversation-id` and the lease's token in `x-orkestr-desktop-fencing-token`, with
 //   no cookie, bearer or Origin.
-// Credentials are checked before the switch, so a refused caller cannot tell how a desk is
-// routed. Anything else is refused before the desk is contacted. The upstream is always the desk's
-// loopback web port from the host's routing file; no client header chooses it, and no credential
-// header is forwarded. An open WebSocket is checked again every few seconds and closed when its
-// authorization ends: the desk leaves Core or changes port, the owner's session ends, or the
-// chat's lease is released, lost, idle, expired or taken over.
+// Credentials are checked first, so a refused caller cannot tell which desks exist. Anything
+// else is refused before the desk is contacted. The upstream is always the desk's loopback web
+// port from the host's desk service; no client header chooses it, and no credential header is
+// forwarded. An open WebSocket is checked again every few seconds and closed when its
+// authorization ends: the desk is gone or changed port, the owner's session ends, or the chat's
+// lease is released, lost, idle, expired or taken over.
 use crate::conversation_resources_http::conversation;
-use crate::desktop_authority::{Authority, IDLE_RELEASE_MS};
+use crate::desktop_host::{not_found, RECENT};
 use crate::desktop_http::{caller, idle_cutoff, Caller};
 use crate::*;
 use axum::extract::{Path, Request};
@@ -67,13 +66,6 @@ pub(crate) fn router() -> Router<AppState> {
         .route("/api/v2/desktops/{slug}/view", any(view))
         .route("/api/v2/desktops/{slug}/view/", any(view))
         .route("/api/v2/desktops/{slug}/view/{*rest}", any(view_rest))
-}
-
-/// The view path of a Core desk's client, relative to the app origin.
-pub(crate) fn view_url(slug: &str) -> String {
-    format!(
-        "/api/v2/desktops/{slug}/view/vnc.html?path=api/v2/desktops/{slug}/view/websockify&autoconnect=true&resize=remote"
-    )
 }
 
 enum Viewer {
@@ -130,15 +122,6 @@ async fn authorize(
     headers: &HeaderMap,
     websocket: bool,
 ) -> Result<(Viewer, u16), Error> {
-    // Credentials first: a refused caller gets the same answer for a Core desk, a V1 desk and
-    // an unknown one, so the switch is never revealed to it.
-    let routing = state.desk_routing.authority(slug);
-    let idle = match routing {
-        Ok(Authority::Core {
-            idle_release_ms, ..
-        }) => idle_release_ms,
-        _ => IDLE_RELEASE_MS,
-    };
     let viewer = if headers.contains_key(DESKTOP_GRANT_HEADER) {
         let Caller::Grant(grant) = caller(state, headers).await? else {
             return Err(unauthorized());
@@ -147,12 +130,12 @@ async fn authorize(
         let token = single(headers, FENCING_HEADER)?.to_owned();
         state
             .store
-            .core_desktop_lease_live(
+            .desktop_lease_live(
                 DesktopCaller::Grant(&grant),
                 &conversation,
                 slug,
                 &token,
-                idle_cutoff(idle),
+                idle_cutoff(),
             )
             .await
             .map_err(|_| denied())?;
@@ -175,23 +158,28 @@ async fn authorize(
         crate::owner(state, headers).await?;
         Viewer::Owner(headers.clone())
     };
-    match routing.map_err(|e| e.error())? {
-        Authority::Core { web_port, .. } => Ok((viewer, web_port)),
-        Authority::V1 => Err(not_found()),
+    let mut port = state.desktop_host.desk(slug, RECENT).await?.web_port;
+    if port.is_none() {
+        // It may have started since the last list.
+        port = state
+            .desktop_host
+            .desk(slug, Duration::ZERO)
+            .await?
+            .web_port;
     }
+    Ok((
+        viewer,
+        port.ok_or_else(|| bad_gateway("desktop_not_running"))?,
+    ))
 }
 
-/// An open view stays only while the desk is still a Core desk on the same port and the
-/// viewer's own authorization holds; a switch-back hands the desk's view to V1.
+/// An open view stays only while the desk keeps its port and the viewer's own authorization
+/// holds.
 async fn still_allowed(state: &AppState, slug: &str, viewer: &Viewer, port: u16) -> bool {
-    let idle = match state.desk_routing.authority(slug) {
-        Ok(Authority::Core {
-            web_port,
-            idle_release_ms,
-            ..
-        }) if web_port == port => idle_release_ms,
-        _ => return false,
-    };
+    if !matches!(state.desktop_host.desk(slug, RECENT).await, Ok(desk) if desk.web_port == Some(port))
+    {
+        return false;
+    }
     match viewer {
         Viewer::Owner(headers) => crate::owner(state, headers).await.is_ok(),
         Viewer::Holder {
@@ -200,12 +188,12 @@ async fn still_allowed(state: &AppState, slug: &str, viewer: &Viewer, port: u16)
             token,
         } => state
             .store
-            .core_desktop_lease_live(
+            .desktop_lease_live(
                 DesktopCaller::Grant(grant),
                 conversation,
                 slug,
                 token,
-                idle_cutoff(idle),
+                idle_cutoff(),
             )
             .await
             .is_ok(),
@@ -221,13 +209,6 @@ fn single<'a>(headers: &'a HeaderMap, name: &str) -> Result<&'a str, Error> {
     value.to_str().map_err(|_| denied())
 }
 
-fn not_found() -> Error {
-    Error(
-        StatusCode::NOT_FOUND,
-        "desktop_not_routed_to_core",
-        "This desk is not served here",
-    )
-}
 fn denied() -> Error {
     Error(
         StatusCode::FORBIDDEN,

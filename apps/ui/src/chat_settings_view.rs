@@ -321,7 +321,7 @@ fn Desktops(
         .and_then(|l| l.binding.as_ref())
         .map(|binding| binding.desktop_slugs.clone())
         .unwrap_or_default();
-    // All desks shared: the binding only names the V1 thread; slugs are optional.
+    // All desks shared: the binding only names the chat's thread; slugs are optional.
     let shared = list
         .read()
         .as_ref()

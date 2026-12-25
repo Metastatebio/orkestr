@@ -9,8 +9,8 @@
 //   desk-ensure.mjs [--slug <slug>] [--print-cdp | --target-json] [--budget-ms <ms>]
 //
 // Run INSIDE a desktop_lease.py hold (the held child, or a process it starts). The hold sets
-// ORKESTR_DESKTOP_SLUG, ORKESTR_DESKTOP_THREAD_ID and ORKESTR_DESKTOP_FENCING_VERSION; --slug,
-// when given, must equal ORKESTR_DESKTOP_SLUG. Starting a desk needs root; the read-only check of
+// ORKESTR_DESKTOP_SLUG, ORKESTR_DESKTOP_THREAD_ID and ORKESTR_DESKTOP_FENCING_TOKEN; --slug,
+// when given, must equal ORKESTR_DESKTOP_SLUG. Starting a desk needs the token and root; the read-only check of
 // a running desk works for any user.
 //
 //   1. While desk-idle-stop is in the middle of stopping this desk (its marker
@@ -20,16 +20,13 @@
 //   3. Otherwise the desk is started only if all of these hold:
 //      - it is a managed plain browser desk (type desktop, an Xvfb and a browser unit, no VM unit,
 //        start allowed) and not whatsapp-bridge or whatsapp-can-de-person;
-//      - the caller holds the desk's lease: the browser server's lease file shows an active lease
-//        on <slug> for ORKESTR_DESKTOP_THREAD_ID with ORKESTR_DESKTOP_FENCING_VERSION, or, for a
-//        desk the host
-//        routes to Core, Core's lease check confirms a live Core lease on <slug> for the hold's
-//        ORKESTR_DESKTOP_FENCING_TOKEN and version (the token is sent only to Core on loopback);
+//      - the caller holds the desk's lease: Core's lease check confirms a live lease on <slug> for
+//        the hold's ORKESTR_DESKTOP_FENCING_TOKEN (sent only to Core on loopback) and version;
 //      - it runs as root (systemd units).
 //      Then `browserctl start <slug>` once, and wait until CDP answers and `browserctl health`
 //      reports visual_ok. The whole run is bounded by --budget-ms (default 90 s).
 //
-// Leases are only read. Output and log: one JSON line, no grant or fencing token; the CDP URL only with
+// Output and log: one JSON line, no grant or fencing token; the CDP URL only with
 // --print-cdp (the desk tools use it; a chat does not need it). --target-json prints the shape of
 // `browserctl target` instead ({"ok", "session": {"slug", "cdp_ok", "cdp_url"}}, plus desk_start),
 // so a held-CDP rules template can swap `browserctl target "$ORKESTR_DESKTOP_SLUG"` for it.
@@ -50,7 +47,6 @@ export const EXCLUDED = new Set();
 export const DEFAULTS = {
   python: "/usr/bin/python3",
   browserctl: "/usr/local/bin/browserctl",
-  leasesFile: "/var/lib/orkestr/desktop-leases.json",
   coreUrl: "http://127.0.0.1:19822",
   coreTimeoutMs: 10_000,
   exclude: EXCLUDED,
@@ -90,20 +86,6 @@ export const cdpReady = (s, slug) => !!s && s.slug === slug && s.cdp_ok === true
 // visual_ok is only reported for desks that opt in to the framebuffer check (verify_framebuffer).
 export const visualReady = (s) => !!s && (s.visual_ok === true || (s.visual_ok === undefined && s.readiness === undefined));
 
-// The caller's own active lease: same desk, same V1 thread, same fencing version, not released or expired.
-export function heldLease(payload, { slug, thread, version, nowMs = Date.now() }) {
-  const leases = Array.isArray(payload?.desktopLeases) ? payload.desktopLeases : null;
-  if (!leases) return { ok: false, reason: "lease_state_unreadable" };
-  for (const l of leases) {
-    if (clean(l.desktopSlug || l.slug) !== slug || clean(l.threadId) !== thread || l.releasedAt) continue;
-    const exp = Date.parse(clean(l.expiresAt));
-    if (Number.isFinite(exp) && exp <= nowMs) continue;
-    if (version && Number(l.fencingVersion) !== Number(version)) continue;
-    return { ok: true };
-  }
-  return { ok: false, reason: "no_active_lease_for_caller" };
-}
-
 // desk-idle-stop's "stopping now" marker: present, its process alive, not stale.
 export function stopping(marker, { nowMs = Date.now(), staleMs = DEFAULTS.markerStaleMs, alive }) {
   if (!marker) return false;
@@ -134,8 +116,7 @@ export function realDeps(cfg = DEFAULTS) {
   };
   return {
     browserctl,
-    readLeases: () => JSON.parse(readFileSync(cfg.leasesFile, "utf8")),
-    // Core's lease check for a desk routed to Core: the hold's token is the only credential.
+    // Core's lease check: the hold's token is the only credential.
     checkCoreLease: async ({ slug, token, version }) => {
       if (!CORE_URL.test(cfg.coreUrl) || !TOKEN.test(token)) return { ok: false, reason: "core_lease_check_unconfigured" };
       try {
@@ -178,18 +159,10 @@ export async function ensureDesk({ slug, thread, version, token = "" }, deps, cf
   // 3. Only a plain browser desk, only under the caller's own lease.
   const can = startable(first.session, cfg.exclude || EXCLUDED);
   if (!can.ok) return res({ ok: false, error: "desk_start_refused", reason: can.reason });
-  let lease;
-  try { lease = heldLease(deps.readLeases(), { slug, thread, version, nowMs: deps.now() }); }
-  catch { lease = { ok: false, reason: "lease_state_unreadable" }; }
-  // Not V1's lease: a desk routed to Core is leased by Core, which confirms the hold's token.
-  if (!lease.ok && token && deps.checkCoreLease) {
-    const core = await deps.checkCoreLease({ slug, token, version });
-    if (core.ok) lease = { ok: true, authority: "core" };
-    else if (lease.reason === "lease_state_unreadable") lease = { ok: false, reason: core.reason };
-  }
+  const lease = await deps.checkCoreLease({ slug, token, version });
   if (!lease.ok) return res({ ok: false, error: "desk_start_refused", reason: lease.reason });
   if (deps.isRoot && !deps.isRoot()) return res({ ok: false, error: "desk_start_refused", reason: "not_root" });
-  const logged = (o) => { deps.log({ at: new Date(deps.now()).toISOString(), desk: slug, thread, fencing_version: version || null, lease_authority: lease.authority || "v1", status_before: clean(first.session.status), ...o }); return res(o); };
+  const logged = (o) => { deps.log({ at: new Date(deps.now()).toISOString(), desk: slug, thread, fencing_version: version || null, status_before: clean(first.session.status), ...o }); return res(o); };
   const started = await deps.browserctl(["start", slug], Math.min(60_000, Math.max(5_000, left())));
   if (!started.ok) return logged({ ok: false, started: true, error: "desk_start_failed", stage: "start", timed_out: started.timedOut || undefined });
   // 4. Wait (bounded) for CDP, then for the visual check.
@@ -227,13 +200,12 @@ function slugSet(text) {
   return new Set(String(text ?? "").split(/[,\n]/).map((x) => clean(x).toLowerCase()).filter(Boolean));
 }
 
-// The host's settings: deny-list and lease file. Same lease variable as desk.idle-stop.
+// The host's settings: deny-list and Core's loopback URL.
 export function autostartConfig(env = process.env, base = DEFAULTS) {
   const exclude = slugSet(env.ORKESTR_DESK_AUTOSTART_EXCLUDE);
   const file = clean(env.ORKESTR_DESK_AUTOSTART_EXCLUDE_FILE);
   if (file) for (const slug of slugSet(readFileSync(file, "utf8"))) exclude.add(slug);
-  return { ...base, exclude, leasesFile: clean(env.ORKESTR_DESK_IDLE_STOP_LEASES_FILE) || base.leasesFile,
-    coreUrl: clean(env.ORKESTR_DESK_AUTOSTART_CORE_URL) || base.coreUrl };
+  return { ...base, exclude, coreUrl: clean(env.ORKESTR_DESK_AUTOSTART_CORE_URL) || base.coreUrl };
 }
 
 export async function main(argv = process.argv.slice(2), env = process.env, deps = null, cfg = null) {

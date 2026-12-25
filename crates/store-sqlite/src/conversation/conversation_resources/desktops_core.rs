@@ -1,30 +1,22 @@
-//! Leases Core issues itself for desks the host routes to Core. Same rows, fences and desk
-//! reservations as brokered leases; the lease id starts with `core:` and Core owns expiry,
-//! idle release and the fencing version.
+//! The life of a desk lease after it is issued: heartbeat, expiry and idle release, and the
+//! checks that a token still holds a live lease.
 
-// A Core lease ends in four ways: the holder releases it, it passes its expiry, nobody
-// heartbeats it for the idle window (released the next time anyone asks for the desk or the
-// holder heartbeats), or a newer lease takes the desk after one of those. Every later call with
-// the old token is refused because the row it names is no longer active.
+// A lease ends in four ways: the holder releases it, it passes its expiry, nobody heartbeats it
+// for the idle window (released the next time anyone asks for the desk or the holder
+// heartbeats), or a newer lease takes the desk after one of those. Every later call with the old
+// token is refused because the row it names is no longer active.
 
-use super::desktop_sharing::shared;
-use super::desktops::{
-    binding, fence_hash, lease_of, lease_row, CoreLease, DesktopCaller, DesktopFence, LeaseSource,
-    PreparedAcquire,
-};
+use super::desktops::{fence_hash, lease_of, lease_row, reach, DesktopCaller, DesktopFence};
 use super::{now_ms, unavailable, ResourceError, Result};
 use crate::Store;
 use orkestr_v2_contracts::*;
 use sqlx::Row;
 
-const CORE_PREFIX: &str = "core:%";
-
 impl Store {
-    /// Ends the owner's active Core lease on `slug` (held by any conversation) whose last
+    /// Ends the owner's active lease on `slug` (held by any conversation) whose last
     /// heartbeat is older than `idle_before_ms`. True when a lease ended. Only a caller whose
     /// binding reaches the desk may do this (`desktop_binding_required`, `desktop_not_granted`).
-    /// A brokered lease is never touched: the older runtime decides those.
-    pub async fn release_idle_core_desktop_lease(
+    pub async fn release_idle_desktop_lease(
         &self,
         caller: DesktopCaller<'_>,
         conversation: &ConversationId,
@@ -35,20 +27,14 @@ impl Store {
             return Err(ResourceError::Invalid);
         }
         let (mut tx, owner) = self.desktop_scope(caller, conversation, true).await?;
-        let reach = binding(&mut tx, conversation)
-            .await?
-            .ok_or(ResourceError::Conflict("desktop_binding_required"))?;
-        if !reach.desktop_slugs.iter().any(|s| s == slug) && !shared(&mut tx, &owner).await? {
-            return Err(ResourceError::Conflict("desktop_not_granted"));
-        }
+        reach(&mut tx, &owner, conversation, slug).await?;
         let now = now_ms();
         let idle = sqlx::query(
             "SELECT row_sequence,conversation_id FROM desktop_leases
-             WHERE owner_id=? AND desktop_slug=? AND state='active' AND v1_lease_id LIKE ? AND heartbeat_at_ms<?",
+             WHERE owner_id=? AND desktop_slug=? AND state='active' AND heartbeat_at_ms<?",
         )
         .bind(owner.to_string())
         .bind(slug)
-        .bind(CORE_PREFIX)
         .bind(idle_before_ms)
         .fetch_optional(&mut *tx)
         .await
@@ -72,66 +58,43 @@ impl Store {
         Ok(true)
     }
 
-    /// Records a lease Core issued. Its fencing version is one past every version recorded for
-    /// the desk and past the lease's fence floor. Binding, sharing and desk reservations are
-    /// checked as for a brokered lease.
-    pub async fn record_core_desktop_acquired(
-        &self,
-        caller: DesktopCaller<'_>,
-        conversation: &ConversationId,
-        prepared: &PreparedAcquire,
-        slug: &str,
-        lease: CoreLease<'_>,
-        ttl_ms: u64,
-    ) -> Result<DesktopLeaseGranted> {
-        if !lease.lease_id.starts_with("core:") || lease.fence_floor < 0 {
-            return Err(ResourceError::Invalid);
-        }
-        self.record_lease(
-            caller,
-            conversation,
-            prepared,
-            slug,
-            LeaseSource::Core(lease),
-            ttl_ms,
-        )
-        .await
-    }
-
-    /// The highest fencing version recorded for each desk, from either authority, and whether a
-    /// Core lease is active on it. The host writes these as the fence floor when desks leave
-    /// Core, so the older runtime starts above them. Owner credential only.
-    pub async fn desktop_fences(
+    /// The owner's live leases by desk, for the desk list: the holding chat's name, the
+    /// expiry and the last heartbeat. A lease past its expiry or idle since `idle_before_ms`
+    /// is left out; the next acquire ends it. Owner credential only.
+    pub async fn owner_desktop_leases(
         &self,
         credential: &str,
         owner: &OwnerId,
-    ) -> Result<Vec<(String, i64, bool)>> {
+        idle_before_ms: i64,
+    ) -> Result<Vec<DesktopLeaseHolder>> {
         let mut tx = self.owner_only_scope(credential, owner, false).await?;
         let rows = sqlx::query(
-            "SELECT desktop_slug,max(fencing_version) AS highest,
-                    max(state='active' AND v1_lease_id LIKE 'core:%') AS core_active
-             FROM desktop_leases GROUP BY desktop_slug ORDER BY desktop_slug",
+            "SELECT l.desktop_slug,l.expires_at,coalesce(d.name,'another chat') AS chat
+             FROM desktop_leases l
+             LEFT JOIN conversation_directory d ON d.conversation_id=l.conversation_id AND d.owner_id=l.owner_id
+             WHERE l.owner_id=? AND l.state='active' AND l.expires_at_ms>? AND l.heartbeat_at_ms>=?",
         )
+        .bind(owner.to_string())
+        .bind(now_ms())
+        .bind(idle_before_ms)
         .fetch_all(&mut *tx)
         .await
         .map_err(unavailable)?;
         tx.commit().await.map_err(unavailable)?;
         Ok(rows
             .iter()
-            .map(|row| {
-                (
-                    row.get::<String, _>("desktop_slug"),
-                    row.get::<i64, _>("highest"),
-                    row.get::<i64, _>("core_active") == 1,
-                )
+            .map(|row| DesktopLeaseHolder {
+                desktop_slug: row.get("desktop_slug"),
+                chat: row.get("chat"),
+                expires_at: row.get("expires_at"),
             })
             .collect())
     }
 
-    /// The live Core lease on `slug` whose token is `fencing_token`, for a process that holds
+    /// The live lease on `slug` whose token is `fencing_token`, for a process that holds
     /// the token but no grant (a held desk tool's child). The token is the proof: it is
     /// 256 random bits shown only to the lease's acquirer.
-    pub async fn core_desktop_lease_by_token(
+    pub async fn desktop_lease_by_token(
         &self,
         slug: &str,
         fencing_token: &str,
@@ -142,11 +105,10 @@ impl Store {
         }
         let row = sqlx::query(
             "SELECT * FROM desktop_leases WHERE desktop_slug=? AND state='active' AND token_hash=?
-             AND v1_lease_id LIKE ? AND expires_at_ms>? AND heartbeat_at_ms>=?",
+             AND expires_at_ms>? AND heartbeat_at_ms>=?",
         )
         .bind(slug)
         .bind(fence_hash(fencing_token))
-        .bind(CORE_PREFIX)
         .bind(now_ms())
         .bind(idle_before_ms)
         .fetch_optional(&self.pool)
@@ -156,10 +118,10 @@ impl Store {
         lease_of(&row)
     }
 
-    /// Heartbeat of a Core lease, optionally moving its expiry to `extend_ttl_ms` from now. A
+    /// Heartbeat of a lease, optionally moving its expiry to `extend_ttl_ms` from now. A
     /// lease past its expiry or idle since `idle_before_ms` ends as lost instead and the call is
     /// refused with `desktop_lease_lost`.
-    pub async fn core_desktop_heartbeat(
+    pub async fn desktop_heartbeat(
         &self,
         caller: DesktopCaller<'_>,
         conversation: &ConversationId,
@@ -167,9 +129,6 @@ impl Store {
         idle_before_ms: i64,
         extend_ttl_ms: Option<u64>,
     ) -> Result<DesktopLeaseView> {
-        if !fence.v1_lease_id.starts_with("core:") {
-            return Err(ResourceError::Invalid);
-        }
         let (mut tx, owner) = self.desktop_scope(caller, conversation, true).await?;
         let now = now_ms();
         let row = sqlx::query(
@@ -244,9 +203,9 @@ impl Store {
         Ok(lease)
     }
 
-    /// The conversation's live Core lease on `slug` for this token: active, not expired and
+    /// The conversation's live lease on `slug` for this token: active, not expired and
     /// heartbeated since `idle_before_ms`. Anything else is refused (the view proxy's check).
-    pub async fn core_desktop_lease_live(
+    pub async fn desktop_lease_live(
         &self,
         caller: DesktopCaller<'_>,
         conversation: &ConversationId,
@@ -260,12 +219,11 @@ impl Store {
         let (mut tx, _) = self.desktop_scope(caller, conversation, false).await?;
         let row = sqlx::query(
             "SELECT * FROM desktop_leases WHERE conversation_id=? AND desktop_slug=? AND state='active'
-             AND token_hash=? AND v1_lease_id LIKE ? AND expires_at_ms>? AND heartbeat_at_ms>=?",
+             AND token_hash=? AND expires_at_ms>? AND heartbeat_at_ms>=?",
         )
         .bind(conversation.to_string())
         .bind(slug)
         .bind(fence_hash(fencing_token))
-        .bind(CORE_PREFIX)
         .bind(now_ms())
         .bind(idle_before_ms)
         .fetch_optional(&mut *tx)

@@ -35,35 +35,6 @@
    },
    "host_root": "ops/connector-files"
   },
-  "desk-attest": {
-   "capabilities": {
-    "desk.attest": {
-     "dir": "capabilities/desk/browser-desk/desk.attest",
-     "files": {
-      "orkestr-desk-attest": {
-       "host": "ops/desk-attest/orkestr-desk-attest",
-       "host_sha256": "fccbe6df7d289e898c68b4a8a23ec0ea215976297964b3b5c6abccd3414c99ce",
-       "product_sha256": "fccbe6df7d289e898c68b4a8a23ec0ea215976297964b3b5c6abccd3414c99ce",
-       "transform": "identity"
-      },
-      "tests/desk-attest.test.mjs": {
-       "host": "ops/desk-attest/tests/desk-attest.test.mjs",
-       "host_sha256": "de4376b66e3e6e3611d465ef951112f395c3c2b916e71b0db409e344330ba473",
-       "product_sha256": "de4376b66e3e6e3611d465ef951112f395c3c2b916e71b0db409e344330ba473",
-       "transform": "identity"
-      },
-      "tests/package.json": {
-       "host": "ops/desk-attest/tests/package.json",
-       "host_sha256": "21deeccf66c9cc304b65440867dbac04469cc47a0d225dcb99bed9f91c37400c",
-       "product_sha256": "21deeccf66c9cc304b65440867dbac04469cc47a0d225dcb99bed9f91c37400c",
-       "transform": "identity"
-      }
-     },
-     "kind": "watcher"
-    }
-   },
-   "host_root": "ops/desk-attest"
-  },
   "desk-autostart": {
    "capabilities": {
     "desk.autostart": {
@@ -72,13 +43,13 @@
       "desk-ensure.mjs": {
        "host": "ops/desk-autostart/desk-ensure.mjs",
        "host_sha256": "1240b7b738cda0c6d928a2de3f57bac3a3be15bc7872e8a07cd2866fc2c1803a",
-       "product_sha256": "0f3527cd99010fb9f89e44415be12f5c47a2629d796e6f388f462a64d28e1cdb",
+       "product_sha256": "8cbbd0117188d2374cf084192e45c611627645d4f481d1b286c84058b7ac86e2",
        "transform": "label-scrub"
       },
       "tests/desk-ensure.test.mjs": {
        "host": "ops/desk-autostart/tests/desk-ensure.test.mjs",
        "host_sha256": "210f57b26afacb61242ae3f1274c2027062aa87dde00e7320a62b77f9cc047b6",
-       "product_sha256": "f7cf61342ce8c78516e0fa60c160788f02e471392a50d449a422c37834ba5d4f",
+       "product_sha256": "a93c7a89714a83a1b7baceaa09a1480b5e1de7971af775dba73c459e5e7c22bc",
        "transform": "label-scrub"
       }
      },
@@ -94,20 +65,20 @@
      "files": {
       "desk-idle-stop.env.example": {
        "host": "ops/desk-idle-stop/desk-idle-stop.env.example",
-       "host_sha256": "04d6bfaee2b094988637626472792ced75c906212ffe2c52cc63a29a1120fda7",
-       "product_sha256": "9823e2e5fc5e4a437f0b74a599b88165a42b4c6cc54f8ae4c9477f630b7a2f63",
+       "host_sha256": "116b1c67147e233c439b093cff6ac5a572a37bbaaef26bc5c8461dbd1747d50b",
+       "product_sha256": "b40916ff652cf17d288b79ac4c4eeab1690bb72fd4874910273f76c09fa6dc6b",
        "transform": "label-scrub"
       },
       "desk-idle-stop.mjs": {
        "host": "ops/desk-idle-stop/desk-idle-stop.mjs",
        "host_sha256": "a31bbf264efe4961a30dc508b9579d66e2bcc1eaabbd7e79aacbcd62f0ae9f63",
-       "product_sha256": "56a3afc8c5c0f77d528b12139b6195c462060b4298c666e9018c3c077336c6cb",
+       "product_sha256": "be261cc6c03909bbd7a866ff4cb2db86a70a5ca578713161a149dbb8b8d2ee9b",
        "transform": "label-scrub"
       },
       "tests/desk-idle-stop.test.mjs": {
        "host": "ops/desk-idle-stop/tests/desk-idle-stop.test.mjs",
        "host_sha256": "e2736e35096a9409736707f55ef02d48e8ed98eb1762df32e5f6c1283c97ae25",
-       "product_sha256": "282f0b6e90e2c948da9939bc9ea69ebe4318e2fff820326457fdceee2a8c6083",
+       "product_sha256": "a645d602aba792210becb6dd208097a2bb5b5a4e2bf20aafc42c68be088376eb",
        "transform": "label-scrub"
       }
      },
@@ -124,13 +95,13 @@
       "desk-reserve.mjs": {
        "host": "ops/desk-reserve/desk-reserve.mjs",
        "host_sha256": "078be55aa47efea365cc1c37fbce892501b38311b79ef736cde4915dbad91a83",
-       "product_sha256": "dc5777c18674ca38e4ae303897d337749fb47bfc879e90dd711355f662a8f00b",
+       "product_sha256": "852789596f7a82fbb3b36973f7e8066299860dd717da24009b2a1e3ede7fd93b",
        "transform": "label-scrub"
       },
       "tests/desk-reserve.test.mjs": {
        "host": "ops/desk-reserve/tests/desk-reserve.test.mjs",
        "host_sha256": "bfa8fc1151e0a3345f9a56a167037bed323a11dad8e065e5b3dbf4fa8f5f9a08",
-       "product_sha256": "4528308049609d7e1b6fecb855cf84b1dc2462e5319d908d436b6cfa48ef7167",
+       "product_sha256": "23ec6fcb32d8ea1f0c4378af6f936fefc412ee0726eaed387dd73049511afa86",
        "transform": "label-scrub"
       }
      },
@@ -204,8 +175,8 @@
      "files": {
       "orkestr-v2-native-assets": {
        "host": "ops/native-assets/usr/local/sbin/orkestr-v2-native-assets",
-       "host_sha256": "dc6b639fce66b26cc972fb1ece3acde073329efe2616fad63da51f8ee7f4a154",
-       "product_sha256": "dc6b639fce66b26cc972fb1ece3acde073329efe2616fad63da51f8ee7f4a154",
+       "host_sha256": "377d1ea1bedff14d86343d76cfb018b467ff9dc60f01e5f5a5c70d231f0774e4",
+       "product_sha256": "377d1ea1bedff14d86343d76cfb018b467ff9dc60f01e5f5a5c70d231f0774e4",
        "transform": "identity"
       }
      },

@@ -72,9 +72,9 @@ requires the original provider event.
   previously admitted message in the same binding and preserves unavailable
   quotes. The original source row retains its participant even if the display
   label or alias grant later changes.
-- Ingress emits no mark-read command. A dispatcher must check
-  `whatsapp_read_eligible` with the effective global read setting and the
-  scoped consumed input. The global P2 setting is off.
+- Ingress emits no mark-read command. The leaf asks for `chat_signals` and
+  marks exactly the messages Core has admitted; see
+  [WhatsApp read receipts](../whatsapp-read-receipts.md).
 - Ledger recognizes a native owner task input from the admitted source row
   and exact Core destination. Legacy service credentials retain their
   existing authorization. Native footer-backed answer authority depends on

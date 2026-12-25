@@ -13,14 +13,8 @@ use std::io::Read;
 
 const MANIFEST: &str = "ORKESTR_V2_TASK_CENTER_ENROLLMENT_MANIFEST";
 const RESERVED_POOL: &str = "ORKESTR_V2_TASK_CENTER_RESERVED_POOL";
+const REQUIRED_RESERVED: &str = "ORKESTR_V2_TASK_CENTER_REQUIRED_RESERVED";
 const APPLY_ENABLED: &str = "ORKESTR_V2_TASK_CENTER_ENROLLMENT_APPLY";
-
-const REQUIRED_CANARIES: [Uuid; 4] = [
-    uuid::uuid!("c1d2cbc3-a976-4157-a50e-9d62a0066b62"),
-    uuid::uuid!("9a47181a-ecc4-4760-9df8-14128a9a8a4c"),
-    uuid::uuid!("23504e86-9b3b-4a02-8370-8ab29060518b"),
-    uuid::uuid!("69d48205-098b-4971-b7b6-5ad422372b28"),
-];
 
 pub(crate) fn router() -> Router<AppState> {
     Router::new()
@@ -40,10 +34,14 @@ struct ReservedPool {
 }
 
 impl ReservedPool {
-    fn validated(self) -> Option<BTreeSet<Uuid>> {
+    /// The pool counts only when it holds every chat the host requires, a list set apart
+    /// from the file, so that a shortened file opens no reserved chat to enrollment.
+    fn validated(self, required: &str) -> Option<BTreeSet<Uuid>> {
         let pool = self.conversations;
-        (!pool.contains(&Uuid::nil()) && REQUIRED_CANARIES.iter().all(|id| pool.contains(id)))
-            .then_some(pool)
+        let complete = required
+            .split(',')
+            .all(|id| Uuid::parse_str(id.trim()).is_ok_and(|id| pool.contains(&id)));
+        (complete && !pool.contains(&Uuid::nil())).then_some(pool)
     }
 }
 
@@ -63,7 +61,9 @@ fn read_json<T: DeserializeOwned>(var: &str) -> Option<T> {
 
 async fn rules() -> EnrollmentRules {
     tokio::task::spawn_blocking(|| EnrollmentRules {
-        reserved: read_json::<ReservedPool>(RESERVED_POOL).and_then(ReservedPool::validated),
+        reserved: read_json::<ReservedPool>(RESERVED_POOL)
+            .zip(std::env::var(REQUIRED_RESERVED).ok())
+            .and_then(|(pool, required)| pool.validated(&required)),
         classifications: read_json::<BTreeMap<Uuid, EnrollmentClassification>>(MANIFEST)
             .unwrap_or_default(),
     })
@@ -170,39 +170,22 @@ mod tests {
     use super::*;
 
     #[test]
-    fn reserved_pool_rejects_four_unrelated_ids() {
-        let conversations = (1..=4).map(Uuid::from_u128).collect();
-        assert!(ReservedPool { conversations }.validated().is_none());
-    }
-
-    #[test]
-    fn reserved_pool_rejects_each_missing_canary_even_with_four_ids() {
-        for missing in REQUIRED_CANARIES {
-            let mut conversations = BTreeSet::from(REQUIRED_CANARIES);
-            conversations.remove(&missing);
-            conversations.insert(Uuid::from_u128(1));
-            assert!(ReservedPool { conversations }.validated().is_none());
+    fn a_reserved_pool_counts_only_with_every_required_chat() {
+        let [nil, a, b, c] = [0, 1, 2, 3].map(Uuid::from_u128);
+        let validated = |pool: &[Uuid], required: &str| {
+            let conversations = pool.iter().copied().collect();
+            ReservedPool { conversations }.validated(required)
+        };
+        let required = format!("{a}, {b}");
+        assert_eq!(
+            validated(&[a, b, c], &required),
+            Some(BTreeSet::from([a, b, c]))
+        );
+        for pool in [&[][..], &[a][..], &[a, c][..], &[nil, a, b][..]] {
+            assert_eq!(validated(pool, &required), None);
         }
-    }
-
-    #[test]
-    fn reserved_pool_accepts_all_canaries_and_retains_extra_ids() {
-        let conversations = BTreeSet::from(REQUIRED_CANARIES);
-        assert_eq!(
-            ReservedPool {
-                conversations: conversations.clone()
-            }
-            .validated(),
-            Some(conversations.clone())
-        );
-        let mut conversations = conversations;
-        conversations.insert(Uuid::from_u128(1));
-        assert_eq!(
-            ReservedPool {
-                conversations: conversations.clone()
-            }
-            .validated(),
-            Some(conversations)
-        );
+        for required in ["", "not-an-id", &format!("{a},")] {
+            assert_eq!(validated(&[a, b], required), None);
+        }
     }
 }
