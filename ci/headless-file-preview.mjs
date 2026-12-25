@@ -171,5 +171,15 @@ if(process.argv[1]&&import.meta.url===pathToFileURL(process.argv[1]).href){
       assert.deepEqual(errors.filter(text=>!/default-src 'none'|style-src 'unsafe-inline'|img-src data:|'allow-scripts' permission is not set|(import\.css|background\.png)'/.test(text)),[],'no browser or content policy error');
       await page.close();await close();console.log(`File viewer: ${label} passed`);
     }
+    // An update replaces the parts while a page is open.
+    const {close,origin}=await serve(process.env.UI_BUNDLE_DIR,list),page=await browser.newPage();
+    await page.setRequestInterception(true);page.on('request',request=>/file_preview_view_/.test(request.url())?request.respond({status:404}):request.continue());
+    await page.goto(origin);await page.waitForFunction(()=>window.ready);
+    for(const name of ['Quarterly report.pdf','notes.md']){
+      await page.evaluate(name=>window.show(name),name);
+      await page.waitForFunction(()=>document.querySelector('.fp-message')?.textContent.includes('Orkestr was updated. Reload the page.'),{timeout:20000});
+    }
+    await Promise.all([page.waitForNavigation(),page.evaluate(()=>[...document.querySelectorAll('.fp-message button')].find(b=>b.textContent==='Reload').click())]);
+    await page.close();await close();console.log('File viewer: update passed');
   }finally{await browser.close();}
 }
