@@ -13,145 +13,62 @@ fn cut(forced: bool, cut_ms: i64) -> CutCandidate {
     }
 }
 
-fn record(source: char, expires_at_ms: i64) -> RecordedCut {
-    RecordedCut {
-        release_source: source.to_string().repeat(40),
-        expires_at_ms,
+fn record(expires_at_ms: i64) -> RecordedCut {
+    RecordedCut { expires_at_ms }
+}
+
+fn drain() -> DrainEpisode {
+    DrainEpisode {
+        since_ms: NOW - 10 * 60_000,
+        until_ms: NOW - 60_000,
     }
 }
 
 #[test]
-fn the_deployed_release_accepts_its_recorded_cut_however_slow_the_train_was() {
-    let deployed = "a".repeat(40);
-    // Cut three hours before this process started; the record has expired,
-    // so no resume can come and nothing waits.
+fn every_recorded_cut_is_accepted_whichever_release_made_it() {
+    // Three hours ago; the record has expired, so nothing waits for a resume.
     let slow = cut(false, NOW - 3 * HOUR);
-    let expired = record('a', NOW - 2 * HOUR);
+    for (expires_at_ms, resume_until_ms) in [
+        (NOW - 2 * HOUR, NOW - 2 * HOUR),
+        (NOW + HOUR, NOW + RESUME_WAIT_MS),
+    ] {
+        assert_eq!(
+            accept(&slow, Some(&record(expires_at_ms)), &[], NOW),
+            Some(Accepted {
+                resume_until_ms,
+                block_until_ms: NOW + RESUME_WAIT_MS,
+                until_ms: expires_at_ms + SLACK_MS,
+                cut_ms: NOW - 3 * HOUR,
+            })
+        );
+    }
+    // Long past its record: nothing.
+    let stale = record(NOW - SLACK_MS - 1);
+    assert_eq!(accept(&slow, Some(&stale), &[], NOW), None);
+    // No record (an operator's key that looks like a release's): never.
     assert_eq!(
-        accept(&slow, Some(&expired), Some(&deployed), &[], NOW),
-        Some(Accepted {
-            resume_until_ms: NOW - 2 * HOUR,
-            block_until_ms: NOW + RESUME_WAIT_MS,
-            until_ms: NOW - 2 * HOUR + SLACK_MS,
-        })
-    );
-    // A fresh record: its resume is awaited, at most RESUME_WAIT_MS.
-    let fresh = record('a', NOW + HOUR);
-    assert_eq!(
-        accept(
-            &cut(false, NOW - 60_000),
-            Some(&fresh),
-            Some(&deployed),
-            &[],
-            NOW
-        ),
-        Some(Accepted {
-            resume_until_ms: NOW + RESUME_WAIT_MS,
-            block_until_ms: NOW + RESUME_WAIT_MS,
-            until_ms: NOW + HOUR + SLACK_MS,
-        })
-    );
-    // A crash restart of the same build long after the release: nothing.
-    let stale = record('a', NOW - SLACK_MS - 1);
-    assert_eq!(
-        accept(
-            &cut(false, NOW - SLACK_MS - HOUR),
-            Some(&stale),
-            Some(&deployed),
-            &[],
-            NOW
-        ),
+        accept(&cut(false, NOW - 5 * 60_000), None, &[drain()], NOW),
         None
     );
-}
-
-#[test]
-fn another_releases_cut_or_an_unrecorded_one_is_not_this_updates() {
-    let deployed = "a".repeat(40);
-    let older = record('b', NOW + HOUR);
-    assert_eq!(
-        accept(
-            &cut(false, NOW - 60_000),
-            Some(&older),
-            Some(&deployed),
-            &[],
-            NOW
-        ),
-        None
-    );
-    // No record (an operator key that looks like a release's, an old train):
-    // never, not even inside a drain.
-    let drain = DrainEpisode {
-        since_ms: NOW - HOUR,
-        until_ms: NOW,
-    };
-    assert_eq!(
-        accept(
-            &cut(false, NOW - 60_000),
-            None,
-            Some(&deployed),
-            &[drain],
-            NOW
-        ),
-        None
-    );
-    // An unknown build source accepts nothing by source.
-    assert_eq!(
-        accept(&cut(false, NOW - 60_000), Some(&older), None, &[], NOW),
-        None
-    );
-}
-
-#[test]
-fn a_cut_under_the_drain_it_was_made_in_is_accepted_whatever_the_source() {
-    // An aborted train (drain removed in-process), or the drain the previous
-    // process was stopped in (a rollback, a crash during the drain).
-    let drain = DrainEpisode {
-        since_ms: NOW - 10 * 60_000,
-        until_ms: NOW - 60_000,
-    };
-    let other = record('b', NOW + HOUR);
-    let inside = cut(false, NOW - 5 * 60_000);
-    assert_eq!(
-        accept(&inside, Some(&other), None, &[drain], NOW),
-        Some(Accepted {
-            resume_until_ms: NOW + RESUME_WAIT_MS,
-            block_until_ms: NOW + RESUME_WAIT_MS,
-            until_ms: NOW + HOUR + SLACK_MS,
-        })
-    );
-    let before = cut(false, NOW - 11 * 60_000);
-    assert_eq!(accept(&before, Some(&other), None, &[drain], NOW), None);
-    let after = cut(false, NOW - 30_000);
-    assert_eq!(accept(&after, Some(&other), None, &[drain], NOW), None);
 }
 
 #[test]
 fn a_forced_release_counts_only_under_its_drain_and_awaits_no_resume() {
-    let drain = DrainEpisode {
-        since_ms: NOW - 10 * 60_000,
-        until_ms: NOW,
-    };
-    let deployed = "a".repeat(40);
+    let forced = cut(true, NOW - 5 * 60_000);
     assert_eq!(
-        accept(
-            &cut(true, NOW - 60_000),
-            None,
-            Some(&deployed),
-            &[drain],
-            NOW
-        ),
+        accept(&forced, None, &[drain()], NOW),
         Some(Accepted {
             resume_until_ms: 0,
             block_until_ms: NOW + RESUME_WAIT_MS,
             until_ms: NOW + SLACK_MS,
+            cut_ms: NOW - 5 * 60_000,
         })
     );
-    // A crash restart outside any drain: nothing.
-    assert_eq!(
-        accept(&cut(true, NOW - 60_000), None, Some(&deployed), &[], NOW),
-        None
-    );
+    // Outside any drain, or before and after this one: nothing.
+    assert_eq!(accept(&forced, None, &[], NOW), None);
+    for at in [NOW - 11 * 60_000, NOW - 30_000] {
+        assert_eq!(accept(&cut(true, at), None, &[drain()], NOW), None);
+    }
 }
 
 #[test]
@@ -171,6 +88,7 @@ async fn the_ledger_pass_sees_the_accepted_cuts_until_they_are_dropped() {
         resume_until_ms: NOW + 60_000,
         block_until_ms: NOW + RESUME_WAIT_MS,
         until_ms: NOW + HOUR,
+        cut_ms: NOW,
     };
     releases.accept_for_tests("live", live);
     releases.accept_for_tests(
@@ -223,6 +141,7 @@ async fn the_timer_controller_hands_the_accepted_cuts_to_the_ledger_pass() {
             resume_until_ms: NOW,
             block_until_ms: NOW,
             until_ms: NOW + HOUR,
+            cut_ms: NOW,
         },
     );
     // The controller start_timers builds for a supervisor lifecycle: each
@@ -271,7 +190,7 @@ async fn a_recorded_cut_turn_is_taken_on_until_its_deadline() {
         "INSERT INTO production_runs(id,context_id,incarnation_id,owner_id,conversation_id,session_id,
            native_session_id,provider_kind,binding_generation,message_id,event_id,scope_sequence,claim_generation,
            request_key,input_digest,lease_generation,dispatch_fence,lease_deadline_ms,attempt,state,dispatch_state)
-         VALUES(?3,'','',?1,?2,'','','codex',1,'message','input',1,1,'','',1,1,0,1,'interrupted','')",
+         VALUES(?3,'','',?1,?2,'','','codex',1,'message','input',1,1,'','',1,1,0,1,'cancel_requested','')",
         "INSERT INTO production_cancellations(run_id,event_id,request_key,lease_generation,dispatch_fence,
            lease_deadline_ms,receipt_state,inflight_status,request_revision)
          VALUES(?3,'cut','release-synthetic',1,1,0,'','',1)",
@@ -298,27 +217,28 @@ async fn a_recorded_cut_turn_is_taken_on_until_its_deadline() {
     let records = ReleaseInterruptions::bind_for_tests(&dir);
     let releases = CutReleases::default();
     let turns = || releases.state.lock().unwrap().turns.len();
-    for (records, source, taken) in [
-        (None, &source, 0),                   // No Root record, no grant.
-        (Some(&records), &"b".repeat(40), 0), // Another release's cut.
-        (Some(&records), &source, 1),
-    ] {
+    let chat = ConversationId(conversation);
+    // No Root record, no grant.
+    for (records, taken) in [(None, 0), (Some(&records), 1)] {
         releases
-            .accept_turns(&store, records, Some(source), &[], (None, now), now)
+            .accept_turns(&store, records, &[], (None, now), now)
             .await;
         assert_eq!(turns(), taken);
+        assert_eq!(releases.awaits_turn(&chat), taken == 1);
     }
+    assert!(!releases.awaits_turn(&ConversationId(uuid::Uuid::new_v4())));
     assert_eq!(
         releases.state.lock().unwrap().turns[0]
-            .0
+            .grant
             .provider_generation,
         3
     );
-    // Its binding is not released yet: tried again until the deadline.
+    // Its run has not ended yet: tried again until the deadline, then its
+    // chat waits no longer.
     assert_eq!(releases.pass(&store, now).await, 0);
     assert_eq!(turns(), 1);
-    assert_eq!(releases.pass(&store, now + RESUME_WAIT_MS).await, 0);
-    assert_eq!(turns(), 0);
+    assert_eq!(releases.pass(&store, now + RESUME_WAIT_MS).await, 1);
+    assert!(!releases.awaits_turn(&chat));
     store.close().await;
     let _ = std::fs::remove_dir_all(&root);
 }

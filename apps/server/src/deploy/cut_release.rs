@@ -4,19 +4,17 @@
 // (`Store::cut_release_candidates`). This process accepts a candidate as the update's cut only
 // with one of these anchors:
 //
-// - startup: Root recorded the cut run as interrupted by the release that deployed the source
-//   this process runs (`release_source`, read from the Root record, expired or not: a slow
-//   train still counts);
-// - a deploy drain the cut was made under: the drain the previous process was stopped in
-//   (startup), or a drain that ended while this process lives (an aborted train, released
-//   before admission resumes). A `release-…` cut still needs its Root record there; a
-//   `forced-release…` cut has none.
+// - a `release-…` cut: its Root record names the run. Which release it was does not matter:
+//   after a second release or a rollback this process still owes the first one's inputs;
+// - a `forced-release…` cut has no record: the deploy drain it was made under, which the
+//   previous process was stopped in (startup) or which ended while this process lives.
 //
-// Deadline, budget, shutdown, runtime and operator (`lead-…`) cuts are never candidates, an
-// older cut has no anchor, and a crash restart outside a drain accepts nothing: their holds
-// stay.
+// Deadline, budget, shutdown, runtime and operator (`lead-…`) cuts are never candidates, and
+// a cut long past its record's expiry is not taken on: their holds stay.
 //
-// Ordering: a recorded cut's turn resumes once. Until a later Deep turn of the conversation
+// Ordering: a recorded cut's turn resumes once per cut. Until its continuation is queued, the
+// WhatsApp recovery has decided against one, or the wait is over, nothing else starts in its chat (`awaits_turn`): the continuation
+// takes the first place and the session, then come the held inputs and the new ones. Until a later Deep turn of the conversation
 // was admitted (that resume, or a newer message), at most [`RESUME_WAIT_MS`] and never past
 // the record's expiry, the cut's held inputs stay held and are parked: the window dispatcher
 // skips their queued intents instead of withdrawing them. Then they are released in queue
@@ -59,15 +57,22 @@ pub(crate) struct Accepted {
     pub block_until_ms: i64,
     /// When this process stops working on the cut at all.
     pub until_ms: i64,
+    /// When the cut was made: an older cut's inputs come first.
+    pub cut_ms: i64,
 }
 
-/// Whether `cut` is the update's cut (see the module notes). `record`: the
-/// Root record of its run; `source`: the source this process runs (startup
-/// only); `episodes`: the drains that may contain it.
+/// A cut turn that has to go on before anything else of its chat.
+struct Turn {
+    conversation: String,
+    grant: ReleasedContinuation,
+    until_ms: i64,
+}
+
+/// Whether `cut` is an update's cut (see the module notes). `record`: the
+/// Root record of its run; `episodes`: the drains that may contain it.
 pub(crate) fn accept(
     cut: &CutCandidate,
     record: Option<&RecordedCut>,
-    source: Option<&str>,
     episodes: &[DrainEpisode],
     now_ms: i64,
 ) -> Option<Accepted> {
@@ -80,17 +85,17 @@ pub(crate) fn accept(
             resume_until_ms: 0,
             block_until_ms,
             until_ms: now_ms.saturating_add(SLACK_MS),
+            cut_ms: cut.cut_ms,
         });
     }
     let record = record?;
-    let deployed = source.is_some_and(|source| source == record.release_source);
-    // A crash restart of the same build long after its release accepts
-    // nothing: the record's expiry plus the slack bounds the cut's life.
+    // The record's expiry plus the slack bounds the cut's life.
     let until_ms = record.expires_at_ms.saturating_add(SLACK_MS);
-    ((deployed || drained) && now_ms <= until_ms).then(|| Accepted {
+    (now_ms <= until_ms).then(|| Accepted {
         resume_until_ms: record.expires_at_ms.min(block_until_ms),
         block_until_ms,
         until_ms,
+        cut_ms: cut.cut_ms,
     })
 }
 
@@ -111,9 +116,9 @@ struct State {
     /// Parked input event -> its cut.
     parked: HashMap<String, String>,
     retries: HashMap<String, Retry>,
-    /// Cut runs Core continues itself, with the grant of their Root record and
-    /// until when (unix ms) it tries.
-    turns: Vec<(ReleasedContinuation, i64)>,
+    /// Cut turns without a continuation yet, with the grant of their Root
+    /// record and until when (unix ms) their chats wait for it.
+    turns: Vec<Turn>,
     /// (cut, input) blocks already logged.
     blocked: HashSet<(String, String)>,
 }
@@ -131,6 +136,16 @@ impl CutReleases {
         self.state
             .lock()
             .is_ok_and(|state| state.parked.contains_key(event))
+    }
+
+    /// Whether a cut turn of this chat still has to go on first.
+    pub fn awaits_turn(&self, conversation: &ConversationId) -> bool {
+        self.state.lock().is_ok_and(|state| {
+            !state.turns.is_empty() && {
+                let id = conversation.to_string();
+                state.turns.iter().any(|turn| turn.conversation == id)
+            }
+        })
     }
 
     /// The Stop boundaries of the cuts this process accepted and still works
@@ -154,6 +169,23 @@ impl CutReleases {
             .insert(cut.into(), accepted);
     }
 
+    /// Test-only: a cut turn of this chat has no continuation yet.
+    #[cfg(test)]
+    pub(crate) fn await_turn_for_tests(&self, conversation: &ConversationId, waits: bool) {
+        let mut state = self.state.lock().unwrap();
+        state.turns.clear();
+        if waits {
+            state.turns.push(Turn {
+                conversation: conversation.to_string(),
+                grant: ReleasedContinuation {
+                    source_run_id: RunId(uuid::Uuid::new_v4()),
+                    provider_generation: 0,
+                },
+                until_ms: i64::MAX,
+            });
+        }
+    }
+
     /// Test-only: park `event` for `cut`, as a pass awaiting the resume does.
     #[cfg(test)]
     pub(crate) fn park_for_tests(&self, event: &str, cut: &str) {
@@ -170,7 +202,6 @@ impl CutReleases {
         &self,
         store: &Store,
         records: Option<&ReleaseInterruptions>,
-        source: Option<&str>,
         episodes: &[DrainEpisode],
         (since_ms, before_ms): (Option<i64>, i64),
         now_ms: i64,
@@ -192,7 +223,7 @@ impl CutReleases {
             } else {
                 record_of(records, cut)
             };
-            let Some(decision) = accept(cut, record.as_ref(), source, episodes, now_ms) else {
+            let Some(decision) = accept(cut, record.as_ref(), episodes, now_ms) else {
                 continue;
             };
             let Ok(mut state) = self.state.lock() else {
@@ -217,13 +248,12 @@ impl CutReleases {
         accepted
     }
 
-    /// Take on the cut turns of `[since_ms, before_ms)` that no sender brings
-    /// back (`Store::cut_turn_candidates`), by the same rule as their holds.
+    /// Take on the cut turns of `[since_ms, before_ms)`
+    /// (`Store::cut_turn_candidates`), by the same rule as their holds.
     async fn accept_turns(
         &self,
         store: &Store,
         records: Option<&ReleaseInterruptions>,
-        source: Option<&str>,
         episodes: &[DrainEpisode],
         (since_ms, before_ms): (Option<i64>, i64),
         now_ms: i64,
@@ -241,7 +271,7 @@ impl CutReleases {
         };
         for cut in &turns {
             let record = record_of(Some(records), cut);
-            let Some(decision) = accept(cut, record.as_ref(), source, episodes, now_ms) else {
+            let Some(decision) = accept(cut, record.as_ref(), episodes, now_ms) else {
                 continue;
             };
             let (Ok(conversation), Ok(run)) = (cut.conversation_id.parse(), cut.run_id.parse())
@@ -251,46 +281,57 @@ impl CutReleases {
             // None: the record has expired.
             if let Some(grant) = records.grant(&ConversationId(conversation), &RunId(run), now_ms) {
                 if let Ok(mut state) = self.state.lock() {
-                    state.turns.push((grant, decision.resume_until_ms));
+                    state.turns.push(Turn {
+                        conversation: conversation.to_string(),
+                        grant,
+                        until_ms: decision.resume_until_ms,
+                    });
                 }
             }
         }
     }
 
-    /// Continue the accepted cut turns, each once. Returns how many it queued.
+    /// Continue the accepted cut turns, each once. Returns how many chats need
+    /// not wait for one any more.
     async fn continue_turns(&self, store: &Store, now_ms: i64) -> usize {
-        let turns = self
+        // Their chats keep waiting while this pass works on them.
+        let turns: Vec<_> = self
             .state
             .lock()
-            .map(|mut state| std::mem::take(&mut state.turns))
+            .map(|state| {
+                let turns = state.turns.iter();
+                turns.map(|t| (t.grant.clone(), t.until_ms)).collect()
+            })
             .unwrap_or_default();
-        let (mut queued, mut later) = (0, Vec::new());
+        let mut settled = Vec::new();
         for (grant, until_ms) in turns {
             let run = grant.source_run_id.clone();
             match store.continue_cut_turn(&grant).await {
                 Ok(CutTurn::Continued(message)) => {
-                    queued += 1;
                     eprintln!("orkestr-v2-server cut_turn_continued run={run} message={message}");
                 }
                 Ok(CutTurn::Over) => {
-                    eprintln!("orkestr-v2-server cut_turn_not_needed run={run}: a later turn has it, or the owner stopped it");
+                    eprintln!("orkestr-v2-server cut_turn_settled run={run}: its continuation or a later turn has the session, or the owner stopped it");
                 }
                 answer if now_ms >= until_ms => {
                     eprintln!(
                         "ALERT orkestr-v2-server cut_turn_not_continued run={run} last={answer:?}"
                     );
                 }
-                _ => later.push((grant, until_ms)),
+                _ => continue,
             }
+            settled.push(run);
         }
         if let Ok(mut state) = self.state.lock() {
-            state.turns.extend(later);
+            state
+                .turns
+                .retain(|turn| !settled.contains(&turn.grant.source_run_id));
         }
-        queued
+        settled.len()
     }
 
     /// One pass over every accepted cut: its turn first, then its held inputs.
-    /// Returns how many inputs it queued or released.
+    /// Returns how many chats or inputs may go on (the dispatcher looks again).
     pub async fn pass(&self, store: &Store, now_ms: i64) -> usize {
         let queued = self.continue_turns(store, now_ms).await;
         let (cuts, skip) = match self.state.lock() {
@@ -310,6 +351,8 @@ impl CutReleases {
             Err(_) => return queued,
         };
         let mut total = queued;
+        let mut cuts = cuts;
+        cuts.sort_by_key(|(_, accepted)| accepted.cut_ms);
         for (cut, accepted) in cuts {
             if now_ms > accepted.until_ms {
                 self.drop_cut(&cut);
@@ -418,15 +461,11 @@ impl crate::AppState {
     /// this process lives. Returns the shared state for the observer's ticks.
     pub async fn start_cut_release(&self, started_ms: i64) -> Arc<CutReleases> {
         let releases = self.cut_releases.clone();
-        let source = crate::build_identity::identity()["source_commit"]
-            .as_str()
-            .map(str::to_owned);
         let previous = self.deploy_drain.take_previous_episode();
         releases
             .accept_from(
                 &self.store,
                 self.release_interruptions.as_deref(),
-                source.as_deref(),
                 previous.as_slice(),
                 (None, started_ms),
                 started_ms,
@@ -436,7 +475,6 @@ impl crate::AppState {
             .accept_turns(
                 &self.store,
                 self.release_interruptions.as_deref(),
-                source.as_deref(),
                 previous.as_slice(),
                 (None, started_ms),
                 started_ms,
@@ -463,7 +501,6 @@ impl crate::AppState {
                         .accept_from(
                             &store,
                             records.as_deref(),
-                            None,
                             &[episode],
                             (Some(episode.since_ms), episode.until_ms.saturating_add(1)),
                             now,
@@ -473,7 +510,6 @@ impl crate::AppState {
                         .accept_turns(
                             &store,
                             records.as_deref(),
-                            None,
                             &[episode],
                             (Some(episode.since_ms), episode.until_ms.saturating_add(1)),
                             now,

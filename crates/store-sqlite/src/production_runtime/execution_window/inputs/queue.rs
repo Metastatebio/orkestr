@@ -459,7 +459,7 @@ pub(crate) async fn enqueue_trusted_intent(
         .bind(input.input_message_id.to_string()).bind(input.input_event_id.to_string())
         .bind(&input.input_request_key).bind(clock)
         .execute(&mut *tx).await.map_err(db)?;
-    Ok(())
+    super::keep_order(tx, &conversation.to_string()).await
 }
 
 pub(super) async fn ensure_queue_capacity(

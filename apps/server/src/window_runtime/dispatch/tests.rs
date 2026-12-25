@@ -794,6 +794,44 @@ async fn a_parked_cut_hold_keeps_its_intent_while_the_next_input_runs() {
     controller.queue.close().await;
 }
 
+/// A message sent during or right after an update stays behind the turn the
+/// update cut: it would take the session its continuation needs.
+#[tokio::test]
+async fn nothing_starts_in_a_chat_whose_cut_turn_has_no_continuation_yet() {
+    let f = fixture().await;
+    let (cut, other) = (f.conversation("cut").await, f.conversation("other").await);
+    let during = f.request(&cut, "during").await;
+    f.store
+        .enqueue_execution_window_authenticated(BROWSER, &cut, &during)
+        .await
+        .unwrap();
+    let releases = Arc::new(crate::cut_release::CutReleases::default());
+    releases.await_turn_for_tests(&cut, true);
+    let controller = f.controller(8).with_cut_releases(releases.clone());
+    controller.queue.swept.store(true, Ordering::Release);
+    controller.drain_locked(BROWSER).await;
+    let after = f.request(&cut, "after").await;
+    assert!(matches!(
+        controller
+            .process(BROWSER, &f.owner, &cut, &after)
+            .await
+            .unwrap(),
+        WindowOutcome::Queued(_)
+    ));
+    assert_eq!(f.windows(&cut).await, 0);
+    // Other chats go on, and so does this one once the wait is over.
+    let free = f.request(&other, "free").await;
+    controller
+        .process(BROWSER, &f.owner, &other, &free)
+        .await
+        .unwrap();
+    assert_eq!(f.windows(&other).await, 1);
+    releases.await_turn_for_tests(&cut, false);
+    controller.drain_locked(BROWSER).await;
+    assert_eq!(f.windows(&cut).await, 1);
+    controller.queue.close().await;
+}
+
 #[tokio::test]
 async fn restart_sweep_reconciles_every_orphaned_window_and_frees_capacity() {
     let f = fixture().await;

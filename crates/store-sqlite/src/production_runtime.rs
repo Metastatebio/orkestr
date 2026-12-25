@@ -134,6 +134,7 @@ pub(crate) mod cut_release;
 mod cut_release_note;
 #[path = "production_runtime/release_cut/cut_turn.rs"]
 pub(crate) mod cut_turn;
+pub(crate) use cut_turn::continues_revoked_firing;
 pub use cut_turn::CutTurn;
 #[path = "production_runtime/fencing/fence.rs"]
 mod fence;

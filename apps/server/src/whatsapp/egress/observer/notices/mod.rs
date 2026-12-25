@@ -31,6 +31,8 @@ use orkestr_v2_store_sqlite::whatsapp_egress::EXPIRED_RETIREMENT;
 use serde_json::json;
 use std::collections::{BTreeMap, BTreeSet};
 
+/// Inputs one pass lists.
+const INPUTS_PAGE: u16 = 50;
 /// Journal pages one observation reads (`worker.OBSERVE_PAGES`).
 const OBSERVE_PAGES: usize = 20;
 /// How long a message waits for a turn that nothing but Core holds up before
@@ -62,6 +64,8 @@ pub struct State {
     pub rows: Vec<InputState>,
     /// The last listed input sequence.
     pub after_sequence: i64,
+    /// The last listing reached the newest input.
+    pub listed: bool,
     pub local_after: i64,
     pub local_inputs: BTreeMap<String, orkestr_v2_store_sqlite::whatsapp_egress::LocalInput>,
     /// The chat language memory (`notices.remember`).
@@ -75,6 +79,17 @@ pub struct State {
 }
 
 impl State {
+    /// The inputs not closed yet, once every input was listed.
+    pub(super) fn open_inputs(&self) -> Option<Vec<String>> {
+        self.listed.then(|| {
+            self.rows
+                .iter()
+                .filter(|row| row.phase != "completed")
+                .map(|row| row.remote_id.clone())
+                .collect()
+        })
+    }
+
     /// The caller admitted `input` again: Core's receipt and, when known,
     /// the window it was admitted to.
     pub fn admitted(
@@ -341,8 +356,9 @@ async fn discover<V: CoreView>(pass: &Pass<'_, V>, state: &mut State) -> Result<
     let after = state
         .after_sequence
         .max(pass.binding.policy.switched_sequence);
-    let page = pass.view.whatsapp_inputs(after, 50).await?;
+    let page = pass.view.whatsapp_inputs(after, INPUTS_PAGE).await?;
     let inputs = page["inputs"].as_array().cloned().unwrap_or_default();
+    state.listed = inputs.len() < INPUTS_PAGE as usize;
     let current = pass.view.window().await.ok().flatten();
     for input in inputs {
         let (Some(message), Some(event), Some(sequence)) = (

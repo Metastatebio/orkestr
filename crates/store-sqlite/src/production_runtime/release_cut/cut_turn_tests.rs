@@ -3,7 +3,7 @@ use super::super::ledger_fixture::{Cut, LedgerCase};
 use super::*;
 use crate::source_context::ReleasedContinuation;
 use orkestr_v2_application::IntakeStore;
-use orkestr_v2_contracts::RunId;
+use orkestr_v2_contracts::{InputAuthor, MessageRequest, RunId};
 
 fn release_key(run: Uuid) -> String {
     format!("release-0123456789ab-{run}")
@@ -171,8 +171,9 @@ async fn a_whatsapp_message_is_left_to_the_whatsapp_recovery() {
     case.start_turn(&c, "turn-1").await;
     let (run, _) = case.running_run(&c).await;
     case.stop_turn(&c, &release_key(run), Cut::Guarded).await;
-    assert!(candidates(&case).await.is_empty());
-    assert_eq!(go(&case, run).await, CutTurn::Over);
+    // Its chat waits for that continuation; Core admits none itself.
+    assert_eq!(candidates(&case).await, [run.to_string()]);
+    assert_eq!(go(&case, run).await, CutTurn::NotYet);
     case.finish().await;
 }
 
@@ -196,4 +197,180 @@ async fn a_newer_turn_or_another_provider_generation_ends_the_right_to_continue(
     assert!(!state(&case, &c, input).await.cut);
     assert_eq!(go(&case, run).await, CutTurn::Over);
     case.finish().await;
+}
+
+/// Two releases on one day: a note's turn goes on after both.
+#[tokio::test]
+async fn a_note_whose_continuation_is_cut_as_well_continues_again() {
+    let case = LedgerCase::new().await;
+    let c = case.conversation("Cut").await;
+    let note = case
+        .message(&c, "note", "Says note", Some(InputAuthor::V1Agent), true)
+        .await;
+    for turn in ["turn-1", "turn-2", "turn-3"] {
+        case.start_turn(&c, turn).await;
+        let (run, _) = case.running_run(&c).await;
+        case.stop_turn(&c, &release_key(run), Cut::Guarded).await;
+        assert!(matches!(go(&case, run).await, CutTurn::Continued(_)));
+        assert_eq!(go(&case, run).await, CutTurn::Over);
+    }
+    assert_eq!(state(&case, &c, note).await.runs.len(), 3);
+    case.finish().await;
+}
+
+/// Core admits the recovery's continuation of a WhatsApp turn after every cut.
+#[tokio::test]
+async fn a_whatsapp_turn_may_continue_after_every_release_that_cuts_it() {
+    let case = LedgerCase::new().await;
+    let c = case.conversation("Cut").await;
+    let key = format!("{INGRESS_REQUEST_PREFIX}synthetic");
+    let root = case.message(&c, &key, "Says hello", None, true).await;
+    for turn in ["turn-1", "turn-2", "turn-3"] {
+        case.start_turn(&c, turn).await;
+        let (run, _) = case.running_run(&c).await;
+        case.stop_turn(&c, &release_key(run), Cut::Guarded).await;
+        assert_eq!(go(&case, run).await, CutTurn::NotYet);
+        let request = MessageRequest {
+            client_message_id: format!("{READMIT_REQUEST_PREFIX}{root}:{run}"),
+            text: "Says hello, continued".into(),
+            reply_to: None,
+            expected_provider_generation: Some(0),
+            continuation_source_run_id: Some(RunId(run)),
+            author: None,
+            owner_input_source: None,
+            retry_of: None,
+            local_origin: None,
+            whatsapp_ledger_reply: None,
+        };
+        let admitted = case
+            .store()
+            .admit_message_request(case.token(), case.owner(), &c, request, Some(&grant(run)))
+            .await
+            .unwrap();
+        assert!(!admitted.duplicate, "{turn}");
+        assert_eq!(go(&case, run).await, CutTurn::Over);
+    }
+    case.finish().await;
+}
+
+/// A crash before the Stop was confirmed: admitted now, the continuation would
+/// be fenced once the run ends, and its key would allow no other.
+#[tokio::test]
+async fn a_turn_whose_stop_is_not_confirmed_waits_until_it_has_ended() {
+    let case = LedgerCase::new().await;
+    let c = case.conversation("Cut").await;
+    case.running_turn(&c, "turn-1").await;
+    let (run, _) = case.running_run(&c).await;
+    case.stop_turn(&c, &release_key(run), Cut::Guarded).await;
+    let set = |state: &'static str, binding: &'static str, step: i64| {
+        let pool = case.store().pool.clone();
+        async move {
+            sqlx::query("UPDATE production_runs SET state=? WHERE id=?")
+                .bind(state)
+                .bind(run.to_string())
+                .execute(&pool)
+                .await
+                .unwrap();
+            sqlx::query("UPDATE session_bindings SET state=?,generation=generation+? WHERE id=(SELECT session_id FROM production_runs WHERE id=?)")
+                .bind(binding)
+                .bind(step)
+                .bind(run.to_string())
+                .execute(&pool)
+                .await
+                .unwrap();
+        }
+    };
+    set("cancel_requested", "busy", -1).await;
+    assert_eq!(go(&case, run).await, CutTurn::NotYet);
+    set("cancelled", "ready", 1).await;
+    assert!(matches!(go(&case, run).await, CutTurn::Continued(_)));
+    case.finish().await;
+}
+
+/// The owner turns the timer off, or off and on again, before or after the
+/// continuation is queued.
+#[tokio::test]
+async fn a_continuation_of_a_timer_turned_off_never_starts() {
+    for change in [
+        "UPDATE dormant_timers SET state='disabled',next_due_ms=NULL",
+        "UPDATE dormant_timer_claims SET cancelled=1",
+    ] {
+        for queued in [false, true] {
+            let case = LedgerCase::new().await;
+            let (c, _, run) = timer_turn(&case).await;
+            case.stop_turn(&c, &release_key(run), Cut::Guarded).await;
+            let mut message = None;
+            if queued {
+                let CutTurn::Continued(admitted) = go(&case, run).await else {
+                    panic!("not continued");
+                };
+                message = Some(admitted);
+            }
+            sqlx::query(change)
+                .execute(&case.store().pool)
+                .await
+                .unwrap();
+            assert_eq!(go(&case, run).await, CutTurn::Over, "{change}");
+            if let Some(message) = message {
+                let mut tx = case.store().pool.begin().await.unwrap();
+                let refused =
+                    crate::source_continuation::validate(&mut tx, case.owner(), &c, &message).await;
+                assert!(
+                    matches!(refused, Err(StoreError::ProviderGenerationMismatch)),
+                    "{change}"
+                );
+            }
+            case.finish().await;
+        }
+    }
+}
+
+/// An owner message sent during the update keeps its place behind it.
+#[tokio::test]
+async fn the_continuation_stands_before_everything_else_its_chat_waits_for() {
+    let case = LedgerCase::new().await;
+    let c = case.conversation("Cut").await;
+    case.running_turn(&c, "turn-1").await;
+    let (run, _) = case.running_run(&c).await;
+    case.stop_turn(&c, &release_key(run), Cut::Guarded).await;
+    let newer = case.message(&c, "newer", "Says more", None, true).await;
+    let CutTurn::Continued(message) = go(&case, run).await else {
+        panic!("not continued");
+    };
+    let queued: Vec<String> = sqlx::query_scalar("SELECT message_id FROM execution_window_queue WHERE conversation_id=? AND state='queued' ORDER BY position")
+        .bind(c.to_string())
+        .fetch_all(&case.store().pool)
+        .await
+        .unwrap();
+    assert_eq!(queued, [message.to_string(), newer.to_string()]);
+    case.finish().await;
+}
+
+/// The recovery's "no" frees the chat at once; so does its other way, to send
+/// the message again as a new turn.
+#[tokio::test]
+async fn a_whatsapp_turn_the_recovery_decided_about_is_waited_for_no_longer() {
+    for again in [false, true] {
+        let case = LedgerCase::new().await;
+        let c = case.conversation("Cut").await;
+        let key = format!("{INGRESS_REQUEST_PREFIX}synthetic");
+        let root = case.message(&c, &key, "Says hello", None, true).await;
+        case.start_turn(&c, "turn-1").await;
+        let (run, _) = case.running_run(&c).await;
+        let store = case.store();
+        store.note_whatsapp_recovery(&c, 1, vec![]);
+        case.stop_turn(&c, &release_key(run), Cut::Guarded).await;
+        let later = crate::conversation_resources::now_ms() + 60_000;
+        assert_eq!(go(&case, run).await, CutTurn::NotYet, "an older pass");
+        store.note_whatsapp_recovery(&c, later, vec![root.to_string()]);
+        assert_eq!(go(&case, run).await, CutTurn::NotYet, "still open");
+        if again {
+            let key = format!("{READMIT_REQUEST_PREFIX}{root}:{root}");
+            case.message(&c, &key, "Says hello", None, true).await;
+        } else {
+            store.note_whatsapp_recovery(&c, later, vec![]);
+        }
+        assert_eq!(go(&case, run).await, CutTurn::Over);
+        case.finish().await;
+    }
 }

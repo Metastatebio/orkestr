@@ -64,6 +64,12 @@ pub(crate) async fn validate(
     let row = sqlx::query("SELECT f.source_run_id,f.expected_provider_generation,f.source_native_session_id,f.source_provider,f.source_binding_generation,r.native_session_id,r.provider_kind,r.binding_generation,COALESCE(s.provider_generation,0) AS current_provider_generation FROM source_admission_fences f JOIN messages m ON m.id=f.message_id JOIN production_runs r ON r.id=f.source_run_id AND r.owner_id=m.owner_id AND r.conversation_id=m.conversation_id LEFT JOIN conversation_settings s ON s.owner_id=m.owner_id AND s.conversation_id=m.conversation_id WHERE m.id=? AND m.owner_id=? AND m.conversation_id=?")
         .bind(message.to_string()).bind(owner.to_string()).bind(conversation.to_string())
         .fetch_optional(&mut *tx).await.map_err(db)?;
+    if crate::production_runtime::continues_revoked_firing(tx, message)
+        .await
+        .map_err(db)?
+    {
+        return Err(StoreError::ProviderGenerationMismatch);
+    }
     let Some(row) = row else {
         let eligible = crate::ledger::continuous::admitted_is_current(
             tx,

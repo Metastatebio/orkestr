@@ -192,6 +192,7 @@ async fn source_binding_only_continued(
 /// `holder` is None at admission (no post-cut fence may exist yet) and the
 /// admitted message at its own dispatch-time revalidation (it must be the
 /// only post-cut fence, itself admitted after the cut).
+#[derive(Clone)]
 pub struct ReleasedContinuation {
     pub source_run_id: orkestr_v2_contracts::RunId,
     pub provider_generation: i64,

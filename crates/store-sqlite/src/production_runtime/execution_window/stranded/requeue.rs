@@ -11,6 +11,7 @@
 //! window, and no run of it exists except a reservation that lapsed before the
 //! provider saw it.
 use super::*;
+use crate::production_runtime::cut_turn::CONTINUATION_PREFIX;
 
 /// An input nobody opens a window for must be this old before the scan takes
 /// it: its sender may still be asking for the window itself.
@@ -125,11 +126,14 @@ async fn requeue(tx: &mut SqliteConnection, event: &str) -> Result<bool> {
     Ok(true)
 }
 
-/// Give the chat's queued inputs their places in arrival order. Only the
-/// chat's own places are exchanged; no other chat gains or loses a turn.
+/// Give the chat's queued inputs their places in arrival order, behind the
+/// continuation of a turn a release cut. Only the chat's own places are
+/// exchanged; no other chat gains or loses a turn.
 pub(crate) async fn keep_order(tx: &mut SqliteConnection, conversation: &str) -> Result<()> {
-    let rows: Vec<(i64, i64)> = sqlx::query_as("SELECT q.position,i.sequence FROM execution_window_queue q JOIN reasoning_inbox i ON i.event_id=q.event_id WHERE q.conversation_id=? AND q.state='queued' ORDER BY i.sequence")
-        .bind(conversation).fetch_all(&mut *tx).await.map_err(db)?;
+    let rows: Vec<(i64, i64)> = sqlx::query_as("SELECT q.position,i.sequence FROM execution_window_queue q JOIN reasoning_inbox i ON i.event_id=q.event_id WHERE q.conversation_id=?1 AND q.state='queued'
+ ORDER BY EXISTS(SELECT 1 FROM source_admission_fences f WHERE f.message_id=q.message_id
+  AND (substr(q.input_request_key,1,length(?2))=?2 OR substr(q.input_request_key,1,length(?3))=?3)) DESC,i.sequence")
+        .bind(conversation).bind(CONTINUATION_PREFIX).bind(crate::whatsapp_ingress::READMIT_REQUEST_PREFIX).fetch_all(&mut *tx).await.map_err(db)?;
     let mut places: Vec<i64> = rows.iter().map(|(place, _)| *place).collect();
     places.sort_unstable();
     let moves: Vec<(i64, i64)> = rows
