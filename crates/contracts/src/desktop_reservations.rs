@@ -332,9 +332,9 @@ pub struct DesktopReservationState {
     /// Desks the chat may use instead; filled when refused or asked for.
     #[serde(default)]
     pub free_desks: Vec<String>,
-    /// The desk's latest lease, from any chat; only in the answer to a read. The host's idle
-    /// stop counts from it.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    /// The desk's latest lease, from any chat; read by GET only. The host's idle stop counts from
+    /// it, and needs the null of a desk never leased.
+    #[serde(default)]
     pub lease: Option<DesktopLeaseActivity>,
 }
 

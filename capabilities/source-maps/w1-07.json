@@ -65,7 +65,7 @@
      "files": {
       "desk-idle-stop.env.example": {
        "host": "ops/desk-idle-stop/desk-idle-stop.env.example",
-       "host_sha256": "04d6bfaee2b094988637626472792ced75c906212ffe2c52cc63a29a1120fda7",
+       "host_sha256": "116b1c67147e233c439b093cff6ac5a572a37bbaaef26bc5c8461dbd1747d50b",
        "product_sha256": "b40916ff652cf17d288b79ac4c4eeab1690bb72fd4874910273f76c09fa6dc6b",
        "transform": "label-scrub"
       },
@@ -78,7 +78,7 @@
       "tests/desk-idle-stop.test.mjs": {
        "host": "ops/desk-idle-stop/tests/desk-idle-stop.test.mjs",
        "host_sha256": "e2736e35096a9409736707f55ef02d48e8ed98eb1762df32e5f6c1283c97ae25",
-       "product_sha256": "ecc8c72703a4b243a492d6c003aa68857022c92df22a5591dc546ff7686c5a34",
+       "product_sha256": "a645d602aba792210becb6dd208097a2bb5b5a4e2bf20aafc42c68be088376eb",
        "transform": "label-scrub"
       }
      },
@@ -95,7 +95,7 @@
       "desk-reserve.mjs": {
        "host": "ops/desk-reserve/desk-reserve.mjs",
        "host_sha256": "078be55aa47efea365cc1c37fbce892501b38311b79ef736cde4915dbad91a83",
-       "product_sha256": "4b924e639e5c34b23002cc9bf6a385104ef91f18a6a295d6babe1b902349614d",
+       "product_sha256": "746a6f4cb27519c7f794c800dff600cd3fb538f7ab74a6f4858f1d9f9f357a0c",
        "transform": "label-scrub"
       },
       "tests/desk-reserve.test.mjs": {

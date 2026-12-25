@@ -302,7 +302,8 @@ export async function deskLeases(desks, opts = {}) {
     const out = new Map();
     for (const desk of desks) {
       const { lease } = await v2State({ desk, conv }, { ...opts, grant });
-      if (lease && (typeof lease.active !== "boolean" || !Number.isFinite(lease.last_activity_ms))) throw reserveError("reservation_state_unavailable");
+      // null is "never leased"; an answer without the field is an older Core's, which cannot tell.
+      if (lease === undefined || lease && (typeof lease.active !== "boolean" || !Number.isFinite(lease.last_activity_ms))) throw reserveError("reservation_state_unavailable");
       out.set(desk, lease ? { active: lease.active, lastActivityMs: lease.last_activity_ms } : null);
     }
     return out;

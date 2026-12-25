@@ -310,7 +310,8 @@ async fn a_reservation_read_tells_when_the_desk_was_last_leased() {
     let (c, a, b) = setup(&["pa-3"]).await;
     let path = "/desktops/pa-3/reservation";
     let (_, never) = look(&c, &b, path).await;
-    assert!(never.get("lease").is_none(), "{never}");
+    // Said, not left out: the idle stop treats a missing answer as unknown.
+    assert_eq!(never.get("lease"), Some(&serde_json::Value::Null), "{never}");
     let before = now_ms();
     let acquire = a.path("/desktops/pa-3/acquire");
     let (status, granted) = send(&c.state, "POST", &acquire, &[&a.header()], ACQUIRE).await;

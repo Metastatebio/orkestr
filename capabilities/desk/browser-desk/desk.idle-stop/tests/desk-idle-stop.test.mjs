@@ -280,20 +280,22 @@ test("leases are read from V2 desk by desk with the listing chat's grant; anythi
   const root = mkdtempSync(path.join(tmpdir(), "desk-idle-stop-lease-"));
   const reserve = await m.loadReserveModule(reserveCopy(root));
   const conv = "00000001-1111-4111-8111-111111111111";
-  const answers = { pa: { active: true, last_activity_ms: NOW - 1 }, "pa-2": { active: false, last_activity_ms: NOW - 60_000 }, "pa-3": undefined };
+  const answers = { pa: { active: true, last_activity_ms: NOW - 1 }, "pa-2": { active: false, last_activity_ms: NOW - 60_000 }, "pa-3": null };
   const calls = [];
   const fetch = async (url, init) => {
     calls.push(new URL(url).pathname);
     assert.equal(init.headers["X-Orkestr-Desktop-Grant"], "b".repeat(64));
     const slug = url.split("/desktops/")[1].split("/")[0];
-    return { status: 200, json: async () => ({ desk: slug, verdict: "allowed", ...(answers[slug] ? { lease: answers[slug] } : {}) }) };
+    return { status: 200, json: async () => ({ desk: slug, verdict: "allowed", lease: answers[slug] }) };
   };
   const cfg = { ...config, reserveConversation: conv, reserveOpts: { fetch, grant: "b".repeat(64) } };
   assert.deepEqual(Object.fromEntries(await m.readLeases(reserve, ["pa", "pa-2", "pa-3"], cfg)),
     { pa: { active: true, lastActivityMs: NOW - 1 }, "pa-2": { active: false, lastActivityMs: NOW - 60_000 }, "pa-3": null });
   assert.equal(calls[0], `/api/v2/conversations/${conv}/desktops/pa/reservation`);
-  answers.pa = { active: "yes" };
-  await assert.rejects(m.readLeases(reserve, ["pa"], cfg), /lease_state_unreadable/);
+  for (const unreadable of [{ active: "yes" }, undefined]) {
+    answers.pa = unreadable;
+    await assert.rejects(m.readLeases(reserve, ["pa"], cfg), /lease_state_unreadable/);
+  }
   const down = { ...cfg, reserveOpts: { ...cfg.reserveOpts, fetch: async () => { throw new Error("connection refused"); } } };
   await assert.rejects(m.readLeases(reserve, ["pa"], down), /lease_state_unreadable/);
 });
