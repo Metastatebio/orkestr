@@ -1,7 +1,7 @@
 // Part of `npm run build`: fixes the pinned whatsapp-web.js in three places. In two a sent message
-// can get lost, so that a delivered send looks failed. In one a start can hang. Exact files only;
-// any other content stops the build. Remove the send patches once the library returns the sent
-// message itself (wwebjs #201933).
+// can get lost, so that a delivered send looks failed. In one a signed-out start can hang. Exact
+// files only; any other content stops the build. Remove the send patches once the library returns
+// the sent message itself (wwebjs #201933).
 import { createHash } from 'node:crypto';
 import { readFileSync, writeFileSync } from 'node:fs';
 
@@ -38,33 +38,29 @@ const PATCHES = [
     // the same chat differently (phone number or @lid).
     file: 'Client.js',
     before: '38555755f0ca880acb7d0bcbeb85917e75c557d965513481259ddc2a8caeeed1',
-    after: 'd8a7b7ad83d2281a8648ebb02690e0b97e742bcde3f708cca12bc38881530047',
+    after: '7caae8ee06bddfdfdc936f21640d0c2a7234cda23aa50af1f7585a46514f3ce8',
     changes: [
-      // The library asks for WhatsApp's socket module as soon as the page has a version. Some
-      // milliseconds too early, that breaks the module for good and the start hangs. Wait until
-      // the page has run the module by itself. After 10 seconds without that sign go on as
-      // before, so that a change in WhatsApp's page cannot stop every start.
-      [`                .waitForFunction('window.Debug?.VERSION != undefined', {
-                    timeout: authTimeout,
-                    signal: abort.signal,
-                })
-`, `                .waitForFunction(
-                    () => {
-                        if (window.Debug?.VERSION == undefined) return false;
-                        window.orkestrVersionAt ??= Date.now();
-                        if (Date.now() - window.orkestrVersionAt > 10000)
-                            return true;
-                        try {
-                            return (
-                                window.require('__debug').modulesMap
-                                    .WAWebSocketModel.factoryFinished === true
-                            );
-                        } catch {
-                            return false;
-                        }
-                    },
-                    { timeout: authTimeout, signal: abort.signal },
-                )
+      // WhatsApp sends some signed-out visitors to a light page, /login/, which lacks the modules
+      // the library waits for. Its cookie wa_ul keeps that choice for the profile. Without the
+      // cookie WhatsApp chooses again. The link itself is not stored in cookies.
+      [`        await page.goto(WhatsWebURL, {
+            waitUntil: 'load',
+            timeout: 0,
+            referer: 'https://whatsapp.com/',
+        });
+`, `        for (let visit = 1; ; visit++) {
+            await page.goto(WhatsWebURL, {
+                waitUntil: 'load',
+                timeout: 0,
+                referer: 'https://whatsapp.com/',
+            });
+            if (visit === 10 || !page.url().startsWith(WhatsWebURL + 'login'))
+                break;
+            const cookies = await browser.cookies();
+            await browser.deleteCookie(
+                ...cookies.filter((cookie) => cookie.name === 'wa_ul'),
+            );
+        }
 `],
       [`                    options,
                 );

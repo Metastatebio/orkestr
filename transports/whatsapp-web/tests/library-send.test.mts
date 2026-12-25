@@ -154,49 +154,36 @@ test('in Chrome, a model field that cannot be copied loses no sent message, from
   }
 });
 
-test('in Chrome, a start waits until the page has run the socket module itself', async () => {
-  const chrome = [await puppeteer.executablePath(), '/usr/bin/google-chrome'].find(path => existsSync(path));
-  assert(chrome, 'this test needs Chrome');
-  const browser = await puppeteer.launch({
-    executablePath: chrome, headless: true, pipe: true,
-    args: ['--no-sandbox', '--disable-dev-shm-usage', '--host-resolver-rules=MAP * ~NOTFOUND'],
-  });
-  try {
-    for (const module of ['loading', 'unknown', 'never']) {
-      const tab = await browser.newPage();
-      // A page that is still loading. Any request for a module before the socket module ran is too early.
-      await tab.evaluate(`
-        const module = ${JSON.stringify(module)};
-        const socket = { factoryFinished: false };
-        const modulesMap = module === 'unknown' ? {} : { WAWebSocketModel: socket };
-        window.asked = [];
-        window.Debug = { VERSION: 'fixture' };
-        window.require = name => {
-          if (name === '__debug') return { modulesMap };
-          window.asked.push(socket.factoryFinished);
-          return { Socket: { state: 'UNPAIRED' } };
-        };
-        if (module !== 'never') setTimeout(() => {
-          modulesMap.WAWebSocketModel = socket;
-          socket.factoryFinished = true;
-        }, 500);
-      `);
-      let needed = false;
-      const client = new whatsapp.Client({ deviceName: undefined } as never) as unknown as {
-        pupPage: Page; inject(): Promise<void>; destroy(): Promise<void>; authStrategy: { onAuthenticationNeeded(): Promise<unknown> };
-      };
-      client.pupPage = tab;
-      client.destroy = async () => {};
-      client.authStrategy.onAuthenticationNeeded = async () => { needed = true; return { failed: true, restart: false }; };
-      await client.inject();
-      assert(needed);
-      const asked = await tab.evaluate('asked') as boolean[];
-      assert(asked.length > 0);
-      // Without the sign from WhatsApp's page the start goes on as before, after 10 seconds.
-      assert.equal(asked.includes(false), module === 'never', module);
-      await tab.close();
-    }
-  } finally {
-    await browser.close();
+test('a start leaves the light login page by dropping only the cookie that chose it', async t => {
+  const full = 'https://web.whatsapp.com/';
+  const { ChromeLauncher } = library('puppeteer') as { ChromeLauncher: { prototype: { launch(): Promise<unknown> } } };
+  for (const [visits, last] of [
+    [[full], full], [['login/', 'login/?x=1', full], full], [Array(12).fill('login/'), 'login/'],
+  ] as const) {
+    const pages = visits.map(path => path === full ? full : full + path);
+    let loads = 0;
+    const deleted: string[] = [];
+    const page = {
+      goto: async () => { loads += 1; },
+      url: () => pages[loads - 1]!,
+      setUserAgent: async () => {},
+    };
+    const launch = t.mock.method(ChromeLauncher.prototype, 'launch', async () => ({
+      pages: async () => [page],
+      cookies: async () => [{ name: 'wa_ul' }, { name: 'wa_lang_pref' }],
+      deleteCookie: async (...cookies: { name: string }[]) => { deleted.push(...cookies.map(cookie => cookie.name)); },
+    }));
+    const client = new whatsapp.Client({ webVersionCache: { type: 'none' } }) as unknown as {
+      initialize(): Promise<void>; inject(): Promise<void>; initWebVersionCache(): Promise<void>; _registerFramenavigatedHandler(): void;
+    };
+    const started: string[] = [];
+    client.initWebVersionCache = async () => {};
+    client._registerFramenavigatedHandler = () => {};
+    client.inject = async () => { started.push(page.url()); };
+    await client.initialize();
+    launch.mock.restore();
+    assert.deepEqual(started, [last === full ? full : full + last]);
+    assert.equal(loads, last === full ? visits.length : 10);
+    assert.deepEqual(deleted, Array(loads - 1).fill('wa_ul'));
   }
 });
