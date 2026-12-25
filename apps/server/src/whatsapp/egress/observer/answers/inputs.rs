@@ -203,6 +203,15 @@ pub async fn drive_one<V: CoreView>(
             return Ok(Progress::Wait);
         }
         Some(phase) if DEEP_TERMINAL_PHASES.contains(&phase) => {
+            if let Origin::Timer { label, .. } | Origin::Ledger { label } = &watch.origin {
+                let notice = accepted::lost_notice(pass, &watch.message_id, label).await?;
+                if let Some(text) = notice {
+                    let identity = accepted::provider_identity(view, Some(&run), Some(&deep)).await;
+                    return Ok(Progress::Done(vec![
+                        compose(pass, watch, &run, &text, identity).await?,
+                    ]));
+                }
+            }
             // Refused or continued by the notice slice.
             return Ok(Progress::Done(vec![Emit::decide(
                 kind,

@@ -77,7 +77,12 @@ struct Readmitted {
 trait Effects {
     async fn check_route(&self) -> Result<()>;
     async fn accept(&self, request: &ExecutionAcceptanceRequest) -> Result<()>;
-    async fn readmit(&self, admission: &notices::Admission, now_ms: i64) -> Result<Readmitted>;
+    /// `None`: Core refuses the continuation for good.
+    async fn readmit(
+        &self,
+        admission: &notices::Admission,
+        now_ms: i64,
+    ) -> Result<Option<Readmitted>>;
     async fn retire(
         &self,
         message: &MessageId,
@@ -127,7 +132,11 @@ impl Effects for BoundEffects<'_, '_> {
         Ok(())
     }
 
-    async fn readmit(&self, admission: &notices::Admission, now_ms: i64) -> Result<Readmitted> {
+    async fn readmit(
+        &self,
+        admission: &notices::Admission,
+        now_ms: i64,
+    ) -> Result<Option<Readmitted>> {
         let binding = self.binding;
         let retry = admission
             .retry_of
@@ -167,7 +176,7 @@ impl Effects for BoundEffects<'_, '_> {
             .releases
             .zip(source.as_ref())
             .and_then(|(records, run)| records.grant(&binding.conversation, run, now_ms));
-        let admitted = self
+        let admitted = match self
             .core
             .store
             .admit_message_request(
@@ -178,7 +187,17 @@ impl Effects for BoundEffects<'_, '_> {
                 released.as_ref(),
             )
             .await
-            .map_err(admission_error)?;
+        {
+            Ok(admitted) => admitted,
+            // The conversation moved on, or no release cut the run: the same
+            // request is refused on every later pass too.
+            Err(StoreError::SourceSuperseded | StoreError::ProviderGenerationMismatch)
+                if source.is_some() =>
+            {
+                return Ok(None);
+            }
+            Err(error) => return Err(admission_error(error)),
+        };
         let receipt = admitted.receipt;
         if let Some(retry) = &retry {
             self.core
@@ -212,7 +231,7 @@ impl Effects for BoundEffects<'_, '_> {
             self.check_route().await?;
             self.core.request_window(binding, &receipt, &key).await?
         };
-        Ok(Readmitted { receipt, window })
+        Ok(Some(Readmitted { receipt, window }))
     }
 
     async fn retire(
@@ -443,7 +462,11 @@ async fn apply_one(
             else {
                 return Ok(());
             };
-            let Readmitted { receipt, window } = effects.readmit(admission, now_ms).await?;
+            let Some(Readmitted { receipt, window }) = effects.readmit(admission, now_ms).await?
+            else {
+                state.notices.refused_continuation(message_id);
+                return Ok(());
+            };
             let message = receipt.message_id.to_string();
             let event = receipt.event_id.to_string();
             state.notices.admitted(

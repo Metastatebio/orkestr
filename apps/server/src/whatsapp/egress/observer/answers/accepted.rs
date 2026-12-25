@@ -3,6 +3,7 @@
 //! reply settings, the Needs-you footer and reply-file markers.
 
 use super::super::super::adapter_exports::{ExportIdentity, NeedsYouFooter};
+use super::super::super::notices;
 use super::super::super::reply_files::{self, FilePolicy, Prepared};
 use super::super::super::text::py_strip;
 use super::super::view::{identity_of, matching_run_ids};
@@ -103,6 +104,24 @@ pub async fn goes_on<V: CoreView>(
 ) -> Result<bool, ObserverError> {
     let state = pass.view.answer_state(message).await?;
     Ok(state.is_some_and(|s| s.waiting || s.live || s.accepted || s.cut))
+}
+
+/// What the chat reads instead of the answer of a turn whose process went
+/// away; None when the turn ended in any other way. `request` picks the
+/// language. Without it a timer, a note or a host result ends in silence.
+pub async fn lost_notice<V: CoreView>(
+    pass: &Pass<'_, V>,
+    message: &str,
+    request: &str,
+) -> Result<Option<String>, ObserverError> {
+    let state = pass.view.answer_state(message).await?;
+    Ok(state.filter(|state| state.lost).map(|_| {
+        notices::render(
+            notices::language_for(Some(request), true, &[]),
+            notices::Template::InterruptedOwner,
+            &[("cause", notices::Value::Str(""))],
+        )
+    }))
 }
 
 /// The Deep status of each run Core knows (`GET /execution?run_id=`).

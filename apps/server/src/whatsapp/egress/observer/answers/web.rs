@@ -482,6 +482,12 @@ async fn drive_one<V: CoreView>(
                 answer(pass, watch, &text, None, identity, false).await,
             ]));
         }
+        if let Some(text) = accepted::lost_notice(pass, &watch.message_id, &watch.excerpt).await? {
+            let identity = accepted::provider_identity(view, Some(run_id(last)), Some(last)).await;
+            return Ok(Some(vec![
+                answer(pass, watch, &text, None, identity, false).await,
+            ]));
+        }
         let phase = phase(last).map_or("None".to_owned(), str::to_owned);
         return Ok(Some(vec![dropped(watch, &format!("deep_{phase}"))]));
     }

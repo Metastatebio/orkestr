@@ -9,6 +9,10 @@ use orkestr_v2_contracts::{
     ConversationPostAuthor, ConversationPostRequest, EventId, ExecutionAcceptanceRequest,
     ExecutionControlRequest, InputAuthor, MessageInput, OwnerId, RunId,
 };
+use orkestr_v2_store_sqlite::history_import::timers::{
+    input::TimerInputRequest, TimerClaimRequest, TimerEnableRequest, TimerImportRequest,
+    TimerSchedule, TimerTarget,
+};
 use orkestr_v2_store_sqlite::{CutTurn, ProductionSupervisorStore, ReleasedContinuation};
 
 /// The host tool broker's service session, and another service's.
@@ -106,6 +110,62 @@ impl<'a> Deep<'a> {
     pub(super) async fn note(&self, text: &str) {
         let key = format!("peer-note-{}", Uuid::new_v4());
         self.agent_input(&key, text).await;
+    }
+
+    /// An occurrence of a timer of this conversation.
+    async fn timer(&self) {
+        let namespace = Uuid::new_v4();
+        let schedule = TimerSchedule::Once {
+            due_ms: 4_000_000_000_000,
+        };
+        let imported = self
+            .h
+            .store
+            .import_dormant_timer_for(
+                &self.h.token,
+                &self.owner,
+                &TimerImportRequest {
+                    namespace,
+                    source_namespace: "synthetic-timer-source".into(),
+                    source_timer_id: "synthetic-once".into(),
+                    source_enabled: true,
+                    schedule,
+                },
+                &TimerTarget {
+                    conversation_id: self.conversation.clone(),
+                    label: "Synthetic check".into(),
+                    source_thread_id: "synthetic-source".into(),
+                },
+            )
+            .await
+            .unwrap();
+        let enable = TimerEnableRequest {
+            namespace,
+            expected_revision: imported.revision,
+            request_key: "synthetic-enable".into(),
+            conversation_id: self.conversation.clone(),
+        };
+        let enabled = self
+            .h
+            .store
+            .enable_timer_input(&self.h.token, &self.owner, &enable, 1_000_000_000)
+            .await
+            .unwrap();
+        let due_ms = enabled.next_due_ms.unwrap();
+        let occurrence = TimerInputRequest {
+            claim: TimerClaimRequest {
+                namespace,
+                generation: enabled.generation,
+                request_key: "synthetic-occurrence".into(),
+                due_ms,
+            },
+            text: "Synthetic timer input".into(),
+        };
+        self.h
+            .store
+            .admit_timer_input(&self.h.token, &self.owner, &occurrence, due_ms)
+            .await
+            .unwrap();
     }
 
     /// The owner's reply in the web UI to the newest input.
@@ -275,6 +335,10 @@ impl<'a> Deep<'a> {
 
     /// A release stops the running turn.
     async fn cut_by_a_release(&self, provider: &ProviderAdmission) {
+        self.stop(provider, "release-0123456789ab", true).await;
+    }
+
+    async fn stop(&self, provider: &ProviderAdmission, key: &str, holding: bool) {
         let run = &provider.run.run_id;
         let status = self
             .store
@@ -291,15 +355,34 @@ impl<'a> Deep<'a> {
                     run_id: run.clone(),
                     expected_revision: status.revision,
                     expected_control_revision: status.control_revision,
-                    request_key: format!("release-0123456789ab-{run}"),
+                    request_key: format!("{key}-{run}"),
                 },
-                true,
+                holding,
             )
             .await
             .unwrap();
         let mut stopped = provider.clone();
         stopped.run = cancel.new_fenced_admission;
         self.report(&stopped, 2, ProviderEvent::Stopped).await;
+    }
+
+    /// The process of the running turn went away and Core settled its run, as
+    /// `settle_lapsed_runs_authenticated` leaves it.
+    async fn lose(&self, provider: &ProviderAdmission) {
+        let run = provider.run.run_id.to_string();
+        let mut db = self.h.db().await;
+        for statement in [
+            "PRAGMA foreign_keys=OFF",
+            "UPDATE production_runs SET state='cancelled',lease_deadline_ms=1 WHERE id=?1",
+            "UPDATE session_bindings SET state='ready',generation=generation+1 WHERE id=(SELECT session_id FROM production_runs WHERE id=?1)",
+            "INSERT INTO production_run_lapses SELECT id,'window',owner_id,conversation_id,'server','lease_expired_process_gone','running',event_id,lease_generation,dispatch_fence,1,binding_generation+1,2 FROM production_runs WHERE id=?1",
+        ] {
+            sqlx::query(statement)
+                .bind(&run)
+                .execute(&mut db)
+                .await
+                .unwrap();
+        }
     }
 
     /// Run the next input to an accepted answer.
@@ -544,6 +627,85 @@ async fn the_answer_of_a_release_cut_turn_arrives_once_from_its_continuation() {
     let texts = deep.settled("marker-after").await;
     assert_eq!(count(&texts, "Continued and done."), 1);
     assert_eq!(count(&texts, "An Orkestr update stopped"), 0, "{texts:?}");
+    route.shutdown().await;
+}
+
+/// The turn of a host result, a note or a timer lost its process. The chat
+/// reads that once; until 2026-12-25 it read nothing. A Stop says nothing.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_lost_turn_that_no_person_asked_for_is_reported_once() {
+    const NOTICE: &str = "The task was interrupted before it finished.";
+    let h = Harness::with_manifest_policy(true).await;
+    let (route, deep, run) = cut(&h).await;
+    for (lost, (name, effect)) in [
+        ("result", "whatsapp-egress:host_result_answer:"),
+        ("note", "whatsapp-egress:host_result_answer:"),
+        ("timer", "whatsapp-egress:timer_final:"),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        match name {
+            "result" => deep.result(&run).await,
+            "note" => deep.note(NOTE).await,
+            _ => deep.timer().await,
+        }
+        let turn = deep.begin().await;
+        deep.lose(&turn).await;
+        let texts = deep.settled(&format!("marker-{name}")).await;
+        assert_eq!(count(&texts, NOTICE), lost + 1, "{name}: {texts:?}");
+        let effects: Vec<String> = sqlx::query_scalar(
+            "SELECT source_effect_id FROM whatsapp_sends WHERE instr(json_extract(action_json,'$.text'),?)>0 ORDER BY sequence",
+        )
+        .bind(NOTICE)
+        .fetch_all(&mut h.db().await)
+        .await
+        .unwrap();
+        assert!(effects[lost].starts_with(effect), "{name}: {effects:?}");
+    }
+    deep.note(NOTE).await;
+    let stopped = deep.begin().await;
+    deep.cut_by_a_release(&stopped).await;
+    deep.settled("marker-stopped").await;
+    route.shutdown().await;
+    let route = h.start().await;
+    wait_authority(&route).await;
+    let texts = deep.settled("marker-restarted").await;
+    assert_eq!(count(&texts, NOTICE), 3, "{texts:?}");
+    route.shutdown().await;
+}
+
+/// The time limit stopped the turn of a person's message. The chat read that
+/// it goes on, Core refused the continuation on every pass, and nothing more
+/// came. Now the chat reads that it was interrupted, once.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_message_whose_continuation_core_refuses_is_reported_once() {
+    const NOTICE: &str = "The task was interrupted before it finished";
+    let h = Harness::with_manifest_policy(true).await;
+    let (route, deep, _) = cut(&h).await;
+    super::queued::receive(&h, "time-limit-event-1", "A long task, please.").await;
+    let turn = deep.begin().await;
+    sqlx::query(
+        "INSERT INTO execution_windows(id,owner_id,conversation_id,generation,state,
+           input_message_id,input_event_id,opened_at_ms,work_deadline_ms,expires_at_ms)
+         SELECT 'window',owner_id,conversation_id,1,'closed',message_id,event_id,
+           unixepoch()*1000-900000,unixepoch()*1000-1000,unixepoch()*1000+29000
+         FROM production_runs WHERE id=?",
+    )
+    .bind(turn.run.run_id.to_string())
+    .execute(&mut h.db().await)
+    .await
+    .unwrap();
+    deep.stop(&turn, "execution-window-work-deadline", false)
+        .await;
+    wait_send_text(&h, "reached its time limit").await;
+    wait_send_text(&h, NOTICE).await;
+    route.shutdown().await;
+    let route = h.start().await;
+    wait_authority(&route).await;
+    let texts = deep.settled("marker-restarted").await;
+    assert_eq!(count(&texts, NOTICE), 1, "{texts:?}");
+    assert_eq!(count(&texts, "reached its time limit"), 1, "{texts:?}");
     route.shutdown().await;
 }
 

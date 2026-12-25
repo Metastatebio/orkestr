@@ -76,6 +76,9 @@ pub struct State {
     pub reserved: BTreeSet<String>,
     /// Admissions waiting for the caller.
     pub admissions: Vec<Admission>,
+    /// Inputs whose continuation Core refused: the next pass closes them with
+    /// a notice.
+    pub refused_continuations: BTreeSet<String>,
 }
 
 impl State {
@@ -88,6 +91,11 @@ impl State {
                 .map(|row| row.remote_id.clone())
                 .collect()
         })
+    }
+
+    pub fn refused_continuation(&mut self, input: &str) {
+        self.admissions.retain(|a| a.input != input);
+        self.refused_continuations.insert(input.to_owned());
     }
 
     /// The caller admitted `input` again: Core's receipt and, when known,
@@ -291,6 +299,7 @@ pub async fn step_with<V: CoreView, E: Effects>(
     };
     let now = pass.now_ms as f64 / 1000.0;
     effects.recovery_source(&head.remote_id);
+    let not_continued = state.refused_continuations.remove(&head.remote_id);
     let (outcome, exports) = {
         let mut core = bridge::Bridge::new(pass, state, effects);
         let mut recovery_pass = recovery::Pass::new(&mut core, &binding, now);
@@ -299,6 +308,11 @@ pub async fn step_with<V: CoreView, E: Effects>(
                 .refuse(&mut head, "input_expired", Refuse::default())
                 .await;
             Outcome::Refused("input_expired".into())
+        } else if not_continued {
+            recovery_pass
+                .refuse(&mut head, "deep_cancelled", Refuse::default())
+                .await;
+            Outcome::Refused("deep_cancelled".into())
         } else {
             recovery_pass.drive(&mut head, &seen).await
         };

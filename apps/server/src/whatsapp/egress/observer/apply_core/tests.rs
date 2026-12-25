@@ -12,6 +12,7 @@ const COMPLETION: &str = "11111111-0000-4000-8000-000000000003";
 struct Fake {
     checks: Cell<usize>,
     owned_checks: usize,
+    moved_on: bool,
     applied: RefCell<Vec<&'static str>>,
 }
 
@@ -34,7 +35,11 @@ impl Effects for Fake {
         Ok(())
     }
 
-    async fn readmit(&self, admission: &notices::Admission, now_ms: i64) -> Result<Readmitted> {
+    async fn readmit(
+        &self,
+        admission: &notices::Admission,
+        now_ms: i64,
+    ) -> Result<Option<Readmitted>> {
         assert_eq!(admission.text, "Continue this work.");
         assert_eq!(admission.retry_of.as_deref(), Some(INPUT));
         assert_eq!(admission.continuation_source_run_id.as_deref(), Some(RUN));
@@ -42,7 +47,10 @@ impl Effects for Fake {
         assert_eq!(admission.author, Some(InputAuthor::Member));
         assert_eq!(now_ms, 1_000);
         self.applied.borrow_mut().push("readmit");
-        Ok(Readmitted {
+        if self.moved_on {
+            return Ok(None);
+        }
+        Ok(Some(Readmitted {
             receipt: Receipt {
                 message_id: MessageId(Uuid::from_u128(10)),
                 event_id: EventId(Uuid::from_u128(11)),
@@ -51,7 +59,7 @@ impl Effects for Fake {
                 disposition: None,
             },
             window: Some(Uuid::from_u128(12)),
-        })
+        }))
     }
 
     async fn retire(
@@ -164,4 +172,28 @@ async fn unowned_actions_never_run_and_a_handoff_stops_the_pass() {
         assert_eq!(state.notices.admissions.len(), 1);
         assert!(state.answers.inputs.is_empty());
     }
+}
+
+/// Another turn took the session of a cut turn first: Core refuses the
+/// continuation for good. It is not asked again; the next pass tells the chat.
+#[tokio::test]
+async fn a_refused_continuation_is_not_asked_again() {
+    let effects = Fake {
+        owned_checks: 9,
+        moved_on: true,
+        ..Default::default()
+    };
+    let (mut state, mut report) = scenario();
+    let again = report.core.clone();
+    apply_actions(&effects, &mut state, &mut report, 1_000).await;
+    assert!(report.errors.is_empty() && state.notices.admissions.is_empty());
+    assert!(state.notices.refused_continuations.contains(INPUT));
+    assert!(state.answers.inputs.is_empty());
+    let mut report = DriveReport {
+        core: again,
+        ..Default::default()
+    };
+    apply_actions(&effects, &mut state, &mut report, 1_000).await;
+    let applied = effects.applied.borrow();
+    assert_eq!(applied.iter().filter(|a| **a == "readmit").count(), 1);
 }

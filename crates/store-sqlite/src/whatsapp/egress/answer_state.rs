@@ -17,6 +17,9 @@ pub struct AnswerState {
     pub accepted: bool,
     /// A release cut it and Core takes it on again.
     pub cut: bool,
+    /// Its process went away and nothing takes it on again: whatever it did,
+    /// no answer follows.
+    pub lost: bool,
 }
 
 /// The queued lines that say what the chat does right now. The sender checks
@@ -48,7 +51,7 @@ impl Store {
         message: &str,
     ) -> Result<AnswerState> {
         let mut tx = self.pool.begin().await.map_err(db)?;
-        let waiting = sqlx::query_scalar(&format!(
+        let waiting: bool = sqlx::query_scalar(&format!(
             "SELECT EXISTS(SELECT 1 FROM reasoning_inbox i
              WHERE i.message_id IN ({CARRIERS_SQL}) AND i.state IN ('queued','claimed'))"
         ))
@@ -58,9 +61,10 @@ impl Store {
         .fetch_one(&mut *tx)
         .await
         .map_err(db)?;
-        let rows: Vec<(String, bool, bool)> = sqlx::query_as(&format!(
+        let rows: Vec<(String, bool, bool, bool)> = sqlx::query_as(&format!(
             "SELECT r.id, r.state IN ('starting','running','cancel_requested','awaiting_acceptance'),
-                    a.run_id IS NOT NULL
+                    a.run_id IS NOT NULL,
+                    EXISTS(SELECT 1 FROM production_run_lapses l WHERE l.run_id=r.id AND l.cause='lease_expired_process_gone')
              FROM production_runs r
              LEFT JOIN production_acceptances a ON a.run_id=r.id
              WHERE r.message_id IN ({CARRIERS_SQL}) AND r.owner_id=?1 AND r.conversation_id=?2 AND r.role='deep'
@@ -72,14 +76,18 @@ impl Store {
         .fetch_all(&mut *tx)
         .await
         .map_err(db)?;
-        let live = rows.iter().any(|(_, live, _)| *live);
-        let accepted = rows.iter().any(|(_, _, accepted)| *accepted);
-        let runs: Vec<String> = rows.into_iter().map(|(run, _, _)| run).collect();
+        let live = rows.iter().any(|(_, live, _, _)| *live);
+        let accepted = rows.iter().any(|(_, _, accepted, _)| *accepted);
+        let lapsed = rows.last().is_some_and(|(_, _, _, lapsed)| *lapsed);
+        let runs: Vec<String> = rows.into_iter().map(|(run, _, _, _)| run).collect();
+        let ended = !waiting && !live && !accepted;
+        let cut = ended && awaited(&mut tx, &runs).await?;
         Ok(AnswerState {
             waiting,
             live,
             accepted,
-            cut: !waiting && !live && !accepted && awaited(&mut tx, &runs).await?,
+            cut,
+            lost: ended && !cut && lapsed,
             runs,
         })
     }
