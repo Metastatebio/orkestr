@@ -2,8 +2,9 @@
 //! delegated-agent grants, single-use authorization codes, access and refresh
 //! tokens, and owner consents. Codes, tokens, consent ids, client secrets and
 //! owner sessions are stored only as lowercase SHA-256 hex. A token is valid
-//! only while its grant is enabled, unrevoked and unexpired, and never past
-//! the grant's expiry.
+//! only while its grant is unrevoked. A grant and its refresh tokens have no
+//! end date: the owner disconnects it, or the client gives its token back.
+//! Grants that ended while they still had one stay ended.
 
 mod bridge_tools;
 mod comments;
@@ -32,8 +33,8 @@ pub use journal::{ChangeKind, JournalChange, JournalEvent, JournalPage, V1Journa
 pub const SCOPES: [&str; 3] = ["threads:read", "threads:comment", "threads:message"];
 pub const CODE_TTL_MS: i64 = 5 * 60 * 1000;
 pub const ACCESS_TTL_MS: i64 = 60 * 60 * 1000;
-pub const REFRESH_TTL_MS: i64 = 30 * 24 * 60 * 60 * 1000;
-pub const GRANT_TTL_MS: i64 = 90 * 24 * 60 * 60 * 1000;
+/// Stored where a grant or refresh token needs an end date: 9999-12-31.
+const NO_END_MS: i64 = 253_402_300_799_000;
 pub const CONSENT_TTL_MS: i64 = 10 * 60 * 1000;
 /// Registered clients beyond this count are evicted oldest first.
 pub const MAX_CLIENTS: i64 = 200;
@@ -238,7 +239,6 @@ pub struct Grant {
     pub files: FilePermission,
     pub whatsapp_read: Vec<String>,
     pub created_at_ms: i64,
-    pub expires_at_ms: i64,
 }
 
 impl Grant {
@@ -251,7 +251,6 @@ impl Grant {
             && bounded(&self.client_id, 2048)
             && bounded(&self.client_name, 80)
             && self.whatsapp_read.iter().all(|a| bounded(a, 64))
-            && self.expires_at_ms > self.created_at_ms
     }
 }
 
@@ -329,21 +328,6 @@ pub struct Connection {
     pub agent_id: String,
     pub client_name: String,
     pub created_at_ms: i64,
-    pub expires_at_ms: i64,
-}
-
-/// What became of a renewal.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Renewal {
-    /// The end of the connection's access before and after.
-    Renewed {
-        previous_expires_at_ms: i64,
-        expires_at_ms: i64,
-    },
-    /// Expired, revoked, unknown or replaced by a later approval.
-    Ended,
-    /// The client has no live refresh token: only a new sign-in helps.
-    SignInNeeded,
 }
 
 fn grant_row(row: &SqliteRow) -> Grant {
@@ -359,12 +343,11 @@ fn grant_row(row: &SqliteRow) -> Grant {
         files: FilePermission::from_json(row.get("files")),
         whatsapp_read: json_strings(row.get("whatsapp_read")),
         created_at_ms: row.get("created_at_ms"),
-        expires_at_ms: row.get("expires_at_ms"),
     }
 }
 
 const GRANT_COLUMNS: &str = "g.grant_id, g.owner_id, g.agent_id, g.client_id, g.client_name,
-    g.observe, g.reply, g.message, g.whatsapp_read, g.files, g.created_at_ms, g.expires_at_ms";
+    g.observe, g.reply, g.message, g.whatsapp_read, g.files, g.created_at_ms";
 
 async fn upsert_grant(tx: &mut sqlx::SqliteConnection, grant: &Grant) -> Result<()> {
     if !grant.valid() {
@@ -395,7 +378,7 @@ async fn upsert_grant(tx: &mut sqlx::SqliteConnection, grant: &Grant) -> Result<
     .bind(serde_json::to_string(&grant.whatsapp_read).map_err(|_| StoreError::Invalid)?)
     .bind(grant.files.to_json()?)
     .bind(grant.created_at_ms)
-    .bind(grant.expires_at_ms)
+    .bind(NO_END_MS)
     .execute(&mut *tx)
     .await
     .map_err(|_| StoreError::Conflict)?;
@@ -633,7 +616,7 @@ impl Store {
     }
 
     /// Create or replace the owner's grant for one agent after consent. The
-    /// grant id is stable per agent, so earlier tokens follow the new expiry.
+    /// grant id is stable per agent, so earlier tokens keep working.
     pub async fn mcp_upsert_grant(&self, grant: &Grant) -> Result<()> {
         let mut conn = self.pool.acquire().await.map_err(db)?;
         upsert_grant(&mut conn, grant).await
@@ -668,8 +651,7 @@ impl Store {
             }))
     }
 
-    /// Issue an access and refresh token for a live grant. Both expire no
-    /// later than the grant.
+    /// Issue an access and refresh token for a live grant.
     pub async fn mcp_issue_tokens(
         &self,
         client_id: &str,
@@ -826,12 +808,39 @@ impl Store {
             .find(|c| c.thread_id == thread || c.conversation_id == thread))
     }
 
-    /// The owner's live connections, newest first.
+    /// At every start: live grants and their live refresh tokens from before
+    /// connections had no end date lose theirs. What is revoked or has ended
+    /// stays so.
+    pub async fn mcp_remove_end_dates(&self, now_ms: i64) -> Result<()> {
+        let mut tx = self.pool.begin_with("BEGIN IMMEDIATE").await.map_err(db)?;
+        for update in [
+            "UPDATE delegated_agent_grants SET expires_at_ms = ?1
+              WHERE revoked_at_ms IS NULL AND expires_at_ms > ?2 AND expires_at_ms <> ?1",
+            "UPDATE mcp_oauth_tokens SET expires_at_ms = ?1
+              WHERE kind = 'refresh' AND status = 'active' AND expires_at_ms > ?2 AND expires_at_ms <> ?1
+                AND grant_id IN (SELECT grant_id FROM delegated_agent_grants
+                                  WHERE revoked_at_ms IS NULL AND expires_at_ms = ?1)",
+        ] {
+            sqlx::query(update)
+                .bind(NO_END_MS)
+                .bind(now_ms)
+                .execute(&mut *tx)
+                .await
+                .map_err(db)?;
+        }
+        tx.commit().await.map_err(db)
+    }
+
+    /// The owner's live connections, newest first. One without a live refresh
+    /// token is over: its client gave the token back or lost it.
     pub async fn mcp_connections(&self, owner_id: &str, now_ms: i64) -> Result<Vec<Connection>> {
         let rows = sqlx::query(
-            "SELECT grant_id, agent_id, client_name, created_at_ms, expires_at_ms
-               FROM delegated_agent_grants
-              WHERE owner_id = ? AND revoked_at_ms IS NULL AND expires_at_ms > ?
+            "SELECT grant_id, agent_id, client_name, created_at_ms
+               FROM delegated_agent_grants g
+              WHERE owner_id = ?1 AND revoked_at_ms IS NULL AND expires_at_ms > ?2
+                AND EXISTS (SELECT 1 FROM mcp_oauth_tokens t
+                             WHERE t.grant_id = g.grant_id AND t.kind = 'refresh'
+                               AND t.status = 'active' AND t.expires_at_ms > ?2)
               ORDER BY created_at_ms DESC, grant_id",
         )
         .bind(owner_id)
@@ -846,68 +855,8 @@ impl Store {
                 agent_id: row.get("agent_id"),
                 client_name: row.get("client_name"),
                 created_at_ms: row.get("created_at_ms"),
-                expires_at_ms: row.get("expires_at_ms"),
             })
             .collect())
-    }
-
-    /// Give one of the owner's live connections the full grant lifetime from
-    /// now. Its permissions, tokens and origin stay as they are. Its live
-    /// refresh tokens get their full lifetime too; without one the client
-    /// could not stay connected, so nothing changes. `created_at_ms` names the
-    /// approval the owner saw: a reconnect keeps the grant id. The clock is
-    /// read under the write lock, so a grant that ends while this waits for
-    /// the lock is not revived.
-    pub async fn mcp_renew_connection(
-        &self,
-        owner_id: &str,
-        grant_id: &str,
-        created_at_ms: i64,
-        clock: impl FnOnce() -> i64,
-    ) -> Result<Renewal> {
-        let mut tx = self.pool.begin_with("BEGIN IMMEDIATE").await.map_err(db)?;
-        let now_ms = clock();
-        let old: Option<i64> = sqlx::query_scalar(
-            "SELECT expires_at_ms FROM delegated_agent_grants
-              WHERE grant_id = ? AND owner_id = ? AND created_at_ms = ?
-                AND revoked_at_ms IS NULL AND expires_at_ms > ?",
-        )
-        .bind(grant_id)
-        .bind(owner_id)
-        .bind(created_at_ms)
-        .bind(now_ms)
-        .fetch_optional(&mut *tx)
-        .await
-        .map_err(db)?;
-        let Some(old) = old else {
-            return Ok(Renewal::Ended);
-        };
-        let expires = old.max(now_ms + GRANT_TTL_MS);
-        let refresh_tokens = sqlx::query(
-            "UPDATE mcp_oauth_tokens SET expires_at_ms = max(expires_at_ms, ?)
-              WHERE grant_id = ? AND kind = 'refresh' AND status = 'active' AND expires_at_ms > ?",
-        )
-        .bind(now_ms + REFRESH_TTL_MS)
-        .bind(grant_id)
-        .bind(now_ms)
-        .execute(&mut *tx)
-        .await
-        .map_err(db)?
-        .rows_affected();
-        if refresh_tokens == 0 {
-            return Ok(Renewal::SignInNeeded);
-        }
-        sqlx::query("UPDATE delegated_agent_grants SET expires_at_ms = ? WHERE grant_id = ?")
-            .bind(expires)
-            .bind(grant_id)
-            .execute(&mut *tx)
-            .await
-            .map_err(db)?;
-        tx.commit().await.map_err(db)?;
-        Ok(Renewal::Renewed {
-            previous_expires_at_ms: old,
-            expires_at_ms: expires,
-        })
     }
 
     /// Revoke one of the owner's connections: the grant is marked revoked and
@@ -1059,31 +1008,26 @@ async fn issue_pair(
     if !bounded(client_id, 2048) || !bounded(resource, 2048) {
         return Err(StoreError::Invalid);
     }
-    let grant_expiry: Option<i64> = sqlx::query_scalar(
-        "SELECT expires_at_ms FROM delegated_agent_grants
-          WHERE grant_id = ? AND client_id = ? AND revoked_at_ms IS NULL AND expires_at_ms > ?",
+    let live: bool = sqlx::query_scalar(
+        "SELECT EXISTS(SELECT 1 FROM delegated_agent_grants
+          WHERE grant_id = ? AND client_id = ? AND revoked_at_ms IS NULL AND expires_at_ms > ?)",
     )
     .bind(grant_id)
     .bind(client_id)
     .bind(now_ms)
-    .fetch_optional(&mut *tx)
+    .fetch_one(&mut *tx)
     .await
     .map_err(db)?;
-    let Some(grant_expiry) = grant_expiry else {
+    if !live {
         return Err(StoreError::NotFound);
-    };
+    }
     let access = random_secret("mat")?;
     let refresh = random_secret("mrt")?;
     let refresh_hash = secret_hash(&refresh);
     let family_id = family_id.unwrap_or(&refresh_hash);
-    let access_expiry = (now_ms + ACCESS_TTL_MS).min(grant_expiry);
     for (kind, token, expiry) in [
-        ("access", &access, access_expiry),
-        (
-            "refresh",
-            &refresh,
-            (now_ms + REFRESH_TTL_MS).min(grant_expiry),
-        ),
+        ("access", &access, now_ms + ACCESS_TTL_MS),
+        ("refresh", &refresh, NO_END_MS),
     ] {
         sqlx::query(
             "INSERT INTO mcp_oauth_tokens
@@ -1105,7 +1049,7 @@ async fn issue_pair(
     Ok(TokenPair {
         access_token: access,
         refresh_token: refresh,
-        expires_in_s: (access_expiry - now_ms) / 1000,
+        expires_in_s: ACCESS_TTL_MS / 1000,
         scopes: scopes.to_vec(),
     })
 }

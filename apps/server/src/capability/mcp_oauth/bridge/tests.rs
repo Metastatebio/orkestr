@@ -3,7 +3,7 @@ use axum::body::{to_bytes, Body};
 use axum::http::Request;
 use orkestr_v2_contracts::{ConversationId, ConversationInput};
 use orkestr_v2_store_sqlite::{
-    mcp_oauth::{FilePermission, Grant, Permission, GRANT_TTL_MS, SCOPES},
+    mcp_oauth::{FilePermission, Grant, Permission, SCOPES},
     Store,
 };
 use tower::ServiceExt;
@@ -181,7 +181,6 @@ async fn linked_fixture(provisioned: bool) -> (TempDir, AppState, Grant, String,
         files: FilePermission::All,
         whatsapp_read: Vec::new(),
         created_at_ms: now,
-        expires_at_ms: now + GRANT_TTL_MS,
     };
     store.mcp_upsert_grant(&grant).await.unwrap();
     let pair = store

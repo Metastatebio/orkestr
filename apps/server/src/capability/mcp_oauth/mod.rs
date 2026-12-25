@@ -7,14 +7,13 @@
 //! - [`REGISTER`]: dynamic client registration (RFC 7591).
 //! - [`AUTHORIZE`]: sends the browser to [`CONSENT`], where the owner session
 //!   cookie applies. The consent page carries a one-time consent id bound to
-//!   that session; [`DECIDE`] uses it, creates or renews the grant and answers
+//!   that session; [`DECIDE`] uses it, creates or replaces the grant and answers
 //!   the client's redirect with a single-use code and `iss`.
 //! - [`TOKEN`]: PKCE (S256) code exchange and refresh-token rotation.
 //! - [`REVOKE`]: RFC 7009 revocation.
 //! - [`CONNECTIONS`]: the owner's connections and their revocation, as JSON
 //!   for API callers or, for a browser asking for HTML, as an owner page whose
-//!   Disconnect buttons post to [`REVOKE_FORM`] and Renew buttons to
-//!   [`RENEW_FORM`].
+//!   Disconnect buttons post to [`REVOKE_FORM`].
 //!
 //! Clients are registered ones or Client ID Metadata Documents (public PKCE
 //! clients only). Redirect URIs must be HTTPS on the configured hosts. Codes,
@@ -26,7 +25,7 @@ pub(crate) mod counters;
 #[cfg(test)]
 mod tests;
 
-use crate::{auth_limits::AuthError, AppState, Error};
+use crate::{AppState, Error};
 use axum::{
     body::Bytes,
     extract::{Path, RawQuery, State},
@@ -38,7 +37,7 @@ use axum::{
 use client_metadata::{ClientMetadata, PublicFetch};
 use orkestr_v2_store_sqlite::mcp_oauth::{
     self as oauth, agent_id_for_client, grant_id_for_agent, AuthMethod, Client, CodeRecord,
-    FilePermission, Grant, Permission, Renewal,
+    FilePermission, Grant, Permission,
 };
 use percent_encoding::{percent_decode_str, utf8_percent_encode, NON_ALPHANUMERIC};
 use serde::Deserialize;
@@ -59,7 +58,6 @@ pub(crate) const REVOKE: &str = "/mcp-oauth/revoke";
 pub(crate) const CONNECTIONS: &str = "/api/v2/mcp-oauth/connections";
 const REVOKE_CONNECTION: &str = "/api/v2/mcp-oauth/connections/{grant}/revoke";
 pub(crate) const REVOKE_FORM: &str = "/api/v2/mcp-oauth/connections/revoke";
-pub(crate) const RENEW_FORM: &str = "/api/v2/mcp-oauth/connections/renew";
 
 pub(crate) fn disabled_route(state: &AppState, request: &axum::extract::Request) -> bool {
     runtime(state).is_none()
@@ -82,7 +80,6 @@ pub(crate) fn disabled_route(state: &AppState, request: &axum::extract::Request)
                         | CONNECTIONS
                         | REVOKE_CONNECTION
                         | REVOKE_FORM
-                        | RENEW_FORM
                 )
             })
 }
@@ -107,7 +104,6 @@ pub(crate) fn router() -> Router<AppState> {
         .route(CONNECTIONS, get(connections))
         .route(REVOKE_CONNECTION, post(revoke_connection))
         .route(REVOKE_FORM, post(revoke_form))
-        .route(RENEW_FORM, post(renew_form))
         .merge(bridge::router())
 }
 
@@ -904,7 +900,7 @@ Nothing is sent, reacted to or marked as read;</li>",
 <li>add comments to those conversations, labelled as coming from this assistant;</li>\
 <li>read files published by those conversations and send files to their agents;</li>\
 <li><strong>send messages to those conversations' agents</strong>, which then start work as if asked, labelled as coming from this assistant.</li></ul>\
-<p>Hidden and archived conversations are not included. Nothing is ever sent as you. Access lasts 90 days; you can revoke it at any time.</p>\
+<p>Hidden and archived conversations are not included. Nothing is ever sent as you. Stays connected until you disconnect it.</p>\
 <form method=\"post\" action=\"{DECIDE}\"><input type=\"hidden\" name=\"csrf_token\" value=\"{consent}\">\
 <button type=\"submit\" name=\"decision\" value=\"approve\">Allow</button><button type=\"submit\" name=\"decision\" value=\"deny\">Deny</button></form>",
         host = escape(host),
@@ -1005,7 +1001,6 @@ Nothing was approved. Check the list and decide again.</strong></p>";
         files: FilePermission::All,
         whatsapp_read: record.whatsapp_read,
         created_at_ms: now,
-        expires_at_ms: now + oauth::GRANT_TTL_MS,
     };
     let code = state
         .store
@@ -1316,7 +1311,7 @@ async fn connections(
         .into_iter()
         .map(|c| {
             json!({"grant_id": c.grant_id, "agent_id": c.agent_id, "client_name": c.client_name,
-                        "created_at_ms": c.created_at_ms, "expires_at_ms": c.expires_at_ms})
+                        "created_at_ms": c.created_at_ms})
         })
         .collect();
     Ok(Json(json!({"connections": list})).into_response())
@@ -1340,9 +1335,8 @@ fn utc_minute(ms: i64) -> String {
         .unwrap_or_else(|_| "unknown".into())
 }
 
-/// The owner page: each live connection with Renew and Disconnect forms
-/// carrying the session's CSRF token. It is never cached or framed and posts
-/// only to Core.
+/// The owner page: each live connection with a Disconnect form carrying the
+/// session's CSRF token. It is never cached or framed and posts only to Core.
 async fn connections_page(state: &AppState, headers: &HeaderMap, query: Option<&str>) -> Response {
     let (Ok(owner), Some(form_token)) = (
         crate::browser::owner(state, headers).await,
@@ -1367,19 +1361,13 @@ async fn connections_page(state: &AppState, headers: &HeaderMap, query: Option<&
     };
     let query = query.and_then(pairs).unwrap_or_default();
     let mut body = String::new();
-    for (done, text) in [
-        ("revoked", "Access revoked."),
-        ("renewed", "Access renewed."),
-    ] {
-        if field(&query, done) == "1" {
-            body.push_str(&format!("<p role=\"status\"><strong>{text}</strong></p>"));
-        }
+    if field(&query, "revoked") == "1" {
+        body.push_str("<p role=\"status\"><strong>Access revoked.</strong></p>");
     }
     body.push_str(
-        "<p>These assistants can use your Orkestr conversations. Renewing one keeps the access \
-it has now for 90 days from today; it stays connected and does not sign in again. \
-One that is not used for 30 days must connect again. Disconnecting one ends its \
-access at once. It must ask for your consent again to reconnect.</p>",
+        "<p>These assistants can use your Orkestr conversations. Each stays connected \
+until you disconnect it. That ends its access at once, and it must ask for your consent \
+again to reconnect.</p>",
     );
     if rows.is_empty() {
         body.push_str("<p>No assistant is connected.</p>");
@@ -1387,22 +1375,12 @@ access at once. It must ask for your consent again to reconnect.</p>",
         body.push_str("<ul>");
         for row in rows {
             body.push_str(&format!(
-                "<li><strong>{name}</strong><br>Connected {created}. Access until {expires}.\
-<details><summary>Renew for 90 days</summary>\
-<form method=\"post\" action=\"{RENEW_FORM}\"><input type=\"hidden\" name=\"grant_id\" value=\"{grant}\">\
-<input type=\"hidden\" name=\"created_at_ms\" value=\"{created_at_ms}\">\
-<input type=\"hidden\" name=\"csrf_token\" value=\"{token}\">\
-<p>Confirm with your Orkestr sign-in.</p>\
-<p><label>User name <input name=\"username\" autocomplete=\"username\" required></label></p>\
-<p><label>Password <input type=\"password\" name=\"password\" autocomplete=\"current-password\" required></label></p>\
-<button type=\"submit\">Renew {name}</button></form></details>\
+                "<li><strong>{name}</strong><br>Connected {created}.\
 <form method=\"post\" action=\"{REVOKE_FORM}\"><input type=\"hidden\" name=\"grant_id\" value=\"{grant}\">\
 <input type=\"hidden\" name=\"csrf_token\" value=\"{token}\">\
 <button type=\"submit\">Disconnect {name}</button></form></li>",
                 name = escape(&row.client_name),
                 created = utc_minute(row.created_at_ms),
-                created_at_ms = row.created_at_ms,
-                expires = utc_minute(row.expires_at_ms),
                 grant = escape(&row.grant_id),
                 token = escape(&form_token),
             ));
@@ -1467,88 +1445,6 @@ async fn revoke_form(State(state): State<AppState>, headers: HeaderMap, body: By
     }
 }
 
-/// The Renew form of the owner page: the live grant gets the full lifetime
-/// again, with the permissions and tokens it has. A remembered browser can be
-/// signed in for months, so this also verifies the owner's password.
-async fn renew_form(
-    State(state): State<AppState>,
-    peer: crate::auth_limits::Peer,
-    headers: HeaderMap,
-    body: Bytes,
-) -> Response {
-    if runtime(&state).is_none() {
-        return not_found();
-    }
-    let refused = |status, text| private(message(status, CONNECTIONS_TITLE, text));
-    let Some(form) = std::str::from_utf8(&body).ok().and_then(pairs) else {
-        return refused(StatusCode::BAD_REQUEST, "The request is too large.");
-    };
-    let Some((owner, _)) = owner_session(&state, &headers).await else {
-        return refused(StatusCode::UNAUTHORIZED, "Sign in to Orkestr first.");
-    };
-    if !crate::browser::form_token_matches(&headers, field(&form, "csrf_token")) {
-        return refused(StatusCode::FORBIDDEN, "Renew from the Orkestr page.");
-    }
-    let credentials = orkestr_v2_contracts::Credentials {
-        username: field(&form, "username").to_owned(),
-        password: field(&form, "password").to_owned(),
-    };
-    match crate::auth::verify_credentials(&state, peer, Ok(Json(credentials))).await {
-        Ok((verified, _)) if verified.to_string() == owner => {}
-        Err(AuthError::Limited(seconds)) => {
-            let mut response = refused(
-                StatusCode::TOO_MANY_REQUESTS,
-                "Too many sign-in attempts. Nothing was changed. Try again later.",
-            );
-            response
-                .headers_mut()
-                .insert(header::RETRY_AFTER, seconds.into());
-            return response;
-        }
-        Err(AuthError::Request(Error(status, ..))) if status.is_server_error() => {
-            return refused(status, "Try again.");
-        }
-        _ => {
-            return refused(
-                StatusCode::UNAUTHORIZED,
-                "The user name or password is wrong. Nothing was changed.",
-            );
-        }
-    }
-    let grant = field(&form, "grant_id");
-    let Ok(created_at_ms) = field(&form, "created_at_ms").parse() else {
-        return refused(StatusCode::BAD_REQUEST, "Renew from the Orkestr page.");
-    };
-    match state
-        .store
-        .mcp_renew_connection(&owner, grant, created_at_ms, now_ms)
-        .await
-    {
-        Ok(Renewal::Renewed {
-            previous_expires_at_ms,
-            expires_at_ms,
-        }) => {
-            eprintln!(
-                "mcp oauth: owner renewed {grant}, access until {} (was {})",
-                utc_minute(expires_at_ms),
-                utc_minute(previous_expires_at_ms),
-            );
-            private(redirect(&format!("{CONNECTIONS}?renewed=1")))
-        }
-        Ok(Renewal::SignInNeeded) => refused(
-            StatusCode::CONFLICT,
-            "Nothing was changed. This assistant's own sign-in has expired, so renewing would not \
-keep it connected. Connect it again from the assistant; you do not need to disconnect it here first.",
-        ),
-        Ok(Renewal::Ended) => refused(
-            StatusCode::NOT_FOUND,
-            "Nothing was changed. This connection has ended or was connected again. Open the \
-Connected assistants page again.",
-        ),
-        Err(_) => refused(StatusCode::SERVICE_UNAVAILABLE, "Try again."),
-    }
-}
-
 async fn revoke_connection(
     State(state): State<AppState>,
     headers: HeaderMap,
@@ -1583,6 +1479,13 @@ impl AppState {
     pub fn with_mcp_oauth(mut self, home: &std::path::Path) -> Self {
         self.mcp_oauth = Slot::load(home);
         self
+    }
+    /// Connections made while they still had an end date lose it. A failure
+    /// only waits for the next start.
+    pub async fn remove_mcp_end_dates(&self) {
+        if self.store.mcp_remove_end_dates(now_ms()).await.is_err() {
+            eprintln!("mcp oauth: end dates of earlier connections not removed; the next start tries again");
+        }
     }
     /// `off`, `on` or why the configuration was refused.
     pub fn mcp_oauth_status(&self) -> &'static str {
