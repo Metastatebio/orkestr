@@ -62,6 +62,7 @@ pub(super) async fn receive(h: &Harness, event_id: &str, text: &str) {
                 from_me: false,
                 sequence: reserved.sequence,
                 change: InboundChange::Message {
+                    skipped: vec![],
                     text: text.into(),
                     attachments: vec![],
                     quote: None,

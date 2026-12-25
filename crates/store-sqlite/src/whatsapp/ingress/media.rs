@@ -1,13 +1,17 @@
 use super::completion::{binding, event_by_id, Event};
 use super::*;
+use crate::attachment_files::{clean_filename, export, exported, note, ExportDir, WHATSAPP_FILES};
 use crate::attachment_store::{import_in, validate_import, AttachmentError};
 use orkestr_v2_contracts::whatsapp_transport::ingress::{
     InboundAttachment, MediaLimits, MAX_MEDIA_BYTES,
 };
-use orkestr_v2_contracts::whatsapp_transport::{Attachment, InboundChange, MediaKind};
+use orkestr_v2_contracts::whatsapp_transport::{
+    Attachment, InboundChange, MediaKind, SkipReason, SkippedAttachment,
+};
 use orkestr_v2_contracts::{
     AttachmentBundle, AttachmentContent, AttachmentImportRequest, AttachmentManifest,
-    AttachmentReference, AttachmentReferenceMapping, AttachmentState, MessageId,
+    AttachmentReference, AttachmentReferenceMapping, AttachmentState, MessageAttachmentSummary,
+    MessageId,
 };
 use sha2::{Digest, Sha256};
 use sqlx::{Row, SqliteConnection};
@@ -16,24 +20,40 @@ use uuid::Uuid;
 
 pub(super) const PER_INPUT: usize = 8;
 const STAGED_BYTES: i64 = 64 * 1024 * 1024;
-const IMAGE_BYTES: usize = 10 * 1024 * 1024;
-const IMAGES: &[&str] = &["image/jpeg", "image/png", "image/gif", "image/webp"];
-const DOCUMENTS: &[&str] = &["application/pdf", "text/plain"];
+/// `*/*` takes every type. A leaf without the wildcard still takes the rest.
+const ACCEPTED: &[&str] = &[
+    "image/jpeg",
+    "image/png",
+    "image/gif",
+    "image/webp",
+    "application/pdf",
+    "text/plain",
+    "*/*",
+];
 
-fn cap(kind: MediaKind) -> Option<(usize, &'static [&'static str])> {
-    match kind {
-        MediaKind::Image => Some((IMAGE_BYTES, IMAGES)),
-        MediaKind::Document => Some((MAX_MEDIA_BYTES, DOCUMENTS)),
-        _ => None,
+pub fn media_limits() -> MediaLimits {
+    MediaLimits {
+        max_bytes: MAX_MEDIA_BYTES,
+        mime_types: ACCEPTED.iter().map(|mime| (*mime).into()).collect(),
     }
 }
 
-pub fn media_limits(kind: MediaKind) -> Option<MediaLimits> {
-    let (max_bytes, mimes) = cap(kind)?;
-    Some(MediaLimits {
-        max_bytes,
-        mime_types: mimes.iter().map(|mime| (*mime).into()).collect(),
-    })
+/// The stored type: without parameters (`audio/ogg; codecs=opus`), and generic
+/// when the sender's type is malformed.
+fn media_type(raw: &str) -> String {
+    let base = raw.split(';').next().unwrap_or_default().trim();
+    let token = |part: &str| {
+        !part.is_empty()
+            && part
+                .bytes()
+                .all(|b| b.is_ascii_alphanumeric() || b"!#$&^_.+-".contains(&b))
+    };
+    match base.split_once('/') {
+        Some((kind, sub)) if base.len() <= 127 && token(kind) && token(sub) => {
+            base.to_ascii_lowercase()
+        }
+        _ => "application/octet-stream".into(),
+    }
 }
 
 fn media_kind(kind: MediaKind) -> &'static str {
@@ -45,22 +65,6 @@ fn media_kind(kind: MediaKind) -> &'static str {
         MediaKind::Video => "video",
         MediaKind::Sticker => "sticker",
     }
-}
-
-pub(super) fn filename(name: &str, media_type: &str) -> String {
-    if !name.is_empty() {
-        return name.into();
-    }
-    match media_type {
-        "image/jpeg" => "attachment.jpg",
-        "image/png" => "attachment.png",
-        "image/gif" => "attachment.gif",
-        "image/webp" => "attachment.webp",
-        "application/pdf" => "attachment.pdf",
-        "text/plain" => "attachment.txt",
-        _ => "attachment",
-    }
-    .into()
 }
 
 #[derive(sqlx::FromRow)]
@@ -76,6 +80,9 @@ struct Staged {
 }
 
 impl Store {
+    /// Store one file of a reserved message, then copy the bytes for the
+    /// agents. The stored object is sealed for the owner's browsers, so this is
+    /// the only moment Core can make that copy. A repeated stage makes it again.
     pub async fn stage_whatsapp_attachment(
         &self,
         session: &Session<'_>,
@@ -84,22 +91,20 @@ impl Store {
         attachment: &InboundAttachment,
         bytes: Vec<u8>,
     ) -> Result<String> {
-        let (limit, mimes) = cap(attachment.media_kind).ok_or(StoreError::Invalid)?;
         let size = counter(attachment.size_bytes.as_str())?;
         if bytes.is_empty()
-            || bytes.len() > limit
+            || bytes.len() > MAX_MEDIA_BYTES
             || bytes.len() as u64 != size
-            || !mimes.contains(&attachment.media_type.as_str())
             || format!("{:x}", Sha256::digest(&bytes)) != attachment.sha256.as_str()
         {
             return Err(StoreError::Invalid);
         }
-        let name = filename(&attachment.filename, &attachment.media_type);
+        let media_type = media_type(&attachment.media_type);
         let reference = AttachmentReference {
             reference_id: Uuid::new_v4(),
             message_id: None,
-            filename: name,
-            media_type: attachment.media_type.clone(),
+            filename: clean_filename(&attachment.filename, &media_type),
+            media_type,
             byte_length: size,
             sha256: attachment.sha256.as_str().to_owned(),
             state: AttachmentState::Available,
@@ -139,6 +144,9 @@ impl Store {
             {
                 return Err(StoreError::Conflict);
             }
+            tx.commit().await.map_err(db)?;
+            self.copy_for_agents(binding.destination()?.1, reference, bytes)
+                .await;
             return Ok(previous.content_ref);
         }
         if event.state == "admitted" {
@@ -162,7 +170,7 @@ impl Store {
             ..source.clone()
         };
         let target_id = target.references[0].reference_id;
-        let request = AttachmentImportRequest {
+        let mut request = AttachmentImportRequest {
             request_key: format!("wa-ingress-stage:{}", target.manifest_id),
             target_manifest: target,
             mapping: vec![AttachmentReferenceMapping {
@@ -199,7 +207,36 @@ impl Store {
         .await
         .map_err(db)?;
         tx.commit().await.map_err(db)?;
+        let bytes = request.source.contents.remove(0).bytes;
+        self.copy_for_agents(conversation, reference, bytes).await;
         Ok(content_ref)
+    }
+
+    /// A failed copy never fails the message: admission looks for the copy and
+    /// tells the agent when it is missing.
+    async fn copy_for_agents(
+        &self,
+        conversation: ConversationId,
+        file: AttachmentReference,
+        bytes: Vec<u8>,
+    ) {
+        let Some(target) = self.whatsapp_chat_rules.attachment_export.get().cloned() else {
+            return;
+        };
+        let copied = tokio::task::spawn_blocking(move || {
+            export(
+                &target,
+                &conversation,
+                &file.sha256,
+                &file.media_type,
+                &file.filename,
+                &bytes,
+            )
+            .is_some()
+        });
+        if !copied.await.unwrap_or(false) {
+            eprintln!("ALERT whatsapp_attachment_copy_failed");
+        }
     }
 }
 
@@ -253,6 +290,66 @@ pub(super) fn attachments(change: &InboundChange) -> &[Attachment] {
     }
 }
 
+pub(super) fn skipped(change: &InboundChange) -> &[SkippedAttachment] {
+    match change {
+        InboundChange::Message { skipped, .. } | InboundChange::Edit { skipped, .. } => skipped,
+        InboundChange::Delete {} => &[],
+    }
+}
+
+/// The notes the agent reads for a message's files, each after a blank line.
+pub(super) async fn notes(
+    tx: &mut SqliteConnection,
+    binding_id: &str,
+    event_id: &str,
+    conversation: &ConversationId,
+    target: Option<&ExportDir>,
+    change: &InboundChange,
+) -> Result<String> {
+    let mut notes = String::new();
+    for attachment in attachments(change) {
+        let file = sqlx::query(
+            "SELECT o.manifest_id,a.reference_id,a.filename,a.media_type,a.size_bytes,a.sha256
+             FROM whatsapp_ingress_media a JOIN attachment_objects o ON o.reference_id=a.reference_id
+             WHERE a.binding_id=? AND a.event_id=? AND a.attachment_id=?",
+        )
+        .bind(binding_id)
+        .bind(event_id)
+        .bind(attachment.attachment_id.as_str())
+        .fetch_optional(&mut *tx)
+        .await
+        .map_err(db)?
+        .ok_or(StoreError::Unavailable)?;
+        let summary = MessageAttachmentSummary {
+            attachment_id: file.get("reference_id"),
+            filename: file.get("filename"),
+            media_type: file.get("media_type"),
+            byte_length: file.get::<i64, _>("size_bytes") as u64,
+        };
+        let sha256: String = file.get("sha256");
+        let copy = target.and_then(|dir| exported(dir, conversation, &sha256, &summary));
+        let manifest = crate::parse(file.get("manifest_id"))?;
+        notes.push_str("\n\n");
+        notes.push_str(&note(WHATSAPP_FILES, &manifest, &[(summary, copy)]));
+    }
+    for file in skipped(change) {
+        let media_type = media_type(&file.media_type);
+        let name = clean_filename(&file.filename, &media_type);
+        let size = file
+            .size_bytes
+            .as_ref()
+            .map_or(String::new(), |size| format!(", {} bytes", size.as_str()));
+        let reason = match file.reason {
+            SkipReason::TooLarge => "it is larger than the 16 MiB limit",
+            SkipReason::Unavailable => "WhatsApp did not deliver its content",
+        };
+        notes.push_str(&format!(
+            "\n\n[WhatsApp file not received: {name} ({media_type}{size}): {reason}. You cannot open it; tell the sender.]"
+        ));
+    }
+    Ok(notes)
+}
+
 pub(super) async fn verify_refs(
     tx: &mut SqliteConnection,
     binding_id: &str,
@@ -271,7 +368,7 @@ pub(super) async fn verify_refs(
         return if event.state == "admitted" {
             Err(StoreError::Conflict)
         } else {
-            Ok(false)
+            Ok(!skipped(change).is_empty())
         };
     }
     let staged: Vec<Staged> = sqlx::query_as(
@@ -295,8 +392,7 @@ pub(super) async fn verify_refs(
             entry.attachment_id == attachment.attachment_id.as_str()
                 && entry.content_ref == attachment.content_ref.as_str()
                 && entry.sha256 == attachment.sha256.as_str()
-                && entry.filename == filename(&attachment.filename, &attachment.media_type)
-                && entry.media_type == attachment.media_type
+                && entry.media_type == media_type(&attachment.media_type)
                 && entry.media_kind == media_kind(attachment.media_kind)
                 && entry.size_bytes.to_string() == attachment.size_bytes.as_str()
         });
@@ -316,6 +412,10 @@ pub(super) async fn link(
     message: &MessageId,
     attachments: &[Attachment],
 ) -> Result<()> {
+    if attachments.is_empty() {
+        // The leaf gave up on a file it may have staged on an earlier try.
+        return discard(tx, binding_id, event_id).await;
+    }
     for attachment in attachments {
         let (manifest_id, json): (String, String) = sqlx::query_as(
             "SELECT m.id,m.manifest_json FROM whatsapp_ingress_media a

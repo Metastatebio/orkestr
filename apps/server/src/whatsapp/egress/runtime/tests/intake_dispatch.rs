@@ -97,6 +97,7 @@ impl Harness {
                     from_me: false,
                     sequence: reserved.sequence,
                     change: InboundChange::Message {
+                        skipped: vec![],
                         text: "What is the answer?".into(),
                         attachments: vec![],
                         quote: None,

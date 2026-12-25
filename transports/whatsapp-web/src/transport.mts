@@ -2,7 +2,7 @@ import type { MessageSendOptions } from 'whatsapp-web.js';
 import { setTimeout as delay } from 'node:timers/promises';
 import type {
   Attachment, DispatchState, EnvelopeV1Failure, EnvelopeV1InboundEvent, EnvelopeV1Receipt,
-  EnvelopeV1Send, EnvelopeV1Session, FailureCode, MediaKind, Quote, Scope, SessionState,
+  EnvelopeV1Send, EnvelopeV1Session, FailureCode, MediaKind, Quote, Scope, SessionState, SkippedAttachment,
 } from '../../../tests/contracts/whatsapp/v1/bindings.mjs';
 import type {
   GroupEnvelopeV1GroupCommand, GroupEnvelopeV1GroupResult, GroupResult,
@@ -18,6 +18,8 @@ const MEDIA_CLASS = new Map<string, MediaKind>([
   ['image', 'image'], ['document', 'document'], ['audio', 'audio'], ['ptt', 'voice_note'],
   ['video', 'video'], ['ptv', 'video'], ['sticker', 'sticker'],
 ]);
+const DOWNLOAD_TRIES = 3;
+const DOWNLOAD_RETRY_MS = 1_000;
 const MAX_EARLY_ACK_IDS = 256;
 // Core holds the chat this long after an unclear send (UNKNOWN_RELEASE_TIMEOUT_MS).
 const UNCLEAR_SEND_MS = 60_000;
@@ -590,15 +592,18 @@ export class WhatsAppTransport implements ReplaySession {
       this.core.report({ ...envelope, change: { type } } satisfies EnvelopeV1InboundEvent);
       return false;
     }
-    const [attachment, quote] = await Promise.all([
+    const [media, quote] = await Promise.all([
       mediaKind ? this.#inboundMedia(scope, eventId, message, mediaKind, route.media_limits, fail) : undefined,
       type === 'message' && message.hasQuotedMsg ? this.#quote(message, chatId) : undefined,
     ]);
     if (this.#session.signal.aborted) return false;
-    const attachments = attachment ? [attachment] : [];
+    const files = {
+      attachments: media && 'content_ref' in media ? [media] : [],
+      ...(media && 'reason' in media && { skipped: [media] }),
+    };
     const completion = {
       ...envelope,
-      change: type === 'edit' ? { type, attachments, text } : { type, attachments, text, ...(quote && { quote }) },
+      change: type === 'edit' ? { type, ...files, text } : { type, ...files, text, ...(quote && { quote }) },
     } satisfies EnvelopeV1InboundEvent;
     if (Buffer.byteLength(JSON.stringify(completion)) > MAX_CONTROL_BYTES) fail('unsupported_message_class');
     else this.core.report(completion);
@@ -697,7 +702,7 @@ export class WhatsAppTransport implements ReplaySession {
 
   async #inboundMedia(
     scope: Scope, eventId: string, message: ProviderMessage, kind: MediaKind, limits: unknown, fail: (code: FailureCode) => void,
-  ): Promise<Attachment | undefined> {
+  ): Promise<Attachment | SkippedAttachment | undefined> {
     if (limits === null) {
       fail('unsupported_message_class');
       return;
@@ -706,44 +711,52 @@ export class WhatsAppTransport implements ReplaySession {
     if (!record(limits) || typeof limits.max_bytes !== 'number' || !Number.isSafeInteger(limits.max_bytes) ||
         limits.max_bytes < 1 || limits.max_bytes > MAX_MEDIA_BYTES || !Array.isArray(limits.mime_types) ||
         !limits.mime_types.every(value => typeof value === 'string')) throw new Error('invalid_core_media_limits');
-    const max = limits.max_bytes;
-    if (record(message.rawData)) {
-      const { mimetype, size } = message.rawData;
-      if ((typeof mimetype === 'string' && !limits.mime_types.includes(mimetype)) ||
-          (typeof size === 'number' && size > max)) {
-        fail('invalid_attachment');
-        return;
-      }
-    }
-    try {
-      const media = await timed(() => message.downloadMedia(), this.#session.signal, this.timeoutMs);
-      if (media === undefined) {
-        fail('transport_unavailable');
-        return;
-      }
-      if (!media || !limits.mime_types.includes(media.mimetype) || !media.data || media.data.length > Math.ceil(max / 3) * 4) {
-        fail('invalid_attachment');
-        return;
-      }
-      const bytes = Buffer.from(media.data, 'base64');
-      if (!bytes.length || bytes.length > max || bytes.toString('base64') !== media.data) {
-        fail('invalid_attachment');
-        return;
-      }
+    const { max_bytes: max, mime_types: types } = limits;
+    // A Core that takes every type also takes the name of a file it cannot get.
+    const any = types.includes('*/*');
+    const raw = record(message.rawData) ? message.rawData : {};
+    const size = typeof raw.size === 'number' && Number.isSafeInteger(raw.size) && raw.size >= 0 ? raw.size : undefined;
+    const label = (value: unknown) => typeof value === 'string' ? value.slice(0, 1024) : '';
+    const lost = (reason: SkippedAttachment['reason'], code: FailureCode) => {
       if (this.#session.signal.aborted) return;
-      const content = {
-        attachment_id: stableId(eventId, 'attachment'), filename: media.filename ?? '', media_kind: kind,
-        media_type: media.mimetype, size_bytes: String(bytes.length), sha256: sha256(bytes),
+      if (!any) {
+        fail(code);
+        return;
+      }
+      return {
+        filename: label(raw.filename), media_type: label(raw.mimetype), reason,
+        ...(size !== undefined && { size_bytes: String(size) }),
       };
-      const staged = await this.core.request('stage_attachment', {
-        scope, session_epoch: this.physical.epoch, event_id: eventId, attachment: content,
-      }, bytes);
-      if (staged.bytes.length || !wireId(staged.value)) throw new Error('invalid_core_attachment_reference');
-      return { ...content, content_ref: staged.value };
-    } catch (error) {
-      if (!this.#session.signal.aborted) fail(error instanceof Error && error.name === 'TimeoutError'
-        ? 'transport_timeout' : 'transport_unavailable');
-      return;
+    };
+    if (size !== undefined && size > max) return lost('too_large', 'invalid_attachment');
+    if (!any && typeof raw.mimetype === 'string' && !types.includes(raw.mimetype)) return lost('unavailable', 'invalid_attachment');
+    let code: FailureCode = 'transport_unavailable';
+    for (let tries = any ? DOWNLOAD_TRIES : 1; tries > 0; tries -= 1) {
+      try {
+        const media = await timed(() => message.downloadMedia(), this.#session.signal, this.timeoutMs);
+        if (media !== undefined) {
+          if (!media || !(any || types.includes(media.mimetype)) || !media.data) return lost('unavailable', 'invalid_attachment');
+          if (media.data.length > Math.ceil(max / 3) * 4) return lost('too_large', 'invalid_attachment');
+          const bytes = Buffer.from(media.data, 'base64');
+          if (!bytes.length || bytes.toString('base64') !== media.data) return lost('unavailable', 'invalid_attachment');
+          if (bytes.length > max) return lost('too_large', 'invalid_attachment');
+          if (this.#session.signal.aborted) return;
+          const content = {
+            attachment_id: stableId(eventId, 'attachment'), filename: media.filename ?? '', media_kind: kind,
+            media_type: media.mimetype, size_bytes: String(bytes.length), sha256: sha256(bytes),
+          };
+          const staged = await this.core.request('stage_attachment', {
+            scope, session_epoch: this.physical.epoch, event_id: eventId, attachment: content,
+          }, bytes);
+          if (staged.bytes.length || !wireId(staged.value)) throw new Error('invalid_core_attachment_reference');
+          return { ...content, content_ref: staged.value };
+        }
+      } catch (error) {
+        code = error instanceof Error && error.name === 'TimeoutError' ? 'transport_timeout' : 'transport_unavailable';
+      }
+      if (this.#session.signal.aborted || this.core.signal.aborted) return;
+      if (tries > 1) await delay(DOWNLOAD_RETRY_MS, undefined, { signal: this.#session.signal }).catch(() => {});
     }
+    return lost('unavailable', code);
   }
 }

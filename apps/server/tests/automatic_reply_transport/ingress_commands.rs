@@ -142,6 +142,7 @@ impl Ingress {
                     from_me: false,
                     sequence: reserved.sequence,
                     change: InboundChange::Message {
+                        skipped: vec![],
                         text: text.into(),
                         attachments: vec![],
                         quote: None,

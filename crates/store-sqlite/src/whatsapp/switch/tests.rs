@@ -244,6 +244,7 @@ impl Inbound {
                     from_me: false,
                     sequence,
                     change: InboundChange::Message {
+                        skipped: vec![],
                         text: self.text.clone(),
                         quote: None,
                         attachments: vec![],

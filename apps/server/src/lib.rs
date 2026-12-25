@@ -345,6 +345,7 @@ impl AppState {
     }
     /// Trusted startup only: where attached files are written for the provider.
     pub fn with_attachment_export(mut self, export: message_attachments::ExportDir) -> Self {
+        self.store.configure_attachment_export(export.clone());
         self.attachment_export = Some(Arc::new(export));
         self
     }

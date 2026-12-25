@@ -48,6 +48,7 @@ pub(super) async fn commit_input(
         text,
         quote,
         attachments,
+        skipped,
     } = change
     else {
         return apply_revision(tx, binding_id, &owner, &conversation, item, change, key).await;
@@ -60,17 +61,12 @@ pub(super) async fn commit_input(
         }
         InputAuthor::Member
     };
-    if text.trim().is_empty() && attachments.is_empty() {
+    let has_files = !(attachments.is_empty() && skipped.is_empty());
+    if text.trim().is_empty() && !has_files {
         return refuse(RefusalReason::UnsupportedInput);
     }
-    let command = super::command::at_ingress(
-        tx,
-        &conversation,
-        text,
-        quote.is_some(),
-        !attachments.is_empty(),
-    )
-    .await?;
+    let command =
+        super::command::at_ingress(tx, &conversation, text, quote.is_some(), has_files).await?;
     if command.is_some() && !super::command::core_owned(tx, binding_id).await? {
         return Ok(IngressDisposition::Held {
             reason: HoldReason::IntakeHeld,
@@ -87,13 +83,22 @@ pub(super) async fn commit_input(
         .fetch_one(&mut *tx)
         .await
         .map_err(db)?;
+    let files = media::notes(
+        tx,
+        binding_id,
+        &item.event_id,
+        &conversation,
+        rules.attachment_export.get(),
+        change,
+    )
+    .await?;
     let rendered = render(
         &item.author_label,
         author,
         labelled,
         text,
         reply.as_ref(),
-        attachments,
+        &files,
     );
     // Compose once at admission. A committed replay returns the receipt and
     // both Fast and Deep see the same version even if the file is edited in between.
@@ -307,7 +312,7 @@ fn render(
     labelled: bool,
     text: &str,
     reply: Option<&ReplyTo>,
-    attachments: &[orkestr_v2_contracts::whatsapp_transport::Attachment],
+    files: &str,
 ) -> String {
     let mut rendered = header(label);
     if labelled {
@@ -329,11 +334,7 @@ fn render(
         }
     }
     rendered.push_str(text);
-    for attachment in attachments {
-        let name =
-            media::filename(&attachment.filename, &attachment.media_type).replace(['[', ']'], "");
-        rendered.push_str(&format!("\n\n[Attachment: {name}]"));
-    }
+    rendered.push_str(files);
     if author == InputAuthor::Member {
         rendered.push_str(&member_note(label));
     }

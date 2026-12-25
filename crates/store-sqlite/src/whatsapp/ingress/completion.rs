@@ -76,7 +76,11 @@ impl Event {
     }
 
     fn has_complete_payload(&self, payload: Option<&InboundChange>) -> bool {
-        payload.is_some_and(|change| !self.expects_media || !media::attachments(change).is_empty())
+        payload.is_some_and(|change| {
+            !self.expects_media
+                || !media::attachments(change).is_empty()
+                || !media::skipped(change).is_empty()
+        })
     }
 
     fn media_retry_suffix(&self) -> Option<&str> {
@@ -423,7 +427,7 @@ fn bounded_payload(change: &InboundChange) -> Result<String> {
     let words = words(change);
     if words.len() > 32 * 1024
         || words.contains('\0')
-        || media::attachments(change).len() > media::PER_INPUT
+        || media::attachments(change).len() + media::skipped(change).len() > media::PER_INPUT
     {
         return Err(StoreError::Invalid);
     }

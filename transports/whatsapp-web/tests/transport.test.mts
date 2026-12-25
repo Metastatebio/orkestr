@@ -347,6 +347,41 @@ test('media stages separate binary bytes, preserves caption and checks the send 
   await transport.close();
 });
 
+test('Core that takes every type also gets the name of a file the leaf cannot hand over', async () => {
+  const fixture = await setup();
+  await ready(fixture);
+  const { core, provider, transport } = fixture;
+  core.mediaLimits = { max_bytes: 10, mime_types: ['image/png', '*/*'] };
+  let downloads = 0;
+  const receive = async (id: string, rawData: object, media?: MessageMedia) => {
+    provider.emit('message_create', message({
+      id: { ...message().id, _serialized: id }, type: whatsapp.MessageTypes.DOCUMENT, hasMedia: true, rawData,
+      downloadMedia: async () => { downloads += 1; return media as MessageMedia; },
+    }));
+    for (;;) {
+      const event = core.reports.find(r => r.kind === 'inbound_event' && r.provider_message_id === id);
+      if (event?.kind === 'inbound_event' && event.change.type === 'message') return event.change;
+      await new Promise(resolve => setTimeout(resolve, 20));
+    }
+  };
+  const small = Buffer.from('zip');
+  const zip = new whatsapp.MessageMedia('application/zip', small.toString('base64'), 'a.zip');
+  const taken = await receive('taken', { mimetype: 'application/zip', size: small.length }, zip);
+  assert.equal(taken.attachments[0]?.media_type, 'application/zip');
+  assert.equal(taken.skipped, undefined);
+  const large = await receive('large', { mimetype: 'video/mp4', size: 41_943_040, filename: 'holiday.mp4' }, zip);
+  assert.equal(downloads, 1);
+  assert.equal(large.text, text);
+  assert.deepEqual(large.attachments, []);
+  assert.deepEqual(large.skipped, [
+    { filename: 'holiday.mp4', media_type: 'video/mp4', size_bytes: '41943040', reason: 'too_large' }]);
+  const gone = await receive('gone', {});
+  assert.equal(downloads, 4);
+  assert.deepEqual(gone.skipped, [{ filename: '', media_type: '', reason: 'unavailable' }]);
+  assert(!core.reports.some(r => r.kind === 'failure'));
+  await transport.close();
+});
+
 test('byte-exact send forwards raw ack values and reports acceptance separately', async () => {
   const fixture = await setup();
   await ready(fixture);

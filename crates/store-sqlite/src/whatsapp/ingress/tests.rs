@@ -349,11 +349,13 @@ async fn whatsapp_ingress_fifo_preserves_members_quotes_and_owner_edits_after_re
         provider_message_id: wire("provider-first"),
     });
     let second_payload = InboundChange::Message {
+        skipped: vec![],
         text: "Second input came back first.".into(),
         quote,
         attachments: vec![],
     };
     let first_payload = InboundChange::Message {
+        skipped: vec![],
         text: "First input.".into(),
         quote: None,
         attachments: vec![],
@@ -473,6 +475,7 @@ async fn whatsapp_ingress_fifo_preserves_members_quotes_and_owner_edits_after_re
                 &forbidden,
                 3,
                 InboundChange::Message {
+                    skipped: vec![],
                     text: "Invite someone to the group.".into(),
                     attachments: vec![],
                     quote: None,
@@ -496,6 +499,7 @@ async fn whatsapp_ingress_fifo_preserves_members_quotes_and_owner_edits_after_re
             edit,
             4,
             InboundChange::Edit {
+                skipped: vec![],
                 text: "Correction.".into(),
                 attachments: vec![],
             },
@@ -637,6 +641,7 @@ mod review_regressions {
 
     fn message(text: &str) -> InboundChange {
         InboundChange::Message {
+            skipped: vec![],
             text: text.into(),
             quote: None,
             attachments: vec![],
@@ -939,6 +944,7 @@ mod review_regressions {
             &edit,
             reservation.sequence,
             InboundChange::Edit {
+                skipped: vec![],
                 text: edit_body.into(),
                 attachments: vec![],
             },

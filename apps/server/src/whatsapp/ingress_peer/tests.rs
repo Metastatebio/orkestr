@@ -7,6 +7,8 @@ use std::path::PathBuf;
 use tokio::io::AsyncWriteExt;
 use uuid::Uuid;
 
+mod files;
+
 struct Scratch(PathBuf);
 impl Scratch {
     fn new() -> Self {

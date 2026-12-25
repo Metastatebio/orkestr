@@ -267,8 +267,12 @@ impl Peer {
             event.media_kind,
         ) {
             (ChangeKind::Delete, _, _) | (_, "chat", None) => None,
-            (_, "image", Some(MediaKind::Image)) => Some(MediaKind::Image),
-            (_, "document", Some(MediaKind::Document)) => Some(MediaKind::Document),
+            (_, "image", Some(MediaKind::Image))
+            | (_, "document", Some(MediaKind::Document))
+            | (_, "audio", Some(MediaKind::Audio))
+            | (_, "ptt", Some(MediaKind::VoiceNote))
+            | (_, "video" | "ptv", Some(MediaKind::Video))
+            | (_, "sticker", Some(MediaKind::Sticker)) => event.media_kind,
             _ => return Ok(Value::Null),
         };
         let Some((binding_id, allow_media)) = self
@@ -282,9 +286,8 @@ impl Peer {
         else {
             return Ok(Value::Null);
         };
-        let media_limits = media.and_then(intake::media_limits);
-        if media.is_some() && (!allow_media || media_limits.is_none()) {
-            if !allow_media && matches!(event.change, ChangeKind::Message) && !event.replay_only {
+        if media.is_some() && !allow_media {
+            if matches!(event.change, ChangeKind::Message) && !event.replay_only {
                 self.report(
                     &binding_id,
                     &event.provider_message_id,
@@ -361,7 +364,7 @@ impl Peer {
             scope: wire_scope,
             sequence: decimal(reserved.sequence)?,
             receipt,
-            media_limits,
+            media_limits: media.map(|_| intake::media_limits()),
         })
     }
 

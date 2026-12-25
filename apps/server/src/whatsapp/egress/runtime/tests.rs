@@ -1418,6 +1418,7 @@ async fn a_cut_from_legacy_turns_a_post_and_a_run_reply_into_sends() {
                 from_me: false,
                 sequence: reserved.sequence,
                 change: InboundChange::Message {
+                    skipped: vec![],
                     text: "What is the answer?".into(),
                     attachments: vec![],
                     quote: None,
