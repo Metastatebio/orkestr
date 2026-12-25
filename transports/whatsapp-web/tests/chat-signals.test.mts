@@ -8,6 +8,13 @@ import { runChatSignals } from '../src/chat-signals.mjs';
 const chat = '100-200@g.us';
 const other = '300-400@g.us';
 
+async function until(done: () => boolean) {
+  for (let left = 500; !done(); left -= 1) {
+    assert(left > 0, 'condition not reached');
+    await delay(10);
+  }
+}
+
 function start(t: { after(fn: () => unknown): void }, list: () => unknown, page: (call: string) => Promise<void> = async () => {}) {
   const session = new AbortController();
   const calls: string[] = [];
@@ -29,6 +36,7 @@ function start(t: { after(fn: () => unknown): void }, list: () => unknown, page:
     provider: {
       markRead: (id, messages) => record(`read ${id} ${messages.join(',')}`),
       typing: (id, active) => record(`typing ${id} ${active}`),
+      offline: () => record('offline'),
     },
     failed: operation => failed.push(operation),
     times: { pollMs: 5, typingMs: 60, spacingMs: 1, callTimeoutMs: 20, pauseMs: 100 },
@@ -47,14 +55,15 @@ test('accepted messages are marked once and typing repeats until the work ends',
   await delay(30);
   assert.deepEqual(run.requests, []);
   run.begin();
-  await delay(100);
+  const typed = () => run.calls.filter(call => call === `typing ${chat} true`).length;
+  await until(() => typed() >= 3);
   assert.deepEqual(run.requests[0], ['chat_signals', { account_id: 'a', session_epoch: '7' }]);
   assert.deepEqual(run.calls.slice(0, 3), [`read ${chat} m1`, `typing ${chat} true`, `read ${other} n1`]);
-  const repeats = run.calls.filter(call => call === `typing ${chat} true`).length;
-  assert(repeats >= 2 && repeats <= 4, String(repeats));
   chats = [{ chat_id: chat, chat_kind: 'group', accepted: ['m2', 'm1'], working: false }];
-  await delay(100);
-  assert.deepEqual(run.calls.slice(-2), [`typing ${chat} false`, `read ${chat} m2`]);
+  await until(() => run.calls.includes(`read ${chat} m2`));
+  await delay(50);
+  // The chat's own end comes first; the account goes offline after the last one.
+  assert.deepEqual(run.calls.slice(-3), [`typing ${chat} false`, 'offline', `read ${chat} m2`]);
   assert.equal(run.calls.filter(call => call.startsWith('read')).length, 3);
   assert.deepEqual(run.failed, []);
   await run.stop();
@@ -62,11 +71,54 @@ test('accepted messages are marked once and typing repeats until the work ends',
 
 test('failing page calls are reported once, bounded and never thrown', async t => {
   const chats = [{ chat_id: chat, chat_kind: 'group', accepted: ['m1'], working: false }];
-  const run = start(t, () => ({ chats }), call => call.startsWith('read') ? new Promise(() => {}) : Promise.resolve());
+  const run = start(t, () => ({ chats }), () => Promise.reject(new Error('page')));
   run.begin();
   await delay(400);
   assert.deepEqual(run.calls, Array(3).fill(`read ${chat} m1`));
   assert.deepEqual(run.failed, ['mark_read']);
+  await run.stop();
+});
+
+test('a slow receipt runs alone until it returns while typing goes on', async t => {
+  const chats = [
+    { chat_id: chat, chat_kind: 'group', accepted: ['m1'], working: true },
+    { chat_id: other, chat_kind: 'group', accepted: ['n1'], working: false },
+  ];
+  let answer = () => {};
+  const run = start(t, () => ({ chats }), call =>
+    call.startsWith('read') ? new Promise(resolve => { answer = resolve; }) : Promise.resolve());
+  run.begin();
+  const reads = () => run.calls.filter(call => call.startsWith('read'));
+  await until(() => run.failed.length > 0 && run.calls.filter(call => call === `typing ${chat} true`).length >= 3);
+  assert.deepEqual(reads(), [`read ${chat} m1`]);
+  assert.deepEqual(run.failed, ['mark_read']);
+  answer();
+  await until(() => reads().length > 1);
+  // The late success counts: the next one is another message.
+  assert.deepEqual(reads(), [`read ${chat} m1`, `read ${other} n1`]);
+  await run.stop();
+});
+
+test('work that ended is never shown again, however many chats wait', async t => {
+  const many = Array.from({ length: 30 }, (_, index) => `${index}-1@g.us`);
+  let working = true;
+  const run = start(t, () => ({
+    chats: many.map(id => ({ chat_id: id, chat_kind: 'group', accepted: [], working })),
+  }), () => delay(2));
+  run.begin();
+  await until(() => run.calls.length >= 3);
+  working = false;
+  await until(() => run.calls.some(call => call.endsWith(' false')));
+  const before = run.calls.length;
+  await until(() => run.calls.includes('offline'));
+  await delay(100);
+  const shown = run.calls.filter(call => call.endsWith(' true'));
+  assert(shown.length > 0 && shown.length < many.length, String(shown.length));
+  assert(run.calls.slice(before).every(call => !call.endsWith(' true')));
+  assert.deepEqual(new Set(run.calls.filter(call => call.endsWith(' false'))),
+    new Set(shown.map(call => call.replace(' true', ' false'))));
+  assert.equal(run.calls.at(-1), 'offline');
+  assert.equal(run.calls.filter(call => call === 'offline').length, 1);
   await run.stop();
 });
 

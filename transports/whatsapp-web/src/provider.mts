@@ -169,6 +169,7 @@ export function createProvider(profile: ExistingProfile, signal: AbortSignal): P
       if (!client.pupPage) throw new Error('whatsapp_page_unavailable');
       await client.pupPage.evaluate(browserTyping, { chatId, active });
     },
+    offline: () => client.sendPresenceUnavailable(),
     createGroup: async (title, participants) => {
       if (!client.pupPage) return { ok: false, stage: 'prepared', code: 'whatsapp_group_page_unavailable', protocol: {} };
       return client.pupPage.evaluate(browserGroupCreate, { title, participantIds: [...participants] });

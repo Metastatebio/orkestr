@@ -421,11 +421,7 @@ async fn whatsapp_ingress_fifo_preserves_members_quotes_and_owner_edits_after_re
     assert!(admitted[1].2.contains("Second participant"));
     let quote: orkestr_v2_contracts::ReplyTo =
         serde_json::from_str(admitted[1].3.as_ref().unwrap()).unwrap();
-    let IngressDisposition::Admitted {
-        message_id,
-        event_id,
-    } = &results[0].disposition
-    else {
+    let IngressDisposition::Admitted { message_id, .. } = &results[0].disposition else {
         panic!("first input held")
     };
     assert_eq!(
@@ -930,15 +926,42 @@ mod review_regressions {
         );
         assert_eq!(store.whatsapp_chat_signals("other").await.unwrap(), []);
 
-        // A message taken that is hours old is not listed.
-        let old = input("event-old", "provider-old", now - 7_200_000);
-        let reserved = reserve(&store, &session, &old).await;
-        let taken = completion(&old, reserved.sequence, message("two"));
-        complete(&store, &session, &taken).await.unwrap();
-        assert_eq!(
-            store.whatsapp_chat_signals("account-a").await.unwrap(),
-            signal(true)
-        );
+        sqlx::query("UPDATE whatsapp_ingress_bindings SET pending_limit=64")
+            .execute(&store.pool)
+            .await
+            .unwrap();
+        // Newer messages Core has not taken do not hide the ones it took, and
+        // all of those are listed, also to a leaf that just started.
+        let mut all = vec!["provider-a".to_owned()];
+        for index in 0..40 {
+            let (event, provider) = (format!("event-{index}"), format!("provider-{index}"));
+            let next = input(&event, &provider, now);
+            let reserved = reserve(&store, &session, &next).await;
+            let taken = completion(&next, reserved.sequence, message("two"));
+            complete(&store, &session, &taken).await.unwrap();
+            all.insert(0, provider);
+        }
+        let late = input("event-late", "provider-late", now);
+        reserve(&store, &session, &late).await;
+        let listed = store.whatsapp_chat_signals("account-a").await.unwrap();
+        assert_eq!(listed[0].accepted, all);
+        // Only what was accepted within the last hour counts, whenever it was
+        // written.
+        sqlx::query(
+            "UPDATE events SET occurred_at=strftime('%Y-%m-%dT%H:%M:%fZ','now','-2 hours')
+             WHERE id IN (SELECT accepted_event_id FROM whatsapp_ingress_events
+                          WHERE provider_message_id!='provider-39')",
+        )
+        .execute(&store.pool)
+        .await
+        .unwrap();
+        let listed = store.whatsapp_chat_signals("account-a").await.unwrap();
+        assert_eq!(listed[0].accepted, ["provider-39"]);
+        let signal = |working| {
+            let mut chats = signal(working);
+            chats[0].accepted = vec!["provider-39".into()];
+            chats
+        };
 
         // A raw connection without foreign keys stands in for the run's life.
         let options = sqlx::sqlite::SqliteConnectOptions::new()

@@ -59,6 +59,7 @@ class FakeProvider extends EventEmitter<ProviderEvents> implements Provider {
   async destroy() {}
   async markRead() {}
   async typing() {}
+  async offline() {}
   async sendMessage(): Promise<undefined> { throw new Error('unexpected_send'); }
   async fetchRecent() { return []; }
   async currentAck() { return undefined; }
