@@ -659,7 +659,7 @@ impl Store {
             .map(|(run, _)| run);
         let mut savepoint = tx.begin().await.map_err(unavailable)?;
         let step: Step<Mutation> = async {
-            run.as_deref().ok_or("agent_timer_no_running_turn")?;
+            let run = run.as_deref().ok_or("agent_timer_no_running_turn")?;
             if unavailable_conversation(&mut savepoint, &owner, &conversation.to_string())
                 .await
                 .map_err(|_| "agent_timer_unavailable")?
@@ -677,7 +677,7 @@ impl Store {
             if done != 0 {
                 return Ok(Mutation::LegacyReplay(namespace));
             }
-            agent_timer_control(
+            let changed = agent_timer_control(
                 &mut savepoint,
                 &owner,
                 conversation,
@@ -687,8 +687,19 @@ impl Store {
                 &request.request_key,
             )
             .await
-            .map(|changed| Mutation::fresh(namespace, changed, "accepted"))
-            .map_err(|r| r.code())
+            .map_err(|r| r.code())?;
+            if changed && operation == "cancel" {
+                super::cut_turn::record_own_cancel(
+                    &mut savepoint,
+                    &owner,
+                    &namespace.to_string(),
+                    run,
+                    &request.request_key,
+                )
+                .await
+                .map_err(|_| "agent_timer_unavailable")?;
+            }
+            Ok(Mutation::fresh(namespace, changed, "accepted"))
         }
         .await;
         let settled = settle(savepoint, step, &caller, conversation, run.as_deref(), &key).await?;
