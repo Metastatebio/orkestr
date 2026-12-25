@@ -816,6 +816,37 @@ for (const settled of [false, true]) {
   });
 }
 
+test('live changes that waited behind the history bring back no old text and no deleted message', async t => {
+  const recovery = await InboundRecovery.open({
+    accountId: scope.account_id, stateDirectory: await temporaryDirectory(t), cutCursor: null, maxMessagesPerChat: 5, log() {},
+  });
+  const first = message();
+  await recovery.bound(scope.chat_id, first);
+  await recovery.flush();
+  const connection = new FakeCore([]).port();
+  const provider = new MockProvider();
+  const sentAt = first.timestamp * 1000;
+  const version = (n: number) => ({ ...first, body: `edit ${n}`,
+    latestEditMsgKey: { ...first.id, _serialized: `edit-${n}` }, latestEditSenderTimestampMs: sentAt + n * 1_000 });
+  const deleted = message({ id: { ...first.id, id: 'deleted', _serialized: 'deleted' }, timestamp: first.timestamp + 5, body: 'deleted text' });
+  let read!: (history: ProviderMessage[]) => void;
+  provider.fetchRecent = () => new Promise(resolve => { read = resolve; });
+  const transport = new WhatsAppTransport(connection.port, provider, { accountId: scope.account_id, epoch, ownId },
+    1000, () => {}, await AckCorrelations.open(await temporaryDirectory(t)), await GroupJournal.open(await temporaryDirectory(t)), recovery);
+  t.after(() => transport.close());
+  await ready({ provider, transport });
+  provider.emit('message_edit', version(1), 'edit 1');
+  provider.emit('message_create', deleted);
+  await setImmediate();
+  provider.emit('message_revoke_everyone', deleted, deleted);
+  await setImmediate();
+  read([version(2), deleted]);
+  await recovery.lastPass;
+  for (let turn = 0; turn < 5; turn += 1) await setImmediate();
+  assert.deepEqual(connection.reports.filter(r => r.kind === 'inbound_event')
+    .map(r => record(r.change) ? [r.change.type, r.change.text] : []), [['message', 'edit 2'], ['delete', undefined]]);
+});
+
 // The pinned provider's trimming sort returns two messages of one second in
 // reverse. This needs no retry: a first read that sees both is enough.
 test('live messages of one second keep their order when the first history read already holds them',

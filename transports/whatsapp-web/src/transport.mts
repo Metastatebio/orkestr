@@ -127,7 +127,8 @@ export class WhatsAppTransport implements ReplaySession {
   readonly fetchById?: (messageId: string) => Promise<ProviderMessage | undefined>;
   readonly #session = new AbortController();
   // Messages first seen after an edit: the edit's key, and whether Core got that text as the message.
-  readonly #seenEdited = new Map<string, { key: string; delivered: Promise<boolean> }>();
+  readonly #seenEdited = new Map<string, { key: string; at: number; delivered: Promise<boolean> }>();
+  readonly #revoked = new Set<string>();
   readonly #pendingSends = new Map<string, Set<Promise<unknown>>>();
   readonly #providerCalls = new Set<Promise<unknown>>();
   readonly #earlyAcks = new Map<string, Map<number, string>>();
@@ -180,8 +181,10 @@ export class WhatsAppTransport implements ReplaySession {
       return final;
     })));
     provider.on('message_edit', (message, text) => this.#observe(() => this.#gated(chatOf(message), () => this.#inbound(message, 'edit', text))));
-    provider.on('message_revoke_everyone', (message, previous) => this.#observe(() => this.#gated(chatOf(previous ?? message),
-      () => this.#inbound(previous ?? message, 'delete', undefined, message))));
+    provider.on('message_revoke_everyone', (message, previous) => this.#observe(() => {
+      this.#revoked.add(message.protocolMessageKey?._serialized ?? (previous ?? message).id._serialized);
+      return this.#gated(chatOf(previous ?? message), () => this.#inbound(previous ?? message, 'delete', undefined, message));
+    }));
     provider.on('message_ack', (message, ack) => this.#observe(() => this.#ack(message, ack)));
   }
 
@@ -565,10 +568,14 @@ export class WhatsAppTransport implements ReplaySession {
   async #inbound(message: ProviderMessage, type: 'message' | 'edit' | 'delete', editText?: string, revoked?: ProviderMessage) {
     const id = message.id._serialized;
     const key = message.latestEditMsgKey?._serialized ?? message.latestEditMsgKey?.id;
+    const at = message.latestEditSenderTimestampMs ?? 0;
+    // Deleted while it waited behind the history: nothing may start for it.
+    if (type !== 'delete' && this.#revoked.has(id)) return true;
     if (type === 'delete' || !wireId(key)) return this.#forward(message, type, () => {}, editText, revoked);
     if (type === 'edit') {
       const seen = this.#seenEdited.get(id);
-      if (seen?.key === key && await seen.delivered) return true;
+      // An edit that waited behind the history can be older than the text read there.
+      if (seen && (seen.key === key || (at > 0 && at < seen.at)) && await seen.delivered) return true;
       return this.#forward(message, type, () => {}, editText);
     }
     let decide!: (delivered: boolean) => void;
@@ -576,7 +583,7 @@ export class WhatsAppTransport implements ReplaySession {
     const seen = this.#seenEdited.get(id);
     // A replay and a live callback can both bring the same message.
     const delivered = seen?.key === key ? Promise.all([seen.delivered, now]).then(all => all.includes(true)) : now;
-    this.#seenEdited.set(id, { key, delivered });
+    this.#seenEdited.set(id, { key, at, delivered });
     try { return await this.#forward(message, type, () => decide(true)); } finally { decide(false); }
   }
 

@@ -239,7 +239,7 @@ test('a late unconfirmed live input behind the cursor is fetched by ID on reconn
   assert.deepEqual(next.replayed, []);
 });
 
-test('a successful history retry drops missing pending IDs and keeps failed lookups', async t => {
+test('a successful history retry looks up pending IDs and keeps a missing one for the next sessions', async t => {
   const stateDirectory = await temporaryDirectory(t);
   await chmod(stateDirectory, 0o700);
   const lines: string[] = [];
@@ -273,9 +273,63 @@ test('a successful history retry drops missing pending IDs and keeps failed look
   assert.deepEqual(lookedUp, ['gone', 'lookup-failed']);
   assert.deepEqual(fake.replayed, ['gap']);
   const state = JSON.parse(await readFile(join(stateDirectory, RECOVERY_STATE_FILE), 'utf8'));
-  assert.deepEqual(state.chats[group].pending_ids, ['lookup-failed']);
+  assert.deepEqual(state.chats[group].pending_ids, ['gone', 'lookup-failed']);
   assert(lines.includes('whatsapp_leaf recovery chats=1 replayed=1 settled=1 failed=1 pending_missing=1 window_exceeded=0'));
   assert(lines.every(line => !line.startsWith('ALERT')));
+  t.mock.timers.reset();
+  // The count survives a restart. The third session without the message gives it up with an alert.
+  for (const [expected, alerts] of [[['gone', 'lookup-failed'], 0], [['lookup-failed'], 1], [['lookup-failed'], 1]] as const) {
+    const next = await InboundRecovery.open(options);
+    next.ready(fake.replay);
+    await next.flush();
+    const kept = JSON.parse(await readFile(join(stateDirectory, RECOVERY_STATE_FILE), 'utf8'));
+    assert.deepEqual(kept.chats[group].pending_ids, expected);
+    assert.equal(lines.filter(line => line === 'ALERT whatsapp_leaf recovery_pending_missing messages=1').length, alerts);
+  }
+});
+
+test('a timed-out read is not repeated and the chat gets its live messages back', async t => {
+  const stateDirectory = await temporaryDirectory(t);
+  const lines: string[] = [];
+  const recovery = await InboundRecovery.open({
+    accountId: 'fixture', stateDirectory, cutCursor: null, maxMessagesPerChat: 5, log: line => lines.push(line),
+  });
+  await recovery.bound(group, message('first', T));
+  const fake = session(new Map(), new Set());
+  let reads = 0;
+  const released: string[] = [];
+  fake.replay.fetchRecent = async () => { reads += 1; throw new DOMException('synthetic', 'TimeoutError'); };
+  fake.replay.release = chat => { released.push(chat); };
+  recovery.ready(fake.replay);
+  assert.equal((await recovery.lastPass)?.failed, 1);
+  assert.deepEqual([reads, released], [1, [group]]);
+  assert(lines.includes('ALERT whatsapp_leaf recovery_history_unread chats=1'));
+});
+
+test('few chats are read while many replays wait for Core', async t => {
+  const stateDirectory = await temporaryDirectory(t);
+  const recovery = await InboundRecovery.open({
+    accountId: 'fixture', stateDirectory, cutCursor: null, maxMessagesPerChat: 300, log() {},
+  });
+  const chats = Array.from({ length: 20 }, (_, n) => `${n}-7@g.us`);
+  for (const chat of chats) await recovery.bound(chat, message(`first-${chat}`, T, chat));
+  const answers: (() => void)[] = [];
+  const history = new Map(chats.map(chat => [chat, Array.from({ length: 200 }, (_, n) => message(`${chat}-${n}`, T + n, chat))]));
+  const fake = session(history, new Set());
+  let most = 0;
+  fake.replay.replay = () => new Promise(resolve => {
+    answers.push(() => resolve(true));
+    most = Math.max(most, answers.length);
+  });
+  recovery.ready(fake.replay);
+  let answered = 0;
+  while (answered < 4_000) {
+    await setImmediate();
+    answered += answers.length;
+    for (const answer of answers.splice(0)) answer();
+  }
+  assert.equal((await recovery.lastPass)?.settled, 4_000);
+  assert(most <= 500 + 4 * 200, `${most} replays waited at once`);
 });
 
 test('retries wait until every other chat is done and hold only their own live messages', async t => {
@@ -285,8 +339,8 @@ test('retries wait until every other chat is done and hold only their own live m
   const recovery = await InboundRecovery.open({
     accountId: 'fixture', stateDirectory, cutCursor: null, maxMessagesPerChat: 5, log: line => lines.push(line),
   });
-  // As many failing chats as fetches run at once, then a healthy one.
-  const broken = [1, 2, 3, 4].map(n => `${n}-1@g.us`);
+  // Failing chats first, then a healthy one.
+  const broken = [1, 2, 3].map(n => `${n}-1@g.us`);
   for (const chat of [...broken, group]) await recovery.bound(chat, message(`first-${chat}`, T, chat));
   const fake = session(new Map(), new Set());
   const failures = new Map(broken.map((chat, index) => [chat, index + 1]));
@@ -306,7 +360,7 @@ test('retries wait until every other chat is done and hold only their own live m
   const reads = broken.map(chat => `read ${chat}`);
   await setImmediate();
   assert.deepEqual(steps.splice(0), [...reads, `read ${group}`, `release ${group}`]);
-  for (const [index, wait] of [2_000, 10_000, 30_000].entries()) {
+  for (const [index, wait] of [2_000, 10_000].entries()) {
     t.mock.timers.tick(wait - 1);
     await setImmediate();
     assert.deepEqual(steps, []);
@@ -314,10 +368,10 @@ test('retries wait until every other chat is done and hold only their own live m
     t.mock.timers.tick(1);
     await setImmediate();
     assert.deepEqual(steps.splice(0), [...reads.slice(index), `release ${broken[index]}`,
-      ...(index === 2 ? [`release ${broken[3]}`] : [])]);
+      ...(index === 1 ? [`release ${broken[2]}`] : [])]);
   }
   const pass = await recovery.lastPass;
-  assert.deepEqual([pass?.chats, pass?.failed], [4, 1]);
+  assert.deepEqual([pass?.chats, pass?.failed], [3, 1]);
   assert.deepEqual(lines.filter(line => line.startsWith('ALERT')), ['ALERT whatsapp_leaf recovery_history_unread chats=1']);
 });
 
@@ -337,13 +391,11 @@ test('aborting an unread chat during backoff ends the pass without an alert', as
   await setImmediate();
   t.mock.timers.tick(2_000);
   await setImmediate();
-  t.mock.timers.tick(10_000);
-  await setImmediate();
-  assert.equal(fake.fetched.length, 3);
+  assert.equal(fake.fetched.length, 2);
   assert.deepEqual(released, []);
   controller.abort();
   assert.equal((await recovery.lastPass)?.failed, 0);
-  assert.equal(fake.fetched.length, 3);
+  assert.equal(fake.fetched.length, 2);
   assert.deepEqual(released, [group]);
   assert(lines.every(line => !line.startsWith('ALERT')));
 });

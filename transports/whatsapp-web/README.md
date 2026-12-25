@@ -118,7 +118,8 @@ The gap report lists changes made while the leaf was away:
   final result before advancing the cursor. A message behind the cursor that
   Core never confirmed counts as new. If Core already has the message, the
   unchanged event ID keeps the replay from starting anything. A live
-  callback for the same edit is dropped when the replay already carried it.
+  callback for the same or an earlier edit is dropped when the replay already
+  carried the newer text, and a message deleted while it waited is not sent.
 
 Each pass logs `whatsapp_leaf recovery_changes chats=<n> edited=<n> deleted=<n> edited_before_replay=<n>`.
 The counts carry no identifiers. When a pass finds a change, the leaf writes
@@ -138,16 +139,20 @@ reach before the cursor, the leaf skips replay for the chat, keeps its cursor
 fixed and logs `ALERT whatsapp_leaf recovery_window_exceeded`. After the cut,
 that alert is a rollback trigger.
 
-After each round, the leaf retries unread chats after waits of 2, 10 and 30
-seconds. Live callbacks for a chat wait for its history to be queued or its
-last attempt to finish. Chats still unread after the last attempt trigger
-`ALERT whatsapp_leaf recovery_history_unread chats=<n>`. Session abort ends
-the waits without a history alert.
+After each round, the leaf retries unread chats after waits of 2 and 10
+seconds. The page cannot cancel a read, so a timed-out one is not repeated.
+Reading one chat takes at most 30 seconds from its first attempt. Live callbacks
+for a chat wait for its history to be queued or its last attempt to finish.
+Chats still unread after that trigger
+`ALERT whatsapp_leaf recovery_history_unread chats=<n>`, and the next ready
+session reads them again. Session abort ends the waits without a history alert.
+While 500 replayed messages wait for Core, no further chat is read.
 
 In the pass line, `failed` counts unread chats and failed pending-ID lookups.
-After a successful history read, a pending ID the provider explicitly cannot
-find is dropped from stored state and counted in `pending_missing`. Lookup
-errors leave the ID pending.
+A pending ID that WhatsApp does not find stays stored and counts in
+`pending_missing`. After three sessions without it, the leaf drops the ID and
+logs `ALERT whatsapp_leaf recovery_pending_missing messages=<n>`. The counts are
+in `pending-misses.json` in the state directory. Lookup errors do not count.
 
 The leaf verifies attachment byte counts and SHA-256 digests and forwards the text or caption unchanged. Core supplies permitted MIME types and media limits. `*/*` in the MIME types means any type. The leaf handles at most three files at a time over all chats and tries a failed download up to three times. A file takes at most twice the provider timeout from the start of its own download. A provider call that timed out counts as one of the three until it returns. An edit changes the caption only, so its file is not downloaded again. A file that is too large or cannot be delivered is named in the completion's `skipped` list (file name, type, size and reason), so the message still reaches the agent with its caption. A Core without `*/*` gets an attachment refusal instead, separately from the caption. Each requested send is attempted once. The browser library's read call marks an entire chat, so the leaf reports a scoped mark-read request as unsupported. Sticker egress requires byte conversion by the library and is also unsupported.
 

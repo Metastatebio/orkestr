@@ -4,14 +4,21 @@ import timers from 'node:timers/promises';
 import { countChanges, editTime, writeGapReport, writePrivateFile, type GapChange, type GapChangeCounts } from './gap-changes.mjs';
 import type { ProviderMessage } from './provider.mjs';
 import { chatKind, type ReplaySession, type SessionObserver } from './transport.mjs';
-import { record, wireId } from './wire.mjs';
+import { record, timed, wireId } from './wire.mjs';
 
 export const RECOVERY_STATE_FORMAT = 'orkestr-whatsapp-recovery-v1';
 export const CUT_CURSOR_FORMAT = 'orkestr-whatsapp-cut-cursor-v1';
 export const RECOVERY_STATE_FILE = 'inbound-cursor.json';
 const FETCH_CONCURRENCY = 4;
 const FETCH_LIMIT = 2_000;
-const FETCH_RETRY_MS = [2_000, 10_000, 30_000];
+const FETCH_RETRY_MS = [2_000, 10_000];
+// From a chat's first read. Its live messages wait no longer than this.
+const CHAT_DEADLINE_MS = 30_000;
+// No further chat is read while this many replayed messages wait for Core.
+const MAX_WAITING_REPLAYS = 500;
+// A pending message that WhatsApp did not find in this many sessions is given up with an alert.
+const MAX_PENDING_MISSES = 3;
+const PENDING_MISSES_FILE = 'pending-misses.json';
 export const MAX_RECENT_IDS = 200;
 
 // Messages at or before `after` are settled. Of the messages carrying exactly
@@ -134,6 +141,8 @@ export class InboundRecovery implements SessionObserver {
   #writing: Promise<void> = Promise.resolve();
   #reporting: Promise<unknown> = Promise.resolve();
   #queued: Promise<void> | undefined;
+  // A file of its own: an older leaf refuses unknown keys in its state.
+  #misses = new Map<string, number>();
   /** The latest replay pass, for diagnostics and tests. */
   lastPass: Promise<RecoveryPass> | undefined;
 
@@ -157,6 +166,8 @@ export class InboundRecovery implements SessionObserver {
     const stored = await readJson(join(directory, RECOVERY_STATE_FILE));
     const state = stored === undefined ? undefined : parseState(stored, options.accountId);
     if (stored !== undefined && !state) throw new Error('invalid_recovery_state');
+    const misses = await readJson(join(directory, PENDING_MISSES_FILE));
+    const counted = new Map(Object.entries(record(misses) ? misses : {}).filter((entry): entry is [string, number] => millis(entry[1])));
     const raw = options.cutCursor === null ? undefined : await readJson(options.cutCursor);
     if (!state && options.cutCursor !== null && raw === undefined) throw new Error('cut_cursor_missing');
     const cut = raw === undefined ? undefined : parseCut(raw);
@@ -167,6 +178,7 @@ export class InboundRecovery implements SessionObserver {
       return recovery;
     }
     const recovery = new InboundRecovery(options, state.chats, state.generation);
+    recovery.#misses = counted;
     if (cut && cut.generation === null) throw new Error('cut_cursor_generation_required');
     if (cut && (state.generation === null || cut.generation! > state.generation)) {
       for (const [chat, cursor] of cut.chats) state.chats.set(chat, cursor);
@@ -245,18 +257,26 @@ export class InboundRecovery implements SessionObserver {
     const changes = new Map<string, ObservedChange[]>();
     let resolveReport!: (written: boolean) => void;
     const reportWritten = new Promise<boolean>(resolve => { resolveReport = resolve; });
-    // Resolves false when the chat's history could not be read.
-    const replayChat = async (chat: string) => {
+    const deadlines = new Map<string, number>();
+    const waiting = new Set<Promise<boolean>>();
+    let givenUp = 0;
+    // `retry`: failed and may work later in this pass. `unread`: given up until the next ready session.
+    const replayChat = async (chat: string): Promise<'read' | 'retry' | 'unread'> => {
       const cursor = this.#chats.get(chat)!;
       const { after, recent, editsChecked } = cursor;
       let messages: ProviderMessage[];
+      const deadline = deadlines.get(chat) ?? Date.now() + CHAT_DEADLINE_MS;
+      deadlines.set(chat, deadline);
       for (let limit = firstLimit; ; limit = Math.min(limit * 2, maxLimit)) {
+        const left = deadline - Date.now();
+        if (left <= 0) return 'unread';
         try {
-          messages = await session.fetchRecent(chat, limit);
-        } catch {
-          return false;
+          messages = await timed(() => session.fetchRecent(chat, limit), session.signal, left);
+        } catch (error) {
+          // The page cannot cancel a read. One that timed out still runs, so it is not repeated.
+          return error instanceof DOMException && error.name === 'TimeoutError' ? 'unread' : 'retry';
         }
-        if (!messages || session.signal.aborted) return false;
+        if (!messages || session.signal.aborted) return 'retry';
         // A full window needs to reach before the cursor. Exact pending-ID
         // lookups cannot prove coverage for the gap.
         if (messages.length < limit || messages.some(message => {
@@ -266,22 +286,29 @@ export class InboundRecovery implements SessionObserver {
         if (limit === maxLimit) {
           pass.chats += 1;
           pass.windowExceeded += 1;
-          return true;
+          return 'read';
         }
       }
       pass.chats += 1;
       const fetched = new Set(messages.map(message => message.id?._serialized));
       for (const id of cursor.pending) {
-        if (session.signal.aborted) return false;
+        if (session.signal.aborted) return 'retry';
         if (fetched.has(id) || !session.fetchById) continue;
         try {
-          const message = await session.fetchById(id);
-          if (session.signal.aborted) return false;
+          const message = await timed(() => session.fetchById!(id), session.signal, Math.max(1, deadline - Date.now()));
+          if (session.signal.aborted) return 'retry';
           if (message === undefined) {
-            cursor.pending.delete(id);
-            cursor.reportedEdits.delete(id);
             pass.pendingMissing += 1;
+            const misses = (this.#misses.get(id) ?? 0) + 1;
+            this.#misses.set(id, misses);
+            if (misses >= MAX_PENDING_MISSES) {
+              givenUp += 1;
+              this.#misses.delete(id);
+              cursor.pending.delete(id);
+              cursor.reportedEdits.delete(id);
+            }
           } else if (message.id?._serialized === id && chatOf(message) === chat) {
+            this.#misses.delete(id);
             messages.push(message);
           } else {
             pass.failed += 1;
@@ -306,7 +333,7 @@ export class InboundRecovery implements SessionObserver {
           version: wireId(key) ? key : change.edited_at_ms ?? 0,
         }) }];
       }));
-      if (session.signal.aborted) return false;
+      if (session.signal.aborted) return 'retry';
       this.#awaitingHistory.delete(chat);
       for (const { message } of items) {
         // Self-sent messages are not owner input and are never replayed.
@@ -315,6 +342,9 @@ export class InboundRecovery implements SessionObserver {
           // An edited message is replayed with its current text. The event ID does not
           // depend on the text, so Core starts nothing for a message it already has.
           final = session.replay(message);
+          const waits = final;
+          waiting.add(waits);
+          void waits.finally(() => waiting.delete(waits));
           pass.replayed += 1;
           const edited = editTime(message) !== undefined || !!message.latestEditMsgKey;
           // Keep the edit eligible for the report until it is stored.
@@ -323,20 +353,23 @@ export class InboundRecovery implements SessionObserver {
         this.#track(tracked, chat, message, final);
         outcomes.push(final);
       }
-      return true;
+      return 'read';
     };
     // A few fetches run at once to bound browser work. Each chat is released
     // as soon as its history is queued.
     const round = async (queue: string[], retry?: string[]) => {
       const worker = async () => {
         for (let chat = queue.shift(); chat !== undefined; chat = queue.shift()) {
-          let read = false;
+          let result: 'read' | 'retry' | 'unread' = 'unread';
           try {
-            if (!session.signal.aborted) read = await replayChat(chat);
+            if (waiting.size >= MAX_WAITING_REPLAYS) {
+              await timed(() => Promise.race(waiting), session.signal, CHAT_DEADLINE_MS).catch(() => {});
+            }
+            if (!session.signal.aborted && waiting.size < MAX_WAITING_REPLAYS) result = await replayChat(chat);
           } finally {
-            if (!read && retry && !session.signal.aborted) retry.push(chat);
+            if (result === 'retry' && retry && !session.signal.aborted) retry.push(chat);
             else {
-              if (!read && !session.signal.aborted) unread += 1;
+              if (result !== 'read' && !session.signal.aborted) unread += 1;
               session.release(chat);
             }
           }
@@ -356,6 +389,11 @@ export class InboundRecovery implements SessionObserver {
     }
     pass.failed += unread;
     if (unread && !session.signal.aborted) this.options.log(`ALERT whatsapp_leaf recovery_history_unread chats=${unread}`);
+    if (givenUp) this.options.log(`ALERT whatsapp_leaf recovery_pending_missing messages=${givenUp}`);
+    if (pass.pendingMissing) {
+      await writePrivateFile(this.options.stateDirectory, PENDING_MISSES_FILE, JSON.stringify(Object.fromEntries(this.#misses)))
+        .catch(() => this.options.log('ALERT whatsapp_leaf recovery_state_write_failed'));
+    }
     // Consecutive sessions can finish fetching together. Compare against the latest report before writing.
     const reporting = this.#reporting.then(() => this.#report(session.epoch, changes));
     this.#reporting = reporting;
