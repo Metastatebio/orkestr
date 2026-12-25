@@ -3,9 +3,7 @@
 //!
 //! One rule for every kind of input (WhatsApp, web, a note, a timer
 //! occurrence, an automatic result, a task ledger continuation) and no last
-//! attempt. Until 2026-12-25 only some kinds were retried, some of them once;
-//! under load the rest stayed `queued` with nothing left that would open a
-//! window for them. The dispatcher spaces the attempts
+//! attempt. The dispatcher spaces the attempts
 //! (`window_open_retries_authenticated`) and Core admission repeats every
 //! source predicate, so a held, retired or superseded input never starts here.
 //!
