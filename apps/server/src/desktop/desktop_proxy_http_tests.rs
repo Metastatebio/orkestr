@@ -741,7 +741,7 @@ async fn a_desk_the_host_does_not_have_is_never_leased() {
 async fn an_open_view_closes_when_the_desk_is_gone_or_changes_port() {
     let f = fixture().await;
     let (cookie, origin) = (owner_cookie(&f.case), format!("Origin: {ORIGIN}"));
-    for change in ["port", "gone"] {
+    for change in ["port", "not its own", "gone"] {
         let (status, mut socket) =
             websocket(f.addr, &view(PROBE, "/websockify"), &[&cookie, &origin]).await;
         assert_eq!(status, 101);
@@ -749,12 +749,28 @@ async fn an_open_view_closes_when_the_desk_is_gone_or_changes_port() {
         let before = f.host.lock().unwrap().desks.clone();
         match change {
             "port" => f.host.lock().unwrap().desks[0]["web_port"] = json!(16001),
+            // The port answers, but no process of this desk listens there.
+            "not its own" => f.host.lock().unwrap().desks[0]["web_port"] = Value::Null,
             _ => drop(f.host.lock().unwrap().desks.remove(0)),
         }
         assert!(
             closed(&mut socket, Duration::from_secs(3)).await,
             "{change}"
         );
+        if change == "not its own" {
+            let (status, value) = send(
+                &f.case.state,
+                "GET",
+                &view(PROBE, "/vnc.html"),
+                &[&cookie],
+                "",
+            )
+            .await;
+            assert_eq!(
+                (status, value["code"].as_str()),
+                (502, Some("desktop_not_running"))
+            );
+        }
         f.host.lock().unwrap().desks = before;
         tokio::time::sleep(crate::desktop_host::RECENT).await;
     }

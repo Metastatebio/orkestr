@@ -188,6 +188,35 @@ async fn a_reserved_desk_stops_only_with_a_confirmation_naming_its_current_holde
     c.finish().await;
 }
 
+#[tokio::test]
+async fn a_lease_taken_while_a_stop_waits_keeps_the_desk_running() {
+    let (c, host) = setup().await;
+    // Something settles the desk: first the chat, then the owner's stop wait for it.
+    let settled = c.state.desktop_host.settle("desk-a").await;
+    let (state, path, auth) = (
+        c.state.clone(),
+        c.path("/desktops/desk-a/acquire"),
+        c.auth(),
+    );
+    let acquire =
+        tokio::spawn(
+            async move { send(&state, "POST", &path, &[&auth], r#"{"ttl_ms":60000}"#).await },
+        );
+    tokio::time::sleep(std::time::Duration::from_millis(200)).await;
+    assert!(!acquire.is_finished());
+    let (stopped, ()) = tokio::join!(stop_with(&c, STOP_FREE), async {
+        tokio::time::sleep(std::time::Duration::from_millis(200)).await;
+        drop(settled);
+    });
+    assert_eq!(acquire.await.unwrap().0, 201);
+    assert_eq!(
+        (stopped.0, stopped.1["code"].as_str()),
+        (409, Some("desktop_reservation_changed"))
+    );
+    assert!(actions(&host).is_empty());
+    c.finish().await;
+}
+
 #[test]
 fn a_holder_that_appears_during_the_stop_is_reported() {
     let desk = |holder: Option<&str>| DesktopResource {

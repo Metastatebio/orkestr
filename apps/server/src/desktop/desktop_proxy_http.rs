@@ -165,14 +165,26 @@ async fn authorize(
         crate::owner(state, headers).await?;
         Viewer::Owner(headers.clone())
     };
-    let desk = state.desktop_host.desk(slug, RECENT).await?;
-    Ok((viewer, desk.web_port))
+    let mut port = state.desktop_host.desk(slug, RECENT).await?.web_port;
+    if port.is_none() {
+        // It may have started since the last list.
+        port = state
+            .desktop_host
+            .desk(slug, Duration::ZERO)
+            .await?
+            .web_port;
+    }
+    Ok((
+        viewer,
+        port.ok_or_else(|| bad_gateway("desktop_not_running"))?,
+    ))
 }
 
 /// An open view stays only while the desk keeps its port and the viewer's own authorization
 /// holds.
 async fn still_allowed(state: &AppState, slug: &str, viewer: &Viewer, port: u16) -> bool {
-    if !matches!(state.desktop_host.desk(slug, RECENT).await, Ok(desk) if desk.web_port == port) {
+    if !matches!(state.desktop_host.desk(slug, RECENT).await, Ok(desk) if desk.web_port == Some(port))
+    {
         return false;
     }
     match viewer {

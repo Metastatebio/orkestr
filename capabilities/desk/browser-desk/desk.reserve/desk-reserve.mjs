@@ -123,7 +123,9 @@ export async function v2State({ desk, conv, candidates = [] }, opts = {}) {
   const list = [...new Set(candidates.filter((d) => SLUG.test(d) && d !== desk))].slice(0, 16);
   const query = list.length ? `?candidates=${list.join(",")}` : "";
   const { status, body } = await v2("GET", conv, `/desktops/${desk}/reservation${query}`, null, opts);
-  if (status !== 200 || !body || typeof body.verdict !== "string") throw reserveError("reservation_state_unavailable");
+  if (status !== 200 || !body || typeof body.verdict !== "string") {
+    throw Object.assign(reserveError("reservation_state_unavailable"), { grantRejected: status === 401 || status === 403 });
+  }
   return body;
 }
 
@@ -300,12 +302,19 @@ export async function deskLeases(desks, opts = {}) {
     let grant;
     try { grant = grantFor(conv, opts); } catch { continue; }
     const out = new Map();
+    let rejected = false;
     for (const desk of desks) {
-      const { lease } = await v2State({ desk, conv }, { ...opts, grant });
+      let lease;
+      try { ({ lease } = await v2State({ desk, conv }, { ...opts, grant })); } catch (e) {
+        if (!e.grantRejected) throw e;
+        rejected = true;
+        break;
+      }
       // null is "never leased"; an answer without the field is an older Core's, which cannot tell.
       if (lease === undefined || lease && (typeof lease.active !== "boolean" || !Number.isFinite(lease.last_activity_ms))) throw reserveError("reservation_state_unavailable");
       out.set(desk, lease ? { active: lease.active, lastActivityMs: lease.last_activity_ms } : null);
     }
+    if (rejected) continue; // this chat's grant was withdrawn: ask with the next one
     return out;
   }
   throw reserveError("reservation_state_unavailable");

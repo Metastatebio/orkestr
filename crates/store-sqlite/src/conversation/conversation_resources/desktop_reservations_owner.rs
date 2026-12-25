@@ -32,9 +32,9 @@ impl Store {
     }
 
     /// The owner opened the desk's view, for [`DESK_VIEWER_DEFAULT_MS`]. An open
-    /// window is only ever extended. Opened from a chat (`watching`), the owner
-    /// watches that chat: unless another chat holds the desk, the chat's task
-    /// lasts as long as the window, so it keeps working there.
+    /// window is only ever extended, and the task of the chat that holds the desk
+    /// lasts as long, so that chat keeps working there. Opened from a chat
+    /// (`watching`), that chat gets such a task on a desk nobody holds.
     pub async fn record_owner_viewer(
         &self,
         credential: &str,
@@ -73,28 +73,28 @@ impl Store {
             .execute(&mut *tx)
             .await
             .map_err(unavailable)?;
+        // The chat whose task holds the desk goes on working while the owner watches: its task lasts
+        // as long as the window. The window's end counts as an explicit reserve, so the release of
+        // its next step does not cut it back to 10 minutes.
+        sqlx::query("UPDATE desktop_reservations SET until_ms=MAX(until_ms,?),reserved_until_ms=MAX(COALESCE(reserved_until_ms,0),?),updated_at_ms=? WHERE owner_id=? AND desktop_slug=? AND kind='task'")
+            .bind(until)
+            .bind(until)
+            .bind(now)
+            .bind(owner.to_string())
+            .bind(slug)
+            .execute(&mut *tx)
+            .await
+            .map_err(unavailable)?;
         if let Some(conversation) = watching {
             owned(&mut tx, owner, conversation).await?;
             let found = desk_reservations(&mut tx, owner, slug, conversation, now).await?;
-            // The window's end counts as an explicit reserve of the chat's
-            // task, so the release of its next step does not cut it back to
-            // 10 minutes while the owner still watches.
-            let task = match &found.claim {
-                None => Some((now, until, Some(until))),
-                Some(c) if c.mine && c.kind == DesktopReservationKind::Task => Some((
-                    c.since_ms,
-                    c.until_ms.max(until),
-                    Some(c.reserved_until_ms.unwrap_or(0).max(until)),
-                )),
-                Some(_) => None,
-            };
-            if let Some((since_ms, until_ms, reserved_until_ms)) = task {
+            if found.claim.is_none() {
                 let claim = Claim {
                     conversation,
                     kind: DesktopReservationKind::Task,
-                    since_ms,
-                    until_ms,
-                    reserved_until_ms,
+                    since_ms: now,
+                    until_ms: until,
+                    reserved_until_ms: Some(until),
                 };
                 write_claim(&mut tx, owner, slug, claim, now).await?;
             }
@@ -153,6 +153,15 @@ impl Store {
         let mut tx = self.owner_only_scope(credential, owner, true).await?;
         let now = now_ms();
         sweep(&mut tx, owner, now).await?;
+        // A task that lasted as long as the window gets the normal time between two steps.
+        sqlx::query("UPDATE desktop_reservations SET until_ms=MIN(until_ms,?),reserved_until_ms=NULL,updated_at_ms=? WHERE owner_id=? AND desktop_slug=? AND kind='task' AND reserved_until_ms=(SELECT v.until_ms FROM desktop_reservations v WHERE v.owner_id=desktop_reservations.owner_id AND v.desktop_slug=desktop_reservations.desktop_slug AND v.kind='owner_viewer')")
+            .bind(now + DESK_TASK_GRACE_MS)
+            .bind(now)
+            .bind(owner.to_string())
+            .bind(slug)
+            .execute(&mut *tx)
+            .await
+            .map_err(unavailable)?;
         let ended = sqlx::query("DELETE FROM desktop_reservations WHERE owner_id=? AND desktop_slug=? AND kind='owner_viewer'")
             .bind(owner.to_string())
             .bind(slug)

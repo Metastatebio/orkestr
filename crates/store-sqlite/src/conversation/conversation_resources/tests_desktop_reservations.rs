@@ -309,6 +309,7 @@ async fn while_the_owner_views_a_heartbeat_extends_nothing_and_a_release_cuts_th
         .record_owner_viewer(t, o, "desk-a", None)
         .await
         .unwrap();
+    let watched = verdict(&case, &first, "desk-a").await.reservation.unwrap();
     let fence = case
         .store
         .desktop_fence(first.caller(), &first.id, "desk-a", &v1.fencing_token)
@@ -324,10 +325,11 @@ async fn while_the_owner_views_a_heartbeat_extends_nothing_and_a_release_cuts_th
             .reservation
             .unwrap()
             .until_ms,
-        made.until_ms,
+        watched.until_ms,
         "no extension while the owner views the desk"
     );
-    // The step ends: 10 minutes from now, not the lease's planned end.
+    // The owner leaves and the step ends: 10 minutes from now, not the lease's planned end.
+    assert!(case.store.end_owner_viewer(t, o, "desk-a").await.unwrap());
     case.store
         .end_desktop_lease(
             first.caller(),
@@ -497,6 +499,22 @@ async fn while_the_owner_views_a_desk_only_the_chat_holding_its_task_goes_on() {
     let state = verdict(&case, &second, "desk-a").await;
     assert!(state.owner_viewer.as_ref().unwrap().until_ms >= window.until_ms);
     step(&case, &first, "desk-a", 2).await.unwrap();
+    // The working chat keeps the desk as long as the owner watches, past its 10 minutes, and every
+    // renewal of the window carries it on; when he leaves, the 10 minutes count again.
+    let task = || async { verdict(&case, &first, "desk-a").await.reservation.unwrap() };
+    assert!(task().await.until_ms >= window.until_ms);
+    let renewed = case
+        .store
+        .record_owner_viewer(t, o, "desk-a", None)
+        .await
+        .unwrap();
+    assert!(task().await.until_ms >= renewed.until_ms);
+    assert!(case.store.end_owner_viewer(t, o, "desk-a").await.unwrap());
+    assert!(task().await.until_ms <= now_ms() + DESK_TASK_GRACE_MS);
+    case.store
+        .record_owner_viewer(t, o, "desk-a", None)
+        .await
+        .unwrap();
     // Without a task the desk is the owner's while the window lasts.
     case.store
         .change_desktop_reservation(

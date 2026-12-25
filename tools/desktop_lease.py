@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
-"""Worker client for desktop leases brokered by the older runtime.
+"""Worker client for Core's desktop leases.
 
 Uses only the conversation desktop grant (never owner credentials) against
-the server API, which forwards to the older runtime's lease broker for the bound thread.
+the server API.
 
   list
   acquire SLUG --ttl-ms N [--purpose TEXT] [--system-step]
@@ -13,14 +13,13 @@ the server API, which forwards to the older runtime's lease broker for the bound
 `hold` acquires, runs COMMAND with ORKESTR_DESKTOP_SLUG,
 ORKESTR_DESKTOP_THREAD_ID, ORKESTR_DESKTOP_FENCING_TOKEN and
 ORKESTR_DESKTOP_FENCING_VERSION, heartbeats (renewing expiry) while it runs,
-stops it if the lease is lost (exit 75) and always releases afterwards.
+stops it if the lease is lost (exit 75) and always releases afterwards. When
+the server does not answer, it stops COMMAND before the lease can run out.
 `--system-step` marks a system job's step (a sync or token renewal on the
 chat's desk): the server refuses it on a reserved desk like any step, but it makes
 or extends no desk reservation for the chat.
 The grant comes from ORKESTR_V2_DESKTOP_GRANT or a private --grant-file and
 is never printed. No browser is launched and no profile is touched here.
-
-Retires: W4-04 (older-runtime lease broker client)
 """
 import argparse
 import json
@@ -31,10 +30,15 @@ import stat
 import subprocess
 import sys
 import threading
+import time
 from urllib import error, parse, request
 
 GRANT_HEADER = 'X-Orkestr-Desktop-Grant'
 LOST_EXIT = 75
+# The server ends a lease nobody heartbeats for 15 minutes, whatever its expiry.
+IDLE_SECONDS = 15 * 60
+# The command gets SIGTERM this long before the lease can end, and SIGKILL at half of it.
+MARGIN_SECONDS = 10.0
 
 
 class CoreResponseProcessor(request.HTTPErrorProcessor):
@@ -127,6 +131,10 @@ class Client:
 def hold(client, slug, ttl_ms, command, purpose=None, interval=None, popen=subprocess.Popen,
          system_step=False):
     """Run `command` while holding the lease; returns the exit status."""
+    valid = min(ttl_ms / 1000.0, IDLE_SECONDS)
+    margin = min(MARGIN_SECONDS, valid / 4)
+    # Counted from before the request, so never later than the server's own end.
+    ends = time.monotonic() + valid
     granted = client.acquire(slug, ttl_ms, purpose, system_step=system_step)
     token, lease = granted['fencing_token'], granted['lease']
     env = dict(os.environ, ORKESTR_DESKTOP_SLUG=slug, ORKESTR_DESKTOP_THREAD_ID=lease['v1_thread_id'],
@@ -142,14 +150,26 @@ def hold(client, slug, ttl_ms, command, purpose=None, interval=None, popen=subpr
         raise
 
     def beat():
-        while not stop.wait(interval):
-            try:
-                client.heartbeat(slug, token, extend_ttl_ms=ttl_ms)
-            except LeaseError as failure:
-                if failure.code in {'desktop_lease_lost', 'desktop_fence_rejected', 'not_found'}:
-                    lost.set()
-                    child.terminate()
-                    return
+        nonlocal ends
+        wait = interval
+        while not stop.wait(max(0.0, min(wait, ends - margin - time.monotonic()))):
+            asked = time.monotonic()
+            left = ends - margin - asked
+            gone = left <= 0
+            if not gone:
+                client.timeout = min(60.0, max(0.1, left))
+                try:
+                    client.heartbeat(slug, token, extend_ttl_ms=ttl_ms)
+                    ends, wait = asked + valid, interval
+                except LeaseError as failure:
+                    gone = failure.code in {'desktop_lease_lost', 'desktop_fence_rejected', 'not_found'}
+                    wait = min(interval, 5.0)  # no answer: ask again soon, while the lease still holds
+            if gone:
+                lost.set()
+                child.terminate()
+                if not stop.wait(margin / 2):
+                    child.kill()
+                return
     previous = {sig: signal.signal(sig, lambda s, _f: child.send_signal(s))
                 for sig in (signal.SIGTERM, signal.SIGINT)} if threading.current_thread() is threading.main_thread() else {}
     worker = threading.Thread(target=beat, daemon=True)
@@ -159,6 +179,7 @@ def hold(client, slug, ttl_ms, command, purpose=None, interval=None, popen=subpr
     finally:
         stop.set()
         worker.join()
+        client.timeout = 60
         for sig, handler in previous.items():
             signal.signal(sig, handler)
         if not lost.is_set():

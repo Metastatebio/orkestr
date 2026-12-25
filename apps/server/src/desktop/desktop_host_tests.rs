@@ -77,7 +77,10 @@ fn code<T>(result: Result<T, Error>) -> &'static str {
 async fn a_list_is_shared_while_recent_and_read_again_after_an_action() {
     let (host, client) = serve(FakeHost::default().desk("a", "inactive", 16001)).await;
     let minute = Duration::from_secs(60);
-    assert_eq!(client.desk("a", minute).await.ok().unwrap().web_port, 16001);
+    assert_eq!(
+        client.desk("a", minute).await.ok().unwrap().web_port,
+        Some(16001)
+    );
     assert_eq!(code(client.desk("b", minute).await), "desktop_not_found");
     assert_eq!(host.lock().unwrap().lists, 1);
     assert_eq!(client.act("a", Verb::Start).await.ok().unwrap(), "active");
