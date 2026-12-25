@@ -238,9 +238,13 @@ class FastCodexToolTests(unittest.TestCase):
         self.assertIn("hooks", fast)
         # Every chat role keeps skill descriptions in its prompt.
         self.assertEqual(fast[fast.index("omit_skill_descriptions") - 1], "--disable")
+        # A setting, never `--disable`: 0.173.0 would refuse to start on that name.
+        self.assertEqual(fast[fast.index("features.statsig_gates=false") - 1], "-c")
+        self.assertNotIn("statsig_gates", fast)
         for role in ("deep", "worker-0"):
             # A Codex thread goal would start turns the broker never started.
-            self.assertEqual(commands[role][-8:], ["/opt/example/native", "app-server",
+            self.assertEqual(commands[role][-10:], ["/opt/example/native", "app-server",
+                                                   "-c", "features.statsig_gates=false",
                                                    "--disable", "goals", "--disable", "omit_skill_descriptions",
                                                    "--listen", "stdio://"])
             self.assertIn(f"CODEX_HOME={operator}", commands[role])

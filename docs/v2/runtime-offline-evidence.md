@@ -98,7 +98,11 @@ every key the broker passes. Changed defaults to know: a thread without any
 configured model starts on `gpt-6.3-astra`, and the skill list in the prompt
 would have names and paths only. The host Fast, Deep and Worker launches keep
 the descriptions with `--disable omit_skill_descriptions`, which 0.173.0 accepts
-too. Lost initialize replies
+too. 0.180.0 also calls `/backend-api/wham/statsig/bootstrap` at every start.
+Host and isolated launches switch that off with
+`-c features.statsig_gates=false`: no call was seen in any host role, and 0.173.0
+starts with a configuration warning about the unknown setting (it refuses
+`--disable statsig_gates`). Lost initialize replies
 on early stdin EOF are as common as before (12 of 30 runs on a busy host, 9 of
 30 with 0.173.0), so the probe now makes up to eight attempts. Not covered: a
 turn against the real service, and the aarch64, macOS and Windows natives, whose

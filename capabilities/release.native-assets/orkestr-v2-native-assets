@@ -73,8 +73,8 @@ def manifest_bytes(manifest):
     return json.dumps(manifest, indent=2, sort_keys=True).encode() + b'\n'
 
 
-def source_file(repo, commit, path):
-    """One blob of SOURCE, read with git (no checkout, no hooks, no replace refs). git runs as the owner of
+def git_read(repo, *arguments):
+    """(exit status, bounded output) of one git read (no checkout, no hooks, no replace refs). git runs as the owner of
     the checkout, never as root for another user's repository: its local configuration (fsmonitor, a
     partial-clone fetch command) then has only that user's own rights."""
     info = os.stat(repo)
@@ -83,7 +83,7 @@ def source_file(repo, commit, path):
     prefix = [] if info.st_uid == os.geteuid() else [
         '/usr/bin/setpriv', f'--reuid={owner.pw_uid}', f'--regid={owner.pw_gid}', '--clear-groups', '--no-new-privs', '--']
     process = subprocess.Popen([*prefix, '/usr/bin/git', '--no-replace-objects', '-c', 'core.fsmonitor=false',
-                                '-c', 'core.hooksPath=/dev/null', '-C', str(repo), 'show', f'{commit}:{path}'],
+                                '-c', 'core.hooksPath=/dev/null', '-C', str(repo), *arguments],
                                stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, stdin=subprocess.DEVNULL,
                                env={'PATH': '/usr/bin:/bin', 'HOME': owner.pw_dir, 'LANG': 'C.UTF-8',
                                     'GIT_NO_REPLACE_OBJECTS': '1', 'GIT_NO_LAZY_FETCH': '1', 'GIT_TERMINAL_PROMPT': '0'})
@@ -101,21 +101,22 @@ def source_file(repo, commit, path):
     finally:
         timer.cancel()
         process.stdout.close()
+    return returncode, raw
+
+
+def source_file(repo, commit, path):
+    """One blob of SOURCE."""
+    returncode, raw = git_read(repo, 'show', f'{commit}:{path}')
     require(returncode == 0 and len(raw) <= SOURCE_BLOB_MAX, 'source_blob_missing:' + path)
     return raw
 
 
 def source_pins(repo, commit):
-    """The pin file at the repository root, else at its place in an older source."""
-    try:
-        return source_file(repo, commit, PINS)
-    except Refused as error:
-        if str(error) != 'source_blob_missing:' + PINS:
-            raise
-    try:
-        return source_file(repo, commit, OLD_PINS)
-    except Refused:
-        raise Refused('source_blob_missing:' + PINS) from None
+    """The pin file at the repository root. Its place in an older source counts only if SOURCE has no entry
+    at the root path: a root file that is too large, unreadable or invalid is refused, never replaced."""
+    returncode, entry = git_read(repo, 'ls-tree', '--full-tree', commit, '--', PINS)
+    require(returncode == 0, 'source_tree_unreadable')
+    return source_file(repo, commit, PINS if entry else OLD_PINS)
 
 
 def codex_pins(raw, machine):
