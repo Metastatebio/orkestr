@@ -259,10 +259,25 @@ async fn whatsapp_ingress_peer_handles_unverified_authors_and_replays_held_media
     let replay = send(&mut client, rpc("observe_inbound", observation), &[]).await;
     assert_eq!(replay["value"]["receipt"], admitted["value"]);
 
-    assert!(!store
-        .whatsapp_read_eligible(false, "direct-binding", "source-1")
-        .await
-        .unwrap());
+    // The binding's stored read-receipt flag does not matter.
+    let signals = send(
+        &mut client,
+        rpc(
+            "chat_signals",
+            json!({"account_id":"fixture-account","session_epoch":epoch}),
+        ),
+        &[],
+    )
+    .await;
+    assert_eq!(
+        signals["value"],
+        json!({"chats":[{"chat_id":route["scope"]["chat_id"],"chat_kind":"direct","accepted":["source-1"],"working":true}]})
+    );
+    let foreign = json!({"account_id":"fixture-account","session_epoch":"99"});
+    assert_eq!(
+        send(&mut client, rpc("chat_signals", foreign), &[]).await["ok"],
+        false
+    );
     drop(client);
     serving.await.unwrap().unwrap();
     store.close().await;

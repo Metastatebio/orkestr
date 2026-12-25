@@ -424,11 +424,7 @@ async fn whatsapp_ingress_fifo_preserves_members_quotes_and_owner_edits_after_re
     assert!(admitted[1].2.contains("Second participant"));
     let quote: orkestr_v2_contracts::ReplyTo =
         serde_json::from_str(admitted[1].3.as_ref().unwrap()).unwrap();
-    let IngressDisposition::Admitted {
-        message_id,
-        event_id,
-    } = &results[0].disposition
-    else {
+    let IngressDisposition::Admitted { message_id, .. } = &results[0].disposition else {
         panic!("first input held")
     };
     assert_eq!(
@@ -436,27 +432,6 @@ async fn whatsapp_ingress_fifo_preserves_members_quotes_and_owner_edits_after_re
         Some(message_id.to_string().as_str())
     );
     assert!(!quote.unavailable);
-
-    // Fixture-only consumed proof, with an enabled read grant and the global
-    // policy disabled, as in the live P2 configuration.
-    sqlx::query("UPDATE whatsapp_ingress_bindings SET read_receipts_enabled=1 WHERE binding_id=?")
-        .bind(scope.binding_id)
-        .execute(&store.pool)
-        .await
-        .unwrap();
-    sqlx::query("UPDATE reasoning_inbox SET state='consumed' WHERE event_id=?")
-        .bind(event_id.to_string())
-        .execute(&store.pool)
-        .await
-        .unwrap();
-    assert!(store
-        .whatsapp_read_eligible(true, scope.binding_id, "provider-first")
-        .await
-        .unwrap());
-    assert!(!store
-        .whatsapp_read_eligible(false, scope.binding_id, "provider-first")
-        .await
-        .unwrap());
 
     let forbidden = fixture_input(
         "event-forbidden",
@@ -931,6 +906,132 @@ mod review_regressions {
             .unwrap();
         assert_eq!(refusal.disposition, REFUSED);
         assert_eq!(replayed(reserve(&store, &session, &input).await), refusal);
+    }
+
+    #[tokio::test]
+    async fn chats_list_accepted_messages_and_show_work_only_while_it_is_alive() {
+        use sqlx::Connection;
+        let dir = crate::capability_registry::tests::Scratch::new();
+        let (store, owner, conversation, session) = setup(&dir.db()).await;
+        let now = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_millis() as u64;
+        let input = |event, provider, observed_at_ms| Observation {
+            observed_at_ms,
+            ..fixture_input(event, provider, "owner", EventKind::Message)
+        };
+        assert_eq!(store.whatsapp_chat_signals("account-a").await.unwrap(), []);
+        // Reserved but not taken yet: neither read nor typing.
+        let first = input("event-a", "provider-a", now);
+        let reserved = reserve(&store, &session, &first).await;
+        assert_eq!(store.whatsapp_chat_signals("account-a").await.unwrap(), []);
+        let taken = completion(&first, reserved.sequence, message("one"));
+        let receipt = complete(&store, &session, &taken).await.unwrap();
+        let IngressDisposition::Admitted { message_id, .. } = receipt.disposition else {
+            panic!("{receipt:?}")
+        };
+        let signal = |working| {
+            vec![ChatSignal {
+                chat_id: "1000@g.us".into(),
+                chat_kind: "group".into(),
+                accepted: vec!["provider-a".into()],
+                working,
+            }]
+        };
+        assert_eq!(
+            store.whatsapp_chat_signals("account-a").await.unwrap(),
+            signal(true)
+        );
+        assert_eq!(store.whatsapp_chat_signals("other").await.unwrap(), []);
+
+        sqlx::query("UPDATE whatsapp_ingress_bindings SET pending_limit=64")
+            .execute(&store.pool)
+            .await
+            .unwrap();
+        // Newer messages Core has not taken do not hide the ones it took, and
+        // all of those are listed, also to a leaf that just started.
+        let mut all = vec!["provider-a".to_owned()];
+        for index in 0..40 {
+            // The closure above takes names of one lifetime only.
+            let event = format!("event-{index}").leak();
+            let provider = format!("provider-{index}").leak();
+            let next = input(event, provider, now);
+            let reserved = reserve(&store, &session, &next).await;
+            let taken = completion(&next, reserved.sequence, message("two"));
+            complete(&store, &session, &taken).await.unwrap();
+            all.insert(0, provider.to_owned());
+        }
+        let late = input("event-late", "provider-late", now);
+        reserve(&store, &session, &late).await;
+        let listed = store.whatsapp_chat_signals("account-a").await.unwrap();
+        assert_eq!(listed[0].accepted, all);
+        // Only what was accepted within the last hour counts, whenever it was
+        // written.
+        sqlx::query(
+            "UPDATE events SET occurred_at=strftime('%Y-%m-%dT%H:%M:%fZ','now','-2 hours')
+             WHERE id IN (SELECT accepted_event_id FROM whatsapp_ingress_events
+                          WHERE provider_message_id!='provider-39')",
+        )
+        .execute(&store.pool)
+        .await
+        .unwrap();
+        let listed = store.whatsapp_chat_signals("account-a").await.unwrap();
+        assert_eq!(listed[0].accepted, ["provider-39"]);
+        let signal = |working| {
+            let mut chats = signal(working);
+            chats[0].accepted = vec!["provider-39".into()];
+            chats
+        };
+
+        // A raw connection without foreign keys stands in for the run's life.
+        let options = sqlx::sqlite::SqliteConnectOptions::new()
+            .filename(dir.db())
+            .foreign_keys(false);
+        let mut raw = sqlx::SqliteConnection::connect_with(&options)
+            .await
+            .unwrap();
+        sqlx::query(
+            "INSERT INTO production_runs(id,context_id,incarnation_id,owner_id,conversation_id,
+                session_id,native_session_id,provider_kind,binding_generation,message_id,event_id,
+                scope_sequence,claim_generation,request_key,input_digest,lease_generation,
+                dispatch_fence,lease_deadline_ms,attempt,state,dispatch_state)
+             SELECT 'run','context','incarnation',?1,?2,'binding','native','codex',1,message_id,
+                event_id,sequence,1,'key','digest',1,1,?3,1,'running','delivery_unknown'
+             FROM reasoning_inbox WHERE message_id=?4",
+        )
+        .bind(owner.to_string())
+        .bind(conversation.to_string())
+        .bind(now as i64 + 600_000)
+        .bind(message_id.to_string())
+        .execute(&mut raw)
+        .await
+        .unwrap();
+        sqlx::query("UPDATE reasoning_inbox SET state='consumed',admitted_run_id='run'")
+            .execute(&mut raw)
+            .await
+            .unwrap();
+        for (change, working) in [
+            ("UPDATE production_runs SET state='running'", true),
+            ("UPDATE production_runs SET state='cancel_requested'", false),
+            ("UPDATE production_runs SET state='running'", true),
+            ("UPDATE production_runs SET lease_deadline_ms=1", false),
+            ("UPDATE production_runs SET lease_deadline_ms=9007199254740991", true),
+            // The run is alive, but nothing has happened for a long time.
+            (
+                "INSERT INTO events(id,owner_id,conversation_id,sequence,occurred_at,kind,schema_version)
+                 SELECT '00000000-0000-4000-8000-000000000001',owner_id,conversation_id,max(sequence)+1,
+                   '2020-01-01T00:00:00.000Z','provider_observed',5 FROM events",
+                false,
+            ),
+        ] {
+            sqlx::query(change).execute(&mut raw).await.unwrap();
+            assert_eq!(
+                store.whatsapp_chat_signals("account-a").await.unwrap(),
+                signal(working),
+                "{change}"
+            );
+        }
     }
 
     #[tokio::test]

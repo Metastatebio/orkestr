@@ -58,6 +58,8 @@ export interface SessionObserver {
   providerFailed?(code: FailureCode, error: unknown, epoch: string): void;
   /** A provider send call ended without a usable message. `reason` carries no message content. */
   sendUnclear?(reason: string, epoch: string): void;
+  /** Read receipts, "typing…" or Core's list for them started to fail. */
+  signalFailed?(operation: string, epoch: string): void;
 }
 
 /** A text send whose provider call ended without a usable message ID. */
@@ -426,7 +428,7 @@ export class WhatsAppTransport implements ReplaySession {
     }
     if (this.#state !== 'ready' || this.#session.signal.aborted) return fail('session_unavailable', 'not_attempted');
     const { action } = send;
-    // The pinned provider's sendSeen acts on the entire chat and cannot honor a through-message proof.
+    // Read receipts are not sends: see `runChatSignals`.
     if (action.type === 'mark_read') return fail('unsupported_message_class', 'not_attempted');
     const options: MessageSendOptions = { sendSeen: false, parseVCards: false, ignoreQuoteErrors: false, linkPreview: false };
     if (action.quoted_provider_message_id) options.quotedMessageId = action.quoted_provider_message_id;

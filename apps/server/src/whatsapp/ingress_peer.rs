@@ -221,6 +221,17 @@ impl Peer {
                 self.copies.next = copy;
                 Ok(Value::String(content))
             }
+            // Asked every few seconds; a leaf that does not ask shows neither
+            // read receipts nor "typing…".
+            "chat_signals" if bytes.is_empty() => {
+                let session: SessionGrant = decode(value)?;
+                self.session(&session.account_id, &session.session_epoch)?;
+                let chats = self
+                    .store
+                    .whatsapp_chat_signals(session.account_id.as_str())
+                    .await?;
+                Ok(json!({ "chats": chats }))
+            }
             // An acknowledged completion can be sent as an RPC. The original
             // W3-02 leaf reports the same envelope without awaiting a response.
             "complete_inbound" if bytes.is_empty() => self.completion(decode(value)?).await,
