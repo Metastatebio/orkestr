@@ -1,49 +1,20 @@
-//! Minimal client for the older runtime's desktop lease broker on IPv4 loopback.
-//! It forwards acquire/heartbeat/release for the bound thread and reads its desktop grants.
-//! Retires: W4-04 (lease broker client)
+//! Minimal client for the older runtime on IPv4 loopback, for the thread, message and worker
+//! routes that still read it. Desks never use it.
 
-// That runtime stays the lease authority. The operator credential comes from a private
-// file and is never logged.
-use crate::desktop_inventory_cache::{mutates_inventory, InvalidateOnDrop, InventoryCache};
-use orkestr_v2_store_sqlite::V1LeaseGrant;
-use serde_json::{json, Value};
+// The operator credential comes from a private file and is never logged.
+use serde_json::Value;
 use std::{net::SocketAddrV4, path::Path, time::Duration};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 
-const TIMEOUT: Duration = Duration::from_secs(3);
-const RESPONSE_MAX: usize = 1024 * 1024;
 const READ_TIMEOUT: Duration = Duration::from_secs(5);
 /// V1 admits input before it answers; a busy V1 can take a few seconds.
 const WRITE_TIMEOUT: Duration = Duration::from_secs(12);
-/// V1 acquire prepares the desktop (8-20 s observed for `pa`) before it
-/// answers. A same-thread acquire renews the same lease, so a retry after a
-/// timeout never creates a second one.
-const ACQUIRE_TIMEOUT: Duration = Duration::from_secs(45);
-/// Heartbeat, release and the lease read write or read V1's lease file under
-/// its lock, which a busy V1 holds for seconds. 2026-11-26: V1 finished a
-/// release in about 4.4 s, the old 3 s bound had already answered 503, and the
-/// V2 row stayed active with nobody left to retry, which blocked the chat's
-/// own next acquire on that desk. Well inside the lease client's 60 s.
-const FENCED_TIMEOUT: Duration = Duration::from_secs(20);
-
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum BrokerError {
-    /// V1 refused: another thread holds the desktop (409 desktop_leased).
-    Leased,
-    /// V1 no longer recognises the lease or token (stale fence, expired, forced).
-    Lost,
-    /// V1 policy denied the thread (403) or the grant is missing.
+    /// What was asked for is not there or not allowed.
     Denied,
     /// Transport failure, timeout or unexpected response.
     Unavailable,
-}
-
-/// The lease V1 currently holds on a desk (no token).
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub(crate) struct V1Lease {
-    pub(crate) lease_id: String,
-    pub(crate) thread_id: String,
-    pub(crate) fencing_version: i64,
 }
 
 #[derive(serde::Deserialize)]
@@ -54,7 +25,6 @@ struct FileConfig {
 }
 
 pub(crate) struct Broker {
-    pub(crate) inventory: InventoryCache,
     address: SocketAddrV4,
     host: String,
     token: String,
@@ -91,189 +61,10 @@ impl Broker {
             return Err("desktop broker token invalid");
         }
         Ok(Self {
-            inventory: InventoryCache::default(),
             host: address.to_string(),
             address,
             token,
         })
-    }
-
-    /// Slugs V1 grants to the thread (`GET /api/threads/:id/desktop-grants`).
-    pub(crate) async fn granted_slugs(&self, thread: &str) -> Result<Vec<String>, BrokerError> {
-        let (status, body) = self
-            .send(
-                "GET",
-                &format!("/api/threads/{thread}/desktop-grants"),
-                None,
-            )
-            .await?;
-        match status {
-            200 => {}
-            403 | 404 => return Err(BrokerError::Denied),
-            _ => return Err(BrokerError::Unavailable),
-        }
-        let grants = body
-            .get("grants")
-            .and_then(Value::as_array)
-            .ok_or(BrokerError::Unavailable)?;
-        Ok(grants
-            .iter()
-            .filter(|g| {
-                g.get("permissions")
-                    .and_then(Value::as_array)
-                    .is_none_or(|p| p.iter().any(|p| p == "acquire"))
-            })
-            .filter_map(|g| {
-                g.get("desktopSlug")
-                    .or_else(|| g.get("resourceKey"))
-                    .and_then(Value::as_str)
-                    .map(str::to_owned)
-            })
-            .collect())
-    }
-
-    pub(crate) async fn acquire(
-        &self,
-        thread: &str,
-        slug: &str,
-        ttl_ms: u64,
-        purpose: Option<&str>,
-        conversation: &str,
-    ) -> Result<V1LeaseGrant, BrokerError> {
-        let body = json!({
-            "threadId": thread, "mode": "exclusive", "ttlMs": ttl_ms,
-            "purpose": purpose.unwrap_or("orkestr-v2"),
-            "metadata": {"orkestrV2ConversationId": conversation},
-        });
-        let (status, value) = tokio::time::timeout(
-            ACQUIRE_TIMEOUT,
-            self.exchange(
-                "POST",
-                &format!("/api/desktops/{slug}/acquire"),
-                Some(body),
-                RESPONSE_MAX,
-            ),
-        )
-        .await
-        .map_err(|_| BrokerError::Unavailable)??;
-        match status {
-            200 | 201 => {}
-            409 => return Err(BrokerError::Leased),
-            400 | 403 | 404 => return Err(BrokerError::Denied),
-            _ => return Err(BrokerError::Unavailable),
-        }
-        let lease = value.get("lease").ok_or(BrokerError::Unavailable)?;
-        if lease.get("threadId").and_then(Value::as_str) != Some(thread)
-            || lease.get("desktopSlug").and_then(Value::as_str) != Some(slug)
-        {
-            return Err(BrokerError::Unavailable);
-        }
-        Ok(V1LeaseGrant {
-            lease_id: lease
-                .get("id")
-                .and_then(Value::as_str)
-                .ok_or(BrokerError::Unavailable)?
-                .to_owned(),
-            fencing_token: lease
-                .get("fencingToken")
-                .and_then(Value::as_str)
-                .ok_or(BrokerError::Unavailable)?
-                .to_owned(),
-            fencing_version: lease
-                .get("fencingVersion")
-                .and_then(Value::as_i64)
-                .ok_or(BrokerError::Unavailable)?,
-            expires_at: lease
-                .get("expiresAt")
-                .and_then(Value::as_str)
-                .map(str::to_owned),
-        })
-    }
-
-    pub(crate) async fn heartbeat(
-        &self,
-        thread: &str,
-        slug: &str,
-        token: &str,
-    ) -> Result<(), BrokerError> {
-        let body = json!({"threadId": thread, "fencingToken": token});
-        self.fenced(&format!("/api/desktops/{slug}/heartbeat"), body)
-            .await
-    }
-
-    pub(crate) async fn release(
-        &self,
-        thread: &str,
-        slug: &str,
-        token: &str,
-        reason: &str,
-    ) -> Result<(), BrokerError> {
-        let body = json!({"threadId": thread, "fencingToken": token, "reason": reason});
-        self.fenced(&format!("/api/desktops/{slug}/release"), body)
-            .await
-    }
-
-    /// V1's current lease of `slug` (`GET /api/desktops/{slug}/lease`), or
-    /// `None` when V1 holds none. Only the id, thread and fencing version are
-    /// read; V1's answer also carries the token, which is dropped here.
-    pub(crate) async fn active_lease(&self, slug: &str) -> Result<Option<V1Lease>, BrokerError> {
-        let (status, body) = tokio::time::timeout(
-            FENCED_TIMEOUT,
-            self.exchange(
-                "GET",
-                &format!("/api/desktops/{slug}/lease"),
-                None,
-                RESPONSE_MAX,
-            ),
-        )
-        .await
-        .map_err(|_| BrokerError::Unavailable)??;
-        match status {
-            200 => {}
-            403 | 404 => return Err(BrokerError::Denied),
-            _ => return Err(BrokerError::Unavailable),
-        }
-        let lease = match body.get("lease") {
-            None | Some(Value::Null) => return Ok(None),
-            Some(lease) => lease,
-        };
-        if lease.get("releasedAt").is_some_and(|v| !v.is_null())
-            || lease.get("active") == Some(&Value::Bool(false))
-        {
-            return Ok(None);
-        }
-        let text = |key: &str| {
-            lease
-                .get(key)
-                .and_then(Value::as_str)
-                .map(str::to_owned)
-                .ok_or(BrokerError::Unavailable)
-        };
-        Ok(Some(V1Lease {
-            lease_id: text("id")?,
-            thread_id: text("threadId")?,
-            fencing_version: lease
-                .get("fencingVersion")
-                .and_then(Value::as_i64)
-                .ok_or(BrokerError::Unavailable)?,
-        }))
-    }
-
-    /// V1 maps a stale token and a missing lease to 404 and another thread's
-    /// lease to 409; both mean this holder lost the lease.
-    async fn fenced(&self, path: &str, body: Value) -> Result<(), BrokerError> {
-        let sent = tokio::time::timeout(
-            FENCED_TIMEOUT,
-            self.exchange("POST", path, Some(body), RESPONSE_MAX),
-        )
-        .await
-        .map_err(|_| BrokerError::Unavailable)??;
-        match sent.0 {
-            200 | 201 => Ok(()),
-            404 | 409 => Err(BrokerError::Lost),
-            403 => Err(BrokerError::Denied),
-            _ => Err(BrokerError::Unavailable),
-        }
     }
 
     /// Read-only V1 GET for the sidebar (thread registry, recent messages).
@@ -312,17 +103,6 @@ impl Broker {
             .map_err(|_| BrokerError::Unavailable)?
     }
 
-    async fn send(
-        &self,
-        method: &str,
-        path: &str,
-        body: Option<Value>,
-    ) -> Result<(u16, Value), BrokerError> {
-        tokio::time::timeout(TIMEOUT, self.exchange(method, path, body, RESPONSE_MAX))
-            .await
-            .map_err(|_| BrokerError::Unavailable)?
-    }
-
     /// Raw-body write forwarded to V1 (an `application/age` ciphertext for
     /// the encrypted inbound upload), with an explicit deadline.
     pub(crate) async fn write_bytes_within(
@@ -354,8 +134,6 @@ impl Broker {
         body: Option<Value>,
         cap: usize,
     ) -> Result<(u16, Value), BrokerError> {
-        let _invalidate =
-            mutates_inventory(method, path).then(|| InvalidateOnDrop(&self.inventory));
         let started = std::time::Instant::now();
         let body = body.map(|b| ("application/json", b.to_string().into_bytes()));
         let result = self.exchange_once(method, path, body, cap).await;
@@ -496,94 +274,28 @@ pub(crate) fn parse_response(raw: &[u8]) -> Option<(u16, Value)> {
 }
 
 #[cfg(test)]
-mod acquire_timeout_tests {
+mod tests {
     use super::*;
-    use tokio::io::{AsyncReadExt, AsyncWriteExt};
 
-    /// A V1 that answers acquire only after `delay` (like a slow `pa` desk).
-    async fn slow_v1(delay: Duration) -> std::net::SocketAddr {
-        let body = serde_json::json!({"lease": {"id": "lease-1", "threadId": "thread-1",
-            "desktopSlug": "pa", "fencingToken": "fence-1", "fencingVersion": 3,
-            "expiresAt": "2026-10-21T15:00:00Z"}});
-        slow_v1_answering(delay, 201, body).await
-    }
-
-    /// A V1 that answers one request with `status` and `body` after `delay`.
-    async fn slow_v1_answering(
-        delay: Duration,
-        status: u16,
-        body: serde_json::Value,
-    ) -> std::net::SocketAddr {
-        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
-        let address = listener.local_addr().unwrap();
-        tokio::spawn(async move {
-            let (mut socket, _) = listener.accept().await.unwrap();
-            let mut buffer = vec![0u8; 8192];
-            let _ = socket.read(&mut buffer).await.unwrap();
-            tokio::time::sleep(delay).await;
-            let body = body.to_string();
-            let response = format!(
-                "HTTP/1.1 {status} X\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",
-                body.len(),
-                body
-            );
-            socket.write_all(response.as_bytes()).await.unwrap();
-        });
-        address
-    }
-
-    #[tokio::test]
-    async fn a_release_v1_finishes_after_the_ordinary_timeout_still_counts() {
-        // 2026-11-26: V1 released pa-3 after about 4.4 s; the old 3 s bound
-        // reported 503 and left the V2 row active.
-        let address = slow_v1_answering(
-            TIMEOUT + Duration::from_secs(2),
-            200,
-            serde_json::json!({"ok": true}),
-        )
-        .await;
-        let broker = Broker::new(&format!("http://{address}"), "t".repeat(32)).unwrap();
+    #[test]
+    fn broker_url_must_be_ipv4_loopback_http() {
+        let token = || "a".repeat(24);
+        for url in [
+            "https://127.0.0.1:18912",
+            "http://10.0.0.1:18912",
+            "http://localhost:18912",
+            "http://127.0.0.1",
+            "http://127.0.0.1:0",
+        ] {
+            assert!(Broker::new(url, token()).is_err(), "{url}");
+        }
+        assert!(Broker::new("http://127.0.0.1:18912/", token()).is_ok());
+        assert!(Broker::new("http://127.0.0.1:18912", "short".into()).is_err());
+        let chunked =
+            b"HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\n7\r\n{\"a\":1}\r\n0\r\n\r\n";
         assert_eq!(
-            broker
-                .release("thread-1", "pa-3", "fence-1", "hold_finished")
-                .await,
-            Ok(())
-        );
-    }
-
-    #[tokio::test]
-    async fn active_lease_reads_id_thread_and_version_and_none_when_free() {
-        let held = serde_json::json!({"ok": true, "lease": {"id": "pa-3:admin:t:1",
-            "threadId": "t", "desktopSlug": "pa-3", "fencingToken": "never-kept",
-            "fencingVersion": 10374, "releasedAt": null, "active": true}});
-        let address = slow_v1_answering(Duration::ZERO, 200, held).await;
-        let broker = Broker::new(&format!("http://{address}"), "t".repeat(32)).unwrap();
-        assert_eq!(
-            broker.active_lease("pa-3").await,
-            Ok(Some(V1Lease {
-                lease_id: "pa-3:admin:t:1".into(),
-                thread_id: "t".into(),
-                fencing_version: 10374,
-            }))
-        );
-        let free = serde_json::json!({"ok": true, "lease": null});
-        let address = slow_v1_answering(Duration::ZERO, 200, free).await;
-        let broker = Broker::new(&format!("http://{address}"), "t".repeat(32)).unwrap();
-        assert_eq!(broker.active_lease("pa-3").await, Ok(None));
-    }
-
-    #[tokio::test]
-    async fn slow_v1_acquire_is_awaited_past_the_ordinary_request_timeout() {
-        // Longer than the 3 s ordinary request bound, well inside 45 s.
-        let address = slow_v1(TIMEOUT + Duration::from_secs(2)).await;
-        let broker = Broker::new(&format!("http://{address}"), "t".repeat(32)).unwrap();
-        let grant = broker
-            .acquire("thread-1", "pa", 600_000, Some("test"), "conversation")
-            .await
-            .unwrap();
-        assert_eq!(
-            (grant.lease_id.as_str(), grant.fencing_version),
-            ("lease-1", 3)
+            parse_response(chunked),
+            Some((200, serde_json::json!({"a":1})))
         );
     }
 }

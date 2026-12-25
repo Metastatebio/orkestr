@@ -8,7 +8,7 @@ pub struct DesktopResource {
     pub slug: String,
     pub label: String,
     pub state: String,
-    /// The V1 lease of the current step (`reserved`, `unreserved`, …).
+    /// The lease of the current step: `reserved` or `unreserved`.
     pub lease_state: String,
     pub holder: Option<String>,
     pub expires_at: Option<String>,
@@ -40,8 +40,8 @@ pub struct DesktopInventory {
     pub observed_at_ms: i64,
 }
 
-/// What a desk's reported runtime state allows. V1 reports `active`, `running`,
-/// `inactive`, `failed`, `partial` and a few others; anything unrecognised is
+/// What a desk's reported runtime state allows. The host reports `active`,
+/// `inactive`, `failed` or `partial`; anything unrecognised is
 /// `Indeterminate` and never counts as either running or stopped.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum DesktopRuntime {
@@ -68,7 +68,7 @@ impl DesktopRuntime {
     pub fn can_stop(self) -> bool {
         !matches!(self, Self::Stopped)
     }
-    /// V1 only shares a desk that is up.
+    /// Only a desk that is up can be viewed.
     pub fn can_link(self) -> bool {
         matches!(self, Self::Running)
     }

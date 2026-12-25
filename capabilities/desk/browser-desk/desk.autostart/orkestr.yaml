@@ -8,13 +8,13 @@ owner:
 grants:
   default: deny
   chats: []
-permissions: [proc:exec:desk-start, fs:read:desk-leases, fs:write:desk-log, net:egress:core-local]
+permissions: [proc:exec:desk-start, fs:write:desk-log, net:egress:core-local]
 config_schema: schemas/config.json
 trigger: null
 subscribes: []
 operations:
   - name: ensure
-    permissions: [proc:exec:desk-start, fs:read:desk-leases, fs:write:desk-log, net:egress:core-local]
+    permissions: [proc:exec:desk-start, fs:write:desk-log, net:egress:core-local]
     input_schema: schemas/ensure.json
 alert_route:
   default: warn

@@ -1,9 +1,8 @@
 //! Conversation desktop bindings, grants and lease fences.
-//! Retires: W4-04 (desktop lease broker client)
 
-// The server calls the older runtime between `prepare_desktop_acquire` and
-// `record_desktop_acquired`; every later call is fenced by the hash of its fencing token. With
-// desk sharing on ([`super::desktop_sharing`]) any desk may be prepared through a binding.
+// `prepare_desktop_acquire` checks who may have the desk and `record_desktop_acquired` issues
+// the lease; every later call is fenced by the hash of its fencing token. With desk sharing on
+// ([`super::desktop_sharing`]) any desk may be prepared through a binding.
 
 use super::desktop_sharing::shared;
 use super::{now_ms, owned, unavailable, ResourceError, Result};
@@ -25,42 +24,23 @@ pub struct PreparedAcquire {
     pub v1_thread_id: String,
     binding_revision: i64,
     /// Authorized by the owner sharing all desks rather than by the binding's
-    /// slugs and V1's per-thread grants. The record is refused if sharing is
-    /// off by then.
+    /// slugs. The record is refused if sharing is off by then.
     pub shared: bool,
     /// A system job's step: refused by desk reservations like any step, but
     /// makes or extends no task reservation. Set by the caller before the
     /// record.
     pub system_step: bool,
 }
-#[derive(Debug, Clone)]
-pub struct V1LeaseGrant {
+/// A lease to issue: its id and its token. The store picks the fencing version.
+#[derive(Clone)]
+pub struct NewLease {
     pub lease_id: String,
     pub fencing_token: String,
-    pub fencing_version: i64,
-    pub expires_at: Option<String>,
-}
-/// Who issued a lease being recorded: the older runtime's grant, or Core itself for a desk
-/// the host routes to Core (lease id prefixed `core:`; Core picks the fencing version).
-#[derive(Clone, Copy)]
-pub(super) enum LeaseSource<'a> {
-    V1(&'a V1LeaseGrant),
-    Core(CoreLease<'a>),
-}
-/// A lease Core issues for a desk the host routes to Core: its `core:` id, its token and the
-/// fence floor from the host's routing file (the other authority's highest version).
-#[derive(Debug, Clone, Copy)]
-pub struct CoreLease<'a> {
-    pub lease_id: &'a str,
-    pub fencing_token: &'a str,
-    pub fence_floor: i64,
 }
 #[derive(Debug, Clone)]
 pub struct DesktopFence {
     pub(super) row: i64,
     pub(super) token_hash: String,
-    pub v1_thread_id: String,
-    pub v1_lease_id: String,
     pub fencing_version: i64,
 }
 
@@ -98,6 +78,23 @@ pub(super) async fn binding(
         Some(row) => Ok(Some(binding_of(conversation, &row)?)),
         None => Ok(None),
     }
+}
+/// The conversation's binding when it reaches the desk, and whether it does so only because
+/// the owner shares all desks.
+pub(super) async fn reach(
+    tx: &mut Transaction<'_, Sqlite>,
+    owner: &OwnerId,
+    conversation: &ConversationId,
+    slug: &str,
+) -> Result<(DesktopBinding, bool)> {
+    let binding = binding(tx, conversation)
+        .await?
+        .ok_or(ResourceError::Conflict("desktop_binding_required"))?;
+    let shared = shared(tx, owner).await?;
+    if !shared && !binding.desktop_slugs.iter().any(|s| s == slug) {
+        return Err(ResourceError::Conflict("desktop_not_granted"));
+    }
+    Ok((binding, shared))
 }
 pub(super) fn lease_of(row: &sqlx::sqlite::SqliteRow) -> Result<DesktopLeaseView> {
     let conversation = uuid::Uuid::parse_str(row.get::<String, _>("conversation_id").as_str())
@@ -335,12 +332,24 @@ impl Store {
         })
     }
 
-    /// Checks binding, slug (unless all desks are shared) and V2-side
-    /// exclusivity before contacting V1.
-    /// Every active V2 row of the owner past its V2-observed expiry, on any
-    /// desk, is marked lost; V1 still decides whether the desktop is free.
-    /// (Only the requested desk was swept before 2026-11-26, so a row whose
-    /// release V2 never saw stayed active until that same desk was asked for.)
+    /// Whether the conversation may use the desk at all, whoever holds it now.
+    pub async fn desktop_reach(
+        &self,
+        caller: DesktopCaller<'_>,
+        conversation: &ConversationId,
+        slug: &str,
+    ) -> Result<()> {
+        if !desktop_slug_valid(slug) {
+            return Err(ResourceError::Invalid);
+        }
+        let (mut tx, owner) = self.desktop_scope(caller, conversation, false).await?;
+        reach(&mut tx, &owner, conversation, slug).await?;
+        tx.commit().await.map_err(unavailable)
+    }
+
+    /// Checks binding, slug (unless all desks are shared) and that no other
+    /// chat holds the desk. Every active row of the owner past its expiry, on
+    /// any desk, is marked lost first.
     pub async fn prepare_desktop_acquire(
         &self,
         caller: DesktopCaller<'_>,
@@ -351,13 +360,7 @@ impl Store {
             return Err(ResourceError::Invalid);
         }
         let (mut tx, owner) = self.desktop_scope(caller, conversation, true).await?;
-        let binding = binding(&mut tx, conversation)
-            .await?
-            .ok_or(ResourceError::Conflict("desktop_binding_required"))?;
-        let shared = shared(&mut tx, &owner).await?;
-        if !shared && !binding.desktop_slugs.iter().any(|s| s == slug) {
-            return Err(ResourceError::Conflict("desktop_not_granted"));
-        }
+        let (binding, shared) = reach(&mut tx, &owner, conversation, slug).await?;
         let now = now_ms();
         sqlx::query("UPDATE desktop_leases SET state='lost',ended_at_ms=?,end_reason='expired' WHERE owner_id=? AND state='active' AND expires_at_ms<=?")
             .bind(now).bind(owner.to_string()).bind(now)
@@ -386,40 +389,21 @@ impl Store {
         })
     }
 
-    /// Records a V1 grant. On any error the caller must release it at V1.
+    /// Issues the lease. Its fencing version is one past every version recorded
+    /// for the desk.
     pub async fn record_desktop_acquired(
         &self,
         caller: DesktopCaller<'_>,
         conversation: &ConversationId,
         prepared: &PreparedAcquire,
         slug: &str,
-        grant: &V1LeaseGrant,
+        lease: &NewLease,
         ttl_ms: u64,
     ) -> Result<DesktopLeaseGranted> {
-        self.record_lease(
-            caller,
-            conversation,
-            prepared,
-            slug,
-            LeaseSource::V1(grant),
-            ttl_ms,
-        )
-        .await
-    }
-
-    pub(super) async fn record_lease(
-        &self,
-        caller: DesktopCaller<'_>,
-        conversation: &ConversationId,
-        prepared: &PreparedAcquire,
-        slug: &str,
-        source: LeaseSource<'_>,
-        ttl_ms: u64,
-    ) -> Result<DesktopLeaseGranted> {
-        let (lease_id, token) = match source {
-            LeaseSource::V1(grant) => (grant.lease_id.as_str(), grant.fencing_token.as_str()),
-            LeaseSource::Core(core) => (core.lease_id, core.fencing_token),
-        };
+        let NewLease {
+            lease_id,
+            fencing_token: token,
+        } = lease;
         if !fencing_token_valid(token) || lease_id.is_empty() || lease_id.len() > 512 {
             return Err(ResourceError::Invalid);
         }
@@ -433,34 +417,24 @@ impl Store {
         }
         let now = now_ms();
         let expires_ms = now.saturating_add(ttl_ms as i64);
-        let (fencing_version, expires_at) = match source {
-            LeaseSource::V1(grant) => (grant.fencing_version, grant.expires_at.clone()),
-            // Core's fence for this desk moves past every version recorded for it, whichever
-            // authority issued that version, and past the host's fence floor, inside the
-            // transaction that inserts the row.
-            LeaseSource::Core(core) => {
-                let highest: Option<i64> = sqlx::query_scalar(
-                    "SELECT max(fencing_version) FROM desktop_leases WHERE desktop_slug=?",
-                )
-                .bind(slug)
-                .fetch_one(&mut *tx)
-                .await
-                .map_err(unavailable)?;
-                let next = highest
-                    .unwrap_or(0)
-                    .max(core.fence_floor)
-                    .checked_add(1)
-                    .ok_or(ResourceError::Conflict("desktop_fence_exhausted"))?;
-                let text: String = sqlx::query_scalar(
-                    "SELECT strftime('%Y-%m-%dT%H:%M:%fZ',?/1000.0,'unixepoch')",
-                )
+        // The desk's next fence, inside the transaction that inserts the row.
+        let highest: Option<i64> = sqlx::query_scalar(
+            "SELECT max(fencing_version) FROM desktop_leases WHERE desktop_slug=?",
+        )
+        .bind(slug)
+        .fetch_one(&mut *tx)
+        .await
+        .map_err(unavailable)?;
+        let fencing_version = highest
+            .unwrap_or(0)
+            .checked_add(1)
+            .ok_or(ResourceError::Conflict("desktop_fence_exhausted"))?;
+        let expires_at: String =
+            sqlx::query_scalar("SELECT strftime('%Y-%m-%dT%H:%M:%fZ',?/1000.0,'unixepoch')")
                 .bind(expires_ms)
                 .fetch_one(&mut *tx)
                 .await
                 .map_err(unavailable)?;
-                (next, Some(text))
-            }
-        };
         let inserted = sqlx::query(
             "INSERT INTO desktop_leases(owner_id,conversation_id,desktop_slug,v1_thread_id,v1_lease_id,fencing_version,token_hash,state,expires_at,expires_at_ms,acquired_at_ms,heartbeat_at_ms)
              VALUES(?,?,?,?,?,?,?,'active',?,?,?,?)",
@@ -479,9 +453,9 @@ impl Store {
             Err(e) => return Err(unavailable(e)),
         };
         // Desk reservations, in the transaction that inserts the lease row: a
-        // desk another chat or the owner took while V1 prepared it is refused
-        // (the row is rolled back and the server releases the V1 lease), and
-        // this chat's task is made or extended to past the lease.
+        // desk another chat or the owner took since the prepare is refused (the
+        // row is rolled back), and this chat's task is made or extended to past
+        // the lease.
         super::desktop_reservations::guard_and_touch(
             &mut tx,
             &owner,
@@ -499,55 +473,6 @@ impl Store {
         })
     }
 
-    /// This conversation's active row on `slug`, if any. No token: the server
-    /// compares it with V1 when the conversation's own row blocks an acquire.
-    pub async fn held_desktop_lease(
-        &self,
-        caller: DesktopCaller<'_>,
-        conversation: &ConversationId,
-        slug: &str,
-    ) -> Result<Option<DesktopLeaseView>> {
-        if !desktop_slug_valid(slug) {
-            return Err(ResourceError::Invalid);
-        }
-        let (mut tx, _) = self.desktop_scope(caller, conversation, false).await?;
-        let row = sqlx::query(
-            "SELECT * FROM desktop_leases WHERE conversation_id=? AND desktop_slug=? AND state='active'",
-        )
-        .bind(conversation.to_string())
-        .bind(slug)
-        .fetch_optional(&mut *tx)
-        .await
-        .map_err(unavailable)?;
-        let lease = row.as_ref().map(lease_of).transpose()?;
-        tx.commit().await.map_err(unavailable)?;
-        Ok(lease)
-    }
-
-    /// Ends this conversation's active row on `slug` that V1 (the lease
-    /// authority) no longer holds: a release V1 completed after V2 stopped
-    /// waiting for it. Only the row with exactly this V1 lease and fencing
-    /// version; a newer lease is never touched. True when a row was ended.
-    pub async fn end_unheld_desktop_lease(
-        &self,
-        caller: DesktopCaller<'_>,
-        conversation: &ConversationId,
-        slug: &str,
-        v1_lease_id: &str,
-        fencing_version: i64,
-    ) -> Result<bool> {
-        if !desktop_slug_valid(slug) {
-            return Err(ResourceError::Invalid);
-        }
-        let (mut tx, _) = self.desktop_scope(caller, conversation, true).await?;
-        let changed = sqlx::query("UPDATE desktop_leases SET state='lost',ended_at_ms=?,end_reason='v1_lease_gone' WHERE conversation_id=? AND desktop_slug=? AND state='active' AND v1_lease_id=? AND fencing_version=?")
-            .bind(now_ms()).bind(conversation.to_string()).bind(slug)
-            .bind(v1_lease_id).bind(fencing_version)
-            .execute(&mut *tx).await.map_err(unavailable)?.rows_affected();
-        tx.commit().await.map_err(unavailable)?;
-        Ok(changed == 1)
-    }
-
     /// The active lease of this conversation and slug matching the token.
     pub async fn desktop_fence(
         &self,
@@ -560,7 +485,7 @@ impl Store {
             return Err(ResourceError::Invalid);
         }
         let (mut tx, _) = self.desktop_scope(caller, conversation, false).await?;
-        let row = sqlx::query("SELECT row_sequence,token_hash,v1_thread_id,v1_lease_id,fencing_version FROM desktop_leases WHERE conversation_id=? AND desktop_slug=? AND state='active'")
+        let row = sqlx::query("SELECT row_sequence,token_hash,fencing_version FROM desktop_leases WHERE conversation_id=? AND desktop_slug=? AND state='active'")
             .bind(conversation.to_string()).bind(slug)
             .fetch_optional(&mut *tx).await.map_err(unavailable)?
             .ok_or(ResourceError::NotFound)?;
@@ -573,48 +498,8 @@ impl Store {
         Ok(DesktopFence {
             row: row.get("row_sequence"),
             token_hash: expected,
-            v1_thread_id: row.get("v1_thread_id"),
-            v1_lease_id: row.get("v1_lease_id"),
             fencing_version: row.get("fencing_version"),
         })
-    }
-
-    pub async fn record_desktop_heartbeat(
-        &self,
-        caller: DesktopCaller<'_>,
-        conversation: &ConversationId,
-        fence: &DesktopFence,
-        extended: Option<(Option<String>, u64)>,
-    ) -> Result<DesktopLeaseView> {
-        let (mut tx, owner) = self.desktop_scope(caller, conversation, true).await?;
-        let now = now_ms();
-        let (expires_at, expires_ms) = match &extended {
-            Some((at, ttl)) => (at.clone(), Some(now.saturating_add(*ttl as i64))),
-            None => (None, None),
-        };
-        let changed = sqlx::query("UPDATE desktop_leases SET heartbeat_at_ms=?,expires_at=coalesce(?,expires_at),expires_at_ms=coalesce(?,expires_at_ms) WHERE row_sequence=? AND conversation_id=? AND state='active' AND token_hash=?")
-            .bind(now).bind(expires_at).bind(expires_ms).bind(fence.row)
-            .bind(conversation.to_string()).bind(&fence.token_hash)
-            .execute(&mut *tx).await.map_err(unavailable)?.rows_affected();
-        if changed != 1 {
-            return Err(ResourceError::Conflict("desktop_fence_rejected"));
-        }
-        let lease = lease_row(&mut tx, fence.row).await?;
-        // A step that keeps its lease longer keeps the chat's existing task
-        // with it (never a new one, never while the owner views the desk).
-        if let Some(until) = expires_ms {
-            super::desktop_reservations::touch(
-                &mut tx,
-                &owner,
-                conversation,
-                &lease.desktop_slug,
-                now,
-                until,
-            )
-            .await?;
-        }
-        tx.commit().await.map_err(unavailable)?;
-        Ok(lease)
     }
 
     pub async fn end_desktop_lease(

@@ -11,13 +11,9 @@
       "type": "string",
       "description": "Path of a file with one desk slug per line, added to the deny-list. Default: unset."
     },
-    "ORKESTR_DESK_IDLE_STOP_LEASES_FILE": {
-      "type": "string",
-      "description": "Path of the desktop lease file (read only). Same variable as desk.idle-stop. Default: /var/lib/orkestr/desktop-leases.json."
-    },
     "ORKESTR_DESK_AUTOSTART_CORE_URL": {
       "type": "string",
-      "description": "Core's loopback URL for the lease check of desks routed to Core (http://127.0.0.1:<port> only). Default: http://127.0.0.1:19822."
+      "description": "Core's loopback URL for the lease check (http://127.0.0.1:<port> only). Default: http://127.0.0.1:19822."
     }
   },
   "additionalProperties": false

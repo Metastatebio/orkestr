@@ -110,7 +110,7 @@ desk lease:
 - Authentication: header `x-orkestr-vault-reader` with the reader token; no
   Cookie, Authorization or Origin. The server compares SHA-256 digests.
 - The conversation must hold the active lease of that desk with that fencing
-  token (the same fence the desk lease routes use). The V1 thread of the lease
+  token (the same fence the desk lease routes use). The thread identity of the lease
   comes from the server's lease record, not from the request.
 - `mode: "auto"` is the automatic stored-login policy of the helper: exactly one
   password login that is not single-use and whose domain equals the site or is

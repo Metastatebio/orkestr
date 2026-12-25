@@ -7,7 +7,6 @@ host's desk-ensure program, which `start` runs under its own fresh lease when
 the desk was stopped (for example by an idle-stop policy).
 """
 import argparse
-import datetime
 import fcntl
 import hashlib
 from http.client import HTTPConnection
@@ -126,7 +125,7 @@ def configuration(path):
     value = json.loads(read(path))
     fields = {'format', 'v2_url', 'conversation_id', 'v1_thread_id', 'desktop_slug', 'grant_file',
               'framebuffer_port', 'framebuffer_unit', 'state_directory', 'output_directory',
-              'output_uid', 'output_gid', 'broker_file', 'broker_uid'}
+              'output_uid', 'output_gid'}
     require(fields <= set(value) <= fields | {'desk_ensure'} and value['format'] == 'orkestr-desktop-control-v1',
             'controller_configuration')
     if 'desk_ensure' in value:
@@ -142,7 +141,7 @@ def configuration(path):
     require(isinstance(value['v1_thread_id'], str) and
             re.fullmatch(r'[A-Za-z0-9._:-]{1,200}', value['v1_thread_id']),
             'controller_thread_id_invalid')
-    require(all(type(value[k]) is int and value[k] > 0 for k in ('output_uid', 'output_gid', 'broker_uid')),
+    require(all(type(value[k]) is int and value[k] > 0 for k in ('output_uid', 'output_gid')),
             'controller_output_identity')
     require(type(value['framebuffer_port']) is int and 1 <= value['framebuffer_port'] <= 65535,
             'controller_port_invalid')
@@ -192,7 +191,7 @@ class Lease:
         slugs = value.get('desktop_slugs')
         slugs = slugs if isinstance(slugs, list) and all(isinstance(s, str) for s in slugs) else []
         # Explicit projection only: never expose grants, lease tokens, provider
-        # state, raw broker responses, or unrelated inventory/session records.
+        # state, raw responses, or unrelated inventory/session records.
         return {
             'conversation_id': c['conversation_id'],
             'v1_thread_id': c['v1_thread_id'],
@@ -212,42 +211,6 @@ class Lease:
                 value['grant_issued'] and
                 (value['configured_slug_bound'] or value['shared_with_all_chats']),
                 'controller_binding_changed')
-        # This existing service-owned integration supplies only the operator
-        # API credential. Check current operate rights as well as acquire;
-        # shadow-mode deployments must not turn a lease into an input grant.
-        path = Path(c['broker_file'])
-        require(path.resolve(strict=True) == path, 'controller_broker_alias')
-        for ancestor in path.parents:
-            info = ancestor.stat()
-            require(info.st_uid in (0, c['broker_uid']) and not info.st_mode & 0o022,
-                    'controller_broker_ancestry')
-        fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW)
-        with os.fdopen(fd, 'rb') as stream:
-            info = os.fstat(stream.fileno())
-            require(stat.S_ISREG(info.st_mode) and info.st_uid == c['broker_uid'] and
-                    not info.st_mode & 0o077 and info.st_nlink == 1 and info.st_size <= 65536,
-                    'controller_broker_custody')
-            broker = json.loads(stream.read(65537))
-        uri = urllib.parse.urlsplit(broker['v1_url'])
-        require(uri.scheme == 'http' and uri.hostname == '127.0.0.1' and uri.port and
-                broker['v1_url'].rstrip('/') == f'http://127.0.0.1:{uri.port}', 'controller_broker_loopback')
-        request = urllib.request.Request(broker['v1_url'].rstrip('/') + '/api/threads/' +
-            c['v1_thread_id'] + '/desktop-grants', headers={'Authorization': 'Bearer ' + broker['bearer_token']})
-        with HTTP.open(request, timeout=8) as response:
-            raw = response.read(1024**2 + 1)
-        require(len(raw) <= 1024**2, 'controller_permission_response_bound')
-        authorize_permissions(json.loads(raw)['grants'], c)
-
-
-def authorize_permissions(grants, config):
-    now = datetime.datetime.now(datetime.timezone.utc)
-    def current(row):
-        expires = row.get('expiresAt')
-        return expires is None or datetime.datetime.fromisoformat(expires.replace('Z', '+00:00')) > now
-    require(any(row.get('desktopSlug') == config['desktop_slug'] and
-                row.get('threadId') == config['v1_thread_id'] and row.get('revokedAt') is None and
-                {'acquire', 'operate'} <= set(row.get('permissions', [])) and current(row) for row in grants),
-            'controller_operate_not_granted')
 
 
 def framebuffer_identity(config):
@@ -304,20 +267,23 @@ def desk_ensure_program(config):
     return program
 
 
-def run_desk_ensure(config, lease, budget_ms):
+def run_desk_ensure(config, acquired, budget_ms):
     """Start the configured desk once, inside the caller's own held lease.
 
-    The program receives only the desk, V1 thread and fencing version, never
-    the grant or the fencing token, and answers with one JSON line. It runs in
+    The program receives the desk, thread, fencing version and, for Core's
+    lease check, the fencing token (environment only), never the grant. It
+    answers with one JSON line. It runs in
     its own process group, which is killed as a whole if it overruns.
     """
+    lease = acquired.get('lease')
     require(isinstance(lease, dict) and lease.get('v1_thread_id') == config['v1_thread_id'] and
             type(lease.get('fencing_version')) is int and lease['fencing_version'] > 0,
             'controller_lease_response_invalid')
     program = desk_ensure_program(config)
     env = {'PATH': '/usr/bin:/bin', 'HOME': '/root', 'LANG': 'C.UTF-8', 'PYTHONDONTWRITEBYTECODE': '1',
            'ORKESTR_DESKTOP_SLUG': config['desktop_slug'], 'ORKESTR_DESKTOP_THREAD_ID': lease['v1_thread_id'],
-           'ORKESTR_DESKTOP_FENCING_VERSION': str(lease['fencing_version'])}
+           'ORKESTR_DESKTOP_FENCING_VERSION': str(lease['fencing_version']),
+           'ORKESTR_DESKTOP_FENCING_TOKEN': acquired['fencing_token']}
     child = subprocess.Popen([str(program), '--slug', config['desktop_slug'], '--budget-ms', str(budget_ms)],
                              env=env, cwd='/', stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
                              stderr=subprocess.DEVNULL, text=True, start_new_session=True)
@@ -339,7 +305,7 @@ def run_desk_ensure(config, lease, budget_ms):
                      else 'controller_desk_start_failed')
 
 
-def ensure_framebuffer(config, lease, deadline, clock=time.monotonic, pause=time.sleep):
+def ensure_framebuffer(config, acquired, deadline, clock=time.monotonic, pause=time.sleep):
     """Return the framebuffer identity, running desk-ensure first if the desk is stopped."""
     try:
         return framebuffer_identity(config)
@@ -348,7 +314,7 @@ def ensure_framebuffer(config, lease, deadline, clock=time.monotonic, pause=time
             raise
     budget_ms = int(min(DESK_ENSURE_BUDGET_MS, (deadline - clock() - START_RESERVE_SECONDS) * 1000))
     require(budget_ms >= DESK_ENSURE_MINIMUM_MS, 'controller_start_budget_exhausted')
-    run_desk_ensure(config, lease, budget_ms)
+    run_desk_ensure(config, acquired, budget_ms)
     deadline = clock() + FRAMEBUFFER_SETTLE_SECONDS
     while True:
         try:
@@ -447,7 +413,7 @@ def execute(config, operation, values, session_id, request_id):
         try:
             if autostart:
                 # Checked under the new lease, so an idle-stop cannot race the start.
-                target = ensure_framebuffer(config, acquired.get('lease'), deadline)
+                target = ensure_framebuffer(config, acquired, deadline)
             state = {'session_id': session_id, 'target': target, 'fencing_token': acquired['fencing_token'],
                      'conversation_id': config['conversation_id'], 'desktop_slug': config['desktop_slug'],
                      'state': 'active'}

@@ -5,7 +5,7 @@ use orkestr_v2_ui::{
 };
 use serde_json::{json, Value};
 
-/// A bound desktop remains visible while its bridge is unavailable. Preparing
+/// A bound desktop remains visible while its host is unavailable. Preparing
 /// an owner link never edits grants or creates/restarts a desktop.
 #[component]
 pub fn DesktopOpen(
@@ -26,7 +26,7 @@ pub fn DesktopOpen(
             if !compact { strong { "{slug}" } }
             if let Some(url) = link() {
                 a { href: url, target: "_blank", rel: "noopener noreferrer", "Open desktop" }
-                span { class: "field-help", "The desktop may ask you to approve a viewing challenge." }
+                span { class: "field-help", "Opens with your Orkestr sign-in." }
             } else {
                 button { r#type: "button", disabled: busy(), onclick: move |_| {
                     if busy() { return; }

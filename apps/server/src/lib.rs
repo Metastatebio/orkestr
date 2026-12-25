@@ -43,9 +43,9 @@ use deploy::{
 };
 pub use deploy::{build_identity, cut_release, deploy_drain};
 use desktop::{
-    browser, browser_devices, desktop_authority, desktop_broker, desktop_http,
-    desktop_inventory_cache, desktop_inventory_http, desktop_open_http, desktop_owner_actions_http,
-    desktop_proxy_http, desktop_reservation_http, desktop_sharing_http,
+    browser, browser_devices, desktop_broker, desktop_host, desktop_http, desktop_inventory_http,
+    desktop_open_http, desktop_owner_actions_http, desktop_page, desktop_proxy_http,
+    desktop_reservation_http, desktop_sharing_http,
 };
 pub use http::restricted_http;
 use http::{
@@ -139,8 +139,8 @@ pub struct AppState {
     timers: timer_http::DurableOwnerController,
     live_map: Option<Arc<std::path::PathBuf>>,
     desktop_broker: Option<Arc<desktop_broker::Broker>>,
-    /// The host's per-desk switch between the older runtime and Core (leases and view proxy).
-    desk_routing: desktop_authority::DeskRouting,
+    /// The host's desk service: desks, ports, start and stop.
+    desktop_host: Arc<desktop_host::DesktopHost>,
     sidebar_v1: sidebar_v1::V1Cache,
     message_receipts: message_receipt_observer::Observer,
     v1_uploads: message_attachments::V1Uploads,
@@ -373,7 +373,7 @@ impl AppState {
     pub fn codex_quota_identity(&self) -> Option<(uuid::Uuid, uuid::Uuid)> {
         self.provider_quota.as_ref()?.codex_identity()
     }
-    /// Trusted startup only: the private V1 desktop broker client configuration.
+    /// Trusted startup only: the private client configuration of the older runtime.
     pub fn with_desktop_broker_file(
         mut self,
         path: &std::path::Path,
@@ -381,11 +381,9 @@ impl AppState {
         self.desktop_broker = Some(Arc::new(desktop_broker::Broker::load(path)?));
         Ok(self)
     }
-    /// Trusted startup only: the host's per-desk routing file (`ORKESTR_V2_DESK_ROUTING`, else
-    /// `<home>/desk-routing.json`), read on every desk lease acquire and view request. A
-    /// missing file routes no desk to Core.
-    pub fn with_desk_routing(mut self, path: std::path::PathBuf) -> Self {
-        self.desk_routing = desktop_authority::DeskRouting::at(path);
+    /// Trusted startup only: the host desk service's socket.
+    pub fn with_desktop_host(mut self, socket: std::path::PathBuf) -> Self {
+        self.desktop_host = Arc::new(desktop_host::DesktopHost::new(socket));
         self
     }
     /// Trusted startup only: the private "New WhatsApp chat" configuration
@@ -509,7 +507,7 @@ impl AppState {
             provider_sign_in: None,
             live_map: None,
             desktop_broker: None,
-            desk_routing: desktop_authority::DeskRouting::default(),
+            desktop_host: Arc::new(desktop_host::DesktopHost::new(desktop_host::SOCKET.into())),
             sidebar_v1: sidebar_v1::V1Cache::default(),
             message_receipts: message_receipt_observer::Observer::default(),
             v1_uploads: Default::default(),
@@ -670,9 +668,6 @@ async fn guard(
     if let Err(error) = checked {
         return error.into_response();
     }
-    // V1 desktop acquire (and a renewing heartbeat) can take 8-20 s while V1
-    // prepares the desktop. Dropping it at 10 s would leave a V1 lease that
-    // V2 never recorded, so these two get a longer, still bounded deadline.
     let deadline = if encrypted_attachment_slow_path(request.method(), request.uri().path()) {
         // Only an authenticated native upload's bounded verification/export
         // operation gets this allowance. Chunks and every other route retain
@@ -681,18 +676,6 @@ async fn guard(
             return unauthorized().into_response();
         }
         Duration::from_secs(15 * 60)
-    } else if match desktop_open_http::authenticated_slow_path(
-        &state,
-        request.method(),
-        request.uri().path(),
-        request.headers(),
-    )
-    .await
-    {
-        Ok(value) => value,
-        Err(error) => return error.into_response(),
-    } {
-        Duration::from_secs(50)
     } else if request.uri().path() == mcp_oauth::bridge::PATH {
         Duration::from_secs(145)
     } else if desktop_slow_path(request.uri().path()) {
@@ -778,37 +761,34 @@ fn encrypted_upload_attachment_deadline_is_exact_post_and_valid_scopes_only() {
         )
     ));
 }
-/// `/api/v2/conversations/{id}/desktops/{slug}/acquire` or `/heartbeat`.
+/// Starting, stopping or restarting a desk waits for its units.
 fn desktop_slow_path(path: &str) -> bool {
     let parts: Vec<&str> = path.trim_start_matches('/').split('/').collect();
     matches!(
         parts.as_slice(),
-        [
-            "api",
-            "v2",
-            "conversations",
-            _,
-            "desktops",
-            _,
-            "acquire" | "heartbeat" | "reset"
-        ] | ["api", "v2", "desktops", _, "start" | "stop" | "link"]
+        ["api", "v2", "conversations", _, "desktops", _, "reset"]
+            | ["api", "v2", "desktops", _, "start" | "stop"]
     )
 }
 
 #[cfg(test)]
 #[test]
-fn only_desktop_acquire_and_heartbeat_get_the_long_deadline() {
-    assert!(desktop_slow_path(
-        "/api/v2/conversations/c/desktops/pa/acquire"
-    ));
-    assert!(desktop_slow_path(
-        "/api/v2/conversations/c/desktops/pa/heartbeat"
-    ));
-    assert!(!desktop_slow_path(
-        "/api/v2/conversations/c/desktops/pa/release"
-    ));
-    assert!(!desktop_slow_path("/api/v2/conversations/c/desktops"));
-    assert!(!desktop_slow_path("/api/v2/conversations/c/messages"));
+fn only_desk_lifecycle_routes_get_the_long_deadline() {
+    for path in [
+        "/api/v2/conversations/c/desktops/pa/reset",
+        "/api/v2/desktops/pa/start",
+        "/api/v2/desktops/pa/stop",
+    ] {
+        assert!(desktop_slow_path(path), "{path}");
+    }
+    for path in [
+        "/api/v2/conversations/c/desktops/pa/acquire",
+        "/api/v2/conversations/c/desktops/pa/release",
+        "/api/v2/desktops/pa/link",
+        "/api/v2/conversations/c/messages",
+    ] {
+        assert!(!desktop_slow_path(path), "{path}");
+    }
 }
 
 pub fn router(state: AppState) -> Router {
@@ -915,6 +895,7 @@ pub fn router_with_google_catalog(
         .merge(desktop_sharing_http::router())
         .merge(desktop_reservation_http::router())
         .merge(desktop_proxy_http::router())
+        .merge(desktop_page::router())
         .merge(sidebar_http::router())
         .merge(chats_http::router())
         .merge(message_attachments::router())

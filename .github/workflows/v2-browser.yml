@@ -109,6 +109,10 @@ jobs:
         env:
           SCREENSHOT_DIR: ${{ runner.temp }}/v2-screenshots
         run: node ci/headless-local-files.mjs
+      - name: Desk page with phone and mouse input against a stand-in desk
+        env:
+          SCREENSHOT_DIR: ${{ runner.temp }}/v2-screenshots
+        run: node ci/headless-desk-page.mjs
       - name: CI headless rendering with synthetic data
         run: node ci/headless-rendering.mjs
       - name: Live channel push, stall fallback and recovery against a synthetic API

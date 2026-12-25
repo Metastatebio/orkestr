@@ -246,6 +246,16 @@ test("listReservations: every desk's reservations by chat name, read with any co
   assert.equal(asked, 1, "no other chat is tried after a transport error");
 });
 
+test("deskLeases: one withdrawn grant does not hide the leases, an unanswered question does", async () => {
+  const { opts } = env();
+  const lease = { active: true, last_activity_ms: 5 };
+  const answers = (first) => async (url) => (url.includes(CHAT_B) ? first() : { status: 200, json: async () => ({ verdict: "allowed", lease }) });
+  const seen = await m.deskLeases(["pa", "pa-2"], { ...opts, fetch: answers(() => ({ status: 401, json: async () => ({}) })) });
+  assert.deepEqual([...seen], ["pa", "pa-2"].map((d) => [d, { active: true, lastActivityMs: 5 }]));
+  await assert.rejects(m.deskLeases(["pa"], { ...opts, fetch: answers(() => { throw new Error("connection reset"); }) }), /reservation_state_unavailable/);
+  await assert.rejects(m.deskLeases(["pa"], { ...opts, fetch: async () => ({ status: 401, json: async () => ({}) }) }), /reservation_state_unavailable/);
+});
+
 test("the 2026-11-26 evening on pa-4, with the reservations in V2", async () => {
   const { v2, opts } = env();
   const at = (t) => { v2.now = Date.parse(t); };
