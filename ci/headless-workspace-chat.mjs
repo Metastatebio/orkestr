@@ -74,13 +74,11 @@ export function chatScenarios({ page, state, text, waitText, clickText, openDraw
       await page.waitForSelector('.message-file-card button');
       const fileCards=await page.$$('.message-file-card');
       assert.equal(fileCards.length,2,'both message attachments expose scoped file controls');
-      await fileCards[0].$eval('button',button=>button.click());
-      await page.waitForFunction(()=>document.querySelector('.message-file-card strong')?.textContent==='orkestr-v2-synthetic-pixel.png');
       await clickWithin('.message-file-card','Preview');
-      await page.waitForSelector('.message-file-card img');
-      assert.match(await page.$eval('.message-file-card img',node=>node.src),/^blob:/);
-      await clickWithin('.message-file-card','Close preview');
-      assert.equal(await page.$('.message-file-card img'),null);
+      await page.waitForFunction(()=>document.querySelector('.fp-viewer .fp-image')?.naturalWidth>0);
+      assert.equal(await page.$eval('.fp-title strong',node=>node.textContent),'orkestr-v2-synthetic-pixel.png');
+      await page.click('.fp-viewer button[aria-label="Close"]');
+      assert.equal(await page.$('.fp-viewer'),null);
       assert.ok((await text('.message-file-card')).includes('Download'));
       await screenshot(label,'message-file-preview-controls');
       // Oversized ordinary Send takes the encrypted attachment path automatically.
