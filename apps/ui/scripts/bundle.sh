@@ -30,6 +30,8 @@ import {build} from 'esbuild';
 import path from 'node:path';
 await build({entryPoints:[path.join(process.argv[2],'src/attachments/encrypted_composer.mjs')],outfile:path.join(process.argv[3],'encrypted_upload.js'),bundle:true,format:'esm',platform:'browser',target:'es2022',minify:true});
 JAVASCRIPT
+# The file viewer and its on-demand parts (PDF.js, Markdown), from the same locked packages.
+node "$workspace_dir/ui/preview/bundle.mjs" "$UI_BUNDLE_DIR"
 # Content-versioned URLs: index.html is always revalidated, so a new build
 # can never run against a stale cached script or WebAssembly module.
 js_version=$(sha256sum "$UI_BUNDLE_DIR/orkestr_v2_ui.js" | cut -c1-16)
