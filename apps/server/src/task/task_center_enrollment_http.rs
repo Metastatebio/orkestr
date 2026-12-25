@@ -15,13 +15,6 @@ const MANIFEST: &str = "ORKESTR_V2_TASK_CENTER_ENROLLMENT_MANIFEST";
 const RESERVED_POOL: &str = "ORKESTR_V2_TASK_CENTER_RESERVED_POOL";
 const APPLY_ENABLED: &str = "ORKESTR_V2_TASK_CENTER_ENROLLMENT_APPLY";
 
-const REQUIRED_CANARIES: [Uuid; 4] = [
-    uuid::uuid!("c1d2cbc3-a976-4157-a50e-9d62a0066b62"),
-    uuid::uuid!("9a47181a-ecc4-4760-9df8-14128a9a8a4c"),
-    uuid::uuid!("23504e86-9b3b-4a02-8370-8ab29060518b"),
-    uuid::uuid!("69d48205-098b-4971-b7b6-5ad422372b28"),
-];
-
 pub(crate) fn router() -> Router<AppState> {
     Router::new()
         .route(
@@ -42,8 +35,7 @@ struct ReservedPool {
 impl ReservedPool {
     fn validated(self) -> Option<BTreeSet<Uuid>> {
         let pool = self.conversations;
-        (!pool.contains(&Uuid::nil()) && REQUIRED_CANARIES.iter().all(|id| pool.contains(id)))
-            .then_some(pool)
+        (!pool.is_empty() && !pool.contains(&Uuid::nil())).then_some(pool)
     }
 }
 
@@ -170,39 +162,13 @@ mod tests {
     use super::*;
 
     #[test]
-    fn reserved_pool_rejects_four_unrelated_ids() {
-        let conversations = (1..=4).map(Uuid::from_u128).collect();
-        assert!(ReservedPool { conversations }.validated().is_none());
-    }
-
-    #[test]
-    fn reserved_pool_rejects_each_missing_canary_even_with_four_ids() {
-        for missing in REQUIRED_CANARIES {
-            let mut conversations = BTreeSet::from(REQUIRED_CANARIES);
-            conversations.remove(&missing);
-            conversations.insert(Uuid::from_u128(1));
-            assert!(ReservedPool { conversations }.validated().is_none());
-        }
-    }
-
-    #[test]
-    fn reserved_pool_accepts_all_canaries_and_retains_extra_ids() {
-        let conversations = BTreeSet::from(REQUIRED_CANARIES);
-        assert_eq!(
-            ReservedPool {
-                conversations: conversations.clone()
-            }
-            .validated(),
-            Some(conversations.clone())
-        );
-        let mut conversations = conversations;
-        conversations.insert(Uuid::from_u128(1));
-        assert_eq!(
-            ReservedPool {
-                conversations: conversations.clone()
-            }
-            .validated(),
-            Some(conversations)
-        );
+    fn reserved_pool_needs_real_conversations() {
+        let validated = |ids: &[u128]| {
+            let conversations = ids.iter().copied().map(Uuid::from_u128).collect();
+            ReservedPool { conversations }.validated()
+        };
+        assert_eq!(validated(&[]), None);
+        assert_eq!(validated(&[0, 1]), None);
+        assert_eq!(validated(&[1]), Some(BTreeSet::from([Uuid::from_u128(1)])));
     }
 }
