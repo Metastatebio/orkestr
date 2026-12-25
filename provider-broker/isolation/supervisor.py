@@ -139,6 +139,8 @@ def main():
         # This explicit isolated acceptance role has no plugin tools. Legacy
         # Codex/Claude roles keep their existing configuration and budget.
         options=["-c","features.plugins=false"] if sys.argv[1]=="native-bounded" else []
+        # No start-up call for Statsig gates (codex_service/profile.py NO_STATSIG).
+        options+=["-c","features.statsig_gates=false"]
         os.execve("/opt/provider/native",["native",*options,"app-server","--listen","stdio://"],dict(os.environ))
     claude=len(sys.argv)==6 and sys.argv[3] in ("claude","claude-resume","claude-synthetic")
     if not claude and (len(sys.argv)!=4 or sys.argv[3] not in ("codex","codex-bounded","synthetic")):return 2

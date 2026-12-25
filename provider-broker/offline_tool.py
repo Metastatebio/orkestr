@@ -5,6 +5,7 @@ must be reviewed before Channel may call these helpers.
 """
 from protocol import (
     exact,
+    exact_tool_call_params,
     identifier,
     require,
     tool_request_id as request_id,
@@ -26,9 +27,7 @@ def validate_call(frame, native, turn):
     exact(frame,('id','method','params'))
     require(request_id(frame['id']) and frame['method']=='item/tool/call')
     params=frame['params']
-    require(isinstance(params,dict))
-    fields=('arguments','callId','threadId','turnId','tool')
-    exact(params,fields+(('namespace',) if 'namespace' in params else ()))
+    exact_tool_call_params(params)
     require(params.get('namespace') is None and params['tool']==NAME)
     require(identifier(native) and identifier(turn))
     require(params['threadId']==native and params['turnId']==turn)

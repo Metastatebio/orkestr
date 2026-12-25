@@ -40,6 +40,15 @@ class DeskToolTests(unittest.TestCase):
         value=call();value['params']['turnId']='other-turn'
         with self.assertRaises(Refused):validate_call(value,'synthetic-native','synthetic-turn')
 
+    def test_result_format_offered_by_codex_0_180_is_checked_and_never_forwarded(self):
+        expected=validate_call(call(),'synthetic-native','synthetic-turn')
+        for value in ('structuredContent',None):
+            frame=call();frame['params'].update(namespace=None,supportedResultFormat=value)
+            self.assertEqual(validate_call(frame,'synthetic-native','synthetic-turn'),expected)
+        for value in ('other',True,['structuredContent'],{}):
+            frame=call();frame['params']['supportedResultFormat']=value
+            with self.assertRaises(Refused):validate_call(frame,'synthetic-native','synthetic-turn')
+
     def test_setup_requires_exact_desk_advertisement(self):
         channel=active();channel.stage='new'
         initialize={'id':1,'method':'initialize','params':{'clientInfo':{'name':'synthetic','title':'synthetic','version':'1'},'capabilities':{'experimentalApi':True}}}
