@@ -5,6 +5,7 @@ import {detect,extension} from './detect.mjs';
 import {button,el,size} from './dom.mjs';
 import {entered,left,trackBack} from './back.mjs';
 import {compute} from './compute.mjs';
+import {publishedUiBuild,validBuild} from '../../src/ui_build_probe.mjs';
 export {addressed} from './addressed.mjs';
 
 // Above this a file is only fetched after a tap, to protect a phone's memory.
@@ -13,7 +14,13 @@ const INERT=/^(image\/(?!svg)|audio\/|video\/|application\/(pdf|zip|json)$|text\
 const FORMATTED_JSON=10*1024*1024,FORMATTED_PAGE=2*1024*1024;
 
 // The parts have a name per build: an open page cannot load them after an update.
-const part=loading=>loading.catch(()=>{throw Object.assign(Error('Orkestr was updated. Reload the page.'),{reload:true});});
+const part=loading=>loading.catch(async error=>{
+  // Browsers keep a failed download of a script; only another address is asked for again.
+  const address=/https?:\S+\.js/.exec(error.message)?.[0];
+  if(address)try{return await import(`${address}?${Date.now()}`);}catch{/* Still missing. */}
+  const loaded=document.querySelector('meta[name=orkestr-ui-build]')?.content,published=validBuild(loaded)?await publishedUiBuild():null;
+  throw published&&published!==loaded?Object.assign(Error('Orkestr was updated. Reload the page.'),{reload:true}):error;
+});
 const text=()=>part(import('./view_text.mjs'));
 /** Views with a readable form and their source; the text view shows the source. */
 const FORMATTED={

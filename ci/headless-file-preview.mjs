@@ -199,15 +199,23 @@ if(process.argv[1]&&import.meta.url===pathToFileURL(process.argv[1]).href){
       assert.deepEqual(errors.filter(text=>!/default-src 'none'|style-src 'unsafe-inline'|img-src data:|'allow-scripts' permission is not set|(import\.css|background\.png)'/.test(text)),[],'no browser or content policy error');
       await page.close();await close();console.log(`File viewer: ${label} passed`);
     }
-    // An update replaces the parts while a page is open.
-    const {close,origin}=await serve(process.env.UI_BUNDLE_DIR,list),page=await browser.newPage();
-    await page.setRequestInterception(true);page.on('request',request=>/file_preview_view_/.test(request.url())?request.respond({status:404}):request.continue());
-    await page.goto(origin);await page.waitForFunction(()=>window.ready);
-    for(const name of ['Quarterly report.pdf','notes.md']){
-      await page.evaluate(name=>window.show(name),name);
-      await page.waitForFunction(()=>document.querySelector('.fp-message')?.textContent.includes('Orkestr was updated. Reload the page.'),{timeout:20000});
-    }
-    await Promise.all([page.waitForNavigation(),page.evaluate(()=>[...document.querySelectorAll('.fp-message button')].find(b=>b.textContent==='Reload').click())]);
+    // A part that cannot be loaded: a failed download offers a retry, an update a reload.
+    const {close,origin}=await serve(process.env.UI_BUNDLE_DIR,list),page=await browser.newPage(),builds=['a','b'].map(digit=>digit.repeat(64));
+    let missing=true,published=builds[0];
+    await page.setRequestInterception(true);page.on('request',request=>{
+      const {pathname}=new URL(request.url());
+      if(missing&&pathname.startsWith('/file_preview_view_'))request.respond({status:404});
+      else if(pathname==='/'&&request.resourceType()==='fetch')request.respond({status:200,contentType:'text/html',headers:{'x-orkestr-ui-build':published},body:''});
+      else request.continue();
+    });
+    const open=async name=>{await page.goto(origin);await page.waitForFunction(()=>window.ready);await page.evaluate(({name,build})=>{document.head.append(Object.assign(document.createElement('meta'),{name:'orkestr-ui-build',content:build}));window.show(name);},{name,build:builds[0]});};
+    const message=text=>page.waitForFunction(text=>document.querySelector('.fp-message')?.textContent.includes(text),{timeout:20000},text);
+    const press=label=>page.evaluate(label=>[...document.querySelectorAll('.fp-message button')].find(b=>b.textContent===label).click(),label);
+    await open('Quarterly report.pdf');await message('This file cannot be shown');missing=false;await press('Try again');
+    await page.waitForFunction(()=>document.querySelector('.fp-pdf-page canvas'),{timeout:20000});
+    missing=true;published=builds[1];
+    for(const name of ['Quarterly report.pdf','notes.md']){await open(name);await message('Orkestr was updated. Reload the page.');}
+    await Promise.all([page.waitForNavigation(),press('Reload')]);
     await page.close();await close();console.log('File viewer: update passed');
   }finally{await browser.close();}
 }
