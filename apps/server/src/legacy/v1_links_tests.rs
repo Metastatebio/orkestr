@@ -147,3 +147,41 @@ async fn old_v1_links_redirect_and_resolve_for_the_owner() {
     assert_eq!(status, 401);
     case.finish().await;
 }
+
+/// With the older runtime off, its saved registry keeps names, icons and links without a connection.
+#[tokio::test]
+async fn a_saved_registry_answers_without_the_older_runtime() {
+    use std::os::unix::fs::PermissionsExt;
+    let mut case = case().await;
+    let auth = case.auth();
+    let file = std::env::temp_dir().join(format!("saved-registry-{}.json", Uuid::new_v4()));
+    let load = |body: Value| {
+        std::fs::write(&file, body.to_string()).unwrap();
+        std::fs::set_permissions(&file, std::fs::Permissions::from_mode(0o600)).unwrap();
+        desktop_broker::Broker::load(&file)
+    };
+    for bad in [
+        json!({"saved_registry": {}}),
+        json!({"saved_registry": {"threads": []}, "v1_url": "http://127.0.0.1:1"}),
+    ] {
+        assert!(load(bad).is_err());
+    }
+    let broker = load(json!({"saved_registry": registry()})).unwrap_or_else(|e| panic!("{e}"));
+    std::fs::remove_file(&file).unwrap();
+    // Everything but the registry itself is gone.
+    assert!(broker.read("/api/threads/x/messages", 1024).await.is_err());
+    assert!(broker
+        .write("POST", "/api/threads/summary", json!({}), 1024)
+        .await
+        .is_err());
+    case.state.desktop_broker = Some(Arc::new(broker));
+
+    let link = format!("/api/v2/v1-links/{GROUP_REF}?instance={INSTANCE}");
+    let (status, found) = send(&case.state, "GET", &link, &[&auth], "").await;
+    assert_eq!(status, 200, "{found}");
+    assert_eq!(found["thread_id"], "synthetic-group");
+    let (status, page) = send(&case.state, "GET", "/api/v2/sidebar", &[&auth], "").await;
+    assert_eq!(status, 200, "{page}");
+    assert_eq!(page["v1_status"], "ready", "no V1 notice in the app");
+    case.finish().await;
+}

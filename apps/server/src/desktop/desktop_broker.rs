@@ -1,5 +1,6 @@
 //! Minimal client for the older runtime on IPv4 loopback, for the thread, message and worker
-//! routes that still read it. Desks never use it.
+//! routes that still read it. Desks never use it. Once that runtime is off, its saved thread
+//! registry answers instead: names, icons and old links stay, and nothing is connected.
 
 // The operator credential comes from a private file and is never logged.
 use serde_json::Value;
@@ -18,21 +19,45 @@ pub(crate) enum BrokerError {
 }
 
 #[derive(serde::Deserialize)]
+#[serde(untagged)]
+enum FileConfig {
+    Live(LiveConfig),
+    Saved(SavedConfig),
+}
+
+#[derive(serde::Deserialize)]
 #[serde(deny_unknown_fields)]
-struct FileConfig {
+struct LiveConfig {
     v1_url: String,
     bearer_token: String,
 }
 
+#[derive(serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+struct SavedConfig {
+    saved_registry: Value,
+}
+
+const REGISTRY_PATH: &str = "/api/threads/summary";
+
 pub(crate) struct Broker {
-    address: SocketAddrV4,
-    host: String,
-    token: String,
+    source: Source,
+}
+
+enum Source {
+    Live {
+        address: SocketAddrV4,
+        host: String,
+        token: String,
+    },
+    /// The last thread registry of the retired runtime. Any other request is unavailable.
+    Saved(Value),
 }
 
 impl Broker {
     /// `{"v1_url":"http://127.0.0.1:PORT","bearer_token":"..."}` in a private
-    /// (0600, service-user-owned) regular file.
+    /// (0600, service-user-owned) regular file, or `{"saved_registry":{"threads":[...]}}`
+    /// once the older runtime is off.
     pub(crate) fn load(path: &Path) -> Result<Self, &'static str> {
         use std::os::unix::fs::MetadataExt;
         let meta =
@@ -43,7 +68,17 @@ impl Broker {
         let raw = std::fs::read(path).map_err(|_| "desktop broker config unreadable")?;
         let config: FileConfig =
             serde_json::from_slice(&raw).map_err(|_| "desktop broker config invalid")?;
-        Self::new(&config.v1_url, config.bearer_token)
+        match config {
+            FileConfig::Live(live) => Self::new(&live.v1_url, live.bearer_token),
+            FileConfig::Saved(SavedConfig { saved_registry }) => {
+                if !saved_registry.get("threads").is_some_and(Value::is_array) {
+                    return Err("desktop broker config invalid");
+                }
+                Ok(Self {
+                    source: Source::Saved(saved_registry),
+                })
+            }
+        }
     }
 
     pub(crate) fn new(url: &str, token: String) -> Result<Self, &'static str> {
@@ -61,9 +96,11 @@ impl Broker {
             return Err("desktop broker token invalid");
         }
         Ok(Self {
-            host: address.to_string(),
-            address,
-            token,
+            source: Source::Live {
+                host: address.to_string(),
+                address,
+                token,
+            },
         })
     }
 
@@ -149,10 +186,24 @@ impl Broker {
         body: Option<(&str, Vec<u8>)>,
         cap: usize,
     ) -> Result<(u16, Value), BrokerError> {
+        let (address, host, token) = match &self.source {
+            Source::Live {
+                address,
+                host,
+                token,
+            } => (address, host, token),
+            Source::Saved(registry) => {
+                return if method == "GET" && path.split('?').next() == Some(REGISTRY_PATH) {
+                    Ok((200, registry.clone()))
+                } else {
+                    Err(BrokerError::Unavailable)
+                };
+            }
+        };
         let (content_type, payload) = body.unwrap_or_default();
         let mut request = format!(
             "{method} {path} HTTP/1.1\r\nHost: {}\r\nAuthorization: Bearer {}\r\nAccept: application/json\r\nConnection: close\r\nContent-Length: {}\r\n",
-            self.host, self.token, payload.len()
+            host, token, payload.len()
         );
         // Correlates V1's logs with this request; ids are plain [A-Za-z0-9._-].
         if let Some(id) = crate::observability::request_id() {
@@ -162,7 +213,7 @@ impl Broker {
             request.push_str(&format!("Content-Type: {content_type}\r\n"));
         }
         request.push_str("\r\n");
-        let mut socket = tokio::net::TcpStream::connect(self.address)
+        let mut socket = tokio::net::TcpStream::connect(address)
             .await
             .map_err(|_| BrokerError::Unavailable)?;
         socket
