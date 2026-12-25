@@ -26,9 +26,7 @@ new cleanup work while existing code moves.
   reappearance. During the root move apply the rule to concrete retired
   paths so moved V2 sources remain buildable.
 - Enforce the language placement and generated contract rules in
-  [ADR 0002](0002-language-policy.md). Each top-level area has a CODEOWNERS
-  entry and a README and AGENTS.md with its build and test commands and scope.
-  Keep files small and purpose-specific.
+  [ADR 0002](0002-language-policy.md). Keep files small and purpose-specific.
 - Keep at most 25 Rust source files directly in each first-party directory
   under `apps/`, `core/`, `crates/`, and `ui/`. Use submodules to group
   related implementation and test files. The counts in

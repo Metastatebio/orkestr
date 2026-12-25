@@ -12,8 +12,6 @@ The map in [placement.json](placement.json) combines the targets from
 [ADR 0002](../../docs/architecture/0002-language-policy.md) with the current
 paths identified by `git ls-tree -d --name-only HEAD` and
 `git ls-files '*.rs' '*.py' '*.pyi' '*.ts' '*.tsx' '*.js' '*.mjs' '*.cjs'`.
-The [architecture inventory](../../docs/architecture/inventory.md) records
-the ownership of the current paths.
 
 | Language | Current paths retained during migration |
 | --- | --- |
@@ -22,7 +20,7 @@ the ownership of the current paths.
 | TypeScript and JavaScript | Test harnesses under `acceptance/browser/`, `apps/ui/tests/`, `ci/`, and `tests/`. The two product leaves are `transports/whatsapp-web/` and `capabilities/desk/browser-desk/`. Neither leaf had source in the adoption tree. |
 
 The guard also checks the 50-line shell limit, dated path segments, backups,
-generated output and concrete retired paths from the inventory. It flags
+generated output and retired paths. It flags
 `sqlite3.connect` and `Connection::open*` outside the Store, excluding
 test directories and files named for tests. Use those test paths for direct
 fixture access. This check is lexical and does not resolve imported aliases.
