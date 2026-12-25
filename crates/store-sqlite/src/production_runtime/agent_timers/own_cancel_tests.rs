@@ -1,15 +1,16 @@
 //! A timer turn that cancels its own timer ("done, stop checking") finishes: its lease renews,
 //! its answer is accepted, and the host results behind it run. Until 2026-12-25 the cancel
-//! fenced the turn that made it, so the answer was lost. A cancel by the owner or by another
-//! turn still stops the run at once.
-use super::super::super::thread_asks::tests::finish;
+//! fenced the turn that made it, so the answer was lost. A cancel by the owner still stops the
+//! run at once, and one by another turn ends the occurrence that waits.
+use super::super::super::observation_tests::input;
+use super::super::super::thread_asks::tests::{finish, ready_in};
 use super::*;
 use crate::history_import::timers::{TimerControl, TimerControlRequest};
 use orkestr_v2_contracts::{InputAuthor, MessageInput};
 use std::time::Duration;
 
-/// The timer fires now and its Deep turn runs.
-async fn fired(f: &Case, c: &ConversationId, timer: Uuid) -> ProviderAdmission {
+/// The timer fires now.
+async fn fire(f: &Case, timer: Uuid) {
     sqlx::query("UPDATE dormant_timers SET next_due_ms=0 WHERE namespace=?")
         .bind(timer.to_string())
         .execute(&f.store.pool)
@@ -20,6 +21,10 @@ async fn fired(f: &Case, c: &ConversationId, timer: Uuid) -> ProviderAdmission {
         .admit_authorized_timer_turn(&issuer, timer, false)
         .await
         .unwrap();
+}
+/// The timer fires and its Deep turn runs.
+async fn fired(f: &Case, c: &ConversationId, timer: Uuid) -> ProviderAdmission {
+    fire(f, timer).await;
     next_turn(f, c, "timer-turn").await
 }
 /// A one-time timer the agent set in an earlier turn.
@@ -84,11 +89,7 @@ async fn may_go_on(f: &Case, p: &ProviderAdmission) -> bool {
     // The first provider event of the turn passes the same check.
     let appended = f
         .handle
-        .append_provider_event(
-            &f.owner,
-            p,
-            &super::super::super::observation_tests::input(p, 1, ProviderEvent::Started),
-        )
+        .append_provider_event(&f.owner, p, &input(p, 1, ProviderEvent::Started))
         .await;
     assert_eq!(appended.is_ok(), !held, "{appended:?}");
     !held
@@ -164,28 +165,69 @@ async fn a_turn_that_cancels_its_own_timer_finishes_and_its_host_results_run() {
     }
 }
 
+/// The renewal that was refused on 2026-12-25 at 20:04:01Z.
+#[tokio::test]
+async fn the_lease_of_a_turn_that_cancelled_its_own_timer_renews() {
+    let f = setup().await;
+    let c = f.conversation.clone();
+    let g = grant(&f, &c).await;
+    let timer = owner_timer(&f, &c, "check").await;
+    fire(&f, timer).await;
+    let binding = ready_in(&f, &c).await;
+    let claim = f
+        .handle
+        .claim_next(&f.owner, &c, &binding.session_id, Duration::from_secs(60))
+        .await
+        .unwrap()
+        .unwrap();
+    let run = f
+        .handle
+        .admit_run(&claim, &binding.session_id, binding.generation, "run")
+        .await
+        .unwrap();
+    let DispatchClaimResult::Reserved(reservation) = f
+        .handle
+        .claim_provider_dispatch(&run, "reserve")
+        .await
+        .unwrap()
+    else {
+        panic!("reserved")
+    };
+    let ExecutionConsumption::Dispatch(dispatch) =
+        f.handle.consume_execution(&reservation).await.unwrap()
+    else {
+        panic!("dispatched")
+    };
+    let mut authority = f.handle.authorize_running_renewal(&dispatch).await.unwrap();
+    let started = input(dispatch.provider(), 1, ProviderEvent::Started);
+    f.handle
+        .append_provider_event(&f.owner, dispatch.provider(), &started)
+        .await
+        .unwrap();
+    cancel(&f, &c, &g, timer).await;
+    tokio::time::sleep(Duration::from_millis(20)).await;
+    f.handle.heartbeat_supervisor().await.unwrap();
+    f.handle.renew_running(&mut authority).await.unwrap();
+}
+
 #[tokio::test]
 async fn a_cancel_by_the_owner_still_stops_the_running_timer_turn() {
-    for after_own_cancel in [false, true] {
+    for (own_first, action) in [
+        (false, TimerControl::Disable),
+        // The timer is off already: only the later control tells them apart.
+        (true, TimerControl::Disable),
+        (true, TimerControl::Stop),
+    ] {
         let f = setup().await;
         let c = f.conversation.clone();
         let g = grant(&f, &c).await;
         let timer = owner_timer(&f, &c, "check").await;
         let turn = fired(&f, &c, timer).await;
-        if after_own_cancel {
+        if own_first {
             cancel(&f, &c, &g, timer).await;
         }
-        owner_control(
-            &f,
-            timer,
-            if after_own_cancel {
-                TimerControl::Stop
-            } else {
-                TimerControl::Disable
-            },
-        )
-        .await;
-        assert!(!may_go_on(&f, &turn).await, "own first: {after_own_cancel}");
+        owner_control(&f, timer, action).await;
+        assert!(!may_go_on(&f, &turn).await, "own first: {own_first}");
     }
 }
 
@@ -197,16 +239,7 @@ async fn a_cancel_by_another_turn_ends_an_occurrence_that_waits() {
     let timer = owner_timer(&f, &c, "check").await;
     let (binding, turn) = asking_turn(&f, &c, "turn").await;
     // The timer fires behind the running turn, which cancels it.
-    sqlx::query("UPDATE dormant_timers SET next_due_ms=0 WHERE namespace=?")
-        .bind(timer.to_string())
-        .execute(&f.store.pool)
-        .await
-        .unwrap();
-    let issuer = f.handle.authorize_timer_scheduler(timer).await.unwrap();
-    f.handle
-        .admit_authorized_timer_turn(&issuer, timer, false)
-        .await
-        .unwrap();
+    fire(&f, timer).await;
     cancel(&f, &c, &g, timer).await;
     let event: String =
         sqlx::query_scalar("SELECT event_id FROM dormant_timer_inputs WHERE namespace=?")
