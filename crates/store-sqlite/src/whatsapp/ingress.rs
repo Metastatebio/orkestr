@@ -3,8 +3,8 @@ use crate::{db, ConversationId, OwnerId, Store};
 use orkestr_v2_application::{Result, StoreError};
 use serde::Serialize;
 
-pub(crate) mod copies;
 mod chat_signals;
+pub(crate) mod copies;
 mod grants;
 mod reservation;
 #[cfg(test)]
