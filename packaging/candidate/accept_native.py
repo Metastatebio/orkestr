@@ -16,7 +16,7 @@ import package_candidate
 import receipt
 import soak
 
-LOCAL = Path(__file__).resolve().parents[2]/'local-install'
+LOCAL = Path(__file__).resolve().parents[1]/'local'
 sys.path.insert(0,str(LOCAL/'tests'))
 from real_package import Client, invoke, launch, stop_owned, smoke, verify_history
 

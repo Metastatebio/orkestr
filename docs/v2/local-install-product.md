@@ -172,7 +172,7 @@ claim that restore or migration is complete.
 ## Executed checks and pending acceptance
 
 ```sh
-python3 -B -m unittest discover -s local-install/tests -v
+python3 -B -m unittest discover -s packaging/local/tests -v
 ```
 
 Tests exercise actual synthetic filesystem/package installs, upgrades and SQLite

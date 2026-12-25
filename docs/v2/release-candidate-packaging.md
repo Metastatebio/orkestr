@@ -107,7 +107,7 @@ python3 -B packaging/candidate/accept_native.py \
 
 Native success removes its synthetic state; failures stop the owned launcher and
 retain private diagnostics. For a genuine cross-version upgrade, separately run
-`local-install/tests/cross_revision.py` with pinned supported old/new executables.
+`packaging/local/tests/cross_revision.py` with pinned supported old/new executables.
 That probe preserves a pre-upgrade SQLite backup and untouched full-home rollback
 copy. Never run an old executable on a migrated working database; compatibility
 refusal uses a separate disposable copy. See `local-install-helper.md` for the

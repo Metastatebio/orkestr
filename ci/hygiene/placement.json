@@ -2,8 +2,7 @@
   "rust": [
     "apps",
     "core",
-    "crates",
-    "ui"
+    "crates"
   ],
   "python": [
     "acceptance",
@@ -18,7 +17,6 @@
     "crates/orkestr-runtime/src/containment/tests",
     "crates/orkestr-runtime/src/execution/claude_pump/control/tests",
     "distribution",
-    "local-install",
     "migration",
     "packaging",
     "provider-broker",
@@ -34,7 +32,6 @@
     "capabilities/desk/browser-desk",
     "ci",
     "tests",
-    "transports/whatsapp-web",
-    "ui"
+    "transports/whatsapp-web"
   ]
 }

@@ -6,7 +6,7 @@ import {cells,delimiter,openCsv} from './csv.mjs';
 import {formatJson} from './json.mjs';
 import {numeric} from './view_table.mjs';
 import {blocksOf,decode,findAll} from './view_text.mjs';
-import {zip} from '../../ci/headless-file-preview-files.mjs';
+import {zip} from '../../../../ci/headless-file-preview-files.mjs';
 
 const head=text=>new TextEncoder().encode(text);
 test('content decides the viewer before name and declared type',()=>{

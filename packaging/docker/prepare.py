@@ -11,7 +11,7 @@ import sys
 import struct
 from urllib.parse import urlsplit
 
-LOCAL = Path(__file__).resolve().parents[2] / "local-install"
+LOCAL = Path(__file__).resolve().parents[1] / "local"
 sys.path.insert(0, str(LOCAL))
 from install_state import fresh_path, sha256, write_json
 from helper import require
