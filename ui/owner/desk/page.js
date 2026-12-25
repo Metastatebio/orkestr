@@ -6,6 +6,8 @@ const $ = (id) => document.getElementById(id);
 const touchScreen = matchMedia("(pointer: coarse)").matches;
 const RENEW_MS = 10 * 60_000, LONG_PRESS_MS = 500, SLOP = 8, ZOOM_MAX = 3;
 let csrf = "", rfb = null, keysym = null, keysyms = null, retries = 0;
+// noVNC drops every key until the desk answered.
+let ready = false;
 
 $("desk").textContent = slug;
 document.title = `Desk ${slug}`;
@@ -89,6 +91,7 @@ async function connect() {
   $("status").textContent = "Connecting…";
   const old = rfb;
   rfb = null;
+  ready = false;
   old?.disconnect();
   $("screen").replaceChildren();
   const scheme = location.protocol === "https:" ? "wss" : "ws";
@@ -97,13 +100,14 @@ async function connect() {
   rfb.scaleViewport = true;
   rfb.focusOnClick = false;
   rfb.background = "#101714";
-  rfb.addEventListener("connect", () => { retries = 0; $("status").textContent = ""; layout(); });
+  rfb.addEventListener("connect", () => { if (rfb !== current) return; ready = true; retries = 0; $("status").textContent = ""; layout(); replay(); });
   rfb.addEventListener("clipboard", (event) => {
     $("copied-text").value = event.detail.text;
   });
   rfb.addEventListener("disconnect", () => {
     if (rfb !== current) return;
     rfb = null;
+    ready = false;
     if (document.hidden) return; // reconnected when the page is seen again
     if (++retries > 4) return notice("The connection to this desk ended.");
     $("status").textContent = "Reconnecting…";
@@ -272,32 +276,41 @@ area.addEventListener("touchcancel", finish, { passive: false });
 
 // ---- keyboard and clipboard -------------------------------------------------------------------
 
-const press = (name) => rfb?.sendKey(keysym[`XK_${name}`]);
-const type = (text) => { for (const char of text) char === "\n" ? press("Return") : rfb?.sendKey(keysyms.lookup(char.codePointAt(0))); };
+const press = (name) => ready && rfb.sendKey(keysym[`XK_${name}`]);
+const type = (text) => { for (const char of text) char === "\n" ? press("Return") : ready && rfb.sendKey(keysyms.lookup(char.codePointAt(0))); };
 
 // Phone keyboards send no key codes: the hidden field keeps filler to delete from, and every change is replayed as
-// backspaces and text. That covers corrections and accents too.
+// backspaces and text. That covers corrections and accents too. What is typed while the desk reconnects follows then.
 const live = $("live"), FILLER = "\u00a0".repeat(50);
 let typed = FILLER;
 const reset = () => { live.value = typed = FILLER; live.setSelectionRange(FILLER.length, FILLER.length); };
-live.addEventListener("input", (event) => {
-  const now = live.value;
+// One Backspace deletes one character as people see it, such as a whole emoji.
+const characters = (text) => [...new Intl.Segmenter().segment(text)].map((part) => part.segment);
+function replay() {
+  if (!ready || !live.value) return;
+  const now = characters(live.value), before = characters(typed);
   let same = 0;
-  while (same < typed.length && same < now.length && typed[same] === now[same]) same++;
-  for (let i = same; i < typed.length; i++) press("BackSpace");
-  type(now.slice(same));
-  typed = now;
-  if (!event.isComposing && (now.length < 10 || now.length > 200 || now.endsWith("\n"))) reset();
+  while (same < before.length && before[same] === now[same]) same++;
+  for (let i = same; i < before.length; i++) press("BackSpace");
+  type(now.slice(same).join(""));
+  typed = live.value;
+}
+live.addEventListener("input", (event) => {
+  replay();
+  const now = live.value;
+  if (ready && !event.isComposing && (now.length < 10 || now.length > 200 || now.endsWith("\n"))) reset();
 });
-live.addEventListener("focus", () => { reset(); $("keyboard").setAttribute("aria-pressed", "true"); });
+live.addEventListener("focus", () => { if (ready || !live.value) reset(); $("keyboard").setAttribute("aria-pressed", "true"); });
 live.addEventListener("blur", () => $("keyboard").setAttribute("aria-pressed", "false"));
 $("keyboard").addEventListener("click", () => (document.activeElement === live ? live.blur() : live.focus()));
 // A tap on a key does not close the phone keyboard.
 $("controls").addEventListener("pointerdown", (event) => { if (event.target.matches(".keys button")) event.preventDefault(); });
+const waiting = () => { $("status").textContent = "Not connected yet, nothing was sent. Try again in a moment."; };
 $("controls").addEventListener("click", (event) => {
   const { key, ctrl } = event.target.dataset;
+  if ((key || ctrl) && !ready) return waiting();
   if (key) press(key);
-  if (!ctrl || !rfb) return;
+  if (!ctrl) return;
   // The desk sends what is selected there, after a moment, into the field this shows.
   if (ctrl === "c") $("copied").hidden = false;
   rfb.sendKey(keysym.XK_Control_L, "ControlLeft", true);
@@ -306,7 +319,7 @@ $("controls").addEventListener("click", (event) => {
 });
 $("send").addEventListener("submit", (event) => {
   event.preventDefault();
-  if (!rfb) return;
+  if (!ready) return waiting(); // the text stays in the field
   type($("text").value);
   $("text").value = "";
 });

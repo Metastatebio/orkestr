@@ -17,9 +17,10 @@ const CLIENT = {
             const at = e => { const r = canvas.getBoundingClientRect(); return [(e.clientX - r.left) / r.width * 1000, (e.clientY - r.top) / r.height * 600].map(Math.round); };
             for (const type of ['mousedown', 'mousemove', 'mouseup']) canvas.addEventListener(type, e => window.sent.push([type, e.button, ...at(e)]));
             canvas.addEventListener('wheel', e => window.sent.push(['wheel', Math.sign(e.deltaX), Math.sign(e.deltaY)]));
-            setTimeout(() => this.dispatchEvent(new Event('connect')));
+            if (!window.slow) setTimeout(() => this.answer());
         }
-        sendKey(...key) { window.sent.push(['key', ...key.filter(k => k !== undefined)]); }
+        answer() { this.answered = true; this.dispatchEvent(new Event('connect')); }
+        sendKey(...key) { if (this.answered) window.sent.push(['key', ...key.filter(k => k !== undefined)]); }
         disconnect() {}
     }`,
     'core/input/keysym.js': 'export default {XK_Return: "Return", XK_Tab: "Tab", XK_BackSpace: "BackSpace", XK_Escape: "Escape", XK_Control_L: "Control"};',
@@ -138,6 +139,30 @@ try {
     await page.keyboard.type('aé');
     await page.keyboard.press('Backspace');
     assert.deepEqual(await keys(), ['a', 'é', 'BackSpace']);
+    // One Backspace takes a whole emoji, also one made of several code points.
+    await page.keyboard.type('👍👩‍💻');
+    await keys();
+    await page.evaluate(() => { const live = document.getElementById('live'); live.value = live.value.slice(0, -'👩‍💻'.length); live.dispatchEvent(new InputEvent('input')); });
+    await page.evaluate(() => { const live = document.getElementById('live'); live.value = live.value.slice(0, -'👍'.length); live.dispatchEvent(new InputEvent('input')); });
+    assert.deepEqual(await keys(), ['BackSpace', 'BackSpace']);
+    assert.equal(await page.evaluate(() => document.getElementById('live').value.trim()), 'a');
+
+    // While the desk reconnects nothing is lost: a pasted text stays until it is sent, typing follows.
+    await page.evaluate(() => { window.slow = true; window.old = window.rfb; window.old.dispatchEvent(new Event('disconnect')); });
+    await page.type('#text', 'long text');
+    await page.tap('#send button');
+    await page.waitForFunction(() => window.rfb !== window.old);
+    await page.tap('#send button');
+    assert.equal(await page.$eval('#text', el => el.value), 'long text');
+    assert.match(await page.$eval('#status', el => el.textContent), /nothing was sent/);
+    await page.tap('#keyboard');
+    await page.keyboard.type('xy');
+    assert.deepEqual(await keys(), []);
+    await page.evaluate(() => { window.slow = false; window.rfb.answer(); });
+    assert.deepEqual(await keys(), ['x', 'y']);
+    await page.tap('#send button');
+    assert.equal((await keys()).join(''), 'long text');
+    assert.equal(await page.$eval('#text', el => el.value), '');
     await page.type('#text', '4829');
     await page.tap('#send button');
     assert.deepEqual(await keys(), ['4', '8', '2', '9']);
