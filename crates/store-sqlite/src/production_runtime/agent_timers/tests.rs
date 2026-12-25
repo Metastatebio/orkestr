@@ -1303,5 +1303,7 @@ async fn a_timer_turn_re_arms_its_own_watcher_without_fencing_itself() {
 
 #[path = "interval_tests.rs"]
 mod interval_tests;
+#[path = "own_cancel_tests.rs"]
+mod own_cancel_tests;
 #[path = "upsert_text_tests.rs"]
 mod upsert_text_tests;
