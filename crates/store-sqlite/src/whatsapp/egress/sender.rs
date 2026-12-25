@@ -2,7 +2,20 @@ use super::*;
 
 /// An unclear send is never dispatched again, so the hold only gives its
 /// provider ACK time to arrive before later sends continue.
-const UNKNOWN_RELEASE_TIMEOUT_MS: i64 = 60 * 1000;
+/// How long, in milliseconds, the unconfirmed send `alias` holds the later
+/// sends of its chat, counted from its last update: a minute, and three for a
+/// file whose upload may still be running. The leaf gives up on a slow upload
+/// (`transport_timeout`), but WhatsApp Web carries on with it.
+fn unknown_hold_ms(alias: &str) -> String {
+    format!(
+        "(CASE WHEN EXISTS(SELECT 1 FROM whatsapp_send_files f WHERE f.send_id={alias}.send_id)
+             AND ({alias}.state='in_flight' OR EXISTS(
+                 SELECT 1 FROM whatsapp_send_attempts t JOIN whatsapp_send_evidence e USING(attempt_id)
+                 WHERE t.send_id={alias}.send_id AND e.kind='failure'
+                   AND json_extract(e.observation_json,'$.code')='transport_timeout'))
+           THEN 180000 ELSE 60000 END)"
+    )
+}
 
 /// Identity supplied by the Core connection owner after authenticating the leaf.
 /// The public identifiers here carry no credential or proof on their own.
@@ -334,12 +347,11 @@ pub(super) async fn dispatch_authority(
     send_id: &str,
 ) -> Result<SqliteRow> {
     current_peer(tx, peer, true).await?;
-    let row = sqlx::query(
+    let row = sqlx::query(&format!(
         "SELECT s.*, coalesce(s.retry_at_ms<=unixepoch()*1000,0) AS due
          FROM whatsapp_sends s
          JOIN whatsapp_egress_bindings b ON b.binding_id=s.binding_id
          JOIN whatsapp_ingress_bindings i ON i.binding_id=s.binding_id
-         CROSS JOIN (SELECT unixepoch()*1000-? AS release_cutoff) clock
          WHERE s.send_id=? AND s.account_id=? AND b.enabled=1 AND b.generation=s.binding_generation
            AND i.state='enabled' AND i.grant_generation=s.binding_generation
            AND (s.owner_id,s.conversation_id,s.account_id,s.chat_id,s.chat_kind)
@@ -364,11 +376,11 @@ pub(super) async fn dispatch_authority(
            AND NOT EXISTS(SELECT 1 FROM whatsapp_sends predecessor
                WHERE predecessor.binding_id=s.binding_id AND predecessor.sequence<s.sequence
                  AND (predecessor.state IN ('queued','in_flight','retry_wait')
-                      OR (predecessor.state='terminal_unknown' AND predecessor.updated_ms>clock.release_cutoff
+                      OR (predecessor.state='terminal_unknown' AND predecessor.updated_ms>unixepoch()*1000-{}
                           AND NOT EXISTS(SELECT 1 FROM whatsapp_send_evidence
                                           WHERE evidence_id='unknown-released:' || predecessor.send_id))))",
-    )
-    .bind(UNKNOWN_RELEASE_TIMEOUT_MS)
+        unknown_hold_ms("predecessor")
+    ))
     .bind(send_id)
     .bind(peer.account_id.as_str())
     .fetch_optional(&mut *tx)
@@ -391,10 +403,26 @@ pub(super) async fn dispatch_authority(
 }
 
 // A release preserves the unknown send and its attempt for later evidence.
-const DUE_UNKNOWNS: &str = "FROM whatsapp_sends s JOIN whatsapp_sender_accounts a USING(account_id)
-    WHERE a.owner_kind='core' AND s.state='terminal_unknown' AND s.updated_ms<=unixepoch()*1000-?
-      AND NOT EXISTS(SELECT 1 FROM whatsapp_send_evidence
-                     WHERE evidence_id='unknown-released:' || s.send_id)";
+fn due_unknowns() -> String {
+    format!(
+        "FROM whatsapp_sends s JOIN whatsapp_sender_accounts a USING(account_id)
+         WHERE a.owner_kind='core' AND s.state='terminal_unknown'
+           AND s.updated_ms<=unixepoch()*1000-{}
+           AND NOT EXISTS(SELECT 1 FROM whatsapp_send_evidence
+                          WHERE evidence_id='unknown-released:' || s.send_id)",
+        unknown_hold_ms("s")
+    )
+}
+
+// The provider can take a send and never confirm it while the leaf stays
+// connected; such an attempt has no outcome to wait for.
+fn due_in_flight() -> String {
+    format!(
+        "FROM whatsapp_sends s JOIN whatsapp_sender_accounts a USING(account_id)
+         WHERE a.owner_kind='core' AND s.state='in_flight' AND s.updated_ms<=unixepoch()*1000-{}",
+        unknown_hold_ms("s")
+    )
+}
 
 impl Store {
     /// The binding a post about an unconfirmed file belongs to and whether
@@ -419,17 +447,37 @@ impl Store {
         .map_err(db)
     }
 
+    /// Let later sends of a chat go on once one nobody confirmed has held them
+    /// for [`unknown_hold_ms`]. It stays `terminal_unknown`, is never sent
+    /// again, and a late ACK can still settle it.
     pub async fn release_due_whatsapp_unknowns(&self) -> Result<()> {
+        let in_flight = due_in_flight();
         // Most ticks need no writer. Repeat the test under the write lock.
-        let due: bool = sqlx::query_scalar(&format!("SELECT EXISTS(SELECT 1 {DUE_UNKNOWNS})"))
-            .bind(UNKNOWN_RELEASE_TIMEOUT_MS)
-            .fetch_one(&self.pool)
-            .await
-            .map_err(db)?;
+        let due: bool = sqlx::query_scalar(&format!(
+            "SELECT EXISTS(SELECT 1 {}) OR EXISTS(SELECT 1 {in_flight})",
+            due_unknowns()
+        ))
+        .fetch_one(&self.pool)
+        .await
+        .map_err(db)?;
         if !due {
             return Ok(());
         }
         let mut tx = self.begin_writer().await?;
+        // `updated_ms` stays, so the time in flight counts into the hold.
+        for sql in [
+            format!(
+                "UPDATE whatsapp_send_attempts SET state='unknown',
+                    updated_ms=max(updated_ms,unixepoch()*1000)
+                 WHERE state='in_flight' AND send_id IN (SELECT s.send_id {in_flight})"
+            ),
+            format!(
+                "UPDATE whatsapp_sends SET state='terminal_unknown'
+                 WHERE send_id IN (SELECT s.send_id {in_flight})"
+            ),
+        ] {
+            sqlx::query(&sql).execute(&mut *tx).await.map_err(db)?;
+        }
         record_unknown_releases(&mut tx, None).await?;
         tx.commit().await.map_err(db)
     }
@@ -460,9 +508,9 @@ async fn record_unknown_releases(
         "SELECT s.send_id,s.account_id,s.chat_id,s.owner_id,s.conversation_id,max(a.epoch,1) AS epoch,
            (SELECT attempt_id FROM whatsapp_send_attempts WHERE send_id=s.send_id
               ORDER BY attempt_number DESC LIMIT 1) AS attempt_id
-         {DUE_UNKNOWNS} AND (? IS NULL OR s.binding_id=?)"
+         {} AND (? IS NULL OR s.binding_id=?)",
+        due_unknowns()
     ))
-    .bind(UNKNOWN_RELEASE_TIMEOUT_MS)
     .bind(binding)
     .bind(binding)
     .fetch_all(&mut **tx)

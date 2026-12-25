@@ -6,12 +6,16 @@ use sha2::{Digest, Sha256};
 
 const SVG: &[u8] = b"<svg>unparsed bytes</svg>";
 
-async fn sql(c: &Case, statement: &str) {
-    let mut db = sqlx::SqliteConnection::connect_with(
+async fn database(c: &Case) -> sqlx::SqliteConnection {
+    sqlx::SqliteConnection::connect_with(
         &sqlx::sqlite::SqliteConnectOptions::new().filename(c.root.join("core.sqlite3")),
     )
     .await
-    .unwrap();
+    .unwrap()
+}
+
+async fn sql(c: &Case, statement: &str) {
+    let mut db = database(c).await;
     sqlx::query(statement).execute(&mut db).await.unwrap();
     db.close().await.unwrap();
 }
@@ -108,6 +112,54 @@ async fn a_refused_svg_is_named_without_the_archive_suffix() {
         not_sent_line("chart.svg", SEND_FAILED)
     );
     c.cleanup().await;
+}
+
+/// A slow upload is neither called missing nor overtaken while it may still
+/// run: in flight, or after the leaf stopped waiting for it.
+#[tokio::test]
+async fn a_slow_file_holds_the_chat_for_three_minutes() {
+    for (code, open) in [
+        (None, "in_flight"),
+        (Some("transport_timeout"), "terminal_unknown"),
+        (Some("transport_unavailable"), "terminal_unknown"),
+    ] {
+        let c = Case::new(true).await;
+        let scope = c.provision_whatsapp().await;
+        let (peer, _, send) = sent_svg(&c, &scope).await;
+        if let Some(code) = code {
+            whatsapp(&c, &peer)
+                .observe(&failure(&send, code, "unknown"))
+                .await
+                .unwrap();
+        }
+        let driver = binding(&c, send_scope(&scope));
+        // Only the upload itself is slow; a lost connection ends it.
+        let slow = code != Some("transport_unavailable");
+        for (age, state, notices) in [
+            (50, open, 0),
+            (170, open, usize::from(!slow)),
+            (180, "terminal_unknown", usize::from(slow)),
+        ] {
+            sql(
+                &c,
+                &format!("UPDATE whatsapp_sends SET created_ms=0,updated_ms=(unixepoch()-{age})*1000 WHERE sequence=1"),
+            )
+            .await;
+            c.store.release_due_whatsapp_unknowns().await.unwrap();
+            let sent: String =
+                sqlx::query_scalar("SELECT state FROM whatsapp_sends WHERE sequence=1")
+                    .fetch_one(&mut database(&c).await)
+                    .await
+                    .unwrap();
+            assert_eq!(sent, state, "{code:?} {age}");
+            assert_eq!(
+                driver.drive_posts().await.unwrap(),
+                notices,
+                "{code:?} {age}"
+            );
+        }
+        c.cleanup().await;
+    }
 }
 
 /// Whatever the leaf reported after it called WhatsApp Web, the file may have
