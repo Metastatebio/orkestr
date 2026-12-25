@@ -1,6 +1,6 @@
 # V1 service map and rollback sources
 
-Snapshot taken on 2026-12-18 UTC. [The architecture inventory](inventory.md) lists the source moved out of Product. The [machine-readable service map](v1-service-map.tsv) records process identities, routes, state custody, rollback sources and retirement tasks. PIDs and selectors are observations from this snapshot.
+Snapshot taken on 2026-12-18 UTC. The [machine-readable service map](v1-service-map.tsv) records process identities, routes, state custody, rollback sources and retirement tasks. PIDs and selectors are observations from this snapshot.
 
 **Retirement gate remains open.** W3-09 and W3-10 retirement receipts were unavailable in this early pass, and the adapter, sender, relay, and parent bridge were running. Review the source and build recovery evidence below before using it. W4-08 still needs per-function route reversal and state handoff receipts before W4-09 can remove the services.
 

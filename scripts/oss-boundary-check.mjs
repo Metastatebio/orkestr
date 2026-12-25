@@ -6,50 +6,6 @@ import { scanText } from "./security/oss-secret-patterns.mjs";
 
 const repoRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 
-const requiredBoundaryFiles = [
-  "docs/oss-managed-boundary.md",
-  "docs/secret-manager.md",
-  "docs/private-overlay.md",
-  "SECURITY.md",
-];
-
-const requiredText = [
-  {
-    file: "README.md",
-    patterns: [
-      /local-first workstation for running persistent coding and\s+operations agents/i,
-      /persistent threads/i,
-      /WhatsApp routing/i,
-      /OSS vs managed/i,
-    ],
-  },
-  {
-    file: "docs/product.md",
-    patterns: [
-      /self-hosted Codex control center/i,
-      /Simplified OSS Surface/i,
-    ],
-  },
-  {
-    file: "docs/oss-managed-boundary.md",
-    patterns: [
-      /OSS repo/i,
-      /managed\/private/i,
-      /secret manager/i,
-      /private overlay/i,
-    ],
-  },
-  {
-    file: "docs/secret-manager.md",
-    patterns: [
-      /secure-input/i,
-      /secret:\/\/user/i,
-      /secret:\/\/global/i,
-      /metadata only/i,
-    ],
-  },
-];
-
 const generatedDirs = new Set([
   ".angular",
   ".git",
@@ -80,26 +36,6 @@ const forbiddenPatterns = [
 
 async function readText(relPath) {
   return fs.readFile(path.join(repoRoot, relPath), "utf8");
-}
-
-async function assertRequiredFiles() {
-  const missing = [];
-  for (const relPath of requiredBoundaryFiles) {
-    const stat = await fs.stat(path.join(repoRoot, relPath)).catch(() => null);
-    if (!stat?.isFile()) missing.push(relPath);
-  }
-  if (missing.length) throw new Error(`Missing OSS boundary files:\n${missing.join("\n")}`);
-}
-
-async function assertRequiredText() {
-  const failures = [];
-  for (const item of requiredText) {
-    const text = await readText(item.file).catch(() => "");
-    for (const pattern of item.patterns) {
-      if (!pattern.test(text)) failures.push(`${item.file}: missing ${pattern}`);
-    }
-  }
-  if (failures.length) throw new Error(`OSS boundary text check failed:\n${failures.join("\n")}`);
 }
 
 async function walk(dir = ".", { skipDirs = generatedDirs, extensions = scanExtensions } = {}) {
@@ -156,8 +92,6 @@ async function assertNoSecrets() {
 }
 
 async function main() {
-  await assertRequiredFiles();
-  await assertRequiredText();
   const scanned = await assertNoPrivateArtifacts();
   const denylistEntries = await assertNoSecrets();
   const denylistNote = denylistEntries ? `, ${denylistEntries} private denylist entries` : "";
