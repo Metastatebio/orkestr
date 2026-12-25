@@ -4,6 +4,7 @@ import {detect,pixels} from './detect.mjs';
 import {MAX_ENTRIES,readEntry,readZip,refusal} from './zip.mjs';
 import {cells,delimiter,openCsv} from './csv.mjs';
 import {formatJson} from './json.mjs';
+import {formatDate,formatNumber,isDate,letters,parseSheet,sharedStrings} from './sheet.mjs';
 import {numeric} from './view_table.mjs';
 import {blocksOf,decode,findAll} from './view_text.mjs';
 import {zip} from '../../ci/headless-file-preview-files.mjs';
@@ -81,4 +82,15 @@ test('hostile cells, deep JSON and one very long line cost no noticeable time',(
   assert.throws(()=>formatJson('['.repeat(5000)+'1,'.repeat(5000)+'1'+']'.repeat(5000)),/too large when indented/);
   assert.equal(blocksOf('x'.repeat(32e6)).length,2000);
   assert.ok(performance.now()-start<3000);
+});
+test('Excel: dates, amounts and cell kinds read as they do in Excel',()=>{
+  assert.deepEqual([1,59,61,46381,46381.75,.5].map(n=>formatDate(n)),['1900-01-01','1900-02-28','1900-03-01','2026-12-25','2026-12-25 18:00','12:00:00']);
+  assert.equal(formatDate(0,true),'1904-01-01');assert.equal(formatDate(1e15),'1000000000000000');
+  assert.deepEqual([['0.1234','0.0%'],['1234.5','[$€-407] #,##0.00'],['0.30000000000000004',''],['5','0'],['1234567','#,##0'],['1.5','0.##'],['7','000000000000000000000000.'+'0'.repeat(99)]].map(([value,code])=>formatNumber(value,code).slice(0,12)),['12.3%','€ 1,234.50','0.3','5','1,234,567','1.5','7.0000000000']);
+  assert.deepEqual([isDate(14),isDate(170,'dd.mm.yyyy'),isDate(170,'[Red]#,##0 "days"'),isDate(0,'General')],[true,true,false,false]);
+  assert.deepEqual([0,25,26,701,702].map(letters),['A','Z','AA','ZZ','AAA']);
+  const strings=sharedStrings('<x:sst xmlns:x="u"><x:si><x:t xml:space="preserve"> a &#x20AC; </x:t></x:si><x:si><x:t>東</x:t><x:rPh><x:t>hint</x:t></x:rPh></x:si></x:sst>');
+  assert.deepEqual(strings,[' a € ','東']);
+  const {rows,count,columns}=parseSheet({strings,xml:'<sheetData><row><c t="s"><v>1</v></c><c r="C1" t="b"><v>1</v></c></row><!-- <row r="9"> --><row r="4"><c r="A4"><f>A1&amp;"x>y"</f></c><c r="B4" t="e"><v>#N/A</v></c><c t="str"><v><![CDATA[a<b]]></v></c></row></sheetData>'});
+  assert.deepEqual([rows[0],rows[3],count,columns],[['東','','TRUE'],['=A1&"x>y"','#N/A','a<b'],4,3]);
 });

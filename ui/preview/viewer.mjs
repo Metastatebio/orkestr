@@ -16,7 +16,7 @@ const text=()=>import('./view_text.mjs');
 const FORMATTED={
   markdown:{limit:FORMATTED_PAGE,show:async(view,content)=>(await import('./view_markdown.mjs')).markdownView(view,content)},
   html:{limit:FORMATTED_JSON,show:async(view,content)=>(await import('./view_page.mjs')).pageView(view,content)},
-  table:{limit:Infinity,show:async(view,content,file)=>(await import('./view_table.mjs')).tableView(view,await(await import('./csv.mjs')).openCsv(content,extension(file.name),pause(view.signal)))},
+  table:{limit:Infinity,show:async(view,content,file)=>(await import('./view_table.mjs')).tableView(view,await(await import('./csv.mjs')).openCsv(content,extension(file.name),view.pause))},
   json:{limit:FORMATTED_JSON,show:async(view,content)=>(await text()).textView(view,await compute('json',content,view.signal))},
 };
 // Lets the page answer a tap, such as Close, between two pieces of work.
@@ -40,7 +40,7 @@ const VIEWS={
   zip:async(view,file)=>(await import('./view_zip.mjs')).zipView(view,file),
   image:picture,video:media,audio:media,
   svg:async(view,file)=>view.source?textual(view,{...file,kind:'text'}):(view.tools.append(button('Source',()=>view.reload({source:true}))),picture(view,{...file,type:'image/svg+xml'})),
-  office:async(view,file)=>view.explain(`${file.label}: Orkestr cannot show this format yet. Use Download.`),
+  office:async(view,file)=>file.format?(await import('./view_office.mjs')).officeView(view,file):view.explain(`${file.label}: there is no viewer for this format. Use Download.`),
   binary:async(view,file)=>{
     const head=new Uint8Array(await file.blob.slice(0,2048).arrayBuffer()),lines=[];
     for(let at=0;at<head.length;at+=8){const part=[...head.subarray(at,at+8)];lines.push(`${at.toString(16).padStart(4,'0')}  ${part.map(b=>b.toString(16).padStart(2,'0')).join(' ').padEnd(23)}  ${part.map(b=>b>31&&b<127?String.fromCharCode(b):'.').join('')}`);}
@@ -108,7 +108,7 @@ export function openViewer(sources,index=0,{onclose=()=>{}}={}){
       if(!level.file.size){say('This file is empty.');return;}
       const notes=el('div',{className:'fp-notes'}),stage=el('div',{className:'fp-view'});
       level.stage.replaceChildren(notes,stage);
-      const cleanup=await(VIEWS[level.file.kind]??textual)({stage,tools:level.tools,signal,explain:say,open:(files,at)=>{if(!signal.aborted)push(files,at);},...options,
+      const cleanup=await(VIEWS[level.file.kind]??textual)({stage,tools:level.tools,signal,explain:say,pause:pause(signal),open:(files,at)=>{if(!signal.aborted)push(files,at);},...options,
         notice:(message,...more)=>notes.append(el('p',{role:'status'},message,...more)),reload:change=>{if(!signal.aborted)void show(level,{...options,...change});}},level.file);
       if(signal.aborted)cleanup?.();else level.cleanup=cleanup;
     }catch(error){

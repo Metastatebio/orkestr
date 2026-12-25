@@ -78,6 +78,21 @@ audio.fp-media { width:min(32rem, 92%); }
 .fp-page table { border-collapse:collapse; font-size:.9rem; }
 .fp-page th, .fp-page td { border:1px solid var(--border-strong); padding:.35rem .6rem; vertical-align:top; }
 .fp-page th { background:var(--surface-2); }
+.fp-tools select { flex:0 1 14rem; min-width:4rem; min-height:2.5rem; font-size:16px; }
+.fp-inline { display:block; max-width:100%; height:auto; margin:.6rem 0; background:var(--surface-3); }
+.fp-word p { white-space:pre-wrap; }
+.fp-word .fp-gap { min-height:.6rem; margin:0; }
+.fp-word td > p, .fp-slide td > p { margin:0; }
+.fp-mark { color:var(--muted); }
+.fp-box { display:block; margin:.5rem 0; padding:.4rem .8rem; border:1px solid var(--border); border-radius:.4rem; }
+.fp-note { display:flex; gap:.4rem; font-size:.85rem; }
+.fp-deck { max-width:52rem; margin:0 auto; padding:.8rem .6rem 2rem; }
+.fp-slide { margin:0 0 .9rem; padding:.8rem 1rem 1rem; border:1px solid var(--border); border-radius:.6rem; background:var(--surface); line-height:1.5; overflow-wrap:break-word; }
+.fp-slide h2 { margin:.2rem 0 .6rem; font-size:1.25rem; }
+.fp-slide p { margin:0 0 .4rem; }
+.fp-slide a { color:var(--accent-text); }
+.fp-slide table { border-collapse:collapse; font-size:.9rem; }
+.fp-slide td { padding:.35rem .6rem; border:1px solid var(--border-strong); }
 @media (max-width:640px) {
   .fp-viewer > header { gap:.25rem; padding:.35rem .4rem; }
   .fp-viewer > header button:not(.fp-icon) { padding:.3rem .5rem; font-size:.85rem; }
